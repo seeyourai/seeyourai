@@ -189,7 +189,7 @@ function Body({ bot, thread, canvas }: { bot: string; thread: string; canvas: Ca
           ))}
         </div>
       )}
-      <BrowserBody bot={bot} />
+      <BrowserBody bot={bot} thread={thread} />
     </>
   )
   return canvas.kind === 'view' ? <ViewBody state={canvas} /> : <A2uiBody bot={bot} thread={thread} state={canvas} />

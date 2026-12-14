@@ -19,6 +19,8 @@ import {
   WAITING_FOR_FRAME,
   type ViewportFrame,
 } from '../lib/browser/controls.ts'
+import { checkNoteText, parseProbe, pinsView, probeExpression, type PageNote, type Probe } from '../lib/browser/page-notes.ts'
+import type { Sender } from '../lib/channels/sender.ts'
 import { KIND_H264_DELTA, KIND_H264_KEY, KIND_JPEG, KIND_PNG, withKind, type AccessUnit, type FrameKind } from '../lib/browser/h264.ts'
 import { createVideoEncoder, findFfmpeg, type EncoderSpawn, type VideoEncoder } from '../lib/browser/video-encoder.ts'
 import {
@@ -38,6 +40,8 @@ export interface BrowserSocketData {
   ip: string | null
   /** Re-checked on every control message, not only when the socket opens. Absent fails closed. */
   admitted?: () => Promise<boolean>
+  /** Who this socket's session is, worked out from its request on the server. Goes with a note to the agent. */
+  sender?: Sender
 }
 
 /** What the hub needs from a socket. A Bun ServerWebSocket satisfies this. */
@@ -73,6 +77,12 @@ export interface BrowserHubOpts {
   spawnEncoder?: EncoderSpawn
   /** No viewer input and no new frame for this long pauses the encoder. Default 10 minutes. */
   videoIdleMs?: number
+  /** Notes on the live view (lib/browser/page-notes.ts). Without it the hub answers a note with an error. */
+  notes?: {
+    pins: (bot: string) => Promise<PageNote[]>
+    add: (bot: string, input: { thread: string; text: string; probe: Probe; keepQuery: boolean }, sender?: Sender) => Promise<{ ok: true; note: PageNote } | { ok: false; error: string }>
+    drop: (bot: string, n: number) => Promise<void>
+  }
 }
 
 /** The live video pauses after this long with no viewer input and no new frame. */
@@ -182,6 +192,30 @@ export function createBrowserHub(opts: BrowserHubOpts) {
   }
 
   const holding = (bot: string, viewer: BrowserViewer) => control.get(bot)?.viewer === viewer
+
+  /** The pins last read for each agent's view, and what was last told to its viewers (so an unchanged picture says nothing). */
+  const noteState = new Map<string, { pins: PageNote[]; sent: string }>()
+
+  /** The pins as the picture shows them now: where each lands on the frame, on the page showing now. */
+  const pinsMessage = (bot: string) => {
+    const r = relays.get(bot)
+    const st = noteState.get(bot)
+    return { t: 'notes', pins: r?.frame && st ? pinsView(st.pins, r.meta.url, r.frame) : [] }
+  }
+
+  /** Tell every viewer where the pins are, when that changed (the page scrolled or changed, a pin came or went). `reload` reads the files again. */
+  const refreshPins = async (bot: string, reload: boolean) => {
+    if (!opts.notes) return
+    let st = noteState.get(bot)
+    if (!st || reload) {
+      st = { pins: await opts.notes.pins(bot).catch(() => st?.pins ?? []), sent: st?.sent ?? '' }
+      noteState.set(bot, st)
+    }
+    const msg = JSON.stringify(pinsMessage(bot))
+    if (msg === st.sent) return
+    st.sent = msg
+    for (const v of viewers.get(bot) ?? []) { try { v.send(msg) } catch { /* closing */ } }
+  }
 
   const sendJson = (viewer: BrowserViewer, body: unknown) => {
     try { viewer.send(JSON.stringify(body)) } catch { /* closing */ }
@@ -469,6 +503,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
         onFrameInfo: info => {
           const was = r.frame
           r.frame = info
+          if (opts.notes && noteState.get(bot)?.pins.length) void refreshPins(bot, false)
           if (!was || Math.round(was.deviceWidth) !== Math.round(info.deviceWidth) || Math.round(was.deviceHeight) !== Math.round(info.deviceHeight)) {
             broadcastState(bot, true, r.meta)
           }
@@ -476,6 +511,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
         onMeta: meta => {
           r.meta = meta
           broadcastState(bot, true, meta)
+          if (opts.notes && noteState.get(bot)?.pins.length) void refreshPins(bot, false)
         },
         onDialog: message => {
           const clean = message.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 240)
@@ -598,6 +634,15 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       return
     }
 
+    if (m.t === 'notes') {
+      // Watching is enough to see the pins. This also reads the agent's resolved notes again.
+      if (!opts.notes || !viewers.get(bot)?.has(viewer)) return
+      const st = noteState.get(bot)
+      noteState.set(bot, { pins: await opts.notes.pins(bot).catch(() => st?.pins ?? []), sent: st?.sent ?? '' })
+      sendJson(viewer, pinsMessage(bot))
+      return
+    }
+
     if (m.t === 'handback') {
       if (!viewers.get(bot)?.has(viewer)) return
       if (holding(bot, viewer)) releaseControl(bot, 'handed back')
@@ -675,6 +720,62 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       await acted(done)
       // After a tap, say whether the page now has a text field in focus: the phone opens its keyboard only then.
       if (done.ok && m.phase === 'up') sendJson(viewer, { t: 'focus', editable: await session.editableFocused() })
+      return
+    }
+
+    // Notes: the same door as the clicks above. The viewer has taken over (so it is the owner, checked just now).
+    if (m.t === 'note' || m.t === 'unnote') {
+      if (!opts.notes) {
+        sendError(viewer, 'Notes are not available.')
+        return
+      }
+      if (m.t === 'unnote') {
+        const n = finite(m.n)
+        if (n === null || !Number.isInteger(n)) return
+        await opts.notes.drop(bot, n)
+        await refreshPins(bot, true)
+        return
+      }
+      const frame = relay.frame
+      if (!frame) {
+        sendError(viewer, WAITING_FOR_FRAME)
+        return
+      }
+      const display = displayOf(m)
+      // The same mapping a tap goes through, so the note's point is the point a tap there would hit.
+      const mapped = display ? mapPointerToViewport(display, frame) : null
+      if (!mapped) {
+        sendError(viewer, POINT_OUTSIDE)
+        return
+      }
+      const text = checkNoteText(m.text)
+      if (!text.ok) {
+        sendError(viewer, text.error)
+        return
+      }
+      const thread = typeof m.thread === 'string' ? m.thread.trim() : ''
+      if (!thread || thread.length > 64) {
+        sendError(viewer, 'Open a chat with the agent to send it a note.')
+        return
+      }
+      if (!session.evaluate) {
+        sendError(viewer, BROWSER_NOT_RUNNING)
+        return
+      }
+      const probe = parseProbe(await session.evaluate(probeExpression(mapped.x, mapped.y)).catch(() => null))
+      if (probe) { probe.x = mapped.x; probe.y = mapped.y }
+      if (!probe) {
+        sendError(viewer, 'The page did not answer.')
+        return
+      }
+      const done = await opts.notes.add(bot, { thread, text: text.text, probe, keepQuery: m.keepQuery === true }, viewer.data.sender)
+      if (!done.ok) {
+        sendError(viewer, done.error)
+        return
+      }
+      noteInput(bot)
+      sendJson(viewer, { t: 'noted', n: done.note.n })
+      await refreshPins(bot, true)
       return
     }
 
@@ -823,6 +924,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       }
       sendState(viewer, true, r.meta)
       if (r.lastFrame) sendBin(viewer, withKind(r.lastKind, r.lastFrame))
+      if (opts.notes) void refreshPins(bot, true).then(() => sendJson(viewer, pinsMessage(bot)))
       return ensureRelay(bot, running.wsEndpoint)
     },
 

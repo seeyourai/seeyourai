@@ -23,6 +23,30 @@ const setOwnerCookie = async (page: Page) => {
   await page.reload({ waitUntil: 'domcontentloaded' })
 }
 
+// Take over, switch "Add a note" on, tap the page near the total, and type: the pin of the stored note is already up.
+const addNote = async (page: Page) => {
+  await page.getByRole('button', { name: 'Take over' }).waitFor()
+  await page.getByRole('button', { name: 'Take over' }).click()
+  await page.getByRole('button', { name: 'Add a note' }).click()
+  const surface = page.getByLabel('Click, scroll, or type on the page')
+  await surface.waitFor()
+  // Taking over gives the page the pane's size: until its picture has that shape it is drawn stretched.
+  await page.waitForFunction(() => {
+    const c = document.querySelector<HTMLCanvasElement>('.canvas-browser canvas')
+    const r = c?.getBoundingClientRect()
+    return !!c && !!r && r.height > 0 && Math.abs(c.width / c.height - r.width / r.height) < 0.02
+  })
+  await page.waitForTimeout(600)
+  const box = (await surface.boundingBox())!
+  await surface.click({ position: { x: box.width * 0.55, y: box.height * 0.5 } })
+  await page.getByLabel('Note for the agent').fill('The total looks too high')
+}
+
+const noteReady = `(() => {
+  const root = document.querySelector('.canvas-browser')
+  return !!root?.querySelector('button[aria-label="Note 1"]') && root.querySelector('textarea[aria-label="Note for the agent"]')?.value === 'The total looks too high'
+})()`
+
 export const scenes: Scene[] = [
   shot('browser-view-phone', 'Live browser view in the canvas bottom sheet on a phone: Take over, address bar, back, forward, reload, and the streamed order page', 'browser-view', {
     path: '/talk?bot=helperbot',
@@ -105,6 +129,29 @@ export const scenes: Scene[] = [
       const r = root?.getBoundingClientRect()
       return !!r && r.top <= 1 && r.height >= window.innerHeight - 2 && !!root?.querySelector('button[aria-label="Keyboard"]')
     })()`,
+    maxChanged: COMPOSER_NOISE,
+  }),
+  shot('browser-note-phone', 'Live browser taken over on a phone with "Add a note" on: one numbered pin on the order page and the note box open beside a second spot', 'browser-note', {
+    path: '/talk?bot=helperbot',
+    size: [390, 844],
+    phone: true,
+    scale: 2,
+    motion: 'reduce',
+    clock: 'running',
+    init: `document.cookie = ${JSON.stringify(`sya_session=${MEDIA_OWNER_TOKEN}; path=/`)}`,
+    ready: `!!document.querySelector('.app')`,
+    act: addNote,
+    then: noteReady,
+    maxChanged: COMPOSER_NOISE,
+  }),
+  shot('browser-note-desktop', 'Live browser in the canvas panel on desktop with "Add a note" on: one numbered pin on the order page and the note box open beside a second spot', 'browser-note', {
+    path: '/talk?bot=helperbot',
+    size: [1280, 800],
+    motion: 'reduce',
+    clock: 'paused',
+    ready: `!!document.querySelector('.app')`,
+    act: async page => { await setOwnerCookie(page); await addNote(page) },
+    then: noteReady,
     maxChanged: COMPOSER_NOISE,
   }),
 ]

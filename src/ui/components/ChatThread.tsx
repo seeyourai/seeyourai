@@ -77,7 +77,7 @@ import { TaskChip } from './TaskChip.tsx'
 import { Link } from './bot-parts.tsx'
 import { scheduleHref } from '../links.ts'
 import { canvasStore } from '../canvas/store.ts'
-import { parseTap, tapRowText } from '../canvas/phone.ts'
+import { parseNote, parseTap, tapRowText } from '../canvas/phone.ts'
 import { ANSWER_HINT, answerWords, cardState, openCard, parseDecision, tappedChoice } from '../../lib/channels/chat-decision.ts'
 import { DecisionCard } from './DecisionCard.tsx'
 import { isRefreshMessage } from '../canvas/fresh.ts'
@@ -1110,12 +1110,12 @@ function ScheduleRow({ bot, items }: { bot: string; items: readonly ChannelItem[
 }
 
 /** A tap on the bot's canvas, as the person's slim row ("Tapped: Confirm the dentist"): the bot's own message stays as it was sent. */
-function TapRow({ text, ts, source = 'Canvas' }: { text: string; ts: string; source?: string }) {
+function TapRow({ text, ts, source = 'Canvas', whole = false }: { text: string; ts: string; source?: string; /** Show every word, on as many lines as it takes. */ whole?: boolean }) {
   return (
     <div className="chat-event chat-tap" role="note">
       <div className="chat-event-line min-w-0 tiny">
         <span className="chat-src">{source}</span>
-        <span className="chat-event-text min-w-0 truncate">{text}</span>
+        <span className={`chat-event-text min-w-0 ${whole ? 'whitespace-normal break-words' : 'truncate'}`}>{text}</span>
         <span className="chat-event-time">{timeOf(ts)}</span>
       </div>
     </div>
@@ -1638,6 +1638,8 @@ function ChatThreadBody({
           }
           const tap = l.direction === 'in' ? parseTap(lineText(l)) : null
           if (tap) return <TapRow key={r.key} text={tapRowText(tap, canvasMessages)} ts={l.ts} />
+          const note = l.direction === 'in' ? parseNote(lineText(l)) : null
+          if (note) return <TapRow key={r.key} source={`Note ${note.n}`} text={note.text} ts={l.ts} whole />
           if (l.direction === 'in' && isRefreshMessage(lineText(l))) return <TapRow key={r.key} text="Asked for a refresh" ts={l.ts} />
           const canOwn = l.direction === 'in' && !readOnly && !pendingOf(l.id) && composer
           return (

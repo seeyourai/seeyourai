@@ -137,6 +137,7 @@ export const STAGES = {
   'terminal-full': { host: 'demo-host', port: 4389, about: 'helperbot stopped at a question with a picker, for the full terminal; sign-in off, so every device has it' },
   'browser-view': { host: 'demo-host', port: 4391, env: () => ({ SEEYOURAI_BROWSER_BIN: headlessShell() }), about: 'helperbot with a live headless browser viewing an example order page, owner session signed in' },
   'browser-controls': { module: 'browser-view', arg: 'slides', host: 'demo-host', port: 4391, env: () => ({ SEEYOURAI_BROWSER_BIN: headlessShell() }), about: 'helperbot showing an example slide in the live browser with standing controls' },
+  'browser-note': { module: 'browser-view', arg: 'notes', host: 'demo-host', port: 4391, env: () => ({ SEEYOURAI_BROWSER_BIN: headlessShell() }), about: 'helperbot with a live browser on an example order page, one numbered note pinned on it' },
   'lead-bot-scope': { module: 'lead-bot', arg: 'scope', host: 'demo-host', port: 4391, about: 'gardenbot is the lead agent with full scope, and has asked to change the model of Garden helper and tripbot to sonnet' },
   settings: { host: 'demo-host', port: 4389, about: 'agents in their own colours, and Telegram set up on one, off on another' },
   'picture-image': { module: 'settings', arg: 'picture-image', host: 'demo-host', port: 4387, about: "alphabot's picture is an uploaded image, and a short chat shows it in the sidebar, the Talk header and the thread" },
