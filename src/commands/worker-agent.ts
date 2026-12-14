@@ -1490,6 +1490,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const syncedNames = new Set<string>()
     const syncRoots = new Set([join(d.userHome, '.claude', 'skills'), ...(cmd.env.HOME ? [join(cmd.env.HOME, '.claude', 'skills')] : []), ...(cmd.env.CLAUDE_CONFIG_DIR ? [join(cmd.env.CLAUDE_CONFIG_DIR, 'skills')] : [])])
     const namesBefore = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots)
+    // Looked up before the child starts: nothing may be awaited between the spawn and the readers below, or a fast child's output can be gone before they attach.
+    // What paid for it, when this computer knows: the key it injected, or a plan sign-in. Nothing when unknown.
+    const jobBilling: 'plan' | 'api-key' | undefined = sdk ? 'api-key'
+      : harness !== 'claude' || resolved.ollama ? undefined
+        : await (d.authKind ?? (async () => (await readAuth({ botDir: join(d.home, 'worker'), env: cmd.env, home: d.home, claudeHome: cmd.env.CLAUDE_CONFIG_DIR || join(d.userHome, '.claude') }).catch(() => null))?.kind))().catch(() => undefined)
     const child = processLauncher.start({ argv: cmd.args, cwd: sdk ? runDir(d.home) : dir, env: { ...cmd.env, [JOB_TAG_ENV]: job.id } })
     // Everything that stands in the job's folder or came from the harness is found again at the end: a process that left the group (setsid) is killed too.
     const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log, ...(setupStartedAt !== undefined ? { since: setupStartedAt } : {}) }) : null
@@ -1552,10 +1557,6 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let tokens: JobTokens | undefined
     let limitHit: 'budget' | 'turns' | undefined
     let modelUsed = resolved.ollama?.model
-    // What paid for it, when this computer knows: the key it injected, or a plan sign-in. Nothing when unknown.
-    const jobBilling: 'plan' | 'api-key' | undefined = sdk ? 'api-key'
-      : harness !== 'claude' || resolved.ollama ? undefined
-        : await (d.authKind ?? (async () => (await readAuth({ botDir: join(d.home, 'worker'), env: cmd.env, home: d.home, claudeHome: cmd.env.CLAUDE_CONFIG_DIR || join(d.userHome, '.claude') }).catch(() => null))?.kind))().catch(() => undefined)
     const plainOut: string[] = []
     let initSeen = false
     let guardWhy = ''

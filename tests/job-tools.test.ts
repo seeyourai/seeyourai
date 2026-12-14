@@ -47,9 +47,12 @@ afterAll(async () => {
 // The run record: the job with its derived `blocked` flag.
 const withRunRecord = (j: Job) => withRecord(j as unknown as RunRecordJob) as unknown as Job & RunRecordJob
 const yieldTurn = () => new Promise<void>(r => setImmediate(r))
+// A short real sleep, not a bare setImmediate: a loop that never lets the event loop rest starves the child process and the file reads it waits for on a busy CI runner.
+const nap = () => new Promise<void>(r => setTimeout(r, 2))
 async function until(cond: () => Promise<boolean> | boolean, what: string) {
-  const deadline = Date.now() + 20_000
-  while (Date.now() < deadline) { if (await cond()) return; await yieldTurn() }
+  // Ends before the 20 s test timeout (bun test --timeout=20000), so a stuck wait says what it waited for instead of a bare timeout.
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) { if (await cond()) return; await nap() }
   throw new Error(`gave up waiting for ${what}`)
 }
 
@@ -605,7 +608,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Over."}'
     await chmod(claude, 0o755)
     let tickFn: () => void = () => {}
     const runner = createLocalJobRunner({ machine: async () => null,
-      home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
+      home: t.home, jobs: t.jobs, waitS: 0, pause: nap, log: () => {}, botDirs: async () => [t.botDir],
       deps: {
         claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch },
         toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'],
@@ -729,7 +732,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"should nev
 `)
     await chmod(claude, 0o755)
     const runner = createLocalJobRunner({ machine: async () => null,
-      home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
+      home: t.home, jobs: t.jobs, waitS: 0, pause: nap, log: () => {}, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'], ...extraDeps },
     })
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'work', askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId } })
@@ -761,7 +764,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"should nev
     let clock = 1_800_000_000_000
     let beat: () => void = () => {}
     const runner = createLocalJobRunner({ machine: async () => null,
-      home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
+      home: t.home, jobs: t.jobs, waitS: 0, pause: nap, log: () => {}, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'], now: () => clock, beat: fn => { beat = fn; return () => {} } },
     })
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'work', askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId }, timeoutSec: 60 })
@@ -788,7 +791,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
     await chmod(claude, 0o755)
     const logs: string[] = []
     const runner = createLocalJobRunner({ machine: async () => null,
-      home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: (m: string) => { logs.push(m) }, botDirs: async () => [t.botDir],
+      home: t.home, jobs: t.jobs, waitS: 0, pause: nap, log: (m: string) => { logs.push(m) }, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'] },
     })
     for (const prompt of ['one', 'two']) {
@@ -836,7 +839,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
     let clock = 1_800_000_000_000
     let beat: () => void = () => {}
     const runner = createLocalJobRunner({ machine: async () => null,
-      home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
+      home: t.home, jobs: t.jobs, waitS: 0, pause: nap, log: () => {}, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'], now: () => clock, beat: fn => { beat = fn; return () => {} } },
     })
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'work', askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId } })
@@ -864,15 +867,17 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Fine."}'
 `)
     await chmod(claude, 0o755)
     const runner = createLocalJobRunner({ machine: async () => null,
-      home: t.home, jobs: t.jobs, waitS: 0, pause: yieldTurn, log: () => {}, botDirs: async () => [t.botDir],
+      home: t.home, jobs: t.jobs, waitS: 0, pause: nap, log: () => {}, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'] },
     })
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'work', askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId } })
     if (!made.ok) throw new Error(made.error)
     await runner.startIfReady()
-    await until(async () => (await t.jobs.get(made.job.id))!.status === 'done', 'the job to end')
+    // Wait for either end, so a failed job is reported with its reason at once, not after the wait runs out.
+    await until(async () => ['done', 'failed'].includes((await t.jobs.get(made.job.id))!.status), 'the job to end')
     await runner.stop()
-    expect((await t.jobs.get(made.job.id))!.result).toBe('Fine.')
+    const ended = (await t.jobs.get(made.job.id))!
+    expect({ status: ended.status, result: ended.result, reason: ended.reason }).toEqual({ status: 'done', result: 'Fine.', reason: undefined })
   })
 })
 
