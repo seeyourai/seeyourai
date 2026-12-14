@@ -419,7 +419,7 @@ function notifyAll(): void {
     const c = cursorFor(realIo, THREADS_DIR, f, state)
     if (c.changed) moved = true
     if (!c.cursor) continue
-    const got = newInbound(realIo, THREADS_DIR, f, c.cursor, state.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`))
+    const got = newInbound(realIo, THREADS_DIR, f, c.cursor, state.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`), state.processed[tid])
     if (!got) continue
     let off = got.end
     for (const { content, meta, start, key } of got.items) {
@@ -446,8 +446,7 @@ function notifyAll(): void {
         })
         .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
     }
-    if (got.items.length || c.cursor.ino !== got.ino || c.cursor.off !== off) moved = true
-    commitCursor(realIo, THREADS_DIR, f, state, c.cursor, got, off)
+    if (commitCursor(realIo, THREADS_DIR, f, state, c.cursor, got, off) || got.items.length) moved = true
   }
   if (moved) writeState(state)
 }
@@ -496,7 +495,7 @@ async function injectPass(): Promise<boolean> {
       const tid = file.replace(/\.jsonl$/, '')
       const c = cursorFor(realIo, THREADS_DIR, file, injectState)
       if (!c.cursor) continue
-      const got = newInbound(realIo, THREADS_DIR, file, c.cursor, injectState.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`))
+      const got = newInbound(realIo, THREADS_DIR, file, c.cursor, injectState.recent[tid] ?? [], s => process.stderr.write(`web channel: ${s}\n`), injectState.processed[tid])
       const head = got?.items[0]
       if (got && !head) done(file, got, got.end)
       else if (c.changed) writeState(injectState)

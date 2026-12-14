@@ -224,3 +224,59 @@ test('keys: a reaction key has its emoji; a message with no id gets a key from i
   const again = newInbound(io, dir, F, { ino: -1, off: 0 }, keys)!
   expect(again.items).toEqual([])
 })
+
+// SYA-455 round 2
+test('F1: a replaced file whose last line changed resumes after the lines already read, not from byte 0', () => {
+  let body = ''
+  for (let i = 1; i <= 600; i++) body += line(`r${String(i).padStart(3, '0')}`)
+  writeFileSync(join(dir, F), body)
+  const state = emptyState()
+  state.processed.demo = 600
+  let cur = cursorFor(io, dir, F, state).cursor!
+  for (let i = 1; i <= 600; i++) remember(state, 'demo', `r${String(i).padStart(3, '0')}`)
+  // A copy where the last line gained a field (so its fingerprint is gone), plus one new line.
+  const lines = body.split('\n').filter(Boolean)
+  lines[599] = lines[599]!.replace('}', ',"extra":1}')
+  writeFileSync(join(dir, 'tmp.jsonl'), lines.join('\n') + '\n' + line('r601'))
+  renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
+  const got = newInbound(io, dir, F, cur, state.recent.demo!, () => {}, state.processed.demo)!
+  expect(ids(got)).toEqual(['r601'])
+  expect(got.baseLines).toBe(600)
+  // With no count at all, it still reads from the start.
+  expect(newInbound(io, dir, F, cur, [])!.items.length).toBe(601)
+})
+
+test('F2: the migration saves the number of whole lines found when the old count was higher', () => {
+  writeFileSync(join(dir, F), line('h01') + line('h02') + '{"direction":"in","id":"h03"')
+  const state = emptyState()
+  state.processed.demo = 3 // the old binary counted the half-written line
+  cursorFor(io, dir, F, state)
+  expect(state.processed.demo).toBe(2)
+})
+
+test('F3: a fingerprinted line that appears twice resumes after the first one past the old offset', () => {
+  const x = line('f01', 'x'.repeat(50))
+  writeFileSync(join(dir, F), x)
+  const state = emptyState()
+  const cur = cursorFor(io, dir, F, state).cursor!
+  const got0 = newInbound(io, dir, F, cur, [])!
+  commitCursor(io, dir, F, state, cur, got0, got0.end)
+  writeFileSync(join(dir, 'tmp.jsonl'), line('p01', 'p'.repeat(300)) + x + line('c01') + x + line('d01'))
+  renameSync(join(dir, 'tmp.jsonl'), join(dir, F))
+  expect(ids(newInbound(io, dir, F, state.cursors.demo!, [])!)).toEqual(['c01', 'f01', 'd01'])
+})
+
+test('F4: commitCursor reports a state that gained a count once, then nothing on an idle pass', () => {
+  writeFileSync(join(dir, F), line('g01') + line('g02'))
+  const state = emptyState()
+  const cur = cursorFor(io, dir, F, state).cursor!
+  const got = newInbound(io, dir, F, cur, [])!
+  expect(commitCursor(io, dir, F, state, cur, got, got.end)).toBe(true)
+  const c2 = state.cursors.demo!
+  delete state.processed.demo // a state saved by a build without the count
+  const idle = newInbound(io, dir, F, c2, [])!
+  expect(commitCursor(io, dir, F, state, c2, idle, idle.end)).toBe(true)
+  expect(state.processed.demo).toBe(2)
+  const idle2 = newInbound(io, dir, F, state.cursors.demo!, [])!
+  expect(commitCursor(io, dir, F, state, state.cursors.demo!, idle2, idle2.end)).toBe(false)
+})

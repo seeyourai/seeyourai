@@ -134,11 +134,17 @@ export function resumeAfter(io: Io, path: string, size: number, off: number, las
     if (nl < 0) return null
     pos = nl + 1
   }
+  // The line may appear more than once: keep the first one at or after the old offset (else the first at all).
+  // A wrong early pick can deliver a line twice (the keys catch that); a wrong late one skips lines for good.
   let found: number | null = null
   while (pos < buf.length) {
     const nl = buf.indexOf(10, pos)
     if (nl < 0) break
-    if (nl - pos === len && fingerprint(buf.subarray(pos, nl)) === last) found = start + nl + 1
+    if (nl - pos === len && fingerprint(buf.subarray(pos, nl)) === last) {
+      const end = start + nl + 1
+      if (found === null) found = end
+      if (end >= off) return end
+    }
     pos = nl + 1
   }
   return found
@@ -157,6 +163,22 @@ export function countLines(io: Io, path: string, off: number): number {
     pos = nl + 1
   }
   return n
+}
+
+/** The byte offset just past the `n`th non-blank whole line (the end of the last whole line when there are fewer), and how many were found. */
+export function offsetAfterLines(io: Io, path: string, size: number, n: number): { off: number; count: number } {
+  const buf = io.read(path, 0, size)
+  let pos = 0
+  let count = 0
+  let off = 0
+  while (pos < buf.length && count < n) {
+    const nl = buf.indexOf(10, pos)
+    if (nl < 0) break
+    if (buf.subarray(pos, nl).toString('utf8').trim().length > 0) count++
+    off = nl + 1
+    pos = nl + 1
+  }
+  return { off, count }
 }
 
 /** The fingerprint of the line that ends at `off` (read backwards), or undefined when it is blank or `off` is not a line end. */
@@ -231,6 +253,8 @@ export function cursorFor(io: Io, dir: string, f: string, state: InboundState): 
       pos = nl + 1
     }
     cur.off = off ?? lastWhole
+    // The old count may include a half-written last line: keep the number of whole lines actually found.
+    if (count < n) state.processed[tid] = count
     // The last non-blank line before the offset (blank lines between it and the offset are fine).
     if (lastLine) cur.last = fingerprint(lastLine)
     for (const k of keys.slice(-RECENT_MAX)) remember(state, tid, k)
@@ -351,13 +375,16 @@ export interface NewInbound {
 }
 
 /** What to save after reading up to `off`: the cursor (with its line fingerprint) and the old-style line count. */
-export function commitCursor(io: Io, dir: string, f: string, state: InboundState, prev: Cursor, got: NewInbound, off: number): void {
+export function commitCursor(io: Io, dir: string, f: string, state: InboundState, prev: Cursor, got: NewInbound, off: number): boolean {
   const tid = f.replace(/\.jsonl$/, '')
   const a = got.advance(off)
+  const before = state.processed[tid]
   state.cursors[tid] = { ino: got.ino, off, ...(a.last ? { last: a.last } : {}) }
   let base = got.baseLines
   if (base === null) base = state.processed[tid] ?? (prev.off > 0 ? countLines(io, join(dir, f), prev.off) : 0)
   state.processed[tid] = base + a.lines
+  // Whether the saved state differs: the cursor moved, or the line count was missing or changed.
+  return prev.ino !== got.ino || prev.off !== off || prev.last !== state.cursors[tid]!.last || before !== state.processed[tid]
 }
 
 /** Put a thread's cursor at the end of its last whole line (lines already there are not delivered). */
@@ -377,7 +404,7 @@ export function resetCursor(io: Io, dir: string, f: string, state: InboundState)
  * An item whose key is in `recent` was delivered before (the file was replaced) and is left out.
  */
 export function newInbound(
-  io: Io, dir: string, f: string, cur: Cursor, recent: readonly string[], log: (s: string) => void = () => {},
+  io: Io, dir: string, f: string, cur: Cursor, recent: readonly string[], log: (s: string) => void = () => {}, processed?: number,
 ): NewInbound | null {
   const tid = f.replace(/\.jsonl$/, '')
   const path = join(dir, f)
@@ -395,6 +422,12 @@ export function newInbound(
       from = at
       resumed = true
       baseLines = countLines(io, path, at)
+    } else if (typeof processed === 'number' && processed > 0) {
+      // The last line read is gone (changed): resume after as many whole lines as were read before.
+      const r = offsetAfterLines(io, path, st.size, processed)
+      from = r.off
+      baseLines = r.count
+      fromLast = lastLineFingerprint(io, path, from)
     } else {
       from = 0
       baseLines = 0
