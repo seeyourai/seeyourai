@@ -7,6 +7,7 @@ import { isMaintainerEnv, MAINTAINER_FIXED } from '../lib/bot/maintainer-role.ts
 import { readSleepWhy } from './idle-sleep.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { asleepRefusal } from './terminal-routes.ts'
+import { isDisabled } from '../lib/bot/disabled.ts'
 import { SLEEP_KEY, SleepRefusedError, sleepMinutes } from '../lib/bot/sleep-rules.ts'
 import { sleepBot, wakeBot } from './bot-lifecycle.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
@@ -30,7 +31,7 @@ import { authDir } from '../lib/access/auth-store.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
 import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
 import { renameUsername, UsernameError } from './bot-username.ts'
-import { botService, bringUp, declaredBot, managedElsewhere, setBotService, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
+import { botService, bringUp, declaredBot, disableBot, enableBot, managedElsewhere, setBotService, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
 import { channelsCheckRoute } from './channels-check-routes.ts'
 import { modelTierRoute } from './model-tier-routes.ts'
 import { runtimeRoute } from './runtime-routes.ts'
@@ -156,7 +157,7 @@ const jobState = (key: string) => {
 
 let machineCache: { key: string; at: number; checks: Promise<MachineCheck[]> } | undefined
 
-const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|remove|rename-id|wake|sleep|service)$/
+const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|disable|enable|remove|rename-id|wake|sleep|service)$/
 const NEW_RE = /^\/api\/(new-bot|new-bot\/plan|new-bot\/models|machine)$/
 /** GET ?bots=a,b,c: those agents' states at once, as /api/bot/<name>/state answers each. */
 export const STATES_PATH = '/api/bot-states'
@@ -486,6 +487,17 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     }
     const elsewhere = managedElsewhere(bot)
     const service = await botService(name, life)
+    // Disabled: nothing starts it, so it is not "stopped, start it": its own state, with Enable to say.
+    if (isDisabled(bot.raw)) {
+      return {
+        bot: name, state: 'stopped', disabled: true, detail: 'Disabled: nothing starts it, not a message, mail or a schedule. Enable it to use it again.',
+        channels: [], dir: bot.dir, session: bot.session, envPath: bot.envPath,
+        ...jobState(jobKey(name)),
+        canSetService: isOwnerSession(ctx) && !elsewhere,
+        ...(elsewhere ? { managed: elsewhere } : {}),
+        ...(service ? { service: { manager: service.manager, id: service.id, file: service.file, loaded: service.loaded } } : {}),
+      }
+    }
     const now = await botNow(bot, { service: service !== null, ...ready })
     // When it is not fine: what is wrong, for the help banner on its page (bot-trouble.ts).
     const trouble = botTrouble(bot, now, { seeyouraiHome: o.seeyouraiHome, nowMs: ready.now?.() })
@@ -562,7 +574,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     if (!bot) return no(`unknown agent: ${name} (unknown bot)`, 404)
     const elsewhere = managedElsewhere(bot)
     if (elsewhere && what !== 'start') return no(elsewhere, 409)
-    const body = (await req.json().catch(() => null)) as { confirm?: unknown; to?: unknown; dryRun?: unknown; enabled?: unknown } | null
+    const body = (await req.json().catch(() => null)) as { start?: unknown; confirm?: unknown; to?: unknown; dryRun?: unknown; enabled?: unknown } | null
     if (what === 'service') {
       const enabled = body?.enabled
       if (typeof enabled !== 'boolean') return no('send { enabled: true or false }', 400)
@@ -587,6 +599,15 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       } catch (e) {
         if (e instanceof SleepRefusedError) return no(e.message, 409, { reason: 'sleep-refused' })
         throw e
+      }
+    }
+    if (what === 'disable' || what === 'enable') {
+      // The same people as Stop and Start (full access, checked above): disabling is a stop that stays.
+      try {
+        const did = (what === 'disable' ? await disableBot(name, life) : await enableBot(name, life, { start: body?.start === true })).did
+        return Response.json({ ok: true, did }, nostore)
+      } catch (e) {
+        return no(errorText(e), 409)
       }
     }
     if (what === 'wake') {

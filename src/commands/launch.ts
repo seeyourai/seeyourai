@@ -7,6 +7,7 @@
 // (`tmux attach -t <session>`) and lets schedules inject prompts into it.
 
 import type { BotContext } from '../lib/bot/config.ts'
+import { isDisabled, disabledSays } from '../lib/bot/disabled.ts'
 import { assertProviderLaunchable } from '../lib/bot/provider.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { tmuxAvailable, hasSession, panePids } from '../lib/system/tmux.ts'
@@ -18,7 +19,14 @@ import { startDetached } from './bot-lifecycle.ts'
 // library function now, not a script — throw instead of process.exit and let
 // the CLI dispatcher decide how to report/exit.
 /** `pollMs`: how often it looks whether the session still lives (a test's is short). */
-export async function launchService(ctx: BotContext, watchdogCommand: string[], log: Logger, o: { pollMs?: number } = {}): Promise<void> {
+export async function launchService(ctx: BotContext, watchdogCommand: string[], log: Logger, o: { pollMs?: number; disabledWaitMs?: number } = {}): Promise<void> {
+  // A disabled agent is never started, by its service at login either. The service is run again when it
+  // ends, so wait before ending: that is one look a minute, not a loop.
+  if (isDisabled(ctx.raw)) {
+    await log(disabledSays(ctx.botName))
+    await sleep(o.disabledWaitMs ?? 60_000)
+    return
+  }
   if (!tmuxAvailable()) {
     throw new Error('tmux not found on PATH — install tmux')
   }

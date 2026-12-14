@@ -16,6 +16,8 @@ export interface HomeBot {
   /** The name people see (BOT_DISPLAY_NAME); absent = its ID. */
   displayName?: string
   running: boolean
+  /** Disabled (commands/fleet.ts): nothing starts it. Absent: enabled. */
+  disabled?: boolean
   remote?: { host: string; bot: string; reachable: boolean; seenAt: string }
   lastChat?: { ts: string }
   lastActivity?: { ts: string }

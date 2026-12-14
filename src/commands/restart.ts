@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { watchdogEnv, type BotContext } from '../lib/bot/config.ts'
 import { withBotLock } from '../lib/bot/bot-lock.ts'
+import { assertNotDisabled, isDisabled } from '../lib/bot/disabled.ts'
 import { assertProviderLaunchable } from '../lib/bot/provider.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { hasSession, killSession, newSession, currentSessionName } from '../lib/system/tmux.ts'
@@ -130,6 +131,7 @@ async function assertRestartable(ctx: BotContext, log: Logger): Promise<void> {
 
   // A declaration its launch would refuse: say so while the bot is still up.
   try {
+    assertNotDisabled(ctx.botName, ctx.raw)
     assertProviderLaunchable(ctx)
   } catch (e) {
     const msg = `not restarting: ${e instanceof Error ? e.message : String(e)}`
@@ -187,7 +189,7 @@ export const freshly = (ctx: BotContext, context?: (bot: string) => Promise<BotC
 
 export interface FleetRestartResult {
   name: string
-  status: 'restarted' | 'skipped-self' | 'failed'
+  status: 'restarted' | 'skipped-self' | 'skipped-disabled' | 'failed'
   detail?: string
 }
 
@@ -214,6 +216,11 @@ export async function restartFleet(
       results.push({ name: ctx.botName, status: 'skipped-self' })
       continue
     }
+    if (isDisabled(ctx.raw)) {
+      await log(`SKIPPING '${ctx.botName}': it is disabled (seeyourai agent enable ${ctx.botName})`)
+      results.push({ name: ctx.botName, status: 'skipped-disabled' })
+      continue
+    }
     try {
       await restartService(ctx, { ...opts, fresh: freshly(ctx, opts.context) }, log)
       results.push({ name: ctx.botName, status: 'restarted' })
@@ -228,7 +235,7 @@ export async function restartFleet(
 }
 
 export function formatFleetResults(results: FleetRestartResult[], daemon?: string): string {
-  const icon = { restarted: '✅', 'skipped-self': '⏭ ', failed: '❌' } as const
+  const icon = { restarted: '✅', 'skipped-self': '⏭ ', 'skipped-disabled': '⏭ ', failed: '❌' } as const
   const lines = results.map(r => `${icon[r.status]} ${r.name}${r.detail ? ` — ${r.detail}` : ''}`)
   if (daemon) lines.push(daemon)
   const skipped = results.filter(r => r.status === 'skipped-self')

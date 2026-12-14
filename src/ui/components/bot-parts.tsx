@@ -63,15 +63,16 @@ export function useBotState(bot: string | undefined, everyMs: number): { state: 
 }
 
 /** The tag: the words every page uses (bot-status.ts). A bot not made yet has no status. */
-function statusTag(s: BotState['state'], stuck?: string): { word: string; tone: 'ok' | 'destructive' | 'warn' | 'dashed' } {
+function statusTag(s: BotState['state'], stuck?: string, disabled?: boolean): { word: string; tone: 'ok' | 'destructive' | 'warn' | 'dashed' } {
   if (s === 'none') return { word: 'not there', tone: 'dashed' }
+  if (disabled) return { word: BOT_STATUS.disabled.word, tone: 'dashed' }
   const { word, tone } = BOT_STATUS[statusOfState(s, stuck)]
   return { word, tone: tone === 'off' ? 'dashed' : tone === 'err' ? 'destructive' : tone }
 }
 
 /** What it is doing, and what to do about it (`instead`: another way to do it). */
 export function BotStatus({ s, instead }: { s: BotState; instead?: ReactNode }) {
-  const tag = statusTag(s.state, s.stuck)
+  const tag = statusTag(s.state, s.stuck, s.disabled)
   return (
     <div data-testid="bot-status" data-state={s.state}>
       <div className="row gap-x-2 items-baseline flex-wrap">

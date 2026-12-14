@@ -13,7 +13,7 @@ import { daemonServiceAction } from '../commands/daemon-service.ts'
 import { addOllamaBot } from '../commands/bot-create.ts'
 import { SleepRefusedError, sleepPermission } from '../lib/bot/sleep-rules.ts'
 import { leadBot } from '../lib/bot/lead-bot.ts'
-import { bringUp, declaredBot, removeDeclaration, retireServices, setBotService, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, sleepBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
+import { bringUp, declaredBot, removeDeclaration, retireServices, setBotService, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, disableBot, enableBot, sleepBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
 import { cloneQuietly, createBot, NOT_SIGNED_IN_YET, type NewBotDeps } from '../commands/bot-new.ts'
 import { loginCheck, type MachineCheck } from '../commands/machine-check.ts'
 import { daemonMachine } from '../commands/ask-daemon.ts'
@@ -314,6 +314,34 @@ async function cmdStop(args: string[], daemon: DaemonStart): Promise<void> {
   process.exitCode = 2
 }
 
+const disable: Command = {
+  name: 'disable',
+  botVerb: true,
+  startsDaemon: false,
+  help: ['  seeyourai agent disable <agent>      [this agent\'s config] stop it and keep it off: nothing starts it (not the tick, its service, a message, mail or a schedule) until `agent enable`; its settings and folder stay'],
+  run: async (args, daemon) => {
+    const name = args[0] ?? die('usage: seeyourai agent disable <agent>')
+    await managedHere(name)
+    say((await disableBot(name, lifecycle(daemon))).did)
+  },
+}
+
+const enable: Command = {
+  name: 'enable',
+  botVerb: true,
+  help: ['  seeyourai agent enable <agent> [--start]  [this agent\'s config] undo `agent disable`; it is started only with --start'],
+  run: async (args, daemon) => {
+    const { positionals, bools } = parseArgs(args, { boolFlags: ['start'] })
+    const name = positionals[0] ?? die('usage: seeyourai agent enable <agent> [--start]')
+    await managedHere(name)
+    say((await enableBot(name, lifecycle(daemon), { start: bools.start })).did)
+    if (bools.start) {
+      const bot = await declaredBot(SEEYOURAI_HOME, name)
+      if (bot) await reportReady(bot)
+    }
+  },
+}
+
 const restart: Command = {
   name: 'restart',
   botVerb: true,
@@ -404,4 +432,4 @@ export async function reportReady(bot: DeclaredBot): Promise<boolean> {
   return false
 }
 
-export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, sleepCmd, stop, service, restart, alias]
+export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, sleepCmd, stop, disable, enable, service, restart, alias]

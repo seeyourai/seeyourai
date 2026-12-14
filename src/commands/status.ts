@@ -19,6 +19,8 @@ export interface AgentInfo {
 
 export interface BotStatus {
   bot: string
+  /** Disabled (lib/bot/disabled.ts): declared, and nothing starts it. */
+  disabled?: true
   agent: AgentInfo
   channels: ChannelState[]
   /** Lines about a start failure Claude has cached for one of its channels (mcp-auth-cache.ts). */
@@ -45,6 +47,7 @@ export interface StatusInput {
   mcpWeb?: boolean
   /** Its watchdog's log, where each exit is a line. */
   logFile?: string
+  disabled?: boolean
 }
 
 /** ps rows carry etime only if we ask for it; a second cheap call keeps
@@ -82,6 +85,7 @@ export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
   const exits = subtree.size && !agent.up && input.logFile ? exitsIn(tailFile(input.logFile, 8192)) : null
   return {
     bot: input.botName,
+    ...(input.disabled ? { disabled: true as const } : {}),
     agent,
     channels: explainPluginDevFlag(chan.channels, input.botCmd, current),
     startCache: describeFreshFailures(input.botCmd, Date.now()),
@@ -95,6 +99,7 @@ export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
 }
 
 function formatBotStatus(s: BotStatus): string {
+  if (s.disabled) return `${s.bot.padEnd(20)} DISABLED (nothing starts it; seeyourai agent enable ${s.bot})`
   const head = s.agent.up
     ? `${s.bot.padEnd(20)} agent: up (pid ${s.agent.pid}, ${s.agent.uptime})`
     : `${s.bot.padEnd(20)} agent: DOWN${s.note ? ` (${s.note})` : ''}`
