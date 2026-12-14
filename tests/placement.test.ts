@@ -47,7 +47,7 @@ describe('pickPlacement', () => {
   })
 
   test('nothing fits: the plain reason, and a computer that has it but is not available is named', () => {
-    expect(pickPlacement({ harness: 'codex' }, [local(), worker('demo-linux')])).toEqual({ ok: false, error: 'No connected computer has Codex: add a worker that does' })
+    expect(pickPlacement({ harness: 'codex' }, [local(), worker('demo-linux')])).toEqual({ ok: false, error: 'No connected computer has Codex: add a worker that does (demo-linux does not have Codex)' })
     expect(pickPlacement({ harness: 'codex' }, [])).toEqual({ ok: false, error: 'No connected computer has Codex: add a worker that does' })
     const down = worker('demo-mac', { harnesses: ['claude', 'codex'], available: false, unavailable: 'is not connected' })
     const p = pickPlacement({ harness: 'codex' }, [local(), down])

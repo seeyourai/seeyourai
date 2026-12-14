@@ -101,7 +101,11 @@ describe('a job with nothing named is routed by the server', () => {
   test('a worker that is not connected is skipped; with none, this computer, and that is the owner\'s hand', async () => {
     const t = await rig({ connected: { 'demo-linux': false }, localOn: true })
     const asAgent = await t.call('POST', '/api/jobs', { prompt: 'go', bot: 'helperbot' })
-    expect(asAgent.status).toBe(403) // it would run on this computer: the owner's
+    // It would run on this computer, which is the owner's: it is not placed there, and the refusal names the worker and this computer.
+    expect(asAgent.status).toBe(409)
+    expect(asAgent.body.error).toContain('demo-linux is not connected')
+    expect(asAgent.body.error).toContain('this computer is not open to this caller for jobs')
+    expect(await t.jobs.list()).toEqual([])
     const asOwner = await t.call('POST', '/api/jobs', { prompt: 'go' }, owner)
     expect([asOwner.status, asOwner.body.job.worker]).toEqual([201, LOCAL_WORKER])
     expect(asOwner.body.job.placed).toContain('no worker can take it')

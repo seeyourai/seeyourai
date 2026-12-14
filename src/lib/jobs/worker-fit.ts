@@ -10,13 +10,17 @@ export interface WorkerFitInfo {
   selfCheck?: { status: 'running' | 'passed' | 'failed'; version: string }
 }
 
+/** True when a worker runs an older release than this computer (not known = not behind). */
+export function workerBehind(info: WorkerFitInfo | null | undefined, localVersion?: string | null): boolean {
+  if (!info || !localVersion || !/^\d/.test(localVersion) || !/^\d/.test(info.version)) return false
+  try { return compareVersions(info.version, localVersion) < 0 } catch { return false /* not comparable: not known to be behind */ }
+}
+
 /** Why a worker cannot take jobs, in words that follow its name; null when it can. */
 export function workerUnfit(info: WorkerFitInfo | null | undefined, localVersion?: string | null): string | null {
   if (!info) return null
   // A failed check of the release it runs pauses it. A failure recorded for another release is out of date.
   if (info.selfCheck?.status === 'failed' && info.selfCheck.version === info.version) return 'is paused (self-check failed)'
-  if (localVersion && /^\d/.test(localVersion) && /^\d/.test(info.version)) {
-    try { if (compareVersions(info.version, localVersion) < 0) return `is behind this computer's version (v${info.version}, v${localVersion}), so it is being updated` } catch { /* not comparable: not known to be behind */ }
-  }
+  if (workerBehind(info, localVersion)) return `is behind this computer's version (v${info.version}, v${localVersion}), so it is being updated`
   return null
 }
