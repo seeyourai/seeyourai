@@ -1,6 +1,7 @@
 // The main pages, on the made-up bots of examples/demo/seed (stages/demo.ts): the same bots as the
 // demo recordings. Desktop pictures are 1280 wide at 1.5x; phones 390 at 2x.
 
+import { pacePerDay } from '../../../src/lib/claude/plan-pace.ts'
 import { COMPOSER_NOISE, shot, text, type Scene, type Shot } from '../scene-kit.ts'
 
 const talk = (mode: 'talk' | 'chat', bot = 'gardenbot') => ({ 'sya:talk-bot': bot, 'sya:talk-mode': mode, 'sya:talk-full': '0' })
@@ -31,13 +32,15 @@ const sample = (i: number) => {
   const pct = Math.round((i * 4 / 24 * 14.8 + Math.sin(i) * 0.8) * 10) / 10
   return { at: at.toISOString(), pct: Math.max(0, Math.min(64, i === 26 ? 64 : pct)) }
 }
+const NOW = Date.parse('2026-12-02T20:00:00Z')
 const planMeter = {
-  computer: 'demo-mac', generatedAt: '2026-12-02T20:00:00Z',
+  computer: 'demo-mac', generatedAt: new Date(NOW).toISOString(),
   accounts: [
     {
       account: 's***@example.com', computers: ['demo-mac'], agents: ['helperbot', 'homebot'],
       nowPct: 64, resetsAt: '2026-12-05T12:00:00Z', burnPerDay: 12, projectedAtReset: 96,
-      pace: { usedPct: 64, weekGonePct: 61.9, ratio: 1.03 },
+      pace: { usedPct: 64, weekGonePct: 61.9, ratio: 1.03, perDay: pacePerDay(64, Date.parse('2026-12-05T12:00:00Z'), NOW, 12) },
+      switches: [{ at: '2026-11-30T12:00:00Z', computer: 'demo-mac' }],
       calibration: { dollarsPer1Pct: 3.4, from: '2026-11-30T20:00:00Z', to: '2026-12-02T20:00:00Z', hours: 48, risePts: 24, dollars: 81.6, samples: 288 },
       calibrationNote: null,
       spark: Array.from({ length: 27 }, (_, i) => sample(i)), samples: 1560,
@@ -45,7 +48,7 @@ const planMeter = {
     {
       account: 'k***@example.com', computers: ['demo-linux'], agents: ['homebot'],
       nowPct: 22, resetsAt: '2026-12-06T09:00:00Z', burnPerDay: null, projectedAtReset: null,
-      pace: { usedPct: 22, weekGonePct: 14.3, ratio: 1.54 },
+      pace: { usedPct: 22, weekGonePct: 46.4, ratio: 0.47, perDay: pacePerDay(22, Date.parse('2026-12-06T09:00:00Z'), NOW, null) },
       calibration: null, calibrationNote: 'not enough samples yet',
       spark: [], samples: 6,
     },
@@ -63,7 +66,7 @@ export const scenes: Scene[] = [
   shot('usage', 'Usage: cost by day and by agent', 'demo', desk('/usage', usageReady, { size: [1280, 1030], ...usageAnswer })),
   shot('links-phone', 'Links: what the agents serve, one card each (phone)', 'demo', phone('/links', 'Bed planner', { answer: { '**/api/links*': links } })),
   shot('machines-phone', 'Machines: this computer, its computers and the agent mail (phone)', 'demo', phone('/machines', 'demo-mac', { fullPage: true })),
-  shot('usage-phone', 'Usage on a phone: cost by day and by agent', 'demo', phone('/usage', usageReady, { fullPage: true, ...usageAnswer })),
+  shot('usage-phone', 'Usage on a phone: cost by day and by agent', 'demo', phone('/usage', usageReady, { size: [390, 2200], ...usageAnswer })),
   shot('activity-tool-failed-phone', 'Activity on a phone: a tool call that failed, with the tool and what it said', 'demo', phone('/activity?view=messages', 'Tool failed')),
   shot('phone-chat', 'Talk in chat mode on a phone', 'demo', { path: '/talk', size: [390, 780], storage: talk('chat'), clock: 'paused', maxChanged: COMPOSER_NOISE, ready: `${drawn} && ${text('gardenbot')}` }),
 ]

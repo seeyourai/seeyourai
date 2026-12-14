@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import type { PlanMeterAccount } from '../api.ts'
 import { recentUseText } from '../../lib/claude/plan-recent.ts'
+import { pacePerDayWords } from '../../lib/claude/plan-pace.ts'
 import { money } from '../format.ts'
 import { chartLabel, dayTicks, evenPace, nearest, projection, timeWindow, xFor, yFor, Y_GRID, Y_TICKS, type ChartBox, type MeterPoint } from '../plan-chart.ts'
 
@@ -16,7 +17,7 @@ const BOX: ChartBox = { left: 28, right: 294, top: 8, bottom: 100 }
 const day = (t: number): string => new Date(t).toLocaleDateString(undefined, { weekday: 'short' })
 
 /** The meter over the week on a fixed 0-100% scale, with day labels, the next reset marked, and a readout on hover or touch. */
-export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs }: { points: readonly MeterPoint[]; resetsAt?: string | null; burnPerDay?: number | null; windowMs?: number }) {
+export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs, switches = [] }: { points: readonly MeterPoint[]; resetsAt?: string | null; burnPerDay?: number | null; windowMs?: number; switches?: readonly { at: string; computer: string }[] }) {
   const [sel, setSel] = useState<MeterPoint | null>(null)
   if (points.length < 2) return <span className="text-xs text-dim">Not enough samples for a chart yet.</span>
   const win = timeWindow(points, resetsAt, windowMs)
@@ -54,6 +55,11 @@ export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs
           <line x1={x(reset)} x2={x(reset)} y1={BOX.top} y2={BOX.bottom} stroke="var(--text-dim)" strokeWidth="1" strokeDasharray="3 3" />
           <text x={x(reset) - 3} y={BOX.top + 8} textAnchor="end" fontSize="9" fill="var(--text-dim)">reset</text>
         </g>)}
+        {switches.filter(w => Date.parse(w.at) >= win.t0 && Date.parse(w.at) <= win.t1).map(w => (<g key={`${w.computer}-${w.at}`} data-testid="plan-switch">
+          <title>{`${w.computer} switched to this account ${new Date(w.at).toLocaleString()}`}</title>
+          <line x1={x(Date.parse(w.at))} x2={x(Date.parse(w.at))} y1={BOX.top} y2={BOX.bottom} stroke="var(--text-dim)" strokeWidth="1" strokeDasharray="1 2" />
+          <text x={x(Date.parse(w.at)) + 2} y={BOX.bottom - 3} fontSize="8" fill="var(--text-dim)">{w.computer} signed in</text>
+        </g>))}
         {hasPace && (<g>
           <line x1={x(win.t0)} y1={y(0)} x2={x(win.t1)} y2={y(100)} stroke="var(--text-dim)" strokeWidth="1" strokeDasharray="4 3" opacity="0.7" />
           <text x={x(win.t0 + (win.t1 - win.t0) * 0.6) + 4} y={y(60) + 10} fontSize="8" fill="var(--text-dim)">even pace</text>
@@ -77,7 +83,7 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
     <Card><CardContent data-testid="plan-card">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2">
         <span className="font-mono text-xs">{a.account}</span>
-        <span className="text-xs text-dim">{a.computers.join(', ')}</span>
+        <span className="text-xs text-dim">{a.computers.length ? a.computers.join(', ') : 'no computer signed in now'}</span>
       </div>
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
         <dt className="text-dim">7-day meter</dt>
@@ -93,6 +99,12 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
         {a.pace && (<>
           <dt className="text-dim">Pace</dt>
           <dd className="m-0 font-mono">{pct(a.pace.usedPct)} used, {pct(a.pace.weekGonePct)} of the week gone</dd>
+          {a.pace.perDay && (<>
+            <dt className="text-dim">Per day so far</dt>
+            <dd className="m-0 font-mono" data-testid="plan-pace-average">{pacePerDayWords(a.pace.perDay, a.pace.usedPct).average}</dd>
+            <dt className="text-dim">To use it all</dt>
+            <dd className="m-0 font-mono" data-testid="plan-pace-needed">{pacePerDayWords(a.pace.perDay, a.pace.usedPct).needed}</dd>
+          </>)}
         </>)}
         <dt className="text-dim">$ per 1%</dt>
         <dd className="m-0 font-mono" title={c ? `${c.samples} samples, ${c.from} to ${c.to}` : undefined}>
@@ -100,7 +112,7 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
             : <span className="text-dim">{a.calibrationNote ?? 'unknown'}</span>}
         </dd>
       </dl>
-      <div className="mt-2"><Sparkline points={a.spark} resetsAt={a.resetsAt} burnPerDay={a.burnPerDay} /></div>
+      <div className="mt-2"><Sparkline points={a.spark} resetsAt={a.resetsAt} burnPerDay={a.burnPerDay} switches={a.switches} /></div>
     </CardContent></Card>
   )
 }

@@ -7,9 +7,11 @@ import { dirname, join } from 'node:path'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { maskAccount } from '../lib/ai-setup/accounts.ts'
 import { planLimits, type PlanLimitsResult } from '../lib/claude/plan-limits.ts'
-import { recordSample } from '../lib/claude/plan-meter.ts'
+import { contradicts, lastRecorded, recordSample } from '../lib/claude/plan-meter.ts'
 
 const ACCOUNT_TTL_MS = 10 * 60_000
+/** A label that could not be told is asked for again sooner. */
+const UNKNOWN_TTL_MS = 60_000
 export const UNKNOWN_ACCOUNT = 'unknown account'
 
 interface RecordDeps {
@@ -23,15 +25,21 @@ interface RecordDeps {
 
 async function signedInEmail(): Promise<string | null> {
   const { ClaudeLogin } = await import('./claude-login.ts')
-  return (await new ClaudeLogin().status(true)).account ?? null
+  const viaServer = (await new ClaudeLogin().status(true)).account
+  if (viaServer) return viaServer
+  // A computer with no agents' tmux server (a worker) or one whose server environment differs from the tick's
+  // may not find the login that way: ask once more with this process's own environment and PATH.
+  const own = await new ClaudeLogin({ botsEnv: async () => process.env as Record<string, string>, path: async () => process.env.PATH ?? '' }).status(true)
+  return own.account ?? null
 }
 
 /** The masked label of this computer's Claude account, cached. */
-export async function accountLabel(home: string, email: () => Promise<string | null>, now: number): Promise<string> {
+export async function accountLabel(home: string, email: () => Promise<string | null>, now: number, fresh = false): Promise<string> {
   const file = join(home, 'cache', 'plan-account.json')
   try {
     const c = JSON.parse(readFileSync(file, 'utf8')) as { label?: unknown; at?: unknown }
-    if (typeof c.label === 'string' && typeof c.at === 'number' && now - c.at < ACCOUNT_TTL_MS && now >= c.at) return c.label
+    const ttl = c.label === UNKNOWN_ACCOUNT ? UNKNOWN_TTL_MS : ACCOUNT_TTL_MS
+    if (!fresh && typeof c.label === 'string' && typeof c.at === 'number' && now - c.at < ttl && now >= c.at) return c.label
   } catch { /* no cache */ }
   const addr = await email().catch(() => null)
   const label = addr ? maskAccount(addr) : UNKNOWN_ACCOUNT
@@ -48,11 +56,18 @@ export async function recordPlanMeter(d: RecordDeps): Promise<boolean> {
     const now = (d.now ?? Date.now)()
     const r = await (d.limits ?? (() => planLimits({ home: d.home })))()
     if (!r.ok || r.stale) return false
-    const account = await accountLabel(d.home, d.email ?? signedInEmail, now)
-    return recordSample(d.home, {
-      at: r.fetchedAt, account, computer: await d.computer(),
+    const email = d.email ?? signedInEmail
+    const computer = await d.computer()
+    const make = (account: string) => ({
+      at: r.fetchedAt, account, computer,
       fiveHourPct: r.fiveHour.pct, sevenDayPct: r.sevenDay.pct, sevenDayResetsAt: r.sevenDay.resetsAt,
-    }, now)
+    })
+    let sample = make(await accountLabel(d.home, email, now))
+    // The label is cached for ten minutes, but a login switch can come in that time and the meter above
+    // is the new account's. A meter whose window cannot be the labelled account's means the cache is out of
+    // date: ask who is signed in now, and file the sample under that.
+    if (contradicts(lastRecorded(d.home, sample.account, computer), sample)) sample = make(await accountLabel(d.home, email, now, true))
+    return recordSample(d.home, sample, now)
   } catch {
     return false
   }
