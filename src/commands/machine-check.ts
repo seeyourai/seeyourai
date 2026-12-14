@@ -36,10 +36,11 @@ import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { checkText } from '../lib/channels/channels-check.ts'
 import { readChannelsCheck, readComputerDelivery } from './channels-check.ts'
 import { describeRegistry, readRecord, readRegistryConfig, readShare } from '../lib/system/registry-checkin.ts'
+import { sandboxStateLine, type SandboxState } from '../lib/jobs/job-sandbox-apparmor.ts'
 import { parseTelegramBase, telegramUpstreamNote, type TelegramBase } from './telegram-upstream-check.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'cli' | 'memory-inbox'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'job-sandbox' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'cli' | 'memory-inbox'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -83,6 +84,8 @@ export interface MachineDeps {
   servicesUp?: () => Promise<boolean>
   /** Only these checks (`seeyourai daemon status` asks for the dashboard's alone). Default: all. */
   only?: MachineCheck['id'][]
+  /** The worker's job sandbox on Linux (detectJobSandbox). Not asked unless given; a row appears only when there is something to say. */
+  jobSandbox?: () => Promise<SandboxState>
   /** The Telegram channel's upstream base. Default: read from channels/telegram/UPSTREAM.md. */
   telegramBase?: () => Promise<TelegramBase | null>
 }
@@ -325,6 +328,10 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   add('cron', 'Every-minute tick', true, cron)
   add('daemon', 'Dashboard service', true, daemon)
   if (wanted('linger') && (d.platform ?? process.platform) === 'linux' && (await servicesUp())) add('linger', 'Services after logout', false, linger)
+  if (wanted('job-sandbox') && d.jobSandbox && (d.platform ?? process.platform) === 'linux') {
+    const line = sandboxStateLine(await d.jobSandbox().catch(() => 'not-needed' as SandboxState))
+    if (line) add('job-sandbox', 'Job sandbox', false, () => ({ state: line.level, detail: line.text, ...(line.fix ? { fix: { text: "Install seeyourai's exception (asks for your password). It lets programs run by the worker's account create user namespaces (as on Ubuntu before 23.10 and most other Linux systems); other accounts keep Ubuntu's restriction. Running the worker as its own account narrows this further:", command: line.fix } } : {}) }))
+  }
   const old = mac || !wanted('units') ? [] : oldUnits()
   if (old.length) {
     add('units', 'Service files', false, () => ({

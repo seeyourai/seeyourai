@@ -1,5 +1,6 @@
 // `seeyourai setup`, `doctor` and `speech`: getting this machine ready for bots.
 
+import { detectJobSandbox } from '../lib/jobs/job-sandbox-apparmor.ts'
 import { parseArgs } from '../lib/core/args.ts'
 import { botPath } from '../lib/bot/config.ts'
 import { hasSession, serverPath } from '../lib/system/tmux.ts'
@@ -111,7 +112,7 @@ const doctor: Command = {
   help: ['  seeyourai doctor [--json]            [whole computer] is this machine ready for agents? a fix for each thing that is not (exit 1)'],
   async run(args) {
     const { bools } = parseArgs(args, { boolFlags: ['json'] })
-    const checks = await machineChecks({ seeyouraiHome: SEEYOURAI_HOME, port: DAEMON_PORT, shell: true, askDaemon: () => daemonMachine(DAEMON_PORT, SEEYOURAI_HOME) })
+    const checks = await machineChecks({ seeyouraiHome: SEEYOURAI_HOME, port: DAEMON_PORT, shell: true, askDaemon: () => daemonMachine(DAEMON_PORT, SEEYOURAI_HOME), jobSandbox: async () => (await detectJobSandbox()).state })
     process.stdout.write((bools.json ? JSON.stringify({ ok: machineOk(checks), checks }, null, 2) : formatChecks(checks)) + '\n')
     if (!machineOk(checks)) process.exitCode = 1
   },

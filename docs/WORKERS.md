@@ -89,6 +89,62 @@ the agent reads it.
   `sudo apt install bubblewrap socat`. Without them a job, and the worker's self-check, fails at the
   start with "Claude Code's sandbox needs socat on Linux: install it (for example: sudo apt install socat)"
   and doesn't run unsandboxed.
+- On Ubuntu (24.04 and later, including 26.04), AppArmor blocks a part of Claude Code's sandbox. See
+  [Linux: Ubuntu's user-namespace restriction](#linux-ubuntus-user-namespace-restriction) below.
+
+## Linux: Ubuntu's user-namespace restriction
+
+On Ubuntu, `kernel.apparmor_restrict_unprivileged_userns` is `1` by default. `bwrap` still starts, but
+nothing it starts may create the nested user namespace that Claude Code's Bash sandbox needs, so every
+Bash command in a job fails before it runs. seeyourai detects this by running a real probe of the system's
+`bwrap`, with no root needed: at `seeyourai worker join`, at `seeyourai worker start`, and in
+`seeyourai doctor` (a "Job sandbox" row, shown only when there is something to say). Where the system's
+`bwrap` works (other distributions, or Ubuntu with the restriction off), nothing is asked and nothing
+changes.
+
+When it is needed, run once on the worker, at a terminal:
+
+```
+seeyourai worker sandbox install
+```
+
+Run it as the worker account, not with `sudo` (it refuses as root, and asks for your password itself). If the
+account's primary group has other members, it names how many and stops, because they could run the copy too;
+give the worker its own account and group, or add `--allow-shared-group` if you accept that.
+
+It prints the exact script it will run as root, then runs it with `sudo` (which asks for your password).
+Without a terminal it only prints the script and the command; it never runs `sudo` unasked, and an agent
+can't run it. The script is safe to run again. It changes only these places:
+
+| Path | What |
+|---|---|
+| `/usr/local/libexec/seeyourai/bwrap` | a copy of `/usr/bin/bwrap`, owned by root, runnable by root and by the worker account's primary group |
+| `/usr/local/libexec/seeyourai/refresh-bwrap` | the script that re-copies it |
+| `/etc/apparmor.d/seeyourai-bwrap` | an AppArmor profile for that one path that allows user namespaces |
+| `/etc/apt/apt.conf.d/80seeyourai-bwrap` | an apt hook that runs `refresh-bwrap` after package changes |
+
+Ubuntu's own profile for `/usr/bin/bwrap` and the machine-wide setting are left as they are.
+
+Who this affects, plainly: this lets programs run by the worker account create user namespaces (as on
+Ubuntu before 23.10 and most other Linux systems); other accounts keep Ubuntu's restriction. Running the
+worker as its own account narrows this further. The copy can be run by its full path by any process of
+that account and its primary group: an agent's Bash, an npm postinstall, any session of that account, not
+only jobs. Putting its folder first on a job's PATH only decides what Claude Code picks by default; it is
+not a fence. Inside a job, Claude Code's own sandbox still applies (read-only disk except its folder, the
+deny-read list, the network allow list).
+
+Before each Claude Code job the worker checks that the copy exists, is owned by root, can't be written by
+group or others, is identical to `/usr/bin/bwrap`, and passes the probe. If not, the job is refused at the
+start, before any model call, and never runs unsandboxed:
+
+- not installed: "Claude Code's sandbox can't start here: Ubuntu's AppArmor blocks its nested user
+  namespace. Run once on this computer: `seeyourai worker sandbox install` (asks for your password)."
+- out of date (bubblewrap was updated without apt): "seeyourai's copy of bwrap differs from
+  /usr/bin/bwrap … Run: `seeyourai worker sandbox install`."
+
+To remove it: `seeyourai worker sandbox uninstall` (the same way: prints the script, runs it with `sudo` at
+a terminal). `seeyourai worker leave` says when it is still installed. The reasoning and the options
+that were rejected are in `docs/design/linux-worker-sandbox-apparmor.md`.
 
 ## Enrol a worker
 

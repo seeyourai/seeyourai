@@ -23,6 +23,9 @@ import { SESSION_COOKIE } from './auth-routes.ts'
 import { ago, workerLines } from '../lib/jobs/worker-list.ts'
 import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
 import type { WorkerServiceStatus } from './job-routes.ts'
+import { runSandboxCli } from './worker-sandbox-cli.ts'
+import { sandboxStateLine, UNINSTALL_COMMAND, SANDBOX_PROFILE, type SandboxState } from '../lib/jobs/job-sandbox-apparmor.ts'
+import { existsSync } from 'node:fs'
 import { hasLegacyPrimary, isWorkerPaused, LEGACY_PRIMARY_NOTE, joinPrimary, joinPrimaryWithCode, leavePrimary, loadPrimary, runWorker, setWorkerPaused, type RunDeps } from './worker-agent.ts'
 
 export interface WorkerServiceBridge {
@@ -45,6 +48,10 @@ export interface WorkerCliDeps {
   owner?: (port: number, home: string) => Promise<DaemonOwner>
   env?: NodeJS.ProcessEnv
   terminal?: { isTTY: boolean; ask: (question: string) => Promise<string> }
+  /** The job sandbox state on this computer (join and start say what to do about it). Not asked when not given. */
+  sandboxState?: () => Promise<SandboxState>
+  /** `sandbox install|uninstall`: for tests (a fake root script runner and detection). */
+  sandbox?: Partial<Omit<Parameters<typeof runSandboxCli>[1], 'write' | 'isTTY'>>
   /** Owner check for creating an invite. */
   /** `action` is the sheet's phrase: it names the worker. */
   ownerCheck?: (action: string) => Promise<string | null>
@@ -56,7 +63,7 @@ export interface WorkerCliDeps {
   peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
 }
 
-const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | slots <worker> [1-10] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave\n"
+const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | slots <worker> [1-10] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave | sandbox install|uninstall\n"
 
 function fmtBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
@@ -158,11 +165,18 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'slots' && rest.length > 1) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
+  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'slots' && rest.length > 1) || (verb === 'sandbox' && (rest[0] === 'install' || rest[0] === 'uninstall')) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
+  /** One or two lines about the job sandbox when it needs the owner. */
+  const sandboxNote = async (): Promise<string> => {
+    const line = d.sandboxState ? sandboxStateLine(await d.sandboxState().catch(() => 'not-needed' as SandboxState)) : null
+    return line && line.level !== 'ok' ? `${line.text}${line.fix ? ` Fix: ${line.fix}` : ''}\n` : ''
+  }
   switch (verb) {
+    case 'sandbox':
+      return await runSandboxCli(rest, { write: d.write, isTTY: d.terminal?.isTTY === true, ...(d.sandbox ?? {}) })
     case 'invite': {
       const ai = rest.indexOf('--address')
       const address = ai >= 0 ? rest[ai + 1] : undefined
@@ -462,6 +476,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         if (s.ok) d.write('Worker service started (taking jobs in the background).\n')
         else d.write(`Warning: ${s.error}\n`)
       }
+      d.write(await sandboxNote())
       return 0
     }
     case 'status': {
@@ -506,12 +521,14 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         if (!s.ok) { d.write(`seeyourai: ${s.error}\n`); return 1 }
       }
       d.write(`Started worker '${primary.name}' (taking jobs from ${primary.url}).\n`)
+      d.write(await sandboxNote())
       return 0
     }
     case 'leave': {
       const left = await leavePrimary(d.home)
       await d.service?.stop()
       d.write(left ? 'Left. This computer takes no more jobs (on the primary, also run: seeyourai worker revoke <name>).\n' : 'This computer has not joined a primary.\n')
+      if (existsSync(SANDBOX_PROFILE)) d.write(`The job sandbox exception is still installed (it needs root to remove). To remove it: ${UNINSTALL_COMMAND}\n`)
       return 0
     }
     case 'run': {
