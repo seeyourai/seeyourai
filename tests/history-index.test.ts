@@ -243,7 +243,7 @@ describe('rebuild and check', () => {
     const seen: string[] = []
     const r = await index.rebuild(files, f => seen.push(f))
     expect(seen[0]).toBe(join(archive, '2026-10.jsonl'))
-    expect(r).toEqual({ sources: 3, messages: 30 + 12 + 5 })
+    expect(r).toEqual({ sources: 3, indexed: 3, failed: [], messages: 30 + 12 + 5 })
 
     const ok = await index.check(files)
     expect(ok.problems).toEqual([])
@@ -423,5 +423,20 @@ describe('a line over the limit', () => {
       expect(ids).toEqual([mid(0), mid(1), mid(2), mid(3)])
       expect(done).toBe(statSync(file).size)
     }
+  })
+})
+
+describe('a rebuild that fails in part says so', () => {
+  test('a file that cannot be read is counted as failed, the others as indexed', async () => {
+    const home = newHome()
+    const ok = fixture(home, 't1', 5)
+    const gone = join(home, 'channels', BOT, 'web', 'threads', 'gone.jsonl')
+    const index = new HistoryIndex(home, { throttleMs: 0 })
+    const r = await index.rebuild([ok, gone])
+    index.close()
+    expect(r.sources).toBe(2)
+    expect(r.indexed).toBe(1)
+    expect(r.failed).toEqual([gone])
+    expect(r.messages).toBe(5)
   })
 })

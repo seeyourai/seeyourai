@@ -186,6 +186,8 @@ export class HistoryIndex {
   private db: Database | null = null
   private retryAt = 0
   private readonly running = new Map<string, Promise<void>>()
+  /** Files whose last catch-up did not finish (rebuild reports them). */
+  private readonly failed = new Set<string>()
   private readonly lastLook = new Map<string, number>()
   private readonly fs: TranscriptFs
   private readonly throttleMs: number
@@ -334,16 +336,17 @@ export class HistoryIndex {
   catchUp(file: string): Promise<void> {
     const prev = this.running.get(file)
     if (prev) return prev
-    const run = this.catchUpNow(file).catch(() => { this.closeDb() }).finally(() => { if (this.running.get(file) === run) this.running.delete(file) })
+    const run = this.catchUpNow(file).catch(() => { this.failed.add(file); this.closeDb() }).finally(() => { if (this.running.get(file) === run) this.running.delete(file) })
     this.running.set(file, run)
     return run
   }
 
   private async catchUpNow(file: string): Promise<void> {
+    this.failed.delete(file)
     const db = this.open()
-    if (!db) return
+    if (!db) { this.failed.add(file); return }
     let st
-    try { st = await this.fs.stat(file) } catch { this.drop(db, file); return }
+    try { st = await this.fs.stat(file) } catch { this.drop(db, file); this.failed.add(file); return }
     let row = this.row(db, file)
     if (row && !(await this.looksSame(file, row, st))) { this.drop(db, file); row = null }
     const from = row?.indexed_to ?? 0
@@ -381,7 +384,8 @@ export class HistoryIndex {
       if (p.kind === 'message') msgs.push({ id: p.id, ts: p.ts, direction: p.direction, off, len: bytes.length })
       else chs.push({ off, target: p.target, kind: p.kind, rec: p.kind === 'edit' ? null : JSON.stringify(p.rec) })
     }, flush, this.chunk, this.maxLine)
-    if (!aborted) this.updateThread(db, info)
+    if (aborted) this.failed.add(file)
+    else this.updateThread(db, info)
   }
 
   /** The thread's row: messages shown (a person's deleted one is not), first and last time. Title stays empty: it depends on edits. */
@@ -401,11 +405,11 @@ export class HistoryIndex {
 
   /**
    * Empty the database and index `files` (archives first: they never change) from scratch. Returns
-   * what was indexed. The tables are cleared inside one transaction on the same file, never
+   * what was indexed and which files failed (one that could not be read or written in full). The tables are cleared inside one transaction on the same file, never
    * unlinked: a daemon that has the database open keeps reading the live file, and sees either the
    * old rows, no rows, or the rebuilt ones.
    */
-  async rebuild(files: string[], progress?: (file: string, done: number, total: number) => void): Promise<{ sources: number; messages: number }> {
+  async rebuild(files: string[], progress?: (file: string, done: number, total: number) => void): Promise<{ sources: number; indexed: number; failed: string[]; messages: number }> {
     this.retryAt = 0
     const db = this.open()
     if (!db) throw new Error(`the index database cannot be opened (${this.path})`)
@@ -415,12 +419,14 @@ export class HistoryIndex {
     })()
     const ordered = [...files.filter(f => describeSource(f).immutable), ...files.filter(f => !describeSource(f).immutable)]
     let i = 0
+    const failed: string[] = []
     for (const f of ordered) {
       await this.catchUp(f)
+      if (this.failed.has(f)) failed.push(f)
       progress?.(f, ++i, ordered.length)
     }
     const messages = (db.query('SELECT count(*) AS n FROM messages').get() as { n: number }).n
-    return { sources: ordered.length, messages }
+    return { sources: ordered.length, indexed: ordered.length - failed.length, failed, messages }
   }
 
   /**

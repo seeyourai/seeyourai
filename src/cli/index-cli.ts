@@ -49,7 +49,13 @@ async function cmdIndex(args: string[]): Promise<void> {
     if (verb === 'rebuild') {
       const files = threadSources(SEEYOURAI_HOME)
       const r = await ix.rebuild(files)
-      out(`Rebuilt ${indexPathOf(SEEYOURAI_HOME)}: ${r.sources} thread files, ${r.messages} messages.`)
+      if (!r.failed.length) {
+        out(`Rebuilt ${indexPathOf(SEEYOURAI_HOME)}: ${r.indexed} thread files, ${r.messages} messages.`)
+        return
+      }
+      out(`Rebuilt ${indexPathOf(SEEYOURAI_HOME)} only in part: ${r.indexed} of ${r.sources} thread files indexed, ${r.failed.length} failed, ${r.messages} messages.`)
+      for (const f of r.failed) out(`FAILED: ${f}`)
+      process.exitCode = 1
       return
     }
     if (verb === 'check') {
