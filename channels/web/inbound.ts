@@ -370,7 +370,9 @@ export function threadHasMessage(io: Io, path: string, id: string): boolean | nu
 /** Does any line of the thread (the live file, then its archives) contain `needle` (a raw search, read backwards)? */
 export function threadHasText(io: Io, path: string, needle: string): boolean {
   const marker = Buffer.from(needle)
-  for (const file of [path, ...archivesOf(io, path).reverse()]) {
+  // The live file first; the archives are only listed when it does not have the text.
+  const files = function* (): Generator<string> { yield path; yield* archivesOf(io, path).reverse() }
+  for (const file of files()) {
     const st = io.stat(file)
     if (!st) continue
     let end = st.size

@@ -33,7 +33,7 @@ import { HTML_ATTACHMENT_HEADERS, isHtmlAttachment } from '../lib/channels/html-
 import { matchIndex, normalizeQuery, SEARCH_LIMIT, snippetOf, type SearchResult } from '../lib/channels/chat-search.ts'
 import { applyReceipts, foldReceiptLines, RECEIPTS_FILE, type ChatReceipt, type ReceiptStore } from '../lib/channels/chat-receipts.ts'
 import { threadReader, type ThreadReader } from '../lib/channels/thread-read.ts'
-import { listSegmentsSync, archiveFilesSync } from '../lib/core/segments.ts'
+import { listSegmentsSync, archiveDirOf } from '../lib/core/segments.ts'
 import { appendWhole, History, historyRoot, readWebStore, secretsFor } from '../lib/bot/history.ts'
 
 export interface ChatMessage {
@@ -282,6 +282,8 @@ export async function readThreadPage(
   return { ...page, messages: applyReceipts([...msgs, extra], store).slice(0, msgs.length) }
 }
 
+const isDir = (p: string): boolean => { try { return statSync(p).isDirectory() } catch { return false } }
+
 /** Where readThreadTail starts looking: the end of the file, doubling until what it wants is in it. */
 const PAGE_START_BYTES = 64 * 1024
 
@@ -295,7 +297,8 @@ export async function readThreadTail(
   home: string, bot: string, threadId: string, opts: { newest: number; anchors?: readonly string[] },
 ): Promise<ChatMessage[]> {
   const file = threadPath(home, bot, threadId)
-  if (archiveFilesSync(file).length) return readThreadTailSegmented(home, bot, threadId, opts)
+  // One stat, not a listing: a thread with an archive folder is read as segments (an empty folder reads the same as none).
+  if (isDir(archiveDirOf(file))) return readThreadTailSegmented(home, bot, threadId, opts)
   for (let bytes = PAGE_START_BYTES; ; bytes *= 2) {
     const t = readTail(file, bytes)
     if (!t) return []

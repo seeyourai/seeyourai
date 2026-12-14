@@ -201,10 +201,28 @@ export class ThreadReader {
     return this.cache.offsetOf(file) ?? 0
   }
 
+  private readonly listings = new Map<string, { mtimeMs: number; names: string[] }>()
+
+  /** The names in an archive folder: no listing in the reader's file system = no archives. Listed again only when the folder's mtime moved (a stat is cheaper than a listing). */
+  private async listCached(dir: string): Promise<string[]> {
+    const list = this.fs.list
+    if (!list) return []
+    let mtimeMs: number | null = null
+    try { mtimeMs = (await this.fs.stat(dir)).mtimeMs } catch { /* a folder that cannot be statted is listed every time */ }
+    const hit = mtimeMs === null ? undefined : this.listings.get(dir)
+    if (hit && hit.mtimeMs === mtimeMs) return hit.names
+    const names = await list(dir)
+    if (mtimeMs !== null) {
+      if (this.listings.size >= 256) this.listings.clear()
+      this.listings.set(dir, { mtimeMs, names })
+    }
+    return names
+  }
+
   /** The segment files of a thread that exist now: archives in name order, then the live file when it is there. Empty when there is nothing. */
   private async existing(file: string): Promise<string[]> {
     const out: string[] = []
-    for (const f of await listSegments(file, this.fs.list)) {
+    for (const f of await listSegments(file, dir => this.listCached(dir))) {
       try { await this.fs.stat(f); out.push(f) } catch { /* the live file may not exist yet */ }
     }
     return out
@@ -708,9 +726,10 @@ export class ThreadReader {
     const oldestId = (oldest.rec as { id?: unknown }).id
     // Older messages exist when the oldest shown is not the first live one of its segment, or an earlier segment has one.
     let hasMore = this.firstLive(v, oldest.seg) < oldest.off
+    // An earlier archive is not folded for this: its meta says it has messages, or (no meta) it is not empty.
     for (let j = oldest.seg - 1; j >= 0 && !hasMore; j--) {
-      await v.from(j)
-      hasMore = this.firstLive(v, j) !== Infinity
+      const meta = j < v.last ? await this.readMeta(v.files[j]!) : null
+      hasMore = meta ? meta.messages > 0 : (await v.size(j)) > 0
     }
     return {
       messages,
