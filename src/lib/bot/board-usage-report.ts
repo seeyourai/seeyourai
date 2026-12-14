@@ -7,13 +7,14 @@ import { canonicalId } from './board-model.ts'
 import { boardDir } from './board-spaces.ts'
 import { mayUse } from './board-access.ts'
 import { cardUsage, placesOf, withJobRecords, sessionIdOf, readUsageLines, type CardUsage, type PlaceUsage, type UsageLine, type UsageTokens } from './board-usage.ts'
+import { KIND_LABELS, kindOfLabels, WORK_KINDS } from './work-kind.ts'
 import { whereLabel, whereOf, type UsageWhere } from './usage-where.ts'
 import { recordTurnUsage, type RecordTurnsOpts } from './board-usage-turns.ts'
 import type { BotDirRef } from './board-all.ts'
 import type { Job } from '../jobs/job-store.ts'
 
-export type UsageBy = 'agent' | 'label' | 'model' | 'where' | 'session'
-export const USAGE_BYS: readonly UsageBy[] = ['agent', 'label', 'model', 'where', 'session']
+export type UsageBy = 'agent' | 'label' | 'kind' | 'model' | 'where' | 'session'
+export const USAGE_BYS: readonly UsageBy[] = ['agent', 'label', 'kind', 'model', 'where', 'session']
 /** An outlier needs a group of at least this many costed cards ... */
 export const OUTLIER_MIN_CARDS = 10
 /** ... and a cost over this many dollars. */
@@ -41,6 +42,11 @@ export interface SessionUsage {
   /** Cost on no single card: shown plainly as "not on one card". */
   offCardUsd: number
 }
+/** Who spent it, inside one kind of work. */
+export interface KindSplit { main: number; subagents: number; clones: number; jobs: number }
+/** One kind of work (or `unlabeled`: on a card with no kind; `no-card`: on no card and no kind), with what it cost. */
+export interface KindUsage { kind: string; label: string; costUsd: number; share: number; lines: number; split: KindSplit }
+export const NO_CARD = 'no-card'
 export interface UsageReport {
   since: string | null
   by: UsageBy
@@ -52,6 +58,8 @@ export interface UsageReport {
   agents: AgentPlaces[]
   /** With `by: 'session'`: one entry per session, dearest first (empty otherwise). */
   sessions: SessionUsage[]
+  /** With `by: 'kind'`: one row per kind of work with its cost, share and who spent it, the kinds in their fixed order then unlabeled and no-card (empty otherwise). Every costed line counts exactly once. */
+  kinds: KindUsage[]
 }
 
 /** The p-th percentile (0..1) of numbers, by linear interpolation between the closest ranks. */
@@ -151,6 +159,31 @@ export function sessionUsages(lines: readonly UsageLine[], host?: string): Sessi
   return out.sort((a, b) => (b.costUsd ?? -1) - (a.costUsd ?? -1) || a.id.localeCompare(b.id))
 }
 
+/**
+ * Every costed line counted once under one kind: the line's own (stored at the time of the work), else its card's kind,
+ * else `unlabeled` (a card with no kind) or `no-card`. Never a guess. Pure.
+ */
+export function kindUsages(lines: readonly UsageLine[], labelsOf: (card: string) => readonly string[]): KindUsage[] {
+  const by = new Map<string, { cost: number; lines: number; split: KindSplit }>()
+  let total = 0
+  for (const l of lines) {
+    if (l.costUsd === null) continue
+    const kind = l.work ?? (l.card ? kindOfLabels(labelsOf(l.card)) : null) ?? (l.card ? UNLABELED : NO_CARD)
+    const r = by.get(kind) ?? { cost: 0, lines: 0, split: { main: 0, subagents: 0, clones: 0, jobs: 0 } }
+    const who: keyof KindSplit = l.kind === 'job' ? (l.source === 'clone' ? 'clones' : 'jobs') : l.source === 'subagent' ? 'subagents' : l.source === 'clone' || l.where?.kind === 'clone' ? 'clones' : 'main'
+    r.cost += l.costUsd
+    r.lines++
+    r.split[who] += l.costUsd
+    total += l.costUsd
+    by.set(kind, r)
+  }
+  const order = [...WORK_KINDS as readonly string[], UNLABELED, NO_CARD]
+  return [...by].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([kind, r]) => ({
+    kind, label: kind === UNLABELED ? 'Unlabeled' : kind === NO_CARD ? 'On no card' : KIND_LABELS[kind as keyof typeof KIND_LABELS], costUsd: round(r.cost), share: total ? round(r.cost / total) : 0, lines: r.lines,
+    split: { main: round(r.split.main), subagents: round(r.split.subagents), clones: round(r.split.clones), jobs: round(r.split.jobs) },
+  })).sort((a, b) => b.costUsd - a.costUsd || order.indexOf(a.kind) - order.indexOf(b.kind))
+}
+
 /** Pure. `labelsOf(card)` is the card's labels (none known: unlabeled); a card with several labels counts once under each. */
 export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) => readonly string[], o: { by?: UsageBy; since?: string; now: number; host?: string }): UsageReport {
   const by = o.by ?? 'label'
@@ -184,7 +217,7 @@ export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) 
   for (const r of cardRows) for (const lb of labelsFor(r.key)) labelGroups.set(lb, [...(labelGroups.get(lb) ?? []), r])
 
   let groups: UsageGroup[]
-  if (by === 'where' || by === 'session') groups = []
+  if (by === 'where' || by === 'session' || by === 'kind') groups = []
   else if (by === 'label') groups = [...labelGroups].map(([k, rs]) => groupOf(k, rs))
   else {
     // A card is counted once per agent (or model) that spent on it, with that agent's (or model's) share.
@@ -217,7 +250,7 @@ export function buildReport(all: readonly UsageLine[], labelsOf: (card: string) 
     }
   }
   outliers.sort((a, b) => b.costUsd - a.costUsd || a.id.localeCompare(b.id))
-  return { since: o.since ?? null, by, unattributed, groups, outliers, agents: by === 'where' ? agentPlaces(lines, o.host) : [], sessions: by === 'session' ? sessionUsages(lines, o.host) : [] }
+  return { since: o.since ?? null, by, unattributed, groups, outliers, agents: by === 'where' ? agentPlaces(lines, o.host) : [], sessions: by === 'session' ? sessionUsages(lines, o.host) : [], kinds: by === 'kind' ? kindUsages(lines, labelsOf) : [] }
 }
 
 export interface ReportScope {
@@ -276,7 +309,7 @@ export async function gatherReport(o: GatherOpts, boardAgents: (ref: BotDirRef) 
     for (const t of b.tasks) labels.set(canon(t.id).toLowerCase(), t.labels)
   }
   let shown = lines
-  if (o.jobs && (o.by === 'where' || o.by === 'session')) {
+  if (o.jobs && (o.by === 'where' || o.by === 'session' || o.by === 'kind')) {
     const filled = withJobRecords(lines, await o.jobs().catch(() => [] as Job[]))
     const me = o.asAgent && !o.steward ? o.asAgent.replace(/^@/, '').toLowerCase() : null
     // An agent that is not a steward sees only its own clones among the records added.

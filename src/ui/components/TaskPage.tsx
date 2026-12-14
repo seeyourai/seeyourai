@@ -24,6 +24,7 @@ import { isRemoteBot } from '../chat-timeline.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { assigneeChoices, assigneeWords, criteriaProgress, labelsText, saveChange, statusTone, waitingOnYou } from '../task-page.ts'
 import { Badge } from '@/components/ui/badge'
+import { KIND_LABELS, kindOfLabels, WORK_KINDS, withKind } from '../../lib/bot/work-kind.ts'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -47,7 +48,7 @@ import { RunsList } from './RunsList.tsx'
 import { RunNowBox } from './RunNowBox.tsx'
 
 /** Which property's choices are open: one at a time. */
-type Open = 'status' | 'priority' | 'assignee' | 'labels' | null
+type Open = 'status' | 'priority' | 'kind' | 'assignee' | 'labels' | null
 
 export function TaskPage({ bot, id }: { bot: string; id: string }) {
   const readOnly = isRemoteBot(bot)
@@ -183,6 +184,15 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
                 <PropertyChoices label="Priority">
                   {PRIORITIES.map(p => (
                     <PropertyOption key={p} on={p === priorityOf(task.priority)} onPick={() => (p === priorityOf(task.priority) ? setOpen(null) : pick({ action: 'edit', id: task.id, priority: p }))}>{p[0]!.toUpperCase() + p.slice(1)}</PropertyOption>
+                  ))}
+                </PropertyChoices>
+              )}
+            </Property>
+            <Property label="Kind" value={kindOfLabels(task.labels) ? <Badge variant="dashed">{KIND_LABELS[kindOfLabels(task.labels)!]}</Badge> : <span className="text-muted-foreground">None</span>} open={open === 'kind'} onToggle={toggler('kind')}>
+              {!readOnly && (
+                <PropertyChoices label="Kind of work">
+                  {WORK_KINDS.map(k => (
+                    <PropertyOption key={k} on={k === kindOfLabels(task.labels)} onPick={() => (k === kindOfLabels(task.labels) ? setOpen(null) : pick({ action: 'edit', id: task.id, labels: withKind(task.labels, k) }))}>{KIND_LABELS[k]}</PropertyOption>
                   ))}
                 </PropertyChoices>
               )}

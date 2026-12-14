@@ -8,6 +8,7 @@
 
 import { breakTotal, costParts } from '../claude/pricing.ts'
 import { billingOfRunner, cleanTokens } from './job-runner.ts'
+import type { WorkKind } from '../bot/work-kind.ts'
 import { cleanDiffStat, type DiffStat } from './diff-stat.ts'
 import { endsWithQuestion, PACKAGE_TTL_MS, runnerOf, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobPackage, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
@@ -174,6 +175,8 @@ export interface Job {
   /** The bot that asked, if a bot did. */
   askedBy?: string
   card?: JobCard
+  /** The kind of work (lib/bot/work-kind.ts): the card's kind, or --kind. Stored when the job is made. */
+  workKind?: WorkKind
   /** Told once at the end, by the harness (job-notice.ts). Absent = this job is not told about. */
   notice?: JobNotice
   /** The queue run that started it (lib/jobs/work-queue.ts): its end is told in that run's one summary, not alone. */
@@ -245,6 +248,8 @@ export interface JobClone {
   questions: { id: string; text: string; at: number; answer?: string }[]
   /** Its card on the agent's own board (the clone's notes; not a job card, so the job service never writes on it). */
   card?: { id: string; bot: string }
+  /** The kind of work (lib/bot/work-kind.ts), from the card or --kind. */
+  workKind?: WorkKind
 }
 
 export type JobDials = { interactive: boolean; lifetime: 'task' | 'open'; trust: 'sandboxed' | 'brain' }
@@ -287,6 +292,7 @@ export function newJob(
     queueTimeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
+    workKind?: WorkKind
     runner?: JobRunner
     billing?: JobBilling
     maxBudgetUsd?: number
@@ -336,6 +342,7 @@ export function newJob(
     ...(o.instance ? { lifetime: 'open' as const, instance: o.instance } : {}),
     ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false }, notice: { state: o.queue ? ('skipped' as const) : ('due' as const) } } : {}),
     ...(o.queue ? { queue: o.queue } : {}),
+    ...(o.workKind ? { workKind: o.workKind } : {}),
   }
 }
 

@@ -42,6 +42,7 @@ import { agentAllowsJobsFrom, findJobApiKey } from '../lib/jobs/job-key.ts'
 import { cardRunner, chooseRunner, isRunnerChoice, jobLimits, RUNNER_CHOICES, type RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { changeBoard, loadBoard, resolveCardId } from '../lib/bot/board.ts'
 import { HUMAN, isDone, isHuman } from '../lib/bot/board-model.ts'
+import { kindOfLabels, normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts'
 import { cardBrief } from '../lib/jobs/job-card.ts'
 import { cardTier, cardWorker, inProgressLane } from '../lib/jobs/card-where.ts'
 import { relatedCardsOf } from '../lib/jobs/package-cards.ts'
@@ -988,6 +989,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed,
   const label = typeof b.outside === 'string' && /^[a-z0-9-]{1,32}$/.test(b.outside) ? b.outside : undefined
   if (b.outside !== undefined && !label) return no('outside must be a short channel label (lowercase letters, digits, dashes), for example mail', 400)
   const outside = outsideOf(ctx, !!grant, label)
+  if (b.kind !== undefined && !(typeof b.kind === 'string' && normalizeKind(b.kind))) return no(`kind must be one of ${WORK_KINDS.join(', ')}`, 400)
   let prompt = extra
   let card: { bot: string; id: string } | undefined
   let cardTask: BoardTask | undefined
@@ -1324,6 +1326,8 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     ...(clone ? { startedByClone: clone.id, ...(clone.job ? { parent: clone.job } : {}) } : {}),
     ...(outside ? { outside } : {}),
     ...(card ? { card } : {}),
+    // The kind of work, kept on the job: what was asked (--kind), else the card's own, else none.
+    ...((normalizeKind(typeof b.kind === 'string' ? b.kind : null) ?? kindOfLabels(cardTask?.labels)) ? { workKind: (normalizeKind(typeof b.kind === 'string' ? b.kind : null) ?? kindOfLabels(cardTask?.labels))! } : {}),
     ...(grant ? { queue: grant.queue } : {}),
     // The card is In Progress while its job is open: moved inside the jobs chain, right after the job is saved, so the
     // board says so before anything can end the job.

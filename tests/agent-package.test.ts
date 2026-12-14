@@ -677,6 +677,29 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     expect(sha256(Buffer.from(await ok.arrayBuffer()))).toBe(again.job.package!.sha256)
   })
 
+  test('a job keeps the kind of work: the card\'s own, or --kind, or none; an unknown kind is refused', async () => {
+    const t = await setup()
+    const owner = { access: 'full', via: 'session', signIn: true } as const
+    const post = async (b: object) => {
+      const req = new Request('http://x/api/jobs', { method: 'POST', body: JSON.stringify(b), headers: { 'content-type': 'application/json' } })
+      const res = (await jobRoutes(req, new URL(req.url), owner, { seeyouraiHome: t.home, jobs: t.jobs, identify: async () => null, now: () => t.now }))!
+      return { status: res.status, body: (await res.json()) as Record<string, any> }
+    }
+    await changeBoard(t.agent.dir, { action: 'edit', id: t.cardId, labels: ['usage', 'bugfix'] }, new Date())
+    const inherits = await post({ on: LOCAL_WORKER, prompt: 'hi', bot: 'helperbot', card: t.cardId })
+    expect(inherits.status).toBe(201)
+    expect((await t.jobs.get(inherits.body.job.id))!.workKind).toBe('bug')
+    await changeBoard(t.agent.dir, { action: 'add', title: 'Second card' }, new Date())
+    const second = (await loadBoard(t.agent.dir, 'helperbot')).tasks.find(x => x.id !== t.cardId)!.id
+    const differs = await post({ on: LOCAL_WORKER, prompt: 'hi', bot: 'helperbot', card: second, kind: 'Reviews' })
+    expect((await t.jobs.get(differs.body.job.id))!.workKind).toBe('review')
+    const bare = await post({ on: LOCAL_WORKER, prompt: 'hi', kind: 'docs' })
+    expect((await t.jobs.get(bare.body.job.id))!.workKind).toBe('docs')
+    expect((await post({ on: LOCAL_WORKER, prompt: 'hi', kind: 'shiny' })).status).toBe(400)
+    const none = await post({ on: LOCAL_WORKER, prompt: 'hi' })
+    expect((await t.jobs.get(none.body.job.id))!.workKind).toBeUndefined()
+  })
+
   test('through the route: a bot gets a package, --memory is checked, a repo job gets it too, a secret is 422, the preview lists', async () => {
     const t = await setup()
     const owner = { access: 'full', via: 'session', signIn: true } as const

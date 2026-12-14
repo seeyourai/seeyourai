@@ -976,7 +976,7 @@ import type { WindowReport } from '../lib/bot/usage-window.ts'
 
 export interface CardUsageReport {
   since: string | null
-  by: 'label' | 'agent' | 'model' | 'where' | 'session'
+  by: 'label' | 'agent' | 'kind' | 'model' | 'where' | 'session'
   unattributed: { costUsd: number; byAgent: Record<string, number>; bySource: Record<string, number>; tokensBySource: Record<string, number> }
   groups: CardUsageGroup[]
   outliers: { id: string; agent: string; label: string; costUsd: number; xMedian: number | null }[]
@@ -984,7 +984,10 @@ export interface CardUsageReport {
   agents?: CardUsageAgent[]
   /** With by=session: one entry per session, dearest first. */
   sessions?: CardUsageSession[]
+  /** With by=kind: one row per kind of work (unlabeled and no-card are rows of their own). */
+  kinds?: CardUsageKind[]
 }
+export interface CardUsageKind { kind: string; label: string; costUsd: number; share: number; lines: number; split: { main: number; subagents: number; clones: number; jobs: number } }
 export interface CardUsageSession {
   id: string; agent: string; where: CardUsagePlace['where']; label: string
   started: string | null; lastActive: string | null; slices: number; costUsd: number | null; totalTokens: number
@@ -1414,7 +1417,7 @@ export const api = {
   /** What jobs and clones cost, by computer and kind, with or without a card (GET /api/jobs/usage). */
   jobUsage: () => getJSON<JobUsageReport>('/api/jobs/usage'),
   /** What cards cost in LLM use, grouped by label, agent or model (GET /api/board/usage). */
-  boardUsage: (by: 'label' | 'agent' | 'model' | 'where' | 'session') => getJSON<CardUsageReport>(`/api/board/usage?by=${by}`),
+  boardUsage: (by: 'label' | 'agent' | 'kind' | 'model' | 'where' | 'session') => getJSON<CardUsageReport>(`/api/board/usage?by=${by}`),
   /** Which of this computer's bots notify the person (commands/notify-settings.ts); changing one needs the owner's own signed-in session. */
   notifySettings: () => getJSON<NotifySettings>('/api/notify/settings'),
   setNotifyMode: (bot: string, mode: NotifyMode) => postJSON<NotifySettings>('/api/notify/settings', { bot, mode }),

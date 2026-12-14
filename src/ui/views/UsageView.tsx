@@ -15,7 +15,7 @@ import { Panel, Stat } from '../components/basics.tsx'
 import { CostTimeline } from '../components/CostTimeline.tsx'
 import { Card, CardContent } from '@/components/ui/card'
 import { Bar } from '../components/Bar.tsx'
-import { CardUsageTables, JobUsageTables, SessionTables, WhereTables } from '../components/CardUsageTables.tsx'
+import { CardUsageTables, JobUsageTables, KindTables, SessionTables, WhereTables } from '../components/CardUsageTables.tsx'
 import { Section } from '../components/Section.tsx'
 import { WindowUsage } from '../components/WindowUsage.tsx'
 import { PlansSection } from '../components/PlansSection.tsx'
@@ -127,6 +127,12 @@ function SessionUsage() {
   return <Panel state={state} what="Reading usage by session">{r => <SessionTables report={r} />}</Panel>
 }
 
+/** What each kind of work cost. Its own read: a failure shows its own error. */
+function KindUsage() {
+  const state = usePoll(() => api.boardUsage('kind'), 60_000)
+  return <Panel state={state} what="Reading usage by kind of work">{r => <KindTables report={r} />}</Panel>
+}
+
 /** The plan meter per Claude account. Its own read: a failure shows its own error. */
 function Plans() {
   const state = usePoll(() => api.planMeter(), 60_000)
@@ -175,6 +181,10 @@ function SpendTab() {
 
           <Section title="By session" note="each agent session, clone and job, with the cards it worked on" className="mt-6">
             <SessionUsage />
+          </Section>
+
+          <Section title="By kind of work" note="what each kind of work cost, and who spent it; work with no kind or no card is shown as its own row" className="mt-6">
+            <KindUsage />
           </Section>
 
           <Section title="Cost per card" className="mt-6">

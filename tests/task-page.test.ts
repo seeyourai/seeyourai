@@ -119,8 +119,8 @@ describe('the page', () => {
   })
   test('every property is a button that opens its choices; closed, none are drawn', () => {
     const h = draw(task())
-    for (const p of ['status', 'priority', 'assignee', 'labels']) expect(h).toContain(`data-prop="${p}"`)
-    expect(h.match(/<button type="button" data-slot="property-toggle" class="[^"]*" aria-expanded="false"/g)).toHaveLength(4)
+    for (const p of ['status', 'priority', 'kind', 'assignee', 'labels']) expect(h).toContain(`data-prop="${p}"`)
+    expect(h.match(/<button type="button" data-slot="property-toggle" class="[^"]*" aria-expanded="false"/g)).toHaveLength(5)
     expect(h).not.toContain('role="listbox"')
   })
   test('created and updated dates are there', () => {

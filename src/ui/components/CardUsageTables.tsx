@@ -183,6 +183,32 @@ export function SessionTables({ report }: { report: CardUsageReport }) {
   )
 }
 
+/** Each kind of work with its cost and share, split into main session, sub-agents, clones and jobs. Unlabeled and no-card are rows of their own, never hidden. */
+export function KindTables({ report }: { report: CardUsageReport }) {
+  const kinds = report.kinds ?? []
+  if (!kinds.length) return <p className="m-0 text-xs text-dim">Nothing costed yet.</p>
+  return (
+    <Card><CardContent>
+      <ul className="m-0 flex list-none flex-col gap-3 p-0 text-xs" data-testid="kind-rows">
+        {kinds.map(k => {
+          const parts = ([['main session', k.split.main], ['sub-agents', k.split.subagents], ['clones', k.split.clones], ['jobs', k.split.jobs]] as const).filter(([, v]) => v > 0)
+          const dim = k.kind === 'unlabeled' || k.kind === 'no-card'
+          return (
+            <li key={k.kind} data-testid="kind-row" className="flex flex-col gap-1">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className={dim ? 'text-dim' : 'font-semibold'}>{k.label}</span>
+                <span className="ml-auto font-mono">{money(k.costUsd)} <span className="text-dim">{Math.round(k.share * 100)}%</span></span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded bg-muted"><div className="h-full bg-accent-from" style={{ width: `${Math.max(1, Math.round(k.share * 100))}%` }} /></div>
+              {parts.length > 0 && <div className="flex flex-wrap gap-x-3 text-dim">{parts.map(([n, v]) => <span key={n}>{n} <span className="font-mono">{money(v)}</span></span>)}</div>}
+            </li>
+          )
+        })}
+      </ul>
+    </CardContent></Card>
+  )
+}
+
 /** The two tables, the outliers and the line for spend on no card. `byLabel` and `byAgent` are the report grouped each way. */
 export function CardUsageTables({ byLabel, byAgent, plans = [] }: { byLabel: CardUsageReport; byAgent: CardUsageReport; plans?: readonly PlanMeterAccount[] }) {
   const un = byLabel.unattributed

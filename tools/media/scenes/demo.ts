@@ -69,6 +69,19 @@ const planMeter = {
     },
   ],
 }
+/** A week by kind of work (invented): what each kind cost and who spent it, with unlabeled and no-card work as rows of their own. */
+const kindsReport = {
+  since: '7d', by: 'kind', groups: [], outliers: [], agents: [], sessions: [],
+  unattributed: { costUsd: 6.2, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, byAgent: {}, bySource: {} },
+  kinds: [
+    { kind: 'feature', label: 'Feature', costUsd: 24.6, share: 0.39, lines: 61, split: { main: 9.4, subagents: 8.1, clones: 0, jobs: 7.1 } },
+    { kind: 'ui', label: 'UI', costUsd: 14.3, share: 0.23, lines: 38, split: { main: 6.2, subagents: 8.1, clones: 0, jobs: 0 } },
+    { kind: 'bug', label: 'Bug fix', costUsd: 9.8, share: 0.16, lines: 29, split: { main: 5.1, subagents: 0, clones: 2.4, jobs: 2.3 } },
+    { kind: 'no-card', label: 'On no card', costUsd: 6.2, share: 0.1, lines: 22, split: { main: 6.2, subagents: 0, clones: 0, jobs: 0 } },
+    { kind: 'review', label: 'Review', costUsd: 5.4, share: 0.09, lines: 12, split: { main: 0, subagents: 5.4, clones: 0, jobs: 0 } },
+    { kind: 'unlabeled', label: 'Unlabeled', costUsd: 2.1, share: 0.03, lines: 7, split: { main: 2.1, subagents: 0, clones: 0, jobs: 0 } },
+  ],
+}
 const usageAnswer = { answer: { '**/api/plan-meter*': planMeter }, ready: `${drawn} && ${text(usageReady)} && ${plansDrawn}` }
 
 export const scenes: Scene[] = [
@@ -82,6 +95,11 @@ export const scenes: Scene[] = [
   shot('links-phone', 'Links: what the agents serve, one card each (phone)', 'demo', phone('/links', 'Bed planner', { answer: { '**/api/links*': links } })),
   shot('machines-phone', 'Machines: this computer, its computers and the agent mail (phone)', 'demo', phone('/machines', 'demo-mac', { fullPage: true })),
   shot('usage-phone', 'Usage on a phone: cost by day and by agent', 'demo', phone('/usage', usageReady, { size: [390, 2200], ...usageAnswer })),
+  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`usage-kinds-${kind}`, `Usage by kind of work (${kind}): what each kind cost and its share, split into main session, sub-agents, clones and jobs`, 'demo', {
+    path: '/usage', size: [...size], ready: `!!document.querySelector('[data-testid="kind-rows"]')`,
+    answer: { '**/api/plan-meter*': planMeter, '**/api/board/usage?by=kind*': kindsReport },
+    act: async page => { await page.locator('[data-testid="kind-rows"]').evaluate(e => e.closest('section')?.scrollIntoView({ block: 'start' }) ?? e.scrollIntoView({ block: 'center' })) },
+  })),
   shot('activity-tool-failed-phone', 'Activity on a phone: a tool call that failed, with the tool and what it said', 'demo', phone('/activity?view=messages', 'Tool failed')),
   shot('phone-chat', 'Talk in chat mode on a phone', 'demo', { path: '/talk', size: [390, 780], storage: talk('chat'), clock: 'paused', maxChanged: COMPOSER_NOISE, ready: `${drawn} && ${text('gardenbot')}` }),
 ]

@@ -9,7 +9,7 @@
 // where, same card rule, source 'subagent', key `turns:<agent>:<sessionId>:sub:<agentFileId>:<bucketStart>:<card>`.
 // Only buckets from the feed's first line on are written: before it nothing is known about the board.
 
-import { readdir, rename, stat, writeFile, mkdir } from 'node:fs/promises'
+import { readdir, readFile, rename, stat, writeFile, mkdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { BUCKET_MS, TURN_KINDS, createScanCache, type ScanCache, type Tokens, type TurnKind } from '../claude/agent-scan.ts'
 import { breakTotal, costParts } from '../claude/pricing.ts'
@@ -20,6 +20,7 @@ import { boardDir } from './board-spaces.ts'
 import type { FeedEvent } from './board-feed-event.ts'
 import { appendUsageBatch, jobUsageLine, readUsageLines, readUsageParts, USAGE_LEDGER, type UsageLine } from './board-usage.ts'
 import { localHost } from './usage-where.ts'
+import { parseSubagentTag, type WorkKind } from './work-kind.ts'
 import { cloneJobReader } from '../jobs/clone-jobs.ts'
 import { isFinal } from '../jobs/job-store.ts'
 
@@ -32,12 +33,12 @@ export interface SessionTokens {
   /** The same tokens by what started the turn; absent = all chat. */
   kinds?: ReadonlyMap<number, ReadonlyMap<TurnKind, Tokens>>
   /** Set for a local clone's own session: its card ('' when it has none) and when it started. All its spend goes on that card. */
-  clone?: { card: string; since: number; id?: string }
+  clone?: { card: string; since: number; id?: string; kind?: WorkKind }
   /** Set for a sub-agent's transcript (`<session>/subagents/agent-<id>.jsonl`): `sessionId` is the parent session's, `fileId` the sub-agent's. Its spend belongs to that session. */
-  subagent?: { fileId: string }
+  subagent?: { fileId: string; /** The card (canonical id) and kind its description named (`ABC-12 review: …`): all its spend goes there. Only a card on this board counts. */ card?: string; work?: WorkKind }
 }
 /** A local clone's session, as the job record says it: where its spend lands. */
-export interface CloneSession { sessionId: string; card: string; since: number; /** The clone's `i-` id. */ id?: string }
+export interface CloneSession { sessionId: string; card: string; since: number; /** The clone's `i-` id. */ id?: string; /** Its kind of work. */ kind?: WorkKind }
 
 const IN_PROGRESS = 'in progress'
 const isIn = (s: string | undefined): boolean => (s ?? '').trim().toLowerCase() === IN_PROGRESS
@@ -113,7 +114,7 @@ export function turnSlices(agent: string, intervals: readonly Interval[], sessio
       if (s.clone ? start < Math.floor(s.clone.since / BUCKET_MS) * BUCKET_MS : !s.subagent && start < since) continue
       // Recorded once with its full cost. It lands on a card only when that is unambiguous (exactly one card open in the bucket);
       // otherwise on no card (''). It is never split across cards: a split would show the same dollars on each.
-      const cards = s.clone ? [s.clone.card] : openCards(intervals, start, start + BUCKET_MS)
+      const cards = s.subagent?.card ? [s.subagent.card] : s.clone ? [s.clone.card] : openCards(intervals, start, start + BUCKET_MS)
       const card = cards.length === 1 ? cards[0]! : ''
       const where = s.clone ? { kind: 'clone' as const, host, ...(s.clone.id ? { clone: s.clone.id } : {}) } : { kind: 'session' as const, host }
       const split = s.subagent ? undefined : s.kinds?.get(start)
@@ -122,9 +123,10 @@ export function turnSlices(agent: string, intervals: readonly Interval[], sessio
         const source: UsageLine['source'] = s.subagent ? 'subagent' : s.clone ? 'clone' : kind
         const priced = s.model ? costParts(s.model, { input_tokens: kt.input, output_tokens: kt.output, cache_read_input_tokens: kt.cacheRead, cache_creation_input_tokens: kt.cacheWrite }, undefined, new Date(start)) : null
         const cost = priced?.priced ? breakTotal(priced.parts) : null
+        const work = s.subagent ? s.subagent.work : s.clone?.kind
         out.push({
           key: `turns:${agent}:${s.sessionId}:${s.subagent ? `sub:${s.subagent.fileId}:` : ''}${start}:${card || 'unattributed'}${source === 'chat' || source === 'subagent' ? '' : `:${source}`}`, card, agent, kind: 'turns', source, at: new Date(start + BUCKET_MS).toISOString(), model: s.model,
-          tokens: { input: kt.input, output: kt.output, cacheRead: kt.cacheRead, cacheWrite: kt.cacheWrite }, costUsd: cost, where,
+          tokens: { input: kt.input, output: kt.output, cacheRead: kt.cacheRead, cacheWrite: kt.cacheWrite }, costUsd: cost, where, ...(work ? { work } : {}),
         })
       }
     }
@@ -142,11 +144,31 @@ async function subagentFiles(dir: string, depth = 0): Promise<string[]> {
   return out.sort()
 }
 
+/** What a sub-agent's meta file says about its description, kept per file (by size and time) so each is read once. The text itself is never kept. */
+const metaTags = new Map<string, { size: number; mtimeMs: number; tag: ReturnType<typeof parseSubagentTag> }>()
+
+/** `agent-<id>.meta.json` beside a sub-agent transcript: the card ids its description names and its kind, or null. Only ids and the kind leave this function. */
+async function subagentTag(transcript: string): Promise<ReturnType<typeof parseSubagentTag>> {
+  const meta = transcript.replace(/\.jsonl$/, '.meta.json')
+  const st = await stat(meta).catch(() => null)
+  if (!st) return null
+  const hit = metaTags.get(meta)
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.tag
+  let tag: ReturnType<typeof parseSubagentTag> = null
+  try {
+    const o = JSON.parse(await readFile(meta, 'utf8')) as { description?: unknown }
+    if (typeof o.description === 'string') tag = parseSubagentTag(o.description)
+  } catch { /* a torn or foreign file: no tag */ }
+  if (metaTags.size > 5000) metaTags.clear()
+  metaTags.set(meta, { size: st.size, mtimeMs: st.mtimeMs, tag })
+  return tag
+}
+
 /**
  * The agent's transcripts read through the scan cache: each session file, and each sub-agent file under it
  * (as a separate entry on the parent's session id, priced by the model that answered in that file).
  */
-export async function readSessions(botDir: string, cache: ScanCache, root = projectsRoot(), clones: readonly CloneSession[] = []): Promise<SessionTokens[]> {
+export async function readSessions(botDir: string, cache: ScanCache, root = projectsRoot(), clones: readonly CloneSession[] = [], view?: BoardView): Promise<SessionTokens[]> {
   const cloneOf = new Map(clones.map(c => [c.sessionId, c]))
   const dir = transcriptDir(botDir, root, true)
   if (!dir) return []
@@ -158,7 +180,7 @@ export async function readSessions(botDir: string, cache: ScanCache, root = proj
     const sc = await cache.scan(file, 'agent', { size: st.size, mtimeMs: st.mtimeMs })
     const sessionId = basename(f, '.jsonl')
     const c = cloneOf.get(sessionId)
-    const clone = c ? { clone: { card: c.card, since: c.since, ...(c.id ? { id: c.id } : {}) } } : {}
+    const clone = c ? { clone: { card: c.card, since: c.since, ...(c.id ? { id: c.id } : {}), ...(c.kind ? { kind: c.kind } : {}) } } : {}
     out.push({ sessionId, model: sc.model, buckets: sc.buckets, kinds: sc.kindBuckets, ...clone })
     const seen = new Set<string>()
     for (const sub of await subagentFiles(join(dir, sessionId, 'subagents'))) {
@@ -168,7 +190,11 @@ export async function readSessions(botDir: string, cache: ScanCache, root = proj
       if (!ss) continue
       seen.add(fileId)
       const sa = await cache.scan(sub, 'agent', { size: ss.size, mtimeMs: ss.mtimeMs })
-      out.push({ sessionId, model: sa.model, buckets: sa.buckets, subagent: { fileId }, ...clone })
+      // A description that names exactly one card of this board sends all of the sub-agent's spend to that card (and kind).
+      const tag = view?.known ? await subagentTag(sub) : null
+      const named = [...new Set((tag?.cards ?? []).map(c => canonicalId(c, view!.prefix, view!.aliases)).filter(c => view!.status.has(c.toLowerCase())))]
+      const canon = named.length === 1 ? named[0]! : ''
+      out.push({ sessionId, model: sa.model, buckets: sa.buckets, subagent: { fileId, ...(canon ? { card: canon, ...(tag!.kind ? { work: tag!.kind } : {}) } : {}) }, ...clone })
     }
   }
   return out
@@ -187,7 +213,7 @@ export async function cloneSessionsOf(home: string, agent: string): Promise<Clon
   for (const j of await cloneJobReader(home)()) {
     const c = j.clone
     if (!c?.sessionId || (j.agent ?? '').toLowerCase() !== agent.toLowerCase()) continue
-    out.push({ sessionId: c.sessionId, card: c.card?.id ?? '', since: j.createdAt, id: c.id })
+    out.push({ sessionId: c.sessionId, card: c.card?.id ?? '', since: j.createdAt, id: c.id, ...((c.workKind ?? j.workKind) ? { kind: (c.workKind ?? j.workKind)! } : {}) })
   }
   return out
 }
@@ -219,9 +245,9 @@ export async function recordTurnUsage(botDir: string, agent: string, o: RecordTu
   if (!events.length) return 0
   const since = Math.min(...events.map(e => Date.parse(e.ts)).filter(Number.isFinite))
   const clones = o.clones ?? (o.home ? await cloneSessionsOf(o.home, agent).catch(() => []) : [])
-  const sessions = await readSessions(botDir, o.cache ?? sharedScanCache(), o.root, clones)
   const board = await loadBoard(botDir, agent)
   const view = boardView(board)
+  const sessions = await readSessions(botDir, o.cache ?? sharedScanCache(), o.root, clones, view)
   const remote = o.home ? await remoteCloneLines(o.home, agent).catch(() => []) : []
   // A bucket already in the ledger is left as it is, whatever its key: lines written before turns stopped being split across cards
   // have one line per card, and a new whole line beside them would count the bucket twice.
@@ -264,15 +290,16 @@ export async function rebuildTurnUsage(botDir: string, agent: string, o: RecordT
   if (events.length) {
     const since = Math.min(...events.map(e => Date.parse(e.ts)).filter(Number.isFinite))
     const clones = o.clones ?? (o.home ? await cloneSessionsOf(o.home, agent).catch(() => []) : [])
-    const sessions = await readSessions(botDir, o.cache ?? createScanCache(), o.root, clones)
     const board = await loadBoard(botDir, agent)
-  const view = boardView(board)
+    const view = boardView(board)
+    const sessions = await readSessions(botDir, o.cache ?? createScanCache(), o.root, clones, view)
     const from = Math.floor(since / BUCKET_MS) * BUCKET_MS
     fresh = turnSlices(agent, workIntervals(events, now.getTime(), view), sessions, now.getTime(), from).filter(l => !archivedKeys.has(l.key))
     // What cannot be made again is kept as it was, never dropped: lines of transcripts that are gone, and buckets before the feed begins.
     const have = new Set(sessions.map(s => s.sessionId))
-    const remade = new Set(fresh.map(l => l.key))
-    fresh.push(...live.filter(l => mine(l) && !remade.has(l.key) && (!have.has(turnSession(l.key)) || turnBucket(l.key) < from)))
+    // By slot, not key: a sub-agent's line made again on its card has another key than its old line on no card.
+    const remade = new Set(fresh.map(l => turnSlot(l.key)))
+    fresh.push(...live.filter(l => mine(l) && !remade.has(turnSlot(l.key)) && (!have.has(turnSession(l.key)) || turnBucket(l.key) < from)))
   } else fresh = live.filter(mine)
   const kept = live.filter(l => !mine(l))
   const dir = boardDir(botDir)
