@@ -89,6 +89,44 @@ export interface PrimaryFile {
 }
 
 export const primaryPath = (home: string): string => join(home, 'worker', 'primary.json')
+
+/**
+ * May this worker ask for another job now? Fixed: while fewer than `slots` run. Auto: also while memory and load stay under
+ * the owner's shares, and the free-disk floor holds for ADDITIONAL jobs. With nothing running, one job is always allowed (a small
+ * or busy machine, or one low on disk, would otherwise never take any; the primary still places jobs here). When the machine
+ * cannot be read, one job at a time. `starts` (mutated) holds when recent jobs began, counted for 60 s at their estimated cost.
+ */
+export async function roomForAnotherJob(o: {
+  running: number
+  slots: number
+  capacity: WorkerCapacity | null
+  starts: number[]
+  now: () => number
+  log: (line: string) => void
+  state: { diskSaid: boolean }
+  freeDiskBytes: () => Promise<number | null>
+  machine: () => Promise<Awaited<ReturnType<typeof readMachine>>>
+}): Promise<boolean> {
+  if (o.running >= o.slots) return false
+  const cap = o.capacity
+  if (!cap?.auto) return true
+  const t = o.now()
+  const recent = o.starts.filter(x => t - x < 60_000)
+  o.starts.length = 0
+  o.starts.push(...recent)
+  if (o.running > 0) {
+    const disk = await o.freeDiskBytes()
+    if (disk !== null && disk < cap.minFreeDiskGb * 1024 ** 3) {
+      if (!o.state.diskSaid) { o.log(`not taking another job: ${(disk / 1024 ** 3).toFixed(1)} GB of disk is free, under the ${cap.minFreeDiskGb} GB the owner asked to keep`); o.state.diskSaid = true }
+      return false
+    }
+  }
+  o.state.diskSaid = false
+  const m = await o.machine()
+  // The machine cannot be read: one job at a time, never a guess.
+  if (!m) return o.running === 0
+  return autoRoom(m, cap, { starting: recent.length, running: o.running }).room > 0
+}
 export const workerPausedPath = (home: string): string => join(home, 'worker', 'paused')
 export const workerManageLogPath = (home: string): string => join(home, 'worker', 'manage.log')
 const INIT_WAIT_MS = 45_000
@@ -636,24 +674,13 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   let capacity: WorkerCapacity | null = null
   /** When each job just claimed started: counted at its estimated cost until the machine's numbers show it. */
   let starts: number[] = []
-  let diskSaid = false
-  /** May another job be asked for now? Fixed: while fewer than `slots` run. Auto: also while memory and load stay under the shares and the disk floor holds (the same check as this computer's own jobs). */
-  const roomForAnother = async (): Promise<boolean> => {
-    if (running.size >= slots) return false
-    if (!capacity?.auto) return true
-    const t = (d.now ?? Date.now)()
-    starts = starts.filter(x => t - x < 60_000)
-    const disk = await statfs(d.home).then(s => Number(s.bsize) * Number(s.bavail)).catch(() => null)
-    if (disk !== null && disk < capacity.minFreeDiskGb * 1024 ** 3) {
-      if (!diskSaid) { log(`not taking a job: ${(disk / 1024 ** 3).toFixed(1)} GB of disk is free, under the ${capacity.minFreeDiskGb} GB the owner asked to keep`); diskSaid = true }
-      return false
-    }
-    diskSaid = false
-    const m = await readMachine().catch(() => null)
-    // The machine cannot be read: one job at a time, never a guess.
-    if (!m) return running.size === 0
-    return autoRoom(m, capacity, { starting: starts.length, running: running.size }).room > 0
-  }
+  const room = { diskSaid: false }
+  /** May another job be asked for now? See `roomForAnotherJob`. */
+  const roomForAnother = (): Promise<boolean> => roomForAnotherJob({
+    running: running.size, slots, capacity, starts, now: d.now ?? Date.now, log, state: room,
+    freeDiskBytes: () => statfs(d.home).then(s => Number(s.bsize) * Number(s.bavail)).catch(() => null),
+    machine: () => readMachine().catch(() => null),
+  })
   let started = 0
   let fatal: { err: unknown } | undefined
   const slotFree = () => { const r = tryJobSlot(d.home); r?.(); return r !== null }
