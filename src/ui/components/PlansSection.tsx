@@ -55,7 +55,7 @@ export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs
         </g>)}
         {hasPace && (<g>
           <line x1={x(win.t0)} y1={y(0)} x2={x(win.t1)} y2={y(100)} stroke="var(--text-dim)" strokeWidth="1" strokeDasharray="4 3" opacity="0.7" />
-          <text x={x(win.t0) + 4} y={y(0) - 4} fontSize="8" fill="var(--text-dim)">even pace</text>
+          <text x={x(win.t0 + (win.t1 - win.t0) * 0.6) + 4} y={y(60) + 10} fontSize="8" fill="var(--text-dim)">even pace</text>
         </g>)}
         {proj && (
           <line x1={x(proj.from.t)} y1={y(proj.from.pct)} x2={x(proj.to.t)} y2={y(proj.to.pct)} stroke="currentColor" strokeWidth="1.5" strokeDasharray="1 3" strokeLinecap="round" opacity="0.5" className="text-accent-from" />
