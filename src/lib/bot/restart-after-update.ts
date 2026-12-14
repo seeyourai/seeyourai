@@ -5,6 +5,9 @@
 // 2. Each minute the tick looks at agents with a record: when the pane is idle AND the agent said it
 //    is ready (`seeyourai internal ready-to-restart`) or 2 hours passed since the ask, it is restarted.
 //    A busy agent is never restarted; after 6 hours the ask is dropped and logged.
+// An agent launched with no shell tool cannot run that command: it is not asked to, and is restarted at its
+// first quiet moment: nothing running, no mail waiting, and nobody wrote to it for 10 minutes (an agent is idle
+// between any two messages of a chat). After the same 2 hours, idle is enough.
 // An agent cannot restart itself (the restart refuses inside its own tmux), hence the ready mark.
 //
 // The owner setting RESTART_AGENTS_AFTER_UPDATE (install-wide config, default on) turns it off.
@@ -20,17 +23,50 @@ export const RESTART_SETTING_KEY = 'RESTART_AGENTS_AFTER_UPDATE'
 // own ready mark is the normal path; this is the fallback for an agent that never answers.
 export const RESTART_GRACE_MS = 2 * 3600_000
 export const RESTART_GIVE_UP_MS = 6 * 3600_000
+/** How long nobody must have written to an agent with no shell before it is restarted: not in the middle of a chat. */
+export const RESTART_QUIET_MS = 10 * 60_000
 
 export interface RestartPending {
   version: string
   askedAt: number
   /** When the agent said it is ready. */
   readyAt?: number
+  /** The agent was launched without a shell tool, so it cannot run the ready command: it is restarted at its first quiet moment. */
+  noShell?: boolean
 }
 
 /** The install-wide setting: on unless it says off. */
 export function restartAfterUpdateOn(config: Readonly<Record<string, string | undefined>>): boolean {
   return !/^(0|false|no|off)$/i.test((config[RESTART_SETTING_KEY] ?? '').trim())
+}
+
+const shellListed = (list: string) => list.split(',').some(t => t.trim() === 'Bash')
+
+/**
+ * True only when the launch command certainly leaves the agent no shell: `--tools` names a list without Bash
+ * (or an empty one), or `--disallowedTools` names Bash outright. Anything else, including a command we cannot
+ * read, is false and keeps the ask.
+ */
+export function launchHasNoShell(botCmd: string): boolean {
+  const t = botCmd.split(/\s+/).map(x => x.replace(/^(['"])(.*)\1$/, '$2')).filter(Boolean)
+  if (t[0] !== 'claude' && !/\/claude$/.test(t[0] ?? '')) return false
+  const values = (flag: string, alt = flag): string[] => {
+    const out: string[] = []
+    for (let i = 0; i < t.length; i++) {
+      if (t[i] === flag || t[i] === alt) out.push(t[i + 1] ?? '')
+      else if (t[i]!.startsWith(`${flag}=`)) out.push(t[i]!.slice(flag.length + 1))
+    }
+    return out
+  }
+  const tools = values('--tools')
+  const last = tools.at(-1)
+  if (last !== undefined && last !== 'default' && !last.startsWith('-') && !shellListed(last)) return true
+  return values('--disallowedTools', '--disallowed-tools').some(v => shellListed(v))
+}
+
+/** For an agent with no shell: no command to run; it is restarted when idle. */
+export function restartAskTextNoShell(version: string): string {
+  return `This computer was updated to seeyourai ${version}. You will be restarted onto the new code once nothing of yours is running, no mail waits for you and nobody has written to you for 10 minutes. Before then, write down where you are (a board note or a handoff note) if you can. There is nothing to run or send back.`
 }
 
 /** For the agent. */
@@ -44,7 +80,7 @@ export async function readPending(stateDir: string): Promise<RestartPending | nu
   try {
     const j = JSON.parse(await readFile(pathOf(stateDir), 'utf8')) as Partial<RestartPending>
     if (typeof j.version !== 'string' || typeof j.askedAt !== 'number') return null
-    return { version: j.version, askedAt: j.askedAt, ...(typeof j.readyAt === 'number' ? { readyAt: j.readyAt } : {}) }
+    return { version: j.version, askedAt: j.askedAt, ...(typeof j.readyAt === 'number' ? { readyAt: j.readyAt } : {}), ...(j.noShell === true ? { noShell: true } : {}) }
   } catch {
     return null
   }
@@ -56,9 +92,9 @@ async function writePending(stateDir: string, p: RestartPending): Promise<void> 
 }
 
 /** Record the ask and mail the agent. Returns true when the agent was asked. */
-export async function askToRestart(stateDir: string, version: string, now: number, send: (text: string) => Promise<boolean>): Promise<boolean> {
-  await writePending(stateDir, { version, askedAt: now })
-  return send(restartAskText(version)).catch(() => false)
+export async function askToRestart(stateDir: string, version: string, now: number, send: (text: string) => Promise<boolean>, opts: { noShell?: boolean } = {}): Promise<boolean> {
+  await writePending(stateDir, { version, askedAt: now, ...(opts.noShell ? { noShell: true } : {}) })
+  return send(opts.noShell ? restartAskTextNoShell(version) : restartAskText(version)).catch(() => false)
 }
 
 /** The agent's own "ready" mark. False when nothing is pending. */
@@ -69,14 +105,15 @@ export async function markReady(stateDir: string, now: number): Promise<boolean>
   return true
 }
 
-export type RestartDecision = 'none' | 'wait-not-ready' | 'busy' | 'restart' | 'give-up'
+export type RestartDecision = 'none' | 'wait-not-ready' | 'in-use' | 'busy' | 'restart' | 'give-up'
 
 /** Pure: what to do with a pending ask right now. */
-export function decideRestart(p: RestartPending | null, pane: string | null, now: number): RestartDecision {
+export function decideRestart(p: RestartPending | null, pane: string | null, now: number, inUse = false): RestartDecision {
   if (!p) return 'none'
   const age = now - p.askedAt
   const idle = paneFree(pane) === 'free' && !paneShowsBackground(pane)
   if (!idle) return age >= RESTART_GIVE_UP_MS ? 'give-up' : 'busy'
+  if (p.noShell) return inUse && age < RESTART_GRACE_MS ? 'in-use' : 'restart'
   if (p.readyAt === undefined && age < RESTART_GRACE_MS) return 'wait-not-ready'
   return 'restart'
 }
@@ -86,6 +123,8 @@ export interface RestartStepDeps {
   now: () => number
   /** The pane text, or null when it cannot be seen. Only called when a record exists. */
   pane: () => Promise<string | null>
+  /** True when mail waits for the agent, or someone wrote to it since this time (ms). Only asked for an agent with no shell; absent or failing = in use. */
+  inUseSince?: (sinceMs: number) => Promise<boolean> | boolean
   restart: () => Promise<void>
   log: (m: string) => Promise<void> | void
 }
@@ -95,14 +134,16 @@ export async function restartPendingStep(d: RestartStepDeps): Promise<RestartDec
   const p = await readPending(d.stateDir)
   if (!p) return 'none'
   const now = d.now()
-  const decision = decideRestart(p, await d.pane(), now)
+  let inUse = false
+  if (p.noShell) { try { inUse = d.inUseSince ? await d.inUseSince(now - RESTART_QUIET_MS) : true } catch { inUse = true } }
+  const decision = decideRestart(p, await d.pane(), now, inUse)
   if (decision === 'give-up') {
     await rm(pathOf(d.stateDir), { force: true })
     await d.log(`restart onto ${p.version} given up: still busy after ${Math.round(RESTART_GIVE_UP_MS / 3600_000)} hours`)
   } else if (decision === 'restart') {
     // Remove first: a failing restart must not loop every minute.
     await rm(pathOf(d.stateDir), { force: true })
-    await d.log(`restarting onto ${p.version} (idle${p.readyAt !== undefined ? ', ready' : ', 2 hours passed'})`)
+    await d.log(`restarting onto ${p.version} (idle${p.noShell ? ', no shell' : p.readyAt !== undefined ? ', ready' : ', 2 hours passed'})`)
     try {
       await d.restart()
     } catch (e) {
