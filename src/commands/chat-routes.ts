@@ -285,8 +285,10 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         // either, the answer is what it always was: the newest 500, no `hasMore`.
         const before = url.searchParams.get('before') ?? undefined
         const limit = Number(url.searchParams.get('limit')) || undefined
-        if (!(after && waitMs > 0) && (before !== undefined || limit !== undefined)) {
-          const page = await readThreadPage(home, botName, tid, { before, limit })
+        // ?cursor=<opaque> (from the page before) reads from where that page ended; `before` is kept for clients that have no cursor.
+        const cursor = url.searchParams.get('cursor') ?? undefined
+        if (!(after && waitMs > 0) && (before !== undefined || limit !== undefined || cursor !== undefined)) {
+          const page = await readThreadPage(home, botName, tid, { before, cursor, limit })
           return Response.json({ bot: botName, thread: tid, ...page }, nostore)
         }
         const messages = after && waitMs > 0
