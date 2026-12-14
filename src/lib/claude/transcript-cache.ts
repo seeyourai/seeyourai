@@ -140,6 +140,32 @@ export class TranscriptCache<S, C = void> {
     for (const p of [...this.entries.keys()]) if (p.startsWith(under) && !paths.has(p)) this.drop(p)
   }
 
+  /**
+   * Start `path` from a state somebody else folded up to byte `offset` (a complete-line position),
+   * e.g. one loaded from the history index after a restart. Does nothing when the cache already
+   * holds the file, or the file is shorter than `offset`. The next read checks the bytes just
+   * before `offset` and parses only what follows it; a seed that does not fit the file is
+   * discarded and the file is read from 0, as for any cache entry.
+   */
+  async seed(path: string, state: S, offset: number): Promise<boolean> {
+    if (this.entries.has(path)) return false
+    let fh: TranscriptHandle | null = null
+    try {
+      const id = await this.fs.stat(path)
+      if (offset > id.size) return false
+      const sigLen = Math.min(SIG_BYTES, offset)
+      const sig = new Uint8Array(sigLen)
+      if (sigLen > 0) {
+        fh = await this.fs.open(path)
+        if ((await readFully(fh, sig, offset - sigLen)) !== sigLen) return false
+      }
+      if (this.entries.has(path)) return false
+      // size -1: never "unchanged", so the next read parses what follows the offset.
+      this.store(path, { id: { size: -1, mtimeMs: -1, ino: id.ino }, offset, sig, state, weight: 0 })
+      return true
+    } catch { return false } finally { await fh?.close() }
+  }
+
   /** The byte offset the cache has folded `path` up to (just after its last complete line), or null when it holds nothing for it. */
   offsetOf(path: string): number | null {
     return this.entries.get(path)?.offset ?? null
