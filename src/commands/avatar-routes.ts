@@ -30,6 +30,7 @@ import { configSet, configUnset } from './bots.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { AvatarError, customAvatar, ownStill, resetAvatar, saveAvatar, saveStill } from '../lib/bot/avatar.ts'
 import { PictureImageError, pictureImage, savePictureImage, uploadedPictureImage } from '../lib/bot/picture-image.ts'
+import { isMaintainerBot } from '../lib/bot/maintainer-store.ts'
 import { built } from './ui-built.ts'
 import { botFromPath, errorText, knownBots, homeOf, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
 import type { RemoteChatProxy } from '../lib/channels/remote-chat-proxy.ts'
@@ -117,6 +118,7 @@ async function stillRoute(req: Request, url: URL, ctx: RouteCtx, o: AvatarOpts, 
   if (!name || name.startsWith('.')) return no('invalid agent name', 400)
   const bot = await resolveBotRef(name, { ...knownBots(o), seeyouraiHome: homeOf(o) }).catch(() => null)
   if (!bot) return no(`unknown agent: ${name} (unknown bot)`, 404)
+  if (ctx.via === 'host' && isMaintainerBot(homeOf(o), bot.name)) return no('this is a computer\'s Maintainer: only its owner reads it, on that computer\'s own dashboard', 403)
   if (req.method === 'GET' || req.method === 'HEAD') {
     // An image picture reuses this address, version and cache. Any other kind keeps the model's still.
     const image = (await chosenPicture(o, name))?.kind === 'image'

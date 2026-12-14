@@ -74,6 +74,8 @@ export interface ChatMessage {
   decision?: unknown
   /** The person's tap on a decision card: the choice's index, on an "in" line that replies to the card. */
   choice?: number
+  /** A Maintainer's proposed settings change (commands/maintainer-proposals.ts), on its card. Written by the dashboard only. */
+  maintainerProposal?: string
   /** Timestamp of the latest edit, when the person edited their message. Absent = never edited. */
   edited?: string
   /** A clone's thread only (lib/jobs/clone-chat.ts): a side message between the clone and its original, not a bubble. Absent = a normal message. */
@@ -184,6 +186,11 @@ async function findMessage(home: string, bot: string, threadId: string, id: stri
   const msgs = await readThread(home, bot, threadId, 0)
   const msg = msgs.find(m => m.id === id)
   return msg ? { msg, msgs } : null
+}
+
+/** One message of a thread by id, or null (the decision card a tap answers, for commands/maintainer-proposals.ts). */
+export async function findThreadMessage(home: string, bot: string, threadId: string, id: string, reader: ThreadReader = threadReader): Promise<ChatMessage | null> {
+  return (await findMessage(home, bot, sanitizeId(threadId), id, reader))?.msg ?? null
 }
 
 const receiptCache = new Map<string, { sig: string; store: ReceiptStore }>()

@@ -13,6 +13,7 @@ import { parseEnvFile, type EnvRecord } from '../lib/bot/env-file.ts'
 import { telegramGetMe, type FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { accessBot, accessFileOf, botStateDir, DM_POLICIES, readAccessState, type DmPolicy } from './access.ts'
 import { configSet } from './bots.ts'
+import { isMaintainerEnv } from '../lib/bot/maintainer-role.ts'
 
 export const TOKEN_KEY = 'TELEGRAM_BOT_TOKEN'
 
@@ -55,6 +56,9 @@ export interface TelegramState {
 export const runsLocalModel = (env: EnvRecord): boolean => (env.BOT_PROVIDER ?? '').trim() !== ''
 
 /** A refusal the page shows as it is. */
+const MAINTAINER_NO_TELEGRAM = "this is a computer's Maintainer, which has the web chat only: no Telegram, since only its owner talks to it, in the dashboard"
+const refuseForMaintainer = (env: EnvRecord): void => { if (isMaintainerEnv(env)) throw new TelegramError(MAINTAINER_NO_TELEGRAM, 403) }
+
 export class TelegramError extends Error {
   constructor(message: string, readonly status = 400) {
     super(message)
@@ -107,6 +111,7 @@ export async function readTelegramState(p: TelegramPaths): Promise<TelegramState
  *  On adds the built-in channel unless either form is already there. */
 export async function setTelegramEnabled(p: TelegramPaths, on: boolean): Promise<{ changed: boolean }> {
   const env = await envOf(p)
+  if (on) refuseForMaintainer(env)
   if (on && !(env[TOKEN_KEY] ?? '').trim()) throw new TelegramError('Save a bot token first: without one the Telegram channel cannot start.')
   const cmd = env.BOT_CMD || 'claude'
   const next = setTelegramChannel(cmd, on)
@@ -118,6 +123,7 @@ export async function setTelegramEnabled(p: TelegramPaths, on: boolean): Promise
 /** Swap the stock Telegram plugin in BOT_CMD for the built-in channel (same tools, same access.json). Applies at the next restart. */
 export async function useBuiltInTelegram(p: TelegramPaths): Promise<{ changed: boolean }> {
   const env = await envOf(p)
+  refuseForMaintainer(env)
   const cmd = env.BOT_CMD || 'claude'
   const next = useOwnTelegramChannel(cmd)
   if (next === cmd) return { changed: false }
@@ -142,7 +148,8 @@ export type AccessChange = { policy: string } | { add: string } | { remove: stri
 
 /** Change who may message the bot, through access.ts. */
 export async function changeTelegramAccess(p: TelegramPaths, change: AccessChange): Promise<TelegramAccessView> {
-  await envOf(p)
+  const env = await envOf(p)
+  if (!('remove' in change)) refuseForMaintainer(env)
   const file = await accessFile(p)
   if ('policy' in change) {
     if (!(DM_POLICIES as readonly string[]).includes(change.policy)) throw new TelegramError(`policy must be one of: ${DM_POLICIES.join(', ')}`)

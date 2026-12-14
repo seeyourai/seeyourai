@@ -212,7 +212,9 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
   // The one picture carries the status mark; not known yet is neither running nor stopped.
   const cur = bots?.find(b => b.bot === bot)
   const dot = cur ? (cur.running ? 'ok' : 'off') : 'unknown'
-  const sub = said ? { text: said, title: '' } : model
+  // The Maintainer says so first: "Maintainer · Opus 4.7, high" (docs/MAINTAINER.md).
+  const role = cur?.maintainer && !cur.remote ? { text: model?.text ? `Maintainer · ${model.text}` : 'Maintainer', title: `This computer's Maintainer: it looks after this computer.${model?.title ? ` ${model.title}` : ''}` } : null
+  const sub = said ? { text: said, title: '' } : role ?? model
   const liveOn = state.live.on
   const missing = liveOn ? null : sdk.live.missing()
   const speakOn = state.voice.speakReplies && !state.voice.muted

@@ -33,6 +33,7 @@ import { backupCommands } from './cli/backup-cli.ts'
 import { indexCommands } from './cli/index-cli.ts'
 import { runtimeCommands } from './cli/runtime-cli.ts'
 import { internalCommands } from './cli/internal.ts'
+import { maintainerCommands } from './cli/maintainer-cli.ts'
 
 const help: Command = {
   name: 'help',
@@ -67,6 +68,7 @@ export const COMMANDS: readonly Command[] = [
   ...indexCommands,
   ...runtimeCommands,
   ...internalCommands,
+  ...maintainerCommands,
   help,
 ]
 
@@ -91,7 +93,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Apps', ['app', 'provision']],
   ['Worker computers and jobs', ['worker', 'job', 'brain', 'queue', 'tier', 'instance']],
   ['Usage and plan', ['usage', 'limits']],
-  ['This machine', ['spawn-session', 'spawn-worktree', 'backup', 'index', 'runtime', 'responsibility', 'tick', 'install-cron', 'update', 'migrate', 'uninstall', 'version']],
+  ['This machine', ['maintainer', 'spawn-session', 'spawn-worktree', 'backup', 'index', 'runtime', 'responsibility', 'tick', 'install-cron', 'update', 'migrate', 'uninstall', 'version']],
 ]
 
 /** What the short help (`seeyourai --help`) lists: the first things a newcomer runs. The rest is in `--help all`. */

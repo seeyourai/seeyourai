@@ -1,0 +1,126 @@
+// `seeyourai maintainer ensure`: make this computer's Maintainer once (docs/MAINTAINER.md). Run at the
+// end of `seeyourai setup`, after an agent is made on the dashboard, and after `seeyourai update` on
+// the new code. Running it again does nothing new; a lock file keeps two runs from both making one.
+
+import { closeSync, openSync, rmSync, statSync, writeSync } from 'node:fs'
+import { hostname as osHostname, homedir } from 'node:os'
+import { join } from 'node:path'
+import { loadGlobalConfig } from '../lib/channels/operator.ts'
+import { readBotNames } from '../lib/bot/bot-username.ts'
+import { retiredIdError } from '../lib/bot/retired-bots.ts'
+import { maintainerNameFor, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING } from '../lib/bot/maintainer-role.ts'
+import { maintainerOf, readMaintainerRecord, writeMaintainerRecord } from '../lib/bot/maintainer-store.ts'
+import { readDefaults } from './install-defaults.ts'
+import { createBot, nameError, NewBotError, type CreatedBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
+
+export const MAINTAINER_LOCK = 'maintainer.lock'
+/** A lock older than this was left by a run that died: taken over. */
+const STALE_LOCK_MS = 10 * 60_000
+
+export type EnsureResult =
+  | { made: false; why: 'exists' | 'off' | 'removed' | 'no-agents' | 'busy'; name?: string }
+  | { made: true; name: string; clash: string | null; started: string[]; notStarted?: string }
+
+export interface EnsureDeps {
+  seeyouraiHome: string
+  harnessDir: string
+  /** Where `~` is. */
+  home?: string
+  hostname?: () => string
+  /** What makes it; createBot, with the role set here. */
+  create?: (r: NewBotRequest, d: NewBotDeps) => Promise<CreatedBot>
+  /** The rest of what createBot is given (how `claude` is looked for, sign-in, sessions). Never `role`: that is set here. */
+  newBotDeps?: Omit<Partial<NewBotDeps>, 'role' | 'seeyouraiHome' | 'harnessDir'>
+  /** Starts it like any agent, with start at login as this computer's default says. Absent: not started. */
+  bringUp?: (name: string, service: boolean, o: { notNow?: string }) => Promise<{ did: string[]; notStarted?: string }>
+  say?: (line: string) => void
+  now?: () => number
+}
+
+/** Why nothing was made, in words. */
+export function ensureSays(r: EnsureResult): string {
+  if (r.made) return `Made ${r.name}, this computer's Maintainer${r.clash ? ` (an agent called ${r.clash} already exists, so it is ${r.name})` : ''}.`
+  switch (r.why) {
+    case 'exists': return `This computer's Maintainer is ${r.name}.`
+    case 'off': return `The Maintainer is off on this computer (${MAINTAINER_SETTING}=off); turn it on with: seeyourai maintainer on`
+    case 'removed': return `The Maintainer was removed on this computer, so it is not made again. To have it back: seeyourai maintainer on`
+    case 'no-agents': return 'No agents yet: the Maintainer is made after the first one.'
+    case 'busy': return 'Another run is making the Maintainer right now.'
+  }
+}
+
+/** Why nothing should be made now, or null when one should. */
+function notNow(home: string): EnsureResult | null {
+  if (maintainerOff(loadGlobalConfig(home))) return { made: false, why: 'off' }
+  const there = maintainerOf(home)
+  if (there) return { made: false, why: 'exists', name: there.name }
+  const bots = readBotNames(home)
+  // The one made here was removed: the owner's choice, kept.
+  const rec = readMaintainerRecord(home)
+  if (rec && !bots.some(b => b.id === rec.id)) return { made: false, why: 'removed', name: rec.name }
+  if (!bots.length) return { made: false, why: 'no-agents' }
+  return null
+}
+
+/** Takes the lock, or null when another run holds it. */
+function lock(home: string, now: number): (() => void) | null {
+  const file = join(home, MAINTAINER_LOCK)
+  for (let i = 0; i < 2; i++) {
+    try {
+      const fd = openSync(file, 'wx', 0o600)
+      writeSync(fd, `${process.pid}\n`)
+      closeSync(fd)
+      return () => rmSync(file, { force: true })
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      const at = statSync(file, { throwIfNoEntry: false })?.mtimeMs
+      if (at === undefined || now - at < STALE_LOCK_MS) return null
+      rmSync(file, { force: true })
+    }
+  }
+  return null
+}
+
+/** Makes the Maintainer when this install should have one and has none. */
+export async function ensureMaintainer(d: EnsureDeps): Promise<EnsureResult> {
+  const home = d.seeyouraiHome
+  const skip = notNow(home)
+  if (skip) return skip
+  const unlock = lock(home, (d.now ?? Date.now)())
+  if (!unlock) return { made: false, why: 'busy' }
+  try {
+    // Again, inside the lock: another run may have just made it.
+    const again = notNow(home)
+    if (again) return again
+    const bots = readBotNames(home)
+    const tried = new Set<string>()
+    const taken = (n: string) => tried.has(n.toLowerCase()) || nameError(n) !== null || retiredIdError(home, n) !== null
+      || bots.some(b => b.name.toLowerCase() === n.toLowerCase() || b.username.toLowerCase() === n.toLowerCase())
+    const startAtLogin = readDefaults(home).startAtLogin ?? false
+    for (;;) {
+      const { name, clash } = maintainerNameFor((d.hostname ?? osHostname)(), taken)
+      let made: CreatedBot
+      try {
+        made = await (d.create ?? createBot)(
+          { name, where: 'new', purpose: MAINTAINER_PURPOSE, provider: 'claude', consent: true, service: startAtLogin },
+          { shortcut: null, ...d.newBotDeps, seeyouraiHome: home, harnessDir: d.harnessDir, home: d.home ?? d.newBotDeps?.home ?? homedir(), role: MAINTAINER_ROLE },
+        )
+      } catch (e) {
+        // Taken in a way only the full check sees (a terminal session of that name): the next name.
+        if (e instanceof NewBotError && e.field === 'name' && tried.size < 5) {
+          tried.add(name.toLowerCase())
+          continue
+        }
+        throw e
+      }
+      const id = readBotNames(home).find(b => b.name === made.name)?.id ?? ''
+      await writeMaintainerRecord(home, { id, name: made.name, made: new Date((d.now ?? Date.now)()).toISOString() })
+      const up = d.bringUp ? await d.bringUp(made.name, startAtLogin, made.notSignedIn ? { notNow: 'Claude is not signed in on this machine, so it was not started.' } : {}) : { did: [] }
+      const result: EnsureResult = { made: true, name: made.name, clash: clash && name !== clash ? clash : null, started: up.did, ...(up.notStarted ? { notStarted: up.notStarted } : {}) }
+      d.say?.(ensureSays(result))
+      return result
+    }
+  } finally {
+    unlock()
+  }
+}

@@ -6,6 +6,7 @@
 // switching back brings the old launch command and model back. Nothing else is touched. The rules
 // for Ollama stay bot-provider.ts's own: a switch to it ends in saveProvider.
 
+import { isMaintainerEnv, MAINTAINER_FIXED } from '../lib/bot/maintainer-role.ts'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -302,6 +303,7 @@ export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: H
   const file = realpathSync(p.envPath)
   const before = readFileSync(file, 'utf8')
   const raw = parseEnvFile(before)
+  if (isMaintainerEnv(raw)) throw new HarnessError(MAINTAINER_FIXED, 403)
   const from = pickedOf(raw)
   const state = await readHarnessState(before, probe, [], await sdkKeyConfigured(sdkAuthFileOf(p.seeyouraiHome, p.bot, raw)))
   const info = state.harnesses.find(h => h.id === to)!

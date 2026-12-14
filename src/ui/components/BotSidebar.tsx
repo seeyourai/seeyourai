@@ -15,7 +15,7 @@ import type { BotBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
-import { isLead, isOpenBot, hostTag, pinLead, readSleepingOpen, readStoppedOpen, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, splitSleeping, writeSleepingOpen, writeStoppedOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
+import { isLead, isMaintainer, isOpenBot, hostTag, pinLead, readSleepingOpen, readStoppedOpen, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, splitSleeping, writeSleepingOpen, writeStoppedOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
 import { useBotList } from '../useBotList.ts'
@@ -129,7 +129,7 @@ function BotItem({ b, f, route, seenTs, onPick, groups, clones = [], jobs = [], 
   const tag = hostTag(b)
   const href = switchHref(b, route)
   const current = isOpenBot(b, route)
-  const label = `${name}${tag ? `, on ${tag}` : ''}${isLead(b) ? ', your lead agent' : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
+  const label = `${name}${tag ? `, on ${tag}` : ''}${isLead(b) ? ', your lead agent' : ''}${isMaintainer(b) ? ", this computer's Maintainer" : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
   const body = (
     <>
       <span className="relative flex-none">
@@ -142,6 +142,7 @@ function BotItem({ b, f, route, seenTs, onPick, groups, clones = [], jobs = [], 
           <span className={`truncate text-[14px] font-semibold text-fg ${tag ? 'max-w-[60%] shrink-0' : ''}`} title={name !== id ? id : undefined} data-testid="sidebar-name">{name}</span>
           {handle.toLowerCase() !== name.toLowerCase() && <span className="min-w-0 truncate text-[12px] font-normal text-faint" data-testid="sidebar-handle">@{handle}</span>}
           {tag && <span className="min-w-0 truncate text-[12px] font-normal text-faint" data-testid="sidebar-host">· {tag}</span>}
+          {isMaintainer(b) && <Badge variant="info" data-testid="sidebar-maintainer" title="Looks after this computer. Only you can talk to it.">Maintainer</Badge>}
           {/* Working is said by the picture's mark too; beside a needs-you it would squeeze the name, so it gives way. */}
           {f.working && !f.needsYou && !tag && <span className="flex-none text-[12px] text-ok">Working</span>}
           {word && !(tag && (f.working || !b.remote?.reachable)) && <span className="flex-none text-[12px] text-faint">{word}</span>}

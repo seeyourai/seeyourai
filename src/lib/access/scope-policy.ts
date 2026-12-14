@@ -174,6 +174,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/channels-check$/, label: 'channels check and delivery default' },
   { minScope: 'full', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/inheritance$`), label: 'what an agent follows from the computer' },
   { minScope: 'full', methods: ['PUT'], match: /^\/api\/install-defaults$/, label: 'settings every agent follows' },
+  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/maintainer$/, label: 'this computer\'s Maintainer' },
+  { minScope: 'full', methods: ['POST'], match: /^\/api\/maintainer\/propose$/, label: 'a settings change for the owner to answer' },
   { minScope: 'full', methods: ['PUT'], match: /^\/api\/model-tiers$/, label: 'what each model tier is good at' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/own-responsibility$/, label: 'agents answer for themselves in macOS warnings' },
   { minScope: 'no-terminal', methods: ['POST'], match: new RegExp(`^/api/bot/${BOT}/(?:restart|restart-when-idle|start|wake|stop|remove|config|model|use-default|harness|provider|telegram|permission-mode|about|avatar|avatar/reset|picture|picture-image|lead|skills|permissions(?:/.*)?)$`), label: 'agent admin mutations' },
@@ -201,6 +203,9 @@ const SCOPE_RANK: Record<SessionScope, number> = {
   full: 2,
   owner: 3,
 }
+
+/** Is this scope below the given one (a member counts as below everything)? */
+export const scopeBelow = (scope: SessionScope, min: SessionScope): boolean => SCOPE_RANK[scope] < SCOPE_RANK[min]
 
 export function classifyRoute(method: string, pathname: string): SessionScope | null {
   const m = method.toUpperCase()

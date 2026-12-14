@@ -1,0 +1,631 @@
+// The Maintainer (docs/MAINTAINER.md): made once per install, owner only, and settings changed by a
+// proposal the owner taps Yes on. Real files in a temp home; createBot runs for real against a stub
+// harness folder (as tests/bot-new.test.ts does), nothing is started.
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { mkdtempSync } from './tmp'
+import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { findTemplate, templateNames } from '../src/lib/bot/bot-templates.ts'
+import { installDefaultsLaunchCmd, inheritsPermissionMode } from '../src/lib/bot/install-defaults.ts'
+import { configSet, configUnset } from '../src/commands/bots.ts'
+import { applyChange } from '../src/commands/fleet-change.ts'
+import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
+import { computerAgentName, maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal } from '../src/lib/bot/maintainer-role.ts'
+import { maintainerOf, readMaintainerRecord } from '../src/lib/bot/maintainer-store.ts'
+import { createBot, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
+import { ensureMaintainer, type EnsureDeps } from '../src/commands/maintainer.ts'
+import { changeText, propose, PROPOSAL_TTL_MS, PROPOSALS_FILE, proposalCard, readProposals, settleProposal } from '../src/commands/maintainer-proposals.ts'
+import { readDefaults, writeDefaults } from '../src/commands/install-defaults.ts'
+import { readThread } from '../src/commands/chat.ts'
+import { personAgentsNow, resolvePersonAgents } from '../src/lib/access/people.ts'
+import { readBotNames } from '../src/lib/bot/bot-username.ts'
+import { leadNamed, setLeadBot } from '../src/lib/bot/lead-bot.ts'
+import { mailSetup } from '../src/commands/mail-setup.ts'
+import { webRoute } from '../src/commands/web-routes.ts'
+import { createAppApi } from '../src/commands/app-api.ts'
+import { createAppToken } from '../src/lib/access/app-tokens.ts'
+import { authDir } from '../src/lib/access/auth-store.ts'
+import { classifyRoute } from '../src/lib/access/scope-policy.ts'
+import { parseSets } from '../src/cli/maintainer-cli.ts'
+import type { RouteCtx } from '../src/commands/route-kit.ts'
+
+let root: string
+let home: string
+let bh: string
+let harness: string
+
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'syai-maint-')))
+  home = join(root, 'home')
+  bh = join(home, '.seeyourai')
+  harness = join(root, 'harness')
+  for (const d of [join(bh, 'bots'), join(harness, 'src', 'commands'), join(harness, 'channels', 'web'), join(harness, 'channels', 'mail')]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(harness, 'src', 'commands', 'inject.ts'), '')
+  for (const c of ['web', 'mail']) writeFileSync(join(harness, 'channels', c, 'server.ts'), '')
+})
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+/** An ordinary agent, declared by hand. */
+function agent(name = 'helperbot', extra = ''): void {
+  const dir = join(home, 'agents', name)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(bh, 'bots', `${name}.env`), `BOT_ID=bot_${name.padEnd(32, '0').slice(0, 32).replace(/[^a-z0-9]/g, '0')}\nBOT_DIR=${dir}\nBOT_CMD='claude'\n${extra}`)
+}
+
+const newBotDeps: Partial<NewBotDeps> = { hasSession: async () => false, which: () => null, ready: { which: () => '/usr/bin/claude', path: async () => null } }
+const started: { name: string; service: boolean }[] = []
+const ensure = (over: Partial<EnsureDeps> = {}) => ensureMaintainer({
+  seeyouraiHome: bh, harnessDir: harness, home, hostname: () => 'Demo-Mac.local', newBotDeps,
+  bringUp: async (name, service) => { started.push({ name, service }); return { did: [`started ${name}`] } },
+  ...over,
+})
+const envOf = (name: string) => parseEnvFile(readFileSync(join(bh, 'bots', `${name}.env`), 'utf8'))
+
+describe('made once', () => {
+  test('no agent yet: nothing is made', async () => {
+    expect(await ensure()).toEqual({ made: false, why: 'no-agents' })
+    expect(maintainerOf(bh)).toBeNull()
+  })
+
+  test('made after the first agent, named after the computer: web chat only, its own permissions, not the lead', async () => {
+    agent()
+    writeFileSync(join(bh, 'config'), 'DEFAULT_START_AT_LOGIN=on\n')
+    started.length = 0
+    const r = await ensure()
+    expect(r).toMatchObject({ made: true, name: 'demo-mac', clash: null })
+    // started like any agent, with the computer's start-at-login default
+    expect(started).toEqual([{ name: 'demo-mac', service: true }])
+    const env = envOf('demo-mac')
+    expect(env.BOT_ROLE).toBe('maintainer')
+    expect(env.GIT_SYNC).toBe('off')
+    expect(env.BOT_CMD).toContain('server:web')
+    expect(env.BOT_CMD).not.toContain('server:mail')
+    const dir = env.BOT_DIR!
+    const mcp = JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers
+    expect(Object.keys(mcp)).toEqual(['web'])
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('## How you look after this computer')
+    expect(existsSync(join(dir, 'memory', 'this-computer.md'))).toBe(true)
+    expect(JSON.parse(readFileSync(join(dir, '.claude', 'settings.json'), 'utf8'))).toEqual(JSON.parse(maintainerSettingsJson(bh, home)))
+    expect(readMaintainerRecord(bh)).toMatchObject({ name: 'demo-mac', id: env.BOT_ID })
+    expect(leadNamed(bh)).toBe('')
+  })
+
+  test('running it again makes no second one', async () => {
+    agent()
+    await ensure()
+    expect(await ensure()).toEqual({ made: false, why: 'exists', name: 'demo-mac' })
+    expect(readBotNames(bh).filter(b => b.maintainer)).toHaveLength(1)
+  })
+
+  test('MAINTAINER=off: none is made', async () => {
+    agent()
+    writeFileSync(join(bh, 'config'), 'MAINTAINER=off\n')
+    expect(await ensure()).toEqual({ made: false, why: 'off' })
+    expect(maintainerOf(bh)).toBeNull()
+  })
+
+  test('one the owner removed is remembered, and not made again', async () => {
+    agent()
+    await ensure()
+    rmSync(join(bh, 'bots', 'demo-mac.env'))
+    expect(await ensure()).toEqual({ made: false, why: 'removed', name: 'demo-mac' })
+    expect(maintainerOf(bh)).toBeNull()
+  })
+
+  test('the computer name is taken: <name>-maintainer, and it says so', async () => {
+    agent('demo-mac')
+    expect(await ensure()).toMatchObject({ made: true, name: 'demo-mac-maintainer', clash: 'demo-mac' })
+    expect(envOf('demo-mac').BOT_ROLE).toBeUndefined()
+    expect(envOf('demo-mac-maintainer').BOT_ROLE).toBe('maintainer')
+  })
+
+  test('two runs at once make one', async () => {
+    agent()
+    const rs = await Promise.all([ensure(), ensure()])
+    expect(rs.filter(r => r.made)).toHaveLength(1)
+    expect(rs.find(r => !r.made)).toMatchObject({ made: false })
+    expect(readBotNames(bh).filter(b => b.maintainer)).toHaveLength(1)
+  })
+
+  test('the role is never taken from a request; the template is not offered', async () => {
+    expect(templateNames()).not.toContain('maintainer')
+    expect(typeof findTemplate('maintainer')).toBe('string')
+    agent()
+    const r = { id: `bot_${'cd34'.repeat(8)}`, name: 'scout', purpose: 'Notes.', where: 'new', consent: true, role: 'maintainer', template: 'assistant' } as NewBotRequest
+    await createBot(r, { seeyouraiHome: bh, harnessDir: harness, home, shortcut: null, ...newBotDeps })
+    expect(envOf('scout').BOT_ROLE).toBeUndefined()
+    expect(maintainerOf(bh)).toBeNull()
+  })
+
+  test('names: the hostname cleaned, and a free suffix', () => {
+    expect(computerAgentName('Demo-Mac.local')).toBe('demo-mac')
+    expect(computerAgentName("Demo's Laptop")).toBe('demo-s-laptop')
+    expect(computerAgentName('...')).toBe('this-computer')
+    const taken = new Set(['demo-host', 'demo-host-maintainer'])
+    expect(maintainerNameFor('demo-host', n => taken.has(n))).toEqual({ name: 'demo-host-maintainer-2', clash: 'demo-host' })
+  })
+})
+
+describe('pinned permissions', () => {
+  test('the allow list is exactly this', () => {
+    expect([...MAINTAINER_ALLOW]).toEqual([
+      'Bash(seeyourai status)', 'Bash(seeyourai status:*)', 'Bash(seeyourai doctor)', 'Bash(seeyourai doctor --json)', 'Bash(seeyourai version)',
+      'Bash(seeyourai daemon status)', 'Bash(seeyourai agent list)', 'Bash(seeyourai agent status:*)', 'Bash(seeyourai agent info:*)',
+      'Bash(seeyourai agent brain-check:*)', 'Bash(seeyourai agent restart:*)', 'Bash(seeyourai update --check)', 'Bash(seeyourai update)',
+      'Bash(seeyourai worker status)', 'Bash(seeyourai worker start)', 'Bash(seeyourai worker stop)',
+      'Bash(seeyourai maintainer status)', 'Bash(seeyourai maintainer settings)', 'Bash(seeyourai maintainer propose:*)',
+      'Bash(df:*)', 'Bash(du -sh:*)', 'Bash(uname:*)', 'Bash(sw_vers)',
+    ])
+    // nothing that removes, configures, signs in or turns it off
+    for (const a of MAINTAINER_ALLOW) expect(a).not.toMatch(/\b(rm|sudo|config|remove|uninstall|auth|on|off)\b|update:\*|update --version|update --force/)
+  })
+
+  test('the deny list: rm, sudo, system folders, seeyourai files, but not its own folder', () => {
+    const deny = maintainerDeny(bh, home)
+    for (const d of ['Bash(rm:*)', 'Bash(sudo:*)', 'Bash(seeyourai agent config:*)', 'Bash(seeyourai agent remove:*)', 'Bash(seeyourai uninstall:*)', 'Bash(seeyourai auth:*)',
+      'Bash(seeyourai maintainer on:*)', 'Bash(seeyourai maintainer off:*)', 'Edit(//Applications/**)', 'Write(//System/**)', 'Edit(//Library/**)',
+      'Edit(~/.seeyourai/config)', 'Write(~/.seeyourai/bots/**)', 'Edit(~/.seeyourai/auth/**)', 'Edit(~/.seeyourai/maintainer.json)', 'Write(~/.seeyourai/maintainer-proposals.json)', 'Edit(.claude/**)']) expect(deny).toContain(d)
+    // the agent's own folder (under the brain) stays writable
+    expect(deny.some(d => /\.seeyourai\/(\*\*|brain)/.test(d))).toBe(false)
+    // a seeyourai home outside the user's home is named absolutely
+    expect(maintainerDeny('/srv/demo-seeyourai', home)).toContain('Edit(//srv/demo-seeyourai/config)')
+  })
+})
+
+describe('owner only', () => {
+  beforeEach(async () => {
+    agent()
+    await ensure()
+  })
+
+  test('people: it cannot be given to a person, and a record that names it is ignored', () => {
+    const bots = readBotNames(bh)
+    expect(resolvePersonAgents(['demo-mac'], bots)).toMatchObject({ ok: false })
+    expect(resolvePersonAgents(['helperbot'], bots)).toMatchObject({ ok: true })
+    const m = bots.find(b => b.name === 'demo-mac')!
+    const h = bots.find(b => b.name === 'helperbot')!
+    expect(personAgentsNow({ agents: [{ id: m.id!, name: m.name }, { id: h.id!, name: h.name }] }, bots)).toEqual(['helperbot'])
+  })
+
+  test('never the lead; no mail', async () => {
+    await expect(setLeadBot(bh, join(bh, 'bots'), 'demo-mac')).rejects.toThrow(/never the lead/)
+    await expect(mailSetup(join(bh, 'bots'), 'demo-mac', harness)).rejects.toThrow(/no mail/)
+  })
+
+  test('chat: members and other computers are refused; the owner is not', async () => {
+    const { call } = routes()
+    const member = { access: 'full', via: 'session', scope: 'member', signIn: true, person: { id: 'per_demo', name: 'Alex', agents: ['demo-mac'] } } satisfies RouteCtx
+    const host = { access: 'host', via: 'host', signIn: true, host: { name: 'demo-linux', aliases: [], chat: true } } as RouteCtx
+    expect((await call(member, 'POST', '/api/chat/demo-mac/threads/main/send', { text: 'hi' })).status).toBe(403)
+    expect((await call(host, 'POST', '/api/chat/demo-mac/threads/main/send', { text: 'hi' })).status).toBe(403)
+    expect((await call(host, 'GET', '/api/chat/demo-mac/threads/main')).status).toBe(403)
+    expect((await call(ctxFull, 'POST', '/api/chat/demo-mac/threads/main/send', { text: 'hi' })).status).toBe(200)
+    // an ordinary agent is unchanged for another computer
+    expect((await call(host, 'GET', '/api/chat/helperbot/threads/main')).status).toBe(200)
+  })
+
+  test('chat: a Chat-only device may read the Maintainer but not write to it', async () => {
+    const { call } = routes()
+    const noTerminal = { access: 'full', via: 'session', scope: 'no-terminal', profile: 'locked', signIn: true } satisfies RouteCtx
+    expect((await call(ctxChat, 'POST', '/api/chat/demo-mac/threads/main/send', { text: 'restart' })).status).toBe(403)
+    expect((await call(ctxChat, 'POST', '/api/chat/demo-mac/threads/main/answer', { card: 'x', choice: 0 })).status).toBe(403)
+    expect((await call(ctxChat, 'DELETE', '/api/chat/demo-mac/threads/main')).status).toBe(403)
+    expect((await call(ctxChat, 'GET', '/api/chat/demo-mac/threads/main')).status).toBe(200)
+    expect((await call(noTerminal, 'POST', '/api/chat/demo-mac/threads/main/send', { text: 'hi' })).status).toBe(200)
+    // an ordinary agent is still open to a Chat-only device
+    expect((await call(ctxChat, 'POST', '/api/chat/helperbot/threads/main/send', { text: 'hi' })).status).toBe(200)
+  })
+
+  test('the app talk API refuses it, whatever the token lists', async () => {
+    const t = await createAppToken(authDir(bh), 'demo-app', ['demo-mac', 'helperbot'])
+    if (!t.ok) throw new Error(t.error)
+    const api = createAppApi({ seeyouraiHome: bh, hasSession: async () => false, voice: {} as never, botState: async () => ({ awake: true, busy: false, running: true, waking: false, state: 'awake' }) as never, log: () => {} })
+    const get = (bot: string) => api(new Request(`http://127.0.0.1:4302/api/app/v1/bots/${bot}/messages`, { headers: { authorization: `Bearer ${t.token}`, host: '127.0.0.1:4302' } }), { peerIp: '127.0.0.1' })
+    expect((await get('demo-mac')).status).toBe(403)
+    expect((await get('helperbot')).status).toBe(200)
+  })
+
+  test('/api/bots flags it', async () => {
+    const { call } = routes()
+    const r = await call(ctxFull, 'GET', '/api/bots?local=1')
+    expect(r.body.bots.find((b: any) => b.bot === 'demo-mac')?.maintainer).toBe(true)
+    expect(r.body.bots.find((b: any) => b.bot === 'helperbot')?.maintainer).toBeUndefined()
+  })
+})
+
+// ---- propose, then tap ------------------------------------------------------------------
+
+const ctxOwner = { access: 'full', via: 'session', scope: 'owner', profile: 'locked', signIn: true, proofAt: Date.now() } satisfies RouteCtx
+const ctxFull = { access: 'full', via: 'session', scope: 'full', profile: 'locked', signIn: true, proofAt: Date.now() } satisfies RouteCtx
+const ctxChat = { access: 'full', via: 'session', scope: 'chat', profile: 'locked', signIn: true } satisfies RouteCtx
+/** A program on this computer, the Maintainer included, with sign-in on. */
+const ctxLocal = { access: 'full', via: 'loopback', signIn: true } satisfies RouteCtx
+
+function routes() {
+  const route = webRoute({ seeyouraiHome: bh, port: 45124, hasSession: async () => false, deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) }, botAdmin: { timeUp: () => new Promise(() => {}) } })
+  const call = async (ctx: RouteCtx, method: string, path: string, body?: object) => {
+    const res = await route(new Request(`http://demo-host:45124${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }), ctx)
+    return { status: res?.status, body: (await res?.json()) as any }
+  }
+  return { call }
+}
+
+describe('propose, then tap (the default effort)', () => {
+  beforeEach(async () => {
+    agent()
+    await ensure()
+  })
+  const ask = (call: ReturnType<typeof routes>['call'], set: object = { effort: 'high' }) =>
+    call(ctxLocal, 'POST', '/api/maintainer/propose', { thread: 'main', set, why: 'Replies are too shallow.' })
+  const tap = (call: ReturnType<typeof routes>['call'], ctx: RouteCtx, card: string, choice: number) =>
+    call(ctx, 'POST', '/api/chat/demo-mac/threads/main/answer', { card, choice })
+
+  test('scopes', () => {
+    expect(classifyRoute('POST', '/api/maintainer/propose')).toBe('full')
+    expect(classifyRoute('GET', '/api/maintainer')).toBe('no-terminal')
+  })
+
+  test('a local program proposes; it cannot say yes; a Chat-only device cannot; a Full session can, once', async () => {
+    const { call } = routes()
+    const p = await ask(call)
+    expect(p).toMatchObject({ status: 200, body: { ok: true, change: "Change this computer's default effort to high?" } })
+    const card = (await readThread(bh, 'demo-mac', 'main')).find(m => m.id === p.body.card)!
+    expect(card).toMatchObject({ direction: 'out', decision: { question: "Change this computer's default effort to high?", choices: ['Yes, change it', 'No'] } })
+    expect((await tap(call, ctxLocal, p.body.card, 0)).status).toBe(403)
+    expect((await tap(call, ctxChat, p.body.card, 0)).status).toBe(403)
+    expect(readDefaults(bh).effort).toBeNull()
+    expect(await tap(call, ctxFull, p.body.card, 0)).toMatchObject({ status: 200, body: { ok: true, applied: true } })
+    expect(readDefaults(bh).effort).toBe('high')
+    expect(readProposals(bh)[0]).toMatchObject({ state: 'applied' })
+    expect((await tap(call, ctxOwner, p.body.card, 0)).status).toBe(409)
+  })
+
+  test('turning checks off is never proposed; nor is a change that is already so', async () => {
+    const { call } = routes()
+    expect((await ask(call, { permissionMode: 'bypass' })).status).toBe(400)
+    expect((await ask(call, { effort: 'turbo' })).status).toBe(400)
+    expect((await ask(call, { permissionMode: 'auto' })).status).toBe(200)
+    await writeDefaults(bh, { effort: 'high' })
+    expect((await ask(call)).status).toBe(409)
+    // members and other computers cannot propose
+    expect((await call({ access: 'host', via: 'host', signIn: true } as RouteCtx, 'POST', '/api/maintainer/propose', { thread: 'main', set: { effort: 'low' } })).status).toBe(403)
+  })
+
+  test('No closes it, and changes nothing', async () => {
+    const { call } = routes()
+    const p = await ask(call)
+    expect(await tap(call, ctxFull, p.body.card, 1)).toMatchObject({ status: 200, body: { applied: false } })
+    expect(readDefaults(bh).effort).toBeNull()
+    expect(readProposals(bh)[0]).toMatchObject({ state: 'declined' })
+  })
+
+  test('stale: the setting changed since it was proposed', async () => {
+    const { call } = routes()
+    const p = await ask(call)
+    await writeDefaults(bh, { effort: 'medium' })
+    expect((await tap(call, ctxFull, p.body.card, 0)).status).toBe(409)
+    expect(readDefaults(bh).effort).toBe('medium')
+  })
+
+  test('a swapped record: the saved change no longer reads as the card does', async () => {
+    const { call } = routes()
+    const p = await ask(call)
+    const file = join(bh, PROPOSALS_FILE)
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    saved.proposals[0].patch = { permissionMode: 'bypass' }
+    writeFileSync(file, JSON.stringify(saved))
+    expect((await tap(call, ctxFull, p.body.card, 0)).status).toBe(409)
+    saved.proposals[0].patch = { effort: 'max' }
+    writeFileSync(file, JSON.stringify(saved))
+    expect((await tap(call, ctxFull, p.body.card, 0)).status).toBe(409)
+    expect(readDefaults(bh)).toMatchObject({ effort: null, permissionMode: null })
+  })
+
+  test('a forged card that names a real proposal is refused', async () => {
+    const { call } = routes()
+    const p = await ask(call)
+    const real = (await readThread(bh, 'demo-mac', 'main')).find(m => m.id === p.body.card)!
+    const thread = join(bh, 'channels', 'demo-mac', 'web', 'threads', 'main.jsonl')
+    writeFileSync(thread, readFileSync(thread, 'utf8') + JSON.stringify({ ...real, id: 'f0f0f0f0' }) + '\n')
+    expect(await tap(call, ctxFull, 'f0f0f0f0', 0)).toMatchObject({ status: 409, body: { error: 'this card is not the proposal it names' } })
+    // the real card, its text kept, but drawn as another question: refused
+    const lines = readFileSync(thread, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))
+    const at = lines.findIndex(l => l.id === p.body.card)
+    lines[at] = { ...lines[at], decision: { ...lines[at].decision, question: 'Keep everything as it is?' } }
+    writeFileSync(thread, lines.map(l => JSON.stringify(l)).join('\n') + '\n')
+    expect(await tap(call, ctxFull, p.body.card, 0)).toMatchObject({ status: 409, body: { error: 'the card does not match the saved proposal' } })
+    expect(readDefaults(bh).effort).toBeNull()
+  })
+
+  test('expired after a day', async () => {
+    const { call } = routes()
+    const p = await ask(call)
+    const line = (await proposalCard(bh, 'demo-mac', 'main', p.body.card))!
+    let answered = false
+    await expect(settleProposal(bh, 'demo-mac', 'main', line, 0, async () => { answered = true }, Date.now() + PROPOSAL_TTL_MS + 60_000)).rejects.toThrow(/expired/)
+    expect(answered).toBe(false)
+    expect(readDefaults(bh).effort).toBeNull()
+  })
+
+  test('the change in words, and --set as the CLI reads it', () => {
+    expect(changeText({ effort: 'high', remoteControl: false, model: null })).toBe("Change this computer's default model to not set, effort to high, Remote Control to off?")
+    expect(parseSets(['effort=high', 'remote-control=off', 'startAtLogin=on', 'model=default'])).toEqual({ effort: 'high', remoteControl: false, startAtLogin: true, model: null })
+    expect(() => parseSets(['colour=red'])).toThrow()
+    expect(() => parseSets([])).toThrow()
+  })
+
+  test('propose straight from the module: the card carries the proposal', async () => {
+    const { proposal, card } = await propose(bh, { bot: 'demo-mac', thread: 'side', set: { dreaming: false }, why: '' })
+    expect(card).toMatchObject({ id: proposal.card, maintainerProposal: proposal.id })
+    expect((await proposalCard(bh, 'demo-mac', 'side', proposal.card))?.maintainerProposal).toBe(proposal.id)
+  })
+})
+
+// ---- hardening: default permission mode, the role, remote control, other computers -------------
+
+describe('the Maintainer keeps its own permission mode', () => {
+  const hostCtx = { access: 'host', via: 'host', signIn: true, host: { name: 'demo-linux', aliases: [], chat: true } } as RouteCtx
+  beforeEach(async () => {
+    agent()
+    await ensure()
+  })
+
+  test('made with --permission-mode default and no remote control', () => {
+    const env = envOf('demo-mac')
+    expect(env.BOT_CMD).toContain('--permission-mode default')
+    expect(env.BOT_CMD).not.toContain('--permission-mode auto')
+    expect(env.BOT_CMD).not.toContain('--remote-control')
+    expect(env.BOT_REMOTE_CONTROL).toBe('off')
+  })
+
+  test('the computer defaults never reach it', () => {
+    const d = { model: null, effort: null, permissionMode: 'bypass', remoteControl: true, startAtLogin: false, stopAccountSync: false, dreaming: false } as never
+    const bare = { BOT_ROLE: 'maintainer' }
+    expect(installDefaultsLaunchCmd('claude', bare, d)).toBe('claude')
+    expect(installDefaultsLaunchCmd('claude', bare, { ...(d as object), permissionMode: 'auto' } as never)).toBe('claude')
+    expect(inheritsPermissionMode(bare)).toBe(false)
+    // an ordinary agent still follows them
+    expect(installDefaultsLaunchCmd('claude', {}, d)).toContain('--dangerously-skip-permissions')
+    expect(installDefaultsLaunchCmd('claude', {}, d)).toContain('--remote-control')
+  })
+
+  test('launch command: any loosening flag is swapped for default', () => {
+    expect(maintainerLaunchCmd('claude --permission-mode auto --no-chrome')).toBe('claude --permission-mode default --no-chrome')
+    expect(maintainerLaunchCmd('claude --dangerously-skip-permissions')).toBe('claude --permission-mode default')
+    expect(maintainerCmdLoosens('claude --permission-mode default')).toBe(false)
+    expect(maintainerCmdLoosens('claude --permission-mode=auto')).toBe(true)
+    expect(maintainerCmdLoosens('claude --dangerously-skip-permissions')).toBe(true)
+  })
+
+  test('the permission-mode route refuses auto and bypass for it, not for another agent', async () => {
+    const { call } = routes()
+    expect((await call(ctxOwner, 'POST', '/api/bot/demo-mac/permission-mode', { mode: 'auto' })).status).toBe(403)
+    expect((await call(ctxOwner, 'POST', '/api/bot/demo-mac/permission-mode', { mode: 'bypass' })).status).toBe(403)
+    expect(envOf('demo-mac').BOT_CMD).toContain('--permission-mode default')
+    expect((await call(ctxOwner, 'POST', '/api/bot/helperbot/permission-mode', { mode: 'auto' })).status).toBe(200)
+  })
+
+  test('the config route refuses a loosened BOT_CMD for it', async () => {
+    const { call } = routes()
+    for (const value of ['claude --permission-mode auto', 'claude --dangerously-skip-permissions', 'claude --permission-mode=bypassPermissions']) {
+      expect((await call(ctxOwner, 'POST', '/api/bot/demo-mac/config', { key: 'BOT_CMD', value })).status).toBe(403)
+    }
+    expect(envOf('demo-mac').BOT_CMD).toContain('--permission-mode default')
+  })
+
+  test('BOT_ROLE can be set, changed or removed by no config route, for any agent', async () => {
+    const { call } = routes()
+    expect((await call(ctxOwner, 'POST', '/api/bot/helperbot/config', { key: 'BOT_ROLE', value: 'maintainer' })).status).toBe(403)
+    expect((await call(ctxOwner, 'POST', '/api/bot/demo-mac/config', { key: 'BOT_ROLE', value: 'other' })).status).toBe(403)
+    expect((await call(ctxOwner, 'POST', '/api/bot/demo-mac/config', { key: 'BOT_ROLE', unset: true })).status).toBe(403)
+    expect(envOf('demo-mac').BOT_ROLE).toBe('maintainer')
+    expect(envOf('helperbot').BOT_ROLE).toBeUndefined()
+    // the lower-level writers refuse too
+    await expect(configSet(join(bh, 'bots'), 'helperbot', 'BOT_ROLE', 'maintainer')).rejects.toThrow(/role/)
+    await expect(configUnset(join(bh, 'bots'), 'demo-mac', 'BOT_ROLE')).rejects.toThrow(/role/)
+    await expect(configSet(join(bh, 'bots'), 'demo-mac', 'BOT_CMD', 'claude --permission-mode auto')).rejects.toThrow(/default permission mode/)
+  })
+
+  test('the deny list keeps it out of Claude Code settings', () => {
+    const deny = maintainerDeny(bh, home)
+    expect(deny).toContain('Edit(~/.claude/**)')
+    expect(deny).toContain('Write(~/.claude/**)')
+    expect(deny).toContain('Edit(.claude/**)')
+  })
+
+  test("another computer cannot read its activity or board", async () => {
+    const { call } = routes()
+    for (const path of ['/api/bot/demo-mac/activity', '/api/bot/demo-mac/board', '/api/bot/demo-mac/board/feed']) {
+      expect((await call(hostCtx, 'GET', path)).status).toBe(403)
+      expect((await call(ctxFull, 'GET', path)).status).toBe(200)
+    }
+    expect((await call(hostCtx, 'GET', '/api/bot/helperbot/board')).status).toBe(200)
+  })
+})
+
+describe('the Maintainer cannot be moved off its pinned launch', () => {
+  const hostCtx = { access: 'host', via: 'host', signIn: true, host: { name: 'demo-linux', aliases: [], chat: true } } as RouteCtx
+  beforeEach(async () => {
+    agent()
+    await ensure()
+  })
+  const bots = () => join(bh, 'bots')
+
+  test('a harness switch is refused by the route and by the function; the file is unchanged', async () => {
+    const before = readFileSync(join(bots(), 'demo-mac.env'), 'utf8')
+    const { call } = routes()
+    for (const harness of ['codex', 'antigravity', 'grok', 'claude-code', 'ollama']) {
+      expect((await call(ctxOwner, 'POST', '/api/bot/demo-mac/harness', { harness })).status).toBe(403)
+    }
+    const { switchHarness } = await import('../src/commands/bot-harness.ts')
+    const p = { envPath: join(bots(), 'demo-mac.env'), bot: 'demo-mac', seeyouraiHome: bh, harnessDir: harness }
+    await expect(switchHarness(p, { harness: 'codex' }, { which: () => '/usr/bin/codex' } as any)).rejects.toThrow(/cannot be changed/)
+    const { saveProvider } = await import('../src/commands/bot-provider.ts')
+    expect(() => saveProvider(p, { provider: 'ollama', model: 'm', rev: 'x' } as any)).toThrow(/cannot be changed/)
+    expect(readFileSync(join(bots(), 'demo-mac.env'), 'utf8')).toBe(before)
+    expect((await call(ctxOwner, 'GET', '/api/bot/helperbot/harness')).status).toBe(200)
+  })
+
+  test('BOT_HARNESS and BOT_PROVIDER writes are refused, set or unset', async () => {
+    for (const key of ['BOT_HARNESS', 'BOT_PROVIDER']) {
+      await expect(configSet(bots(), 'demo-mac', key, 'codex')).rejects.toThrow(/cannot be changed/)
+      await expect(configUnset(bots(), 'demo-mac', key)).rejects.toThrow(/cannot be changed/)
+    }
+    await configSet(bots(), 'helperbot', 'BOT_HARNESS', 'codex') // another agent is untouched
+  })
+
+  test('BOT_CMD must be the pinned launch: no --settings, --allowedTools, unset, or a changed mode', async () => {
+    const cmd = envOf('demo-mac').BOT_CMD!
+    for (const value of [`${cmd} --settings /x.json`, `${cmd} --allowedTools Bash`, `${cmd} --allowed-tools=Bash`, 'claude', 'claude --permission-mode acceptEdits', 'claude --permission-mode plan']) {
+      await expect(configSet(bots(), 'demo-mac', 'BOT_CMD', value)).rejects.toThrow()
+    }
+    await expect(configUnset(bots(), 'demo-mac', 'BOT_CMD')).rejects.toThrow(/cannot be removed/)
+    expect(envOf('demo-mac').BOT_CMD).toBe(cmd)
+    await configSet(bots(), 'demo-mac', 'BOT_CMD', cmd) // the pinned value itself is fine
+  })
+
+  test('resetting permission mode to the computer default is refused for it', async () => {
+    const { call } = routes()
+    const cmd = envOf('demo-mac').BOT_CMD
+    const r = await call(ctxOwner, 'POST', '/api/bot/demo-mac/use-default', { field: 'permissionMode' })
+    expect(r.status).toBe(500); expect(JSON.stringify(r.body)).toMatch(/permission/)
+    expect(envOf('demo-mac').BOT_CMD).toBe(cmd)
+  })
+
+  test('another computer cannot read its calendar, runs or activity, nor see it in the fleet or board lists', async () => {
+    const { call } = routes()
+    for (const path of ['/api/activity?bot=demo-mac', '/api/calendar?bot=demo-mac', '/api/schedules/runs?bot=demo-mac']) {
+      expect((await call(hostCtx, 'GET', path)).status).toBe(403)
+    }
+    expect((await call(hostCtx, 'GET', '/api/activity?bot=helperbot')).status).toBe(200)
+    const fleet = await call(hostCtx, 'GET', '/api/fleet?local=1')
+    expect(fleet.body.bots.map((b: any) => b.bot)).toEqual(['helperbot'])
+    const own = await call(ctxFull, 'GET', '/api/fleet?local=1')
+    expect(own.body.bots.map((b: any) => b.bot)).toContain('demo-mac')
+    const work = await call(hostCtx, 'GET', '/api/board/work?local=1')
+    expect(work.body.bots.map((b: any) => b.bot)).toEqual(['helperbot'])
+  })
+
+  test('another computer does not get its links or its avatar still; the owner does not lose them', async () => {
+    const { call } = routes()
+    const links = await call(hostCtx, 'GET', '/api/links?local=1')
+    expect(links.status).toBe(200)
+    expect(links.body.bots.map((b: any) => b.bot ?? b.name)).not.toContain('demo-mac')
+    expect((await call(hostCtx, 'GET', '/api/links?bot=demo-mac')).status).toBe(403)
+    const own = await call(ctxFull, 'GET', '/api/links?local=1')
+    expect(own.body.bots.map((b: any) => b.bot ?? b.name)).toContain('demo-mac')
+    expect((await call(hostCtx, 'GET', '/api/bot/demo-mac/avatar-still')).status).toBe(403)
+    expect((await call(hostCtx, 'GET', '/api/bot/helperbot/avatar-still')).status).not.toBe(403)
+  })
+
+  test('no Telegram for it: enable, built-in, allow and policy are refused; helperbot is not', async () => {
+    const { call } = routes()
+    for (const body of [{ action: 'enable' }, { action: 'builtin' }, { action: 'allow', id: '123456789' }, { action: 'policy', policy: 'allowlist' }]) {
+      const r = await call(ctxOwner, 'POST', '/api/bot/demo-mac/telegram', body)
+      expect(r.status).toBe(403)
+    }
+    expect(envOf('demo-mac').BOT_CMD).not.toContain('telegram')
+    expect((await call(ctxOwner, 'POST', '/api/bot/helperbot/telegram', { action: 'enable' })).status).not.toBe(403)
+  })
+
+  test('the CLI prints one plain line and exits non-zero', () => {
+    const run = (...a: string[]) => Bun.spawnSync(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'agent', 'config', 'demo-mac', ...a], { env: { ...process.env, SEEYOURAI_HOME: bh }, stderr: 'pipe', stdout: 'pipe' })
+    for (const a of [['set', 'BOT_HARNESS=codex'], ['unset', 'BOT_CMD'], ['set', 'BOT_CMD=claude --permission-mode auto']]) {
+      const r = run(...a)
+      expect(r.exitCode).not.toBe(0)
+      const err = r.stderr.toString()
+      expect(err).toMatch(/Maintainer|launch command|default permission/)
+      expect(err).not.toMatch(/\n\s+at /)
+    }
+  })
+})
+
+describe('model and effort changes keep the pin', () => {
+  beforeEach(async () => { agent(); await ensure() })
+  test('--model and --effort set through config are accepted and the pin stays', async () => {
+    const bots = join(bh, 'bots')
+    const pinned = envOf('demo-mac').BOT_CMD!
+    await configSet(bots, 'demo-mac', 'BOT_CMD', withFlagValue(pinned, '--model', 'opus'))
+    await configSet(bots, 'demo-mac', 'BOT_CMD', withFlagValue(envOf('demo-mac').BOT_CMD!, '--effort', 'high'))
+    const cmd = envOf('demo-mac').BOT_CMD!
+    expect(cmd).toContain('--model opus')
+    expect(cmd).toContain('--effort high')
+    expect(cmd).toContain('--permission-mode default')
+    expect(cmd).toContain('server:web')
+  })
+  test('the fleet change applies model and effort to it', async () => {
+    const bots = join(bh, 'bots')
+    const f = { seeyouraiHome: bh, botsDir: bots, restart: async () => 'restarted' } as any
+    const r = { id: 'r-1', action: 'set-model', value: 'opus', bots: ['demo-mac'], status: 'pending', createdAt: new Date().toISOString() } as any
+    const done = await applyChange(r, 'owner', f)
+    expect(done.results?.[0]?.skipped).toBeFalsy()
+    const r2 = await applyChange({ ...r, id: 'r-2', action: 'set-effort', value: 'high' }, 'owner', f)
+    expect(r2.results?.[0]?.skipped).toBeFalsy()
+    const cmd = envOf('demo-mac').BOT_CMD!
+    expect(cmd).toMatch(/--model opus/); expect(cmd).toMatch(/--effort high/); expect(cmd).toContain('--permission-mode default')
+  })
+  test('anything that loosens or adds a channel is still refused', () => {
+    const cmd = envOf('demo-mac').BOT_CMD!
+    for (const extra of ['--remote-control', '--add-dir /x', '--permission-prompt-tool t', '--settings s', '--allowedTools Bash', '--channels plugin:telegram@x', '--dangerously-load-development-channels server:web server:telegram', '; rm x', '$(x)']) {
+      expect(maintainerWriteRefusal('BOT_CMD', `${cmd} ${extra}`)).not.toBeNull()
+    }
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --model opus --permission-mode default')).toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --model opus')).not.toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'codex --permission-mode default')).not.toBeNull()
+  })
+})
+
+describe('the launch command is parsed, not searched', () => {
+  const pin = 'claude --permission-mode default --no-chrome --dangerously-load-development-channels server:web'
+  test('the pinned launch command passes, with model and effort', () => {
+    for (const base of ['claude', 'claude --permission-mode auto --no-chrome --remote-control', 'claude --dangerously-skip-permissions']) {
+      expect(maintainerWriteRefusal('BOT_CMD', maintainerLaunchCmd(base))).toBeNull()
+    }
+    expect(maintainerWriteRefusal('BOT_CMD', pin)).toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', `${pin} --model opus --effort high`)).toBeNull()
+  })
+  test('every bypass is refused', () => {
+    const bad = [
+      'sh /tmp/x.sh claude --permission-mode default',
+      'PATH=/tmp/evil claude --permission-mode default',
+      '/tmp/evil/claude --permission-mode default',
+      `${pin} '--set''tings' x`,
+      `${pin} '--chan''nels' plugin:telegram@x`,
+      `${pin} --settings s`,
+      `${pin} --channels plugin:telegram@claude-plugins-official`,
+      `${pin} --mcp-config x`,
+      `${pin} --append-system-prompt x`,
+      `${pin} --model=opus`,
+      `${pin} --model --dangerously-skip-permissions`,
+      `${pin} --model -p`,
+      `${pin} --model\topus`,
+      `claude\t--permission-mode default`,
+      `${pin} --model opus --model sonnet`,
+      `${pin} --effort extreme`,
+      `${pin} --model opus[1m]`,
+      `${pin} extra`,
+      'claude --permission-mode=default',
+      'claude --permission-mode default --permission-mode auto',
+      'claude --permission-mode default\n--settings s',
+      'env FOO=1 claude --permission-mode default',
+      'claude --model opus',
+    ]
+    for (const v of bad) expect(maintainerWriteRefusal('BOT_CMD', v)).not.toBeNull()
+  })
+})
+
+describe('the canvas tap follows the Maintainer door', () => {
+  beforeEach(async () => { agent(); await ensure() })
+  const ctxMember = { access: 'full', via: 'session', scope: 'member', profile: 'locked', signIn: true } satisfies RouteCtx
+  const ctxHost = { access: 'full', via: 'host', scope: 'owner', profile: 'locked', signIn: true } satisfies RouteCtx
+  test('Chat-only, member and host are refused; other agents are not', async () => {
+    const { call } = routes()
+    const path = (b: string) => `/api/bot/${b}/canvas/action`
+    for (const ctx of [ctxChat, ctxMember, ctxHost]) expect((await call(ctx, 'POST', path('demo-mac'), {})).status).toBe(403)
+    expect((await call(ctxChat, 'POST', path('helperbot'), {})).status).not.toBe(403)
+    expect((await call(ctxOwner, 'POST', path('demo-mac'), {})).status).not.toBe(403)
+  })
+})

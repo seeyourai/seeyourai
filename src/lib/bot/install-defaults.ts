@@ -12,6 +12,7 @@
 import { cmdArgs, effortOf, modelOf, withFlagValue } from './bot-cmd.ts'
 import { envPrefix } from './effort.ts'
 import { harnessOf } from '../harness/harness.ts'
+import { isMaintainerEnv } from './maintainer-role.ts'
 import { isRestrictedBot } from './restricted.ts'
 import { OWN_PERMISSION_FLAGS } from './permission-default.ts'
 import type { InheritField, Inherited, InstallDefaults } from './install-defaults-types.ts'
@@ -116,15 +117,17 @@ function withBareFlag(botCmd: string, flag: string): string {
 export function installDefaultsLaunchCmd(botCmd: string, raw: Readonly<Record<string, string | undefined>>, d: InstallDefaults): string {
   // A locked-down agent (provisioned or --restricted) follows none of the computer's defaults.
   if (isRestrictedBot(raw, botCmd)) return botCmd
+  // The Maintainer is its own: it runs in default mode (every call asks), with no Remote Control, whatever the computer's defaults say.
+  const maintainer = isMaintainerEnv(raw)
   let cmd = botCmd
   // An agent with its own --settings file keeps the model and effort that file sets: a flag would override it.
   const ownSettings = hasFlag(cmd, '--settings')
   if (d.model && !ownSettings && modelOf(cmd) === null && !envPrefix(cmd, 'ANTHROPIC_MODEL')) cmd = withFlagValue(cmd, '--model', d.model)
   if (d.effort && !ownSettings && effortOf(cmd) === null && !envPrefix(cmd, 'CLAUDE_CODE_EFFORT_LEVEL') && !raw.CLAUDE_CODE_EFFORT_LEVEL) cmd = withFlagValue(cmd, '--effort', d.effort)
-  if (d.permissionMode && permissionModeOf(cmd).mode === 'unset' && !OWN_PERMISSION_FLAGS.some(f => hasFlag(cmd, f))) {
+  if (!maintainer && d.permissionMode && permissionModeOf(cmd).mode === 'unset' && !OWN_PERMISSION_FLAGS.some(f => hasFlag(cmd, f))) {
     cmd = setPermissionMode(cmd, d.permissionMode)
   }
-  if (d.remoteControl && !hasFlag(cmd, '--remote-control') && (raw[REMOTE_CONTROL_KEY] ?? '').trim().toLowerCase() !== 'off') cmd = withBareFlag(cmd, '--remote-control')
+  if (!maintainer && d.remoteControl && !hasFlag(cmd, '--remote-control') && (raw[REMOTE_CONTROL_KEY] ?? '').trim().toLowerCase() !== 'off') cmd = withBareFlag(cmd, '--remote-control')
   return cmd
 }
 
@@ -133,6 +136,7 @@ export function installDefaultsLaunchCmd(botCmd: string, raw: Readonly<Record<st
  * provider, no permission flag of its own, not locked down)? Then a default of bypass is its mode.
  */
 export function inheritsPermissionMode(raw: Readonly<Record<string, string | undefined>>): boolean {
+  if (isMaintainerEnv(raw)) return false
   // The same resolution the launch uses: claude, claude-code, unset and an unknown name all run Claude Code.
   if (harnessOf(raw as Record<string, string>).harness.kind !== 'claude-code' || (raw.BOT_PROVIDER ?? '').trim()) return false
   const cmd = raw.BOT_CMD || 'claude'

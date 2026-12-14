@@ -14,7 +14,8 @@
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { isMaintainerEnv } from './maintainer-role.ts'
 import { botEnvPath } from './bot-roster.ts'
 import { parseEnvFile, setLiveEnvLine } from './env-file.ts'
 import { globalConfigPath, loadGlobalConfig } from '../channels/operator.ts'
@@ -58,6 +59,8 @@ export async function setLeadBot(seeyouraiHome: string, botsDir: string, id: str
   if (id !== null) {
     if (!id || id.startsWith('.') || /[/\\]/.test(id)) throw new LeadError('invalid agent name', 400)
     if (!existsSync(botEnvPath(botsDir, id))) throw new LeadError(`unknown agent: ${id}`, 404)
+    // The Maintainer looks after this computer; it is never the lead.
+    if (isMaintainerEnv(parseEnvFile(readFileSync(botEnvPath(botsDir, id), 'utf8')))) throw new LeadError(`${id} is this computer's Maintainer, which is never the lead agent`, 400)
   }
   const next = await writeConfig(seeyouraiHome, text => {
     const lead = setLiveEnvLine(text, LEAD_KEY, id)

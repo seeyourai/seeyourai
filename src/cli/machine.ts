@@ -25,6 +25,8 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { userServicesUp } from '../lib/system/service-manager.ts'
 import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
+import { ensureMaintainer, ensureSays } from '../commands/maintainer.ts'
+import { bringUp } from '../commands/bot-lifecycle.ts'
 import type { Command } from './command.ts'
 
 const spawnSessionCmd: Command = {
@@ -165,10 +167,14 @@ async function cmdUpdate(args: string[]): Promise<void> {
 async function migrateAfterUpdate(run: readonly string[], out: (l: string) => void): Promise<number> {
   const p = Bun.spawn([...run, 'migrate'], { stdout: 'inherit', stderr: 'inherit', env: process.env })
   const code = await p.exited
-  if (code !== 0) out('The update itself is done; the migrations did not finish. Run `seeyourai migrate` to see why and try again.')
+  if (code !== 0) {
+    out('The update itself is done; the migrations did not finish. Run `seeyourai migrate` to see why and try again.')
+    return code
+  }
+  if (process.env.SEEYOURAI_TEST_SANDBOX === '1') return code
   // A new Claude Code or harness may change whether channels work here: ask again (a few seconds, no model).
   // Its answer is only kept; nothing here fails the update.
-  else if (process.env.SEEYOURAI_TEST_SANDBOX !== '1') await Bun.spawn([...run, 'delivery', 'check'], { stdout: 'inherit', stderr: 'ignore', env: process.env, timeout: 90_000, killSignal: 'SIGKILL' }).exited.catch(() => {})
+  await Bun.spawn([...run, 'delivery', 'check'], { stdout: 'inherit', stderr: 'ignore', env: process.env, timeout: 90_000, killSignal: 'SIGKILL' }).exited.catch(() => {})
   return code
 }
 
@@ -181,6 +187,7 @@ const migrate: Command = {
     '                                       place). Each is recorded in ~/.seeyourai/brain.json once done;',
     '                                       one that fails stops the run and is tried again next time.',
     '                                       Never deletes your data. --dry-run: say what each would do.',
+    "                                       Then makes this computer's Maintainer if it should have one (docs/MAINTAINER.md).",
   ],
   run: async args => {
     const { positionals, bools } = parseArgs(args, { boolFlags: ['dry-run'] })
@@ -189,7 +196,19 @@ const migrate: Command = {
     const { lines, code } = describeResults(await runMigrations(MIGRATIONS, { home: SEEYOURAI_HOME, version: harnessVersion() }, { dry }).catch(e => { die(e instanceof Error ? e.message : String(e)) }), dry)
     for (const l of [...lines, ...(dry ? [] : waitingToMove(SEEYOURAI_HOME))]) process.stdout.write(l + '\n')
     process.exitCode = code
+    // This computer's Maintainer, on the new code (`update` runs this command after the swap, whichever
+    // version started the update): an install that has none gets it now (docs/MAINTAINER.md). Never fails.
+    if (!dry && code === 0 && process.env.SEEYOURAI_TEST_SANDBOX !== '1') await maintainerAfterMigrate()
   },
+}
+
+async function maintainerAfterMigrate(): Promise<void> {
+  try {
+    const r = await ensureMaintainer({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, bringUp: (n, service, o) => bringUp(n, service, lifecycle(undefined), o) })
+    if (r.made || r.why === 'busy') process.stdout.write(`${ensureSays(r)}\n`)
+  } catch (e) {
+    process.stdout.write(`The Maintainer was not made this time (${e instanceof Error ? e.message : String(e)}); \`seeyourai maintainer ensure\` tries again.\n`)
+  }
 }
 
 const version: Command = {

@@ -50,3 +50,8 @@ export async function daemonStart(port: number, home: string, bot: string, d: As
   if (r.status === 409 || r.status === 500) throw new Error(`the dashboard could not start it: ${String(r.body.error)}`)
   return null
 }
+
+/** A Maintainer's proposed settings change (commands/maintainer-routes.ts): the dashboard's answer, or null when it could not be asked. */
+export async function daemonPropose(port: number, home: string, body: { thread: string; set: Record<string, unknown>; why: string }, d: AskDeps = {}): Promise<{ status: number; body: Record<string, unknown> } | null> {
+  return ask(port, home, '/api/maintainer/propose', d, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+}

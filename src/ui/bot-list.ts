@@ -15,6 +15,8 @@ import { byConversation, lastOf, type HomeBot, type HomeGroup, type HomeLast } f
 export interface ListBot extends HomeBot {
   /** The lead bot (see isLead). */
   lead?: boolean
+  /** This computer's Maintainer (see isMaintainer). */
+  maintainer?: boolean
   remote?: { host: string; bot: string; reachable: boolean; seenAt: string }
   lastChat?: { direction: 'in' | 'out'; text: string; ts: string }
   lastActivity?: HomeLast
@@ -26,6 +28,9 @@ export interface WaitRef { bot: string; host?: string; title: string }
 
 /** The lead bot: this computer's bot the owner chose as the main one (lib/bot/lead-bot.ts, `lead` on its row). A bot on another computer never is. */
 export const isLead = (b: { lead?: boolean; remote?: unknown }): boolean => b.lead === true && !b.remote
+
+/** This computer's Maintainer (docs/MAINTAINER.md, `maintainer` on its row). Another computer's is shown as its own. */
+export const isMaintainer = (b: { maintainer?: boolean; remote?: unknown }): boolean => b.maintainer === true && !b.remote
 
 /** Inside a group, the lead bot first, the others in the order they were. Home's rows: the lead is the bot shown first. */
 export function leadFirst<B extends { lead?: boolean; remote?: unknown }>(bots: readonly B[]): B[] {

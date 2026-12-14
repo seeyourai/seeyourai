@@ -3,6 +3,7 @@
 // it and the tick share (channelRefusal, unfollowed). The delivery itself is
 // schedule-channel.ts.
 
+import { isMaintainerEnv } from '../lib/bot/maintainer-role.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { chmod, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -70,6 +71,7 @@ export async function setScheduleDelivery(botsDir: string, bot: string, to: Deli
     throw new Error(`no such agent declaration: ${envPath}`)
   }
   const env = parseEnvFile(text)
+  if (isMaintainerEnv(env)) throw new Error(`${bot} is this computer's Maintainer, whose launch command is fixed`)
   const on = to === 'channel'
   const harnessDir = env.SEEYOURAI_DIR ? expandTilde(env.SEEYOURAI_DIR) : selfHarnessDir
   const botDir = expandTilde(env.BOT_DIR || join(dirname(botsDir), 'checkouts', bot))

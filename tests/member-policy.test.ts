@@ -217,7 +217,7 @@ describe("the 'member' level in scope-policy", () => {
     ['computer specs, disk and what seeyourai takes', '/api/computer/insights'], ['measure sizes again', '/api/computer/insights/refresh'], ['devices list', '/api/devices'],
     ['agent config read', '/api/bot/helperbot/config'], ['helpers list and steps', '/api/bot/helperbot/helpers'], ['setup and fleet reads', '/api/brain-folder'],
     ['agent login service', '/api/bot/helperbot/service'], ['dashboard login service', '/api/daemon-service'], ['channels check and delivery default', '/api/channels-check'],
-    ['what an agent follows from the computer', '/api/bot/helperbot/inheritance'], ['settings every agent follows', '/api/install-defaults'], ['what each model tier is good at', '/api/model-tiers'],
+    ['what an agent follows from the computer', '/api/bot/helperbot/inheritance'], ['settings every agent follows', '/api/install-defaults'], ["this computer's Maintainer", '/api/maintainer'], ['a settings change for the owner to answer', '/api/maintainer/propose'], ['what each model tier is good at', '/api/model-tiers'],
     ['agents answer for themselves in macOS warnings', '/api/own-responsibility'], ['agent admin mutations', '/api/bot/helperbot/restart'], ['agent lifecycle', '/api/new-bot'],
     ['board mutations', '/api/bot/helperbot/board'], ['boards and schedules mutations', '/api/boards'], ['dashboard mutations', '/api/mail'],
     ['worker and job routes', '/api/jobs'], ['work the queue, status', '/api/queue'], ['work the queue, stop', '/api/queue/stop'], ['work the queue, start', '/api/queue/work'],

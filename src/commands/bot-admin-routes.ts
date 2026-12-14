@@ -3,6 +3,7 @@
 // "This machine". Every decision is made in bot-new.ts, bot-lifecycle.ts,
 // bot-ready.ts, bot-provider.ts and machine-check.ts, which the CLI calls too.
 
+import { isMaintainerEnv, MAINTAINER_FIXED } from '../lib/bot/maintainer-role.ts'
 import { readSleepWhy } from './idle-sleep.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { asleepRefusal } from './terminal-routes.ts'
@@ -34,6 +35,8 @@ import { channelsCheckRoute } from './channels-check-routes.ts'
 import { modelTierRoute } from './model-tier-routes.ts'
 import { runtimeRoute } from './runtime-routes.ts'
 import { guardInheritedBypass, installDefaultsRoute, readDefaults, withKey } from './install-defaults.ts'
+import { maintainerRoute } from './maintainer-routes.ts'
+import { ensureMaintainer } from './maintainer.ts'
 import type { ProbeDeps } from './channels-check.ts'
 import { OWN_RESPONSIBILITY_KEY } from '../lib/bot/own-responsibility.ts'
 import { ownResponsibilityRoute } from './own-responsibility-route.ts'
@@ -53,7 +56,9 @@ import { fleetRequestRoutes } from './fleet-routes.ts'
 import { staleBots } from './stale-bots.ts'
 import { botNow, type ReadyDeps } from './bot-ready.ts'
 import { botTrouble } from './bot-trouble.ts'
-import { configSet, configUnset, isSecretKey } from './bots.ts'
+import { configSet, configUnset, isSecretKey, protectedWrite } from './bots.ts'
+import { maintainerWriteGate } from './maintainer-gate.ts'
+import { isMaintainerBot } from '../lib/bot/maintainer-store.ts'
 import { gapsForBotDir } from './idle-fit.ts'
 import { fitThreshold } from '../lib/bot/idle-fit.ts'
 import { BillingError, readBilling, setBilling, type BillingChange } from './bot-billing.ts'
@@ -164,6 +169,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await dashboardServiceRoute(req, url, ctx, o)) ??
     (await channelsCheckRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, probe: o.deps?.channelsProbe })) ??
     (await installDefaultsRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, botsDir: o.botsDir, clock: o.clock })) ??
+    (await maintainerRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, clock: o.clock })) ??
     (await modelTierRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await runtimeRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await ownResponsibilityRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, platform: o.deps?.ownResponsibilityPlatform })) ??
@@ -306,6 +312,9 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
     // It types into the bot's REPL, so it follows the device's Terminal switch (commands/terminal-access).
     const allowed = await terminalPermission(req, ctx, authDir(homeOf(o)))
     if (!allowed.ok) return terminalRefusalResponse(allowed)
+    // The Maintainer takes nothing typed into its session from a person's device or another computer.
+    const closed = maintainerWriteGate(homeOf(o), name, ctx)
+    if (closed) return closed
     try {
       const body = (await req.json().catch(() => ({}))) as { command?: string }
       // Asleep: its pane is the watchdog's. Wake it and say so; never type there.
@@ -401,6 +410,9 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         // Turning permission checks off is the owner's own call (permissionModeRoutes): not this
         // machine's other processes, the bot itself included, nor a device without a session.
         const before = parseEnvFile(await readFile(f, 'utf8'))
+        // The role is set once, when the agent is made; the Maintainer never leaves default permission mode.
+        const protectedWhy = protectedWrite(before, key, body?.unset ? null : body?.value ?? '')
+        if (protectedWhy) return no(protectedWhy, 403)
         const ownerBypass = !body?.unset && bypassKey(key, body?.value ?? '', before)
         // A launch command that adds, removes or swaps a settings file, apiKeyHelper or Anthropic key/endpoint variable can switch who pays: Bill to's rule.
         if (key === 'BOT_CMD' && changesBilling(before.BOT_CMD ?? '', body?.unset ? '' : body?.value ?? '')) {
@@ -532,7 +544,12 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
         const made = await createBot(body, create)
         // Made, not up: whether it is up, only /state says.
         // Not signed in to Claude: made (and its service written), but not started.
-        return { made, ...(await bringUp(made.name, body.service, life, made.notSignedIn ? { notNow: NOT_SIGNED_IN_YET } : {})) }
+        const up = await bringUp(made.name, body.service, life, made.notSignedIn ? { notNow: NOT_SIGNED_IN_YET } : {})
+        // This computer's Maintainer, once it has an agent (docs/MAINTAINER.md): in the background, never this request's failure.
+        // Not under the test sandbox: a test's agent must not grow a second one behind its back (tests/maintainer.test.ts covers it).
+        if (process.env.SEEYOURAI_TEST_SANDBOX !== '1') void ensureMaintainer({ seeyouraiHome: o.seeyouraiHome, harnessDir: create.harnessDir, newBotDeps: { ready: create.ready, signedIn: create.signedIn, hasSession: create.hasSession, probe: create.probe }, bringUp: (n, service, x) => bringUp(n, service, life, x) })
+          .catch(e => process.stderr.write(`maintainer: not made: ${errorText(e)}\n`))
+        return { made, ...up }
       }, within)
     }
 
@@ -635,6 +652,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
     try {
       if (req.method === 'GET') return Response.json({ bot, ...(await (async () => { const text = await readFile(envPath, 'utf8'); const raw = parseEnvFile(text); return readHarnessState(text, probe, claudeImports(declaredBotDir(home, bot, raw)), await sdkKeyConfigured(sdkAuthFileOf(home, bot, raw))) })()) }, nostore)
       if (req.method !== 'POST') return Response.json({ error: 'GET or POST only' }, { status: 405 })
+      if (isMaintainerEnv(parseEnvFile(await readFile(envPath, 'utf8')))) return Response.json({ error: MAINTAINER_FIXED }, { status: 403 })
       const body = (await req.json().catch(() => null)) as HarnessChoice | null
       const lowScope = requireFullScope(ctx)
       if (lowScope) return lowScope
@@ -856,6 +874,7 @@ async function permissionModeRoutes(req: Request, url: URL, ctx: RouteCtx, o: Bo
     const b = (await req.json().catch(() => null)) as { mode?: unknown } | null
     const mode = b?.mode
     if (mode !== 'auto' && mode !== 'bypass') return no('mode must be auto or bypass', 400)
+    if (isMaintainerBot(home, paths.bot)) return no('the Maintainer runs in default permission mode, so each of its actions asks first; auto and bypass are not available to it', 403)
     if (mode === 'bypass') {
       const notOwner = requireOwnerSession(ctx)
       if (notOwner) return notOwner

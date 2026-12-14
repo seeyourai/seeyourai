@@ -37,6 +37,12 @@ import { randomBytes } from 'node:crypto'
 import type { InstanceService } from './instances.ts'
 import type { RemoteServices } from './remote-services.ts'
 import { failed, homeOf, knownBots, no, nostore, requireFullDevice, type RouteCtx } from './route-kit.ts'
+import { scopeBelow } from '../lib/access/scope-policy.ts'
+import { MAINTAINER_NEEDS_SCOPE, MAINTAINER_ONLY_OWNER } from './maintainer-gate.ts'
+import { isMaintainerBot } from '../lib/bot/maintainer-store.ts'
+import { proposalAnswerRefusal, proposalCard, ProposalError, settleProposal } from './maintainer-proposals.ts'
+
+/** A Maintainer is its owner's alone (docs/MAINTAINER.md): never a person's device, never another computer. */
 
 export interface ChatOpts {
   botsDir?: string
@@ -86,12 +92,19 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         return no(err instanceof RemoteAddressError ? err.message : String(err), 400)
       }
       if (addr) {
+        // Another computer's Maintainer answers only its owner on that computer: not relayed from here.
+        const listed = (await o.remote.fleet.list().catch(() => null))?.bots.find(b => b.bot === `${addr.bot}@${addr.host}`)
+        if (listed?.maintainer) return no(MAINTAINER_ONLY_OWNER, 403)
         return o.remote.proxy.handle(req, url, addr, rest, req.method === 'POST' ? await senderFor() : undefined)
       }
     }
     try {
       const ref = await resolveBotRef(botName, { ...knownBots(o), seeyouraiHome: home })
       if (!ref) return Response.json({ error: `unknown agent '${botName}' (unknown bot)` }, { status: 404 })
+      // The Maintainer: never a person's device and never another computer, whatever else lets them in.
+      if (isMaintainerBot(home, ref.name) && (ctx.scope === 'member' || ctx.person || ctx.via === 'host')) return no(MAINTAINER_ONLY_OWNER, 403)
+      // Its allow list restarts and updates without asking: writing to it (messages, card answers, any POST/DELETE) needs No Terminal or above. Reading stays open to a Chat-only device.
+      if (isMaintainerBot(home, ref.name) && req.method !== 'GET' && req.method !== 'HEAD' && ctx.scope && scopeBelow(ctx.scope, 'no-terminal')) return no(MAINTAINER_NEEDS_SCOPE, 403)
       // `perSource`: the "main" alias, where a message that names its source goes to that conversation's own thread.
       const sendInto = async (thread: string, perSource = false): Promise<Response> => {
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
@@ -222,10 +235,22 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
         const body = (await req.json().catch(() => ({}))) as { card?: unknown; choice?: unknown; surface?: unknown }
         try {
+          // A Maintainer's proposed settings change: applied on Yes, by the dashboard, for whoever may change Settings (maintainer-proposals.ts).
+          const proposed = isMaintainerBot(home, botName) ? await proposalCard(home, botName, thread, body.card) : null
+          if (proposed) {
+            const refused = proposalAnswerRefusal(ctx)
+            if (refused) return refused
+            const sender = await senderFor()
+            let id = ''
+            const settled = await settleProposal(home, botName, thread, proposed, body.choice, async () => {
+              id = (await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface), sender })).id
+            })
+            return Response.json({ ok: true, id, thread, applied: settled.applied, proposal: settled.proposal.id }, nostore)
+          }
           const rec = await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface), sender: await senderFor() })
           return Response.json({ ok: true, id: rec.id, thread }, nostore)
         } catch (err) {
-          if (err instanceof ReactionError) return Response.json({ error: err.message }, { status: err.status })
+          if (err instanceof ReactionError || err instanceof ProposalError) return Response.json({ error: err.message }, { status: err.status })
           throw err
         }
       }
