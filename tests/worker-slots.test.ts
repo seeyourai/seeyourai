@@ -2,7 +2,7 @@
 // The owner's setting lives on the primary (workers.json), reaches the worker as the claim cap and a response header, and
 // the worker holds one lock per running job so that an update (which takes every lock) waits for all of them.
 // Invented names, injected clock, no sleeps.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,6 +19,9 @@ import { primaryPath, runWorker, type PrimaryFile } from '../src/commands/worker
 import { runWorkerCli, slotsWords } from '../src/commands/worker-cli.ts'
 import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
 import type { Tailnet, TailnetNode } from '../src/lib/access/host-credential.ts'
+
+// Every test here must end in seconds; a hang is a failure, not a wait.
+setDefaultTimeout(15_000)
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -212,6 +215,9 @@ describe('the worker\'s job locks', () => {
 
 // ------------------------------------------------------------ the worker runs two jobs at once
 
+/** The worker's waits, shortened to a few ms. It must be a real macrotask: a pause that resolves at once starves timers when the loop waits for a free slot (an endless microtask loop, the cause of an old hang here). */
+const tick = (ms: number) => new Promise<void>(r => setTimeout(r, Math.min(ms, 5)))
+
 const node = (o: Partial<TailnetNode>): TailnetNode => ({ nodeId: 'n?', userId: 'u1', tagged: false, name: 'x', hostname: 'x', ips: [], ...o })
 const PRIMARY = node({ nodeId: 'np', name: 'demo-host', hostname: 'demo-host', ips: ['127.0.0.1'] })
 const WORKER = node({ nodeId: 'nw', name: 'demo-mac', hostname: 'demo-mac', ips: ['100.64.0.2'] })
@@ -241,7 +247,7 @@ describe('a two-slot worker', () => {
       const file: PrimaryFile = { url: 'https://127.0.0.1:4303', pin: spkiPin(cert), cert, token: 'syaw_example', privateKey: newWorkerKeys().privateKey, primaryNodeId: PRIMARY.nodeId, name: 'demo-mac', joinedAt: 0 }
       await mkdir(join(home, 'worker'), { recursive: true })
       await writeFile(primaryPath(home), JSON.stringify(file))
-      const queue = ['alpha', 'beta'].map(n => ({ id: `j-${n}`, prompt: n, jobKey: `key-${n}`, timeoutSec: 60 }))
+      const queue = ['alpha', 'beta'].map(n => ({ id: `j-${n}job`, prompt: n, jobKey: `key-${n}`, timeoutSec: 60 }))
       const finished: Record<string, string> = {}
       const cancelled = new Set<string>()
       const f = async (url: string): Promise<Response> => {
@@ -266,7 +272,7 @@ describe('a two-slot worker', () => {
       const ac = new AbortController()
       const done = runWorker({
         home, tailnet: net, claudeBin, userHome: scratch, botDirs: [], fetch: fetchWithFinish as never,
-        env: { PATH: process.env.PATH, HOME: scratch }, pause: async () => {}, log: () => {}, maxJobs: 2, waitS: 0, signal: ac.signal,
+        env: { PATH: process.env.PATH, HOME: scratch }, pause: tick, log: () => {}, maxJobs: 2, waitS: 0, signal: ac.signal,
       })
       const started = (n: string) => existsSync(join(scratch, `started-${n}`))
       const until = async (cond: () => boolean) => { for (let i = 0; i < 400 && !cond(); i++) await new Promise(r => setTimeout(r, 25)) }
@@ -278,19 +284,19 @@ describe('a two-slot worker', () => {
       // Let beta go first when it runs: it ends, alpha is still running.
       if (slots === 2) {
         await writeFile(join(scratch, 'go-beta'), '')
-        await until(() => 'j-beta' in finishes)
-        expect(finishes['j-beta']).toContain('finished beta')
-        expect('j-alpha' in finishes).toBe(false)
+        await until(() => 'j-betajob' in finishes)
+        expect(finishes['j-betajob']).toContain('finished beta')
+        expect('j-alphajob' in finishes).toBe(false)
         expect(jobSlotsHeld(home)).toBe(1)
       }
       await writeFile(join(scratch, 'go-alpha'), '')
-      await until(() => 'j-alpha' in finishes)
+      await until(() => 'j-alphajob' in finishes)
       if (slots === 1) { await until(() => started('beta')); await writeFile(join(scratch, 'go-beta'), '') }
       expect(await done).toEqual({ stopped: 'done' })
-      expect(finishes['j-alpha']).toContain('finished alpha')
-      expect(finishes['j-beta']).toContain('finished beta')
+      expect(finishes['j-alphajob']).toContain('finished alpha')
+      expect(finishes['j-betajob']).toContain('finished beta')
       expect(jobSlotsHeld(home)).toBe(0)
       void cancelled; void finished
     }
-  }, 60_000)
+  }, 30_000)
 })
