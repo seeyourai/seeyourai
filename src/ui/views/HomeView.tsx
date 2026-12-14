@@ -36,6 +36,8 @@ import { readHomeView, writeHomeView, type HomeViewMode } from '../home-board.ts
 import { PeerUpdate, SelfUpdate, useSelfUpdate, WorkerUpdate } from '../components/HomeUpdate.tsx'
 import { newestKnown } from '../update-home.ts'
 import { BotPicture } from '../components/BotPicture.tsx'
+import { OnCallTag } from '../components/CallFloat.tsx'
+import { useLiveCallBot } from '../CallSession.tsx'
 import { Badge } from '../components/ui/badge.tsx'
 import { Button } from '../components/ui/button.tsx'
 import { AttentionCard } from '../components/AttentionCard.tsx'
@@ -62,6 +64,9 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
   const registeredHandle = useBotUsername(b.bot, id)
   const handle = b.username || registeredHandle
   const unread = unreadCount(b.lastChat, seenTs)
+  // A live call with it: "On call" in place of its status word.
+  const callBot = useLiveCallBot()
+  const onCall = !b.remote && callBot === b.bot
   const go = rowHref(b)
   const drop = useRunDrop()
   const parts = runParts(b)
@@ -76,7 +81,8 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
           {handle.toLowerCase() !== name.toLowerCase() && <span className="botrow-handle text-xs font-normal text-faint" data-testid="botrow-handle">@{handle}</span>}
           {unread > 0 && <span className="unread" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{unread}</span>}
           {f.needsYou && <Badge variant="attention" data-testid="needs-you-badge">Needs you</Badge>}
-          {word && <span className={`botrow-status ${tone}`}>{word}</span>}
+          {onCall && <OnCallTag bot={b.bot} />}
+          {word && !onCall && <span className={`botrow-status ${tone}`}>{word}</span>}
           {f.working && <span className="botrow-working" data-testid="working">Working</span>}
           {runs && <span className="botrow-runs" title={runsTitle}>{runs}</span>}
           <UpdateReadyTag bot={b} />

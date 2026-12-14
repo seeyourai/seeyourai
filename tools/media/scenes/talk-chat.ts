@@ -22,7 +22,7 @@ const HOLD_SHOOT_AT = START + 2_000
 export const speak = async (page: Page, line = 'The parcel is on the porch, by the blue door. I will keep an eye on it.') => {
   await page.evaluate(line => {
     Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: { speak() { /* never ends */ }, cancel() { /* */ }, getVoices: () => [], speaking: false, pending: false, paused: false } })
-    const face = document.querySelector('.talk-head-face') as Element
+    const face = document.querySelector('.talk-head, [data-testid="call-in-chat"]') as Element
     const key = Object.keys(face).find(k => k.startsWith('__reactFiber$'))!
     type Fiber = { memoizedProps?: { sdk?: { speak(t: string): Promise<unknown> } }; return: Fiber | null }
     for (let f = (face as unknown as Record<string, Fiber>)[key] ?? null; f; f = f.return) {

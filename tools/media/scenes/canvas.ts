@@ -282,3 +282,31 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('.chat-tap') && document.querySelector('.chat-tap').innerText.includes('Tapped: Confirm the dentist') && !document.querySelector('.chat-scroll').innerText.includes('[canvas tap')`,
   }),
 ]
+
+/** A call live while the agent's own page has its canvas sheet up (phone): the float stays whole and tappable above it. */
+const floatClearOfSheet = (snap: 'peek' | 'half') => `(() => {
+  const f = document.querySelector('[data-testid="call-float"]')
+  const sheet = document.querySelector('${SHEET}[data-snap="${snap}"]')
+  if (!f || !sheet) return false
+  const r = f.getBoundingClientRect()
+  const hit = (sel) => { const b = f.querySelector(sel)?.getBoundingClientRect(); if (!b || b.width <= 0) return false; const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2); return !!e && !!e.closest(sel) }
+  return r.top >= 0 && r.bottom <= innerHeight && r.bottom <= sheet.getBoundingClientRect().top + 1
+    && hit('[data-testid="call-float-open"]') && hit('[data-testid="call-float-hangup"]') && hit('.call-float-mute button')
+})()`
+const floatWithSheet = (name: string, about: string, snap: 'peek' | 'half') => shot(name, about, 'canvas-call-phone', {
+  ...live, maxChanged: CALL_NOISE, path: `/talk?bot=${BOT}`, size: PHONE, init: MIC_STANDIN, ready: `!!document.querySelector('.talk-call-btn')`,
+  act: async page => {
+    await tapCall(page)
+    await until(page, `(document.querySelector('[data-testid="call-in-chat"]')?.textContent ?? '').includes('Listening') || (document.querySelector('[data-testid="call-topbar"]')?.textContent ?? '').includes('Listening')`, true, 'the call listening')
+    await page.evaluate(b => { history.pushState({}, '', `/bot/${b}`); dispatchEvent(new PopStateEvent('popstate')) }, BOT)
+    await until(page, `!!document.querySelector('${SHEET}') && !!document.querySelector('[data-testid="call-float"]')`, true, 'the sheet and the float')
+    if (snap === 'peek') { await collapse(page); await until(page, `!!document.querySelector('${SHEET}[data-snap="peek"]')`, true, 'the strip') }
+    await page.waitForTimeout(900)
+  },
+  then: floatClearOfSheet(snap), final: floatClearOfSheet(snap),
+})
+const floatSheetScenes: Scene[] = [
+  floatWithSheet('call-float-canvas-strip-phone', 'A call live while the agent\'s canvas is a strip (phone): the float rides under the header, whole and clear of the strip: Back to call, Mute and End call', 'peek'),
+  floatWithSheet('call-float-canvas-half-phone', 'The same with the canvas sheet half open (phone): the float stays on top, under the header, clear of the sheet', 'half'),
+]
+scenes.push(...floatSheetScenes)

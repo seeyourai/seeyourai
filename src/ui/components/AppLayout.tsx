@@ -8,6 +8,7 @@
 // NAMING: the product a human looks at is "See Your AI"; the command, the package and
 // the repo are `seeyourai`, so text that tells someone what to RUN says seeyourai.
 
+import { CallFloat } from './CallFloat.tsx'
 import { UpdateBanner } from './UpdateBanner.tsx'
 import { useEffect, type ReactNode } from 'react'
 import type { Route } from '../App.tsx'
@@ -21,7 +22,6 @@ import { Link } from './bot-parts.tsx'
 import { BotMenuProvider } from './BotPageMenu.tsx'
 import { BotSidebar, sidebarOpenFrom } from './BotSidebar.tsx'
 import { BotTopbar } from './BotTopbar.tsx'
-import { CallBubble } from './CallBubble.tsx'
 import { ListSplit } from './ListSplit.tsx'
 import { NavMenu } from './NavMenu.tsx'
 import { OpenInAppBar } from './OpenInApp.tsx'
@@ -159,7 +159,6 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
         <SidebarProvider defaultOpen={openOnLoad()} className="contents!">
           <BotMenuProvider>
           <ReplyAlert route={route} />
-          <CallBubble talkPage={route.tab === 'talk'} embed={false} />
           <ListSplit sidebar={<BotSidebar route={route} />}>
           <div className="app min-w-0">
             <header className="topbar">
@@ -182,6 +181,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
             {children}
           </div>
           </ListSplit>
+          <CallFloat onTalk={talkShell} embed={embed} />
           </BotMenuProvider>
         </SidebarProvider>
       </TooltipProvider>

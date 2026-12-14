@@ -390,7 +390,9 @@ export function CanvasSheet({ bot, thread }: { bot: string | null; thread: strin
     if (!on) return
     const root = document.documentElement
     root.classList.toggle('canvas-peek', snap === 'peek')
-    return () => root.classList.remove('canvas-peek')
+    // Where the sheet rests, for parts that must stay clear of it (the call float, CallFloat.tsx).
+    root.dataset.canvasSnap = snap
+    return () => { root.classList.remove('canvas-peek'); delete root.dataset.canvasSnap }
   }, [on, snap])
   useEffect(() => {
     if (!dragging) return
