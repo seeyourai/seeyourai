@@ -7,7 +7,7 @@ import { ownerPerson } from '../access/people.ts'
 import { sessionScope } from '../access/scope-policy.ts'
 import { summarizeUserAgent } from '../access/device-requests.ts'
 import { deviceOf, ensureDeviceFor, labelName } from '../access/devices.ts'
-import { parseAuthMethod, parsePersonAgents, PERSON_NAME_MAX, plain, readSenderHeader, THIS_COMPUTER, VIA_MAX, type AuthMethod, type Sender } from './sender.ts'
+import { parseAuthMethod, parsePersonAgents, PERSON_NAME_MAX, plain, readSenderHeader, RELAYED_UNLISTED, SENDER_HEADER, THIS_COMPUTER, VIA_MAX, type AuthMethod, type Sender } from './sender.ts'
 
 /** What a request is known by: the pieces of RouteCtx this needs. */
 export interface SenderCtx {
@@ -49,6 +49,14 @@ export async function senderOf(req: Request, ctx: SenderCtx, state: AuthState, d
     // Their id, in their id space: qualified with the computer that signed the call, never with anything it said.
     const { device_id, ...rest } = said ?? {}
     return { ...rest, via, ...(device_id ? { device_id: `${device_id}@${via}` } : {}) }
+  }
+  // A relayed call from a computer that is not a listed host: its header is unverified, so none of it is read or stored,
+  // and the device is not this computer's browser either.
+  if (ctx.via !== 'session' && req.headers.has(SENDER_HEADER)) {
+    const out: Sender = { device: RELAYED_UNLISTED }
+    if (ctx.via === 'perimeter') out.auth = 'trusted network'
+    else if (ctx.via === 'loopback') out.auth = 'this computer'
+    return out
   }
   const ua = summarizeUserAgent(req.headers.get('user-agent'))
   const out: Sender = { device: ua, via: THIS_COMPUTER }

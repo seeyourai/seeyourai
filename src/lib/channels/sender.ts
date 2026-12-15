@@ -74,6 +74,10 @@ export function parsePersonAgents(v: unknown): string[] | undefined {
 }
 
 export const THIS_COMPUTER = 'this computer'
+/** The device text for a message another computer relayed but that computer is not a listed host here: its header is unverified, so nothing in it is used. */
+export const RELAYED_UNLISTED = 'relayed by another computer'
+/** The User-Agent a relaying computer sends; summarizes as "a program", never "a browser". */
+export const RELAY_USER_AGENT = 'seeyourai-relay'
 /** The header one computer sends another with a relayed message (a listed computer's calls only). */
 export const SENDER_HEADER = 'x-seeyourai-sender'
 

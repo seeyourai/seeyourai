@@ -10,7 +10,7 @@
 import { contentDisposition, MAX_WAIT_MS, replyAfter, type ChatMessage } from '../../commands/chat.ts'
 import { parseSurface, type Surface } from './surface.ts'
 import { parseSource, SourceError, sourceThreadId, type MessageSource } from './message-source.ts'
-import { senderHeader, type Sender } from './sender.ts'
+import { RELAY_USER_AGENT, senderHeader, type Sender } from './sender.ts'
 import { isReplyTo } from './chat-reply.ts'
 import { HTML_ATTACHMENT_HEADERS, HTML_ATTACHMENT_QUERY, isHtmlAttachment, isHtmlAttachmentFrame } from './html-attachment.ts'
 import { foldMessages, isReactionEmoji } from './chat-reactions.ts'
@@ -163,7 +163,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     const url = `${peerBase(peer)}${path}${qs}`
     const where = `remote host '${peer.name}'`
     try {
-      return await doFetch(url, { method: init.method ?? 'GET', headers: { ...(init.headers as Record<string, string> | undefined), ...HOST_CALL }, body: init.body, signal: AbortSignal.timeout(init.timeout ?? timeoutMs), redirect: 'manual' })
+      return await doFetch(url, { method: init.method ?? 'GET', headers: { ...(init.headers as Record<string, string> | undefined), 'user-agent': RELAY_USER_AGENT, ...HOST_CALL }, body: init.body, signal: AbortSignal.timeout(init.timeout ?? timeoutMs), redirect: 'manual' })
     } catch (err) {
       const name = (err as { name?: string })?.name
       if (name === 'TimeoutError' || name === 'AbortError') throw new ProxyError(504, `${where} did not answer in time`, { host: peer.name })
