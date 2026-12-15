@@ -92,7 +92,7 @@ mcp.onRequest('tools/call', async req => {
   }
   return text(listenerLive(HOME)
     ? 'Queued for Buzz; the plugin posts it within a few seconds.'
-    : 'Queued for Buzz, but Buzz is not open on this computer: it posts when Buzz is back.')
+    : 'Queued for Buzz, but the seeyourai plugin in Buzz is not connected (Buzz may not be running): it posts when the plugin is back.')
 })
 
 /** Reads the inbox, oldest first. */

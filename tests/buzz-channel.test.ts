@@ -40,7 +40,7 @@ describe('reply → outbox', () => {
 
   test('it says whether Buzz is open: the plugin\'s listener beat is fresh or not', async () => {
     const { ch, home } = await start()
-    expect((await reply(ch, { channel: 'c', text: 'one' })).content[0].text).toContain('not open')
+    expect((await reply(ch, { channel: 'c', text: 'one' })).content[0].text).toContain('plugin in Buzz is not connected')
     await mkdir(join(home, 'buzz'), { recursive: true })
     await writeFile(listenerFile(home), String(Date.now()))
     expect((await reply(ch, { channel: 'c', text: 'two' })).content[0].text).toContain('within a few seconds')
