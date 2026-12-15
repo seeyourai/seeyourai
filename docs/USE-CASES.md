@@ -68,9 +68,9 @@ seeyourai agent new projectbot --yes \
    the mic button and talk.
 
 **What you see:** your words as text, then the agent's answer in the chat, read aloud.
-Your speech is turned into text on your own computer, not uploaded. Every device on your
-tailnet can open this dashboard without a password; to ask each one for a PIN, see
-[Sign-in](SECURITY.md#sign-in).
+Your speech is turned into text on your own computer, not uploaded. On a new install every
+device signs in with your PIN first; a computer that ran seeyourai before lets tailnet
+devices in without one until you lock it. See [Locked and Home](SECURITY.md#locked-and-home).
 
 ## 3. Two agents that hand work to each other by Agent Mail
 

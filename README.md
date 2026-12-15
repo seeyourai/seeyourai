@@ -60,9 +60,10 @@ On a phone, the way most people use it. Made-up agents and replies.
   ahead, a check stops what looks risky and the agent asks you in chat or on Telegram.
   Turning the check off is a separate choice per agent. Either way it has your account's rights.
 - **The dashboard is as powerful as a shell,** and it listens on every network
-  interface. This machine and any Tailscale address get in without a password; others
-  are refused, or get a sign-in page if you set one. You can have every device enter a
-  PIN ([SECURITY](docs/SECURITY.md#sign-in)). Never forward port 4300.
+  interface. A new install is locked: every browser signs in, this machine's too, so set a
+  PIN first (`seeyourai auth pin`). A computer that ran seeyourai before keeps its old
+  behaviour (this machine and any Tailscale address get in without a password) until you
+  lock it ([SECURITY](docs/SECURITY.md#locked-and-home)). Never forward port 4300.
 - It uses your own Claude account, so an agent spends your plan when it works.
 
 Read [docs/SECURITY.md](docs/SECURITY.md) first. Also good to know:
