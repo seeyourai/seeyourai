@@ -5,6 +5,7 @@
 import { useState } from 'react'
 import { api, bytes, type AboutSaveBody, type AboutState } from '../api.ts'
 import { usePoll } from '../hooks.ts'
+import { shortenHomePath } from '../../lib/core/home-path.ts'
 import { checkDescription, DESCRIPTION_MAX } from '../../lib/bot/about-description.ts'
 import type { LiveBot } from './BotAdmin.tsx'
 import { ErrorBox, Loading } from './basics.tsx'
@@ -70,7 +71,7 @@ function SectionEditor({ id, title, note, value, placeholder, readOnly, busy, on
   )
 }
 
-export function BotAbout({ bot, live }: { bot: string; live: LiveBot }) {
+export function BotAbout({ bot, live, userHome }: { bot: string; live: LiveBot; userHome?: string }) {
   const state = usePoll(() => api.botAbout(bot), 0, [bot])
   const [override, setOverride] = useState<AboutState | null>(null)
   const data = override?.bot === bot ? override : state.data
@@ -264,7 +265,7 @@ export function BotAbout({ bot, live }: { bot: string; live: LiveBot }) {
         <Card className="flex flex-col gap-3 p-4">
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Badge variant="outline" className="font-mono" data-testid="about-instructions-file">{inst.file}</Badge>
-            <span className="min-w-0 break-all font-mono" data-testid="about-instructions-path">{inst.path}</span>
+            <span className="min-w-0 break-all font-mono" data-testid="about-instructions-path">{shortenHomePath(inst.path, userHome)}</span>
             {inst.exists && <span className="text-faint">({bytes(inst.sizeBytes)})</span>}
             {!inst.exists && <span className="text-faint">(not created yet)</span>}
           </div>

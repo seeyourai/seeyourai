@@ -7,7 +7,7 @@ const findings = [
   { check: 'shadow', where: '.agents/skills/bounce', text: "your skill 'bounce' says it does the same job as the built-in 'seeyourai': restarting or reloading the agent.", fix: "Remove .agents/skills/bounce and use the built-in 'seeyourai' skill, or narrow its description so the two do not both match." },
   { check: 'overlap', where: '.agents/skills/shop-setup', text: "the description of 'shop-setup' contains 'seeyourai', which the built-in skills use to trigger, so both may load for the same request.", fix: "Reword the description in .agents/skills/shop-setup/SKILL.md without 'seeyourai', or drop the skill if the built-in already does the job." },
   { check: 'dead-ref', where: 'AGENTS.md', text: "names something that is gone: 'memory/old-orders.md' (no such file or folder), 'seeyourai agent frobnicate' (seeyourai has no such command).", fix: 'Edit AGENTS.md: update or delete each line that names something that is gone.' },
-  { check: 'schedule', where: 'schedules/weekly-report.md', text: "has no cron: line, so it never runs on its own, and it names something that is gone: '~/reports/template.md' (no such file or folder).", fix: 'Delete schedules/weekly-report.md, or fix what it names and add a cron: line.' },
+  { check: 'schedule', where: 'schedules/weekly-report.md', text: "has no cron: line, so it never runs on its own, and it names something that is gone: '~/demo/reports/template.md' (no such file or folder).", fix: 'Delete schedules/weekly-report.md, or fix what it names and add a cron: line.' },
 ]
 
 const common = {
