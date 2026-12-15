@@ -113,7 +113,7 @@ const brainCheck: Command = {
         knows: cliKnows,
         gitSync: ctx.gitSync,
       }))
-      const reach = await (await import('../lib/bot/package-checks.ts')).memoryReachLine(ctx.botDir, ctx.botName)
+      const reach = await (await import('../lib/bot/package-checks.ts')).memoryReachLine(ctx.botDir, ctx.botName, ctx.seeyouraiHome)
       process.stdout.write((names.length > 1 ? `${name}\n` : '') + (await syncNote(ctx) ?? formatHeld(await currentHeld(ctx))) + warn + stale + checks + (reach ?? ''))
     }
   },

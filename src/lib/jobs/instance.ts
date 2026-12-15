@@ -116,7 +116,7 @@ export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'titl
     `The owner talks to you directly, in your own thread (${i.id}) in ${i.agent}'s chat; what they type reaches you without ${i.agent} relaying it, so answer them there.`,
     ...(on
       ? [`Your package is the snapshot above: ${i.agent}'s instructions, skills and the notes the snapshot carries. It is not everything ${i.agent} knows. A file or note named in your task may not be there: look before you rely on it, and say so (or ask) if it is missing.`]
-      : [`You see ${i.agent}'s whole working folder (instructions, memory, skills, board), read-only for you. Not everything ${i.agent} knows is in files: a fact named in your task may not be written down, so ask if it is missing.`]),
+      : [`You see ${i.agent}'s whole working folder (instructions, memory, skills, board), read-only for you. Not everything ${i.agent} knows is in files: a fact named in your task may not be written down, so ask if it is missing.`, `To read more of ${i.agent}'s recent conversation (today's context lives there), run \`seeyourai chat ${i.agent} --threads\` to list its threads, then \`seeyourai chat ${i.agent} --thread <id> --limit 100\`. Both only read: without message text nothing is sent.`]),
     '',
     'Rules:',
     '- Do NOT write, edit, move or delete any file of the brain (AGENTS.md, CLAUDE.md, memory/, skills/, schedules/, backlog/, .claude/). Read it freely. Do your work in other folders, or in a new folder you make for it.',
