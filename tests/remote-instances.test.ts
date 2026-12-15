@@ -166,6 +166,9 @@ describe('instance start --on', () => {
     const job = await p.jobs.get(r.instance.remote!.job)
     expect(job).toMatchObject({ instance: 'i-00000001', lifetime: 'open', worker: 'worker-box' })
     expect(job?.package).toBeDefined()
+    // The owner is told, in its thread and in the clone's own instructions, what the sandbox hides.
+    expect((await readThread(p.home, 'helperbot', r.instance.thread)).map(m => m.text).join('\n')).toContain('cannot read the seeyourai home folders')
+    expect(job?.prompt).toContain('You cannot read the seeyourai home folder')
     const board = await (await import('../src/lib/bot/board.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot')
     expect(board.tasks[0]?.comments.some(c => c.body.includes('/bot/helperbot/clone/i-00000001'))).toBe(true)
   })
@@ -314,6 +317,8 @@ describe('the worker runs an instance', () => {
     expect(turns).toEqual(['be a copy', 'hello from the owner'])
     expect(await Bun.file(join(rig.scratch, 'args.txt')).text()).toContain('--input-format stream-json')
     expect(rig.events.filter(e => e.text === 'heard you').length).toBeGreaterThanOrEqual(2)
+    // Its words go as `text` events (messages in the owner's thread), not `progress` (compact note rows).
+    expect(rig.events.filter(e => e.text === 'heard you').every(e => e.type === 'text')).toBe(true)
     expect(rig.events.some(e => e.text === 'Claude Code 2.1.337')).toBe(false)
     expect(rig.finished[0]).toMatchObject({ status: expect.stringMatching(/done|failed|cancelled/) })
   }, 20_000)

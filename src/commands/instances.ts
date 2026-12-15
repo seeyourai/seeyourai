@@ -23,7 +23,7 @@ import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
-import { cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
+import { cloneSandboxLine, cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
 import { TASK_MAX, AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
@@ -389,6 +389,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       return { ok: false as const, error: why }
     }
     await appendMessage(o.home, agent, inst.thread, 'out', cloneStartedLine(cloneTitle(inst), on)).catch(() => {})
+    if (on !== LOCAL_WORKER) await appendMessage(o.home, agent, inst.thread, 'out', cloneSandboxLine(on)).catch(() => {})
     if (a.continueOf) await appendMessage(o.home, agent, inst.thread, 'out', continuedLine(a.continueOf, agent)).catch(() => {})
     await cardNote(inst, `Started instance ${id} on ${on}. Open its chat at ${cloneHref(agent, id)} or reach it by mail at ${inst.address}. It runs Claude Code with its own sign-in and a snapshot of brain ${base.slice(0, 12)}.${a.outside ? ` Its proposals are held because it works on input from ${a.outside}.` : ''}`)
     return { ok: true as const, instance: inst, command: [] as string[] }
@@ -805,7 +806,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       const notes: string[] = []
       for (const ev of take) {
         // Older workers still send the startup version as a text event.
-        if (ev.type === 'text' && !isCloneDiagnostic(ev.text)) await say1(inst, capThreadText(ev.text))
+        if (ev.type === 'text' && !isCloneDiagnostic(ev.text)) await say1(inst, secretKinds(ev.text).length ? 'A reply that looked like it held a secret was not shown.' : capThreadText(ev.text))
         else if (ev.type === 'note' || ev.type === 'progress') {
           // The thread keeps the clone's own words: newlines and Markdown, cut only far past any normal message.
           // Card notes follow the job card's rules: one line each, nothing that looks like a secret, joined, one write a minute.

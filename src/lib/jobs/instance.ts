@@ -111,6 +111,7 @@ export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'titl
     ...(on
       ? [`You are running on the computer "${on}", not on ${i.agent}'s own. You have a read-only snapshot of ${i.agent}'s instructions, skills and notes (as they were at ${i.base}); you do not have its brain folder, its board or its credentials, and what you see may be out of date. It is not yours.`]
       : [`The brain you can see (the working folder: instructions, memory, skills, board) is ${i.agent}'s own, live (it was at ${i.base} when you started, and the agent or its other copies may change it). It is not yours.`]),
+    ...(on ? ['', `You run in a sandbox on "${on}". You cannot read the seeyourai home folder of the computer ${i.agent} runs on: not its logs, its data, its mail, its settings or other agents' folders (a path like ~/.seeyourai/<folder> is not there for you). If your task needs something from there, say so plainly in your first message to the owner and ask them to paste it or to start you on the original computer (seeyourai instance start --here).`] : []),
     '',
     `The owner talks to you directly, in your own thread (${i.id}) in ${i.agent}'s chat; what they type reaches you without ${i.agent} relaying it, so answer them there.`,
     ...(on

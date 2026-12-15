@@ -23,3 +23,6 @@ export function cloneTitle(c: { title?: string; task: string }): string {
 
 /** The first line of a clone's chat: short, never the brief. */
 export const cloneStartedLine = (title: string, on?: string): string => `Clone started${on ? ` on ${on}` : ''}: ${title}`
+
+/** The second line of a clone-on-a-worker's chat: what its sandbox cannot read, so the owner is not surprised. */
+export const cloneSandboxLine = (on: string): string => `It runs in a sandbox on ${on}: it cannot read the seeyourai home folders of the computer the agent runs on (logs, data, mail, other agents). If it needs one, start it on that computer with: seeyourai instance start --here`

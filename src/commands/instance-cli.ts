@@ -1,6 +1,6 @@
 // `seeyourai instance <verb>`: copies of an agent you can talk to (lib/jobs/instance.ts).
 //
-//   start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD [--context-messages N] [--context-minutes M]] [--title "short name"] [--kind K] [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER] [--repo URL [--ref REF]]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only)
+//   start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD [--context-messages N] [--context-minutes M]] [--title "short name"] [--kind K] [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER | --here] [--repo URL [--ref REF]]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only, in the job sandbox where it cannot read the seeyourai home's folders; --here (or --on this-computer) runs it on this computer, whatever the router would pick)
 //   list [--agent A] [--all] [--last]                        the running ones (--all: ended too)
 //   show ID [--messages N]                          the last N messages of a clone's thread with the owner (its own agent, or the owner, only)
 //   end ID                                          stop its pane and mark it ended
@@ -84,7 +84,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     const caller = d.env.SEEYOURAI_INSTANCE ? 'clone' : await callerInstance(process.pid, d.home, d.instanceCaller)
     if (caller === 'unknown') { out('refused: a clone is running and this caller could not be traced (end it, or wait for the tick to notice it is gone)'); return 1 }
     if (caller !== 'no') { out('a clone cannot start a clone'); return 1 }
-    const p = parse(rest, ['task', 'task-file', 'title', 'fork-session', 'tool', 'tier', 'on', 'kind', 'repo', 'ref', 'context-from', 'context-messages', 'context-minutes'], [])
+    const p = parse(rest, ['task', 'task-file', 'title', 'fork-session', 'tool', 'tier', 'on', 'kind', 'repo', 'ref', 'context-from', 'context-messages', 'context-minutes'], ['here'])
     if (typeof p === 'string') { out(p); return 2 }
     if (p.v.task !== undefined && p.v['task-file'] !== undefined) { out('give --task or --task-file, not both'); return 2 }
     let task = p.v.task ?? ''
@@ -113,6 +113,13 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     // --on left out: the router picks (a worker with a free slot first, this computer when none can). --tool, --tier and
     // --fork-session are things only a copy here can do, so they keep it here.
     let on = p.v.on
+    // --here (or --on this-computer) = run it on this computer: the router is not asked.
+    const forcedHere = p.b.has('here') || on?.trim().toLowerCase() === 'this-computer' || on?.trim().toLowerCase() === 'here'
+    if (forcedHere) {
+      if (p.b.has('here') && on !== undefined && !['this-computer', 'here'].includes(on.trim().toLowerCase())) { out('--here and --on WORKER contradict each other: use one'); return 2 }
+      if (p.v.repo !== undefined) { out('--repo needs a worker computer (its commits are packed there and sent back): use --on WORKER, not --here'); return 2 }
+      on = undefined
+    }
     if (p.v.ref !== undefined && p.v.repo === undefined) { out('--ref requires --repo <url>'); return 2 }
     // A checkout lives on a worker (its commits are packed there and sent back), so the router is always asked, and a copy here is refused.
     const wantsRepo = p.v.repo !== undefined
@@ -127,10 +134,10 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       else if (!task.trim()) { out(`nothing in ${context.from} is recent enough to start from (the last ${context.messages ?? RECENT_CHAT.messages} messages within ${context.minutes ?? RECENT_CHAT.minutes} minutes): give --task, or widen --context-minutes`); return 1 }
     }
     // A clone that is to read a file that exists only here stays here (the router would otherwise put it on a worker).
-    const here = on === undefined && !wantsRepo ? localOnlyPaths(`${task}\n${contextText}`, d.homeDir ?? homedir(), d.exists) : []
+    const here = on === undefined && !wantsRepo && !forcedHere ? localOnlyPaths(`${task}\n${contextText}`, d.homeDir ?? homedir(), d.exists) : []
     if (wantsRepo && (p.v['fork-session'] || p.v.tier || (p.v.tool && p.v.tool !== 'claude'))) { out('--repo is for an instance on a worker (Claude Code): it takes neither --tier, --fork-session nor another --tool'); return 2 }
-    if (on === undefined && here.length && !p.v['fork-session'] && !p.v.tier && !p.v.tool) out(`${localPathLine(here)}.`)
-    if (on === undefined && !here.length && !p.v['fork-session'] && !p.v.tier && (!p.v.tool || wantsRepo) && d.place) {
+    if (on === undefined && !forcedHere && here.length && !p.v['fork-session'] && !p.v.tier && !p.v.tool) out(`${localPathLine(here)}.`)
+    if (on === undefined && !forcedHere && !here.length && !p.v['fork-session'] && !p.v.tier && (!p.v.tool || wantsRepo) && d.place) {
       const pl = await d.place().catch(() => null)
       if (pl && !pl.local) { on = pl.computer; sent = `${pl.line}.` }
       else if (pl?.local && pl.line) out(`${pl.line}.`)
@@ -145,7 +152,8 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       const rr = own ? await d.startRemoteAsAgent!({ ...body, bot: agent }) : await d.startRemoteAsOwner!(body)
       if (!rr.ok) { out(rr.error); return 1 }
       if (sent) out(sent)
-      out(`Started instance ${rr.instance.id} of ${rr.instance.agent} on ${on}.`)
+      out(`Started instance ${rr.instance.id} of ${rr.instance.agent} on ${on}${sent ? '' : ' (you named it with --on)'}.`)
+      out('  where:   a worker computer, in the job sandbox: it cannot read this computer\'s seeyourai home folders (the agent\'s logs, data, mail, other bots), only the agent package it was sent. Run it here with --here if it must read those.')
       out(`  title:   ${cloneTitle(rr.instance)}`)
       out(`  task:    ${rr.instance.task || '(none: it picks up the conversation)'}`)
       if (contextCount) out(`  context: the last ${contextCount} message${contextCount === 1 ? '' : 's'} of ${context!.from} (context/recent-chat.md)`)
@@ -160,7 +168,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     const r = await d.service.start({ agent, task, ...(context ? { context } : {}), ...(p.v.title ? { title: p.v.title } : {}), ...(p.v['fork-session'] ? { forkSession: p.v['fork-session'] } : {}), ...(p.v.tool ? { tool: p.v.tool } : {}), ...(p.v.tier ? { tier: p.v.tier } : {}), ...(kind ? { kind } : {}) })
     if (!r.ok) { out(r.error); return 1 }
     const i = r.instance
-    out(`Started instance ${i.id} of ${i.agent}.`)
+    out(`Started instance ${i.id} of ${i.agent} on this computer${forcedHere ? ' (you asked for --here)' : ''}.`)
     out(`  tool:    ${INSTANCE_TOOL_LABEL[i.tool ?? 'claude']}${i.tier ? ` (${i.tier} tier${i.model ? `, ${i.model}` : ''})` : ''}`)
     out(`  title:   ${cloneTitle(i)}`)
     out(`  task:    ${i.task || '(none: it picks up the conversation)'}`)
@@ -236,6 +244,6 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     if (r.instance.card) out(`  card:    ${r.instance.card.id}`)
     return 0
   }
-  out('usage: seeyourai instance start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD] [--title "short name"] [--kind K] [--tool T | --tier T] [--fork-session ID] [--on WORKER] | list [--agent A] [--all] [--last] | show ID [--messages N] | end ID | continue ID')
+  out('usage: seeyourai instance start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD] [--title "short name"] [--kind K] [--tool T | --tier T] [--fork-session ID] [--on WORKER | --here] | list [--agent A] [--all] [--last] | show ID [--messages N] | end ID | continue ID')
   return verb ? 2 : 0
 }

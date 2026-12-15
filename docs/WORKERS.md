@@ -256,7 +256,7 @@ and it prints and records why. Every choice is optional and independent, and wha
 computer and has to run on this one is the owner's to start; an agent's request then comes back with that reason.
 
 An agent can also start a copy of itself on a worker: `seeyourai instance start --task "..." [--on demo-linux]`
-(left out, it routes the same way). It may start a copy of itself only, never another agent's, and never from inside
+(left out, it routes the same way; `--here` keeps it on this computer). It may start a copy of itself only, never another agent's, and never from inside
 a job or a copy; the per-agent limit on running copies still applies.
 
 **Steering.** Only the agent that started a job or copy, or the owner, may steer, answer or cancel it; anyone else

@@ -109,6 +109,44 @@ describe('instance start without --on', () => {
   })
 })
 
+describe('instance start --here', () => {
+  const started = { ok: true as const, instance: { id: 'i-00000001', agent: 'helperbot', task: 'x', address: 'helperbot+i-00000001', thread: 'i-00000001', session: 'helperbot--i-00000001', base: 'abc', tool: 'claude' } }
+  const rigCli = (lines: string[], placed: string[]) => ({
+    home: '/nowhere', env: { BOT_NAME: 'helperbot' }, cwd: '/nowhere', write: (s: string) => lines.push(s),
+    service: { start: async () => started } as never,
+    place: async () => { placed.push('asked'); return { computer: 'demo-linux', local: false, line: 'demo-linux has a free slot' } },
+    startRemoteAsAgent: async () => { placed.push('remote'); return { ok: false as const, error: 'went to a worker' } },
+  })
+  test('--here skips the router, runs on this computer and says so', async () => {
+    const lines: string[] = []; const placed: string[] = []
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'x', '--here'], rigCli(lines, placed) as never)).toBe(0)
+    expect(placed).toEqual([])
+    expect(lines.join('')).toContain('Started instance i-00000001 of helperbot on this computer (you asked for --here).')
+  })
+  test('--on this-computer means the same', async () => {
+    const lines: string[] = []; const placed: string[] = []
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'x', '--on', 'this-computer'], rigCli(lines, placed) as never)).toBe(0)
+    expect(placed).toEqual([])
+    expect(lines.join('')).toContain('on this computer (you asked for --here)')
+  })
+  test('--here with a named worker or a repo is refused', async () => {
+    const lines: string[] = []; const placed: string[] = []
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'x', '--here', '--on', 'demo-linux'], rigCli(lines, placed) as never)).toBe(2)
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'x', '--here', '--repo', 'https://example.com/demo/repo.git'], rigCli(lines, placed) as never)).toBe(2)
+    expect(placed).toEqual([])
+  })
+  test('with neither, a picked worker is named with the reason and what it cannot read', async () => {
+    const lines: string[] = []; const placed: string[] = []
+    const cli = { ...rigCli(lines, placed), startRemoteAsAgent: async () => ({ ok: true as const, instance: { ...started.instance, thread: 'i-00000001' } }) }
+    expect(await runInstanceCli(['start', 'helperbot', '--task', 'x'], cli as never)).toBe(0)
+    const text = lines.join('')
+    expect(text).toContain('demo-linux has a free slot.')
+    expect(text).toContain('on demo-linux.')
+    expect(text).toContain('cannot read this computer')
+    expect(text).toContain('--here')
+  })
+})
+
 describe('a caller who may not run jobs here never gets this computer', () => {
   const local = { computer: 'local', local: true, available: true, harnesses: ['claude'], busy: 0 } as const
   const worker = (o = {}) => ({ computer: 'demo-linux', available: true, harnesses: ['claude'], busy: 0, slots: 2, ...o }) as never
