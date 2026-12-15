@@ -10,6 +10,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type PointerEven
 import { brainTickPlan, createBuddyState, followTalk, type TalkEvents } from 'buddysdk'
 import { avatarColors } from './avatar-color.ts'
 import { ensureOwnStill } from './own-still.ts'
+import { followOptions } from './follow-options.ts'
 
 type Renderer = typeof import('buddysdk/three')
 type VrmBuddy = Awaited<ReturnType<Renderer['createVrmBuddy']>>
@@ -115,10 +116,10 @@ export function BotAvatar({ bot, fallback, talk, touch = false, snapshot = false
       if (s === 'own') void ensureOwnStill(bot)
       if (talk) {
         b.inCall = true // a call is on: slow when calm, never frozen (loop.ts)
-        // Feelings stay off: a reply's words are not read for one (followTalk's default reads a
-        // `feeling` field the talk page's replies never carry; this says so out loud).
+        // Feelings stay off, and no nods when the person asked for reduced motion (follow-options.ts).
+        // The mouth shutting when the voice is cut off is followTalk's own (brain.stop()).
         const brain = createBuddyState()
-        offs.push(brain.subscribe(u => b.update(u)), followTalk(talk, brain, { feelingOf: () => null }))
+        offs.push(brain.subscribe(u => b.update(u)), followTalk(talk, brain, followOptions()))
         // Every frame while something changes; a slow poll once quiet; nothing in a hidden page (loop.ts).
         let raf = 0, timer: ReturnType<typeof setTimeout> | null = null, quietSince = performance.now()
         const stop = () => { cancelAnimationFrame(raf); raf = 0; if (timer !== null) clearTimeout(timer); timer = null }
