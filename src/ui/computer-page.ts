@@ -4,7 +4,8 @@
 import { LOCAL_WORKER } from '../lib/jobs/run-record.ts'
 import type { InstanceBrief, Peer, WorkerInstance } from './api.ts'
 import { dashboardUrl, type PeerAddr } from './work-links.ts'
-import { computerState } from './format.ts'
+import { relative } from './format.ts'
+import { durationWords } from './run-rows.ts'
 
 /** The page of the computer a job or clone names (a worker's name, or `this-computer` for this one). */
 export const computerHref = (name: string): string => `/machines/${encodeURIComponent(name)}`
@@ -50,14 +51,41 @@ export function dashboardOffer(ref: Pick<ComputerRef, 'peer' | 'worker' | 'self'
   return href ? { kind: 'link', href } : { kind: 'unknown' }
 }
 
+/** What the status line says and how loudly: red only when nothing reaches the computer. */
+export interface ComputerStatus {
+  text: string
+  tone: 'ok' | 'quiet' | 'alarm'
+  /** Version and round trip, for their own quiet line; null when neither is known. */
+  detail: string | null
+}
+
 /**
- * A computer's one status line: "Online · worker connected · v1.4.0 · 12 ms". Its worker's connection joins it when the
- * computer is also a worker, so the page says it once. Parts with no data are left out.
+ * A computer's one status line, worked out once. A connected worker means jobs reach it, so it is never "Offline" then:
+ * "Worker connected · dashboard last seen 3h ago". Red ('alarm') only when neither its dashboard nor a worker link answers.
  */
-export function computerStatusLine(peer: { reachable: boolean; lastSeen?: string; version?: string | null; rttMs?: number | null }, worker?: { connected: boolean }, now = Date.now()): string {
-  const parts = [computerState(peer, now)]
-  if (worker) parts.push(worker.connected ? 'worker connected' : 'worker not connected')
-  if (peer.version) parts.push(`v${peer.version.split('+')[0]}`)
-  if (peer.reachable && typeof peer.rttMs === 'number') parts.push(`${peer.rttMs} ms`)
-  return parts.join(' · ')
+export function computerStatus(peer: { reachable: boolean; lastSeen?: string; version?: string | null; rttMs?: number | null }, worker?: { connected: boolean }, now = Date.now()): ComputerStatus {
+  const seen = peer.lastSeen && Number.isFinite(Date.parse(peer.lastSeen)) ? relative(peer.lastSeen, now) : null
+  const ago = seen === null ? null : seen === 'now' ? 'just now' : seen
+  const workerWord = worker ? (worker.connected ? 'worker connected' : 'worker not connected') : null
+  let text: string
+  let tone: ComputerStatus['tone']
+  if (peer.reachable) {
+    text = ['Online', workerWord].filter(Boolean).join(' · ')
+    tone = 'quiet'
+  } else if (worker?.connected) {
+    text = `Worker connected · dashboard ${ago ? `last seen ${ago}` : 'not answering'}`
+    tone = 'quiet'
+  } else {
+    text = ['Offline', ago ? `last seen ${ago}` : null, workerWord].filter(Boolean).join(' · ')
+    tone = 'alarm'
+  }
+  const bits = [peer.version ? `v${peer.version.split('+')[0]}` : null, peer.reachable && typeof peer.rttMs === 'number' ? `${peer.rttMs} ms` : null].filter(Boolean)
+  return { text, tone, detail: bits.length ? bits.join(' · ') : null }
+}
+
+/** A job that is running: what it is in words, and how long it has run ("GB-12 for gardenbot · for 4m"). */
+export function runningJobWords(j: { id: string; card?: { id: string }; agent?: string; startedAt?: number; claimedAt?: number; createdAt: number }, now = Date.now()): string {
+  const name = j.card && j.agent ? `${j.card.id} for ${j.agent}` : j.card ? j.card.id : j.agent ? `a job for ${j.agent}` : `a job (${j.id.replace(/^j-/, '').slice(0, 6)})`
+  const from = j.startedAt ?? j.claimedAt
+  return from === undefined ? name : `${name} · for ${durationWords(now - from)}`
 }

@@ -1,5 +1,5 @@
 import type { AiSetup, WorkerHarnessInfo } from '../../lib/ai-setup/types.ts'
-import { aiSetupRows } from '../ai-setup-rows.ts'
+import { aiSetupRows, aiSetupView } from '../ai-setup-rows.ts'
 import { Fragment } from 'react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
@@ -22,12 +22,13 @@ export function AiSetupSection({ setup, legacy, pending, note, tiers }: {
   /** Show the model tiers under the tools: install-wide, so only where this computer's own setup is. */
   tiers?: boolean
 }) {
-  const rows = aiSetupRows(setup, legacy)
+  const all = aiSetupRows(setup, legacy)
+  const { installed: rows, notInstalled, note: updateNote } = aiSetupView(all)
   return (
     <Section title="AI setup" note={note} className="mt-3" testid="ai-setup">
-      {rows.length === 0 ? (
+      {all.length === 0 ? (
         <div className="text-sm text-dim">{pending ? 'Reading AI setup…' : 'AI setup unavailable'}</div>
-      ) : (
+      ) : rows.length === 0 ? null : (
         <ItemGroup className="gap-0 border-t border-border has-data-[size=sm]:gap-0">
           {rows.map((row, index) => (
             <Fragment key={row.id}>
@@ -39,7 +40,7 @@ export function AiSetupSection({ setup, legacy, pending, note, tiers }: {
                     <ItemTitle>{row.label}</ItemTitle>
                     {row.outOfCredit
                       ? <Badge variant="outline" data-testid="ai-out-of-credit">{row.outOfCredit}</Badge>
-                      : <Badge variant={row.tone}>{row.status}</Badge>}
+                      : row.legacy ? null : <Badge variant={row.tone}>{row.status}</Badge>}
                   </div>
                   {row.account && <div className="text-xs wrap-anywhere" data-testid="ai-account">{row.account}</div>}
                   {(row.detail || row.modelCount) && (
@@ -63,6 +64,9 @@ export function AiSetupSection({ setup, legacy, pending, note, tiers }: {
           ))}
         </ItemGroup>
       )}
+      {rows.length === 0 && all.length > 0 && <div className="text-sm text-dim" data-testid="ai-none-installed">No AI tools installed.</div>}
+      {updateNote && <div className="mt-1 text-xs text-faint" data-testid="ai-update-note">{updateNote}</div>}
+      {notInstalled && rows.length > 0 && <div className="mt-1 text-xs text-faint" data-testid="ai-not-installed">{notInstalled}</div>}
       {tiers && <ModelTiers />}
     </Section>
   )

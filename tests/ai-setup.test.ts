@@ -9,7 +9,7 @@ import { createAiSetupReader } from '../src/lib/ai-setup/read.ts'
 import type { AiSetup } from '../src/lib/ai-setup/types.ts'
 import { maskAccount } from '../src/lib/ai-setup/accounts.ts'
 import { parseWorkerInfo } from '../src/lib/jobs/worker-commands.ts'
-import { aiSetupRows } from '../src/ui/ai-setup-rows.ts'
+import { aiSetupRows, aiSetupView } from '../src/ui/ai-setup-rows.ts'
 import { mkdtempSync } from './tmp'
 
 const NOW = Date.parse('2026-12-02T14:53:00Z')
@@ -143,6 +143,16 @@ describe('computer AI setup', () => {
     expect(parseWorkerInfo({ ...report, aiSetup: null })).toBeNull()
   })
 
+  test('shows only installed tools, folds the rest into one line, and notes missing details once', () => {
+    const view = aiSetupView(aiSetupRows(null, legacy))
+    expect(view.installed.map(r => r.id)).toEqual(['claude-code', 'ollama'])
+    expect(view.notInstalled).toBe('Not installed: Codex, Antigravity, Grok Build')
+    expect(view.installed.every(r => r.detail === '')).toBe(true)
+    expect(view.note).toBe('Update this computer for versions and sign-in details.')
+    const all = aiSetupView(aiSetupRows(null, { claude: true, antigravity: true, grok: true, codex: true, ollama: true }))
+    expect(all.notInstalled).toBeNull()
+  })
+
   test('formats the rows for all sign-in states and legacy workers', async () => {
     const setup = await fixture().read()
     const rows = aiSetupRows(setup)
@@ -154,7 +164,7 @@ describe('computer AI setup', () => {
     expect(rows.find(r => r.id === 'ollama')).toMatchObject({ status: 'not installed', modelCount: null })
     const signedOut: AiSetup = { ...setup, tools: setup.tools.map(t => t.id === 'codex' ? { ...t, signedIn: null } : t) }
     expect(aiSetupRows(signedOut).find(r => r.id === 'codex')).toMatchObject({ status: 'not signed in', tone: 'warn' })
-    expect(aiSetupRows(null, legacy)[0]).toMatchObject({ status: 'installed', detail: 'Installed, details need an update' })
+    expect(aiSetupRows(null, legacy)[0]).toMatchObject({ status: 'installed', detail: '', installed: true, legacy: true })
     expect(aiSetupRows(null, legacy).find(r => r.id === 'codex')).toMatchObject({ status: 'not installed', detail: '' })
   })
 
