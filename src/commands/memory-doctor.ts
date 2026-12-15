@@ -92,9 +92,25 @@ export async function memoryInboxChecks(d: MemoryDoctorDeps): Promise<MachineChe
     if (others.length) { r.problems.push(`shares its inbox with ${others.join(', ')}`); r.fail = true }
   }
 
-  return rows.map(r => {
+  const checks = rows.map(r => {
     const state: MachineCheck['state'] = r.fail ? 'fail' : r.problems.length ? 'warn' : 'ok'
     const parts = [...r.problems, ...r.notes, ...(r.dir || r.problems.length || r.notes.length ? [synced] : [])]
     return row(r.bot, state, parts.length ? parts.join('; ') + '.' : 'ok.', r.fail ? { text: 'Restart the agent so seeyourai writes its settings again.', command: `seeyourai agent restart ${r.bot}` } : undefined)
   })
+  return checks
+}
+
+/**
+ * One row for the agents that have the same answer: the same state, text and fix print once, with
+ * the agents listed. A fix that names the agent (restart it) differs per agent, so those stay apart.
+ */
+export function sameTogether(checks: MachineCheck[]): MachineCheck[] {
+  const out: { c: MachineCheck; bots: string[] }[] = []
+  for (const c of checks) {
+    const bot = /^Memory inbox \((.*)\)$/.exec(c.label)?.[1]
+    const same = bot === undefined ? undefined : out.find(o => o.bots.length > 0 && o.c.state === c.state && o.c.detail === c.detail && JSON.stringify(o.c.fix) === JSON.stringify(c.fix))
+    if (same && bot !== undefined) same.bots.push(bot)
+    else out.push({ c, bots: bot === undefined ? [] : [bot] })
+  }
+  return out.map(({ c, bots }) => bots.length > 1 ? { ...c, label: `Memory inbox (${bots.join(', ')})` } : c)
 }

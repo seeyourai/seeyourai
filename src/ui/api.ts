@@ -1737,6 +1737,10 @@ export const api = {
   deviceRequests: () => getJSON<Pick<DevicesState, 'notifier' | 'pending' | 'recent'>>('/api/devices?requests=1'),
   deviceRequest: (id: string) => getJSON<{ request: DeviceRequestInfo }>(`/api/devices/requests/${encodeURIComponent(id)}`),
   access: () => getJSON<AccessInfo>('/api/access'),
+  /** Is background running (schedules and updates) alive? Home shows a banner when it is not. */
+  background: () => getJSON<{ running: boolean; message: string | null; command: string }>('/api/background'),
+  /** Start background running again (owner, fresh sign-in). */
+  fixBackground: () => postJSON<{ ok: boolean; running: boolean; message: string | null; command: string; error?: string }>('/api/background/fix', {}),
   setProfile: (profile: 'locked' | 'home') => postJSON<AccessInfo & { ok: true }>('/api/access/profile', { profile }),
   setTerminal: (on: boolean) => postJSON<AccessInfo & { ok: true }>('/api/access/terminal', { on }),
   setRemoteSignIn: (body: { pin?: boolean; password?: boolean }) => postJSON<AccessInfo & { ok: true }>('/api/access/remote-signin', body),

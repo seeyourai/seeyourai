@@ -11,6 +11,7 @@ import { restartAgentDefault } from './bot-admin-routes.ts'
 import { localAiSetupReader } from './ai-setup.ts'
 import { assets } from '../lib/core/assets.ts'
 import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { readFile } from 'node:fs/promises'
 import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
@@ -49,6 +50,8 @@ import { sessionHandleOf } from './session-handle.ts'
 import { ownerNoticeSender } from './owner-notice-send.ts'
 import { checkLowDisk } from './low-disk-notice.ts'
 import { resolveAlertContext } from './ops-alert.ts'
+import { createBackgroundWatch, type BackgroundWatch } from './background-watch.ts'
+import { registerTick } from './register-cron.ts'
 import { notify } from './notify.ts'
 import { drainOwnerNotices, type OwnerNoticeSend } from '../lib/access/owner-notice.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
@@ -143,6 +146,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   boardWatch?: false | Partial<BoardWatchDeps>
   /** Claude Code memory inboxes (commands/memory-inbox-check): unset = none. */
   memoryInboxCheck?: () => Promise<unknown>
+  /** Background running's watch; default one on this home. false = none (tests). */
+  backgroundWatch?: BackgroundWatch | false
   memoryInboxEveryMs?: number
   memoryInboxClock?: IntervalClock
   /** Skill-use counting from Claude Code transcripts (commands/skill-usage-check): unset = none. */
@@ -411,6 +416,22 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const localRunner: LocalJobRunner | undefined = opts.localRunner === false ? undefined : (opts.localRunner ?? (opts.seeyouraiHome ? createLocalJobRunner({ home: opts.seeyouraiHome, jobs }) : undefined))
   localRunnerRef = localRunner
   workQueue = opts.workQueue ?? localWorkQueue({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify: identifyNode, workerCommands, ...(localRunner ? { localRunner } : {}) })
+  // Background running (the every-minute job): checked each minute below, repaired if it stopped, shown on Home.
+  const backgroundHome = homeOf(opts)
+  const background: BackgroundWatch | undefined = opts.backgroundWatch === false ? undefined : (opts.backgroundWatch ?? (opts.seeyouraiHome ? createBackgroundWatch({
+    seeyouraiHome: backgroundHome,
+    // A source checkout (a dev worktree, bun src/cli.ts) never repairs the machine's job by itself.
+    launcherInstalled: !existsSync(join(opts.harnessDir ?? assets().root(), '.git')) && existsSync(join(opts.harnessDir ?? assets().root(), 'bin', 'seeyourai')),
+    repair: async () => {
+      const launcher = join(opts.harnessDir ?? assets().root(), 'bin', 'seeyourai')
+      return registerTick(existsSync(launcher) ? launcher : process.execPath)
+    },
+    alert: async message => {
+      const ctx = await resolveAlertContext(backgroundHome, opts.harnessDir ?? assets().root())
+      return ctx ? notify(ctx, message) : false
+    },
+    log: line => console.error(`daemon: ${line}`),
+  }) : undefined))
   let tlsServer: { stop: (force?: boolean) => void; port?: number } | undefined
   const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
   let workerServer: { stop: (force?: boolean) => void; port?: number } | undefined
@@ -432,7 +453,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
   const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
   const insights = localComputerInsights(opts)
-  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, workerCommands, identifyNode, terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
+  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, identifyNode, terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -915,6 +936,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         },
       }).catch(err => console.error('daemon: low disk check failed:', err))
     }
+    if (!beside) void background?.tick().catch(err => console.error('daemon: background running check failed:', err))
     browserHub.sweepControl()
     await agentBrowsers.sweepIdle()
   }, 60_000)

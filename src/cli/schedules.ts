@@ -1,4 +1,4 @@
-// `seeyourai schedule|schedules|journal|tick|install-cron`: what runs on its own, and the
+// `seeyourai schedule|schedules|journal|tick|background`: what runs on its own, and the
 // machine tick that runs it.
 
 import { readFileSync } from 'node:fs'
@@ -244,14 +244,16 @@ async function cmdTick(): Promise<void> {
 }
 
 const installCron: Command = {
-  name: 'install-cron',
+  name: 'background',
+  aliases: ['install-cron'],
   // Writing a crontab line or a LaunchAgent needs no dashboard; the first tick starts it.
   startsDaemon: false,
-  help: ['  seeyourai install-cron               [whole computer] install the machine-wide tick (macOS: a LaunchAgent; Linux: a crontab line)'],
+  help: ['  seeyourai background on              [whole computer] turn background running on: schedules and updates (macOS: a LaunchAgent; Linux: a crontab line); install-cron is the old name'],
   run: cmdInstallCron,
 }
 
-async function cmdInstallCron(): Promise<void> {
+async function cmdInstallCron(args: string[]): Promise<void> {
+  if (args[0] && args[0] !== 'on') die('usage: seeyourai background on')
   // Use the stable launcher so the tick survives a dev-to-compiled swap.
   const tickBin = isCompiledPath(SELF_SCRIPT) ? SELF_SHELL : join(SELF_HARNESS, 'bin', 'seeyourai')
   process.stdout.write((await registerTick(tickBin).catch(e => die(e instanceof Error ? e.message : String(e)))) + '\n')

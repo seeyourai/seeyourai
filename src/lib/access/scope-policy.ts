@@ -171,6 +171,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/(?:brain-folder|daemon-service|channels-check|install-defaults|model-tiers|own-responsibility|new-bot\/models|setup\/.+|fleet\/requests.*)$/, label: 'setup and fleet reads' },
   { minScope: 'owner', methods: ['POST'], match: new RegExp(`^/api/bot/${BOT}/service$`), label: 'agent login service' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/daemon-service$/, label: 'dashboard login service' },
+  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/background$/, label: 'is background running alive' },
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/background\/fix$/, label: 'start background running again' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/channels-check$/, label: 'channels check and delivery default' },
   { minScope: 'full', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/inheritance$`), label: 'what an agent follows from the computer' },
   { minScope: 'full', methods: ['PUT'], match: /^\/api\/install-defaults$/, label: 'settings every agent follows' },

@@ -90,6 +90,8 @@ import { createWorkQueue, type WorkQueue } from './work-queue.ts'
 import { planLimits } from '../lib/claude/plan-limits.ts'
 import type { WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { accessRoutes } from './access-routes.ts'
+import { backgroundRoutes } from './background-routes.ts'
+import type { BackgroundWatch } from './background-watch.ts'
 import type { PeerAccessOpts } from '../lib/access/peer-access.ts'
 import type { HostVerifier } from '../lib/access/host-credential.ts'
 import { scopeAllows, scopeDeniedResponse } from '../lib/access/scope-policy.ts'
@@ -167,6 +169,8 @@ export interface DashboardOpts {
   jobs?: JobService
   /** Work the queue (commands/work-queue.ts), one per server; the daemon passes its own so it can tick it. Absent = the routes say it is not available. */
   workQueue?: WorkQueue
+  /** Background running's watch (commands/background-watch.ts); the daemon passes its own so it can check it. Absent = the routes say it is not available. */
+  background?: BackgroundWatch
   /** Which machine a tailnet address is (lib/access/host-credential); injectable so tests never ask Tailscale. */
   identifyNode?: NodeIdentifier
   /** The daemon's open full terminals (commands/terminal-ws), so a switch turned off ends them at once. */
@@ -291,6 +295,10 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     }
     {
       const r = await queueRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, ...(opts.workQueue ? { queue: opts.workQueue } : {}) })
+      if (r) return r
+    }
+    {
+      const r = await backgroundRoutes(req, url, ctx, { watch: opts.background })
       if (r) return r
     }
     // How locked this computer is, and the owner's switches (access-routes.ts).
