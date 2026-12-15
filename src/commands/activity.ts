@@ -116,7 +116,7 @@ async function chatEvents(home: string, bot: string): Promise<ActivityEvent[]> {
 // The bracket timestamp is local time; parse a handful of interesting lines.
 const LOG_LINE = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]\s+(.*)$/
 const INTERESTING =
-  /^(launching:|started session|session '|rebased|auto-accepted|auto_accept:|push |\[scheduled|non-git|agent exited|channel check:|delivery: (CHANNEL|channels unavailable|trying channels)|harness auto-updated|restarting its service)|\bFAILED\b|GIVING UP/i
+  /^(launching:|started session|session '|rebased|auto-accepted|auto_accept:|push |\[scheduled|non-git|agent exited|channel check:|delivery: (CHANNEL|channels unavailable|trying channels)|harness auto-updated|restarting its service|interrupt:)|\bFAILED\b|GIVING UP/i
 
 // What went wrong, by the watchdog's own wording (commands/watchdog.ts,
 // lib/channels/channel-health.ts, commands/delivery.ts). First match wins.

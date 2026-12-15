@@ -211,6 +211,7 @@ const MEMBER_DECISIONS: Record<string, 'allow' | 'deny'> = {
   "/api/bot/alphabot/harness/switch": 'deny',
   "/api/bot/alphabot/helpers": 'deny',
   "/api/bot/alphabot/history": 'deny',
+  "/api/bot/alphabot/interrupt": 'deny',
   "/api/bot/alphabot/model": 'deny',
   "/api/bot/alphabot/permission-mode": 'deny',
   "/api/bot/alphabot/picture": 'deny',

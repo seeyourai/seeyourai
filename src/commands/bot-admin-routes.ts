@@ -30,7 +30,8 @@ import { DEFAULT_OLLAMA_URL } from '../lib/bot/provider.ts'
 import { decideSend } from '../lib/bot/send-command.ts'
 import { authDir } from '../lib/access/auth-store.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
-import { capturePane, sendEnter, sendKeysLiteral } from '../lib/system/tmux.ts'
+import { interruptBot } from './interrupt.ts'
+import { capturePane, sendEnter, sendEscape, sendKeysLiteral } from '../lib/system/tmux.ts'
 import { renameUsername, UsernameError } from './bot-username.ts'
 import { botService, bringUp, declaredBot, disableBot, enableBot, managedElsewhere, setBotService, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
 import { channelsCheckRoute } from './channels-check-routes.ts'
@@ -120,6 +121,8 @@ export interface BotAdminOpts {
   botsDir?: string
   port: number
   hasSession: (session: string) => Promise<boolean>
+  /** The pane reads and the Escape key of the interrupt route (a test passes fakes). Default: tmux. */
+  interruptTmux?: { capture: (session: string) => Promise<string | null>; escape: (session: string) => Promise<boolean> }
   deps?: BotAdminDeps
   /** Clock for the fresh-proof check, for tests; defaults to Date.now. */
   clock?: () => number
@@ -311,6 +314,25 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         { ok: r.code === 0, code: r.code, log },
         { status: r.code === 0 ? 200 : 500, ...nostore },
       )
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // Interrupt: Esc in the agent's pane, only while it works on a turn (commands/interrupt.ts). The owner's signed-in session only.
+  if (/^\/api\/bot\/[^/]+\/interrupt$/.test(url.pathname)) {
+    if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
+    const name = botFromPath(url.pathname, 'interrupt')
+    if (!name) return Response.json({ error: 'invalid agent name' }, { status: 400 })
+    const notOwner = requireOwnerSession(ctx)
+    if (notOwner) return notOwner
+    try {
+      const r = await interruptBot(homeOf(o), name, {
+        has: o.hasSession,
+        capture: o.interruptTmux?.capture ?? (s => capturePane(s)),
+        escape: o.interruptTmux?.escape ?? sendEscape,
+      })
+      if (r.status === 404) return Response.json({ ok: false, state: r.state, error: r.detail }, { status: 404, ...nostore })
+      return Response.json({ ok: r.ok, state: r.state, detail: r.detail }, nostore)
     } catch (err) {
       return failed(err)
     }

@@ -1,6 +1,7 @@
 // What the chat says while the bot works (stages/chat-status.ts): the working row after you send a
 // message, and a message that did not go, with Retry. Phone views. The bot's busy word is the one
-// the bot list carries (GET /api/bots `working`), answered here as "working".
+// the bot list carries (GET /api/bots `working`), answered here as "working". While it works and the
+// box is empty, Stop (a square) takes the place of the mic and Send; pressing it says "Interrupted".
 
 import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'
 
@@ -54,5 +55,26 @@ export const scenes: Scene[] = [
     init: `(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('/send') ? Promise.reject(new TypeError('Failed to fetch')) : f(u, o)) })()`,
     act: send,
     then: `!!document.querySelector('[data-testid="chat-waiting-meta"]') && document.body.innerText.includes('Waiting to send')`,
+  }),
+  shot('chat-stop-phone', 'While the agent works and the box is empty, Stop (a square) takes the place of the mic and Send (phone)', 'chat-status', {
+    ...base, size, ready: drawn,
+    answer: { '**/api/bots': bots, '**/threads/voice/send': { ok: true, id: 'm0005', thread: 'voice' } },
+    act: send,
+    then: `!!document.querySelector('[data-testid="chat-stop"]') && !!document.querySelector('[data-testid="chat-working"]')`,
+  }),
+  shot('chat-stop-desktop', 'While the agent works and the box is empty, Stop (a square) takes the place of the mic and Send (desktop)', 'chat-status', {
+    ...base, size: [1280, 800], ready: drawn,
+    answer: { '**/api/bots': bots, '**/threads/voice/send': { ok: true, id: 'm0005', thread: 'voice' } },
+    act: send,
+    then: `!!document.querySelector('[data-testid="chat-stop"]') && !!document.querySelector('[data-testid="chat-working"]')`,
+  }),
+  shot('chat-interrupted-phone', 'Stop pressed: the agent stopped its turn now, and a quiet "Interrupted" shows above the box (phone)', 'chat-status', {
+    ...base, size, ready: drawn,
+    answer: { '**/api/bots': bots, '**/threads/voice/send': { ok: true, id: 'm0005', thread: 'voice' }, '**/api/bot/helperbot/interrupt': { ok: true, state: 'interrupted', detail: 'Escape sent: its turn stops now' } },
+    act: async page => {
+      await send(page)
+      await page.locator('[data-testid="chat-stop"]').click()
+    },
+    then: `document.querySelector('[data-testid="chat-interrupted"]')?.textContent === 'Interrupted'`,
   }),
 ]

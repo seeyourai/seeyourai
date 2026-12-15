@@ -1335,6 +1335,8 @@ export const api = {
   startInstance: (body: { agent: string; task: string; title?: string; on?: string; tier?: string; tool?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ ok: true; instance: InstanceBrief }>('/api/instances', body),
   /** A running local clone's pane as text, read only (the owner's). */
   cloneTerminal: (id: string) => getJSON<{ id: string; text: string }>(`/api/instances/${encodeURIComponent(id)}/terminal`),
+  /** The owner's Stop button on a working clone: Esc in its pane. `ok: false` carries why (`not working`, `not supported`, …). */
+  interruptInstance: (id: string) => postJSON<{ ok: boolean; state: string; detail?: string }>(`/api/instances/${encodeURIComponent(id)}/interrupt`, {}),
   /** The owner's End button. */
   endInstance: (id: string) => postJSON<{ ok: true; id: string }>(`/api/instances/${encodeURIComponent(id)}/end`, {}),
   /** The owner's Restart on an older clone: a new clone with the same task and card, forked from its session. */
@@ -1654,6 +1656,8 @@ export const api = {
   enableBot: (bot: string, start = false) => postJSON<{ ok: true; did: string[] }>(`/api/bot/${encodeURIComponent(bot)}/enable`, { start }),
   botAction: (bot: string, what: 'start' | 'stop' | 'remove', confirm?: string) =>
     postJSON<ActionResult>(`/api/bot/${encodeURIComponent(bot)}/${what}`, { confirm }),
+  // The owner's Stop button: Esc in the agent's pane, only while it works on a turn.
+  interruptBot: (bot: string) => postJSON<{ ok: boolean; state: string; detail?: string }>(`/api/bot/${encodeURIComponent(bot)}/interrupt`, {}),
   // Type a slash command into a bot's live REPL. `queued` = the pane was mid-turn and it runs next.
   sendCommand: (bot: string, command: string) =>
     postJSON<{ ok: true; sent: string; queued: boolean }>(

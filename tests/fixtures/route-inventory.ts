@@ -33,7 +33,7 @@ export async function everyRoute(): Promise<string[]> {
     '/api/bot/alphabot/restart', '/api/bot/alphabot/restart-when-idle', '/api/bot/alphabot/send-command', '/api/bot/alphabot/config', '/api/bot/alphabot/provider', '/api/bot/alphabot/provider/models', '/api/bot/alphabot/harness', '/api/bot/alphabot/harness/preflight', '/api/bot/alphabot/harness/switch', '/api/bot/alphabot/telegram', '/api/bot/alphabot/billing', '/api/bot/alphabot/permission-mode', '/api/bot/alphabot/activity', '/api/bot/alphabot%40otherhost/activity', '/api/bot/alphabot/history', '/api/bot/alphabot/model', '/api/bot/alphabot/helpers', '/api/bot/alphabot/board', '/api/bot/alphabot/board/feed', '/api/bot/alphabot%40otherhost/board', '/api/bot/alphabot%40otherhost/board/feed', '/api/board/waiting', '/api/board/feed',
     '/api/people/per_aaaaaaaaaaaaaaaaaaaaaaaaaa', '/api/people/per_aaaaaaaaaaaaaaaaaaaaaaaaaa/remove',
     '/api/bot/alphabot/avatar', '/api/bot/alphabot/avatar/reset', '/api/bot/alphabot/picture', '/api/bot/alphabot/picture-image', '/api/bot/alphabot/avatar-still', '/api/bot/alphabot/canvas', '/api/bot/alphabot/canvas/action',
-    '/api/bot/alphabot/state', '/api/bot/alphabot/start', '/api/bot/alphabot/stop', '/api/bot/alphabot/remove', '/api/new-bot', '/api/new-bot/plan', '/api/new-bot/models', '/api/machine', '/new',
+    '/api/bot/alphabot/state', '/api/bot/alphabot/start', '/api/bot/alphabot/stop', '/api/bot/alphabot/interrupt', '/api/bot/alphabot/remove', '/api/new-bot', '/api/new-bot/plan', '/api/new-bot/models', '/api/machine', '/new',
     '/bot/alphabot', '/bot/alphabot/task/task-1', '/bot/alphabot/clone/i-3f9a0c21', '/talk', '/talk/alphabot', '/fleet', '/access', '/terminal', '/mail', '/anything-else',
     '/', '/index.html', '/favicon.ico', '/mcp/', '/mcp/x', '/healthz/x',
     // Ways of spelling a sign-in path that are not that path.
@@ -42,4 +42,4 @@ export async function everyRoute(): Promise<string[]> {
   ]) paths.add(p)
   return [...paths].filter(p => !SURFACE.includes(p) && p !== '/healthz').sort()
 }
-export const PATTERN_ROUTES = 32
+export const PATTERN_ROUTES = 33
