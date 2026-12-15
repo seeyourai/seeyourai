@@ -19,6 +19,7 @@ import { isCompiledPath } from '../lib/core/harness-root.ts'
 import { BotBusyError, botBusy } from '../lib/bot/bot-lock.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { declaredBotDir } from '../lib/bot/config.ts'
+import { harnessOf } from '../lib/harness/harness.ts'
 import { changesBilling, dropHandSettings, isBillingKey } from '../lib/bot/billing.ts'
 import { providerStateDir } from '../lib/bot/provider.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -236,7 +237,16 @@ const idleQueue = (o: BotAdminOpts): RestartQueue => useSharedRestartQueue(() =>
   now: Date.now,
   paneOf: async bot => {
     const session = (await declaredBot(homeOf(o), bot))?.session ?? bot
-    return (await o.hasSession(session)) ? capturePane(session) : null
+    return (await o.hasSession(session)) ? capturePane(session, { escapes: true }) : null
+  },
+  claudeCode: async bot => {
+    const raw = (await declaredBot(homeOf(o), bot))?.raw
+    return raw ? harnessOf(raw).harness.kind === 'claude-code' : true
+  },
+  // Asleep: its agent is stopped, so no question can be open on it and nothing is typed. Restarted as it always was.
+  asleep: async bot => {
+    const dir = (await declaredBot(homeOf(o), bot))?.dir
+    return dir ? sleepStateOf(dir) === 'asleep' : false
   },
   restart: async bot => {
     // A bot that someone else is already restarting is left to them.
@@ -302,8 +312,8 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
     }
   }
   // Type a slash command into a bot's REPL (Telegram reserves `/`). decideSend
-  // (lib/bot/send-command.ts) refuses when the pane is blocked on a permission prompt,
-  // since a stray Enter would answer it. A mid-turn pane is only a timing problem:
+  // (lib/bot/send-command.ts) refuses unless the empty input box is on screen, since a
+  // stray Enter would answer whatever question took its place. A mid-turn pane is only a timing problem:
   // the command is typed and runs as the next message (`queued: true`). A refusal
   // is a 409 with a reason the UI shows.
   if (url.pathname.startsWith('/api/bot/') && url.pathname.endsWith('/send-command')) {
@@ -325,8 +335,9 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         return asleepRefusal(name)
       }
       const running = await o.hasSession(name)
-      const pane = running ? await capturePane(name) : null
-      const decision = decideSend({ raw: String(body.command ?? ''), pane, running })
+      const pane = running ? await capturePane(name, { escapes: true }) : null
+      const claudeCode = declared ? harnessOf(declared.raw).harness.kind === 'claude-code' : true
+      const decision = decideSend({ raw: String(body.command ?? ''), pane, running, claudeCode })
       if (!decision.send) {
         // `error` duplicates `detail` because the client helper only reads `error`.
         return Response.json(

@@ -66,7 +66,9 @@ describe('a bot that answers by its final text', () => {
       if (saved === undefined) delete process.env.SEEYOURAI_HOME
       else process.env.SEEYOURAI_HOME = saved
     }
-    expect([logged.filter(l => l.includes('ping')).length, existsSync(waiting)]).toEqual([1, false])
+    // Dropped once, and the owner is told (the operator alert, logged here as it has no channel).
+    const ping = logged.filter(l => l.includes('ping'))
+    expect([ping.filter(l => l.startsWith('schedule ping NOT delivered')).length, ping.filter(l => l.startsWith('ops-alert')).length, ping.length, existsSync(waiting)]).toEqual([1, 1, 2, false])
   }, 20000)
 
   test('a launch forgets what the last session was typed and what is open, but not which turns no hook ended', async () => {
@@ -112,8 +114,8 @@ describe('a bot that answers by its final text', () => {
     await runWaitingSchedules(ctx, async m => {
       if (m.startsWith('schedule b')) throw new Error('boom')
       logged.push(m.split(':').slice(0, 2).join(':'))
-    })
-    const late = (n: string) => `schedule ${n} NOT delivered: the agent was busy, or not running, for an hour`
+    }, Date.now(), undefined, async () => true)
+    const late = (n: string) => `schedule ${n} NOT delivered: the agent was busy, not running, or not at its input box, for an hour`
     expect(logged).toEqual([late('odd'), expect.stringContaining('waiting schedule odd failed'), late('a'), 'waiting schedule b failed: boom', late('c')])
     expect(['a', 'b', 'c'].map(n => existsSync(join(dir, n)))).toEqual([false, true, false])
   })
@@ -124,7 +126,9 @@ describe('a bot that answers by its final text', () => {
     mkdirSync(join(home, 'providers/pip/waiting'), { recursive: true })
     writeFileSync(join(home, 'providers/pip/waiting/ping'), String(Date.now() - 61 * 60_000))
     const logged: string[] = []
-    await runWaitingSchedules(ctx, async m => void logged.push(m))
-    expect([logged, existsSync(join(home, 'providers/pip/waiting/ping'))]).toEqual([['schedule ping NOT delivered: the agent was busy, or not running, for an hour'], false])
+    const told: string[] = []
+    await runWaitingSchedules(ctx, async m => void logged.push(m), Date.now(), undefined, async m => void told.push(m))
+    expect([logged, existsSync(join(home, 'providers/pip/waiting/ping'))]).toEqual([['schedule ping NOT delivered: the agent was busy, not running, or not at its input box, for an hour'], false])
+    expect(told).toEqual([expect.stringContaining('schedule ping NOT delivered')])
   })
 })

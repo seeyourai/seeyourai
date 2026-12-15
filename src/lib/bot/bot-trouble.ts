@@ -7,7 +7,7 @@
 
 import { hideCredentials } from '../access/hide-credentials.ts'
 
-export type TroubleKind = 'crash-loop' | 'stopped' | 'login' | 'channel' | 'missing' | 'stuck' | 'usage-limit'
+export type TroubleKind = 'crash-loop' | 'stopped' | 'login' | 'channel' | 'missing' | 'stuck' | 'usage-limit' | 'input-box'
 
 export interface BotTrouble {
   kind: TroubleKind
@@ -179,6 +179,25 @@ export function troubleOf(i: TroubleInput): BotTrouble | null {
   }
 }
 
+/**
+ * Ready, but what is typed into it is held because Claude Code's input box is not found, and the owner
+ * was told (no-input-box.ts). The record's fields, written out: the page imports this file and not that one.
+ */
+export function inputBoxTrouble(r: { since: number; held: string[]; version?: string }, waitingMail = 0): BotTrouble {
+  const what = r.held.map(h => (h === 'schedules' ? 'Its schedules' : 'Idle-clear')).join(' and ')
+  return {
+    kind: 'input-box',
+    since: new Date(r.since).toISOString(),
+    detail:
+      `${what} ${r.held.length > 1 || r.held[0] === 'schedules' ? 'are' : 'is'} held: Claude Code's input box is not found on its screen (Claude Code ${r.version ?? 'version unknown'}). ` +
+      'Open its terminal: answer any question on it. If it shows an ordinary empty input box, this Claude Code draws it in a way seeyourai does not read yet, and schedules waiting over an hour are dropped.',
+    down: [],
+    deadMail: 0,
+    waitingMail,
+    action: 'restart',
+  }
+}
+
 /** About when a stopped bot stopped: its last exit or the watchdog's own end, else the log's last write. */
 function stoppedAt(i: TroubleInput): number | null {
   const end = logLines(i.log).findLast(l => EXIT.test(l.text) || /^watchdog received SIG/.test(l.text))
@@ -212,6 +231,7 @@ export function troubleWords(bot: string, t: BotTrouble, at: (iso: string) => st
     missing: 'Claude Code is not installed',
     stuck: 'It is waiting for you',
     'usage-limit': 'Claude plan limit reached',
+    'input-box': 'Nothing is typed into it: its input box is not found',
   }[t.kind]
 
   const lines: string[] = []

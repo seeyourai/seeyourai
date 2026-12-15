@@ -7,7 +7,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { logSince } from '../lib/bot/bot-readiness.ts'
-import { troubleOf, type BotTrouble } from '../lib/bot/bot-trouble.ts'
+import { inputBoxTrouble, troubleOf, type BotTrouble } from '../lib/bot/bot-trouble.ts'
+import { readNoBox } from '../lib/bot/no-input-box.ts'
 import { readTail } from '../lib/claude/transcript.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import type { DeclaredBot } from './bot-lifecycle.ts'
@@ -60,11 +61,15 @@ function gaveUpAt(stateDir: string): number | null {
 
 /** What is wrong with it, or null when it is fine. `now` is its readiness, just read. */
 export function botTrouble(bot: DeclaredBot, now: BotNow, o: { seeyouraiHome: string; nowMs?: number }): BotTrouble | null {
-  if (now.state === 'ready') return null
+  const mail = join(resolveMailDir(o.seeyouraiHome), bot.name)
+  if (now.state === 'ready') {
+    // Ready, but held for no input box long enough that the owner was told (no-input-box.ts): say it here too.
+    const held = readNoBox(join(bot.dir, '.watchdog'))
+    return held?.toldAt !== undefined ? inputBoxTrouble(held, names(join(mail, 'inbox')).length) : null
+  }
   const logFile = bot.raw.LOG_FILE ? expandTilde(bot.raw.LOG_FILE) : join(bot.dir, '.watchdog', 'harness.log')
   const sessionStartedMs = now.ageSec === null ? null : (o.nowMs ?? Date.now()) - now.ageSec * 1000
   const tail = readTail(logFile, LOG_TAIL_BYTES)?.text ?? ''
-  const mail = join(resolveMailDir(o.seeyouraiHome), bot.name)
   return troubleOf({
     verdict: now,
     log: sessionStartedMs === null ? tail : logSince(tail, sessionStartedMs),

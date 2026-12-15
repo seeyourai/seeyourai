@@ -21,7 +21,7 @@ export function readerTime(iso: string, now = new Date()): string {
 }
 
 /** A person has to do something on its screen first. */
-const ON_SCREEN = new Set<BotTrouble['kind']>(['login', 'stuck'])
+const ON_SCREEN = new Set<BotTrouble['kind']>(['login', 'stuck', 'input-box'])
 
 export function BotHelp({ s, trouble: t, reload }: { s: BotState; trouble: BotTrouble; reload: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false)

@@ -7,10 +7,12 @@ import { staleBots } from '../src/commands/stale-bots.ts'
 import { markCodeUpdated, readCodeUpdatedMs, runsOldCode } from '../src/commands/update-state.ts'
 import { paneFree } from '../src/commands/idle-clear.ts'
 import { mkdtempSync } from './tmp'
+import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
 
-const IDLE = '⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents'
-const BUSY = '✻ Crunched for 2m 43s\n⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← for ag…'
-const PROMPT = 'Do you want to proceed?\n❯ 1. Yes\n  2. No\nEnter to confirm'
+// Recorded screens, captured with escapes as the dashboard captures them: only the empty input box is idle.
+const IDLE = CLAUDE_CODE_SCREENS.idle
+const BUSY = CLAUDE_CODE_SCREENS.busyFooter
+const PROMPT = CLAUDE_CODE_SCREENS.toolPermission
 
 describe('stale detection', () => {
   test('a session older than the last update runs old code', () => {

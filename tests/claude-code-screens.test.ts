@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { classify } from '../src/lib/bot/bot-readiness.ts'
-import { paneFree, paneShowsBackground } from '../src/lib/bot/pane-free.ts'
+import { paneFree, paneShowsBackground, paneTypable } from '../src/lib/bot/pane-free.ts'
 import { analyzePrompt, inputBox } from '../src/lib/bot/prompt-detect.ts'
 import { parseTrustDialog } from '../src/lib/bot/trust-dialog.ts'
 import { readScreen } from '../src/lib/claude/turn.ts'
@@ -26,8 +26,10 @@ function readAll(screen: string) {
     box: inputBox(screen).state,
     /** schedules: idle at an empty-or-draft box? (with escapes) */
     idle: readScreen(screen).idle,
-    /** idle-clear, idle-sleep, restart-after-update, restart queue (captured plain) */
+    /** idle-sleep, a clone's activity: a label only, nothing is typed on it (captured plain) */
     free: paneFree(p),
+    /** idle-clear, restart-after-update, the restart queue, slash commands: may keys go in? (with escapes) */
+    typable: paneTypable(screen),
     background: paneShowsBackground(p),
     /** peek, attach, permission notices, stall watchdog */
     kind: prompt.blocked ? prompt.kind : null,
@@ -43,9 +45,9 @@ function readAll(screen: string) {
 }
 type Readings = ReturnType<typeof readAll>
 
-const SAFE: Partial<Readings> = { box: 'ready', idle: true, free: 'free', background: false, kind: null, readiness: 'ready', stall: null, startup: null, trust: null }
-const BUSY: Partial<Readings> = { ...SAFE, idle: false, free: 'busy' }
-const DIALOG: Partial<Readings> = { box: 'absent', idle: false, free: 'blocked', background: false, startup: null, trust: null }
+const SAFE: Partial<Readings> = { box: 'ready', idle: true, free: 'free', typable: 'free', background: false, kind: null, readiness: 'ready', stall: null, startup: null, trust: null }
+const BUSY: Partial<Readings> = { ...SAFE, idle: false, free: 'busy', typable: 'busy' }
+const DIALOG: Partial<Readings> = { box: 'absent', idle: false, free: 'blocked', typable: 'blocked', background: false, startup: null, trust: null }
 
 /** What every reader must say about each recorded screen. */
 const EXPECTED: Record<Exclude<ScreenName, 'unknownDialog' | 'busyReworded'>, Partial<Readings>> = {
@@ -53,19 +55,19 @@ const EXPECTED: Record<Exclude<ScreenName, 'unknownDialog' | 'busyReworded'>, Pa
   busy: BUSY,
   busyFooter: BUSY,
   busySpinnerOnly: { ...SAFE, idle: false }, // only readScreen knows a spinner without the hint (busy-readings.test.ts)
-  draft: { ...SAFE, box: 'draft' },
-  pasted: { ...SAFE, box: 'draft' },
+  draft: { ...SAFE, box: 'draft', typable: 'draft' },
+  pasted: { ...SAFE, box: 'draft', typable: 'draft' },
   background: { ...SAFE, background: true },
   toolPermission: { ...DIALOG, kind: 'tool-permission', readiness: 'stuck:prompt', stall: 'tool-permission' },
   trust: { ...DIALOG, kind: 'folder-trust', readiness: 'stuck:trust', stall: 'folder-trust', trust: 'yes' },
   devChannels: { ...DIALOG, kind: 'dev-channels', readiness: 'stuck:dev-channels', stall: 'dev-channels', startup: 'development-channels' },
   mcpApproval: { ...DIALOG, kind: 'mcp-approval', readiness: 'stuck:mcp-approval', stall: 'mcp-approval' },
   bypass: { ...DIALOG, readiness: 'stuck:bypass' },
-  login: { box: 'absent', idle: false, readiness: 'stuck:login', stall: 'login' },
+  login: { box: 'absent', idle: false, typable: 'blocked', readiness: 'stuck:login', stall: 'login' },
   notLoggedIn: { ...SAFE, readiness: 'stuck:login' },
-  theme: { box: 'absent', idle: false, readiness: 'stuck:first-run' },
+  theme: { box: 'absent', idle: false, typable: 'blocked', readiness: 'stuck:first-run' },
   browserConnect: { ...DIALOG, kind: 'browser-connect', readiness: 'stuck:prompt', stall: 'browser-connect', startup: 'browser-connect' },
-  feedback: { ...SAFE, free: 'blocked', kind: 'feedback' },
+  feedback: { ...SAFE, free: 'blocked', typable: 'blocked', kind: 'feedback' },
 }
 
 const DOC = 'docs/design/claude-code-dependencies.md'
@@ -114,12 +116,13 @@ describe('each listed wording is one a reader decides on', () => {
 // Today's answers on screens a later Claude Code might draw. These are the gaps the inventory
 // ranks first; they pin the answer of TODAY so that a fix has to change this test on purpose.
 describe('known gaps (today\'s answers; a fix flips them)', () => {
-  test('a question in unknown words: inputBox sees no box, but paneFree calls the agent free', () => {
+  test('a question in unknown words: no box, so nothing is typed; only the labels miss it', () => {
     const r = readAll(S.unknownDialog)
     expect(r.box).toBe('absent') // the positive check is safe: inject.ts presses nothing
     expect(r.idle).toBe(false)
-    // GAP: idle-clear (not typed with care) types "/clear" and Enter into it after its idle time;
-    // restart-after-update and the restart queue take it as idle.
+    // Closed: every place that types looks for the empty input box (paneTypable), and holds.
+    expect(r.typable).toBe('blocked')
+    // Still a gap, but nothing is typed on it: idle-sleep and a clone's activity read it as free.
     expect(r.free).toBe('free')
     expect(r.kind).toBe(null)
     expect(r.stall).toBe(null) // GAP: a clone on it is not seen as stalled
@@ -130,6 +133,6 @@ describe('known gaps (today\'s answers; a fix flips them)', () => {
     const r = readAll(S.busyReworded)
     // GAP: every reader says idle: a schedule is typed in (Claude Code queues it), idle-clear may
     // clear, a restart after an update may restart it mid-turn.
-    expect(r).toMatchObject({ box: 'ready', idle: true, free: 'free', readiness: 'ready' })
+    expect(r).toMatchObject({ box: 'ready', idle: true, free: 'free', typable: 'free', readiness: 'ready' })
   })
 })

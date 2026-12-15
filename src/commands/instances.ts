@@ -63,7 +63,7 @@ import { isRunnerChoice, jobLimits, RUNNER_CHOICES } from '../lib/jobs/job-runne
 import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { NOTE_EVERY_MS } from '../lib/jobs/job-card.ts'
-import { paneFree } from '../lib/bot/pane-free.ts'
+import { paneTypable } from '../lib/bot/pane-free.ts'
 import { paneActivity, readEventsTail, remoteActivity, type CloneActivity, type EventsTail } from '../lib/jobs/clone-activity.ts'
 import { cloneTurn, limitState } from '../lib/jobs/clone-limit.ts'
 import { limitThreadLine, type CloneLimit } from '../lib/jobs/clone-limit-words.ts'
@@ -84,7 +84,7 @@ export interface InstanceTmux {
   /** Type a message into the pane and press Enter. */
   type(session: string, text: string): Promise<boolean>
   /** True when the pane is at an idle prompt (not working, not in a dialog), so typing cannot answer anything. Missing = free. */
-  free?(session: string): Promise<boolean>
+  free?(session: string, tool?: string): Promise<boolean>
   /** The pane's text, for the stall watchdog (lib/jobs/stall-watchdog.ts); null = it cannot be read. Missing = no watchdog. */
   capture?(session: string): Promise<string | null>
   /** The pane's text with some scrollback, for the dashboard's read-only terminal view; null = it cannot be read. Read only: nothing is sent to the pane. */
@@ -96,7 +96,8 @@ export const realInstanceTmux: InstanceTmux = {
   start: (s, o) => realTmux.newSession(s, o),
   kill: s => realTmux.killSession(s),
   type: async (s, text) => (await realTmux.pasteBlock(s, text)) && (await realTmux.sendEnter(s)),
-  free: async s => paneFree(await realTmux.capturePane(s)) === 'free',
+  // The positive test, as injectText uses it: Claude Code's empty input box is on screen (captured WITH escapes). An unknown menu is not free.
+  free: async (s, tool) => paneTypable(await realTmux.capturePane(s, { escapes: true }), { claudeCode: (tool ?? 'claude') === 'claude' }) === 'free',
   capture: s => realTmux.capturePane(s),
   pane: s => realTmux.capturePane(s, { scrollbackLines: 300 }),
 }
@@ -888,7 +889,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   async function watchFirstTurn(inst: Instance): Promise<boolean> {
     if (!inst.job || inst.sessionId || (inst.tool ?? 'claude') !== 'claude' || !tmux.free) { firstTurn.delete(inst.id); return false }
     if (now() - inst.created < FIRST_TURN_MS) return false
-    if (!(await tmux.free(inst.session))) return false // a turn is running, or a dialog is open (the stall watchdog's)
+    if (!(await tmux.free(inst.session, inst.tool))) return false // a turn is running, or a dialog is open (the stall watchdog's)
     const st = firstTurn.get(inst.id) ?? { tries: 0, at: 0 }
     if (st.tries && now() - st.at < FIRST_TURN_RETRY_MS) return false
     if (st.tries >= FIRST_TURN_TRIES) {
@@ -1005,7 +1006,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   async function flushHeld(inst: Instance): Promise<void> {
     const q = await readHeld(inst.id)
     if (!q.length) return
-    if (!inst.remote && tmux.free && !(await tmux.free(inst.session))) return
+    if (!inst.remote && tmux.free && !(await tmux.free(inst.session, inst.tool))) return
     // As many whole texts as fit in one message; the rest stay for the next free moment.
     let n = 0
     let len = 0
@@ -1209,7 +1210,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         return sent
       }
       // Typing Enter into a numbered dialog would answer it: while the pane is not free the message waits with the others, and goes in when it is.
-      if (tmux.free && !(await tmux.free(i.session))) { await hold(i.id, typedMessage(from, text)); return true }
+      if (tmux.free && !(await tmux.free(i.session, i.tool))) { await hold(i.id, typedMessage(from, text)); return true }
       return tmux.type(i.session, typedMessage(from, text))
     },
     announce: async (id, text) => {
@@ -1218,7 +1219,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       await say1(i, text.slice(0, 1500))
       await cardNote(i, `Instance ${id}: ${text}`)
       if (i.remote) return (await o.jobs?.message(i.remote.job, typedMessage('seeyourai', text))) ?? false
-      if (tmux.free && !(await tmux.free(i.session))) { await hold(i.id, typedMessage('seeyourai', text)); return true }
+      if (tmux.free && !(await tmux.free(i.session, i.tool))) { await hold(i.id, typedMessage('seeyourai', text)); return true }
       return tmux.type(i.session, typedMessage('seeyourai', text))
     },
     tick,

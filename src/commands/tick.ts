@@ -34,6 +34,9 @@ import { idleSleep, newsSince, unstickSleeping } from './idle-sleep.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { existsSync } from 'node:fs'
 import { restartPendingStep } from '../lib/bot/restart-after-update.ts'
+import { runsClaudeCode } from '../lib/bot/pane-free.ts'
+import { checkNoInputBox } from '../lib/bot/no-input-box.ts'
+import { claudeBinFromBotCmd, readClaudeVersion } from '../lib/claude/claude-version.ts'
 import { capturePane } from '../lib/system/tmux.ts'
 import { topLevel } from '../lib/system/git.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
@@ -50,8 +53,12 @@ export interface TickHooks {
   startCheck?: (job: WhenJob) => void | Promise<unknown>
   /** Restarts this agent onto the new code (SYA-608). Absent = pending restarts wait. */
   restart?: (ctx: BotContext) => Promise<void>
-  /** The agent's pane text; the real tmux one when absent. Only read when a restart is pending. */
+  /** The agent's pane text, captured with escapes; the real tmux one when absent. Only read when a restart is pending or a hold for no input box was noted. */
   pane?: (ctx: BotContext) => Promise<string | null>
+  /** The Claude Code version, for the no-input-box alert; `claude --version` when absent. */
+  claudeVersion?: () => Promise<string | undefined>
+  /** The no-input-box alert; the operator alert (ops-alert.ts) when absent. */
+  noBoxAlert?: (message: string, dedupKey: string) => Promise<boolean>
   /** Once per machine tick: records the plan meter sample (SYA-708). Absent = none, so tests touch no network. */
   planMeter?: () => Promise<unknown>
 }
@@ -163,7 +170,8 @@ export async function tickOne(
       await restartPendingStep({
         stateDir: ctx.stateDir,
         now: hooks.now ?? (() => now.getTime()),
-        pane: () => (hooks.pane ? hooks.pane(ctx) : capturePane(ctx.tmuxSession)),
+        pane: () => (hooks.pane ? hooks.pane(ctx) : capturePane(ctx.tmuxSession, { escapes: true })),
+        claudeCode: runsClaudeCode(ctx),
         inUseSince: since => newsSince(ctx, since) !== null,
         restart: () => restart(ctx),
         log,
@@ -171,6 +179,24 @@ export async function tickOne(
     }
   } catch {
     await log('restart-after-update failed')
+  }
+
+  // Schedules or idle-clear held because the input box is not found, on a still screen with no turn: tell the
+  // owner once per Claude Code version (no-input-box.ts). A Claude Code that draws the box anew must not go quiet.
+  try {
+    if (awake && runsClaudeCode(ctx)) {
+      await checkNoInputBox({
+        stateDir: ctx.stateDir,
+        bot: ctx.botName,
+        now: hooks?.now ?? (() => now.getTime()),
+        screen: () => (hooks?.pane ? hooks.pane(ctx) : capturePane(ctx.tmuxSession, { escapes: true })),
+        version: hooks?.claudeVersion ?? (() => readClaudeVersion(claudeBinFromBotCmd(ctx.botCmd))),
+        alert: hooks?.noBoxAlert ?? ((msg, dedupKey) => opsAlert(ctx.seeyouraiHome, ctx.harnessDir, msg, { dedupKey, cooldownMs: 0, log })),
+        log,
+      })
+    }
+  } catch {
+    await log('input box check failed')
   }
 
   let files: string[]

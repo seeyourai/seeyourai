@@ -5,8 +5,11 @@
 import { test, expect } from 'bun:test'
 import { normalizeCommand, decideSend } from '../src/lib/bot/send-command.ts'
 import { showsTurn } from '../src/lib/claude/turn.ts'
+import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
 
-const IDLE = '│ > │\n  ⏵⏵ bypass permissions on (shift+tab to cycle)'
+// Captured with escapes, as the dashboard captures it: only the empty input box lets it type.
+const IDLE = CLAUDE_CODE_SCREENS.idle
+const BUSY = CLAUDE_CODE_SCREENS.busy
 
 test('accepts a bare name, a slashed name, and passes args through', () => {
   expect(normalizeCommand('clear')).toEqual({ ok: true, text: '/clear' })
@@ -37,12 +40,12 @@ test('refuses while the pane is blocked on a permission prompt', () => {
 // that arrive during a turn in the input box, so the command runs as the next
 // message instead of being lost. Callers that need now-or-never opt out.
 test('queues while the pane is mid-turn', () => {
-  const d = decideSend({ raw: '/clear', pane: 'Thinking… (esc to interrupt)', running: true })
+  const d = decideSend({ raw: '/clear', pane: BUSY, running: true })
   expect(d).toEqual({ send: true, text: '/clear', queued: true })
 })
 
 test('refuses mid-turn when the caller asked for now-or-never', () => {
-  const d = decideSend({ raw: '/clear', pane: 'Thinking… (esc to interrupt)', running: true, whenBusy: 'refuse' })
+  const d = decideSend({ raw: '/clear', pane: BUSY, running: true, whenBusy: 'refuse' })
   expect(d).toMatchObject({ send: false, reason: 'busy' })
 })
 

@@ -5,7 +5,7 @@
 // queue and takes its clock, pane reader and restarter from the caller, so a test drives it
 // with a fake clock and never sleeps.
 
-import { paneFree } from './idle-clear.ts'
+import { paneTypable } from '../lib/bot/pane-free.ts'
 
 /**
  * The wait between one restart and the next. Restarting Telegram bots as a wave takes them all
@@ -21,7 +21,9 @@ export type QueueState = 'waiting' | 'restarting'
 
 /**
  * Pure: the first queued bot that may be restarted now, or null. Never while one is already
- * restarting or inside the settle gap, and never into a busy pane or an open prompt.
+ * restarting or inside the settle gap, and never a busy pane, an open question or someone's draft:
+ * only at Claude Code's empty input box (paneTypable), so a question in words nobody here knows
+ * holds it too. `paneOf` gives the screen captured with escapes.
  */
 export function nextToRestart(o: {
   queue: readonly string[]
@@ -29,15 +31,23 @@ export function nextToRestart(o: {
   now: number
   notBefore: number
   paneOf: (bot: string) => string | null
+  /** False for a bot running another agent tool (BOT_HARNESS), which draws no input box. Absent = Claude Code. */
+  claudeCodeOf?: (bot: string) => boolean
+  /** True for a bot that is asleep (sleep-state.ts): its agent is stopped, so there is no screen to wait for. */
+  asleepOf?: (bot: string) => boolean
 }): string | null {
   if (o.restarting || o.now < o.notBefore) return null
-  return o.queue.find(bot => paneFree(o.paneOf(bot)) === 'free') ?? null
+  return o.queue.find(bot => o.asleepOf?.(bot) === true || paneTypable(o.paneOf(bot), { claudeCode: o.claudeCodeOf?.(bot) ?? true }) === 'free') ?? null
 }
 
 export interface RestartQueueDeps {
   now: () => number
-  /** The bot's screen, or null when it cannot be read. */
+  /** The bot's screen, captured with escapes, or null when it cannot be read. */
   paneOf: (bot: string) => Promise<string | null>
+  /** False when the bot runs another agent tool than Claude Code (BOT_HARNESS). Absent = Claude Code. */
+  claudeCode?: (bot: string) => Promise<boolean>
+  /** True when the bot is asleep: restarted without looking at its screen, as before the input-box check. Absent = never. */
+  asleep?: (bot: string) => Promise<boolean>
   /** Restart it (the same path as `seeyourai bot restart`). */
   restart: (bot: string) => Promise<unknown>
   settleMs?: number
@@ -76,8 +86,17 @@ export class RestartQueue {
       const now = this.d.now()
       if (now < this.notBefore) return null
       const panes = new Map<string, string | null>()
-      for (const b of this.queue) panes.set(b, await this.d.paneOf(b).catch(() => null))
-      const bot = nextToRestart({ queue: this.queue, restarting: false, now, notBefore: this.notBefore, paneOf: b => panes.get(b) ?? null })
+      const claude = new Map<string, boolean>()
+      const asleep = new Map<string, boolean>()
+      for (const b of this.queue) {
+        panes.set(b, await this.d.paneOf(b).catch(() => null))
+        claude.set(b, this.d.claudeCode ? await this.d.claudeCode(b).catch(() => true) : true)
+        asleep.set(b, this.d.asleep ? await this.d.asleep(b).catch(() => false) : false)
+      }
+      const bot = nextToRestart({
+        queue: this.queue, restarting: false, now, notBefore: this.notBefore,
+        paneOf: b => panes.get(b) ?? null, claudeCodeOf: b => claude.get(b) ?? true, asleepOf: b => asleep.get(b) ?? false,
+      })
       if (!bot) return null
       this.queue = this.queue.filter(b => b !== bot)
       this.restarting = bot

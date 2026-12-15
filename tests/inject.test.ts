@@ -248,9 +248,8 @@ describe('a provider bot\'s idle clear', () => {
     expect(await idleClear(ctx, async () => {}, later)).toEqual({ clear: false, reason: 'blocked' })
     expect(await capturePane('pip')).not.toContain('/clear')
 
-    noteRunning({ ...ctx, provider: undefined })
     const { provider: _, ...ordinary } = ctx
-    expect(await idleClear(ordinary, async () => {}, later + 3_600_000)).toEqual({ clear: true, reason: 'idle', action: 'clear' })
+    expect(await idleClear(ordinary, async () => {}, later + 3_600_000)).toEqual({ clear: false, reason: 'blocked' })
   }, 20000)
 })
 
