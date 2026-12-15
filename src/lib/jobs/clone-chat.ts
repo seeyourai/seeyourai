@@ -1,3 +1,5 @@
+import { cloneStartedLine, isCloneStartedText } from './instance-title.ts'
+
 /** Dashboard route for a clone's chat, shared by the board and the UI. */
 export const cloneHref = (agent: string, id: string): string => `/bot/${encodeURIComponent(agent)}/clone/${encodeURIComponent(id)}`
 
@@ -16,7 +18,10 @@ export function isCloneDiagnostic(text: string): boolean {
   return /^Claude Code \d+\.\d+\.\d+(?:[-+][\w.-]+)?$|^· [\w.-]+$/.test(text.trim())
 }
 
-/** Which way a side message goes in a clone's thread: the clone to its original, the original to the clone, or the clone's own progress/card note (terse, not for the owner to read as chat). */
+/**
+ * Which way a side message goes in a clone's thread: the clone to its original, the original to the clone, or a progress/card note.
+ * In the clone's own chat a note is the clone speaking, so it is an ordinary bubble. The dashed note row is only for the parent agent's chat.
+ */
 export type CloneSide = 'to-original' | 'from-original' | 'note'
 
 /** A thread line, as far as the side rows need it. */
@@ -47,7 +52,8 @@ export function waitingOnOriginal(lines: readonly SideLine[], original: string):
 
 /**
  * Is this job note one the job service wrote itself (an answer arrived, a question that asked for a secret, a proposal
- * recorded), not the clone's own note call? Those stay compact rows in its thread; the clone's own notes are messages.
+ * recorded), not the clone's own note call? Both are stored as note rows. The clone's own chat shows every note as its bubble;
+ * the parent agent's chat keeps the compact row.
  */
 export function isServiceJobNote(note: string): boolean {
   return /^(?:Answer to q\d+ \(from |ALARM: job |Proposed (?:(?:replace|archive) of )?(?:skill|note) ')/.test(note)
@@ -60,4 +66,54 @@ export function sideFromJobNote(note: string, original: string): { side: CloneSi
   const m = /^Clone \S+ mailed (\S+?)(?: \(marked as outside input: [^)]*\))?: ([\s\S]*)$/.exec(note)
   if (m && m[1] === original) return { side: 'to-original', text: m[2]!, ask: false }
   return null
+}
+
+/** Whose chat a line is being placed in. The parent agent's chat keeps a clone update as a side row; the clone's own chat does not. */
+export type CloneChatView = 'clone' | 'parent'
+
+/** A thread line, as far as placing it on a side needs. */
+export interface CloneChatLine { direction: 'in' | 'out'; text: string; side?: CloneSide }
+
+/** Where one line belongs once a view has decided. `at` is the source line. */
+export type ClonePlacement =
+  | { kind: 'bubble'; author: 'owner' | 'clone'; place: 'right' | 'left'; text: string; at: number }
+  | { kind: 'side'; side: CloneSide; text: string; at: number }
+  | { kind: 'system'; text: string; at: number }
+
+/**
+ * Place each line of a clone's thread.
+ * The started announcement is a quiet system line with its prefix once: it is neither the clone speaking nor the owner. The
+ * task itself stays in the clone page's Brief, not in the chat. Only what the owner typed is on the right.
+ * In the clone's own chat everything the clone says, an update included, is the clone's bubble. In the parent agent's chat
+ * an update stays a side row.
+ */
+export function presentCloneThread(lines: readonly CloneChatLine[], view: CloneChatView): ClonePlacement[] {
+  return lines.map((l, at): ClonePlacement => {
+    if (!l.side && l.direction === 'out' && isCloneStartedText(l.text)) return { kind: 'system', text: cloneStartedLine(l.text), at }
+    if (l.side === 'note') return view === 'parent' ? { kind: 'side', side: 'note', text: l.text, at } : { kind: 'bubble', author: 'clone', place: 'left', text: l.text, at }
+    if (l.side) return { kind: 'side', side: l.side, text: l.text, at }
+    return l.direction === 'in'
+      ? { kind: 'bubble', author: 'owner', place: 'right', text: l.text, at }
+      : { kind: 'bubble', author: 'clone', place: 'left', text: l.text, at }
+  })
+}
+
+/** One placed line, still pointing at the stored message it came from. */
+export interface PlacedCloneLine<L extends CloneChatLine & { id: string }> {
+  source: L
+  id: string
+  direction: 'in' | 'out'
+  text: string
+  side?: CloneSide
+  system?: true
+}
+
+/** The clone's own chat as display lines: the owner on the right, the clone's speech on the left, the announcement as a system line. */
+export function placeCloneLines<L extends CloneChatLine & { id: string }>(lines: readonly L[]): PlacedCloneLine<L>[] {
+  return presentCloneThread(lines, 'clone').map(p => {
+    const source = lines[p.at]!
+    if (p.kind === 'system') return { source, id: source.id, direction: 'out', text: p.text, system: true }
+    if (p.kind === 'side') return { source, id: source.id, direction: 'out', text: p.text, side: p.side }
+    return { source, id: source.id, direction: p.place === 'right' ? 'in' : 'out', text: p.text }
+  })
 }
