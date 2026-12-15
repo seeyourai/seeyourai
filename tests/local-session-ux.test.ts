@@ -2,7 +2,8 @@
 // sheet), and an open terminal is not cut when it turns 5 minutes old. Injected clock; temp homes.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'

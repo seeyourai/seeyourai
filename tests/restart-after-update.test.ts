@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, existsSync, writeFileSync } from 'node:fs'
+import { mkdirSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { mkdtempSync } from './tmp.ts'
 import { join } from 'node:path'
 import {
   askToRestart, decideRestart, launchHasNoShell, markReady, readPending, restartAfterUpdateOn, restartPendingStep,

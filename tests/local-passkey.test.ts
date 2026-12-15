@@ -2,7 +2,8 @@
 // Real keys and signatures from WebCrypto; temp homes; the Touch ID sheet is injected, never shown.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authRoutes, SESSION_COOKIE, type AuthRouteDeps } from '../src/commands/auth-routes.ts'

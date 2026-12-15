@@ -44,10 +44,16 @@ export function removeEarlierFilesTempDirs(running: string = Bun.main): void {
   removeWhere(file => file !== running)
 }
 
+/** Files written beside a folder rather than in it (src/lib/access/auth-store.ts). */
+const SIDE_FILES = ['.enforced', '.profile']
+
 function removeWhere(remove: (file: string) => boolean): void {
   for (const [d, file] of made) {
     if (!remove(file)) continue
     try { rmSync(d, { recursive: true, force: true }) } catch {}
+    // Code that keeps a marker beside a folder (the auth store's <dir>.enforced and <dir>.profile)
+    // leaves it next to the test's folder, not in it: remove those too.
+    for (const side of SIDE_FILES) try { rmSync(d + side, { force: true }) } catch {}
     made.delete(d)
   }
 }

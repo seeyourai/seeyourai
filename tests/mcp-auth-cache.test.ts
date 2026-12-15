@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { symlinkSync, lstatSync, chmodSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { symlinkSync, lstatSync, chmodSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { mkdtempSync } from './tmp.ts'
 import { join } from 'node:path'
 import { authCachePath, clearChannelFailures, describeFreshFailures, freshChannelFailures, keyMatchesChannel, AUTH_CACHE_TTL_MS } from '../src/lib/channels/mcp-auth-cache.ts'
 
