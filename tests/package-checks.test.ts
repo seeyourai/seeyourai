@@ -83,9 +83,9 @@ describe('package checks', () => {
   })
 
   test('a package near the size limit and a note cut to fit', () => {
-    const view = { leftOut: [], warnings: ["memory note 'big' was cut: 300 KB, over the 200 KB a single note may be; the first 24 KB went in"], package: { bytes: 900 * 1024 } } as unknown as PackageView
+    const view = { leftOut: [], warnings: ["memory note 'big' was cut: 300 KB, over the 1024 KB a single note may be; the first 24 KB went in"], package: { bytes: 9500 * 1024 } } as unknown as PackageView
     const found = packageFindings(view)
     expect(found.map(f => f.where)).toEqual(['memory/big.md', '.'])
-    expect(found[1]!.text).toContain('88% of the size limit')
+    expect(found[1]!.text).toContain('93% of the size limit')
   })
 })

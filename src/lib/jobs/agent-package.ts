@@ -6,15 +6,15 @@
 //   mcp.json        the agent's .mcp.json with every env/header value and secret-looking argument replaced by <redacted>;
 //                   listed for the job to know, NEVER started in the job
 //   skills/<name>/  the agent's own skills
-//   memory/         the notes chosen below (by default the ones the agent's MEMORY.md links, as many as fit
-//                   the limits; `--memory none` leaves them out), and a MEMORY.md listing only those,
+//   memory/         the notes chosen below (by default ALL the ones the agent's MEMORY.md and its topic indexes link, most relevant first, up
+//                   to the limits; `--memory none` leaves them out), and a MEMORY.md listing only those,
 //                   plus shared-MEMORY.md: the fleet-shared index, one line per note
 //   card.md         the card: title, description, acceptance, the last 10 notes, links
 //
 // The harness chooses what goes in, by rules, never a model:
 //   1. a note whose front matter says `package: always`
 //   2. a note the card links with [[slug]]
-//   3. unless `--memory none`: the notes the agent's MEMORY.md links (not the ones it marks retired), the most relevant to the job first
+//   3. unless `--memory none`: the notes the agent's MEMORY.md links (and, one hop further, the notes its linked `index-*.md` topic indexes link) (not the ones it marks retired), the most relevant to the job first
 //      (word overlap with the brief and the card; feedback notes get a small boost; ties keep index order), while they fit the memory limits
 //   4. a note named when the job is made (`--memory slug,slug`; `shared:slug` for the shared tier)
 // Never in: a restart handoff, a note marked `private: true`, anything outside the agent's folder
@@ -34,7 +34,7 @@
 // /agent-skills:<name> (verified on Claude Code 2.1.346 with --setting-sources ''). Another harness reads the text. A package is good for 3 hours (PACKAGE_TTL_MS) from the moment it is built.
 
 import { indexLinks } from '../bot/memory-index-links.ts'
-import { rankByRelevance, type RelevanceNote } from './memory-relevance.ts'
+import { rankByRelevance, tokenize, type RelevanceNote } from './memory-relevance.ts'
 import { createHash } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
 import { chmod, lstat, mkdir, open, readdir, readFile, realpath } from 'node:fs/promises'
@@ -59,13 +59,13 @@ import { badPackagePath, readTarGz, writeTarGz, type TarFile } from './package-t
 
 export const PACKAGE_LIMITS = {
   /** All files together, bytes. */
-  totalBytes: 1024 * 1024,
+  totalBytes: 10 * 1024 * 1024,
   /** The memory part: bytes, or notes, whichever is reached first. */
-  memoryBytes: 200 * 1024,
-  memoryNotes: 40,
-  /** In the default selection one note may use at most this share of memoryBytes (a note named with --memory is exempt). */
-  defaultNoteShare: 0.25,
-  /** A note over memoryBytes goes in cut to about this much (at a line break), with a marker line. */
+  memoryBytes: 8 * 1024 * 1024,
+  memoryNotes: 4000,
+  /** One note, bytes. In the default selection a note over this is left out and named; one named with --memory goes in cut. */
+  noteBytes: 1024 * 1024,
+  /** A note over noteBytes goes in cut to about this much (at a line break), with a marker line. */
   noteHeadBytes: 24 * 1024,
   /** The newest notes of the card that go in. */
   cardNotes: 10,
@@ -73,7 +73,7 @@ export const PACKAGE_LIMITS = {
   relatedCards: 5,
   relatedCardBytes: 8 * 1024,
   relatedTotalBytes: 24 * 1024,
-  files: 400,
+  files: 5000,
   /** One imported file, bytes. */
   importBytes: 256 * 1024,
   /** jobs/WORKER.md: past this it goes in cut, with a warning. */
@@ -119,6 +119,17 @@ export interface BuiltPackage {
   warnings: string[]
   /** The names of the agent's MCP servers that were listed (redacted) in the package. */
   mcpServers: string[]
+  /** Memory notes on disk, reachable from MEMORY.md and its topic indexes, and carried by this package (absent with `--memory none` or no memory folder). */
+  memoryReach?: MemoryReach
+}
+
+export interface MemoryReach { onDisk: number; reachable: number; carried: number }
+
+/** The loud line for a package that carries none, or under half, of the REACHABLE notes (notes no index links are a separate brain-check concern). */
+export function memoryReachWarning(r: MemoryReach): string | null {
+  if (r.onDisk > 0 && r.reachable > 0 && r.carried === 0) return `WARNING: this agent has ${r.onDisk} memory note${r.onDisk === 1 ? '' : 's'} on disk but the job package carries NONE (${r.reachable} reachable from memory/MEMORY.md and its topic indexes); a worker would start with no memory. Link the notes from memory/MEMORY.md or from an index-<topic>.md it links`
+  if (r.onDisk > 0 && r.reachable > 0 && r.carried * 2 < r.reachable) return `WARNING: the job package carries only ${r.carried} of ${r.reachable} reachable memory notes (${r.onDisk} on disk); a worker would start with too little memory. Link the rest from memory/MEMORY.md or a topic index it links, and check the limits and warnings above`
+  return null
 }
 
 export type { PackagePart, PackageSkillView, PackageView }
@@ -546,7 +557,7 @@ interface Note { slug: string; text: string; fm: Record<string, string>; big?: n
 async function readNote(dir: string, slug: string): Promise<Note | null> {
   const path = join(dir, `${slug}.md`)
   const st = await lstat(path).catch(() => null)
-  if (st?.isFile() && !st.isSymbolicLink() && st.size > PACKAGE_LIMITS.memoryBytes) {
+  if (st?.isFile() && !st.isSymbolicLink() && st.size > PACKAGE_LIMITS.noteBytes) {
     // Only the head is read; the rest of the note stays where it is.
     const fh = await open(path, 'r')
     try {
@@ -555,15 +566,17 @@ async function readNote(dir: string, slug: string): Promise<Note | null> {
       let head = buf.subarray(0, bytesRead)
       const nl = head.lastIndexOf(0x0a)
       if (nl > 0) head = head.subarray(0, nl + 1)
-      const text = `${head.toString('utf8').trimEnd()}\n\n[cut here: this note is ${kb(st.size)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} limit, so only the first ${kb(head.length)} is included; the rest stays on the primary]\n`
+      const text = `${head.toString('utf8').trimEnd()}\n\n[cut here: this note is ${kb(st.size)}, over the ${kb(PACKAGE_LIMITS.noteBytes)} limit, so only the first ${kb(head.length)} is included; the rest stays on the primary]\n`
       return { slug, text, fm: frontmatter(head.toString('utf8')), big: st.size, kept: head.length }
     } finally { await fh.close() }
   }
-  const body = await readPlain(path, PACKAGE_LIMITS.memoryBytes, `memory note '${slug}'`)
+  const body = await readPlain(path, PACKAGE_LIMITS.noteBytes, `memory note '${slug}'`)
   if (body === null) return null
   const text = body.toString('utf8')
   return { slug, text, fm: frontmatter(text) }
 }
+
+const isIndexSlug = (slug: string): boolean => /^index-/i.test(slug)
 
 async function memoryDir(root: string): Promise<string | null> {
   const d = await realpath(join(root, 'memory')).catch(() => null)
@@ -715,6 +728,7 @@ export async function buildAgentPackage(
   // Memory: named notes first (they must exist and be allowed), then `package: always`, then the card's links.
   const own = await memoryDir(root)
   const picked = new Map<string, Note>()
+  let reachableCount = 0
   // `shared:index` asks for the shared INDEX (below), not a note of that name.
   let wantSharedIndex = false
   const noMemory = memorySlugs.includes(NO_MEMORY)
@@ -761,7 +775,7 @@ export async function buildAgentPackage(
       const link = /\]\(([^)#?]+?)\.md\)/.exec(line)
       if (link && SLUG_RE.test(basename(link[1]!))) {
         const slug = basename(link[1]!)
-        const nb = await readPlain(join(sd, `${slug}.md`), PACKAGE_LIMITS.memoryBytes, `shared note '${slug}'`).catch(() => null)
+        const nb = await readPlain(join(sd, `${slug}.md`), PACKAGE_LIMITS.noteBytes, `shared note '${slug}'`).catch(() => null)
         if (nb && barred(slug, frontmatter(nb.toString('utf8')))) { dropped++; continue }
         if (!nb && /^restart-handoff/i.test(slug)) { dropped++; continue }
       }
@@ -779,21 +793,47 @@ export async function buildAgentPackage(
     for (const { slug, retired, line } of indexLinks(idx?.toString('utf8') ?? '')) {
       if (slug !== 'MEMORY' && SLUG_RE.test(slug) && !/^shared-/i.test(slug) && !order.includes(slug)) { order.push(slug); lineOf.set(slug, line); if (retired) retiredSlugs.add(slug) }
     }
+    // A core MEMORY.md often names its topic indexes as plain paths in prose (`./memory/index-rules.md`), not as links: those count too.
+    for (const m of (idx?.toString('utf8') ?? '').matchAll(/(?:^|[\s`'"(/])(index-[A-Za-z0-9._-]*?)\.md\b/g)) {
+      if (SLUG_RE.test(m[1]!) && !order.includes(m[1]!)) order.push(m[1]!)
+    }
+    // Topic indexes: a linked `index-*.md` is not a note but a list of them; its links are followed ONE more hop (an index linked from
+    // an index is not followed). Those notes rank after the ones MEMORY.md links itself; the index line is theirs, and a note of an
+    // index whose name or title shares a word with the job gets +1.
+    const indexed: string[] = []
+    const topicBoost = new Map<string, number>()
+    const jobTextAll = [o.brief ?? '', card?.title ?? '', card?.description ?? ''].join('\n')
+    const jobWords = tokenize(jobTextAll)
+    for (const ix of [...order].filter(isIndexSlug)) {
+      order.splice(order.indexOf(ix), 1)
+      const raw = await readPlain(join(own, `${ix}.md`), PACKAGE_LIMITS.importBytes, `memory/${ix}.md`).catch(() => null)
+      if (!raw) continue
+      const text = raw.toString('utf8')
+      const title = /^#\s+(.+)$/m.exec(text)?.[1] ?? ''
+      const boost = [...tokenize(`${ix.replace(/^index[-_]?/i, '').replace(/[-_.]/g, ' ')} ${title}`)].some(w => jobWords.has(w)) ? 1 : 0
+      for (const l of indexLinks(text)) {
+        if (l.slug === 'MEMORY' || !SLUG_RE.test(l.slug) || /^shared-/i.test(l.slug) || isIndexSlug(l.slug) || order.includes(l.slug) || indexed.includes(l.slug)) continue
+        indexed.push(l.slug); lineOf.set(l.slug, l.line); if (l.retired) retiredSlugs.add(l.slug); topicBoost.set(l.slug, boost)
+      }
+    }
     // Priority: the always/card-linked notes first (MEMORY.md order, notes it does not list after, then user > feedback > project > reference), then the other linked notes.
     const typeRank = (n: Note) => { const i = ['user', 'feedback', 'project', 'reference'].indexOf((n.fm.type ?? '').trim().toLowerCase()); return i < 0 ? 4 : i }
-    const pos = (slug: string) => { const i = order.indexOf(slug); return i < 0 ? order.length : i }
+    const pos = (slug: string) => { const i = [...order, ...indexed].indexOf(slug); return i < 0 ? order.length + indexed.length : i }
     const firstOnes = [...wantedNotes.entries()].sort(([a, x], [b, y]) => pos(a) - pos(b) || typeRank(x) - typeRank(y) || a.localeCompare(b)).map(([k]) => k)
     // A note the index marks retired or historical takes no default slot (one named with --memory, or wanted by the card or `package: always`, still goes in).
-    const retiredLeft = order.filter(x => retiredSlugs.has(x) && !wantedNotes.has(x) && !picked.has(x))
+    const retiredLeft = [...order, ...indexed].filter(x => retiredSlugs.has(x) && !wantedNotes.has(x) && !picked.has(x))
     // The rest by relevance to the job (brief + card title and description; feedback notes get a small boost; ties keep index order).
-    const rest = order.filter(x => !wantedNotes.has(x) && !retiredLeft.includes(x))
-    const jobText = [o.brief ?? '', card?.title ?? '', card?.description ?? ''].join('\n')
-    const cand: RelevanceNote[] = []
-    for (const slug of rest) {
-      const n = picked.get(slug) ?? await readNote(own, slug).catch(() => null)
-      cand.push({ slug, ...(n?.fm.name ? { name: n.fm.name } : {}), ...(n?.fm.description ? { description: n.fm.description } : {}), indexLine: lineOf.get(slug) ?? '', ...(n?.fm.type ? { type: n.fm.type } : {}) })
+    const jobText = jobTextAll
+    const candOf = async (list: readonly string[]): Promise<RelevanceNote[]> => {
+      const out: RelevanceNote[] = []
+      for (const slug of list.filter(x => !wantedNotes.has(x) && !retiredLeft.includes(x))) {
+        const n = picked.get(slug) ?? await readNote(own, slug).catch(() => null)
+        out.push({ slug, ...(n?.fm.name ? { name: n.fm.name } : {}), ...(n?.fm.description ? { description: n.fm.description } : {}), indexLine: lineOf.get(slug) ?? '', ...(n?.fm.type ? { type: n.fm.type } : {}), ...(topicBoost.get(slug) ? { boost: topicBoost.get(slug)! } : {}) })
+      }
+      return out
     }
-    const queue = [...firstOnes, ...rankByRelevance(cand, jobText)]
+    // Always/card-linked first, then the notes MEMORY.md links, then the notes of its topic indexes, each group by relevance.
+    const queue = [...firstOnes, ...rankByRelevance(await candOf(order), jobText), ...rankByRelevance(await candOf(indexed), jobText)]
     // Sized in bytes, the way the final check counts: each note, its real index line, the index header and the shared index.
     let used = memoryBytesOf([...picked.entries()], sharedIndex)
     const skipped: string[] = []
@@ -802,20 +842,21 @@ export async function buildAgentPackage(
       if (picked.has(slug)) continue
       const note = wantedNotes.get(slug) ?? await readNote(own, slug).catch(() => null)
       if (!note || barred(slug, note.fm)) continue
+      if (!retiredLeft.includes(slug)) reachableCount++
       const own1 = note.big ?? Buffer.byteLength(note.text, 'utf8')
-      if (own1 > PACKAGE_LIMITS.memoryBytes * PACKAGE_LIMITS.defaultNoteShare) { tooBig.push(`${slug} (${kb(own1)})`); continue }
+      if (own1 > PACKAGE_LIMITS.noteBytes) { tooBig.push(`${slug} (${kb(own1)})`); continue }
       const add1 = Buffer.byteLength(note.text, 'utf8') + Buffer.byteLength(indexLine(slug, note) + '\n', 'utf8')
       if (picked.size >= PACKAGE_LIMITS.memoryNotes || used + add1 > PACKAGE_LIMITS.memoryBytes) { skipped.push(slug); continue }
       picked.set(slug, note)
       used += add1
     }
     if (retiredLeft.length) warnings.push(`${retiredLeft.length} memory note${retiredLeft.length === 1 ? '' : 's'} skipped as retired (the index marks ${retiredLeft.length === 1 ? 'it' : 'them'} retired or historical): ${retiredLeft.join(', ').slice(0, 200)}; name ${retiredLeft.length === 1 ? 'it' : 'them'} with --memory to include ${retiredLeft.length === 1 ? 'it' : 'them'}`)
-    if (tooBig.length) warnings.push(`${tooBig.join(', ').slice(0, 300)} left out: one note may use at most ${PACKAGE_LIMITS.defaultNoteShare * 100}% of the memory limit (${kb(PACKAGE_LIMITS.memoryBytes * PACKAGE_LIMITS.defaultNoteShare)}); name ${tooBig.length === 1 ? 'it' : 'them'} with --memory to include ${tooBig.length === 1 ? 'it' : 'them'}`)
+    if (tooBig.length) warnings.push(`${tooBig.join(', ').slice(0, 300)} left out: one note may be at most ${kb(PACKAGE_LIMITS.noteBytes)}; name ${tooBig.length === 1 ? 'it' : 'them'} with --memory to include ${tooBig.length === 1 ? 'it' : 'them'}`)
     if (queue.length && skipped.includes(queue[0]!)) warnings.push(`the highest-priority memory note '${queue[0]}' does not fit the memory limit even on its own (${kb(PACKAGE_LIMITS.memoryBytes)}); name what the job needs with --memory`)
     if (skipped.length) warnings.push(`${skipped.length} memory note${skipped.length === 1 ? '' : 's'} left out to fit the memory limit (${kb(PACKAGE_LIMITS.memoryBytes)}, ${PACKAGE_LIMITS.memoryNotes} notes): ${skipped.join(', ').slice(0, 200)}; the job can ask for them`)
   }
   const notes = [...picked.entries()].sort(([a], [b]) => a.localeCompare(b))
-  for (const [key, n] of notes) if (n.big) warnings.push(`memory note '${key}' was cut: ${kb(n.big)}, over the ${kb(PACKAGE_LIMITS.memoryBytes)} a single note may be; the first ${kb(n.kept!)} went in`)
+  for (const [key, n] of notes) if (n.big) warnings.push(`memory note '${key}' was cut: ${kb(n.big)}, over the ${kb(PACKAGE_LIMITS.noteBytes)} a single note may be; the first ${kb(n.kept!)} went in`)
   if (notes.length > PACKAGE_LIMITS.memoryNotes) throw new PackageError(`the memory part has ${notes.length} notes, over the ${PACKAGE_LIMITS.memoryNotes} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
   if (sharedIndex) add('memory/shared-MEMORY.md', 'memory', sharedIndex)
   if (notes.length || sharedIndex) {
@@ -853,8 +894,22 @@ export async function buildAgentPackage(
   const manifestData = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)
   const all: TarFile[] = [{ path: 'manifest.json', data: manifestData }, ...files.map(f => ({ path: f.path, data: f.data }))]
   const gz = writeTarGz(all)
+  let memoryReach: MemoryReach | undefined
+  if (own && !noMemory) {
+    let onDisk = 0
+    for (const f of await readdir(own).catch(() => [] as string[])) {
+      const m = /^(.+)\.md$/.exec(f)
+      if (!m || m[1] === 'MEMORY' || isIndexSlug(m[1]!) || /^shared-/i.test(m[1]!) || !SLUG_RE.test(m[1]!)) continue
+      const n = await readNote(own, m[1]!).catch(() => null)
+      if (n && !barred(m[1]!, n.fm)) onDisk++
+    }
+    memoryReach = { onDisk, reachable: Math.max(reachableCount, notes.length), carried: notes.length }
+    const w = memoryReachWarning(memoryReach)
+    if (w) warnings.push(w)
+  }
   return {
     gz,
+    ...(memoryReach ? { memoryReach } : {}),
     manifest,
     record: { sha256: sha256(gz), files: all.length, bytes: total + manifestData.length },
     parts: [{ path: 'manifest.json', part: 'manifest', bytes: manifestData.length }, ...files.map(f => ({ path: f.path, part: f.part, bytes: f.data.length }))],
@@ -866,8 +921,9 @@ export async function buildAgentPackage(
 /** What would be sent, one line each, for `job package`. */
 export function describePackage(b: BuiltPackage): string {
   const rows = b.parts.map(p => `  ${p.path}  ${kb(p.bytes)}`)
-  const warn = b.warnings.map(w => `Warning: ${w}`)
-  return `${rows.join('\n')}\n${warn.length ? `${warn.join('\n')}\n` : ''}Package: ${packageWords(b.record)}\n`
+  const warn = b.warnings.map(w => (w.startsWith('WARNING:') ? w : `Warning: ${w}`))
+  const reach = b.memoryReach ? `Memory: carries ${b.memoryReach.carried} of ${b.memoryReach.reachable} reachable notes (${b.memoryReach.onDisk} on disk)\n` : ''
+  return `${rows.join('\n')}\n${reach}${warn.length ? `${warn.join('\n')}\n` : ''}Package: ${packageWords(b.record)}\n`
 }
 
 /** The key: value lines of a cleaned SKILL.md front matter (the packer writes each as one plain value). */
@@ -916,7 +972,7 @@ export function packageView(b: BuiltPackage, o: { content?: boolean } = {}): Pac
     const fm = frontmatter((byPath.get(p.path) ?? Buffer.alloc(0)).toString('utf8'))
     return { path: p.path, name: fm.name ?? '', description: fm.description ?? '' }
   })
-  return { text: describePackage(b), package: b.record, files, skills: [...skills.values()], leftOut, memoryNotes, warnings: b.warnings, mcpServers: b.mcpServers, hasSharedIndex: b.parts.some(p => p.path === 'memory/shared-MEMORY.md') }
+  return { text: describePackage(b), package: b.record, files, skills: [...skills.values()], leftOut, memoryNotes, warnings: b.warnings, mcpServers: b.mcpServers, hasSharedIndex: b.parts.some(p => p.path === 'memory/shared-MEMORY.md'), ...(b.memoryReach ? { memoryReach: b.memoryReach } : {}) }
 }
 
 /** "7 files, 12 KB, 3fa9c1d2e4b5" */
