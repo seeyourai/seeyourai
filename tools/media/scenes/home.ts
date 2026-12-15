@@ -180,10 +180,10 @@ export const scenes: Scene[] = [
       && document.querySelectorAll('[data-testid="sidebar-bot"]').length >= 3
       && [...document.querySelectorAll('.menu-panel button')].map(b => b.textContent).join() === 'Back,Forward,Reload'`,
   }),
-  // A computer with no bot yet: the welcome, its steps from the machine checks, and the phone card.
+  // A computer with no bot yet: the welcome, its steps from the machine checks, and the phone card (over plain http, with the line that voice needs HTTPS).
   ...pair('home-first-run', 'Home on a computer with no agent yet: the welcome', 'no-bots', {
     ...still, path: '/',
-    ready: `${drawn} && !!document.querySelector('[data-testid="first-run"]') && !document.querySelector('[data-state="checking"]') && !!document.querySelector('.qr')`,
+    ready: `${drawn} && !!document.querySelector('[data-testid="first-run"]') && !document.querySelector('[data-state="checking"]') && !!document.querySelector('.qr') && !!document.querySelector('[data-testid="phone-voice-note"]')`,
   }),
   // The Dim theme (a softer dark, chosen in Appearance or with the top-of-list toggle) on Home and a bot's Chat.
   ...pair('dim-home', 'Home in the Dim theme: the same page as home, on the softer dark', 'bots', {

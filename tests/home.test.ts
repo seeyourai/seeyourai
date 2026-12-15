@@ -15,7 +15,7 @@ import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { SPOKEN_SUFFIX, THREAD } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_STATUS, needsYouHeadline, needsYouItems, statusOf, type Verdict } from '../src/ui/bot-status.ts'
 import { markSeen, NEVER_SEEN, readSeen, seedSeen, SEEN_KEY, unreadCount } from '../src/ui/chat-seen.ts'
-import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
+import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneLink, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
 import { readOpen, writeOpen } from '../src/ui/open-state.ts'
 import { botTabHref } from '../src/ui/bot-tabs.ts'
 import type { VoiceService } from '../src/lib/voice/voice.ts'
@@ -413,6 +413,25 @@ describe('the welcome', () => {
     expect(phoneUrl(loc('127.0.0.1'), { ip: '100.64.0.1', port: 4300 })).toBe('http://100.64.0.1:4300/')
     expect(phoneUrl(loc('localhost', '4396'), { ip: '100.64.0.1', port: 4396 })).toBe('http://100.64.0.1:4396/')
     expect(phoneUrl(loc('127.0.0.1'), null)).toBeNull()
+  })
+
+  test('the phone link says whether voice can work: https when this computer has an address, else http', () => {
+    const loc = (hostname: string, protocol = 'http:', port = '4300') => ({ protocol, hostname, port, origin: `${protocol}//${hostname}${port ? `:${port}` : ''}` })
+    const secure = { ip: '100.64.0.1', port: 4300, url: 'https://demo-host.example.ts.net:4301' }
+    // 1. an https address of its own: the QR and link use it (from loopback or an http page)
+    expect(phoneLink(loc('127.0.0.1'), secure)).toEqual({ url: 'https://demo-host.example.ts.net:4301/', https: true })
+    expect(phoneLink(loc('100.64.0.1'), secure)).toEqual({ url: 'https://demo-host.example.ts.net:4301/', https: true })
+    // ... but only in the shape peer-url.ts accepts: others are dropped and http stays
+    for (const bad of ['http://demo-host.example.ts.net', 'https://100.64.0.1:4301', 'https://user@demo-host.example.ts.net', 'https://demo-host.example.ts.net/path', 7, '']) {
+      expect(phoneLink(loc('127.0.0.1'), { ip: '100.64.0.1', port: 4300, url: bad as string })).toEqual({ url: 'http://100.64.0.1:4300/', https: false })
+    }
+    // 2. none: the http link, flagged so the card says voice needs HTTPS
+    expect(phoneLink(loc('127.0.0.1'), { ip: '100.64.0.1', port: 4300 })).toEqual({ url: 'http://100.64.0.1:4300/', https: false })
+    expect(phoneLink(loc('demo-host.local'), null)).toEqual({ url: 'http://demo-host.local:4300/', https: false })
+    expect(phoneLink(loc('127.0.0.1'), null)).toBeNull()
+    // 3. the page is already https and not loopback: its own origin, as before
+    expect(phoneLink(loc('demo-host.example.ts.net', 'https:', '4301'), { ip: '100.64.0.1', port: 4300 })).toEqual({ url: 'https://demo-host.example.ts.net:4301/', https: true })
+    expect(phoneLink(loc('localhost', 'https:', '4301'), null)).toBeNull()
   })
 })
 
