@@ -48,6 +48,8 @@ export interface StatusInput {
   /** Its watchdog's log, where each exit is a line. */
   logFile?: string
   disabled?: boolean
+  /** Its folder, whose .mcp.json names the program behind a channel seeyourai does not ship. */
+  botDir?: string
 }
 
 /** ps rows carry etime only if we ask for it; a second cheap call keeps
@@ -74,7 +76,7 @@ async function agentInfo(subtree: Set<number>, bin: string): Promise<AgentInfo> 
 export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
   const bin = claudeBinFromBotCmd(input.botCmd)
   const [chan, rows, lastGood, current] = await Promise.all([
-    botChannelStatus(input.botName, input.tmuxSession, input.botCmd, undefined, { mcpWeb: input.mcpWeb }),
+    botChannelStatus(input.botName, input.tmuxSession, input.botCmd, undefined, { mcpWeb: input.mcpWeb, botDir: input.botDir }),
     readProcTable(),
     readLastGoodVersion(input.stateDir),
     readClaudeVersion(bin),

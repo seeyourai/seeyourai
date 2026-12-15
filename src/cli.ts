@@ -26,6 +26,7 @@ import { dashboardCommands } from './cli/dashboard.ts'
 import { authCommands } from './cli/auth.ts'
 import { peopleCommands } from './cli/people.ts'
 import { appCommands } from './cli/apps.ts'
+import { buzzCommands } from './cli/buzz.ts'
 import { planCommands } from './cli/plan.ts'
 import { machineCommands } from './cli/machine.ts'
 import { ownResponsibilityCommands } from './cli/own-responsibility-cli.ts'
@@ -62,6 +63,7 @@ export const COMMANDS: readonly Command[] = [
   ...authCommands,
   ...peopleCommands,
   ...appCommands,
+  ...buzzCommands,
   ...planCommands,
   ...machineCommands,
   ...ownResponsibilityCommands,
@@ -95,7 +97,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Mail', ['mail', 'inbox', 'discover']],
   ['Dashboard and daemon', ['dashboard', 'daemon', 'tls', 'browser']],
   ['Sign-in and operator', ['auth', 'admin', 'people']],
-  ['Apps', ['app', 'provision']],
+  ['Apps', ['app', 'provision', 'buzz']],
   ['Worker computers and jobs', ['worker', 'job', 'brain', 'queue', 'tier', 'instance']],
   ['Usage and plan', ['usage', 'limits']],
   ['This machine', ['maintainer', 'spawn-session', 'spawn-worktree', 'backup', 'index', 'runtime', 'responsibility', 'tick', 'install-cron', 'update', 'migrate', 'uninstall', 'version']],

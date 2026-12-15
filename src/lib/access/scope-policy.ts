@@ -191,6 +191,9 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   // Reading whether this computer runs jobs is fine; turning it on is a shell here: full scope (and the route wants the owner).
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/local-jobs$/, label: 'jobs on this computer, read' },
   { minScope: 'full', methods: ['POST'], match: /^\/api\/local-jobs$/, label: 'jobs on this computer, change' },
+  // Buzz, the chat app: who it may reach and where each agent stands. Changing it writes agents' launch commands and an app token.
+  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/buzz$/, label: 'Buzz setting, read' },
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/buzz$/, label: 'Buzz setting, change' },
 
   // ---- Static assets and SPA shell: 'chat' (never matches /api/, /ws/, /auth/, /mcp) ----
   { minScope: 'chat', methods: ['GET', 'HEAD'], match: /^\/(?!api\/|ws\/|auth\/|mcp(?:\/|$)).*$/, label: 'static assets and SPA pages' },

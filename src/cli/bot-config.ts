@@ -71,6 +71,7 @@ async function cmdStatus(args: string[]): Promise<void> {
         mcpWeb: webOverMcp(ctx.botDir, delivery),
         logFile: ctx.logFile,
         disabled: isDisabled(ctx.raw),
+        botDir: ctx.botDir,
       }),
     )
   }

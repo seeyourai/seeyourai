@@ -274,7 +274,7 @@ async function readBrief(
   // Its web messages are typed in, through the web server in .mcp.json: BOT_CMD names no web
   // channel, so it is added to both lists here, or a bot reached only on web shows no web.
   const typedWeb = (providerModel !== undefined || delivery.mode === 'typed') && webServer
-  const status = await botChannelStatus(s.bot, session, botCmd, procRows, { mcpWeb: typedWeb }).catch(() => null)
+  const status = await botChannelStatus(s.bot, session, botCmd, procRows, { mcpWeb: typedWeb, botDir: s.dir }).catch(() => null)
   // An Antigravity bot's BOT_CMD names no channel: its mail and web servers are its plugin's (agy-watchdog.ts).
   const tool = harnessOf(raw).harness.kind
   const hookTg = (base: readonly string[]) => hookChannels(base, { harness: tool, raw })

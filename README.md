@@ -48,6 +48,7 @@ On a phone, the way most people use it. Made-up agents and replies.
 - **Brain backup:** memory is committed and pushed to your own git repo
 - **Local models:** run an agent on Ollama instead of your Claude plan, experimental ([docs](docs/OLLAMA.md))
 - **App API:** let your own app talk to an agent ([docs](docs/app-talk-api.md))
+- **Buzz:** chat with your agents from the Buzz app, one click on the dashboard ([docs](docs/BUZZ.md))
 
 ![A chat reply arriving](https://seeyour.ai/media/chat.gif)
 
@@ -194,7 +195,7 @@ top ([SCHEDULES](docs/SCHEDULES.md)).
 - [INSTALL](docs/INSTALL.md): details, git sync, services, update, uninstall
 - [SECURITY](docs/SECURITY.md): what an agent and the dashboard can do, and how to tighten it
 - [USING](docs/USING.md): settings, several agents, the Talk tab
-- [SCHEDULES](docs/SCHEDULES.md), [SYNC](docs/SYNC.md), [PRIVACY](docs/PRIVACY.md), [TELEGRAM](docs/TELEGRAM.md), [MAIL](docs/MAIL.md), [LINUX](docs/LINUX.md)
+- [SCHEDULES](docs/SCHEDULES.md), [SYNC](docs/SYNC.md), [PRIVACY](docs/PRIVACY.md), [TELEGRAM](docs/TELEGRAM.md), [BUZZ](docs/BUZZ.md), [MAIL](docs/MAIL.md), [LINUX](docs/LINUX.md)
 - Building on it: [app-talk-api](docs/app-talk-api.md), [live-talk](docs/live-talk.md), [talk-journal](docs/talk-journal.md), [status-api](docs/status-api.md), [LINKS](docs/LINKS.md), [device-approval](docs/device-approval.md)
 - Every agent setting: [examples/config/bot.env.example](examples/config/bot.env.example)
 

@@ -453,7 +453,7 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
   await ensureGitignoreLine(giti, '/settings.local.json')
 }
 
-const OWN_MCP_SERVERS = ['mail', 'web', 'scheduler', 'telegram']
+const OWN_MCP_SERVERS = ['mail', 'web', 'scheduler', 'telegram', 'buzz']
 
 // Claude Code asks "N new MCP servers found in this project" the first time it sees a server in a
 // .mcp.json, and waits for a person (Esc switches them all off). The servers seeyourai wrote there

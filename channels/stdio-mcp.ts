@@ -1,6 +1,6 @@
 /**
  * The part of MCP a channel server speaks, over stdio, with no packages. Shared by the
- * web, mail, scheduler and telegram channel servers.
+ * web, mail, scheduler, telegram and buzz channel servers.
  *
  * Why not the MCP SDK: its Server builds every schema of the whole protocol with zod
  * when it is loaded, about 8 MB in each process, and a bot runs two or three of these

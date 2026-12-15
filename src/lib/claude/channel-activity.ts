@@ -1,15 +1,16 @@
-// What a bot is doing on its other channels: Telegram, mail and schedules, read back from its
+// What a bot is doing on its other channels: Telegram, Buzz, mail and schedules, read back from its
 // Claude Code transcripts for the Chat timeline (read-only).
 //
 // In: a prompt that is one `<channel source="…" …>body</channel>` envelope — Telegram (the
-// plugin names itself `plugin:telegram:telegram`), mail, or the scheduler — or a typed schedule
+// plugin names itself `plugin:telegram:telegram`), Buzz, mail, or the scheduler — or a typed schedule
 // run (`[scheduled-tick …]`, commands/run-schedule.ts). Claude Code records the same message as a
 // queue-operation, a queued_command attachment (mid-turn) and/or a user record (idle): it
 // counts once, by its opening tag.
-// Out: the assistant's call of the Telegram reply tool or mail's send_mail.
+// Out: the assistant's call of the Telegram or Buzz reply tool, or mail's send_mail.
 //
 // Telegram items are named by person, never by chat number, and the operator's own direct chat is
-// marked (resolveTelegramPeople), so the page can tell "us" from everyone else.
+// marked (resolveTelegramPeople), so the page can tell "us" from everyone else. A Buzz message from
+// the owner (owner="true") is "us" the same way, and so is the bot's reply in that channel (resolveBuzzPeople).
 //
 // Web messages are left out: the thread already shows them. Attachments are named here; telegram-media.ts copies the viewable ones into the bot's chat store.
 // Text is as the channel delivered it, and untrusted: the page shows it as plain text. A text
@@ -22,9 +23,10 @@
 
 import { readdirSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { withoutContext } from '../../../channels/buzz/buzz.ts'
 import { projectsRoot, readTailBytes, transcriptDir } from './transcript.ts'
 
-export type ChannelSource = 'telegram' | 'mail' | 'schedule'
+export type ChannelSource = 'telegram' | 'buzz' | 'mail' | 'schedule'
 
 export interface ChannelItem {
   /** Unique among the items: for list keys. */
@@ -49,11 +51,12 @@ export interface ChannelItem {
   paths?: string[]
   /** Telegram: the attached files that were copied into the bot's chat store (telegram-media.ts), or why they were not. */
   media?: ChannelMedia[]
-  /** Telegram, while parsing: the chat it was in. Never in what a reader gets (see resolveTelegramPeople). */
+  /** Telegram chat or Buzz channel, while parsing: where it was. Never in what a reader gets (see resolveTelegramPeople, resolveBuzzPeople). */
   chat?: string
   /**
    * Telegram: this was the operator's own direct chat with the bot (their chat id, from the
-   * harness's config). The page shows these as messages; everything else is background.
+   * harness's config). Buzz: a message from the owner, or the bot's reply in a channel the owner
+   * wrote in. The page shows these as messages; everything else is background.
    */
   operator?: true
 }
@@ -92,6 +95,7 @@ const ENVELOPE = /^<channel source="([^"<>]*)"((?:\s+[A-Za-z_][\w.:-]*="[^"]*")*
 const PASTED = /^<pasted_content id="([^"<>]*)">([^]*)<\/pasted_content id="([^"<>]*)">$/
 const TICK = /^\[scheduled-tick [^\]\n]*\][^\n]*?the "([^"\n]+)" schedule/
 const TELEGRAM_REPLY = /^mcp__.*telegram.*__reply$/
+const BUZZ_REPLY = /^mcp__.*buzz.*__reply$/
 const SEND_MAIL = /^mcp__.+__send_mail$/
 
 /** Attribute values as Claude Code escapes them. */
@@ -111,6 +115,7 @@ function sourceOf(s: string): ChannelSource | null {
   if (s === 'mail' || s === 'bot-mesh') return 'mail'
   if (s === 'scheduler') return 'schedule'
   if (/(^|:)telegram$/.test(s)) return 'telegram'
+  if (/(^|:)buzz$/.test(s)) return 'buzz'
   return null // web (the thread shows it), or one we do not know
 }
 
@@ -170,6 +175,13 @@ function inbound(prompt: string): Inbound | null {
         key, ts,
         item: { source, direction: 'in', ...(name ? { from: name } : {}), ...(a.chat_id ? { chat: a.chat_id } : {}), text: capped(body), ...(files.length ? { files } : {}), ...(paths.length ? { paths } : {}) },
         ...(a.chat_id && name ? { chat: { id: a.chat_id, name } } : {}),
+      }
+    }
+    if (source === 'buzz') {
+      // channels/buzz: name is the sender's own name (from is a label without it), channel is the Buzz channel it was in, owner="true" is the owner.
+      return {
+        key, ts,
+        item: { source, direction: 'in', ...(a.name || a.from ? { from: a.name || a.from } : {}), ...(a.channel ? { chat: a.channel } : {}), ...(a.owner === 'true' ? { operator: true as const } : {}), text: capped(a.place ? withoutContext(body) : body) },
       }
     }
     if (source === 'mail') {
@@ -281,6 +293,10 @@ export function parseChannelActivity(chunk: Buffer | string, cut = false): Chann
         const item: ChannelItem = { key, ts, source: 'telegram', direction: 'out', ...(chat ? { chat } : {}), text: capped(String(input.text ?? '')), ...(files ? { files } : {}), ...(paths ? { paths } : {}) }
         out.push(item)
         replies.push({ item, chat })
+      } else if (BUZZ_REPLY.test(b.name)) {
+        seen.add(key)
+        const chat = input.channel === undefined ? '' : String(input.channel)
+        out.push({ key, ts, source: 'buzz', direction: 'out', ...(chat ? { chat } : {}), text: capped(String(input.text ?? '')) })
       } else if (SEND_MAIL.test(b.name)) {
         seen.add(key)
         out.push({
@@ -319,6 +335,26 @@ export function resolveTelegramPeople(items: readonly ChannelItem[], operatorCha
     if (name) rest[side] = name
     else if (said && ONLY_DIGITS.test(said)) delete rest[side]
     if (operatorChatId && chat === operatorChatId) rest.operator = true
+    return rest
+  })
+}
+
+/**
+ * The Buzz items as a reader should see them: a reply in a channel the owner wrote in is the
+ * owner's own chat (`operator`) and goes to them by name; one in any other channel is background.
+ * The channel id is dropped, as Telegram's chat id is.
+ */
+export function resolveBuzzPeople(items: readonly ChannelItem[]): ChannelItem[] {
+  const owners = new Map<string, string>() // channel -> the owner's name there
+  for (const i of items) if (i.source === 'buzz' && i.direction === 'in' && i.operator && i.chat) owners.set(i.chat, i.from ?? '')
+  return items.map(i => {
+    if (i.source !== 'buzz') return i
+    const { chat, ...rest } = i
+    if (i.direction === 'out' && chat && owners.has(chat)) {
+      rest.operator = true
+      const name = owners.get(chat)
+      if (name) rest.to = name
+    }
     return rest
   })
 }
@@ -375,7 +411,7 @@ export function readChannelActivity(botDir: string, o: ReadActivityOpts = {}): C
     res.files++
     for (const it of parseChannelActivity(tail.bytes, tail.truncated)) if (!found.has(it.key)) found.set(it.key, it)
   }
-  res.items = resolveTelegramPeople([...found.values()].sort(byTime), o.operatorChatId).slice(-limit)
+  res.items = resolveBuzzPeople(resolveTelegramPeople([...found.values()].sort(byTime), o.operatorChatId)).slice(-limit)
   activityMemo.delete(dir)
   activityMemo.set(dir, { sig, res: { ...res, items: res.items } })
   if (activityMemo.size > ACTIVITY_MEMO_MAX) activityMemo.delete(activityMemo.keys().next().value!)

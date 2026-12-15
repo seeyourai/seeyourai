@@ -8,7 +8,7 @@ import { descendantPids, readProcTable, type ProcRow } from '../system/proc.ts'
 import { panePids } from '../system/tmux.ts'
 import { isTelegramChannel, pluginsInDevFlag } from '../bot/channel-flags.ts'
 import { olderThan } from '../claude/claude-version.ts'
-import { runsChannelServer } from './channel-setup.ts'
+import { isChannelServerSpec, runsChannelServer } from './channel-setup.ts'
 import type { DeliveryMode } from './delivery.ts'
 
 export type ChannelKind = 'plugin' | 'server'
@@ -22,6 +22,9 @@ export interface DeclaredChannel {
   /** Substring identifying this channel's process in a ps listing. A server channel is also
    *  found as `<binary> internal channel <name>` (runsChannelServer). */
   marker: string
+  /** For a server channel another program provides (its .mcp.json entry is not one of ours):
+   *  that entry's command line, found in a ps listing like `marker` (withMcpProcesses). */
+  process?: string
 }
 
 export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
@@ -114,10 +117,43 @@ export function hasMailChannel(botCmd: string, botDir: string): boolean {
   return declaredChannels(botCmd).some(c => c.name === 'mail') || mcpServerDeclared(botDir, 'mail')
 }
 
+/** The command line ps shows for a .mcp.json entry another program provides, or null when the
+ *  entry is ours, missing or unreadable. Its arguments when it has any (the script), so the
+ *  same program run from another path for the interpreter still matches. */
+export function mcpServerProcess(botDir: string, name: string): string | null {
+  let spec: { command?: unknown; args?: unknown } | undefined
+  try {
+    spec = JSON.parse(readFileSync(join(botDir, '.mcp.json'), 'utf8'))?.mcpServers?.[name]
+  } catch {
+    return null
+  }
+  if (!spec || isChannelServerSpec(spec, name)) return null
+  const args = Array.isArray(spec.args) ? spec.args.filter((a): a is string => typeof a === 'string') : []
+  const line = args.length ? args.join(' ') : typeof spec.command === 'string' ? spec.command : ''
+  return line.trim() || null
+}
+
+/** `channels`, each server channel that another program provides (its .mcp.json entry is not
+ *  ours, as for a third-party Buzz channel) given that program's command line to look for. */
+export function withMcpProcesses(channels: DeclaredChannel[], botDir: string | undefined): DeclaredChannel[] {
+  if (!botDir) return channels
+  return channels.map(c => {
+    if (c.kind !== 'server') return c
+    const line = mcpServerProcess(botDir, c.name)
+    return line ? { ...c, process: line } : c
+  })
+}
+
+/** Is `command` (as ps prints it) the process behind channel `c`? */
+export function runsDeclaredChannel(command: string, c: DeclaredChannel): boolean {
+  if (c.kind === 'plugin') return command.includes(c.marker)
+  return runsChannelServer(command, c.name) || (c.process !== undefined && command.includes(c.process))
+}
+
 /** What a bot can be reached on: BOT_CMD's channels, and `mcpWeb`, a web server it loads from .mcp.json (webOverMcp). */
-export function botChannels(botCmd: string, o: { mcpWeb?: boolean } = {}): DeclaredChannel[] {
+export function botChannels(botCmd: string, o: { mcpWeb?: boolean; botDir?: string } = {}): DeclaredChannel[] {
   const out = declaredChannels(botCmd)
-  return o.mcpWeb && !out.some(c => c.name === 'web') ? [...out, MCP_WEB_CHANNEL] : out
+  return withMcpProcesses(o.mcpWeb && !out.some(c => c.name === 'web') ? [...out, MCP_WEB_CHANNEL] : out, o.botDir)
 }
 
 /** Resolve each declared channel against a real process table, scoped to the
@@ -133,7 +169,7 @@ export function resolveChannelStates(
   }
   const mine = rows.filter(r => subtreePids.has(r.pid))
   return channels.map(c => {
-    const hit = mine.find(r => (c.kind === 'server' ? runsChannelServer(r.command, c.name) : r.command.includes(c.marker)))
+    const hit = mine.find(r => runsDeclaredChannel(r.command, c))
     if (hit) return { ...c, health: 'connected' as const, detail: `live process pid ${hit.pid}`, pid: hit.pid }
     return {
       ...c,
@@ -158,7 +194,8 @@ export async function botChannelStatus(
   tmuxSession: string,
   botCmd: string,
   rows?: ProcRow[],
-  o: { mcpWeb?: boolean } = {},
+  /** `botDir`: its folder, whose .mcp.json says which program runs a channel seeyourai does not ship. */
+  o: { mcpWeb?: boolean; botDir?: string } = {},
 ): Promise<BotChannelStatus> {
   const channels = botChannels(botCmd, o)
   rows ??= await readProcTable()

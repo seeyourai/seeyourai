@@ -14,7 +14,7 @@
 
 import { parseChannelActivity, type ChannelItem } from '../claude/channel-activity.ts'
 
-export type HistorySource = 'web' | 'telegram' | 'mail' | 'schedule' | 'session'
+export type HistorySource = 'web' | 'telegram' | 'buzz' | 'mail' | 'schedule' | 'session'
 
 export interface HistoryItem {
   /** Unique across the whole timeline; the second sort key after `ts`. */

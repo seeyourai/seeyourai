@@ -329,6 +329,20 @@ describe('create', () => {
     expect(Object.keys(JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers).sort()).toEqual(['mail', 'web'])
   })
 
+  test('under Buzz\'s "all agents" a new agent gets the Buzz channel; under a list it does not', async () => {
+    mkdirSync(join(harness, 'channels', 'buzz'), { recursive: true })
+    writeFileSync(join(harness, 'channels', 'buzz', 'server.ts'), '')
+    await createBot(req({ name: 'before', id: `bot_${'11aa'.repeat(8)}` }), deps())
+    expect(envOf('before').BOT_CMD).not.toContain('server:buzz')
+
+    mkdirSync(join(bh, 'buzz'), { recursive: true })
+    writeFileSync(join(bh, 'buzz', 'config.json'), JSON.stringify({ agents: 'all' }))
+    await createBot(req(), deps())
+    expect(envOf().BOT_CMD).toContain('server:buzz')
+    expect(Object.keys(JSON.parse(readFileSync(join(newDir(), '.mcp.json'), 'utf8')).mcpServers).sort()).toEqual(['buzz', 'mail', 'web'])
+    expect(JSON.parse(readFileSync(join(bh, 'auth', 'apps.json'), 'utf8')).apps[0].bots).toEqual(['scout'])
+  })
+
   test('a new agent clears when idle after 30 minutes, by default', async () => {
     await createBot(req(), deps())
     expect(envOf().IDLE_CLEAR_MINUTES).toBe('30')

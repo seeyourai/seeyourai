@@ -227,6 +227,7 @@ const MEMBER_DECISIONS: Record<string, 'allow' | 'deny'> = {
   "/api/bot/alphabot/telegram": 'deny',
   "/api/bots": 'deny',
   "/api/bots/restart-stale-when-idle": 'deny',
+  "/api/buzz": 'deny',
   "/api/calendar": 'deny',
   "/api/capacity": 'deny',
   "/api/capacity/plan": 'deny',
@@ -446,6 +447,8 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'work the queue, start': 'refused: owner',
   'jobs on this computer, read': 'refused: jobs',
   'jobs on this computer, change': 'refused: jobs',
+  'Buzz setting, read': 'refused: names every agent',
+  'Buzz setting, change': 'refused: the owner changes who Buzz may reach',
   'static assets and SPA pages': 'allowed: static assets and SPA pages',
 }
 

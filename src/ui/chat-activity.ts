@@ -1,4 +1,4 @@
-// The Chat view's one timeline: the web thread with what the bot did elsewhere (Telegram, mail,
+// The Chat view's one timeline: the web thread with what the bot did elsewhere (Telegram, Buzz, mail,
 // schedules; GET /api/bot/<name>/activity) set in by time. Pure and import-free, so the tests
 // compile it (api.ts reads `location`). What is a message and what is background is
 // chat-timeline.ts; who each is between, chat-people.ts.
@@ -7,7 +7,7 @@
 export interface ChannelItem {
   key: string
   ts: string
-  source: 'telegram' | 'mail' | 'schedule'
+  source: 'telegram' | 'buzz' | 'mail' | 'schedule'
   direction: 'in' | 'out'
   from?: string
   to?: string
@@ -18,13 +18,13 @@ export interface ChannelItem {
   files?: string[]
   /** Telegram: files copied into the bot's chat store (shown like web attachments), or noted as gone. */
   media?: { id?: string; name: string; size?: number; kind?: 'image' | 'video' | 'file'; note?: 'missing' | 'skipped' }[]
-  /** Telegram: the operator's own direct chat with the bot (decided on the host, from its config). */
+  /** Telegram: the operator's own direct chat with the bot (decided on the host, from its config). Buzz: the owner's own messages, and the bot's replies to them. */
   operator?: boolean
 }
 
 export type ChatRow<L> = { kind: 'line'; line: L } | { kind: 'other'; item: ChannelItem }
 
-export const SOURCE_LABEL: Record<ChannelItem['source'], string> = { telegram: 'Telegram', mail: 'Mail', schedule: 'Schedule' }
+export const SOURCE_LABEL: Record<ChannelItem['source'], string> = { telegram: 'Telegram', buzz: 'Buzz', mail: 'Mail', schedule: 'Schedule' }
 
 const msOf = (ts: string) => {
   const t = Date.parse(ts)

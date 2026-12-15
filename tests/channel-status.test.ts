@@ -9,6 +9,7 @@ import {
   hasMailChannel,
   hasWebServer,
   mcpServerDeclared,
+  mcpServerProcess,
   resolveChannelStates,
   webOverMcp,
   type BotChannelStatus,
@@ -195,5 +196,54 @@ describe('what a bot folder\'s .mcp.json declares', () => {
     expect(hasMailChannel(FIXED_CMD, none)).toBe(true)
     expect(hasMailChannel('claude', both)).toBe(true)
     expect(hasMailChannel('claude --channels server:web', webOnly)).toBe(false)
+  })
+})
+
+describe('a channel another program provides', () => {
+  const root = mkdtempSync(join(tmpdir(), 'syai-ext-'))
+  afterAll(() => rmSync(root, { recursive: true, force: true }))
+  const dir = join(root, 'bot')
+  mkdirSync(dir)
+  writeFileSync(join(dir, '.mcp.json'), JSON.stringify({
+    mcpServers: {
+      web: { command: '/opt/syai/bin/seeyourai', args: ['internal', 'channel', 'web'] },
+      buzz: { command: '/opt/bun/bin/bun', args: ['/opt/buzz-bridge/channel.ts'] },
+    },
+  }))
+  const cmd = 'claude --dangerously-load-development-channels server:web server:buzz'
+
+  test('its .mcp.json entry names the program to look for; ours need none', () => {
+    expect(mcpServerProcess(dir, 'buzz')).toBe('/opt/buzz-bridge/channel.ts')
+    expect(mcpServerProcess(dir, 'web')).toBeNull()
+    expect(mcpServerProcess(dir, 'missing')).toBeNull()
+    expect(mcpServerProcess(join(root, 'nowhere'), 'buzz')).toBeNull()
+  })
+
+  test('its live process counts as connected', () => {
+    const rows: Row[] = [
+      { pid: 10, ppid: 1, command: 'claude ...' },
+      { pid: 11, ppid: 10, command: '/opt/syai/bin/seeyourai internal channel web' },
+      { pid: 12, ppid: 10, command: '/opt/bun/bin/bun /opt/buzz-bridge/channel.ts' },
+    ]
+    const got = resolveChannelStates(new Set([10, 11, 12]), botChannels(cmd, { botDir: dir }), rows)
+    expect(got.map(c => `${c.name}:${c.health}`)).toEqual(['web:connected', 'buzz:connected'])
+  })
+
+  test('without it, still not connected', () => {
+    const rows: Row[] = [
+      { pid: 10, ppid: 1, command: 'claude ...' },
+      { pid: 11, ppid: 10, command: '/opt/syai/bin/seeyourai internal channel web' },
+    ]
+    const got = resolveChannelStates(new Set([10, 11]), botChannels(cmd, { botDir: dir }), rows)
+    expect(got.map(c => `${c.name}:${c.health}`)).toEqual(['web:connected', 'buzz:not-connected'])
+  })
+
+  test('another bot\'s copy of it is not this bot\'s', () => {
+    const rows: Row[] = [
+      { pid: 10, ppid: 1, command: 'claude ...' },
+      { pid: 50, ppid: 1, command: '/opt/bun/bin/bun /opt/buzz-bridge/channel.ts' },
+    ]
+    const got = resolveChannelStates(new Set([10]), botChannels(cmd, { botDir: dir }), rows)
+    expect(got.find(c => c.name === 'buzz')?.health).toBe('not-connected')
   })
 })

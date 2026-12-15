@@ -1,5 +1,5 @@
 // A bot's newest message on ANY channel, for the Home list and the Activity page: web chat,
-// Telegram, mail or a schedule. Web chat comes from its thread (commands/chat.ts lastChat); the
+// Telegram, Buzz, mail or a schedule. Web chat comes from its thread (commands/chat.ts lastChat); the
 // others from channel-activity.ts (the Chat timeline source), so there is one reader of the
 // transcripts, not two.
 //
@@ -9,7 +9,7 @@
 
 import { ACTIVITY_MAX_FILES, readChannelActivity, type ChannelItem } from './channel-activity.ts'
 
-export type ActivitySource = 'web' | 'telegram' | 'mail' | 'schedule'
+export type ActivitySource = 'web' | 'telegram' | 'buzz' | 'mail' | 'schedule'
 
 /** The newest message of a bot on any channel: one line, and when. Sent by GET /api/bots. */
 export interface LastActivity {
@@ -30,7 +30,7 @@ export const LAST_ACTIVITY_BYTES = 512 * 1024
 /** Newest transcripts looked at: a /clear starts a new one. */
 export const LAST_ACTIVITY_FILES = Math.min(3, ACTIVITY_MAX_FILES)
 
-const SOURCES: readonly ActivitySource[] = ['web', 'telegram', 'mail', 'schedule']
+const SOURCES: readonly ActivitySource[] = ['web', 'telegram', 'buzz', 'mail', 'schedule']
 
 const oneLine = (s: string): string => {
   const w = s.replace(/\s+/g, ' ').trim()

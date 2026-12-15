@@ -43,6 +43,7 @@ import { bytes } from '../format.ts'
 import { peerUpdateLine } from '../update-home.ts'
 import { brand } from '../brand.ts'
 import { summarize, totals, withThisComputer, THIS_COMPUTER, runningWords, trendWords, type ComputerSummary } from '../computer-overview.ts'
+import { BuzzPanel } from '../components/BuzzPanel.tsx'
 
 // Forget and Hide, and Unhide on the Hidden list: one way to call them, and say a failure.
 function useComputerAction(done: () => void) {
@@ -715,6 +716,7 @@ export function ThisComputerPanels({ isOwner, part }: { isOwner: boolean; part: 
     <>
       <HarnessPanel />
       <DashboardService />
+      <BuzzPanel isOwner={isOwner} />
       <OwnResponsibilityRow />
       <OldBuildsRow />
     </>

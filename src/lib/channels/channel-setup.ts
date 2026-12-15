@@ -26,7 +26,7 @@ export interface McpServerSpec {
 }
 
 /** The channel servers of channels/, each an MCP server on stdio. */
-export const CHANNEL_SERVERS = ['mail', 'web', 'scheduler', 'telegram'] as const
+export const CHANNEL_SERVERS = ['mail', 'web', 'scheduler', 'telegram', 'buzz'] as const
 export type ChannelServer = (typeof CHANNEL_SERVERS)[number]
 
 /**
@@ -53,6 +53,7 @@ export const mailServerSpec = (harnessDir: string, binary?: string | null): McpS
 export const webServerSpec = (harnessDir: string, binary?: string | null): McpServerSpec => channelServerSpec('web', harnessDir, binary)
 export const schedulerServerSpec = (harnessDir: string, binary?: string | null): McpServerSpec => channelServerSpec('scheduler', harnessDir, binary)
 export const telegramServerSpec = (harnessDir: string, binary?: string | null): McpServerSpec => channelServerSpec('telegram', harnessDir, binary)
+export const buzzServerSpec = (harnessDir: string, binary?: string | null): McpServerSpec => channelServerSpec('buzz', harnessDir, binary)
 
 /** Is this .mcp.json entry one of ours for that channel, in either form (from any checkout or binary)? */
 export function isChannelServerSpec(spec: unknown, name: string): boolean {

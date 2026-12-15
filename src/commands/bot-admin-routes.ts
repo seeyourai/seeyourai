@@ -66,6 +66,7 @@ import { fitThreshold } from '../lib/bot/idle-fit.ts'
 import { BillingError, readBilling, setBilling, type BillingChange } from './bot-billing.ts'
 import { changeTelegramAccess, readTelegramState, setTelegramEnabled, useBuiltInTelegram, TelegramError, testTelegram } from './bot-telegram.ts'
 import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
+import { BuzzError, buzzStatus, retryRestart, setBuzz, type BuzzChange, type BuzzDeps } from '../lib/buzz/apply.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { skillsRoutes } from './skills-routes.ts'
 import { sdkRoutes } from './sdk-routes.ts'
@@ -103,6 +104,8 @@ export interface BotAdminDeps {
   userHome?: string
   /** Restart an agent after a switch ("Switch & restart"). Default the same path as the restart route. */
   restartAgent?: (bot: string) => Promise<{ ok: boolean; error?: string }>
+  /** An agent's screen, as the Buzz restart reads it to wait for the end of a turn. Default tmux's. */
+  capturePane?: (session: string) => Promise<string | null>
 }
 
 const realTimer = (ms: number): Promise<unknown> => new Promise(r => setTimeout(r, ms))
@@ -177,6 +180,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await ownResponsibilityRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, platform: o.deps?.ownResponsibilityPlatform })) ??
     (await providerRoutes(req, url, ctx, o)) ??
     (await telegramRoutes(req, url, ctx, o)) ??
+    (await buzzRoutes(req, url, ctx, o)) ??
     (await sdkRoutes(req, url, ctx, o)) ??
     (await billingRoutes(req, url, ctx, o)) ??
     (await permissionModeRoutes(req, url, ctx, o)) ??
@@ -862,6 +866,49 @@ async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
     }
   } catch (e) {
     return no(errorText(e), e instanceof TelegramError ? e.status : 500)
+  }
+}
+
+// Buzz, the chat app, for the whole computer (lib/buzz): GET who it may reach and where each
+// agent stands (channel running, or a restart under way); POST one change: {mode:'all'},
+// {mode:'pick', agents?} or {agent, on}, or {retry: agent} to restart one again. It writes agents'
+// launch commands and the `buzz` app token's agent list, so reading is full access and changing
+// is the owner's. A running agent it changes is restarted in the background, once it is between
+// turns (lib/buzz/restart.ts); the answer lists them and GET says where each stands.
+async function buzzRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
+  if (url.pathname !== '/api/buzz') return null
+  const refused = requireFull(ctx.access) ?? (req.method === 'POST' ? requireOwner(ctx) : null)
+  if (refused) return refused
+  const home = homeOf(o)
+  const sessionOf = async (agent: string) => (await declaredBot(home, agent))?.session ?? agent
+  const deps: BuzzDeps = {
+    home, botsDir: o.botsDir ?? botsDirOf(home), harnessDir: o.harnessDir, hasSession: o.hasSession,
+    // Without the harness dir this daemon was given it cannot restart anything: the answer says "restart needed", as it always did.
+    ...(o.givenHarnessDir || o.deps?.restartAgent ? {
+      restart: o.deps?.restartAgent ?? restartAgentDefault(o, home),
+      running: async agent => o.hasSession(await sessionOf(agent)),
+      paneOf: async agent => { const s = await sessionOf(agent); return (await o.hasSession(s)) ? (o.deps?.capturePane ?? capturePane)(s) : null },
+    } : {}),
+  }
+  try {
+    if (req.method === 'GET') return Response.json(await buzzStatus(deps), nostore)
+    if (req.method !== 'POST') return no('GET or POST only', 405)
+    const b = (await req.json().catch(() => null)) as Record<string, unknown> | null
+    if (typeof b?.retry === 'string') {
+      const r = await retryRestart(deps, [b.retry], 'background')
+      return Response.json({ ok: true, results: r.results, ...r.status }, nostore)
+    }
+    let change: BuzzChange
+    if (b?.mode === 'all') change = { mode: 'all' }
+    else if (b?.mode === 'pick') {
+      if (b.agents !== undefined && !(Array.isArray(b.agents) && b.agents.every(a => typeof a === 'string'))) return no('agents must be a list of names', 400)
+      change = { mode: 'pick', ...(b.agents ? { agents: b.agents as string[] } : {}) }
+    } else if (typeof b?.agent === 'string' && typeof b.on === 'boolean') change = { agent: b.agent, on: b.on }
+    else return no("send {mode: 'all'}, {mode: 'pick', agents?} or {agent, on}", 400)
+    const r = await setBuzz(deps, change, { restart: 'background' })
+    return Response.json({ ok: true, results: r.results, ...r.status }, nostore)
+  } catch (e) {
+    return no(errorText(e), e instanceof BuzzError ? e.status : 500)
   }
 }
 

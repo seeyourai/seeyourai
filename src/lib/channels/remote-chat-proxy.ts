@@ -618,7 +618,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
 
 export type RemoteChatProxy = ReturnType<typeof createRemoteChatProxy>
 
-const SOURCES = new Set(['telegram', 'mail', 'schedule'])
+const SOURCES = new Set(['telegram', 'buzz', 'mail', 'schedule'])
 const str = (v: unknown, max: number): string | undefined => (typeof v === 'string' ? v.slice(0, max) : undefined)
 
 /** A peer's Telegram files, checked: an id the attachments route would accept, a short name, plain sizes and kinds. */
