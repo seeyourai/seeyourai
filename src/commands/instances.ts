@@ -53,7 +53,8 @@ import { assets, compiledBinary } from '../lib/core/assets.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import * as realTmux from '../lib/system/tmux.ts'
-import { appendMessage, appendSide, createThread, readThread } from './chat.ts'
+import { appendMessage, appendSide, attachmentsDir, createThread, readThread } from './chat.ts'
+import { cloneNoteWithFiles } from '../lib/jobs/clone-files.ts'
 import { isDisabled } from '../lib/bot/disabled.ts'
 import { noticeFor, partOf, takeDueNotices, queueNotice, wasAnnounced } from '../lib/jobs/brain-notice.ts'
 import { CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, readChange, realGit, saveChange, type Git } from '../lib/jobs/brain-changes.ts'
@@ -645,7 +646,19 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         else await cardNote(cur, `Mailed ${r.to}: ${oneLine(c.subject || c.body).slice(0, 200)}`)
         return { ok: true, sent: r.to, id: r.id }
       }
-      case 'note': await cardNote(cur, c.text); await side1(cur, 'note', c.text); lastNote.set(cur.id, c.text.trim()); return { ok: true }
+      case 'note': {
+        if (c.files?.length) {
+          // Pictures and files: copied (the web `reply` tool's own code) into the agent's attachments, and shown as a message in the clone's thread, not a compact row.
+          const info = await botInfo(cur.agent)
+          let shown: string
+          try { shown = cloneNoteWithFiles({ attachmentsDir: attachmentsDir(o.home, cur.agent), thread: cur.thread, text: c.text, files: c.files, roots: [...(info ? [info.dir] : []), dir] }).text }
+          catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e), status: 422 } }
+          await cardNote(cur, `${c.text} (${c.files.length} file${c.files.length === 1 ? '' : 's'} shown in the chat)`)
+          await say1(cur, secretKinds(c.text).length ? 'A note that looked like it held a secret was not shown.' : shown)
+        } else { await cardNote(cur, c.text); await side1(cur, 'note', c.text) }
+        lastNote.set(cur.id, c.text.trim())
+        return { ok: true }
+      }
       case 'reply': {
         // The Stop hook says which Claude Code session this clone is, so its spend is told from the agent's (board-usage-turns.ts).
         if (c.session && cur.sessionId !== c.session) await serial(async () => { const fresh = (await read(cur.id)) ?? cur; fresh.sessionId = c.session; await save(fresh) }).catch(() => {})

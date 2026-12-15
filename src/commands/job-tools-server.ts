@@ -24,8 +24,8 @@ export const TOOLS = [
   },
   {
     name: 'note',
-    description: 'Add a short progress note to the task card.',
-    inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+    description: 'Add a short progress note to the task card. CLONES: `files` (optional) sends pictures or other files to your owner in your chat, shown inline.',
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, files: { type: 'array', items: { type: 'string' }, description: 'CLONES ONLY: absolute paths of images (or other files) to show in your chat thread. Only files inside your working folder, none under a dot-name, max 25MB in all; anything else is refused and nothing is sent.' } }, required: ['text'] },
   },
   {
     name: 'link',

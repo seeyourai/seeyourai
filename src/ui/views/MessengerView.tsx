@@ -10,6 +10,7 @@ import { api, type MeInfo } from '../api.ts'
 import { MEMBER_CAPS } from '../chat-caps.ts'
 import { navigate, useDismiss, usePathname, usePoll } from '../hooks.ts'
 import { useChatThread } from '../useChatThread.ts'
+import { useJumpTo } from '../useJumpTo.ts'
 import { registerNames } from '../bot-names.ts'
 import { deviceKV } from '../chat-seen.ts'
 import { hasList, markSeenAt, MESSENGER_WORDS, messengerRoute, readSeenAt, type MemberAgent, type MessengerRoute } from '../messenger.ts'
@@ -108,6 +109,7 @@ export function MessengerMic({ bot, thread, onSent }: { bot: string; thread: str
 /** One agent's chat on the person's own thread. */
 function MessengerChat({ agent, voice }: { agent: MemberAgent; voice: boolean }) {
   const t = useChatThread(agent.name, agent.thread, true, { viewing: true })
+  const { goTo, focus } = useJumpTo(t.loadUntil)
   const newest = t.lines[t.lines.length - 1]?.ts
   useEffect(() => { if (newest && !document.hidden) markSeenAt(deviceKV, agent.name, newest) }, [agent.name, newest])
   return (
@@ -119,6 +121,10 @@ function MessengerChat({ agent, voice }: { agent: MemberAgent; voice: boolean })
       composer
       attach
       reactions
+      // Reply (a quote) in a message's menu, as on the Chat tab; the default send (chatSend / chatAttach) carries replyTo.
+      replies
+      onJumpTo={goTo}
+      focus={focus}
       links
       fit
       caps={MEMBER_CAPS}

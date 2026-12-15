@@ -1342,8 +1342,8 @@ export const api = {
   /** The owner's Continue on an ended clone: a NEW clone seeded with its chat, card and repo (not its session). */
   continueInstance: (id: string) => postJSON<{ ok: true; id: string; instance: string }>(`/api/instances/${encodeURIComponent(id)}/continue`, {}),
   /** A message typed to an instance: sent in its own thread, which the dashboard types into its pane. */
-  sayToInstance: async (bot: string, thread: string, text: string) => {
-    const r = await postJSON<{ ok: true; undelivered?: string }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text })
+  sayToInstance: async (bot: string, thread: string, text: string, replyTo?: string) => {
+    const r = await postJSON<{ ok: true; undelivered?: string }>(`/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text, ...(replyTo ? { replyTo } : {}) })
     if (r.undelivered) throw new Error(r.undelivered)
     return r
   },
@@ -1721,8 +1721,8 @@ export const api = {
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/attach`, { method: 'POST', body: form })
   },
   /** Files typed to an instance (a clone): saved in its thread, and sent on to it. */
-  sendFilesToInstance: async (bot: string, thread: string, files: File[], caption = '') => {
-    const r = await api.chatAttach(bot, thread, files, caption)
+  sendFilesToInstance: async (bot: string, thread: string, files: File[], caption = '', replyTo?: string) => {
+    const r = await api.chatAttach(bot, thread, files, caption, replyTo)
     if (r.undelivered) throw new Error(r.undelivered)
     return r
   },
