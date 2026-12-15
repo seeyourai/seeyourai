@@ -15,6 +15,7 @@
 
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { isRestrictedBot } from './restricted.ts'
 import { paneFree, paneShowsBackground } from './pane-free.ts'
 
 export const RESTART_PENDING_FILE = 'restart-pending.json'
@@ -44,12 +45,14 @@ const shellListed = (list: string) => list.split(',').some(t => t.trim() === 'Ba
 
 /**
  * True only when the launch command certainly leaves the agent no shell: `--tools` names a list without Bash
- * (or an empty one), or `--disallowedTools` names Bash outright. Anything else, including a command we cannot
- * read, is false and keeps the ask.
+ * (or an empty one), or `--disallowedTools` names Bash outright, or the agent is locked down (`--restricted`,
+ * or a provisioning profile in `declared`) and no `--tools` list gives it Bash: a locked-down agent has no shell.
+ * Anything else, including a command we cannot read, is false and keeps the ask.
  */
-export function launchHasNoShell(botCmd: string): boolean {
+export function launchHasNoShell(botCmd: string, declared: Readonly<Record<string, string | undefined>> = {}): boolean {
+  const lockedDown = isRestrictedBot(declared, botCmd)
   const t = botCmd.split(/\s+/).map(x => x.replace(/^(['"])(.*)\1$/, '$2')).filter(Boolean)
-  if (t[0] !== 'claude' && !/\/claude$/.test(t[0] ?? '')) return false
+  if (!lockedDown && t[0] !== 'claude' && !/\/claude$/.test(t[0] ?? '')) return false
   const values = (flag: string, alt = flag): string[] => {
     const out: string[] = []
     for (let i = 0; i < t.length; i++) {
@@ -61,7 +64,9 @@ export function launchHasNoShell(botCmd: string): boolean {
   const tools = values('--tools')
   const last = tools.at(-1)
   if (last !== undefined && last !== 'default' && !last.startsWith('-') && !shellListed(last)) return true
-  return values('--disallowedTools', '--disallowed-tools').some(v => shellListed(v))
+  if (values('--disallowedTools', '--disallowed-tools').some(v => shellListed(v))) return true
+  // Locked down and no --tools list that names Bash (a list without it returned above): no shell.
+  return lockedDown && !(last !== undefined && shellListed(last))
 }
 
 /** For an agent with no shell: no command to run; it is restarted when idle. */
