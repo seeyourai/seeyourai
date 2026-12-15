@@ -47,6 +47,7 @@ const BEGIN_PROOF_LEFT_MS = 2 * 60 * 1000
 const hhmm = (t: number): string => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 import { NO_STORE, no, requireFreshProof, type RouteCtx } from './route-kit.ts'
 import { sessionScope } from '../lib/access/scope-policy.ts'
+import { getBrand } from '../lib/core/brand.ts'
 
 export const SESSION_COOKIE = 'sya_session'
 const CHALLENGE_TTL_MS = 5 * 60 * 1000
@@ -208,7 +209,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       const linkKey = await digest(rest[0]!)
       const link = peekLocalLink(state, linkKey)
       const usedAt = link ? null : spentLocalLinkAt(state, linkKey)
-      return new Response(localLinkPage(link ? { code: link.code, token: rest[0]! } : null, usedAt === null ? null : hhmm(usedAt)), {
+      return new Response(localLinkPage(link ? { code: link.code, token: rest[0]! } : null, usedAt === null ? null : hhmm(usedAt), (await getBrand()).name), {
         status: link ? 200 : 404,
         headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'" },
       })

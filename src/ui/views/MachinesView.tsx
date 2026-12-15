@@ -41,6 +41,7 @@ import { OwnResponsibilityRow } from '../components/OwnResponsibilityRow.tsx'
 import { runsOf, durationWords } from '../run-rows.ts'
 import { bytes } from '../format.ts'
 import { peerUpdateLine } from '../update-home.ts'
+import { brand } from '../brand.ts'
 import { summarize, totals, withThisComputer, THIS_COMPUTER, runningWords, trendWords, type ComputerSummary } from '../computer-overview.ts'
 
 // Forget and Hide, and Unhide on the Hidden list: one way to call them, and say a failure.
@@ -812,7 +813,7 @@ export function MachinesView() {
           {p => (
             <>
               {rows.length === 0 ? (
-                <Empty>No See Your AI computers found on the tailnet.</Empty>
+                <Empty>No {brand().name} computers found on the tailnet.</Empty>
               ) : (
                 <div className="grid cols3">
                   {rows.map(r => (

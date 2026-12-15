@@ -1,4 +1,5 @@
 import { api } from '../api.ts'
+import { brand } from '../brand.ts'
 import { bytes, relative } from '../format.ts'
 import { agentRows, diskView, lowDiskLine, specLines } from '../insights-rows.ts'
 import { usePoll } from '../hooks.ts'
@@ -28,7 +29,7 @@ export function InsightsView({ insights: i, pending, onRefresh, measuring, title
 }) {
   const disk = i ? diskView(i) : null
   const rows = i ? agentRows(i) : []
-  const low = i ? lowDiskLine(i) : null
+  const low = i ? lowDiskLine(i, brand().name) : null
   return (
     <Section title={title ?? 'This computer'} className="mt-3" testid="computer-insights">
       {!i ? (
@@ -48,7 +49,7 @@ export function InsightsView({ insights: i, pending, onRefresh, measuring, title
               <span className="col-span-3">{disk.text}</span>
             </div>
           )}
-          <Section title="Space used by See Your AI" className="mt-2" testid="space-used"
+          <Section title={`Space used by ${brand().name}`} className="mt-2" testid="space-used"
             note={i.usage.measuredAt > 0 ? `${i.usage.partial ? 'at least ' : ''}${bytes(i.usage.totalBytes)}` : undefined}
             action={onRefresh ? <Button variant="outline" size="sm" disabled={measuring} onClick={onRefresh}>{measuring ? 'Measuring…' : 'Refresh'}</Button> : undefined}>
             {i.usage.measuredAt === 0 ? (

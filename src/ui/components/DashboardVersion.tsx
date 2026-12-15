@@ -7,6 +7,7 @@ import { ExternalLinkIcon } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { readOnce } from '../api.ts'
+import { brand } from '../brand.ts'
 import { healthVersion, versionLabel } from '../page-heal.ts'
 
 let asked: Promise<string | null> | null = null
@@ -61,7 +62,7 @@ export function AboutRow({ version }: { version?: string | null }) {
         <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>ℹ️</ItemMedia>
         <ItemContent className="min-w-0 gap-0.5">
           <ItemTitle className="text-sm font-normal">About</ItemTitle>
-          <ItemDescription className="line-clamp-none text-sm">The version of See Your AI this dashboard is running.</ItemDescription>
+          <ItemDescription className="line-clamp-none text-sm">The version of {brand().name} this dashboard is running.</ItemDescription>
         </ItemContent>
         <span className="text-sm text-dim select-text" data-testid="about-version">{v ? versionLabel(v) : '…'}</span>
       </Item>

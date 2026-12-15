@@ -3,6 +3,7 @@
 // `seeyourai bot run <that-bot>`. This file is the table of commands, the help put together
 // from their definitions, and the dispatcher. The commands themselves are in cli/.
 
+import { brandSync } from './lib/core/brand.ts'
 import { usageOf } from './lib/core/args.ts'
 import { BROKEN_PIPE_EXIT, endsQuietly, quietBrokenPipe } from './lib/core/broken-pipe.ts'
 import { helpPath, routeCommand } from './lib/core/command-route.ts'
@@ -108,7 +109,13 @@ const listed = HELP_SECTIONS.flatMap(([, names]) => names.map(n => commandFor(n)
 /** The verbs of the `bot` noun, in the order help lists them. Each is also a flat command. */
 export const BOT_VERBS: readonly string[] = listed.filter(c => c.botVerb).map(c => c.name)
 
-const HEAD = `seeyourai — manage and drive agents on this machine
+/** The help's first line: unchanged for the built-in pack; another pack's name leads, with the command it runs on. */
+const headLine = (): string => {
+  const b = brandSync()
+  return b.id === 'seeyourai' ? 'seeyourai' : `${b.name} (seeyourai)`
+}
+
+const HEAD = `${headLine()} — manage and drive agents on this machine
 
 Usage: seeyourai <noun> <verb> [args]   or   seeyourai <command> [args]
        seeyourai <noun> --help, seeyourai <noun> <verb> --help: the part about that

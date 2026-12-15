@@ -9,6 +9,8 @@ import { acceptsGzip } from './compress.ts'
 import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { knownBots, NO_STORE, type RouteCtx } from './route-kit.ts'
 import { talkHref } from '../ui/links.ts'
+import { brandCss, defaultBrand, getBrand, publicBrand, type Brand } from '../lib/core/brand.ts'
+import { BRAND_META } from '../lib/core/brand-meta.ts'
 import { THEME_BOOT_SCRIPT, THEME_COLORS } from '../ui/theme.ts'
 
 export interface StaticOpts {
@@ -57,17 +59,19 @@ async function uiFile(name: string): Promise<string> {
 /** This machine's short name, as the dashboard shows it elsewhere: no `.local`, no tailnet suffix. */
 export const shortHost = (h = hostname()): string => h.split('.')[0] || h
 
+const DEFAULT_MANIFEST_BRAND = { name: 'See Your AI', shortName: 'See Your AI', primary: { dark: '#f97316', light: '#c2410c' } }
+
 // The PWA manifest. Shortcuts come from the live roster (running bots first, max
 // 4) so a long-press on the homescreen icon opens a bot's inbox thread. Named for its host,
 // so the dashboards of two machines install as two apps you can tell apart. The short name
 // (under the icon, where a launcher cuts it short) puts the host first.
-export function buildManifest(bots: { name: string; running: boolean }[], host = shortHost()): string {
+export function buildManifest(bots: { name: string; running: boolean }[], host = shortHost(), brand: Pick<Brand, 'name' | 'shortName' | 'primary'> = DEFAULT_MANIFEST_BRAND): string {
   const top = [...bots]
     .sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name))
     .slice(0, 4)
   return JSON.stringify({
-    name: host ? `See Your AI · ${host}` : 'See Your AI',
-    short_name: host ? `${host} · See Your AI` : 'See Your AI',
+    name: host ? `${brand.name} · ${host}` : brand.name,
+    short_name: host ? `${host} · ${brand.shortName}` : brand.shortName,
     description: 'Live view of your always-on AI agents — inbox, insights, control.',
     start_url: '/',
     scope: '/',
@@ -132,6 +136,8 @@ async function nextShell(o: { member?: boolean } = {}): Promise<string> {
   const css = await getNextCss()
   const js = await built(UI_BUNDLE)
   const src = js ? `/next.js?v=${bundleTag(js)}` : '/next.js'
+  const brand = await getBrand()
+  const brandStyle = brandCss(brand, await defaultBrand())
   const host = shortHost() // iOS names the installed app from this, not the manifest
   return `<!doctype html>
 <html lang="en">
@@ -144,12 +150,13 @@ async function nextShell(o: { member?: boolean } = {}): Promise<string> {
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="${host ? `${escapeAttr(host)} · ` : ''}See Your AI">
+<meta name="apple-mobile-web-app-title" content="${host ? `${escapeAttr(host)} · ` : ''}${escapeAttr(brand.shortName)}">
+<meta name="${BRAND_META}" content="${escapeAttr(JSON.stringify(publicBrand(brand)))}">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
 <link rel="icon" href="/icon.svg">
 <link rel="apple-touch-icon" href="/icon.svg">
-<title>See Your AI</title>
-<style>${css}</style>
+<title>${escapeAttr(brand.name)}</title>
+<style>${css}</style>${brandStyle ? `\n<style>${brandStyle}</style>` : ''}
 </head>
 <body>
 <div id="root"></div>
@@ -187,7 +194,7 @@ export async function staticRoutes(req: Request, url: URL, ctx: RouteCtx, o: Sta
     } catch {
       // roster unavailable → a manifest with no shortcuts is still valid/installable
     }
-    return new Response(buildManifest(shortcuts), { headers: { 'content-type': 'application/manifest+json; charset=utf-8' } })
+    return new Response(buildManifest(shortcuts, undefined, await getBrand()), { headers: { 'content-type': 'application/manifest+json; charset=utf-8' } })
   }
   if (url.pathname === '/sw.js') {
     return new Response(await uiFile('sw.js'), {
@@ -195,7 +202,7 @@ export async function staticRoutes(req: Request, url: URL, ctx: RouteCtx, o: Sta
     })
   }
   if (url.pathname === '/icon.svg') {
-    return new Response(await uiFile('icon.svg'), { headers: { 'content-type': 'image/svg+xml; charset=utf-8' } })
+    return new Response((await getBrand()).iconSvg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8' } })
   }
   // The React UI is the catch-all for any non-API path not already claimed. An
   // unknown /api/* stays a 404 rather than being handed HTML.

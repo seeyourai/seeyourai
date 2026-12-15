@@ -65,7 +65,7 @@ export const EMBEDDED_PATHS: readonly string[] = [
   'src/lib/voice/kokoro-worker.py', // run by python
   'src/ui/styles.css',
   'src/ui/sw.js',
-  'src/ui/icon.svg',
+  'brand/seeyourai', // the default brand pack: name, colours, icon (src/lib/core/brand.ts)
   'src/ui/qr.ts',
   'src/ui/assets/eyebot-stills.webp', // the small pictures of a bot's avatar (EYEBOT_STILLS)
   'packages/talk-sdk/src/react/ui.css',

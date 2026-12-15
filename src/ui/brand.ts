@@ -1,0 +1,36 @@
+// The brand the page was served with (src/lib/core/brand.ts): the shell puts the pack's public
+// fields in a <meta>, and this reads it. With no meta (a test, an older shell) it is See Your AI.
+
+import { BRAND_META } from '../lib/core/brand-meta.ts'
+
+export interface UiBrand {
+  id: string
+  name: string
+  shortName: string
+  tagline: string
+}
+
+export const DEFAULT_UI_BRAND: UiBrand = { id: 'seeyourai', name: 'See Your AI', shortName: 'See Your AI', tagline: 'your agents' }
+
+/** The meta's content as a brand; anything unreadable is the default. */
+export function parseBrandMeta(content: string | null | undefined): UiBrand {
+  if (!content) return DEFAULT_UI_BRAND
+  try {
+    const o = JSON.parse(content)
+    const s = (v: unknown, d: string) => (typeof v === 'string' && v ? v : d)
+    const name = s(o.name, DEFAULT_UI_BRAND.name)
+    return { id: s(o.id, DEFAULT_UI_BRAND.id), name, shortName: s(o.shortName, name), tagline: typeof o.tagline === 'string' ? o.tagline : DEFAULT_UI_BRAND.tagline }
+  } catch {
+    return DEFAULT_UI_BRAND
+  }
+}
+
+let cached: UiBrand | null = null
+/** This page's brand. */
+export function brand(): UiBrand {
+  if (cached) return cached
+  const doc = (globalThis as { document?: { querySelector(s: string): { getAttribute(n: string): string | null } | null } }).document
+  const el = doc ? doc.querySelector(`meta[name="${BRAND_META}"]`) : null
+  cached = parseBrandMeta(el?.getAttribute('content'))
+  return cached
+}
