@@ -22,7 +22,7 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AppTalkError, createAppTalkClient } from '../../packages/talk-sdk/src/server.ts'
-import { buzzAgentDir, buzzRoot, cleanInbound, fallbackMessage, presenceLive, type Inbound } from '../../channels/buzz/buzz.ts'
+import { buzzAgentDir, buzzRoot, cleanInbound, deliverable, fallbackMessage, presenceLive, type Inbound } from '../../channels/buzz/buzz.ts'
 import { assets } from '../lib/core/assets.ts'
 import { loadAppTokens } from '../lib/access/app-tokens.ts'
 import { authDir } from '../lib/access/auth-store.ts'
@@ -312,6 +312,13 @@ export async function cmdBuzzBridge(args: string[], seeyouraiHome: string): Prom
     } else {
       const [from = '', channel = '', thread = '', messageId = '', owner = ''] = args.slice(2)
       msg = { channel, thread, message_id: messageId, from, owner: owner === 'owner', text: input, ts: new Date().toISOString() }
+    }
+    // Only the owner's own messages reach an agent. Dropped here, before anything is written or sent:
+    // no reply goes back to the sender, and the text is never logged.
+    if (!deliverable(msg)) {
+      const key = /^[0-9a-f]{64}$/.test(msg.pubkey ?? '') ? msg.pubkey!.slice(0, 12) : 'unknown'
+      note(`say: dropped a message to ${arg} from ${msg.relayed_from ? 'a relay for another agent' : 'a community member'} ${key}, not the owner`)
+      return
     }
     try {
       const bot = await botFor(arg)

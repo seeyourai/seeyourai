@@ -218,6 +218,15 @@ export function fallbackMessage(m: Inbound, nonce: string = newNonce()): string 
   return `${line}\n${block ? block + '\n' : ''}${m.text}`
 }
 
+/**
+ * Whether a message may reach the agent. Only the owner's own messages do: a community member, a message
+ * relayed for another agent, and an old-format message with no owner field are all dropped. The one place
+ * a later per-community switch would plug in.
+ */
+export function deliverable(m: Inbound): boolean {
+  return m.owner === true
+}
+
 /** An inbox file's contents made safe to use: right types, bounded lists. Null when it is not a message. */
 export function cleanInbound(o: unknown): Inbound | null {
   if (!o || typeof o !== 'object') return null

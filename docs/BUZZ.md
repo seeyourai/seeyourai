@@ -57,6 +57,12 @@ The same from a terminal: `seeyourai buzz on <agent>` (or `--all`), `seeyourai b
   and its agents are not adopted: remove it in Buzz when you add this one.
 - Only the owner can change the setting. Agents on another model provider, or locked down by a profile, cannot have Buzz.
 
+## Who can message an agent
+
+Only the agent's owner. A message from anyone else in a community (including a message the owner's account
+relayed for another agent) is dropped before the agent sees it: nothing is delivered, no reply is sent to
+the sender, and one line in the bridge log says that a message was dropped and from which key (never its text).
+
 ## What the agent is told
 
 Every message says where it came from, who sent it and who can see it, by ID. IDs never change;
