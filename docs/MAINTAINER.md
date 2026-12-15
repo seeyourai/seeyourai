@@ -82,23 +82,29 @@ Its memory stays on its computer: it does not commit or push its folder.
 
 ## What it may run
 
-Its `.claude/settings.json` lets it run, without asking, only commands that read the computer's
-state or do its upkeep: `seeyourai status`, `doctor`, `version`, `daemon status`,
-`agent list|status|info|brain-check|restart`, `update --check`, `update`, `worker status|start|stop`,
-`maintainer status|settings|propose`, plus `df`, `du -sh`, `uname` and `sw_vers`.
+Its `.claude/settings.json` lets it run, without asking, commands that read the computer and
+the upkeep it is for: `Read`, `Glob`, `Grep`, `ls`, `cat`, `head`, `tail`, `grep` and `wc`,
+plus `seeyourai status`, `doctor`, `version`,
+`daemon status`, `agent list|status|info|brain-check|restart`, `update --check`, `update`,
+`worker status|start|stop`, `maintainer status|settings|propose`, `df`, `du -sh`, `uname` and
+`sw_vers`.
 
-It may never run `rm` or `sudo`, change the system's folders (such as `/Applications`), edit
+Other commands, `find` among them, go through auto mode's check. It may never run `rm`, `sudo`, or
+a `find` that deletes files or runs commands. It may never change the system's folders (such as `/Applications`), edit
 seeyourai's config, agent declarations, sign-in files or Maintainer records, or run
 `agent config`, `agent remove`, `uninstall`, `auth`, or `maintainer on|off`. Its own folder stays its
 own to write.
 
 ## Limits
 
-The Maintainer runs in Claude Code's default permission mode, so each of its actions that is not on
-the list above asks you first. It never takes the computer's default of auto or bypass, never runs
-with Remote Control, and its role cannot be changed from the dashboard or the command line. These
-limits are for the Maintainer. A program already running as you on this computer can change
-settings directly, as you can.
+The Maintainer runs in Claude Code's auto permission mode. Routine reads go ahead; anything that
+looks risky still asks you or is blocked, and the commands above never ask. If you give it a model
+that has no auto mode (such as `haiku`), it runs in default mode instead, where each action outside
+the list above asks you first. It does not take
+bypass, never runs with Remote Control, and its role cannot be changed from the dashboard or the
+command line. An install that already has a Maintainer moves it to auto the next time that
+Maintainer launches. These limits are for the Maintainer. A program already running as you on this
+computer can change settings directly, as you can.
 
 Its model can be changed, but only to a plain model name. A model with a context size in
 brackets, such as a 1M-context model, cannot be set for the Maintainer.

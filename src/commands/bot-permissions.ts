@@ -21,7 +21,7 @@ import type { StartedFrom } from '../lib/bot/started-from.ts'
 import type { PermissionSummary } from '../lib/bot/permission-label.ts'
 export type { PermissionSummary }
 import { configSet } from './bots.ts'
-import { isMaintainerEnv } from '../lib/bot/maintainer-role.ts'
+import { isMaintainerEnv, MAINTAINER_MODE_PINNED } from '../lib/bot/maintainer-role.ts'
 
 export class PermissionsError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -110,7 +110,7 @@ export async function readPermissionState(p: PermissionPaths): Promise<Permissio
 export async function setPermissions(p: PermissionPaths, to: PermissionChoice): Promise<{ changed: boolean; mode: PermissionChoice }> {
   if (to !== 'auto' && to !== 'bypass') throw new PermissionsError('mode must be auto or bypass')
   const raw = await declaration(p)
-  if (isMaintainerEnv(raw)) throw new PermissionsError('the Maintainer runs in default permission mode, so each of its actions asks first; auto and bypass are not available to it', 403)
+  if (isMaintainerEnv(raw)) throw new PermissionsError(MAINTAINER_MODE_PINNED, 403)
   const why = fixedWhy(raw)
   if (why) throw new PermissionsError(why, 409)
   const cmd = raw.BOT_CMD || 'claude'

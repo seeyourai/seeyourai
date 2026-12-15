@@ -5,6 +5,8 @@
 import { join, relative, isAbsolute } from 'node:path'
 import type { BotTemplate } from './bot-templates.ts'
 import { permissionModeOf } from './permission-mode.ts'
+import { modelHasAutoMode } from './permission-default.ts'
+import { cmdArgs, flagValue } from './bot-cmd.ts'
 import { MAINTAINER_USERNAME } from './maintainer-name.ts'
 
 export { MAINTAINER_USERNAME, maintainerLabel, reservedUsernameError } from './maintainer-name.ts'
@@ -40,10 +42,31 @@ export function maintainerNameFor(taken: (name: string) => boolean): { name: str
 
 // ---- permissions -------------------------------------------------------------------
 
+/**
+ * Read-only tools added after the first Maintainers. A refresh adds any an old settings file lacks.
+ * `find` is not here: an allow rule skips auto mode's check, and `find` can write and run commands
+ * (`-execdir`, `-fprint`, `-ok`), so auto mode judges each `find`. MAINTAINER_FIND_DENY backs that up.
+ */
+export const MAINTAINER_READ_ALLOW = [
+  'Read',
+  'Glob',
+  'Grep',
+  'Bash(ls:*)',
+  'Bash(cat:*)',
+  'Bash(head:*)',
+  'Bash(tail:*)',
+  'Bash(grep:*)',
+  'Bash(wc:*)',
+] as const
+
+/** Defence in depth: `find` that deletes or runs commands is refused outright, whatever auto mode thinks. */
+export const MAINTAINER_FIND_DENY = ['Bash(find * -delete*)', 'Bash(find * -exec*)', 'Bash(find * -ok*)'] as const
+
 /** Commands it may run without asking: reading the computer's state and the upkeep it is for. Pinned by tests/maintainer.test.ts. */
 export const MAINTAINER_ALLOW: readonly string[] = [
   // Its own chat channel (the only one its launch command may carry): reply, react and ask never prompt.
   'mcp__web',
+  ...MAINTAINER_READ_ALLOW,
   'Bash(seeyourai status)',
   'Bash(seeyourai status:*)',
   'Bash(seeyourai doctor)',
@@ -89,7 +112,8 @@ export function maintainerDeny(seeyouraiHome: string, userHome: string): string[
   // Its own and the user's Claude Code settings and hooks: it may not loosen its own permissions.
   const claude = ['.claude/**', '~/.claude/**'].map(f => f)
   const files = [...SYSTEM_FOLDERS.map(f => `/${f}/**`), ...own, ...claude]
-  // Defence in depth only: the real boundary is its default permission mode, where every tool call asks.
+  // Defence in depth only. The real boundaries are the owner-only gate and the tap on proposals
+  // (docs/design/maintainer.md), plus auto mode's checks and this deny list.
   return [
     'Read(~/.claude/**)',
     'Bash(* > *.claude/*)',
@@ -98,6 +122,7 @@ export function maintainerDeny(seeyouraiHome: string, userHome: string): string[
     'Bash(sed -i* .claude/*)',
     'Bash(rm:*)',
     'Bash(sudo:*)',
+    ...MAINTAINER_FIND_DENY,
     'Bash(seeyourai agent config:*)',
     'Bash(seeyourai bot config:*)',
     'Bash(seeyourai config:*)',
@@ -112,8 +137,18 @@ export function maintainerDeny(seeyouraiHome: string, userHome: string): string[
 }
 
 /**
- * BOT_CMD for the Maintainer: any permission flag swapped for an explicit `--permission-mode default`,
- * so every tool call asks and the computer's default is never added.
+ * The Maintainer's permission mode for this launch command: auto, unless its `--model` is one auto
+ * mode does not run on (modelHasAutoMode, such as the `haiku` alias), where it is default (every
+ * tool call outside the allow list asks), never bypass.
+ */
+export function maintainerModeFor(botCmd: string): 'auto' | 'default' {
+  return modelHasAutoMode(flagValue(cmdArgs(botCmd), '--model')) ? 'auto' : 'default'
+}
+
+/**
+ * BOT_CMD for the Maintainer: any permission flag swapped for an explicit `--permission-mode` of
+ * maintainerModeFor (auto on a model that has it, else default). bypassPermissions, acceptEdits and
+ * the skip flag are not kept, and the computer's default is never added.
  */
 export function maintainerLaunchCmd(botCmd: string): string {
   const out: string[] = []
@@ -127,18 +162,21 @@ export function maintainerLaunchCmd(botCmd: string): string {
     out.push(words[i]!)
   }
   const at = out.findIndex(t => /^(?:.*\/)?claude$/.test(t.replace(/^['"]|['"]$/g, '')))
-  out.splice(at === -1 ? out.length : at + 1, 0, '--permission-mode', 'default')
+  out.splice(at === -1 ? out.length : at + 1, 0, '--permission-mode', maintainerModeFor(out.join(' ')))
   return out.join(' ')
 }
 
-/** Does this launch command run the Maintainer with checks off or classified (auto, bypass, skip flag)? Refused for it. */
+/** Does this launch command run the Maintainer with checks off (bypass, acceptEdits, or the skip flag)? Refused for it. Auto and default are its own modes. */
 export function maintainerCmdLoosens(botCmd: string): boolean {
   const m = permissionModeOf(botCmd)
-  return m.mode === 'auto' || m.mode === 'bypass' || (m.mode === 'other' && /^(auto|bypassPermissions|acceptEdits)$/i.test(m.value ?? ''))
+  return m.mode === 'bypass' || (m.mode === 'other' && /^acceptEdits$/i.test(m.value ?? ''))
 }
 
 /** Why its tool, provider and launch command are never changed. */
-export const MAINTAINER_FIXED = 'the Maintainer runs on Claude Code in default permission mode, so its tool, provider and launch command cannot be changed'
+export const MAINTAINER_FIXED = 'the Maintainer runs on Claude Code in auto permission mode, so its tool, provider and launch command cannot be changed'
+
+/** Why the permission-mode switch is refused: the mode is pinned, and bypass is not a choice for it. */
+export const MAINTAINER_MODE_PINNED = 'the Maintainer runs in auto permission mode, and that mode is not changed here'
 
 /**
  * The Maintainer's launch command is parsed, not searched: BOT_CMD runs through `sh -c`, so anything
@@ -150,7 +188,8 @@ const MODEL_VALUE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 /** flag → null (no value) or a check of its value */
 const MAINTAINER_FLAGS: Record<string, ((v: string) => boolean) | null> = {
-  '--permission-mode': v => v === 'default',
+  // auto is what we write. default is still accepted so an older launch command is not refused; the repair rewrites it.
+  '--permission-mode': v => v === 'auto' || v === 'default',
   '--model': v => MODEL_VALUE.test(v),
   '--effort': v => EFFORTS.includes(v),
   '--dangerously-load-development-channels': v => v === 'server:web',
@@ -166,28 +205,29 @@ export function maintainerCmdProblem(value: string): string | null {
   const seen = new Set<string>()
   for (let i = 1; i < w.length; i++) {
     const f = w[i]!
-    if (!Object.prototype.hasOwnProperty.call(MAINTAINER_FLAGS, f)) return `the Maintainer's launch command cannot carry ${f.startsWith('-') ? f : `'${f}'`}: only --permission-mode default, --model, --effort and the web chat`
+    if (!Object.prototype.hasOwnProperty.call(MAINTAINER_FLAGS, f)) return `the Maintainer's launch command cannot carry ${f.startsWith('-') ? f : `'${f}'`}: only --permission-mode auto, --model, --effort and the web chat`
     if (seen.has(f)) return `the Maintainer's launch command names ${f} twice`
     seen.add(f)
     const check = MAINTAINER_FLAGS[f]
     if (check) {
       const v = w[++i]
-      if (v === undefined || !check(v)) return f === '--permission-mode' ? 'the Maintainer runs in default permission mode, so each of its actions asks first; auto and bypass are not available to it' : `the Maintainer's launch command has a value it does not accept for ${f}`
+      if (v === undefined || !check(v)) return f === '--permission-mode' ? 'the Maintainer runs in auto permission mode; bypass and acceptEdits are not available to it' : `the Maintainer's launch command has a value it does not accept for ${f}`
     }
   }
-  if (!seen.has('--permission-mode')) return 'the Maintainer\'s launch command must keep --permission-mode default'
+  if (!seen.has('--permission-mode')) return 'the Maintainer\'s launch command must keep --permission-mode auto'
   return null
 }
 
 /**
  * Why a write of `key` = `value` (null = remove) to the Maintainer's declaration is refused, or null.
- * Its launch command may change (model, effort) while it stays plain Claude Code with an explicit
- * `--permission-mode default`; it never changes tool or model provider.
+ * Its launch command may change (model, effort) while it stays plain Claude Code with
+ * `--permission-mode auto` (`default` is still accepted, and repaired to auto on the next launch);
+ * it never changes tool or model provider.
  */
 export function maintainerWriteRefusal(key: string, value: string | null): string | null {
   if (key === 'BOT_HARNESS' || key === 'BOT_PROVIDER') return MAINTAINER_FIXED
   if (key !== 'BOT_CMD') return null
-  if (value === null) return 'the Maintainer\'s launch command cannot be removed: it pins default permission mode'
+  if (value === null) return 'the Maintainer\'s launch command cannot be removed: it pins auto permission mode'
   return maintainerCmdProblem(value)
 }
 

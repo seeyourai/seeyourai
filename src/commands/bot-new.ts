@@ -568,7 +568,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
     let env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: maintainer ? 'off' : gitSyncFor(r), remoteControl: r.remoteControl === true, channels: maintainer ? ['web'] : ['mail', 'web'] })
     if (maintainer) {
       env = setLiveEnvLine(env, ROLE_KEY, MAINTAINER_ROLE)
-      // Its own explicit default mode: every tool call asks. The computer's default (auto or bypass) is never added to it.
+      // Its own explicit auto mode. The computer's default is never added, and bypass is never kept.
       env = setLiveEnvLine(env, 'BOT_CMD', maintainerLaunchCmd(parseEnvFile(env).BOT_CMD ?? 'claude'))
       // Never reachable from the Claude app, whatever the computer's setting is.
       env = setLiveEnvLine(env, 'BOT_REMOTE_CONTROL', 'off')
