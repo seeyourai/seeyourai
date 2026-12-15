@@ -31,6 +31,7 @@ import { AddPasskey } from '../components/AddPasskey.tsx'
 import { SetPinForm } from '../components/SetPinForm.tsx'
 import { appLine } from '../app-version-report.ts'
 import { pinOffer, requireSwitch, terminalSwitchView } from '../access-state.ts'
+import { reaskLine } from '../owner-signin.ts'
 import { NewPersonFields, PeopleSection, useAgentChoices } from '../components/PeopleSection.tsx'
 import { agentsLine, approveLabel, canApproveForPerson, DEFAULT_TARGET, heldPersonNote, heldPersonOf, NEED_SIGN_IN_TEXT, personAgentNames, startTarget, targetFromValue, targetReady, targetValue, toggleName, type AgentChoice, type ApprovalTarget } from '../people-ui.ts'
 import type { AccessInfo } from '../api.ts'
@@ -88,6 +89,7 @@ function ProfilePanel() {
         <p className="small"><strong>{locked ? 'Locked.' : 'Home.'}</strong> {locked
           ? 'Every browser signs in, on this computer too. Trusted addresses in the dashboard\'s settings are ignored.'
           : 'Devices on this computer and its networks get in as sign-in is set below.'}</p>
+        <p className="small faint" data-testid="access-reask">{reaskLine(locked ? 'locked' : 'home')}</p>
         {access.ignored.length > 0 && <p className="tiny faint">Ignored here: {access.ignored.join(', ')}.</p>}
         {!locked && <AccessBanner access={access} onChanged={setAccess} dismissible={false} />}
         <p className="small">Terminal (a shell as you, from this dashboard): <strong>{access.terminal ? 'on' : 'off'}</strong></p>

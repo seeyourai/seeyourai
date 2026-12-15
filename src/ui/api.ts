@@ -18,7 +18,7 @@ import type { QueueRun, QueueStatus } from '../lib/jobs/work-queue-defaults.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { Surface } from '../lib/channels/surface.ts'
 import { currentSurface } from './surface.ts'
-import { actionFor, hasOwnerSignInHost, retryAfterSignIn } from './owner-signin.ts'
+import { actionFor, CONFIRM_READ_TEXT, hasOwnerSignInHost, noteRefusedRead, retryAfterSignIn } from './owner-signin.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import type { ChatReceipt } from '../lib/channels/chat-receipts.ts'
 import type { SearchHit } from '../lib/channels/chat-search.ts'
@@ -871,15 +871,15 @@ async function request(
   if (res.ok) return res
   const body: unknown = await res.json().catch(() => null)
   // "Only the owner can change this" / "confirm it is you", on ANY call (read or write): sign in right here,
-  // then do what was asked once more. Only a refusal of a sign-in too old (confirm-it-is-you) opens the sheet for a
-  // read that the person asked for (confirmFresh given); a background poll never pops the sheet by itself, and a
-  // plain owner-only read stays a state the page shows.
+  // then do what was asked once more. Only the owner's own action opens the sheet: a write, or a read the person asked
+  // for (confirmFresh given). A read refused while a page loads or polls never does: it shows "Confirm it's you" with a
+  // button (owner-signin noteRefusedRead). A plain owner-only read stays a state the page shows.
   const write = (o.method ?? 'GET') !== 'GET'
   const canAsk = !o.signal?.aborted && hasOwnerSignInHost()
+  const isConfirm = (body as { reason?: unknown } | null)?.reason === 'confirm-it-is-you'
   let last = res
   let lastBody = body
   if (canAsk) {
-    const isConfirm = (body as { reason?: unknown } | null)?.reason === 'confirm-it-is-you'
     if (write || (isConfirm && o.confirmFresh?.() === true)) {
       const r = await retryAfterSignIn(res, body, o.action ?? actionFor(path), () => send(path, o))
       if (r.retried && !o.signal?.aborted) {
@@ -890,7 +890,11 @@ async function request(
     }
   }
   signInIfAsked(last.status, lastBody)
-  throw new ApiError((lastBody as { error?: string } | null)?.error || `HTTP ${last.status}`, last.status, (lastBody as { reason?: string } | null)?.reason)
+  if (!write && isConfirm) noteRefusedRead(last.status, lastBody)
+  const reason = (lastBody as { reason?: string } | null)?.reason
+  // Never the daemon's raw "confirm it is you: …" on a page: the plain line, which ErrorBox shows with a button that opens the sheet.
+  const text = reason === 'confirm-it-is-you' ? CONFIRM_READ_TEXT : (lastBody as { error?: string } | null)?.error || `HTTP ${last.status}`
+  throw new ApiError(text, last.status, reason)
 }
 
 /**

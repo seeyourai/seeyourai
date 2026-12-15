@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { finishOwnerSignIn, signInWith, watchOwnerSignIn, type OwnerRefusal } from '../src/ui/owner-signin.ts'
+import { CONFIRM_READ_TEXT, finishOwnerSignIn, resetReadAsks, signInWith, watchOwnerSignIn, type OwnerRefusal } from '../src/ui/owner-signin.ts'
 
 // As with other dashboard render tests, keep DOM types out of the server tsconfig.
 const ui = (file: string) => import(`../src/ui/${file}`)
@@ -71,8 +71,9 @@ for (const { path, read, data } of reads) {
   })
 }
 
-test('a background poll or a device-off refusal leaves the sign-in sheet closed', async () => {
+test('a background read refused with confirm-it-is-you never opens the sheet and says so plainly; a read the person asked for (confirmFresh) does; device-off never opens it', async () => {
   const fetchBefore = globalThis.fetch
+  resetReadAsks()
   let body = freshProof
   globalThis.fetch = (async () => Response.json(body, { status: 403 })) as unknown as typeof fetch
   const shown: OwnerRefusal[] = []
@@ -83,12 +84,19 @@ test('a background poll or a device-off refusal leaves the sign-in sheet closed'
     }
   })
   try {
-    await expect(api.termSessions()).rejects.toThrow(freshProof.error)
+    // The page's own read (loading or a poll): no sheet, and the page shows the plain line, never the daemon's raw text.
+    await expect(api.termSessions()).rejects.toThrow(CONFIRM_READ_TEXT)
+    await expect(api.termSessions({ confirmFresh: () => false })).rejects.toThrow(CONFIRM_READ_TEXT)
+    expect(shown.length).toBe(0)
+    // A read the person asked for (opening Terminal) does open it (closed here).
+    await expect(api.termAccess({ confirmFresh: () => true })).rejects.toThrow(CONFIRM_READ_TEXT)
+    expect(shown.map(r => r.reason)).toEqual(['confirm-it-is-you'])
     body = { ...freshProof, reason: 'device-off', error: 'Terminal is off for this device.' }
     await expect(api.termAccess({ confirmFresh: () => true })).rejects.toThrow(body.error)
-    expect(shown).toEqual([])
+    expect(shown.length).toBe(1)
   } finally {
     stop()
+    resetReadAsks()
     globalThis.fetch = fetchBefore
   }
 })

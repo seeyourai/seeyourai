@@ -37,6 +37,8 @@ export interface RouteCtx {
   signInHave?: Admitted['signInHave']
   /** From the computer itself (lib/access/gate): where a first PIN may be set with no sign-in. */
   atComputer?: Admitted['atComputer']
+  /** An everyday owner route from a localhost Owner session at the computer, past 5 minutes but inside the everyday window (lib/access/gate): Owner for this request, never fresh proof. */
+  everyday?: Admitted['everyday']
 }
 
 /**
@@ -129,15 +131,25 @@ export function isFullSession(ctx: RouteCtx, now: number = Date.now(), o: { held
   if (!(ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'full' || ctx.scope === 'owner'))) return false
   // A session made on localhost: its cookie goes to every localhost port, so the shell and the like want a fresh sign-in too.
   // `held`: a socket already open (fresh when it opened), asked again by the sweep: its age is not counted again.
-  return !ctx.local || o.held === true || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
+  // `everyday`: an everyday owner route (scope-policy EVERYDAY_OWNER_RULES, reads and clones only) at the computer itself.
+  return !ctx.local || o.held === true || ctx.everyday === true || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
 }
 
 /** Is this a signed-in session at Owner (the owner scope)? Full no longer means owner. */
 export function isOwnerSession(ctx: RouteCtx, now: number = Date.now()): boolean {
   if (ctx.scope === 'member' || ctx.person) return false
   if (!(ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'owner'))) return false
-  // A session made on localhost has a cookie every localhost port is sent: it is Owner only while its sign-in is fresh.
-  return !ctx.local || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
+  // A session made on localhost has a cookie every localhost port is sent: it is Owner only while its sign-in is fresh,
+  // or, on an everyday owner route at the computer itself, inside the everyday window (the gate says so: `everyday`).
+  return !ctx.local || ctx.everyday === true || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
+}
+
+/**
+ * For an everyday owner route that can also do something dangerous (start a clone on another computer, bill an API
+ * key): the Owner it lets in only by the everyday window has to confirm it is them. Null = go on.
+ */
+export function requireFreshIfEveryday(ctx: RouteCtx): Response | null {
+  return ctx.everyday === true ? confirmItIsYou(ctx) : null
 }
 
 /** The refusal for a Full-only action, as ownerSessionRefusal is for Owner: sign-in must be required. */

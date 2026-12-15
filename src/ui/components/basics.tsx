@@ -3,6 +3,7 @@
 // data when a refresh fails), and the plain lines a bot on another computer's tabs show.
 
 import type { ReactNode } from 'react'
+import { CONFIRM_READ_TEXT, confirmReadNow, hasReadToConfirm } from '../owner-signin.ts'
 
 export function Stat({ n, k, tone }: { n: ReactNode; k: string; tone?: 'ok' | 'warn' | 'err' }) {
   const color = tone === 'ok' ? 'text-ok' : tone === 'warn' ? 'text-warn' : tone === 'err' ? 'text-err' : ''
@@ -27,6 +28,15 @@ export function Section({ title, right, children }: { title: string; right?: Rea
 }
 
 export function ErrorBox({ error, title }: { error: string; /** Detail (a status code) kept for a tooltip, off the plain line. */ title?: string }) {
+  // "Confirm it's you" is never a dead end: the sheet it closed opens again from here (the page's polls then read again).
+  if (error === CONFIRM_READ_TEXT && hasReadToConfirm()) {
+    return (
+      <div className="err-box" title={title} data-testid="confirm-read">
+        {error}{' '}
+        <button type="button" className="underline" onClick={() => { void confirmReadNow() }}>Confirm it's you</button>
+      </div>
+    )
+  }
   return <div className="err-box" title={title}>{error}</div>
 }
 

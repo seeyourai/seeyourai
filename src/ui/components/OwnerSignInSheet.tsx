@@ -7,8 +7,9 @@ import { useEffect, useState } from 'react'
 import { KeyRoundIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { SetPinForm } from './SetPinForm.tsx'
-import { confirmedNote, finishOwnerSignIn, offeredMethods, pageIsLocal, passkeyNeedsSecureAddress, secureAddresses, setPinThenSignIn, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
+import { confirmedNote, finishOwnerSignIn, offeredMethods, pageIsLocal, passkeyNeedsSecureAddress, passkeyOffer, secureAddresses, setPinThenSignIn, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
 import { browserHasPasskeys, signInWithPasskey } from '../passkey-signin.ts'
+import { addPasskeyHere, defaultPasskeyName } from '../passkey-add.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -77,6 +78,26 @@ export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, bu
   )
 }
 
+/**
+ * The note after a sign-in in the sheet: "Confirmed: …", and, when there is no passkey yet and this browser can make one,
+ * the button that adds one so the next confirm is a single tap. Controlled, for tests and media scenes.
+ */
+export function ConfirmedNote({ offer, state = 'idle', onAdd, onClose }: { offer: string | null; state?: 'idle' | 'adding' | 'added' | string; onAdd?: () => void; onClose?: () => void }) {
+  return (
+    <div role="status" data-testid="owner-confirmed" className="fixed inset-x-4 bottom-4 z-50 m-0 flex flex-col items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-center text-sm">
+      <span>{confirmedNote()}</span>
+      {offer && state !== 'added' && (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button type="button" size="sm" disabled={state === 'adding'} onClick={onAdd} data-testid="owner-confirmed-add-passkey"><KeyRoundIcon aria-hidden="true" /> {offer}</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={onClose}>Not now</Button>
+        </div>
+      )}
+      {state === 'added' && <span data-testid="owner-confirmed-passkey-added">Passkey added. Next time it is one tap.</span>}
+      {state !== 'idle' && state !== 'adding' && state !== 'added' && <span role="alert" className="text-err">{state}</span>}
+    </div>
+  )
+}
+
 /** Mounted once by the app: opens the sheet when a refusal asks, and answers it. */
 export function OwnerSignInSheet() {
   const [refusal, setRefusal] = useState<OwnerRefusal | null>(null)
@@ -84,15 +105,29 @@ export function OwnerSignInSheet() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmed, setConfirmed] = useState(false)
+  const [offer, setOffer] = useState<string | null>(null)
+  const [adding, setAdding] = useState<string>('idle')
   useEffect(() => watchOwnerSignIn(r => { setRefusal(r); setMethod(null); setError(null); setBusy(false) }), [])
-  const confirm = () => { setConfirmed(true); setTimeout(() => setConfirmed(false), 6000) }
+  // With a passkey offer the note stays until it is answered; without one it goes after a few seconds.
+  const confirm = (o: string | null) => { setOffer(o); setAdding('idle'); setConfirmed(true); if (!o) setTimeout(() => setConfirmed(false), 6000) }
+  const addPasskey = async () => {
+    setAdding('adding')
+    try {
+      await addPasskeyHere(defaultPasskeyName(navigator.userAgent))
+      setAdding('added')
+      setTimeout(() => setConfirmed(false), 4000)
+    } catch (e) {
+      setAdding(e instanceof Error ? e.message : String(e))
+    }
+  }
   const submit = async (m: SignInMethod, secret: string) => {
     setBusy(true); setError(null)
+    const ask = refusal
     try {
       if (m === 'passkey') await signInWithPasskey()
       else await signInWith(m, secret)
       finishOwnerSignIn(true)
-      confirm()
+      confirm(ask ? passkeyOffer(ask, m, { passkeys: browserHasPasskeys() }, pageIsLocal(window.location.hostname)) : null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setBusy(false)
@@ -103,7 +138,7 @@ export function OwnerSignInSheet() {
     try {
       await setPinThenSignIn(pin, p => api.setPin(p))
       finishOwnerSignIn(true)
-      confirm()
+      confirm(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setBusy(false)
@@ -111,7 +146,7 @@ export function OwnerSignInSheet() {
   }
   return (
     <>
-    {confirmed && <p role="status" data-testid="owner-confirmed" className="fixed inset-x-4 bottom-4 z-50 m-0 rounded-md border border-border bg-card px-3 py-2 text-center text-sm">{confirmedNote()}</p>}
+    {confirmed && <ConfirmedNote offer={offer} state={adding} onAdd={() => { void addPasskey() }} onClose={() => setConfirmed(false)} />}
     <Sheet open={refusal !== null} onOpenChange={o => { if (!o) finishOwnerSignIn(false) }}>
       <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-xl" data-testid="owner-signin-sheet">
         <SheetHeader>

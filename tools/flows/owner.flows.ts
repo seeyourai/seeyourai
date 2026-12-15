@@ -12,7 +12,7 @@ import type { Page } from 'playwright-core'
 import { updateAuth } from '../../src/lib/access/auth-store.ts'
 import { ageSessions, PIN, setPin, until } from './kit.ts'
 import { flow, todo, type Journey } from './flow.ts'
-import { FRESH_PROOF_MS } from '../../src/lib/access/scope-policy.ts'
+import { LOCAL_EVERYDAY_MS } from '../../src/lib/access/scope-policy.ts'
 
 const SHEET_SECRET = '[data-testid="owner-signin-secret"]'
 const settle = async (p: Page) => { await p.waitForLoadState('networkidle'); await p.waitForTimeout(400) }
@@ -76,11 +76,11 @@ todo('a. new install, SYA-410: after signing in at localhost the owner can add t
 
 // ---------------------------------------------------------------- b. step-up: "confirm it is you"
 
-flow('b. step-up: past 5 minutes, the computer itself still starts an agent, and "It\'s me" unlocks the rest in place', async j => {
+flow('b. step-up: past the everyday window (12 hours in Locked), the computer itself still starts an agent, and "It\'s me" unlocks the rest in place', async j => {
   await setPin(j.inst.home)
   const { page } = await j.open()
   await signInWithPin(page, j.inst.local(), '/bot/helperbot')
-  await ageSessions(j.inst.home, FRESH_PROOF_MS + 1000)
+  await ageSessions(j.inst.home, LOCAL_EVERYDAY_MS + 1000)
   await page.reload()
   // At the computer itself an old sign-in keeps everything but Terminal-level and Owner: no sheet to start an agent.
   await page.getByRole('button', { name: 'Start helperbot' }).click()
@@ -91,7 +91,7 @@ flow('b. step-up: past 5 minutes, the computer itself still starts an agent, and
   await page.locator('[data-testid="access-unlock"]').click()
   await page.locator(SHEET_SECRET).waitFor({ state: 'visible', timeout: 10_000 })
   await confirmInSheet(page)
-  await expect(page.locator('[data-testid="owner-confirmed"]').innerText()).resolves.toBe('Confirmed: Owner actions open for 5 minutes')
+  await expect(page.locator('[data-testid="owner-confirmed"] > span').first().innerText()).resolves.toBe('Confirmed: Owner actions open for 5 minutes')
   await until(async () => page.locator('[data-testid="access-unlock"]').isVisible(), false)
   await expect(page.locator('[data-testid="account-line"]').innerText()).resolves.toBe('Owner')
   await expect(page.locator('[data-testid="access-signout"]').isVisible()).resolves.toBe(true)
@@ -101,8 +101,10 @@ flow('b. step-up: a wrong PIN says so and keeps the sheet open', async j => {
   await setPin(j.inst.home)
   const { page } = await j.open()
   await signInWithPin(page, j.inst.local(), '/bot/helperbot')
-  await ageSessions(j.inst.home, FRESH_PROOF_MS + 1000)
+  await ageSessions(j.inst.home, LOCAL_EVERYDAY_MS + 1000)
   await page.reload()
+  // Nothing on the page opens the sheet by itself; the owner's own tap on a guarded action does (Unlock in the account menu).
+  await expect(page.locator(SHEET_SECRET).isVisible()).resolves.toBe(false)
   await openAccount(page)
   await page.locator('[data-testid="access-unlock"]').click()
   await page.locator(SHEET_SECRET).fill('000000')
@@ -115,7 +117,7 @@ todo('b. step-up, SYA-409: past 5 minutes, opening an agent\'s Terminal offers t
   await setPin(j.inst.home)
   const { page } = await j.open()
   await signInWithPin(page, j.inst.local(), '/')
-  await ageSessions(j.inst.home, FRESH_PROOF_MS + 1000)
+  await ageSessions(j.inst.home, LOCAL_EVERYDAY_MS + 1000)
   await page.goto(`${j.inst.local()}/terminal?bot=helperbot`)
   await settle(page)
   // Today: the page says "confirm it is you" and nothing on it can.
@@ -128,7 +130,7 @@ todo('b. step-up, SYA-411 row 9: past 5 minutes, the Sign-in & devices page offe
   await setPin(j.inst.home)
   const { page } = await j.open()
   await signInWithPin(page, j.inst.local(), '/')
-  await ageSessions(j.inst.home, FRESH_PROOF_MS + 1000)
+  await ageSessions(j.inst.home, LOCAL_EVERYDAY_MS + 1000)
   await page.goto(`${j.inst.local()}/access`)
   await settle(page)
   // Today: "confirm it is you" as text in each box, and no sheet (the sheet only answers a refused tap, not a refused page).

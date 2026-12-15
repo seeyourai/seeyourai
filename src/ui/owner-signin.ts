@@ -4,7 +4,7 @@
 // This file is the logic with no DOM, so tests can run it; the sheet is components/OwnerSignInSheet.tsx.
 
 import { signInText, type SignInMethod } from '../lib/access/sign-in-text.ts'
-import { FRESH_PROOF_MS } from '../lib/access/scope-policy.ts'
+import { FRESH_PROOF_MS, LOCAL_EVERYDAY_MS } from '../lib/access/scope-policy.ts'
 import { ACCESS_CHANGED } from './access-state.ts'
 
 export type { SignInMethod }
@@ -81,6 +81,25 @@ export function secureAddresses(loc: { protocol: string; hostname: string; port:
 export function confirmedNote(ms: number = FRESH_PROOF_MS): string {
   const mins = Math.round(ms / 60000)
   return `Confirmed: Owner actions open for ${mins} ${mins === 1 ? 'minute' : 'minutes'}`
+}
+
+/** The Access page's one line on being asked again ("Confirm it's you"), for the profile in force. From the real windows, never typed numbers. */
+export function reaskLine(profile: 'locked' | 'home', everydayMs: number = LOCAL_EVERYDAY_MS, freshMs: number = FRESH_PROOF_MS): string {
+  const hours = Math.round(everydayMs / 3_600_000)
+  const mins = Math.round(freshMs / 60_000)
+  const strict = `changing who gets in, Terminal or permission checks always asks for a sign-in under ${mins} minutes old`
+  return profile === 'locked'
+    ? `Asked again: in this computer's browser, everyday things (clones, settings) for ${hours} hours after you sign in; ${strict}. A passkey makes that one tap.`
+    : `Asked again: in this computer's browser, never for everyday things; ${strict}.`
+}
+
+/**
+ * After signing in with a PIN or password, on a computer with no passkey yet, where this browser can make one: the
+ * offer that makes the next "Confirm it's you" one tap. Null when there is a passkey already, or none can be made here.
+ */
+export function passkeyOffer(r: OwnerRefusal, used: SignInMethod, browser: { passkeys: boolean }, thisMac: boolean): string | null {
+  if (used === 'passkey' || r.setUp.passkeys > 0 || !browser.passkeys) return null
+  return thisMac ? 'Add a passkey so this is one Touch ID tap next time' : 'Add a passkey so this is one tap next time'
 }
 
 /**
@@ -176,10 +195,39 @@ export function askOwnerSignIn(refusal: OwnerRefusal): Promise<boolean> {
   return done
 }
 
+/** What a page reading something says when it was asked to confirm and the sheet was closed: never the daemon's raw text. ErrorBox shows a button with it. */
+export const CONFIRM_READ_TEXT = "Confirm it's you to do this: sign in again."
+/** The action a refused read rides the sheet under when the person taps the button beside CONFIRM_READ_TEXT. */
+export const READ_ACTION = 'see this page'
+let lastRead: OwnerRefusal | null = null
+
+/**
+ * A read refused with "confirm it is you" (a page loading, a poll) never opens the sheet by itself: only the owner's own
+ * tap does. It is remembered here so the page's "Confirm it's you" button (confirmReadNow) can open it for that read.
+ */
+export function noteRefusedRead(status: number, body: unknown, action: string = READ_ACTION): void {
+  const r = ownerRefusalOf(status, body, action)
+  if (r) lastRead = r
+}
+
+/** The button beside CONFIRM_READ_TEXT: open the sheet for the last refused read now. True once signed in. */
+export function confirmReadNow(): Promise<boolean> {
+  return lastRead ? askOwnerSignIn(lastRead) : Promise.resolve(false)
+}
+
+/** Is there a refused read the button beside CONFIRM_READ_TEXT can open the sheet for? */
+export const hasReadToConfirm = (): boolean => lastRead !== null
+
+/** For tests: forget the last refused read. */
+export function resetReadAsks(): void {
+  lastRead = null
+}
+
 /** The sheet's answer: signed in (true) or closed (false). */
 export function finishOwnerSignIn(ok: boolean): void {
   const c = current
   current = null
+  if (ok) resetReadAsks()
   publish()
   c?.resolve(ok)
   // What this browser may do changed: the menu and every other reader of /api/access ask again, no reload.
