@@ -42,8 +42,19 @@ never change.
 
 ## A command alias
 
-`command` in `brand.json` is read but not installed yet: a later change adds the alias together with its removal by `seeyourai uninstall`.
+`command` in `brand.json` makes `install.sh` link that name next to `seeyourai`, to it (with
+`SEEYOURAI_BRAND` set to the pack, as above). `seeyourai` always stays, and a real file or folder of that
+name is never replaced. `seeyourai uninstall` removes the link too.
 
 ## Android
 
-The Android app does not read the brand pack yet; a later change adds its name and launcher icon.
+The app's name and launcher icon come from a pack when the app is built:
+
+```
+cd apps/android && ./gradlew :androidApp:assembleDebug -PbrandDir=/absolute/path/to/my-brand
+```
+
+`-PbrandDir` defaults to the repo's `brand/seeyourai`. `name` becomes the app name and the two `accent`
+colours the launcher background. The foreground is the built-in eye unless the pack has
+`android/ic_launcher_foreground.xml` (a 108dp adaptive-icon vector). The application id and package
+names never change.

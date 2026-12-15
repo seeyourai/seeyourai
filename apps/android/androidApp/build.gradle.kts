@@ -4,6 +4,83 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+// The app's name and launcher icon come from a brand pack (docs/BRAND.md) at build time:
+//   ./gradlew :androidApp:assembleDebug -PbrandDir=/absolute/path/to/pack
+// The default is the repo's brand/seeyourai. The pack's brand.json gives the name and the two accent
+// colours (the launcher background); android/ic_launcher_foreground.xml in the pack replaces the
+// foreground, else brand-default/ic_launcher_foreground.xml is used. The applicationId never changes.
+val brandDir: File = (findProperty("brandDir") as String?)?.takeIf { it.isNotBlank() }?.let { File(it) }
+    ?: rootProject.file("../../brand/seeyourai")
+
+abstract class GenerateBrandRes : DefaultTask() {
+    @get:InputFile abstract val brandJson: RegularFileProperty
+    @get:InputFile abstract val defaultForeground: RegularFileProperty
+    @get:Optional @get:InputFile abstract val packForeground: RegularFileProperty
+    @get:OutputDirectory abstract val outDir: DirectoryProperty
+
+    private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("'", "\\'").replace("\"", "\\\"").replace("@", "\\@").replace("?", "\\?")
+
+    private fun hex(v: Any?, fallback: String): String {
+        val s = (v as? String)?.trim() ?: return fallback
+        return if (Regex("^#[0-9a-fA-F]{6}$").matches(s)) "#FF" + s.substring(1).uppercase() else fallback
+    }
+
+    @TaskAction
+    fun generate() {
+        @Suppress("UNCHECKED_CAST")
+        val json = groovy.json.JsonSlurper().parse(brandJson.get().asFile) as Map<String, Any?>
+        val name = (json["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "See Your AI"
+        @Suppress("UNCHECKED_CAST")
+        val accent = json["accent"] as? Map<String, Any?> ?: emptyMap()
+        val from = hex(accent["from"], "#FFF97316")
+        val to = hex(accent["to"], "#FFEC4899")
+        val res = outDir.get().asFile
+        res.deleteRecursively()
+        File(res, "values").mkdirs()
+        File(res, "drawable").mkdirs()
+        File(res, "values/brand.xml").writeText("<resources>\n    <string name=\"app_name\">${esc(name)}</string>\n</resources>\n")
+        File(res, "drawable/ic_launcher_background.xml").writeText("""<?xml version="1.0" encoding="utf-8"?>
+<!-- The brand pack's gradient tile, full bleed (the launcher masks it). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108">
+                <item android:offset="0" android:color="$from" />
+                <item android:offset="1" android:color="$to" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
+""")
+        val fg = if (packForeground.isPresent) packForeground.get().asFile else defaultForeground.get().asFile
+        fg.copyTo(File(res, "drawable/ic_launcher_foreground.xml"), overwrite = true)
+    }
+}
+
+val generateBrandRes = tasks.register<GenerateBrandRes>("generateBrandRes") {
+    brandJson.set(File(brandDir, "brand.json"))
+    defaultForeground.set(layout.projectDirectory.file("brand-default/ic_launcher_foreground.xml"))
+    File(brandDir, "android/ic_launcher_foreground.xml").takeIf { it.isFile }?.let { packForeground.set(it) }
+    outDir.set(layout.buildDirectory.dir("generated/brand/res"))
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.res?.addGeneratedSourceDirectory(generateBrandRes, GenerateBrandRes::outDir)
+    }
+}
+
 android {
     namespace = "com.seeyourai.app"
     compileSdk {

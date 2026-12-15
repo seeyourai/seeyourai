@@ -397,6 +397,48 @@ describe('--dry-run, and asking', () => {
   })
 })
 
+describe("a brand pack's command alias", () => {
+  test('uninstall removes the link to seeyourai next to it, and leaves other files and links alone', async () => {
+    released()
+    symlinkSync('seeyourai', join(sya, 'bin', 'examplebrand'))
+    symlinkSync('/usr/bin/true', join(sya, 'bin', 'other-link'))
+    put(join(sya, 'bin', 'real-file'), '#!/bin/sh\n', 0o755)
+    const r = await run({})
+    expect(r.out).toContain("the 'examplebrand' command: a link to seeyourai")
+    expect(r.code).toBe(0)
+    expect(existsSync(join(sya, 'bin', 'seeyourai'))).toBe(false)
+    expect(lstatSync(join(sya, 'bin', 'examplebrand'), { throwIfNoEntry: false })).toBeUndefined()
+    expect(lstatSync(join(sya, 'bin', 'other-link'), { throwIfNoEntry: false })).toBeDefined()
+    expect(existsSync(join(sya, 'bin', 'real-file'))).toBe(true)
+  })
+
+  test('install.sh never replaces a real file of that name, and adds nothing for the default pack', () => {
+    const root = join(dir, 'checkout')
+    const stubs = join(dir, 'stubs')
+    for (const d of [stubs, join(root, 'bin'), join(root, 'src')]) mkdirSync(d, { recursive: true })
+    cpSync(join(REPO, 'install.sh'), join(root, 'install.sh'))
+    cpSync(join(REPO, 'src', 'templates'), join(root, 'src', 'templates'), { recursive: true })
+    writeFileSync(join(root, 'src', 'cli.ts'), '')
+    writeFileSync(join(root, 'VERSION'), '0.0.0\n')
+    writeFileSync(join(root, 'bin', 'seeyourai'), '#!/bin/bash\n', { mode: 0o755 })
+    for (const t of ['bun', 'tmux', 'claude', 'git']) (writeFileSync(join(stubs, t), '#!/bin/bash\n:\n'), chmodSync(join(stubs, t), 0o755))
+    const install = (brand: string) =>
+      Bun.spawnSync(['/bin/bash', join(root, 'install.sh')], {
+        cwd: root,
+        env: { HOME: user, SHELL: '/bin/zsh', PATH: `${stubs}:/usr/bin:/bin:/usr/sbin:/sbin`, SEEYOURAI_TOOL_DIRS: '', SEEYOURAI_NO_LOAD: '1', SEEYOURAI_BRAND: brand, ...env() },
+      })
+    const bin = join(sya, 'bin')
+    mkdirSync(bin, { recursive: true })
+    put(join(bin, 'examplebrand'), 'mine\n')
+    expect(install(join(REPO, 'tests', 'fixtures', 'brand', 'examplebrand')).exitCode).toBe(0)
+    expect(readFileSync(join(bin, 'examplebrand'), 'utf8')).toBe('mine\n')
+    expect(readdirSync(bin).sort()).toEqual(['examplebrand', 'seeyourai'])
+    rmSync(join(bin, 'examplebrand'))
+    expect(install(join(REPO, 'brand', 'seeyourai')).exitCode).toBe(0)
+    expect(readdirSync(bin)).toEqual(['seeyourai'])
+  })
+})
+
 describe('when a step fails', () => {
   test('it is named, the steps after it that take away seeyourai are skipped, and the exit is 1', async () => {
     released()
@@ -544,8 +586,8 @@ describe('the exact inverse of install.sh', () => {
 
   test('everything install.sh writes is listed in INSTALLED, and so has its step here', () => {
     for (const i of INSTALLED) expect(sh).toContain(i.installSh)
-    const writes = sh.split('\n').filter(l => /(mv -f|ln -sf) .*"\$BINDIR\/seeyourai"|^\s*write_service |seeyourai" (daemon start|install-cron)|>> "\$rc"/.test(l))
-    expect(writes.length).toBeGreaterThanOrEqual(7)
+    const writes = sh.split('\n').filter(l => /(mv -f|ln -sf) .*"\$BINDIR\/seeyourai"|^\s*write_service |seeyourai" (daemon start|install-cron)|>> "\$rc"|ln -sfn .*"\$BINDIR\/\$ALIAS"/.test(l))
+    expect(writes.length).toBeGreaterThanOrEqual(8)
     for (const l of writes) expect(INSTALLED.some(i => l.includes(i.installSh))).toBe(true)
     expect(sh).toContain(`printf '\\n${PATH_MARKER}\\nexport PATH="%s:$PATH"\\n'`)
   })
@@ -572,9 +614,11 @@ describe('the exact inverse of install.sh', () => {
 
       const r = Bun.spawnSync(['/bin/bash', join(root, 'install.sh'), '--with-daemon'], {
         cwd: root,
-        env: { HOME: user, SHELL: '/bin/zsh', PATH: `${stubs}:/usr/bin:/bin:/usr/sbin:/sbin`, SEEYOURAI_TOOL_DIRS: '', SEEYOURAI_NO_LOAD: '1', ...env() },
+        env: { HOME: user, SHELL: '/bin/zsh', PATH: `${stubs}:/usr/bin:/bin:/usr/sbin:/sbin`, SEEYOURAI_TOOL_DIRS: '', SEEYOURAI_NO_LOAD: '1', SEEYOURAI_BRAND: join(REPO, 'tests', 'fixtures', 'brand', 'examplebrand'), ...env() },
       })
       expect(r.exitCode).toBe(0)
+      // The pack's `command` is linked next to seeyourai, to it.
+      expect(readlinkSync(join(sya, 'bin', 'examplebrand'))).toBe('seeyourai')
       // install.sh runs `seeyourai install-cron` for the tick; here it is run as that does.
       const platform = os === 'Darwin' ? 'darwin' : 'linux'
       await registerTick(join(sya, 'bin', 'seeyourai'), { platform, env: { ...env(), SEEYOURAI_NO_LOAD: '1' }, home: user, path: '/usr/bin:/bin', exec: trimmed, uid: 501 })

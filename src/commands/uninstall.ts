@@ -21,7 +21,7 @@
 // Only paths found here are removed (INSTALLED says where install.sh puts each), checked again at
 // the moment of removal, and a link is removed as the link: nothing is followed out of them.
 
-import { lstatSync, readdirSync, statSync, type Stats } from 'node:fs'
+import { lstatSync, readdirSync, readlinkSync, statSync, type Stats } from 'node:fs'
 import { readFile, rename, rm, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { readDeclared, botsDirOf, sessionOf } from '../lib/bot/bot-roster.ts'
@@ -37,10 +37,10 @@ import { cronTickBlock, TICK_LABEL, tickAgentPath, withoutCronBlock } from './re
 import { isShortcut, notedShortcut } from './bot-shortcut.ts'
 
 /** What one step removes. */
-export type Kind = 'tick' | 'bot' | 'dashboard-service' | 'background-dashboard' | 'shortcut' | 'binary' | 'path-line' | 'runtime' | 'purge' | 'home'
+export type Kind = 'tick' | 'bot' | 'dashboard-service' | 'background-dashboard' | 'shortcut' | 'binary' | 'alias' | 'path-line' | 'runtime' | 'purge' | 'home'
 
 /** The steps that take away what running uninstall again needs: skipped once a step has failed. */
-const RETRY_NEEDS: ReadonlySet<Kind> = new Set(['shortcut', 'binary', 'path-line', 'runtime', 'purge', 'home'])
+const RETRY_NEEDS: ReadonlySet<Kind> = new Set(['shortcut', 'binary', 'alias', 'path-line', 'runtime', 'purge', 'home'])
 
 /**
  * The folders of <home> that --purge never enters or removes, whole: what is in them is a bot's,
@@ -71,6 +71,7 @@ export const INSTALLED: readonly { what: string; installSh: string; removedBy: K
   { what: 'the release binary', installSh: 'mv -f "$DOWNLOADED" "$BINDIR/seeyourai"', removedBy: 'binary' },
   { what: 'a link to a binary built in a checkout', installSh: 'ln -sf "$OUT" "$BINDIR/seeyourai"', removedBy: 'binary' },
   { what: "a link to a checkout's launcher", installSh: 'ln -sf "$ROOT/bin/seeyourai" "$BINDIR/seeyourai"', removedBy: 'binary' },
+  { what: "the brand pack's command alias: a link next to seeyourai, to it", installSh: 'ln -sfn seeyourai "$BINDIR/$ALIAS"', removedBy: 'alias' },
   { what: 'the PATH line in a shell startup file', installSh: PATH_MARKER, removedBy: 'path-line' },
   { what: 'the dashboard LaunchAgent', installSh: '"$dir/ai.seeyour.daemon.plist" plist', removedBy: 'dashboard-service' },
   { what: 'the dashboard systemd --user unit', installSh: '"$dir/seeyourai-daemon.service" unit', removedBy: 'dashboard-service' },
@@ -84,6 +85,8 @@ export type Exec = (cmd: string[], o?: { stdin?: string }) => Promise<ExecResult
 export interface UninstallFs {
   lstat(p: string): Stats | null
   readdir(p: string): string[]
+  /** Where a link points (as written), or null when it is not a link. */
+  readlink(p: string): string | null
   readFile(p: string): Promise<string | null>
   /** Its text replaced, in one rename, with its mode kept. */
   replaceFile(p: string, text: string): Promise<void>
@@ -97,6 +100,13 @@ export interface UninstallFs {
 export const realFs: UninstallFs = {
   lstat: p => lstatSync(p, { throwIfNoEntry: false }) ?? null,
   readdir: p => readdirSync(p).sort(),
+  readlink: p => {
+    try {
+      return readlinkSync(p)
+    } catch {
+      return null
+    }
+  },
   readFile: p => readFile(p, 'utf8').catch(() => null),
   replaceFile: async (p, text) => {
     const tmp = `${p}.seeyourai-uninstall.${process.pid}`
@@ -287,6 +297,16 @@ export async function planUninstall(o: { purge: boolean }, d: UninstallDeps): Pr
     else if (st.isSymbolicLink()) removal('binary', p, `${p} (the seeyourai command: a link; what it points to stays)`)
     else if (st.isFile()) removal('binary', p, `${p} (the seeyourai command)`)
     else plan.notes.push(`${p} is not a file, so it stays.`)
+  }
+
+  // The alias install.sh links next to the command for a brand pack's `command`: a link whose
+  // target is exactly `seeyourai`, in a folder install put the command in. Anything else stays.
+  for (const dir of bindirs) {
+    for (const e of entries(dir, d.fs)) {
+      const p = join(dir, e)
+      if (e === 'seeyourai' || !d.fs.lstat(p)?.isSymbolicLink() || d.fs.readlink(p) !== 'seeyourai') continue
+      removal('alias', p, `${p} (the '${e}' command: a link to seeyourai, the brand's alias)`)
+    }
   }
 
   for (const f of RC_FILES) {
