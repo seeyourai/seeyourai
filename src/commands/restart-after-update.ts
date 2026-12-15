@@ -45,7 +45,7 @@ export async function askRunningAgents(home: string, botsDir: string, bots: stri
           throw e
         }
         return true
-      }, { noShell: launchHasNoShell(f.env.BOT_CMD ?? '') })
+      }, { noShell: launchHasNoShell(f.env.BOT_CMD ?? '', f.env) })
       if (ok) asked.push(name)
       else failed.push(`${name} (recorded, but the mail was not delivered: ${mailWhy ?? 'unknown'}; restarted when idle in 2 hours)`)
     } catch (e) {

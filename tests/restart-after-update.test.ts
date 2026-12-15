@@ -127,6 +127,24 @@ describe('tick wiring', () => {
     expect(launchHasNoShell('other-tool --tools Read')).toBe(false)
   })
 
+  test('launch: a locked-down agent has no shell unless a --tools list gives it Bash', () => {
+    expect(launchHasNoShell('claude --restricted --settings /x/s.json')).toBe(true) // no --tools list at all
+    expect(launchHasNoShell('/opt/bin/claude --restricted --allowedTools Read')).toBe(true)
+    expect(launchHasNoShell('claude --dangerously-skip-permissions', { PROVISIONED_PROFILE: 'restricted' })).toBe(true)
+    expect(launchHasNoShell('', { PROVISIONED: '1' })).toBe(true)
+    expect(launchHasNoShell('claude --restricted --tools Read,Bash')).toBe(false)
+    expect(launchHasNoShell('claude --dangerously-skip-permissions', { PROVISIONED: '0' })).toBe(false)
+  })
+
+  test('a locked-down agent without a --tools list is not asked for a command and is restarted when idle', async () => {
+    const d = dir()
+    const sent: string[] = []
+    await askToRestart(d, 'v1', 0, async m => { sent.push(m); return true }, { noShell: launchHasNoShell('claude --restricted', {}) })
+    expect(sent[0]).not.toContain('ready-to-restart')
+    expect(sent[0]).toContain('restarted')
+    expect(decideRestart((await readPending(d))!, IDLE, 60_000)).toBe('restart')
+  })
+
   test('no shell: ask has no command; idle restarts at once; busy or in use does not; 2 hour limit holds', async () => {
     const d = dir()
     const sent: string[] = []
