@@ -282,6 +282,16 @@ describe('talk SDK: push-to-talk end to end', () => {
     expect(r.speech.said).toHaveLength(0)
   })
 
+  test('a reply carries the message it answers to the transport (the Talk page\'s Reply)', async () => {
+    const r = make('owner')
+    await r.sdk.chat.send('yes, that one', { quiet: true, replyTo: 'out-7' })
+    await r.sdk.chat.attach([{ name: 'a.png' }], 'and this', { quiet: true, replyTo: 'out-8' })
+    await r.sdk.chat.send('a plain one', { quiet: true })
+    expect(r.tr.sends.map(s => s.replyTo)).toEqual(['out-7', undefined])
+    expect(r.tr.sends[1]).not.toHaveProperty('replyTo')
+    expect(r.tr.attaches.map(a => a.replyTo)).toEqual(['out-8'])
+  })
+
   test('voice.set with sample says "Hi! This is <voice>." in the new voice', async () => {
     const r = make('owner')
     await r.sdk.voice.set({ voice: 'kokoro:af_bella' }, { sample: true })
