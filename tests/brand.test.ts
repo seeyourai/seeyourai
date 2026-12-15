@@ -1,0 +1,78 @@
+// The brand pack: See Your AI by default, another pack (invented fixture) when SEEYOURAI_BRAND names one.
+import { afterEach, describe, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
+
+
+import { join } from 'node:path'
+import { staticRoutes, buildManifest } from '../src/commands/static-routes.ts'
+import { loginPage } from '../src/commands/login-page.ts'
+import { brandCss, brandSync, defaultBrand, getBrand, parseBrand } from '../src/lib/core/brand.ts'
+import { DEFAULT_UI_BRAND, parseBrandMeta } from '../src/ui/brand.ts'
+import { BRAND_META } from '../src/lib/core/brand-meta.ts'
+
+const PACK = join(import.meta.dir, 'fixtures', 'brand', 'examplebrand')
+const prev = process.env.SEEYOURAI_BRAND
+afterEach(() => { if (prev === undefined) delete process.env.SEEYOURAI_BRAND; else process.env.SEEYOURAI_BRAND = prev })
+
+async function page(path: string): Promise<{ html: string; res: Response }> {
+  const url = new URL(`http://demo-host.example.test${path}`)
+  const res = (await staticRoutes(new Request(url.href), url, {}, { hasSession: async () => false }))!
+  return { html: await res.clone().text(), res }
+}
+
+describe('default pack', () => {
+  test('the built-in pack is See Your AI and the fallback matches its files', async () => {
+    delete process.env.SEEYOURAI_BRAND
+    const b = await getBrand()
+    expect(b.name).toBe('See Your AI')
+    expect(b.command).toBe('seeyourai')
+    const { iconSvg, ...rest } = b
+    const { iconSvg: _i, ...fb } = brandSync()
+    expect(rest).toEqual(fb)
+    expect(iconSvg).toContain('linearGradient')
+  })
+  test('the page, favicon and manifest say See Your AI, with no colour override', async () => {
+    delete process.env.SEEYOURAI_BRAND
+    const { html } = await page('/')
+    expect(html).toContain('<title>See Your AI</title>')
+    expect(html).toContain('<link rel="icon" href="/icon.svg">')
+    expect(html).not.toContain(':root,.dark{--accent-from')
+    expect(JSON.parse(buildManifest([], 'demo-host')).name).toBe('See Your AI · demo-host')
+    expect(await (await page('/icon.svg')).html).toContain('#F97316')
+    expect(loginPage()).toContain('<title>See Your AI — sign in</title>')
+  })
+  test('the browser side falls back to See Your AI', () => {
+    expect(parseBrandMeta(null)).toEqual(DEFAULT_UI_BRAND)
+    expect(parseBrandMeta('not json')).toEqual(DEFAULT_UI_BRAND)
+  })
+})
+
+describe('examplebrand pack', () => {
+  test('title, favicon, icon, manifest, colours and the browser meta come from it', async () => {
+    process.env.SEEYOURAI_BRAND = PACK
+    const { html } = await page('/')
+    expect(html).toContain('<title>Example Brand</title>')
+    expect(html).toContain('<link rel="icon" href="/icon.svg">')
+    expect(html).toContain(':root,.dark{--accent-from:#2563eb')
+    const meta = html.match(new RegExp(`<meta name="${BRAND_META}" content="([^"]*)"`))![1]!.replace(/&#34;/g, '"')
+    expect(parseBrandMeta(meta).name).toBe('Example Brand')
+    expect((await page('/icon.svg')).html).toContain('#2563eb')
+    const m = JSON.parse(buildManifest([], 'demo-host', await getBrand()))
+    expect(m.name).toBe('Example Brand · demo-host')
+    expect(m.short_name).toBe('demo-host · Example')
+    expect(loginPage({ brandName: 'Example Brand' })).toContain('<title>Example Brand — sign in</title>')
+  })
+  test('help leads with the brand name and the command', () => {
+    const out = execFileSync('bun', ['src/cli.ts', '--help'], { cwd: join(import.meta.dir, '..'), env: { ...process.env, SEEYOURAI_BRAND: PACK }, encoding: 'utf8' })
+    expect(out.split('\n')[0]).toStartWith('Example Brand (seeyourai) — manage')
+    expect(brandSync({ SEEYOURAI_BRAND: PACK }).command).toBe('examplebrand')
+  })
+  test('a missing or broken pack is the built-in one; colours and commands are validated', async () => {
+    expect((await getBrand({ SEEYOURAI_BRAND: '/nonexistent/pack' })).name).toBe('See Your AI')
+    const b = parseBrand('{"name":"X","command":"bad name!","accent":{"from":"red"}}', '', await defaultBrand())
+    expect(b.command).toBe('seeyourai')
+    expect(b.accent.from).toBe('#f97316')
+    expect(brandCss(await defaultBrand(), await defaultBrand())).toBe('')
+  })
+})
+

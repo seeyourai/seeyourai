@@ -1,0 +1,9 @@
+{
+  "id": "examplebrand",
+  "name": "Example Brand",
+  "shortName": "Example",
+  "tagline": "your helpers",
+  "command": "examplebrand",
+  "accent": { "from": "#2563eb", "to": "#14b8a6" },
+  "primary": { "dark": "#3b82f6", "light": "#1d4ed8" }
+}

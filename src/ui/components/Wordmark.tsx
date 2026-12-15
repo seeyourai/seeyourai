@@ -3,18 +3,25 @@
 // the bot list.
 
 import { Link } from './bot-parts.tsx'
+import { brand, DEFAULT_UI_BRAND } from '../brand.ts'
 
 export function Wordmark({ className }: { className?: string }) {
+  const b = brand()
   return (
-    <Link className={`wordmark${className ? ` ${className}` : ''}`} to="/" aria-label="See Your AI, Home">
+    <Link className={`wordmark${className ? ` ${className}` : ''}`} to="/" aria-label={`${b.name}, Home`}>
+      {b.id !== DEFAULT_UI_BRAND.id ? (
+        // Another pack: its own icon.svg (served at /icon.svg) is the whole tile.
+        <span className="mark" style={{ background: 'none' }}><img src="/icon.svg" alt="" width={22} height={22} style={{ borderRadius: 7 }} /></span>
+      ) : (
       <span className="mark">
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <path d="M1.5 12S5 5 12 5s10.5 7 10.5 7-3.5 7-10.5 7S1.5 12 1.5 12Z" />
           <circle cx="12" cy="12" r="3.2" />
         </svg>
       </span>
-      <span className="name">See Your AI</span>
-      <span className="sub">your agents</span>
+      )}
+      <span className="name">{b.name}</span>
+      {b.tagline && <span className="sub">{b.tagline}</span>}
     </Link>
   )
 }

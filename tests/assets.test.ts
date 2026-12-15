@@ -55,7 +55,7 @@ describe('from a checkout', () => {
       for (const m of readFileSync(join(src, f), 'utf8').matchAll(/assets\(\)\.(?:path|read|has)\('([^'$`]+)'\)/g)) read.add(m[1]!)
     }
     read.add(TALK_SDK_CSS) // through a constant
-    for (const ui of ['styles.css', 'sw.js', 'icon.svg']) read.add(`src/ui/${ui}`) // static-routes' uiFile
+    for (const ui of ['styles.css', 'sw.js']) read.add(`src/ui/${ui}`) // static-routes' uiFile
     expect(read.size).toBeGreaterThanOrEqual(5)
     for (const rel of read) expect(EMBEDDED_PATHS.some(p => rel === p || rel.startsWith(`${p}/`))).toBe(true)
   })

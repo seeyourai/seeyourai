@@ -25,7 +25,8 @@ function qrScript(): string {
   return qrJsCache
 }
 
-export function loginPage(opts: { ownerName?: string | null } = {}): string {
+export function loginPage(opts: { ownerName?: string | null; brandName?: string } = {}): string {
+  const brandName = esc(opts.brandName ?? 'See Your AI')
   const owner = opts.ownerName ? esc(opts.ownerName) : null
   const askLabel = owner ? `Ask ${owner} for access` : 'Ask the owner for access'
   // For the script: a JSON string literal, with < escaped so it can never close the tag.
@@ -35,7 +36,7 @@ export function loginPage(opts: { ownerName?: string | null } = {}): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>See Your AI — sign in</title>
+<title>${brandName} — sign in</title>
 <link rel="icon" href="/icon.svg">
 <style>
   :root { color-scheme: dark; }
@@ -101,7 +102,7 @@ export function loginPage(opts: { ownerName?: string | null } = {}): string {
     <ellipse cx="32" cy="32" rx="19" ry="12" fill="none" stroke="#fff" stroke-width="3.5"/>
     <circle cx="32" cy="32" r="5.5" fill="#fff"/>
   </svg>
-  <h1>See Your AI</h1>
+  <h1>${brandName}</h1>
   <p class="sub" id="sub">Checking…</p>
 
   <div class="panels">

@@ -57,13 +57,13 @@ export function agentRow(a: AgentUsage, now = Date.now()): AgentRow {
 export const agentRows = (i: ComputerInsights, now = Date.now()): AgentRow[] => i.usage.agents.map(a => agentRow(a, now))
 
 /** "Low disk: 8.2 GB free, See Your AI uses 3.1 GB (biggest: helperbot messages)" when free space is under 10% or 10 GB; else null. */
-export function lowDiskLine(i: ComputerInsights): string | null {
+export function lowDiskLine(i: ComputerInsights, product = 'See Your AI'): string | null {
   const d = i.disk
   if (!d || !diskSpace(d)?.low) return null
   const gb = (n: number) => (n / 1024 ** 3).toFixed(1) + ' GB'
   let line = `Low disk: ${gb(d.freeBytes)} free`
   if (i.usage.measuredAt > 0) {
-    line += `, See Your AI uses ${gb(i.usage.totalBytes)}`
+    line += `, ${product} uses ${gb(i.usage.totalBytes)}`
     const biggest = biggestDiskUser(i.usage)
     if (biggest) line += ` (biggest: ${biggest})`
   }

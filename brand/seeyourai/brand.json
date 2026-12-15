@@ -1,0 +1,9 @@
+{
+  "id": "seeyourai",
+  "name": "See Your AI",
+  "shortName": "See Your AI",
+  "tagline": "your agents",
+  "command": "seeyourai",
+  "accent": { "from": "#f97316", "to": "#ec4899" },
+  "primary": { "dark": "#f97316", "light": "#c2410c" }
+}
