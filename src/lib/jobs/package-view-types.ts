@@ -26,5 +26,7 @@ export interface PackageView {
   /** MCP server names; the list itself is mcp.json, already redacted. */
   mcpServers: string[]
   hasSharedIndex: boolean
+  /** Notes on disk, reachable from the indexes, and carried (absent with `--memory none`). */
+  memoryReach?: { onDisk: number; reachable: number; carried: number }
 }
 

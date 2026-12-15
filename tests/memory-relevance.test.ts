@@ -42,20 +42,16 @@ const note = (name: string, description: string, type = 'project') => `---\nname
 const call = (dir: string, brief: string) => buildAgentPackage({ id: 'helperbot', name: 'helperbot', dir }, undefined, [], { jobId: 'j-1', now: Date.now(), brief, brainRoot: dir, skipDirs: [], agentDirs: [dir] })
 
 describe('package memory pick by relevance', () => {
-  test('with room for one default note the relevant one wins over index order', async () => {
+  test('with room for nine default notes the relevant one wins over index order', async () => {
     const { dir } = await agent()
-    const big = 'x'.repeat(48 * 1024)
-    const mk = (n: string, d: string) => note(n, d) + big
-    await writeFile(join(dir, 'memory', 'first.md'), mk('first', 'gardening tips'))
-    await writeFile(join(dir, 'memory', 'second.md'), mk('second', 'android release builds'))
-    await writeFile(join(dir, 'memory', 'third.md'), mk('third', 'tomato plan'))
-    await writeFile(join(dir, 'memory', 'fourth.md'), mk('fourth', 'tomato plan'))
-    await writeFile(join(dir, 'memory', 'fifth.md'), mk('fifth', 'tomato plan'))
-    await writeFile(join(dir, 'memory', 'MEMORY.md'), ['first', 'second', 'third', 'fourth', 'fifth'].map(s => `- [${s}](${s}.md) — x`).join('\n') + '\n')
+    const big = 'x'.repeat(900 * 1024)
+    const names = Array.from({ length: 10 }, (_, i) => `n${i}`)
+    for (const n of names) await writeFile(join(dir, 'memory', `${n}.md`), note(n, n === 'n9' ? 'android release builds' : 'tomato plan') + big)
+    await writeFile(join(dir, 'memory', 'MEMORY.md'), names.map(s => `- [${s}](${s}.md) — x`).join('\n') + '\n')
     const b = await call(dir, 'Fix the android release builds')
     const paths = b.parts.map(p => p.path)
-    expect(paths).toContain('memory/second.md')
-    expect(paths).not.toContain('memory/fifth.md')
+    expect(paths).toContain('memory/n9.md')
+    expect(paths).not.toContain('memory/n8.md')
   })
   test('a skill with package: never is not sent', async () => {
     const { dir } = await agent()

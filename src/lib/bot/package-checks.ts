@@ -16,6 +16,7 @@ const skillFile = (name: string): string => `.claude/skills/${name}/SKILL.md`
 
 /** The checks for one warning line of the packer (null: it is not the agent's to fix). */
 function fromWarning(w: string): Finding[] | null {
+  if (w.startsWith('WARNING:') && /memory notes?/.test(w)) return [pkg('memory/MEMORY.md', w.replace(/^WARNING: /, ''), 'Link every note from memory/MEMORY.md or from an index-<topic>.md that MEMORY.md links; a worker only gets the notes the indexes reach.')]
   const key = /^skills\/([^/]+)\/([^:]+): (.*)$/.exec(w)
   if (key) {
     const [, name, file, what] = key as unknown as [string, string, string, string]
@@ -129,4 +130,14 @@ export async function packageChecks(botDir: string, name: string): Promise<Findi
   if (cache.size >= 64) cache.delete(cache.keys().next().value!)
   cache.set(botDir, { print, found })
   return found
+}
+
+/** `a job package would carry N of M notes` for `agent brain-check`, or null when the agent has no memory folder. */
+export async function memoryReachLine(botDir: string, name: string): Promise<string | null> {
+  try {
+    const built = await buildAgentPackage({ id: name, name, dir: botDir }, undefined, [], { jobId: 'j-check', now: Date.now(), sharedMemoryDir: join(dirname(botDir), 'shared', 'memory') })
+    const r = built.memoryReach
+    if (!r) return null
+    return `a job package would carry ${r.carried} of ${r.reachable} reachable memory notes (${r.onDisk} on disk)\n`
+  } catch { return null }
 }

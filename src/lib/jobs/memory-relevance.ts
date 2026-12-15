@@ -11,6 +11,8 @@ export interface RelevanceNote {
   indexLine?: string
   /** The note's front matter `type`. */
   type?: string
+  /** Extra points from the caller (a topic index whose name or title matches the job). */
+  boost?: number
 }
 
 export const FEEDBACK_BOOST = 1.5
@@ -34,6 +36,7 @@ export function relevanceScore(note: RelevanceNote, jobWords: ReadonlySet<string
   let score = 0
   for (const w of tokenize([note.name, note.slug.replace(/[-_.]/g, ' '), note.description, note.indexLine].filter(Boolean).join(' '))) if (jobWords.has(w)) score++
   if ((note.type ?? '').trim().toLowerCase() === 'feedback') score += FEEDBACK_BOOST
+  score += note.boost ?? 0
   return score
 }
 
