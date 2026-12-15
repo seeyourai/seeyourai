@@ -1,0 +1,20 @@
+{
+  "channel": "googlechat",
+  "mailDir": "./demo-mail",
+  "mailbox": "googlechat",
+  "stateDir": "./state/googlechat",
+  "pubsub": {
+    "subscription": "projects/demo-project/subscriptions/chat-events"
+  },
+  "googlechat": {
+    "botUser": "users/app"
+  },
+  "agents": {
+    "helperbot": {
+      "allowFrom": ["users/100000000000000000011"],
+      "spaces": [],
+      "requireMention": true
+    }
+  },
+  "verbose": false
+}

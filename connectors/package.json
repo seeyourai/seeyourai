@@ -1,0 +1,26 @@
+{
+  "name": "@seeyourai/connectors",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Runs pinned OpenClaw channel plugins inside a small host of our own and turns their messages into See Your AI mail.",
+  "type": "module",
+  "engines": {
+    "node": ">=24.16.0 <25 || >=26.1.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.node-test.mjs",
+    "contract": "node scripts/check-upgrade-contract.mjs",
+    "contract:telegram": "node --no-warnings scripts/check-telegram-contract.mjs",
+    "vendor:telegram": "node scripts/vendor-telegram.mjs"
+  },
+  "dependencies": {
+    "@grammyjs/transformer-throttler": "1.2.1",
+    "@openclaw/googlechat": "2026.12.12",
+    "abort-controller": "3.0.0",
+    "grammy": "1.46.0",
+    "openclaw": "2026.12.12",
+    "typebox": "1.4.5",
+    "undici": "8.14.1",
+    "zod": "4.6.7"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "channel": "telegram",
+  "mailDir": "./demo-mail",
+  "mailbox": "telegram",
+  "stateDir": "./state/telegram",
+  "pollTimeoutSeconds": 30,
+  "telegram": {
+    "linkPreview": false
+  },
+  "agents": {
+    "helperbot": {
+      "allowFrom": ["123456789"],
+      "groups": [],
+      "requireMention": true
+    }
+  },
+  "verbose": false
+}
