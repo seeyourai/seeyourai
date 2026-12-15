@@ -37,7 +37,9 @@ import { providerProjectsRoot, providerStateDir, typeWithCare } from '../lib/bot
 import { pasteMayStillCome, turnRunning, withInputLock } from './inject.ts'
 import { tmuxAvailable, hasSession, capturePane, sendKeysLiteral, sendEnter } from '../lib/system/tmux.ts'
 import { inputBoxState } from '../lib/bot/prompt-detect.ts'
-import { paneFree } from '../lib/bot/pane-free.ts'
+import { paneFree, paneTypable, runsClaudeCode, whyNotTypable } from '../lib/bot/pane-free.ts'
+import { firstHold, holdOver } from '../lib/bot/type-held.ts'
+import { noteNoBox } from '../lib/bot/no-input-box.ts'
 import { projectsRoot } from '../lib/claude/transcript.ts'
 import { DEFAULT_COMPACT_TOKENS } from '../lib/bot/idle-defaults.ts'
 import { findNewestAssistantTurn, findNewestInboundMs } from './auth-health-check.ts'
@@ -45,7 +47,7 @@ import { findNewestAssistantTurn, findNewestInboundMs } from './auth-health-chec
 export { paneFree }
 
 export type ClearDecision =
-  | { clear: false; reason: 'disabled' | 'busy' | 'blocked' | 'not-idle-yet' | 'already-clear' }
+  | { clear: false; reason: 'disabled' | 'busy' | 'blocked' | 'draft' | 'not-idle-yet' | 'already-clear' }
   | { clear: true; reason: 'idle'; action: IdleAction }
 
 export type IdleAction = 'clear' | 'compact'
@@ -68,9 +70,11 @@ export function compactTokensOf(raw: string | undefined): number {
 /**
  * Pure decision: should we send `/clear` right now?
  *
- * Deliberately refuses while BLOCKED on a prompt as well as while busy —
- * typing `/clear` into a numbered permission dialog would answer it, and these
- * agents run with --dangerously-skip-permissions. Never send keys into a modal.
+ * Deliberately refuses unless Claude Code's empty input box is on screen (paneTypable): typing
+ * `/clear` and Enter into a question answers it, and these agents run with
+ * --dangerously-skip-permissions. A question in words nobody here knows also takes the place of
+ * the box, so it is refused as well. Never sends keys into a modal, or onto someone's draft.
+ * `pane` is captured with escapes.
  */
 export function decideClear(args: {
   pane: string | null
@@ -79,10 +83,12 @@ export function decideClear(args: {
   /** False: the session has had no turn since our last clear, so it is empty already.
    *  Unknown counts as true: a clear too many costs a keystroke, one too few a full context. */
   turnSinceClear?: boolean
+  /** False: another agent tool (BOT_HARNESS) runs in the pane, which draws no input box to look for. */
+  claudeCode?: boolean
 }): ClearDecision {
-  const { pane, idleMs, thresholdMs, turnSinceClear = true } = args
+  const { pane, idleMs, thresholdMs, turnSinceClear = true, claudeCode = true } = args
   if (thresholdMs <= 0) return { clear: false, reason: 'disabled' }
-  const free = paneFree(pane)
+  const free = paneTypable(pane, { claudeCode })
   if (free !== 'free') return { clear: false, reason: free }
   if (idleMs < thresholdMs) return { clear: false, reason: 'not-idle-yet' }
   if (!turnSinceClear) return { clear: false, reason: 'already-clear' }
@@ -127,6 +133,11 @@ function markerPath(ctx: BotContext): string {
 /** When we last sent `/clear`, in ms, as its content: the marker's mtime is touched by more than the clear. */
 function clearedPath(ctx: BotContext): string {
   return join(ctx.botDir, '.watchdog', 'idle-cleared')
+}
+
+/** Holds the reason idle-clear last held back for, so it is logged once (type-held.ts). */
+function heldPath(ctx: BotContext): string {
+  return join(ctx.botDir, '.watchdog', 'idle-clear-held')
 }
 
 async function readMarkerMs(path: string): Promise<number | null> {
@@ -181,7 +192,8 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
   }
 
   const path = markerPath(ctx)
-  const pane = await capturePane(ctx.tmuxSession)
+  // With escapes: the input box's placeholder is told from a draft by its dim (prompt-detect.ts).
+  const pane = await capturePane(ctx.tmuxSession, { escapes: true })
   const markerMs = await readMarkerMs(path)
   if (markerMs === null) {
     // First run — start the clock rather than clearing something we've never observed.
@@ -191,7 +203,8 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
 
   let idleMs = now - markerMs
   let size = ''
-  let decision = decideClear({ pane, idleMs, thresholdMs })
+  const claudeCode = runsClaudeCode(ctx)
+  let decision = decideClear({ pane, idleMs, thresholdMs, claudeCode })
   // The pane and the marker say idle: only now read the transcript (a few stats and a tail).
   if (decision.clear) {
     let turn = newestTurn(ctx)
@@ -205,7 +218,7 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
     // Nothing real since a compact: its own records are not activity, and there is nothing to compact again.
     const facts = { ...idleFacts({ now, markerMs, lastTurnMs: turn.ms, clearedMs: cleared?.ms ?? null }), ...(quietSinceCompact ? { turnSinceClear: false } : {}) }
     idleMs = facts.idleMs
-    decision = decideClear({ pane, thresholdMs, ...facts })
+    decision = decideClear({ pane, thresholdMs, claudeCode, ...facts })
     if (decision.clear) {
       const compactAt = compactTokensOf(ctx.raw.IDLE_COMPACT_TOKENS)
       decision = { ...decision, action: idleAction(turn.contextTokens, compactAt) }
@@ -214,11 +227,17 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
   }
 
   if (!decision.clear) {
-    // Busy or blocked means the session is doing something: reset the clock so
+    // Busy, blocked or a draft means the session is doing something: reset the clock so
     // the idle window is measured from the END of activity, not its start.
-    if (decision.reason === 'busy' || decision.reason === 'blocked') await touchMarker(path)
+    if (decision.reason === 'busy' || decision.reason === 'blocked' || decision.reason === 'draft') await touchMarker(path)
+    // Not at its input box: said once, not every minute. Nothing is typed; the next tick looks again.
+    if (decision.reason === 'blocked' && firstHold(heldPath(ctx), 'blocked')) await log(`idle-clear held, nothing typed: ${whyNotTypable('blocked')}`)
+    // Held for no input box: the tick tells the owner if it lasts on a still screen (no-input-box.ts).
+    if (decision.reason === 'blocked' && claudeCode) noteNoBox(ctx.stateDir, 'idle-clear', now)
+    if (decision.reason !== 'blocked') holdOver(heldPath(ctx))
     return decision
   }
+  holdOver(heldPath(ctx))
 
   const action = decision.action
   // A provider bot runs with permission prompts on (as in run-schedule.ts): only
@@ -242,7 +261,15 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
       await touchMarker(path)
       return { clear: false, reason: 'blocked' }
     }
-  } else await clear()
+  } else {
+    // Look again right before typing: reading the transcript took a moment, and a question can open at any time.
+    const again = paneTypable(await capturePane(ctx.tmuxSession, { escapes: true }), { claudeCode })
+    if (again !== 'free') {
+      await touchMarker(path)
+      return { clear: false, reason: again }
+    }
+    await clear()
+  }
   await touchMarker(path)
   await writeFile(clearedPath(ctx), `${now}${action === 'compact' ? ' compact' : ''}\n`).catch(() => {})
   return decision

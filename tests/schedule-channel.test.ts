@@ -18,6 +18,7 @@ import { buildCalendar, formatSchedulesText } from '../src/lib/bot/schedule-view
 import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
+import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { capturePane, newSession } from '../src/lib/system/tmux.ts'
 import { killTestServer, paneSignal, stopServers, untilWritten, writeDownLines } from './tmux-sandbox.ts'
@@ -1647,9 +1648,12 @@ describe('runSchedule', () => {
   afterEach(() => killTestServer(process.env.TMUX_TMPDIR))
 
   /** A pane that writes down each line typed into it, and says when it is reading and when it wrote a line. */
-  async function pane(ctx: BotContext) {
+  /** `withBox`: the pane first draws Claude Code's empty input box, as typing is only done at one. */
+  async function pane(ctx: BotContext, withBox = false) {
     const out = join(home, 'typed.txt')
-    const made = await execCapture(['tmux', 'new-session', '-d', '-s', ctx.tmuxSession, `tmux wait-for -S reading; ${writeDownLines(out, 'line')}`])
+    const screen = join(home, 'screen.txt')
+    writeFileSync(screen, CLAUDE_CODE_SCREENS.idle)
+    const made = await execCapture(['tmux', 'new-session', '-d', '-s', ctx.tmuxSession, `${withBox ? `cat '${screen}'; ` : ''}tmux wait-for -S reading; ${writeDownLines(out, 'line')}`])
     if (made.code !== 0) throw new Error(`no pane: ${made.stderr}`)
     await paneSignal('reading')
     return {
@@ -1667,7 +1671,7 @@ describe('runSchedule', () => {
   for (const raw of [{}, { SCHEDULE_DELIVERY: 'type' }, { SCHEDULE_DELIVERY: 'chanel' }] as Record<string, string>[])
     test(`typed at once, no run kept: ${JSON.stringify(raw)}`, async () => {
       const b = bot({ raw })
-      const { typedText } = await pane(b.ctx)
+      const { typedText } = await pane(b.ctx, true)
       await runSchedule(b.ctx, 'brief', b.log)
       const text = await typedText('good morning')
       const stamp = /scheduled-tick (.{16})\]/.exec(text)![1]!
@@ -1678,7 +1682,7 @@ describe('runSchedule', () => {
 
   test('opted in, but a folder that is not declared, which no tick looks after: typed', async () => {
     const b = bot({ botEnvPath: undefined })
-    const { typedText } = await pane(b.ctx)
+    const { typedText } = await pane(b.ctx, true)
     await runSchedule(b.ctx, 'brief', b.log)
     expect(await typedText('good morning')).toMatch(/^\[scheduled-tick .{16}\] /)
     expect(existsSync(join(home, 'scheduler'))).toBe(false)

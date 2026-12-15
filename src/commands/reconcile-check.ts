@@ -10,7 +10,10 @@ import { stat, writeFile } from 'node:fs/promises'
 import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { timestamp } from '../lib/core/log.ts'
-import { tmuxAvailable, hasSession, sendKeysLiteral, sendEnter } from '../lib/system/tmux.ts'
+import { tmuxAvailable, hasSession, sendKeysLiteral, sendEnter, capturePane } from '../lib/system/tmux.ts'
+import { inputBoxState } from '../lib/bot/prompt-detect.ts'
+import { firstHold, holdOver } from '../lib/bot/type-held.ts'
+import { runsClaudeCode } from '../lib/bot/pane-free.ts'
 import { providerStateDir, sessionConfigDir, typeWithCare } from '../lib/bot/provider.ts'
 import { injectText } from './inject.ts'
 
@@ -37,6 +40,22 @@ export async function reconcileCheck(ctx: BotContext, log: Logger): Promise<void
 
   if (!tmuxAvailable()) return
   if (!(await hasSession(ctx.tmuxSession))) return
+
+  // Typed straight in only at its input box: every question Claude Code asks takes the place of
+  // the box, also one in words nobody here knows, and Enter would answer it. A turn is no reason
+  // to wait (Claude Code queues it); someone's draft is. Not now = said once, and the next tick
+  // looks again (RECONCILE_INPROGRESS is not written, so nothing waits 15 minutes for it).
+  const held = join(ctx.stateDir, 'RECONCILE_HELD')
+  // Another agent tool (BOT_HARNESS) draws no such box: typed as before.
+  if (!typeWithCare(ctx) && runsClaudeCode(ctx)) {
+    const screen = await capturePane(ctx.tmuxSession, { escapes: true })
+    const box = screen === null ? 'absent' : inputBoxState(screen)
+    if (box !== 'ready') {
+      if (firstHold(held, box)) await log(`git-reconcile prompt held, nothing typed: ${box === 'draft' ? 'there is unsent text in its input box' : 'it is not at its input box (a question is open, maybe one in words seeyourai does not know, or it is still starting)'}`)
+      return
+    }
+  }
+  holdOver(held)
 
   await writeFile(inProgress, `${timestamp()}\n`)
 

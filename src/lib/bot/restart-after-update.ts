@@ -16,9 +16,12 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isRestrictedBot } from './restricted.ts'
-import { paneFree, paneShowsBackground } from './pane-free.ts'
+import { paneShowsBackground, paneTypable, whyNotTypable } from './pane-free.ts'
+import { firstHold, holdOver } from './type-held.ts'
 
 export const RESTART_PENDING_FILE = 'restart-pending.json'
+/** Present while a restart is held at a screen with no input box, so that is logged once. */
+const RESTART_HELD_FILE = 'restart-held'
 export const RESTART_SETTING_KEY = 'RESTART_AGENTS_AFTER_UPDATE'
 // Long on purpose: an idle prompt does not mean no work is in flight (background helpers, waits). The agent's
 // own ready mark is the normal path; this is the fallback for an agent that never answers.
@@ -110,14 +113,19 @@ export async function markReady(stateDir: string, now: number): Promise<boolean>
   return true
 }
 
-export type RestartDecision = 'none' | 'wait-not-ready' | 'in-use' | 'busy' | 'restart' | 'give-up'
+export type RestartDecision = 'none' | 'wait-not-ready' | 'in-use' | 'busy' | 'blocked' | 'restart' | 'give-up'
 
-/** Pure: what to do with a pending ask right now. */
-export function decideRestart(p: RestartPending | null, pane: string | null, now: number, inUse = false): RestartDecision {
+/**
+ * Pure: what to do with a pending ask right now. `pane` is captured with escapes. Idle means
+ * Claude Code's empty input box is on screen (paneTypable): a question, also one in words
+ * nobody here knows, or someone's unsent draft holds the restart, which would lose either.
+ */
+export function decideRestart(p: RestartPending | null, pane: string | null, now: number, inUse = false, claudeCode = true): RestartDecision {
   if (!p) return 'none'
   const age = now - p.askedAt
-  const idle = paneFree(pane) === 'free' && !paneShowsBackground(pane)
-  if (!idle) return age >= RESTART_GIVE_UP_MS ? 'give-up' : 'busy'
+  const t = paneTypable(pane, { claudeCode })
+  const idle = t === 'free' && !paneShowsBackground(pane)
+  if (!idle) return age >= RESTART_GIVE_UP_MS ? 'give-up' : t === 'blocked' ? 'blocked' : 'busy'
   if (p.noShell) return inUse && age < RESTART_GRACE_MS ? 'in-use' : 'restart'
   if (p.readyAt === undefined && age < RESTART_GRACE_MS) return 'wait-not-ready'
   return 'restart'
@@ -126,12 +134,14 @@ export function decideRestart(p: RestartPending | null, pane: string | null, now
 export interface RestartStepDeps {
   stateDir: string
   now: () => number
-  /** The pane text, or null when it cannot be seen. Only called when a record exists. */
+  /** The pane text, captured with escapes, or null when it cannot be seen. Only called when a record exists. */
   pane: () => Promise<string | null>
   /** True when mail waits for the agent, or someone wrote to it since this time (ms). Only asked for an agent with no shell; absent or failing = in use. */
   inUseSince?: (sinceMs: number) => Promise<boolean> | boolean
   restart: () => Promise<void>
   log: (m: string) => Promise<void> | void
+  /** False: another agent tool (BOT_HARNESS) runs in the pane, which draws no input box. Absent = Claude Code. */
+  claudeCode?: boolean
 }
 
 /** One tick's step for one agent. Returns what was decided. */
@@ -141,10 +151,14 @@ export async function restartPendingStep(d: RestartStepDeps): Promise<RestartDec
   const now = d.now()
   let inUse = false
   if (p.noShell) { try { inUse = d.inUseSince ? await d.inUseSince(now - RESTART_QUIET_MS) : true } catch { inUse = true } }
-  const decision = decideRestart(p, await d.pane(), now, inUse)
+  const decision = decideRestart(p, await d.pane(), now, inUse, d.claudeCode ?? true)
+  const held = join(d.stateDir, RESTART_HELD_FILE)
+  if (decision === 'blocked') {
+    if (firstHold(held, 'blocked')) await d.log(`restart onto ${p.version} held: ${whyNotTypable('blocked')}`)
+  } else holdOver(held)
   if (decision === 'give-up') {
     await rm(pathOf(d.stateDir), { force: true })
-    await d.log(`restart onto ${p.version} given up: still busy after ${Math.round(RESTART_GIVE_UP_MS / 3600_000)} hours`)
+    await d.log(`restart onto ${p.version} given up: still busy, or not at its input box, after ${Math.round(RESTART_GIVE_UP_MS / 3600_000)} hours`)
   } else if (decision === 'restart') {
     // Remove first: a failing restart must not loop every minute.
     await rm(pathOf(d.stateDir), { force: true })

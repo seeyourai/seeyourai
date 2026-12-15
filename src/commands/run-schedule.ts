@@ -21,7 +21,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { basename, join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
-import { tmuxAvailable, hasSession, sendKeysLiteral, sendEnter, pasteBlock } from '../lib/system/tmux.ts'
+import { tmuxAvailable, hasSession, sendKeysLiteral, sendEnter, pasteBlock, capturePane } from '../lib/system/tmux.ts'
+import { inputBoxState } from '../lib/bot/prompt-detect.ts'
+import { runsClaudeCode } from '../lib/bot/pane-free.ts'
+import { noBoxOver, noteNoBox } from '../lib/bot/no-input-box.ts'
+import { opsAlert } from './ops-alert.ts'
 import { providerStateDir, sessionConfigDir, typeWithCare } from '../lib/bot/provider.ts'
 import { injectText } from './inject.ts'
 import { advanceRuns, followsRuns, queueRun } from './schedule-channel.ts'
@@ -105,7 +109,21 @@ function readWait(dir: string, name: string): { at: number; prompt?: string; sch
 }
 
 /** Called each tick: one that waits longer than an hour is dropped, and logged. */
-export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Date.now(), run: typeof runSchedule = runSchedule): Promise<void> {
+/** The owner hears of it, not only the log: a schedule that never ran must not pass unseen. */
+export type DroppedAlert = (message: string) => Promise<unknown>
+
+/** Log a schedule that will not run, and tell the owner through the operator alert (ops-alert.ts). */
+export const DROPPED_ALERT_COOLDOWN_MS = 60 * 60_000
+
+/** The caller has logged the lines. One alert for all dropped in one pass (it says how many), at most one an hour per agent, overnight included. */
+async function tellDropped(ctx: BotContext, log: Logger, lines: string[], alert?: DroppedAlert): Promise<void> {
+  if (lines.length === 0) return
+  const what = lines.length === 1 ? lines[0] : `${lines.length} schedules NOT delivered (${lines.map(l => l.split(' ')[1]).join(', ')}): the agent was busy, not running, or not at its input box, for an hour`
+  const message = `⚠️ seeyourai: ${ctx.botName}: ${what}`
+  await (alert ?? (m => opsAlert(ctx.seeyouraiHome, ctx.harnessDir, m, { dedupKey: `schedule_dropped_${ctx.botName}`, cooldownMs: DROPPED_ALERT_COOLDOWN_MS, log })))(message).catch(() => {})
+}
+
+export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Date.now(), run: typeof runSchedule = runSchedule, alert?: DroppedAlert): Promise<void> {
   const dir = waitingDir(ctx)
   let names: string[]
   try {
@@ -114,16 +132,25 @@ export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Da
     return
   }
   const due = names.map(name => ({ file: name, ...readWait(dir, name) })).sort((a, b) => a.at - b.at)
-  for (const { file, at, prompt, schedule } of due) {
-    try {
-      const prepared = prompt ? { prompt } : undefined
-      if (now - at > MAX_WAIT_MS) await log(`schedule ${schedule} NOT delivered: the agent was busy, or not running, for an hour`)
-      else if (!(await run(ctx, schedule, log, new Date(at), prepared))) return
-      rmSync(join(dir, file), { force: true })
-    } catch (e) {
-      // It goes on waiting, but not the ones behind it.
-      await log(`waiting schedule ${schedule} failed: ${e instanceof Error ? e.message : String(e)}`)
+  const dropped: string[] = []
+  try {
+    for (const { file, at, prompt, schedule } of due) {
+      try {
+        const prepared = prompt ? { prompt } : undefined
+        if (now - at > MAX_WAIT_MS) {
+          const line = `schedule ${schedule} NOT delivered: the agent was busy, not running, or not at its input box, for an hour`
+          await log(line)
+          dropped.push(line)
+        }
+        else if (!(await run(ctx, schedule, log, new Date(at), prepared))) return
+        rmSync(join(dir, file), { force: true })
+      } catch (e) {
+        // It goes on waiting, but not the ones behind it.
+        await log(`waiting schedule ${schedule} failed: ${e instanceof Error ? e.message : String(e)}`)
+      }
     }
+  } finally {
+    await tellDropped(ctx, log, dropped, alert)
   }
 }
 
@@ -133,6 +160,12 @@ function parkSchedule(ctx: BotContext, name: string, prepared?: PreparedRun): vo
   mkdirSync(waitingDir(ctx), { recursive: true, mode: 0o700 })
   const body = windowEnd || prepared?.prompt ? JSON.stringify({ at: Date.now(), prompt: prepared!.prompt }) : String(Date.now())
   writeFileSync(join(waitingDir(ctx), windowEnd ? `${name}${WINDOW_WAIT}` : name), body, { mode: 0o600 })
+}
+
+/** Claude Code's input box on the agent's screen now (prompt-detect.ts); unreadable counts as absent. */
+async function boxNow(session: string): Promise<'ready' | 'draft' | 'absent'> {
+  const screen = await capturePane(session, { escapes: true })
+  return screen === null ? 'absent' : inputBoxState(screen)
 }
 
 /** A check that already ran, or a window wrap-up: wake the agent with this prompt. */
@@ -214,6 +247,30 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
       await log(`schedule ${name} waits: ${r.reason}`)
     } else if (!r.ok && !due) await log(`schedule ${name} NOT delivered: ${r.reason}`)
     return r.ok || !due
+  }
+
+  // Typed straight in, but only at its input box, like above: every question Claude Code asks takes
+  // the place of the box, also one in words nobody here knows, and Enter would answer it. A turn
+  // is no reason to wait (Claude Code queues what is typed during one); someone's draft is, or
+  // the prompt would join it. Not now = it waits, said once, and runWaitingSchedules hands it
+  // over at a later tick (and drops it, logged, after an hour).
+  // Another agent tool (BOT_HARNESS) draws no such box: typed as before.
+  const box = runsClaudeCode(ctx) ? await boxNow(ctx.tmuxSession) : 'ready'
+  // No box at all (not a draft): the tick tells the owner if that lasts on a still screen (no-input-box.ts).
+  if (box === 'absent') noteNoBox(ctx.stateDir, 'schedules', Date.now())
+  else if (box === 'ready' && runsClaudeCode(ctx)) noBoxOver(ctx.stateDir)
+  if (box !== 'ready') {
+    if (due) return false
+    const why = box === 'draft' ? 'there is unsent text in its input box' : 'it is not at its input box (a question is open, maybe one in words seeyourai does not know, or it is still starting)'
+    if (name === basename(name)) {
+      parkSchedule(ctx, name, prepared)
+      await log(`schedule ${name} waits: ${why}`)
+    } else {
+      const line = `schedule ${name} NOT delivered: ${why}`
+      await log(line)
+      await tellDropped(ctx, log, [line])
+    }
+    return true
   }
 
   // Single-line prompts (empty-body schedules) keep the proven send-keys path;

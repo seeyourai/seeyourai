@@ -7,9 +7,11 @@ import {
   askToRestart, decideRestart, launchHasNoShell, markReady, readPending, restartAfterUpdateOn, restartPendingStep,
   RESTART_GIVE_UP_MS, RESTART_GRACE_MS, RESTART_PENDING_FILE, RESTART_QUIET_MS,
 } from '../src/lib/bot/restart-after-update.ts'
+import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
 
-const IDLE = '╭──────╮\n│ > │\n╰──────╯\n  ? for shortcuts'
-const BUSY = '✻ Working… (12s · esc to interrupt)'
+// Recorded screens, captured with escapes as the tick captures them: only the empty input box is idle.
+const IDLE = CLAUDE_CODE_SCREENS.idle
+const BUSY = CLAUDE_CODE_SCREENS.busy
 const dir = () => mkdtempSync(join(tmpdir(), 'rau-'))
 
 describe('restart after update', () => {

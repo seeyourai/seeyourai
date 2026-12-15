@@ -2,10 +2,12 @@ import { describe, expect, test } from 'bun:test'
 import { afterCompact, compactTokensOf, DEFAULT_COMPACT_TOKENS, decideClear, idleAction, idleFacts, type ClearDecision } from '../src/commands/idle-clear.ts'
 import { inboundMsOf } from '../src/lib/claude/inbound.ts'
 import { assistantTurnFromRecord } from '../src/lib/claude/auth-health.ts'
+import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
 
-const IDLE_PANE = '⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents'
-const BUSY_PANE = '✻ Crunched for 2m 43s\n⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← for ag…'
-const PROMPT_PANE = 'Do you want to proceed?\n❯ 1. Yes\n  2. No\nEnter to confirm'
+// Recorded screens, captured with escapes as idle-clear captures them: only the empty input box lets it type.
+const IDLE_PANE = CLAUDE_CODE_SCREENS.idle
+const BUSY_PANE = CLAUDE_CODE_SCREENS.busyFooter
+const PROMPT_PANE = CLAUDE_CODE_SCREENS.toolPermission
 
 const HOUR = 60 * 60 * 1000
 
@@ -184,7 +186,7 @@ describe('after a compact, its own records are not activity', () => {
   // The idle check once a minute, as idleClear runs it, on an agent that is then left alone.
   function day(messages: number[]): { at: number; action: string }[] {
     const threshold = 30 * MIN
-    const PANE = '⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents'
+    const PANE = CLAUDE_CODE_SCREENS.idle
     let marker = 0
     let cleared: { ms: number; action: 'clear' | 'compact' } | null = null
     const fired: { at: number; action: string }[] = []
