@@ -31,13 +31,21 @@ Turning it off is always allowed.
 
 ## Telegram while asleep
 
-`src/lib/channels/telegram-sleep-watch.ts`, run by the daemon every 3 s (`telegramSleepWatchMs`).
+`src/lib/channels/telegram-sleep-watch.ts`, ticked by the daemon every 3 s (`telegramSleepWatchMs`); a tick mostly finds a poll already open (`busy`).
 For an agent on `server:telegram` whose state is `asleep` (and only then: awake or waking, its own
 channel polls):
 
 - **One poller per token.** Agents sharing a token are watched together, and not at all while one
   is awake. The machine-wide token lock (`channels/telegram/poller-lock.ts`) is held for each poll,
   so the daemon never overlaps a channel server.
+- **A long poll.** The watch is `getUpdates` with `timeout=25` (the request's own limit is 35 s),
+  like the channel's own poll, so a sleeping agent costs about 2-3 calls a minute instead of 20.
+  Because the poll holds the token lock, it ends early: about every second it checks that every
+  agent in the group is still `asleep` with no wake request, and if not it aborts the request,
+  releases the lock and reports `skipped` (`awake`), so the agent's own channel can poll. An
+  aborted poll confirms nothing. While a wake request waits, it does not poll at all. The daemon
+  aborts an open poll when it stops. The confirming
+  calls (`offset=…`, `timeout=0`) stay short.
 - **Holding is Telegram's.** The poll is a `getUpdates` that does not confirm any message the agent
   may receive; Telegram keeps those and hands them out again, in order, to the session's own
   channel after the wake. Nothing is copied, so nothing is lost or delivered twice, and the channel's

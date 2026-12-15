@@ -185,3 +185,74 @@ describe('the watch', () => {
     expect(t.logs.join('\n')).toContain('is gone')
   })
 })
+
+describe('the long poll', () => {
+  // A getUpdates that stays open until its signal aborts (or `release` answers it).
+  function hanging(t: ReturnType<typeof setup>, agents: WatchAgent[], checkMs = 5) {
+    const calls: string[] = []
+    let signal: AbortSignal | undefined
+    const fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+      const u = new URL(url)
+      const method = u.pathname.split('/').pop()!
+      calls.push(method === 'getUpdates' ? `getUpdates?${u.search.slice(1)}` : method)
+      if (method === 'getMe') return Response.json({ ok: true, result: { username: 'helper_bot' } })
+      signal = init?.signal ?? undefined
+      return await new Promise<Response>((_, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      })
+    }
+    const watch = createTelegramSleepWatch({
+      agents: async () => agents, sleepState: sleepStateOf, hasWakeRequest, requestWake,
+      readAccess: async () => ({ dmPolicy: 'pairing', allowFrom: [String(OWNER)], groups: {} }),
+      fetch: fetch as any, lockDir: join(t.root, 'locks'), pid: process.pid,
+      probe: { alive: () => false, command: () => '', kill: () => {} }, checkMs,
+    })
+    return { watch, calls }
+  }
+  const lockFiles = (t: ReturnType<typeof setup>) => require('node:fs').existsSync(join(t.root, 'locks')) ? require('node:fs').readdirSync(join(t.root, 'locks')) : []
+
+  test('the main poll is a long poll (timeout=25, limit=100); the confirming call stays short', async () => {
+    const t = setup({ updates: [dm(10, STRANGER)] })
+    await t.watch.tick()
+    expect(t.api.calls.filter(c => c.startsWith('getUpdates'))).toEqual(['getUpdates?timeout=25&limit=100', 'getUpdates?offset=11&limit=1&timeout=0'])
+  })
+  test('leaving asleep mid-poll aborts it, releases the lock, confirms nothing', async () => {
+    const t = setup({ updates: [] })
+    const h = hanging(t, t.agents)
+    const tick = h.watch.tick()
+    await new Promise(r => setTimeout(r, 20))
+    expect(lockFiles(t).length).toBe(1)
+    writeSleepState(t.agents[0]!.botDir, { state: 'waking', at: 2 })
+    expect((await tick)[0]).toMatchObject({ kind: 'skipped', why: 'awake' })
+    expect(lockFiles(t).length).toBe(0)
+    expect(h.calls.filter(c => c.startsWith('getUpdates'))).toEqual(['getUpdates?timeout=25&limit=100'])
+  })
+  test('a wake request mid-poll aborts it too', async () => {
+    const t = setup({ updates: [] })
+    const h = hanging(t, t.agents)
+    const tick = h.watch.tick()
+    await new Promise(r => setTimeout(r, 20))
+    requestWake(t.agents[0]!.botDir, 'someone asked')
+    expect((await tick)[0]).toMatchObject({ kind: 'skipped', why: 'awake' })
+    expect(lockFiles(t).length).toBe(0)
+  })
+  test('stop() aborts an open poll', async () => {
+    const t = setup({ updates: [] })
+    const h = hanging(t, t.agents, 60_000)
+    const tick = h.watch.tick()
+    await new Promise(r => setTimeout(r, 20))
+    h.watch.stop()
+    expect((await tick)[0]).toMatchObject({ kind: 'skipped', why: 'awake' })
+    expect(lockFiles(t).length).toBe(0)
+  })
+  test('while a poll is open, another tick sees it busy', async () => {
+    const t = setup({ updates: [] })
+    const h = hanging(t, t.agents, 60_000)
+    const first = h.watch.tick()
+    await new Promise(r => setTimeout(r, 20))
+    expect((await h.watch.tick())[0]).toMatchObject({ kind: 'skipped', why: 'busy' })
+    h.watch.stop()
+    await first
+  })
+})
+

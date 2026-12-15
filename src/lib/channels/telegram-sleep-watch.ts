@@ -7,6 +7,11 @@
 //     a token are watched together, and not at all while any of them is awake (its own channel
 //     polls then). Cross-process, the machine-wide token lock (channels/telegram/poller-lock.ts)
 //     is held for the length of each poll, so the daemon never overlaps a channel server (409).
+//   - the watch is a Telegram LONG poll (getUpdates timeout=25), so a sleeping agent costs about 2-3
+//     calls a minute, not 20. While it is open the lock is held, so every ~1 s the watcher checks
+//     that every agent in the group is still `asleep` with no wake request; if not it aborts the
+//     request, releases the lock and returns `skipped`/`awake` (an aborted poll confirms nothing),
+//     and the agent's own channel can poll. stop() aborts an open poll too.
 //   - getUpdates WITHOUT confirming a message the agent may receive. Telegram keeps an unconfirmed
 //     update for 24 h and hands it out again, in order, to the next getUpdates: the agent's channel
 //     reads the held messages itself once it has started. Nothing is copied or stored here, so a
@@ -89,6 +94,10 @@ export interface SleepWatchDeps {
   probe?: ProcessProbe
   now?: () => number
   log?: (line: string) => void
+  /** How often an open long poll checks that the agents still need watching (ms). Default 1000. */
+  checkMs?: number
+  /** Long-poll seconds Telegram holds the request open. Default 25. */
+  pollSeconds?: number
 }
 
 export type WatchOutcome =
@@ -110,8 +119,11 @@ export function createTelegramSleepWatch(d: SleepWatchDeps) {
   const conflicts = new Map<string, number>()
   const names = new Map<string, string>()
 
-  async function call(token: string, query: string): Promise<{ status: number; body: { ok?: boolean; result?: Update[]; description?: string } | null }> {
-    const res = await f(`https://api.telegram.org/bot${token}/getUpdates?${query}`, { signal: AbortSignal.timeout(10_000) })
+  const open = new Set<AbortController>()
+  const pollSeconds = d.pollSeconds ?? 25
+
+  async function call(token: string, query: string, signal: AbortSignal = AbortSignal.timeout(10_000)): Promise<{ status: number; body: { ok?: boolean; result?: Update[]; description?: string } | null }> {
+    const res = await f(`https://api.telegram.org/bot${token}/getUpdates?${query}`, { signal })
     return { status: res.status, body: (await res.json().catch(() => null)) as { ok?: boolean; result?: Update[]; description?: string } | null }
   }
 
@@ -125,7 +137,24 @@ export function createTelegramSleepWatch(d: SleepWatchDeps) {
         const me = await telegramGetMe(token, { fetch: f })
         if (me.ok) { username = me.username; names.set(token, username) }
       }
-      const r = await call(token, 'timeout=0&limit=100')
+      // The long poll: aborted as soon as the group no longer needs watching (or the daemon stops).
+      const ctl = new AbortController()
+      open.add(ctl)
+      let aborted = false
+      const stopEarly = (): void => { aborted = true; ctl.abort() }
+      const needed = (): boolean => group.every(a => d.sleepState(a.botDir) === 'asleep' && !d.hasWakeRequest(a.botDir))
+      const timer = setInterval(() => { if (!needed()) stopEarly() }, d.checkMs ?? 1000)
+      let r: Awaited<ReturnType<typeof call>>
+      try {
+        r = await call(token, `timeout=${pollSeconds}&limit=100`, AbortSignal.any([ctl.signal, AbortSignal.timeout((pollSeconds + 10) * 1000)]))
+      } catch (e) {
+        if (aborted || ctl.signal.aborted) return { token: id, kind: 'skipped', why: 'awake' }
+        throw e
+      } finally {
+        clearInterval(timer)
+        open.delete(ctl)
+      }
+      if (aborted || ctl.signal.aborted) return { token: id, kind: 'skipped', why: 'awake' }
       if (r.status === 409) {
         const n = (conflicts.get(token) ?? 0) + 1
         conflicts.set(token, n)
@@ -157,6 +186,8 @@ export function createTelegramSleepWatch(d: SleepWatchDeps) {
   }
 
   return {
+    /** Abort any open long poll (the daemon is stopping); each releases its lock and confirms nothing. */
+    stop(): void { for (const c of open) c.abort() },
     /** One look at every asleep agent with the built-in channel. Never throws. */
     async tick(): Promise<WatchOutcome[]> {
       let agents: WatchAgent[]
@@ -166,6 +197,9 @@ export function createTelegramSleepWatch(d: SleepWatchDeps) {
       const out: WatchOutcome[] = []
       for (const [token, group] of byToken) {
         if (!group.every(a => d.sleepState(a.botDir) === 'asleep')) { out.push({ token: tokenId(token), kind: 'skipped', why: 'awake' }); continue }
+        // A wake is already on its way: no poll (it would hold the lock the agent's channel needs, and end in a second anyway).
+        const waking = group.filter(a => d.hasWakeRequest(a.botDir))
+        if (waking.length) { out.push({ token: tokenId(token), kind: 'held', agents: waking.map(a => a.name) }); continue }
         if (polling.has(token)) { out.push({ token: tokenId(token), kind: 'skipped', why: 'busy' }); continue }
         polling.add(token)
         try { out.push(await pollGroup(token, group)) } finally { polling.delete(token) }
