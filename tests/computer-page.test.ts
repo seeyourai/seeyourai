@@ -119,10 +119,39 @@ describe('a computer\'s dashboard', () => {
 })
 
 describe("a computer's one status line", () => {
-  test('says online or not, its worker, its version and round trip, and leaves out what it does not know', async () => {
-    const { computerStatusLine } = (await ui('computer-page.ts')) as { computerStatusLine(p: Record<string, unknown>, w?: { connected: boolean }, now?: number): string }
-    expect(computerStatusLine({ reachable: true, version: '1.4.0+abc', rttMs: 12 }, { connected: true })).toBe('Online · worker connected · v1.4.0 · 12 ms')
-    expect(computerStatusLine({ reachable: true })).toBe('Online')
-    expect(computerStatusLine({ reachable: false, rttMs: 12 }, { connected: false })).toBe('Offline · worker not connected')
+  const NOW = Date.parse('2026-12-15T12:00:00Z')
+  const seen = new Date(NOW - (3 * 60 + 5) * 60_000).toISOString()
+  type St = { text: string; tone: string; detail: string | null }
+  const status = async (p: Record<string, unknown>, w?: { connected: boolean }) =>
+    ((await ui('computer-page.ts')) as { computerStatus(p: Record<string, unknown>, w?: { connected: boolean }, now?: number): St }).computerStatus(p, w, NOW)
+
+  test('dashboard up: online, with its worker when it has one', async () => {
+    expect(await status({ reachable: true, version: '1.4.0+abc', rttMs: 12 }, { connected: true })).toEqual({ text: 'Online · worker connected', tone: 'quiet', detail: 'v1.4.0 · 12 ms' })
+    expect(await status({ reachable: true })).toEqual({ text: 'Online', tone: 'quiet', detail: null })
+    expect(await status({ reachable: true }, { connected: false })).toMatchObject({ text: 'Online · worker not connected', tone: 'quiet' })
+  })
+  test('dashboard down, worker connected: reachable for jobs, so never Offline and never red', async () => {
+    const s = await status({ reachable: false, lastSeen: seen, version: '2026.12.1' }, { connected: true })
+    expect(s.text).toBe('Worker connected · dashboard last seen 3h 5m ago')
+    expect(s.tone).toBe('quiet')
+    expect(s.detail).toBe('v2026.12.1')
+    expect(s.text).not.toContain('Offline')
+    expect((await status({ reachable: false }, { connected: true })).text).toBe('Worker connected · dashboard not answering')
+  })
+  test('red only when nothing reaches it', async () => {
+    expect(await status({ reachable: false, lastSeen: seen }, { connected: false })).toMatchObject({ text: 'Offline · last seen 3h 5m ago · worker not connected', tone: 'alarm' })
+    expect(await status({ reachable: false, lastSeen: seen })).toMatchObject({ text: 'Offline · last seen 3h 5m ago', tone: 'alarm' })
+    expect(await status({ reachable: false, rttMs: 12 }, { connected: false })).toMatchObject({ text: 'Offline · worker not connected', tone: 'alarm', detail: null })
+  })
+})
+
+describe('a running job in words', () => {
+  test('names the job and how long it has run, never a bare state', async () => {
+    const { runningJobWords } = (await ui('computer-page.ts')) as { runningJobWords(j: Record<string, unknown>, now?: number): string }
+    const now = 10_000_000
+    expect(runningJobWords({ id: 'j-abc123def', card: { id: 'GB-12' }, agent: 'gardenbot', createdAt: 0, startedAt: now - 4 * 60_000 }, now)).toBe('GB-12 for gardenbot · for 4m')
+    expect(runningJobWords({ id: 'j-abc123def', agent: 'helperbot', createdAt: 0, claimedAt: now - 30_000 }, now)).toBe('a job for helperbot · for 30s')
+    expect(runningJobWords({ id: 'j-abc123def', createdAt: 0, startedAt: now - 120_000 }, now)).toBe('a job (abc123) · for 2m')
+    expect(runningJobWords({ id: 'j-abc123def', createdAt: 0 }, now)).toBe('a job (abc123)')
   })
 })

@@ -5,12 +5,12 @@
 import { useState } from 'react'
 import { computerSectionHref, computerSectionOf, COMPUTER_SECTIONS, type ComputerSection } from '../computer-sections.ts'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { api, relative } from '../api.ts'
+import { api } from '../api.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
-import { computerHref, resolveComputer, clonesOn, dashboardOffer } from '../computer-page.ts'
+import { computerHref, resolveComputer, clonesOn, dashboardOffer, runningJobWords } from '../computer-page.ts'
 import { cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { newestKnown } from '../update-home.ts'
-import { runsOf, runState, runWhat } from '../run-rows.ts'
+import { runsOf } from '../run-rows.ts'
 import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
 import { withThisComputer } from '../computer-overview.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
@@ -29,36 +29,31 @@ function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
   const [open, setOpen] = useState<string | null>(null)
   const running = runsOf(jobs.data?.jobs ?? []).filter(j => j.worker === jobWorker && !j.outcome)
   const here = clonesOn({ names }, clones.data?.instances ?? [])
+  if (running.length === 0 && here.length === 0) return null
+  const now = Date.now()
   return (
-    <Section title="Running here now" note={jobs.data || clones.data ? `${running.length} ${running.length === 1 ? 'job' : 'jobs'}, ${here.length} ${here.length === 1 ? 'clone' : 'clones'}` : undefined} testid="computer-now">
-      {running.length === 0 && here.length === 0 ? (
-        <div className="text-sm text-muted-foreground" data-testid="computer-now-empty">Nothing is running here.</div>
-      ) : (
-        <ItemGroup className="gap-1.5">
-          {running.map(j => {
-            const st = runState(j)
-            return (
-              <Item key={j.id} role="listitem" variant="muted" size="sm" data-testid={`now-job-${j.id}`} className="min-h-11 cursor-pointer hover:bg-muted/70" tabIndex={0}
-                onClick={() => setOpen(j.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(j.id) } }}>
-                <ItemContent>
-                  <ItemTitle className="flex-wrap"><Badge variant={st.tone}>{st.text}</Badge><span className="min-w-0 [overflow-wrap:anywhere]">{runWhat(j, 'computer').join(' · ') || 'Job'}</span></ItemTitle>
-                  <ItemDescription className="text-xs text-faint">{relative(new Date(j.startedAt ?? j.claimedAt ?? j.createdAt).toISOString())}</ItemDescription>
-                </ItemContent>
-              </Item>
-            )
-          })}
-          {here.map(c => (
-            <Item key={c.id} asChild variant="outline" size="sm" className="min-h-11">
-              <Link to={cloneHref(c.agent, c.id)}>
-                <ItemContent className="min-w-0" data-testid={`now-clone-${c.id}`}>
-                  <ItemTitle className="flex-wrap"><Badge variant="outline">clone</Badge><span className="min-w-0 [overflow-wrap:anywhere]">{cloneName(c)}</span></ItemTitle>
-                  <ItemDescription className="line-clamp-2 text-xs wrap-anywhere">{cloneLine(c)}</ItemDescription>
-                </ItemContent>
-              </Link>
-            </Item>
-          ))}
-        </ItemGroup>
-      )}
+    <Section title="Running here now" note={`${running.length} ${running.length === 1 ? 'job' : 'jobs'}, ${here.length} ${here.length === 1 ? 'clone' : 'clones'}`} testid="computer-now">
+      <ItemGroup className="gap-1.5">
+        {running.map(j => (
+          <Item key={j.id} role="listitem" variant="muted" size="sm" data-testid={`now-job-${j.id}`} className="min-h-11 cursor-pointer hover:bg-muted/70" tabIndex={0}
+            onClick={() => setOpen(j.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(j.id) } }}>
+            <ItemContent>
+              <ItemTitle className="min-w-0 [overflow-wrap:anywhere]">{runningJobWords(j, now)}</ItemTitle>
+              {j.status === 'queued' && <ItemDescription className="text-xs text-faint">Waiting to start</ItemDescription>}
+            </ItemContent>
+          </Item>
+        ))}
+        {here.map(c => (
+          <Item key={c.id} asChild variant="outline" size="sm" className="min-h-11">
+            <Link to={cloneHref(c.agent, c.id)}>
+              <ItemContent className="min-w-0" data-testid={`now-clone-${c.id}`}>
+                <ItemTitle className="flex-wrap"><Badge variant="outline">clone</Badge><span className="min-w-0 [overflow-wrap:anywhere]">{cloneName(c)}</span></ItemTitle>
+                <ItemDescription className="line-clamp-2 text-xs wrap-anywhere">{cloneLine(c)}</ItemDescription>
+              </ItemContent>
+            </Link>
+          </Item>
+        ))}
+      </ItemGroup>
       <JobDetail id={open} onClose={() => setOpen(null)} />
     </Section>
   )

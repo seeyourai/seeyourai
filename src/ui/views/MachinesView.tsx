@@ -7,7 +7,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { Link } from '../components/bot-parts.tsx'
-import { computerHref, computerStatusLine } from '../computer-page.ts'
+import { computerHref, computerStatus } from '../computer-page.ts'
 import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
 import { workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerCapacitySetting, type WorkerInspectResult, type WorkerInstance } from '../api.ts'
@@ -83,17 +83,22 @@ export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = fa
       <CardContent>
         <div className="row between">
           <div className="row gap-2">
-            <span className={`st ${peer.reachable ? 'ok' : 'err'}`} />
+            <span className={`st ${peer.reachable ? 'ok' : worker?.connected ? 'warn' : 'err'}`} />
             <NameLink to={computerHref(peer.self ? LOCAL_WORKER : peer.name)} here={here}>{peer.name}</NameLink>
             {peer.self && peer.name !== THIS_COMPUTER && <span className="text-xs text-faint">this computer</span>}
           </div>
           {peer.os && <span className="text-xs text-faint">{peer.os}</span>}
         </div>
         {/* One status line: online or not, its worker's connection, version and round trip. The address is on hover. */}
-        <div className={`mt-1.5 text-sm tabular-nums ${peer.reachable ? 'text-dim' : 'text-err'}`} data-testid="computer-status"
-          title={peer.port > 0 ? `${peer.ip}:${peer.port}` : undefined}>
-          {computerStatusLine(peer, worker)}
-        </div>
+        {(() => {
+          const st = computerStatus(peer, worker)
+          return (
+            <div className="mt-1.5" title={peer.port > 0 ? `${peer.ip}:${peer.port}` : undefined}>
+              <div className={`text-sm tabular-nums ${st.tone === 'alarm' ? 'text-err' : 'text-dim'}`} data-testid="computer-status">{st.text}</div>
+              {st.detail && <div className="text-xs tabular-nums text-faint" data-testid="computer-version">{st.detail}</div>}
+            </div>
+          )
+        })()}
         {peer.bots.length > 0 && (
           <div className={cn('chips mt-2', !peer.reachable && 'opacity-50')}>
             {peer.bots.map(b => (

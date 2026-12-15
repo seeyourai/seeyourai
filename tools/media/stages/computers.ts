@@ -179,7 +179,7 @@ async function exampleWorker(home: string, now: number, busy: boolean, as: { nam
   const jobs = createJobService({ home, authDirPath: dir, botDir: async () => null, now: () => now })
   const job = newJob({ id: 'j-0000000001', worker: 'demo-linux', prompt: 'Summarize the example garden notes.' }, now)
   mkdirSync(jobsDir(home), { recursive: true })
-  writeFileSync(join(jobsDir(home), `${job.id}.json`), JSON.stringify({ ...job, status: 'running', claimedAt: now, startedAt: now, beatAt: now }))
+  writeFileSync(join(jobsDir(home), `${job.id}.json`), JSON.stringify({ ...job, card: { bot: 'gardenbot', id: 'GB-12' }, agent: 'gardenbot', status: 'running', claimedAt: now - 4 * MIN, startedAt: now - 4 * MIN, beatAt: now }))
   const enrollment = joined.worker.tokenHash
   const workerCommands = {
     ...commands,
