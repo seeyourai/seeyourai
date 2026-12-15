@@ -208,8 +208,11 @@ async function noteLostRemote(ctx: BotContext, log: Logger): Promise<void> {
   await notePushFailure(ctx, log, await currentBranch(ctx.botDir))
 }
 
+/** How long the tick's save waits for one push or fetch: a network that hangs costs a try, not the tick. */
+export const NET_TIMEOUT_MS = 30_000
+
 // Push; if the remote advanced, rebase on top and retry (3 attempts). Returns: 0 ok,
-// 1 still failing (transient), 2 true conflict.
+// 1 still failing (transient), 2 true conflict. Each push and fetch gives up after NET_TIMEOUT_MS.
 export async function pushWithRebase(ctx: BotContext, log: Logger): Promise<0 | 1 | 2> {
   const remote = await remoteState(ctx, log)
   if (remote === 'none') return 0
@@ -220,7 +223,7 @@ export async function pushWithRebase(ctx: BotContext, log: Logger): Promise<0 | 
   const dir = ctx.botDir
   const branch = await currentBranch(dir)
 
-  if (await pushQuiet(dir, 'origin', branch)) {
+  if (await pushQuiet(dir, 'origin', branch, NET_TIMEOUT_MS)) {
     await log('push ok')
     await clearPushFailure(ctx)
     return 0
@@ -228,12 +231,12 @@ export async function pushWithRebase(ctx: BotContext, log: Logger): Promise<0 | 
 
   for (let tries = 1; tries <= 3; tries++) {
     await log(`push rejected (remote advanced) — rebase onto origin/${branch}, attempt ${tries}`)
-    if (!(await fetchQuiet(dir, 'origin', branch))) {
+    if (!(await fetchQuiet(dir, 'origin', branch, NET_TIMEOUT_MS))) {
       await log('fetch failed — retry next tick')
       return 1
     }
     if (await rebaseAutostash(dir, 'FETCH_HEAD')) {
-      if (await pushQuiet(dir, 'origin', branch)) {
+      if (await pushQuiet(dir, 'origin', branch, NET_TIMEOUT_MS)) {
         await log('push ok after rebase')
         await clearPushFailure(ctx)
         return 0

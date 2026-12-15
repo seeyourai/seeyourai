@@ -13,7 +13,8 @@ export interface ExecResult {
 
 export async function execCapture(
   cmd: string[],
-  opts: { cwd?: string; env?: Record<string, string | undefined>; stdin?: string; timeoutMs?: number } = {},
+  /** `killSignal`: what ends it after `timeoutMs` (SIGKILL by default). */
+  opts: { cwd?: string; env?: Record<string, string | undefined>; stdin?: string; timeoutMs?: number; killSignal?: 'SIGTERM' | 'SIGKILL' } = {},
 ): Promise<ExecResult> {
   try {
     const proc = Bun.spawn(cmd, {
@@ -22,7 +23,7 @@ export async function execCapture(
       stdin: opts.stdin === undefined ? 'ignore' : new Blob([opts.stdin]),
       stdout: 'pipe',
       stderr: 'pipe',
-      ...(opts.timeoutMs ? { timeout: opts.timeoutMs, killSignal: 'SIGKILL' as const } : {}),
+      ...(opts.timeoutMs ? { timeout: opts.timeoutMs, killSignal: opts.killSignal ?? ('SIGKILL' as const) } : {}),
     })
     const [stdout, stderr, code] = await Promise.all([
       new Response(proc.stdout).text(),

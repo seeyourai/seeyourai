@@ -9,7 +9,9 @@ across machines.
 - **On the tick** (`autosync` in [src/commands/sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/sync.ts), every minute): if the
   working tree has changes, commit them, then push. If the push is rejected
   because the remote advanced, `fetch` + `rebase --autostash` local commits on
-  top and push again (bounded retries).
+  top and push again (bounded retries). Each push and fetch is given up after 30 seconds.
+  The tick saves every agent after all their schedules have fired, never one repo by two
+  ticks at once (see "A tick that runs long" in [SCHEDULES.md](SCHEDULES.md)).
 - **On restart** (`watchdogSyncRepo`, same file): same commit, then rebase onto
   `origin/<branch>`, then push, before relaunching the agent — so each launch
   starts from the latest.

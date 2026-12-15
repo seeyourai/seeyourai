@@ -20,10 +20,26 @@ The prompt body — what the agent should do when this fires.
   line above it. Nothing fires until it is installed.
 - Every minute `seeyourai tick` ([src/commands/tick.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/tick.ts))
   walks every declared agent and, for each:
-  1. commits and pushes any brain changes ([sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/sync.ts)),
-  2. routes a flagged conflict to the live session (see [SYNC.md](SYNC.md)),
-  3. reads each `schedules/*.md` and tests its `cron:`, its one-time `at:`, or its
+  1. routes a flagged conflict to the live session (see [SYNC.md](SYNC.md)),
+  2. reads each `schedules/*.md` and tests its `cron:`, its one-time `at:`, or its
      `repeat:` rule against the current minute.
+
+  Then, once every agent's schedules are done, it commits and pushes each agent's brain
+  changes ([sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/sync.ts)): a
+  few repos at once, the agents of one repo one after another. So a slow push never holds
+  another agent's schedules.
+- **A tick that runs long.** launchd does not start a tick while one is running, and cron
+  starts a second one. Either way nothing fires twice and nothing due is lost:
+  - Only one tick at a time fires schedules. It holds an OS file lock
+    (`.watchdog/tick.lock`), which goes away when the tick ends, even when it crashes or is
+    killed. A tick that finds the lock taken skips the schedules and only saves.
+  - The tick writes down the minute it fired (`.watchdog/tick-minute`). The next one fires
+    each minute since then that no tick reached, once and late (the log says `due <time>`), up
+    to 10 minutes back. A second tick in a minute that was already fired fires nothing again.
+  - A repo another tick is still saving is left to the next tick. A push or fetch that hangs
+    is given up after 30 seconds, and no save starts after 40 seconds of saving: the agents
+    left are saved on the next tick. Each minute starts with another agent, so nobody is always last.
+  - A tick that is still firing schedules after 10 minutes is reported as a failed tick.
 - On a match, [run-schedule.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/run-schedule.ts) pastes the
   schedule's **whole body** into the already-running agent's tmux session, under a
   header line:

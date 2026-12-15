@@ -5,9 +5,10 @@ import { basename, dirname } from 'node:path'
 import { execCapture } from './proc.ts'
 import { releaseTags } from '../core/release-version.ts'
 
-async function git(dir: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+async function git(dir: string, args: string[], timeoutMs?: number): Promise<{ code: number; stdout: string; stderr: string }> {
   // core.fsmonitor=false: a hook command in a brain's config (written by an agent) never runs as us.
-  return execCapture(['git', '-C', dir, '-c', 'core.fsmonitor=false', ...args])
+  // A time limit ends git with SIGTERM, on which it removes its own lock files (a SIGKILL would leave them).
+  return execCapture(['git', '-C', dir, '-c', 'core.fsmonitor=false', ...args], timeoutMs ? { timeoutMs, killSignal: 'SIGTERM' } : {})
 }
 
 export async function isInsideWorkTree(dir: string): Promise<boolean> {
@@ -102,10 +103,11 @@ export async function commitScoped(dir: string, message: string, scope: string[]
   return r.code === 0
 }
 
-export async function fetchQuiet(dir: string, remote = 'origin', ref?: string): Promise<boolean> {
+/** `timeoutMs`: given up after that long (a failure). Absent = no limit. */
+export async function fetchQuiet(dir: string, remote = 'origin', ref?: string, timeoutMs?: number): Promise<boolean> {
   const args = ['fetch', '--quiet', remote]
   if (ref) args.push(ref)
-  const r = await git(dir, args)
+  const r = await git(dir, args, timeoutMs)
   return r.code === 0
 }
 
@@ -137,11 +139,12 @@ export async function hadRemote(dir: string, remote = 'origin'): Promise<boolean
   return follow.code === 0 && follow.stdout.split('\n').some(l => l.endsWith(` ${remote}`))
 }
 
-export async function pushQuiet(dir: string, remote?: string, branch?: string): Promise<boolean> {
+/** `timeoutMs`: given up after that long (a failure). Absent = no limit. */
+export async function pushQuiet(dir: string, remote?: string, branch?: string, timeoutMs?: number): Promise<boolean> {
   const args = ['push', '--quiet']
   if (remote) args.push(remote)
   if (branch) args.push(branch)
-  const r = await git(dir, args)
+  const r = await git(dir, args, timeoutMs)
   return r.code === 0
 }
 
