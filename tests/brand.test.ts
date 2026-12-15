@@ -40,6 +40,9 @@ describe('default pack', () => {
     expect(JSON.parse(buildManifest([], 'demo-host')).name).toBe('See Your AI · demo-host')
     expect(await (await page('/icon.svg')).html).toContain('#F97316')
     expect(loginPage()).toContain('<title>See Your AI — sign in</title>')
+    const def = await defaultBrand()
+    expect(loginPage({ brand: def })).toBe(loginPage())
+    expect(loginPage()).toContain('<ellipse')
   })
   test('the browser side falls back to See Your AI', () => {
     expect(parseBrandMeta(null)).toEqual(DEFAULT_UI_BRAND)
@@ -61,6 +64,15 @@ describe('examplebrand pack', () => {
     expect(m.name).toBe('Example Brand · demo-host')
     expect(m.short_name).toBe('demo-host · Example')
     expect(loginPage({ brandName: 'Example Brand' })).toContain('<title>Example Brand — sign in</title>')
+  })
+  test('the sign-in page shows the pack icon and accent, not the built-in eye', async () => {
+    const demo = parseBrand('{"id":"demo","name":"Demo Brand","accent":{"from":"#112233","to":"#445566"}}', '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>', await defaultBrand())
+    const html = loginPage({ brand: demo })
+    expect(html).toContain('<title>Demo Brand — sign in</title>')
+    expect(html).toContain('<img class="mark" src="/icon.svg"')
+    expect(html).not.toContain('<ellipse')
+    expect(html).toContain('#112233')
+    expect(html).not.toContain('<rect width="1"')
   })
   test('help leads with the brand name and the command', () => {
     const out = execFileSync('bun', ['src/cli.ts', '--help'], { cwd: join(import.meta.dir, '..'), env: { ...process.env, SEEYOURAI_BRAND: PACK }, encoding: 'utf8' })
