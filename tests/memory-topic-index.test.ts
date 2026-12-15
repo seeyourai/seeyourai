@@ -67,3 +67,19 @@ test('a real topic index without frontmatter is not flagged as misnamed', async 
   const found = await run({ 'MEMORY.md': '- [Topics](index-demo.md) - x\n', 'index-demo.md': '- [Alpha](alpha.md) - x\n', 'alpha.md': FACT })
   expect(found.filter(f => /looks like a fact note/.test(f.text))).toEqual([])
 })
+
+const FM_INDEX = '---\nname: i\ndescription: d\nmetadata:\n  type: reference\n---\n- [A](a.md) - x\n- [B](b.md) - x\n- [C](c.md) - x\n'
+
+test('an index with frontmatter linked from MEMORY.md gets one remove-frontmatter finding and its notes stay indexed', async () => {
+  const found = await run({ 'MEMORY.md': '- [Old](history-index.md) - closed\n', 'history-index.md': FM_INDEX, 'a.md': FACT, 'b.md': FACT, 'c.md': FACT })
+  expect(unindexed(found)).toEqual([])
+  expect(found.filter(f => /looks like a fact note/.test(f.text))).toEqual([])
+  const hit = found.filter(f => /is an index but has frontmatter/.test(f.text))
+  expect(hit.map(f => f.where)).toEqual(['memory/history-index.md'])
+})
+
+test('a fact note named foo-index.md with frontmatter and no links still gets the rename finding', async () => {
+  const found = await run({ 'MEMORY.md': '- [Foo](foo-index.md) - x\n', 'foo-index.md': FACT })
+  expect(found.filter(f => /looks like a fact note/.test(f.text)).map(f => f.where)).toEqual(['memory/foo-index.md'])
+  expect(found.filter(f => /is an index but has frontmatter/.test(f.text))).toEqual([])
+})

@@ -149,23 +149,42 @@ function loadFinding(instruction: string, parts: Part[]): Finding[] {
 
 const hasFrontmatter = (text: string): boolean => /^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---/.test(text)
 
-/** Files in memory/ named like a topic index but with frontmatter: fact notes with the wrong name. */
-async function misnamedIndexes(o: CheckOpts): Promise<Set<string>> {
+/** A frontmatter-carrying index-named file whose body links at least this many notes in memory/ is an index, not a fact. */
+const INDEX_MIN_LINKS = 3
+
+/** Files in memory/ named like a topic index but with frontmatter. `indexLike` are the ones whose body is mostly links to other memory notes. */
+async function misnamedIndexes(o: CheckOpts): Promise<{ misnamed: Set<string>; indexLike: Set<string> }> {
   const dir = resolve(o.botDir, 'memory')
-  const out = new Set<string>()
+  const misnamed = new Set<string>()
+  const indexLike = new Set<string>()
   for (const name of (await listMd(dir)).filter(n => TOPIC_INDEX.test(n))) {
     const text = await readFile(join(dir, name), 'utf8').catch(() => '')
-    if (hasFrontmatter(text)) out.add(name)
+    if (!hasFrontmatter(text)) continue
+    misnamed.add(name)
+    const body = text.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n?/, '')
+    const notes = new Set<string>()
+    for (const m of body.matchAll(MARKDOWN_LINK)) {
+      const link = m[1]!
+      if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(link) || !link.endsWith('.md')) continue
+      const target = resolve(dir, link)
+      if (dirname(target) === dir && basename(target) !== name) notes.add(target)
+    }
+    if (notes.size >= INDEX_MIN_LINKS) indexLike.add(name)
   }
-  return out
+  return { misnamed, indexLike }
 }
 
-async function misnamedFindings(o: CheckOpts): Promise<Finding[]> {
-  return [...await misnamedIndexes(o)].map(name => ({
+function misnamedFinding(name: string, indexLike: boolean): Finding {
+  if (indexLike) return {
+    check: 'index', where: `memory/${name}`,
+    text: `${name} is an index but has frontmatter, so its links are not followed.`,
+    fix: `Remove the --- frontmatter block from memory/${name}.`,
+  }
+  return {
     check: 'index', where: `memory/${name}`,
     text: `${name} looks like a fact note (it has frontmatter) but is named like a topic index; rename it.`,
     fix: `Rename memory/${name} so it does not start with index- or end with -index, and update the links to it.`,
-  }))
+  }
 }
 
 async function listMd(dir: string): Promise<string[]> {
@@ -237,8 +256,8 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
   const main = await readDocument(join(o.botDir, MAIN_INDEX))
   const root = await realpath(o.botDir).catch(() => resolve(o.botDir))
   const names = await listMd(dir)
-  const misnamed = await misnamedIndexes(o)
-  const isTopic = (path: string): boolean => TOPIC_INDEX.test(basename(path)) && !(misnamed.has(basename(path)) && dirname(resolve(path)) === dir)
+  const { misnamed, indexLike } = await misnamedIndexes(o)
+  const isTopic = (path: string): boolean => TOPIC_INDEX.test(basename(path)) && !(misnamed.has(basename(path)) && !indexLike.has(basename(path)) && dirname(resolve(path)) === dir)
   const checked = new Set<string>()
   const check = (doc: Document, size: boolean) => {
     if (checked.has(doc.real) || doc.text.includes(MARKER)) return
@@ -282,9 +301,13 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
     }
   }
   if (main) await follow(main, true)
+  // An index with frontmatter counts as an index only when the main index reaches it; otherwise it is a misnamed fact.
+  const fm = [...misnamed].sort()
+  const asIndex = new Set(fm.filter(n => indexLike.has(n) && linked.has(join(dir, n))))
+  for (const n of fm) out.push(misnamedFinding(n, asIndex.has(n)))
   for (const folder of [dir, o.botDir]) {
     const files = folder === dir ? names : await listMd(folder)
-    for (const name of files.filter(n => TOPIC_INDEX.test(n) && !(folder === dir && misnamed.has(n)))) {
+    for (const name of files.filter(n => TOPIC_INDEX.test(n) && !(folder === dir && misnamed.has(n) && !asIndex.has(n)))) {
       const topic = await readDocument(join(folder, name))
       if (topic) check(topic, false)
     }
@@ -306,7 +329,7 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
   if (links.length > PACKAGE_NOTE_SLOTS && retiredEarly.length) {
     out.push({ check: 'index', where, text: `links ${links.length} notes, and ${retiredEarly.length} of the first ${PACKAGE_NOTE_SLOTS} ${retiredEarly.length === 1 ? 'is' : 'are'} marked retired (${retiredEarly.slice(0, 3).map(l => l.slug).join(', ')}${retiredEarly.length > 3 ? ', ...' : ''}): retired notes take package slots.`, fix: `Move retired notes below the current ones, or into the history index, so the first ${PACKAGE_NOTE_SLOTS} are current.` })
   }
-  for (const f of names.filter(n => !TOPIC_INDEX.test(n) || misnamed.has(n))) {
+  for (const f of names.filter(n => !TOPIC_INDEX.test(n) || (misnamed.has(n) && !asIndex.has(n)))) {
     const text = await readFile(join(dir, f), 'utf8').catch(() => null)
     if (text === null || text.includes(MARKER)) continue
     if (!linked.has(join(dir, f))) out.push({ check: 'fact', where: `memory/${f}`, text: 'is not in the memory index, so it is never found.', fix: `Link to the fact from the appropriate topic index and link that index from ${where}.` })
@@ -346,7 +369,7 @@ async function boardFolderFindings(o: CheckOpts): Promise<Finding[]> {
 export async function memoryChecks(o: CheckOpts, skills?: BrainSkill[]): Promise<Finding[]> {
   const { instruction, parts, imported, stale } = await startLoad(o, skills ?? await brainSkills(o.botDir, o.home))
   const staleFinding: Finding[] = stale ? [{ check: 'load', where: instruction, text: `${instruction} is stale; it is rebuilt at the next launch.`, fix: 'Nothing to do: it is generated from CLAUDE.md and its imports, and the next launch rewrites it.' }] : []
-  return [...loadFinding(instruction, parts), ...staleFinding, ...(await misnamedFindings(o)), ...(await indexAndFacts(o, imported)), ...(await boardFolderFindings(o)), ...(await unpushedFinding(o))]
+  return [...loadFinding(instruction, parts), ...staleFinding, ...(await indexAndFacts(o, imported)), ...(await boardFolderFindings(o)), ...(await unpushedFinding(o))]
 }
 
 /** Commits made here that the remote does not have. Quiet when sync is off, there is no remote, or the remote cannot be reached. */
