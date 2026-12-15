@@ -35,7 +35,7 @@ const STEPS: [RegExp, Step][] = [
   [/^delivery: channels work/, 'channels-ok'],
   [/^delivery:/, 'delivery'],
   [/^channel check: .*\brecovered\b/, 'recovered'],
-  [/^channel check: .*(never spawned|STILL absent|FAILED)/, 'channel-fail'],
+  [/^channel check: .*(never spawned|STILL absent|FAILED|went away mid-session)/, 'channel-fail'],
   [/^harness auto-updated/, 'update'],
   [/^\[scheduled/, 'schedule'],
 ]

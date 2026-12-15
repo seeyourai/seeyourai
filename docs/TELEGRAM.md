@@ -121,6 +121,16 @@ started from `--channels` alone, but the framework puts it behind the developmen
 alert name this case. The fix is the switch above; nothing switches an agent for you. New agents
 get `server:telegram`.
 
+### A channel that stops mid-session
+
+Claude Code can also lose a channel's process **after** it started, with no log line and no restart.
+Once a minute the tick checks, for an agent that is up, every channel in `BOT_CMD` that was seen
+running in this session. One that has gone away is logged once (`channel check: telegram went away
+mid-session (last seen 16:55)`), the operator is told once, and the agent is restarted the next time
+it is idle (never in the middle of a turn; at most twice, a few minutes apart). `seeyourai agent
+status` then says "started, then stopped at HH:MM" instead of the 2.1.346 explanation, and for the
+Telegram plugin it prints the switch to `server:telegram`. Nothing rewrites `BOT_CMD` for you.
+
 **Rollback:** swap the two back and restart. The harness takes its `telegram` server out of
 `.mcp.json` again, so it can't poll beside the plugin, and removes the `false` it wrote from
 `settings.local.json`. A plugin setting you made yourself is left as it is.

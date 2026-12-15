@@ -124,7 +124,7 @@ const PROBLEMS: [RegExp, string | null][] = [
   // "…came up on its own after we gave up — recovered. …the FAILED TO SPAWN alert above is now stale."
   [/\brecovered\b/i, null],
   [/GIVING UP|FAILED TO SPAWN/, 'Channel gave up'],
-  [/^channel check: .*(never spawned|STILL absent)/, 'Channel down'],
+  [/^channel check: .*(never spawned|STILL absent|went away mid-session)/, 'Channel down'],
   [/^delivery: (CHANNEL ERROR|CHANNELS UNAVAILABLE|channels unavailable)/, 'Channel down'],
   [/^auto_accept: (gave up|pressed Enter .*did not see it close|failed)/, 'Stuck on a prompt'],
   [/^agent exited after .*\(fast exit #(?:[2-9]|\d\d+)\)/, 'Crash loop'],

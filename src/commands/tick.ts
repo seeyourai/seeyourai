@@ -39,6 +39,10 @@ import { restartPendingStep } from '../lib/bot/restart-after-update.ts'
 import { runsClaudeCode } from '../lib/bot/pane-free.ts'
 import { checkFleetNoBox, checkNoInputBox, type FleetAgent } from '../lib/bot/no-input-box.ts'
 import { claudeBinFromBotCmd, readClaudeVersion } from '../lib/claude/claude-version.ts'
+import { channelWatchStep } from '../lib/channels/channel-watch.ts'
+import { botSubtreePids, declaredChannels } from '../lib/channels/channel-status.ts'
+import { authCachePath, clearChannelFailures } from '../lib/channels/mcp-auth-cache.ts'
+import { readProcTable, type ProcRow } from '../lib/system/proc.ts'
 import { capturePane } from '../lib/system/tmux.ts'
 import { topLevel } from '../lib/system/git.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
@@ -63,6 +67,8 @@ export interface TickHooks {
   /** The awake Claude Code agents, for the all-agents input box alert; read from the declared agents when absent. */
   fleetAgents?: () => FleetAgent[]
   noBoxAlert?: (message: string, dedupKey: string) => Promise<boolean>
+  /** The process table, for the channel watch; the real one when absent. */
+  procRows?: () => Promise<ProcRow[]>
   /** Once per machine tick: records the plan meter sample (SYA-708). Absent = none, so tests touch no network. */
   planMeter?: () => Promise<unknown>
 }
@@ -194,6 +200,33 @@ export async function tickOne(
     }
   } catch {
     await log('restart-after-update failed')
+  }
+
+  // A channel that was up in this session and went away: Claude Code does not start it again, so the agent is
+  // deaf there. Told once, and restarted when idle (channel-watch.ts).
+  try {
+    if (awake && hooks?.restart && runsClaudeCode(ctx) && !ctx.provider) {
+      const restart = hooks.restart
+      const rows = hooks.procRows ? await hooks.procRows() : await readProcTable()
+      const channels = declaredChannels(ctx.botCmd)
+      await channelWatchStep({
+        stateDir: ctx.stateDir,
+        agent: ctx.botName,
+        channels,
+        rows,
+        subtree: rows.length && channels.length ? await botSubtreePids(ctx.tmuxSession, rows) : new Set<number>(),
+        claudeBin: claudeBinFromBotCmd(ctx.botCmd),
+        now: hooks.now ?? (() => now.getTime()),
+        pane: () => (hooks.pane ? hooks.pane(ctx) : capturePane(ctx.tmuxSession, { escapes: true })),
+        claudeCode: true,
+        log,
+        alert: (msg, dedupKey) => (hooks.noBoxAlert ?? ((m, k) => opsAlert(ctx.seeyouraiHome, ctx.harnessDir, m, { dedupKey: k, cooldownMs: 0, log })))(msg, dedupKey),
+        clearFailures: specs => clearChannelFailures(authCachePath(), specs, log),
+        restart: () => restart(ctx),
+      })
+    }
+  } catch {
+    await log('channel watch failed')
   }
 
   // Schedules or idle-clear held because the input box is not found, on a still screen with no turn: tell the
