@@ -16,7 +16,7 @@ import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
 import { maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal } from '../src/lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord } from '../src/lib/bot/maintainer-store.ts'
 import { createBot, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
-import { ensureMaintainer, type EnsureDeps } from '../src/commands/maintainer.ts'
+import { ensureMaintainer, refreshMaintainerSettings, type EnsureDeps } from '../src/commands/maintainer.ts'
 import { changeText, propose, PROPOSAL_TTL_MS, PROPOSALS_FILE, proposalCard, readProposals, settleProposal } from '../src/commands/maintainer-proposals.ts'
 import { readDefaults, writeDefaults } from '../src/commands/install-defaults.ts'
 import { readThread } from '../src/commands/chat.ts'
@@ -156,6 +156,7 @@ describe('made once', () => {
 describe('pinned permissions', () => {
   test('the allow list is exactly this', () => {
     expect([...MAINTAINER_ALLOW]).toEqual([
+      'mcp__web',
       'Bash(seeyourai status)', 'Bash(seeyourai status:*)', 'Bash(seeyourai doctor)', 'Bash(seeyourai doctor --json)', 'Bash(seeyourai version)',
       'Bash(seeyourai daemon status)', 'Bash(seeyourai agent list)', 'Bash(seeyourai agent status:*)', 'Bash(seeyourai agent info:*)',
       'Bash(seeyourai agent brain-check:*)', 'Bash(seeyourai agent restart:*)', 'Bash(seeyourai update --check)', 'Bash(seeyourai update)',
@@ -165,6 +166,27 @@ describe('pinned permissions', () => {
     ])
     // nothing that removes, configures, signs in or turns it off
     for (const a of MAINTAINER_ALLOW) expect(a).not.toMatch(/\b(rm|sudo|config|remove|uninstall|auth|on|off)\b|update:\*|update --version|update --force/)
+  })
+
+  test('its settings allow its web channel, and a refresh adds it to an old file without touching the rest', async () => {
+    agent()
+    await ensure()
+    const dir = envOf('maintainer').BOT_DIR!
+    const file = join(dir, '.claude', 'settings.json')
+    expect(JSON.parse(readFileSync(file, 'utf8')).permissions.allow).toContain('mcp__web')
+    const old = JSON.parse(maintainerSettingsJson(bh, home))
+    old.permissions.allow = old.permissions.allow.filter((a: string) => a !== 'mcp__web')
+    old.permissions.allow.push('Bash(ls:*)')
+    old.permissions.allow = old.permissions.allow.filter((a: string) => a !== 'mcp__web' && a !== 'Bash(seeyourai update)')
+    old.permissions.deny = old.permissions.deny.filter((d: string) => d !== 'Bash(rm:*)')
+    writeFileSync(file, JSON.stringify(old))
+    expect(refreshMaintainerSettings(bh)).toContain('mcp__web')
+    const now = JSON.parse(readFileSync(file, 'utf8')).permissions
+    expect(now.allow).toContain('mcp__web')
+    expect(now.allow).toContain('Bash(ls:*)')
+    expect(now.allow).not.toContain('Bash(seeyourai update)')
+    expect(now.deny).toEqual(old.permissions.deny)
+    expect(refreshMaintainerSettings(bh)).toBeNull()
   })
 
   test('the deny list: rm, sudo, system folders, seeyourai files, but not its own folder', () => {
