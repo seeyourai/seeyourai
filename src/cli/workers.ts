@@ -18,6 +18,7 @@ import { client as jobClient, runJobCli } from '../commands/job-cli.ts'
 import { sentLine } from '../lib/jobs/placement.ts'
 import { runTierCli } from '../commands/tier-cli.ts'
 import { runBrainCli } from '../commands/brain-changes-cli.ts'
+import { runLearnCli } from '../commands/learn-cli.ts'
 import { runQueueCli } from '../commands/queue-cli.ts'
 import { runInstanceCli } from '../commands/instance-cli.ts'
 import { createInstanceService } from '../commands/instances.ts'
@@ -234,6 +235,18 @@ const brain: Command = {
   },
 }
 
+const learn: Command = {
+  name: 'learn',
+  startsDaemon: false,
+  help: [
+    '  seeyourai learn <rule> [--why "..."] | undo <c-id> | history [--since DATE]  [--agent NAME]   teach an agent one rule: it becomes a card the owner accepts in the dashboard (a bullet under ## Taught in CLAUDE.md); history lists every proposal and decision',
+  ],
+  run: async args => {
+    const code = await runLearnCli(args, { home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s) })
+    if (code) process.exitCode = code
+  },
+}
+
 const queue: Command = {
   name: 'queue',
   startsDaemon: false,
@@ -312,4 +325,4 @@ const tier: Command = {
   },
 }
 
-export const workerCommands: readonly Command[] = [worker, job, brain, queue, instance, tier]
+export const workerCommands: readonly Command[] = [worker, job, brain, learn, queue, instance, tier]

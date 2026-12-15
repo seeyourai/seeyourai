@@ -19,7 +19,7 @@ export const CHANGE_ID_RE = /^c-[0-9a-f]{8}$/
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
 const AGENT_RE = /^[A-Za-z0-9._-]{1,64}$/
 
-export type ChangeKind = 'note' | 'skill'
+export type ChangeKind = 'note' | 'skill' | 'instructions'
 export type ChangeOp = 'add' | 'replace' | 'archive'
 export type ChangeState = 'queued' | 'accepted' | 'declined' | 'stale' | 'quarantined'
 
@@ -68,6 +68,23 @@ export interface ChangeRecord {
   outside?: string
   /** Who promoted it out of quarantine (`owner` or `agent`), stamped into the file. */
   promotedBy?: string
+  /** kind 'instructions' (lib/jobs/teach.ts): `content` is one rule; op add writes it as a bullet under `## Taught`, op archive removes it. */
+  file?: string
+  /** sha256 of the instructions file when proposed: accept is refused as stale when the file no longer hashes to this. */
+  fileHash?: string
+  why?: string
+  /** What made the proposal, set by the server: `owner:/learn`, `agent`, `undo`. Never taken from a request body. */
+  trigger?: string
+  /** For an undo: the change it reverses. */
+  undoes?: string
+  /** Exact `## Taught` section before this change (`''` when there was none). Undo writes it back only when the live section still equals `taughtAfter`. */
+  taughtBefore?: string
+  /** Exact `## Taught` section after this change. */
+  taughtAfter?: string
+  /** When this change created the section: the file's old trailing whitespace, so undo can put the bytes back. Whitespace only. */
+  taughtSeam?: string
+  /** After accept: did the rule load at the start of a session. */
+  check?: { loads: boolean; file: string; bytes: number; warn: boolean; text: string }
 }
 
 
@@ -169,8 +186,21 @@ export async function brainHead(dir: string, git: Git = realGit): Promise<string
 
 // ---------------------------------------------------------------- where it goes
 
+/** A teach proposal left unanswered this long is expired: it does not count toward a proposal cap (lib/jobs/teach.ts). */
+export const TEACH_TTL_MS = 24 * 60 * 60 * 1000
+
+/** True when a queued or stale instructions change is past {@link TEACH_TTL_MS}. Other kinds are never expired this way. */
+export function teachExpired(rec: Pick<ChangeRecord, 'kind' | 'state' | 'createdAt'>, now: number): boolean {
+  return rec.kind === 'instructions' && (rec.state === 'queued' || rec.state === 'stale') && now - rec.createdAt > TEACH_TTL_MS
+}
+
 /** The one path (relative to the agent's folder) a change touches: built from kind and slug only. */
-export function targetOf(rec: Pick<ChangeRecord, 'kind' | 'name' | 'op'>): { parts: string[]; rel: string } {
+export function targetOf(rec: Pick<ChangeRecord, 'kind' | 'name' | 'op'> & { file?: string }): { parts: string[]; rel: string } {
+  if (rec.kind === 'instructions') {
+    const rel = rec.file ?? 'CLAUDE.md'
+    if (rel !== 'CLAUDE.md' && rel !== 'AGENTS.md') throw new ChangeError('an instructions change can only target CLAUDE.md or AGENTS.md')
+    return { parts: [rel], rel }
+  }
   if (!SLUG_RE.test(rec.name)) throw new ChangeError(`'${rec.name.slice(0, 80)}' is not a slug (lowercase letters, digits and dashes, at most 64): decline it and ask for a name like that`)
   if (rec.kind === 'note') {
     if (rec.op === 'archive') throw new ChangeError('only skills are archived')
@@ -267,6 +297,7 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
     return { ok: false, error, status, rec: r }
   }
   if (rec.state === 'accepted' || rec.state === 'declined') return fail(`${rec.id} is already ${rec.state}`, 409)
+  if (rec.kind === 'instructions') return fail('a change to the agent\'s own instructions is accepted only by the owner, signed in, from the dashboard card (lib/jobs/teach.ts)', 403)
   if (!o.fromQuarantine && (rec.state === 'quarantined' || trustOf(rec) === 'untrusted')) return fail(`${rec.id} is quarantined (it came from outside input): look at it or drop it; only the owner can keep it, from the dashboard`, 409)
   try {
     const t = targetOf(rec)

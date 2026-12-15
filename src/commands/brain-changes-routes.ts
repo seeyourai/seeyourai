@@ -23,7 +23,8 @@
 import { botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { partOf, queueNotice, whoOf } from '../lib/jobs/brain-notice.ts'
 import { dropChange, promoteChange } from '../lib/jobs/quarantine.ts'
-import { acceptChange, targetOf, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
+import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth } from '../lib/jobs/teach.ts'
+import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
 import { messageBot, registerMailbox } from './mail.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
@@ -56,6 +57,9 @@ async function tellInstance(home: string, botsDir: string | undefined, agent: st
   } catch { /* the instance may be gone; the record keeps the decision */ }
 }
 
+/** Why accept of a change to the agent's own instructions is refused to anyone but the owner's signed-in dashboard session. */
+export const TEACH_OWNER_ONLY = 'only the owner, signed in, can accept a change to the agent\'s own instructions, and only from the dashboard card: the agent proposes, the owner decides'
+
 export const isBrainChangePath = (p: string): boolean => p === '/api/brain-changes' || p.startsWith('/api/brain-changes/')
 
 const AGENT = /^[A-Za-z0-9._-]{1,64}$/
@@ -63,10 +67,11 @@ const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
 
 export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
-  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop))?)?$/.exec(url.pathname)
+  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop|undo))?)?$/.exec(url.pathname)
   if (!m) return no('not found', 404)
   const [, id, verb] = m
   const post = req.method === 'POST'
+  if (id === 'learn' && !verb) { if (!post) return no('POST only', 405) } else if (id === 'growth' && !verb) { if (req.method !== 'GET') return no('GET only', 405) } else
   if (verb ? !post : req.method !== 'GET') return no(verb ? 'POST only' : 'GET only', 405)
   const b = post ? ((await req.json().catch(() => null)) as Record<string, unknown> | null) ?? {} : {}
   const named = String(post ? (b.bot ?? '') : (url.searchParams.get('bot') ?? ''))
@@ -97,6 +102,22 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (!owner && !fromThisComputer(ctx)) return no('only the agent on this computer or the owner signed in may do this', 403)
   const home = homeOf(o)
   const now = (o.now ?? Date.now)()
+  if (id === 'growth') return Response.json({ agent: ref.name, growth: await readGrowth(home, ref.name) }, nostore)
+  if (id === 'learn') {
+    // The agent proposes a rule (or the owner, from /learn in chat); nothing is written to its files. A copy (instance) does not.
+    // `trigger` is never read from the body: owner, agent, or undo, decided here.
+    if (!owner && await (o.fromInstance ?? (r => callerIsInstance(r, home, { log: o.log ?? (() => {}) })))(req)) return no('an instance cannot propose changes to the agent\'s instructions', 403, { reason: 'from-instance' })
+    const undoing = typeof b.undo === 'string'
+    const base = { home, agent: ref.name, agentDir: ref.dir, now, ...(typeof b.why === 'string' ? { why: b.why } : {}), trigger: undoing ? 'undo' : owner ? 'owner:/learn' : 'agent', source: owner ? 'owner' : `agent:${ref.name}` }
+    try {
+      // The cap check and the save share the job lock, so two proposals cannot both pass the cap.
+      const rec = await o.jobs.exclusive(() => undoing ? proposeUndo({ ...base, id: String(b.undo) }) : proposeRule({ ...base, rule: String(b.rule ?? '') }))
+      return Response.json({ change: view(rec, true), diff: await diffOf(rec, ref.dir, now) }, nostore)
+    } catch (e) {
+      if (e instanceof ChangeError) return no(e.message, e.status)
+      throw e
+    }
+  }
   if (!id) {
     const state = url.searchParams.get('state')
     const all = (await listChanges(home, ref.name, now)).filter(r => !state || r.state === state)
@@ -105,7 +126,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (!CHANGE_ID_RE.test(id)) return no('not a change id (c-xxxxxxxx)', 400)
   if (!verb) {
     const one = await readChange(home, ref.name, id)
-    return one ? Response.json({ change: one }, nostore) : no(`no change ${id} for ${ref.name}`, 404)
+    return one ? Response.json({ change: one, ...(one.kind === 'instructions' ? { diff: await diffOf(one, ref.dir, now).catch(() => null) } : {}) }, nostore) : no(`no change ${id} for ${ref.name}`, 404)
   }
   const log = o.log ?? ((l: string) => console.error(l))
   // An instance is a copy told not to write the brain: it neither takes nor turns down a change to it (a guard against
@@ -113,6 +134,29 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (!owner && await (o.fromInstance ?? (r => callerIsInstance(r, home, { log })))(req)) {
     log(`daemon: brain change ${id} ${verb} refused: from inside an instance (or a caller that could not be traced while one runs)`)
     return no('an instance cannot accept or decline the agent\'s brain changes: the agent does', 403, { reason: 'from-instance' })
+  }
+  if (verb === 'undo') {
+    try {
+      const rec = await o.jobs.exclusive(() => proposeUndo({ home, agent: ref.name, agentDir: ref.dir, now, id, trigger: 'undo', source: owner ? 'owner' : `agent:${ref.name}` }))
+      return Response.json({ change: view(rec, true), diff: await diffOf(rec, ref.dir, now) }, nostore)
+    } catch (e) { if (e instanceof ChangeError) return no(e.message, e.status); throw e }
+  }
+  if ((verb === 'accept' || verb === 'decline') && (await readChange(home, ref.name, id))?.kind === 'instructions' && verb === 'accept') {
+    // The agent's own instructions: only the owner's signed-in tap from this dashboard, never 'always allow', never the agent itself.
+    const rec0 = (await readChange(home, ref.name, id))!
+    const refuse = async (why: string, res: Response): Promise<Response> => { await logRefused(home, rec0, owner ? 'owner' : 'agent', why, now); return res }
+    if (!owner) return refuse('not the owner\'s session', no(TEACH_OWNER_ONLY, 403, { reason: 'owner-only' }))
+    if (req.headers.get('origin') === null) return refuse('no dashboard origin', no(TEACH_OWNER_ONLY, 403, { reason: 'owner-only' }))
+    if (!isOwnOrigin(req, ctx.peerIp, declaredHosts())) return refuse('not from this dashboard', no('not from this dashboard', 403))
+    const site = req.headers.get('sec-fetch-site')
+    if (site !== null && site !== 'same-origin') return refuse('not from this dashboard', no('not from this dashboard', 403))
+    const contentHash = typeof b.contentHash === 'string' ? b.contentHash : ''
+    const shownFile = typeof b.fileHash === 'string' ? b.fileHash : ''
+    const r = await o.jobs.exclusive(async () => { const rec = await readChange(home, ref.name, id); return rec ? acceptTaught(rec, { home, agentDir: ref.dir, now, by: 'owner', contentHash, fileHash: shownFile }) : null })
+    if (!r) return no(`no change ${id} for ${ref.name}`, 404)
+    if (!r.ok) return no(r.error, r.status, r.rec.state === 'stale' ? { reason: 'stale' } : undefined)
+    log(`daemon: taught change ${r.rec.id} accepted for ${ref.name}: ${r.path}`)
+    return Response.json({ change: view(r.rec, true), path: r.path, check: r.rec.check }, nostore)
   }
   if (verb === 'accept') {
     if (b.force === true && !owner) return no('--force is the owner\'s: sign in as the owner to take a stale change', 403)
@@ -156,13 +200,21 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   }
   const d = await o.jobs.exclusive(async () => {
     const rec = await readChange(home, ref.name, id)
-    return rec ? declineChange(home, rec, typeof b.reason === 'string' ? b.reason : '', now) : null
+    if (!rec) return null
+    // The agent's own hand cannot quietly decline a rule the owner proposed with /learn.
+    if (rec.kind === 'instructions' && rec.source === 'owner' && !owner) return { forbidden: rec }
+    return { result: await declineChange(home, rec, typeof b.reason === 'string' ? b.reason : '', now) }
   })
   if (!d) return no(`no change ${id} for ${ref.name}`, 404)
-  if (!d.ok) return no(d.error, d.status)
-  const rec = d.rec
+  if ('forbidden' in d && d.forbidden) {
+    await logRefused(home, d.forbidden, 'agent', 'an agent cannot decline the owner\'s proposal', now)
+    return no(TEACH_OWNER_ONLY, 403, { reason: 'owner-only' })
+  }
+  if (!d.result.ok) return no(d.result.error, d.result.status)
+  const rec = d.result.rec
+  if (rec.kind === 'instructions') await logDeclined(home, rec, owner ? 'owner' : 'agent', now)
   await tellInstance(home, o.botsDir, ref.name, rec, `${ref.name} declined your proposed ${rec.kind} '${rec.name}' (${rec.id}). Reason: ${rec.reason ?? ''}`)
   const jobId = rec.source.startsWith('job:') ? rec.source.slice(4) : ''
-  const told = jobId ? await o.jobs.declined(jobId, rec.id, d.rec.reason!) : { ok: false as const, error: 'no job', status: 404 }
-  return Response.json({ change: view(d.rec, false), told: told.ok ? told.delivered : 'nobody' }, nostore)
+  const told = jobId ? await o.jobs.declined(jobId, rec.id, rec.reason ?? '') : { ok: false as const, error: 'no job', status: 404 }
+  return Response.json({ change: view(rec, false), told: told.ok ? told.delivered : 'nobody' }, nostore)
 }
