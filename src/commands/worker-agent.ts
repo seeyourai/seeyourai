@@ -1674,7 +1674,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
         }
         // Whatever the job printed goes through the key's redaction before it is queued, logged or sent anywhere.
-        const safe = secret ? p.events.map(ev => ('text' in ev && typeof ev.text === 'string' ? { ...ev, text: redactSecrets(ev.text, [secret]) } : ev)) : p.events
+        const redacted = secret ? p.events.map(ev => ('text' in ev && typeof ev.text === 'string' ? { ...ev, text: redactSecrets(ev.text, [secret]) } : ev)) : p.events
+        // A live instance's own words are its answer to the owner: sent as `text` events, which the primary posts to the
+        // instance's thread as the clone's messages. As `progress` they became compact note rows the owner did not see.
+        const safe = persistent ? redacted.map((ev): JobEvent => (ev.type === 'progress' ? { type: 'text', text: ev.text } : ev)) : redacted
         queue.push(...safe)
         return safe.length > 0
       }
