@@ -31,8 +31,8 @@ async function fetchPicture(url: string, what: string): Promise<Blob> {
 export function apiTransport(): Transport {
   return {
     transcribe: (audio, bot, o) => api.transcribe(audio, bot, o),
-    chatSend: (bot, thread, text) => api.chatSend(bot, thread, text),
-    chatAttach: (bot, thread, files, caption) => api.chatAttach(bot, thread, files as File[], caption),
+    chatSend: (bot, thread, text, replyTo) => api.chatSend(bot, thread, text, replyTo),
+    chatAttach: (bot, thread, files, caption, replyTo) => api.chatAttach(bot, thread, files as File[], caption, replyTo),
     chatReact: (bot, thread, id, emoji, remove) => api.chatReact(bot, thread, id, emoji, remove),
     saveSpeed: (bot, rec) => api.saveSpeed(bot, rec),
     chatImage: (bot, name) => fetchPicture(`/api/chat/${encodeURIComponent(bot)}/attachments/${encodeURIComponent(name)}`, 'picture'),

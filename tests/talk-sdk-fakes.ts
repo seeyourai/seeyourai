@@ -169,19 +169,19 @@ export function fakeSpeech() {
 }
 
 export function fakeTransport(o: { heard?: string } = {}) {
-  const sends: { bot: string; thread: string; text: string }[] = []
-  const attaches: { bot: string; files: unknown[]; caption: string }[] = []
+  const sends: { bot: string; thread: string; text: string; replyTo?: string }[] = []
+  const attaches: { bot: string; files: unknown[]; caption: string; replyTo?: string }[] = []
   const reacts: { bot: string; thread: string; id: string; emoji: string; remove?: boolean }[] = []
   let n = 0
   let failWith: Error | null = null
   const t: Transport = {
     transcribe: async () => (o.heard === '' ? { text: '', empty: true, reason: 'silence' } : { text: o.heard ?? 'what is a comet' }),
-    chatSend: async (bot, thread, text) => {
+    chatSend: async (bot, thread, text, replyTo) => {
       if (failWith) throw failWith
-      sends.push({ bot, thread, text })
+      sends.push({ bot, thread, text, ...(replyTo ? { replyTo } : {}) })
       return { id: `in-${++n}` }
     },
-    chatAttach: async (bot, _thread, files, caption) => { attaches.push({ bot, files, caption }); return { id: `in-${++n}` } },
+    chatAttach: async (bot, _thread, files, caption, replyTo) => { attaches.push({ bot, files, caption, ...(replyTo ? { replyTo } : {}) }); return { id: `in-${++n}` } },
     chatImage: async () => new Blob(['img']),
     chatReact: async (bot, thread, id, emoji, remove) => {
       reacts.push({ bot, thread, id, emoji, remove })

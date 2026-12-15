@@ -249,9 +249,10 @@ export type Reactor = (id: string, emoji: string, remove: boolean) => Promise<{ 
 
 /** The send path a composer uses. The talk pages route it through their talk SDK (chat.send / chat.attach). */
 export interface ChatSender {
-  text(text: string): Promise<{ id: string }>
+  /** `replyTo`: the message this one answers, when the thread has replies on. */
+  text(text: string, replyTo?: string): Promise<{ id: string }>
   /** Files of any type (pictures included) with an optional caption, as ONE message. */
-  files(files: File[], caption: string): Promise<{ id: string }>
+  files(files: File[], caption: string, replyTo?: string): Promise<{ id: string }>
 }
 
 export interface ChatComposerProps {
@@ -334,8 +335,8 @@ export function ChatComposer({
   bot, thread, composer = false, attach = false, noFiles, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, editing, onSaveEdit, onCancelEdit, focusKey,
 }: ChatComposerProps) {
   const caps = useChatCaps()
-  const sendText = (text: string) => (sender ? sender.text(text) : api.chatSend(bot, thread, text, replyTo))
-  const sendFiles = (files: File[], caption: string) => (sender ? sender.files(files, caption) : api.chatAttach(bot, thread, files, caption, replyTo))
+  const sendText = (text: string) => (sender ? sender.text(text, replyTo) : api.chatSend(bot, thread, text, replyTo))
+  const sendFiles = (files: File[], caption: string) => (sender ? sender.files(files, caption, replyTo) : api.chatAttach(bot, thread, files, caption, replyTo))
   const [draft, setDraftState] = useState(() => chatDrafts.get(bot, thread))
   // The same box may be shown for another bot or thread: swap in that one's draft.
   const draftKey = `${bot}\u0000${thread}`
@@ -1315,7 +1316,7 @@ function ChatThreadBody({
   const counter = useRef(0)
   const botWork = useBotWorking(bot)
   const sendFnFor = (cid: string, text: string, replyTo?: string): (() => Promise<{ id: string }>) =>
-    retries.current.get(cid) ?? (() => (sender ? sender.text(text) : api.chatSend(botThreadRef.current.bot, botThreadRef.current.thread, text, replyTo)))
+    retries.current.get(cid) ?? (() => (sender ? sender.text(text, replyTo) : api.chatSend(botThreadRef.current.bot, botThreadRef.current.thread, text, replyTo)))
   const attempt = (cid: string, run: () => Promise<{ id: string }>) => {
     chain.current = chain.current.then(async () => {
       // navigator.onLine === false is not final (it can stick in a WebView): still try; a failed try keeps it waiting.

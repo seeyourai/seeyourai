@@ -38,9 +38,10 @@ export interface SdkBot { bot: string; running: boolean }
 export interface Transport {
   /** `o` only from live talk: `early` is asked for only when VoiceHost.early says the host knows it. */
   transcribe(audio: Blob, bot: string, o?: TranscribeOptions): Promise<Transcript>
-  chatSend(bot: string, thread: string, text: string): Promise<{ id: string }>
+  /** `replyTo`: the id of the message this one answers (a quote); a transport without replies may ignore it. */
+  chatSend(bot: string, thread: string, text: string, replyTo?: string): Promise<{ id: string }>
   /** Pictures + a caption as one message (owner only). `files` are the browser's File objects. */
-  chatAttach(bot: string, thread: string, files: unknown[], caption: string): Promise<{ id: string }>
+  chatAttach(bot: string, thread: string, files: unknown[], caption: string, replyTo?: string): Promise<{ id: string }>
   chatImage(bot: string, name: string): Promise<Blob>
   /** An emoji on a message (remove: take it back; omitted: toggle). Answers that message's reactions afterwards. */
   chatReact(bot: string, thread: string, id: string, emoji: string, remove?: boolean): Promise<{ reactions: ReactionSummary[] }>
@@ -150,6 +151,8 @@ export interface SendOptions {
    * aloud). The owner's chat view: the person is reading, not listening.
    */
   quiet?: boolean
+  /** The id of a message on the thread this one replies to (shown as a quote). */
+  replyTo?: string
 }
 
 /** The SDK, as every page sees it. */
@@ -848,7 +851,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         commit({ status: '' })
         const myConv = conv
         const myOffs = offs
-        const rec = await post(!!so?.quiet, () => o.transport.chatSend(b, THREAD, text)).catch(notSent)
+        const rec = await post(!!so?.quiet, () => o.transport.chatSend(b, THREAD, text, so?.replyTo || undefined)).catch(notSent)
         if (myConv === conv) afterSend(rec.id, text, !!so?.quiet, myOffs !== offs)
         return { id: rec.id }
       },
@@ -859,7 +862,7 @@ export function createPageSDK<B extends SdkBot = SdkBot>(o: PageSdkOptions): { s
         sending()
         const myConv = conv
         const myOffs = offs
-        const rec = await post(!!so?.quiet, () => o.transport.chatAttach(b, THREAD, files, caption)).catch(notSent)
+        const rec = await post(!!so?.quiet, () => o.transport.chatAttach(b, THREAD, files, caption, so?.replyTo || undefined)).catch(notSent)
         if (myConv === conv) afterSend(rec.id, caption, !!so?.quiet, myOffs !== offs)
         return { id: rec.id }
       },

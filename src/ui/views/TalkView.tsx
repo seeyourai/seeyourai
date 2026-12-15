@@ -64,7 +64,7 @@ export function TalkView() {
   const pathname = usePathname()
   const queryBot = new URLSearchParams(pathname.split('?')[1] ?? '').get('bot')
   const {
-    sdk, state, lines, live, chatHistory, threadError, avail, reloadAvail, bot, ask, listed, listError,
+    sdk, state, lines, live, chatHistory, loadUntil, threadError, avail, reloadAvail, bot, ask, listed, listError,
     callNote, onCallFailure, speaker, onSpeaker, callMic, setCallMic, speedFor,
   } = useCallSession()
   const botInfo = listed?.find(b => b.bot === bot)
@@ -147,9 +147,18 @@ export function TalkView() {
   // The conversation's composer: the person is reading there, so its sends are quiet (nothing
   // read aloud). Expanded, the one-line box under the buddy asks like a spoken question.
   const quietSender: ChatSender = useMemo(() => ({
-    text: t => sdk.chat.send(t, { quiet: true }),
-    files: (f, c) => sdk.chat.attach(f, c, { quiet: true }),
+    text: (t, replyTo) => sdk.chat.send(t, { quiet: true, replyTo }),
+    files: (f, c, replyTo) => sdk.chat.attach(f, c, { quiet: true, replyTo }),
   }), [sdk])
+  // A quoted reply was tapped: bring the original into view and mark it for a moment (as the Chat tab does).
+  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null)
+  const goTo = useCallback(async (id: string): Promise<boolean> => {
+    if (!(await loadUntil(id))) return false
+    const n = Date.now()
+    setFocus({ id, n })
+    setTimeout(() => setFocus(cur => (cur && cur.id === id && cur.n === n ? null : cur)), 2500)
+    return true
+  }, [loadUntil])
   const askSender: ChatSender = useMemo(() => ({
     text: t => sdk.chat.send(t),
     files: (f, c) => sdk.chat.attach(f, c),
@@ -383,6 +392,10 @@ export function TalkView() {
       // 👍 and the picker — whatever the profile allows (the SDK's profiles.ts, 'react').
       reactions={sdk.can('react')}
       reactor={(id, emoji, remove) => sdk.chat.react(id, emoji, remove)}
+      // Reply (a quote) in a message's menu, as on the Chat tab; the send goes through the SDK with its replyTo.
+      replies
+      onJumpTo={goTo}
+      focus={focus}
       links={sdk.can('links')}
       composerMic={miniMic}
       tail={inChat ? <HearingRow sdk={sdk} state={state} mic={callMic} /> : undefined}
