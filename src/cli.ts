@@ -33,6 +33,7 @@ import { ownResponsibilityCommands } from './cli/own-responsibility-cli.ts'
 import { pictureCommands } from './cli/picture-cli.ts'
 import { workerCommands } from './cli/workers.ts'
 import { memoryInboxCommands } from './cli/memory-inbox.ts'
+import { dreamCommands } from './cli/dream.ts'
 import { browserCommands } from './cli/browser.ts'
 import { backupCommands } from './cli/backup-cli.ts'
 import { indexCommands } from './cli/index-cli.ts'
@@ -70,6 +71,7 @@ export const COMMANDS: readonly Command[] = [
   ...pictureCommands,
   ...workerCommands,
   ...memoryInboxCommands,
+  ...dreamCommands,
   ...browserCommands,
   ...backupCommands,
   ...indexCommands,
@@ -90,7 +92,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Agents: seeyourai agent <verb>', ['list', 'new', 'add', 'remove', 'start', 'wake', 'sleep', 'stop', 'disable', 'enable', 'service', 'restart', 'run', 'launch', 'attach', 'peek', 'answer', 'interrupt', 'logs', 'status', 'brain-check', 'info', 'config', 'rename', 'rename-id', 'lead', 'provider', 'permissions', 'billing', 'access', 'alias']],
   ['The lead agent: seeyourai fleet <verb>', ['fleet']],
   ['Talking to agents', ['chat', 'message', 'picture']],
-  ['Schedules and journal', ['schedule', 'schedules', 'journal']],
+  ['Schedules and journal', ['schedule', 'schedules', 'journal', 'dream']],
   ['The board: seeyourai board <verb>', ['board', 'boards']],
   ['Skills library: seeyourai skills <verb>', ['skills']],
   ['Claude Code notes: seeyourai memory-inbox <verb>', ['memory-inbox']],
