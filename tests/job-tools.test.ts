@@ -718,7 +718,7 @@ describe('the start-up check (fail closed)', () => {
     expect(bad({ agents: ['claude', 'projagent'] })).toMatchObject({ ok: false, why: expect.stringContaining('projagent') })
   })
 
-  async function runWithInit(init: unknown, extraDeps: Record<string, unknown> = {}) {
+  async function runWithInit(init: unknown, extraDeps: Record<string, unknown> = {}, rightAfter = '') {
     const t = await setup()
     await saveLocalJobs(t.home, { enabled: true })
     const scratch = await temp('scratch')
@@ -726,7 +726,7 @@ describe('the start-up check (fail closed)', () => {
     await writeFile(claude, `#!/bin/bash
 cat >/dev/null
 echo '${JSON.stringify(init)}'
-sleep 30 &
+${rightAfter}sleep 30 &
 wait
 echo '{"type":"result","subtype":"success","is_error":false,"result":"should never be reached"}'
 `)
@@ -822,6 +822,15 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
     expect(r.status).toBe('failed')
     expect(r.result).toBe('stopped: Claude Code did not start: sandbox failed to start')
     expect(r.result).not.toContain('loaded more')
+  })
+
+  test('events the child wrote after its first (error) event, before the kill landed, do not replace the reason', async () => {
+    // Both lines arrive in one read, so the later one is handled right after the first: the order a slow kill produces.
+    const bad = { type: 'result', subtype: 'error_during_execution', is_error: true, result: 'sandbox failed to start' }
+    const later = { type: 'result', subtype: 'success', is_error: false, result: 'late' }
+    const r = await runWithInit(bad, { platform: 'darwin' }, `echo '${JSON.stringify(later)}'\n`)
+    expect(r.status).toBe('failed')
+    expect(r.result).toBe('stopped: Claude Code did not start: sandbox failed to start')
   })
 
   test('an event before the start-up report, or no report in 45 seconds, stops the job', async () => {

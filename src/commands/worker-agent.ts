@@ -1613,6 +1613,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let guardWhy = ''
     let initNotice: Promise<void> = Promise.resolve()
     const guardStop = (why: string, plain = false) => {
+      // The first reason stands: lines the dying child still wrote (already in the same read, or written before the kill landed) must not replace it.
+      if (guardWhy) return
       guardWhy = plain ? `stopped: ${why}` : `stopped: Claude Code loaded more than it was asked to (${why})`
       log(`job ${job.id}: ${guardWhy}`)
       kill('guard')
