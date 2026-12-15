@@ -29,7 +29,7 @@ export const scenes: Scene[] = [
     ready: `!!document.querySelector('.menu-btn') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`,
     act: async page => {
       await page.locator('.menu-btn').click()
-      await until(page, `document.querySelector('.menu-btn').getAttribute('aria-expanded') === 'true' && !!document.querySelector('[data-slot="sidebar"][data-mobile="true"] [data-testid="sidebar-boards"]') && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the menu open')
+      await until(page, `document.querySelector('.menu-btn').getAttribute('aria-expanded') === 'true' && !!document.querySelector('[data-slot="sidebar"][data-mobile="true"] .menu-panel a[href="/boards"]') && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the menu open')
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     },
   }),

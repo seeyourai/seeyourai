@@ -78,7 +78,8 @@ export const scenes: Scene[] = [
 ]
 
 const callReady = `document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-composer .chat-mic:not([disabled])') && !!document.querySelector('[data-testid="permission-card"]')`
-const LISTENING = `document.querySelector('[data-testid="call-in-chat"]')?.textContent.includes('Listening')`
+// On a phone the call's row is in the top bar (call-topbar), not in the chat body.
+const LISTENING = `((document.querySelector('[data-testid="call-in-chat"]')?.textContent ?? '') + (document.querySelector('[data-testid="call-topbar"]')?.textContent ?? '')).includes('Listening')`
 scenes.push(
   shot('talk-call-permission-phone', 'A permission prompt during a call (phone): the same card with bigger buttons, and a line that says saying yes aloud does not allow it', 'bots', {
     motion: 'reduce', clock: 'paused', path: '/talk?bot=helperbot', size: [390, 844], ready: callReady, init: MIC_STANDIN,

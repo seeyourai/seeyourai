@@ -7,9 +7,12 @@ import { join } from 'node:path'
 import { HOUR, hostStandIns, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const CMD = "BOT_CMD='claude --dangerously-load-development-channels server:mail server:web'"
+// Already as a provider bot wants it (see suggestProviderCmd), reading chat files by the plain Read tool: the page then
+// suggests no rewrite, which would name the stage's own folder in a Read(...) rule.
+const PROVIDER_CMD = "BOT_CMD='claude --strict-mcp-config --mcp-config .mcp.json --allowedTools mcp__web__reply,mcp__web__react Read'"
 const BOTS = [
   { name: 'helperbot', pane: 1000, env: [CMD] },
-  { name: 'gardenbot', pane: 2000, env: ['BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=demo-model:8b', CMD] },
+  { name: 'gardenbot', pane: 2000, env: ['BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=demo-model:8b', PROVIDER_CMD] },
 ]
 
 export async function serve(ctx: StageCtx): Promise<void> {

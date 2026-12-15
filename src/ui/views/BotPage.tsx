@@ -146,7 +146,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
       )}
       {tab === 'package' && <BotPackage bot={bot} />}
       {tab === 'rules' && <BotRules key={`rules-${bot}`} bot={bot} />}
-      {tab === 'about' && <BotAbout key={`about-${bot}`} bot={bot} live={live} />}
+      {tab === 'about' && <BotAbout key={`about-${bot}`} bot={bot} live={live} userHome={inv?.userHome} />}
       {tab === 'settings' && inv && (
         <>
           <Card className="mb-4 flex-row flex-wrap items-center justify-between gap-3 p-4" data-testid="settings-about-link">

@@ -91,14 +91,14 @@ export const scenes: Scene[] = [
     pad: [16, 0, 16],
   }),
   shot('pairing-access-scopes-phone', 'Access page on a phone showing approved devices with their scopes (Full, No Terminal, Chat only)', 'computers', {
-    path: '/access', size: [390, 1800], motion: 'reduce',
+    path: '/access', size: [390, 3000], motion: 'reduce',
     answer: { '**/api/access': accessState, '**/api/devices': devicesState, '**/api/devices/names': { names: {} } },
     ready: `${drawn} && document.querySelectorAll('[data-device-id]').length === 3`,
     clip: { js: `[...document.querySelectorAll('[data-device-id]')][0].closest('[data-slot=card]') ?? document.querySelector('[data-device-id]').parentElement` },
     pad: [34, 0, 16],
   }),
   shot('owner-grant-phone', 'Access page on a phone: an approved device on https with Make Owner beside Revoke (not offered to a device on plain http)', 'computers', {
-    path: '/access', size: [390, 1800], motion: 'reduce',
+    path: '/access', size: [390, 3000], motion: 'reduce',
     answer: { '**/api/access': { ...accessState, scope: 'owner' }, '**/api/devices': grantState, '**/api/devices/names': { names: {} } },
     ready: `${drawn} && [...document.querySelectorAll('button')].some(b => b.textContent === 'Make Owner')`,
     clip: { js: `document.querySelector('[data-device-id]').closest('[data-slot=card]')` },

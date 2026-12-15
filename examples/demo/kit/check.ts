@@ -50,14 +50,14 @@ export function leaks(text: string, values?: string[]): string[] {
 /** Paths that must never show in a picture: a temp folder, a home folder, `~/` and a path, and the folders
  *  this run works in (`own`: the media output folder and its real path, whatever they are at run time).
  *  The invented demo home (/home/demo, ~/demo) is fine, and so are seeyourai's own install folder (~/.seeyourai/…) and its
- *  service files (~/Library/LaunchAgents/ai.seeyour.…, ~/.config/systemd/user/seeyourai-…), the same on every computer. A media stage can also identify paths in its own throwaway home. */
+ *  service files (~/Library/LaunchAgents/ai.seeyour.…, ~/.config/systemd/user/seeyourai-…) and installed program (~/bin/seeyourai), the same on every computer. A media stage can also identify paths in its own throwaway home. */
 export function pathLeaks(text: string, own: string[] = [], isStagePath?: (path: string) => boolean): string[] {
   const out: string[] = []
   const add = (kind: string, m: string) => out.push(`${kind} ${m}`)
   for (const m of text.match(/\/(?:private\/)?(?:tmp|var\/folders)(?:\/[^\s"'<>)\]]*)?/gi) ?? []) add('temp path', m)
   for (const m of text.match(/\/(?:users|home)\/[\w.-]+/gi) ?? []) if (!/^\/home\/demo$/i.test(m)) add('home path', m)
   for (const m of text.match(/(?<![\w.~])~\/[\w.-][^\s"'<>)\]]*/g) ?? []) {
-    if (!/^~\/(?:demo(?![\w.-])|\.seeyourai(?:\/|$)|Library\/LaunchAgents\/ai\.seeyour\.|\.config\/systemd\/user\/seeyourai-)/i.test(m) && !isStagePath?.(m)) add('home path', m)
+    if (!/^~\/(?:demo(?![\w.-])|\.seeyourai(?:\/|$)|Library\/LaunchAgents\/ai\.seeyour\.|\.config\/systemd\/user\/seeyourai-|bin\/seeyourai$)/i.test(m) && !isStagePath?.(m)) add('home path', m)
   }
   for (const o of own) {
     const d = o.replace(/\/+$/, '')
