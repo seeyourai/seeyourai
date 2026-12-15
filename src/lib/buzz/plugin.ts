@@ -1,52 +1,31 @@
-// The Buzz plugin, bundled with seeyourai: what the owner adds in Buzz (Settings → Plugins → Add,
-// choose the folder). seeyourai writes the folder, so its manifest can name this install's own
-// `seeyourai` command, which Buzz starts as the plugin's `bridge` host process
-// (commands/buzz-bridge.ts): nothing to download, build or check out.
+// The Buzz plugin, bundled with seeyourai. The usual way in is the dashboard's "Add Buzz Plugin" link
+// (install-link.ts), which has Buzz take the plugin from this repository (channels/buzz/plugin).
+// The by-hand way is the folder written here: Settings → Plugins → Add, choose the folder. Both are
+// the same generic plugin: no install path is written into it. Its `bridge` process finds the
+// install through the install pointer (plugin-manifest.ts, lib/core/install-pointer.ts).
 //
-//   <home>/buzz/plugin/manifest.json   the plugin's id and its bridge process (this install's command baked in)
+//   <home>/buzz/plugin/manifest.json   the plugin's id and its launcher (the same file as in the repository)
 //   <home>/buzz/plugin/plugin.js       the plugin (channels/buzz/plugin/plugin.js)
 //
-// Written when Buzz is turned on for an agent, and again whenever the dashboard looks and it differs
-// (an update of seeyourai that moves the command, or changes the plugin). Buzz keeps its own copy
-// until the plugin is updated there.
+// Written when Buzz is turned on for an agent, and again whenever the dashboard looks and it differs.
+// Buzz keeps its own copy until the plugin is updated there.
 
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { buzzRoot } from '../../../channels/buzz/buzz.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
-import { assets, launcherOf } from '../core/assets.ts'
+import { assets } from '../core/assets.ts'
+import { PRODUCT } from '../core/product.ts'
+import { manifestText } from './plugin-manifest.ts'
 
 /**
  * The plugin's id. seeyourai's own, not a person's: a plugin made by hand earlier under another id
  * is a different plugin in Buzz. Its Buzz agents are not adopted by this one; remove the old plugin
  * in Buzz when adding this, or both will sync an agent for each seeyourai agent.
  */
-export const BUZZ_PLUGIN_ID = 'seeyourai.buzz'
+export const BUZZ_PLUGIN_ID = PRODUCT.buzzPluginId
 
 export const buzzPluginDir = (home: string): string => join(buzzRoot(home), 'plugin')
-
-/** Quoted for sh: a path with a space or a quote in it stays one word. */
-const sh = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
-
-/** The manifest: the bridge is `seeyourai internal buzz-bridge`, run by the command of this install and of this home. */
-export function pluginManifest(home: string, harnessDir: string): object {
-  return {
-    id: BUZZ_PLUGIN_ID,
-    name: 'See Your AI',
-    apiVersion: 1,
-    description: 'Talk to your seeyourai agents from Buzz.',
-    discovery: { category: 'agents', tags: ['coding-agents'] },
-    host: {
-      processes: [
-        {
-          id: 'bridge',
-          program: 'bash',
-          args: ['-c', `export SEEYOURAI_HOME=${sh(home)}; exec ${sh(launcherOf(harnessDir))} internal buzz-bridge "$@"`, 'bridge'],
-        },
-      ],
-    },
-  }
-}
 
 export interface PluginInstall {
   /** The folder to choose in Buzz. */
@@ -58,10 +37,10 @@ export interface PluginInstall {
 const same = async (file: string, text: string): Promise<boolean> => (await readFile(file, 'utf8').catch(() => null)) === text
 
 /** Writes the plugin folder when it is missing or out of date. Throws if it cannot be written. */
-export async function installBuzzPlugin(home: string, harnessDir: string): Promise<PluginInstall> {
+export async function installBuzzPlugin(home: string): Promise<PluginInstall> {
   const dir = buzzPluginDir(home)
   const files: [string, string][] = [
-    ['manifest.json', JSON.stringify(pluginManifest(home, harnessDir), null, 2) + '\n'],
+    ['manifest.json', manifestText()],
     ['plugin.js', await assets().read('channels/buzz/plugin/plugin.js')],
   ]
   let changed = false

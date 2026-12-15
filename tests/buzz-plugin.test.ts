@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buzzAgentDir } from '../channels/buzz/buzz.ts'
 import { buzzStatus } from '../src/lib/buzz/apply.ts'
-import { BUZZ_PLUGIN_ID, buzzPluginDir, installBuzzPlugin, pluginManifest } from '../src/lib/buzz/plugin.ts'
+import { BUZZ_PLUGIN_ID, buzzPluginDir, installBuzzPlugin } from '../src/lib/buzz/plugin.ts'
+import { pluginManifest } from '../src/lib/buzz/plugin-manifest.ts'
 import { mkdtemp } from './tmp.ts'
 
 const HARNESS = join(import.meta.dir, '..')
@@ -38,26 +39,24 @@ beforeEach(async () => {
 afterEach(() => rm(root, { recursive: true, force: true }))
 
 describe('the plugin folder', () => {
-  test('the manifest runs this install\'s own command as the bridge, with this home, quoted as one word each', () => {
-    const m = pluginManifest("/tmp/my home/it's", '/opt/seeyourai') as { id: string; host: { processes: { id: string; program: string; args: string[] }[] } }
+  test('the manifest is generic: no home or command of this install is written into it', () => {
+    const m = pluginManifest() as { id: string; host: { processes: { id: string; program: string; args: string[] }[] } }
     expect(m.id).toBe(BUZZ_PLUGIN_ID)
     expect(BUZZ_PLUGIN_ID).toBe('seeyourai.buzz')
-    const [p] = m.host.processes
-    expect(p).toMatchObject({ id: 'bridge', program: 'bash' })
-    expect(p!.args[1]).toBe(`export SEEYOURAI_HOME='/tmp/my home/it'\\''s'; exec '/opt/seeyourai/bin/seeyourai' internal buzz-bridge "$@"`)
-    expect(JSON.stringify(m)).not.toMatch(/voice|huddle/i)
+    expect(m.host.processes[0]).toMatchObject({ id: 'bridge', program: 'sh' })
+    expect(JSON.stringify(m)).not.toMatch(/voice|huddle|\/Users\/|\/home\//i)
   })
 
   test('it is written once, whole, and again only when something changed', async () => {
-    const first = await installBuzzPlugin(home(), HARNESS)
+    const first = await installBuzzPlugin(home())
     expect(first).toEqual({ dir: buzzPluginDir(home()), changed: true })
     const js = await readFile(join(first.dir, 'plugin.js'), 'utf8')
     expect(js).toContain('seeyourai.buzz/seeyourai')
     expect(js).not.toMatch(/voice|huddle|voiceReady/)
     expect(JSON.parse(await readFile(join(first.dir, 'manifest.json'), 'utf8')).id).toBe('seeyourai.buzz')
-    expect((await installBuzzPlugin(home(), HARNESS)).changed).toBe(false)
+    expect((await installBuzzPlugin(home())).changed).toBe(false)
     await writeFile(join(first.dir, 'plugin.js'), '// old')
-    expect((await installBuzzPlugin(home(), HARNESS)).changed).toBe(true)
+    expect((await installBuzzPlugin(home())).changed).toBe(true)
     expect(await readFile(join(first.dir, 'plugin.js'), 'utf8')).toBe(js)
   })
 

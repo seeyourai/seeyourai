@@ -68,6 +68,8 @@ import { BillingError, readBilling, setBilling, type BillingChange } from './bot
 import { changeTelegramAccess, readTelegramState, setTelegramEnabled, useBuiltInTelegram, TelegramError, testTelegram } from './bot-telegram.ts'
 import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
 import { BuzzError, buzzStatus, retryRestart, setBuzz, type BuzzChange, type BuzzDeps } from '../lib/buzz/apply.ts'
+import { assets } from '../lib/core/assets.ts'
+import { repoVersion } from '../lib/core/release-version.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
 import { skillsRoutes } from './skills-routes.ts'
 import { sdkRoutes } from './sdk-routes.ts'
@@ -904,7 +906,7 @@ async function buzzRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts
   const home = homeOf(o)
   const sessionOf = async (agent: string) => (await declaredBot(home, agent))?.session ?? agent
   const deps: BuzzDeps = {
-    home, botsDir: o.botsDir ?? botsDirOf(home), harnessDir: o.harnessDir, hasSession: o.hasSession,
+    home, botsDir: o.botsDir ?? botsDirOf(home), harnessDir: o.harnessDir, hasSession: o.hasSession, version: assets().build()?.version ?? repoVersion(o.harnessDir).version,
     // Without the harness dir this daemon was given it cannot restart anything: the answer says "restart needed", as it always did.
     ...(o.givenHarnessDir || o.deps?.restartAgent ? {
       restart: o.deps?.restartAgent ?? restartAgentDefault(o, home),
