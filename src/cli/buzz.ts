@@ -49,7 +49,8 @@ export function formatStatus(st: BuzzStatus): string {
     const state = a.refusal && a.wanted ? `not possible: ${a.refusal}` : a.on ? (a.listening ? 'on, channel running' : a.restartNeeded ? 'on, restart needed' : 'on') : a.wanted ? 'wanted, not applied (seeyourai buzz on)' : a.partly ? 'partly on (seeyourai buzz off)' : 'off'
     return `  ${a.agent.padEnd(w)}  ${state}`
   })
-  return [`Buzz may reach: ${who}`, `Plugin: ${st.listener ? 'connected (listening)' : 'not connected'}`, ...rows, ''].join('\n')
+  const mode = st.config.agents === 'all' ? 'all agents (every agent here, and any made later)' : st.config.agents.length ? 'picked agents only' : 'no agents (none picked yet)'
+  return [`Buzz mode: ${mode}`, `Buzz may reach: ${who}`, `Plugin: ${st.listener ? 'connected (listening)' : 'not connected'}`, ...rows, ''].join('\n')
 }
 
 export function formatResults(results: readonly ApplyResult[]): string {
@@ -90,6 +91,9 @@ async function cmdBuzz(args: string[]): Promise<void> {
       case 'off': {
         if (!agents.length) die('usage: seeyourai buzz off <agent>…')
         const all: ApplyResult[] = []
+        if ((await buzzStatus(deps)).config.agents === 'all') {
+          process.stdout.write('Buzz was set to all agents: switching to picked agents, with every other agent kept on.\n')
+        }
         for (const agent of agents) all.push(...(await setBuzz(deps, { agent, on: false }, { restart: mode })).results)
         process.stdout.write(formatResults(all))
         return

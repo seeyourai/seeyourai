@@ -164,3 +164,21 @@ describe('the bridge Buzz starts', () => {
     expect(r.stderr).toContain('usage: seeyourai internal buzz-bridge')
   })
 })
+
+describe('an upgrade from a hand-made plugin and no setting', () => {
+  test('a token that lists every agent but no setting file reaches nobody; only the owner\'s choice opens one', async () => {
+    const { createAppToken } = await import('../src/lib/access/app-tokens.ts')
+    const { authDir } = await import('../src/lib/access/auth-store.ts').catch(() => import('../src/lib/access/app-tokens.ts') as any)
+    const made = await createAppToken(authDir(home()), 'buzz', ['helperbot', 'otherbot'])
+    expect(made.ok).toBe(true)
+    await mkdir(join(home(), 'buzz'), { recursive: true })
+    await writeFile(join(home(), 'buzz', 'token'), `${(made as any).token}\n`)
+    expect(JSON.parse((await bridge(['agents'])).stdout)).toEqual([])
+    expect((await cli(['buzz', 'status'])).stdout.split('\n')[0]).toContain('no agents')
+    // only an explicit choice opens it
+    await writeFile(join(home(), 'buzz', 'config.json'), JSON.stringify({ agents: ['helperbot'] }))
+    expect(JSON.parse((await bridge(['agents'])).stdout).map((a: { username: string }) => a.username)).toEqual(['helperbot'])
+    await writeFile(join(home(), 'buzz', 'config.json'), '{ not json')
+    expect(JSON.parse((await bridge(['agents'])).stdout)).toEqual([])
+  })
+})
