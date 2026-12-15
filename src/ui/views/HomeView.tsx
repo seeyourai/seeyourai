@@ -117,6 +117,20 @@ function HostHead({ g, peer, now }: { g: HomeGroup; peer?: Peer; now: Date }) {
   )
 }
 
+/** Schedules waiting because Claude Code's input box is not found: they are kept and run once it is. */
+export function HeldSchedules({ bots }: { bots: BotBrief[] }) {
+  const held = bots.filter(b => !b.remote && (b.schedulesHeld ?? 0) > 0)
+  if (!held.length) return null
+  const n = held.reduce((t, b) => t + (b.schedulesHeld ?? 0), 0)
+  return (
+    <AttentionCard
+      tone="warn" testid="held-schedules"
+      title={`${n} schedule${n === 1 ? '' : 's'} held: input box not found`}
+      detail={<>Claude Code's input box is not on the screen of {held.map(b => b.bot).join(', ')}, so nothing is typed. The schedules are kept and run when it is back. If its terminal shows an ordinary empty input box, the screen may have changed in this Claude Code version.</>}
+    />
+  )
+}
+
 /** Bots that run old code, and the one action for all of them: restarted one at a time, each when idle. */
 function StaleBots({ bots, onDone }: { bots: BotBrief[]; onDone: () => void }) {
   const [busy, setBusy] = useState(false)
@@ -253,6 +267,7 @@ export function HomeView() {
       <div className="ph"><h1>Home</h1><span className="sp" /><NewBot /></div>
       {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
       <AccessBanner access={access} onChanged={setAccess} />
+      <HeldSchedules bots={list.data.bots} />
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <FleetRequestCards />
       <NeedsYou items={items} />

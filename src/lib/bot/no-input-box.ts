@@ -1,6 +1,6 @@
 // "Held: not at its input box" must not go quiet. Typing into an agent waits for Claude Code's
 // empty input box (pane-free.ts paneTypable). If a Claude Code update draws that box another way,
-// it is never found: every schedule waits and is dropped, and idle-clear never runs, with only a
+// it is never found: every schedule waits (kept, not dropped), and idle-clear never runs, with only a
 // line in the log. So a hold for "no input box" is written down here by whatever held, and the
 // tick looks at it once a minute (checkNoInputBox): held for a while, on a screen that does not
 // change and with no turn running, it tells the owner once per agent and Claude Code version,
@@ -97,7 +97,7 @@ export function noBoxMessage(bot: string, r: NoBoxRecord, version: string | unde
   return (
     `⚠️ seeyourai: ${bot}: ${what} ${r.held.length > 1 || r.held[0] === 'schedules' ? 'have' : 'has'} been held for ${mins} min because Claude Code's input box is not found on its screen, ` +
     `and nothing is typed into it until it is. Claude Code ${version ?? 'version unknown'}. If the screen below shows an ordinary empty input box, ` +
-    `this Claude Code draws it in a way seeyourai does not read yet, and schedules waiting over an hour are dropped. Last lines of its screen:\n${lastLines(screen)}`
+    `this Claude Code draws it in a way seeyourai does not read yet. Schedules due meanwhile are kept (one per schedule) and run once the box is found. Last lines of its screen:\n${lastLines(screen)}`
   )
 }
 
@@ -149,5 +149,72 @@ export async function checkNoInputBox(d: NoBoxCheckDeps): Promise<NoBoxCheck> {
   }
   await d.log(`input box not found for ${Math.round((now - r.since) / 60_000)} min on a still screen (Claude Code ${v}): telling the owner`)
   await d.alert(noBoxMessage(d.bot, r, version, screen, now), `no_input_box_${d.bot}_${v}`)
+  return 'told'
+}
+
+// ---- every agent at once ---------------------------------------------------------------------
+// One agent held for no box can be a question. All of them held, still, for ten minutes is far
+// more likely a Claude Code that draws the box another way: say so once, per Claude Code version.
+
+/** How long every agent's hold must last, on still screens, before the one fleet alert. */
+export const FLEET_ALERT_MS = 10 * 60_000
+const FLEET_TOLD_FILE = 'no-input-box-fleet'
+
+export interface FleetAgent {
+  name: string
+  stateDir: string
+}
+
+/** Schedules are held for the box right now (the hold's record says so). */
+export const schedulesHeldForBox = (stateDir: string): boolean => readNoBox(stateDir)?.held.includes('schedules') === true
+
+export interface FleetCheckDeps {
+  /** The runtime folder under the harness home: where "already told" is kept. */
+  runtimeDir: string
+  /** The awake agents that run Claude Code. */
+  agents: FleetAgent[]
+  now: () => number
+  version: () => Promise<string | undefined>
+  alert: (message: string, dedupKey: string) => Promise<boolean>
+  log: (m: string) => Promise<void> | void
+}
+
+export type FleetCheck = 'none' | 'waiting' | 'told' | 'told-before'
+
+export function fleetMessage(names: string[], version: string | undefined): string {
+  return (
+    `⚠️ seeyourai: Claude Code's input box has not been found on any agent (${names.join(', ')}) for ${FLEET_ALERT_MS / 60_000} min, ` +
+    `while their screens sit still. Claude Code ${version ?? 'version unknown'}. This looks like a Claude Code that draws its input box another way, ` +
+    `so the screen may have changed. Nothing is typed into them until the box is found. Schedules due meanwhile are kept, one per schedule, ` +
+    `and run once it is. See docs/design/claude-code-dependencies.md, row 4.`
+  )
+}
+
+/** Every tick; cheap. Needs two or more agents held (one alone is the per-agent alert's). Told once until a box is seen again. */
+export async function checkFleetNoBox(d: FleetCheckDeps): Promise<FleetCheck> {
+  const toldFile = join(d.runtimeDir, FLEET_TOLD_FILE)
+  const records = d.agents.map(a => readNoBox(a.stateDir))
+  if (d.agents.length < 2 || records.some(r => r === null)) {
+    rmSync(toldFile, { force: true })
+    return 'none'
+  }
+  const now = d.now()
+  const still = records.every(r => r!.stillSince !== undefined && now - r!.stillSince >= FLEET_ALERT_MS && now - r!.since >= FLEET_ALERT_MS)
+  if (!still) return 'waiting'
+  try {
+    readFileSync(toldFile)
+    return 'told-before'
+  } catch {
+    // not told yet
+  }
+  const version = await d.version().catch(() => undefined)
+  try {
+    mkdirSync(d.runtimeDir, { recursive: true })
+    writeFileSync(toldFile, `${version ?? 'unknown'}\n`)
+  } catch {
+    // Unwritable: it may be told again, which is noisy but not wrong.
+  }
+  await d.log(`input box not found on ${d.agents.length} agents for ${FLEET_ALERT_MS / 60_000} min on still screens (Claude Code ${version ?? 'unknown'}): telling the owner`)
+  await d.alert(fleetMessage(d.agents.map(a => a.name), version), `no_input_box_fleet_${version ?? 'unknown'}`)
   return 'told'
 }

@@ -24,7 +24,7 @@ import type { Logger } from '../lib/core/log.ts'
 import { tmuxAvailable, hasSession, sendKeysLiteral, sendEnter, pasteBlock, capturePane } from '../lib/system/tmux.ts'
 import { inputBoxState } from '../lib/bot/prompt-detect.ts'
 import { runsClaudeCode } from '../lib/bot/pane-free.ts'
-import { noBoxOver, noteNoBox } from '../lib/bot/no-input-box.ts'
+import { noBoxOver, noteNoBox, schedulesHeldForBox } from '../lib/bot/no-input-box.ts'
 import { opsAlert } from './ops-alert.ts'
 import { providerStateDir, sessionConfigDir, typeWithCare } from '../lib/bot/provider.ts'
 import { injectText } from './inject.ts'
@@ -123,6 +123,11 @@ async function tellDropped(ctx: BotContext, log: Logger, lines: string[], alert?
   await (alert ?? (m => opsAlert(ctx.seeyouraiHome, ctx.harnessDir, m, { dedupKey: `schedule_dropped_${ctx.botName}`, cooldownMs: DROPPED_ALERT_COOLDOWN_MS, log })))(message).catch(() => {})
 }
 
+/** Held for a missing input box, on an agent that is awake and running: such a wait is not dropped. */
+async function keptForBox(ctx: BotContext): Promise<boolean> {
+  return schedulesHeldForBox(ctx.stateDir) && sleepStateOf(ctx.botDir) === 'awake' && tmuxAvailable() && (await hasSession(ctx.tmuxSession))
+}
+
 export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Date.now(), run: typeof runSchedule = runSchedule, alert?: DroppedAlert): Promise<void> {
   const dir = waitingDir(ctx)
   let names: string[]
@@ -137,7 +142,10 @@ export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Da
     for (const { file, at, prompt, schedule } of due) {
       try {
         const prepared = prompt ? { prompt } : undefined
-        if (now - at > MAX_WAIT_MS) {
+        // Held for a missing input box (no-input-box.ts): kept, not dropped, however long. It is tried
+        // again below, and its own time is in what is typed (the tick stamp). Gone = the agent is off or
+        // the schedule removed (runSchedule says so by returning true), which is a real reason.
+        if (now - at > MAX_WAIT_MS && !(await keptForBox(ctx))) {
           const line = `schedule ${schedule} NOT delivered: the agent was busy, not running, or not at its input box, for an hour`
           await log(line)
           dropped.push(line)

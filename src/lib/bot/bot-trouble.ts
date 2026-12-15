@@ -192,7 +192,7 @@ export function inputBoxTrouble(r: { since: number; held: string[]; version?: st
     since: new Date(r.since).toISOString(),
     detail:
       `${what} ${r.held.length > 1 || r.held[0] === 'schedules' ? 'are' : 'is'} held: Claude Code's input box is not found on its screen (Claude Code ${r.version ?? 'version unknown'}). ` +
-      'Open its terminal: answer any question on it. If it shows an ordinary empty input box, this Claude Code draws it in a way seeyourai does not read yet, and schedules waiting over an hour are dropped.',
+      'Open its terminal: answer any question on it. If it shows an ordinary empty input box, this Claude Code draws it in a way seeyourai does not read yet. Schedules due meanwhile are kept (one per schedule) and run once the box is found.',
     down: [],
     deadMail: 0,
     waitingMail,
