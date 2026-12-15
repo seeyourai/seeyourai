@@ -25,7 +25,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { userServicesUp } from '../lib/system/service-manager.ts'
 import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
-import { ensureMaintainer, ensureSays, migrateMaintainerUsername, refreshMaintainerSettings } from '../commands/maintainer.ts'
+import { ensureMaintainer, ensureSays, migrateMaintainerUsername, refreshMaintainerSettings, repairMaintainerLaunch } from '../commands/maintainer.ts'
 import { capturePane } from '../lib/system/tmux.ts'
 import { screenWorking } from '../lib/bot/working-cache.ts'
 import { sessionOf } from '../lib/bot/bot-roster.ts'
@@ -214,6 +214,9 @@ async function maintainerAfterMigrate(): Promise<void> {
   if (said) process.stdout.write(`${said}\n`)
   const refreshed = refreshMaintainerSettings(SEEYOURAI_HOME)
   if (refreshed) process.stdout.write(`${refreshed}\n`)
+  // An existing Maintainer pinned to default (or bypass / acceptEdits) launches in auto from here on.
+  const repaired = repairMaintainerLaunch(SEEYOURAI_HOME)
+  if (repaired) process.stdout.write(`${repaired}\n`)
   try {
     const r = await ensureMaintainer({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, bringUp: (n, service, o) => bringUp(n, service, lifecycle(undefined), o) })
     if (r.made || r.why === 'busy') process.stdout.write(`${ensureSays(r)}\n`)

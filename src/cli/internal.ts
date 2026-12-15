@@ -11,6 +11,7 @@ import { cmdCodexHook, cmdCodexNotify } from '../commands/codex-hook.ts'
 import { cmdGrokHook } from '../commands/grok-hook.ts'
 import { runWatchdogLoop } from '../commands/watchdog.ts'
 import { switchDefaultBypassAt } from '../commands/bot-permissions.ts'
+import { repairMaintainerLaunchFile } from '../commands/maintainer.ts'
 import { notifyRestart } from '../commands/notify.ts'
 import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
@@ -245,6 +246,8 @@ async function cmdInternal(args: string[]): Promise<void> {
   const botEnvPath = process.env.BOT_ENV
   // Before its launch command is read: bypass by default becomes auto mode, once (bot-permissions.ts).
   const permSwitch = sub === 'watchdog' && botEnvPath ? await switchDefaultBypassAt(botEnvPath) : null
+  // An existing Maintainer pinned to default (or bypass / acceptEdits) is rewritten to auto before this launch.
+  const maintainerMode = sub === 'watchdog' && botEnvPath ? repairMaintainerLaunchFile(botEnvPath) : null
   const resolveOpts = {
     selfHarnessDir: SELF_HARNESS,
     botEnvPath,
@@ -258,12 +261,16 @@ async function cmdInternal(args: string[]): Promise<void> {
       const d = permSwitch?.decision
       if (d?.action === 'switch') await log('permissions: switched from bypass (the old default) to auto mode; PERMISSIONS=auto recorded')
       if (d?.action === 'warn') await log(`permissions: kept on bypass, auto mode does not work on ${d.on}; the owner decides in Settings → Permissions`)
+      if (maintainerMode) await log(`permissions: ${maintainerMode}`)
       // The binary when compiled, else the checkout: what this watchdog's code is, until the bot restarts.
       const binary = isCompiledPath(fileURLToPath(import.meta.url))
       // Before each launch: a changed BOT_CMD applies without restarting this watchdog. No file, no refresh.
       const reload = botEnvPath
         ? async () => {
             if (!(await Bun.file(botEnvPath).exists())) throw new Error('the file is missing')
+            // Each launch, not only the first: a command put back to default, bypass or acceptEdits is repaired again.
+            const said = repairMaintainerLaunchFile(botEnvPath)
+            if (said) await log(`permissions: ${said}`)
             return resolveBotContext(resolveOpts)
           }
         : undefined

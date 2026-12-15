@@ -13,10 +13,10 @@ import { installDefaultsLaunchCmd, inheritsPermissionMode } from '../src/lib/bot
 import { configSet, configUnset } from '../src/commands/bots.ts'
 import { applyChange } from '../src/commands/fleet-change.ts'
 import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
-import { maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal } from '../src/lib/bot/maintainer-role.ts'
+import { maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal } from '../src/lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord } from '../src/lib/bot/maintainer-store.ts'
 import { createBot, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
-import { ensureMaintainer, refreshMaintainerSettings, type EnsureDeps } from '../src/commands/maintainer.ts'
+import { ensureMaintainer, refreshMaintainerSettings, repairMaintainerLaunch, repairMaintainerLaunchFile, type EnsureDeps } from '../src/commands/maintainer.ts'
 import { changeText, propose, PROPOSAL_TTL_MS, PROPOSALS_FILE, proposalCard, readProposals, settleProposal } from '../src/commands/maintainer-proposals.ts'
 import { readDefaults, writeDefaults } from '../src/commands/install-defaults.ts'
 import { readThread } from '../src/commands/chat.ts'
@@ -157,12 +157,17 @@ describe('pinned permissions', () => {
   test('the allow list is exactly this', () => {
     expect([...MAINTAINER_ALLOW]).toEqual([
       'mcp__web',
+      ...MAINTAINER_READ_ALLOW,
       'Bash(seeyourai status)', 'Bash(seeyourai status:*)', 'Bash(seeyourai doctor)', 'Bash(seeyourai doctor --json)', 'Bash(seeyourai version)',
       'Bash(seeyourai daemon status)', 'Bash(seeyourai agent list)', 'Bash(seeyourai agent status:*)', 'Bash(seeyourai agent info:*)',
       'Bash(seeyourai agent brain-check:*)', 'Bash(seeyourai agent restart:*)', 'Bash(seeyourai update --check)', 'Bash(seeyourai update)',
       'Bash(seeyourai worker status)', 'Bash(seeyourai worker start)', 'Bash(seeyourai worker stop)',
       'Bash(seeyourai maintainer status)', 'Bash(seeyourai maintainer settings)', 'Bash(seeyourai maintainer propose:*)',
       'Bash(df:*)', 'Bash(du -sh:*)', 'Bash(uname:*)', 'Bash(sw_vers)',
+    ])
+    expect([...MAINTAINER_READ_ALLOW]).toEqual([
+      'Read', 'Glob', 'Grep',
+      'Bash(ls:*)', 'Bash(cat:*)', 'Bash(head:*)', 'Bash(tail:*)', 'Bash(grep:*)', 'Bash(wc:*)',
     ])
     // nothing that removes, configures, signs in or turns it off
     for (const a of MAINTAINER_ALLOW) expect(a).not.toMatch(/\b(rm|sudo|config|remove|uninstall|auth|on|off)\b|update:\*|update --version|update --force/)
@@ -189,9 +194,29 @@ describe('pinned permissions', () => {
     expect(refreshMaintainerSettings(bh)).toBeNull()
   })
 
+  test('a refresh adds the read-only allows and the find denies, and a removed rm stays out', async () => {
+    agent()
+    await ensure()
+    const file = join(envOf('maintainer').BOT_DIR!, '.claude', 'settings.json')
+    const old = JSON.parse(readFileSync(file, 'utf8'))
+    const dropAllow = new Set<string>(MAINTAINER_READ_ALLOW)
+    old.permissions.allow = old.permissions.allow.filter((a: string) => !dropAllow.has(a))
+    const findDeny = new Set<string>(MAINTAINER_FIND_DENY)
+    old.permissions.deny = old.permissions.deny.filter((d: string) => d !== 'Bash(rm:*)' && !findDeny.has(d))
+    writeFileSync(file, JSON.stringify(old))
+    const said = refreshMaintainerSettings(bh)
+    expect(said).toContain('Read')
+    expect(said).toContain('Bash(find * -delete*)')
+    const now = JSON.parse(readFileSync(file, 'utf8')).permissions
+    for (const a of MAINTAINER_READ_ALLOW) expect(now.allow).toContain(a)
+    for (const d of MAINTAINER_FIND_DENY) expect(now.deny).toContain(d)
+    expect(now.deny).not.toContain('Bash(rm:*)')
+    expect(refreshMaintainerSettings(bh)).toBeNull()
+  })
+
   test('the deny list: rm, sudo, system folders, seeyourai files, but not its own folder', () => {
     const deny = maintainerDeny(bh, home)
-    for (const d of ['Bash(rm:*)', 'Bash(sudo:*)', 'Bash(seeyourai agent config:*)', 'Bash(seeyourai agent remove:*)', 'Bash(seeyourai uninstall:*)', 'Bash(seeyourai auth:*)',
+    for (const d of ['Bash(rm:*)', 'Bash(sudo:*)', 'Bash(find * -delete*)', 'Bash(find * -exec*)', 'Bash(find * -ok*)', 'Bash(seeyourai agent config:*)', 'Bash(seeyourai agent remove:*)', 'Bash(seeyourai uninstall:*)', 'Bash(seeyourai auth:*)',
       'Bash(seeyourai maintainer on:*)', 'Bash(seeyourai maintainer off:*)', 'Edit(//Applications/**)', 'Write(//System/**)', 'Edit(//Library/**)',
       'Edit(~/.seeyourai/config)', 'Write(~/.seeyourai/bots/**)', 'Edit(~/.seeyourai/auth/**)', 'Edit(~/.seeyourai/maintainer.json)', 'Write(~/.seeyourai/maintainer-proposals.json)', 'Edit(.claude/**)']) expect(deny).toContain(d)
     // the agent's own folder (under the brain) stays writable
@@ -390,7 +415,7 @@ describe('propose, then tap (the default effort)', () => {
   })
 })
 
-// ---- hardening: default permission mode, the role, remote control, other computers -------------
+// ---- hardening: auto permission mode, the role, remote control, other computers -------------
 
 describe('the Maintainer keeps its own permission mode', () => {
   const hostCtx = { access: 'host', via: 'host', signIn: true, host: { name: 'demo-linux', aliases: [], chat: true } } as RouteCtx
@@ -399,10 +424,10 @@ describe('the Maintainer keeps its own permission mode', () => {
     await ensure()
   })
 
-  test('made with --permission-mode default and no remote control', () => {
+  test('made with --permission-mode auto and no remote control', () => {
     const env = envOf('maintainer')
-    expect(env.BOT_CMD).toContain('--permission-mode default')
-    expect(env.BOT_CMD).not.toContain('--permission-mode auto')
+    expect(env.BOT_CMD).toContain('--permission-mode auto')
+    expect(env.BOT_CMD).not.toContain('--permission-mode default')
     expect(env.BOT_CMD).not.toContain('--remote-control')
     expect(env.BOT_REMOTE_CONTROL).toBe('off')
   })
@@ -418,27 +443,42 @@ describe('the Maintainer keeps its own permission mode', () => {
     expect(installDefaultsLaunchCmd('claude', {}, d)).toContain('--remote-control')
   })
 
-  test('launch command: any loosening flag is swapped for default', () => {
-    expect(maintainerLaunchCmd('claude --permission-mode auto --no-chrome')).toBe('claude --permission-mode default --no-chrome')
-    expect(maintainerLaunchCmd('claude --dangerously-skip-permissions')).toBe('claude --permission-mode default')
+  test('launch command gets --permission-mode auto; bypass and acceptEdits are repaired', () => {
+    expect(maintainerLaunchCmd('claude --permission-mode default --no-chrome')).toBe('claude --permission-mode auto --no-chrome')
+    expect(maintainerLaunchCmd('claude --permission-mode auto --no-chrome')).toBe('claude --permission-mode auto --no-chrome')
+    expect(maintainerLaunchCmd('claude --permission-mode acceptEdits')).toBe('claude --permission-mode auto')
+    expect(maintainerLaunchCmd('claude --permission-mode bypassPermissions')).toBe('claude --permission-mode auto')
+    expect(maintainerLaunchCmd('claude --dangerously-skip-permissions')).toBe('claude --permission-mode auto')
+    expect(maintainerCmdLoosens('claude --permission-mode auto')).toBe(false)
     expect(maintainerCmdLoosens('claude --permission-mode default')).toBe(false)
-    expect(maintainerCmdLoosens('claude --permission-mode=auto')).toBe(true)
+    expect(maintainerCmdLoosens('claude --permission-mode=auto')).toBe(false)
+    expect(maintainerCmdLoosens('claude --permission-mode acceptEdits')).toBe(true)
+    expect(maintainerCmdLoosens('claude --permission-mode bypassPermissions')).toBe(true)
     expect(maintainerCmdLoosens('claude --dangerously-skip-permissions')).toBe(true)
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --permission-mode auto')).toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --permission-mode default')).toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --permission-mode acceptEdits')).not.toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --permission-mode bypassPermissions')).not.toBeNull()
   })
 
   test('the permission-mode route refuses auto and bypass for it, not for another agent', async () => {
     const { call } = routes()
     expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'auto' })).status).toBe(403)
     expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'bypass' })).status).toBe(403)
-    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode default')
+    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
     expect((await call(ctxOwner, 'POST', '/api/bot/helperbot/permission-mode', { mode: 'auto' })).status).toBe(200)
   })
 
-  test('the config route refuses a loosened BOT_CMD for it', async () => {
+  test('the config route refuses bypass and acceptEdits, and accepts auto and default', async () => {
     const { call } = routes()
-    for (const value of ['claude --permission-mode auto', 'claude --dangerously-skip-permissions', 'claude --permission-mode=bypassPermissions']) {
+    const cmd = envOf('maintainer').BOT_CMD!
+    for (const value of ['claude --permission-mode bypassPermissions', 'claude --permission-mode acceptEdits', 'claude --dangerously-skip-permissions', 'claude --permission-mode=bypassPermissions']) {
       expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value })).status).toBe(403)
     }
+    expect(envOf('maintainer').BOT_CMD).toBe(cmd)
+    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value: cmd })).status).toBe(200)
+    const asDefault = cmd.replace('--permission-mode auto', '--permission-mode default')
+    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value: asDefault })).status).toBe(200)
     expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode default')
   })
 
@@ -452,7 +492,11 @@ describe('the Maintainer keeps its own permission mode', () => {
     // the lower-level writers refuse too
     await expect(configSet(join(bh, 'bots'), 'helperbot', 'BOT_ROLE', 'maintainer')).rejects.toThrow(/role/)
     await expect(configUnset(join(bh, 'bots'), 'maintainer', 'BOT_ROLE')).rejects.toThrow(/role/)
-    await expect(configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', 'claude --permission-mode auto')).rejects.toThrow(/default permission mode/)
+    const cmd = envOf('maintainer').BOT_CMD!
+    await configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', cmd)
+    await expect(configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', 'claude --permission-mode bypassPermissions')).rejects.toThrow(/auto permission mode/)
+    await expect(configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', 'claude --permission-mode acceptEdits')).rejects.toThrow(/auto permission mode/)
+    expect(envOf('maintainer').BOT_CMD).toBe(cmd)
   })
 
   test('the deny list keeps it out of Claude Code settings', () => {
@@ -559,7 +603,7 @@ describe('the Maintainer cannot be moved off its pinned launch', () => {
 
   test('the CLI prints one plain line and exits non-zero', () => {
     const run = (...a: string[]) => Bun.spawnSync(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'agent', 'config', 'maintainer', ...a], { env: { ...process.env, SEEYOURAI_HOME: bh }, stderr: 'pipe', stdout: 'pipe' })
-    for (const a of [['set', 'BOT_HARNESS=codex'], ['unset', 'BOT_CMD'], ['set', 'BOT_CMD=claude --permission-mode auto']]) {
+    for (const a of [['set', 'BOT_HARNESS=codex'], ['unset', 'BOT_CMD'], ['set', 'BOT_CMD=claude --permission-mode bypassPermissions'], ['set', 'BOT_CMD=claude --permission-mode acceptEdits']]) {
       const r = run(...a)
       expect(r.exitCode).not.toBe(0)
       const err = r.stderr.toString()
@@ -579,7 +623,7 @@ describe('model and effort changes keep the pin', () => {
     const cmd = envOf('maintainer').BOT_CMD!
     expect(cmd).toContain('--model opus')
     expect(cmd).toContain('--effort high')
-    expect(cmd).toContain('--permission-mode default')
+    expect(cmd).toContain('--permission-mode auto')
     expect(cmd).toContain('server:web')
   })
   test('the fleet change applies model and effort to it', async () => {
@@ -591,27 +635,84 @@ describe('model and effort changes keep the pin', () => {
     const r2 = await applyChange({ ...r, id: 'r-2', action: 'set-effort', value: 'high' }, 'owner', f)
     expect(r2.results?.[0]?.skipped).toBeFalsy()
     const cmd = envOf('maintainer').BOT_CMD!
-    expect(cmd).toMatch(/--model opus/); expect(cmd).toMatch(/--effort high/); expect(cmd).toContain('--permission-mode default')
+    expect(cmd).toMatch(/--model opus/); expect(cmd).toMatch(/--effort high/); expect(cmd).toContain('--permission-mode auto')
   })
   test('anything that loosens or adds a channel is still refused', () => {
     const cmd = envOf('maintainer').BOT_CMD!
     for (const extra of ['--remote-control', '--add-dir /x', '--permission-prompt-tool t', '--settings s', '--allowedTools Bash', '--channels plugin:telegram@x', '--dangerously-load-development-channels server:web server:telegram', '; rm x', '$(x)']) {
       expect(maintainerWriteRefusal('BOT_CMD', `${cmd} ${extra}`)).not.toBeNull()
     }
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --model opus --permission-mode auto')).toBeNull()
     expect(maintainerWriteRefusal('BOT_CMD', 'claude --model opus --permission-mode default')).toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --permission-mode acceptEdits')).not.toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --permission-mode bypassPermissions')).not.toBeNull()
     expect(maintainerWriteRefusal('BOT_CMD', 'claude --model opus')).not.toBeNull()
-    expect(maintainerWriteRefusal('BOT_CMD', 'codex --permission-mode default')).not.toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'codex --permission-mode auto')).not.toBeNull()
+  })
+})
+
+describe('an existing Maintainer is moved to auto on repair', () => {
+  beforeEach(async () => { agent(); await ensure() })
+  const envPath = () => join(bh, 'bots', 'maintainer.env')
+  const put = (cmd: string) => {
+    const text = readFileSync(envPath(), 'utf8')
+    const current = envOf('maintainer').BOT_CMD!
+    writeFileSync(envPath(), text.replace(current, cmd))
+  }
+
+  test('default, bypass and acceptEdits become auto; a command the check refuses is left', () => {
+    const made = envOf('maintainer').BOT_CMD!
+    expect(made).toContain('--permission-mode auto')
+    const older = made.replace('--permission-mode auto', '--permission-mode default --model opus')
+    put(older)
+    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode default')
+    expect(repairMaintainerLaunch(bh)).toMatch(/--permission-mode auto/)
+    const cmd = envOf('maintainer').BOT_CMD!
+    expect(cmd).toContain('--permission-mode auto')
+    expect(cmd).not.toContain('default')
+    expect(cmd).toContain('--model opus')
+    expect(cmd).toContain('server:web')
+    expect(repairMaintainerLaunch(bh)).toBeNull()
+    for (const mode of ['acceptEdits', 'bypassPermissions']) {
+      put(cmd.replace('--permission-mode auto', `--permission-mode ${mode}`))
+      expect(repairMaintainerLaunch(bh)).toMatch(/auto/)
+      expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
+      expect(envOf('maintainer').BOT_CMD).not.toContain(mode)
+    }
+    put(cmd.replace('--permission-mode auto', '--permission-mode default --settings /x.json'))
+    expect(repairMaintainerLaunch(bh)).toBeNull()
+    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode default')
+    expect(envOf('maintainer').BOT_CMD).toContain('--settings')
+    expect(repairMaintainerLaunchFile(join(bh, 'bots', 'helperbot.env'))).toBeNull()
+  })
+
+  test('a model without auto mode gets default, and the repair follows a model change both ways', () => {
+    expect(maintainerLaunchCmd('claude --model haiku')).toBe('claude --permission-mode default --model haiku')
+    expect(maintainerLaunchCmd('claude --model opus --dangerously-skip-permissions')).toBe('claude --permission-mode auto --model opus')
+    const cmd = envOf('maintainer').BOT_CMD!
+    put(`${cmd} --model haiku`)
+    expect(repairMaintainerLaunch(bh)).toMatch(/default/)
+    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode default')
+    expect(envOf('maintainer').BOT_CMD).toContain('--model haiku')
+    expect(repairMaintainerLaunch(bh)).toBeNull()
+    put(envOf('maintainer').BOT_CMD!.replace('--model haiku', '--model opus'))
+    expect(repairMaintainerLaunch(bh)).toMatch(/auto/)
+    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
+    expect(envOf('helperbot').BOT_CMD).toBe('claude')
   })
 })
 
 describe('the launch command is parsed, not searched', () => {
-  const pin = 'claude --permission-mode default --no-chrome --dangerously-load-development-channels server:web'
+  const pin = 'claude --permission-mode auto --no-chrome --dangerously-load-development-channels server:web'
   test('the pinned launch command passes, with model and effort', () => {
     for (const base of ['claude', 'claude --permission-mode auto --no-chrome --remote-control', 'claude --dangerously-skip-permissions']) {
       expect(maintainerWriteRefusal('BOT_CMD', maintainerLaunchCmd(base))).toBeNull()
     }
     expect(maintainerWriteRefusal('BOT_CMD', pin)).toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', pin.replace('--permission-mode auto', '--permission-mode default'))).toBeNull()
     expect(maintainerWriteRefusal('BOT_CMD', `${pin} --model opus --effort high`)).toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --permission-mode acceptEdits --no-chrome')).not.toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --permission-mode bypassPermissions --no-chrome')).not.toBeNull()
   })
   test('every bypass is refused', () => {
     const bad = [

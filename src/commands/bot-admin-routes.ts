@@ -3,7 +3,7 @@
 // "This machine". Every decision is made in bot-new.ts, bot-lifecycle.ts,
 // bot-ready.ts, bot-provider.ts and machine-check.ts, which the CLI calls too.
 
-import { isMaintainerEnv, MAINTAINER_FIXED } from '../lib/bot/maintainer-role.ts'
+import { isMaintainerEnv, MAINTAINER_FIXED, MAINTAINER_MODE_PINNED } from '../lib/bot/maintainer-role.ts'
 import { readSleepWhy } from './idle-sleep.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { asleepRefusal } from './terminal-routes.ts'
@@ -450,7 +450,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         // Turning permission checks off is the owner's own call (permissionModeRoutes): not this
         // machine's other processes, the bot itself included, nor a device without a session.
         const before = parseEnvFile(await readFile(f, 'utf8'))
-        // The role is set once, when the agent is made; the Maintainer never leaves default permission mode.
+        // The role is set once, when the agent is made; the Maintainer's permission mode stays the one its launch command pins.
         const protectedWhy = protectedWrite(before, key, body?.unset ? null : body?.value ?? '')
         if (protectedWhy) return no(protectedWhy, 403)
         const ownerBypass = !body?.unset && bypassKey(key, body?.value ?? '', before)
@@ -977,7 +977,7 @@ async function permissionModeRoutes(req: Request, url: URL, ctx: RouteCtx, o: Bo
     const b = (await req.json().catch(() => null)) as { mode?: unknown } | null
     const mode = b?.mode
     if (mode !== 'auto' && mode !== 'bypass') return no('mode must be auto or bypass', 400)
-    if (isMaintainerBot(home, paths.bot)) return no('the Maintainer runs in default permission mode, so each of its actions asks first; auto and bypass are not available to it', 403)
+    if (isMaintainerBot(home, paths.bot)) return no(MAINTAINER_MODE_PINNED, 403)
     if (mode === 'bypass') {
       const notOwner = requireOwnerSession(ctx)
       if (notOwner) return notOwner

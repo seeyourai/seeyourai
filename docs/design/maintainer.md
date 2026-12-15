@@ -62,17 +62,32 @@ User guide: [docs/MAINTAINER.md](../MAINTAINER.md).
    page's own `writeDefaults`. A No closes the proposal.
 
 Covered: the install defaults (model, effort, permission mode `auto`, Remote Control, start at
-login, account sync, dreaming).
+login, account sync, dreaming). The Maintainer's own session is not one of those settings. It
+runs in auto mode, so routine reads go ahead under Claude Code's checks, and a change to this
+computer's settings still happens only when the owner taps Yes. Bypass is never a proposal.
 
 ## Pinned permissions
 
-Its `.claude/settings.json` allows only the read and upkeep commands (`seeyourai status`, `doctor`,
+It launches with `--permission-mode auto`. Auto mode approves routine work, such as reading a
+file or listing a directory, and still stops what looks risky, so looking around the computer
+does not ask the owner about every `ls`. An existing Maintainer is rewritten to auto the next
+time it launches: the same repair that writes its launch command (`repairMaintainerLaunch`,
+on `migrate` and in the watchdog before each launch). `bypassPermissions` and `acceptEdits`
+stay refused. A launch command that already says `default` is still accepted, and that repair
+rewrites it to `auto`. The one exception is a model auto mode does not run on (`modelHasAutoMode`,
+such as the `haiku` alias): there the Maintainer gets `default`, and the repair keeps it in step
+when the model changes. `find` is not allowed outright, since an allow rule skips auto mode's
+check and `find` can write files and run commands; auto mode judges each one, and `find -delete`,
+`-exec*` and `-ok*` are denied.
+
+Its `.claude/settings.json` allows the read-only tools `Read`, `Glob` and `Grep`, and the
+read-only commands `ls`, `cat`, `head`, `tail`, `grep` and `wc`, plus the read and upkeep commands (`seeyourai status`, `doctor`,
 `version`, `daemon status`, `agent list|status|info|brain-check|restart`, `update --check`, `update`,
-`worker status|start|stop`, `maintainer status|settings|propose`, `df`, `du -sh`, `uname`, `sw_vers`)
-and denies `rm`, `sudo`, system folders, seeyourai's config, declarations, sign-in and Maintainer
+`worker status|start|stop`, `maintainer status|settings|propose`, `df`, `du -sh`, `uname`, `sw_vers`).
+It denies `rm`, `sudo`, system folders, seeyourai's config, declarations, sign-in and Maintainer
 files (not its own folder), `agent config|remove`, `uninstall`, `auth` and `maintainer on|off`. The
-lists are pinned by a test. They are a guard rail: the real lines are the owner-only gate and the
-tap, both enforced by the dashboard.
+lists are pinned by a test. They are a guard rail. The real boundaries are the owner-only gate and
+the tap on a proposal, both enforced by the dashboard, plus auto mode's checks and the deny list.
 
 ## Not in v1
 

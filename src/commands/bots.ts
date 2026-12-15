@@ -201,7 +201,7 @@ export async function configGet(botsDir: string, name: string, key: string): Pro
 /** Raised when a write would set or drop BOT_ROLE, or loosen the Maintainer's permissions. Only ensureMaintainer makes the role. */
 export class RoleProtectedError extends Error {}
 
-/** What may not be written to this agent's declaration; null when it may. The role is never written here, and the Maintainer never leaves default permission mode. */
+/** What may not be written to this agent's declaration; null when it may. The role is never written here, and the Maintainer's launch command stays pinned to auto. */
 export function protectedWrite(before: Record<string, string>, key: string, value: string | null): string | null {
   if (key === ROLE_KEY) return 'an agent\'s role is set when it is made, and cannot be changed here'
   if (isMaintainerEnv(before)) return maintainerWriteRefusal(key, value)

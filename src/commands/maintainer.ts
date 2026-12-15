@@ -10,10 +10,11 @@ import { readBotNames, usernameError } from '../lib/bot/bot-username.ts'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { renameUsername } from './bot-username.ts'
 import { displayNameOf } from '../lib/bot/display-name.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { retiredIdError } from '../lib/bot/retired-bots.ts'
-import { maintainerNameFor, MAINTAINER_USERNAME, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING, MAINTAINER_ALLOW } from '../lib/bot/maintainer-role.ts'
+import { permissionModeOf } from '../lib/bot/permission-mode.ts'
+import { maintainerNameFor, MAINTAINER_USERNAME, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, isMaintainerEnv, maintainerLaunchCmd, maintainerCmdProblem, maintainerModeFor } from '../lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord, writeMaintainerRecord } from '../lib/bot/maintainer-store.ts'
 import { readDefaults } from './install-defaults.ts'
 import { createBot, nameError, NewBotError, type CreatedBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
@@ -176,12 +177,18 @@ export async function migrateMaintainerUsername(d: UsernameMigrationDeps): Promi
 }
 
 /** Allow entries added after Maintainers were first made: the only ones a refresh adds back. */
-export const MAINTAINER_ALLOW_ADDED: readonly string[] = ['mcp__web']
+export const MAINTAINER_ALLOW_ADDED: readonly string[] = ['mcp__web', ...MAINTAINER_READ_ALLOW]
+
+/** Deny entries added after Maintainers were first made. A deny the owner took out of the original list stays out. */
+export const MAINTAINER_DENY_ADDED: readonly string[] = [...MAINTAINER_FIND_DENY]
+
+const gained = (kind: 'allowed' | 'denied', items: readonly string[]): string =>
+  `${items.length} ${kind} ${items.length === 1 ? 'entry' : 'entries'} (${items.join(', ')})`
 
 /**
  * Adds the MAINTAINER_ALLOW_ADDED entries an existing Maintainer's `.claude/settings.json` lacks (made before
- * they existed). Only those: an entry the owner took out of the original list stays out. Owner additions and
- * the deny list stay as they are. Run by `migrate`. Never throws; returns what to tell the owner, or null
+ * they existed), and the newer find deny rules. Only those: an entry the owner took out of the original list
+ * stays out. Owner additions stay. Run by `migrate`. Never throws; returns what to tell the owner, or null
  * when nothing changed.
  */
 export function refreshMaintainerSettings(home: string): string | null {
@@ -191,15 +198,59 @@ export function refreshMaintainerSettings(home: string): string | null {
     const dir = parseEnvFile(readFileSync(botEnvPath(botsDirOf(home), bot.name), 'utf8')).BOT_DIR
     if (!dir) return null
     const file = join(dir, '.claude', 'settings.json')
-    const json = JSON.parse(readFileSync(file, 'utf8')) as { permissions?: { allow?: unknown } }
+    const json = JSON.parse(readFileSync(file, 'utf8')) as { permissions?: { allow?: unknown; deny?: unknown } }
     if (!json || typeof json !== 'object' || !json.permissions || typeof json.permissions !== 'object') return null
     const allow = json.permissions.allow === undefined ? [] : json.permissions.allow
     if (!Array.isArray(allow)) return null
     const missing = MAINTAINER_ALLOW_ADDED.filter(a => MAINTAINER_ALLOW.includes(a) && !allow.includes(a))
-    if (!missing.length) return null
-    json.permissions.allow = [...allow, ...missing]
+    const deny = json.permissions.deny
+    const denyAdded = Array.isArray(deny) ? MAINTAINER_DENY_ADDED.filter(d => !deny.includes(d)) : []
+    if (!missing.length && !denyAdded.length) return null
+    if (missing.length) json.permissions.allow = [...allow, ...missing]
+    if (denyAdded.length && Array.isArray(deny)) json.permissions.deny = [...deny, ...denyAdded]
     writeFileSync(file, JSON.stringify(json, null, 2) + '\n')
-    return `The Maintainer's permissions gained ${missing.length} allowed ${missing.length === 1 ? 'entry' : 'entries'} (${missing.join(', ')}).`
+    const parts = [...(missing.length ? [gained('allowed', missing)] : []), ...(denyAdded.length ? [gained('denied', denyAdded)] : [])]
+    return `The Maintainer's permissions gained ${parts.join(' and ')}.`
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Rewrites a Maintainer's stored launch command to the mode it should run in (maintainerModeFor:
+ * auto, or default on a model without auto mode). Already in that mode: left as the owner wrote it.
+ * bypass, acceptEdits, the skip flag, and a mode its model does not match are repaired when the
+ * result is a launch command the Maintainer may run; otherwise the file is left alone. Not a
+ * Maintainer: nothing. Never throws. Returns what to tell the owner, or null.
+ */
+export function repairMaintainerLaunchFile(envPath: string): string | null {
+  try {
+    const text = readFileSync(envPath, 'utf8')
+    const raw = parseEnvFile(text)
+    if (!isMaintainerEnv(raw)) return null
+    const cmd = raw.BOT_CMD
+    if (!cmd) return null
+    const want = maintainerModeFor(cmd)
+    const m = permissionModeOf(cmd)
+    const now = m.mode === 'auto' ? 'auto' : m.mode === 'other' ? m.value : null
+    if (now === want) return null
+    const next = maintainerLaunchCmd(cmd)
+    if (next === cmd || maintainerCmdProblem(next)) return null
+    writeFileSync(envPath, setLiveEnvLine(text, 'BOT_CMD', next))
+    return want === 'auto'
+      ? 'The Maintainer now launches with --permission-mode auto.'
+      : 'The Maintainer now launches with --permission-mode default: its model has no auto mode, so its actions ask first.'
+  } catch {
+    return null
+  }
+}
+
+/** The same for this install's Maintainer. Run by `migrate`, and by its watchdog before each launch. */
+export function repairMaintainerLaunch(home: string): string | null {
+  try {
+    const bot = maintainerOf(home)
+    if (!bot) return null
+    return repairMaintainerLaunchFile(botEnvPath(botsDirOf(home), bot.name))
   } catch {
     return null
   }
