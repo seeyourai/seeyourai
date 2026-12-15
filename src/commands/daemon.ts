@@ -957,6 +957,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       clearInterval(jobTimer)
       if (instanceTimer) clearInterval(instanceTimer)
       if (telegramWatchTimer) clearInterval(telegramWatchTimer)
+      telegramWatch?.stop()
       stopMinuteSweep()
       browserHub.shutdown()
       void agentBrowsers.stopAll()
