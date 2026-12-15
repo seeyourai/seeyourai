@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">See Your AI</string>
+    <!-- app_name and the launcher background come from the brand pack: see build.gradle.kts. -->
     <string name="shortcut_reload">Reload</string>
     <string name="shortcut_change_server">Computers</string>
 </resources>

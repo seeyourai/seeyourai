@@ -388,6 +388,25 @@ else
   echo "dev-linked: $BINDIR/seeyourai -> $ROOT/bin/seeyourai (runs src/cli.ts; edits are live)"
 fi
 
+# A brand pack's optional `command` (docs/BRAND.md): a second name for seeyourai, linked next to
+# it. seeyourai itself always stays, and a real file or folder of that name is never replaced.
+# The pack is SEEYOURAI_BRAND (a folder, or an id of brand/<id> in this checkout).
+brand_alias() {
+  local pack="${SEEYOURAI_BRAND:-}" ALIAS
+  [ -n "$pack" ] || return 0
+  case "$pack" in /*) ;; *) pack="$ROOT/brand/$pack" ;; esac
+  [ -f "$pack/brand.json" ] || return 0
+  ALIAS="$(sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$pack/brand.json" | head -1)"
+  [[ "$ALIAS" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || return 0
+  [ "$ALIAS" != seeyourai ] || return 0
+  if [ -e "$BINDIR/$ALIAS" ] && [ ! -L "$BINDIR/$ALIAS" ]; then
+    echo "install: $BINDIR/$ALIAS is not a link, so the '$ALIAS' command was not added" >&2; return 0
+  fi
+  ln -sfn seeyourai "$BINDIR/$ALIAS" || return 0
+  echo "alias:    $BINDIR/$ALIAS -> seeyourai"
+}
+brand_alias
+
 ensure_on_path "$BINDIR"
 
 # Install + start the single always-on daemon (web dashboard + API + MCP) under
