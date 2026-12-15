@@ -30,7 +30,7 @@ import { deliveryStatus } from '../lib/channels/delivery.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
 import { signInFix } from '../lib/claude/sign-in.ts'
-import { memoryInboxChecks } from './memory-doctor.ts'
+import { memoryInboxChecks, sameTogether } from './memory-doctor.ts'
 import { assets } from '../lib/core/assets.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { checkText } from '../lib/channels/channels-check.ts'
@@ -201,14 +201,14 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   }
 
   function cron(): Found {
-    const fix = { text: 'Run this in a terminal on this machine.', command: 'seeyourai install-cron' }
+    const fix = { text: 'Run this in a terminal on this machine.', command: 'seeyourai background on' }
     const at = lastTickAt(d.seeyouraiHome)
     if (at === null) {
-      return { state: 'fail', detail: 'It has never ticked, so schedules and memory sync do not run.', fix }
+      return { state: 'fail', detail: 'It has never run, so schedules, updates and memory sync do not run.', fix }
     }
     const age = now - at
-    if (age < TICK_STALE_MS) return { state: 'ok', detail: `Last tick ${ago(age)}.` }
-    return { state: 'fail', detail: `Last tick ${ago(age)}; it should be every minute.`, fix: { ...fix, text: `If this machine was just asleep, wait a minute. Otherwise: ${fix.text}` } }
+    if (age < TICK_STALE_MS) return { state: 'ok', detail: `Last ran ${ago(age)}.` }
+    return { state: 'fail', detail: `Last ran ${ago(age)}; it should be every minute, so schedules and updates are paused.`, fix: { ...fix, text: `If this machine was just asleep, wait a minute. Otherwise: ${fix.text}` } }
   }
 
   async function daemon(): Promise<Found> {
@@ -228,7 +228,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     // A container, WSL without systemd, a minimal VM: a background process is how it runs.
     if (!(await servicesUp())) {
       return up
-        ? { state: 'warn', detail: `Running as a background process. ${NO_USER_SYSTEMD} ${tickIsRunning(d.seeyouraiHome, now) ? 'The every-minute tick starts it again if it stops.' : 'The every-minute tick is not running, so nothing starts it again if it stops.'}` }
+        ? { state: 'warn', detail: `Running as a background process. ${NO_USER_SYSTEMD} ${tickIsRunning(d.seeyouraiHome, now) ? 'Background running starts it again if it stops.' : 'Background running is not on, so nothing starts it again if it stops.'}` }
         : { state: 'fail', detail: `Not running. ${NO_USER_SYSTEMD}`, fix: { text: 'Start it as a background process.', command: 'seeyourai daemon start' } }
     }
     const install = binary
@@ -325,7 +325,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   add('tmux', 'tmux', true, () => program('tmux', ['-V'], { text: 'Install tmux.', command: howToInstall('tmux', { platform: d.platform, has: cmd => which(cmd, `${env.PATH ?? ''}:${usual}`) !== null }) }, env.PATH ?? ''))
   // The channel servers are started as plain `bun`, on the bot's PATH. A binary runs them itself.
   add('bun', 'Bun', true, () => (binary ? { state: 'ok', detail: `Not needed: this seeyourai is one binary (${binary}).` } : program('bun', ['--version'], INSTALL.bun)))
-  add('cron', 'Every-minute tick', true, cron)
+  add('cron', 'Background running', true, cron)
   add('daemon', 'Dashboard service', true, daemon)
   if (wanted('linger') && (d.platform ?? process.platform) === 'linux' && (await servicesUp())) add('linger', 'Services after logout', false, linger)
   if (wanted('job-sandbox') && d.jobSandbox && (d.platform ?? process.platform) === 'linux') {
@@ -356,7 +356,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   // One row per Claude Code agent: where its auto memory goes (commands/memory-doctor.ts). Only when asked for.
   if (wanted('memory-inbox') && !d.only) {
     const claudeDir = env.CLAUDE_CONFIG_DIR || join(home, '.claude')
-    for (const r of await memoryInboxChecks({ seeyouraiHome: d.seeyouraiHome, claudeDir }).catch(() => [])) checks.push(Promise.resolve(r))
+    for (const r of sameTogether(await memoryInboxChecks({ seeyouraiHome: d.seeyouraiHome, claudeDir }).catch(() => []))) checks.push(Promise.resolve(r))
   }
   // Only when Claude Code has a newer official plugin than ours is based on: a note, not a fault.
   const upstream = wanted('telegram') ? await telegramNote(home, d.telegramBase).catch(() => null) : null

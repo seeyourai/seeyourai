@@ -27,6 +27,7 @@ import { computersAction } from '../app-computers.ts'
 import { computerLabel, homeLoad } from '../home-load.ts'
 import { HomeAppNotice } from '../components/AppNotice.tsx'
 import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
+import { BackgroundBanner } from '../components/BackgroundBanner.tsx'
 import { HomeNotifyRow } from '../components/NotifyRow.tsx'
 import { HomePushOffer } from '../components/PushRow.tsx'
 import { Disclosure } from '../components/Disclosure.tsx'
@@ -266,6 +267,7 @@ export function HomeView() {
     <div className="home" data-testid="home">
       <div className="ph"><h1>Home</h1><span className="sp" /><NewBot /></div>
       {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
+      <BackgroundBanner />
       <AccessBanner access={access} onChanged={setAccess} />
       <HeldSchedules bots={list.data.bots} />
       <StaleBots bots={list.data.bots} onDone={list.reload} />

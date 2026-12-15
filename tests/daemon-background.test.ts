@@ -308,9 +308,9 @@ describe('daemonAction', () => {
   test('with no tick installed: it says so and points to the fix, and never claims the tick restarts it', async () => {
     const { d } = action(bg, fake(), false)
     const said = await daemonAction('restart', d)
-    expect(said).toContain('The every-minute tick is not running')
+    expect(said).toContain('Background running is not on')
     expect(said).toContain('install.sh')
-    expect(said).toContain('seeyourai install-cron')
+    expect(said).toContain('seeyourai background on')
     expect(said).not.toContain('tick starts it again')
   })
 
@@ -319,7 +319,7 @@ describe('daemonAction', () => {
     const said = await daemonAction('start', d)
     expect(said).toMatch(/^daemon start → a background process \(pid 1001\) at http:\/\/localhost:4300/)
     expect(said).toContain('no working systemd --user')
-    expect(said).toContain('The every-minute tick starts it again')
+    expect(said).toContain('Background running starts it again')
     expect(asked).toEqual([])
     expect(t.spawned).toHaveLength(1)
     // Started again, it is already running.

@@ -240,7 +240,7 @@ describe('tick', () => {
     const f = join(root, 'bh', '.watchdog', 'last_tick')
     const old = Date.now() / 1000 - 3600
     utimesSync(f, old, old)
-    expect(await get('cron')).toMatchObject({ state: 'fail', fix: { command: 'seeyourai install-cron' } })
+    expect(await get('cron')).toMatchObject({ state: 'fail', fix: { command: 'seeyourai background on' } })
     rmSync(f)
     expect((await get('cron')).detail).toContain('never')
   })
@@ -282,10 +282,10 @@ describe('dashboard service', () => {
   })
   test('background process: the tick is only named as the restarter when it is running', async () => {
     const linux = { platform: 'linux' as const, servicesUp: async () => false }
-    expect((await get('daemon', deps(linux))).detail).toContain('The every-minute tick starts it again')
+    expect((await get('daemon', deps(linux))).detail).toContain('Background running starts it again')
     rmSync(join(root, 'bh', '.watchdog', 'last_tick'))
     const said = (await get('daemon', deps(linux))).detail
-    expect(said).toContain('The every-minute tick is not running')
+    expect(said).toContain('Background running is not on')
     expect(said).not.toContain('tick starts it again')
   })
   test('no service manager known at all: running is fine; down says how to start it', async () => {

@@ -448,6 +448,8 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'work the queue, start': 'refused: owner',
   'jobs on this computer, read': 'refused: jobs',
   'jobs on this computer, change': 'refused: jobs',
+  'is background running alive': 'refused: owner',
+  'start background running again': 'refused: owner',
   'Buzz setting, read': 'refused: names every agent',
   'Buzz setting, change': 'refused: the owner changes who Buzz may reach',
   'static assets and SPA pages': 'allowed: static assets and SPA pages',

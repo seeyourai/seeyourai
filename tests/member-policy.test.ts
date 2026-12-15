@@ -221,7 +221,7 @@ describe("the 'member' level in scope-policy", () => {
     ['agents answer for themselves in macOS warnings', '/api/own-responsibility'], ['agent admin mutations', '/api/bot/helperbot/restart'], ['agent lifecycle', '/api/new-bot'],
     ['board mutations', '/api/bot/helperbot/board'], ['boards and schedules mutations', '/api/boards'], ['dashboard mutations', '/api/mail'],
     ['worker and job routes', '/api/jobs'], ['work the queue, status', '/api/queue'], ['work the queue, stop', '/api/queue/stop'], ['work the queue, start', '/api/queue/work'],
-    ['jobs on this computer, read', '/api/local-jobs'], ['jobs on this computer, change', '/api/local-jobs'], ['Buzz setting, read', '/api/buzz'], ['Buzz setting, change', '/api/buzz'], ['static assets and SPA pages', '/index.html'],
+    ['jobs on this computer, read', '/api/local-jobs'], ['jobs on this computer, change', '/api/local-jobs'], ['is background running alive', '/api/background'], ['start background running again', '/api/background/fix'], ['Buzz setting, read', '/api/buzz'], ['Buzz setting, change', '/api/buzz'], ['static assets and SPA pages', '/index.html'],
   ]
   for (const [label, path] of examples) EXAMPLES[label] = path
 

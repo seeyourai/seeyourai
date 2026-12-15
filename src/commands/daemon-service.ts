@@ -346,8 +346,8 @@ export async function daemonAction(action: DaemonAction, d: DaemonActionDeps): P
   }
   const tickOn = (d.tickRunning ?? (() => tickIsRunning(d.home)))()
   const tick = tickOn
-    ? 'The every-minute tick starts it again if it stops, and after a reboot.'
-    : 'The every-minute tick is not running, so nothing starts it again if it stops or after a reboot. Install it with install.sh, or: seeyourai install-cron'
+    ? 'Background running starts it again if it stops, and after a reboot.'
+    : 'Background running is not on, so nothing starts it again if it stops or after a reboot. Install it with install.sh, or: seeyourai background on'
   if (action === 'stop') {
     const pid = await stopBackground(d.home, d.background)
     if (pid !== null) return `daemon stop → stopped the background dashboard (pid ${pid}). ${tickOn ? 'The tick starts it again within a minute unless it is removed.' : 'The tick is not running, so it stays stopped until you start it.'}`
