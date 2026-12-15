@@ -3,7 +3,7 @@
 
 import { test, expect, describe } from 'bun:test'
 import {
-  BACKSTOP_MS, DOWN_POLL_MS, IDLE_RELOAD_MS, canAutoReload, freshLines, gapAction, healthVersion, noVersionYet, pollDue, readGate, seeVersion, socketWanted, updatedLine,
+  BACKSTOP_MS, DOWN_POLL_MS, IDLE_RELOAD_MS, canAutoReload, freshLines, gapAction, mergeFresh, healthVersion, noVersionYet, pollDue, readGate, seeVersion, socketWanted, updatedLine,
 } from '../src/ui/page-heal.ts'
 import { createDraftStore } from '../src/ui/chat-drafts.ts'
 
@@ -125,5 +125,16 @@ describe('readGate', () => {
     expect(g.begin(0)).toBe(true)
     expect(g.begin(19_999)).toBe(false)
     expect(g.begin(20_000)).toBe(true)
+  })
+})
+
+describe('mergeFresh', () => {
+  const l = (id: string, n: number) => ({ id, ts: new Date(Date.UTC(2026, 0, 1, 0, n)).toISOString() })
+  test('newer lines go at the end', () => {
+    expect(mergeFresh([l('a', 1)], [l('b', 2), l('c', 3)]).map(m => m.id)).toEqual(['a', 'b', 'c'])
+  })
+  test('old lines replayed after a newer read take their place, not the end', () => {
+    const held = [l('m3', 3), l('m4', 4)]
+    expect(mergeFresh(held, [l('m1', 1), l('m2', 2)]).map(m => m.id)).toEqual(['m1', 'm2', 'm3', 'm4'])
   })
 })

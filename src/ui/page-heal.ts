@@ -57,6 +57,24 @@ export function freshLines<T extends { id: string }>(incoming: readonly T[], see
 }
 
 /**
+ * `held` with `fresh` added: at the end when they are newer than what is held (the usual case), else each
+ * where its timestamp puts it. A socket that replays old lines after a newer read must not leave the
+ * view ending at an old message.
+ */
+export function mergeFresh<T extends { ts: string }>(held: readonly T[], fresh: readonly T[]): T[] {
+  const last = held.length ? Date.parse(held[held.length - 1]!.ts) : -Infinity
+  if (!fresh.some(m => Date.parse(m.ts) < last)) return [...held, ...fresh]
+  const out = [...held]
+  for (const m of fresh) {
+    const t = Date.parse(m.ts)
+    let i = out.length
+    while (i > 0 && Date.parse(out[i - 1]!.ts) > t) i--
+    out.splice(i, 0, m)
+  }
+  return out
+}
+
+/**
  * A full read that meets nothing held means more came in than one read holds, so what is held is
  * cut off from it: start again from the read rather than leave a hole. Otherwise merge by id.
  */

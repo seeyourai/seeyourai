@@ -470,6 +470,19 @@ describe('dashboard routes for remote bots', () => {
     expect(localOnly.remote).toBeUndefined()
   })
 
+  test('a page request forwards the page cursor to the peer; a malformed one is a 400', async () => {
+    const urls: string[] = []
+    const fake = async (u: string) => { urls.push(u); return Response.json({ messages: [msg('a', 'in', 'q')], hasMore: true, cursor: 'next_9-Z' }) }
+    const web = await setup([{ name: 'otherhost', ip: '127.0.0.1', port: 1, reachable: true, bots: [{ name: 'weatherbot', status: 'RUNNING' }] }], [], fake)
+    const ok = (await web(new Request('http://h/api/chat/weatherbot%40otherhost/threads/main?before=m1&limit=20&cursor=abc_DEF-123')))!
+    expect(ok.status).toBe(200)
+    expect(((await ok.json()) as { cursor?: string }).cursor).toBe('next_9-Z') // the peer's cursor comes back for the next page
+    const sent = new URL(urls[urls.length - 1]!)
+    expect([sent.searchParams.get('cursor'), sent.searchParams.get('before'), sent.searchParams.get('limit')]).toEqual(['abc_DEF-123', 'm1', '20'])
+    const bad = (await web(new Request('http://h/api/chat/weatherbot%40otherhost/threads/main?cursor=a%20b%22')))!
+    expect(bad.status).toBe(400)
+  })
+
   test('GET /api/bots answers while a peer\'s /api/fleet hangs: local bots in brief, the remote from discovery', async () => {
     const hang = () => new Promise<Response>(() => {}) // a peer that never answers
     const web = await setup([{ name: 'otherhost', ip: '127.0.0.1', port: 1, reachable: true, bots: [{ name: 'weatherbot', status: 'RUNNING' }] }], [], hang)
@@ -537,6 +550,80 @@ describe('remote chat socket', () => {
     await reads.until(() => n >= 4, 'two more reads')
     h.close(ws as never)
     expect(ws.sent.map(s => (JSON.parse(s) as { message: ChatMessage }).message.id)).toEqual(['a', 'b'])
+  })
+
+  // A peer thread of n messages m001.. (oldest first); a read answers like the peer: the newest `limit`.
+  const bigThread = (n: number) => Array.from({ length: n }, (_, i) => msg(`m${String(i + 1).padStart(3, '0')}`, i % 2 ? 'out' : 'in', `t${i}`))
+  const tailRead = (lines: () => ChatMessage[], calls: { limit?: number }[] = []) => async (_a: unknown, _t: string, o?: { limit?: number }) => {
+    calls.push({ limit: o?.limit })
+    const all = lines()
+    return o?.limit ? all.slice(-o.limit) : all
+  }
+  const idsOf = (ws: Fake) => ws.sent.map(s => JSON.parse(s) as { type: string; id?: string; message?: ChatMessage }).filter(f => f.type === 'message').map(f => f.message!.id)
+
+  test('on open a long remote thread sends only the newest look, newest last, and reads only the tail', async () => {
+    const all = bigThread(250)
+    const calls: { limit?: number }[] = []
+    const reads = new Changes()
+    const read = tailRead(() => all, calls)
+    const h = remoteChatWebSocketHandler(async (a, t, o) => { const r = await read(a, t, o); reads.ping(); return r }, { pollMs: 10 })
+    const ws = fakeWs()
+    h.open(ws as never)
+    await reads.until(() => calls.length >= 3, 'three reads')
+    h.close(ws as never)
+    const ids = idsOf(ws)
+    expect(ids.length).toBe(100)
+    expect(ids[0]).toBe('m151')
+    expect(ids[99]).toBe('m250')
+    expect(calls.every(c => c.limit !== undefined && c.limit <= 200)).toBe(true)
+  })
+
+  test('a new message arrives live after the look, and an old one deleted inside the window is dropped', async () => {
+    let all = bigThread(250)
+    const reads = new Changes()
+    let n = 0
+    const h = remoteChatWebSocketHandler(async (_a, _t, o) => { n++; reads.ping(); return o?.limit ? all.slice(-o.limit) : all }, { pollMs: 10 })
+    const ws = fakeWs()
+    h.open(ws as never)
+    await reads.until(() => n >= 2, 'two reads')
+    all = [...all.filter(m => m.id !== 'm200'), msg('m251', 'out', 'new')]
+    const at = n
+    await reads.until(() => n >= at + 3, 'more reads')
+    h.close(ws as never)
+    const frames = ws.sent.map(s => JSON.parse(s) as { type: string; id?: string; message?: ChatMessage })
+    expect(frames.filter(f => f.type === 'message').map(f => f.message!.id).slice(-1)).toEqual(['m251'])
+    expect(frames.filter(f => f.type === 'delete').map(f => f.id)).toEqual(['m200'])
+    expect(idsOf(ws).filter(id => id === 'm251').length).toBe(1)
+  })
+
+  test('a message that only fell out of the tail is not deleted, even when lines share a timestamp', async () => {
+    let all = bigThread(150).map(m => ({ ...m, ts: '2026-01-01T00:00:00.000Z' }))
+    const reads = new Changes()
+    let n = 0
+    const h = remoteChatWebSocketHandler(async (_a, _t, o) => { n++; reads.ping(); return o?.limit ? all.slice(-o.limit) : all }, { pollMs: 10 })
+    const ws = fakeWs()
+    h.open(ws as never)
+    await reads.until(() => n >= 2, 'two reads')
+    all = [...all, { ...msg('m151', 'out', 'new'), ts: '2026-01-01T00:00:00.000Z' }]
+    const at = n
+    await reads.until(() => n >= at + 3, 'more reads')
+    h.close(ws as never)
+    const frames = ws.sent.map(s => JSON.parse(s) as { type: string; id?: string; message?: ChatMessage })
+    expect(frames.filter(f => f.type === 'delete')).toEqual([])
+    expect(idsOf(ws).slice(-1)).toEqual(['m151'])
+  })
+
+  test('reconnecting with after= sends only what came after it', async () => {
+    const all = bigThread(250)
+    const reads = new Changes()
+    let n = 0
+    const h = remoteChatWebSocketHandler(async (_a, _t, o) => { n++; reads.ping(); return o?.limit ? all.slice(-o.limit) : all }, { pollMs: 10 })
+    const ws = fakeWs()
+    ws.data.resumeAfter = 'm245'
+    h.open(ws as never)
+    await reads.until(() => n >= 2, 'two reads')
+    h.close(ws as never)
+    expect(idsOf(ws)).toEqual(['m246', 'm247', 'm248', 'm249', 'm250'])
   })
 
   test('a peer that stops answering closes the socket instead of looking live', async () => {
