@@ -9,10 +9,12 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { harnessOf } from '../lib/harness/harness.ts'
+import { expandTilde } from '../lib/core/paths.ts'
 import { isDisabled } from '../lib/bot/disabled.ts'
 import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
 import { recordFired } from '../lib/bot/schedule-glance.ts'
-import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
+import { botsDirOf, declaredFiles, readDeclared } from '../lib/bot/bot-roster.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { cronMatches } from '../lib/bot/cron.ts'
 import { markCronRun, markOneTime, markWindowEnded, markWindowStart } from '../lib/bot/schedule-edit.ts'
@@ -35,7 +37,7 @@ import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { existsSync } from 'node:fs'
 import { restartPendingStep } from '../lib/bot/restart-after-update.ts'
 import { runsClaudeCode } from '../lib/bot/pane-free.ts'
-import { checkNoInputBox } from '../lib/bot/no-input-box.ts'
+import { checkFleetNoBox, checkNoInputBox, type FleetAgent } from '../lib/bot/no-input-box.ts'
 import { claudeBinFromBotCmd, readClaudeVersion } from '../lib/claude/claude-version.ts'
 import { capturePane } from '../lib/system/tmux.ts'
 import { topLevel } from '../lib/system/git.ts'
@@ -58,9 +60,22 @@ export interface TickHooks {
   /** The Claude Code version, for the no-input-box alert; `claude --version` when absent. */
   claudeVersion?: () => Promise<string | undefined>
   /** The no-input-box alert; the operator alert (ops-alert.ts) when absent. */
+  /** The awake Claude Code agents, for the all-agents input box alert; read from the declared agents when absent. */
+  fleetAgents?: () => FleetAgent[]
   noBoxAlert?: (message: string, dedupKey: string) => Promise<boolean>
   /** Once per machine tick: records the plan meter sample (SYA-708). Absent = none, so tests touch no network. */
   planMeter?: () => Promise<unknown>
+}
+
+/** The declared agents that are enabled, awake and run Claude Code. */
+async function awakeClaudeAgents(home: string): Promise<FleetAgent[]> {
+  const out: FleetAgent[] = []
+  for (const { name, env } of (await readDeclared(join(home, 'bots'), { sort: true, unreadable: 'skip' })) ?? []) {
+    const dir = expandTilde(env.BOT_DIR || join(home, 'checkouts', name))
+    if (isDisabled(env) || harnessOf(env).harness.kind !== 'claude-code' || sleepStateOf(dir) !== 'awake') continue
+    out.push({ name, stateDir: join(dir, '.watchdog') })
+  }
+  return out
 }
 
 export async function tickOne(
@@ -197,6 +212,23 @@ export async function tickOne(
     }
   } catch {
     await log('input box check failed')
+  }
+
+  // Every awake Claude Code agent held for the box on a still screen: one alert for all (no-input-box.ts).
+  try {
+    if (awake && runsClaudeCode(ctx)) {
+      const version = hooks?.claudeVersion ?? (() => readClaudeVersion(claudeBinFromBotCmd(ctx.botCmd)))
+      await checkFleetNoBox({
+        runtimeDir: join(ctx.seeyouraiHome, 'runtime'),
+        agents: hooks?.fleetAgents ? hooks.fleetAgents() : await awakeClaudeAgents(ctx.seeyouraiHome),
+        now: hooks?.now ?? (() => now.getTime()),
+        version,
+        alert: hooks?.noBoxAlert ?? ((msg, dedupKey) => opsAlert(ctx.seeyouraiHome, ctx.harnessDir, msg, { dedupKey, cooldownMs: 0, log })),
+        log,
+      })
+    }
+  } catch {
+    await log('input box fleet check failed')
   }
 
   let files: string[]

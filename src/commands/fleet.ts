@@ -43,6 +43,8 @@ import { ownStill } from '../lib/bot/avatar.ts'
 import { pictureImage } from '../lib/bot/picture-image.ts'
 import { createLastActivityCache, newestActivity, readNewestChannelItem, type LastActivity } from '../lib/claude/last-activity.ts'
 import { THREAD } from '../../packages/talk-sdk/src/browser/conversation.ts'
+import { schedulesHeldForBox } from '../lib/bot/no-input-box.ts'
+import { waitingCount } from './run-schedule.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
 import { AGY_CHANNELS } from './agy-watchdog.ts'
 import { hookChannels } from '../lib/harness/hook-telegram.ts'
@@ -57,6 +59,12 @@ import type { AuthInfo } from '../lib/claude/auth-kind.ts'
 /** What a bot is and whether it can hear: read from its declaration, its folder and one
  *  process-table read. No transcripts and no usage, so it is cheap enough for a page to wait
  *  on (GET /api/bots). FleetBot adds what costs more. */
+/** Schedules kept waiting for the input box (0 when the hold is not for the box). */
+function heldCount(home: string, bot: string, dir: string): number {
+  if (!schedulesHeldForBox(join(dir, '.watchdog'))) return 0
+  return waitingCount({ seeyouraiHome: home, botName: bot })
+}
+
 export interface BotBrief {
   bot: string
   dir: string
@@ -132,6 +140,8 @@ export interface BotBrief {
   auth?: AuthInfo
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
+  /** How many schedules are kept waiting because Claude Code's input box is not found (no-input-box.ts). Absent: none. */
+  schedulesHeld?: number
   /** Its screen shows a turn under way right now (the busy test of the restart queue and idle-clear,
    *  lib/bot/working-cache.ts). Only ever `true`: absent = idle, not looked at yet, or unreadable, and
    *  an older host does not send it, so absent is never read as a verdict. */
@@ -317,6 +327,7 @@ async function readBrief(
       ...(permissions ? { permissions } : {}),
       ...(auth ? { auth } : {}),
       ...(queued ? { restartWhenIdle: queued } : {}),
+      ...(s.running && heldCount(home, s.bot, s.dir) ? { schedulesHeld: heldCount(home, s.bot, s.dir) } : {}),
       ...(working ? { working: true as const } : {}),
       ...(sleep !== 'awake' ? { sleep } : {}),
       ...(isDisabled(raw) ? { disabled: true as const } : {}),

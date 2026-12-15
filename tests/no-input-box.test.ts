@@ -5,9 +5,9 @@
 // clocks throughout; the end-to-end parts run against a stand-in `tmux` on PATH, never a real one.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { checkNoInputBox, lastLines, NO_BOX_ALERT_MS, noteNoBox, readNoBox, type NoBoxCheckDeps } from '../src/lib/bot/no-input-box.ts'
+import { checkFleetNoBox, checkNoInputBox, FLEET_ALERT_MS, lastLines, NO_BOX_ALERT_MS, noteNoBox, readNoBox, type NoBoxCheckDeps } from '../src/lib/bot/no-input-box.ts'
 import { idleClear } from '../src/commands/idle-clear.ts'
 import { runSchedule, runWaitingSchedules } from '../src/commands/run-schedule.ts'
 import { nextToRestart, RestartQueue } from '../src/commands/restart-queue.ts'
@@ -359,5 +359,111 @@ describe('who notes a hold for no input box', () => {
     expect(await runSchedule(ctx, 'morning', async () => {}, new Date(Date.now() - MIN))).toBe(true)
     expect(typed().at(-1)).toBe('send-keys -t =helperbot: Enter')
     expect(readNoBox(ctx.stateDir)).toBeNull()
+  })
+})
+
+describe('a schedule held for the input box is kept, not dropped', () => {
+  const HOUR3 = 3 * 60 * MIN
+  const waitingOf = (ctx: ReturnType<typeof agent>) => join(ctx.seeyouraiHome, 'providers', 'helperbot', 'waiting')
+
+  test('held for hours at a redrawn box: kept, nothing told; the box back, it runs', async () => {
+    const ctx = agent()
+    const w = waitingOf(ctx)
+    mkdirSync(w, { recursive: true })
+    writeFileSync(join(w, 'morning'), String(T0))
+    noteNoBox(ctx.stateDir, 'schedules', T0)
+    show(REDRAWN)
+    const told: string[] = []
+    // The real runSchedule, a due time of T0: the box is absent, so it waits on.
+    await runWaitingSchedules(ctx as never, async () => {}, T0 + HOUR3, undefined, async m => { told.push(m) })
+    expect(existsSync(join(w, 'morning'))).toBe(true)
+    expect(told).toEqual([])
+    expect(typed()).toEqual([])
+    show(IDLE)
+    await runWaitingSchedules(ctx as never, async () => {}, T0 + HOUR3 + MIN, undefined, async m => { told.push(m) })
+    expect(existsSync(join(w, 'morning'))).toBe(false)
+    expect(told).toEqual([])
+    expect(typed().at(-1)).toBe('send-keys -t =helperbot: Enter') // pasted, then submitted
+    expect(readNoBox(ctx.stateDir)).toBeNull()
+  })
+
+  test('repeat ticks of the same schedule merge into the one pending run', async () => {
+    const ctx = agent()
+    show(REDRAWN)
+    for (let i = 0; i < 4; i++) expect(await runSchedule(ctx, 'morning', async () => {})).toBe(true)
+    expect(readdirSync(waitingOf(ctx))).toEqual(['morning'])
+  })
+
+  test('a real reason still drops it: a draft is no input-box hold, so it drops after an hour', async () => {
+    const ctx = agent()
+    const w = waitingOf(ctx)
+    mkdirSync(w, { recursive: true })
+    writeFileSync(join(w, 'morning'), String(T0))
+    show(CLAUDE_CODE_SCREENS.draft)
+    const told: string[] = []
+    await runWaitingSchedules(ctx as never, async () => {}, T0 + HOUR3, undefined, async m => { told.push(m) })
+    expect(existsSync(join(w, 'morning'))).toBe(false)
+    expect(told.length).toBe(1)
+  })
+
+  test('removed schedule: gone even while held (runSchedule says so)', async () => {
+    const ctx = agent()
+    const w = waitingOf(ctx)
+    mkdirSync(w, { recursive: true })
+    writeFileSync(join(w, 'gone'), String(T0))
+    noteNoBox(ctx.stateDir, 'schedules', T0)
+    show(REDRAWN)
+    await runWaitingSchedules(ctx as never, async () => {}, T0 + MIN, undefined)
+    expect(existsSync(join(w, 'gone'))).toBe(false)
+  })
+})
+
+describe('no box on any agent for ten minutes: one alert', () => {
+  function fleet() {
+    const root = mkdtempSync('/tmp/no-box-fleet-')
+    const agents = ['helperbot', 'otherbot'].map(name => ({ name, stateDir: join(root, name) }))
+    let t = T0
+    const alerts: { message: string; key: string }[] = []
+    const run = () => checkFleetNoBox({
+      runtimeDir: join(root, 'runtime'), agents, now: () => t, version: async () => '9.9.1',
+      alert: async (message, key) => { alerts.push({ message, key }); return true }, log: () => {},
+    })
+    const hold = (stillFor: number) => {
+      for (const a of agents) {
+        mkdirSync(a.stateDir, { recursive: true })
+        writeFileSync(join(a.stateDir, 'no-input-box.json'), JSON.stringify({ since: T0, held: ['schedules'], screen: 'x', stillSince: T0 + stillFor }))
+      }
+    }
+    return { agents, alerts, run, hold, at: (ms: number) => { t = T0 + ms } }
+  }
+
+  test('told once, after ten still minutes, naming the version; not again; again after a box is seen', async () => {
+    const f = fleet()
+    f.hold(0)
+    f.at(FLEET_ALERT_MS - MIN)
+    expect(await f.run()).toBe('waiting')
+    f.at(FLEET_ALERT_MS)
+    expect(await f.run()).toBe('told')
+    f.at(FLEET_ALERT_MS + 5 * MIN)
+    expect(await f.run()).toBe('told-before')
+    expect(f.alerts.length).toBe(1)
+    expect(f.alerts[0]!.message).toContain('9.9.1')
+    expect(f.alerts[0]!.message).toContain('screen may have changed')
+    rmSync(join(f.agents[0]!.stateDir, 'no-input-box.json'))
+    expect(await f.run()).toBe('none')
+    f.hold(0)
+    expect(await f.run()).toBe('told')
+    expect(f.alerts.length).toBe(2)
+  })
+
+  test('a moving screen, or one agent that is fine, is not told', async () => {
+    const f = fleet()
+    f.hold(9 * MIN) // stillSince recent
+    f.at(FLEET_ALERT_MS)
+    expect(await f.run()).toBe('waiting')
+    rmSync(join(f.agents[1]!.stateDir, 'no-input-box.json'))
+    f.at(FLEET_ALERT_MS * 3)
+    expect(await f.run()).toBe('none')
+    expect(f.alerts).toEqual([])
   })
 })
