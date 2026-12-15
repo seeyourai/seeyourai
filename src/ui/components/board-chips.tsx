@@ -11,7 +11,7 @@ import type { BoardTask } from '../../lib/bot/board-model.ts'
 import { Badge } from '@/components/ui/badge'
 
 /** The badge tone for who a card is with. */
-export const WHO_BADGE = { human: 'warn', self: 'info', other: 'outline' } as const
+export const WHO_BADGE = { human: 'warn', self: 'outline', other: 'outline' } as const
 
 const PRIORITY_BADGE = { high: 'warn', medium: 'outline', low: 'outline' } as const
 

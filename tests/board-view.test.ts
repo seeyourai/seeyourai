@@ -48,14 +48,14 @@ describe('small helpers', () => {
 describe('ideas and the words for the lanes', () => {
   const idea = (id: string, title: string) => task(id, 'Draft', { title, description: `About ${title}` })
   const withIdeas = (ideas: BoardTask[], tasks: BoardTask[] = []): Board => ({ ...board(tasks), ideas })
-  test('Ideas sit above the lanes, each with an Accept button for that idea', () => {
+  test('Ideas sit under the lanes (the cards come first), each with an Accept button for that idea', () => {
     const html = draw(withIdeas([idea('DRAFT-1', 'Try a rain sensor'), idea('DRAFT-2', 'Keep a seed catalogue')]))
     const ideas = html.split('<section').find(p => p.includes('data-testid="board-ideas"'))!
     expect(ideas).toContain('Try a rain sensor')
     expect(ideas).toContain('About Keep a seed catalogue')
     expect(ideas).toContain('aria-label="Accept Try a rain sensor"')
     expect(ideas.match(/>Accept</g)).toHaveLength(2)
-    expect(html.indexOf('data-testid="board-ideas"')).toBeLessThan(html.indexOf('data-testid="board-lanes"'))
+    expect(html.indexOf('data-testid="board-lanes"')).toBeLessThan(html.indexOf('data-testid="board-ideas"'))
     expect(ideas).toContain('aria-label="Note an idea"')
   })
   test('more than three are cut, with a way to see all', () => {
@@ -107,8 +107,8 @@ describe('the tab', () => {
     expect(html).not.toContain('data-who="human"')
     expect(html).toMatch(/data-who="self" title="Assigned to helperbot">helperbot<\/span>/)
     expect(html).toMatch(/data-who="other" title="Assigned to @researchbot">researchbot<\/span>/)
-    expect(html).toMatch(/data-variant="dashed"[^>]*>home<\/span>/)
-    expect(html).toContain('💬 1')
+    expect(html).toMatch(/data-variant="outline"[^>]*>home<\/span>/)
+    expect(html).toMatch(/title="1 note"><svg[^>]*>.*?<\/svg>1<\/span>/)
     const lane = (s: string) => html.split('<section').find(p => p.includes(`data-lane="${s}"`))!
     expect(lane('To Do')).toContain('Pick a colour')
     expect(lane('In Progress')).toContain('Read the docs')

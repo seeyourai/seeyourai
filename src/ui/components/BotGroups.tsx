@@ -69,7 +69,7 @@ export function GroupLabel({ group, g, count, collapsed }: { group: BotGroup; g:
   return (
     <div className="flex h-9 items-center pr-1 pl-1" data-testid="group-label" data-group={group.id}>
       <Button type="button" variant="ghost" aria-expanded={!collapsed} onClick={() => g.change(c => toggleGroup(c, group.id))}
-        className="h-auto min-h-9 min-w-0 flex-1 justify-start gap-1.5 rounded-md px-1 text-left text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:bg-transparent hover:text-fg">
+        className="h-auto min-h-9 min-w-0 flex-1 justify-start gap-1.5 rounded-md px-1 text-left text-xs font-medium text-faint hover:bg-transparent hover:text-fg">
         <Chevron className="size-3.5 flex-none" aria-hidden />
         <span className="truncate" data-testid="group-name">{group.name}</span>
         <span className="flex-none tracking-normal normal-case">{count}</span>

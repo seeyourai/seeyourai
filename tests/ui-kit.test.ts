@@ -15,11 +15,11 @@ const { Property, PropertyChoices, PropertyList, PropertyOption } = (await ui('c
 const draw = (e: ReactElement) => renderToStaticMarkup(e)
 
 describe('Button', () => {
-  test('the default is the brand gradient; every size is 44px tall on a phone or a touch screen', () => {
+  test('the default is the solid brand colour, no gradient; every size is 44px tall on a phone or a touch screen', () => {
     const b = draw(h(Button, { children: 'Save' }))
     expect(b).toContain('data-slot="button"')
-    expect(b).toContain('from-accent-from')
-    expect(b).toContain('to-accent-to')
+    expect(b).toContain('bg-primary text-primary-foreground')
+    expect(b).not.toContain('accent-from')
     for (const size of ['default', 'sm', 'xs', 'lg', 'icon']) {
       const x = draw(h(Button, { size, children: 'x' }))
       expect(x).toContain('max-desk:min-h-11')

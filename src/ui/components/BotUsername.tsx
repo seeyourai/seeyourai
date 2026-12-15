@@ -1,4 +1,4 @@
-// "Username" in a bot's Settings, under its display name: what people @ and mail it (BOT_USERNAME,
+// The username, folded under "Advanced" in a bot's Name setting (BotNameField): what people @ and mail it (BOT_USERNAME,
 // commands/bot-username.ts). The display name (BotNameField) is only what pages show; the username is an
 // address, so changing it asks first: the new one is previewed (a dry run lists what changes and what does not),
 // then confirmed. Nothing restarts and nothing moves: the ID, folder and session stay, and the old username
@@ -8,12 +8,11 @@ import { useState } from 'react'
 import { api } from '../api.ts'
 import { BOT_NAME_RE } from '../../lib/bot/bot-name.ts'
 import { ErrorBox } from './basics.tsx'
-import { Section } from './Section.tsx'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
+/** The username and its rename, with no heading of its own: BotNameField folds it under "Advanced". */
 export function BotUsername({ bot, username }: { bot: string; username?: string }) {
   const current = username || bot
   const [open, setOpen] = useState(false)
@@ -41,10 +40,9 @@ export function BotUsername({ bot, username }: { bot: string; username?: string 
   }
 
   return (
-    <Section title="Username" className="mb-4" testid="bot-username" note="what people @ and mail it">
-      <Card className="flex flex-col gap-3 p-4">
+    <div className="flex flex-col gap-3" data-testid="bot-username">
         <p className="m-0 text-sm text-muted-foreground">
-          Its username is <code className="mono-sm" data-testid="bot-username-current">{current}</code>. Changing it changes its address; mail to the old username bounces, while its ID, folder and chat history stay.
+          Username <code className="mono-sm" data-testid="bot-username-current">{current}</code> is what people @ and mail it. Changing it changes its address; mail to the old username bounces, while its ID, folder and chat history stay.
         </p>
         {!open && <div><Button variant="outline" onClick={() => { setOpen(true); setDone(null) }} data-testid="bot-username-open">Rename (changes its address)…</Button></div>}
         {open && (
@@ -68,7 +66,6 @@ export function BotUsername({ bot, username }: { bot: string; username?: string 
         )}
         {err && <ErrorBox error={err} />}
         {done && <p className="m-0 text-sm text-ok" role="status">{done}</p>}
-      </Card>
-    </Section>
+    </div>
   )
 }

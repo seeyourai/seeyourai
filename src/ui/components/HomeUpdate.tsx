@@ -89,7 +89,7 @@ export function SelfUpdate({ u }: { u: ReturnType<typeof useSelfUpdate> }) {
   const line = selfUpdateLine(u.info, u.phase)
   if (!line) return null
   return (
-    <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-[12.5px]" data-testid="self-update">
+    <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-sm" data-testid="self-update">
       <span className={TONE[line.tone]}>{line.text}</span>
       {line.button && <Button size="sm" onClick={() => void u.press(line.button!.kind)}>{line.button.label}</Button>}
       {line.button && u.info?.binary && comparable(u.info.version) && comparable(u.info.latest) && <WhatsNew from={u.info.version} to={u.info.latest} />}
@@ -103,7 +103,7 @@ export function PeerUpdate({ peer, newest, peers }: { peer: { name: string; vers
   const line = peerUpdateLine(peer, newest, peers)
   if (!line) return null
   return (
-    <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-[12.5px] text-dim" data-testid="peer-update">
+    <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-sm text-dim" data-testid="peer-update">
       <span>{line.text}</span>
       {comparable(peer.version) && comparable(newest) && <WhatsNew from={peer.version} to={newest} />}
       {line.href ? <Button asChild variant="outline" size="sm"><a href={line.href} target="_blank" rel="noopener noreferrer">Open its dashboard</a></Button> : <span className="faint">update it on that computer</span>}
@@ -140,7 +140,7 @@ export function WorkerUpdate({ worker, newest, isOwner, onChanged }: { worker: W
     }
   }
   return (
-    <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-[12.5px] text-dim" data-testid="worker-update">
+    <div className="flex flex-wrap items-center gap-2 px-3.5 py-1.5 text-sm text-dim" data-testid="worker-update">
       {phase === 'running' ? <span role="status">Updating {worker.name}… it restarts its dashboard when done.</span> : note ? <span role="status" className={TONE[note.tone]}>{note.text}</span> : line && <span>{phase === 'confirming' ? `${line.text}. Its dashboard restarts; agents keep running.` : line.text}</span>}
       {line && !note && phase !== 'running' && (
         <>

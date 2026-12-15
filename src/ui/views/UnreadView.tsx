@@ -53,11 +53,11 @@ function Row({ b, r, now, clone }: { b: BotBrief; r: GlanceRow; now: number; clo
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
           {r.unread && <span aria-label="unread" className="size-2 flex-none self-center rounded-full bg-brand" data-testid="unread-dot" />}
-          <span className={`min-w-0 flex-1 truncate text-[14px] text-fg ${r.unread ? 'font-semibold' : 'font-normal'}`}>{name}</span>
-          <span className="flex-none text-[12px] text-faint" title={new Date(r.ts).toLocaleString()}>{ago(r.ts, now)}</span>
+          <span className={`min-w-0 flex-1 truncate text-base text-fg ${r.unread ? 'font-semibold' : 'font-normal'}`}>{name}</span>
+          <span className="flex-none text-xs text-faint" title={new Date(r.ts).toLocaleString()}>{ago(r.ts, now)}</span>
         </span>
-        {clone && <span className="block truncate text-[12.5px] text-faint" data-testid="unread-clone-title">{cloneTitle(clone)}</span>}
-        <span className="mt-0.5 line-clamp-3 text-[14px] leading-[1.35] text-dim [overflow-wrap:anywhere]" data-testid="unread-preview">{r.preview}</span>
+        {clone && <span className="block truncate text-sm text-faint" data-testid="unread-clone-title">{cloneTitle(clone)}</span>}
+        <span className="mt-0.5 line-clamp-3 text-base leading-[1.35] text-dim [overflow-wrap:anywhere]" data-testid="unread-preview">{r.preview}</span>
       </span>
     </>
   )
@@ -108,14 +108,14 @@ export function UnreadView() {
   return (
     <div className="mx-auto w-full max-w-[640px]" data-testid="unread">
       <div className="ph mb-2 flex items-center gap-2">
-        <h1 className="flex-1">Recent{shown > 0 && <span className="unread ml-2 align-middle" data-testid="unread-count">{shown}</span>}</h1>
+        <h1 className="flex-1">Unread{shown > 0 && <span className="unread ml-2 align-middle" data-testid="unread-count">{shown}</span>}</h1>
         {count > 0 && (
           <Button variant="outline" size="sm" className="max-desk:h-11" onClick={() => markAllRead(deviceKV, bots, clones)} data-testid="unread-mark-all">
             <CheckCheckIcon aria-hidden /> Mark all read
           </Button>
         )}
       </div>
-      <label className="mb-2 flex min-h-9 items-center gap-2 text-[14px] text-dim">
+      <label className="mb-2 flex min-h-9 items-center gap-2 text-base text-dim">
         <Switch checked={only} onCheckedChange={toggle} aria-label="Unread only" data-testid="unread-only" />
         Unread only
       </label>

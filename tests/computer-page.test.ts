@@ -117,3 +117,12 @@ describe('a computer\'s dashboard', () => {
     expect(html).not.toContain('Open its dashboard')
   })
 })
+
+describe("a computer's one status line", () => {
+  test('says online or not, its worker, its version and round trip, and leaves out what it does not know', async () => {
+    const { computerStatusLine } = (await ui('computer-page.ts')) as { computerStatusLine(p: Record<string, unknown>, w?: { connected: boolean }, now?: number): string }
+    expect(computerStatusLine({ reachable: true, version: '1.4.0+abc', rttMs: 12 }, { connected: true })).toBe('Online · worker connected · v1.4.0 · 12 ms')
+    expect(computerStatusLine({ reachable: true })).toBe('Online')
+    expect(computerStatusLine({ reachable: false, rttMs: 12 }, { connected: false })).toBe('Offline · worker not connected')
+  })
+})

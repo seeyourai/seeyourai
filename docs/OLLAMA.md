@@ -12,7 +12,7 @@ Checked with Claude Code 2.1.333, Ollama 0.40.19, 2026-12-01.
 
 ## Set it up on the dashboard
 
-**Set up this machine** (`/setup`, from the welcome on the Agents page) does all of it, as does `seeyourai setup`
+**Set up this computer** (`/setup`, from the welcome on Home) does all of it, as does `seeyourai setup`
 in a terminal:
 
 - Ollama must be [installed](https://ollama.com/download) and running; nothing here

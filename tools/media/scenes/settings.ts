@@ -30,8 +30,8 @@ const pictureOnPhone = `${drawn}
 const talkReady = (bot: string) => `${drawn} && document.querySelector('.talk-picker-name')?.textContent === ${JSON.stringify(bot)} && !!document.querySelector('canvas, [data-avatar="still"]')`
 const talk = (bot: string, mode: 'talk' | 'chat') => ({ 'sya:talk-bot': bot, 'sya:talk-mode': mode, 'sya:talk-full': '0' })
 
-/** The Telegram section of a bot's Settings: the element after the "Telegram" heading (its text is "Telegram"; the page draws it in capitals). */
-const TELEGRAM = { js: `[...document.querySelectorAll('div.uppercase')].find(h => h.textContent.trim() === 'Telegram').nextElementSibling` }
+/** The Telegram section of a bot's Settings: the element after its config group's "Telegram" heading. */
+const TELEGRAM = { js: `document.querySelector('[data-config-group="Telegram"]').nextElementSibling` }
 const telegramReady = (more: string) => `${drawn} && !!(${TELEGRAM.js}) && /Telegram o(n|ff)/.test((${TELEGRAM.js}).innerText) && ${more}`
 
 /** Telegram tested: the token is @example_demo_bot, and helperbot has it too. */

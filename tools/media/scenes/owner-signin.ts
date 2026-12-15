@@ -54,11 +54,11 @@ export const scenes: Scene[] = [
     },
     then: `!!document.querySelector('[data-testid=owner-signin-secure-links]')`,
   }),
-  // The quiet Account row in Other, opened: how this browser is signed in, Unlock owner actions and Sign out.
-  shot('account-row-desktop', 'A wide screen: the sidebar Other section with a quiet Account row under Sign-in & devices, opened to show "Signed in · PIN", Unlock owner actions and Sign out', 'home-channels', {
+  // The quiet Account row in the Settings fold, opened: how this browser is signed in, Unlock owner actions and Sign out.
+  shot('account-row-desktop', 'A wide screen: the sidebar Settings fold, open, with a quiet Account row under Sign-in & devices, opened to show "Signed in · PIN", Unlock owner actions and Sign out', 'home-channels', {
     motion: 'reduce', size: [1280, 800], path: '/', ready: `!!document.querySelector('[data-testid=account-toggle]') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`,
     answer: { '**/api/access': { ...ACCESS, owner: false, session: true, signedInWith: 'PIN', signIn: 'on' } },
-    act: async page => { const t = page.locator('[data-testid=account-toggle]:visible').first(); await t.click(); await t.scrollIntoViewIfNeeded(); await page.locator('[data-testid=account-menu]').scrollIntoViewIfNeeded() },
+    act: async page => { await page.evaluate(() => document.querySelectorAll('details[data-testid="settings-fold"]').forEach(d => { (d as HTMLDetailsElement).open = true })); const t = page.locator('[data-testid=account-toggle]:visible').first(); await t.click(); await t.scrollIntoViewIfNeeded(); await page.locator('[data-testid=account-menu]').scrollIntoViewIfNeeded() },
     then: `!!document.querySelector('[data-testid=account-menu]')`,
   }),
   // A fresh install, in the browser on the computer itself: nothing is set up, so the sheet offers to set a PIN right there.

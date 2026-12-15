@@ -250,7 +250,7 @@ describe('the column, drawn', () => {
   }
   const draw = (href: string, embed = false) => at(href, () => renderToStaticMarkup(createElement(AppLayout as never, { route: parseRoute(href), signOut: null, embed })))
 
-  test('Everything with its count, then the bots: needs you, working, the rest; the open one marked', () => {
+  test('Home (data-testid sidebar-everything) with its count, then the bots: needs you, working, the rest; the open one marked', () => {
     prime()
     const html = draw('/bot/researchbot/board')
     expect(html).toContain('data-slot="sidebar"')
@@ -289,7 +289,7 @@ describe('the column, drawn', () => {
     expect([...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1]))
       .toEqual(['gardenbot', 'helperbot', 'researchbot', 'codebot@demo-mac'])
     // The one on the offline computer is in the folded Stopped section.
-    expect(html).toContain('⏹ Stopped · 1')
+    expect(html).toContain('Stopped · 1')
     const tags = [...html.matchAll(/data-testid="sidebar-host"[^>]*>([^<]*(?:<!-- -->[^<]*)*)</g)].map(m => m[1]!.replace(/<!-- -->/g, ''))
     expect(tags).toEqual(['· demo-mac'])
     expect(html).toContain('data-testid="sidebar-stopped-toggle"')
@@ -299,23 +299,24 @@ describe('the column, drawn', () => {
     prime()
     pollStore.prime('bots', { bots: [...bots, { bot: 'notesbot', running: true, channels: [], emoji: '📝', lastChat: { direction: 'in', text: 'Old note', ts: iso(60 * 24 * 10), replies: 0 } }] })
     const html = draw('/')
-    expect(html).toContain('💤 Sleeping · 1')
+    expect(html).toContain('Sleeping · 1')
     expect(html).toContain('data-testid="sidebar-sleeping-toggle"')
     expect(html).toContain('aria-expanded="false"')
     expect([...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1])).toEqual(['gardenbot', 'helperbot', 'researchbot'])
   })
 
-  test('Boards is a page in Other, below the bots, not at the top', () => {
+  test('Boards is a place below the bots, above the folded Settings, not at the top', () => {
     prime()
     const html = draw('/boards')
     const at = (m: string) => html.indexOf(m)
     expect(at('data-testid="sidebar-boards"')).toBeGreaterThan(at('data-testid="sidebar-bot"'))
-    expect(at('data-testid="sidebar-boards"')).toBeGreaterThan(at('data-testid="sidebar-other"'))
+    expect(at('data-testid="sidebar-boards"')).toBeGreaterThan(at('data-testid="sidebar-places"'))
+    expect(at('data-testid="sidebar-boards"')).toBeLessThan(at('data-testid="sidebar-other"'))
     expect(html).toMatch(/aria-current="page"[^>]*data-testid="sidebar-boards"|data-testid="sidebar-boards"[^>]*aria-current="page"/)
     expect(html.slice(0, at('data-testid="sidebar-bot"'))).not.toContain('href="/boards"')
   })
 
-  test('on Home, Everything is the current row; Setup and the canvas frame have no column', () => {
+  test('on Home, the Home row is the current one; Setup and the canvas frame have no column', () => {
     prime()
     const home = draw('/')
     expect(home).toMatch(/aria-current="page"[^>]*data-testid="sidebar-everything"|data-testid="sidebar-everything"[^>]*aria-current="page"/)
@@ -363,7 +364,7 @@ describe('sleeping agents', () => {
     const r = splitSleeping([z, a], () => facts(), () => 0, NOW)
     expect(r.awake).toEqual([a]); expect(r.sleeping).toEqual([z])
     expect(r.stopped).toEqual([])
-    expect(sleepingLabel(3)).toBe('💤 Sleeping · 3')
+    expect(sleepingLabel(3)).toBe('Sleeping · 3')
     const m = new Map<string, string>(); const kv = { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v) }
     expect(readSleepingOpen(kv)).toBe(false); writeSleepingOpen(kv, true); expect(readSleepingOpen(kv)).toBe(true)
   })
@@ -399,8 +400,8 @@ describe('sleeping agents', () => {
   })
 
   test('the Stopped label shows the unread total, and its open choice is kept on the device', () => {
-    expect(stoppedLabel(2)).toBe('⏹ Stopped · 2')
-    expect(stoppedLabel(2, 3)).toBe('⏹ Stopped · 2 · 3 unread')
+    expect(stoppedLabel(2)).toBe('Stopped · 2')
+    expect(stoppedLabel(2, 3)).toBe('Stopped · 2 · 3 unread')
     const m = new Map<string, string>(); const kv = { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v) }
     expect(STOPPED_OPEN_KEY).toBe('sya:stopped-open')
     expect(readStoppedOpen(kv)).toBe(false); writeStoppedOpen(kv, true); expect(readStoppedOpen(kv)).toBe(true)

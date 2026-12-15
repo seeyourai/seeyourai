@@ -38,10 +38,10 @@ function span(ms: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`
 }
 
-const label = (k: ReactNode) => <div className="text-[11px] text-faint uppercase tracking-[.08em]">{k}</div>
+const label = (k: ReactNode) => <div className="text-xs text-faint">{k}</div>
 
 function ModelDot({ model }: { model: string | null }) {
-  return <span className="dot bg-(--c)" style={{ '--c': model ? modelColor(model) : '#555' } as CSSProperties} />
+  return <span className="st bg-(--c)" style={{ '--c': model ? modelColor(model) : '#555' } as CSSProperties} />
 }
 
 const resetTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -53,11 +53,11 @@ function MeterRows({ rows }: { rows: Array<{ key: string; label: string; pct: nu
         <div key={r.key} className="py-[5px]">
           <div className="mb-1 flex items-center justify-between gap-2.5">
             <span className="text-xs">{r.label}</span>
-            <span className={`font-mono text-xs ${r.pct >= 90 ? 'text-err' : r.pct >= 70 ? 'text-warn' : ''}`}>{Math.round(r.pct)}%</span>
+            <span className={`tabular-nums text-xs ${r.pct >= 90 ? 'text-err' : r.pct >= 70 ? 'text-warn' : ''}`}>{Math.round(r.pct)}%</span>
           </div>
           <Bar pct={r.pct} />
           {r.resetsAt && Number.isFinite(Date.parse(r.resetsAt)) && (
-            <div className="mt-1 text-[11px] text-faint">Resets {resetTimeFormat.format(new Date(r.resetsAt))}</div>
+            <div className="mt-1 text-xs text-faint">Resets {resetTimeFormat.format(new Date(r.resetsAt))}</div>
           )}
         </div>
       ))}
@@ -74,8 +74,8 @@ function ProviderMeterSection({ name, meter }: { name: string; meter: ProviderPl
   return (
     <div className="border-t border-line pt-2.5 mt-2.5">
       <div className="mb-1.5 flex items-center justify-between gap-2.5">
-        <span className="text-[11px] font-medium text-dim">{name}</span>
-        {meter.ok && <span className="text-[11px] text-faint">read {ageText(meter.ageSeconds)}</span>}
+        <span className="text-xs font-medium text-dim">{name}</span>
+        {meter.ok && <span className="text-xs text-faint">read {ageText(meter.ageSeconds)}</span>}
       </div>
       {meter.ok ? (
         <MeterRows
@@ -138,7 +138,7 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, code
     }
   }
   const button = <Button variant="outline" size="sm" disabled={busy} onClick={() => void refresh()}>{busy ? 'Reading…' : 'Refresh'}</Button>
-  const foot = note && <div className="mt-2 text-[11px] text-faint">{note}</div>
+  const foot = note && <div className="mt-2 text-xs text-faint">{note}</div>
   const providers = [
     { name: 'Antigravity', meter: agyPlan },
     { name: 'Grok', meter: grokPlan },
@@ -173,7 +173,7 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, code
         <div className="mb-2.5 flex items-center justify-between gap-2">
           {label(<>Plan meter<PlanName plan={plan} /></>)}
           <span className="flex items-center gap-2">
-            <span className="text-[11px] text-faint">read {ageText(plan.ageSeconds)}</span>
+            <span className="text-xs text-faint">read {ageText(plan.ageSeconds)}</span>
             {button}
           </span>
         </div>
@@ -192,8 +192,8 @@ function PlanCard({ plan: polled, agyPlan: agyPolled, grokPlan: grokPolled, code
 
       <div>
         <div className="mb-1.5 flex items-center justify-between gap-2.5">
-          <span className="text-[11px] font-medium text-dim">Claude{plan.ok && <PlanName plan={plan} />}</span>
-          {plan.ok && <span className="text-[11px] text-faint">read {ageText(plan.ageSeconds)}</span>}
+          <span className="text-xs font-medium text-dim">Claude{plan.ok && <PlanName plan={plan} />}</span>
+          {plan.ok && <span className="text-xs text-faint">read {ageText(plan.ageSeconds)}</span>}
         </div>
         {plan.ok ? (
           <MeterRows rows={claudeRows} />
@@ -220,16 +220,16 @@ function TokenSplit({ t }: { t: CapacityTokens }) {
     <Card><CardContent>
       <div className="mb-2.5 flex items-center justify-between gap-2.5">
         {label('Sub-agent tokens')}
-        <span className="font-mono text-xs">{compact(total(t))}</span>
+        <span className="tabular-nums text-xs">{compact(total(t))}</span>
       </div>
       <div className="flex h-2.5 rounded-full overflow-hidden bg-raised">
         {parts.filter(p => p.v > 0).map(p => <div key={p.k} className={`w-(--w) ${p.c}`} style={{ '--w': `${(p.v / sum) * 100}%` } as CSSProperties} />)}
       </div>
       <div className="grid cols4 pairs mt-2.5 gap-2">
         {parts.map(p => (
-          <span key={p.k} className="flex items-center gap-1.5 text-[11px] text-dim">
-            <span className={`dot ${p.c}`} />
-            {p.k} <span className="font-mono text-xs text-faint">{compact(p.v)}</span>
+          <span key={p.k} className="flex items-center gap-1.5 text-xs text-dim">
+            <span className={`st ${p.c}`} />
+            {p.k} <span className="tabular-nums text-xs text-faint">{compact(p.v)}</span>
           </span>
         ))}
       </div>
@@ -248,7 +248,7 @@ function Ranked({ title, rows }: { title: string; rows: Array<{ key: string; nam
           <div key={r.key} className="py-1.5">
             <div className="mb-[5px] flex items-center justify-between gap-2.5">
               <span className="flex min-w-0 items-center gap-[7px] text-xs">{r.name}</span>
-              <span className="ml-2.5 flex-none font-mono text-xs text-faint">{r.sub} · {compact(r.tokens)}</span>
+              <span className="ml-2.5 flex-none tabular-nums text-xs text-faint">{r.sub} · {compact(r.tokens)}</span>
             </div>
             <Bar pct={(r.tokens / max) * 100} />
           </div>
@@ -265,14 +265,14 @@ function AgentRow({ n }: { n: CapacityAgentNode }) {
   return (
     <div>
       <div className="flex items-center gap-2 py-[5px] min-w-0 max-[601px]:flex-wrap max-[601px]:gap-y-0.5">
-        <span className={`dot ${n.running ? 'ok' : 'off'}`} title={n.running ? 'running' : 'finished'} />
+        <span className={`st ${n.running ? 'ok' : 'off'}`} title={n.running ? 'running' : 'finished'} />
         <span className="flex-none font-mono text-xs">
           {n.parentModel && n.model && n.parentModel !== n.model && <span className="text-faint">{shortModel(n.parentModel)} → </span>}
           <span className={n.model ? 'text-(--c)' : ''} style={n.model ? ({ '--c': modelColor(n.model) } as CSSProperties) : undefined}>{shortModel(n.model ?? 'unknown')}</span>
         </span>
-        {n.agentType && <Badge variant="dashed">{n.agentType}</Badge>}
+        {n.agentType && <Badge variant="outline">{n.agentType}</Badge>}
         {n.description && <span className="text-xs text-dim flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap max-[601px]:basis-full max-[601px]:order-5 max-[601px]:whitespace-normal max-[601px]:pl-[15px]">{n.description}</span>}
-        <span className="ml-auto flex-none font-mono text-xs text-faint">d{n.depth} · {span(n.runMs)} · {compact(total(n.tokens))}</span>
+        <span className="ml-auto flex-none tabular-nums text-xs text-faint">d{n.depth} · {span(n.runMs)} · {compact(total(n.tokens))}</span>
       </div>
       {n.children.length > 0 && <div className={KIDS}>{n.children.map(c => <AgentRow key={c.id} n={c} />)}</div>}
     </div>
@@ -283,12 +283,12 @@ function SessionTree({ s }: { s: CapacitySession }) {
   return (
     <Card size="sm"><CardContent>
       <div className="flex flex-wrap items-center gap-2">
-        <span className={`dot ${s.live ? 'ok' : 'off'}`} title={s.live ? 'live session' : 'not the live session'} />
+        <span className={`st ${s.live ? 'ok' : 'off'}`} title={s.live ? 'live session' : 'not the live session'} />
         <b className="text-xs">{s.bot}</b>
-        <span className="font-mono text-xs text-faint">{s.session}</span>
+        <span className="tabular-nums text-xs text-faint">{s.session}</span>
         <Badge variant="outline"><ModelDot model={s.model} /> lead {shortModel(s.model ?? 'unknown')}</Badge>
         <span className="flex-1" />
-        <span className="text-[11px] text-faint">{s.agents} sub-agent{s.agents === 1 ? '' : 's'}{s.running ? ` · ${s.running} running` : ''} · {compact(total(s.tokens))}</span>
+        <span className="text-xs text-faint">{s.agents} sub-agent{s.agents === 1 ? '' : 's'}{s.running ? ` · ${s.running} running` : ''} · {compact(total(s.tokens))}</span>
       </div>
       {s.tree.length > 0 && <div className={`${KIDS} mt-2`}>{s.tree.map(n => <AgentRow key={n.id} n={n} />)}</div>}
     </CardContent></Card>
@@ -339,7 +339,7 @@ function Body({ c }: { c: Capacity }) {
             ))}
             {c.byType.map(t => <Badge key={t.type} variant="outline">{t.type} <b>×{t.agents}</b></Badge>)}
           </div>
-          <div className="mt-2 text-[11px] text-faint">Any model can start a sub-agent on any other. The tokens count against the sub-agent's model.</div>
+          <div className="mt-2 text-xs text-faint">Any model can start a sub-agent on any other. The tokens count against the sub-agent's model.</div>
         </CardContent></Card>
       )}
 

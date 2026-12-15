@@ -50,13 +50,14 @@ export function BotBanner({ live, settings }: {
     return (
       <Card className="bot-banner mb-3.5 gap-0 p-4" data-testid="bot-banner">
         {live.error && <ErrorBox error={live.error} />}
-        <div className="flex flex-wrap items-center gap-2"><Badge variant="dashed" className="bot-tag" data-testid="bot-disabled">Disabled</Badge><span>Nothing starts {s.bot}: not a message, mail or a schedule.</span></div>
+        <div className="flex flex-wrap items-center gap-2"><Badge variant="outline" className="bot-tag" data-testid="bot-disabled">Disabled</Badge><span>Nothing starts {s.bot}: not a message, mail or a schedule.</span></div>
         <div className="mt-2"><EnableButton bot={s.bot} reload={live.reload} /></div>
       </Card>
     )
   }
-  // Running and nothing wrong (or still looking): nothing to say on a phone, where the header's mark says it (styles.css).
+  // Running and nothing wrong (or still looking): nothing to say, on any screen. The picture's status dot in the header says it.
   const quiet = !live.error && (!s || s.state === 'ready')
+  if (quiet) return null
   const body = (
     <>
       {live.error && <ErrorBox error={live.error} />}
@@ -69,7 +70,7 @@ export function BotBanner({ live, settings }: {
       )}
     </>
   )
-  const frame = cn('bot-banner mb-3.5', quiet && 'max-lg:hidden')
+  const frame = 'bot-banner mb-3.5'
   return down
     ? <Card className={cn(frame, 'gap-0 p-4')} data-testid="bot-banner">{body}</Card>
     : <div className={frame} data-testid="bot-banner">{body}</div>

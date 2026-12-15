@@ -1,5 +1,5 @@
 // The header's middle on a bot's page, below 1024px (where there is a header): the bot's small
-// picture with its status mark, its name (the display name, then the ID@host quietly) on one line (cut with "…", never wrapped) and the Call
+// picture with its status mark, its name (the display name, then @host quietly) on one line (cut with "…", never wrapped) and the Call
 // and Text buttons, so the page needs no title row of its own and the chat gets the screen. The
 // status mark is the bot list's (bot-list.ts rowMark), from the same shared reads. On a wide screen
 // there is no header and the page draws its title (BotPageTitle.tsx).
@@ -44,9 +44,9 @@ export function BotTopbar({ bot, tab = 'chat' }: { bot: string; tab?: BotTab }) 
         ? <span className="size-8 shrink-0 rounded-full bg-muted motion-safe:animate-pulse" data-testid="topbar-skeleton" aria-hidden="true" />
         : <BotPicture bot={bot} picture={brief?.picture} emoji={brief?.emoji} size="sm" className="size-8" status={brief ? rowMark(factsOf(brief)) : undefined} />}
       <div className="topbar-bot-text">
-        <h1 className="topbar-bot-name" title={loading ? name : `${shown !== name ? `${shown} · ` : ''}${name}@${host ?? '…'}${handle !== name ? ` · @${handle}` : ''}`}>{loading ? name : <>{shown}<span className="botname-host" {...(shown !== name ? { 'data-testid': 'bot-id' } : {})}>{shown !== name ? `\u00a0${name}` : ''}{host ? `@${host}` : ''}</span>{handle !== name && <span className="botname-host" data-testid="topbar-handle">{'\u00a0·\u00a0'}@{handle}</span>}</>}</h1>
-        {brief?.description && <span className="truncate text-[11px] text-faint" data-testid="topbar-description">{brief.description}</span>}
-        <BotRuns bot={brief} />
+        {/* The name, then `@host` quietly; its ID and @handle are on hover (and in Settings). */}
+        <h1 className="topbar-bot-name" title={loading ? name : `${shown !== name ? `${shown} · ` : ''}${name}@${host ?? '…'}${handle !== name ? ` · @${handle}` : ''}`}>{loading ? name : <>{shown}{host && <span className="botname-host ml-1 font-normal" {...(shown !== name ? { 'data-testid': 'bot-id' } : {})}>@{host}</span>}</>}</h1>
+        {brief?.description ? <span className="truncate text-xs text-faint" data-testid="topbar-description">{brief.description}</span> : <BotRuns bot={brief} />}
       </div>
       {reach && <ReachButtons bot={name} host={parts?.host} showText={false} />}
       <ConnectedBotPageMenu {...menu} />

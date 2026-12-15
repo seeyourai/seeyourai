@@ -8,13 +8,14 @@ import { hostMap, qualify } from '../bot-identity.ts'
 import { BotPicture } from './BotPicture.tsx'
 import { usePoll } from '../hooks.ts'
 import { Empty, Section } from './basics.tsx'
+import { Badge } from './ui/badge.tsx'
 
 // Coloured by OBSERVED state: red means declared and NOT running, on a bot that is (red is for
 // what needs you). `unknown` (the process table could not be read) has its own colour. A stopped
 // bot's channels are all down because the bot is, so they are grey, with no mark.
-const HEALTH_CLASS: Record<ChannelHealth, string> = {
+const HEALTH_CLASS: Record<ChannelHealth, 'ok' | 'destructive' | 'warn'> = {
   connected: 'ok',
-  'not-connected': 'err',
+  'not-connected': 'destructive',
   unknown: 'warn',
 }
 const HEALTH_MARK: Record<ChannelHealth, string> = { connected: '✓', 'not-connected': '✗', unknown: '?' }
@@ -24,9 +25,9 @@ const HEALTH_MARK: Record<ChannelHealth, string> = { connected: '✓', 'not-conn
 function DeliveryChip({ delivery }: { delivery?: FleetBot['delivery'] }) {
   if (!delivery || (delivery.mode === 'channels' && !delivery.error)) return null
   return (
-    <span className={`tag ${delivery.error ? 'err' : 'warn'}`} data-testid="delivery" title="seeyourai agent status shows the same">
+    <Badge variant={delivery.error ? 'destructive' : 'warn'} data-testid="delivery" title="seeyourai agent status shows the same">
       {delivery.text}
-    </span>
+    </Badge>
   )
 }
 
@@ -45,9 +46,9 @@ export function ChannelChips({ states, declared, delivery, running = true }: {
       <div className="chips mt-2.5">
         <DeliveryChip delivery={delivery} />
         {declared.map(c => (
-          <span key={c} className="tag" title="declared in BOT_CMD — connection state not reported by this host">
+          <Badge key={c} variant="outline" title="declared in BOT_CMD — connection state not reported by this host">
             {c.replace(/^plugin:/, '').split('@')[0]}
-          </span>
+          </Badge>
         ))}
       </div>
     )
@@ -59,16 +60,16 @@ export function ChannelChips({ states, declared, delivery, running = true }: {
   return (
     <div className="chips mt-2.5">
       {states.map(c => running ? (
-        <span key={c.spec} className={`tag ${HEALTH_CLASS[c.health]}`} title={`${c.name}: ${c.detail}`}>
+        <Badge key={c.spec} variant={HEALTH_CLASS[c.health]} title={`${c.name}: ${c.detail}`}>
           {HEALTH_MARK[c.health]} {c.name}
-        </span>
+        </Badge>
       ) : (
-        <span key={c.spec} className="tag" title={`${c.name}: off while the agent is stopped`}>{c.name}</span>
+        <Badge key={c.spec} variant="outline" title={`${c.name}: off while the agent is stopped`}>{c.name}</Badge>
       ))}
       {extras.map(d => (
-        <span key={d} className="tag" title="capability flag — not a channel, so it has no connection state">
+        <Badge key={d} variant="outline" title="capability flag — not a channel, so it has no connection state">
           {d}
-        </span>
+        </Badge>
       ))}
       <DeliveryChip delivery={delivery} />
     </div>

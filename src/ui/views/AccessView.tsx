@@ -267,7 +267,7 @@ function DevicesPanel() {
               <span className="access-name font-[ui-monospace,monospace] tracking-[.12em]">{String(r.code ?? '')}</span>
               <span className="small">
                 {r.name ? <>“{String(r.name)}” · </> : null}{String(r.device ?? '')} · {String(r.ip ?? '')}{r.hostname ? ` (${r.hostname})` : ''} · {ago(r.createdAt)}
-                {r.shortSignIn ? <span className="access-err"> · ⚠️ short sign-in (2 hours){r.shortSignIn.label ? `: ${String(r.shortSignIn.label)}` : ''}</span> : null}
+                {r.shortSignIn ? <span className="access-err"> · short sign-in (2 hours){r.shortSignIn.label ? `: ${String(r.shortSignIn.label)}` : ''}</span> : null}
               </span>
               <span className="spacer flex-1" />
               <ApprovalSelect request={r} target={targets[r.id] ?? startTarget(heldPersonOf(r, people.data?.people))} people={people.data?.people ?? null} signIn={d?.signIn?.mode}

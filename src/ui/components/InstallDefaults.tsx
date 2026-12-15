@@ -45,7 +45,7 @@ export function InstallDefaultsCard({ defaults, isOwner, busy, error, onSet }: {
                   disabled={busy || (v === 'bypass' && !isOwner)} onClick={() => defaults.permissionMode !== v && onSet({ permissionMode: v })}>{t}</Button>
               ))}
             </div>
-            {!isOwner && <span className="text-[11px] text-faint">Only you, signed in as Owner, can skip all checks.</span>}
+            {!isOwner && <span className="text-xs text-faint">Only you, signed in as Owner, can skip all checks.</span>}
           </div>
           <Switch label="Remote Control" value={defaults.remoteControl} on="On" off="Off" disabled={busy} onChange={v => onSet({ remoteControl: v })} />
           <Switch label="Start at login" value={defaults.startAtLogin} on="On" off="Off" disabled={busy} onChange={v => onSet({ startAtLogin: v })} />

@@ -7,9 +7,9 @@ import { Link } from './bot-parts.tsx'
 
 export function TaskChip({ bot, id, title }: { bot: string; id: string; title: string }) {
   return (
-    <Badge asChild variant="info" className="max-w-full">
+    <Badge asChild variant="outline" className="max-w-full">
       <Link to={taskHref(bot, id)} data-testid="task-chip" title={`Open ${id}`}>
-        <span className="mono-sm min-w-0 truncate">{id}</span>
+        <span className="tabular-nums min-w-0 truncate">{id}</span>
         {title && <span className="truncate">· {title}</span>}
       </Link>
     </Badge>

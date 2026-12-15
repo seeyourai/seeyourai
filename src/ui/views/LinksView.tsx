@@ -20,13 +20,13 @@ export function LinksView() {
   const silent = (data.hosts ?? []).filter(h => !h.reachable)
   return (
     <SectionStack data-testid="links-view">
-      <h1 className="m-0 text-[21px] font-semibold tracking-[-0.01em]">Links</h1>
+      <h1 className="page m-0">Links</h1>
       {silent.length > 0 && (
-        <p className="m-0 text-[11px] text-faint">
+        <p className="m-0 text-xs text-faint">
           Links not shown from {silent.map(h => `${h.host}: ${h.error ?? 'no answer'}`).join('; ')}
         </p>
       )}
-      {bots.length === 0 && <Empty>No agent has declared a link yet. An agent lists what it serves in links.json in its own folder.</Empty>}
+      {bots.length === 0 && <Empty>No agent has declared a link yet (an agent lists what it serves in links.json in its folder).</Empty>}
       {bots.map(b => (
         <Section key={`${b.host ?? ''}/${b.bot}`} title={<span className="tracking-normal text-foreground normal-case"><BotName bot={b.bot} host={b.host} picture /></span>} label={b.bot}>
           <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,320px),1fr))] gap-3">{b.links.map(l => <LinkCard key={l.url} link={l} />)}</div>

@@ -2,6 +2,7 @@
 // browser, with a plain link to the app's own address and a × that hides it for 30 days. It never
 // redirects by itself and does not look for the app: if it is not installed, the tap does nothing.
 
+import { SmartphoneIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { currentSurface } from '../surface.ts'
@@ -12,8 +13,8 @@ const read = (): string | null => { try { return localStorage.getItem(OPEN_IN_AP
 /** The bar's markup, from what it is told (the page's facts are gathered by OpenInAppBar). */
 export function OpenInAppRow({ href, onDismiss }: { href: string; onDismiss: () => void }) {
   return (
-    <div className="flex items-center gap-2 min-h-11 mt-2 mb-3 py-1.5 pl-3 pr-0.5 rounded-card border border-line-soft bg-surface text-[13px]" data-testid="open-in-app">
-      <span aria-hidden>📱</span>
+    <div className="flex items-center gap-2 min-h-11 mt-2 mb-3 py-1.5 pl-3 pr-0.5 rounded-card border border-line-soft bg-surface text-sm" data-testid="open-in-app">
+      <SmartphoneIcon aria-hidden className="size-4 flex-none text-dim" />
       <span className="flex-1 min-w-0 text-dim [overflow-wrap:anywhere]">Open this page in the app</span>
       <Button asChild variant="quiet" size="sm" className="flex-none"><a href={href} data-testid="open-in-app-link">Open in app</a></Button>
       <Button type="button" variant="ghost" size="icon-lg" className="flex-none text-base" aria-label="Hide “Open in app” for now" title="Hide this" onClick={onDismiss}>×</Button>

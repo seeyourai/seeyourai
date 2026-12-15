@@ -28,7 +28,7 @@ const tokensOf = (t: CardUsageGroup['tokens']): number => t.input + t.output + t
 function GroupTable({ title, what, groups, plans, byAgent }: { title: string; what: string; groups: readonly CardUsageGroup[]; plans: readonly PlanMeterAccount[]; byAgent: boolean }) {
   return (
     <Card><CardContent>
-      <div className="mb-2 text-[11px] text-faint uppercase tracking-[.08em]">{title}</div>
+      <div className="mb-2 text-xs text-faint">{title}</div>
       {groups.length === 0 ? <p className="m-0 text-xs text-dim">Nothing costed yet.</p> : (
         <table className="w-full text-xs">
           <thead>
@@ -43,11 +43,11 @@ function GroupTable({ title, what, groups, plans, byAgent }: { title: string; wh
           <tbody>
             {groups.map(g => (
               <tr key={g.key} title={`${compact(tokensOf(g.tokens))} tokens`}>
-                <td className="py-1 font-mono">{g.key}</td>
-                <td className="text-right font-mono">{g.cards}</td>
-                <td className="text-right font-mono">{money(g.medianUsd)}</td>
-                <td className="text-right font-mono">{money(g.p90Usd)}</td>
-                <td className="text-right font-mono">{money(g.totalUsd)}{weekShare(g.totalUsd, accountFor(plans, byAgent ? g.key : null)) && <span className="ml-2 text-dim" title="An estimate from the plan meter's history">{weekShare(g.totalUsd, accountFor(plans, byAgent ? g.key : null))}</span>}</td>
+                <td className="py-1 tabular-nums">{g.key}</td>
+                <td className="text-right tabular-nums">{g.cards}</td>
+                <td className="text-right tabular-nums">{money(g.medianUsd)}</td>
+                <td className="text-right tabular-nums">{money(g.p90Usd)}</td>
+                <td className="text-right tabular-nums">{money(g.totalUsd)}{weekShare(g.totalUsd, accountFor(plans, byAgent ? g.key : null)) && <span className="ml-2 text-dim" title="An estimate from the plan meter's history">{weekShare(g.totalUsd, accountFor(plans, byAgent ? g.key : null))}</span>}</td>
               </tr>
             ))}
           </tbody>
@@ -66,14 +66,14 @@ export function WhereTables({ report }: { report: CardUsageReport }) {
       {agents.map(a => (
         <Card key={a.agent}><CardContent data-testid="where-block">
           <div className="mb-2 flex items-baseline justify-between gap-2">
-            <span className="font-mono text-xs font-semibold">{a.agent}</span>
-            <span className="font-mono text-xs" title={`${compact(a.totalTokens)} tokens`}>{a.costUsd === null ? 'n/a' : money(a.costUsd)}</span>
+            <span className="tabular-nums text-xs font-semibold">{a.agent}</span>
+            <span className="tabular-nums text-xs" title={`${compact(a.totalTokens)} tokens`}>{a.costUsd === null ? 'n/a' : money(a.costUsd)}</span>
           </div>
           <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
             {a.places.map(p => (
               <li key={p.label} className="flex flex-wrap items-baseline gap-x-2" title={`${compact(tokensOf(p.tokens))} tokens`}>
                 <span>{p.label}{p.subagentUsd ? <span className="text-dim"> (incl. sub-agents {money(p.subagentUsd)})</span> : null}</span>
-                <span className="ml-auto font-mono">{p.costUsd === null ? 'n/a' : `${p.approxUsd ? '≈ ' : ''}${money(p.costUsd)}`}</span>
+                <span className="ml-auto tabular-nums">{p.costUsd === null ? 'n/a' : `${p.approxUsd ? '≈ ' : ''}${money(p.costUsd)}`}</span>
               </li>
             ))}
           </ul>
@@ -98,9 +98,9 @@ function RunRows({ rows, label }: { rows: JobUsageRow[]; label: string }) {
     <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs" data-testid="job-usage-rows">
       {rows.map(r => (
         <li key={`${r.kind}:${r.id}`} className="flex flex-wrap items-baseline gap-x-2" title={`${compact(tokensTotal(r.tokens))} tokens${r.model ? ` · ${r.model}` : ''}`}>
-          <span className="font-mono">{r.id}</span>
+          <span className="tabular-nums">{r.id}</span>
           <span className="text-dim">{r.computer}{r.agent ? ` · ${r.agent}` : ''}{r.card ? ` · ${r.card}` : ' · no card'}</span>
-          <span className="ml-auto font-mono">{r.costUsd === null ? 'n/a' : r.approx && r.approxUsd < r.costUsd ? `${money(r.costUsd - r.approxUsd)} + ≈ ${money(r.approxUsd)} (list price)` : `${r.approx ? '≈ ' : ''}${money(r.costUsd)}${r.approx ? ' (list price)' : ''}`}</span>
+          <span className="ml-auto tabular-nums">{r.costUsd === null ? 'n/a' : r.approx && r.approxUsd < r.costUsd ? `${money(r.costUsd - r.approxUsd)} + ≈ ${money(r.approxUsd)} (list price)` : `${r.approx ? '≈ ' : ''}${money(r.costUsd)}${r.approx ? ' (list price)' : ''}`}</span>
         </li>
       ))}
     </ul>
@@ -118,9 +118,9 @@ export function JobUsageTables({ report }: { report: JobUsageReport }) {
           <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
             {report.computers.map(c => (
               <li key={c.computer} className="flex flex-wrap items-baseline gap-x-2" title={`${compact(tokensTotal(c.tokens))} tokens`}>
-                <span className="font-mono">{c.computer}</span>
+                <span className="tabular-nums">{c.computer}</span>
                 <span className="text-dim">{c.jobKind.job} job{c.jobKind.job === 1 ? '' : 's'}, {c.jobKind.clone} clone{c.jobKind.clone === 1 ? '' : 's'}</span>
-                <span className="ml-auto font-mono">{jobCostWords(c)}</span>
+                <span className="ml-auto tabular-nums">{jobCostWords(c)}</span>
               </li>
             ))}
           </ul>
@@ -131,12 +131,12 @@ export function JobUsageTables({ report }: { report: JobUsageReport }) {
             {(['job', 'clone'] as const).map(k => (
               <li key={k} className="flex flex-wrap items-baseline gap-x-2">
                 <span>{k === 'job' ? 'Jobs' : 'Clones'} ({report.kinds[k].jobs})</span>
-                <span className="ml-auto font-mono">{jobCostWords(report.kinds[k])}</span>
+                <span className="ml-auto tabular-nums">{jobCostWords(report.kinds[k])}</span>
               </li>
             ))}
             <li className="flex flex-wrap items-baseline gap-x-2 text-dim">
               <span>of which on no card ({report.noCard.jobs})</span>
-              <span className="ml-auto font-mono">{jobCostWords(report.noCard)}</span>
+              <span className="ml-auto tabular-nums">{jobCostWords(report.noCard)}</span>
             </li>
           </ul>
         </CardContent></Card>
@@ -160,8 +160,8 @@ export function SessionTables({ report }: { report: CardUsageReport }) {
       {sessions.map(s => (
         <Card key={`${s.agent}:${s.id}`}><CardContent data-testid="session-block">
           <div className="mb-1 flex items-baseline justify-between gap-2">
-            <span className="font-mono text-xs font-semibold">{s.agent} · {s.id}</span>
-            <span className="font-mono text-xs" title={`${compact(s.totalTokens)} tokens`}>{s.costUsd === null ? 'n/a' : `${s.approxUsd ? '≈ ' : ''}${money(s.costUsd)}`}</span>
+            <span className="tabular-nums text-xs font-semibold">{s.agent} · {s.id}</span>
+            <span className="tabular-nums text-xs" title={`${compact(s.totalTokens)} tokens`}>{s.costUsd === null ? 'n/a' : `${s.approxUsd ? '≈ ' : ''}${money(s.costUsd)}`}</span>
           </div>
           <div className="mb-2 text-xs text-dim">
             {s.label.slice(s.id.length + 3)} · {day(s.started)} to {day(s.lastActive)}{s.costPerDayUsd !== null ? ` · ${money(s.costPerDayUsd)}/day` : ''}{s.subagentUsd ? ` · incl. sub-agents ${money(s.subagentUsd)}` : ''}
@@ -170,11 +170,11 @@ export function SessionTables({ report }: { report: CardUsageReport }) {
             {s.cards.map(c => (
               <li key={c.card} className="flex flex-wrap items-baseline gap-x-2">
                 <Link to={taskHref(s.agent, c.card)}>{c.card}</Link>
-                <span className="ml-auto font-mono">{money(c.costUsd)} <span className="text-dim">{Math.round(c.share * 100)}%</span></span>
+                <span className="ml-auto tabular-nums">{money(c.costUsd)} <span className="text-dim">{Math.round(c.share * 100)}%</span></span>
               </li>
             ))}
             {s.offCardUsd > 0 && (
-              <li className="flex flex-wrap items-baseline gap-x-2"><span className="text-dim">not on one card</span><span className="ml-auto font-mono">{money(s.offCardUsd)}</span></li>
+              <li className="flex flex-wrap items-baseline gap-x-2"><span className="text-dim">not on one card</span><span className="ml-auto tabular-nums">{money(s.offCardUsd)}</span></li>
             )}
           </ul>
         </CardContent></Card>
@@ -197,10 +197,10 @@ export function KindTables({ report }: { report: CardUsageReport }) {
             <li key={k.kind} data-testid="kind-row" className="flex flex-col gap-1">
               <div className="flex flex-wrap items-baseline gap-x-2">
                 <span className={dim ? 'text-dim' : 'font-semibold'}>{k.label}</span>
-                <span className="ml-auto font-mono">{money(k.costUsd)} <span className="text-dim">{Math.round(k.share * 100)}%</span></span>
+                <span className="ml-auto tabular-nums">{money(k.costUsd)} <span className="text-dim">{Math.round(k.share * 100)}%</span></span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded bg-muted"><div className="h-full bg-accent-from" style={{ width: `${Math.max(1, Math.round(k.share * 100))}%` }} /></div>
-              {parts.length > 0 && <div className="flex flex-wrap gap-x-3 text-dim">{parts.map(([n, v]) => <span key={n}>{n} <span className="font-mono">{money(v)}</span></span>)}</div>}
+              {parts.length > 0 && <div className="flex flex-wrap gap-x-3 text-dim">{parts.map(([n, v]) => <span key={n}>{n} <span className="tabular-nums">{money(v)}</span></span>)}</div>}
             </li>
           )
         })}
@@ -228,7 +228,7 @@ export function CardUsageTables({ byLabel, byAgent, plans = [] }: { byLabel: Car
                 <li key={`${o.label}:${o.id}`} className="flex flex-wrap items-baseline gap-x-2">
                   <Link to={taskHref(o.agent, o.id)}>{o.id}</Link>
                   <span className="text-dim">{o.agent} · {o.label}</span>
-                  <span className="ml-auto font-mono">{money(o.costUsd)}{o.xMedian !== null && <span className="ml-2 text-dim">{o.xMedian}x median</span>}</span>
+                  <span className="ml-auto tabular-nums">{money(o.costUsd)}{o.xMedian !== null && <span className="ml-2 text-dim">{o.xMedian}x median</span>}</span>
                 </li>
               ))}
             </ul>

@@ -1,4 +1,4 @@
-// The navigation: three places (Bots, Activity, Schedules), the Other section's list, and every address
+// The navigation: the places (Home, Unread, Activity, Schedules, Boards, Computers), the folded Settings section, and every address
 // the dashboard ever had. An address is kept for good once it is out there (a bookmark, a
 // home-screen shortcut, the terminal link an outside tool builds), so each old one must still
 // open its page, or be sent on to the page it became. Nothing may fall back to Home unnoticed.
@@ -99,8 +99,8 @@ describe('every address the dashboard has had', () => {
 })
 
 describe('the three places', () => {
-  test('are Bots, Recent, Activity and Schedules, each at a page of its own', () => {
-    expect(DESTS.map(d => d.label)).toEqual(['Agents', 'Recent', 'Activity', 'Schedules'])
+  test('are Home, Unread, Activity and Schedules, each at a page of its own', () => {
+    expect(DESTS.map(d => d.label)).toEqual(['Home', 'Unread', 'Activity', 'Schedules'])
     for (const d of DESTS) {
       const r = parseRoute(d.href)
       expect(r.kind).toBe('tab')
@@ -246,11 +246,11 @@ describe('no bottom tab bar', () => {
       const header = html.slice(html.indexOf('<header class="topbar">'), html.indexOf('</header>'))
       expect(header).toContain('data-testid="topbar-bot"')
       expect(header).toContain('data-testid="bot-picture"')
-      expect(header).toMatch(/<h1 class="topbar-bot-name"[^>]*>helperbot<span class="botname-host">@/)
+      expect(header).toMatch(/<h1 class="topbar-bot-name"[^>]*>helperbot<span class="botname-host[^"]*">@/)
       if (!href.includes('%40')) expect(header).toContain('data-testid="bot-menu-button"')
       expect(header).not.toContain('nav-current')
     }
-    expect(layout('/bot/helperbot%40demo-mac')).toContain('>helperbot<span class="botname-host">@demo-mac</span>')
+    expect(layout('/bot/helperbot%40demo-mac')).toMatch(/>helperbot<span class="botname-host[^"]*">@demo-mac<\/span>/)
     for (const href of ['/', '/activity', '/talk?bot=helperbot', '/new']) {
       const html = layout(href)
       expect(html).not.toContain('topbar-bot')
@@ -275,15 +275,16 @@ describe('the phone menu', () => {
   }
   const current = (href: string) => at(href).filter(i => i.current).map(i => `${i.id}:${i.current}`)
 
-  test('lists Bots, Unread, Activity, Schedules, then each page of Other, all at one level, in order', () => {
+  test('lists Home, Unread, Activity, Schedules, Boards and Computers, then each page of Settings, in order', () => {
     const items = at('/')
-    expect(items.map(i => i.label)).toEqual(['Agents', 'Recent', 'Activity', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
-    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', ...OTHER_ITEMS.map(() => 'other' as const)])
+    expect(items.map(i => i.label)).toEqual(['Home', 'Unread', 'Activity', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
+    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', 'places', 'places', ...OTHER_ITEMS.slice(2).map(() => 'other' as const)])
     expect(items.slice(0, 4).map(i => i.href)).toEqual(DESTS.map(d => d.href))
     for (const i of items.slice(4)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
-    // No "More" row, and Notifications is its own item, first in Other.
+    // No "More" row, and Notifications is its own item, first in Settings. Icons are Lucide names, not emoji.
     expect(items.map(i => i.id)).not.toContain('more')
-    expect(items[4]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: '🔔', href: '/notifications' })
+    expect(items[6]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: 'notifications', href: '/notifications' })
+    for (const i of items) expect(i.icon).toMatch(/^[a-z-]+$/)
     expect(new Set(items.map(i => i.id)).size).toBe(items.length)
     expect(new Set(items.map(i => i.href)).size).toBe(items.length)
   })
@@ -324,13 +325,17 @@ describe('the phone menu', () => {
     expect(badgeText(100)).toBe('99+')
   })
 
-  test('draws one plain "Other" label, not a link, with no nested group, above the Other rows', () => {
+  test('folds the Settings rows under one "Settings" disclosure, closed, its rows still in the page', () => {
     const html = renderToStaticMarkup(createElement(MenuPanel, { items: at('/'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))
     expect(html.split('menu-label').length - 1).toBe(1)
-    expect(html).toMatch(new RegExp(`<div class="menu-label[^"]*" role="presentation">${OTHER_LABEL}</div>`))
+    expect(OTHER_LABEL).toBe('Settings')
+    expect(html).toMatch(new RegExp(`<details class="settings-fold[^"]*" data-testid="settings-fold"><summary class="menu-label[^"]*">.*?${OTHER_LABEL}</span>`))
+    // Opened by itself where you are, so the current row is never hidden.
+    expect(html).not.toMatch(/<details[^>]* open=""/)
+    expect(renderToStaticMarkup(createElement(MenuPanel, { items: at('/usage'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))).toMatch(/<details[^>]* open=""/)
     expect(html).not.toContain('>More<')
     expect(html).not.toContain('menu-i sub')
-    expect(html.indexOf('Schedules')).toBeLessThan(html.indexOf('menu-label'))
+    expect(html.indexOf('Computers')).toBeLessThan(html.indexOf('menu-label'))
     expect(html.indexOf('menu-label')).toBeLessThan(html.indexOf('Notifications'))
     // Every link has the same indent, including Account alongside its actions button.
     const rows = [...html.matchAll(/<a [^>]*?class="([^"]*)"/g)].map(m => m[1]!.split(' '))
@@ -383,7 +388,7 @@ describe('Back, Forward and Reload', () => {
   test('are the last three rows, in that order, each a button', () => {
     const html = renderToStaticMarkup(createElement(MenuPanel, { items: menuItems({ kind: 'tab', tab: 'home' }), id: 'm', actions: none }))
     expect(html.split('<button').length - 1).toBe(3)
-    expect(html).toMatch(/>Back<\/span><\/button><button[^>]*><span[^>]*>→<\/span><span class="l[^"]*">Forward<\/span><\/button><button[^>]*><span[^>]*>↻<\/span><span class="l[^"]*">Reload<\/span><\/button><\/nav>$/)
+    expect(html).toMatch(/>Back<\/span><\/button><button[^>]*><span[^>]*><svg[^>]*lucide-arrow-right[^>]*>.*?<\/svg><\/span><span class="l[^"]*">Forward<\/span><\/button><button[^>]*><span[^>]*><svg[^>]*lucide-rotate-cw[^>]*>.*?<\/svg><\/span><span class="l[^"]*">Reload<\/span><\/button><\/nav>$/)
     // Shared Buttons, 44px rows, still carrying the marker class.
     expect(html.split('data-slot="button"').length - 1).toBe(html.split('menu-i ').length - 1)
     // The places and pages above them are links.
@@ -427,9 +432,10 @@ describe('Back, Forward and Reload', () => {
 })
 
 describe('Other', () => {
-  test('lists every page under Other, each once, in a fixed order, Notifications near the top', () => {
+  test('lists every other page, each once, in a fixed order: Boards and Computers as places, then Settings with Notifications first', () => {
+    expect(OTHER_ITEMS.filter(i => i.place).map(i => i.page)).toEqual(['boards', 'machines'])
     expect(OTHER_ITEMS.map(i => pageOf(i.page).label)).toEqual([
-      'Notifications', 'Boards', 'Computers', 'Usage', 'Sign-in & devices', 'About you', 'Agent settings', 'Links', 'Terminal', 'Appearance', 'Set up this computer',
+      'Boards', 'Computers', 'Notifications', 'Usage', 'Sign-in & devices', 'About you', 'Agent settings', 'Links', 'Terminal', 'Appearance', 'Set up this computer',
     ])
     const under = PAGES.filter(p => p.dest === 'other').map(p => p.id).sort()
     expect(OTHER_ITEMS.map(i => i.page).sort()).toEqual(under)

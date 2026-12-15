@@ -3,6 +3,7 @@
 // not signed in = sign in first; then the real question. Dismissed with ×, remembered in this browser.
 // The Access page shows the same panel without the ×.
 
+import { LockOpenIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -29,8 +30,8 @@ export function AccessBanner({ access, onChanged, dismissible = true }: { access
   const line = bannerLine(access)
   if (!line || !access || dismissed) return null
   return (
-    <div className="flex items-center gap-2 min-h-11 mb-3 py-1.5 pl-3 pr-0.5 rounded-card border border-warn/50 bg-surface text-[13px]" data-testid="access-banner" role="status">
-      <span aria-hidden>🔓</span>
+    <div className="flex items-center gap-2 min-h-11 mb-3 py-1.5 pl-3 pr-0.5 rounded-card border border-warn/50 bg-surface text-sm" data-testid="access-banner" role="status">
+      <LockOpenIcon aria-hidden className="size-4 flex-none text-warn" />
       <span className="flex-1 min-w-0 text-fg [overflow-wrap:anywhere]">{line}</span>
       <Button size="sm" className="flex-none" onClick={() => setOpen(true)} data-testid="lock-it-down">Lock it down</Button>
       {dismissible && (

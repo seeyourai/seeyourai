@@ -52,7 +52,7 @@ Read it first.
 ## Next
 
 1. [Install](INSTALL.md): one line in a terminal.
-2. Open <http://localhost:4300> and press **Set up this machine**: sign in to Claude,
+2. Open <http://localhost:4300> and press **Set up this computer**: sign in to Claude,
    make a first agent, say hello.
 3. [What you could do with it](USE-CASES.md): three everyday examples, with the steps.
 

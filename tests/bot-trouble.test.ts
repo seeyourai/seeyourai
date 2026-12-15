@@ -322,10 +322,10 @@ describe('on the page', async () => {
     const trouble = troubleOf(input({ verdict: { state: 'stuck', stuck: 'login', fix: { text: 'Open its terminal, type /login.' }, channels: [] }, log: '' }))
     expect(html({ state: 'stuck', stuck: 'login', detail: '', trouble })).toContain('href="/terminal?bot=helperbot"')
   })
-  test('fine: no banner, one line', () => {
+  test('fine: no banner and no line (the status dot by its name says it)', () => {
     const h = html({ state: 'ready', detail: 'It is running and can be reached.' })
     expect(h).not.toContain('bot-help')
     expect(h).not.toContain('data-slot="card"')
-    expect(h).toContain('It is running and can be reached.')
+    expect(h).not.toContain('It is running and can be reached.')
   })
 })

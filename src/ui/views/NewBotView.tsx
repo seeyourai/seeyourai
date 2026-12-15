@@ -190,7 +190,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
                 ...(h.id !== runsOn && (h.id === 'codex' || codex) ? { model: '', effort: '' } : {}),
               })}>
                 {h.id === 'claude-code' ? CLAUDE_CODE_OPTION_LABEL : h.id === 'claude-agent-sdk' ? agentSdkOptionLabel() : h.label}
-                {h.id !== 'claude-code' && h.id !== 'claude-agent-sdk' && <>{' '}<span className="text-[11px] text-faint">{RUNS_ON_HINT[h.id]}</span></>}
+                {h.id !== 'claude-code' && h.id !== 'claude-agent-sdk' && <>{' '}<span className="text-xs text-faint">{RUNS_ON_HINT[h.id]}</span></>}
               </Pick>
             ))}
           </div>

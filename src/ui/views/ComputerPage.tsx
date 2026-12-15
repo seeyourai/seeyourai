@@ -98,7 +98,7 @@ export function ComputerPage({ name }: { name: string }) {
       {!ref ? (
         !settled ? <Loading what="Looking for this computer" /> : (
           <Empty>
-            <span data-testid="computer-missing">No computer called {name} is known here. It may have been forgotten or renamed. </span>
+            <span data-testid="computer-missing">No computer called {name} is known here (it may have been forgotten or renamed). </span>
             <Link to="/machines">All computers</Link>
           </Empty>
         )

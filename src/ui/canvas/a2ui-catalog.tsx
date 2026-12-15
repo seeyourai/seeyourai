@@ -180,7 +180,9 @@ export const Tap = createComponentImplementation(ButtonApi, ({ props, buildChild
 const num = CommonSchemas.DynamicNumber
 const str = CommonSchemas.DynamicString
 const weight = z.number().optional()
+// An agent may still send the old tone names brand, info and dashed: they draw the neutral pill.
 const tones = z.enum(['outline', 'brand', 'ok', 'info', 'warn', 'attention', 'dashed'])
+const pill = (t: z.infer<typeof tones> | undefined): 'outline' | 'ok' | 'warn' | 'attention' => t === 'ok' || t === 'warn' || t === 'attention' ? t : 'outline'
 
 /** A big number with a label, a change (an arrow and a colour by `trend`) and a small note: a stat tile. */
 export const MetricApi = {
@@ -249,7 +251,7 @@ export const Bars = createComponentImplementation(BarsApi, ({ props }) => {
 /** A small status label. */
 export const BadgeApi = { name: 'Badge', schema: z.object({ text: str, tone: tones.optional(), weight }) }
 export const BadgePart = createComponentImplementation(BadgeApi, ({ props }) => (
-  <Badge {...grow(props.weight)} variant={props.tone ?? 'outline'} className="h-auto min-h-5 w-fit max-w-full whitespace-normal">{props.text}</Badge>
+  <Badge {...grow(props.weight)} variant={pill(props.tone)} className="h-auto min-h-5 w-fit max-w-full whitespace-normal">{props.text}</Badge>
 ))
 
 /** A row: a title, a line under it, a status label at its end. */
@@ -261,7 +263,7 @@ export const ItemPart = createComponentImplementation(ItemApi, ({ props }) => (
       <ItemTitle className="text-[15px] font-semibold wrap-anywhere desk:text-sm">{props.title}</ItemTitle>
       {props.description ? <ItemDescription className="line-clamp-none text-[15px] text-foreground/80 wrap-anywhere desk:text-sm">{props.description}</ItemDescription> : null}
     </ItemContent>
-    {props.badge ? <ItemActions><Badge variant={props.tone ?? 'outline'} className="h-auto min-h-5 whitespace-normal">{props.badge}</Badge></ItemActions> : null}
+    {props.badge ? <ItemActions><Badge variant={pill(props.tone)} className="h-auto min-h-5 whitespace-normal">{props.badge}</Badge></ItemActions> : null}
   </Item>
 ))
 

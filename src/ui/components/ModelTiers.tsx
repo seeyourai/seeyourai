@@ -41,7 +41,7 @@ export function ModelTiers() {
   }
   return (
     <div className="mt-3 flex min-w-0 flex-col" data-testid="model-tiers">
-      <h3 className="text-[11px] font-semibold tracking-[.09em] text-faint uppercase">Model tiers</h3>
+      <h3 className="text-xs font-semibold text-faint">Model tiers</h3>
       <p className="mb-1 text-xs text-muted-foreground">Ask a job for a tier, or for one model. Each tier says what it is for, then the tools to try, in order (a tool, or tool:model).</p>
       {poll.data.tiers.map(t => <TierRow key={`${t.id}:${t.note}:${routesText(t.routes)}`} tier={t} onSave={n => save(t.id, n)} onSaveRoutes={r => saveRoutes(t.id, r)} />)}
       {error && <ErrorBox error={error} />}

@@ -24,7 +24,7 @@ export const scenes: Scene[] = [
       await until(page, `!!document.querySelector('[data-testid=access-code-codebot]')`, false, 'the access cards')
     },
   }),
-  shot('boards-menu-phone', "The phone's Menu with Boards right under Everything, above the agents", 'boards', {
+  shot('boards-menu-phone', "The phone's Menu with Boards among the places under the agents", 'boards', {
     path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `!!document.querySelector('.menu-btn') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`,
     act: async page => {

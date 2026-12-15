@@ -119,7 +119,7 @@ export const text = (s: string) => `document.body.innerText.includes(${JSON.stri
  */
 export const tabOpen = (label?: string) => `(() => {
   const [, page, , seg] = location.pathname.split('/')
-  if (page !== 'bot' || !document.querySelector('[data-testid="bot-banner"]')) return false
+  if (page !== 'bot' || !document.querySelector('[data-testid="bot-title"]')) return false
   const want = ${JSON.stringify(label?.toLowerCase() ?? '')}
   return !want || (want === 'chat' ? !seg && !!document.querySelector('.chat-scroll') : seg === want)
 })()`

@@ -36,6 +36,14 @@ export const scenes: Scene[] = [
     path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', storage: { 'sya:theme': 'dim' }, ready: onBoard,
     final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Queue' && !!document.querySelector('[data-testid="card-position"]')`,
   }),
+  shot('light-board-phone', "An agent's Board in the light theme (phone)", 'board', {
+    path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', storage: { 'sya:theme': 'light' }, ready: onBoard,
+    final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Queue' && !!document.querySelector('[data-testid="card-position"]')`,
+  }),
+  shot('light-board-desktop', "An agent's Board in the light theme (desktop)", 'board', {
+    path: '/bot/helperbot/board', size: [1280, 800], motion: 'reduce', storage: { 'sya:theme': 'light' }, ready: onBoard,
+    final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Queue'`,
+  }),
   // A card held by a finger: long-pressed, lifted (the copy under the finger, the place it would land marked by a line).
   // The touch is sent as a real one (Chrome's own input), and the scene ends with the finger still down.
   shot('board-touch-drag-phone', "The Board on a phone with a card lifted by a long press and dragged up the Queue: the card under the finger, the line where it would land (phone)", 'board', {
@@ -57,12 +65,12 @@ export const scenes: Scene[] = [
     final: `document.querySelectorAll('[data-testid="touch-ghost"]').length === 1 && document.querySelectorAll('[data-lane="To Do"] [data-task].opacity-40').length === 1`,
   }),
   // Ideas: noted by the bot, not accepted yet; each has an Accept button, and accepted it goes last in the queue.
-  shot('board-ideas-phone', "The Board's Ideas: two noted ideas, each with an Accept button, above the Queue (phone)", 'board', {
-    path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', ready: `${onBoard} && document.body.innerText.includes('Put a rain sensor')`,
+  shot('board-ideas-phone', "The Board's Ideas: two noted ideas, each with an Accept button, under the lanes (phone)", 'board', {
+    path: '/bot/helperbot/board', size: [390, 844], motion: 'reduce', clip: '[data-testid="board-ideas"]', ready: `${onBoard} && document.body.innerText.includes('Put a rain sensor')`,
     final: `document.querySelectorAll('[data-testid="board-ideas"] button[aria-label^="Accept"]').length === 2`,
   }),
   shot('board-desktop', "An agent's Board as the Queue, and a Done lane that shows its newest 10 (desktop)", 'board', {
-    path: '/bot/helperbot/board', size: [1280, 800], motion: 'reduce', fullPage: true, ready: `${onBoard} && document.body.innerText.includes('Show all 13')`,
+    path: '/bot/helperbot/board', size: [1280, 800], motion: 'reduce', fullPage: true, ready: `${onBoard} && document.body.innerText.includes('Show all 13') && !!document.querySelector('[data-testid="work-queue-fold"]')`,
     act: `document.querySelector('[data-lane="Done"] [data-testid="lane-cards"]').scrollTop = 1e6`,
     then: `document.querySelector('[data-lane="Done"] [data-testid="lane-cards"]').scrollTop > 100`,
     final: `document.querySelector('[data-testid="board-sort"] b')?.textContent === 'Queue' && !!document.querySelector('[data-testid="card-position"]')`,

@@ -7,7 +7,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { Link } from '../components/bot-parts.tsx'
-import { computerHref } from '../computer-page.ts'
+import { computerHref, computerStatusLine } from '../computer-page.ts'
 import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
 import { workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerCapacitySetting, type WorkerInspectResult, type WorkerInstance } from '../api.ts'
@@ -81,31 +81,30 @@ export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = fa
       <CardContent>
         <div className="row between">
           <div className="row gap-2">
-            <span className={`dot ${peer.reachable ? 'ok' : 'err'}`} />
+            <span className={`st ${peer.reachable ? 'ok' : 'err'}`} />
             <NameLink to={computerHref(peer.self ? LOCAL_WORKER : peer.name)} here={here}>{peer.name}</NameLink>
-            {peer.self && peer.name !== THIS_COMPUTER && <span className="tiny faint">this computer</span>}
+            {peer.self && peer.name !== THIS_COMPUTER && <span className="text-xs text-faint">this computer</span>}
           </div>
-          {peer.os && <Badge variant="dashed">{peer.os}</Badge>}
+          {peer.os && <span className="text-xs text-faint">{peer.os}</span>}
         </div>
-        <div className={`small mt-1.5 ${peer.reachable ? 'muted' : 'text-err'}`}>
-          {computerState(peer)}
-        </div>
-        <div className="tiny faint mono-sm mt-1">
-          {peer.port > 0 && <>{peer.ip}:{peer.port}</>}
-          {peer.reachable && typeof peer.rttMs === 'number' && <> · {peer.rttMs}ms</>}
-          {peer.version && <>{peer.port > 0 && ' · '}v{peer.version}</>}
+        {/* One status line: online or not, its worker's connection, version and round trip. The address is on hover. */}
+        <div className={`mt-1.5 text-sm tabular-nums ${peer.reachable ? 'text-dim' : 'text-err'}`} data-testid="computer-status"
+          title={peer.port > 0 ? `${peer.ip}:${peer.port}` : undefined}>
+          {computerStatusLine(peer, worker)}
         </div>
         {peer.bots.length > 0 && (
-          <div className={cn('chips mt-[9px]', !peer.reachable && 'opacity-50')}>
+          <div className={cn('chips mt-2', !peer.reachable && 'opacity-50')}>
             {peer.bots.map(b => (
-              <Badge variant={b.status === 'RUNNING' ? 'ok' : 'dashed'} key={b.name}>{b.name}</Badge>
+              <Badge variant={b.status === 'RUNNING' ? 'ok' : 'outline'} key={b.name}>{b.name}</Badge>
             ))}
           </div>
         )}
         {peer.self ? <InsightsSection /> : peer.reachable ? <InsightsSection computer={peer.name} title="Specs and space" /> : null}
+        {/* One AI setup: this computer's, else the computer's own answer, else what its worker last reported. */}
         {peer.self ? <AiSetupSection setup={localSetup.data} pending={localSetup.loading} tiers />
           : peer.reachable ? <PeerAiSetup computer={peer.name} />
-          : <AiSetupSection />}
+          : worker?.info ? <AiSetupSection setup={worker.info.aiSetup} legacy={worker.info.harnesses} note={worker.info.aiSetup ? `Reported ${relative(worker.info.aiSetup.readAt)}` : undefined} />
+          : null}
         {worker && <WorkerCard worker={worker} isOwner={isOwner} newest={newest} onChanged={onWorkerChanged ?? onChanged} embedded here={here} alias={workerAlias(peer, worker)} />}
         {!peer.self && (
           <div className="row mt-3 gap-2 flex-wrap">
@@ -150,7 +149,7 @@ function HiddenRow({ computer, onChanged }: { computer: HiddenComputer; onChange
     <Item size="sm" className="flex-wrap rounded-none">
       <ItemContent className="min-w-0 flex-row flex-wrap items-center gap-x-3 gap-y-0.5">
         <b className="small">{computer.name}</b>
-        <span className="tiny faint mono-sm">{computer.ip}{computer.os ? ` · ${computer.os}` : ''} · last seen {relative(computer.lastSeen)}</span>
+        <span className="text-xs text-faint tabular-nums">{computer.ip}{computer.os ? ` · ${computer.os}` : ''} · last seen {relative(computer.lastSeen)}</span>
       </ItemContent>
       {error && <span className="tiny text-err">{error}</span>}
       <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(null, () => api.hideComputer(computer.name, false))}>Unhide</Button>
@@ -182,10 +181,10 @@ function InspectPanel({ inspect: i, onClose }: { inspect: WorkerInspectResult; o
         <b>Inspect</b>
         <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
       </div>
-      <div className="mono-sm mt-1 flex flex-wrap gap-x-3 gap-y-1 text-dim">
+      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-dim tabular-nums">
         <span>v{i.version}</span>
         <span>{check}</span>
-        <span>{i.disk ? `${formatGiB(i.disk.freeBytes)} / ${formatGiB(i.disk.totalBytes)} disk free` : 'Disk free unavailable'}</span>
+        {i.disk && <span>{`${formatGiB(i.disk.freeBytes)} / ${formatGiB(i.disk.totalBytes)} disk free`}</span>}
         <span>{i.jobRunning ? 'A job is running' : 'No job running'}{i.paused ? ' · paused' : ''}</span>
         <span>Up {formatUptime(i.uptimeSec)}</span>
         <span>Checked {relative(new Date(i.collectedAt).toISOString())}</span>
@@ -194,7 +193,7 @@ function InspectPanel({ inspect: i, onClose }: { inspect: WorkerInspectResult; o
       <div className="mt-1 text-dim">
         Agents: {i.agents.length ? i.agents.map(a => `${a.name} (${a.status.toLowerCase()})`).join(', ') : 'none'}
       </div>
-      <div className="tiny faint mt-1.5">Last {i.log.length} lines of its manage log, secrets redacted{i.truncated ? ', shortened to fit' : ''}</div>
+      <div className="text-xs text-faint mt-1.5">Last {i.log.length} lines of its manage log, secrets redacted{i.truncated ? ', shortened to fit' : ''}</div>
       <pre className="mono-sm mt-1 max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere">{i.log.length ? i.log.join('\n') : '(empty)'}</pre>
     </div>
   )
@@ -297,15 +296,15 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
       <Body>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2 wrap-anywhere">
-            <span className={`dot ${worker.connected ? 'ok' : 'err'}`} />
+            {!embedded && <span className={`st ${worker.connected ? 'ok' : 'err'}`} />}
             {embedded ? <b>Worker</b> : <NameLink to={computerHref(worker.name)} here={here}>{worker.name}</NameLink>}
-            {embedded && alias && <span className="tiny faint" data-testid="worker-alias">worker name: {alias}</span>}
-            {info && <span className="tiny faint mono-sm">v{info.version}</span>}
+            {embedded && alias && <span className="text-xs text-faint" data-testid="worker-alias">worker name: {alias}</span>}
+            {info && !embedded && <span className="text-xs text-faint tabular-nums">v{info.version}</span>}
           </div>
           {info ? (
-            embedded ? null : <Badge variant="outline" className="whitespace-normal">{info.os.platform} {info.os.release}</Badge>
+            embedded ? null : <span className="text-xs text-faint">{info.os.platform} {info.os.release}</span>
           ) : (
-            <Badge variant="dashed">worker</Badge>
+            <Badge variant="outline">worker</Badge>
           )}
         </div>
         {(() => {
@@ -327,18 +326,27 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
             Auto-update: {worker.autoUpdate.text}
           </div>
         )}
-        <div className="small muted mt-1.5">
-          {worker.connected ? 'Connected' : worker.lastSeen ? `Last seen ${relative(new Date(worker.lastSeen).toISOString())}` : 'Waiting for worker'}
-          {worker.job && (worker.slots ?? 1) <= 1 && !worker.capacity?.auto && <> · running job <span className="mono-sm">{worker.job}</span></>}
-          {(worker.slots ?? 1) > 1 || worker.capacity?.auto ? <> · <span data-testid="worker-slots-busy">{workerSlotsBusy(worker)}</span></> : null}
-        </div>
+        {(() => {
+          // Embedded, the computer's status line already says connected or not: this line says only what it is doing.
+          const doing = [
+            worker.job && (worker.slots ?? 1) <= 1 && !worker.capacity?.auto ? <span key="job">running job {worker.job}</span> : null,
+            (worker.slots ?? 1) > 1 || worker.capacity?.auto ? <span key="slots" data-testid="worker-slots-busy">{workerSlotsBusy(worker)}</span> : null,
+          ].filter(Boolean)
+          const state = embedded ? null : worker.connected ? 'Connected' : worker.lastSeen ? `Last seen ${relative(new Date(worker.lastSeen).toISOString())}` : 'Waiting for worker'
+          const parts = [state, ...doing].filter(Boolean)
+          return parts.length > 0 && (
+            <div className="mt-1.5 text-sm text-dim tabular-nums">
+              {parts.map((p, n) => <span key={n}>{n > 0 && ' · '}{p}</span>)}
+            </div>
+          )
+        })()}
         <WorkerSlotsRow worker={worker} isOwner={isOwner} onChanged={onChanged} />
         {info ? (
           <div className="mt-2.5 flex flex-col gap-1.5 text-xs text-dim">
-            <div className="mono-sm flex flex-wrap gap-x-3 gap-y-1">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
               <span>{info.cpuCores} cores</span>
               <span>{formatGiB(info.memory.freeBytes)} / {formatGiB(info.memory.totalBytes)} RAM free</span>
-              <span>{info.disk ? `${formatGiB(info.disk.freeBytes)} disk free` : 'Disk free unavailable'}</span>
+              {info.disk && <span>{formatGiB(info.disk.freeBytes)} disk free</span>}
               <span>Up {formatUptime(info.uptimeSec)}</span>
             </div>
             {info.agents.length > 0 ? (
@@ -349,7 +357,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
                   const label = running ? 'Stop' : 'Start'
                   return (
                     <li key={a.name} className="flex flex-wrap items-center gap-2">
-                      <Badge variant={running ? 'ok' : 'dashed'}>{a.name} · {a.status.toLowerCase()}</Badge>
+                      <Badge variant={running ? 'ok' : 'outline'}>{a.name} · {a.status.toLowerCase()}</Badge>
                       {isOwner && (
                         <Button variant="outline" size="sm" disabled={busy !== null}
                           aria-label={`${label} ${a.name}`}
@@ -361,15 +369,14 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
                   )
                 })}
               </ul>
-            ) : (
-              <div className="tiny faint">No agents declared</div>
-            )}
+            ) : null}
           </div>
         ) : (
           isOwner && <div className="text-xs text-faint mt-2">Waiting for system information</div>
         )}
-        <AiSetupSection setup={info?.aiSetup} legacy={info?.harnesses} pending={worker.connected && !info}
-          note={info?.aiSetup ? `Reported ${relative(info.aiSetup.readAt)}` : undefined} />
+        {/* Embedded, the computer's card has the one AI setup list. */}
+        {!embedded && (info || worker.connected) && <AiSetupSection setup={info?.aiSetup} legacy={info?.harnesses} pending={worker.connected && !info}
+          note={info?.aiSetup ? `Reported ${relative(info.aiSetup.readAt)}` : undefined} />}
         {isOwner && (
           <div className="mt-3 flex flex-wrap gap-2">
             {worker.selfCheck?.status === 'failed' && (
@@ -731,21 +738,23 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate }: { s
         <Link to={computerHref(row.to)} className="block no-underline hover:no-underline" data-testid="computer-link">
           <div className="row between">
             <div className="row gap-x-2 gap-y-1 min-w-0 flex-wrap">
-              <span className={`dot ${row.online ? 'ok' : 'err'}`} />
+              <span className={`st ${row.online ? 'ok' : 'err'}`} />
               <b className="whitespace-nowrap">{row.name}</b>
-              {row.self && row.name !== THIS_COMPUTER && <span className="tiny faint">this computer</span>}
+              {row.self && row.name !== THIS_COMPUTER && <span className="text-xs text-faint">this computer</span>}
               {trusted && <Badge variant="ok" data-testid="computer-trusted">trusted</Badge>}
             </div>
-            {peer?.os && <Badge variant="dashed">{peer.os}</Badge>}
+            {peer?.os && <span className="text-xs text-faint">{peer.os}</span>}
           </div>
           <div className={`small mt-1.5 ${row.online ? 'muted' : 'text-err'}`}>
             {peer ? computerState(peer) : row.online ? 'Connected worker' : 'Worker not connected'}
           </div>
-          <div className="tiny faint mono-sm mt-1" data-testid="computer-version">
-            {row.version ? `v${row.version.split('+')[0]}` : 'version unknown'}
-            {update ? ` · ${update.text}` : row.version && newest && !(row.self && selfUpdate?.info?.available) ? ' · up to date' : ''}
-          </div>
-          <div className="small mt-1.5" data-testid="computer-running">{running ?? <span className="faint">Nothing running</span>}</div>
+          {(row.version || update) && (
+            <div className="mt-1 text-xs text-faint tabular-nums" data-testid="computer-version">
+              {[row.version ? `v${row.version.split('+')[0]}` : null,
+                update ? update.text : row.version && newest && !(row.self && selfUpdate?.info?.available) ? 'up to date' : null].filter(Boolean).join(' · ')}
+            </div>
+          )}
+          <div className="small mt-1.5" data-testid="computer-running">{running ?? <span className="text-faint">Nothing running</span>}</div>
           {load && <div className="tiny faint mt-1" data-testid="computer-load">{load}</div>}
           {row.trend && <div className="tiny faint mt-1" data-testid="computer-trend">{trendWords(row.trend, durationWords)}</div>}
         </Link>
@@ -803,7 +812,7 @@ export function MachinesView() {
           {p => (
             <>
               {rows.length === 0 ? (
-                <Empty>No seeyourai computers found on the tailnet.</Empty>
+                <Empty>No See Your AI computers found on the tailnet.</Empty>
               ) : (
                 <div className="grid cols3">
                   {rows.map(r => (
@@ -841,7 +850,7 @@ export function MachinesView() {
           <UpdateAllWorkers workers={workerList} newest={newest} isOwner={isOwner} onChanged={workers.reload} />
           {(workers.data?.legacyWorkers ?? 0) > 0 && <div className="small text-warn" data-testid="legacy-workers">Some workers joined before join links and are no longer accepted: revoke each and add it again.</div>}
           {workerList.length === 0 && (
-            <Empty>No workers yet. A worker is another of your computers that runs jobs for this one.</Empty>
+            <Empty>No workers yet: a worker is another of your computers that runs jobs for this one.</Empty>
           )}
           {invites.length > 0 && (
             <Card className="gap-0 py-0" data-testid="worker-invites">

@@ -58,7 +58,7 @@ export const useWide = (): boolean =>
 function Section({ title, count, testid, children }: { title: string; count?: string; testid: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-1.5" data-testid={testid} aria-label={title}>
-      <h3 className="m-0 flex items-baseline justify-between px-1 text-[11.5px] font-semibold uppercase tracking-[.08em] text-faint">
+      <h3 className="m-0 flex items-baseline justify-between px-1 text-xs font-semibold text-faint">
         <span>{title}</span>
         {count && <span className="font-normal normal-case tracking-normal">{count}</span>}
       </h3>
@@ -196,9 +196,9 @@ export function RightNowPanel({ bot, data, now, collapsed, onToggle, beside = fa
             <Card key={c.id} size="sm" className="gap-1.5 px-3 transition-colors has-[a:hover]:bg-muted">
               <Link to={c.href} className="flex flex-col gap-1.5 text-inherit no-underline" data-testid="right-now-card" onMouseDown={e => holdFocus(e, bot)} onClick={e => previewCard(e, bot, c.id)}>
                 <span className="flex items-center gap-2">
-                  <Badge variant="brand">Now</Badge>
+                  <Badge variant="outline">Now</Badge>
                   {c.waiting && <NeedsYouChip />}
-                  <span className="font-mono text-xs text-faint">{c.id}</span>
+                  <span className="tabular-nums text-xs text-faint">{c.id}</span>
                   <ChevronRightIcon className="ml-auto size-4 text-muted-foreground" aria-hidden="true" />
                 </span>
                 <span className="font-semibold leading-snug">{c.title}</span>

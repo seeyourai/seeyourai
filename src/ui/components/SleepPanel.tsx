@@ -10,7 +10,7 @@ import { Card } from './ui/card.tsx'
 import { Label } from './ui/label.tsx'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select.tsx'
 
-const NOTE = 'text-[11px] text-faint'
+const NOTE = 'text-xs text-faint'
 const TOUCH = 'max-desk:min-h-11 pointer-coarse:min-h-11'
 const TRIGGER = 'w-full max-w-full min-w-0 sm:w-auto sm:min-w-44 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11'
 const MINUTES = [15, 30, 60, 120, 240]

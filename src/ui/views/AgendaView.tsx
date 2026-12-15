@@ -49,7 +49,7 @@ const CHIP = 'h-7.5 gap-1.5 rounded-full border border-border bg-card px-3 text-
 const ROW = 'flex-nowrap rounded-none border-x-0 border-t-0 border-b-line-soft px-3 last:border-b-0'
 
 /** The time a row is for, in the column at the left. */
-const WHEN = 'w-auto shrink-0 whitespace-nowrap font-mono text-xs text-faint'
+const WHEN = 'w-auto shrink-0 whitespace-nowrap tabular-nums text-xs text-faint'
 
 /**
  * A row that opens the schedule's own page (`row-link` marks it). A schedule of a bot on another computer has
@@ -88,16 +88,16 @@ export function RecurringCard({ r }: { r: Recurring }) {
           <b className="run-name truncate">{r.schedule}</b>
         </span>
         <span className="flex items-center gap-1.5">
-          {r.next && <span className="font-mono text-[11px] text-faint">{relative(r.next)}</span>}
+          {r.next && <span className="tabular-nums text-xs text-faint">{relative(r.next)}</span>}
           <Chevron bot={r.bot} />
         </span>
       </ScheduleLink>
       <div className="mt-1.5 text-xs text-dim">{cadence(r)}</div>
-      <div className="mt-1.5 font-mono text-[11px] text-faint">{r.cron}</div>
+      <div className="mt-1.5 font-mono text-xs text-faint">{r.cron}</div>
 
       {r.times.length > 0 && (
         <>
-          <Button type="button" variant="ghost" size="xs" className="mt-2 -ml-2 w-fit text-[11px] text-info" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+          <Button type="button" variant="ghost" size="xs" className="mt-2 -ml-2 w-fit text-xs text-info" aria-expanded={open} onClick={() => setOpen(o => !o)}>
             {open ? 'hide' : 'show'} {r.times.length} trigger time{r.times.length === 1 ? '' : 's'}
             {/* The server caps this list; say so rather than implying it is exhaustive. */}
             {r.perDay > r.times.length && ` (first ${r.times.length} of ${r.perDay})`}
@@ -194,7 +194,7 @@ export function Filters({ rows, bot, prefs, query, onPrefs, onQuery }: {
           {chips.map(c => (
             <Button type="button" variant="outline" key={c.bot} className={CHIP} aria-pressed={chosen === c.bot} onClick={() => onPrefs({ ...prefs, bot: c.bot })}>
               <BotPicture bot={c.bot} size="xs" /> {c.bot} <span className="text-faint">{c.count}</span>
-              {c.problems > 0 && <span className="min-w-4 rounded-full bg-err/18 px-[5px] text-center text-[10.5px] leading-4 font-bold text-err" title={`${c.problems} to look at`}>{c.problems}</span>}
+              {c.problems > 0 && <span className="min-w-4 rounded-full bg-err/18 px-[5px] text-center text-xs leading-4 font-bold text-err" title={`${c.problems} to look at`}>{c.problems}</span>}
             </Button>
           ))}
         </div>
@@ -240,8 +240,8 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                     <span className="flex min-w-0 flex-wrap items-center gap-2">
                       <b className="run-name truncate">{name}</b>
                       {builtIn && <Badge variant="outline" data-testid="built-in-badge">built in</Badge>}
-                      {paused && !builtIn && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
-                      {paused && builtIn && <Badge variant="dashed" data-testid="paused-badge">{builtIn.note.startsWith('Skipped') ? 'skipped' : 'off'}</Badge>}
+                      {paused && !builtIn && <Badge variant="outline" data-testid="paused-badge">paused</Badge>}
+                      {paused && builtIn && <Badge variant="outline" data-testid="paused-badge">{builtIn.note.startsWith('Skipped') ? 'skipped' : 'off'}</Badge>}
                       {!paused && ran && <Badge variant="outline" data-testid="done-badge">done</Badge>}
                       {!paused && missed && <Badge variant="destructive" data-testid="missed-badge">missed</Badge>}
                       {!paused && ended && <Badge variant="outline" data-testid="ended-badge">ended</Badge>}
@@ -269,7 +269,7 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
             )
           })}
         </ItemGroup>
-        <div className="text-[11px] text-faint">
+        <div className="text-xs text-faint">
           Missed: it was due but never reached the agent, so the agent or its computer was probably off.
           No reply: it reached the agent, which never answered.
           Checked, nothing new: a check ran first and found nothing, so the agent was left asleep.

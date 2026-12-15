@@ -9,6 +9,7 @@
 // when something Allow would approve is behind See more, Allow waits until it was opened. Deny and
 // Allow look the same, Deny first, and nothing has the focus.
 
+import { LockKeyholeIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, type BotPermissions, type PromptView } from '../api.ts'
 import { usePoll } from '../hooks.ts'
@@ -117,7 +118,7 @@ export function TerminalNeeds({ bot, summary, href, big = false }: { bot: string
 export function PermissionOutcome({ text }: { text: string }) {
   return (
     <p data-testid="permission-outcome" role="status" className="flex items-baseline justify-center gap-1.5 self-center text-center text-sm text-dim">
-      <span aria-hidden>🔐</span>
+      <LockKeyholeIcon aria-hidden className="size-3.5 flex-none self-center" />
       <span className="wrap-anywhere">{text}</span>
     </p>
   )
@@ -253,7 +254,7 @@ export function PermissionLogView({ data, error }: { data: BotPermissions | null
                     </ItemDescription>
                   )}
                 </ItemContent>
-                <Badge variant={r.state === 'pending' ? 'attention' : r.behavior === 'allow' && r.state !== 'closed' ? 'ok' : r.state === 'closed' ? 'dashed' : 'outline'}>{verdictWord(r)}</Badge>
+                <Badge variant={r.state === 'pending' ? 'attention' : r.behavior === 'allow' && r.state !== 'closed' ? 'ok' : 'outline'}>{verdictWord(r)}</Badge>
               </Item>
             ))}
           </ItemGroup>

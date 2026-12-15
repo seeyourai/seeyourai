@@ -43,7 +43,7 @@ export function VersionText({ version }: { version?: string | null }) {
   return (
     <a
       href={releaseUrl(v)} target="_blank" rel="noopener noreferrer" title="Open this release on GitHub"
-      className="flex items-center gap-3 rounded-md p-2 text-[11.5px] text-faint no-underline hover:text-[var(--info)] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-ring group-data-[collapsible=icon]:hidden"
+      className="flex items-center gap-3 rounded-md p-2 text-xs text-faint no-underline hover:text-[var(--info)] hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-ring group-data-[collapsible=icon]:hidden"
       data-testid="menu-version"
     >
       <span aria-hidden className="flex w-10 flex-none justify-center"><ExternalLinkIcon className="size-3" /></span>
@@ -61,7 +61,7 @@ export function AboutRow({ version }: { version?: string | null }) {
         <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>ℹ️</ItemMedia>
         <ItemContent className="min-w-0 gap-0.5">
           <ItemTitle className="text-sm font-normal">About</ItemTitle>
-          <ItemDescription className="line-clamp-none text-[12.5px]">The version of See Your AI this dashboard is running.</ItemDescription>
+          <ItemDescription className="line-clamp-none text-sm">The version of See Your AI this dashboard is running.</ItemDescription>
         </ItemContent>
         <span className="text-sm text-dim select-text" data-testid="about-version">{v ? versionLabel(v) : '…'}</span>
       </Item>

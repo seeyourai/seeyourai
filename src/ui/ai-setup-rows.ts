@@ -9,7 +9,7 @@ interface AiSetupRow {
   id: AiToolId
   label: string
   status: string
-  tone: 'ok' | 'warn' | 'outline' | 'dashed'
+  tone: 'ok' | 'warn' | 'outline'
   detail: string
   /** Who it is signed in as, and under which organisation, when the tool says. */
   account: string | null
@@ -28,7 +28,7 @@ function formatTool(tool: ToolSetup, readAt: string, now: number): AiSetupRow {
     : signedIn === 'unknown' ? 'sign-in unknown'
     : 'signed in'
   const reason = installed ? outOfCreditReason(usage, now, readAt) : null
-  const tone = status === 'signed in' ? 'ok' : status === 'not signed in' ? 'warn' : installed ? 'outline' : 'dashed'
+  const tone = status === 'signed in' ? 'ok' : status === 'not signed in' ? 'warn' : 'outline'
   const plan = signedIn && signedIn !== 'unknown' && signedIn.plan ? `${signedIn.plan} plan` : null
   const who = signedIn && signedIn !== 'unknown' ? [signedIn.account, signedIn.org].filter(Boolean).join(' · ') : ''
   const version = installed && (installed.version ? `v${installed.version}` : 'version unknown')
@@ -55,7 +55,7 @@ export function aiSetupRows(setup: AiSetup | null | undefined, legacy?: WorkerHa
     const installed = legacy[id === 'claude-code' ? 'claude' : id]
     return [{
       id, label: labels[id], status: installed ? 'installed' : 'not installed',
-      tone: installed ? 'outline' : 'dashed',
+      tone: 'outline',
       detail: installed ? 'Installed, details need an update' : '',
       account: null, modelCount: null, usage: [], outOfCredit: null, problem: undefined,
     }]

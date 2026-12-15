@@ -307,9 +307,11 @@ describe('a row', () => {
     expect(h).toContain('You: Remind me at four')
     expect(h).toContain('data-status="online"')
   })
-  test('a row says what the bot runs, and a local model that would not launch is marked broken', () => {
-    expect(html({ b: local('codebot', { provider: { name: 'ollama' }, model: 'qwen3.5:2b' } as never) })).toMatch(/class="botrow-runs"[^>]*>Ollama · qwen3.5:2b</)
-    expect(html({ b: local('helperbot', { observedModel: 'claude-opus-5-5', effortSetting: { level: 'high' } } as never) })).toMatch(/class="botrow-runs"[^>]*>Claude · Opus 5.5 · high</)
+  test('a row says what the bot runs on hover (not in the row), and a local model that would not launch is marked broken', () => {
+    const ollama = html({ b: local('codebot', { provider: { name: 'ollama' }, model: 'qwen3.5:2b' } as never) })
+    expect(ollama).toMatch(/<a title="Ollama · qwen3.5:2b" class="botrow"/)
+    expect(ollama).not.toContain('botrow-runs')
+    expect(html({ b: local('helperbot', { observedModel: 'claude-opus-5-5', effortSetting: { level: 'high' } } as never) })).toMatch(/<a title="Claude · Opus 5.5 · high[^"]*" class="botrow"/)
     const broken = html({ b: local('codebot', { provider: { name: 'ollama', error: 'no model' } }) })
     expect(broken).toMatch(/data-variant="destructive"[^>]*>broken</)
   })

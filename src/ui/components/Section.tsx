@@ -1,4 +1,4 @@
-// A titled part of a page, the one way to put a heading over some content: the title (small capitals),
+// A titled part of a page, the one way to put a heading over some content: the title (sentence case, quiet),
 // an optional note beside it (a count, a progress) and an optional action at the right end (Edit, Add),
 // then the content at the standard gap under it. With an action the title row is 44px tall, so the action
 // is a thumb-sized target; without one it is only as tall as the title, since there is nothing to tap. Sections in a column go in a
@@ -23,7 +23,7 @@ export function Section({ title, note, action, label, testid, className, childre
   return (
     <section data-slot="section" aria-label={label ?? (typeof title === 'string' ? title : undefined)} data-testid={testid} className={cn('flex min-w-0 flex-col gap-2', className)}>
       <div data-slot="section-header" className={cn('flex items-center gap-2.5', action != null && 'min-h-11')}>
-        <h2 data-slot="section-title" className="text-[11px] font-semibold tracking-[.09em] text-faint uppercase">{title}</h2>
+        <h2 data-slot="section-title" className="text-xs font-semibold text-dim">{title}</h2>
         {note !== undefined && <span data-slot="section-note" className="text-xs text-muted-foreground">{note}</span>}
         {action !== undefined && <div data-slot="section-action" className="ml-auto flex items-center gap-2">{action}</div>}
       </div>

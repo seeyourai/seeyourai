@@ -1,5 +1,5 @@
 // The bot list down the left of a wide screen (components/BotSidebar.tsx), on the board machine
-// (stages.ts `board`): Everything with how many bots need you, then the bots by computer, a bot that
+// (stages.ts `board`): Home with how many bots need you, then the bots by computer, a bot that
 // needs you first (researchbot, open, and helperbot have cards for you, homebot can't hear Telegram),
 // then those working (codebot on demo-mac), each with one line: the card it is on, else its last message.
 // Open, on researchbot's page (its row is the current one), and folded to pictures only.
@@ -12,7 +12,7 @@ const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Lookingâ
 const listed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-bot"]').length >= 4
   && !!document.querySelector('[data-testid="sidebar-need-count"]')
   && !!document.querySelector('[data-testid="sidebar-bot"] a[aria-current="page"]')
-  && ${tabOpen()} && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
+  && ${tabOpen()} && !!document.querySelector('[data-testid="bot-title"] [data-testid="bot-picture-status"]')`
 
 /** The list holds bots from other computers, each tagged, and no per-computer heading. */
 const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-host"]').length >= 2
@@ -20,7 +20,7 @@ const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-
   && [...document.querySelectorAll('[data-testid="sidebar-host"]')].some(e => e.textContent.includes('offline'))`
 
 export const scenes: Scene[] = [
-  shot('bot-list-sleeping-desktop', 'The ðŸ’¤ Sleeping section of the agent list opened: a plain header like OTHER, its rows dimmed: agents nobody has talked to lately, or put to sleep. Stopped agents are in their own folded section below', 'worker-busy', {
+  shot('bot-list-sleeping-desktop', 'The Sleeping section of the agent list opened: a plain header like OTHER, its rows dimmed: agents nobody has talked to lately, or put to sleep. Stopped agents are in their own folded section below', 'worker-busy', {
     path: '/machines', size: [1280, 900], motion: 'reduce', init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
     ready: `!!document.querySelector('[data-testid="sidebar-sleeping-toggle"]')`,
     act: `document.querySelector('[data-testid="sidebar-sleeping-toggle"]').click()`,
@@ -33,7 +33,7 @@ export const scenes: Scene[] = [
     act: async page => { await page.locator('[data-testid="sidebar-bot"]').first().click({ button: 'right' }) },
     then: `!!document.querySelector('[data-testid="menu-sleep"]')`,
   }),
-  shot('bot-list-desktop', 'The agent list down the left of a wide screen: Everything with "3 need you", the agents that need you first, then those working, each with one line; the open agent marked', 'board', {
+  shot('bot-list-desktop', 'The agent list down the left of a wide screen: Home with "3 need you", the agents that need you first, then those working, each with one line; the open agent marked', 'board', {
     path: '/bot/researchbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: listed,
   }),

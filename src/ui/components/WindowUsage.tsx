@@ -24,14 +24,14 @@ export function WindowTables({ report }: { report: WindowReport }) {
   return (
     <div className="grid cols2" data-testid="window-tables">
       <Card><CardContent>
-        <div className="mb-2 text-[11px] text-faint uppercase tracking-[.08em]">What started the work · {money(r.totalUsd)}</div>
+        <div className="mb-2 text-xs text-faint">What started the work · {money(r.totalUsd)}</div>
         {r.byTrigger.length === 0 ? <p className="m-0 text-xs text-dim">Nothing costed in this window.</p> : (
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs">
             {r.byTrigger.map(t => (
               <li key={t.key}>
-                <div className="flex items-baseline gap-x-2"><span className="font-semibold">{t.label}</span><span className="text-dim">{t.turns} turns</span><span className="ml-auto font-mono">{money(t.usd)}<Pct n={t.pct} /></span></div>
+                <div className="flex items-baseline gap-x-2"><span className="font-semibold">{t.label}</span><span className="text-dim">{t.turns} turns</span><span className="ml-auto tabular-nums">{money(t.usd)}<Pct n={t.pct} /></span></div>
                 {(t.kind === 'schedule' || t.items.length > 1) && t.items.slice(0, 8).map(i => (
-                  <div key={i.key} className="flex items-baseline gap-x-2 pl-3 text-dim"><span className="font-mono">{i.label}</span><span className="ml-auto font-mono">{money(i.usd)}<Pct n={i.pct} /></span></div>
+                  <div key={i.key} className="flex items-baseline gap-x-2 pl-3 text-dim"><span className="tabular-nums">{i.label}</span><span className="ml-auto tabular-nums">{money(i.usd)}<Pct n={i.pct} /></span></div>
                 ))}
               </li>
             ))}
@@ -39,15 +39,15 @@ export function WindowTables({ report }: { report: WindowReport }) {
         )}
       </CardContent></Card>
       <Card><CardContent>
-        <div className="mb-2 text-[11px] text-faint uppercase tracking-[.08em]">By card</div>
+        <div className="mb-2 text-xs text-faint">By card</div>
         <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs">
           {r.byCard.slice(0, 15).map(c => (
             <li key={c.card} data-testid="window-card">
               <div className="flex items-baseline gap-x-2">
-                <span className="font-mono">{c.card}</span>
+                <span className="tabular-nums">{c.card}</span>
                 <span className="min-w-0 truncate">{c.title}</span>
                 {c.done && <span className="text-dim">done</span>}
-                <span className="ml-auto font-mono">{c.approxUsd > 0 ? '≈ ' : ''}{money(c.usd)}<Pct n={c.pct} /></span>
+                <span className="ml-auto tabular-nums">{c.approxUsd > 0 ? '≈ ' : ''}{money(c.usd)}<Pct n={c.pct} /></span>
               </div>
               {(c.labels.length > 0 || c.sharedWith > 0) && (
                 <div className="pl-3 text-dim">
@@ -57,16 +57,16 @@ export function WindowTables({ report }: { report: WindowReport }) {
               )}
             </li>
           ))}
-          <li className="flex items-baseline gap-x-2 text-dim"><span>no card</span><span className="ml-auto font-mono">{money(r.noCard.usd)}<Pct n={r.noCard.pct} /></span></li>
+          <li className="flex items-baseline gap-x-2 text-dim"><span>no card</span><span className="ml-auto tabular-nums">{money(r.noCard.usd)}<Pct n={r.noCard.pct} /></span></li>
         </ul>
       </CardContent></Card>
       <Card><CardContent>
-        <div className="mb-2 text-[11px] text-faint uppercase tracking-[.08em]">By agent, session, clone and job</div>
+        <div className="mb-2 text-xs text-faint">By agent, session, clone and job</div>
         <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs">
           {r.byWhere.slice(0, 15).map(w => (
             <li key={`${w.agent}${w.kind}${w.id}`} className="flex items-baseline gap-x-2">
-              <span className="font-mono">{w.agent}</span><span className="text-dim">{w.kind} {w.id.slice(0, 8)} on {w.host || 'an unrecorded computer'}</span>
-              <span className="ml-auto font-mono">{w.approxUsd > 0 ? '≈ ' : ''}{money(w.usd)}<Pct n={w.pct} /></span>
+              <span className="tabular-nums">{w.agent}</span><span className="text-dim">{w.kind} {w.id.slice(0, 8)} on {w.host || 'an unrecorded computer'}</span>
+              <span className="ml-auto tabular-nums">{w.approxUsd > 0 ? '≈ ' : ''}{money(w.usd)}<Pct n={w.pct} /></span>
             </li>
           ))}
         </ul>

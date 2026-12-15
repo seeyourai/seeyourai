@@ -1,8 +1,10 @@
 // Work the queue, on a board: the choices (when, how many at once, how much), one button, and what the queue is doing.
+// Folded under "Automation" below the cards (the cards come first); open by itself while the queue is being worked.
 // Starting is the owner's hand (the daemon says so, shown as it is); stopping lets the running jobs finish. The owner hears
 // once, at the end (lib/jobs/work-queue.ts). The same thing as `seeyourai queue work`.
 
 import { useState } from 'react'
+import { ChevronRightIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { DEFAULT_FORM, queueRequest, readyWords, SLOT_CHOICES, WINDOW_CHOICES, type QueueForm } from '../work-queue.ts'
@@ -34,12 +36,16 @@ export function WorkQueueBox({ bot }: { bot: string }) {
     try { await what(); poll.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
 
+  const state = active && <Badge variant="outline" data-testid="work-queue-state">{run!.state === 'waiting' ? 'Waiting' : run!.state === 'ending' ? 'Stopping' : 'Working'}</Badge>
   return (
-    <UiCard className="mb-3 gap-3 px-3.5 py-3" data-testid="work-queue">
-      <div className="flex flex-wrap items-center gap-2">
-        <b>Work the queue</b>
-        {active && <Badge variant="secondary" data-testid="work-queue-state">{run!.state === 'waiting' ? 'Waiting' : run!.state === 'ending' ? 'Stopping' : 'Working'}</Badge>}
-      </div>
+    <details className="group/auto mt-1 mb-3" open={active} data-testid="work-queue-fold">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-0.5 text-sm select-none [&::-webkit-details-marker]:hidden">
+        <ChevronRightIcon aria-hidden className="size-3.5 flex-none text-dim transition-transform group-open/auto:rotate-90" />
+        <b className="font-semibold text-fg">Automation</b>
+        <span className="text-dim">Work the queue</span>
+        {state}
+      </summary>
+    <UiCard className="gap-3 px-3.5 py-3" data-testid="work-queue">
       <div className="text-sm [overflow-wrap:anywhere]" data-testid="work-queue-status">{mine ? s.words : `The queue is being worked for ${run!.options.bot}.`}</div>
       {!active && (
         <div className="flex flex-col gap-3" data-testid="work-queue-form">
@@ -99,5 +105,6 @@ export function WorkQueueBox({ bot }: { bot: string }) {
       )}
       {error && <ErrorBox error={error} />}
     </UiCard>
+    </details>
   )
 }

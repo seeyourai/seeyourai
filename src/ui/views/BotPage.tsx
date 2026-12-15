@@ -20,7 +20,6 @@ import { Card } from '../components/ui/card.tsx'
 import { PICTURE_STATUS } from '../components/BotPicture.tsx'
 import { PictureNudge, PicturePicker } from '../components/PicturePicker.tsx'
 import { BotNameField } from '../components/BotNameField.tsx'
-import { BotUsername } from '../components/BotUsername.tsx'
 import { BotLeadField } from '../components/BotLeadField.tsx'
 import { FleetRequestCards } from '../components/FleetRequests.tsx'
 import { showPictureNudge } from '../bot-picture.ts'
@@ -164,8 +163,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
             </div>
             <Button asChild variant="outline"><Link to={botTabHref(bot, 'rules')}>See rules</Link></Button>
           </Card>
-          <BotNameField key={`name-${bot}`} bot={bot} />
-          <BotUsername key={`username-${bot}`} bot={bot} username={mine?.username} />
+          <BotNameField key={`name-${bot}`} bot={bot} username={mine?.username} />
           <BotLeadField key={`lead-${bot}`} bot={bot} />
           <PicturePicker key={`picture-${bot}`} bot={bot} agent={mine ? { running: mine.running } : undefined} />
           <BotAdmin key={`admin-${bot}`} bot={bot} live={live} userHome={inv.userHome} />

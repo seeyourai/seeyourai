@@ -20,17 +20,14 @@ const badgeVariants = cva(
         ghost:
           "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
         link: "text-primary underline-offset-4 hover:underline",
-        // The dashboard's tones (a card's status, who it is with, its labels): an outline in a status colour.
-        brand: "border-brand/45 text-brand",
+        // The dashboard's tones. There are five looks: neutral (`outline`), ok, warn, err (`destructive`) and count
+        // (with `attention`, the filled warn, for "needs you"). Every pill is one of them.
         ok: "border-ok/45 text-ok",
-        info: "border-info/35 text-info",
         warn: "border-warn/45 bg-warn/8 text-warn",
         /** Something for you to do: filled, the one badge meant to be seen first. */
         attention: "bg-warn font-semibold text-(--on-warn)",
         /** A count: filled in the brand colour (the Menu's, and a row's number of things waiting). */
         count: "h-5 min-w-5 rounded-full bg-brand px-1.5 text-xs font-semibold text-(--on-brand)",
-        /** A label: quieter than a status, dashed. */
-        dashed: "border-border border-dashed text-faint",
       },
     },
     defaultVariants: {

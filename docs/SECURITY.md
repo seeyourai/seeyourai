@@ -157,7 +157,7 @@ your credentials; nothing deletes an agent's folder. A password or token in a re
 address is kept in the agent's `.env` (mode 0600, needed to clone again) and masked where the
 address is shown; a credential helper or an SSH key is better. It can also set up speech to text: Homebrew with fixed
 arguments and one fixed download, checked by SHA-256; the caller chooses nothing but
-start and stop. **This machine** shows full-access
+start and stop. **This computer** (on the New agent page) shows full-access
 callers program versions and paths, and whether Claude Code is logged in, not the login.
 
 Full access can also **update the harness** (Computers page, This harness, Update). In a

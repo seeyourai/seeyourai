@@ -4,6 +4,7 @@
 // Open or closed is remembered for the browser session (open-state.ts); a fresh visit starts closed.
 
 import { useState, type ReactNode } from 'react'
+import { ChevronRightIcon } from 'lucide-react'
 import { Button } from './ui/button.tsx'
 import { Badge } from './ui/badge.tsx'
 import { cn } from '@/lib/utils'
@@ -30,9 +31,9 @@ export function Disclosure({ id, title, count, alert = false, row = false, child
   const body = `disc-${id}`
   return (
     <div data-testid={testid}>
-      <Button type="button" variant="ghost" className={cn('h-11 w-full justify-start gap-2 px-0.5 text-[13px] hover:bg-transparent', !row && 'mt-2.5')} aria-expanded={open} aria-controls={body} onClick={toggle}>
-        <span className={cn('w-3 flex-none text-center text-[11px] leading-none', open && 'rotate-90')} aria-hidden>▸</span>
-        <b className="font-mono font-semibold text-fg">{title}</b>
+      <Button type="button" variant="ghost" className={cn('h-11 w-full justify-start gap-2 px-0.5 text-sm hover:bg-transparent', !row && 'mt-2.5')} aria-expanded={open} aria-controls={body} onClick={toggle}>
+        <ChevronRightIcon aria-hidden className={cn('size-3.5 flex-none text-dim transition-transform', open && 'rotate-90')} />
+        <b className="font-semibold text-fg">{title}</b>
         {alert
           ? <Badge variant="warn" data-testid="disclosure-count">{count}</Badge>
           : <span className="text-muted-foreground" data-testid="disclosure-count">{count}</span>}

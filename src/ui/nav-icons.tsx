@@ -1,0 +1,34 @@
+// The navigation's icons: one Lucide icon per row of the sidebar and the phone's menu (nav.ts names them,
+// so that file stays import-free for the tests).
+
+import {
+  BellIcon, BellRingIcon, BotIcon, CalendarClockIcon, ChartColumnIcon, HistoryIcon, HouseIcon, KeyRoundIcon,
+  LinkIcon, MonitorIcon, SettingsIcon, SquareKanbanIcon, SquareTerminalIcon, SunMoonIcon, UserRoundIcon, WrenchIcon,
+  type LucideIcon,
+} from 'lucide-react'
+import type { NavIcon as NavIconName } from './nav.ts'
+
+const ICONS: Record<NavIconName, LucideIcon> = {
+  home: HouseIcon,
+  unread: BellIcon,
+  activity: HistoryIcon,
+  schedules: CalendarClockIcon,
+  notifications: BellRingIcon,
+  boards: SquareKanbanIcon,
+  machines: MonitorIcon,
+  usage: ChartColumnIcon,
+  access: KeyRoundIcon,
+  'about-you': UserRoundIcon,
+  'agent-settings': BotIcon,
+  links: LinkIcon,
+  terminal: SquareTerminalIcon,
+  appearance: SunMoonIcon,
+  setup: WrenchIcon,
+  settings: SettingsIcon,
+}
+
+/** A row's icon, drawn at the size of the text around it (a class may change it). */
+export function NavIcon({ name, className = 'size-4' }: { name: NavIconName; className?: string }) {
+  const Icon = ICONS[name]
+  return <Icon aria-hidden className={className} data-icon={name} />
+}

@@ -8,6 +8,7 @@
 // NAMING: the product a human looks at is "See Your AI"; the command, the package and
 // the repo are `seeyourai`, so text that tells someone what to RUN says seeyourai.
 
+import { LockIcon } from 'lucide-react'
 import { CallFloat } from './CallFloat.tsx'
 import { UpdateBanner } from './UpdateBanner.tsx'
 import { useEffect, type ReactNode } from 'react'
@@ -67,7 +68,7 @@ function PageHead({ route }: { route: Route }) {
 }
 
 function SignOut({ onSignOut }: { onSignOut: () => void }) {
-  return <Button variant="outline" size="sm" className="nav-signout" onClick={onSignOut} title="Sign out of this shared device">🔒 Sign out</Button>
+  return <Button variant="outline" size="sm" className="nav-signout" onClick={onSignOut} title="Sign out of this shared device"><LockIcon aria-hidden />Sign out</Button>
 }
 
 /** The Menu button, with how many bots need you (the same shared read as the list). */

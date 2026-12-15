@@ -2,6 +2,7 @@
 // quiet look as the app notice beside it (AppNotice.tsx): one slim row on Home, dismissed with ×
 // (remembered in this browser), one line on Notifications that always says where things stand.
 
+import { BatteryMediumIcon, BellIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemSeparator, ItemTitle } from '@/components/ui/item'
@@ -53,11 +54,11 @@ export function HomeNotifyRow() {
   const { home, act, dismiss } = useNotifyRow()
   if (!home) return null
   return (
-    <Card size="sm" className="mt-3 min-h-11 flex-row items-center gap-2 py-1.5 pr-0.5 pl-3 text-[13px]" data-testid="notify-row" data-kind={home.kind}>
-      <span aria-hidden>🔔</span>
+    <Card size="sm" className="mt-3 min-h-11 flex-row items-center gap-2 py-1.5 pr-0.5 pl-3 text-sm" data-testid="notify-row" data-kind={home.kind}>
+      <BellIcon aria-hidden className="size-4 flex-none text-dim" />
       <span className="flex-1 min-w-0 text-dim [overflow-wrap:anywhere]">
         <b className="font-semibold text-fg">{home.title}</b>
-        <span className="block text-[11.5px] text-faint" role="status">{home.line}</span>
+        <span className="block text-xs text-faint" role="status">{home.line}</span>
       </span>
       <ActionButton v={home} act={act} />
       {home.kind !== 'paused'
@@ -74,10 +75,10 @@ export function MoreNotifyRow() {
   return (
     <Card className="gap-0 py-0" data-testid="notify-row" data-kind={more.kind}>
       <Item className="rounded-none px-4 py-2.5">
-        <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>🔔</ItemMedia>
+        <ItemMedia className="w-6 translate-y-0! self-center! text-dim" aria-hidden><BellIcon className="size-4" /></ItemMedia>
         <ItemContent className="min-w-0 gap-0.5">
           <ItemTitle className="text-sm font-normal">{more.title}</ItemTitle>
-          <ItemDescription className="line-clamp-none text-[12.5px]" role="status">{more.line}</ItemDescription>
+          <ItemDescription className="line-clamp-none text-sm" role="status">{more.line}</ItemDescription>
         </ItemContent>
         <ActionButton v={more} act={act} />
       </Item>
@@ -85,10 +86,10 @@ export function MoreNotifyRow() {
         <>
           <ItemSeparator className="my-0" />
           <Item className="rounded-none px-4 py-2.5" data-testid="notify-battery">
-            <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>🔋</ItemMedia>
+            <ItemMedia className="w-6 translate-y-0! self-center! text-dim" aria-hidden><BatteryMediumIcon className="size-4" /></ItemMedia>
             <ItemContent className="min-w-0 gap-0.5">
               <ItemTitle className="text-sm font-normal">Deliver them right away</ItemTitle>
-              <ItemDescription className="line-clamp-none text-[12.5px]">{more.battery} Let the app run unrestricted to stop that.</ItemDescription>
+              <ItemDescription className="line-clamp-none text-sm">{more.battery} Let the app run unrestricted to stop that.</ItemDescription>
             </ItemContent>
             <Button type="button" variant="quiet" className="flex-none" onClick={battery}>Allow</Button>
           </Item>

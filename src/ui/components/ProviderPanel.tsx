@@ -125,7 +125,7 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
   return (
     <Card size="sm" className="mb-3 gap-0 px-3.5" data-testid="provider-panel">
       <Section title="Ollama">
-        <div className="text-[11px] text-faint">It runs on a local model. The model is chosen in Model, above.</div>
+        <div className="text-xs text-faint">It runs on a local model. The model is chosen in Model, above.</div>
       </Section>
       {state.refused && <Warn>As saved, this agent will not launch: {state.refused}</Warn>}
 
@@ -133,10 +133,10 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
         <div className="mt-3">
           <div className="text-sm" data-testid="provider-model-fixed">
             <span className="text-faint">Model</span> <b>{model}</b>
-            <span className="mt-0.5 block text-[11px] text-faint">Change it in Model, above.</span>
+            <span className="mt-0.5 block text-xs text-faint">Change it in Model, above.</span>
           </div>
-          {!list && <div className="mt-1.5 text-[11px] text-faint">Asking Ollama…</div>}
-          {list?.ok && <div className="mt-1.5 text-[11px] wrap-anywhere text-faint">{models.length ? `${models.length} installed at ${list.url}` : `Ollama runs at ${list.url}, but has no models. Get one that can use tools (ollama.com/search?c=tools): ollama pull <model>`}</div>}
+          {!list && <div className="mt-1.5 text-xs text-faint">Asking Ollama…</div>}
+          {list?.ok && <div className="mt-1.5 text-xs wrap-anywhere text-faint">{models.length ? `${models.length} installed at ${list.url}` : `Ollama runs at ${list.url}, but has no models. Get one that can use tools (ollama.com/search?c=tools): ollama pull <model>`}</div>}
           {list && !list.ok && <Warn>{list.reason}. Start it and press ↻ to choose from a list.</Warn>}
 
           <div className="mt-4">
@@ -177,7 +177,7 @@ export function ProviderPanel({ bot, edits, onSaved }: { bot: string; edits: num
       {err && <div className="mt-2.5"><ErrorBox error={`Not saved: ${err}`} /></div>}
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Button disabled={busy || !changed || (on === 'ollama' && (!model.trim() || !replies))} onClick={save}>{busy ? 'Saving…' : 'Save'}</Button>
-        <span className="text-[11px] text-faint">{done ?? 'Takes effect when it is restarted from here or with seeyourai agent restart. Until then, also after a crash or a restart by the agent itself, it stays on what it runs on now.'}</span>
+        <span className="text-xs text-faint">{done ?? 'Takes effect when it is restarted from here or with seeyourai agent restart. Until then, also after a crash or a restart by the agent itself, it stays on what it runs on now.'}</span>
       </div>
     </Card>
   )

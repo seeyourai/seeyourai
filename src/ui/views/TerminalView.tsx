@@ -1,5 +1,6 @@
 // Terminal: watch a bot's live tmux pane, and type into a running session.
 
+import { XIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, type TermSessions } from '../api.ts'
 import { usePoll } from '../hooks.ts'
@@ -45,9 +46,9 @@ function SpawnForm({ onSpawned }: { onSpawned: (session: string) => void }) {
   }
   return (
     <div className="mt-3 flex flex-col gap-1.5">
-      <Input className="font-mono text-[13px]" placeholder="name (optional)" value={name} onChange={e => setName(e.target.value)} disabled={busy} />
-      <Input className="font-mono text-[13px]" placeholder="working dir (default: home)" value={cwd} onChange={e => setCwd(e.target.value)} disabled={busy} />
-      <Input className="font-mono text-[13px]" placeholder="command (default: a plain shell)" value={cmd} onChange={e => setCmd(e.target.value)} disabled={busy} />
+      <Input className="font-mono text-sm" placeholder="name (optional)" value={name} onChange={e => setName(e.target.value)} disabled={busy} />
+      <Input className="font-mono text-sm" placeholder="working dir (default: home)" value={cwd} onChange={e => setCwd(e.target.value)} disabled={busy} />
+      <Input className="font-mono text-sm" placeholder="command (default: a plain shell)" value={cmd} onChange={e => setCmd(e.target.value)} disabled={busy} />
       <div className="row gap-1.5">
         <Button disabled={busy} onClick={() => void spawn()}>{busy ? 'spawning…' : 'Spawn'}</Button>
         <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
@@ -71,7 +72,7 @@ function SessionList({ sessions, active, onPick, onSpawned, onKill }: {
       onClick={() => onPick(name)}
     >
       <span className="row gap-2 min-w-0">
-        <span className={`dot ${running ? 'ok' : 'off'}`} />
+        <span className={`st ${running ? 'ok' : 'off'}`} />
         <span className="overflow-hidden text-ellipsis whitespace-nowrap">{name}</span>
       </span>
       {adhoc && (
@@ -85,14 +86,14 @@ function SessionList({ sessions, active, onPick, onSpawned, onKill }: {
             aria-label={`Kill ${name}`}
             title="Kill this ad-hoc session"
             onClick={e => { e.stopPropagation(); if (confirm(`Kill ad-hoc session ${name}?`)) onKill(name) }}
-          >✕</Button>
+          ><XIcon aria-hidden /></Button>
         </span>
       )}
     </div>
   )
   return (
     <Card className="split-list gap-0 p-4">
-      <div className="tiny faint uppercase tracking-[.08em] mb-2">Sessions</div>
+      <div className="tiny faint mb-2">Sessions</div>
       {sessions.bots.map(b => row(b.name, b.running, false))}
       {sessions.adhoc.length > 0 && <div className="tiny faint mt-2.5 mb-1">ad-hoc</div>}
       {sessions.adhoc.map(a => row(a.name, a.running ?? true, true))}
@@ -223,9 +224,9 @@ function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
   return (
     <div className="flex-1 min-w-0">
       <div className="row between mb-2">
-        <span className="mono-sm muted">{pane.data?.session ?? name}</span>
+        <span className="text-xs muted">{pane.data?.session ?? name}</span>
         <span className="tiny faint row gap-1.5">
-          <span className={`dot ${running ? 'ok' : 'off'}`} />
+          <span className={`st ${running ? 'ok' : 'off'}`} />
           {running ? 'live · refreshing every 3s' : 'not running'}
         </span>
       </div>
@@ -242,7 +243,7 @@ function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
 
       <div className="row gap-2 mt-2.5 items-start">
         <CommandInput
-          className="font-mono text-[13px]"
+          className="font-mono text-sm"
           text={draft}
           onChange={setDraft}
           onSubmit={() => void send()}

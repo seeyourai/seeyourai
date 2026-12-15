@@ -95,7 +95,7 @@ export function CostTimeline({ usage }: { usage: Usage }) {
   return (
     <div className="card">
       <div className="row between mb-1">
-        <span className="tiny faint uppercase tracking-[.08em]">
+        <span className="tiny faint">
           Cost over time · last {seriesDays} days
         </span>
         <span className="row gap-2.5">
@@ -103,7 +103,7 @@ export function CostTimeline({ usage }: { usage: Usage }) {
             <span className={`chip ${mode === 'bot' ? 'on' : ''}`} onClick={() => setMode('bot')}>by agent</span>
             <span className={`chip ${mode === 'model' ? 'on' : ''}`} onClick={() => setMode('model')}>by model</span>
           </span>
-          <span className="mono-sm">{money(windowTotal)}</span>
+          <span className="tabular-nums">{money(windowTotal)}</span>
         </span>
       </div>
 
@@ -111,14 +111,14 @@ export function CostTimeline({ usage }: { usage: Usage }) {
       <div className="small h-5 mb-1">
         {active && activeRec ? (
           <span className="row gap-2.5 flex-wrap">
-            <span className="mono-sm">{active.day}</span>
+            <span className="tabular-nums">{active.day}</span>
             <b>{money(active.cost)}</b>
             {Object.entries(activeRec)
               .sort((a, b) => b[1] - a[1])
               .slice(0, 4)
               .map(([l, c]) => (
                 <span key={l} className="tiny faint row gap-[5px]">
-                  <span className="dot bg-(--c)" style={{ '--c': stack.color(l) } as CSSProperties} />
+                  <span className="st bg-(--c)" style={{ '--c': stack.color(l) } as CSSProperties} />
                   {stack.short(l)} {money(c)}
                 </span>
               ))}
@@ -211,13 +211,13 @@ export function CostTimeline({ usage }: { usage: Usage }) {
         <div className="row gap-3.5 mt-2 flex-wrap">
           {stack.labels.map(l => (
             <span key={l} className="tiny muted row gap-[5px]">
-              <span className="dot bg-(--c)" style={{ '--c': stack.color(l) } as CSSProperties} />
+              <span className="st bg-(--c)" style={{ '--c': stack.color(l) } as CSSProperties} />
               {stack.short(l)}
             </span>
           ))}
           {stack.hasOther && (
             <span className="tiny faint row gap-[5px]">
-              <span className="dot bg-(--off)" />
+              <span className="st bg-(--off)" />
               other
             </span>
           )}

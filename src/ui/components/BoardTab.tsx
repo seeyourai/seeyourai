@@ -12,6 +12,7 @@
 // Timeline, and no way to change anything: no add, drag or Accept, and a line saying where to.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { MessageSquareIcon, PlusIcon } from 'lucide-react'
 import { api, type BotBoard } from '../api.ts'
 import { assigneeKind, isDone, isWaitingOnYou, laneName, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
 import { cutLane, dateParts, DEFAULT_SORT, DONE_SHOWN, followedDate, readSort, reorderable, SORT_INFO, SORT_MODES, writeSort, type SortMode } from '../board-sort.ts'
@@ -155,7 +156,7 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
       <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
         <div data-testid="board-sort">
           <Select value={sort} onValueChange={v => onSort(v as SortMode)}>
-            <SelectTrigger aria-label="Sort cards" className="gap-1.5 rounded-full bg-card px-3 text-[13px] data-[size=default]:h-10 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
+            <SelectTrigger aria-label="Sort cards" className="gap-1.5 rounded-full bg-card px-3 text-sm data-[size=default]:h-10 max-desk:data-[size=default]:h-11 pointer-coarse:data-[size=default]:h-11">
               <span className="text-muted-foreground">Sort:</span>
               <b>{SORT_INFO[sort].label}</b>
             </SelectTrigger>
@@ -180,8 +181,6 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
           <ul className="muted mt-1 list-disc pl-5">{board.warnings.map(w => <li key={w}>{w}</li>)}</ul>
         </UiCard>
       )}
-      {!readOnly && <WorkQueueBox bot={bot} />}
-      <Ideas ideas={ideas} act={act} readOnly={readOnly} />
       <div ref={lanesRef} className="mb-2 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto pb-2 [-webkit-overflow-scrolling:touch] max-desk:overscroll-x-contain" data-testid="board-lanes">
         {board.statuses.map(status => {
           const finished = isDone(status, board.statuses)
@@ -238,13 +237,16 @@ export function BoardView({ bot, board, act, onOpen = () => {}, sort = DEFAULT_S
                 {finished && expanded.has(status) && cards.length > DONE_SHOWN && (
                   <MoreButton onClick={() => setExpanded(new Set([...expanded].filter(s => s !== status)))}>Show fewer</MoreButton>
                 )}
-                {!cards.length && !adding && <div className="text-faint text-[12.5px] text-center py-[18px]">Nothing here</div>}
+                {!cards.length && !adding && <div className="text-faint text-sm text-center py-[18px]">Nothing here</div>}
               </div>
               </UiCard>
             </section>
           )
         })}
       </div>
+      {/* The cards first; under them the ideas, then the queue's settings, folded. */}
+      <Ideas ideas={ideas} act={act} readOnly={readOnly} />
+      {!readOnly && <WorkQueueBox bot={bot} />}
     </div>
   )
 }
@@ -278,8 +280,8 @@ function Ideas({ ideas, act, readOnly = false }: { ideas: BoardTask[]; act: Act;
             {shown.map(i => (
               <Item key={i.id} variant="outline" size="sm" className="flex-nowrap border-dashed bg-muted/40" data-idea={i.id}>
                 <ItemContent className="min-w-0">
-                  <ItemTitle className="line-clamp-none text-[13.5px] [overflow-wrap:anywhere]">{i.title}</ItemTitle>
-                  {i.description && <ItemDescription className="text-[12.5px]">{i.description}</ItemDescription>}
+                  <ItemTitle className="line-clamp-none text-sm [overflow-wrap:anywhere]">{i.title}</ItemTitle>
+                  {i.description && <ItemDescription className="text-xs">{i.description}</ItemDescription>}
                 </ItemContent>
                 {!readOnly && (
                   <ItemActions>
@@ -291,7 +293,7 @@ function Ideas({ ideas, act, readOnly = false }: { ideas: BoardTask[]; act: Act;
             {!all && ideas.length > IDEAS_SHOWN && <MoreButton onClick={() => setAll(true)}>Show all {ideas.length}</MoreButton>}
           </ItemGroup>
         )}
-        {!ideas.length && !adding && <div className="py-2.5 text-center text-[12.5px] text-faint">Nothing noted yet</div>}
+        {!ideas.length && !adding && <div className="py-2.5 text-center text-sm text-faint">Nothing noted yet</div>}
       </UiCard>
     </Section>
   )
@@ -300,21 +302,21 @@ function Ideas({ ideas, act, readOnly = false }: { ideas: BoardTask[]; act: Act;
 /** The lane's title row: its name, how many cards, and the + that opens its add form (none without `onAdd`). */
 export function LaneHead({ title, count, addLabel, onAdd }: { title: string; count: number; addLabel: string; onAdd?: () => void }) {
   return (
-    <header className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-[13px]">
+    <header className="flex items-center gap-2 border-b border-border/60 px-3 py-2 text-sm">
       <b>{title}</b>
-      <span className="font-mono text-[11.5px] text-faint">{count}</span>
+      <span className="text-xs tabular-nums text-faint">{count}</span>
       {onAdd && <span className="ml-auto"><PlusButton label={addLabel} onClick={onAdd} /></span>}
     </header>
   )
 }
 
 function PlusButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return <Button variant="outline" size="icon-sm" title={label} aria-label={label} onClick={onClick}>＋</Button>
+  return <Button variant="outline" size="icon-sm" title={label} aria-label={label} onClick={onClick}><PlusIcon aria-hidden /></Button>
 }
 
 /** "Show all 13" / "Show fewer" at the foot of a list. */
 export function MoreButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
-  return <Button variant="outline" size="sm" className="w-full border-dashed text-[12.5px]" onClick={onClick}>{children}</Button>
+  return <Button variant="outline" size="sm" className="w-full border-dashed text-xs" onClick={onClick}>{children}</Button>
 }
 
 /** A card, as the Board and Home's Board view draw it. `owner`: whose it is, over the title (Home's, where the lanes mix bots). */
@@ -352,17 +354,17 @@ export function BoardCard({ task, bot, now, follow, position, dragging = false, 
       }}
     >
       {owner}
-      <div className="text-[13.5px] leading-[1.35] [overflow-wrap:anywhere]">{position !== undefined && <span className="inline-block min-w-5 mr-[7px] px-[5px] border border-line rounded-full bg-surface text-dim font-mono font-semibold text-[11px] leading-[18px] text-center align-[1px]" title={`${position === 1 ? 'Next up' : `Number ${position} in the queue`}`} data-testid="card-position">{position}</span>}{task.title}</div>
+      <div className="text-sm leading-snug font-medium [overflow-wrap:anywhere]">{position !== undefined && <span className="inline-block min-w-5 mr-[7px] px-[5px] border border-line rounded-full bg-surface text-dim font-semibold tabular-nums text-xs leading-[18px] text-center align-[1px]" title={`${position === 1 ? 'Next up' : `Number ${position} in the queue`}`} data-testid="card-position">{position}</span>}{task.title}</div>
       <div className="mt-[7px] flex flex-wrap items-center gap-[5px] empty:hidden">
         <PriorityChip priority={task.priority} />
         <UsageChip usage={task.usage} />
         {isWaitingOnYou(task) && <NeedsYouChip />}
         {task.assignee.filter(a => !(isWaitingOnYou(task) && assigneeKind(a, bot) === 'human')).map(a => <WhoChip key={a} assignee={a} bot={bot} />)}
-        {task.labels.map(l => <Badge key={l} variant="dashed">{l}</Badge>)}
-        {task.comments.length > 0 && <span className="text-[11px] text-faint" title={`${task.comments.length} note${task.comments.length === 1 ? '' : 's'}`}>💬 {task.comments.length}</span>}
+        {task.labels.map(l => <Badge key={l} variant="outline">{l}</Badge>)}
+        {task.comments.length > 0 && <span className="inline-flex items-center gap-1 text-xs text-faint" title={`${task.comments.length} note${task.comments.length === 1 ? '' : 's'}`}><MessageSquareIcon aria-hidden className="size-3" />{task.comments.length}</span>}
       </div>
       {dates.length > 0 && (
-        <div className="mt-1.5 text-[11.5px] text-faint" data-testid="card-dates">
+        <div className="mt-1.5 text-xs tabular-nums text-faint" data-testid="card-dates">
           {dates.map((d, i) => (
             <span key={d.kind}>{i > 0 && ' · '}<span className={d.kind === follow || dates.length === 1 ? 'text-dim' : undefined}>{d.text}</span></span>
           ))}

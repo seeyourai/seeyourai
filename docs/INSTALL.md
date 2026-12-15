@@ -124,9 +124,9 @@ with a dashboard already running, `--with-daemon` asks you to end it first):
 
 | | Dashboard | Terminal |
 |---|---|---|
-| Sign in or get a model, first agent, hello | **Set up this machine** (`/setup`, from the welcome on Agents) | `seeyourai setup` |
-| Is this machine ready | **This machine**, on the New agent page | `seeyourai doctor` |
-| Make one and start it | **＋ New agent** on Agents | `seeyourai agent new mybot` |
+| Sign in or get a model, first agent, hello | **Set up this computer** (`/setup`, from the welcome on Home) | `seeyourai setup` |
+| Is this machine ready | **This computer**, on the New agent page | `seeyourai doctor` |
+| Make one and start it | **＋ New agent** on Home | `seeyourai agent new mybot` |
 | Start at login (agent) | On by default for new agents. Turn it off under **Advanced → Start at login** when creating one. For existing agents, use **Settings → Start at login**. | `seeyourai agent new helperbot --no-service` to opt out, or `seeyourai agent service helperbot on\|off` for an existing agent |
 | Start at login (dashboard) | **Computers → Dashboard on this computer → Install service** | `seeyourai daemon start` |
 | Start, stop | its page | `seeyourai agent start mybot`, `stop mybot` |

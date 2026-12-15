@@ -73,7 +73,7 @@ export function ScheduleActions({ d, onChanged, onRemoved }: { d: ScheduleDetail
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="icon-lg" className="ml-auto rounded-full text-[20px] leading-none text-foreground" aria-label="More actions" data-testid="schedule-menu">⋯</Button>
+            <Button variant="outline" size="icon-lg" className="ml-auto rounded-full text-xl leading-none text-foreground" aria-label="More actions" data-testid="schedule-menu">⋯</Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-52">
             <DropdownMenuItem className="min-h-11 px-3 text-base text-destructive" data-testid="delete-schedule" onSelect={() => setConfirm(true)}>Delete…</DropdownMenuItem>

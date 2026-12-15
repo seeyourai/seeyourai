@@ -26,8 +26,10 @@ async function signInWithPin(p: Page, base: string, next = '/'): Promise<void> {
   await settle(p)
 }
 
-/** Open the quiet Account row (sidebar, in Other) to reach Unlock owner actions and Sign out. */
+/** Open the quiet Account row (sidebar, in the folded Settings section) to reach Unlock owner actions and Sign out. */
 async function openAccount(p: Page): Promise<void> {
+  // A string, not a function: this file is checked without the DOM lib.
+  await p.evaluate(`document.querySelectorAll('details[data-testid="settings-fold"]').forEach(d => { d.open = true })`)
   const t = p.locator('[data-testid="account-toggle"]:visible').first()
   await t.waitFor({ state: 'visible', timeout: 10_000 })
   await t.click()

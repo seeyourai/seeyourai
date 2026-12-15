@@ -19,7 +19,7 @@ export function PermissionNotice({ permissions, settings }: {
     <div className="mb-3 flex flex-col gap-2" data-testid="permission-notice">
       {permissions?.warning && (
         <AttentionCard
-          tone="warn" icon="⚠️" testid="permission-warning"
+          tone="warn" testid="permission-warning"
           title="Skips all permission checks" detail={permissions.warning}
           action={settings && <Button asChild variant="outline" size="sm" className="flex-none"><Link to={settings}>Decide</Link></Button>}
         />

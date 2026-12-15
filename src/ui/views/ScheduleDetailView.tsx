@@ -84,7 +84,7 @@ function Prompt({ d }: { d: ScheduleDetail }) {
     <Section title="Prompt" action={d.prompt ? <Button type="button" variant="outline" size="sm" onClick={onCopy}>{copy === 'copied' ? 'Copied' : copy === 'failed' ? 'Could not copy' : 'Copy'}</Button> : undefined}>
       <Card className="px-4">
         {d.prompt
-          ? <pre className="m-0 text-[12.5px] leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] text-(--code-text)" data-testid="prompt">{d.prompt}</pre>
+          ? <pre className="m-0 text-sm leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] text-(--code-text)" data-testid="prompt">{d.prompt}</pre>
           : <div className="text-xs text-faint">This file has no prompt: there is nothing to run.</div>}
         {d.truncated && (
           <div className="mt-0.5 border-t border-line-soft pt-2 text-xs text-warn" data-testid="truncated">
@@ -114,7 +114,7 @@ function Runs({ d, now }: { d: ScheduleDetail; now: number }) {
                 const w = describeRunView(v, now)
                 return (
                   <Item key={`${v.at}-${v.outcome}`} size="xs" className="sd-run flex-nowrap items-start rounded-none border-x-0 border-t-0 border-b-line-soft px-4 last:border-b-0">
-                    <span className={cn(MONO, 'w-[92px] flex-none whitespace-nowrap text-faint')} title={v.due && v.due !== v.at ? `due ${when(v.due)}` : undefined}>{runWhen(v.at)}</span>
+                    <span className={cn('text-xs tabular-nums', 'w-[92px] flex-none whitespace-nowrap text-faint')} title={v.due && v.due !== v.at ? `due ${when(v.due)}` : undefined}>{runWhen(v.at)}</span>
                     <span className={cn('min-w-0 text-xs [overflow-wrap:anywhere]', w.tone && RUN_TONE[w.tone])} title={v.errorKind}>
                       <span className="run-mark inline-block w-[1em] text-center font-bold">{w.mark}</span> {w.text}
                       {v.way && <span className="text-faint"> · {v.way === 'channel' ? 'by channel' : 'typed'}</span>}
@@ -140,8 +140,8 @@ export function Detail({ d, actions, onChanged }: { d: ScheduleDetail; actions?:
       <Card className="gap-0 px-4">
         <div className="flex flex-wrap items-center gap-2">
           <BotPicture bot={d.bot} size="xs" />
-          <h1 className="m-0 text-[21px] font-[weight:650] tracking-[-.01em] [overflow-wrap:anywhere]">{d.name}</h1>
-          {d.paused && <Badge variant="dashed" data-testid="paused-badge">paused</Badge>}
+          <h1 className="page m-0">{d.name}</h1>
+          {d.paused && <Badge variant="outline" data-testid="paused-badge">paused</Badge>}
           {!d.paused && d.ran && <Badge variant="outline" data-testid="done-badge">done</Badge>}
           {!d.paused && d.missed && <Badge variant="destructive" data-testid="missed-badge">missed</Badge>}
           {!d.paused && d.ended && <Badge variant="outline" data-testid="ended-badge">ended</Badge>}
@@ -155,7 +155,7 @@ export function Detail({ d, actions, onChanged }: { d: ScheduleDetail; actions?:
           {!d.running && <span className="text-faint"> · a stopped agent cannot be sent its schedules</span>}
         </div>
         {d.invalid && <div className="mt-2.5"><ErrorBox error={d.invalid} /></div>}
-        {d.lead && <div className="mt-2.5 text-[14px] text-dim [overflow-wrap:anywhere]">{d.lead}</div>}
+        {d.lead && <div className="mt-2.5 text-base text-dim [overflow-wrap:anywhere]">{d.lead}</div>}
         {actions}
       </Card>
 
@@ -196,7 +196,7 @@ export function Detail({ d, actions, onChanged }: { d: ScheduleDetail; actions?:
           <PropertyList>
             {unused.map(s => <Property key={s.key} label={s.key} value={s.text} />)}
           </PropertyList>
-          <div className="text-[11px] text-faint">seeyourai does not read these.</div>
+          <div className="text-xs text-faint">seeyourai does not read these.</div>
         </Section>
       )}
 

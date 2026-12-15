@@ -48,7 +48,7 @@ export function WhatsNew({ from, to }: { from: string; to: string }) {
           {data?.releases.map(r => (
             <section key={r.version} data-testid={`release-${r.version}`}>
               <div className="flex flex-wrap items-baseline gap-x-2">
-                <h3 className="text-[15px] font-semibold">v{r.version}</h3>
+                <h3 className="text-lg font-semibold">v{r.version}</h3>
                 {r.date && <span className="tiny faint">{dateText(r.date)}</span>}
               </div>
               {r.notes ? <Markdown text={r.notes} /> : data.notes && <p className="small muted">No notes for this release.</p>}

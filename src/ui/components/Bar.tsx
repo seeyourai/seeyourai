@@ -7,7 +7,7 @@ import type { CSSProperties } from 'react'
 export function Bar({ pct }: { pct: number }) {
   return (
     <div data-slot="bar" className="h-1.5 overflow-hidden rounded-full bg-raised">
-      <div className="h-full w-(--w) rounded-full bg-linear-to-r from-accent-from to-accent-to" style={{ '--w': `${Math.max(1.5, Math.min(100, pct))}%` } as CSSProperties} />
+      <div className="h-full w-(--w) rounded-full bg-brand" style={{ '--w': `${Math.max(1.5, Math.min(100, pct))}%` } as CSSProperties} />
     </div>
   )
 }
