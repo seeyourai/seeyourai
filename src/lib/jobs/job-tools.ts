@@ -50,7 +50,7 @@ export type ToolCall =
   | { tool: 'ask'; question: string }
   | { tool: 'wait'; question: string; waitS?: number }
   | { tool: 'propose'; kind: 'skill' | 'note'; name: string; content: string; op: 'add' | 'replace' | 'archive' }
-  | { tool: 'note'; text: string }
+  | { tool: 'note'; text: string; /** Absolute paths of files (pictures too) to show the owner; a clone only. */ files?: string[] }
   | { tool: 'reply'; text: string; session?: string }
   | { tool: 'link'; url: string; label?: string }
   | { tool: 'mail'; to: string; subject: string; body: string }
@@ -95,7 +95,13 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
       const text = str('text').trim()
       if (!text) return { ok: false, error: 'note needs text' }
       if (bytes(text) > TOOL_LIMITS.noteBytes) return { ok: false, error: `the note is over ${TOOL_LIMITS.noteBytes} bytes` }
-      return { ok: true, call: { tool: 'note', text } }
+      let files: string[] | undefined
+      if (r.files !== undefined) {
+        if (!Array.isArray(r.files) || r.files.some(f => typeof f !== 'string' || !f.trim())) return { ok: false, error: 'note files must be a list of absolute paths' }
+        if (r.files.length > 10) return { ok: false, error: 'a note carries at most 10 files' }
+        files = (r.files as string[]).map(f => f.trim())
+      }
+      return { ok: true, call: { tool: 'note', text, ...(files?.length ? { files } : {}) } }
     }
     case 'reply': {
       // Not a tool the clone is given: its Stop hook sends it (lib/jobs/clone-reply.ts). Cut, not refused, when long.

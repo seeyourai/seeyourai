@@ -447,6 +447,27 @@ describe('its tools, through the bridge folder', () => {
     expect((await readThread(f.home, 'helperbot', id)).length).toBe(n)
   }, 20000)
 
+  test('a note with files shows them in the clone\'s thread; a file outside its folders refuses the whole note', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error('start failed')
+    const id = r.instance.id
+    const pic = join(f.agentDir, 'screen.png')
+    await writeFile(pic, 'png-bytes')
+    expect((await via(f, id, { tool: 'note', text: 'the new screen', files: [pic] })).ok).toBe(true)
+    const line = (await readThread(f.home, 'helperbot', id)).find(m => m.text.startsWith('the new screen'))!
+    expect(line).toMatchObject({ direction: 'out' })
+    expect(line.side).toBeUndefined()
+    expect(line.text).toMatch(/\[attached image: .*\/attachments\/.+\.png \| screen\.png \| 9 bytes\]/)
+    const outside = join(f.home, 'elsewhere.png')
+    await writeFile(outside, 'x')
+    const refused = await via(f, id, { tool: 'note', text: 'sneaky', files: [outside] })
+    expect(refused).toMatchObject({ ok: false, status: 422 })
+    expect((await readThread(f.home, 'helperbot', id)).some(m => m.text.startsWith('sneaky'))).toBe(false)
+    await writeFile(join(f.agentDir, '.secret.png'), 'x')
+    expect((await via(f, id, { tool: 'note', text: 'dot', files: [join(f.agentDir, '.secret.png')] })).ok).toBe(false)
+  }, 20000)
+
   test('note goes on the card and in the thread; ask mails the agent and is answered by its reply; done ends it', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })

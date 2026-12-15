@@ -7,6 +7,7 @@ import { EllipsisIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { useChatThread } from '../useChatThread.ts'
+import { useJumpTo } from '../useJumpTo.ts'
 import { botTabHref, taskHref } from '../bot-tabs.ts'
 import { CLONE_CONTINUE_NOTE, CLONE_ENDED_NOTE, cloneComposer, cloneName, cloneSpeaker } from '../clones.ts'
 import { cloneComputer, computerHref } from '../computer-page.ts'
@@ -39,6 +40,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const ended = usePoll(() => api.archivedClones(bot), 5000, [bot, id], composerState === 'ended')
   const archived = composerState === 'ended' ? (clone ?? ended.data?.instances.find(i => i.id === id)) : undefined
   const t = useChatThread(bot, id, false)
+  const { goTo, focus } = useJumpTo(t.loadUntil)
   const lines = useMemo(() => t.lines.filter(line => line.direction !== 'out' || !isCloneDiagnostic(line.text)), [t.lines])
   // A clone on another computer: that computer's connection, from the workers list (already polled elsewhere; the owner's view).
   const workers = usePoll(() => api.workers().catch(() => null), 15_000, [bot, id], !!clone?.on && owner)
@@ -50,8 +52,8 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sender: ChatSender = {
-    text: async text => { await api.sayToInstance(bot, id, text); t.refresh(); return { id: '' } },
-    files: async (files, caption) => { const r = await api.sendFilesToInstance(bot, id, files, caption); t.refresh(); return { id: r.id } },
+    text: async (text, replyTo) => { await api.sayToInstance(bot, id, text, replyTo); t.refresh(); return { id: '' } },
+    files: async (files, caption, replyTo) => { const r = await api.sendFilesToInstance(bot, id, files, caption, replyTo); t.refresh(); return { id: r.id } },
   }
   const end = async () => {
     setBusy(true); setError(null)
@@ -141,6 +143,10 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         composer
         attach={composerState !== 'ended'}
         sender={sender}
+        // Reply (a quote) in a message's menu, as on the Chat tab: the send above carries its replyTo.
+        replies
+        onJumpTo={goTo}
+        focus={focus}
         history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: t.seenAt }}
         readOnly={composerState === 'ended'}
         composerNote={waiting ? <WaitingOnOriginal text={waiting} /> : live && composerState !== 'ended' ? <p className="m-0 px-1 text-xs text-muted-foreground" data-testid="clone-live">{live}</p> : undefined}
