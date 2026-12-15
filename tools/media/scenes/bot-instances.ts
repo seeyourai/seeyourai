@@ -120,9 +120,9 @@ export const scenes: Scene[] = [
       ] },
     },
   })),
-  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-thread-sides-${kind}`, `A clone's thread with three parties (${kind}): the owner and the clone as normal bubbles, and the clone and its original (helperbot) as compact neutral dashed rows, "Asked helperbot" and "helperbot answered", the clone's bubble with a clone pill, a quiet progress note, and the clone's reply after`, 'chat-ticks', {
+  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-thread-sides-${kind}`, `A clone's thread with three parties (${kind}): the owner and the clone as normal bubbles, the clone's update and reply as clone bubbles with a clone pill, and the clone and its original (helperbot) as compact neutral dashed rows, "Asked helperbot" and "helperbot answered"`, 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [...size],
-    ready: `!!document.querySelector('[data-testid="clone-task"]') && document.querySelectorAll('[data-testid="clone-side-row"]').length === 3 && !!document.querySelector('[data-testid="clone-avatar"]')`,
+    ready: `!!document.querySelector('[data-testid="clone-task"]') && document.querySelectorAll('[data-testid="clone-side-row"]').length === 2 && !document.querySelector('[data-side="note"]') && document.body.innerText.includes('r2 seed order checked') && !!document.querySelector('[data-testid="clone-avatar"]')`,
     answer: {
       '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES,
       '**/api/chat/helperbot/threads/i-3f9a1c20*': { messages: [

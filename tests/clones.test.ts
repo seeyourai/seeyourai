@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { isCloneDiagnostic } from '../src/lib/jobs/clone-chat.ts'
+import { isCloneDiagnostic, presentCloneThread, type CloneChatLine, type ClonePlacement } from '../src/lib/jobs/clone-chat.ts'
 import { cloneTitle, deriveTitle, cloneStartedLine } from '../src/lib/jobs/instance-title.ts'
 import { instanceHeader } from '../src/lib/jobs/instance.ts'
 import { cloneFormText, cloneFormTitle, cloneHref, cloneLine, cloneName, cloneSpeaker, clonesRunning, groupClones, shortId } from '../src/ui/clones.ts'
@@ -39,6 +39,16 @@ describe('clones in the sidebar', () => {
     expect(cloneTitle({ task: 'abc. def', title: '  Mine ' })).toBe('Mine')
     expect(cloneTitle({ task: 'abc. def', title: '' })).toBe('abc')
     expect(cloneStartedLine('Mine')).toBe('Clone started: Mine')
+    // A title that already says it started is not prefixed again, however many times it was wrapped.
+    expect(cloneStartedLine('Clone started: Mine')).toBe('Clone started: Mine')
+    expect(cloneStartedLine('Clone started: Clone started: Mine')).toBe('Clone started: Mine')
+    expect(cloneStartedLine(cloneStartedLine('Mine'))).toBe('Clone started: Mine')
+    expect(cloneStartedLine('Mine', 'demo-host')).toBe('Clone started on demo-host: Mine')
+    expect(cloneStartedLine(cloneStartedLine('Mine', 'demo-host'))).toBe('Clone started on demo-host: Mine')
+    expect(cloneStartedLine('Clone started: Clone started on demo-host: Mine')).toBe('Clone started on demo-host: Mine')
+    expect(cloneStartedLine('Clone started on demo-host: Clone started: Mine')).toBe('Clone started on demo-host: Mine')
+    expect(cloneTitle({ task: 'the brief', title: 'Clone started: Mine' })).toBe('Mine')
+    expect(cloneTitle({ task: 'the brief', title: 'Clone started: Clone started: Mine' })).toBe('Mine')
   })
   test('the clone is told to greet in a line or two in its own words', () => {
     const h = instanceHeader({ id: 'i-1', agent: 'helperbot', task: 'Sort the tomato notes. Sources: x.', base: 'abc', address: 'helperbot+i-1' })
@@ -150,6 +160,65 @@ describe('clone thread side rows', () => {
 })
 
 import { sideFromJobNote } from '../src/lib/jobs/clone-chat.ts'
+
+const see = (p: ClonePlacement) => p.kind === 'bubble' ? `${p.author} ${p.place}: ${p.text}` : p.kind === 'side' ? `side ${p.side}: ${p.text}` : `system: ${p.text}`
+
+describe('clone chat sides', () => {
+  const lines: CloneChatLine[] = [
+    { direction: 'out', text: 'Clone started: Clone started: Say hello and you are done' },
+    { direction: 'out', text: 'hello' },
+    { direction: 'out', side: 'note', text: 'checking the beds' },
+    { direction: 'out', side: 'to-original', text: 'Which bed?' },
+    { direction: 'in', text: 'Thanks' },
+    { direction: 'out', text: 'Done: said hello' },
+  ]
+  test('in the clone view the announcement is one system line, the owner is right, and every reply, update and done is the clone', () => {
+    expect(presentCloneThread(lines, 'clone').map(see)).toEqual([
+      'system: Clone started: Say hello and you are done',
+      'clone left: hello',
+      'clone left: checking the beds',
+      'side to-original: Which bed?',
+      'owner right: Thanks',
+      'clone left: Done: said hello',
+    ])
+  })
+  test('in the parent view an update stays a side row and the announcement is not doubled', () => {
+    const parent = presentCloneThread(lines, 'parent').map(see)
+    expect(parent).toContain('side note: checking the beds')
+    expect(parent).toContain('system: Clone started: Say hello and you are done')
+    expect(parent.join('\n')).not.toContain('Clone started: Clone started')
+  })
+  test('the clone view draws the announcement as a centred note and the update as a clone bubble; the parent view keeps the dashed update', async () => {
+    const { ChatThread } = await ui('components/ChatThread.tsx') as {
+      ChatThread: (props: {
+        bot: string; thread: string; youLabel: string; botLabel: string
+        lines: { id: string; direction: 'in' | 'out'; ts: string; text: string; side?: 'note' }[]
+        clone?: { original: string; originalLabel: string }
+      }) => ReactElement
+    }
+    const lines = [
+      { id: 'c0', direction: 'out' as const, ts: '2026-12-02T14:41:00Z', text: 'Clone started: Clone started: Say hello and you are done' },
+      { id: 'c1', direction: 'out' as const, ts: '2026-12-02T14:42:00Z', text: 'hello' },
+      { id: 'c2', direction: 'out' as const, ts: '2026-12-02T14:43:00Z', side: 'note' as const, text: 'checking the beds' },
+      { id: 'c3', direction: 'out' as const, ts: '2026-12-02T14:44:00Z', text: 'Done: said hello' },
+    ]
+    const base = { bot: 'helperbot', thread: 'i-3f9a1c20', youLabel: 'you', botLabel: 'clone i-3f9a of helperbot', lines }
+    const chat = (clone?: { original: string; originalLabel: string }) => renderToStaticMarkup(createElement(ChatThread, clone ? { ...base, clone } : base))
+    const clone = chat({ original: 'helperbot', originalLabel: 'helperbot' })
+    expect(clone).toContain('data-testid="clone-started-note"')
+    expect(clone).toContain('Clone started: Say hello and you are done')
+    expect(clone).not.toContain('Clone started: Clone started')
+    expect(clone).not.toContain('class="chat-row in')
+    expect(clone).not.toContain('data-side="note"')
+    expect(clone).toContain('data-testid="clone-pill"')
+    expect(clone).toContain('checking the beds')
+    expect(clone).toContain('Done: said hello')
+    const parent = chat()
+    expect(parent).toContain('data-side="note"')
+    expect(parent).toContain('data-testid="clone-side-row"')
+    expect(parent).not.toContain('data-testid="clone-pill"')
+  })
+})
 test('a remote clone\'s question and mail to its original become side rows; other notes stay notes', () => {
   expect(sideFromJobNote('Question q3, the job is blocked until it is answered: Which bed gets the tomatoes?', 'helperbot')).toEqual({ side: 'to-original', text: 'Which bed gets the tomatoes?', ask: true })
   expect(sideFromJobNote('Clone i-1 mailed helperbot: Plan ready', 'helperbot')).toEqual({ side: 'to-original', text: 'Plan ready', ask: false })

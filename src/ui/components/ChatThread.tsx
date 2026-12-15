@@ -29,6 +29,7 @@ import { namesVersion, registeredBotNames, subscribeNames } from '../bot-identit
 import { applyMention, filterMentionCandidates, mentionQueryAt, resolveMentionKey } from '../chat-mentions.ts'
 import { visibleViewportBox } from '../visible-viewport.ts'
 import { BotPicture } from './BotPicture.tsx'
+import { placeCloneLines } from '../../lib/jobs/clone-chat.ts'
 import { CloneSideRow } from './CloneSideRow.tsx'
 import {
   Fragment, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore,
@@ -178,7 +179,11 @@ export interface ChatThreadProps {
   /** Labels for the two sides. */
   youLabel?: string
   botLabel?: string
-  /** A clone's thread: its messages carry a clone badge on the agent's picture, in a tinted bubble with a clone pill; the original's (answers, steers) and its own notes are quiet rows, never bubbles. */
+  /**
+   * A clone's own thread. What the clone says (replies, updates, Done) is a clone bubble with a clone badge, and its started
+   * announcement is a quiet centred line. Talk between the clone and its original stays a quiet row. Without this prop (the
+   * parent agent's chat) a clone update stays the dashed side row.
+   */
   clone?: { original: string; originalLabel: string }
   /** The Stop button while the agent works: what it does, and (for a clone, which is not the agent) whether it is working. Default: stop the agent (Esc in its pane); none on a clone. */
   interrupt?: { run: () => Promise<{ ok: boolean; state: string; detail?: string }>; working?: boolean }
@@ -1124,6 +1129,32 @@ function ScheduleRow({ bot, items }: { bot: string; items: readonly ChannelItem[
   )
 }
 
+type CloneMarkedLine = ChatLine & { cloneSystem?: true }
+
+/** Display lines for a clone's own chat. Stored lines are not changed. */
+function cloneViewLines(lines: readonly ChatLine[]): CloneMarkedLine[] {
+  return placeCloneLines(lines).map(p => ({
+    ...p.source,
+    id: p.id,
+    direction: p.direction,
+    text: p.text,
+    ...(p.side ? { side: p.side } : { side: undefined, ask: undefined }),
+    ...(p.system ? { cloneSystem: true as const } : {}),
+  }))
+}
+
+/** The "Clone started" announcement: a small centred line, not a bubble, neither the clone speaking nor the owner. */
+function StartedRow({ text, ts, id }: { text: string; ts: string; id: string }) {
+  return (
+    <div className="chat-event chat-schedule" role="note" data-testid="clone-started-note" data-line-id={id}>
+      <div className="chat-event-line flex min-w-0 items-baseline gap-2 px-1 py-0.5 text-[12.5px] text-muted-foreground">
+        <span className="min-w-0 whitespace-normal break-words">{text}</span>
+        <span className="chat-event-time">{timeOf(ts)}</span>
+      </div>
+    </div>
+  )
+}
+
 /** A tap on the bot's canvas, as the person's slim row ("Tapped: Confirm the dentist"): the bot's own message stays as it was sent. */
 function TapRow({ text, ts, source = 'Canvas', whole = false }: { text: string; ts: string; source?: string; /** Show every word, on as many lines as it takes. */ whole?: boolean }) {
   return (
@@ -1225,7 +1256,9 @@ function ChatThreadBody({
     ? [...effectiveLines, ...pending.map(p => pendingLine(p, effectiveLines[effectiveLines.length - 1]?.ts) as ChatLine)]
     : effectiveLines
   const pendingOf = (id: string) => pending.find(p => p.cid === id)
-  const rows = buildTimeline(shown, others ?? [], { filter, showSchedules })
+  // The clone's own chat re-places lines (owner task on the right, its speech on the left). The parent agent's chat is `shown` as stored.
+  const timelineLines = clone ? cloneViewLines(shown) : shown
+  const rows = buildTimeline(timelineLines, others ?? [], { filter, showSchedules })
   // A permission prompt that ended is a line in the conversation, in time order (permission-outcomes.ts).
   useSyncExternalStore(outcomeStore.subscribe, outcomeStore.version, outcomeStore.version)
   // A tap row names the Button tapped, from the canvas as it is now: redrawn when the canvas changes.
@@ -1646,6 +1679,8 @@ function ChatThreadBody({
           if (r.kind === 'event') return <EventRow key={r.key} bot={bot} item={r.item} you={youLabel} />
           if (r.item) return <TelegramBubble key={r.key} bot={bot} item={r.item} youLabel={youLabel} botLabel={botLabel} onOpen={setViewing} onBroken={markBroken} onLoad={onImgLoad} />
           const l = r.line!
+          const marked = l as CloneMarkedLine
+          if (marked.cloneSystem) return <StartedRow key={r.key} text={lineText(l)} ts={l.ts} id={l.id} />
           if (l.side) return <CloneSideRow key={r.key} original={clone?.original ?? bot} clone={clone ? botLabel : undefined} side={l.side} ask={l.ask === true} text={lineText(l)} time={timeOf(l.ts)} />
           const decision = l.direction === 'out' ? parseDecision(l.decision) : null
           if (decision) {
