@@ -157,7 +157,8 @@ export function summarizeUserAgent(ua: string | null | undefined): string {
     : /\bCriOS\/|\bChrome\//.test(s) ? 'Chrome'
     : /\bSafari\//.test(s) && /\bVersion\//.test(s) ? 'Safari'
     : /\bcurl\//i.test(s) ? 'curl'
-    : 'a browser'
+    : /^Mozilla\//.test(s) ? 'a browser'
+    : 'a program'
   const os =
     /\bCrOS\b/.test(s) ? 'ChromeOS'
     : /\bAndroid\b/.test(s) ? 'Android'

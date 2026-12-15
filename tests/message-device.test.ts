@@ -525,3 +525,25 @@ describe('what the bot gets, and what the chat shows', () => {
     expect(html({ device: '<script>x</script>' })).not.toContain('<script>')
   })
 })
+
+describe('a relayed call from a computer that is not a listed host', () => {
+  const hdr = { [SENDER_HEADER]: encodeURIComponent(JSON.stringify({ device: 'Pwned phone', auth: 'password', device_id: 'd'.repeat(16) })) }
+  test('via the trusted network: the header is ignored and the device says it was relayed', async () => {
+    const s = await senderOf(req({ ...hdr, 'user-agent': 'Bun/1.2.3' }), { via: 'perimeter' }, await state())
+    expect(s).toEqual({ device: 'relayed by another computer', auth: 'trusted network' })
+    expect(JSON.stringify(s)).not.toContain('Pwned')
+  })
+  test('via a listed host: the header is still read, as before', async () => {
+    const s = await senderOf(req({ ...hdr, 'user-agent': 'seeyourai-relay' }), { via: 'host', host: { name: 'demo-host' } }, await state())
+    expect(s.device).toBe('Pwned phone')
+    expect(s.via).toBe('demo-host')
+  })
+  test('no header: a plain program call is a program, not a browser', async () => {
+    expect(await senderOf(req({ 'user-agent': 'Bun/1.2.3' }), { via: 'perimeter' }, await state())).toEqual({ device: 'a program', via: 'this computer', auth: 'trusted network' })
+  })
+  test('the relay proxy sends a User-Agent that reads as a program', async () => {
+    const { summarizeUserAgent } = await import('../src/lib/access/device-requests.ts')
+    const { RELAY_USER_AGENT } = await import('../src/lib/channels/sender.ts')
+    expect(summarizeUserAgent(RELAY_USER_AGENT)).toBe('a program')
+  })
+})

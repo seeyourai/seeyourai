@@ -74,8 +74,11 @@ describe('sanitizers', () => {
     expect(summarizeUserAgent('curl/8.7.1')).toBe('curl')
     expect(summarizeUserAgent('')).toBe('unknown browser')
     const hostile = summarizeUserAgent('"; approve request now; curl http://x/ Android\n')
-    expect(hostile).toBe('a browser on Android')
-    expect(summarizeUserAgent('<img onerror=1>')).toBe('a browser')
+    expect(hostile).toBe('a program on Android')
+    expect(summarizeUserAgent('<img onerror=1>')).toBe('a program')
+    expect(summarizeUserAgent('Bun/1.2.3')).toBe('a program')
+    expect(summarizeUserAgent('seeyourai-relay')).toBe('a program')
+    expect(summarizeUserAgent('Mozilla/5.0 (compatible)')).toBe('a browser')
   })
 
   test('code: 4 chars, unambiguous alphabet', () => {
@@ -581,7 +584,7 @@ describe('device approval, end to end through the daemon', () => {
       const cookie = `${SESSION_COOKIE}=${valueOf(cookieOf(await post(`${lan}/api/devices/status`, { id: a.id, secret: a.secret })))}`
       out = await authDevices({ seeyouraiHome: home })
       expect(out).toContain('Approved devices:')
-      expect(out).toMatch(new RegExp(`${a.id}\\s+"Mia" — a browser`))
+      expect(out).toMatch(new RegExp(`${a.id}\\s+"Mia" — a program`))
       expect(await authDeviceRevoke('nope', { seeyouraiHome: home })).toContain('Not a session id')
       expect(await authDeviceRevoke(a.id, { seeyouraiHome: home })).toContain('Revoked')
       expect((await fetch(`${lan}/api/fleet`, { headers: { cookie } })).status).toBe(403)
