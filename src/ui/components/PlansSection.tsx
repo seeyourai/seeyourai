@@ -18,10 +18,38 @@ const BOX: ChartBox = { left: 28, right: 294, top: 8, bottom: 100 }
 const BARS_H = 28
 const day = (t: number): string => new Date(t).toLocaleDateString(undefined, { weekday: 'short' })
 
-/** The meter over the week on a fixed 0-100% scale, with day labels, the next reset marked, and a readout on hover or touch. */
-export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs, switches = [], hourly, hourlyMissing = [] }: { points: readonly MeterPoint[]; resetsAt?: string | null; burnPerDay?: number | null; windowMs?: number; switches?: readonly { at: string; computer: string }[]; hourly?: Hourly; hourlyMissing?: readonly string[] }) {
-  const [sel, setSel] = useState<MeterPoint | null>(null)
+/** The work-per-hour bars of one account, on the same week as its meter chart, with a readout on hover or touch. */
+export function HourlyBars({ points, resetsAt = null, windowMs, hourly, hourlyMissing = [] }: { points: readonly MeterPoint[]; resetsAt?: string | null; windowMs?: number; hourly?: Hourly; hourlyMissing?: readonly string[] }) {
   const [hour, setHour] = useState<number | null>(null)
+  if (points.length < 2) return null
+  const win = timeWindow(points, resetsAt, windowMs)
+  const bars = hourly ? hourBars(hourly, win, BOX, BARS_H - 2) : []
+  const pickHour = (e: React.PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    if (r.width === 0 || !hourly) return
+    const px = ((e.clientX - r.left) / r.width) * W
+    setHour(hourAt((px - BOX.left) / (BOX.right - BOX.left), hourly, win))
+  }
+  if (bars.length === 0 && hourlyMissing.length === 0) return null
+  return (
+      <div data-testid="plan-hourly">
+        {bars.length > 0 && hourly && (<>
+          <div className="mt-1 h-4 text-xs text-dim tabular-nums" aria-live="polite">{hour !== null ? hourReadout(hourly, hour) : 'Work per hour (equivalent API cost)'}</div>
+          <svg viewBox={`0 0 ${W} ${BARS_H}`} role="img" aria-label={hourlyLabel(hourly)} className="w-full touch-none select-none"
+            onPointerDown={pickHour} onPointerMove={pickHour} onPointerLeave={() => setHour(null)}>
+            {hour !== null && <rect x={xFor(hourly.from + hour * HOUR_MS, win, BOX)} width={Math.max(1, xFor(hourly.from + (hour + 1) * HOUR_MS, win, BOX) - xFor(hourly.from + hour * HOUR_MS, win, BOX))} y={0} height={BARS_H} fill="var(--border-strong)" opacity="0.35" />}
+            <line x1={BOX.left} x2={BOX.right} y1={BARS_H - 0.5} y2={BARS_H - 0.5} stroke="var(--border)" strokeWidth="1" />
+            {bars.map(b => <rect key={b.i} x={b.x} width={b.width} y={BARS_H - 1 - b.height} height={b.height} fill="currentColor" className="text-accent-from" opacity={hour === b.i ? 1 : 0.6} />)}
+          </svg>
+        </>)}
+        {hourlyMissing.length > 0 && <p className="m-0 text-xs text-dim" data-testid="plan-hourly-missing">The bars leave out {hourlyMissing.join(', ')}: its usage is not visible from here.</p>}
+      </div>
+  )
+}
+
+/** The meter over the week on a fixed 0-100% scale, with day labels, the next reset marked, and a readout on hover or touch. */
+export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs, switches = [], hourly, hourlyMissing = [], showHourly = true }: { points: readonly MeterPoint[]; resetsAt?: string | null; burnPerDay?: number | null; windowMs?: number; switches?: readonly { at: string; computer: string }[]; hourly?: Hourly; hourlyMissing?: readonly string[]; /** Draw the work-per-hour bars under the chart (the Usage page puts them behind its Details). */ showHourly?: boolean }) {
+  const [sel, setSel] = useState<MeterPoint | null>(null)
   if (points.length < 2) return <span className="text-xs text-dim">Not enough samples for a chart yet.</span>
   const win = timeWindow(points, resetsAt, windowMs)
   const proj = projection(points[points.length - 1]!, burnPerDay, win)
@@ -35,22 +63,13 @@ export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs
     if (r.width === 0) return
     const px = ((e.clientX - r.left) / r.width) * W
     const f = Math.max(0, Math.min(1, (px - BOX.left) / (BOX.right - BOX.left)))
-    setHour(null)
     setSel(nearest(points, win.t0 + f * (win.t1 - win.t0)))
-  }
-  const bars = hourly ? hourBars(hourly, win, BOX, BARS_H - 2) : []
-  const pickHour = (e: React.PointerEvent<SVGSVGElement>) => {
-    const r = e.currentTarget.getBoundingClientRect()
-    if (r.width === 0 || !hourly) return
-    const px = ((e.clientX - r.left) / r.width) * W
-    setSel(null)
-    setHour(hourAt((px - BOX.left) / (BOX.right - BOX.left), hourly, win))
   }
   const sx = sel ? x(Date.parse(sel.at)) : 0
   return (
     <div>
       <div className="h-4 text-xs text-dim tabular-nums" aria-live="polite">
-        {hour !== null && hourly ? hourReadout(hourly, hour) : sel ? `${new Date(sel.at).toLocaleString(undefined, { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${pct(Math.min(100, sel.pct))} used${hasPace ? ` · even pace ${pct(evenPace(Date.parse(sel.at), win))}` : ''}` : 'Touch the chart to read a point'}
+        {sel ? `${new Date(sel.at).toLocaleString(undefined, { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${pct(Math.min(100, sel.pct))} used${hasPace ? ` · even pace ${pct(evenPace(Date.parse(sel.at), win))}` : ''}` : 'Touch the chart to read a point'}
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={chartLabel(points, resetsAt)} className="w-full touch-none select-none"
         onPointerDown={pick} onPointerMove={pick} onPointerLeave={() => setSel(null)}>
@@ -85,25 +104,12 @@ export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs
           <circle cx={sx} cy={y(sel.pct)} r="3" fill="currentColor" className="text-accent-from" />
         </g>)}
       </svg>
-      {(bars.length > 0 || hourlyMissing.length > 0) && (
-        <div data-testid="plan-hourly">
-          {bars.length > 0 && hourly && (<>
-            <div className="mt-1 text-xs text-dim">Work per hour (equivalent API cost)</div>
-            <svg viewBox={`0 0 ${W} ${BARS_H}`} role="img" aria-label={hourlyLabel(hourly)} className="w-full touch-none select-none"
-              onPointerDown={pickHour} onPointerMove={pickHour} onPointerLeave={() => setHour(null)}>
-              {hour !== null && <rect x={xFor(hourly.from + hour * HOUR_MS, win, BOX)} width={Math.max(1, xFor(hourly.from + (hour + 1) * HOUR_MS, win, BOX) - xFor(hourly.from + hour * HOUR_MS, win, BOX))} y={0} height={BARS_H} fill="var(--border-strong)" opacity="0.35" />}
-              <line x1={BOX.left} x2={BOX.right} y1={BARS_H - 0.5} y2={BARS_H - 0.5} stroke="var(--border)" strokeWidth="1" />
-              {bars.map(b => <rect key={b.i} x={b.x} width={b.width} y={BARS_H - 1 - b.height} height={b.height} fill="currentColor" className="text-accent-from" opacity={hour === b.i ? 1 : 0.6} />)}
-            </svg>
-          </>)}
-          {hourlyMissing.length > 0 && <p className="m-0 text-xs text-dim" data-testid="plan-hourly-missing">The bars leave out {hourlyMissing.join(', ')}: its usage is not visible from here.</p>}
-        </div>
-      )}
+      {showHourly && <HourlyBars points={points} resetsAt={resetsAt} windowMs={windowMs} hourly={hourly} hourlyMissing={hourlyMissing} />}
     </div>
   )
 }
 
-function PlanCard({ a }: { a: PlanMeterAccount }) {
+function PlanCard({ a, showHourly }: { a: PlanMeterAccount; showHourly: boolean }) {
   const c = a.calibration
   return (
     <Card><CardContent data-testid="plan-card">
@@ -117,7 +123,7 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
         <dt className="text-dim">At the reset</dt>
         <dd className="m-0 tabular-nums">{a.projectedAtReset === null ? <span className="text-dim">unknown</span> : <>≈ {pct(a.projectedAtReset)} <span className="text-dim">(estimate{a.projectedAtReset > 100 ? ', over the cap' : ''})</span></>}</dd>
       </dl>
-      <div className="mt-2"><Sparkline points={a.spark} resetsAt={a.resetsAt} burnPerDay={a.burnPerDay} switches={a.switches} hourly={a.hourly} hourlyMissing={a.hourlyMissing} /></div>
+      <div className="mt-2"><Sparkline points={a.spark} resetsAt={a.resetsAt} burnPerDay={a.burnPerDay} switches={a.switches} hourly={a.hourly} hourlyMissing={a.hourlyMissing} showHourly={showHourly} /></div>
       {/* The maths behind the estimate, folded: burn rate, pace, and what 1% is worth. */}
       <details className="group/plan mt-1" data-testid="plan-details">
         <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-xs select-none [&::-webkit-details-marker]:hidden">
@@ -154,12 +160,33 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
   )
 }
 
-export function PlansSection({ accounts }: { accounts: readonly PlanMeterAccount[] }) {
+/** The line under the plans: dollars and the meter are different measures. Behind the Usage page's Details. */
+export function PlansNote() {
+  return <p className="m-0 text-xs text-dim">Dollars and the meter do not map one to one. These numbers are estimates from this computer&rsquo;s own samples and usage.</p>
+}
+
+export function PlansSection({ accounts, showHourly = true, showNote = true }: { accounts: readonly PlanMeterAccount[]; /** The work-per-hour bars under each chart. */ showHourly?: boolean; showNote?: boolean }) {
   if (accounts.length === 0) return <p className="m-0 text-xs text-dim">No plan meter samples yet. The tick records one about once a minute while Claude is signed in.</p>
   return (
     <>
-      <div className="grid cols2">{accounts.map(a => <PlanCard key={a.account} a={a} />)}</div>
-      <p className="mt-2 mb-0 text-xs text-dim">Dollars and the meter do not map one to one. These numbers are estimates from this computer&rsquo;s own samples and usage.</p>
+      <div className="grid cols2">{accounts.map(a => <PlanCard key={a.account} a={a} showHourly={showHourly} />)}</div>
+      {showNote && <div className="mt-2"><PlansNote /></div>}
     </>
+  )
+}
+
+/** Each account's work-per-hour bars, one block per account that has any; nothing when none does. Behind the Usage page's Details. */
+export function PlansHourly({ accounts }: { accounts: readonly PlanMeterAccount[] }) {
+  const shown = accounts.filter(a => a.spark.length >= 2 && (a.hourly || (a.hourlyMissing ?? []).length > 0))
+  if (shown.length === 0) return null
+  return (
+    <div className="grid cols2">
+      {shown.map(a => (
+        <Card key={a.account}><CardContent>
+          <div className="text-xs font-medium">{a.account}</div>
+          <HourlyBars points={a.spark} resetsAt={a.resetsAt} hourly={a.hourly} hourlyMissing={a.hourlyMissing} />
+        </CardContent></Card>
+      ))}
+    </div>
   )
 }

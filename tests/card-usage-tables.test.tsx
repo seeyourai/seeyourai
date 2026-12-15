@@ -5,7 +5,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { CardUsagePlace, CardUsageReport } from '../src/ui/api.ts'
 import { jobUsageReport } from '../src/lib/jobs/job-usage.ts'
-import { accountFor, CardUsageTables, JobUsageTables, WhereTables, weekShare } from '../src/ui/components/CardUsageTables.tsx'
+import { accountFor, CardUsageTables, JobUsageTables, SessionTables, WhereTables, weekShare } from '../src/ui/components/CardUsageTables.tsx'
 
 const tok = { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 }
 const report = (over: Partial<CardUsageReport>): CardUsageReport => ({ since: null, by: 'label', unattributed: { costUsd: 0, byAgent: {} }, groups: [], outliers: [], ...over })
@@ -76,5 +76,14 @@ describe('JobUsageTables', () => {
   })
   test('says so when nothing was reported', () => {
     expect(jobHtml(jobUsageReport([], { now: NOW }))).toContain('No job or clone has reported usage')
+  })
+
+  test('a session block shows the agent and where it ran, with the session id only in the tooltip', () => {
+    const s = { id: 'abc12345-demo', agent: 'helperbot', label: 'abc12345-demo · main on demo-host', costUsd: 1.5, approxUsd: false, totalTokens: 10, started: '2026-12-01T00:00:00Z', lastActive: '2026-12-02T00:00:00Z', costPerDayUsd: 1, subagentUsd: 0, offCardUsd: 0, cards: [] }
+    const html = renderToStaticMarkup(createElement(SessionTables, { report: report({ sessions: [s] }) }))
+    expect(html).toContain('helperbot')
+    expect(html).toContain('main on demo-host')
+    expect(html).toContain('title="Session abc12345-demo"')
+    expect(html.replace(/title="[^"]*"/g, '')).not.toContain('abc12345-demo')
   })
 })

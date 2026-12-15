@@ -64,8 +64,8 @@ export function WindowTables({ report }: { report: WindowReport }) {
         <div className="mb-2 text-xs text-faint">By agent, session, clone and job</div>
         <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs">
           {r.byWhere.slice(0, 15).map(w => (
-            <li key={`${w.agent}${w.kind}${w.id}`} className="flex items-baseline gap-x-2">
-              <span className="tabular-nums">{w.agent}</span><span className="text-dim">{w.kind} {w.id.slice(0, 8)} on {w.host || 'an unrecorded computer'}</span>
+            <li key={`${w.agent}${w.kind}${w.id}`} className="flex items-baseline gap-x-2" title={`${w.kind} ${w.id}`}>
+              <span className="tabular-nums">{w.agent}</span><span className="text-dim">{w.kind} on {w.host || 'an unrecorded computer'}</span>
               <span className="ml-auto tabular-nums">{w.approxUsd > 0 ? '≈ ' : ''}{money(w.usd)}<Pct n={w.pct} /></span>
             </li>
           ))}
