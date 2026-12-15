@@ -109,6 +109,11 @@ export async function sendEnter(target: Target): Promise<boolean> {
   return (await execCapture(['tmux', 'send-keys', '-t', exactPane(target), 'Enter'])).code === 0
 }
 
+// Escape alone: Claude Code stops the turn it is on (the owner's Interrupt).
+export async function sendEscape(session: string): Promise<boolean> {
+  return (await execCapture(['tmux', 'send-keys', '-t', exactPane(session), 'Escape'])).code === 0
+}
+
 // One named key (no Enter), e.g. to move a dialog's cursor.
 export async function sendKey(session: string, key: 'Up' | 'Down' | 'Enter'): Promise<void> {
   await execCapture(['tmux', 'send-keys', '-t', exactPane(session), key])

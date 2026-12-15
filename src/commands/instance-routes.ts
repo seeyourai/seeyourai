@@ -3,12 +3,15 @@
 //   GET  /api/instances?agent=NAME&recent=1   up to ten ended instances, newest end first
 //   POST /api/instances {agent, task, on?, tier?}  start one: on a worker (`seeyourai instance start --on`), or on this computer when `on` is left out (the dashboard's Start a copy, with an optional tier): the owner's signed-in session only (an agent: its own copy, on a worker)
 //   GET  /api/instances/<id>/terminal        a running local clone's pane as text, read only: the owner's signed-in session only
+//   POST /api/instances/<id>/interrupt       stop its current turn now (Esc), only while it works: the owner's signed-in session only
 //   POST /api/instances/<id>/end             stop one: the owner's signed-in session only
 //   POST /api/instances/<id>/continue       an ENDED clone's Continue: a new clone on the same computer seeded with its chat, card, kind and repo (not its session, which is gone): who may start a clone
 //   POST /api/instances/<id>/restart         end a clone and start a new one with its task and card, forked from its session: the owner's signed-in session only
 // The list is read-only for any admitted caller of the dashboard; ending is a shell-level action
 // (it stops a process), so it is the owner's hand and no one else's.
 
+import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import { interruptClone } from './interrupt.ts'
 import { lastChat } from './chat.ts'
 import { cloneTitle } from '../lib/jobs/instance-title.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
@@ -107,6 +110,18 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
       return no(r.error, r.status, inst?.remote ? { reason: 'remote', computer: inst.remote.worker } : {})
     }
     return Response.json({ id, text: r.text }, nostore)
+  }
+  const stop = /^\/api\/instances\/([^/]+)\/interrupt$/.exec(p)
+  if (stop) {
+    // Esc in the clone's pane, only while it works: the owner's signed-in session only.
+    if (req.method !== 'POST') return no('POST only', 405)
+    const refused = requireOwnerSession(ctx)
+    if (refused) return refused
+    const id = decodeURIComponent(stop[1]!)
+    if (!INSTANCE_ID_RE.test(id)) return no('no such instance', 404)
+    const r = await interruptClone(o.home ?? defaultHarnessHome(), o.instances, id)
+    if ('status' in r) return no(r.detail, r.status)
+    return Response.json({ ok: r.ok, state: r.state, detail: r.detail }, nostore)
   }
   const m = /^\/api\/instances\/([^/]+)\/(end|say|restart|continue)$/.exec(p)
   if (!m) return no('not found', 404)

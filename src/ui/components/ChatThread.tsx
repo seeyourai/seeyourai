@@ -180,6 +180,8 @@ export interface ChatThreadProps {
   botLabel?: string
   /** A clone's thread: its messages carry a clone badge on the agent's picture, in a tinted bubble with a clone pill; the original's (answers, steers) and its own notes are quiet rows, never bubbles. */
   clone?: { original: string; originalLabel: string }
+  /** The Stop button while the agent works: what it does, and (for a clone, which is not the agent) whether it is working. Default: stop the agent (Esc in its pane); none on a clone. */
+  interrupt?: { run: () => Promise<{ ok: boolean; state: string; detail?: string }>; working?: boolean }
   /** Called with the new line's id (and the text sent) after a successful send/attach. */
   onSent?: (id: string, text: string) => void
   /** How text and files are sent (default: straight to the chat API). The talk pages pass their talk SDK's. */
@@ -293,6 +295,8 @@ export interface ChatComposerProps {
   /** Hand the send to the thread, which draws the message at once and keeps it when the send fails. Without it the composer waits for the send itself and shows an error under the box. */
   outbox?: Outbox
   className?: string
+  /** Set while the agent works: the Stop button (nothing typed). */
+  stop?: () => void
 }
 
 /** What a thread does with a send the composer hands it. `run` sends it, and may be run again (Retry). */
@@ -318,9 +322,19 @@ const QUOTE = 'mb-1.5 h-auto min-h-11 w-full flex-col items-start justify-start 
 const REACT_BTN = 'size-7 min-h-0 rounded-full text-base leading-none text-faint hover:bg-raised hover:text-foreground'
 const EVENT_LINE = 'h-auto min-h-0 w-full max-desk:min-h-0 pointer-coarse:min-h-0 items-baseline justify-start gap-2 rounded-md px-1 py-0.5 text-left text-[12.5px] font-normal text-muted-foreground hover:bg-raised hover:text-muted-foreground'
 
-export function ChatComposerAction({ text, staged, mic, busy }: {
+export function ChatComposerAction({ text, staged, mic, busy, stop }: {
   text: string; staged: number; mic?: ReactNode; busy: boolean
+  /** The agent is working: with nothing typed, Stop (a square) takes the place of the mic and Send. */
+  stop?: () => void
 }) {
+  if (stop && !text.trim() && !staged) {
+    return (
+      <Button type="button" size="icon-lg" variant="outline" className={`chat-stop ${ROUND}`} aria-label="Stop" title="Stop: interrupt its turn now" data-testid="chat-stop"
+        onMouseDown={e => e.preventDefault()} onClick={stop}>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2.5" /></svg>
+      </Button>
+    )
+  }
   if (composerButton({ text, staged, mic: !!mic }) === 'mic') return mic
   return (
     <Button type="submit" size="icon-lg" className={`chat-send ${ROUND}`} disabled={busy || (!text.trim() && !staged)} aria-label="Send" title="Send"
@@ -332,7 +346,7 @@ export function ChatComposerAction({ text, staged, mic, busy }: {
 }
 
 export function ChatComposer({
-  bot, thread, composer = false, attach = false, noFiles, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, editing, onSaveEdit, onCancelEdit, focusKey,
+  bot, thread, composer = false, attach = false, noFiles, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, editing, onSaveEdit, onCancelEdit, focusKey, stop,
 }: ChatComposerProps) {
   const caps = useChatCaps()
   const sendText = (text: string) => (sender ? sender.text(text, replyTo) : api.chatSend(bot, thread, text, replyTo))
@@ -690,7 +704,7 @@ export function ChatComposer({
               onKeyUp={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
               onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />)}
         {(composer || mic || (attach && staged.length > 0)) && (
-          <ChatComposerAction text={draft} staged={attach && !editing ? staged.length : 0} mic={editing || busy ? undefined : mic} busy={busy} />
+          <ChatComposerAction text={draft} staged={attach && !editing ? staged.length : 0} mic={editing || busy ? undefined : mic} busy={busy} {...(stop && !editing ? { stop } : {})} />
         )}
       </form>
       {attach && stagedViewIndex >= 0 && createPortal(
@@ -1155,7 +1169,7 @@ export function ChatThread({ caps, fixedStatus, ...props }: ChatThreadProps) {
 
 function ChatThreadBody({
   bot, thread, lines, live, composer = false, attach = false, noFiles, readOnly = false,
-  formatText, youLabel = 'you', botLabel: givenLabel, clone, onSent, sender, composerMic, composerNote, tail, tailShown = false, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
+  formatText, youLabel = 'you', botLabel: givenLabel, clone, interrupt, onSent, sender, composerMic, composerNote, tail, tailShown = false, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
 }: Omit<ChatThreadProps, 'caps' | 'fixedStatus'>) {
   const caps = useChatCaps()
@@ -1422,6 +1436,22 @@ function ChatThreadBody({
     return () => { if (tick) clearInterval(tick); if (ask) clearInterval(ask) }
   }, [waitKey, want.tick, want.ask])
   const working = showsWorking({ awaiting: wait, working: botWork.working, sawWorking: sawNow, now: Date.now() })
+  // Stop: Esc in the pane, now, not a "stop" message it reads after its turn. The agent's own chat, or a clone's when its page gives one.
+  // An agent on another computer (`bot@host`) is not interrupted through this one: no button.
+  const stopRun = interrupt?.run ?? (clone || bot.includes('@') ? undefined : () => api.interruptBot(bot))
+  const stopWorking = interrupt?.working ?? botWork.working === true
+  const [stopNote, setStopNote] = useState<{ text: string; error?: boolean } | null>(null)
+  // One press at a time; after it the button waits for the note to fade (the working poll catches up meanwhile).
+  const stopping = useRef(false)
+  const doStop = () => {
+    if (!stopRun || stopping.current) return
+    stopping.current = true
+    stopRun().then(
+      r => setStopNote(r.ok ? { text: 'Interrupted' } : { text: r.state === 'not working' ? 'Not working' : r.state === 'not supported' ? 'Stop works for Claude Code only' : (r.detail ?? r.state), error: r.state !== 'not working' }),
+      e => setStopNote({ text: e instanceof Error ? e.message : String(e), error: true }),
+    ).finally(() => { stopping.current = false; botWork.ask() })
+  }
+  useEffect(() => { if (stopNote && !stopNote.error) { const t = setTimeout(() => setStopNote(null), 8000); return () => clearTimeout(t) } }, [stopNote])
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   // Stay pinned to the bottom unless the reader has scrolled up.
@@ -1705,8 +1735,10 @@ function ChatThreadBody({
           </Button>
         </div>
       )}
+      {!readOnly && stopNote && <div className="chat-note-slot"><p className={`m-0 px-1 text-xs ${stopNote.error ? 'text-destructive' : 'text-muted-foreground'}`} role="status" data-testid="chat-interrupted">{stopNote.text}</p></div>}
       <ChatComposer
         bot={bot}
+        {...(stopRun && stopWorking && !readOnly && !(stopNote && !stopNote.error) ? { stop: doStop } : {})}
         replyTo={replies && !readOnly && !editing ? replyingTo?.id : undefined}
         editing={!readOnly ? editing : null}
         onSaveEdit={saveEdit}

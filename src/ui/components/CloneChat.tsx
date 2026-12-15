@@ -152,6 +152,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         composerNote={waiting ? <WaitingOnOriginal text={waiting} /> : live && composerState !== 'ended' ? <p className="m-0 px-1 text-xs text-muted-foreground" data-testid="clone-live">{live}</p> : undefined}
         youLabel="you"
         botLabel={cloneSpeaker({ agent: bot, id })}
+        {...(composerState === 'show' && owner && !clone?.on ? { interrupt: { run: () => api.interruptInstance(id), working: clone?.working === true } } : {})}
         {...(composerState === 'show' ? { clone: { original: bot, originalLabel: bot } } : {})}
         fit
         emptyText={composerState === 'show' ? 'Nothing from this clone yet. Say hello.' : 'No saved messages from this clone.'}

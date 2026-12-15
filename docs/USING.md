@@ -952,6 +952,12 @@ out from the request and a message body cannot set. For an agent on another comp
   while one of its prompts waits for you, and "helperbot is offline" when it is not running. Idle, it shows nothing.
   It follows the same "working" word the agent list shows, which the dashboard reads about every 15 seconds, so for the
   first 20 seconds after you send, the row shows even if that word has not caught up yet.
+- **Stop it now.** While the agent works and the message box is empty, a square **Stop** button takes the place of the
+  mic or Send. It presses Esc in the agent's session, the same as pressing Esc in Claude Code, so the turn stops now
+  instead of a "stop" message that the agent reads after its turn. The chat says "Interrupted" under the thread. If the
+  agent is not on a turn it does nothing and says "Not working". A clone's chat has the same button. It is for the
+  owner's signed-in session, works for Claude Code only (another tool answers "not supported"), and is written to the
+  agent's log, so it shows in Activity. From a shell: `seeyourai agent interrupt <agent|clone-id>`.
 - Not here yet: replies appearing piece by piece, editing a sent message.
 
 ![Ticks on your messages and the agent working](media/chat-ticks-working-phone.webp)

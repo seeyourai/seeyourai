@@ -63,6 +63,7 @@ import { isRunnerChoice, jobLimits, RUNNER_CHOICES } from '../lib/jobs/job-runne
 import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { NOTE_EVERY_MS } from '../lib/jobs/job-card.ts'
+import { interruptAgent, type InterruptResult } from '../lib/bot/interrupt.ts'
 import { paneTypable } from '../lib/bot/pane-free.ts'
 import { paneActivity, readEventsTail, remoteActivity, type CloneActivity, type EventsTail } from '../lib/jobs/clone-activity.ts'
 import { cloneTurn, limitState } from '../lib/jobs/clone-limit.ts'
@@ -89,6 +90,8 @@ export interface InstanceTmux {
   capture?(session: string): Promise<string | null>
   /** The pane's text with some scrollback, for the dashboard's read-only terminal view; null = it cannot be read. Read only: nothing is sent to the pane. */
   pane?(session: string): Promise<string | null>
+  /** Press Escape in the pane (the owner's Interrupt). Missing = interrupting is not possible. */
+  escape?(session: string): Promise<boolean>
 }
 
 export const realInstanceTmux: InstanceTmux = {
@@ -100,6 +103,7 @@ export const realInstanceTmux: InstanceTmux = {
   free: async (s, tool) => paneTypable(await realTmux.capturePane(s, { escapes: true }), { claudeCode: (tool ?? 'claude') === 'claude' }) === 'free',
   capture: s => realTmux.capturePane(s),
   pane: s => realTmux.capturePane(s, { scrollbackLines: 300 }),
+  escape: s => realTmux.sendEscape(s),
 }
 
 /** What an instance on a worker computer needs of the job service: its job is the carrier (sandbox, package, tools, events, change queue). */
@@ -168,6 +172,8 @@ export interface InstanceService {
   pane(id: string): Promise<{ ok: true; text: string; session: string } | { ok: false; status: number; error: string }>
   /** A running clone's liveness for the owner's dashboard: working, waiting for an answer, last activity. Cached ~3 s per clone; never reads an ended clone. Fields it cannot know are absent. */
   activity(i: Instance): Promise<CloneActivity>
+  /** Stop a running local clone's current turn right now (Escape), only while it is working. `ok: false` carries the state (`not working`, `not supported`, `not running`, …); `status` 404 = no such clone. */
+  interrupt(id: string): Promise<(InterruptResult & { agent: string }) | { ok: false; state: 'unknown'; detail: string; status: number }>
   /** The version of this program now (what a clone's `startedOn` is compared with). */
   version(): string
   /** End a clone and start a new one with the same task, title and card, forked from its Claude session when that is known. */
@@ -1197,6 +1203,20 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       const text = await tmux.pane(i.session)
       if (text === null) return { ok: false, status: 502, error: 'its terminal could not be read' }
       return { ok: true, text, session: i.session }
+    },
+    interrupt: async id => {
+      const i = await read(id)
+      if (!i) return { ok: false, state: 'unknown', detail: 'no such clone', status: 404 }
+      if (i.state !== 'running') return { ok: false, state: 'unknown', detail: 'this clone has ended', status: 409 }
+      if (i.remote) return { ok: false, state: 'unknown', detail: `This clone runs on ${i.remote.worker}; interrupt it there.`, status: 409 }
+      const r = await interruptAgent({
+        session: i.session,
+        claudeCode: (i.tool ?? 'claude') === 'claude',
+        has: s => tmux.has(s),
+        capture: async s => (tmux.capture ? tmux.capture(s) : null),
+        escape: async s => (tmux.escape ? tmux.escape(s) : false),
+      })
+      return { ...r, agent: i.agent }
     },
     end,
     say: async (id, from, text, files) => {

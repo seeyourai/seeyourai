@@ -10,6 +10,7 @@ import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { createInstanceService } from '../commands/instances.ts'
 import { type BotContext } from '../lib/bot/config.ts'
 import { attachOrStart } from '../commands/bot.ts'
+import { interruptBot, interruptClone } from '../commands/interrupt.ts'
 import { attachBot, inspectPrompt, sendPromptChoice, NotRunningError, NoPromptError } from '../commands/attach.ts'
 import { launchService } from '../commands/launch.ts'
 import { listBots } from '../commands/bots.ts'
@@ -195,5 +196,21 @@ async function cmdLogs(args: string[]): Promise<void> {
   process.exit(code)
 }
 
-export const botSessionCommands: Command[] = [runBot, launch, attach, peek, answer, logs]
+const interrupt: Command = {
+  name: 'interrupt',
+  botVerb: true,
+  help: ["  seeyourai agent interrupt <agent|clone-id>  stop its current turn right now (Esc), only while it is working"],
+  run: cmdInterrupt,
+}
+
+async function cmdInterrupt(args: string[]): Promise<void> {
+  const name = args[0] ?? die('usage: seeyourai agent interrupt <agent|clone-id>')
+  const r = INSTANCE_ID_RE.test(name)
+    ? await interruptClone(SEEYOURAI_HOME, createInstanceService({ home: SEEYOURAI_HOME }), name)
+    : await interruptBot(SEEYOURAI_HOME, name)
+  process.stdout.write(r.ok ? `✓ ${name}: ${r.detail}\n` : `${name}: ${r.state}${r.detail ? ` (${r.detail})` : ''}\n`)
+  if (!r.ok && (r.state === 'unknown' || r.state === 'unreadable')) process.exitCode = 1
+}
+
+export const botSessionCommands: Command[] = [runBot, launch, attach, peek, answer, logs, interrupt]
 

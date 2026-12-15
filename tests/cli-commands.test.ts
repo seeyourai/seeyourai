@@ -35,7 +35,7 @@ describe('the command table', () => {
     expect(BOT_VERBS).toEqual([
       'list', 'new', 'add', 'remove',
       'start', 'wake', 'sleep', 'stop', 'disable', 'enable', 'service', 'restart', 'run', 'launch',
-      'attach', 'peek', 'answer', 'logs',
+      'attach', 'peek', 'answer', 'interrupt', 'logs',
       'status', 'brain-check', 'info', 'config', 'rename', 'rename-id', 'lead',
       'provider', 'permissions', 'billing', 'access', 'alias',
     ])
