@@ -69,6 +69,9 @@ export function BuzzPanel({ isOwner = true }: { isOwner?: boolean }) {
             </div>
             <Badge variant={st.listener ? 'ok' : 'outline'} data-testid="buzz-listener">{st.listener ? 'Plugin connected' : 'Plugin not connected'}</Badge>
           </div>
+          {st.listener && !all && !st.agents.some(a => a.wanted) && (
+            <div className="small mt-3" data-testid="buzz-which">Buzz is connected. Which agents should it reach?</div>
+          )}
           <div className="row mt-3 gap-2 flex-wrap">
             <span className="tiny faint">Agents Buzz may reach</span>
             <Button size="sm" variant={all ? 'outline' : 'default'} aria-pressed={!all} disabled={locked} data-testid="buzz-pick"
@@ -77,7 +80,13 @@ export function BuzzPanel({ isOwner = true }: { isOwner?: boolean }) {
               onClick={() => void change({ mode: 'all' })}>All agents</Button>
           </div>
           {all && <div className="tiny faint mt-2">Includes agents you make later. Choose Pick agents to switch one off.</div>}
-          {!isOwner && <div className="tiny faint mt-2">Only the owner can change this.</div>}
+          {!isOwner && (
+            <div className="row mt-2 gap-2 flex-wrap" data-testid="buzz-sign-in-note">
+              <span className="tiny faint">These switches are locked because this browser is not signed in as the owner. Sign in again to change this.</span>
+              <Button size="sm" variant="outline" data-testid="buzz-sign-in"
+                onClick={() => location.assign(`/login?next=${encodeURIComponent(location.pathname + location.search)}`)}>Sign in again</Button>
+            </div>
+          )}
           {st.agents.length === 0 ? (
             <div className="mt-3"><Empty>No agents on this computer yet.</Empty></div>
           ) : (

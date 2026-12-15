@@ -61,3 +61,27 @@ describe('seeyourai buzz', () => {
     expect((await cli(['buzz', 'wat'])).stderr).toContain("unknown subcommand 'wat'")
   })
 })
+
+describe('seeyourai buzz: mode', () => {
+  test('status says the mode first; a fresh computer is "no agents"', async () => {
+    expect((await cli(['buzz', 'status'])).stdout.split('\n')[0]).toBe('Buzz mode: no agents (none picked yet)')
+    await cli(['buzz', 'on', 'mybot'])
+    expect((await cli(['buzz', 'status'])).stdout.split('\n')[0]).toBe('Buzz mode: picked agents only')
+    await cli(['buzz', 'on', '--all'])
+    expect((await cli(['buzz', 'status'])).stdout.split('\n')[0]).toContain('Buzz mode: all agents')
+  })
+
+  test('off in all mode switches to pick mode, keeps every other agent on, and says so', async () => {
+    await cli(['buzz', 'on', '--all'])
+    const off = await cli(['buzz', 'off', 'mybot'])
+    expect(off.stdout).toContain('switching to picked agents')
+    expect(JSON.parse(await readFile(join(home(), 'buzz', 'config.json'), 'utf8'))).toEqual({ agents: ['helperbot'] })
+    expect((await cli(['buzz', 'status'])).stdout).toContain('Buzz mode: picked agents only')
+  })
+
+  test('a missing or unreadable setting is no agents, never all', async () => {
+    await mkdir(join(home(), 'buzz'), { recursive: true })
+    await writeFile(join(home(), 'buzz', 'config.json'), 'garbage')
+    expect((await cli(['buzz', 'status'])).stdout).toContain('Buzz may reach: none')
+  })
+})

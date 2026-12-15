@@ -28,7 +28,7 @@ import { loadAppTokens } from '../lib/access/app-tokens.ts'
 import { authDir } from '../lib/access/auth-store.ts'
 import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
 import { botsDirOf, readDeclared } from '../lib/bot/bot-roster.ts'
-import { BUZZ_APP, buzzTokenPath } from '../lib/buzz/config.ts'
+import { BUZZ_APP, buzzTokenPath, readBuzzConfig, wantsBuzz } from '../lib/buzz/config.ts'
 import { APP_API_BASE, appApiPortFromEnv } from './app-api.ts'
 
 /** SEEYOURAI_HOME, given by cmdBuzzBridge. */
@@ -64,10 +64,16 @@ export async function declaredAgents(botsDir: string): Promise<DeclaredAgent[]> 
   return out
 }
 
-/** The agents the `buzz` app token may reach, by name. */
+/**
+ * The agents Buzz may reach, by name: the `buzz` app token's agents that the owner's Buzz setting
+ * also allows. A token made by hand, or left by an older setup, with no setting beside it reaches
+ * nobody: only the owner's choice (dashboard, `seeyourai buzz on`) opens an agent to Buzz.
+ */
 async function reachable(): Promise<string[]> {
   const app = (await loadAppTokens(authDir(home()))).apps.find(a => a.name === BUZZ_APP)
-  return app ? [...app.bots] : []
+  if (!app) return []
+  const config = await readBuzzConfig(home())
+  return app.bots.filter(b => wantsBuzz(config, b))
 }
 
 /** The agent a Buzz agent talks to. */
