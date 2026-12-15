@@ -65,6 +65,41 @@ export function isGrantableScope(v: unknown): v is SessionScope {
 export const OWNER_SESSION_MS = 30 * 24 * 60 * 60 * 1000
 /** How old a PIN, password or passkey sign-in may be and still count as a fresh proof that it is the owner. */
 export const FRESH_PROOF_MS = 5 * 60 * 1000
+/**
+ * How old a localhost Owner sign-in, used at the computer itself, may be for the EVERYDAY owner routes below
+ * (EVERYDAY_OWNER_RULES) in the Locked profile. In Home there is no limit but the session's own. The dangerous
+ * routes (requireFreshProof) still ask for a sign-in under FRESH_PROOF_MS, in every profile.
+ */
+export const LOCAL_EVERYDAY_MS = 12 * 60 * 60 * 1000
+
+/**
+ * The everyday owner routes: what an Owner at this computer does all day (start and stop a clone here, read the
+ * settings pages and an agent's page). Reads, and the clone actions; never Terminal, the agent browser, MCP, an agent's
+ * secrets or launch command (GET config with reveal), or any change to who gets in. A localhost Owner session at the computer keeps its Owner level for these past FRESH_PROOF_MS
+ * (lib/access/gate stamps `everyday`, commands/route-kit isOwnerSession counts it). Nothing here grants Owner,
+ * Terminal, secrets, bypass, or changes who gets in: those keep the 5-minute rule. An ALLOWLIST: a route not
+ * named here is strict. A route here that can also do something dangerous checks for it itself
+ * (POST /api/instances with `on` or an API-key runner, a restart of a clone on a worker).
+ */
+export const EVERYDAY_OWNER_RULES: readonly { methods: readonly string[]; match: RegExp; label: string }[] = [
+  { methods: ['GET'], match: /^\/api\/access$/, label: 'the Access page (whether this browser is the owner)' },
+  { methods: ['GET'], match: /^\/api\/setup$/, label: 'Set up this computer' },
+  { methods: ['GET'], match: /^\/api\/(?:install-defaults|channels-check|own-responsibility|ai-setup|daemon-service)$/, label: 'settings pages, read' },
+  { methods: ['GET'], match: /^\/api\/bot-states$/, label: 'agent states, read' },
+  { methods: ['GET'], match: /^\/api\/bot\/[A-Za-z0-9._-]+\/(?:state|permission-mode|inheritance|helpers|context)$/, label: 'agent page and Settings, read' },
+  { methods: ['GET'], match: /^\/api\/bot-groups$/, label: 'how the sidebar groups agents, read' },
+  { methods: ['GET'], match: /^\/api\/bot\/[A-Za-z0-9._-]+\/permissions$/, label: 'permission prompts waiting on an agent, read (answering stays fresh-proof)' },
+  { methods: ['GET'], match: /^\/api\/(?:people|access\/hosts|brain-changes\/held)$/, label: 'who is let in and memory held for the owner, read' },
+  { methods: ['GET'], match: /^\/api\/instances$/, label: 'clones list' },
+  { methods: ['POST'], match: /^\/api\/instances$/, label: 'start a clone on this computer' },
+  { methods: ['POST'], match: /^\/api\/instances\/i-[a-f0-9]{8}\/(?:end|say|interrupt|restart)$/, label: 'stop, steer or restart a clone' },
+]
+
+/** Is this one of the everyday owner routes (EVERYDAY_OWNER_RULES)? */
+export function isEverydayOwnerRoute(method: string, pathname: string): boolean {
+  const m = method.toUpperCase()
+  return EVERYDAY_OWNER_RULES.some(r => r.methods.includes(m) && r.match.test(pathname))
+}
 
 /**
  * A session's level. MIGRATION: a stored session with no scope is a browser that signed in with the

@@ -49,8 +49,9 @@ const reason = async (g: GateResult) => ('response' in g ? ((await g.response.cl
 describe('Locked: a localhost sign-in over 5 minutes old, at the computer itself', () => {
   test('keeps No Terminal: the pages and actions the trimmed menu hid all answer', async () => {
     const t = await setUp()
-    const access = await t.local('GET', '/api/access')
-    expect(admitted(access) && access.scope).toBe(STALE_LOCAL_SCOPE)
+    // (GET /api/access is an everyday owner route, tests/everyday-owner.test.ts: it is read here with another page's read.)
+    const devices = await t.local('GET', '/api/devices')
+    expect(admitted(devices) && devices.scope).toBe(STALE_LOCAL_SCOPE)
     for (const [m, p] of [['GET', '/api/devices'], ['GET', '/api/setup/checks'], ['POST', '/api/new-bot'], ['POST', '/api/schedules/change'], ['POST', '/api/bot/helperbot/restart'], ['POST', '/api/harness/update']] as const) {
       expect(`${m} ${p} ${status(await t.local(m, p))}`).toBe(`${m} ${p} admitted`)
     }
@@ -158,14 +159,15 @@ describe('Home (sign-in off): a cookie never leaves the computer itself with les
     expect(admitted(g) && g.scope).toBeUndefined()
   })
 
-  test('let in as the network would, the browser still holds its session: /api/access offers Sign out', async () => {
+  test('/api/access (an everyday owner route): the Owner it signed in as, with Sign out; the owner\'s switches are not greyed', async () => {
     const t = await setUp({ profile: 'home' })
     const g = await t.local('GET', '/api/access')
     if (!admitted(g)) throw new Error('refused')
-    expect(g.via).toBe('perimeter')
+    expect(g.via).toBe('session')
     const a = accessSummary(await loadAuth(t.dir), { ...g, peerIp: '127.0.0.1' } as never, {})
     expect(a.session).toBe(true)
-    expect(a.scope).toBe('full')
+    expect(a.scope).toBe('owner')
+    expect(a.owner).toBe(true)
     expect(showSignOut(accessFrom(a))).toBe(true)
   })
 

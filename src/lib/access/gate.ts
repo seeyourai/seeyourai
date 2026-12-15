@@ -20,7 +20,7 @@
 // through a proxy here is judged by the address the proxy saw, never as this machine.
 
 import { accessProfile, digest, loadAuth, sessionRecord, signInMode, terminalOn, type AccessProfile, type AuthState } from './auth-store.ts'
-import { FRESH_PROOF_MS, scopeAllows, scopeDeniedResponse, sessionScope, type SessionScope } from './scope-policy.ts'
+import { classifyRoute, FRESH_PROOF_MS, isEverydayOwnerRoute, LOCAL_EVERYDAY_MS, scopeAllows, scopeDeniedResponse, sessionScope, type SessionScope } from './scope-policy.ts'
 import { ignoredWideningNote, looksLikeBrowser, peerAccessFor } from './access-profile.ts'
 import { clientAddress, isDirectLocal } from './caller.ts'
 import { isLoopback } from './request-guard.ts'
@@ -66,6 +66,12 @@ export type Admitted = {
   signInHave?: SignInHave
   /** The request is from the computer itself: direct loopback, this machine trusted (not a proxy's caller). The only place a first PIN is set with no sign-in. */
   atComputer?: true
+  /**
+   * A localhost Owner session at the computer, past the 5-minute proof but inside the everyday window (scope-policy
+   * LOCAL_EVERYDAY_MS; no limit in Home), on an everyday owner route (EVERYDAY_OWNER_RULES): it is the owner for this
+   * request (route-kit isOwnerSession). Never fresh proof: requireFreshProof still asks.
+   */
+  everyday?: true
 }
 export type GateResult = { response: Response } | Admitted
 
@@ -254,12 +260,19 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
         sayDaily(`risk ${risks.join('|')}`, `daemon: SIGN-IN OFF: nobody counts as this computer, so the agent's own brain-change and instance-mail calls are refused: ${risks.join(' ')} Remove that, or set sign-in up (seeyourai auth pin, then seeyourai auth require on).`)
       }
     }
-    const staleLocal = !o?.held && !!sessionRec?.local && !(now() - sessionRec.createdAt >= 0 && now() - sessionRec.createdAt < FRESH_PROOF_MS)
+    const age = sessionRec ? now() - sessionRec.createdAt : -1
+    const pastProof = !o?.held && !!sessionRec?.local && !(age >= 0 && age < FRESH_PROOF_MS)
     // A member's level is never lowered to nothing, raised, or relaxed by being at this computer: none of the rules below apply.
     const ownScope = member ? ('member' as const) : sessionRec ? sessionScope(sessionRec, now()) : undefined
+    // Everyday owner routes (starting a clone here, reading the settings pages) do not ask again every 5 minutes: at the
+    // computer itself, an Owner sign-in made here counts for LOCAL_EVERYDAY_MS in Locked, and as long as it lasts in Home
+    // (where a browser here is this machine anyway). Only for the routes scope-policy names; the rest keep the 5 minutes.
+    const everyday = pastProof && !member && atComputer && ownScope === 'owner' && sessionRec?.kind !== 'device'
+      && (profile === 'home' || (age >= 0 && age < LOCAL_EVERYDAY_MS)) && isEverydayOwnerRoute(req.method, url.pathname)
+    const staleLocal = pastProof && !everyday
     const scope: SessionScope | undefined = !ownScope ? undefined : member ? 'member' : !staleLocal ? ownScope : atComputer ? lowerOf(ownScope, STALE_LOCAL_SCOPE) : 'chat'
     const sessionKey = sessionRec ? await digest(token!) : undefined
-    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(member ? { person: member } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec?.method ? { sessionMethod: sessionRec.method } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}), ...(sessionRec?.local ? { local: true as const } : {}), ...(atComputer ? { atComputer: true as const } : {}) })
+    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(member ? { person: member } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec?.method ? { sessionMethod: sessionRec.method } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}), ...(sessionRec?.local ? { local: true as const } : {}), ...(atComputer ? { atComputer: true as const } : {}), ...(everyday ? { everyday: true as const } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
       // Signing in, confirming it is you and the one-time link from \`seeyourai auth browser\` work whatever session the
       // browser already has: they are how a session that is too old, or too low, is replaced.
@@ -276,6 +289,12 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
       if (scope && scope !== 'owner' && !scopeAllows(scope, req.method, url.pathname)) {
         // A page loaded in the address bar is never answered with raw JSON: it goes to the sign-in page, which asks to confirm.
         if (isNavigation(req)) return { response: toLogin(url, { confirm: true }) }
+        // Home: a browser at this computer is this machine, cookie or not. A sign-in too old never leaves it with less
+        // than having no cookie would (Terminal, the agent browser): what is not the owner's, it gets as this machine.
+        const needs = classifyRoute(req.method, url.pathname)
+        if (staleLocal && atComputer && profile === 'home' && signIn && needs !== null && needs !== 'owner') {
+          return { ...stamp({ access: 'full', via: 'loopback', signIn: true }), scope: undefined }
+        }
         // A stale localhost session is no dead end: the page opens its sign-in sheet (Touch ID, PIN or password) and tries again.
         if (staleLocal) return { response: Response.json({ error: 'confirm it is you: this browser signed in on this computer more than 5 minutes ago. Sign in again with the PIN, password or a passkey to do this. It only counts if it is less than 5 minutes old.', reason: 'confirm-it-is-you', scope, signIn: signInHave(auth, isDirectLocal(req, peer)) }, { status: 403, headers: { 'cache-control': 'no-store' } }) }
         return { response: scopeDeniedResponse(scope, req.method, url.pathname, signInHave(auth, isDirectLocal(req, peer))) }
