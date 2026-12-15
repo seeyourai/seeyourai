@@ -26,7 +26,7 @@ import { useBotList } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { api, type InstanceBrief } from '../api.ts'
 import { computerLabel } from '../../lib/jobs/run-record.ts'
-import { cloneHref, cloneLine, cloneName, groupClones } from '../clones.ts'
+import { CLONES_RETRYING, cloneHref, cloneLine, cloneName, groupClones } from '../clones.ts'
 import { jobListOf, jobsRunningText, jobWhereLine, runningJobsByAgent, type AgentJob } from '../agent-jobs.ts'
 import { CloneRowMenu, JobRowMenu } from './RowMenu.tsx'
 import { JobDetail } from './JobDetail.tsx'
@@ -223,7 +223,8 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   useBotNames()
   const { isMobile, setOpenMobile, open } = useSidebar()
   const bg = useBotGroups()
-  // The running clones, by agent: indented rows under it. A failed read just shows none.
+  // The running clones, by agent: indented rows under it. A failed read keeps the last list it had (the store holds it),
+  // says so in a small line, and is asked again on the next poll.
   const cloneList = useSharedPoll('clones', api.allInstances, 5000)
   // The running jobs (this computer's and workers'), by agent, polled slowly.
   const jobList = useSharedPoll('jobs-all', () => api.jobs({}), 15_000)
@@ -301,7 +302,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
         )}
         {(() => {
           // ONE list: every computer's bots together, a bot elsewhere tagged with its computer (the tag, not a heading).
-          const { awake: rest, sleeping, stopped } = splitSleeping(pinned.groups[0]!.bots, factsOf, b => agentUnread(b.lastChat, seen[b.bot], b.bot, cloneUnread), Date.now(), b => isOpenBot(b, route))
+          const { awake: rest, sleeping, stopped } = splitSleeping(pinned.groups[0]!.bots, factsOf, b => agentUnread(b.lastChat, seen[b.bot], b.bot, cloneUnread), Date.now(), b => isOpenBot(b, route), b => !b.remote && (clonesOf.get(b.bot)?.length ?? 0) > 0)
           // Folded to pictures, the sleepers show too (a hidden group would hide its pictures).
           const sleepShown = sleepOpen || (!isMobile && !open)
           const stoppedShown = stoppedOpen || (!isMobile && !open)
@@ -319,6 +320,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                 </SidebarGroupAction>
                 <NewGroupButton g={bg} />
                 {bg.error && <p role="alert" className="m-0 px-2 pt-1 text-xs text-warn" data-testid="groups-error">{bg.error}</p>}
+                {cloneList.error && <p role="status" className="m-0 px-2 pt-1 text-xs text-warn group-data-[collapsible=icon]:hidden" data-testid="clones-error" title={cloneList.error}>{CLONES_RETRYING}</p>}
                 {!grouped && <SidebarMenu>{rest.map(row)}</SidebarMenu>}
               </SidebarGroup>
               {grouped && parts.map(part => {

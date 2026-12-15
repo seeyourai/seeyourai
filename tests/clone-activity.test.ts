@@ -123,6 +123,48 @@ describe('GET /api/instances liveness', () => {
   })
 })
 
+describe('GET /api/instances: one clone never hides the others', () => {
+  const OWNER = { access: 'full', via: 'session', signIn: true } as never
+  const get = async (svc: Parameters<typeof instanceRoutes>[3]['instances'], extra: Partial<Parameters<typeof instanceRoutes>[3]> = {}) => {
+    const r = await instanceRoutes(new Request('http://x/api/instances'), new URL('http://x/api/instances'), OWNER, { instances: svc, ...extra })
+    return { status: r!.status, body: (await r!.json()) as { instances: Record<string, unknown>[] } }
+  }
+  test('a clone whose liveness never answers is listed without it, after a short wait, beside the others', async () => {
+    const f = await fixture()
+    await f.record('i-00000001'); await f.record('i-00000002')
+    f.panes.set('helperbot--i-00000002', BUSY)
+    const svc = { ...f.svc, activity: (i: Parameters<typeof f.svc.activity>[0]) => (i.id === 'i-00000001' ? new Promise<never>(() => {}) : f.svc.activity(i)) }
+    const t = Date.now()
+    const { status, body } = await get(svc, { activityBudgetMs: 50 })
+    expect(Date.now() - t).toBeLessThan(2000)
+    expect(status).toBe(200)
+    expect(body.instances.map(i => i.id).sort()).toEqual(['i-00000001', 'i-00000002'])
+    expect(body.instances.find(i => i.id === 'i-00000002')).toMatchObject({ working: true })
+    expect('working' in body.instances.find(i => i.id === 'i-00000001')!).toBe(false)
+  })
+  test('a clone whose liveness fails, or whose thread cannot be read, is still listed, and so are the others', async () => {
+    const f = await fixture()
+    await f.record('i-00000001'); await f.record('i-00000002')
+    const svc = { ...f.svc, activity: async (i: Parameters<typeof f.svc.activity>[0]) => { if (i.id === 'i-00000001') throw new Error('tmux gone'); return {} } }
+    const lastChat = (_h: string, _a: string, thread: string) => { if (thread === 'i-00000002') throw new Error('unreadable'); return { direction: 'out' as const, ts: new Date(T0).toISOString(), replies: 2, text: '' } }
+    const { status, body } = await get(svc, { home: f.home, lastChat: lastChat as never })
+    expect(status).toBe(200)
+    expect(body.instances.map(i => i.id).sort()).toEqual(['i-00000001', 'i-00000002'])
+    expect(body.instances.find(i => i.id === 'i-00000001')).toMatchObject({ lastChat: { direction: 'out', replies: 2 } })
+    expect('lastChat' in body.instances.find(i => i.id === 'i-00000002')!).toBe(false)
+  })
+  test('a clone job that is not well formed is left out; the other clones are listed', async () => {
+    const f = await fixture()
+    await f.record('i-00000001')
+    await mkdir(join(f.home, 'jobs'), { recursive: true })
+    // A clone part with no questions (a hand edit, an older writer): it cannot be mapped.
+    await writeFile(join(f.home, 'jobs', 'j-badclone1.json'), JSON.stringify({ id: 'j-badclone1', agent: 'helperbot', status: 'running', createdAt: T0, clone: { id: 'i-0000000b', task: 't', session: 's', address: 'a', thread: 'i-0000000b' } }))
+    const { status, body } = await get(f.svc)
+    expect(status).toBe(200)
+    expect(body.instances.map(i => i.id)).toEqual(['i-00000001'])
+  })
+})
+
 describe('the line with the server signal', () => {
   const NOW = T0
   const base = { state: 'running' as const, created: NOW - 3_600_000 }

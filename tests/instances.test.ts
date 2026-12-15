@@ -26,7 +26,7 @@ import { instanceRoutes } from '../src/commands/instance-routes.ts'
 import { runInstanceCli } from '../src/commands/instance-cli.ts'
 import { createInstanceService, realInstanceTmux, type InstanceService, type InstanceTmux } from '../src/commands/instances.ts'
 import type { AssistantTurn } from '../src/lib/claude/auth-health.ts'
-import { readThread } from '../src/commands/chat.ts'
+import { appendMessage, readThread } from '../src/commands/chat.ts'
 import { readInbox, resolveMailDir } from '../src/commands/mail.ts'
 import type { JobMail } from '../src/commands/job-mail.ts'
 
@@ -468,6 +468,28 @@ describe('its tools, through the bridge folder', () => {
     expect((await via(f, id, { tool: 'note', text: 'dot', files: [join(f.agentDir, '.secret.png')] })).ok).toBe(false)
   }, 20000)
 
+  test('a clone on this computer answering the owner by note or by its turn text shows a normal message, once; a secret-looking note is not shown', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'add caching' })
+    if (!r.ok) throw new Error('start failed')
+    const id = r.instance.id
+    await appendMessage(f.home, 'helperbot', id, 'in', "Is caching done? What's your status?")
+    expect((await via(f, id, { tool: 'note', text: 'Caching is done; tests pass. Writing the docs now.' })).ok).toBe(true)
+    // Its turn ends with the same words: not posted twice.
+    expect(await via(f, id, { tool: 'reply', text: 'Caching is done; tests pass. Writing the docs now.' })).toMatchObject({ ok: true, skipped: true })
+    // A plain reply (no note before it) is a message too.
+    await appendMessage(f.home, 'helperbot', id, 'in', 'Thanks. Anything blocking?')
+    expect((await via(f, id, { tool: 'reply', text: 'Nothing blocking.' })).ok).toBe(true)
+    const thread = await readThread(f.home, 'helperbot', id)
+    const outs = thread.filter(m => m.direction === 'out' && (m.text.startsWith('Caching is done') || m.text === 'Nothing blocking.'))
+    expect(outs.map(m => [m.text, m.side])).toEqual([['Caching is done; tests pass. Writing the docs now.', undefined], ['Nothing blocking.', undefined]])
+    expect(thread.some(m => m.side === 'note')).toBe(false)
+    expect((await via(f, id, { tool: 'note', text: 'my key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' })).ok).toBe(true)
+    const last = (await readThread(f.home, 'helperbot', id)).at(-1)!
+    expect(last.text).toContain('looked like it held a secret')
+    expect(last.text).not.toContain('sk-ant-api03')
+  })
+
   test('note goes on the card and in the thread; ask mails the agent and is answered by its reply; done ends it', async () => {
     const f = await fixture()
     const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
@@ -475,7 +497,10 @@ describe('its tools, through the bridge folder', () => {
     const id = r.instance.id
     expect((await via(f, id, { tool: 'note', text: 'halfway there' })).ok).toBe(true)
     expect(JSON.stringify((await loadBoard(f.agentDir, 'helperbot')).tasks.find(t => t.id === r.instance.card?.id))).toContain('halfway there')
-    expect((await readThread(f.home, 'helperbot', id)).find(m => m.text === 'halfway there')).toMatchObject({ side: 'note', direction: 'out' })
+    // A note is the clone speaking to the owner: a message, not a compact row.
+    const noted = (await readThread(f.home, 'helperbot', id)).find(m => m.text === 'halfway there')!
+    expect(noted).toMatchObject({ direction: 'out' })
+    expect(noted.side).toBeUndefined()
 
     const asked = await via(f, id, { tool: 'ask', question: 'which port?' })
     expect(asked).toMatchObject({ ok: true, question: 'q1' })

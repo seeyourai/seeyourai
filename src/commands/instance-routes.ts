@@ -27,6 +27,10 @@ export interface InstanceRouteOpts {
   home?: string
   /** Is this request made from inside a job or a copy of an agent? Tests pass a fake. */
   fromInside?: (req: Request) => Promise<boolean>
+  /** A clone's newest chat line (commands/chat.ts lastChat). Tests pass a fake. */
+  lastChat?: typeof lastChat
+  /** How long one clone's liveness may take (CLONE_ACTIVITY_BUDGET_MS). Tests pass a short one. */
+  activityBudgetMs?: number
 }
 
 const AGENT = /^[A-Za-z0-9._-]{1,64}$/
@@ -46,8 +50,22 @@ async function ownAgent(req: Request, ctx: RouteCtx, agent: string, b: Record<st
 /** A running clone's newest chat line (no words: its time, who spoke and how many replies end it), for the owner only: the dashboard's unread marks. */
 function cloneLastChat(i: { agent: string; thread: string; state: string; remote?: unknown }, ctx: RouteCtx, o: InstanceRouteOpts): { lastChat?: { direction: 'in' | 'out'; ts: string; replies: number } } {
   if (!o.home || i.state !== 'running' || i.remote || !isOwnerSession(ctx)) return {}
-  const last = lastChat(o.home, i.agent, i.thread)
+  // One clone's thread that cannot be read leaves out its unread mark, never the list.
+  let last: ReturnType<typeof lastChat> = null
+  try { last = (o.lastChat ?? lastChat)(o.home, i.agent, i.thread) } catch { return {} }
   return last ? { lastChat: { direction: last.direction, ts: last.ts, replies: last.replies } } : {}
+}
+
+/** How long one clone's liveness may take before the list is sent without it: a slow clone (a stuck tmux, a worker's events) never holds up the others. */
+export const CLONE_ACTIVITY_BUDGET_MS = 2_000
+
+/** A clone's liveness, or none when it fails or takes longer than `ms`. */
+async function activityWithin(read: () => Promise<CloneActivity>, ms: number): Promise<CloneActivity> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<CloneActivity>(r => { timer = setTimeout(() => r({}), ms) })
+  try {
+    return await Promise.race([Promise.resolve().then(read).catch(() => ({})), late])
+  } finally { clearTimeout(timer) }
 }
 
 /** Only the liveness fields leave the server, whatever the service returns. */
@@ -93,8 +111,12 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     const list = await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1', recent: url.searchParams.get('recent') === '1' })
     // Liveness (working, waiting, last activity) is the owner's, for running clones only; the service caches it for a few seconds.
     const owner = isOwnerSession(ctx)
-    const live = await Promise.all(list.map(async i => (owner && i.state === 'running' ? await o.instances!.activity(i).catch(() => ({})) : {}) as CloneActivity))
-    return Response.json({ isOwner: owner, now: Date.now(), version: o.instances.version(), instances: list.map((i, n) => ({ ...cloneLastChat(i, ctx, o), ...cloneLiveFields(live[n]!), id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), ...(i.continuedAs ? { continuedAs: i.continuedAs } : {}), ...(i.continuedFrom ? { continuedFrom: i.continuedFrom } : {}), ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) })) }, nostore)
+    // Each clone is read on its own: one that fails or is slow loses its liveness, and the others are still listed.
+    const budget = o.activityBudgetMs ?? CLONE_ACTIVITY_BUDGET_MS
+    const live = await Promise.all(list.map(i => (owner && i.state === 'running' ? activityWithin(() => o.instances!.activity(i), budget) : Promise.resolve({} as CloneActivity))))
+    let version: string | undefined
+    try { version = o.instances.version() } catch { version = undefined }
+    return Response.json({ isOwner: owner, now: Date.now(), ...(version ? { version } : {}), instances: list.flatMap((i, n) => { try { return [{ ...cloneLastChat(i, ctx, o), ...cloneLiveFields(live[n]!), id: i.id, agent: i.agent, task: i.task, title: cloneTitle(i), state: i.state, created: i.created, ...(i.startedOn ? { startedOn: i.startedOn } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), ...(i.continuedAs ? { continuedAs: i.continuedAs } : {}), ...(i.continuedFrom ? { continuedFrom: i.continuedFrom } : {}), ...(i.ended !== undefined ? { ended: i.ended } : {}), ...(i.endReason ? { endReason: i.endReason } : {}), address: i.address, thread: i.thread, ...(i.card ? { card: i.card.id } : {}), ...(i.remote ? { on: i.remote.worker } : {}), ...((i.job || i.remote?.job) ? { job: i.job || i.remote!.job } : {}) }] } catch { return [] } }) }, nostore)
   }
   const term = /^\/api\/instances\/([^/]+)\/terminal$/.exec(p)
   if (term) {

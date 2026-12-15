@@ -22,7 +22,7 @@ import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
-import { capThreadText, cloneHref, isCloneDiagnostic, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
+import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
 import { cloneSandboxLine, cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
 import { TASK_MAX, AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
@@ -295,11 +295,13 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       const m = /^(i-[a-f0-9]{8})\.json$/.exec(n)
       if (m) { const i = await readOld(m[1]!); if (i) { out.push(i); seen.add(i.id) } }
     }
-    for (const j of await cloneJobs()) {
-      const i = instanceOfJob(j)
-      if (i && INSTANCE_ID_RE.test(i.id) && !seen.has(i.id)) { out.push(i); seen.add(i.id) }
+    for (const j of await cloneJobs().catch(() => [] as Job[])) {
+      // One clone job that is not well formed is left out; it never hides the other clones.
+      let i: Instance | null = null
+      try { i = instanceOfJob(j) } catch { i = null }
+      if (i && typeof i.id === 'string' && INSTANCE_ID_RE.test(i.id) && !seen.has(i.id)) { out.push(i); seen.add(i.id) }
     }
-    return out.sort((a, b) => b.created - a.created)
+    return out.sort((a, b) => (b.created || 0) - (a.created || 0))
   }
   /** The clone job of a clone (for its cancel mark), or null for an old record. */
   const jobOf = async (i: Instance): Promise<Job | null> => (i.job ? readJob(i.job) : null)
@@ -663,14 +665,18 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e), status: 422 } }
           await cardNote(cur, `${c.text} (${c.files.length} file${c.files.length === 1 ? '' : 's'} shown in the chat)`)
           await say1(cur, secretKinds(c.text).length ? 'A note that looked like it held a secret was not shown.' : shown)
-        } else { await cardNote(cur, c.text); await side1(cur, 'note', c.text) }
+        } else {
+          // A note is the clone speaking to the owner (its start line, a step, an answer, its closing line): a message in its thread, never a compact row.
+          await cardNote(cur, c.text)
+          await say1(cur, secretKinds(c.text).length ? 'A note that looked like it held a secret was not shown.' : c.text)
+        }
         lastNote.set(cur.id, c.text.trim())
         return { ok: true }
       }
       case 'reply': {
         // The Stop hook says which Claude Code session this clone is, so its spend is told from the agent's (board-usage-turns.ts).
         if (c.session && cur.sessionId !== c.session) await serial(async () => { const fresh = (await read(cur.id)) ?? cur; fresh.sessionId = c.session; await save(fresh) }).catch(() => {})
-        // The clone's plain-text answer to the owner (its Stop hook sends it). A turn whose text is the note it just wrote is not shown twice.
+        // The clone's plain-text answer to the owner (its Stop hook sends it). A turn whose text is the note it just wrote (already a message) is not shown twice.
         if (lastNote.get(cur.id) === c.text.trim()) { lastNote.delete(cur.id); return { ok: true, skipped: true } }
         await say1(cur, secretKinds(c.text).length ? 'A reply that looked like it held a secret was not shown.' : c.text)
         return { ok: true }
@@ -821,9 +827,11 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           const t = oneLine(full)
           const secret = secretKinds(full).length > 0
           // Nothing a clone says to its owner is card-only: notes and progress both show in its thread too (same secret filter as the card).
+          // A note (its note call) is written to the owner: a message, as on this computer. Progress (the runner's own steps and text) stays a compact row.
           const sideNote = secret ? null : sideFromJobNote(full, inst.agent)
           if (sideNote) await side1(inst, sideNote.side, capThreadText(sideNote.text), sideNote.ask)
           else if (!secret && /^Clone \S+ mailed \S+/.test(t)) { /* mail to someone else: on the card only */ }
+          else if (ev.type === 'note' && !isServiceJobNote(full)) await say1(inst, secret ? 'A note that looked like it held a secret was not shown.' : capThreadText(full))
           else await side1(inst, 'note', secret ? 'A note that looked like it held a secret was not shown.' : capThreadText(full))
           notes.push(secret ? 'A note that looked like it held a secret was not written.' : t.slice(0, 600))
         }
