@@ -45,6 +45,14 @@ export function waitingOnOriginal(lines: readonly SideLine[], original: string):
   return null
 }
 
+/**
+ * Is this job note one the job service wrote itself (an answer arrived, a question that asked for a secret, a proposal
+ * recorded), not the clone's own note call? Those stay compact rows in its thread; the clone's own notes are messages.
+ */
+export function isServiceJobNote(note: string): boolean {
+  return /^(?:Answer to q\d+ \(from |ALARM: job |Proposed (?:(?:replace|archive) of )?(?:skill|note) ')/.test(note)
+}
+
 /** A remote clone's job note that is really the clone talking to its original (lib/jobs/job-files.ts writes these): a question, or a mail to the original. Null = a normal note. */
 export function sideFromJobNote(note: string, original: string): { side: CloneSide; text: string; ask: boolean } | null {
   const q = /^Question q\d+, the job is blocked until it is answered: ([\s\S]*)$/.exec(note)

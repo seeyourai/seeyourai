@@ -214,14 +214,15 @@ export function lastTalkTs(b: Pick<ListBot, 'lastChat' | 'lastActivity'>): numbe
  * The list split: the agents awake, the ones sleeping, and the ones stopped. `sleeping` is idle (running, but nobody has
  * talked to it for 7 days) or put to sleep. `stopped` is not running: stopped, or on a computer that is offline. An unread
  * message does not keep a stopped agent in the main list (its badge shows in the Stopped section); the pinned lead, the
- * agent open on screen and one that needs you do stay awake. Order kept.
+ * agent open on screen, one that needs you and one with a running clone (`hasClones`) do stay awake. Order kept.
  */
-export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b: B) => RowFacts, unreadOf: (b: B) => number, now: number, isOpen: (b: B) => boolean = () => false): { awake: B[]; sleeping: B[]; stopped: B[] } {
+export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b: B) => RowFacts, unreadOf: (b: B) => number, now: number, isOpen: (b: B) => boolean = () => false, hasClones: (b: B) => boolean = () => false): { awake: B[]; sleeping: B[]; stopped: B[] } {
   const awake: B[] = [], sleeping: B[] = [], stopped: B[] = []
   for (const b of bots) {
     const f = factsOf(b)
-    // The agent open on screen, the lead and one that needs you always stay in view.
-    if (isOpen(b) || isLead(b) || f.needsYou) { awake.push(b); continue }
+    // The agent open on screen, the lead, one that needs you and one with a running clone always stay in view: a clone's
+    // rows hang under its agent, so an agent folded into Sleeping or Stopped would hide its running clones.
+    if (isOpen(b) || isLead(b) || f.needsYou || hasClones(b)) { awake.push(b); continue }
     if (f.kind === 'stopped' || f.kind === 'offline' || f.kind === 'disabled') { stopped.push(b); continue }
     if (isSleeping(b, f, unreadOf(b), now)) sleeping.push(b)
     else awake.push(b)

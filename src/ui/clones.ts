@@ -27,6 +27,9 @@ export function cloneLine(c: Pick<CloneFacts, 'task' | 'title' | 'card'>): strin
   return c.card ? `${c.card}${title ? ` · ${title}` : ''}` : title
 }
 
+/** The sidebar's line when the clones list could not be read: the last list it had stays shown, and the next poll asks again. */
+export const CLONES_RETRYING = "Couldn't load clones, retrying"
+
 /** The quiet line on the agent's own chat: '2 clones running', nothing when none. */
 export const clonesRunning = (n: number): string => (n <= 0 ? '' : `${n} ${n === 1 ? 'clone' : 'clones'} running`)
 

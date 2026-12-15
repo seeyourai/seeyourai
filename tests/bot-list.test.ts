@@ -220,6 +220,34 @@ describe('one poll per endpoint', () => {
     expect(store.get('y')).toMatchObject({ data: null, error: 'offline' })
     stop2()
   })
+
+  test('a failed read keeps the last value, says why, and is asked again soon (not only on the next interval); a good read clears the error', async () => {
+    const ticks: (() => void)[] = []
+    const later: { fn: () => void; ms: number }[] = []
+    const timers = {
+      setInterval: (fn: () => void) => { ticks.push(fn); return ticks.length - 1 }, clearInterval: () => {},
+      setTimeout: (fn: () => void, ms: number) => { later.push({ fn, ms }); return later.length - 1 }, clearTimeout: () => {},
+    }
+    const store = createPollStore(undefined, timers)
+    let fail = false
+    let calls = 0
+    const stop = store.subscribe('clones', async () => { calls++; if (fail) throw new Error('HTTP 500'); return { instances: [{ id: 'i-0123abcd' }] } }, 60_000, () => {})
+    await flush()
+    expect(store.get('clones')).toMatchObject({ data: { instances: [{ id: 'i-0123abcd' }] }, error: null })
+    fail = true
+    ticks[0]!()
+    await flush(); await flush()
+    // The list it had stays; the error is said; a retry is set well before the 60 s interval.
+    expect(store.get('clones')).toMatchObject({ data: { instances: [{ id: 'i-0123abcd' }] }, error: 'HTTP 500' })
+    expect(later.length).toBe(1)
+    expect(later[0]!.ms).toBeLessThan(60_000)
+    fail = false
+    later[0]!.fn()
+    await flush(); await flush()
+    expect(calls).toBe(3)
+    expect(store.get('clones').error).toBeNull()
+    stop()
+  })
 })
 
 describe('the column, drawn', () => {
@@ -305,6 +333,46 @@ describe('the column, drawn', () => {
     expect([...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1])).toEqual(['gardenbot', 'helperbot', 'researchbot'])
   })
 
+  const clone = (id: string, agent: string) => ({ id, agent, task: 'Tidy the notes', title: 'Tidy the notes', state: 'running', created: T0 - 60_000, address: `${agent}+${id}`, thread: id })
+
+  test('a stopped or idle agent with a running clone stays in the main list, so its clones always show (not only once a new one is started)', () => {
+    prime()
+    pollStore.prime('bots', { bots: [...bots,
+      { bot: 'buildbot', running: false, channels: [], emoji: '🔧' },
+      { bot: 'notesbot', running: true, channels: [], emoji: '📝', lastChat: { direction: 'in', text: 'Old note', ts: iso(60 * 24 * 10), replies: 0 } },
+      { bot: 'quietbot', running: false, channels: [], emoji: '🤫' },
+    ] })
+    pollStore.prime('clones', { isOwner: true, now: T0, instances: [clone('i-0aaa1111', 'buildbot'), clone('i-0bbb2222', 'notesbot'), clone('i-0ccc3333', 'buildbot')] })
+    try {
+      const html = draw('/')
+      const rows = [...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1])
+      expect(rows).toContain('buildbot')
+      expect(rows).toContain('notesbot')
+      expect(rows).not.toContain('quietbot')
+      expect([...html.matchAll(/data-testid="sidebar-clone" data-clone="([^"]+)"/g)].map(m => m[1]).sort()).toEqual(['i-0aaa1111', 'i-0bbb2222', 'i-0ccc3333'])
+      // Only the agent with no clone is folded away.
+      expect(html).toContain('Stopped · 1')
+      expect(html).not.toContain('Sleeping · ')
+      expect(html).not.toContain('data-testid="clones-error"')
+    } finally { pollStore.prime('clones', { isOwner: true, now: T0, instances: [] }) }
+  })
+
+  test('a failed clones read says so in a small line and keeps the clones it had', async () => {
+    prime()
+    pollStore.prime('clones', { isOwner: true, now: T0, instances: [clone('i-0aaa1111', 'helperbot')] })
+    // One read that fails (everyMs 0: asked once, no timers left behind).
+    const stop = pollStore.subscribe('clones', async () => { throw new Error('HTTP 502') }, 0, () => {})
+    await new Promise<void>(r => setTimeout(r, 0))
+    stop()
+    try {
+      const html = draw('/')
+      expect(html).toContain('data-testid="clones-error"')
+      expect(html).toContain("Couldn&#x27;t load clones, retrying")
+      expect(html).toContain('data-clone="i-0aaa1111"')
+    } finally { pollStore.prime('clones', { isOwner: true, now: T0, instances: [] }) }
+    expect(draw('/')).not.toContain('data-testid="clones-error"')
+  })
+
   test('Boards is a place below the bots, above the folded Settings, not at the top', () => {
     prime()
     const html = draw('/boards')
@@ -377,6 +445,18 @@ describe('sleeping agents', () => {
     expect(r.sleeping.map(b => b.bot)).toEqual(['notesbot', 'codebot', 'gardenbot'])
     expect(r.stopped.map(b => b.bot)).toEqual(['buildbot'])
     expect(r.awake).toEqual([awake])
+  })
+
+  test('an agent with a running clone stays in the main list, stopped or idle: its clones hang under it', () => {
+    const stopped = bot({ bot: 'buildbot', running: false }), idle = bot({ bot: 'notesbot' }), plain = bot({ bot: 'quietbot', running: false })
+    const kinds: Record<string, RowFacts['kind']> = { buildbot: 'stopped', quietbot: 'stopped' }
+    const withClone = new Set(['buildbot', 'notesbot'])
+    const r = splitSleeping([stopped, idle, plain], b => facts({ kind: kinds[b.bot] ?? 'online' }), () => 0, NOW, () => false, b => withClone.has(b.bot))
+    expect(r.awake).toEqual([stopped, idle])
+    expect(r.stopped).toEqual([plain])
+    expect(r.sleeping).toEqual([])
+    // Without the clone, as before.
+    expect(splitSleeping([stopped, idle], b => facts({ kind: kinds[b.bot] ?? 'online' }), () => 0, NOW).awake).toEqual([])
   })
 
   test('a stopped agent with unread messages still goes to Stopped', () => {

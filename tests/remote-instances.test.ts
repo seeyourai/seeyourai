@@ -539,6 +539,25 @@ describe('events reach the instance in full, with the job card rules', () => {
     expect(thread).toContain('looked like it held a secret')
   })
 
+  test('a worker clone\'s own note is a message like a local clone\'s; its progress and the service\'s own notes stay compact rows', async () => {
+    const p = await primary()
+    const r = await p.svc.start({ agent: 'helperbot', task: 'add caching', on: 'worker-box' } as never)
+    if (!r.ok) throw new Error(r.error)
+    const c = (await p.jobs.claimNext('worker-box', 0, 1, NEW))!
+    await p.jobs.report(c.job.id, 'worker-box', c.jobKey, 1, [
+      { type: 'note', text: 'Caching is done; tests pass.' },
+      { type: 'progress', text: 'cloning the repo' },
+      { type: 'note', text: "Proposed skill 'fix-login' as change c-1. It waits for the agent to accept or decline; nothing is saved until it accepts." },
+    ])
+    await p.svc.end(r.instance.id, { by: 'the owner' })
+    const thread = await readThread(p.home, 'helperbot', r.instance.thread)
+    const side = (t: string) => thread.find(m => m.text.startsWith(t))?.side
+    expect(thread.find(m => m.text === 'Caching is done; tests pass.')).toMatchObject({ direction: 'out' })
+    expect(side('Caching is done')).toBeUndefined()
+    expect(side('cloning the repo')).toBe('note')
+    expect(side("Proposed skill 'fix-login'")).toBe('note')
+  })
+
   test('a worker clone out of plan is marked and told plainly, without offering a restart it cannot have, and clears when it speaks', async () => {
     const p = await primary()
     const r = await p.svc.start({ agent: 'helperbot', task: 'sort notes', on: 'worker-box' } as never)

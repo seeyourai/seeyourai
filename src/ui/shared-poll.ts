@@ -38,18 +38,24 @@ export interface PollStore {
 
 export function createPollStore(page?: () => PollPage | undefined, timers?: PollTimers): PollStore {
   const entries = new Map<string, Entry>()
-  const run = (key: string) => {
+  /** Ask once; the promise says whether the read worked, so the poll retries a failure soon (poll.ts retryDelay). */
+  const run = (key: string): Promise<boolean> | undefined => {
     const e = entries.get(key)
     // One at a time: a slow answer is not asked for again behind itself.
-    if (!e || e.busy) return
+    if (!e || e.busy) return undefined
     e.busy = true
-    e.fn().then(
-      data => { e.snap = { data, error: null, seq: (e.snap.seq ?? 0) + 1 } },
-      err => { e.snap = { data: e.snap.data, error: err instanceof Error ? err.message : String(err), seq: (e.snap.seq ?? 0) + 1 } },
-    ).finally(() => {
+    const settle = (snap: Polled<unknown>, ok: boolean): boolean => {
+      e.snap = snap
       e.busy = false
-      for (const l of [...e.listeners]) l()
-    })
+      for (const l of [...e.listeners]) { try { l() } catch { /* a reader's error is its own */ } }
+      return ok
+    }
+    let asked: Promise<unknown>
+    try { asked = e.fn() } catch (err) { asked = Promise.reject(err) }
+    return asked.then(
+      data => settle({ data, error: null, seq: (e.snap.seq ?? 0) + 1 }, true),
+      err => settle({ data: e.snap.data, error: err instanceof Error ? err.message : String(err), seq: (e.snap.seq ?? 0) + 1 }, false),
+    )
   }
   return {
     subscribe(key, fn, everyMs, listener) {
@@ -65,7 +71,7 @@ export function createPollStore(page?: () => PollPage | undefined, timers?: Poll
       }
     },
     get: <T>(key: string) => (entries.get(key)?.snap ?? EMPTY) as Polled<T>,
-    reload: key => run(key),
+    reload: key => { void run(key) },
     prime(key, data) {
       const e = entries.get(key)
       if (e) { e.snap = { data, error: null }; for (const l of [...e.listeners]) l() }
