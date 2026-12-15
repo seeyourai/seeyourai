@@ -4,7 +4,7 @@
 //
 //   run [--on <worker>] [--tier T] [--model M] [--harness H] [--bot <agent>]  (each optional and independent: what is left out, the router chooses)
 //   say <id> "<text>"        steer a running copy (or answer a question a job is waiting on); only the agent that started it, or the owner
-//   run [--on <worker>] [--card <id>] [--kind K] [--memory a,b] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
+//   run [--on <worker>] [--card <id>] [--kind K] [--memory a,b] [--state "5-15 lines"] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
 //   run ... --repo <url> [--setup "CMD"]   (owner only) run CMD in the checkout before the agent, for a repo on the trusted list (docs/WORKERS.md)
 //   run ... [--queue-timeout 3h]   how long it may wait queued for a worker before it ends failed (default and most: 3h, the agent package's life)
 //   run ... [--web]                owner only: the job gets web search (WebSearch, run on Anthropic's side); --web-fetch is refused for now
@@ -13,6 +13,7 @@
 //   (--on forces a computer. Left out: the card's label on:<computer>; else the router picks a connected worker with a free slot
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
 //   package <agent> [--card <id>] [--task "text"] [--memory a,b]   what would be sent with a job, without sending it
+//   package [<agent>] --check     a local self-test: builds the package for each agent (or one) and exits 1 when instructions, skills, reachable notes or recent messages are missing
 //   logs <id> [--follow]     status <id> [--json]     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
 //   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
 //   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
@@ -37,6 +38,7 @@ import { normalizeRepoUrl } from '../lib/jobs/trusted-repos.ts'
 import { commitsReadyLine, fetchFromRemote, fetchJobBundle, jobBundlePath, type RemoteFetch } from '../lib/jobs/job-bundle.ts'
 import { diffStatBlock } from '../lib/jobs/diff-stat.ts'
 import { filesFetchCommand, filesWords, jobOutputPath, outputLines } from '../lib/jobs/job-outputs.ts'
+import { runPackageCheck } from './package-check.ts'
 import { packageWords } from '../lib/jobs/agent-package.ts'
 import { manifestLines } from '../lib/jobs/package-manifest.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
@@ -130,6 +132,13 @@ export async function runJobCli(args: string[], d: JobCliDeps): Promise<number> 
 
 async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   const [verb, ...rest] = args
+  if (verb === 'package' && rest.includes('--check')) {
+    // A local self-test: runs on this computer's files, never through the daemon.
+    const f = flags(rest, [], ['check'])
+    const c = await runPackageCheck(d.home, f.pos[0], (d.now ?? Date.now)())
+    d.write(c.text)
+    return c.ok ? 0 : 1
+  }
   const api = await client(d)
   // A person at the terminal (no agent identity) steers as the owner, signed in; an agent names itself and needs no sign-in.
   /** A clone's id (i-xxxxxxxx) stands for the job that runs it; any other id is a job id already. */
@@ -158,7 +167,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       }
       const hv = validateAllowHosts(allowHosts)
       if (!hv.ok) throw new Stop(hv.error)
-      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs', 'kind'], ['detach', 'outside', 'web', 'web-fetch'])
+      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs', 'kind', 'state'], ['detach', 'outside', 'web', 'web-fetch'])
       const web = f.b.has('web')
       const needs = !!(f.v.tier || f.v.model || f.v.harness || f.v.needs)
       const prompt = f.pos.join(' ')
@@ -202,6 +211,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.on ? { on: f.v.on } : {}), prompt,
         ...(f.v.card ? { card: f.v.card } : {}),
         ...(f.v.memory ? { memory: f.v.memory } : {}),
+        ...(f.v.state ? { state: f.v.state } : {}),
         ...(bot ? { bot } : {}),
         // Who is asking, apart from whose brain goes along (--bot): the agent whose session this is.
         ...(starter ? { startedBy: starter } : {}),

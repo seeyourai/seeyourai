@@ -30,8 +30,9 @@ import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../lib/jobs/agent-package.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
 import { commitsReadyLine } from '../lib/jobs/job-bundle.ts'
+import { gatherRecentMessages, stateFor } from './recent-messages.ts'
 import { loadRecentChat, type ContextSpec } from './recent-chat-read.ts'
-import { RECENT_CHAT_PATH } from '../lib/jobs/recent-chat.ts'
+import { parseContextFrom, RECENT_CHAT_PATH } from '../lib/jobs/recent-chat.ts'
 import { relatedCardsOf } from '../lib/jobs/package-cards.ts'
 import { isFinal, type Job } from '../lib/jobs/job-store.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
@@ -158,7 +159,7 @@ export interface InstanceDeps {
 }
 
 export interface InstanceService {
-  start(o: { agent: string; task: string; title?: string; forkSession?: string; /** Kind of work (lib/bot/work-kind.ts). */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; repo?: string; ref?: string; outside?: string; context?: ContextSpec }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
+  start(o: { agent: string; task: string; title?: string; forkSession?: string; /** Kind of work (lib/bot/work-kind.ts). */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; repo?: string; ref?: string; outside?: string; context?: ContextSpec; /** 5-15 lines for the package's state.md; left out, the agent's newest handoff note. */ state?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
   list(o?: { agent?: string; all?: boolean; recent?: boolean }): Promise<Instance[]>
   get(id: string): Promise<Instance | null>
   end(id: string, o?: { reason?: string; by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
@@ -184,7 +185,7 @@ export interface InstanceService {
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** An ended clone this one continues, and the seed text it reads (lib/jobs/clone-continue.ts). */ continueOf?: string; seed?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; /** The kind of work (lib/bot/work-kind.ts): `--kind`, or the kind of the card a restart keeps. */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec }
+interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** An ended clone this one continues, and the seed text it reads (lib/jobs/clone-continue.ts). */ continueOf?: string; seed?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; /** The kind of work (lib/bot/work-kind.ts): `--kind`, or the kind of the card a restart keeps. */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec; state?: string }
 const workKindOf = (a: { kind?: string }) => normalizeKind(a.kind)
 /** Ended instances keep their run files and appear in the CLI's list for one day. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
@@ -380,7 +381,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
         ...(a.outside ? { outside: a.outside } : {}),
         ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}),
-        buildPackage: async jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, brief: task, ...(await relatedCardsOf(info.dir, agent, task, inst.card ? [inst.card.id] : [])), now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES, ...(repoArgs ? { repo: true } : {}), ...(ctx.text ? { context: ctx.text } : {}) }),
+        buildPackage: async jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, brief: task, ...(await relatedCardsOf(info.dir, agent, task, inst.card ? [inst.card.id] : [])), now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES, ...(repoArgs ? { repo: true } : {}), ...(ctx.text ? { context: ctx.text } : {}), ...((await stateFor(info.dir, a.state)).text ? { state: (await stateFor(info.dir, a.state)).text! } : {}), messages: await gatherRecentMessages(o.home, agent, { now: now(), ...(a.context ? (() => { const f = parseContextFrom(a.context.from); return typeof f === 'string' ? {} : { fromThread: f.thread } })() : {}) }) }),
       })
       if (!made.ok) throw new Error(made.error)
       jobId = made.job.id

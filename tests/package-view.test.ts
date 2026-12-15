@@ -57,7 +57,7 @@ describe('GET /api/jobs/package', () => {
 
   test('the same as the packer: the CLI text, the sizes and the hashes; file text comes from the archive', async () => {
     const t = await setup()
-    const built = await buildAgentPackage({ id: 'helperbot', name: 'helperbot', dir: t.dir }, undefined, [], { jobId: 'j-preview', now: NOW, sharedMemoryDir: join(t.home, 'agents', 'shared', 'memory'), tools: JOB_TOOL_NAMES })
+    const built = await buildAgentPackage({ id: 'helperbot', name: 'helperbot', dir: t.dir }, undefined, [], { jobId: 'j-preview', now: NOW, sharedMemoryDir: join(t.home, 'agents', 'shared', 'memory'), tools: JOB_TOOL_NAMES, messages: { files: [], count: 0, threads: 0 } })
     const body = JSON.parse((await t.get('bot=helperbot', owner)).text)
     expect(body.text).toBe(describePackage(built))
     expect(body.package).toEqual(built.record)

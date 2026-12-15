@@ -1,6 +1,6 @@
 // `seeyourai instance <verb>`: copies of an agent you can talk to (lib/jobs/instance.ts).
 //
-//   start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD [--context-messages N] [--context-minutes M]] [--title "short name"] [--kind K] [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER | --here] [--repo URL [--ref REF]]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only, in the job sandbox where it cannot read the seeyourai home's folders; --here (or --on this-computer) runs it on this computer, whatever the router would pick)
+//   start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD [--context-messages N] [--context-minutes M]] [--state "5-15 lines: what we are doing, decisions, what is open"] [--title "short name"] [--kind K] [--tool claude|codex|grok|antigravity | --tier T] [--fork-session ID] [--on WORKER | --here] [--repo URL [--ref REF]]   start one (AGENT is taken from the folder you are in when left out; --on runs it on a worker computer, Claude Code only, in the job sandbox where it cannot read the seeyourai home's folders; --here (or --on this-computer) runs it on this computer, whatever the router would pick)
 //   list [--agent A] [--all] [--last]                        the running ones (--all: ended too)
 //   show ID [--messages N]                          the last N messages of a clone's thread with the owner (its own agent, or the owner, only)
 //   end ID                                          stop its pane and mark it ended
@@ -84,7 +84,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     const caller = d.env.SEEYOURAI_INSTANCE ? 'clone' : await callerInstance(process.pid, d.home, d.instanceCaller)
     if (caller === 'unknown') { out('refused: a clone is running and this caller could not be traced (end it, or wait for the tick to notice it is gone)'); return 1 }
     if (caller !== 'no') { out('a clone cannot start a clone'); return 1 }
-    const p = parse(rest, ['task', 'task-file', 'title', 'fork-session', 'tool', 'tier', 'on', 'kind', 'repo', 'ref', 'context-from', 'context-messages', 'context-minutes'], ['here'])
+    const p = parse(rest, ['task', 'task-file', 'title', 'fork-session', 'tool', 'tier', 'on', 'kind', 'repo', 'ref', 'context-from', 'context-messages', 'context-minutes', 'state'], ['here'])
     if (typeof p === 'string') { out(p); return 2 }
     if (p.v.task !== undefined && p.v['task-file'] !== undefined) { out('give --task or --task-file, not both'); return 2 }
     let task = p.v.task ?? ''
@@ -148,7 +148,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       // An agent starts a copy of itself with its own hand; anyone else is the owner, signed in at this terminal.
       const own = !!d.env.BOT_NAME && d.env.BOT_NAME === agent && !!d.startRemoteAsAgent
       if (!own && !d.startRemoteAsOwner) { out('this build cannot start an instance on another computer from here'); return 1 }
-      const body = { agent, task, ...(context ? { context } : {}), ...(p.v.title ? { title: p.v.title } : {}), on, ...(p.v.repo ? { repo: p.v.repo } : {}), ...(p.v.ref ? { ref: p.v.ref } : {}), ...(p.v.tool ? { tool: p.v.tool } : {}), ...(kind ? { kind } : {}) }
+      const body = { agent, task, ...(context ? { context } : {}), ...(p.v.title ? { title: p.v.title } : {}), on, ...(p.v.state ? { state: p.v.state } : {}), ...(p.v.repo ? { repo: p.v.repo } : {}), ...(p.v.ref ? { ref: p.v.ref } : {}), ...(p.v.tool ? { tool: p.v.tool } : {}), ...(kind ? { kind } : {}) }
       const rr = own ? await d.startRemoteAsAgent!({ ...body, bot: agent }) : await d.startRemoteAsOwner!(body)
       if (!rr.ok) { out(rr.error); return 1 }
       if (sent) out(sent)

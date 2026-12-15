@@ -30,7 +30,7 @@ export function countFlag(name: string, v: string, max: number): number | string
 }
 
 /** Attachment markers keep the name only: the file's path stays on the computer it is on. */
-function nameAttachments(text: string): string {
+export function nameAttachments(text: string): string {
   return text.replace(/^\[attached (image|file|audio): ([^\n\]|]+?)(?: \| ([^\n\]|]*?))?(?: \| [^\n\]]*)?\]$/gm, (_m, kind: string, path: string, name?: string) => `[attached ${kind}: ${(name && name.trim()) || basename(path.trim())}]`)
 }
 

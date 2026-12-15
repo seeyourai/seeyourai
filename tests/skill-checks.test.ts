@@ -219,7 +219,7 @@ describe('skill and instruction checks', () => {
     expect(off).toContain('offbot: brain sync is off for this agent (GIT_SYNC=off) and its folder is not in git, so nothing in it is saved.')
     expect(off).toContain('seeyourai agent config offbot set GIT_SYNC=auto')
     expect(off).not.toContain('every new file in the brain is being committed')
-    expect(check('freebot')).toBe('Brain sync is off for this agent.\n')
+    expect(check('freebot')).toStartWith('Brain sync is off for this agent.\n')
     for (const n of ['loosebot', 'nestbot', 'linkbot', 'viabot']) {
       const out = check(n)
       expect(out).toContain("this agent's folder is not in git, so nothing in it is saved")

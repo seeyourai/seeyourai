@@ -4,6 +4,8 @@
 
 import { lstat, readdir, readFile, stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import { defaultHarnessHome } from '../core/harness-home.ts'
+import { gatherRecentMessages, messagesLine } from '../../commands/recent-messages.ts'
 import { buildAgentPackage, PACKAGE_LIMITS, packageView, SKILL_DATA_LIMITS } from '../jobs/agent-package.ts'
 import type { PackageView } from '../jobs/package-view-types.ts'
 import type { Finding } from './skill-checks.ts'
@@ -133,11 +135,14 @@ export async function packageChecks(botDir: string, name: string): Promise<Findi
 }
 
 /** `a job package would carry N of M notes` for `agent brain-check`, or null when the agent has no memory folder. */
-export async function memoryReachLine(botDir: string, name: string): Promise<string | null> {
+export async function memoryReachLine(botDir: string, name: string, home?: string): Promise<string | null> {
   try {
-    const built = await buildAgentPackage({ id: name, name, dir: botDir }, undefined, [], { jobId: 'j-check', now: Date.now(), sharedMemoryDir: join(dirname(botDir), 'shared', 'memory') })
+    const now = Date.now()
+    const messages = await gatherRecentMessages(home ?? defaultHarnessHome(), name, { now })
+    const built = await buildAgentPackage({ id: name, name, dir: botDir }, undefined, [], { jobId: 'j-check', now, sharedMemoryDir: join(dirname(botDir), 'shared', 'memory'), messages })
     const r = built.memoryReach
-    if (!r) return null
-    return `a job package would carry ${r.carried} of ${r.reachable} reachable memory notes (${r.onDisk} on disk)\n`
+    const msgs = `a job package would carry: ${messagesLine(messages).toLowerCase()}\n`
+    if (!r) return msgs
+    return `a job package would carry ${r.carried} of ${r.reachable} reachable memory notes (${r.onDisk} on disk)\n${msgs}`
   } catch { return null }
 }
