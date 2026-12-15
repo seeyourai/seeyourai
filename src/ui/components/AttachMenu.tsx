@@ -33,7 +33,7 @@ export function AttachInputs({ choices, refs, onFiles }: {
   return (
     <>
       {choices.map(c => (
-        <input key={c.kind} ref={el => refs?.(c.kind, el)} type="file" hidden data-attach={c.kind} accept={c.accept} capture={c.capture} multiple={c.multiple}
+        <input key={c.kind} ref={el => refs?.(c.kind, el)} type="file" hidden data-attach={c.kind} data-testid={`attach-input-${c.kind}`} accept={c.accept} capture={c.capture} multiple={c.multiple}
           onChange={e => { onFiles(e.target.files); e.target.value = '' }} />
       ))}
     </>

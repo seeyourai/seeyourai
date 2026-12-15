@@ -101,6 +101,17 @@ describe('the request', () => {
     }
   })
 
+  test('the sentences show paths under the home as ~/…, never the absolute home', async () => {
+    const p = await planBot(req({ where: 'new', dir: join(home, 'notes'), service: true }), deps({ shortcut: { bindir: join(home, '.local', 'bin'), runner: ['/opt/seeyourai'] }, serviceFile: () => join(home, 'Library', 'LaunchAgents', 'ai.seeyour.bot.scout.plist') }))
+    const said = p.will.join('\n')
+    expect(said).not.toContain(home)
+    expect(said).toContain('Make the folder ~/notes')
+    expect(said).toContain("Make a 'scout' command in ~/.local/bin")
+    expect(said).toContain('Declare it in ' + join(bh, 'bots', 'scout.env').replace(home, '~'))
+    expect(said).toContain('~/Library/LaunchAgents/ai.seeyour.bot.scout.plist')
+    expect(p.dir).toBe(join(home, 'notes'))
+  })
+
   test("macOS's other spelling of a taken folder", async () => {
     mkdirSync(join(home, 'taken'))
     if (!existsSync(join(home, 'TAKEN'))) return // a case-sensitive disk

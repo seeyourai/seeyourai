@@ -16,7 +16,7 @@ import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
 import { declaredBotDir } from '../lib/bot/config.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
-import { expandTilde } from '../lib/core/paths.ts'
+import { expandTilde, tildeify } from '../lib/core/paths.ts'
 import { agentsDirOf, brainRepoAt, brainRoot, sharedMemoryImport } from '../lib/core/brain-root.ts'
 import { readAboutYou } from '../lib/bot/about-you.ts'
 import { mailServerSpec, missingChannelServer } from '../lib/channels/channel-setup.ts'
@@ -326,10 +326,12 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   if (existsSync(join(d.seeyouraiHome, 'channels', name, 'web', 'threads')) && !errors.name) warnings.push(`An earlier agent was called ${name}; its chat history is still here and will show up.`)
 
   // --- in words
+  // Paths in the sentences are shown under the home as ~/…; the plan's own `dir` stays absolute.
+  const shown = (p: string): string => tildeify(p, home)
   const will: string[] = []
-  if (r.where === 'repo') will.push(`Clone ${repo ? hideCredentials(repo) : 'the repository'} into ${dir}`)
-  else if (r.where === 'new') will.push(`Make the folder ${dir}`)
-  else will.push(`Use the folder ${dir}; nothing in it is replaced`)
+  if (r.where === 'repo') will.push(`Clone ${repo ? hideCredentials(repo) : 'the repository'} into ${shown(dir)}`)
+  else if (r.where === 'new') will.push(`Make the folder ${shown(dir)}`)
+  else will.push(`Use the folder ${shown(dir)}; nothing in it is replaced`)
   will.push(gitSays(r))
   if (instructionsFile) will.push(`Keep its ${instructionsFile} as it is`)
   else if (purpose) will.push(r.where === 'repo' ? `Write ${INSTRUCTIONS_FILE} from what you said, unless the repository has an ${INSTRUCTIONS_FILE} or a CLAUDE.md` : `Write ${INSTRUCTIONS_FILE} there, from what you said`)
@@ -340,14 +342,14 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   if (runsOn === 'antigravity' && d.trustAgy) will.push('Trust this folder in Antigravity')
   if (runsOn === 'codex') will.push(`Set up its Mail, Chat and Talk channels in its ${CODEX_CONFIG_FILE}`)
   else will.push(ollama || d.role === MAINTAINER_ROLE ? 'Set up the web chat channel in its .mcp.json' : 'Set up its Mail, Chat and Talk channels in its .mcp.json')
-  will.push(`Declare it in ${envPath}`)
+  will.push(`Declare it in ${shown(envPath)}`)
   will.push(r.board === 'shared' ? 'Put it on the shared board' : `Make a board of its own for it, named ${name}`)
   if (d.shortcut && !errors.name) {
     const taken = shadowed(name, d)
-    will.push(taken ? `Make no '${name}' command: ${taken} is already one` : `Make a '${name}' command in ${d.shortcut.bindir}, to open its terminal`)
+    will.push(taken ? `Make no '${name}' command: ${taken} is already one` : `Make a '${name}' command in ${shown(d.shortcut.bindir)}, to open its terminal`)
   }
   const service = r.service && !errors.name ? (d.serviceFile ?? (n => serviceTarget(n, { home })?.file ?? null))(name) : null
-  if (service) will.push(`Write ${service}, so it starts at login`)
+  if (service) will.push(`Write ${shown(service)}, so it starts at login`)
   const notSignedIn = runsOn === 'claude-code' ? await signedOut(d) : null
   will.push(notSignedIn ? 'Not start it yet: Claude is not signed in on this machine. Start it once you have signed in' : 'Start it, and wait until it can be reached')
   return { name, id, dir, errors, warnings, will, instructionsFile, ...(notSignedIn ? { notSignedIn } : {}) }
