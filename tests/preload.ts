@@ -10,11 +10,11 @@
 // the inherited env so each test's own temp home is what takes effect, and arms
 // a run-time backstop (see resolveMailDir) that refuses to touch a real mailbox.
 
-import { afterAll } from 'bun:test'
+import { afterAll, beforeEach } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
-import { removeTempDirs } from './tmp.ts'
+import { removeEarlierFilesTempDirs, removeTempDirs } from './tmp.ts'
 
 // Remember any inherited live mail dir and home so the backstop can forbid them explicitly,
 // THEN strip every ambient bot-identity var so tests fall back to their temp home.
@@ -91,9 +91,15 @@ for (const name of ['spawn', 'spawnSync'] as const) {
 const { setJobSandboxCheckForTests } = await import('../src/commands/worker-agent.ts')
 setJobSandboxCheckForTests(async () => ({ ok: true }))
 
-// Temp folders: tests make theirs through ./tmp.ts, which this removes after every test file.
-// The two folders this preload made itself go when the process exits.
+// Temp folders: tests make theirs through ./tmp.ts. Bun (1.4) runs this preload's afterAll after
+// every test file only with --parallel; a plain `bun test` runs it ONCE, after the last file, and
+// reports it under that file as "(fail) (unnamed) ... a beforeEach/afterEach hook timed out" when
+// removing the whole run's folders (thousands) takes longer than the hook timeout. So the folders
+// of earlier files also go as soon as the next file's first test starts, and the afterAll is left
+// with the last file's only.
+beforeEach(() => removeEarlierFilesTempDirs())
 afterAll(removeTempDirs)
+// The two folders this preload made itself go when the process exits.
 const cleanupOwn = () => {
   removeTempDirs()
   for (const d of [preloadHome, preloadTmuxDir])

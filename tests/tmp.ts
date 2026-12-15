@@ -1,13 +1,15 @@
 // Shared temp-folder helpers for tests. Use these instead of node's mkdtemp / mkdtempSync:
-// every folder made here is removed when the test file finishes (preload.ts runs
-// removeTempDirs in a global afterAll) and again when the process exits, so a test run no
-// longer leaves thousands of folders in the OS temp dir.
+// every folder made here is removed soon after its test file finishes (see preload.ts), so a
+// test run no longer leaves thousands of folders in the OS temp dir.
 
 import { mkdtempSync as nodeMkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { mkdtemp as nodeMkdtemp } from 'node:fs/promises'
 
-const made = new Set<string>()
+/** Each folder made here, and the test file that made it (Bun.main is the running test file). */
+const made = new Map<string, string>()
+/** The test file removeEarlierFilesTempDirs last saw. */
+let lastFile = ''
 
 /** A prefix under /tmp is made under $TMPDIR instead when that is set (a job sandbox only lets that folder be written). */
 export function underTmpdir(prefix: string): string {
@@ -19,21 +21,33 @@ export function underTmpdir(prefix: string): string {
 /** Like fs.mkdtempSync, and the folder is removed after the test file. */
 export function mkdtempSync(prefix: string): string {
   const d = nodeMkdtempSync(underTmpdir(prefix))
-  made.add(d)
+  made.set(d, Bun.main)
   return d
 }
 
 /** Like fs/promises mkdtemp, and the folder is removed after the test file. */
 export async function mkdtemp(prefix: string): Promise<string> {
   const d = await nodeMkdtemp(underTmpdir(prefix))
-  made.add(d)
+  made.set(d, Bun.main)
   return d
 }
 
 /** Remove every folder made through this module so far. Safe to call twice. */
 export function removeTempDirs(): void {
-  for (const d of made) {
+  removeWhere(() => true)
+}
+
+/** Remove the folders made by test files before the running one. Cheap when there are none. */
+export function removeEarlierFilesTempDirs(running: string = Bun.main): void {
+  if (running === lastFile) return
+  lastFile = running
+  removeWhere(file => file !== running)
+}
+
+function removeWhere(remove: (file: string) => boolean): void {
+  for (const [d, file] of made) {
+    if (!remove(file)) continue
     try { rmSync(d, { recursive: true, force: true }) } catch {}
+    made.delete(d)
   }
-  made.clear()
 }
