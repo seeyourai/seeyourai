@@ -98,14 +98,17 @@ setJobSandboxCheckForTests(async () => ({ ok: true }))
 // of earlier files also go as soon as the next file's first test starts, and the afterAll is left
 // with the last file's only.
 beforeEach(() => removeEarlierFilesTempDirs())
-afterAll(removeTempDirs)
-// The two folders this preload made itself go when the process exits.
+// When the process exits, for a runner where 'exit' does fire.
 const cleanupOwn = () => {
   removeTempDirs()
   for (const d of [preloadHome, preloadTmuxDir])
     try { rmSync(d, { recursive: true, force: true }) } catch {}
 }
 process.on('exit', cleanupOwn)
+// The two folders this preload made itself go in the afterAll too: 'exit' does not fire under bun test, so the
+// afterAll is what removes them. Safe: a plain run runs it once after the last file, and with --parallel
+// the preload runs again for each file (making new folders), so no later file uses these.
+afterAll(() => { cleanupOwn() })
 // A timeout or CI cancel ends the process with a signal, and 'exit' does not fire for that.
 // (SIGKILL cannot be caught; nothing can clean up after it.)
 for (const [sig, code] of [['SIGTERM', 15], ['SIGINT', 2], ['SIGHUP', 1]] as const)
