@@ -249,7 +249,7 @@ export function CanvasCard({ bot, thread, className }: { bot: string | null; thr
     <Card size="sm" className={cn('canvas-pane min-h-0 gap-0 py-0', LAYER, className)} aria-label={`${botLabel(bot ?? '')}'s canvas`}>
       <div className="h-0.5 shrink-0 bg-brand" aria-hidden="true" />
       <CardHeader className="border-b pt-3">
-        <CardTitle className="flex items-center gap-2"><Badge variant="brand" className="shrink-0">Canvas</Badge><span className="min-w-0 truncate">{canvas.title ?? 'Canvas'}</span></CardTitle>
+        <CardTitle className="flex items-center gap-2"><Badge variant="outline" className="shrink-0">Canvas</Badge><span className="min-w-0 truncate">{canvas.title ?? 'Canvas'}</span></CardTitle>
         <CardDescription><Meta bot={bot} canvas={canvas} /></CardDescription>
         <CardAction>
           <Button type="button" variant="ghost" size="icon-sm" onClick={close} aria-label="Close the canvas" title="Close (it comes back when the agent shows something new)"><XIcon /></Button>
@@ -282,7 +282,7 @@ function CallContent({ bot, thread, canvas, close, showChat }: { bot: string; th
       <div className="call-canvas-bar relative box-border flex flex-row items-center gap-0.5 border-b py-0 desk:pr-1.5">
         <button type="button" onClick={showChat} aria-label="Put the canvas away" className="flex min-h-14 min-w-0 flex-1 cursor-pointer flex-col items-start gap-0.5 rounded-tl-xl border-0 bg-transparent px-4 pb-2 pt-2 text-left font-[inherit] text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
           <span className="flex max-w-full items-center gap-1.5">
-            <Badge variant="brand" className="shrink-0">Canvas</Badge>
+            <Badge variant="outline" className="shrink-0">Canvas</Badge>
             <span className="call-canvas-meta truncate text-xs text-muted-foreground"><Meta bot={bot} canvas={canvas} /></span>
           </span>
           <span className="max-w-full truncate">{canvas.title ?? 'Canvas'}</span>
@@ -344,7 +344,7 @@ function SheetBar({ bot, thread, canvas, snap, isNew, setSnap, close, wasTap }: 
       </button>
       <button type="button" onClick={toggle} aria-label={handleLabel(snap)} aria-expanded={!peek} tabIndex={-1} className={cn('flex min-w-0 flex-1 cursor-pointer items-start gap-0.5 rounded-tl-xl border-0 bg-transparent px-4 pb-2 pt-4 text-left font-[inherit] text-foreground outline-none', peek ? 'min-h-[3.75rem] flex-row items-center gap-2 pb-0 pt-1' : 'min-h-14 flex-col')}>
         <span className="flex max-w-full items-center gap-1.5">
-          <Badge variant="brand" className="shrink-0">Canvas</Badge>
+          <Badge variant="outline" className="shrink-0">Canvas</Badge>
           {!peek && <DrawerDescription asChild><span className="truncate text-xs"><Meta bot={bot} canvas={canvas} /></span></DrawerDescription>}
         </span>
         <DrawerTitle asChild><span className="min-w-0 max-w-full truncate text-sm font-normal">{canvas.title ?? 'Canvas'}</span></DrawerTitle>

@@ -63,11 +63,11 @@ export function useBotState(bot: string | undefined, everyMs: number): { state: 
 }
 
 /** The tag: the words every page uses (bot-status.ts). A bot not made yet has no status. */
-function statusTag(s: BotState['state'], stuck?: string, disabled?: boolean): { word: string; tone: 'ok' | 'destructive' | 'warn' | 'dashed' } {
-  if (s === 'none') return { word: 'not there', tone: 'dashed' }
-  if (disabled) return { word: BOT_STATUS.disabled.word, tone: 'dashed' }
+function statusTag(s: BotState['state'], stuck?: string, disabled?: boolean): { word: string; tone: 'ok' | 'destructive' | 'warn' | 'outline' } {
+  if (s === 'none') return { word: 'not there', tone: 'outline' }
+  if (disabled) return { word: BOT_STATUS.disabled.word, tone: 'outline' }
   const { word, tone } = BOT_STATUS[statusOfState(s, stuck)]
-  return { word, tone: tone === 'off' ? 'dashed' : tone === 'err' ? 'destructive' : tone }
+  return { word, tone: tone === 'off' ? 'outline' : tone === 'err' ? 'destructive' : tone }
 }
 
 /** What it is doing, and what to do about it (`instead`: another way to do it). */

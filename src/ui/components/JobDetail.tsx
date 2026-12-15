@@ -33,7 +33,7 @@ export interface JobDetailActions {
 function Block({ title, testid, children }: { title: string; testid: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-1.5" aria-label={title} data-testid={testid}>
-      <h3 className="m-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+      <h3 className="m-0 text-xs font-semibold text-muted-foreground">{title}</h3>
       {children}
     </section>
   )

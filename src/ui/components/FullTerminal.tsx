@@ -257,7 +257,7 @@ function FullTerminal({ name }: { name: string }) {
     >
       <div className={`row between gap-2 flex-wrap ${full ? '' : 'mb-2'}`}>
         <span className="tiny faint row gap-1.5">
-          <span className={`dot ${status.state === 'open' ? 'ok' : 'off'}`} />
+          <span className={`st ${status.state === 'open' ? 'ok' : 'off'}`} />
           {status.state === 'open' ? (typing ? 'typing into the session · closing this only detaches' : 'view only · closing this only detaches, the agent keeps running')
             : status.state === 'closed' ? status.why : 'connecting…'}
         </span>

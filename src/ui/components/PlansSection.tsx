@@ -4,6 +4,7 @@
 
 import { useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
+import { ChevronRightIcon } from 'lucide-react'
 import type { PlanMeterAccount } from '../api.ts'
 import { recentUseText } from '../../lib/claude/plan-recent.ts'
 import { pacePerDayWords, STEADY_WEEK } from '../../lib/claude/plan-pace.ts'
@@ -48,7 +49,7 @@ export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs
   const sx = sel ? x(Date.parse(sel.at)) : 0
   return (
     <div>
-      <div className="h-4 text-xs font-mono text-dim" aria-live="polite">
+      <div className="h-4 text-xs text-dim tabular-nums" aria-live="polite">
         {hour !== null && hourly ? hourReadout(hourly, hour) : sel ? `${new Date(sel.at).toLocaleString(undefined, { weekday: 'short', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${pct(Math.min(100, sel.pct))} used${hasPace ? ` · even pace ${pct(evenPace(Date.parse(sel.at), win))}` : ''}` : 'Touch the chart to read a point'}
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={chartLabel(points, resetsAt)} className="w-full touch-none select-none"
@@ -87,7 +88,7 @@ export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs
       {(bars.length > 0 || hourlyMissing.length > 0) && (
         <div data-testid="plan-hourly">
           {bars.length > 0 && hourly && (<>
-            <div className="mt-1 text-[10px] text-dim">Work per hour (equivalent API cost)</div>
+            <div className="mt-1 text-xs text-dim">Work per hour (equivalent API cost)</div>
             <svg viewBox={`0 0 ${W} ${BARS_H}`} role="img" aria-label={hourlyLabel(hourly)} className="w-full touch-none select-none"
               onPointerDown={pickHour} onPointerMove={pickHour} onPointerLeave={() => setHour(null)}>
               {hour !== null && <rect x={xFor(hourly.from + hour * HOUR_MS, win, BOX)} width={Math.max(1, xFor(hourly.from + (hour + 1) * HOUR_MS, win, BOX) - xFor(hourly.from + hour * HOUR_MS, win, BOX))} y={0} height={BARS_H} fill="var(--border-strong)" opacity="0.35" />}
@@ -95,7 +96,7 @@ export function Sparkline({ points, resetsAt = null, burnPerDay = null, windowMs
               {bars.map(b => <rect key={b.i} x={b.x} width={b.width} y={BARS_H - 1 - b.height} height={b.height} fill="currentColor" className="text-accent-from" opacity={hour === b.i ? 1 : 0.6} />)}
             </svg>
           </>)}
-          {hourlyMissing.length > 0 && <p className="m-0 text-[10px] text-dim" data-testid="plan-hourly-missing">The bars leave out {hourlyMissing.join(', ')}: its usage is not visible from here.</p>}
+          {hourlyMissing.length > 0 && <p className="m-0 text-xs text-dim" data-testid="plan-hourly-missing">The bars leave out {hourlyMissing.join(', ')}: its usage is not visible from here.</p>}
         </div>
       )}
     </div>
@@ -107,39 +108,48 @@ function PlanCard({ a }: { a: PlanMeterAccount }) {
   return (
     <Card><CardContent data-testid="plan-card">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2">
-        <span className="font-mono text-xs">{a.account}</span>
+        <span className="text-xs font-medium">{a.account}</span>
         <span className="text-xs text-dim">{a.computers.length ? a.computers.join(', ') : 'no computer signed in now'}</span>
       </div>
       <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
         <dt className="text-dim">7-day meter</dt>
-        <dd className="m-0 font-mono">{pct(a.nowPct)}{a.resetsAt ? <span className="text-dim"> · resets {new Date(a.resetsAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span> : null}</dd>
+        <dd className="m-0 tabular-nums">{pct(a.nowPct)}{a.resetsAt ? <span className="text-dim"> · resets {new Date(a.resetsAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span> : null}</dd>
+        <dt className="text-dim">At the reset</dt>
+        <dd className="m-0 tabular-nums">{a.projectedAtReset === null ? <span className="text-dim">unknown</span> : <>≈ {pct(a.projectedAtReset)} <span className="text-dim">(estimate{a.projectedAtReset > 100 ? ', over the cap' : ''})</span></>}</dd>
+      </dl>
+      <div className="mt-2"><Sparkline points={a.spark} resetsAt={a.resetsAt} burnPerDay={a.burnPerDay} switches={a.switches} hourly={a.hourly} hourlyMissing={a.hourlyMissing} /></div>
+      {/* The maths behind the estimate, folded: burn rate, pace, and what 1% is worth. */}
+      <details className="group/plan mt-1" data-testid="plan-details">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-xs select-none [&::-webkit-details-marker]:hidden">
+          <ChevronRightIcon aria-hidden className="size-3.5 flex-none text-dim transition-transform group-open/plan:rotate-90" />
+          <b className="font-semibold text-fg">Details</b>
+        </summary>
+      <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
         <dt className="text-dim">Burn rate</dt>
-        <dd className="m-0 font-mono">{a.burnPerDay === null ? <span className="text-dim">not enough samples yet</span> : <>≈ {pct(a.burnPerDay)} per day <span className="text-dim">(estimate, last 24 h)</span></>}</dd>
+        <dd className="m-0 tabular-nums">{a.burnPerDay === null ? <span className="text-dim">not enough samples yet</span> : <>≈ {pct(a.burnPerDay)} per day <span className="text-dim">(estimate, last 24 h)</span></>}</dd>
         {a.recentUse && (<>
           <dt className="text-dim">Recent use</dt>
-          <dd className="m-0 font-mono" data-testid="plan-recent-use">{recentUseText(a.recentUse)}</dd>
+          <dd className="m-0 tabular-nums" data-testid="plan-recent-use">{recentUseText(a.recentUse)}</dd>
         </>)}
-        <dt className="text-dim">At the reset</dt>
-        <dd className="m-0 font-mono">{a.projectedAtReset === null ? <span className="text-dim">unknown</span> : <>≈ {pct(a.projectedAtReset)} <span className="text-dim">(estimate{a.projectedAtReset > 100 ? ', over the cap' : ''})</span></>}</dd>
         {a.pace && (<>
           <dt className="text-dim">Pace</dt>
-          <dd className="m-0 font-mono">{pct(a.pace.usedPct)} used, {pct(a.pace.weekGonePct)} of the week gone</dd>
+          <dd className="m-0 tabular-nums">{pct(a.pace.usedPct)} used, {pct(a.pace.weekGonePct)} of the week gone</dd>
           {a.pace.perDay && (<>
             <dt className="text-dim">Steady week</dt>
-            <dd className="m-0 font-mono" data-testid="plan-pace-steady">{STEADY_WEEK}</dd>
+            <dd className="m-0 tabular-nums" data-testid="plan-pace-steady">{STEADY_WEEK}</dd>
             <dt className="text-dim">Per day so far</dt>
-            <dd className="m-0 font-mono" data-testid="plan-pace-average">{pacePerDayWords(a.pace.perDay, a.pace.usedPct).average}</dd>
+            <dd className="m-0 tabular-nums" data-testid="plan-pace-average">{pacePerDayWords(a.pace.perDay, a.pace.usedPct).average}</dd>
             <dt className="text-dim">To use it all</dt>
-            <dd className="m-0 font-mono" data-testid="plan-pace-needed">{pacePerDayWords(a.pace.perDay, a.pace.usedPct).needed}</dd>
+            <dd className="m-0 tabular-nums" data-testid="plan-pace-needed">{pacePerDayWords(a.pace.perDay, a.pace.usedPct).needed}</dd>
           </>)}
         </>)}
         <dt className="text-dim">$ per 1%</dt>
-        <dd className="m-0 font-mono" title={c ? `${c.samples} samples, ${c.from} to ${c.to}` : undefined}>
+        <dd className="m-0 tabular-nums" title={c ? `${c.samples} samples, ${c.from} to ${c.to}` : undefined}>
           {c ? <>≈ {money(c.dollarsPer1Pct)} <span className="text-dim">(estimate: {money(c.dollars)} of work moved the meter {pct(c.risePts)} over {c.hours} h, {c.samples} samples)</span></>
             : <span className="text-dim">{a.calibrationNote ?? 'unknown'}</span>}
         </dd>
       </dl>
-      <div className="mt-2"><Sparkline points={a.spark} resetsAt={a.resetsAt} burnPerDay={a.burnPerDay} switches={a.switches} hourly={a.hourly} hourlyMissing={a.hourlyMissing} /></div>
+      </details>
     </CardContent></Card>
   )
 }

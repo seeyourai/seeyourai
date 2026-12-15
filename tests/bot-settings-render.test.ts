@@ -215,9 +215,9 @@ describe('ModelPanel: one model dropdown for every tool', async () => {
       { key: 'plan', level: 'block', text: 'No plan left on Codex.' },
     ] }))
     expect(h).toContain('Before switching to Codex')
-    expect(h).toMatch(/data-level="ok".*✓/)
-    expect(h).toMatch(/data-level="warn".*⚠/)
-    expect(h).toMatch(/data-level="block".*✕/)
+    expect(h).toMatch(/data-level="ok".*lucide-check/)
+    expect(h).toMatch(/data-level="warn".*lucide-triangle-alert/)
+    expect(h).toMatch(/data-level="block".*lucide-x/)
     expect(h).toContain('Answer yes in the terminal.')
     expect(renderToStaticMarkup(createElement(PreflightList as never, { label: 'Codex', items: null }))).toContain('Checking…')
   })

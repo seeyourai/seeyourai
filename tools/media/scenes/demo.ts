@@ -24,7 +24,7 @@ const links = {
 const phone = (path: string, ready: string, more: Partial<Shot> = {}): Shot => ({ path, size: [390, 844], scale: 2, ready: `${drawn} && ${text(ready)}`, ...more })
 /** The Usage page waits for its cost line and for the Plans section (both cards drawn). */
 const usageReady = 'at API list prices'
-const plansDrawn = `${text('7-day meter')} && ${text('not enough samples yet')} && !!document.querySelector('[data-testid="plan-card"] svg')`
+const plansDrawn = `${text('7-day meter')} && document.querySelectorAll('[data-testid="plan-card"]').length === 2 && !!document.querySelector('[data-testid="plan-card"] svg')`
 
 /** GET /api/plan-meter with two made-up Claude accounts: one a week in (64%, calibrated, steady burn), one new (22%, too few samples). */
 const sample = (i: number) => {

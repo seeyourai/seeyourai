@@ -24,9 +24,9 @@ export function FieldError({ children }: { children: ReactNode }) {
 /** One choice of a few (a native radio, in the brand colour): its words, and under them what it means. */
 export function Pick({ children, hint, className, ...input }: { children: ReactNode; hint?: ReactNode; className?: string } & Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'children'>) {
   return (
-    <Label className={cn('min-h-11 cursor-pointer items-start gap-2.5 py-2 text-[13px] leading-snug font-normal has-disabled:cursor-default', className)}>
+    <Label className={cn('min-h-11 cursor-pointer items-start gap-2.5 py-2 text-sm leading-snug font-normal has-disabled:cursor-default', className)}>
       <input type="radio" className="mt-0.5 size-4 flex-none accent-brand" {...input} />
-      <span className="min-w-0">{children}{hint && <span className="block text-[11px] text-faint">{hint}</span>}</span>
+      <span className="min-w-0">{children}{hint && <span className="block text-xs text-faint">{hint}</span>}</span>
     </Label>
   )
 }
@@ -34,8 +34,8 @@ export function Pick({ children, hint, className, ...input }: { children: ReactN
 /** An on/off choice: its words and what it means at the left, the switch at the right. */
 export function Toggle({ children, hint, className, ...switchProps }: { children: ReactNode; hint?: ReactNode; className?: string } & Omit<ComponentProps<typeof Switch>, 'children'>) {
   return (
-    <Label className={cn('min-h-11 cursor-pointer items-start justify-between gap-3 py-2 text-[13px] leading-snug font-normal', className)}>
-      <span className="min-w-0">{children}{hint && <span className="block text-[11px] text-faint">{hint}</span>}</span>
+    <Label className={cn('min-h-11 cursor-pointer items-start justify-between gap-3 py-2 text-sm leading-snug font-normal', className)}>
+      <span className="min-w-0">{children}{hint && <span className="block text-xs text-faint">{hint}</span>}</span>
       <Switch className="mt-0.5" {...switchProps} />
     </Label>
   )

@@ -34,7 +34,7 @@ export function RulesBody({ bot, inputs, onEdit, busy }: { bot: string; inputs: 
                     <div className="text-sm break-words">{r.text}</div>
                     {r.fixed && <div className="text-xs text-faint">{r.fixed}</div>}
                   </div>
-                  <Badge variant="dashed" data-testid="rule-source">{SOURCE_LABEL[r.source]}</Badge>
+                  <Badge variant="outline" data-testid="rule-source">{SOURCE_LABEL[r.source]}</Badge>
                   {r.edit && onEdit && (
                     <Button type="button" size="sm" variant="outline" disabled={busy != null} data-testid="rule-edit" onClick={() => onEdit(r)}>
                       {busy === r.id ? 'Saving…' : r.editLabel}

@@ -23,7 +23,7 @@ import { Card } from '@/components/ui/card'
 import { Item, ItemGroup } from '@/components/ui/item'
 
 /** A line's reason or note: set in under the line it belongs to. */
-const QUOTE = 'm-0 mt-1 border-l-2 border-border pl-2.5 text-[13px] leading-snug text-dim [overflow-wrap:anywhere]'
+const QUOTE = 'm-0 mt-1 border-l-2 border-border pl-2.5 text-sm leading-snug text-dim [overflow-wrap:anywhere]'
 
 /** Lines asked for at a time: the most the feed gives in one answer, so a night of work shows without "Load older". */
 const PAGE = 200
@@ -48,18 +48,18 @@ export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEve
       )}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-faint tabular-nums">
         <time className="whitespace-nowrap" dateTime={e.ts} title={stamp(e.ts)}>{clockOf(e.ts)}</time>
-        {showBot && <span className="tl-bot min-w-0 max-w-full font-mono text-dim [&_.botname]:max-w-full"><BotName bot={e.bot} picture /></span>}
+        {showBot && <span className="tl-bot min-w-0 max-w-full text-dim [&_.botname]:max-w-full"><BotName bot={e.bot} picture /></span>}
         {by && <Badge variant="outline" className="ml-auto text-dim" title={by.title}>{by.word}</Badge>}
       </div>
-      <div className={cn('text-[13px] leading-snug text-dim [overflow-wrap:anywhere]', s.strong && 'text-[15px] font-semibold text-foreground', s.strong && s.tone === 'done' && 'text-ok')}>
+      <div className={cn('text-sm leading-snug text-dim [overflow-wrap:anywhere]', s.strong && 'text-lg font-semibold text-foreground', s.strong && s.tone === 'done' && 'text-ok')}>
         {s.lead}<Link className="text-foreground underline decoration-border underline-offset-3 hover:decoration-dim" to={cardHref(e)}>{e.title}</Link>{s.tail}
       </div>
       {s.text && <blockquote className={QUOTE}><LinkedText text={s.text} links /></blockquote>}
       {s.why && <blockquote className={cn(QUOTE, "before:text-faint before:content-['Why:_']")}>{s.why}</blockquote>}
       {details.length > 0 && (
         <>
-          <Button type="button" variant="ghost" size="sm" className="tl-expand -mx-1 -mb-1.5 mt-0.5 w-fit gap-1.5 px-1 text-[12.5px] hover:bg-transparent aria-expanded:bg-transparent" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>
-            <span aria-hidden className={cn('inline-block text-[11px] transition-transform motion-reduce:transition-none', open && 'rotate-90')}>&#9656;</span>
+          <Button type="button" variant="ghost" size="sm" className="tl-expand -mx-1 -mb-1.5 mt-0.5 w-fit gap-1.5 px-1 text-sm hover:bg-transparent aria-expanded:bg-transparent" aria-expanded={open} aria-controls={listId} onClick={() => setOpen(!open)}>
+            <span aria-hidden className={cn('inline-block text-xs transition-transform motion-reduce:transition-none', open && 'rotate-90')}>&#9656;</span>
             {open ? 'Hide details' : `Details (${details.length})`}
           </Button>
           {open && (
@@ -105,7 +105,7 @@ export function Timeline({ events, now, showBot, statuses, cursor, onMore, busy 
       ) : (
         groups.map(g => (
           <section key={g.key} className="mb-1.5" aria-label={g.label}>
-            <h3 className="mt-[18px] mr-0.5 mb-1.5 ml-0.5 text-[11px] font-semibold tracking-[.09em] text-faint uppercase">{g.label}</h3>
+            <h3 className="mt-[18px] mr-0.5 mb-1.5 ml-0.5 text-xs font-semibold text-faint">{g.label}</h3>
             <Card className="gap-0 py-0">
               <ItemGroup className="gap-0">
                 {g.events.map((e, i) => <TimelineRow key={`${e.ts}/${e.bot}/${e.id}/${e.kind}/${i}`} e={e} showBot={showBot} statuses={statuses}

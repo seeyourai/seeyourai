@@ -977,7 +977,7 @@ export { WorkingRow } from './ChatTicks.tsx'
 export function SurfaceBadge({ surface }: { surface?: unknown }) {
   const s = parseSurface(surface)
   if (!s) return null
-  return <Badge variant="dashed" className="mr-1 h-4 px-1.5 text-[10px]" data-surface={s}>{SURFACE_LABEL[s]}</Badge>
+  return <Badge variant="outline" className="mr-1 h-4 px-1.5 text-[10px]" data-surface={s}>{SURFACE_LABEL[s]}</Badge>
 }
 
 /**
@@ -996,7 +996,7 @@ export function DeviceBadge({ device, via, auth, deviceId, person, personId, nam
   // "Alex · demo-phone": who, then which device.
   if (s.person) shown.label = [s.person, shown.label].filter(Boolean).join(' · ')
   const more = [s.via && s.via !== THIS_COMPUTER ? `through ${s.via}` : '', s.auth ? `signed in: ${s.auth}` : '', s.device_id ? `device ${shortDeviceId(s.device_id)}${shown.removed ? ' (removed device)' : ''}` : ''].filter(Boolean).join(' · ')
-  return <Badge variant="dashed" className="mr-1 h-4 max-w-[min(100%,11rem)] px-1.5 text-[10px]" data-device={shown.label} title={more ? `${shown.label} · ${more}` : shown.label}><span className="min-w-0 truncate">{shown.label}</span></Badge>
+  return <Badge variant="outline" className="mr-1 h-4 max-w-[min(100%,11rem)] px-1.5 text-[10px]" data-device={shown.label} title={more ? `${shown.label} · ${more}` : shown.label}><span className="min-w-0 truncate">{shown.label}</span></Badge>
 }
 
 /** Where a message was, as small tags: "Web", "Telegram", or both. Nothing when the chat shows one channel. */

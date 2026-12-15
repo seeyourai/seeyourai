@@ -5,6 +5,7 @@
 // The token is never sent to this page unless "Reveal secrets" is on, as for every secret in
 // the config: a saved one is a blank field that a new one can be typed over.
 
+import { XIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, type ConfigEntry, type DmPolicy, type TelegramState, type TelegramTest } from '../api.ts'
 import { shortenHomePath } from '../../lib/core/home-path.ts'
@@ -110,7 +111,7 @@ export function TelegramPanel({ bot, userHome, token, edits, onSaveToken, onRemo
         <div className="text-xs text-faint mt-1">Save a bot token below first (from @BotFather on Telegram).</div>
       )}
       {st.enabled && !st.hasToken && (
-        <div className="text-xs text-warn mt-1">⚠ On, but there is no bot token: the channel cannot start.</div>
+        <div className="text-xs text-warn mt-1">On, but there is no bot token: the channel cannot start.</div>
       )}
 
       <div className="mt-3 mb-1 flex items-center gap-1 text-sm text-muted-foreground">
@@ -127,7 +128,7 @@ export function TelegramPanel({ bot, userHome, token, edits, onSaveToken, onRemo
           title={fresh ? 'test the token typed here (not saved yet)' : 'test the saved token'}>
           {busy === 'test' ? 'Testing…' : 'Test connection'}
         </Button>
-        {st.hasToken && <Button variant="outline" disabled={busy !== null} onClick={removeToken} title="remove the token">✕</Button>}
+        {st.hasToken && <Button variant="outline" disabled={busy !== null} onClick={removeToken} title="remove the token" aria-label="Remove the token"><XIcon aria-hidden /></Button>}
       </div>
       {test && (
         <div className={`text-sm mt-1.5 ${test.ok ? 'text-ok' : 'text-err'}`}>
@@ -137,7 +138,7 @@ export function TelegramPanel({ bot, userHome, token, edits, onSaveToken, onRemo
       )}
       {shared.length > 0 && (
         <div className="text-sm mt-1.5 text-warn">
-          ⚠ Also used by {shared.join(', ')} — only one agent can listen on a token at a time.
+          Also used by {shared.join(', ')} — only one agent can listen on a token at a time.
         </div>
       )}
       <div className="text-xs text-faint mt-1">The test asks Telegram who the token is (getMe). It never reads messages, so a running agent is not disturbed.</div>
@@ -155,7 +156,7 @@ export function TelegramPanel({ bot, userHome, token, edits, onSaveToken, onRemo
           <Badge key={id} variant="outline" className="h-auto gap-1 py-0 pr-0 font-mono text-xs">
             {id}
             <Button variant="ghost" size="icon-xs" disabled={busy !== null} title={`remove ${id}`} aria-label={`remove ${id}`}
-              onClick={() => { if (window.confirm(`Stop ${id} from messaging ${bot}?`)) void access({ disallow: id }) }}>✕</Button>
+              onClick={() => { if (window.confirm(`Stop ${id} from messaging ${bot}?`)) void access({ disallow: id }) }}><XIcon aria-hidden /></Button>
           </Badge>
         ))}
       </div>

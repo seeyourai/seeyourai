@@ -107,7 +107,7 @@ function BoardRowCard({ r }: { r: BoardRow }) {
     <Link to={r.href} className="block no-underline" data-testid={`board-${r.key}`}>
       <Card size="sm" className="gap-1 px-3.5 py-3 hover:ring-foreground/25">
         <div className="flex flex-wrap items-baseline gap-x-2">
-          <b>{r.title}</b><span className="mono-sm faint">{r.prefix}-</span>
+          <b>{r.title}</b><span className="tabular-nums faint">{r.prefix}-</span>
           {r.old && <span className="small faint">its own list, not moved yet</span>}
           {r.needsYou > 0 && <Badge variant="attention" className="ml-auto">{r.needsYou} waiting on you</Badge>}
         </div>
@@ -165,7 +165,7 @@ function AccessCard({ space, prefix, listed, all, onSave }: { space: string; pre
   const save = async () => { setBusy(true); try { await onSave(space, next) } finally { setBusy(false) } }
   return (
     <Card size="sm" className="gap-2 px-3.5 py-3" data-testid={`access-${space}`}>
-      <div className="flex items-baseline gap-2"><b>{spaceLabel(space).replace(' (default)', '')}</b><span className="mono-sm faint">{prefix}-</span></div>
+      <div className="flex items-baseline gap-2"><b>{spaceLabel(space).replace(' (default)', '')}</b><span className="tabular-nums faint">{prefix}-</span></div>
       <label className="flex min-h-11 items-center justify-between gap-3">
         <span>Only some agents</span>
         <Switch checked={restricted} onCheckedChange={setRestricted} aria-label={`Restrict ${space} to some agents`} />

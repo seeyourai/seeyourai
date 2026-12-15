@@ -32,7 +32,7 @@ export function TrustedReposSection({ isOwner }: { isOwner: boolean }) {
         {!isOwner && ' Only the owner can change this.'}
       </div>
       {repos.length === 0
-        ? state.data && <Empty>No repos are trusted. No repo runs a setup command until the owner adds it.</Empty>
+        ? state.data && <Empty>No repos are trusted yet: none runs a setup command until the owner adds it.</Empty>
         : (
           <ItemGroup className="gap-2">
             {repos.map(h => (

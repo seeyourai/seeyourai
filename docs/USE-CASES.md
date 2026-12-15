@@ -1,7 +1,7 @@
 # What you could do with it
 
 Three everyday examples of always-on agents with memory, on your own machines. Each one
-starts after [install](INSTALL.md) and **Set up this machine** on the dashboard. The agent
+starts after [install](INSTALL.md) and **Set up this computer** on the dashboard. The agent
 names are examples; use your own.
 
 An agent made with `seeyourai agent new` gets its folder at `~/bots/<name>`, its instructions in

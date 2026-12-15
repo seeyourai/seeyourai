@@ -3,6 +3,7 @@
 // a newer build brings it back. In the Android app an update is installed by the app itself: with an
 // app that has `app.install` (update >= 2) the row has an Update button, else it says the app will offer it.
 
+import { SmartphoneIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -66,12 +67,12 @@ export function HomeAppNotice() {
   const get = home.kind === 'get'
   const v = installView(canInstall, phase, home.kind === 'get' ? '' : home.versionName, installMessage)
   return (
-    <div className="flex items-center gap-2 min-h-11 mt-3 py-1.5 pl-3 pr-0.5 rounded-card border border-line-soft bg-surface text-[13px]" data-testid="app-notice" data-kind={home.kind}>
-      <span aria-hidden>📱</span>
+    <div className="flex items-center gap-2 min-h-11 mt-3 py-1.5 pl-3 pr-0.5 rounded-card border border-line-soft bg-surface text-sm" data-testid="app-notice" data-kind={home.kind}>
+      <SmartphoneIcon aria-hidden className="size-4 flex-none text-dim" />
       <span className="flex-1 min-w-0 text-dim [overflow-wrap:anywhere]">
         {get
           ? (<><a className="text-fg" href={home.link.href} download={home.link.download}>Get the Android app</a><span> · {home.link.versionName}</span></>)
-          : (<><b className="font-semibold text-fg">App update available</b><span className="block text-[11.5px] text-faint" role="status">{v.line}</span></>)}
+          : (<><b className="font-semibold text-fg">App update available</b><span className="block text-xs text-faint" role="status">{v.line}</span></>)}
       </span>
       {!get && v.button && <Button type="button" variant="quiet" className="flex-none" disabled={v.disabled} onClick={install} data-testid="app-install">{v.button}</Button>}
       <Button type="button" variant="ghost" size="icon-lg" className="flex-none text-base" aria-label="Hide this" title="Hide this" onClick={() => dismiss(home)}>×</Button>
@@ -84,17 +85,17 @@ export function MoreAppNotice() {
   const { more, canInstall, phase, installMessage, install } = useAppNotice()
   if (!more) return null
   const v = installView(canInstall, phase, more.kind === 'update' ? more.versionName : '', installMessage)
-  if (more.kind === 'uptodate') return <p className="px-0.5 text-[12px] text-faint" data-testid="app-notice" data-kind="uptodate">Android app {more.versionName} · up to date</p>
+  if (more.kind === 'uptodate') return <p className="px-0.5 text-xs text-faint" data-testid="app-notice" data-kind="uptodate">Android app {more.versionName} · up to date</p>
   return (
     <Card className="gap-0 py-0" data-testid="app-notice" data-kind={more.kind}>
       {more.kind === 'get'
         ? (
           <Item asChild className="rounded-none px-4 py-2.5">
             <a href={more.link.href} download={more.link.download} data-testid="android-app">
-              <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>📱</ItemMedia>
+              <ItemMedia className="w-6 translate-y-0! self-center! text-dim" aria-hidden><SmartphoneIcon className="size-4" /></ItemMedia>
               <ItemContent className="min-w-0 gap-0.5">
                 <ItemTitle className="text-sm font-normal">{more.link.label}</ItemTitle>
-                <ItemDescription className="line-clamp-none text-[12.5px]">Version {more.link.versionName}: install it once, then it updates itself from here</ItemDescription>
+                <ItemDescription className="line-clamp-none text-sm">Version {more.link.versionName}: install it once, then it updates itself from here</ItemDescription>
               </ItemContent>
               <span className="text-lg text-faint" aria-hidden>↓</span>
             </a>
@@ -102,10 +103,10 @@ export function MoreAppNotice() {
         )
         : (
           <Item className="rounded-none px-4 py-2.5" data-testid="android-app">
-            <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>📱</ItemMedia>
+            <ItemMedia className="w-6 translate-y-0! self-center! text-dim" aria-hidden><SmartphoneIcon className="size-4" /></ItemMedia>
             <ItemContent className="min-w-0 gap-0.5">
               <ItemTitle className="text-sm font-normal">App update available</ItemTitle>
-              <ItemDescription className="line-clamp-none text-[12.5px]" role="status">{v.line.replace(/\.$/, '')}</ItemDescription>
+              <ItemDescription className="line-clamp-none text-sm" role="status">{v.line.replace(/\.$/, '')}</ItemDescription>
             </ItemContent>
             {v.button && <Button variant="quiet" size="sm" disabled={v.disabled} onClick={install} data-testid="app-install">{v.button}</Button>}
           </Item>
@@ -123,12 +124,12 @@ export function AndroidAppRow() {
   const installing = row.action === 'install' && phase !== 'idle' && phase !== 'failed'
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-2 small" data-testid="android-app-row" data-action={row.action}>
-      <span aria-hidden>📱</span>
+      <SmartphoneIcon aria-hidden className="size-4 flex-none text-dim" />
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         Android app{row.installed ? `: installed ${row.installed}` : ''}{row.latest ? `${row.installed ? ', ' : ': '}latest ${row.latest}` : ''}
         {row.action === 'none' && <span className="muted"> · Up to date</span>}
         {row.action === 'offered' && <span className="muted"> · the app will offer to install it</span>}
-        {row.action === 'install' && (phase !== 'idle') && <span className="muted block text-[11.5px]" role="status">{v.line}</span>}
+        {row.action === 'install' && (phase !== 'idle') && <span className="muted block text-xs" role="status">{v.line}</span>}
       </span>
       {row.action === 'link' && latest && <Button asChild variant="outline" size="sm"><a href={latest.href} download={latest.download} data-testid="android-app-get">{row.label}</a></Button>}
       {row.action === 'install' && <Button variant="outline" size="sm" disabled={installing} onClick={install} data-testid="app-install">{installing ? v.line : row.label}</Button>}

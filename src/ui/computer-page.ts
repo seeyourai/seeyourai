@@ -4,6 +4,7 @@
 import { LOCAL_WORKER } from '../lib/jobs/run-record.ts'
 import type { InstanceBrief, Peer, WorkerInstance } from './api.ts'
 import { dashboardUrl, type PeerAddr } from './work-links.ts'
+import { computerState } from './format.ts'
 
 /** The page of the computer a job or clone names (a worker's name, or `this-computer` for this one). */
 export const computerHref = (name: string): string => `/machines/${encodeURIComponent(name)}`
@@ -47,4 +48,16 @@ export function dashboardOffer(ref: Pick<ComputerRef, 'peer' | 'worker' | 'self'
   if (!ref.peer) return ref.worker ? { kind: 'none' } : { kind: 'unknown' }
   const href = dashboardUrl(ref.peer.name, '/', peers)
   return href ? { kind: 'link', href } : { kind: 'unknown' }
+}
+
+/**
+ * A computer's one status line: "Online · worker connected · v1.4.0 · 12 ms". Its worker's connection joins it when the
+ * computer is also a worker, so the page says it once. Parts with no data are left out.
+ */
+export function computerStatusLine(peer: { reachable: boolean; lastSeen?: string; version?: string | null; rttMs?: number | null }, worker?: { connected: boolean }, now = Date.now()): string {
+  const parts = [computerState(peer, now)]
+  if (worker) parts.push(worker.connected ? 'worker connected' : 'worker not connected')
+  if (peer.version) parts.push(`v${peer.version.split('+')[0]}`)
+  if (peer.reachable && typeof peer.rttMs === 'number') parts.push(`${peer.rttMs} ms`)
+  return parts.join(' · ')
 }

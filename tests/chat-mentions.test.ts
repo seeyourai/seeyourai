@@ -146,7 +146,7 @@ describe('@mention rendering', () => {
 describe('@username display in lists, header, and Settings', () => {
   afterEach(() => registerNames([{ bot: 'helperbot', displayName: null, username: null }]))
 
-  test('Home BotRow shows display name primary and @username only when it differs from the displayed name', async () => {
+  test('Home BotRow shows the display name, and @username on hover only when it differs from the displayed name', async () => {
     const { BotRow } = (await ui('views/HomeView.tsx')) as { BotRow: ComponentType<{ b: Record<string, unknown>; now: Date }> }
     registerNames([{ bot: 'helperbot', displayName: 'Garden helper', username: 'gardener' }])
     const html = renderToStaticMarkup(createElement(BotRow, {
@@ -154,7 +154,8 @@ describe('@username display in lists, header, and Settings', () => {
       now: new Date('2026-12-09T12:00:00Z'),
     }))
     expect(html).toContain('class="botrow-name" title="helperbot">Garden helper<')
-    expect(html).toContain('data-testid="botrow-handle">@gardener<')
+    expect(html).toMatch(/<a title="@gardener[^"]*" data-handle="gardener" class="botrow"/)
+    expect(html).not.toContain('botrow-handle')
 
     registerNames([{ bot: 'helperbot', displayName: null, username: 'helperbot' }])
     const same = renderToStaticMarkup(createElement(BotRow, {
@@ -162,10 +163,10 @@ describe('@username display in lists, header, and Settings', () => {
       now: new Date('2026-12-09T12:00:00Z'),
     }))
     expect(same).toContain('class="botrow-name">helperbot<')
-    expect(same).not.toContain('data-testid="botrow-handle"')
+    expect(same).not.toContain('data-handle=')
   })
 
-  test('BotPageTitle shows display name primary and @username only when it differs from the ID', async () => {
+  test('BotPageTitle shows the display name and @host, and @username on hover only when it differs from the ID', async () => {
     const { BotPageTitle } = (await ui('components/BotPageTitle.tsx')) as {
       BotPageTitle: ComponentType<{ bot: string; name: string; host: string | null }>
     }
@@ -176,8 +177,9 @@ describe('@username display in lists, header, and Settings', () => {
       host: 'demo-host',
     }))
     expect(renamed).toContain('Garden helper')
-    expect(renamed).toContain('data-testid="bot-handle"')
-    expect(renamed).toContain('@gardener<')
+    expect(renamed).toContain('data-handle="gardener"')
+    expect(renamed).toMatch(/<h1 title="helperbot@demo-host · @gardener"/)
+    expect(renamed).toContain('>@demo-host</span>')
 
     registerNames([{ bot: 'helperbot', displayName: 'Garden helper', username: null }])
     const defaulted = renderToStaticMarkup(createElement(BotPageTitle, {
@@ -185,7 +187,7 @@ describe('@username display in lists, header, and Settings', () => {
       name: 'helperbot',
       host: 'demo-host',
     }))
-    expect(defaulted).not.toContain('data-testid="bot-handle"')
+    expect(defaulted).not.toContain('data-handle=')
   })
 
   test('BotNameField shows @username next to the display name only when it differs from the ID', async () => {

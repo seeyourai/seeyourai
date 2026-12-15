@@ -230,10 +230,10 @@ export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b
 }
 
 /** The label of the folded Stopped group: "⏹ Stopped · 2", with the unread total when there is one: "⏹ Stopped · 2 · 3 unread". */
-export const stoppedLabel = (n: number, unread = 0): string => `⏹ Stopped · ${n}${unread > 0 ? ` · ${unread} unread` : ''}`
+export const stoppedLabel = (n: number, unread = 0): string => `Stopped · ${n}${unread > 0 ? ` · ${unread} unread` : ''}`
 
-/** The label of the folded group: "💤 Sleeping · 3". */
-export const sleepingLabel = (n: number): string => `💤 Sleeping · ${n}`
+/** The label of the folded group: "Sleeping · 3" (the row draws its own icon). */
+export const sleepingLabel = (n: number): string => `Sleeping · ${n}`
 
 /** The line under an idle agent's name: "idle · last talked 9d ago", or "idle · nobody has talked to it". */
 export function idleLine(b: Pick<ListBot, 'lastChat' | 'lastActivity'>, now: number): string {

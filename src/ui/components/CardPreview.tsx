@@ -35,7 +35,7 @@ export function noteWhen(created: string, now: number): string {
 }
 
 function Heading({ children }: { children: string }) {
-  return <h3 className="m-0 px-1 text-[11.5px] font-semibold uppercase tracking-[.08em] text-faint">{children}</h3>
+  return <h3 className="m-0 px-1 text-xs font-semibold text-faint">{children}</h3>
 }
 
 /** The preview, from known data (tests and pictures draw it the same way). `task` null: the card is not on this board. */
@@ -60,14 +60,14 @@ export function CardPreview({ bot, id, board, now, onClose }: { bot: string; id:
       ) : (
         <>
           <header className="flex flex-col gap-2 px-1">
-            <Link to={page} className="mono-sm w-fit font-semibold text-[var(--info)] no-underline hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded-sm cursor-pointer" data-testid="card-preview-key" title={`Open ${task.id.toUpperCase()}`}>{task.id.toUpperCase()}</Link>
+            <Link to={page} className="tabular-nums w-fit font-semibold text-[var(--info)] no-underline hover:underline focus-visible:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring rounded-sm cursor-pointer" data-testid="card-preview-key" title={`Open ${task.id.toUpperCase()}`}>{task.id.toUpperCase()}</Link>
             <h2 className="m-0 text-xl leading-tight font-bold tracking-[-0.01em] [overflow-wrap:anywhere]" data-testid="card-preview-title">{task.title}</h2>
             <div className="flex flex-wrap items-center gap-1.5">
               <Badge variant={STATUS_BADGE[statusTone(task.status, board!.statuses)]} data-testid="card-preview-status">{laneName(task.status, board!.statuses)}</Badge>
               <PriorityChip priority={task.priority} />
               {isWaitingOnYou(task) && <NeedsYouChip />}
               <Badge variant={WHO_BADGE[task.assignee.length ? assigneeKind(task.assignee[0]!, bot) : 'other']} data-testid="card-preview-assignee">{assigneeWords(task, bot)}</Badge>
-              {task.labels.map(l => <Badge key={l} variant="dashed">{l}</Badge>)}
+              {task.labels.map(l => <Badge key={l} variant="outline">{l}</Badge>)}
             </div>
           </header>
           <Separator />

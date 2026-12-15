@@ -1013,16 +1013,16 @@ To add one: create `src/migrations/NNN-short-name.ts` exporting a `Migration` (`
 ## Getting around the dashboard
 
 On a wide screen (1024 px and up) your agents are always down the left, on every page. At the top,
-**Everything** leads to Home and says how many agents need you ("2 need you"). Then one row per agent,
+**Home** leads to Home and says how many agents need you ("2 need you"). Then one row per agent,
 grouped by computer when you have more than one: its picture with a status mark, its name, one short
 line (the card it is working on, else its newest message), an unread count, and a filled **needs you**
 when it is stuck or a card on its board is waiting on you. Agents that need you come first, then those
 working, then the rest. The agent whose page is open is marked; picking another keeps the tab you are on
-(Board to Board). Under the agents are **Activity** and **Schedules**, then a plain **Other** label with every other page (Notifications, Computers, Usage, Links, Agent Mail and the rest) at the same level. The button beside the name
+(Board to Board). Under the agents are **Unread**, **Activity**, **Schedules**, **Boards** and **Computers**, then **Settings**, folded, with every other page (Notifications, Usage, Sign-in & devices, Links, Appearance and the rest): it opens by itself on one of its pages, and the counts of its rows show on the closed fold. The button beside the name
 folds the column to pictures only (Ctrl or Cmd+B does too), and this device remembers it.
 
 On a narrower screen or a phone there is no column and no bar along the bottom, on any page: the
-**Menu** button at the top left of the header opens the same list of agents as a panel, with Activity, Schedules, the **Other** label and every page under it (Notifications, Computers, Usage, Links, Agent Mail and the rest), and **Back**, **Forward** and
+**Menu** button at the top left of the header opens the same list of agents as a panel, with Unread, Activity, Schedules, Boards, Computers, the folded **Settings** and every page under it (Notifications, Usage, Sign-in & devices, Links and the rest), and **Back**, **Forward** and
 **Reload** last (an app around the dashboard has no browser buttons of its own). Home's rows say the
 same things in the same order. When this computer offers an Android build (`<seeyourai home>/android/`: a binary install
 fetches each release's app there when it updates; see
@@ -1080,7 +1080,7 @@ while it works through a schedule. A schedule firing, mail between agents, your 
 See Your AI's own notices in a chat ("not delivered yet") never notify.
 
 **In a browser (web push).** On a computer or an iPhone, with the dashboard at its https address,
-**Notifications** (in the **Other** menu) has **Notify me when an agent writes**: messages arrive even with the page closed, through
+**Notifications** (under **Settings** in the menu) has **Notify me when an agent writes**: messages arrive even with the page closed, through
 the browser's own push service (the start of the message travels encrypted for your browser
 alone; the push service only sees that something was sent).
 When the dashboard is installed as an app (Chrome's **Install**, or **Add to Home Screen** on an

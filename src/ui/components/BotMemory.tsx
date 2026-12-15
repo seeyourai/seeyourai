@@ -2,6 +2,7 @@
 // read-only look inside its folder. Containment is enforced on the SERVER (lib/bot/botfiles.ts), never here.
 // A withheld file is listed as withheld, with the server's reason.
 
+import { FileIcon, FolderIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, bytes, type FileEntry, type Inventory } from '../api.ts'
 import { usePoll } from '../hooks.ts'
@@ -28,8 +29,8 @@ export function InventoryBlocks({ inv, held = 0 }: { inv: Inventory; /** Memory 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))] gap-3" data-testid="inventory-counts">
         {(held > 0 ? [...COUNTS(inv), [held, 'held for you'] as [number, string]] : COUNTS(inv)).map(([n, k]) => (
           <Card key={k} size="sm" className="gap-0 px-4 py-3.5">
-            <div className="font-mono text-2xl font-semibold tracking-tight">{n}</div>
-            <div className="mt-0.75 text-[10px] tracking-[.09em] text-faint uppercase">{k}</div>
+            <div className="tabular-nums text-2xl font-semibold tracking-tight">{n}</div>
+            <div className="mt-0.75 text-xs text-faint">{k}</div>
           </Card>
         ))}
       </div>
@@ -66,7 +67,7 @@ export function InventoryBlocks({ inv, held = 0 }: { inv: Inventory; /** Memory 
               <Badge key={c.name} variant="outline" className="font-mono" title={c.description || c.source}>/{c.name}</Badge>
             ))}
           </div>
-          {inv.note && <div className="text-[11px] text-faint">{inv.note}</div>}
+          {inv.note && <div className="text-xs text-faint">{inv.note}</div>}
         </Section>
       )}
 
@@ -79,7 +80,7 @@ export function InventoryBlocks({ inv, held = 0 }: { inv: Inventory; /** Memory 
                   <b>{m.name}</b>
                   <Badge variant="outline">{m.transport}</Badge>
                 </div>
-                <div className="font-mono text-[11px] break-all text-faint">{m.command}</div>
+                <div className="font-mono text-xs break-all text-faint">{m.command}</div>
                 {m.envKeys.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {/* Key NAMES only. The server never reads these values, and
@@ -95,7 +96,7 @@ export function InventoryBlocks({ inv, held = 0 }: { inv: Inventory; /** Memory 
                   <b>{c.name.replace(/^plugin:/, '')}</b>
                   <Badge variant="outline">{c.kind}</Badge>
                 </div>
-                <div className="font-mono text-[11px] text-faint">{c.provides}</div>
+                <div className="font-mono text-xs text-faint">{c.provides}</div>
               </Card>
             ))}
           </div>
@@ -104,12 +105,12 @@ export function InventoryBlocks({ inv, held = 0 }: { inv: Inventory; /** Memory 
 
       {/* The server ships this caveat; surfacing it stops the list reading as
           exhaustive when account-level connectors cannot be enumerated. */}
-      {inv.note && <div className="text-[11px] text-faint">{inv.note}</div>}
+      {inv.note && <div className="text-xs text-faint">{inv.note}</div>}
     </SectionStack>
   )
 }
 
-const ROW = 'h-auto min-h-11 w-full justify-start gap-2.5 px-2 py-1.5 font-mono text-[12.5px] font-normal text-foreground whitespace-normal'
+const ROW = 'h-auto min-h-11 w-full justify-start gap-2.5 px-2 py-1.5 font-mono text-sm font-normal text-foreground whitespace-normal'
 
 export function FileBrowser({ bot, initialPath }: { bot: string; initialPath: string }) {
   const [path, setPath] = useState(initialPath)
@@ -142,12 +143,12 @@ export function FileBrowser({ bot, initialPath }: { bot: string; initialPath: st
   }
 
   const segs = path ? path.split('/') : []
-  const crumb = 'h-auto min-h-8 rounded-sm p-0 font-mono text-[12px] font-normal text-muted-foreground hover:bg-transparent hover:underline'
+  const crumb = 'h-auto min-h-8 rounded-sm p-0 font-mono text-xs font-normal text-muted-foreground hover:bg-transparent hover:underline'
 
   return (
     <Section title="Files" className="mt-5">
       <Card className="gap-2.5 p-4">
-        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[12px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-muted-foreground">
           <Button type="button" variant="ghost" className={crumb} onClick={() => openDir('')}>{bot}</Button>
           {segs.map((s, i) => (
             <span key={i}>
@@ -178,11 +179,11 @@ export function FileBrowser({ bot, initialPath }: { bot: string; initialPath: st
                   onClick={() => (e.kind === 'dir' ? (e.blocked ? undefined : openDir(e.path)) : openFile(e))}
                   title={e.blocked ?? e.path}
                 >
-                  <span>{e.kind === 'dir' ? '📁' : '📄'}</span>
+                  {e.kind === 'dir' ? <FolderIcon aria-hidden className="size-4 flex-none text-dim" /> : <FileIcon aria-hidden className="size-4 flex-none text-dim" />}
                   <span className="min-w-0 break-all text-left">{e.name}</span>
                   {/* Marked, not removed: the server's reason is shown. */}
                   {e.blocked && <Badge variant="warn" className="h-auto whitespace-normal">not shown · {e.blocked}</Badge>}
-                  <span className="ml-auto flex-none text-[11px] text-faint">{bytes(e.size)}</span>
+                  <span className="ml-auto flex-none text-xs text-faint">{bytes(e.size)}</span>
                 </Button>
               ))}
             </>
@@ -191,17 +192,17 @@ export function FileBrowser({ bot, initialPath }: { bot: string; initialPath: st
       </Card>
 
       {busy && <Loading what="Reading" />}
-      {fileErr && <div className="rounded-lg border border-dashed border-destructive/40 bg-destructive/5 p-3.5 text-[13px] text-warn">{fileErr}</div>}
+      {fileErr && <div className="rounded-lg border border-dashed border-destructive/40 bg-destructive/5 p-3.5 text-sm text-warn">{fileErr}</div>}
 
       {file && (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center justify-between gap-x-3">
             <span className="font-mono text-xs break-all text-muted-foreground">{file.path}</span>
-            <span className="text-[11px] text-faint">
+            <span className="text-xs text-faint">
               {bytes(file.size)}{file.truncated && ' · truncated to the read cap'}
             </span>
           </div>
-          <pre className="m-0 max-h-[560px] overflow-auto rounded-lg border border-border bg-muted/30 p-3.5 font-mono text-[12.5px] break-words whitespace-pre-wrap text-foreground/85">{file.content}</pre>
+          <pre className="m-0 max-h-[560px] overflow-auto rounded-lg border border-border bg-muted/30 p-3.5 font-mono text-sm break-words whitespace-pre-wrap text-foreground/85">{file.content}</pre>
         </div>
       )}
     </Section>

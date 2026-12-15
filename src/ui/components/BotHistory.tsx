@@ -120,7 +120,7 @@ function HistoryRow({ line, agent }: { line: HistoryLine; agent: string }) {
     <div className="flex min-w-0 flex-col gap-1 rounded-card border border-line-soft bg-surface px-3 py-2" data-testid="history-line" data-source={line.source}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-dim">
         <Badge variant={chip.tone}>{chip.label}</Badge>
-        {line.folder && <Badge variant="dashed" title={line.folder}>another computer</Badge>}
+        {line.folder && <Badge variant="outline" title={line.folder}>another computer</Badge>}
         <span className="min-w-0 truncate">{whoLine(line, agent)}</span>
         {line.thread && line.thread !== 'main' && <span className="truncate text-faint">#{line.thread}</span>}
         <time className="ml-auto shrink-0 text-faint" dateTime={line.ts} title={new Date(line.ts).toLocaleString()}>{clock(line.ts)}</time>

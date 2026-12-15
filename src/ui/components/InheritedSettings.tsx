@@ -21,7 +21,7 @@ export function InheritedRows({ fields, busy, onReset, onChange }: { fields: Inh
           <span className="min-w-[130px] text-faint">{LABEL[f.field]}</span>
           {f.own === null
             ? <><span>Using the computer's default ({f.computer})</span><Button variant="link" className="h-auto min-h-11 p-0" onClick={() => onChange(f.field)}>Change for this agent only</Button></>
-            : <><span>This agent only: {f.own}</span><span className="text-[11px] text-faint">computer's default is {f.computer}</span>
+            : <><span>This agent only: {f.own}</span><span className="text-xs text-faint">computer's default is {f.computer}</span>
               <Button variant="link" className="h-auto min-h-11 p-0" disabled={busy} onClick={() => onReset(f.field)}>Use the computer's default</Button></>}
         </div>
       ))}

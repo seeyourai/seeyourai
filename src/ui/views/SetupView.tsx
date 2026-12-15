@@ -42,8 +42,8 @@ function Step({ n, title, state, summary, change, children }: { n: number; title
   return (
     <Card className={cn('mb-3 gap-0 px-4', state === 'later' && 'opacity-55')} data-testid={`step-${n}`} data-state={state} aria-current={state === 'now' ? 'step' : undefined}>
       <div className="flex items-center gap-3">
-        <span aria-hidden="true" className={cn('grid size-[26px] flex-none place-items-center rounded-full border border-line text-[13px] font-semibold text-dim',
-          state === 'now' && 'border-transparent bg-linear-to-r from-accent-from to-accent-to text-primary-foreground', state === 'done' && 'border-ok/35 text-ok')}>{state === 'done' ? '✓' : n}</span>
+        <span aria-hidden="true" className={cn('grid size-[26px] flex-none place-items-center rounded-full border border-line text-sm font-semibold text-dim',
+          state === 'now' && 'border-transparent bg-primary text-primary-foreground', state === 'done' && 'border-ok/35 text-ok')}>{state === 'done' ? '✓' : n}</span>
         <div className="wrap flex-1">
           <b>{title}</b>
           {summary && <div className="small muted">{summary}</div>}

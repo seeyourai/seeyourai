@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react'
 import { api, type SdkState } from '../api.ts'
 import { ErrorBox, Loading } from './basics.tsx'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -65,7 +66,7 @@ export function SdkPanel({ bot, edits, onChanged }: { bot: string; edits: number
         {st.active ? 'This agent runs on the Claude Agent SDK with the API key below.' : 'Not in use: this agent runs on Claude Code. These settings wait until you switch it to the Agent SDK under Runs on.'}
       </div>
 
-      <Label htmlFor="sdk-key" className="mt-3 mb-1 text-sm text-dim">Anthropic API key <span className="tag ml-1">secret</span></Label>
+      <Label htmlFor="sdk-key" className="mt-3 mb-1 text-sm text-dim">Anthropic API key <Badge variant="outline" className="ml-1">secret</Badge></Label>
       <div className="flex flex-wrap items-center gap-2">
         <Input id="sdk-key" className="min-w-0 flex-1 basis-64 font-mono" type="password" autoComplete="off" spellCheck={false}
           value={key} placeholder={st.keyConfigured ? '••••• configured — paste a new one to replace it' : 'sk-ant-…'}

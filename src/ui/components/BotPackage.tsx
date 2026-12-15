@@ -28,10 +28,10 @@ function ItemRow({ label, line, file, mono }: { label: ReactNode; line?: string;
     <>
       {file?.content !== undefined && <span aria-hidden className="mt-0.5 flex-none">{open ? '▾' : '▸'}</span>}
       <span className="flex min-w-0 flex-col gap-0.5">
-        <span className={mono ? 'font-mono text-[12.5px] break-all' : 'text-sm font-medium break-words'}>{label}</span>
+        <span className={mono ? 'font-mono text-sm break-all' : 'text-sm font-medium break-words'}>{label}</span>
         {line && <span className="text-xs break-words text-muted-foreground">{line}</span>}
       </span>
-      {file && <span className="ml-auto flex-none text-[11px] text-faint">{bytes(file.bytes)}</span>}
+      {file && <span className="ml-auto flex-none text-xs text-faint">{bytes(file.bytes)}</span>}
     </>
   )
   // A recorded job manifest keeps names and sizes, never text: its rows are plain.
@@ -54,7 +54,7 @@ function ItemRow({ label, line, file, mono }: { label: ReactNode; line?: string;
 function FileText({ path, content }: { path: string; content: string }) {
   // Mounted each time the item opens, so it picks up a choice made on another file.
   const [mode, setMode] = useState<FileViewMode>(() => modeFor(path, readMode(sessionStore())))
-  const raw = <pre className="m-0 mt-1 mb-1 max-h-[480px] overflow-auto rounded-lg border border-border bg-muted/30 p-3 font-mono text-[12.5px] break-words whitespace-pre-wrap text-foreground/85" data-testid="package-file-text">{content}</pre>
+  const raw = <pre className="m-0 mt-1 mb-1 max-h-[480px] overflow-auto rounded-lg border border-border bg-muted/30 p-3 font-mono text-sm break-words whitespace-pre-wrap text-foreground/85" data-testid="package-file-text">{content}</pre>
   if (!isMarkdownPath(path)) return raw
   const { front, body } = splitFrontMatter(content)
   return (
@@ -68,7 +68,7 @@ function FileText({ path, content }: { path: string; content: string }) {
       {mode === 'raw' ? raw : (
         <div className="max-h-[480px] overflow-auto rounded-lg border border-border bg-muted/30 p-3" data-testid="package-file-rendered">
           {front !== null && front.trim() !== '' && (
-            <pre className="m-0 mb-3 border-b border-border pb-2 font-mono text-[11.5px] break-words whitespace-pre-wrap text-muted-foreground" data-testid="package-file-front">{front}</pre>
+            <pre className="m-0 mb-3 border-b border-border pb-2 font-mono text-xs break-words whitespace-pre-wrap text-muted-foreground" data-testid="package-file-front">{front}</pre>
           )}
           <Markdown text={body} httpsOnly remoteImages="off" />
         </div>
@@ -77,7 +77,7 @@ function FileText({ path, content }: { path: string; content: string }) {
   )
 }
 
-const NOTICE = 'rounded-lg border border-warn/50 bg-warn/8 p-3 text-[13px] text-foreground'
+const NOTICE = 'rounded-lg border border-warn/50 bg-warn/8 p-3 text-sm text-foreground'
 const HINT = 'text-xs text-muted-foreground'
 
 export function BotPackage({ bot }: { bot: string }) {
@@ -115,9 +115,9 @@ export function PackageBody({ v, title, shared }: { v: PackageView; title: strin
     <SectionStack data-testid="bot-package">
       <Card size="sm" className="gap-1 px-4 py-3.5" data-testid="package-total">
         <div className="text-sm font-medium">{title}</div>
-        <div className="font-mono text-2xl font-semibold tracking-tight">{v.package.files} files · {bytes(v.package.bytes)}</div>
+        <div className="tabular-nums text-2xl font-semibold tracking-tight">{v.package.files} files · {bytes(v.package.bytes)}</div>
         <div className={HINT}>A worker gets this small bundle instead of the whole agent: {count(v.skills.length, 'skill')}, {count(of('memory').filter(f => !index.includes(f)).length, 'memory note')}{card.length ? (card.length > 1 ? ', the task cards' : ', the task card') : ''} and {count(v.mcpServers.length, 'tool connection')}.</div>
-        <div className="font-mono text-[11px] break-all text-faint" title={v.package.sha256}>{v.package.sha256 && `sha256 ${v.package.sha256}`}</div>
+        <div className="font-mono text-xs break-all text-faint" title={v.package.sha256}>{v.package.sha256 && `sha256 ${v.package.sha256}`}</div>
         {v.package.manifest?.omitted && <div className="text-xs text-warn" data-testid="package-omitted">Cut to stay small: {Object.entries(v.package.manifest.omitted).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ')} not listed.</div>}
       </Card>
 
@@ -208,7 +208,7 @@ export function PackageBody({ v, title, shared }: { v: PackageView; title: strin
 
       <Section title="Not included" testid="package-not-included">
         <Card size="sm" className="gap-1.5 px-4">
-          <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-[13px] text-foreground">
+          <ul className="m-0 flex list-disc flex-col gap-1 pl-4 text-sm text-foreground">
             <li><b>Schedules.</b> A worker never runs the agent's timers.</li>
             <li><b>Passwords and keys.</b> The .env file and any token stay home.</li>
             <li><b>Live tool connections.</b> The worker sees the names above, not a running connection.</li>

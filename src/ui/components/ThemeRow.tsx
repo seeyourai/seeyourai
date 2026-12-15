@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { cn } from '@/lib/utils'
-import { MoonIcon, SunDimIcon, SunIcon } from 'lucide-react'
+import { MoonIcon, SunDimIcon, SunIcon, SunMoonIcon } from 'lucide-react'
 import { nextTheme, THEME_CHOICES, type ThemeChoice } from '../theme.ts'
 import { useTheme } from '../useTheme.ts'
 
@@ -16,10 +16,10 @@ export function ThemeRow() {
   return (
     <Card className="gap-0 py-0" data-testid="theme-row" data-choice={choice}>
       <Item className="rounded-none px-4 py-2.5 flex-wrap">
-        <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>🌗</ItemMedia>
+        <ItemMedia className="w-6 translate-y-0! self-center! text-dim" aria-hidden><SunMoonIcon className="size-4" /></ItemMedia>
         <ItemContent className="min-w-0 gap-0.5">
           <ItemTitle className="text-sm font-normal" id="theme-label">Theme</ItemTitle>
-          <ItemDescription className="line-clamp-none text-[12.5px]">
+          <ItemDescription className="line-clamp-none text-sm">
             System follows this device's light or dark setting. Dark until you choose; Dim is a softer dark. Only on this browser.
           </ItemDescription>
         </ItemContent>

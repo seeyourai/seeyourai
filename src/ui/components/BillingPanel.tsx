@@ -104,8 +104,8 @@ export function BillingPanel({ bot, edits, onSaved, initial }: {
           {st.hasKey && to === 'plan' && (
             <Button variant="ghost" disabled={busy} onClick={() => { if (window.confirm(`Remove ${bot}'s saved API key?`)) void send({ removeKey: true }, 'API key removed.') }}>Remove saved key</Button>
           )}
-          <span className="text-[11px] text-faint">{done ?? 'Applies at the next restart.'}</span>
-          {st.hasKey && to === 'plan' && <span className="basis-full text-[11px] text-faint">A saved API key stays saved, unused, until you remove it.</span>}
+          <span className="text-xs text-faint">{done ?? 'Applies at the next restart.'}</span>
+          {st.hasKey && to === 'plan' && <span className="basis-full text-xs text-faint">A saved API key stays saved, unused, until you remove it.</span>}
         </div>
       )}
     </Card>

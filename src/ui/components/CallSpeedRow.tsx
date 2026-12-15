@@ -27,7 +27,7 @@ export function CallSpeedRow() {
           <ItemMedia className="w-6 translate-y-0! self-center! text-lg" aria-hidden>⏱️</ItemMedia>
           <ItemContent className="min-w-0 gap-0.5">
             <ItemTitle className="text-sm font-normal">Show call speed</ItemTitle>
-            <ItemDescription className="line-clamp-none text-[12.5px]">
+            <ItemDescription className="line-clamp-none text-sm">
               A small figure under each spoken answer in a Live call, with a tap for where the time went. Only on this device. The times are kept either way.
             </ItemDescription>
           </ItemContent>

@@ -16,12 +16,14 @@ const idle = { run: null, words: 'The queue is not being worked.', open: 0, comm
 const base = { path: '/bot/helperbot/board', size: [390, 844] as [number, number], motion: 'reduce' as const }
 
 export const scenes: Scene[] = [
-  shot('work-queue-phone', 'The Board of an agent with the Work the queue box: when, how many at once, how much, and one button (phone)', 'board', {
-    ...base, answer: { '**/api/queue?*': idle }, ready: drawn,
+  shot('work-queue-phone', 'The Board\'s Automation fold, opened: the Work the queue box with when, how many at once, how much, and one button (phone)', 'board', {
+    // The box is folded under "Automation", below the cards, until the queue is worked: open it for the picture.
+    ...base, answer: { '**/api/queue?*': idle }, ready: drawn, clip: '[data-testid="work-queue-fold"]',
+    act: `document.querySelector('[data-testid="work-queue-fold"]').open = true`,
     final: `${text('The queue is not being worked.')} && document.querySelector('[data-testid="work-queue-start"]')?.textContent === 'Work the queue'`,
   }),
   shot('work-queue-running-phone', 'The same box while the queue works: its state, what it has taken and spent, and Stop (phone)', 'board', {
-    ...base, answer: { '**/api/queue?*': working }, ready: drawn,
+    ...base, answer: { '**/api/queue?*': working }, ready: drawn, clip: '[data-testid="work-queue-fold"]',
     final: `${text('Working the queue until 07:00')} && !!document.querySelector('[data-testid="work-queue-stop"]')`,
   }),
 ]

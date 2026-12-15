@@ -1,5 +1,5 @@
-// The dashboard's navigation: the places to go (Bots, Unread, Activity, Schedules), every page and
-// the place it sits under, and an "Other" section listing the rest, each at the same level as the places.
+// The dashboard's navigation: the places to go (Home, Unread, Activity, Schedules, then Boards and Computers),
+// every page and the place it sits under, and a "Settings" section listing the rest, folded until opened.
 // The sidebar (desktop), the menu in the phone's top header and the router all read these tables, so a
 // page is added in one place.
 // Pure and import-free, so the tests compile it.
@@ -7,19 +7,23 @@
 /** What a page sits under: one of the three places, or the Other section. */
 export type Dest = 'bots' | 'unread' | 'activity' | 'schedules' | 'other'
 
-export const DESTS: readonly { id: Dest; label: string; icon: string; href: string }[] = [
-  { id: 'bots', label: 'Agents', icon: '💬', href: '/' },
-  { id: 'unread', label: 'Recent', icon: '🔔', href: '/unread' },
-  { id: 'activity', label: 'Activity', icon: '🕘', href: '/activity' },
-  { id: 'schedules', label: 'Schedules', icon: '⏰', href: '/schedules' },
+/** A row's icon, by name: nav-icons.tsx draws each with its Lucide icon (this file stays import-free). */
+export type NavIcon = 'home' | 'unread' | 'activity' | 'schedules' | 'notifications' | 'boards' | 'machines' | 'usage'
+  | 'access' | 'about-you' | 'agent-settings' | 'links' | 'terminal' | 'appearance' | 'setup' | 'settings'
+
+export const DESTS: readonly { id: Dest; label: string; icon: NavIcon; href: string }[] = [
+  { id: 'bots', label: 'Home', icon: 'home', href: '/' },
+  { id: 'unread', label: 'Unread', icon: 'unread', href: '/unread' },
+  { id: 'activity', label: 'Activity', icon: 'activity', href: '/activity' },
+  { id: 'schedules', label: 'Schedules', icon: 'schedules', href: '/schedules' },
 ]
 
 /** Every page with an address of its own (a bot's page and New bot are routed apart), and what
  *  it sits under. An old address is not here: links.ts `movedTo` sends it on. */
 export const PAGES = [
-  { id: 'home', path: '/', label: 'Agents', dest: 'bots' },
+  { id: 'home', path: '/', label: 'Home', dest: 'bots' },
   { id: 'talk', path: '/talk', label: 'Talk', dest: 'bots' },
-  { id: 'unread', path: '/unread', label: 'Recent', dest: 'unread' },
+  { id: 'unread', path: '/unread', label: 'Unread', dest: 'unread' },
   { id: 'activity', path: '/activity', label: 'Activity', dest: 'activity' },
   { id: 'schedules', path: '/schedules', label: 'Schedules', dest: 'schedules' },
   { id: 'notifications', path: '/notifications', label: 'Notifications', dest: 'other' },
@@ -45,19 +49,21 @@ export function pageAt(path: string): (typeof PAGES)[number] | undefined {
   return PAGES.find(x => x.path === p)
 }
 
-/** What the Other section lists, in order (a finite set): each page with one plain line on what it is for. */
-export const OTHER_ITEMS: readonly { page: PageId; icon: string; blurb: string }[] = [
-  { page: 'notifications', icon: '🔔', blurb: 'Message alerts on this device, and which agents notify you' },
-  { page: 'boards', icon: '📋', blurb: 'The overview of the work: every board and its cards' },
-  { page: 'machines', icon: '🖥️', blurb: 'Every computer and worker: what runs there, and how it is doing' },
-  { page: 'usage', icon: '📊', blurb: 'What your agents cost, the workers they run, and your plan limits' },
-  { page: 'access', icon: '🔐', blurb: 'Who can open this dashboard, and the devices you let in' },
-  { page: 'about-you', icon: '🙋', blurb: 'What your agents should know about you' },
-  { page: 'agent-settings', icon: '🤖', blurb: 'Defaults for every agent, their messages, mail and brain folder' },
-  { page: 'links', icon: '🔗', blurb: 'What your agents serve, on this computer and the others' },
-  { page: 'terminal', icon: '⌨️', blurb: "Type into an agent's live session" },
-  { page: 'appearance', icon: '🌗', blurb: 'Light or dark, on this browser' },
-  { page: 'setup', icon: '🧰', blurb: 'Step by step: the checks, the Claude login, a first agent' },
+/** The rest of the pages, in order (a finite set): each with one plain line on what it is for. `place`: shown with
+ *  the places, always in sight (Boards and Computers are work you look at, not settings); the others are the
+ *  folded Settings section. Every one stays one tap away: a fold hides nothing for good. */
+export const OTHER_ITEMS: readonly { page: PageId; icon: NavIcon; blurb: string; place?: true }[] = [
+  { page: 'boards', icon: 'boards', blurb: 'The overview of the work: every board and its cards', place: true },
+  { page: 'machines', icon: 'machines', blurb: 'Every computer and worker: what runs there, and how it is doing', place: true },
+  { page: 'notifications', icon: 'notifications', blurb: 'Message alerts on this device, and which agents notify you' },
+  { page: 'usage', icon: 'usage', blurb: 'What your agents cost, the workers they run, and your plan limits' },
+  { page: 'access', icon: 'access', blurb: 'Who can open this dashboard, and the devices you let in' },
+  { page: 'about-you', icon: 'about-you', blurb: 'What your agents should know about you' },
+  { page: 'agent-settings', icon: 'agent-settings', blurb: 'Defaults for every agent, their messages, mail and brain folder' },
+  { page: 'links', icon: 'links', blurb: 'What your agents serve, on this computer and the others' },
+  { page: 'terminal', icon: 'terminal', blurb: "Type into an agent's live session" },
+  { page: 'appearance', icon: 'appearance', blurb: 'Light or dark, on this browser' },
+  { page: 'setup', icon: 'setup', blurb: 'Step by step: the checks, the Claude login, a first agent' },
 ]
 
 /** One row of the menu. */
@@ -65,23 +71,22 @@ export interface MenuItem {
   /** A place's id (`bots`, `activity`, `schedules`) or an Other page's id. Badges are keyed by it. */
   id: string
   label: string
-  icon: string
+  icon: NavIcon
   href: string
   /** `page`: this is the page shown. `location`: the page shown is under it (a bot's page is under Bots). */
   current: false | 'page' | 'location'
   /** A count to show on the row (0 = none). */
   badge: number
-  /** `places`: Bots, Unread, Activity, Schedules. `other`: the rows under the "Other" label. All rows are at one level. */
+  /** `places`: Home, Unread, Activity, Schedules, Boards, Computers. `other`: the rows folded under "Settings". */
   group: 'places' | 'other'
 }
 
-/** The plain label above the Other rows. */
-export const OTHER_LABEL = 'Other'
+/** The label of the folded section (the button that opens it). */
+export const OTHER_LABEL = 'Settings'
 
 /**
- * What the menu lists, in order, for the page being shown: Bots, Unread, Activity, Schedules, then every
- * page of the Other section, all at the same level (the label "Other" is drawn by the menu, between
- * the two groups). `badges` are counts by item id; a count given here shows on its row
+ * What the menu lists, in order, for the page being shown: Home, Unread, Activity, Schedules, Boards and
+ * Computers (`places`), then every page of the Settings section (`other`, drawn folded under its label). `badges` are counts by item id; a count given here shows on its row
  * and, summed (menuBadge), on the menu button, so nothing a row carries is hidden behind the closed menu.
  * Takes the route's `kind` and `tab` as App.tsx's parseRoute gives them.
  */
@@ -95,10 +100,16 @@ export function menuItems(route: { kind: string; tab: PageId }, badges: Readonly
   }))
   const other: MenuItem[] = OTHER_ITEMS.map(m => {
     const p = pageOf(m.page)
-    return { id: p.id, label: p.label, icon: m.icon, href: p.path, group: 'other', badge: badges[p.id] ?? 0, current: exact(p.path) ? 'page' : false }
+    return { id: p.id, label: p.label, icon: m.icon, href: p.path, group: m.place ? 'places' : 'other', badge: badges[p.id] ?? 0, current: exact(p.path) ? 'page' : false }
   })
-  return [...places, ...other]
+  return [...places, ...other.filter(i => i.group === 'places'), ...other.filter(i => i.group === 'other')]
 }
+
+/** Whether the Settings fold starts open: only when the page shown is one of its rows, so where you are is never hidden. */
+export const settingsOpenAt = (items: readonly MenuItem[]): boolean => items.some(i => i.group === 'other' && !!i.current)
+
+/** What the closed Settings fold shows: the counts of its rows, together, so nothing waits unseen behind it. */
+export const foldedBadge = (items: readonly MenuItem[]): number => items.reduce((n, i) => n + (i.group === 'other' ? i.badge : 0), 0)
 
 /** What the menu button shows: the counts of every row, together (0 = nothing). */
 export const menuBadge = (items: readonly MenuItem[]): number => items.reduce((n, i) => n + i.badge, 0)

@@ -28,7 +28,7 @@ export function OldBuildsRow() {
       <Item variant="outline" className="min-h-11 flex-wrap">
         <ItemContent className="min-w-0 basis-40 gap-0.5">
           <ItemTitle className="text-sm font-medium">Old builds</ItemTitle>
-          <ItemDescription className="line-clamp-none text-[12.5px]">
+          <ItemDescription className="line-clamp-none text-sm">
             {done ?? `Each update leaves a copy of the app's files behind. ${s.count} of ${s.total} are not in use and can go. Nothing is removed until you confirm.`}
             {!s.isOwner && !done && ' Only the owner can remove them.'}
           </ItemDescription>

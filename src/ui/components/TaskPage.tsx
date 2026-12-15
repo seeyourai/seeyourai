@@ -12,6 +12,7 @@
 // (TaskView `readOnly`): every property is a plain row, there is no Edit, tick, ⋯ menu, note
 // or message box, and a line says the card is changed on that computer's own dashboard.
 
+import { CheckIcon, XIcon } from 'lucide-react'
 import { botLabel } from '../bot-identity.ts'
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
@@ -118,7 +119,7 @@ function Crumb({ bot, id }: { bot: string; id: string }) {
     <nav className="page-crumb mb-1.5" aria-label="Breadcrumb">
       <Link to={botTabHref(bot, 'board')}>{botLabel(bot)}'s board</Link>
       <span aria-hidden>›</span>
-      <span aria-current="page" className="mono-sm">{id}</span>
+      <span aria-current="page" className="tabular-nums">{id}</span>
     </nav>
   )
 }
@@ -152,7 +153,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
       <header>
         <Crumb bot={bot} id={task.id} />
         <div className="flex min-h-11 flex-wrap items-center gap-2">
-          <span className="mono-sm faint">{task.id}</span>
+          <span className="tabular-nums faint">{task.id}</span>
           {status}
           {waiting && <Badge variant="attention" data-testid="task-waiting">Waiting on you</Badge>}
           <PriorityChip priority={task.priority} />
@@ -188,7 +189,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
                 </PropertyChoices>
               )}
             </Property>
-            <Property label="Kind" value={kindOfLabels(task.labels) ? <Badge variant="dashed">{KIND_LABELS[kindOfLabels(task.labels)!]}</Badge> : <span className="text-muted-foreground">None</span>} open={open === 'kind'} onToggle={toggler('kind')}>
+            <Property label="Kind" value={kindOfLabels(task.labels) ? <Badge variant="outline">{KIND_LABELS[kindOfLabels(task.labels)!]}</Badge> : <span className="text-muted-foreground">None</span>} open={open === 'kind'} onToggle={toggler('kind')}>
               {!readOnly && (
                 <PropertyChoices label="Kind of work">
                   {WORK_KINDS.map(k => (
@@ -207,14 +208,14 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
                 </PropertyChoices>
               )}
             </Property>
-            <Property label="Labels" value={task.labels.length ? task.labels.map(l => <Badge key={l} variant="dashed">{l}</Badge>) : <span className="text-muted-foreground">None</span>} open={open === 'labels'} onToggle={toggler('labels')}>
+            <Property label="Labels" value={task.labels.length ? task.labels.map(l => <Badge key={l} variant="outline">{l}</Badge>) : <span className="text-muted-foreground">None</span>} open={open === 'labels'} onToggle={toggler('labels')}>
               {!readOnly && (
                 <PropertyChoices label="Labels">
                   <LabelsEditor task={task} onSave={labels => pick({ action: 'edit', id: task.id, labels })} />
                 </PropertyChoices>
               )}
             </Property>
-            {task.dependencies.length > 0 && <Property label="Depends on" value={<span className="mono-sm">{task.dependencies.join(', ')}</span>} />}
+            {task.dependencies.length > 0 && <Property label="Depends on" value={<span className="tabular-nums">{task.dependencies.join(', ')}</span>} />}
             {queue && <QueueRow task={task} queue={queue} act={act} readOnly={readOnly} />}
             {dates.map(d => <Property key={d} label={d.startsWith('Created') ? 'Created' : 'Updated'} value={<span className="text-xs">{d.replace(/^(Created|Last updated) /, '')}</span>} />)}
           </PropertyList>
@@ -259,7 +260,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
 // ---------------------------------------------------------------- pieces
 
 /** A status as a badge: the queue and the rest outlined, the lane being worked on in the brand colour, done in green. */
-export const STATUS_BADGE = { todo: 'outline', doing: 'brand', done: 'ok' } as const
+export const STATUS_BADGE = { todo: 'outline', doing: 'ok', done: 'outline' } as const
 /** Who a card is with: you (warning colour), the bot itself, or someone else. */
 
 function Menu({ bot, task, statuses, onDone, onSendBack }: { bot: string; task: BoardTask; statuses: string[]; onDone: () => void; onSendBack: () => void }) {
@@ -268,10 +269,10 @@ function Menu({ bot, task, statuses, onDone, onSendBack }: { bot: string; task: 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon-lg" className="ml-auto rounded-full text-[20px] leading-none text-foreground" aria-label="More actions">⋯</Button>
+        <Button variant="outline" size="icon-lg" className="ml-auto rounded-full text-xl leading-none text-foreground" aria-label="More actions">⋯</Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52">
-        {!finished && <DropdownMenuItem className={item} onSelect={onDone}>✓ Mark done</DropdownMenuItem>}
+        {!finished && <DropdownMenuItem className={item} onSelect={onDone}><CheckIcon aria-hidden />Mark done</DropdownMenuItem>}
         {task.status === statuses[0] && <DropdownMenuItem className={item} data-testid="send-back" onSelect={onSendBack}>Send back to ideas</DropdownMenuItem>}
         <DropdownMenuItem className={item} asChild><Link className="" to={botTabHref(bot, 'board')}>Open {botLabel(bot)}'s board</Link></DropdownMenuItem>
       </DropdownMenuContent>
@@ -290,7 +291,7 @@ function Title({ task, act, readOnly = false }: { task: BoardTask; act: (a: Boar
     if (t && t !== task.title) void act({ action: 'edit', id: task.id, title: t })
     else setText(task.title)
   }
-  const h1 = 'm-0 mt-0.5 text-2xl leading-tight font-[650] tracking-[-0.02em] desk:text-[28px]'
+  const h1 = 'm-0 mt-0.5 text-2xl leading-tight font-[650] tracking-[-0.02em] desk:text-2xl'
   if (readOnly) return <h1 className={`${h1} [overflow-wrap:anywhere]`} data-testid="task-title">{task.title}</h1>
   if (!editing) {
     return (
@@ -391,7 +392,7 @@ function Criteria({ task, act, readOnly = false }: { task: BoardTask; act: (a: B
     <Section title="Acceptance criteria" note={criteriaProgress(task)} testid="task-criteria">
       <ListCard>
         {(task.acceptance ?? []).map(c => (
-          <Item key={c.n} role="listitem" asChild className={`min-h-11 ${readOnly ? '' : 'cursor-pointer '}flex-nowrap items-start gap-3 rounded-none px-3.5 text-[14.5px] leading-snug`}>
+          <Item key={c.n} role="listitem" asChild className={`min-h-11 ${readOnly ? '' : 'cursor-pointer '}flex-nowrap items-start gap-3 rounded-none px-3.5 text-base leading-snug`}>
             <label>
               <input type="checkbox" className="mt-px size-5 flex-none accent-brand" checked={c.checked} disabled={readOnly} onChange={e => void act({ action: 'check', id: task.id, n: c.n, checked: e.target.checked })} />
               <span className={c.checked ? 'text-faint line-through' : undefined}>{c.text}</span>
@@ -552,7 +553,7 @@ function LinksBox({ task, act, where, readOnly = false }: { task: BoardTask; act
                     </ItemContent>
                   </a>
                 </Item>
-                {editing && <Button variant="ghost" size="icon-lg" className="h-auto rounded-none border-l border-line-soft" aria-label={`Remove link ${w.title}`} onClick={() => void act({ action: 'link', id: task.id, url: l.url, remove: true })}>✕</Button>}
+                {editing && <Button variant="ghost" size="icon-lg" className="h-auto rounded-none border-l border-line-soft" aria-label={`Remove link ${w.title}`} onClick={() => void act({ action: 'link', id: task.id, url: l.url, remove: true })}><XIcon aria-hidden /></Button>}
               </div>
             )
           })}

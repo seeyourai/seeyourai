@@ -39,21 +39,21 @@ export function BotContextView({ data }: { data: BotContextBreakdown }) {
       <div className="flex flex-col gap-3">
         <div className="grid grid-cols-2 gap-3" data-testid="bot-context-summary">
           <Card size="sm" className="gap-0 px-4 py-3">
-            <div className="font-mono text-2xl font-semibold tracking-tight" data-testid="bot-context-sessions">
+            <div className="tabular-nums text-2xl font-semibold tracking-tight" data-testid="bot-context-sessions">
               {data.sessions24h}
             </div>
-            <div className="mt-0.75 text-[10px] tracking-[.09em] text-faint uppercase">
+            <div className="mt-0.75 text-xs text-faint">
               sessions + sub-agents (24h)
             </div>
           </Card>
           <Card size="sm" className="gap-0 px-4 py-3">
             <div className="flex items-baseline gap-1.5">
-              <span className="font-mono text-2xl font-semibold tracking-tight" data-testid="bot-context-startup">
+              <span className="tabular-nums text-2xl font-semibold tracking-tight" data-testid="bot-context-startup">
                 {formatTokens(data.startupTokens)}
               </span>
-              <span className="text-[11px] text-faint">{data.startupExact ? 'exact' : 'est.'}</span>
+              <span className="text-xs text-faint">{data.startupExact ? 'exact' : 'est.'}</span>
             </div>
-            <div className="mt-0.75 text-[10px] tracking-[.09em] text-faint uppercase">
+            <div className="mt-0.75 text-xs text-faint">
               startup tokens each
             </div>
           </Card>
@@ -67,11 +67,11 @@ export function BotContextView({ data }: { data: BotContextBreakdown }) {
                 <div className="flex items-baseline justify-between gap-2 text-xs">
                   <span className="flex min-w-0 items-center gap-1.5">
                     <span className="truncate font-medium text-fg">{p.label}</span>
-                    <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-normal">
+                    <Badge variant="outline" className="px-1.5 py-0 text-xs font-normal">
                       {p.exact ? 'exact' : 'est'}
                     </Badge>
                   </span>
-                  <span className="flex-none font-mono text-muted-foreground">
+                  <span className="flex-none tabular-nums text-muted-foreground">
                     {formatTokens(p.tokens)} · {p.pct}%
                   </span>
                 </div>
@@ -85,7 +85,7 @@ export function BotContextView({ data }: { data: BotContextBreakdown }) {
             )
           })}
           {data.overshoot && (
-            <p className="m-0 text-[11px] text-faint" data-testid="bot-context-overshoot">
+            <p className="m-0 text-xs text-faint" data-testid="bot-context-overshoot">
               Part estimates exceed measured turn-1 startup; percentages are shown against estimated total.
             </p>
           )}
@@ -95,9 +95,9 @@ export function BotContextView({ data }: { data: BotContextBreakdown }) {
           <Card size="sm" className="flex-row items-center justify-between gap-3 px-4 py-3" data-testid="bot-context-history">
             <span className="flex items-center gap-1.5 text-xs">
               <span className="font-medium text-fg">Conversation history (latest session)</span>
-              <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-normal">exact</Badge>
+              <Badge variant="outline" className="px-1.5 py-0 text-xs font-normal">exact</Badge>
             </span>
-            <span className="font-mono text-xs text-muted-foreground">
+            <span className="tabular-nums text-xs text-muted-foreground">
               +{formatTokens(data.historyTokens)}
             </span>
           </Card>

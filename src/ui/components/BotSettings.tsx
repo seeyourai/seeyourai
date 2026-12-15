@@ -1,6 +1,7 @@
 // A bot's Settings tab, below the picture and Stop / Restart / Remove (BotAdmin.tsx): Terminal, what it
 // serves, Model & effort, how it is reached, and its .env as controls. Page: views/BotPage.tsx.
 
+import { BotIcon, CheckIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, modelMix, modelNotes, money, relative, shortModel, type BotHarnessState, type BotModelInfo, type ConfigEntry, type RunsOnId } from '../api.ts'
 import { agyModel } from '../run-label.ts'
@@ -39,7 +40,7 @@ import { Switch } from './ui/switch.tsx'
 
 const BOX = 'mb-3 gap-0 p-3'
 const MONO = 'font-mono text-xs'
-const NOTE = 'text-[11px] text-faint'
+const NOTE = 'text-xs text-faint'
 const TOUCH = 'max-desk:min-h-11 pointer-coarse:min-h-11'
 
 // One row of a bot's .env. A masked secret can't be edited until it is revealed.
@@ -75,7 +76,7 @@ export function ConfigRow({ entry, userHome, busy, onSave, onRemove }: {
         onChange={e => { setVal(e.target.value); setEdited(true) }}
       />
       <Button disabled={!edited || busy || entry.masked} onClick={save}>{busy ? '…' : 'Save'}</Button>
-      <Button variant="outline" disabled={busy} onClick={onRemove} title="remove key" aria-label={`Remove ${entry.key}`}>✕</Button>
+      <Button variant="outline" disabled={busy} onClick={onRemove} title="remove key" aria-label={`Remove ${entry.key}`}><XIcon aria-hidden /></Button>
     </div>
   )
 }
@@ -164,7 +165,7 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
     <Card className="mb-3 gap-2.5 p-3">
       <div className={MONO}>BOT_CMD <span className={NOTE}>launch command</span></div>
       {ollama && (
-        <div className="text-[11px] text-warn">
+        <div className="text-xs text-warn">
           This agent runs on Ollama: its model is chosen above, and channels and --remote-control do nothing.
         </div>
       )}
@@ -204,8 +205,8 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
           ))}
         </div>
         {!ollama && allChannels.length === 0 && (
-          <div className="text-[11px] text-warn">
-            ⚠ No channels selected — this agent will start, report healthy, and be unreachable on every surface.
+          <div className="text-xs text-warn">
+            No channels selected — this agent will start, report healthy, and be unreachable on every surface.
           </div>
         )}
       </div>
@@ -250,7 +251,7 @@ function groupConfig(entries: ConfigEntry[]): { title: string; items: ConfigEntr
   return order.filter(t => map.has(t) || t === TELEGRAM_GROUP).map(t => ({ title: t, items: map.get(t) ?? [] }))
 }
 
-const GROUP_TITLE = 'mb-1.5 text-[12px] font-semibold tracking-[.04em] text-faint uppercase'
+const GROUP_TITLE = 'mb-1.5 text-xs font-semibold text-dim'
 
 // Which model and effort this bot runs. The model is read off its newest turn (so it is what ran,
 // whatever /model said); the effort is only what is configured, since Claude does not record it.
@@ -292,7 +293,7 @@ export function PreflightList({ label, items, error }: { label: string; items: P
       {error && <div className="text-warn">Could not run the checks ({error}).</div>}
       <ul className="m-0 list-none pl-0">{(items ?? []).map(i => (
         <li key={i.key} data-level={i.level} className={i.level === 'block' ? 'text-destructive' : i.level === 'warn' ? 'text-warn' : 'text-faint'}>
-          <span aria-hidden>{i.level === 'ok' ? '✓' : i.level === 'warn' ? '⚠' : '✕'}</span> <span className="sr-only">{i.level}: </span>{i.text}{i.fix && <span className={NOTE}> {i.fix}</span>}
+          {i.level === 'ok' ? <CheckIcon aria-hidden className="inline size-3.5 align-[-2px] text-ok" /> : i.level === 'warn' ? <TriangleAlertIcon aria-hidden className="inline size-3.5 align-[-2px] text-warn" /> : <XIcon aria-hidden className="inline size-3.5 align-[-2px] text-err" />} <span className="sr-only">{i.level}: </span>{i.text}{i.fix && <span className={NOTE}> {i.fix}</span>}
         </li>
       ))}</ul>
     </div>
@@ -454,7 +455,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
       {switchStatusLine(sw) && <div data-testid="switch-status" role="status" className={`${sw?.status === 'switched-back' ? 'text-warn' : NOTE} mt-1.5 text-sm`}>{switchStatusLine(sw)}</div>}
       {restartDue && (
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          <span className="text-sm text-warn">⚠️ Saved to disk — restart to apply.</span>
+          <span className="text-sm text-warn">Saved to disk: restart to apply.</span>
           <Button variant="destructive" disabled={busy} onClick={restart}>Restart to apply</Button>
         </div>
       )}
@@ -661,10 +662,10 @@ export function BotConfigPanel({ bot, sdk, userHome }: { bot: string; sdk?: bool
             const rows = g.items.filter(e => !(e.key === 'BOT_CMD' && !e.masked) && !(telegram && e.key === TELEGRAM_TOKEN))
             return (
               <div key={g.title} className="mb-4">
-                <div className={GROUP_TITLE}>{g.title}</div>
+                <div className={GROUP_TITLE} data-config-group={g.title}>{g.title}</div>
                 {g.title === TELEMETRY_GROUP && (
-                  <div className="mb-2 text-[11px] text-warn">
-                    ⚠️ Actually delivered via <code>.claude/settings.json</code> — editing these <code>.env</code> values alone won’t change what’s exported (the harness doesn’t forward arbitrary <code>.env</code> keys to the model process).
+                  <div className="mb-2 text-xs text-warn">
+                    Actually delivered via <code>.claude/settings.json</code> — editing these <code>.env</code> values alone won’t change what’s exported (the harness doesn’t forward arbitrary <code>.env</code> keys to the model process).
                   </div>
                 )}
                 {telegram && (
@@ -695,7 +696,7 @@ export function BotConfigPanel({ bot, sdk, userHome }: { bot: string; sdk?: bool
       )}
       {dirty && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <span className="text-sm text-warn">⚠️ Saved to disk — restart to apply.</span>
+          <span className="text-sm text-warn">Saved to disk: restart to apply.</span>
           <Button variant="destructive" disabled={busy === '__restart'} onClick={restart}>
             {busy === '__restart' ? 'Restarting…' : 'Restart to apply'}
           </Button>
@@ -726,8 +727,8 @@ export function shownGroups(entries: ConfigEntry[]) {
 export function CodexReach({ channels }: { channels: string[] }) {
   return (
     <div data-testid="codex-reach">
-      <div className="chips">{channels.map(c => <span key={c} className="tag">{c}</span>)}</div>
-      <div className="mt-2 text-[11px]">
+      <div className="chips">{channels.map(c => <Badge key={c} variant="outline">{c}</Badge>)}</div>
+      <div className="mt-2 text-xs">
         Reached through its seeyourai setup in .codex/: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach a Codex agent.
       </div>
     </div>
@@ -738,8 +739,8 @@ export function CodexReach({ channels }: { channels: string[] }) {
 export function GrokReach({ channels }: { channels: string[] }) {
   return (
     <div data-testid="grok-reach">
-      <div className="chips">{channels.map(c => <span key={c} className="tag">{c}</span>)}</div>
-      <div className="mt-2 text-[11px]">
+      <div className="chips">{channels.map(c => <Badge key={c} variant="outline">{c}</Badge>)}</div>
+      <div className="mt-2 text-xs">
         Reached through its seeyourai setup in .grok/: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach a Grok Build agent.
       </div>
     </div>
@@ -750,8 +751,8 @@ export function GrokReach({ channels }: { channels: string[] }) {
 export function AgyReach({ channels }: { channels: string[] }) {
   return (
     <div data-testid="agy-reach">
-      <div className="chips">{channels.map(c => <span key={c} className="tag">{c}</span>)}</div>
-      <div className="mt-2 text-[11px]">
+      <div className="chips">{channels.map(c => <Badge key={c} variant="outline">{c}</Badge>)}</div>
+      <div className="mt-2 text-xs">
         Reached through its seeyourai plugin: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach an Antigravity agent yet.
       </div>
     </div>
@@ -797,9 +798,9 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
           })()}
           {/* Sub-agents run in-process and appear in no process table. Hidden when none. */}
           {!!me.activeAgents && (
-            <HelpersSheet bot={me.bot} side="bottom" plain={<Badge variant="outline" title="sub-agents running in this session">🤖 {me.activeAgents} agent{me.activeAgents === 1 ? '' : 's'}</Badge>}>
+            <HelpersSheet bot={me.bot} side="bottom" plain={<Badge variant="outline" title="sub-agents running in this session"><BotIcon aria-hidden />{me.activeAgents} agent{me.activeAgents === 1 ? '' : 's'}</Badge>}>
               <button type="button" className="cursor-pointer" aria-label="Show what the helpers are doing" data-testid="settings-helpers">
-                <Badge variant="outline" title="sub-agents running in this session (tap to see what they are doing)">🤖 {me.activeAgents} agent{me.activeAgents === 1 ? '' : 's'}</Badge>
+                <Badge variant="outline" title="sub-agents running in this session (tap to see what they are doing)"><BotIcon aria-hidden />{me.activeAgents} agent{me.activeAgents === 1 ? '' : 's'}</Badge>
               </button>
             </HelpersSheet>
           )}
@@ -820,7 +821,7 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
         </div>
       )}
       {me.provider ? (
-        <div className={me.typedWeb ? 'text-[11px]' : 'text-[11px] text-warn'}>
+        <div className={me.typedWeb ? 'text-xs' : 'text-xs text-warn'}>
           {me.typedWeb
             ? 'Runs on a local model: web chat is typed into its session. No other channel works.'
             : 'Runs on a local model and its .mcp.json has no web server: nothing reaches it but schedules.'}
@@ -832,7 +833,7 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
       ) : me.harness === 'codex' ? (
         <CodexReach channels={me.channels} />
       ) : states.length === 0 ? (
-        <div className="text-[11px] text-warn">
+        <div className="text-xs text-warn">
           No channels declared — this agent will start, report healthy, and be unreachable on every surface.
         </div>
       ) : (
@@ -840,15 +841,15 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
           <ChannelChips states={states} declared={me.channels} delivery={me.delivery} running={me.running} />
           <div className="mt-2.5">
             {states.map(c => (
-              <div key={c.spec} className="mb-0.75 text-[11px]">
+              <div key={c.spec} className="mb-0.75 text-xs">
                 <span className={MONO}>{c.name}</span>{' '}
                 <span className="text-faint">{c.detail}</span>
               </div>
             ))}
           </div>
           {down.length > 0 && (
-            <div className="mt-2 text-[11px] text-destructive">
-              ⚠ Declared but not running: {down.map(c => c.name).join(', ')} — messages sent here are lost, not queued.
+            <div className="mt-2 text-xs text-destructive">
+              Declared but not running: {down.map(c => c.name).join(', ')} — messages sent here are lost, not queued.
             </div>
           )}
         </>

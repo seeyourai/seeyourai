@@ -32,7 +32,7 @@ export function AllowedHostsSection({ isOwner }: { isOwner: boolean }) {
         {!isOwner && ' Only the owner can change this.'}
       </div>
       {hosts.length === 0
-        ? state.data && <Empty>No hosts are allowed. Jobs reach no host until the owner allows one.</Empty>
+        ? state.data && <Empty>No hosts are allowed yet: jobs reach none until the owner allows one.</Empty>
         : (
           <ItemGroup className="gap-2">
             {hosts.map(h => (

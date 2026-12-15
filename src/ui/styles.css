@@ -9,9 +9,9 @@
  * the page paints before the JS bundle arrives, and so a broken bundle still
  * renders a styled shell rather than a white screen.
  *
- * Palette is the See Your AI dark ramp. The accent is the public-brand
- * orange -> pink; it is used for identity and the current selection ONLY, never
- * for status. Status has its own colors so that "warning" can never be confused
+ * Palette is the See Your AI dark ramp: neutral greys and ONE solid orange (--brand). The orange -> pink
+ * gradient is the logo mark's alone (.wordmark .mark; chat bubbles keep it too). The orange is for identity,
+ * the main button, counts and the current selection ONLY, never for status. Status has its own colors so that "warning" can never be confused
  * with "brand".
  */
 
@@ -42,7 +42,7 @@
 
   --text: #e0e0e0;
   --text-dim: #888888;
-  --text-faint: #666666;
+  --text-faint: #808080; /* 4.78:1 on --surface */
 
   --accent-from: #f97316;
   --accent-to: #ec4899;
@@ -64,8 +64,8 @@
   --safe-left: env(safe-area-inset-left, 0px);
 
   /* shadcn/ui's semantic tokens (components/ui/, mapped to utilities in tailwind.css), in terms of the
-   * palette above, so the brand stays this one: dark surfaces, the orange -> pink primary (the default
-   * Button paints the gradient; --primary is its solid end, for rings and text). --border and --radius
+   * palette above, so the brand stays this one: dark surfaces, a solid orange primary (the default Button
+   * is filled with it, dark text on it: 6.74:1). --border and --radius
    * are already shadcn's names. --accent is shadcn's too: a hover surface, NOT the brand (--brand). */
   --background: var(--bg);
   --foreground: var(--text);
@@ -74,7 +74,7 @@
   --popover: var(--surface);
   --popover-foreground: var(--text);
   --primary: var(--accent-from);
-  --primary-foreground: #fff;
+  --primary-foreground: #111111;
   --secondary: var(--raised);
   --secondary-foreground: var(--text);
   --muted: var(--raised);
@@ -147,10 +147,12 @@
 
   --text: #1c1c1f;
   --text-dim: #5d5d66;
-  --text-faint: #8a8a93;
+  --text-faint: #6b6b73; /* 4.85:1 on --surface */
 
-  --brand: #ea580c;
-  --primary: #ea580c;
+  /* 4.75:1 as text on white, 5.18:1 under white text. */
+  --brand: #c2410c;
+  --primary: #c2410c;
+  --primary-foreground: #ffffff;
   --ok: #15803d;
   --warn: #b45309;
   --err: #dc2626;
@@ -233,11 +235,8 @@ code, pre, .mono { font-family: var(--mono); }
   flex: none;
 }
 .wordmark .mark svg { width: 13px; height: 13px; display: block; }
-.wordmark .name {
-  background: linear-gradient(90deg, var(--accent-from), var(--accent-to));
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent; color: transparent;
-}
+/* The name is plain text: the gradient is the mark's alone. */
+.wordmark .name { color: var(--text); }
 .wordmark .sub {
   color: var(--text-faint); font-weight: 400; font-size: 13px;
   border-left: 1px solid var(--border); padding-left: 9px; margin-left: 2px;
@@ -317,7 +316,8 @@ html.chat-shell-on, html.chat-shell-on body { overflow: hidden; overscroll-behav
 /* ---------- Home (views/HomeView.tsx): bots as a list of conversations ---------- */
 
 .ph { display: flex; align-items: center; gap: 10px; margin: 2px 0 16px; }
-.ph h1 { font-size: 21px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+/* Every page title is one size: 24px (text-2xl), as h1.page. */
+.ph h1 { font-size: 24px; margin: 0; font-weight: 650; letter-spacing: -0.02em; }
 .ph .sp, .hosthead .sp, .botrow .sp { flex: 1 1 auto; }
 .home, .welcome { max-width: 760px; }
 .welcome { margin: 10px auto 0; max-width: 560px; }
@@ -338,7 +338,7 @@ html.chat-shell-on, html.chat-shell-on body { overflow: hidden; overscroll-behav
 @media (prefers-reduced-motion: reduce) { .st.working::after { animation: none; transform: none; opacity: .9; } }
 
 .hosthead { display: flex; align-items: center; gap: 8px; margin: 18px 2px 8px; font-size: 12px; color: var(--text-dim); flex-wrap: wrap; }
-.hosthead b { color: var(--text); font-family: var(--mono); font-weight: 600; }
+.hosthead b { color: var(--text); font-family: var(--font); font-variant-numeric: tabular-nums; font-weight: 600; }
 
 
 .botlist { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
@@ -350,15 +350,15 @@ a.botrow:hover { background: var(--hover); }
 .botrow .n { font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .botrow-name { overflow-wrap: anywhere; min-width: 0; }
 .botrow .last { display: block; color: var(--text-dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.botrow .when { font-size: 11.5px; color: var(--text-faint); font-family: var(--mono); flex: none; align-self: flex-start; margin-top: 3px; }
+.botrow .when { font-size: 12px; color: var(--text-faint); font-family: var(--font); font-variant-numeric: tabular-nums; flex: none; align-self: flex-start; margin-top: 3px; }
 .botrow-runs { font-size: 11.5px; font-weight: 400; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .botrow-status { font-size: 11px; font-weight: 500; color: var(--text-faint); }
 .botrow-working { font-size: 11px; font-weight: 500; color: var(--ok); white-space: nowrap; }
 .botrow-status.err { color: var(--err); }
 .botrow-status.warn { color: var(--warn); }
 .unread {
-  font-size: 11px; font-weight: 650; color: #fff; min-width: 18px; padding: 0 6px; border-radius: 999px; text-align: center; line-height: 18px;
-  background: linear-gradient(90deg, var(--accent-from), var(--accent-to));
+  font-size: 11px; font-weight: 650; min-width: 18px; padding: 0 6px; border-radius: 999px; text-align: center; line-height: 18px;
+  background: var(--brand); color: var(--on-brand);
 }
 .empty-row { padding: 14px; }
 
@@ -378,50 +378,37 @@ a.botrow:hover { background: var(--hover); }
 /* Home's "waiting on you" rows still use these two (views/HomeView.tsx); they go when Home moves. */
 .bd-meta { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 7px; }
 .bd-meta:empty { display: none; }
-.bd-blocks { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid rgba(56,189,248,.35); color: var(--info); white-space: nowrap; }
 
 .row { display: flex; align-items: center; gap: 10px; }
 .between { justify-content: space-between; }
 
+/* A section's heading: sentence case, quiet, no tracking. */
 .h2 {
-  font-size: 11px; text-transform: uppercase; letter-spacing: .09em;
-  color: var(--text-faint); font-weight: 600; margin: 26px 0 10px;
+  font-size: 12px; color: var(--text-dim); font-weight: 600; margin: 26px 0 10px;
 }
 .muted { color: var(--text-dim); }
 .faint { color: var(--text-faint); }
-.small { font-size: 12px; }
-.tiny { font-size: 11px; }
-.mono-sm { font-family: var(--mono); font-size: 12px; }
+.small { font-size: 13px; } /* = text-sm */
+.tiny { font-size: 12px; } /* = text-xs */
+.mono-sm { font-family: var(--mono); font-size: 12px; } /* code only */
 
 /* ---------- stat tiles ---------- */
 
 .stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
-.stat .n { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; font-family: var(--mono); }
-.stat .k { font-size: 10px; text-transform: uppercase; letter-spacing: .09em; color: var(--text-faint); margin-top: 3px; }
+.stat .n { font-size: 24px; font-weight: 650; letter-spacing: -0.02em; font-family: var(--font); font-variant-numeric: tabular-nums; }
+.stat .k { font-size: 12px; color: var(--text-dim); margin-top: 3px; }
+/* Sentence case whatever the caller wrote ("jobs running" reads "Jobs running"). */
+.stat .k::first-letter { text-transform: uppercase; }
 
 /* ---------- status ---------- */
 
-.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; display: inline-block; }
-.dot.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(34,197,94,.14); }
-.dot.off { background: var(--off); }
-.dot.err { background: var(--err); box-shadow: 0 0 0 3px rgba(239,68,68,.14); }
-.dot.unknown { background: none; box-shadow: inset 0 0 0 1px var(--text-faint); }
-
-.tag {
-  font-size: 10px; text-transform: uppercase; letter-spacing: .07em;
-  border: 1px solid var(--border); color: var(--text-faint);
-  padding: 2px 6px; border-radius: 4px; font-weight: 600;
-}
-.tag.ok { color: var(--ok); border-color: rgba(34,197,94,.35); }
-.tag.err { color: var(--err); border-color: rgba(239,68,68,.35); }
-.tag.warn { color: var(--warn); border-color: rgba(245,165,36,.35); }
 
 /* ---------- bot chips ---------- */
 
 /* bot@host identity: bot prominent, @host lighter/smaller but always visible. */
 .botname { display: inline-flex; align-items: baseline; gap: 5px; min-width: 0; }
 .botname-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.botname-host { color: var(--text-faint); font-size: .82em; font-family: var(--mono); flex: none; }
+.botname-host { color: var(--text-dim); font-size: .86em; font-family: var(--font); font-variant-numeric: tabular-nums; flex: none; }
 
 .chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .chip {
@@ -484,7 +471,6 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .check { display: flex; gap: 11px; padding: 9px 0; border-bottom: 1px solid var(--border-soft); align-items: flex-start; }
 .check:last-child { border-bottom: 0; }
 .check:first-child { padding-top: 0; }
-.check > .tag { flex: none; width: 20px; text-align: center; padding: 2px 0; }
 .term-body.ask { margin: 10px 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--code-bg); max-height: 70vh; }
 
 /* ---------- chat ---------- */
@@ -498,7 +484,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .bubble-row { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }
 .bubble-row.out { align-items: flex-end; }
 .bubble-row.in { align-items: flex-start; }
-.bubble-ts { font-size: 10px; color: var(--text-faint); font-family: var(--mono); padding: 0 4px; }
+.bubble-ts { font-size: 11px; color: var(--text-faint); font-family: var(--font); font-variant-numeric: tabular-nums; padding: 0 4px; }
 
 /* ---------- links a bot declares about its own work ---------- */
 

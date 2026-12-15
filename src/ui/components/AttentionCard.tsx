@@ -1,17 +1,17 @@
-// One plain line about something that needs you: an icon, a bold title with a quiet line under it, and
+// One plain line about something that needs you: the tone's icon (Lucide), a bold title with a quiet line under it, and
 // the button that fixes it, on a card edged in the tone's colour (red for a problem, amber for a warning).
 // Home's "Needs you" and "can update", and a bot's "skips all permission checks", all use it. With `to`
 // the whole card is the link and the action is its label (a link inside a link is not allowed).
 
 import type { ReactNode } from 'react'
+import { CircleAlertIcon, TriangleAlertIcon } from 'lucide-react'
 import { Card } from './ui/card.tsx'
 import { buttonVariants } from './ui/button.tsx'
 import { Link } from './bot-parts.tsx'
 import { cn } from '@/lib/utils'
 
-export function AttentionCard({ tone, icon, title, detail, to, action, label, testid, children }: {
+export function AttentionCard({ tone, title, detail, to, action, label, testid, children }: {
   tone: 'err' | 'warn'
-  icon: string
   title: ReactNode
   detail: ReactNode
   /** The whole card opens this; `label` is then drawn as the button's text. */
@@ -25,7 +25,7 @@ export function AttentionCard({ tone, icon, title, detail, to, action, label, te
 }) {
   const body = (
     <>
-      <span className="flex-none text-[22px]" aria-hidden>{icon}</span>
+      {tone === 'warn' ? <TriangleAlertIcon aria-hidden className="size-5 flex-none text-warn" /> : <CircleAlertIcon aria-hidden className="size-5 flex-none text-err" />}
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <b className="block">{title}</b>
         <span className="block text-xs text-muted-foreground">{detail}</span>

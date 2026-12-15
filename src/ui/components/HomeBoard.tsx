@@ -32,7 +32,7 @@ const taskOf = (c: HomeCard): BoardTask => ({
 function Owner({ c }: { c: Pick<HomeCard, 'bot' | 'host'> }) {
   const name = useBotLabel(qualify(c.bot, c.host), c.bot)
   return (
-    <div className="mb-1.5 flex items-center gap-1.5 text-[12px] text-dim" data-testid="card-bot">
+    <div className="mb-1.5 flex items-center gap-1.5 text-xs text-dim" data-testid="card-bot">
       <BotPicture bot={c.bot} host={c.host} size="xs" />
       <b className="min-w-0 truncate font-semibold text-fg" title={name !== c.bot ? c.bot : undefined}>{name}</b>
       {c.host && <span className="truncate text-faint">on <Link to={computerHref(c.host)} className="linkish" data-testid="card-computer" onClick={e => e.stopPropagation()}>{c.host}</Link></span>}
@@ -43,7 +43,7 @@ function Owner({ c }: { c: Pick<HomeCard, 'bot' | 'host'> }) {
 function Chip({ on, onClick, children, label }: { on: boolean; onClick: () => void; children: ReactNode; label: string }) {
   return (
     <Button variant={on ? 'default' : 'outline'} size="sm" aria-pressed={on} aria-label={label} onClick={onClick}
-      className="h-9 shrink-0 gap-1.5 rounded-full px-3 text-[13px] max-desk:h-11 pointer-coarse:h-11">
+      className="h-9 shrink-0 gap-1.5 rounded-full px-3 text-sm max-desk:h-11 pointer-coarse:h-11">
       {children}
     </Button>
   )
@@ -60,7 +60,7 @@ function BotChips({ bots, only, onPick }: { bots: BoardBot[]; only: string | nul
       {bots.map(b => (
         <Chip key={b.key} on={only === b.key} onClick={() => onPick(only === b.key ? null : b.key)} label={`${label(b)}${b.host ? ` on ${b.host}` : ''}, ${b.count} card${b.count === 1 ? '' : 's'}${b.waiting ? `, ${b.waiting} waiting on you` : ''}`}>
           <BotPicture bot={b.bot} host={b.host} size="xs" />{label(b)}
-          <span className="font-mono text-[11.5px] opacity-70">{b.count}</span>
+          <span className="tabular-nums text-xs opacity-70">{b.count}</span>
         </Chip>
       ))}
     </div>
@@ -87,7 +87,7 @@ export function HomeBoardView({ work, peers, now = Date.now(), only: initialOnly
   }
   return (
     <section data-testid="home-board" className="mb-3">
-      {waiting > 0 && <p className="mb-2 mt-0 text-[13px] text-dim" data-testid="home-board-waiting"><b className="text-fg">{waiting}</b> waiting on you, first in their lanes.</p>}
+      {waiting > 0 && <p className="mb-2 mt-0 text-sm text-dim" data-testid="home-board-waiting"><b className="text-fg">{waiting}</b> waiting on you, first in their lanes.</p>}
       <BotChips bots={bots} only={picked} onPick={setOnly} />
       {!cards.length && (
         <UiCard className="mb-3 border border-dashed border-border px-3.5 py-3 leading-[1.45] ring-0" data-testid="home-board-empty">
@@ -106,8 +106,8 @@ export function HomeBoardView({ work, peers, now = Date.now(), only: initialOnly
                     owner={<Owner c={c} />} onOpen={() => go(c)} />
                 ))}
                 {l.hidden > 0 && <MoreButton onClick={() => setOpen(new Set([...open, l.lane]))}>Show {l.hidden} more</MoreButton>}
-                {open.has(l.lane) && l.total > l.shown.length && <p className="m-0 text-center text-[12px] text-faint">{l.total - l.shown.length} more on the agents' own boards.</p>}
-                {!l.shown.length && <div className="py-[18px] text-center text-[12.5px] text-faint">Nothing here</div>}
+                {open.has(l.lane) && l.total > l.shown.length && <p className="m-0 text-center text-xs text-faint">{l.total - l.shown.length} more on the agents' own boards.</p>}
+                {!l.shown.length && <div className="py-[18px] text-center text-sm text-faint">Nothing here</div>}
               </div>
             </UiCard>
           </section>

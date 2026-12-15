@@ -19,7 +19,7 @@ export function CardHover({ bot, id, children }: { bot: string; id: string; chil
       <HoverCardTrigger asChild>{children}</HoverCardTrigger>
       <HoverCardContent className="flex flex-col gap-1.5" data-testid="card-hover">
         <span className="flex items-center gap-1.5">
-          <span className="font-mono text-xs text-faint">{task.id}</span>
+          <span className="tabular-nums text-xs text-faint">{task.id}</span>
           <Badge variant={STATUS_BADGE[statusTone(task.status, board.statuses)]}>{laneName(task.status, board.statuses)}</Badge>
           <Badge variant={WHO_BADGE[task.assignee.length ? assigneeKind(task.assignee[0]!, bot) : 'other']} className="ml-auto">{assigneeWords(task, bot)}</Badge>
         </span>

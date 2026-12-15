@@ -13,16 +13,16 @@ export interface HistoryLineLike {
   operator?: true
 }
 
-export type ChipTone = 'brand' | 'info' | 'ok' | 'warn' | 'outline' | 'dashed'
+export type ChipTone = 'ok' | 'warn' | 'outline'
 
 /** The chip at the start of a line: where it happened. */
 export function sourceChip(l: HistoryLineLike): { label: string; tone: ChipTone } {
   switch (l.source) {
-    case 'web': return { label: 'Web chat', tone: 'brand' }
-    case 'telegram': return { label: 'Telegram', tone: 'info' }
+    case 'web': return { label: 'Web chat', tone: 'outline' }
+    case 'telegram': return { label: 'Telegram', tone: 'outline' }
     case 'mail': return { label: 'Mail', tone: 'ok' }
     case 'schedule': return { label: 'Schedule', tone: 'warn' }
-    default: return l.kind === 'tools' ? { label: 'Tools', tone: 'dashed' } : { label: 'Session', tone: 'outline' }
+    default: return l.kind === 'tools' ? { label: 'Tools', tone: 'outline' } : { label: 'Session', tone: 'outline' }
   }
 }
 

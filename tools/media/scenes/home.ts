@@ -7,7 +7,7 @@ import { COMPOSER_NOISE, MIC_STANDIN, pair, shot, tapCall, until, type Scene, ta
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 /** A bot page has drawn, on that tab. */
-const onTab = (label: string) => `${drawn} && ${tabOpen(label)} && !!document.querySelector('[data-testid="bot-banner"] .bot-tag')`
+const onTab = (label: string) => `${drawn} && ${tabOpen(label)} && !!document.querySelector('[data-testid="bot-title"] [data-testid="bot-picture-status"]')`
 const still = { motion: 'reduce' } as const
 
 export const scenes: Scene[] = [
@@ -131,10 +131,10 @@ export const scenes: Scene[] = [
     },
   }),
   // The phone's Menu open on Home (the picture of Home as it is shut is home-phone): the bot list as a
-  // sheet (Everything, the bots, homebot that needs you first, researchbot working next), then the places,
-  // the Other section (one label, every page at the same level, Notifications first), then Back, Forward and Reload. The scene also tries what a finger and a keyboard do,
+  // sheet (Home, the bots, homebot that needs you first, researchbot working next), then the places (Boards and
+  // Computers among them), the folded Settings section, then Back, Forward and Reload. The scene also tries what a finger and a keyboard do,
   // in a real browser: Escape, a tap outside and a pick each close it, and Escape puts focus back on the button.
-  shot('menu-open-phone', "The phone's Menu open on Home: the agent list as a sheet (needs you first, then working), then the places, an Other label and every page under it at the same level, then Back, Forward and Reload", 'bots', {
+  shot('menu-open-phone', "The phone's Menu open on Home: the agent list as a sheet (needs you first, then working), then the places with Lucide icons, the folded Settings row, then Back, Forward and Reload", 'bots', {
     ...still, path: '/', size: [390, 844],
     ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && !!document.querySelector('.menu-btn')`,
     act: async page => {
@@ -178,7 +178,7 @@ export const scenes: Scene[] = [
     then: `document.querySelectorAll('.menu-panel a').length === 14
       && document.querySelector('[data-slot="sidebar"] a[aria-current="page"]')?.getAttribute('href') === '/'
       && document.querySelectorAll('[data-testid="sidebar-bot"]').length >= 3
-      && [...document.querySelectorAll('.menu-panel button')].map(b => b.textContent).join() === '←Back,→Forward,↻Reload'`,
+      && [...document.querySelectorAll('.menu-panel button')].map(b => b.textContent).join() === 'Back,Forward,Reload'`,
   }),
   // A computer with no bot yet: the welcome, its steps from the machine checks, and the phone card.
   ...pair('home-first-run', 'Home on a computer with no agent yet: the welcome', 'no-bots', {
@@ -188,6 +188,13 @@ export const scenes: Scene[] = [
   // The Dim theme (a softer dark, chosen in Appearance or with the top-of-list toggle) on Home and a bot's Chat.
   ...pair('dim-home', 'Home in the Dim theme: the same page as home, on the softer dark', 'bots', {
     ...still, path: '/', storage: { 'sya:theme': 'dim', 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
+    ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && document.body.innerText.includes("homebot can't hear Telegram")
+      && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')
+      && document.querySelectorAll('[data-testid="working"]').length === 2 && document.querySelectorAll('[data-testid="host-working"]').length === 2`,
+  }),
+  // The light theme on Home, for the docs' light pictures.
+  ...pair('light-home', 'Home in the light theme: the same page as home', 'bots', {
+    ...still, path: '/', storage: { 'sya:theme': 'light', 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
     ready: `${drawn} && !!document.querySelector('[data-testid="needs-you"]') && document.body.innerText.includes("homebot can't hear Telegram")
       && document.body.innerText.includes('demo-linux is offline') && document.body.innerText.includes('codebot') && !!document.querySelector('.unread')
       && document.querySelectorAll('[data-testid="working"]').length === 2 && document.querySelectorAll('[data-testid="host-working"]').length === 2`,
@@ -215,7 +222,7 @@ export const scenes: Scene[] = [
     ...still, path: '/bot/helperbot/schedules',
     // The tab row is the Back-to-chat bar. Week is the view with no query, so the schedule's name
     // is on a block. weekly-digest belongs to another agent and must stay off this page.
-    ready: `!!document.querySelector('.app') && !!document.querySelector('[data-testid="bot-banner"] .bot-tag') && !!document.querySelector('[data-testid="back-to-chat"]') && document.body.innerText.includes('morning-brief') && !document.body.innerText.includes('weekly-digest')`,
+    ready: `!!document.querySelector('.app') && !!document.querySelector('[data-testid="bot-title"] [data-testid="bot-picture-status"]') && !!document.querySelector('[data-testid="back-to-chat"]') && document.body.innerText.includes('morning-brief') && !document.body.innerText.includes('weekly-digest')`,
   }),
   ...pair('bot-tabs-memory', "An agent's Memory tab", 'bots', {
     ...still, path: '/bot/helperbot/memory',
@@ -250,8 +257,8 @@ export const scenes: Scene[] = [
     final: `document.querySelector('[data-testid="picture-nudge"]')?.innerText.includes('Give gardenbot a face')`,
     clip: '[data-testid="picture-nudge"]', pad: [90, 10, 200],
   }),
-  // Notifications, the first page of the Other section: the section is a plain label with every page at the same level as Activity and Schedules.
-  ...pair('nav-other', 'Notifications, and the Other section of the menu: one label, every page at the same level', 'bots', {
+  // Notifications, the first page of the Settings section: on it, the fold is open by itself, with Notifications marked.
+  ...pair('nav-other', 'Notifications, and the Settings fold of the menu, open by itself on one of its pages', 'bots', {
     ...still, path: '/notifications',
     ready: `${drawn} && !!document.querySelector('[data-testid="notifications"]')
       && [...document.querySelectorAll('[data-slot="sidebar"] a[aria-current="page"], .menu-i.on')].every(e => e.textContent?.includes('Notifications'))`,

@@ -11,7 +11,7 @@ export function SdkTranscript({ bot, entries }: { bot: string; entries: SdkTrans
   return (
     <div className="min-w-0 flex-1" data-testid="sdk-transcript">
       <div className="mb-2 flex items-center justify-between text-xs text-dim">
-        <span className="font-mono">{bot} · Claude Agent SDK</span>
+        <span>{bot} · Claude Agent SDK</span>
         <span>read-only · refreshing every 3s</span>
       </div>
       {entries.length === 0 && <div className="empty">Nothing yet.</div>}

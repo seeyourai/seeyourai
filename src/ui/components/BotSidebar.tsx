@@ -1,16 +1,16 @@
 // The bot list, always there: down the left of a wide screen (1024px and up) on every page, and the same
 // list in a sheet when the phone's Menu button is pressed. Built on shadcn's Sidebar (ui/sidebar.tsx).
 //
-// Top to bottom: Everything (Home, with "N need you"), Unread, one row per bot (its picture with its status mark,
+// Top to bottom: Home (with "N need you"), Unread, one row per bot (its picture with its status mark,
 // its name, ONE line, an unread count or a filled "needs you"), grouped by computer only when there is
-// more than one, then the places the navigation has always had (Activity, Schedules, then the "Other" section's pages, Boards among them; on a phone
+// more than one, then the places (Activity, Schedules, Boards, Computers) and the folded Settings section (on a phone
 // all in the sheet, and Back, Forward and Reload for an app with no browser buttons). On a
 // wide screen it folds to pictures only, remembered on this device (shadcn's own cookie).
 //
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
 
 import { useEffect, useState } from 'react'
-import { BellIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, CpuIcon, LaptopIcon, LayoutGridIcon, PlusIcon } from 'lucide-react'
+import { ChevronDownIcon, ChevronRightIcon, CopyIcon, CpuIcon, LaptopIcon, PlusIcon } from 'lucide-react'
 import { useLiveCallBot } from '../CallSession.tsx'
 import { OnCallTag } from './CallFloat.tsx'
 import type { BotBrief } from '../api.ts'
@@ -20,7 +20,8 @@ import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
 import { nameSaysMaintainer } from '../../lib/bot/maintainer-name.ts'
 import { isLead, isMaintainer, isOpenBot, hostTag, pinLead, readSleepingOpen, readStoppedOpen, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, splitSleeping, writeSleepingOpen, writeStoppedOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { agentUnread, cloneKey, deviceKV, seedSeen, unreadByClone } from '../chat-seen.ts'
-import { badgeText, menuItems, OTHER_LABEL, type PageId } from '../nav.ts'
+import { badgeText, menuItems, type MenuItem, type PageId } from '../nav.ts'
+import { NavIcon } from '../nav-icons.tsx'
 import { useBotList } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { api, type InstanceBrief } from '../api.ts'
@@ -38,7 +39,7 @@ import { BotPicture } from './BotPicture.tsx'
 import { BotRowMenu } from './BotRowMenu.tsx'
 import { GroupLabel, NewGroupButton, useBotGroups, type BotGroupsApi } from './BotGroups.tsx'
 import { computersAction } from '../app-computers.ts'
-import { MenuPanel, pageActions } from './NavMenu.tsx'
+import { MenuPanel, pageActions, SettingsFold } from './NavMenu.tsx'
 import { AccountItem } from './AccountItem.tsx'
 import { VersionText } from './DashboardVersion.tsx'
 import { ThemeToggle } from './ThemeRow.tsx'
@@ -50,7 +51,7 @@ import {
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator, SidebarTrigger, useSidebar,
 } from './ui/sidebar.tsx'
 
-/** The places the list itself shows at its top (Everything, Unread), so the pages below leave them out. */
+/** The places the list itself shows at its top (Home, Unread), so the pages below leave them out. */
 const TOP = ['bots', 'unread']
 
 /** The page shown, as the list needs it (App.tsx Route). */
@@ -74,16 +75,16 @@ function CloneItem({ c, route, isOwner, onPick, unread = 0 }: { c: InstanceBrief
           {/* The indented row is always a clone: its copy icon is its mark, green while it runs (the status dot's job). */}
           <CopyIcon aria-hidden className="size-3.5 flex-none text-ok" data-testid="sidebar-clone-dot" />
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-[13px] font-medium text-fg">{title}<span className="sr-only">, clone</span></span>
-            {isOwner && c.planLimit && <span className="truncate text-[12px] text-warn" data-testid="sidebar-clone-limit">Plan limit</span>}
+            <span className="truncate text-sm font-medium text-fg">{title}<span className="sr-only">, clone</span></span>
+            {isOwner && c.planLimit && <span className="truncate text-xs text-warn" data-testid="sidebar-clone-limit">Plan limit</span>}
             {/* Only a clone on another computer says where; the clone's own page links to that computer. */}
             {where && (
-              <span className="flex min-w-0 items-center gap-1 text-[12px] text-dim">
+              <span className="flex min-w-0 items-center gap-1 text-xs text-dim">
                 <LaptopIcon aria-hidden className="size-3 flex-none" /><span className="truncate" data-testid="sidebar-clone-computer">{where}</span>
               </span>
             )}
           </span>
-          {unread > 0 && <span className="min-w-5 flex-none rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-(--on-brand)" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`} data-testid="sidebar-clone-unread">{badgeText(unread)}</span>}
+          {unread > 0 && <Badge variant="count" className="flex-none" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`} data-testid="sidebar-clone-unread">{badgeText(unread)}</Badge>}
         </Link>
       </SidebarMenuButton>
     </SidebarMenuItem>
@@ -102,7 +103,7 @@ function JobsRow({ agent, jobs, isOwner, onPick }: { agent: string; isOwner: boo
       <SidebarMenuItem data-testid="sidebar-jobs" className="group-data-[collapsible=icon]:hidden">
         <SidebarMenuButton onClick={() => setOpen(o => !o)} aria-expanded={open} className="ml-6 h-auto min-h-11 w-auto gap-2 py-1.5">
           <CpuIcon aria-hidden className="size-3.5 flex-none text-brand" />
-          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg" data-testid="sidebar-jobs-text">{jobsRunningText(jobs.length)}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg" data-testid="sidebar-jobs-text">{jobsRunningText(jobs.length)}</span>
           {open ? <ChevronDownIcon aria-hidden className="size-3.5 flex-none text-faint" /> : <ChevronRightIcon aria-hidden className="size-3.5 flex-none text-faint" />}
         </SidebarMenuButton>
       </SidebarMenuItem>
@@ -113,14 +114,14 @@ function JobsRow({ agent, jobs, isOwner, onPick }: { agent: string; isOwner: boo
               <JobRowMenu key={j.id} j={j} agent={agent} isOwner={isOwner} open={() => setJob(j.id)} onPick={onPick}>
               <li>
                 <button type="button" className="flex min-h-11 w-full min-w-0 flex-col items-start justify-center py-1 text-left" data-testid="sidebar-job" onClick={() => setJob(j.id)}>
-                  <span className="max-w-full truncate text-[13px] font-medium text-fg">{j.label}{j.title ? <span className="font-normal text-dim"> · {j.title}</span> : null}</span>
-                  <span className="max-w-full truncate text-[12px] text-dim">{jobWhereLine(j, now)}</span>
+                  <span className="max-w-full truncate text-sm font-medium text-fg">{j.label}{j.title ? <span className="font-normal text-dim"> · {j.title}</span> : null}</span>
+                  <span className="max-w-full truncate text-xs text-dim">{jobWhereLine(j, now)}</span>
                 </button>
               </li>
               </JobRowMenu>
             ))}
           </ul>
-          {more > 0 && <div className="py-1 text-[12px] text-dim">and {more} more · <Link to={boardHref} className="linkish" onClick={onPick}>Board</Link></div>}
+          {more > 0 && <div className="py-1 text-xs text-dim">and {more} more · <Link to={boardHref} className="linkish" onClick={onPick}>Board</Link></div>}
         </li>
       )}
       <JobDetail id={job} onClose={() => setJob(null)} />
@@ -153,20 +154,20 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5 group-data-[collapsible=icon]:hidden">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className={`truncate text-[14px] font-semibold text-fg ${tag ? 'max-w-[60%] shrink-0' : ''}`} title={name !== id ? id : undefined} data-testid="sidebar-name">{name}</span>
-          {handle.toLowerCase() !== name.toLowerCase() && !name.toLowerCase().startsWith(`${handle.toLowerCase()}@`) && <span className="min-w-0 truncate text-[12px] font-normal text-faint" data-testid="sidebar-handle">@{handle}</span>}
-          {tag && <span className="min-w-0 truncate text-[12px] font-normal text-faint" data-testid="sidebar-host">· {tag}</span>}
-          {isMaintainer(b) && !nameSaysMaintainer(name) && <Badge variant="info" data-testid="sidebar-maintainer" title="Looks after this computer. Only you can talk to it.">Maintainer</Badge>}
+          <span className={`truncate text-base font-semibold text-fg ${tag ? 'max-w-[60%] shrink-0' : ''}`} title={name !== id ? id : undefined} data-testid="sidebar-name">{name}</span>
+          {handle.toLowerCase() !== name.toLowerCase() && !name.toLowerCase().startsWith(`${handle.toLowerCase()}@`) && <span className="min-w-0 truncate text-xs font-normal text-faint" data-testid="sidebar-handle">@{handle}</span>}
+          {tag && <span className="min-w-0 truncate text-xs font-normal text-faint" data-testid="sidebar-host">· {tag}</span>}
+          {isMaintainer(b) && !nameSaysMaintainer(name) && <Badge variant="outline" data-testid="sidebar-maintainer" title="Looks after this computer. Only you can talk to it.">Maintainer</Badge>}
           {/* Working is said by the picture's mark too; beside a needs-you it would squeeze the name, so it gives way. */}
           {onCall && <OnCallTag bot={b.bot} />}
-          {f.working && !f.needsYou && !tag && !onCall && <span className="flex-none text-[12px] text-ok">Working</span>}
-          {word && !onCall && !(tag && (f.working || !b.remote?.reachable)) && <span className="flex-none text-[12px] text-faint">{word}</span>}
+          {f.working && !f.needsYou && !tag && !onCall && <span className="flex-none text-xs text-ok">Working</span>}
+          {word && !onCall && !(tag && (f.working || !b.remote?.reachable)) && <span className="flex-none text-xs text-faint">{word}</span>}
           <span className="ml-auto flex flex-none items-center gap-1 pl-1 pointer-fine:group-focus-within/menu-item:opacity-0 pointer-fine:group-hover/menu-item:opacity-0">
-            {unread > 0 && <span className="min-w-5 rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-(--on-brand)" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{badgeText(unread)}</span>}
+            {unread > 0 && <Badge variant="count" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{badgeText(unread)}</Badge>}
             {f.needsYou && <Badge variant="attention">needs you</Badge>}
           </span>
         </span>
-        <span className="truncate text-[12.5px] leading-[1.35] text-dim" data-testid="sidebar-line">{line}</span>
+        <span className="truncate text-sm leading-snug text-dim" data-testid="sidebar-line">{line}</span>
       </span>
     </>
   )
@@ -185,18 +186,17 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
   )
 }
 
-/** The pages under the bots on a wide screen: Activity, Schedules, then the "Other" label and every page of that
- *  section at the same level (Bots is Everything, above). */
+/** The pages under the bots on a wide screen: Activity, Schedules, Boards, Computers, then the folded Settings
+ *  section (Home and Unread are above the agents). */
 function Places({ route }: { route: SidebarRoute }) {
   const scope = useSessionScope()
   const items = menuItems(route).filter(i => !TOP.includes(i.id) && canSeeNavItem(i.id, scope))
-  const split = items.findIndex(i => i.group === 'other')
-  const row = (i: (typeof items)[number]) => (
+  const row = (i: MenuItem) => (
         <SidebarMenuItem key={i.id}>
           <SidebarMenuButton asChild isActive={!!i.current} tooltip={i.label} className="h-10 gap-3 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:justify-center">
             <Link to={i.href} current={i.current === 'location' ? 'location' : i.current === 'page'} data-testid={i.id === 'boards' ? 'sidebar-boards' : undefined}>
-              <span aria-hidden className="w-10 flex-none text-center text-[16px] group-data-[collapsible=icon]:w-auto">{i.icon}</span>
-              <span className="text-[14px] text-dim group-data-[collapsible=icon]:hidden">{i.label}</span>
+              <span className="flex w-10 flex-none justify-center text-dim group-data-[collapsible=icon]:w-auto"><NavIcon name={i.icon} /></span>
+              <span className="text-base text-dim group-data-[collapsible=icon]:hidden">{i.label}</span>
             </Link>
           </SidebarMenuButton>
         </SidebarMenuItem>
@@ -205,11 +205,13 @@ function Places({ route }: { route: SidebarRoute }) {
   return (
     <>
       <SidebarGroup className="pt-0" data-testid="sidebar-places">
-        <SidebarMenu aria-label="Pages">{items.slice(0, split).map(row)}</SidebarMenu>
+        <SidebarMenu aria-label="Pages">{items.filter(i => i.group === 'places').map(row)}</SidebarMenu>
       </SidebarGroup>
-      <SidebarGroup data-testid="sidebar-other">
-        <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">{OTHER_LABEL}</SidebarGroupLabel>
-        <SidebarMenu aria-label={OTHER_LABEL}>{[...items.slice(split).flatMap(i => i.id === 'access' ? [row(i), account] : [row(i)]), ...(items.some(i => i.id === 'access') ? [] : [account])]}</SidebarMenu>
+      <SidebarGroup className="pt-0" data-testid="sidebar-other">
+        {/* Folded to pictures, the fold's label is its icon alone; opened, its rows are pictures too. */}
+        <SettingsFold items={items} labelClassName="h-10 min-h-10 text-base group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:[&>:not(svg:first-child)]:hidden">
+          <SidebarMenu aria-label="Settings">{[...items.filter(i => i.group === 'other').flatMap(i => i.id === 'access' ? [row(i), account] : [row(i)]), ...(items.some(i => i.id === 'access') ? [] : [account])]}</SidebarMenu>
+        </SettingsFold>
       </SidebarGroup>
     </>
   )
@@ -258,29 +260,29 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
         <SidebarGroup className="pb-0">
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton asChild size="lg" isActive={home} tooltip={need ? `Everything: ${need}` : 'Everything'} className={ROW}>
-                <Link to="/" current={home} onClick={close} aria-label={need ? `Everything, ${need}` : 'Everything'} data-testid="sidebar-everything">
+              <SidebarMenuButton asChild size="lg" isActive={home} tooltip={need ? `Home: ${need}` : 'Home'} className={ROW}>
+                <Link to="/" current={home} onClick={close} aria-label={need ? `Home, ${need}` : 'Home'} data-testid="sidebar-everything">
                   <span className="relative flex size-10 flex-none items-center justify-center text-dim">
-                    <LayoutGridIcon className="size-5!" aria-hidden />
+                    <NavIcon name="home" className="size-5" />
                     {needCount > 0 && <span aria-hidden className="absolute -top-0.5 -right-0.5 hidden size-2.5 rounded-full bg-warn ring-2 ring-sidebar group-data-[collapsible=icon]:block" />}
                   </span>
                   <span className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:hidden">
-                    <span className="text-[14px] font-semibold text-fg">Everything</span>
+                    <span className="text-base font-semibold text-fg">Home</span>
                     {need && <Badge variant="attention" className="ml-auto" data-testid="sidebar-need-count">{need}</Badge>}
                   </span>
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
             <SidebarMenuItem>
-              <SidebarMenuButton asChild size="lg" isActive={unreadPage} tooltip={unreadN ? `Recent: ${unreadN} unread` : 'Recent'} className={ROW}>
-                <Link to="/unread" current={unreadPage} onClick={close} aria-label={unreadN ? `Recent, ${unreadN} unread` : 'Recent'} data-testid="sidebar-unread">
+              <SidebarMenuButton asChild size="lg" isActive={unreadPage} tooltip={unreadN ? `Unread: ${unreadN}` : 'Unread'} className={ROW}>
+                <Link to="/unread" current={unreadPage} onClick={close} aria-label={unreadN ? `Unread, ${unreadN}` : 'Unread'} data-testid="sidebar-unread">
                   <span className="relative flex size-10 flex-none items-center justify-center text-dim">
-                    <BellIcon className="size-5!" aria-hidden />
+                    <NavIcon name="unread" className="size-5" />
                     {unreadN > 0 && <span aria-hidden className="absolute -top-0.5 -right-0.5 hidden size-2.5 rounded-full bg-brand ring-2 ring-sidebar group-data-[collapsible=icon]:block" />}
                   </span>
                   <span className="flex min-w-0 flex-1 items-center gap-2 group-data-[collapsible=icon]:hidden">
-                    <span className="text-[14px] font-semibold text-fg">Recent</span>
-                    {unreadN > 0 && <span className="ml-auto min-w-5 rounded-full bg-brand px-1.5 text-center text-[11.5px] leading-5 font-semibold text-(--on-brand)" data-testid="sidebar-unread-count">{badgeText(unreadN)}</span>}
+                    <span className="text-base font-semibold text-fg">Unread</span>
+                    {unreadN > 0 && <Badge variant="count" className="ml-auto" data-testid="sidebar-unread-count">{badgeText(unreadN)}</Badge>}
                   </span>
                 </Link>
               </SidebarMenuButton>
@@ -311,12 +313,12 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
             <div data-testid="sidebar-section">
               {/* The list's own line: its name, New bot and New group. */}
               <SidebarGroup className={grouped ? 'pb-0' : undefined}>
-                <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">Agents</SidebarGroupLabel>
+                <SidebarGroupLabel className="text-xs text-dim">Agents</SidebarGroupLabel>
                 <SidebarGroupAction asChild title="New agent">
                   <Link to="/new" aria-label="New agent" onClick={close} className="top-3.5 right-3 text-dim hover:text-fg"><PlusIcon aria-hidden /></Link>
                 </SidebarGroupAction>
                 <NewGroupButton g={bg} />
-                {bg.error && <p role="alert" className="m-0 px-2 pt-1 text-[12px] text-warn" data-testid="groups-error">{bg.error}</p>}
+                {bg.error && <p role="alert" className="m-0 px-2 pt-1 text-xs text-warn" data-testid="groups-error">{bg.error}</p>}
                 {!grouped && <SidebarMenu>{rest.map(row)}</SidebarMenu>}
               </SidebarGroup>
               {grouped && parts.map(part => {
@@ -326,11 +328,11 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                   <SidebarGroup key={part.group?.id ?? 'other'} className="pt-0 pb-1" data-testid={part.group ? 'sidebar-group' : 'sidebar-ungrouped'}>
                     {part.group
                       ? <GroupLabel group={part.group} g={bg} count={part.bots.length} collapsed={folded} />
-                      : <SidebarGroupLabel className="text-[11px] tracking-[0.08em] text-faint uppercase">{OTHER_BOTS}</SidebarGroupLabel>}
+                      : <SidebarGroupLabel className="text-xs text-dim">{OTHER_BOTS}</SidebarGroupLabel>}
                     {!folded && (
                       <SidebarMenu>
                         {part.bots.map(row)}
-                        {part.group && !part.bots.length && <li className="px-3 pb-1 text-[12.5px] text-faint">No agents here yet. Use the ⋯ on an agent to move it in.</li>}
+                        {part.group && !part.bots.length && <li className="px-3 pb-1 text-sm text-faint">No agents here yet. Use the ⋯ on an agent to move it in.</li>}
                       </SidebarMenu>
                     )}
                   </SidebarGroup>
@@ -340,7 +342,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                 <SidebarGroup className="pt-0 pb-1" data-testid="sidebar-sleeping">
                   <div className="group-data-[collapsible=icon]:hidden">
                     <button type="button" aria-expanded={sleepOpen} onClick={toggleSleep} data-testid="sidebar-sleeping-toggle"
-                      className="flex min-h-11 w-full appearance-none items-center gap-1.5 rounded-md border-0 bg-transparent px-3 text-left font-[inherit] text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+                      className="flex min-h-11 w-full appearance-none items-center gap-1.5 rounded-md border-0 bg-transparent px-3 text-left font-[inherit] text-xs font-medium text-dim hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
                       {sleepOpen ? <ChevronDownIcon className="size-3.5 flex-none" aria-hidden /> : <ChevronRightIcon className="size-3.5 flex-none" aria-hidden />}
                       <span>{sleepingLabel(sleeping.length)}</span>
                     </button>
@@ -358,7 +360,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
                 <SidebarGroup className="pt-0 pb-1" data-testid="sidebar-stopped">
                   <div className="group-data-[collapsible=icon]:hidden">
                     <button type="button" aria-expanded={stoppedOpen} onClick={toggleStopped} data-testid="sidebar-stopped-toggle"
-                      className="flex min-h-11 w-full appearance-none items-center gap-1.5 rounded-md border-0 bg-transparent px-3 text-left font-[inherit] text-[11px] font-medium tracking-[0.08em] text-faint uppercase hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
+                      className="flex min-h-11 w-full appearance-none items-center gap-1.5 rounded-md border-0 bg-transparent px-3 text-left font-[inherit] text-xs font-medium text-dim hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
                       {stoppedOpen ? <ChevronDownIcon className="size-3.5 flex-none" aria-hidden /> : <ChevronRightIcon className="size-3.5 flex-none" aria-hidden />}
                       <span>{stoppedLabel(stopped.length, stoppedUnread)}</span>
                     </button>
@@ -376,7 +378,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
           )
         })()}
         {!isMobile && <Places route={route} />}
-        {/* A phone: every page the Menu has always listed, and Back, Forward and Reload (Bots is Everything,
+        {/* A phone: every page the Menu has always listed, and Back, Forward and Reload (Home is
             above), scrolling with the bots so a long list never squeezes them. */}
         {isMobile && (
           <SidebarGroup className="border-t border-sidebar-border">

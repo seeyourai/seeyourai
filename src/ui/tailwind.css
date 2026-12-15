@@ -121,6 +121,7 @@
   --container-3xl: 768px;
   --container-4xl: 896px;
   --container-5xl: 1024px;
+  /* The type scale. Nothing in src/ui sets an arbitrary text-[Npx] (tests/ui-type-scale.test.ts). */
   --text-*: initial;
   --text-xs: 12px;
   --text-xs--line-height: 1.5;
@@ -130,7 +131,7 @@
   --text-base--line-height: 1.5;
   --text-lg: 16px;
   --text-lg--line-height: 1.5;
-  --text-xl: 18px;
+  --text-xl: 20px;
   --text-xl--line-height: 1.5;
   --text-2xl: 24px;
   --text-2xl--line-height: 1.25;

@@ -251,7 +251,7 @@ export function PicturePicker({ bot, onSaved, agent }: { bot: string; onSaved?: 
             {SIZES.map(s => (
               <div key={s} className="flex flex-col items-center gap-1">
                 <BotPicture bot={bot} size={s} picture={value ?? ''} emoji="" still={value === 'image' ? null : undefined} imageSrc={value === 'image' ? imagePreview : undefined} status={s === 'md' ? 'online' : undefined} />
-                <span className="text-[11px] text-faint">{s}</span>
+                <span className="text-xs text-faint">{s}</span>
               </div>
             ))}
           </div>

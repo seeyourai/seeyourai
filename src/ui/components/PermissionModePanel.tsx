@@ -8,7 +8,7 @@ import { ErrorBox, Loading } from './basics.tsx'
 import { Button } from './ui/button.tsx'
 import { Card } from './ui/card.tsx'
 
-const NOTE = 'text-[11px] text-faint'
+const NOTE = 'text-xs text-faint'
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 const CHOICES = [
@@ -68,7 +68,7 @@ export function PermissionModePanel({ bot, edits, onChanged }: {
                   disabled={busy || blocked} onClick={() => { if (!on) void choose(c.mode) }}
                   className="h-auto min-h-11 flex-col items-start gap-0.5 whitespace-normal py-2 text-left">
                   <span className="text-sm font-medium">{c.title}{on ? ' · current' : ''}</span>
-                  <span className={`text-[12px] font-normal ${on ? 'opacity-85' : 'text-muted-foreground'}`}>{c.note}</span>
+                  <span className={`text-xs font-normal ${on ? 'opacity-85' : 'text-muted-foreground'}`}>{c.note}</span>
                 </Button>
               )
             })}

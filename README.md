@@ -124,7 +124,7 @@ refuses, unless you add `--switch`. Other ways to install: [INSTALL](docs/INSTAL
 
 ## First agent
 
-Open <http://localhost:4300> on the same machine and press **Set up this machine**:
+Open <http://localhost:4300> on the same machine and press **Set up this computer**:
 
 1. **How should your agents think?** Log in with Claude, or try a small model on
    [Ollama](docs/OLLAMA.md) (free, no account, experimental).

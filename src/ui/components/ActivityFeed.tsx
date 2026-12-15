@@ -60,12 +60,12 @@ export function ActivityChart({ events, now, hour, onHour }: {
   return (
     <Card size="sm" className="shrink-0 px-3" data-testid="activity-chart">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3.5 gap-y-1.5">
-        <span className="text-[11px] text-faint">Messages and events per hour, last 24 hours</span>
+        <span className="text-xs text-faint">Messages and events per hour, last 24 hours</span>
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
           {STACKS.map(s => (
             <span key={s.key} className="inline-flex items-center gap-1.5"><span className="inline-block size-2.5 rounded-xs bg-(--c)" style={{ '--c': s.tone } as CSSProperties} />{s.label}</span>
           ))}
-          <span className="font-mono text-[11px] text-faint">busiest {max}/h</span>
+          <span className="tabular-nums text-xs text-faint">busiest {max}/h</span>
         </span>
       </div>
       <svg className="block overflow-visible" viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" role="group" aria-label="Events per hour over the last 24 hours">
@@ -94,7 +94,7 @@ export function ActivityChart({ events, now, hour, onHour }: {
           )
         })}
       </svg>
-      <div className="relative h-4 text-[11px] text-faint" aria-hidden>
+      <div className="relative h-4 text-xs text-faint" aria-hidden>
         {buckets.map((_, i) => {
           const t = hourTick(buckets, i)
           return t ? <span key={i} className="absolute left-(--l) -translate-x-1/2 whitespace-nowrap last:-translate-x-full" style={{ '--l': `${pct(i)}%` } as CSSProperties}>{t}</span> : null
@@ -186,10 +186,10 @@ export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null
           return (
             <Item key={r.key} role="listitem" size="xs" data-kind={e.kind}
               className={cn(
-                'act-row items-baseline gap-x-2.5 gap-y-1 rounded-none border-x-0 border-t-0 border-b-line-soft text-[13px] last:border-b-0 desk:col-span-full desk:grid desk:grid-cols-subgrid',
+                'act-row items-baseline gap-x-2.5 gap-y-1 rounded-none border-x-0 border-t-0 border-b-line-soft text-sm last:border-b-0 desk:col-span-full desk:grid desk:grid-cols-subgrid',
                 r.problem && 'is-problem bg-err/5 shadow-[inset_2px_0_0_var(--err)]',
               )}>
-              <span className="font-mono text-xs text-faint" title={r.full}>{r.time}</span>
+              <span className="tabular-nums text-xs text-faint" title={r.full}>{r.time}</span>
               <span className="inline-flex flex-wrap items-baseline gap-x-1.5 desk:flex-nowrap desk:whitespace-nowrap [&_.botname]:flex-wrap [&_.botname-name]:overflow-visible max-desk:[&_.botname-name]:whitespace-nowrap">
                 {r.href ? <Link to={r.href}>{who}</Link> : who}
                 {r.to && <><span className="text-faint">→</span><BotName bot={r.to} host={hostOf(r.to)} picture /></>}
@@ -210,9 +210,9 @@ export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null
                 {e.lines && <span className="whitespace-nowrap text-xs text-faint"> · {isOpen ? 'hide' : e.lines.length === 1 ? '1 line' : `${e.lines.length} lines`}</span>}
                 {r.open && r.href && <> <Link className="whitespace-nowrap text-info" to={r.href}>{r.open}</Link></>}
               </div>
-              <span className="whitespace-nowrap text-[11px] text-faint max-desk:hidden" title={r.full}>{r.ago}</span>
+              <span className="whitespace-nowrap text-xs text-faint max-desk:hidden" title={r.full}>{r.ago}</span>
               {e.lines && isOpen && (
-                <div className="col-span-full mt-1.5 mb-0.5 basis-full rounded-lg bg-raised px-2.5 py-2 font-mono text-[11.5px] leading-normal break-words whitespace-pre-wrap text-dim" data-testid="act-lines">
+                <div className="col-span-full mt-1.5 mb-0.5 basis-full rounded-lg bg-raised px-2.5 py-2 font-mono text-xs leading-normal break-words whitespace-pre-wrap text-dim" data-testid="act-lines">
                   {e.lines.map((l, j) => (
                     <div key={j} className={l.problem ? 'text-err' : undefined}>
                       <span className="text-faint">{clock(l.ts)}</span> {l.text}

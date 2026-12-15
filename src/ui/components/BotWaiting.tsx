@@ -24,9 +24,9 @@ export function WaitingStrip({ bot, items, open }: { bot: string; items: readonl
           {items.map(i => (
             <li key={i.id}>
               <Link className="flex items-baseline gap-2 py-1.5 min-h-11 text-inherit" to={taskHref(bot, i.id)}>
-                <span className="flex-none font-mono text-[11.5px] text-faint">{i.id}</span>
-                <span className="min-w-0 flex-1 truncate text-[14px] text-fg">{i.title}</span>
-                <span className="flex-none text-[11.5px] text-faint">{i.status}</span>
+                <span className="flex-none tabular-nums text-xs text-faint">{i.id}</span>
+                <span className="min-w-0 flex-1 truncate text-base text-fg">{i.title}</span>
+                <span className="flex-none text-xs text-faint">{i.status}</span>
               </Link>
             </li>
           ))}

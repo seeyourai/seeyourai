@@ -37,9 +37,9 @@ export function CostSplit({ breakdown }: { breakdown: Usage['breakdown'] }) {
   return (
     <Card><CardContent>
       <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
-        <span className="text-xs text-dim uppercase tracking-[.08em]">Where the money goes</span>
+        <span className="text-xs font-semibold text-dim">Where the money goes</span>
         <span className="flex flex-wrap items-baseline gap-x-1.5">
-          <span className="font-mono text-xs">{money(total)}</span>
+          <span className="text-xs tabular-nums">{money(total)}</span>
           <span className="text-xs text-dim">at API list prices</span>
         </span>
       </div>
@@ -52,15 +52,15 @@ export function CostSplit({ breakdown }: { breakdown: Usage['breakdown'] }) {
         {groups.map(group => (
           <div key={group.label} className="min-w-0">
             <div className="flex items-baseline gap-2 text-xs">
-              <span className="font-semibold uppercase tracking-[.08em]">{group.label}</span>
-              <span className="font-mono">{money(group.subtotal)}</span>
+              <span className="font-semibold">{group.label}</span>
+              <span className="tabular-nums">{money(group.subtotal)}</span>
             </div>
             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-dim">
               {group.parts.map(part => (
                 <span key={part.label} className="inline-flex items-center gap-1.5">
-                  <span className={`dot ${part.color}`} />
+                  <span className={`st ${part.color}`} />
                   <span>{part.label}</span>
-                  <span className="font-mono">{money(part.cost)}</span>
+                  <span className="tabular-nums">{money(part.cost)}</span>
                 </span>
               ))}
             </div>
@@ -80,13 +80,13 @@ function Ranked({ title, rows }: { title: string; rows: { label: string; value: 
   const max = Math.max(1, ...rows.map(r => r.value))
   return (
     <Card><CardContent>
-      <div className="mb-3 text-[11px] text-faint uppercase tracking-[.08em]">{title}</div>
+      <div className="mb-3 text-xs font-semibold text-dim">{title}</div>
       <div className="flex flex-col">
         {rows.map(r => (
           <div key={r.label} className="py-[7px]">
             <div className="mb-[5px] flex items-center justify-between gap-2.5">
-              <span className="overflow-hidden font-mono text-xs text-ellipsis whitespace-nowrap">{r.label}</span>
-              <span className="ml-2.5 flex-none font-mono text-xs text-faint">
+              <span className="overflow-hidden text-xs text-ellipsis whitespace-nowrap">{r.label}</span>
+              <span className="ml-2.5 flex-none text-xs text-faint tabular-nums">
                 {r.sub && <span className="mr-2">{r.sub}</span>}
                 {money(r.value)}
               </span>
@@ -145,21 +145,18 @@ function SpendTab() {
     <Panel state={state} what="Reading usage">
       {u => (
         <>
-          <div className="grid cols4">
-            <Stat n={money(u.totals.costToday)} k="today" />
+          {/* Four tiles, two by two at every width: what it cost. The token counts are one quiet line under them. */}
+          <div className="grid grid-cols-2 gap-3" data-testid="usage-tiles">
+            <Stat n={money(u.totals.costToday)} k="Today" />
             <Stat n={money(u.totals.costWeek)} k={u.weekLabel} />
             <Stat n={money(u.totals.costMonth)} k={u.monthLabel} />
-            <Stat n={money(u.totals.cost)} k="all time" />
+            <Stat n={money(u.totals.cost)} k="All time" />
           </div>
+          <p className="mt-2 mb-0 text-xs text-dim tabular-nums" data-testid="usage-tokens">
+            {compact(u.totals.tokens.input)} input tokens · {compact(u.totals.tokens.output)} output · {compact(u.totals.tokens.cacheRead)} cache reads · {compact(u.totals.messages)} messages
+          </p>
 
-          <div className="grid cols4 mt-3">
-            <Stat n={compact(u.totals.tokens.input)} k="input tokens" />
-            <Stat n={compact(u.totals.tokens.output)} k="output tokens" />
-            <Stat n={compact(u.totals.tokens.cacheRead)} k="cache reads" />
-            <Stat n={compact(u.totals.messages)} k="messages" />
-          </div>
-
-          <Section title="Plans" note="estimates from the meter's history" className="mt-6">
+          <Section title="Plans" className="mt-6">
             <Plans />
           </Section>
 

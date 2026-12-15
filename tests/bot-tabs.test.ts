@@ -147,13 +147,12 @@ describe('the agent menu and sub-view bar', () => {
     expect(html).toContain('Back to chat')
     expect(html).toContain('Board')
   })
-  test('a bot that is fine says nothing above its chat below 1024px; trouble still shows', () => {
+  test('a bot that is fine says nothing above its chat (the status dot says it); trouble still shows', () => {
     const live = (state: string, trouble?: object) => ({ state: { bot: 'helperbot', state, detail: 'ok', ...(trouble ? { trouble } : {}) }, error: null, gone: false, reload: async () => {} }) as never
     const banner = (state: string) => renderToStaticMarkup(createElement(BotBanner, { live: live(state) }))
-    expect(banner('ready')).toMatch(/class="bot-banner [^"]*max-lg:hidden/)
-    expect(banner('stopped')).not.toContain('max-lg:hidden')
+    expect(banner('ready')).toBe('')
+    expect(banner('stopped')).toContain('bot-banner mb-3.5')
     expect(banner('stopped')).toContain('data-slot="card"')
-    expect(banner('ready')).not.toContain('data-slot="card"')
     // The old rule is gone with its classes.
     const css = readFileSync(join(import.meta.dir, '../src/ui/styles.css'), 'utf8')
     for (const gone of ['.bot-banner', '.bot-tab', '.bot-help']) expect(css).not.toContain(gone)

@@ -39,9 +39,9 @@ export function ComputersView({ list, error, onSwitch, onRename, onMove, onRemov
             <Button type="button" variant="ghost" className="h-auto min-h-14 min-w-0 flex-1 justify-start gap-3 rounded-lg px-3 py-2 text-left font-normal whitespace-normal hover:bg-muted"
               onClick={() => onSwitch?.(c)} aria-label={c.current ? `${c.name}, the computer you are on` : `Open ${c.name}`}>
               <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-2 text-[15px] text-foreground">
+                <span className="flex items-center gap-2 text-lg text-foreground">
                   <span className="truncate">{c.name}</span>
-                  {c.current && <Badge variant="brand" data-testid="computer-current">current</Badge>}
+                  {c.current && <Badge variant="outline" data-testid="computer-current">current</Badge>}
                 </span>
                 <span className="block truncate text-xs text-faint">{shortAddress(c.url)}</span>
                 {!c.encrypted && <span className="block text-xs text-warn">Not encrypted</span>}

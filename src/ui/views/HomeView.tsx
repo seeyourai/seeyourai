@@ -12,6 +12,7 @@
 // the page (useBotList.ts), so the list down the left shares them. Nothing here has an endpoint of its own.
 
 import { FleetRequestCards } from '../components/FleetRequests.tsx'
+import { PlusIcon } from 'lucide-react'
 import { useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
@@ -72,19 +73,20 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
   const parts = runParts(b)
   const runs = parts ? runLabel(parts, drop) : ''
   const runsTitle = parts ? `${runLabel(parts)}${parts.effort ? ' (effort is the configured setting)' : ''}` : ''
+  // The row is for reading at a glance: its @handle and what it runs are said on hover (and on its page), not in the row.
+  const showHandle = handle.toLowerCase() !== name.toLowerCase()
+  const hover = [showHandle ? `@${handle}` : '', runs ? runsTitle : ''].filter(Boolean).join(' · ') || undefined
   const inner = (
     <>
       <BotPicture bot={b.bot} picture={b.picture ?? ''} emoji={b.emoji ?? ''} size="md" status={rowMark(f)} lead={isLead(b)} />
       <span className="t">
         <span className="n">
           <span className="botrow-name" title={name !== id ? id : undefined}>{name}</span>
-          {handle.toLowerCase() !== name.toLowerCase() && <span className="botrow-handle text-xs font-normal text-faint" data-testid="botrow-handle">@{handle}</span>}
           {unread > 0 && <span className="unread" title={`${unread} new repl${unread === 1 ? 'y' : 'ies'}`}>{unread}</span>}
           {f.needsYou && <Badge variant="attention" data-testid="needs-you-badge">Needs you</Badge>}
           {onCall && <OnCallTag bot={b.bot} />}
           {word && !onCall && <span className={`botrow-status ${tone}`}>{word}</span>}
           {f.working && <span className="botrow-working" data-testid="working">Working</span>}
-          {runs && <span className="botrow-runs" title={runsTitle}>{runs}</span>}
           <UpdateReadyTag bot={b} />
           {b.provider?.error && <Badge variant="destructive" title={b.provider.error}>broken</Badge>}
         </span>
@@ -95,8 +97,8 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
     </>
   )
   return go.href
-    ? <Link className="botrow" to={go.href}>{inner}</Link>
-    : <div className="botrow" title={go.why} data-testid="no-chat">{inner}</div>
+    ? <Link className="botrow" to={go.href} title={hover} data-handle={showHandle ? handle : undefined}>{inner}</Link>
+    : <div className="botrow" title={[go.why, hover].filter(Boolean).join(' · ')} data-handle={showHandle ? handle : undefined} data-testid="no-chat">{inner}</div>
 }
 
 function HostHead({ g, peer, now }: { g: HomeGroup; peer?: Peer; now: Date }) {
@@ -129,7 +131,7 @@ function StaleBots({ bots, onDone }: { bots: BotBrief[]; onDone: () => void }) {
   }
   return (
     <AttentionCard
-      tone="warn" icon="⬆️" testid="stale-bots"
+      tone="warn" testid="stale-bots"
       title={stale.length ? `${stale.length} agent${stale.length === 1 ? '' : 's'} can update` : 'Restarting to update'}
       detail={<>{OLD_VERSION_TEXT}{queued ? ` ${queued} waiting until idle, one at a time.` : ' They restart one at a time, each when it is idle.'}</>}
       action={stale.length > 0 && <Button variant="outline" size="sm" className="flex-none" disabled={busy} onClick={go}>Restart all when idle</Button>}
@@ -139,12 +141,12 @@ function StaleBots({ bots, onDone }: { bots: BotBrief[]; onDone: () => void }) {
   )
 }
 
-function NeedsYou({ items, iconOf }: { items: NeedsYouItem[]; iconOf: (key: string) => string }) {
+function NeedsYou({ items }: { items: NeedsYouItem[] }) {
   if (!items.length) return null
   return (
     <SectionStack className="gap-2.5 mb-2.5" data-testid="needs-you">
       {items.map(i => (
-        <AttentionCard key={i.key} tone={i.tone === 'warn' ? 'warn' : 'err'} icon={iconOf(i.key)} title={i.title} detail={i.detail} to={i.action.href} label={i.action.label} />
+        <AttentionCard key={i.key} tone={i.tone === 'warn' ? 'warn' : 'err'} title={i.title} detail={i.detail} to={i.action.href} label={i.action.label} />
       ))}
     </SectionStack>
   )
@@ -172,18 +174,18 @@ export function WaitingList({ items, peers, open }: { items: (BoardWaiting & { h
                 const body = (
                   <>
                     <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">
-                      <span className="block text-[14px] leading-[1.35] text-fg">{i.title}</span>
-                      <span className="flex flex-wrap items-center gap-1.5 mt-1 text-[11.5px] text-faint">
+                      <span className="block text-base leading-snug text-fg">{i.title}</span>
+                      <span className="flex flex-wrap items-center gap-1.5 mt-1 text-xs text-faint">
                         <span>{i.status}</span>
                         {(i.priority !== 'none' || i.blocks > 0) && (
                           <span className="bd-meta mt-0" data-testid="waiting-meta">
                             <PriorityChip priority={i.priority} />
-                            {i.blocks > 0 && <span className="bd-blocks" title={`${i.blocks} other task${i.blocks === 1 ? '' : 's'} wait for this one`}>blocks {i.blocks}</span>}
+                            {i.blocks > 0 && <Badge variant="outline" title={`${i.blocks} other task${i.blocks === 1 ? '' : 's'} wait for this one`}>blocks {i.blocks}</Badge>}
                           </span>
                         )}
                       </span>
                     </span>
-                    <span className="flex-none mt-0.5 font-mono text-[11.5px] text-faint">{i.updated ? i.updated.slice(5, 16).replace('-', '/') : ''}</span>
+                    <span className="flex-none mt-0.5 text-xs tabular-nums text-faint">{i.updated ? i.updated.slice(5, 16).replace('-', '/') : ''}</span>
                   </>
                 )
                 const cls = 'flex items-start gap-2.5 py-1.5 min-h-11 text-inherit'
@@ -198,7 +200,7 @@ export function WaitingList({ items, peers, open }: { items: (BoardWaiting & { h
   )
 }
 
-const NewBot = () => <Button asChild variant="outline" size="sm"><Link to="/new">＋ New agent</Link></Button>
+const NewBot = () => <Button asChild variant="outline" size="sm"><Link to="/new"><PlusIcon aria-hidden />New agent</Link></Button>
 
 export function HomeView() {
   const { list, peers, stateOf, groups, factsOf } = useBotList()
@@ -216,7 +218,7 @@ export function HomeView() {
     const switchComputer = typeof window === 'undefined' ? null : computersAction(window)
     return (
       <>
-        <div className="ph"><h1>Your agents</h1><span className="sp" /><NewBot /></div>
+        <div className="ph"><h1>Home</h1><span className="sp" /><NewBot /></div>
         {load.kind === 'cant-reach'
           ? (
             <div className="empty" data-testid="home-cant-reach" role="status">
@@ -244,17 +246,16 @@ export function HomeView() {
     ...offlineItems(groups, iso => chatWhen(iso, now)),
     ...permissionItems(list.data.bots, b => botTabHref(b, 'settings')),
   ]
-  const emojiOf = new Map(list.data.bots.map(b => [b.bot, b.emoji]))
   const seen = seedSeen(deviceKV, list.data.bots)
 
   return (
     <div className="home" data-testid="home">
-      <div className="ph"><h1>Your agents</h1><span className="sp" /><NewBot /></div>
+      <div className="ph"><h1>Home</h1><span className="sp" /><NewBot /></div>
       {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
       <AccessBanner access={access} onChanged={setAccess} />
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <FleetRequestCards />
-      <NeedsYou items={items} iconOf={k => (k.startsWith('host:') ? '🖥️' : k.startsWith('ask:') ? '✋' : k.startsWith('perm:') ? '⚠️' : emojiOf.get(k.slice(4)) || '⚠️')} />
+      <NeedsYou items={items} />
       <Tabs value={view} onValueChange={v => { setView(v as HomeViewMode); writeHomeView(deviceKV, v as HomeViewMode) }} className="mb-3">
         <TabsList aria-label="Show Home as" className="h-10 max-desk:h-11 pointer-coarse:h-11">
           <TabsTrigger value="list" className="px-4">List</TabsTrigger>
@@ -298,11 +299,8 @@ function Welcome({ peers }: { peers: Peer[] | null }) {
   const notReady = needsSetup(steps)
   return (
     <div className="welcome" data-testid="first-run">
-      <div className="ph"><h1>Welcome 👋</h1></div>
-      <p className="muted">
-        An agent is an assistant that keeps running on this computer, remembers what you tell it, and answers you here,
-        in the phone app or on Telegram.
-      </p>
+      <div className="ph"><h1>Welcome</h1></div>
+      <p className="muted">An agent is an assistant that keeps running on this computer and answers you here, on your phone or on Telegram.</p>
       <div className="card">
         {steps.map((s, i) => (
           <div key={s.id} className="wstep" data-step={s.id} data-state={s.state}>
@@ -310,11 +308,12 @@ function Welcome({ peers }: { peers: Peer[] | null }) {
             <span className="wrap"><b>{s.title}</b><div className="text-xs text-muted-foreground">{s.state === 'checking' ? 'Checking…' : s.detail}</div></span>
           </div>
         ))}
-        {notReady && <Button asChild className="welcome-go"><Link to="/setup" data-testid="setup-link">Set up this machine</Link></Button>}
-        <Button asChild size="lg" variant={notReady ? 'outline' : 'default'} className="welcome-go"><Link to="/new">Make my first agent</Link></Button>
+        {/* One button: what comes next. New agent stays one tap away in the menu (its +). */}
+        {notReady
+          ? <Button asChild size="lg" className="welcome-go"><Link to="/setup" data-testid="setup-link">Set up this computer</Link></Button>
+          : <Button asChild size="lg" className="welcome-go"><Link to="/new">Make my first agent</Link></Button>}
       </div>
       <PhoneCard self={peers?.find(p => p.self) ?? null} />
-      <p className="hint text-center">Already have agents? This screen only shows when there are none.</p>
     </div>
   )
 }

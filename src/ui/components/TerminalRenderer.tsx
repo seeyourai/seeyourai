@@ -41,7 +41,7 @@ export function TerminalRenderer({ content, label = 'Terminal', emptyText = '(no
           <i className="size-2.5 rounded-full inline-block opacity-85 bg-[#f5a524]" />
           <i className="size-2.5 rounded-full inline-block opacity-85 bg-[#22c55e]" />
         </span>
-        <span className="text-[11px] text-faint font-mono">{label}</span>
+        <span className="text-xs text-faint font-mono">{label}</span>
       </div>
       <pre className={`term-body ${isError ? 'err' : ''}`}>{output || emptyText}</pre>
     </div>

@@ -58,13 +58,13 @@ function AgentMail() {
                 const isOpen = open === msg.id
                 return (
                   <Item key={msg.id} size="sm" className="cursor-pointer flex-nowrap items-start rounded-none" onClick={() => setOpen(isOpen ? null : msg.id)}>
-                    <span className="w-[84px] flex-none font-mono text-xs text-faint" title={new Date(msg.ts).toLocaleString()}>{relative(msg.ts)}</span>
+                    <span className="w-[84px] flex-none tabular-nums text-xs text-faint" title={new Date(msg.ts).toLocaleString()}>{relative(msg.ts)}</span>
                     <ItemContent className="min-w-0 gap-0">
                       <div className="row small gap-[7px] flex-wrap">
                         <MailParty name={msg.from} hostOf={hostOf} />
                         <span className="faint">→</span>
                         <MailParty name={msg.to} hostOf={hostOf} />
-                        {msg.hops > 1 && <Badge variant="dashed">{msg.hops} hops</Badge>}
+                        {msg.hops > 1 && <Badge variant="outline">{msg.hops} hops</Badge>}
                         <Badge variant={stateTone(msg.state)}>{msg.state}</Badge>
                       </div>
                       {msg.subject && <div className="small mt-1">{msg.subject}</div>}

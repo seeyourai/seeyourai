@@ -26,6 +26,6 @@ export const scenes: Scene[] = [
   // Fine: one line above the tabs, no banner.
   ...pair('broken-bot-healthy', 'A healthy agent: no banner', 'broken-bot', {
     ...page, path: '/bot/helperbot',
-    ready: `${drawn} && !!document.querySelector('[data-testid="bot-banner"] .bot-tag') && !document.querySelector('[data-testid="bot-help"]') && document.body.innerText.includes('pick up the parcel')`,
+    ready: `${drawn} && !!document.querySelector('[data-testid="bot-title"] [data-testid="bot-picture-status"]') && !document.querySelector('[data-testid="bot-help"]') && document.body.innerText.includes('pick up the parcel')`,
   }),
 ]

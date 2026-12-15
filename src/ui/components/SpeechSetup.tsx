@@ -112,7 +112,7 @@ export function SpeechSetup({ onHold, onReady, onClose }: {
   )
 }
 
-const H = ({ children }: { children: React.ReactNode }) => <h3 className="mb-2 text-[15px] font-semibold">{children}</h3>
+const H = ({ children }: { children: React.ReactNode }) => <h3 className="mb-2 text-lg font-semibold">{children}</h3>
 
 const ended = (at: number) => {
   const r = relative(new Date(at).toISOString())
@@ -125,7 +125,7 @@ function Offer({ s, busy, onStart, label, onClose, note }: { s: SpeechStatus; bu
   return (
     <>
       {s.plan.can ? <Will s={s} /> : <ByHand s={s} />}
-      {note && <p className="mb-2.5 text-[11px] text-faint">{note}</p>}
+      {note && <p className="mb-2.5 text-xs text-faint">{note}</p>}
       {(s.plan.can || close) && (
         <div className="speech-do mt-3 flex flex-wrap items-center gap-2.5">
           {s.plan.can && (
@@ -180,7 +180,7 @@ export function Working({ s, busy, onStop }: { s: SpeechStatus; busy: boolean; o
       <H>Setting up speech</H>
       <p className="mb-2.5 text-xs wrap-anywhere text-muted-foreground" aria-live="polite">{p?.text ?? 'Starting'}{part !== null && p ? `: ${mb(p.done ?? 0)} of ${mb(p.total!)} MB` : ''}</p>
       <Progress className={cn('mb-2.5', part === null && 'animate-pulse')} value={part === null ? 30 : Math.round(part * 100)} aria-label="Setting up speech" />
-      <p className="mb-2.5 text-[11px] text-faint">{s.stopping ? 'This can take a while.' : s.elsewhere ? 'It was started from another page or a terminal.' : 'It goes on if you leave this page.'}</p>
+      <p className="mb-2.5 text-xs text-faint">{s.stopping ? 'This can take a while.' : s.elsewhere ? 'It was started from another page or a terminal.' : 'It goes on if you leave this page.'}</p>
       {!s.elsewhere && !s.stopping && p?.step !== 'check' && <div className="speech-do mt-3 flex flex-wrap items-center gap-2.5"><Button type="button" variant="outline" disabled={busy} onClick={onStop}>Stop</Button></div>}
     </>
   )

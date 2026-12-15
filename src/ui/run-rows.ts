@@ -56,7 +56,7 @@ export function runLine(j: Job, now = Date.now()): string {
   return parts.join(' · ')
 }
 
-type Tone = 'ok' | 'warn' | 'destructive' | 'outline' | 'brand'
+type Tone = 'ok' | 'warn' | 'destructive' | 'outline'
 export const OUTCOME_WORDS: Record<JobOutcome, string> = { done: 'Done', blocked: 'Blocked', failed: 'Failed', interrupted: 'Interrupted' }
 export const OUTCOME_TONE: Record<JobOutcome, Tone> = { done: 'ok', blocked: 'warn', failed: 'destructive', interrupted: 'outline' }
 
@@ -64,7 +64,7 @@ export const OUTCOME_TONE: Record<JobOutcome, Tone> = { done: 'ok', blocked: 'wa
 export function runState(j: Job): { text: string; tone: Tone } {
   if (j.outcome === 'done' && j.unansweredQuestion) return { text: 'Done, ended asking a question', tone: 'warn' }
   if (j.outcome) return { text: OUTCOME_WORDS[j.outcome], tone: OUTCOME_TONE[j.outcome] }
-  return { text: j.status === 'queued' ? 'Queued' : 'Running', tone: j.status === 'queued' ? 'outline' : 'brand' }
+  return { text: j.status === 'queued' ? 'Queued' : 'Running', tone: j.status === 'queued' ? 'outline' : 'ok' }
 }
 
 /** What the row names besides its state: only the facts the page does not already say. */
