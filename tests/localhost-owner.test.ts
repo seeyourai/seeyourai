@@ -4,7 +4,8 @@
 // cookie from anywhere else stays chat-level. Injected clock; temp homes.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { accessSummary } from '../src/commands/access-routes.ts'

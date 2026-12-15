@@ -1,7 +1,7 @@
 // The browser the pictures are taken in: chrome-headless-shell, driven by playwright-core. Software
 // WebGL (swiftshader), so the 3D buddy draws the same on any machine, with or without a GPU.
 
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
@@ -27,8 +27,11 @@ export function findChrome(env = process.env): string {
 /** One second of silence as a WAV file, looped by Chrome's fake microphone: with the default beep the
  *  talk page's level meter moves all the time, so no picture of Live talk could be the same twice. */
 function silence(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'seeyourai-media-mic-'))
+  // One fixed folder, reused by every run: a new folder per launch left hundreds behind.
+  const dir = join(tmpdir(), 'seeyourai-media-mic')
   const file = join(dir, 'silence.wav')
+  if (existsSync(file)) return file
+  mkdirSync(dir, { recursive: true })
   const rate = 16000
   const head = Buffer.alloc(44)
   head.write('RIFF', 0); head.writeUInt32LE(36 + rate * 2, 4); head.write('WAVEfmt ', 8); head.writeUInt32LE(16, 16)

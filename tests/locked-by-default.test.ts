@@ -3,7 +3,8 @@
 // owner, never a program on this machine (a bot). Every case with invented callers only.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { accessProfile, authDir, createSession, enforceMarkerPath, loadAuth, lockedTo, saveAuth, signInMode, terminalOn, updateAuth, type AuthState } from '../src/lib/access/auth-store.ts'
