@@ -164,7 +164,8 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
           <div className="app min-w-0">
             <header className="topbar">
               <MenuButton />
-              <Wordmark />
+              {/* Not on a bot's page: its picture and name need the room (the brand stays in the side menu and on Home). */}
+              {!(route.kind === 'bot' && route.bot) && <Wordmark />}
               {/* A bot's page: the bot itself (picture, name@host, Call and Menu), so the page has no title row on a phone. */}
               {route.kind === 'bot' && route.bot ? <BotTopbar bot={route.bot} tab={route.botTab ?? 'chat'} /> : <>
                 <span className="nav-current">· {currentLabel(route)}</span>

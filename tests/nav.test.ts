@@ -249,6 +249,7 @@ describe('no bottom tab bar', () => {
       expect(header).toMatch(/<h1 class="topbar-bot-name"[^>]*>helperbot<span class="botname-host[^"]*">@/)
       if (!href.includes('%40')) expect(header).toContain('data-testid="bot-menu-button"')
       expect(header).not.toContain('nav-current')
+      expect(header).not.toContain('wordmark')
     }
     expect(layout('/bot/helperbot%40demo-mac')).toMatch(/>helperbot<span class="botname-host[^"]*">@demo-mac<\/span>/)
     for (const href of ['/', '/activity', '/talk?bot=helperbot', '/new']) {
@@ -261,7 +262,9 @@ describe('no bottom tab bar', () => {
     for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/bot/helperbot/task/TASK-1', '/talk', '/talk?bot=helperbot', '/new', '/', '/more']) {
       const html = layout(href)
       expect(html).not.toContain('all bots')
-      expect(html).toContain('class="wordmark" href="/"')
+      // An agent's page leaves the brand to the side menu: its picture and name take the room.
+      if (href === '/bot/helperbot' || href === '/bot/helperbot/settings') expect(html.slice(html.indexOf('<header class="topbar">'), html.indexOf('</header>'))).not.toContain('wordmark')
+      else expect(html).toContain('class="wordmark" href="/"')
       expect(html).toContain('aria-label="Menu"')
     }
     for (const href of ['/bot/helperbot', '/bot/helperbot/settings', '/new']) expect(draw(href)).not.toContain('all bots')
