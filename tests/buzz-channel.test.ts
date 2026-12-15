@@ -76,12 +76,27 @@ describe('inbox → session', () => {
     expect((await readdir(join(dir, 'inbox'))).filter(f => f.endsWith('.json'))).toEqual([])
   })
 
-  test('a message from anyone but the owner says so, and a top-level one has no thread', async () => {
+  test('a top-level owner message has no thread', async () => {
     const { ch, dir } = await start()
     await ch.logged('buzz[mybot]: up')
-    await writeFile(join(dir, 'inbox', '2-b.json'), JSON.stringify({ channel: 'c', message_id: 'evt_9', from: 'a member', owner: false, text: 'hi', ts: 'now' }))
+    await writeFile(join(dir, 'inbox', '2-b.json'), JSON.stringify({ channel: 'c', message_id: 'evt_9', from: 'the owner', owner: true, text: 'hi', ts: 'now' }))
     const [msg] = await ch.until(() => (ch.delivered().length ? ch.delivered() : null), 'the Buzz message')
-    expect(msg.meta).toEqual({ channel: 'c', message_id: 'evt_9', from: 'a member', owner: 'false', ts: 'now' })
+    expect(msg.meta).toEqual({ channel: 'c', message_id: 'evt_9', from: 'the owner', owner: 'true', ts: 'now' })
+  })
+
+  test('backstop: a member\'s, a relayed and an old-format inbox file are deleted unread, never delivered, and the log has no text', async () => {
+    const { ch, dir } = await start()
+    await ch.logged('buzz[mybot]: up')
+    await writeFile(join(dir, 'inbox', '1-a.json'), JSON.stringify({ channel: 'c', message_id: 'e1', from: 'a member', owner: false, text: 'SECRET-ONE', ts: 'now' }))
+    await writeFile(join(dir, 'inbox', '2-b.json'), JSON.stringify({ channel: 'c', message_id: 'e2', from: 'x', owner: false, relayed_from: 'c'.repeat(64), text: 'SECRET-TWO', ts: 'now' }))
+    await writeFile(join(dir, 'inbox', '3-c.json'), JSON.stringify({ channel: 'c', message_id: 'e3', from: 'x', text: 'SECRET-THREE', ts: 'now' }))
+    await ch.logged('dropped 3-c.json')
+    expect(ch.delivered()).toEqual([])
+    await ch.logged('dropped 1-a.json')
+    await ch.logged('dropped 2-b.json')
+    expect(await readdir(join(dir, 'inbox', 'done'))).toEqual([])
+    expect((await readdir(join(dir, 'inbox'))).filter(f => f.endsWith('.json'))).toEqual([])
+    expect(ch.stderr()).not.toContain('SECRET')
   })
 })
 
@@ -132,6 +147,18 @@ describe('typed delivery (BOT_CHANNEL_DELIVERY=inject)', () => {
     expect((await readdir(join(dir, 'inbox', 'done'))).sort()).toEqual(['1-a.json', '2-b.json'])
   })
 
+  test('a non-owner message is deleted without being typed', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'syai-buzz-'))
+    const { bin, typed } = await fakeInject(home)
+    const { ch, dir } = await start({ SEEYOURAI_HOME: home, BOT_CHANNEL_DELIVERY: 'inject', BOT_INJECT_CMD: bin, BOT_TMUX_SESSION: 'sess' })
+    await ch.logged('buzz[mybot]: up')
+    await writeFile(join(dir, 'inbox', '1-a.json'), msg({ owner: false, text: 'SECRET' }))
+    await ch.logged('dropped 1-a.json')
+    expect(await Bun.file(typed).exists()).toBe(false)
+    expect(await readdir(join(dir, 'inbox', 'done'))).toEqual([])
+    expect((await readdir(join(dir, 'inbox'))).filter(f => f.endsWith('.json'))).toEqual([])
+  })
+
   test('without the harness\'s inject command nothing is dropped: the message waits in the inbox', async () => {
     const { ch, dir } = await start({ BOT_CHANNEL_DELIVERY: 'inject', BOT_INJECT_CMD: '', BOT_INJECT_RETRY_MS: '100' })
     await ch.logged('buzz[mybot]: up')
@@ -146,7 +173,7 @@ describe('message context (docs/BUZZ.md)', () => {
   const KEY = 'a'.repeat(64)
   const OTHER = 'b'.repeat(64)
   const full = (over: object = {}) => ({
-    channel: 'chan-1', thread: 'evt_root', message_id: 'evt_2', from: 'community member aaaaaaaaaaaa, not the owner', owner: false, text: 'hello', ts: '2026-12-10T10:00:00Z',
+    channel: 'chan-1', thread: 'evt_root', message_id: 'evt_2', from: 'the owner', owner: true, text: 'hello', ts: '2026-12-10T10:00:00Z',
     community: 'wss://demo-host.example.com', community_name: 'demo-host.example.com', channel_name: 'general', place: 'thread', visibility: 'private', members: 2,
     member_list: [{ pubkey: KEY, name: 'Ann' }, { pubkey: OTHER }], pubkey: KEY, name: 'Ann', ...over,
   })
@@ -158,7 +185,7 @@ describe('message context (docs/BUZZ.md)', () => {
     const [msg] = await ch.until(() => (ch.delivered().length ? ch.delivered() : null), 'the Buzz message')
     expect(msg.meta).toEqual({
       community: 'wss://demo-host.example.com', community_name: 'demo-host.example.com', channel: 'chan-1', channel_name: 'general', thread: 'evt_root', message_id: 'evt_2',
-      place: 'thread', visibility: 'private', members: '2', pubkey: KEY, name: 'Ann', from: 'community member aaaaaaaaaaaa, not the owner', owner: 'false', ts: '2026-12-10T10:00:00Z',
+      place: 'thread', visibility: 'private', members: '2', pubkey: KEY, name: 'Ann', from: 'the owner', owner: 'true', ts: '2026-12-10T10:00:00Z',
     })
     const lines = msg.content.split('\n')
     expect(lines[0]).toMatch(/^\[buzz-context [0-9a-f]{12}\] Written by the Buzz plugin/)
@@ -170,7 +197,7 @@ describe('message context (docs/BUZZ.md)', () => {
   test('what was not read says unknown: never private, public, or a count', async () => {
     const { ch, dir } = await start()
     await ch.logged('buzz[mybot]: up')
-    await writeFile(join(dir, 'inbox', '1-a.json'), JSON.stringify({ channel: 'c', message_id: 'e', from: 'x', owner: false, text: 't', ts: 'now', community: 'wss://demo-host.example.com', place: 'unknown', visibility: 'unknown', members: 'unknown', pubkey: KEY }))
+    await writeFile(join(dir, 'inbox', '1-a.json'), JSON.stringify({ channel: 'c', message_id: 'e', from: 'x', owner: true, text: 't', ts: 'now', community: 'wss://demo-host.example.com', place: 'unknown', visibility: 'unknown', members: 'unknown', pubkey: KEY }))
     const [msg] = await ch.until(() => (ch.delivered().length ? ch.delivered() : null), 'the Buzz message')
     expect(msg.meta).toMatchObject({ place: 'unknown', visibility: 'unknown', members: 'unknown' })
     expect(msg.content).toContain('visibility unknown; members unknown')
@@ -191,7 +218,7 @@ describe('message context (docs/BUZZ.md)', () => {
       expect(msg.meta[k]).not.toMatch(/["<>\n]/)
       expect(msg.meta[k].length).toBeLessThanOrEqual(80)
     }
-    expect(msg.meta.owner).toBe('false')
+    expect(msg.meta.owner).toBe('true')
     expect(Object.keys(msg.meta).sort()).toEqual(['channel', 'channel_name', 'community', 'community_name', 'from', 'members', 'message_id', 'name', 'owner', 'place', 'pubkey', 'relayed_from', 'relayed_from_name', 'thread', 'ts', 'visibility'])
     // One start line, one end line, and the real nonce is on both: nothing the others wrote is a marker line.
     const lines = msg.content.split('\n')

@@ -96,21 +96,38 @@ describe('the bridge Buzz starts', () => {
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, 'presence'), String(Date.now()))
     const key = 'a'.repeat(64)
-    const msg = { text: 'hello', channel: 'chan-1', thread: '', message_id: 'evt_3', from: 'community member aaaaaaaaaaaa, not the owner', owner: false, ts: 'x', community: 'wss://demo-host.example.com', place: 'channel', visibility: 'unknown', members: 'unknown', pubkey: key, bogus: 'dropped', member_list: [{ pubkey: 'not a key' }] }
+    const msg = { text: 'hello', channel: 'chan-1', thread: '', message_id: 'evt_3', from: 'the owner', owner: true, ts: 'x', community: 'wss://demo-host.example.com', place: 'channel', visibility: 'unknown', members: 'unknown', pubkey: key, bogus: 'dropped', member_list: [{ pubkey: 'not a key' }] }
     const r = await bridge(['say', `agent_${HEX}`, '--json'], JSON.stringify(msg))
     expect(r).toMatchObject({ code: 0, stdout: '' })
     const files = await Array.fromAsync(new Bun.Glob('*.json').scan({ cwd: join(dir, 'inbox') }))
     const got = JSON.parse(await readFile(join(dir, 'inbox', files[0]!), 'utf8'))
-    expect(got).toMatchObject({ community: 'wss://demo-host.example.com', place: 'channel', visibility: 'unknown', members: 'unknown', pubkey: key, owner: false, text: 'hello' })
+    expect(got).toMatchObject({ community: 'wss://demo-host.example.com', place: 'channel', visibility: 'unknown', members: 'unknown', pubkey: key, owner: true, text: 'hello' })
     expect(got.bogus).toBeUndefined()
     expect(got.member_list).toEqual([])
     const bad = await bridge(['say', `agent_${HEX}`, '--json'], 'not json')
     expect(bad.code).toBe(1)
   })
 
+  test('say drops anyone but the owner: nothing written, nothing sent back, exit 0, and the text is not logged', async () => {
+    const dir = buzzAgentDir(home(), 'helperbot')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'presence'), String(Date.now()))
+    const base = { text: 'PRIVATE-TEXT', channel: 'chan-1', thread: '', message_id: 'evt_5', ts: 'x', pubkey: 'a'.repeat(64) }
+    for (const m of [{ ...base, from: 'a member', owner: false }, { ...base, from: 'x', owner: false, relayed_from: 'b'.repeat(64) }, { ...base, from: 'old' }]) {
+      const r = await bridge(['say', `agent_${HEX}`, '--json'], JSON.stringify(m))
+      expect(r).toMatchObject({ code: 0, stdout: '' })
+    }
+    const p = await bridge(['say', `agent_${HEX}`, 'a member', 'chan-1', '', 'evt_6', 'member'], 'PRIVATE-TEXT')
+    expect(p).toMatchObject({ code: 0, stdout: '' })
+    expect(await Array.fromAsync(new Bun.Glob('*.json').scan({ cwd: join(dir, 'inbox') })).catch(() => [])).toEqual([])
+    const log = await readFile(join(home(), 'buzz', 'bridge.log'), 'utf8')
+    expect(log).toContain('dropped a message to')
+    expect(log).not.toContain('PRIVATE-TEXT')
+  })
+
   test('say for a Buzz agent that no seeyourai agent matches is refused, with the way to turn one on', async () => {
     expect((await cli(['buzz', 'on', 'otherbot'])).code).toBe(0)
-    const r = await bridge(['say', 'Nobody Here'], 'hi')
+    const r = await bridge(['say', 'Nobody Here', 'the owner', 'c', '', 'e', 'owner'], 'hi')
     expect(r.code).toBe(1)
     expect(r.stdout).toContain('no seeyourai agent for the Buzz agent "Nobody Here"')
     expect(r.stdout).toContain('seeyourai buzz on nobody-here')
@@ -118,7 +135,7 @@ describe('the bridge Buzz starts', () => {
 
   test('say by ID for an agent Buzz may no longer reach is refused', async () => {
     expect((await cli(['buzz', 'off', 'helperbot'])).code).toBe(0)
-    const r = await bridge(['say', `agent_${HEX}`], 'hi')
+    const r = await bridge(['say', `agent_${HEX}`, 'the owner', 'c', '', 'e', 'owner'], 'hi')
     expect(r.code).toBe(1)
     expect(r.stdout).toContain('Buzz may not reach helperbot')
   })

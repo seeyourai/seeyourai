@@ -463,6 +463,8 @@ export function apply(ctx) {
     // The owner is decided by the key alone (never a name), and a message the owner's account relayed
     // for another agent is that agent's text.
     const who = senderOf(event, delivery.agent?.owner);
+    // Only the owner is answered. The bridge drops a message without owner=true too, for an older plugin.
+    if (!who.owner) return;
     const from = who.owner ? "the owner" : who.relayedFrom ? `relayed for agent ${who.relayedFrom.slice(0, 12)}, not the owner` : `community member ${event.pubkey.slice(0, 12)}, not the owner`;
     const channel = delivery.place?.channel ?? event.tags.find((t) => t[0] === "h")?.[1] ?? "";
     // Buzz's own placement decides; the tags are read only when it gave none.
