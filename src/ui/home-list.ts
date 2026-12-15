@@ -6,6 +6,7 @@ import { stripMarkdown } from './chat-code.ts'
 import type { NeedsYouItem } from './bot-status.ts'
 import type { PermissionSummary } from '../lib/bot/permission-label.ts'
 import { labelOf } from '../lib/bot/display-name.ts'
+import { peerDashboardUrl } from '../lib/access/peer-url.ts'
 
 // The shapes it reads are its own (api.ts's BotBrief, BotList, Peer and MachineCheck fit them):
 // api.ts is browser code, and this module is tested without a DOM.
@@ -29,7 +30,7 @@ export interface HomeBot {
 /** What is read of the list (api.ts BotList). */
 export interface HomeList<B extends HomeBot = HomeBot> { bots: B[]; remote?: { hosts: readonly { host: string; reachable: boolean; seenAt?: string | null }[] } }
 /** What is read of a discovered computer (api.ts Peer). */
-export interface HomePeer { name: string; self: boolean; reachable: boolean; ip: string; port: number }
+export interface HomePeer { name: string; self: boolean; reachable: boolean; ip: string; port: number; /** Its https dashboard address, when it reports one (untrusted: peer-url.ts). */ url?: string }
 /** What is read of a machine check (api.ts MachineCheck). */
 export interface HomeCheck { id: string; label: string; required: boolean; state: string; detail: string }
 
@@ -273,18 +274,32 @@ export const needsSetup = (steps: readonly WelcomeStep[]): boolean => steps.some
 
 const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i
 
+/** Where HTTPS is set up and its state shown: the Sign-in & devices page. */
+export const HTTPS_SETUP_PATH = '/access'
+
+/** The address to show for a phone, and whether it is https (a phone's browser only opens the microphone there). */
+export interface PhoneLink { url: string; https: boolean }
+
 /**
- * The address a phone on the same network should open. The page's own when it is not loopback
- * (it was already opened from elsewhere); from loopback, this computer's network address (the
- * one `seeyourai discover` prints) and the port its dashboard answers on. Null when there is
- * none to give (no network discovery).
+ * The address a phone on the same network should open. This computer's own https dashboard
+ * address wins when it has one (accepted only in the shape peer-url.ts allows) or the page is
+ * already on https from elsewhere; else the page's own address when it is not loopback; from
+ * loopback, this computer's network address and the port its dashboard answers on (plain http).
+ * Null when there is none to give (no network discovery).
  */
-export function phoneUrl(loc: { protocol: string; hostname: string; port: string; origin: string }, self: Pick<HomePeer, 'ip' | 'port'> | null | undefined): string | null {
-  if (!LOOPBACK.test(loc.hostname)) return `${loc.origin}/`
+export function phoneLink(loc: { protocol: string; hostname: string; port: string; origin: string }, self: Pick<HomePeer, 'ip' | 'port' | 'url'> | null | undefined): PhoneLink | null {
+  const loopback = LOOPBACK.test(loc.hostname)
+  if (!loopback && loc.protocol === 'https:') return { url: `${loc.origin}/`, https: true }
+  const https = peerDashboardUrl(self?.url)
+  if (https) return { url: `${https}/`, https: true }
+  if (!loopback) return { url: `${loc.origin}/`, https: false }
   if (!self?.ip) return null
   const port = self.port || Number(loc.port) || 0
-  return `${loc.protocol}//${self.ip}${port ? `:${port}` : ''}/`
+  return { url: `${loc.protocol}//${self.ip}${port ? `:${port}` : ''}/`, https: false }
 }
+
+/** The address only (see phoneLink). */
+export const phoneUrl = (loc: Parameters<typeof phoneLink>[0], self: Parameters<typeof phoneLink>[1]): string | null => phoneLink(loc, self)?.url ?? null
 
 // ---------------------------------------------------------------- the network, in numbers
 

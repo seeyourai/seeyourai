@@ -49,7 +49,7 @@ import { botTabHref } from '../bot-tabs.ts'
 import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
 import { isLead, rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, permissionItems, phoneUrl, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
+import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, permissionItems, phoneLink, HTTPS_SETUP_PATH, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
 import { useBoardWaiting, useBotList } from '../useBotList.ts'
 import { useBotLabel, useBotUsername } from '../useBotLabel.ts'
 
@@ -336,7 +336,8 @@ function Welcome({ peers }: { peers: Peer[] | null }) {
 }
 
 function PhoneCard({ self }: { self: Peer | null }) {
-  const url = phoneUrl(location, self)
+  const link = phoneLink(location, self)
+  const url = link?.url ?? null
   const [copied, setCopied] = useState<'yes' | 'no' | null>(null)
   const copy = () => {
     if (!url) return
@@ -349,13 +350,18 @@ function PhoneCard({ self }: { self: Peer | null }) {
         <b>Then use it from your phone</b>
         <div className="text-xs text-muted-foreground">
           {url
-            ? 'Scan to open this page on your phone. Chat works anywhere on your network.'
+            ? (link?.https ? 'Scan to open this page on your phone, with chat and voice.' : 'Scan to open this page on your phone.')
             : `Open this page on your phone at this computer's network address, port ${location.port || '4300'}.`}
         </div>
         {url && (
           <div className="phone-url">
             <code className="mono-sm">{url}</code>
             <Button variant="outline" size="sm" onClick={copy}>{copied === 'yes' ? 'Copied' : 'Copy'}</Button>
+          </div>
+        )}
+        {url && link && !link.https && (
+          <div className="tiny faint" data-testid="phone-voice-note">
+            Chat works anywhere on your network; voice needs HTTPS. <Link className="chat-link" to={HTTPS_SETUP_PATH}>How to turn it on</Link>
           </div>
         )}
         {copied === 'no' && <div className="tiny faint">This browser would not copy it here: select it and copy.</div>}
