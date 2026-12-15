@@ -41,7 +41,7 @@ export const scenes: Scene[] = [
   shot('chat-composer-files', 'The composer with a picture and a PDF waiting to go (phone)', 'chat-media', {
     ...base, size, ready: drawn,
     act: async page => {
-      await page.locator('.chat-composer input[type=file]').setInputFiles([
+      await page.locator('.chat-composer [data-testid=attach-input-file]').setInputFiles([
         { name: 'harbour at dawn.png', mimeType: 'image/png', buffer: picture },
         { name: 'Ferry timetable.pdf', mimeType: 'application/pdf', buffer: pdf },
       ])
@@ -51,7 +51,7 @@ export const scenes: Scene[] = [
   shot('chat-staged-viewer', 'A picture waiting to be sent, opened full size from the composer (phone)', 'chat-media', {
     ...base, size, ready: drawn,
     act: async page => {
-      await page.locator('.chat-composer input[type=file]').setInputFiles([
+      await page.locator('.chat-composer [data-testid=attach-input-file]').setInputFiles([
         { name: 'harbour at dawn.png', mimeType: 'image/png', buffer: picture },
         { name: 'harbour at dusk.png', mimeType: 'image/png', buffer: picture },
       ])

@@ -6,11 +6,11 @@ import { pair, shot, until, type Scene, type SceneEnv } from '../scene-kit.ts'
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 
-/** A bot's Settings on a phone with its Model list open (the one dropdown every tool shares). Its own steps: takeShot's resize after a step would close the list. */
+/** A bot's Settings on a phone with its Model list open (the one Runs on dropdown, which lists every tool's models). Its own steps: takeShot's resize after a step would close the list. */
 export async function modelListOf(env: SceneEnv, bot: string, options = 5): Promise<Uint8Array> {
   const page = await env.page({ url: `${env.url}/bot/${bot}/settings`, width: 390, height: 844, scale: 2, phone: true, clock: 'fixed', motion: 'reduce' })
   await until(page, `${drawn} && document.body.innerText.includes('Takes effect at the next restart')`, false, 'the Model panel')
-  const pick = page.getByRole('combobox', { name: 'Model' })
+  const pick = page.getByTestId('runs-on').getByRole('combobox')
   await pick.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 260))
   await pick.focus()
   await page.keyboard.press('ArrowDown')
@@ -28,7 +28,7 @@ export const scenes: Scene[] = [
   }),
   shot('home-antigravity-phone', 'Home: researchbot runs on Antigravity and is working, beside a Claude Code agent (phone)', 'antigravity', {
     motion: 'reduce', path: '/', size: [390, 844],
-    ready: `${drawn} && document.body.innerText.includes('Antigravity') && document.body.innerText.includes('researchbot')`,
+    ready: `${drawn} && document.body.innerText.includes('researchbot') && [...document.querySelectorAll('.botrow')].some(r => r.title.includes('Antigravity'))`,
   }),
   { name: 'settings-antigravity-model-phone', file: 'settings-antigravity-model-phone.webp', about: "Settings: researchbot's Model & effort lists the models agy has (phone)", stage: 'antigravity', shoot: modelList },
 ]

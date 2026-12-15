@@ -31,6 +31,9 @@ test('seeyourai\'s own install folder under ~ may show; other home paths may not
   expect(pathLeaks('see ~/.seeyourai', [])).toEqual([])
   expect(pathLeaks('see ~/.seeyourai-old/x', [])).toEqual(['home path ~/.seeyourai-old/x'])
   expect(pathLeaks('see ~/Development/x', [])).toEqual(['home path ~/Development/x'])
+  expect(pathLeaks('Write ~/Library/LaunchAgents/ai.seeyour.bot.helperbot.plist', [])).toEqual([])
+  expect(pathLeaks('Write ~/.config/systemd/user/seeyourai-helperbot.service', [])).toEqual([])
+  expect(pathLeaks('see ~/Library/LaunchAgents/com.other.plist', [])).toEqual(['home path ~/Library/LaunchAgents/com.other.plist'])
 })
 
 test('only the active stage can vouch for its home-relative fixture paths', () => {

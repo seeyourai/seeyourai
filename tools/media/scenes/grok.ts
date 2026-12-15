@@ -18,7 +18,7 @@ async function runsOn(env: SceneEnv): Promise<Uint8Array> {
 export const scenes: Scene[] = [
   shot('home-grok-phone', 'Home: scoutbot runs on Grok Build and is working, beside a Claude Code agent (phone)', 'grok', {
     motion: 'reduce', path: '/', size: [390, 844],
-    ready: `${drawn} && document.body.innerText.includes('Grok Build') && document.body.innerText.includes('scoutbot')`,
+    ready: `${drawn} && document.body.innerText.includes('scoutbot') && [...document.querySelectorAll('.botrow')].some(r => r.title.includes('Grok Build'))`,
   }),
   { name: 'settings-grok-phone', file: 'settings-grok-phone.webp', about: "Settings: scoutbot's Runs on says Grok Build, with its model and how it is reached (phone)", stage: 'grok', shoot: runsOn },
   { name: 'settings-grok-model-phone', file: 'settings-grok-model-phone.webp', about: "Settings: scoutbot's Model dropdown lists what `grok models` names, System default first (phone)", stage: 'grok', shoot: env => modelListOf(env, 'scoutbot') },
