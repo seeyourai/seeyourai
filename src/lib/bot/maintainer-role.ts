@@ -42,6 +42,8 @@ export function maintainerNameFor(taken: (name: string) => boolean): { name: str
 
 /** Commands it may run without asking: reading the computer's state and the upkeep it is for. Pinned by tests/maintainer.test.ts. */
 export const MAINTAINER_ALLOW: readonly string[] = [
+  // Its own chat channel (the only one its launch command may carry): reply, react and ask never prompt.
+  'mcp__web',
   'Bash(seeyourai status)',
   'Bash(seeyourai status:*)',
   'Bash(seeyourai doctor)',

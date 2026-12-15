@@ -7,13 +7,13 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { readBotNames, usernameError } from '../lib/bot/bot-username.ts'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { renameUsername } from './bot-username.ts'
 import { displayNameOf } from '../lib/bot/display-name.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { retiredIdError } from '../lib/bot/retired-bots.ts'
-import { maintainerNameFor, MAINTAINER_USERNAME, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING } from '../lib/bot/maintainer-role.ts'
+import { maintainerNameFor, MAINTAINER_USERNAME, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING, MAINTAINER_ALLOW } from '../lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord, writeMaintainerRecord } from '../lib/bot/maintainer-store.ts'
 import { readDefaults } from './install-defaults.ts'
 import { createBot, nameError, NewBotError, type CreatedBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
@@ -172,5 +172,35 @@ export async function migrateMaintainerUsername(d: UsernameMigrationDeps): Promi
     return `The Maintainer's username is now ${to}${to === MAINTAINER_USERNAME ? '' : ` (an agent already has ${MAINTAINER_USERNAME})`}. ${bot.name} still reaches it.`
   } catch (e) {
     return `The Maintainer's username was not changed (${e instanceof Error ? e.message : String(e)}); the next \`seeyourai migrate\` tries again.`
+  }
+}
+
+/** Allow entries added after Maintainers were first made: the only ones a refresh adds back. */
+export const MAINTAINER_ALLOW_ADDED: readonly string[] = ['mcp__web']
+
+/**
+ * Adds the MAINTAINER_ALLOW_ADDED entries an existing Maintainer's `.claude/settings.json` lacks (made before
+ * they existed). Only those: an entry the owner took out of the original list stays out. Owner additions and
+ * the deny list stay as they are. Run by `migrate`. Never throws; returns what to tell the owner, or null
+ * when nothing changed.
+ */
+export function refreshMaintainerSettings(home: string): string | null {
+  try {
+    const bot = maintainerOf(home)
+    if (!bot) return null
+    const dir = parseEnvFile(readFileSync(botEnvPath(botsDirOf(home), bot.name), 'utf8')).BOT_DIR
+    if (!dir) return null
+    const file = join(dir, '.claude', 'settings.json')
+    const json = JSON.parse(readFileSync(file, 'utf8')) as { permissions?: { allow?: unknown } }
+    if (!json || typeof json !== 'object' || !json.permissions || typeof json.permissions !== 'object') return null
+    const allow = json.permissions.allow === undefined ? [] : json.permissions.allow
+    if (!Array.isArray(allow)) return null
+    const missing = MAINTAINER_ALLOW_ADDED.filter(a => MAINTAINER_ALLOW.includes(a) && !allow.includes(a))
+    if (!missing.length) return null
+    json.permissions.allow = [...allow, ...missing]
+    writeFileSync(file, JSON.stringify(json, null, 2) + '\n')
+    return `The Maintainer's permissions gained ${missing.length} allowed ${missing.length === 1 ? 'entry' : 'entries'} (${missing.join(', ')}).`
+  } catch {
+    return null
   }
 }
