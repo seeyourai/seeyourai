@@ -257,7 +257,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       // The page checks it too; a link that names another site does not even get that far.
       const next = url.searchParams.get('next')
       if (next && safeNext(next, url.origin) === '/') return new Response(null, { status: 302, headers: { location: '/login', ...NO_STORE } })
-      return new Response(loginPage({ ownerName, brandName: (await getBrand()).name }), { headers: { 'content-type': 'text/html; charset=utf-8', ...NO_STORE } })
+      return new Response(loginPage({ ownerName, brand: await getBrand() }), { headers: { 'content-type': 'text/html; charset=utf-8', ...NO_STORE } })
     }
     const authState = await loadAuth(aDir)
     // Once there is a PIN or sign-in is required, a proxy here must not make every

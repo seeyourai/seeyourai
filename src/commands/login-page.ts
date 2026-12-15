@@ -11,6 +11,7 @@
 import { readFileSync } from 'node:fs'
 import { assets } from '../lib/core/assets.ts'
 import { safeNext } from '../lib/access/safe-next.ts'
+import { DEFAULT_BRAND_ID, type BrandPublic } from '../lib/core/brand.ts'
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
@@ -25,8 +26,28 @@ function qrScript(): string {
   return qrJsCache
 }
 
-export function loginPage(opts: { ownerName?: string | null; brandName?: string } = {}): string {
-  const brandName = esc(opts.brandName ?? 'See Your AI')
+const HEX = /^#[0-9a-fA-F]{3,8}$/
+
+export function loginPage(opts: { ownerName?: string | null; brandName?: string; brand?: Pick<BrandPublic, 'id' | 'name' | 'accent' | 'primary'> } = {}): string {
+  const b = opts.brand
+  const custom = !!b && b.id !== DEFAULT_BRAND_ID
+  const brandName = esc(b?.name ?? opts.brandName ?? 'See Your AI')
+  const hex = (v: string, d: string) => (HEX.test(v) ? v : d)
+  // Another pack: its colours over the page's, and its icon.svg as an <img> (the same file the favicon
+  // uses; in an <img> an SVG cannot run script), never inlined into the page.
+  const brandCss = custom
+    ? `\n  button { background: ${hex(b!.accent.from, '#f97316')}; color: #fff; }\n  button.secondary { background: transparent; color: #aaa; }\n  input:focus { outline-color: ${hex(b!.accent.to, '#ec4899')}; }`
+    : ''
+  const mark = custom
+    ? `<img class="mark" src="/icon.svg" alt="" width="56" height="56">`
+    : `<svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff7a59"/><stop offset="1" stop-color="#ff3d81"/>
+    </linearGradient></defs>
+    <circle cx="32" cy="32" r="30" fill="url(#g)"/>
+    <ellipse cx="32" cy="32" rx="19" ry="12" fill="none" stroke="#fff" stroke-width="3.5"/>
+    <circle cx="32" cy="32" r="5.5" fill="#fff"/>
+  </svg>`
   const owner = opts.ownerName ? esc(opts.ownerName) : null
   const askLabel = owner ? `Ask ${owner} for access` : 'Ask the owner for access'
   // For the script: a JSON string literal, with < escaped so it can never close the tag.
@@ -89,19 +110,12 @@ export function loginPage(opts: { ownerName?: string | null; brandName?: string 
       margin-top: 0; padding: 20px; border-top: 0;
       background: #131313; border: 1px solid #222; border-radius: 12px;
     }
-  }
+  }${brandCss}
 </style>
 </head>
 <body>
 <main id="main">
-  <svg class="mark" viewBox="0 0 64 64" aria-hidden="true">
-    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ff7a59"/><stop offset="1" stop-color="#ff3d81"/>
-    </linearGradient></defs>
-    <circle cx="32" cy="32" r="30" fill="url(#g)"/>
-    <ellipse cx="32" cy="32" rx="19" ry="12" fill="none" stroke="#fff" stroke-width="3.5"/>
-    <circle cx="32" cy="32" r="5.5" fill="#fff"/>
-  </svg>
+  ${mark}
   <h1>${brandName}</h1>
   <p class="sub" id="sub">Checking…</p>
 
