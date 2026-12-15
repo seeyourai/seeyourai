@@ -4,7 +4,7 @@
 // nothing waits.
 import { describe, expect, test } from 'bun:test'
 import { contextBlock, envelope, fallbackMessage, type Inbound } from '../channels/buzz/buzz.ts'
-import { cleanName, createContextReader, makePoster, pickAgent, senderOf } from '../channels/buzz/plugin/plugin.js'
+import { cleanName, createContextReader, createSyncRetry, makePoster, pickAgent, senderOf } from '../channels/buzz/plugin/plugin.js'
 
 const K = (c: string) => c.repeat(64)
 const OWNER = K('0'), ANN = K('a'), BOB = K('b'), BOT2 = K('c')
@@ -304,5 +304,83 @@ describe('replies go to the right community', () => {
     for (let i = 0; i < 20 && s.timers.length; i++) { s.timers.shift()!(); await Promise.resolve(); await Promise.resolve() }
     expect(s.published).toEqual([])
     expect(s.logs.join()).toContain('gave up on a reply')
+  })
+})
+
+describe('the sync retry (a fake clock)', () => {
+  /** A clock that only moves when told to. */
+  function fakeClock() {
+    let now = 0
+    const jobs: { id: number; at: number; fn: () => void }[] = []
+    let n = 0
+    return {
+      later: (fn: () => void, ms: number) => { const j = { id: ++n, at: now + ms, fn }; jobs.push(j); return j.id },
+      clear: (id: number) => { const i = jobs.findIndex(j => j.id === id); if (i >= 0) jobs.splice(i, 1) },
+      async advance(ms: number) {
+        const end = now + ms
+        for (;;) {
+          jobs.sort((a, b) => a.at - b.at)
+          const j = jobs[0]
+          if (!j || j.at > end) break
+          jobs.shift(); now = j.at; j.fn()
+          await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+        }
+        now = end
+      },
+    }
+  }
+
+  test('a failing sync is tried again after 5 s, 15 s, 60 s, then every 5 min', async () => {
+    const clock = fakeClock()
+    let calls = 0
+    const r = createSyncRetry(async () => { calls++; return false }, clock)
+    await r.start()
+    expect(calls).toBe(1)
+    await clock.advance(4_999); expect(calls).toBe(1)
+    await clock.advance(1); expect(calls).toBe(2)
+    await clock.advance(14_999); expect(calls).toBe(2)
+    await clock.advance(1); expect(calls).toBe(3)
+    await clock.advance(59_999); expect(calls).toBe(3)
+    await clock.advance(1); expect(calls).toBe(4)
+    await clock.advance(299_999); expect(calls).toBe(4)
+    await clock.advance(1); expect(calls).toBe(5)
+    await clock.advance(300_000); expect(calls).toBe(6)
+    r.stop()
+  })
+
+  test('a success goes back to the normal interval, and the backoff starts over after it', async () => {
+    const clock = fakeClock()
+    const results = [false, true, false]
+    let calls = 0
+    const r = createSyncRetry(async () => results[calls++] ?? true, { ...clock, okMs: 120_000 })
+    await r.start() // fails
+    await clock.advance(5_000); expect(calls).toBe(2) // works
+    await clock.advance(119_999); expect(calls).toBe(2)
+    await clock.advance(1); expect(calls).toBe(3) // fails
+    await clock.advance(5_000); expect(calls).toBe(4) // the short step again
+    r.stop()
+  })
+
+  test('kick runs at once (a community connected) and restarts the backoff', async () => {
+    const clock = fakeClock()
+    let calls = 0
+    const r = createSyncRetry(async () => { calls++; return calls >= 3 }, clock)
+    await r.start()
+    await clock.advance(5_000); await clock.advance(15_000)
+    expect(calls).toBe(3)
+    const r2calls = calls
+    await r.kick()
+    expect(calls).toBe(r2calls + 1)
+    r.stop()
+  })
+
+  test('a run that throws counts as a failure, and nothing runs after stop', async () => {
+    const clock = fakeClock()
+    let calls = 0
+    const r = createSyncRetry(async () => { calls++; throw new Error('Connect to a community first') }, clock)
+    await r.start()
+    await clock.advance(5_000); expect(calls).toBe(2)
+    r.stop()
+    await clock.advance(600_000); expect(calls).toBe(2)
   })
 })

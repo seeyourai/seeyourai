@@ -1892,6 +1892,8 @@ export interface BuzzState {
   token: boolean
   /** The folder to add in Buzz (Settings → Plugins → Add), once Buzz is on for an agent. */
   plugin: { dir: string; shown: string } | null
+  /** buzz://plugin-install link for this release; null on a build that is not a release. */
+  addLink: string | null
   agents: BuzzAgentState[]
 }
 export interface BuzzResult { agent: string; on: boolean; changed: boolean; lines: string[]; restartNeeded: boolean; restarting?: boolean; skipped?: string }

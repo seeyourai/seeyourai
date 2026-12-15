@@ -7,7 +7,7 @@ import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botEnvPath, sessionOf } from '../lib/bot/bot-roster.ts'
 import { restartOneBot } from './bot-manage.ts'
 import { buzzStatus, setBuzz, type ApplyResult, type BuzzDeps, type BuzzStatus, type RestartMode } from '../lib/buzz/apply.ts'
-import { BOTS_DIR, die, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
+import { BOTS_DIR, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
 import type { Command } from './command.ts'
 
 const buzz: Command = {
@@ -21,7 +21,7 @@ const buzz: Command = {
   run: cmdBuzz,
 }
 
-export const buzzDeps = (): BuzzDeps => ({ home: SEEYOURAI_HOME, botsDir: BOTS_DIR, harnessDir: SELF_HARNESS, hasSession })
+export const buzzDeps = (): BuzzDeps => ({ home: SEEYOURAI_HOME, botsDir: BOTS_DIR, harnessDir: SELF_HARNESS, hasSession, version: harnessVersion() })
 
 const sessionFor = async (agent: string): Promise<string> => sessionOf(agent, parseEnvFile(await readFile(botEnvPath(BOTS_DIR, agent), 'utf8')))
 
@@ -49,7 +49,7 @@ export function formatStatus(st: BuzzStatus): string {
     const state = a.refusal && a.wanted ? `not possible: ${a.refusal}` : a.on ? (a.listening ? 'on, channel running' : a.restartNeeded ? 'on, restart needed' : 'on') : a.wanted ? 'wanted, not applied (seeyourai buzz on)' : a.partly ? 'partly on (seeyourai buzz off)' : 'off'
     return `  ${a.agent.padEnd(w)}  ${state}`
   })
-  return [`Buzz may reach: ${who}`, `Buzz app: ${st.listener ? 'open (listening)' : 'not open'}`, ...rows, ''].join('\n')
+  return [`Buzz may reach: ${who}`, `Plugin: ${st.listener ? 'connected (listening)' : 'not connected'}`, ...rows, ''].join('\n')
 }
 
 export function formatResults(results: readonly ApplyResult[]): string {

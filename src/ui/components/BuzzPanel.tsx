@@ -2,7 +2,7 @@
 // identity here, so there is no secret per agent: pick the agents Buzz may reach (or all of them,
 // also ones made later) and switch each. Switching one restarts it if it is running, once its turn
 // is over, and the row says where that stands (lib/buzz). The one step left is in Buzz itself:
-// add the plugin folder this shows. The rules live on the server (GET/POST /api/buzz); this only
+// add the plugin (the Add Buzz Plugin link, or the folder this shows). The rules live on the server (GET/POST /api/buzz); this only
 // shows what it says.
 
 import { useEffect, useState } from 'react'
@@ -51,6 +51,14 @@ export function BuzzPanel({ isOwner = true }: { isOwner?: boolean }) {
     }
   }
   const change = (c: BuzzChange) => run(() => api.setBuzz(c))
+  // The plugin folder to choose in Buzz by hand, with a Copy button.
+  const folder = step.dir && (
+    <div className="row mt-2 gap-2">
+      <code className="font-mono text-xs break-all" data-testid="buzz-plugin-dir" title={step.dir}>{step.shown}</code>
+      <Button size="sm" variant="outline" data-testid="buzz-copy"
+        onClick={() => void copyText(step.dir!).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) })}>{copied ? 'Copied' : 'Copy'}</Button>
+    </div>
+  )
   return (
     <Section title="Buzz" note={all ? 'all agents' : `${on} of ${st.agents.length} agents`} testid="buzz">
       <Card>
@@ -99,15 +107,31 @@ export function BuzzPanel({ isOwner = true }: { isOwner?: boolean }) {
           )}
           {step.show && step.dir && (
             <div className="mt-3 rounded-card border border-line p-3" data-testid="buzz-plugin-step">
-              <div className="small">
-                One step in Buzz: <b>Settings → Plugins → Add</b>, then choose this folder.
-                {step.connected ? ' It is connected.' : ' This turns to connected once Buzz has loaded it.'}
-              </div>
-              <div className="row mt-2 gap-2">
-                <code className="font-mono text-xs break-all" data-testid="buzz-plugin-dir" title={step.dir}>{step.shown}</code>
-                <Button size="sm" variant="outline" data-testid="buzz-copy"
-                  onClick={() => void copyText(step.dir!).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2000) })}>{copied ? 'Copied' : 'Copy'}</Button>
-              </div>
+              {st.addLink ? (
+                <>
+                  <div className="row between gap-3 flex-wrap">
+                    <div className="small">
+                      One step in Buzz: add the plugin.
+                      {step.connected ? ' It is connected.' : ' This turns to connected once Buzz has loaded it.'}
+                    </div>
+                    <Button size="sm" asChild data-testid="buzz-add"><a href={st.addLink}>Add Buzz Plugin</a></Button>
+                  </div>
+                  <details className="mt-2" data-testid="buzz-by-hand">
+                    <summary className="tiny faint cursor-pointer">Add it by hand instead</summary>
+                    <div className="tiny faint mt-2">In Buzz: <b>Settings → Plugins → Add</b>, then choose this folder.</div>
+                    {folder}
+                  </details>
+                </>
+              ) : (
+                <>
+                  <div className="small" data-testid="buzz-by-hand-only">
+                    One step in Buzz: <b>Settings → Plugins → Add</b>, then choose this folder.
+                    {step.connected ? ' It is connected.' : ' This turns to connected once Buzz has loaded it.'}
+                    {' '}This build is not a release, so there is no one-click link.
+                  </div>
+                  {folder}
+                </>
+              )}
             </div>
           )}
           {skipped.length > 0 && (

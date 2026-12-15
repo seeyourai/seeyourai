@@ -27,6 +27,7 @@ import { buzzServerSpec, isChannelServerSpec, mergeMcpServer, missingChannelServ
 import { harnessOf } from '../harness/harness.ts'
 import { restartAgents, settledRecord, type RestartDeps, type RestartRecord } from './restart.ts'
 import { buzzPluginDir, installBuzzPlugin } from './plugin.ts'
+import { buzzInstallLink } from './install-link.ts'
 import { BUZZ_APP, buzzTokenPath, readBuzzConfig, wantsBuzz, writeBuzzConfig, type BuzzConfig } from './config.ts'
 
 export interface BuzzDeps extends RestartDeps {
@@ -38,6 +39,8 @@ export interface BuzzDeps extends RestartDeps {
   harnessDir: string
   /** Is this tmux session up? Absent: running is not known, so no restart is asked for. */
   hasSession?: (session: string) => Promise<boolean>
+  /** The version this computer runs: names the release the "Add Buzz Plugin" link points at. Absent: no link. */
+  version?: string
 }
 
 export class BuzzError extends Error {
@@ -96,6 +99,8 @@ export interface BuzzStatus {
   token: boolean
   /** The Buzz plugin folder to add in Buzz (Settings → Plugins → Add), written once Buzz is on for an agent; null until then or when it could not be written. */
   plugin: { dir: string; /** The same, with the home folder as ~ (what to show). */ shown: string } | null
+  /** The `buzz://plugin-install` link that adds the plugin in one click; null for a build that is not a release. */
+  addLink: string | null
   agents: AgentStatus[]
 }
 
@@ -127,12 +132,12 @@ export async function buzzStatus(d: BuzzDeps): Promise<BuzzStatus> {
   let plugin: BuzzStatus['plugin'] = null
   if (agents.some(a => a.on)) {
     try {
-      plugin = pluginAt((await installBuzzPlugin(d.home, d.harnessDir)).dir)
+      plugin = pluginAt((await installBuzzPlugin(d.home)).dir)
     } catch {
       plugin = null
     }
   } else if (existsSync(buzzPluginDir(d.home))) plugin = pluginAt(buzzPluginDir(d.home))
-  return { config, listener: listenerLive(d.home), plugin, token: !!app && !!(await readText(buzzTokenPath(d.home)))?.trim(), agents }
+  return { config, listener: listenerLive(d.home), plugin, addLink: buzzInstallLink(d.version), token: !!app && !!(await readText(buzzTokenPath(d.home)))?.trim(), agents }
 }
 
 // ---- step 1: the app token ----------------------------------------------------------------

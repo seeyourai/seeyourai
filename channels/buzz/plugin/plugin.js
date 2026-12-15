@@ -26,6 +26,43 @@ function lineReader(onMessage) {
 const TYPE = "seeyourai.buzz/seeyourai";
 const hexOfId = (id) => /^(?:agent|bot)_([0-9a-f]+)$/.exec(id || "")?.[1];
 const SYNC_MS = 2 * 60_000;
+/** After a sync that failed (e.g. "Connect to a community first"): tried again after these, then every RETRY_EVERY_MS. */
+export const RETRY_STEPS_MS = [5_000, 15_000, 60_000];
+export const RETRY_EVERY_MS = 5 * 60_000;
+
+/**
+ * Runs `run` (a sync that answers true when it worked) now and keeps it going: after a success again
+ * in `okMs`; after a failure on a short backoff (5 s, 15 s, 60 s, then every 5 min). `kick()` runs it
+ * at once and starts the backoff over (a community connected). `later(fn, ms)` returns a handle and
+ * `clear(handle)` cancels it, so a test uses a fake clock.
+ *
+ * @param {() => Promise<boolean>} run
+ * @param {{ later?: (fn: () => void, ms: number) => any, clear?: (h: any) => void, okMs?: number, alive?: () => boolean }} [opts]
+ */
+export function createSyncRetry(run, { later = (fn, ms) => setTimeout(fn, ms), clear = (h) => clearTimeout(h), okMs = SYNC_MS, alive = () => true } = {}) {
+  let timer = null;
+  let failures = 0;
+  const stop = () => { if (timer !== null) { clear(timer); timer = null; } };
+  async function tick() {
+    stop();
+    if (!alive()) return;
+    let ok = false;
+    try { ok = await run(); } catch { ok = false; }
+    if (!alive()) return;
+    failures = ok ? 0 : failures + 1;
+    const ms = ok ? okMs : (RETRY_STEPS_MS[failures - 1] ?? RETRY_EVERY_MS);
+    stop();
+    timer = later(() => void tick(), ms);
+    if (timer && typeof timer === "object" && typeof timer.unref === "function") timer.unref();
+  }
+  return {
+    start: () => tick(),
+    kick: () => { failures = 0; return tick(); },
+    stop,
+    /** For tests: how many failures in a row. */
+    failures: () => failures,
+  };
+}
 
 /** The seeyourai agent a Buzz agent talks to: its harness ID when the plugin made it, else its name. */
 const targetOf = (config, name) =>
@@ -289,11 +326,13 @@ export function apply(ctx) {
   // whose seeyourai agent is gone is left alone: deleting is the owner's call.
   let syncing = false;
   const namesLogged = new Map();
+  /** Answers true when the sync worked (or one is already running), false when it should be tried again soon. */
   async function sync() {
-    if (syncing || !active) return;
+    if (syncing || !active) return true;
     const snap = ctx.agents.snapshot();
-    if (snap.status !== "ready") { warn(`sync: agents are ${snap.status}`); return; }
+    if (snap.status !== "ready") { warn(`sync: agents are ${snap.status}`); return false; }
     syncing = true;
+    let ok = true;
     try {
       const wanted = await harnessAgents();
       const mine = ctx.agents.snapshot().agents.filter((a) => a.type === TYPE && !a.deleting);
@@ -357,27 +396,28 @@ export function apply(ctx) {
         }
       }
     } catch (e) {
+      ok = false;
       warn("sync:", e instanceof Error ? e.message : e);
     } finally {
       syncing = false;
     }
+    return ok;
   }
   // Everything started here is owned by ctx.effect, so an updated or disabled copy of the plugin
   // stops; one left running keeps acting through a context Buzz has retired.
   let active = true;
   ctx.effect(() => () => { active = false; });
+  // Sync now; if it fails (no community connected yet, the bridge not found) try again on a short
+  // backoff, and at once when the agents become ready (a community connected).
+  const syncer = createSyncRetry(sync, { alive: () => active });
+  ctx.effect(() => () => syncer.stop());
   let wasReady = false;
   ctx.effect(() => ctx.agents.subscribe(() => {
-    // Once each time the agents (or a newly selected community) become ready.
     const ready = ctx.agents.snapshot().status === "ready";
-    if (ready && !wasReady) void sync();
+    if (ready && !wasReady) void syncer.kick();
     wasReady = ready;
   }));
-  void sync();
-  ctx.effect(() => {
-    const timer = setInterval(() => void sync(), SYNC_MS);
-    return () => clearInterval(timer);
-  });
+  void syncer.start();
 
   // What agents post with their Buzz channel's `reply` (channel.ts), from the bridge's listener:
   // posted here as that agent. Restarted if it stops, while Buzz runs.
@@ -388,13 +428,14 @@ export function apply(ctx) {
   async function listen() {
     if (listening || !active) return;
     listening = true;
+    let notInstalled = false;
     try {
       const bridge = listener = await ctx.host.spawn("bridge", {
         args: ["listen"],
         onStdout: lineReader((m) => {
           if (m.t === "post") void post(m).catch((e) => warn("post:", e instanceof Error ? e.message : e));
         }),
-        onStderr: (data) => warn(data),
+        onStderr: (data) => { if (/isn't installed on this computer/.test(String(data))) notInstalled = true; warn(data); },
       });
       await bridge.exited;
     } catch (e) {
@@ -402,7 +443,8 @@ export function apply(ctx) {
     } finally {
       listening = false;
       listener = null;
-      if (active) setTimeout(() => void listen(), 5000);
+      // Not installed: the launcher said so already; look again slowly.
+      if (active) setTimeout(() => void listen(), notInstalled ? 60_000 : 5000);
     }
   }
   void listen();

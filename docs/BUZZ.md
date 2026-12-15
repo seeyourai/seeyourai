@@ -9,11 +9,16 @@ names and pictures; you message them there, and they answer there. Text only.
 2. Pick the agents Buzz may reach (or **All agents**, which includes ones you make later).
    Nothing is on until you pick. Switching an agent restarts it if it is running, once it has
    finished what it is doing, and its row says where that stands, then **Connected**.
-3. In Buzz: **Settings → Plugins → Add**, and choose the folder the dashboard shows. That is the
-   one step seeyourai cannot do for you. The dashboard says when the plugin is connected.
+3. Click **Add Buzz Plugin**. Buzz opens and asks to add the plugin from the seeyourai repository, at the
+   release this computer runs. That is the one step seeyourai cannot do for you. The dashboard says
+   when the plugin is connected.
+
+   **Add it by hand instead** (always under the button; the only way on a build that is not a release,
+   such as a test build, where the button is hidden): in Buzz, **Settings → Plugins → Add**, and choose
+   the folder the dashboard shows (**Copy** copies its path).
 
 The same from a terminal: `seeyourai buzz on <agent>` (or `--all`), `seeyourai buzz off <agent>`,
-`seeyourai buzz status`. `--no-restart` leaves running agents as they are; each then says restart needed.
+`seeyourai buzz status` (it says `Plugin: connected (listening)` or `Plugin: not connected`). `--no-restart` leaves running agents as they are; each then says restart needed.
 
 ## How it works
 
@@ -27,8 +32,27 @@ The same from a terminal: `seeyourai buzz on <agent>` (or `--all`), `seeyourai b
   (see "What the agent is told" below); `owner="true"` is you.
   The agent answers with its `reply` tool, which takes the `community` too. On a computer where channels are off for the
   organization, the message is typed into the session instead, the way the web chat's is.
-- The plugin is written to `$SEEYOURAI_HOME/buzz/plugin` and starts this install's own
-  `seeyourai internal buzz-bridge`. Nothing to download or build. It is refreshed when seeyourai updates.
+- The plugin is generic: no path of this install is written into it. The same files are in the
+  repository (`channels/buzz/plugin`, what **Add Buzz Plugin** installs) and in `$SEEYOURAI_HOME/buzz/plugin` (the
+  by-hand folder, refreshed when seeyourai updates). Buzz's link carries only the repository, the
+  release tag and that folder (`buzz://plugin-install?repository=…&ref=…&path=…`); it cannot carry a local path.
+- **The install pointer** is how the plugin finds this install. When the daemon starts (an update restarts it)
+  it records its home folder, its command, the dashboard address and the version in one small file per
+  user, at a fixed place that does not depend on any home folder:
+  macOS `~/Library/Application Support/seeyourai/installs.json`, Linux `$XDG_CONFIG_HOME/seeyourai/installs.json`
+  (else `~/.config/seeyourai/`). It is a list keyed by home, so several installs on one computer work; an entry
+  whose home folder is gone is dropped; it is written atomically.
+- When Buzz starts the plugin it reads the pointer and runs `<command> internal buzz-bridge` of one install:
+  the one named by the environment variable `SEEYOURAI_BUZZ_HOME` (a home folder), else the only one, else the
+  one started most recently. An entry whose command is gone is skipped. With none, the plugin says
+  "See Your AI isn't installed on this computer. Install it from https://seeyour.ai, then try again."
+  and runs nothing else; it never downloads anything.
+- If the plugin cannot sync (for example no community is connected yet) it tries again after 5 s, 15 s and
+  60 s, then every 5 minutes, and at once when a community connects.
+- The names (product, command, site, repository, pointer folder, plugin id) are in one module,
+  `src/lib/core/product.ts`. After changing them, run `bun src/lib/buzz/plugin-manifest.ts --write` to remake
+  the plugin's `manifest.json`; a test fails until that is done. The plugin's id is `seeyourai.buzz` and stays
+  the same.
 - The plugin's id is `seeyourai.buzz`. A plugin made by hand earlier under another id is a different plugin in Buzz,
   and its agents are not adopted: remove it in Buzz when you add this one.
 - Only the owner can change the setting. Agents on another model provider, or locked down by a profile, cannot have Buzz.

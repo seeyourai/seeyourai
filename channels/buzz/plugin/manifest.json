@@ -1,0 +1,25 @@
+{
+  "id": "seeyourai.buzz",
+  "name": "See Your AI",
+  "apiVersion": 1,
+  "description": "Talk to your seeyourai agents from Buzz.",
+  "discovery": {
+    "category": "agents",
+    "tags": [
+      "coding-agents"
+    ]
+  },
+  "host": {
+    "processes": [
+      {
+        "id": "bridge",
+        "program": "sh",
+        "args": [
+          "-c",
+          "case \"$(uname -s)\" in\n  Darwin) f=\"$HOME/Library/Application Support/seeyourai/installs.json\";;\n  *) f=\"${XDG_CONFIG_HOME:-$HOME/.config}/seeyourai/installs.json\";;\nesac\nlist=\"\"\nif [ -r \"$f\" ]; then\n  list=$(awk -v want=\"${SEEYOURAI_BUZZ_HOME:-}\" '\n    function val(s,  v) { v = s; sub(/^[^:]*:[ ]*\"/, \"\", v); sub(/\",?[ ]*$/, \"\", v); gsub(/\\\\\"/, \"\\\"\", v); gsub(/\\\\\\\\/, \"\\\\\", v); return v }\n    /\"home\":/ { h = val($0) }\n    /\"binary\":/ { b = val($0) }\n    /\"startedAt\":/ { s = val($0); if (want == \"\" || want == h) printf \"%s\\t%s\\t%s\\n\", s, b, h }\n  ' \"$f\" | sort -r)\nfi\ntab=$(printf \"\\t\")\nwhile IFS=\"$tab\" read -r s b h; do\n  case \"$b\" in /*/seeyourai) ;; *) continue;; esac\n  case \"$h\" in /*) ;; *) continue;; esac\n  if [ -f \"$b\" ] && [ -x \"$b\" ]; then SEEYOURAI_HOME=\"$h\" exec \"$b\" internal buzz-bridge \"$@\"; fi\ndone <<EOF\n$list\nEOF\necho \"See Your AI isn't installed on this computer. Install it from https://seeyour.ai, then try again.\" >&2\nexit 78",
+          "bridge"
+        ]
+      }
+    ]
+  }
+}
