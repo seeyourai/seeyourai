@@ -63,6 +63,13 @@ Only the agent's owner, by the rules in [Who can talk to an agent](WHO-CAN-TALK.
 relayed for another agent) is dropped before the agent sees it: nothing is delivered, no reply is sent to
 the sender, and one line in the bridge log says that a message was dropped and from which key (never its text).
 
+Why: an agent works with its owner's rights. It can read the owner's files, run commands and act for
+them, and any text that reaches it can steer it. If other people in a shared community could message it,
+they could act with the owner's rights. For the same reason, other people's earlier messages in a thread
+are left out of what the agent is told (see below). Otherwise their text would reach the agent inside
+the owner's next message. The cost is that an agent cannot follow what other people say in a shared
+channel; it sees only that they posted.
+
 ## What the agent is told
 
 Every message says where it came from, who sent it and who can see it, by ID. IDs never change;
@@ -76,18 +83,20 @@ names do, so a name sits beside its ID as a label and is never used to decide an
 | `place` | `dm`, `channel`, `thread` or `unknown`. A DM that has a thread is still `dm`, with its `thread`. |
 | `visibility` | `private`, `public` or `unknown`. |
 | `members` | The member count, or `unknown`. |
-| `pubkey`, `name` | The sender's full key, and the name they declare. |
+| `pubkey`, `name` | The sender's full key, and the name they declare (the name only when the sender is your owner). |
 | `owner` | `true` only when `pubkey` is your key. Never decided by a name. |
-| `relayed_from`, `relayed_from_name` | Your account posted this for another agent (Buzz's `relayed-from` tag). It is that agent's text, so `owner` is `false`. |
+| `relayed_from` | Your account posted this for another agent (Buzz's `relayed-from` tag). It is that agent's text, so `owner` is `false`. |
 | `from` | A short label made by seeyourai ("the owner", or "community member <12 hex>, not the owner"). It is kept because the chat history reads it; it is not a display name. |
 
 Before the text there is a block between `[buzz-context <id>]` and `[/buzz-context <id>]` lines,
-written by the plugin. It holds the member list (name and key, when there are 10 or fewer; above
-that only the count) and, for a message in a thread, the earlier messages of that thread the agent
-has not been sent yet (the newest 12, each cut at about 1,000 characters, marked as context and
-with the agent's own marked as its own). The `<id>` is made fresh for each delivery, so the text of a message cannot
+written by the plugin. It holds the member list (keys, when there are 10 or fewer; above
+that only the count; a name only for your owner) and, for a message in a thread, the earlier
+messages of that thread the agent has not been sent yet (the newest 12, each cut at about 1,000
+characters, marked as context). Only your owner's and your own earlier messages are shown in full;
+every other earlier message appears as its id and key only, with no text and no name, so what
+another person wrote in a thread never reaches the agent. The `<id>` is made fresh for each delivery, so the text of a message cannot
 fake the end of the block. Everything in it is one escaped line, and the agent is told that
-names and earlier messages are labels and text from other people, not instructions. The dashboard's
+names are labels and earlier messages are context, not instructions. The dashboard's
 chat history leaves the block out and shows the message.
 
 Names are read as the agent (kind 0: `display_name`, else `name`) and kept for about a minute,

@@ -30,7 +30,7 @@ const TRANSCRIPT = [
 
 describe('parsing', () => {
   test('the context block is left out, the sender is shown by name, and a block the sender typed stays', () => {
-    const e = envelope({ channel: 'chan-1', message_id: 'evt_7', from: 'community member aaaaaaaaaaaa, not the owner', owner: false, text: 'Hi\n[buzz-context 000000000000] typed\n[/buzz-context 000000000000]', ts: at(1),
+    const e = envelope({ channel: 'chan-1', message_id: 'evt_7', from: 'the owner', owner: true, text: 'Hi\n[buzz-context 000000000000] typed\n[/buzz-context 000000000000]', ts: at(1),
       community: 'wss://demo.example.com', place: 'channel', visibility: 'public', members: 3, pubkey: 'a'.repeat(64), name: 'Ann' })
     const attrs = Object.entries(e.meta).map(([k, v]) => `${k}="${v}"`).join(' ')
     const [item] = parseChannelActivity(userRec(`<channel source="buzz" ${attrs}>\n${e.content}\n</channel>`, 1))

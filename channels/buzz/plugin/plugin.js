@@ -209,14 +209,15 @@ export function createContextReader({ now = Date.now, after = (fn, ms) => setTim
     if (timer && typeof timer === "object" && typeof timer.unref === "function") timer.unref();
     // From here on, only what was read before the limit: a read that finishes later only fills the caches.
     const f = st.facts;
-    const name = (k) => st.names.get(k) || "";
+    // Only the owner's and the agent's own text and names leave the plugin; everyone else is a key.
+    const trusted = (k) => k === agent?.owner || k === agent?.pubkey;
+    const name = (k) => (k === agent?.owner ? st.names.get(k) || "" : "");
     out.place = !f?.meta ? "unknown" : f.meta.type === "dm" ? "dm" : inThread ? "thread" : "channel";
     out.visibility = !f?.meta ? "unknown" : f.meta.private || f.meta.type === "dm" ? "private" : "public";
     out.members = f?.members ? f.members.length : "unknown";
     if (f?.meta?.name) out.channel_name = f.meta.name;
     if (f?.members && f.members.length > 0 && f.members.length <= MAX_MEMBERS) out.member_list = f.members.map((k) => ({ pubkey: k, ...(name(k) ? { name: name(k) } : {}) }));
     if (name(event.pubkey)) out.name = name(event.pubkey);
-    if (who.relayedFrom && name(who.relayedFrom)) out.relayed_from_name = name(who.relayedFrom);
     if (inThread) {
       const key = `${relay}|${channel}|${root}`;
       const done = sent.get(key) ?? new Set();
@@ -227,7 +228,7 @@ export function createContextReader({ now = Date.now, after = (fn, ms) => setTim
         const fresh2 = st.history.filter((e) => !done.has(e.id) && (first || e.pubkey !== agent.pubkey));
         const shown = fresh2.slice(-MAX_HISTORY);
         if (shown.length) {
-          out.history = shown.map((e) => ({ id: e.id, pubkey: e.pubkey, ...(e.pubkey === agent.pubkey ? { you: true } : {}), ...(name(e.pubkey) ? { name: name(e.pubkey) } : {}), created_at: e.created_at, text: String(e.content ?? "").slice(0, MAX_HISTORY_TEXT + 1) }));
+          out.history = shown.map((e) => ({ id: e.id, pubkey: e.pubkey, ...(e.pubkey === agent.pubkey ? { you: true } : {}), ...(name(e.pubkey) ? { name: name(e.pubkey) } : {}), created_at: e.created_at, text: trusted(e.pubkey) ? String(e.content ?? "").slice(0, MAX_HISTORY_TEXT + 1) : "" }));
           if (fresh2.length > shown.length) out.history_total = fresh2.length;
         }
         for (const e of shown) done.add(e.id);
