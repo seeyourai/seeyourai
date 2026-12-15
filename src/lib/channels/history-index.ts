@@ -194,6 +194,8 @@ export interface IndexOpts {
 export class HistoryIndex {
   private db: Database | null = null
   private retryAt = 0
+  /** True while rebuild() runs: no background catch-up may start (it would read rows the rebuild is about to clear). */
+  private rebuilding = false
   private readonly running = new Map<string, Promise<void>>()
   /** Files whose last catch-up did not finish (rebuild reports them). */
   private readonly failed = new Set<string>()
@@ -330,7 +332,7 @@ export class HistoryIndex {
   /** After a read of `file`: bring the index up to the file in the background. Never throws, never waited on. */
   schedule(file: string): void {
     const now = Date.now()
-    if (this.running.has(file) || now - (this.lastLook.get(file) ?? -Infinity) < this.throttleMs) return
+    if (this.rebuilding || this.running.has(file) || now - (this.lastLook.get(file) ?? -Infinity) < this.throttleMs) return
     this.lastLook.set(file, now)
     if (this.lastLook.size > 4096) this.lastLook.clear()
     void this.catchUp(file).catch(() => {})
@@ -420,24 +422,36 @@ export class HistoryIndex {
    */
   async rebuild(files: string[], progress?: (file: string, done: number, total: number) => void): Promise<{ sources: number; indexed: number; failed: string[]; messages: number }> {
     this.retryAt = 0
-    const db = this.open()
-    if (!db) throw new Error(`the index database cannot be opened (${this.path})`)
-    db.transaction(() => {
-      for (const t of ['changes', 'messages', 'sources', 'threads']) db.exec(`DELETE FROM ${t}`)
-      db.query("INSERT OR REPLACE INTO meta(key, value) VALUES ('built_at', ?)").run(new Date().toISOString())
-    })()
-    const ordered = [...files.filter(f => describeSource(f).immutable), ...files.filter(f => !describeSource(f).immutable)]
-    let i = 0
-    const failed: string[] = []
-    for (const f of ordered) {
-      await this.catchUp(f)
-      if (this.failed.has(f)) failed.push(f)
-      progress?.(f, ++i, ordered.length)
-    }
-    // The handle may have been closed and reopened by a failed catch-up: ask the current one.
-    let messages = 0
-    try { messages = ((this.open()?.query('SELECT count(*) AS n FROM messages').get() as { n: number } | undefined)?.n) ?? 0 } catch { /* reported by failed */ }
-    return { sources: ordered.length, indexed: ordered.length - failed.length, failed, messages }
+    this.rebuilding = true
+    try {
+      // A catch-up already running read its starting row before the tables are cleared below; if it
+      // were reused it would find the file "up to date" and index nothing. Let it finish first.
+      await this.idle()
+      const db = this.open()
+      if (!db) throw new Error(`the index database cannot be opened (${this.path})`)
+      db.transaction(() => {
+        for (const t of ['changes', 'messages', 'sources', 'threads']) db.exec(`DELETE FROM ${t}`)
+        db.query("INSERT OR REPLACE INTO meta(key, value) VALUES ('built_at', ?)").run(new Date().toISOString())
+      })()
+      const ordered = [...files.filter(f => describeSource(f).immutable), ...files.filter(f => !describeSource(f).immutable)]
+      let i = 0
+      const failed: string[] = []
+      for (const f of ordered) {
+        await this.catchUp(f)
+        if (this.failed.has(f)) failed.push(f)
+        progress?.(f, ++i, ordered.length)
+      }
+      // The handle may have been closed and reopened by a failed catch-up: ask the current one.
+      let messages = 0
+      try {
+        const cur = this.open()
+        if (!cur) throw new Error('the index database cannot be opened')
+        messages = (cur.query('SELECT count(*) AS n FROM messages').get() as { n: number } | undefined)?.n ?? 0
+      } catch (e) {
+        throw new Error(`the index was rebuilt but its messages could not be counted: ${e instanceof Error ? e.message : String(e)}`)
+      }
+      return { sources: ordered.length, indexed: ordered.length - failed.length, failed, messages }
+    } finally { this.rebuilding = false }
   }
 
   /**
