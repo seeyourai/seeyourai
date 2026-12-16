@@ -27,6 +27,7 @@ import { HistoryIndex } from '../lib/channels/history-index.ts'
 import { workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 import { workerBindHost } from '../lib/jobs/worker-invite.ts'
 import { commandExists } from '../lib/system/proc.ts'
+import { markThreadWriter } from '../lib/channels/thread-writers.ts'
 
 const dashboard: Command = {
   name: 'dashboard',
@@ -161,6 +162,8 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
   }
   // Started from a bot's pane, it is not in that bot.
   leaveTmux(process.env)
+  // It writes thread files under the threads lock and reads archives: say so, or no thread rolls while it runs (lib/channels/thread-writers.ts).
+  markThreadWriter(SEEYOURAI_HOME, 'dashboard', { version: harnessVersion() })
   // Chat threads start from the history index after a restart (a rebuildable copy; the files stay the truth).
   if (process.env.SEEYOURAI_NO_HISTORY_INDEX !== '1') threadReader.useIndex(new HistoryIndex(SEEYOURAI_HOME))
   let server

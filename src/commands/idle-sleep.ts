@@ -42,6 +42,7 @@ import { capturePane, hasSession, sessionClients, tmuxAvailable } from '../lib/s
 import { sleep as realSleep } from '../lib/system/proc.ts'
 import { findNewestAssistantTurn, findNewestInboundMs } from './auth-health-check.ts'
 import { threadsDir } from './chat.ts'
+import { archiveFilesSync } from '../lib/core/segments.ts'
 import { waitingCount } from './run-schedule.ts'
 import { seenMonths } from '../lib/channels/mail-seen.ts'
 
@@ -105,13 +106,16 @@ export function newestWebInMs(home: string, bot: string, sinceMs: number): numbe
   }
   let names: string[]
   try {
-    names = readdirSync(dir).filter(f => f.endsWith('.jsonl'))
+    // A thread is its live file and (rolled: lib/channels/thread-roll.ts) its archive folder, maybe with no live file yet.
+    names = [...new Set(readdirSync(dir).filter(f => f.endsWith('.jsonl') || f.endsWith('.archive')).map(f => `${f.replace(/\.(jsonl|archive)$/, '')}.jsonl`))]
   } catch {
     return null
   }
   let newest: number | null = null
-  for (const f of names) {
-    const file = join(dir, f)
+  // The live file, and the newest archive: the line that rolled the thread may have been the agent's own (or a
+  // reaction), leaving the person's newest message at the end of the archive. A file not written since is skipped.
+  const files = names.flatMap(f => { const live = join(dir, f); const last = archiveFilesSync(live).at(-1); return last ? [live, last] : [live] })
+  for (const file of files) {
     try {
       if (statSync(file).mtimeMs <= sinceMs) continue
     } catch {
