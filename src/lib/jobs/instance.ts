@@ -300,14 +300,14 @@ export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: stri
   let flags = o.model ? kept.flags.filter((f, i, all) => f !== '--model' && all[i - 1] !== '--model') : kept.flags
   // Claude Code takes ONE --settings: a second would replace the agent's own (a kid's locked-down rules, say). So the
   // Stop hook is merged into the agent's settings, and the agent's own --settings flags are dropped for the merged one.
-  const settings = o.stopHook ? mergedSettings(flags, o.stopHook) : null
+  // The outbox goes in as a settings folder (permissions.additionalDirectories), NOT as `--add-dir`: Claude Code asks "Adding a new directory… do you trust it?" for a flag folder, and nothing answers it in a clone.
+  const settings = o.stopHook || o.outbox ? mergedSettings(flags, o.stopHook, o.outbox) : null
   if (settings) flags = flags.filter((f, i, all) => f !== '--settings' && all[i - 1] !== '--settings')
   return [
     o.bin, ...flags, ...(o.model ? ['--model', o.model] : []),
     '--strict-mcp-config', '--mcp-config', o.mcpFile ?? cloneMcpConfig({ ...(o.botCmd ? { botCmd: o.botCmd } : {}), ...(o.agentDir ? { agentDir: o.agentDir } : {}), toolServer: o.toolServer }),
     // The agent's own allowed tools, minus those of its channel servers, plus the job tools: never fewer than the agent's.
     '--allowedTools', [...kept.allowedTools.filter(t => !isChannelTool(t, droppedNames)), ...INSTANCE_TOOLS].join(','),
-    ...(o.outbox ? ['--add-dir', o.outbox] : []),
     // The Stop hook that brings each finished turn's plain text into the thread (lib/jobs/clone-reply.ts).
     ...(settings ? ['--settings', settings] : []),
     '--append-system-prompt-file', o.headerFile,
@@ -336,7 +336,7 @@ function settingsObject(v: string): Record<string, unknown> | null {
  * The agent's own --settings (every one, later winning, as Claude Code would) with the clone's hook settings merged in:
  * hook lists are added to, never replaced. Throws when an agent setting can't be read, so a clone never starts without it.
  */
-export function mergedSettings(flags: readonly string[], hook: string): string {
+export function mergedSettings(flags: readonly string[], hook?: string, outbox?: string): string {
   const own: Record<string, unknown>[] = []
   flags.forEach((f, i) => {
     if (f !== '--settings' || flags[i + 1] === undefined) return
@@ -344,11 +344,17 @@ export function mergedSettings(flags: readonly string[], hook: string): string {
     if (!o) throw new Error(`the agent's --settings could not be read (${flags[i + 1]!.slice(0, 80)}); a clone does not start without them`)
     own.push(o)
   })
-  const add = JSON.parse(hook) as { hooks?: Record<string, unknown[]> }
+  const add = (hook ? JSON.parse(hook) : {}) as { hooks?: Record<string, unknown[]> }
   const out: Record<string, unknown> = Object.assign({}, ...own)
+  if (outbox) {
+    // Exactly this one folder is added, to whatever folders the agent's own settings already list.
+    const perms = (out.permissions && typeof out.permissions === 'object' && !Array.isArray(out.permissions) ? out.permissions : {}) as Record<string, unknown>
+    const dirs = Array.isArray(perms.additionalDirectories) ? perms.additionalDirectories as unknown[] : []
+    out.permissions = { ...perms, additionalDirectories: [...dirs.filter(d => d !== outbox), outbox] }
+  }
   const hooks: Record<string, unknown[]> = { ...((out.hooks as Record<string, unknown[]> | undefined) ?? {}) }
   for (const [event, list] of Object.entries(add.hooks ?? {})) hooks[event] = [...(Array.isArray(hooks[event]) ? hooks[event]! : []), ...list]
-  out.hooks = hooks
+  if (Object.keys(hooks).length || out.hooks !== undefined) out.hooks = hooks
   return JSON.stringify(out)
 }
 
