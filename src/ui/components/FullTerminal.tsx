@@ -14,6 +14,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Terminal } from '@xterm/xterm'
 import { api, ApiError, reconnectAfterSignIn, terminalSocketProtocols, terminalSocketUrl, type TermAccess } from '../api.ts'
+import { initialTerminalMode, refusalButton } from '../terminal-signin.ts'
 import { keyBytes, withCtrl, type RowKey } from '../terminal-key-row.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -26,7 +27,7 @@ type Mode = 'lines' | 'full'
 
 /** `name`: an agent, an ad-hoc session, or a clone's id (i-0123abcd): the server finds its session. `linesLabel`: the first tab's name. */
 export function TerminalModes({ name, children, linesLabel = 'Watch & type' }: { name: string; children: ReactNode; linesLabel?: string }) {
-  const [mode, setMode] = useState<Mode>('lines')
+  const [mode, setMode] = useState<Mode>(() => (typeof location === 'undefined' ? 'lines' : initialTerminalMode(location.search)))
   return (
     <div className="flex-1 min-w-0">
       <Tabs value={mode} onValueChange={v => setMode(v as Mode)} className="mb-2.5">
@@ -41,7 +42,7 @@ export function TerminalModes({ name, children, linesLabel = 'Watch & type' }: {
 }
 
 function FullTerminalGate({ name }: { name: string }) {
-  const [access, setAccess] = useState<TermAccess | { error: string; confirmFresh: boolean } | null>(null)
+  const [access, setAccess] = useState<TermAccess | { error: string; confirmFresh: boolean; reason?: string } | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
@@ -52,6 +53,7 @@ function FullTerminalGate({ name }: { name: string }) {
         if (!signal.aborted) setAccess({
           error: e instanceof Error ? e.message : String(e),
           confirmFresh: e instanceof ApiError && e.reason === 'confirm-it-is-you',
+          ...(e instanceof ApiError && e.reason ? { reason: e.reason } : {}),
         })
       },
     )
@@ -59,17 +61,19 @@ function FullTerminalGate({ name }: { name: string }) {
   }, [attempt])
   if (!access) return <p className="small muted">Checking this device…</p>
   if ('allowed' in access && access.allowed) return <FullTerminal name={name} />
-  return <Refused text={access.error} retry={'confirmFresh' in access && access.confirmFresh ? () => {
+  return <Refused text={access.error} reason={'reason' in access ? access.reason : undefined} retry={'confirmFresh' in access && access.confirmFresh ? () => {
     setAccess(null)
     setAttempt(a => a + 1)
   } : undefined} />
 }
 
-function Refused({ text, retry }: { text: string; retry?: () => void }) {
+function Refused({ text, reason, retry }: { text: string; reason?: string; retry?: () => void }) {
+  const main = typeof location === 'undefined' || retry ? null : refusalButton(reason, location.pathname, location.search)
   return (
     <Card className="term-refused gap-2 px-4">
       <p className="small"><strong>{text}</strong></p>
       {retry && <Button className="self-start" size="sm" variant="outline" onClick={retry}>Sign in again</Button>}
+      {main && <Button className="self-start" size="sm" data-testid="term-refused-action" onClick={() => location.assign(main.href)}>{main.label}</Button>}
       <p className="tiny faint">
         The full terminal types into this computer as you, so each device needs it allowed.{' '}
         <a href="/access" className="underline">Open Sign-in &amp; devices</a>
