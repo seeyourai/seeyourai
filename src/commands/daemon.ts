@@ -466,7 +466,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // `admitted` asks again whether the request that opened the socket would still be let in.
   type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData | BrowserSocketData) & { admitted: () => Promise<boolean>; refusal?: () => Promise<{ code: number; reason: string } | undefined> }
   const sockets = new Set<ServerWebSocket<WsData>>()
-  const remoteChatWs = remoteChatWebSocketHandler((addr, thread) => remote.proxy.read(addr, thread))
+  const remoteChatWs = remoteChatWebSocketHandler((addr, thread, o) => remote.proxy.read(addr, thread, o))
   // Host and Origin, for every request on both listeners (lib/access/request-guard).
   const guard = createRequestGuard({ tailnetName: shortHostName })
 
@@ -534,7 +534,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // `<bot>@<host>`: a bot on another host, polled through the chat proxy.
     let addr: ReturnType<typeof parseRemoteBot> = null
     try { addr = parseRemoteBot(chat.bot) } catch { return new Response('bad agent address', { status: 400 }) }
-    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), handle: await sessionHandleOf(authDir(opts.seeyouraiHome), req), admitted }
+    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), handle: await sessionHandleOf(authDir(opts.seeyouraiHome), req), admitted }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
   // The full terminal, /ws/terminal/<bot> (commands/terminal-ws). Past `guard` and `gate`, it

@@ -23,6 +23,9 @@ import { MAX_STILL_BYTES, stillType } from '../bot/avatar.ts'
 import type { ChannelItem } from '../claude/channel-activity.ts'
 import { reachLine, reachProblem, remoteBoard, remoteCalendar, remoteEvents, remoteFeed, remoteScheduleRuns } from './remote-reads.ts'
 
+/** A page cursor we forward: opaque to us, so only its charset and size are checked. */
+const CURSOR_RE = /^[A-Za-z0-9_.~:-]{1,400}$/
+
 /** A thread id we forward: the charset chat.ts sanitizeId() keeps. */
 const THREAD_RE = /^[A-Za-z0-9_-]{1,64}$/
 /** A stored attachment name (what saveAttachment() and the web channel write). */
@@ -247,13 +250,19 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
           const before = url.searchParams.get('before') ?? ''
           if (before && !MSG_ID_RE.test(before)) throw new ProxyError(400, 'bad before= id')
           const limit = Math.floor(Number(url.searchParams.get('limit')) || 0)
-          if (!(after && waitMs > 0) && (before || limit > 0)) {
+          // The page's opaque cursor (from the answer before) goes to the peer too; an older peer ignores it and uses before=.
+          const cursor = url.searchParams.get('cursor') ?? ''
+          if (cursor && !CURSOR_RE.test(cursor)) throw new ProxyError(400, 'bad cursor= value')
+          if (!(after && waitMs > 0) && (before || limit > 0 || cursor)) {
             const q = new URLSearchParams()
             if (before) q.set('before', before)
+            if (cursor) q.set('cursor', cursor)
             if (limit > 0) q.set('limit', String(Math.min(limit, 200)))
-            const body = await json<{ messages?: ChatMessage[]; hasMore?: boolean }>(await call(peer, addr.bot, ['threads', tid], { query: q }), `remote host '${peer.name}'`)
+            const body = await json<{ messages?: ChatMessage[]; hasMore?: boolean; cursor?: unknown }>(await call(peer, addr.bot, ['threads', tid], { query: q }), `remote host '${peer.name}'`)
             const page = Array.isArray(body?.messages) ? foldMessages<ChatMessage>(body.messages) : []
-            return Response.json({ bot: addr.address, host: peer.name, thread: tid, messages: page, hasMore: body?.hasMore === true }, { headers: nostore })
+            // The peer's cursor goes back to the page (checked like the one it sends), so its next page can use it.
+            const next = typeof body?.cursor === 'string' && CURSOR_RE.test(body.cursor) ? { cursor: body.cursor } : {}
+            return Response.json({ bot: addr.address, host: peer.name, thread: tid, messages: page, hasMore: body?.hasMore === true, ...next }, { headers: nostore })
           }
           const messages = after && waitMs > 0 ? await longPoll(peer, addr.bot, tid, after, waitMs) : await readThread(peer, addr.bot, tid)
           return Response.json({ bot: addr.address, host: peer.name, thread: tid, messages }, { headers: nostore })
@@ -605,10 +614,11 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
     scheduleRuns,
     events,
     /** For the remote chat socket: resolve + read, throwing a plain Error on failure. */
-    async read(addr: { bot: string; host: string }, tid: string): Promise<ChatMessage[]> {
+    async read(addr: { bot: string; host: string }, tid: string, opts: { limit?: number } = {}): Promise<ChatMessage[]> {
       if (!THREAD_RE.test(tid)) throw new Error('bad thread id')
       try {
-        return await readThread(await target(addr.host), addr.bot, tid)
+        const limit = Math.floor(opts.limit ?? 0)
+        return await readThread(await target(addr.host), addr.bot, tid, limit > 0 ? new URLSearchParams({ limit: String(Math.min(limit, 200)) }) : undefined)
       } catch (err) {
         throw new Error(err instanceof Error ? err.message : String(err))
       }

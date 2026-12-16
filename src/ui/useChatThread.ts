@@ -35,7 +35,7 @@ import { canvasStore } from './canvas/store.ts'
 import { requestCanvasView } from './canvas/navigation.ts'
 import type { CanvasState } from '../lib/channels/canvas.ts'
 import { onResume } from './resume.ts'
-import { freshLines, gapAction, pollDue, readGate, socketWanted } from './page-heal.ts'
+import { freshLines, gapAction, mergeFresh, pollDue, readGate, socketWanted } from './page-heal.ts'
 
 /** A line we will draw: a message with an id and text. */
 const isLine = (m: unknown): m is ChatLine =>
@@ -118,7 +118,7 @@ export function useChatThread(
       setLines(prev => {
         let updated = known.size ? withEdits(withReceipts(withReactions(prev, known), knownReceipts), knownEdits) : prev
         if (deletedInLook?.size) updated = withoutDeleted(updated, deletedInLook)
-        held = fresh.length ? [...updated, ...fresh] : updated
+        held = fresh.length ? mergeFresh(updated, fresh) : updated
         return held
       })
     }
