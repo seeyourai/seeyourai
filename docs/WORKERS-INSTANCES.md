@@ -63,6 +63,11 @@ seeyourai instance end i-3f9a1c20
   question, or is typed to the pane when none is open; mail from anyone else, the dashboard included, is ignored, and the mail route refuses an instance address from anything but this machine.
   Its `note` and `done` also appear in its thread, so the thread reads as the conversation. The thread has no page of its
   own yet: type to it from the box on the agent's page.
+- **Its terminal.** A clone's Terminal tab (the owner's) has two views. **Watch** is its tmux pane as text, read only.
+  **Full terminal** is the same full terminal as an agent's, on the clone's own tmux session (`/ws/terminal/<clone id>`), so a
+  picker or a stuck prompt can be answered with real keys. It opens view only; keys go through after **Start typing**, and only
+  from a device allowed to use the terminal (signed-in Full or Owner with Terminal on, the same check as an agent's terminal).
+  Closing it only detaches: the clone runs on. A clone on a worker has neither view here yet: its pane is on that computer.
 - **The agent's page** lists its live instances with age, task, card and mail address, and an End button. End is a POST that
   needs the owner's signed-in session (it stops a process); the list and the box need a Full device, as Terminal does. The
   list is one line ("2 instances running") until you open it.

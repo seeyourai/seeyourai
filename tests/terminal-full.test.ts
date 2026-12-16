@@ -8,6 +8,8 @@ import { hasSession, newSession } from '../src/lib/system/tmux.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'
 import { DEVICE, get, post, signIn, withDaemon, type H } from './fixtures/live-daemon.ts'
+import type { InstanceService } from '../src/commands/instances.ts'
+import type { Instance } from '../src/lib/jobs/instance.ts'
 
 const hasTmux = Bun.which('tmux') !== null
 const sockDir = mkdtempSync('/tmp/bht-term-')
@@ -16,6 +18,7 @@ beforeAll(async () => {
   if (process.env.TMUX) throw new Error('not isolated from the live tmux server')
   process.env.TMUX_TMPDIR = sockDir
   if (hasTmux) expect(await newSession('alphabot', { cwd: '/', command: ['sh'] })).toBe(true)
+  if (hasTmux) expect(await newSession('alphabot--i-0123abcd', { cwd: '/', command: ['sh'] })).toBe(true)
 })
 afterAll(async () => {
   await killTestServer(sockDir)
@@ -155,6 +158,47 @@ describe.if(hasTmux)('the full terminal', () => {
       send(t, 'echo of$((2+2))f\r')
       await t.until(/of4f/)
       t.ws.close()
+    })
+  }, 30_000)
+})
+
+// A clone's Terminal tab offers the same full terminal: /ws/terminal/<clone id>, the clone's own tmux session, asked the same terminal-access question.
+const clone = (id: string, more: Partial<Instance> = {}) => ({ id, agent: 'alphabot', session: `alphabot--${id}`, state: 'running', ...more }) as Instance
+const CLONES: Record<string, Instance> = {
+  'i-0123abcd': clone('i-0123abcd'),
+  'i-0000eeee': clone('i-0000eeee', { state: 'ended' }),
+  'i-0000ffff': clone('i-0000ffff', { remote: { worker: 'demo-linux', job: 'j-1', after: 0 } }),
+}
+const fakeInstances = { get: async (id: string) => CLONES[id] ?? null, list: async () => [], tick: async () => {} } as unknown as InstanceService
+const CLONE_OPTS = { ...OPTS, instances: fakeInstances, instanceTickMs: 0 }
+
+describe.if(hasTmux)('a clone\'s full terminal', () => {
+  test('a signed-in device opens it view only, types after "Start typing", and closing leaves the clone running', async () => {
+    await withDaemon({ mode: 'on', ...CLONE_OPTS }, async h => {
+      const c = await signIn(h.http)
+      const t = await dial(TERM(h, 'i-0123abcd'), { ...c, ...origin(h) })
+      send(t, 'echo cv$((2+2))ew\r')
+      typing(t)
+      send(t, 'echo cl$((40+2))one\r')
+      const text = await t.until(/cl42one/)
+      expect(text).not.toContain('cv4ew')
+      t.ws.close()
+      await t.closed
+      expect(await hasSession('alphabot--i-0123abcd')).toBe(true)
+      expect(h.logs.join('\n')).toMatch(/TERMINAL OPENED i-0123abcd for .*\[s-/)
+    })
+  }, 30_000)
+
+  test('refused: not signed in (401), no Origin (403), an unknown or remote clone (404), an ended one (409)', async () => {
+    await withDaemon({ mode: 'on', ...CLONE_OPTS }, async h => {
+      const up = { upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-version': '13', 'sec-websocket-key': btoa('sixteen byte key') }
+      const status = async (id: string, headers: Record<string, string>) => (await get(TERM(h, id).replace('ws:', 'http:'), { headers: { ...up, ...headers } })).status
+      expect(await status('i-0123abcd', origin(h))).toBe(401)
+      const c = await signIn(h.http)
+      expect(await status('i-0123abcd', c)).toBe(403)
+      expect(await status('i-9999aaaa', { ...c, ...origin(h) })).toBe(404)
+      expect(await status('i-0000ffff', { ...c, ...origin(h) })).toBe(404)
+      expect(await status('i-0000eeee', { ...c, ...origin(h) })).toBe(409)
     })
   }, 30_000)
 })
