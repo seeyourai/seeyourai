@@ -935,7 +935,7 @@ function MessageRow({
   return (
     <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}${found ? ' chat-hit' : ''}`} data-state={pending?.state} data-line-id={line.id}>
       {line.direction === 'out' && (cloneBadge
-        ? <span className="relative mr-2 mt-0.5 shrink-0 self-start" data-testid="clone-avatar"><BotPicture bot={bot} size="sm" /><span className="absolute -bottom-1 -right-1 flex size-4 items-center justify-center rounded-full bg-background ring-1 ring-border" title="Clone"><CopyIcon className="size-2.5 text-muted-foreground" aria-hidden="true" /></span><span className="sr-only">clone</span></span>
+        ? <span className="relative mr-2 mt-0.5 shrink-0 self-start" data-testid="clone-avatar"><BotPicture bot={bot} size="sm" /><span className="absolute -bottom-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-background ring-1 ring-border" title="Clone"><CopyIcon className="size-2.5 text-muted-foreground" aria-hidden="true" /></span><span className="sr-only">clone</span></span>
         : <BotPicture bot={bot} size="sm" className="mr-2 mt-0.5" />)}
       <div className="chat-col">
         {picking && (
@@ -996,7 +996,7 @@ export { WorkingRow } from './ChatTicks.tsx'
 export function SurfaceBadge({ surface }: { surface?: unknown }) {
   const s = parseSurface(surface)
   if (!s) return null
-  return <Badge variant="outline" className="mr-1 h-4 px-1.5 text-[10px]" data-surface={s}>{SURFACE_LABEL[s]}</Badge>
+  return <Badge variant="outline" className="mr-1 h-5 px-1.5 text-xs" data-surface={s}>{SURFACE_LABEL[s]}</Badge>
 }
 
 /**
@@ -1015,7 +1015,7 @@ export function DeviceBadge({ device, via, auth, deviceId, person, personId, nam
   // "Alex · demo-phone": who, then which device.
   if (s.person) shown.label = [s.person, shown.label].filter(Boolean).join(' · ')
   const more = [s.via && s.via !== THIS_COMPUTER ? `through ${s.via}` : '', s.auth ? `signed in: ${s.auth}` : '', s.device_id ? `device ${shortDeviceId(s.device_id)}${shown.removed ? ' (removed device)' : ''}` : ''].filter(Boolean).join(' · ')
-  return <Badge variant="outline" className="mr-1 h-4 max-w-[min(100%,11rem)] px-1.5 text-[10px]" data-device={shown.label} title={more ? `${shown.label} · ${more}` : shown.label}><span className="min-w-0 truncate">{shown.label}</span></Badge>
+  return <Badge variant="outline" className="mr-1 h-5 max-w-[min(100%,11rem)] px-1.5 text-xs" data-device={shown.label} title={more ? `${shown.label} · ${more}` : shown.label}><span className="min-w-0 truncate">{shown.label}</span></Badge>
 }
 
 /** Where a message was, as small tags: "Web", "Telegram", or both. Nothing when the chat shows one channel. */

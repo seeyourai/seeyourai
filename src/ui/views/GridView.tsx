@@ -83,10 +83,10 @@ function DayColumn({ day, startHour, endHour, recurringCount, onDay, compact }: 
   return (
     <div className="min-w-0">
       <button type="button" className="mb-1 flex w-full min-w-0 items-center justify-between gap-0.5 px-0.5 text-left" onClick={() => onDay(day.key)}>
-        <span className={cn('truncate text-[11px]', isToday ? 'font-bold text-fg' : 'font-normal text-dim')}>
+        <span className={cn('truncate text-xs', isToday ? 'font-bold text-fg' : 'font-normal text-dim')}>
           {compact ? `${day.weekday.slice(0, 1)} ${day.day}` : `${day.weekday} ${day.day}`}
         </span>
-        {recurringCount > 0 && <span className="text-[10px] text-faint" title="always-on routines firing this day">∞</span>}
+        {recurringCount > 0 && <span className="text-xs text-faint" title="always-on routines firing this day">∞</span>}
       </button>
       <div
         className={`relative h-(--h) overflow-hidden rounded-ctl border border-line ${isToday ? 'bg-[color-mix(in_srgb,var(--brand)_5%,transparent)]' : 'bg-surface'}`}
@@ -101,7 +101,7 @@ function DayColumn({ day, startHour, endHour, recurringCount, onDay, compact }: 
             <div
               key={`${p.ev.iso}-${p.ev.schedule}-${i}`}
               title={`${p.ev.schedule} · ${p.ev.bot}`}
-              className="absolute top-(--t) left-(--l) h-(--h) w-(--w) overflow-hidden rounded-[4px] border-l-3 border-l-(color:--c) bg-raised px-0.5 py-0.5 text-[10px] leading-[1.15]"
+              className="absolute top-(--t) left-(--l) h-(--h) w-(--w) overflow-hidden rounded-[4px] border-l-3 border-l-(color:--c) bg-raised px-0.5 py-0.5 text-xs leading-[1.15]"
               style={{ '--t': `${p.top}px`, '--h': `${p.height}px`, '--l': `calc(${p.lane * w}% + 1px)`, '--w': `calc(${w}% - 2px)`, '--c': botColor(p.ev.bot) } as CSSProperties}
             >
               <div className="truncate">{p.ev.schedule}</div>
@@ -136,7 +136,7 @@ export function TimeGrid({ days, recurring, mode, onDay }: {
     <div className={`grid min-w-0 max-w-full gap-1 overflow-x-hidden ${cols}`} data-testid={mode === 'day' ? 'cal-day' : 'cal-week'}>
       <div className="pt-6">
         {Array.from({ length: endHour - startHour }, (_, i) => (
-          <div key={i} className="h-[44px] -translate-y-[5px] pr-0.5 text-right font-mono text-[9px] text-faint">
+          <div key={i} className="h-[44px] -translate-y-[5px] pr-0.5 text-right font-mono text-xs text-faint">
             {hourLabel(startHour + i)}
           </div>
         ))}

@@ -251,3 +251,11 @@ describe('a clone with a task speaks first', () => {
     expect(h).toContain('ask where they want to start')
   })
 })
+
+describe('tiny picture letters', () => {
+  test('one letter under 24px, two from sm up', async () => {
+    const { lettersFor } = (await import(`../src/ui/${'components/BotPicture.tsx'}`)) as { lettersFor: (t: string, s: string) => string }
+    expect(lettersFor('HE', 'xs')).toBe('H')
+    expect(lettersFor('HE', 'sm')).toBe('HE')
+  })
+})

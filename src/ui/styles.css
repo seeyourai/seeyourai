@@ -351,13 +351,13 @@ a.botrow:hover { background: var(--hover); }
 .botrow-name { overflow-wrap: anywhere; min-width: 0; }
 .botrow .last { display: block; color: var(--text-dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .botrow .when { font-size: 12px; color: var(--text-faint); font-family: var(--font); font-variant-numeric: tabular-nums; flex: none; align-self: flex-start; margin-top: 3px; }
-.botrow-runs { font-size: 11.5px; font-weight: 400; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.botrow-status { font-size: 11px; font-weight: 500; color: var(--text-faint); }
-.botrow-working { font-size: 11px; font-weight: 500; color: var(--ok); white-space: nowrap; }
+.botrow-runs { font-size: 12px; font-weight: 400; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.botrow-status { font-size: 12px; font-weight: 500; color: var(--text-faint); }
+.botrow-working { font-size: 12px; font-weight: 500; color: var(--ok); white-space: nowrap; }
 .botrow-status.err { color: var(--err); }
 .botrow-status.warn { color: var(--warn); }
 .unread {
-  font-size: 11px; font-weight: 650; min-width: 18px; padding: 0 6px; border-radius: 999px; text-align: center; line-height: 18px;
+  font-size: 12px; font-weight: 650; min-width: 18px; padding: 0 6px; border-radius: 999px; text-align: center; line-height: 18px;
   background: var(--brand); color: var(--on-brand);
 }
 .empty-row { padding: 14px; }
@@ -484,7 +484,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .bubble-row { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }
 .bubble-row.out { align-items: flex-end; }
 .bubble-row.in { align-items: flex-start; }
-.bubble-ts { font-size: 11px; color: var(--text-faint); font-family: var(--font); font-variant-numeric: tabular-nums; padding: 0 4px; }
+.bubble-ts { font-size: 12px; color: var(--text-faint); font-family: var(--font); font-variant-numeric: tabular-nums; padding: 0 4px; }
 
 /* ---------- links a bot declares about its own work ---------- */
 
@@ -739,7 +739,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 }
 .chat-code-copy:hover, .chat-code-copy:focus-visible { color: var(--text); }
 /* The language a block names: a small label on a line of its own, Copy beside it, so neither sits on the code. */
-.chat-code-lang { display: block; padding: 5px 10px 0; font-size: 11px; line-height: 18px; color: var(--text-faint); text-transform: lowercase; }
+.chat-code-lang { display: block; padding: 5px 10px 0; font-size: 12px; line-height: 18px; color: var(--text-faint); text-transform: lowercase; }
 .chat-code-lang + pre { padding-top: 2px; padding-right: 10px; }
 /* `inline code` in a message. */
 .chat-inline-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; background: color-mix(in srgb, currentColor 14%, transparent); border-radius: 4px; padding: 1px 5px; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -885,7 +885,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .talk-picker-line { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; }
 .talk-picker-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-faint); }
 .talk-picker-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 16px; }
-.talk-picker-caret { color: var(--text-faint); font-size: 11px; }
+.talk-picker-caret { color: var(--text-faint); font-size: 12px; }
 .talk-picker-list {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; margin: 0; padding: 6px; list-style: none;
   min-width: 220px; max-width: calc(100vw - 32px); max-height: min(60vh, 420px); overflow-y: auto;
@@ -926,7 +926,7 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .talk-menu-item:disabled { opacity: .45; cursor: default; }
 .talk-menu-item .l { flex: 1 1 auto; min-width: 0; }
 .talk-menu-item.sub { padding-left: 26px; color: var(--text-dim); }
-.talk-menu-caret { color: var(--text-faint); font-size: 11px; }
+.talk-menu-caret { color: var(--text-faint); font-size: 12px; }
 .talk-menu-state { flex: none; font-size: 13px; font-weight: 600; color: var(--text-faint); }
 .talk-menu-state.on { color: var(--ok); }
 .talk-menu-sub { margin: 0; padding: 0; list-style: none; }
@@ -1071,7 +1071,7 @@ html.call-float-on .chat-status.is-live { display: none; }
 .chat-ticks.reached { opacity: .6; }
 .chat-ticks.started { opacity: .9; }
 .chat-ticks .chat-clock { width: 12px; height: 12px; }
-.chat-tick-note { display: block; margin-top: 2px; font-size: 11px; opacity: .85; }
+.chat-tick-note { display: block; margin-top: 2px; font-size: 12px; opacity: .85; }
 
 /* The chat search is on this message (ChatThread `focus`): a blue ring (your own bubbles already have an orange edge) that stays, and a short pulse. */
 .chat-hit .chat-bubble { box-shadow: 0 0 0 3px var(--info); animation: chat-hit-pulse 1.4s ease-out; }

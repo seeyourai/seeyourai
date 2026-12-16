@@ -41,6 +41,13 @@ function currentLabel(route: Route): string {
   if (route.kind === 'computer') return route.computer ? computerLabel(route.computer) : 'Computer'
   return pageOf(route.tab).label
 }
+/** Pages that draw their own big title (h1): on a phone the top bar does not repeat it as "· Page". */
+const TITLED_TABS: readonly string[] = ['home', 'unread', 'notifications', 'links', 'appearance', 'agent-settings', 'about-you', 'boards']
+export function hasOwnTitle(route: Route): boolean {
+  if (route.unknown) return false
+  if (route.kind === 'new' || route.kind === 'task' || route.kind === 'schedule' || route.kind === 'computer') return true
+  return route.kind !== 'bot' && TITLED_TABS.includes(route.tab)
+}
 /** Above a page: a schedule says which bot it is on. (The way back to Bots is the Menu
  *  and the wordmark; there is no "all bots" link. Day, week, month, and list are on the page.) */
 function PageHead({ route }: { route: Route }) {
@@ -168,7 +175,7 @@ export function AppLayout({ route, signOut, embed = false, children }: { route: 
               {!(route.kind === 'bot' && route.bot) && <Wordmark />}
               {/* A bot's page: the bot itself (picture, name@host, Call and Menu), so the page has no title row on a phone. */}
               {route.kind === 'bot' && route.bot ? <BotTopbar bot={route.bot} tab={route.botTab ?? 'chat'} /> : <>
-                <span className="nav-current">· {currentLabel(route)}</span>
+                {!hasOwnTitle(route) && <span className="nav-current">· {currentLabel(route)}</span>}
                 <span className="spacer" />
               </>}
               {signOut && <SignOut onSignOut={signOut} />}
