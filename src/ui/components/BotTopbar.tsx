@@ -45,7 +45,7 @@ export function BotTopbar({ bot, tab = 'chat' }: { bot: string; tab?: BotTab }) 
         : <BotPicture bot={bot} picture={brief?.picture} emoji={brief?.emoji} size="sm" className="size-8" status={brief ? rowMark(factsOf(brief)) : undefined} />}
       <div className="topbar-bot-text">
         {/* The name, then `@host` quietly; its ID and @handle are on hover (and in Settings). */}
-        <h1 className="topbar-bot-name" title={loading ? name : `${shown !== name ? `${shown} · ` : ''}${name}@${host ?? '…'}${handle !== name ? ` · @${handle}` : ''}`}>{loading ? name : <>{shown}{host && <span className="botname-host ml-1 font-normal" {...(shown !== name ? { 'data-testid': 'bot-id' } : {})}>@{host}</span>}</>}</h1>
+        <h1 className="topbar-bot-name" title={loading ? name : `${shown !== name ? `${shown} · ` : ''}${name}@${host ?? '…'}${handle !== name ? ` · @${handle}` : ''}`}>{loading ? name : <>{shown}{host && <span className="botname-host ml-1 font-normal" data-testid="bot-host">· {host}</span>}</>}</h1>
         {brief?.description ? <span className="truncate text-xs text-faint" data-testid="topbar-description">{brief.description}</span> : <BotRuns bot={brief} />}
       </div>
       {reach && <ReachButtons bot={name} host={parts?.host} showText={false} />}

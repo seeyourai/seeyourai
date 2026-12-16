@@ -178,8 +178,11 @@ describe('@username display in lists, header, and Settings', () => {
     }))
     expect(renamed).toContain('Garden helper')
     expect(renamed).toContain('data-handle="gardener"')
-    expect(renamed).toMatch(/<h1 title="helperbot@demo-host · @gardener"/)
-    expect(renamed).toContain('>@demo-host</span>')
+    expect(renamed).toMatch(/<h1 title="helperbot@demo-host"/)
+    // The visible @handle is the agent's own (as in the sidebar row); the computer is `· host`, never `@host`.
+    expect(renamed).toContain('data-testid="bot-handle">@gardener</span>')
+    expect(renamed).toContain('data-testid="bot-host">· demo-host</span>')
+    expect(renamed).not.toContain('>@demo-host<')
 
     registerNames([{ bot: 'helperbot', displayName: 'Garden helper', username: null }])
     const defaulted = renderToStaticMarkup(createElement(BotPageTitle, {
@@ -188,6 +191,25 @@ describe('@username display in lists, header, and Settings', () => {
       host: 'demo-host',
     }))
     expect(defaulted).not.toContain('data-handle=')
+    // No username: the handle is the agent's own ID, as in the sidebar row.
+    expect(defaulted).toContain('data-testid="bot-handle">@helperbot</span>')
+    expect(defaulted).not.toContain('>@demo-host<')
+  })
+
+  test('the page header and the sidebar row show the same @handle, with or without a Telegram username', async () => {
+    const { BotPageTitle } = (await ui('components/BotPageTitle.tsx')) as { BotPageTitle: ComponentType<{ bot: string; name: string; host: string | null }> }
+    const handleOf = (html: string, id: string) => html.match(new RegExp(`data-testid="${id}">@([^<]+)<`))?.[1]
+    // Same handle source as BotItem in BotSidebar: the brief's username, else botUsername().
+    const sidebarHandle = (b: { bot: string; username?: string | null }) => b.username || botUsername(b.bot, b.bot)
+    for (const username of ['gardener', null]) {
+      registerNames([{ bot: 'helperbot', displayName: 'Helper', username }, { bot: 'otherbot', displayName: 'Other', username: 'otherbot' }])
+      const html = renderToStaticMarkup(createElement(BotPageTitle, { bot: 'helperbot', name: 'helperbot', host: 'otherbot' }))
+      const side = sidebarHandle({ bot: 'helperbot', username })
+      expect(side).toBe(username ?? 'helperbot')
+      expect(handleOf(html, 'bot-handle')).toBe(username ? side : 'helperbot')
+      // The computer's name is never shown as an @handle.
+      expect(html).not.toContain('>@otherbot<')
+    }
   })
 
   test('BotNameField shows @username next to the display name only when it differs from the ID', async () => {
