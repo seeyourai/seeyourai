@@ -70,36 +70,55 @@ load or the index grows too large, and the built-in `brain-tidy` skill fixes wha
 
 ## Reviewing what an agent wants to learn
 
-At the top of an agent's **Memory & learning** tab, **To review (N)** lists every change waiting on you, newest
-first: a rule proposed for the agent's own instructions, a memory note from a job or from the nightly
-[dreaming](DREAMING.md) pass, and lines held back because they came from outside input (mail, for
-example). Each row shows the line, **Why** it was proposed (for a dreamed line, the chats, mail or
-jobs it cites), **From** (you with `/learn`, the agent, dreaming of your chat, dreaming of outside
-input, or a job id) and how long ago. Rules and notes have **Accept** and **Decline**; held lines have
-**Keep** and **Drop**, and their text is readable only in your signed-in session. A note shows its first line; **Read all of it** shows the whole note, and a held note can be kept only after you have opened all of it. These are the same
-accept, decline, keep and drop actions as `seeyourai brain changes`; nothing is stored separately.
+The top of an agent's **Memory & learning** tab is a daily digest.
 
-**How it learned** below it is a plain history, grouped by day, of what was accepted, kept or undone,
-where each line came from, and when. It reads the agent's change queue and its growth log. A rule you
-accepted can be taken back there with **Flag**. The page asks for the list at `GET /api/brain-changes/review?bot=<agent>`.
+**What I learned today** is a card with the agent's own short message to you (first person, key facts in
+bold), the day's counts (**saved**, **rules**, **need you**), and, inside the card, **the things it did not
+save on its own**. Those are the changes waiting on you, newest first: a rule the agent proposes (**Decline** /
+**Accept**), a memory note from a job or from the nightly [dreaming](DREAMING.md) pass, and lines held back
+because they came from outside input such as mail (**Read it** / **Drop** / **Keep**). Each shows the line,
+**Why** (for a dreamed line, the chats, mail or jobs it cites), **From**, and how long ago. A held line is
+kept only after you have read all of it, hidden characters are spelled out, and its text is readable only in
+your signed-in session. A note shows its first line; **Read all of it** shows the whole note. These are the
+same accept, decline, keep and drop actions as `seeyourai brain changes`; nothing is stored separately. With
+nothing waiting, that part of the card is not shown.
+
+The message is written once a night, at the end of the dream that read your day and saved or queued at least
+one line: one more model call with the agent's usual model, given only the text of those lines (never the chats
+or any outside input) and asked for one to three sentences saying what it learned and will do differently. It
+is kept in the agent's data folder as `learning-digest/<YYYY-MM-DD>.json` (outside the brain), and shown as
+text with only the **bold** marks applied. If the call fails there is no message, and the page writes a plain
+line itself: "Today I saved N things: ...".
+
+**Day by day** below it is the audit: one card per local day (today open, the others closed; the three most
+recent days, then **Earlier days**). A card's header gives the day, a one-line gist and the counts ("5 saved ·
+1 taken back"). Inside are **Rules I follow now** and **Things I'll remember**; each line shows where it came
+from in words, why if there was a reason, and when. It reads the agent's change queue and its growth log. The
+page asks for everything at `GET /api/brain-changes/review?bot=<agent>`, which also returns today's message
+as `digest`.
 
 ### Automatic by default, with a log and Flag
 
 You do not have to approve everything. What an agent learns from your **own words** is saved on its own:
 a line the nightly dream takes from your own chat, and a rule you give with `/learn`. Each shows in
-**How it learned** marked **auto**, with a **Flag** button. **Flag** takes it back: a rule is undone, and a
+**Day by day** with a **Flag** button. **Flag** takes it back: a rule is undone, and a
 memory note's file is moved to `memory/.flagged/` (nothing is deleted). A note you have edited since is
-not touched: Flag says so and you edit it by hand. A flagged line stays in the history, struck through and
-marked **flagged**. Flag is yours only: your signed-in session, from the dashboard (not the command line,
-and never the agent).
+not touched: Flag says so and you edit it by hand. A flagged line stays in the history, struck through, with when you
+took it back, and a **Restore** button. Flag and Restore are yours only: your signed-in session, from the
+dashboard (not the command line, and never the agent).
+
+**Restore** (`POST /api/brain-changes/<id>/restore`) undoes a Flag. A note's file moves back from
+`memory/.flagged/` to `memory/<name>.md`, unless a note with that name is there now (then nothing moves and
+it says so). A rule is added again the way `/learn` adds one, accepted by you. The flag is cleared and the
+growth log records `restored`.
 
 Anything that comes from **outside input** (mail, other people, a job working on outside input) is not
-saved on its own: it waits in **To review** or is held, as above. A rule the agent proposes itself waits for
+saved on its own: it waits in the digest card's list of things the agent did not save on its own, or is held, as above. A rule the agent proposes itself waits for
 your **Accept** too. A line that cannot be saved on its own (its file is already there, or it looks like it
-holds a secret) is left in **To review**.
-One dream saves at most 20 lines on its own; the rest wait in **To review**.
+holds a secret) is left there.
+One dream saves at most 20 lines on its own; the rest wait there.
 
-To review everything yourself, set `BOT_LEARN_AUTO=off` in the agent's config
+To decide everything yourself, set `BOT_LEARN_AUTO=off` in the agent's config
 (`seeyourai agent config <agent> set BOT_LEARN_AUTO=off`). The default is `on`.
 
 ## Autosync

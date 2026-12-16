@@ -16,6 +16,8 @@ import type { DreamItem, DreamReadPlan } from '../lib/bot/dream-read.ts'
 import { FsMemoryStore } from '../lib/bot/memory-store.ts'
 import { acceptChange, brainHead, CHANGE_LIMITS, DREAM_LIMITS, listChanges, makeChange, newChangeId, saveChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
 import { learnAutoOf } from '../lib/jobs/learn-auto.ts'
+import { cleanDigest, digestSystemPrompt, digestUser, mergeDigestTexts, readDigestTexts, writeDigest } from '../lib/jobs/learning-digest.ts'
+import { localDay } from '../lib/jobs/learning-review.ts'
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { quarantineChange } from '../lib/jobs/quarantine.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
@@ -93,7 +95,7 @@ export function dreamRoom(have: readonly ChangeRecord[]): { queued: number; held
   }
 }
 
-type Saved = { ok: true; queued: number; accepted: number; leftForReview: number; quarantined: number; duplicates: number; dropped: number } | { ok: false; error: string }
+type Saved = { ok: true; /** The text of each line from the owner's own words that was saved or queued (never outside input). */ texts: string[]; queued: number; accepted: number; leftForReview: number; quarantined: number; duplicates: number; dropped: number } | { ok: false; error: string }
 
 /** Records for one chunk's kept lines. Queued for lines of an owner-only chunk, quarantined (`outside: dream`) for everything else. A line with no room is dropped and counted. */
 async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: readonly DreamItem[], authors: Authors, ownerChunk: boolean, o: { now: number; git?: Git; auto?: boolean; autoLeft?: number }): Promise<Saved> {
@@ -108,6 +110,7 @@ async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: 
   let held = 0
   let duplicates = 0
   let dropped = 0
+  const texts: string[] = []
   for (const l of lines) {
     const name = noteName(l)
     if (names.has(name)) { duplicates++; continue }
@@ -120,6 +123,7 @@ async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: 
     const rec: ChangeRecord = { ...made, source: sourceOf(items, l.items) }
     if (trusted) {
       await saveChange(home, rec)
+      texts.push(l.text)
       queued++
       // A line from the owner's own words is kept on its own (BOT_LEARN_AUTO); one that cannot be (exists, stale, secret) waits in To review.
       if (o.auto && accepted < (o.autoLeft ?? Infinity)) {
@@ -133,7 +137,7 @@ async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: 
     }
     names.add(name)
   }
-  return { ok: true, queued, accepted, leftForReview, quarantined: held, duplicates, dropped }
+  return { ok: true, texts, queued, accepted, leftForReview, quarantined: held, duplicates, dropped }
 }
 
 /** Reads the day now: plan, then each chunk through the model, save, move the cursors. One run at a time per agent. */
@@ -185,6 +189,23 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
     /** Items not yet read when chunk `from` is next: the rest of the plan and what the cap leaves. */
     const left = (from: number): number => plan.groups.slice(from).reduce((n, g) => n + g.length, 0) + plan.behind
     const done = new Set<DreamItem>()
+    const savedTexts: string[] = []
+    // The day's message to the owner: one more call, only when a line was saved or queued. A failure only logs.
+    // A second run the same day merges its lines with the day's earlier ones, so the message covers the whole day.
+    const writeDayDigest = async (): Promise<void> => {
+      if (savedTexts.length === 0) return
+      try {
+        const day = localDay(startedAt)
+        const texts = mergeDigestTexts(readDigestTexts(home, agent, day), savedTexts)
+        const ans = await askModel(run, digestSystemPrompt, digestUser(texts), cfg.model)
+        if (ans.ok) {
+          result.costUsd += ans.costUsd ?? 0
+          const text = cleanDigest(ans.text)
+          if (text) writeDigest(home, agent, { day, text, at: now(), lines: texts.length, texts })
+          else await log(`dream digest for ${agent}: the answer was empty`)
+        } else await log(`dream digest for ${agent}: ${ans.error}`)
+      } catch (e) { await log(`dream digest for ${agent}: ${e instanceof Error ? e.message : String(e)}`) }
+    }
     for (let i = 0; i < plan.groups.length; i++) {
       const chunk = plan.groups[i]!
       const ownerChunk = plan.ownerChunks[i] ?? false
@@ -193,6 +214,7 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
       if (ownerChunk ? room.queued + room.held === 0 : room.held === 0) {
         result.behind = left(i)
         save({}, false, 'deferred')
+        await writeDayDigest()
         return finish('deferred', `the change queue is full (the dream may hold ${DREAM_LIMITS.queued} waiting and ${DREAM_LIMITS.quarantined} held): decide some first`)
       }
       const prompt = chunkPrompt(chunk, authors, titles, rand)
@@ -219,6 +241,7 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
       if (!saved.ok) { save({}, false, 'failed'); return finish('failed', `chunk ${i + 1}: ${saved.error}`) }
       await deps.afterSaved?.(i)
       result.chunks++
+      savedTexts.push(...saved.texts)
       result.kept += parsed.lines.length
       result.queued += saved.queued
       result.accepted += saved.accepted
@@ -233,6 +256,7 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
     // Everything the plan held is read. Only with nothing left behind does the marker move to the start of this run.
     if (plan.behind === 0) save({}, true, 'ok')
     else save({}, false, 'deferred')
+    await writeDayDigest()
     return finish('ok')
   } finally {
     rmSync(runningPath(home, agent), { force: true })

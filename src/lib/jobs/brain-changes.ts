@@ -93,6 +93,8 @@ export interface ChangeRecord {
   auto?: true
   /** The owner took it back with Flag (rule undone, note file moved to memory/.flagged). */
   flagged?: { at: number; reason?: string }
+  /** The owner took a flagged rule back with Restore: the rule was added again as the change `as` (lib/jobs/flag.ts). */
+  restored?: { at: number; as?: string }
   /** After accept: did the rule load at the start of a session. */
   check?: { loads: boolean; file: string; bytes: number; warn: boolean; text: string }
 }

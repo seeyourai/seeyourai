@@ -447,7 +447,7 @@ your own (for example `mail`) marks one too. The owner's own Run now and a queue
 job cannot set or clear the mark, and a job on outside input cannot archive a skill. An agent has at most 20 held changes
 (apart from the 50 queued ones); a held change nobody promotes or drops is deleted after 14 days.
 
-`promote <c-id>` is the owner's, signed in, on the dashboard (the Memory & learning tab's To review list), never the command line: the agent may have
+`promote <c-id>` is the owner's, signed in, on the dashboard (the Memory & learning tab's digest card), never the command line: the agent may have
 read the text, so it cannot promote it or copy it into memory by hand. Promote moves the held text into the brain like a
 normal accept, stamped with `source`, `outside_input` and `promoted_by: owner`; if it is refused (the file changed, or is
 already there) the change stays held. `drop <c-id>` deletes the held text and is the agent's or the owner's, like decline.

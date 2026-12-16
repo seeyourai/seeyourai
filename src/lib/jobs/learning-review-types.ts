@@ -22,6 +22,8 @@ export interface LearnedRow {
   /** What was learned (the rule, or the note's line); an undo reads "Removed: ...". */
   text: string
   from: string
+  /** Where it came from (a dream's citation such as `web:main#a1 2026-12-01`, `mail:m7`), for the page to word. */
+  source?: string
   /** accepted | promoted | undone */
   how: 'accepted' | 'promoted' | 'undone'
   why: string
@@ -32,6 +34,13 @@ export interface LearnedRow {
   auto?: true
   /** The owner took it back with Flag. */
   flagged?: boolean
+  /** When the owner took it back. */
+  flaggedAt?: number
   /** The owner may Flag it: an accepted rule or note that is not an undo, not flagged, not undone. */
   flaggable?: boolean
+  /** Flagged and still restorable: the owner may put it back with Restore. */
+  restorable?: boolean
 }
+
+/** The agent's own short message to the owner about what it learned today (lib/jobs/learning-digest.ts). */
+export interface LearningDigest { day: string; text: string; at: number }

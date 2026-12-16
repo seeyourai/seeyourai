@@ -6,7 +6,7 @@
 //   decline <c-id> --reason "..." [--agent X]  the reason goes back to the job
 //   quarantine [--agent X]                    what came from outside input and is held, never loaded
 //   promote <c-id> [--agent X]                the OWNER's, from the dashboard only (Held for you); the agent may only show or drop
-//   flag <c-id>                               the OWNER's, from the dashboard only (Memory & learning, How it learned): takes back a learned line
+//   flag <c-id>                               the OWNER's, from the dashboard only (Memory & learning, Day by day): takes back a learned line
 //   drop <c-id> [--agent X]                   delete a held change
 //
 // What a job proposed is text written by the job: it is printed between framing lines saying so.
@@ -79,7 +79,7 @@ async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
     }
     case 'flag': {
       need()
-      throw new Stop('flag is the owner\'s, from the dashboard: open the agent\'s Memory & learning tab and press Flag in How it learned')
+      throw new Stop('flag is the owner\'s, from the dashboard: open the agent\'s Memory & learning tab and press Flag in Day by day')
     }
     case 'drop': {
       const cid = need()

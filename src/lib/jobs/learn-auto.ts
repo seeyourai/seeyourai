@@ -1,5 +1,5 @@
 // BOT_LEARN_AUTO (on|off, default on): what an agent learns from its owner's OWN words (a trusted dreamed note, an owner
-// /learn) is saved on its own and shown in "How it learned", where the owner can flag it. Off = the owner reviews everything.
+// /learn) is saved on its own and shown in "Day by day", where the owner can flag it. Off = the owner reviews everything.
 // Outside input (mail, other people, jobs on outside input) and a rule the agent proposes itself are never auto-accepted.
 
 import { readFile } from 'node:fs/promises'

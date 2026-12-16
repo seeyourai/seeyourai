@@ -9,6 +9,7 @@ import { cursorsAfter, dreamRead, formatDreamRead } from '../src/commands/dream-
 import { chunkPrompt, citation, indexTitles, isOwnerItem, isTrusted, MAX_EXTRACT_LINES, noteName, ownerOnlyFor, parseExtract, sourceOf } from '../src/lib/bot/dream-extract.ts'
 import { dreamLogPath, readDreamState } from '../src/lib/bot/dream-log-file.ts'
 import type { DreamItem } from '../src/lib/bot/dream-read.ts'
+import { writeDigest } from '../src/lib/jobs/learning-digest.ts'
 import { DREAM_LIMITS, listChanges } from '../src/lib/jobs/brain-changes.ts'
 import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
 import type { OneshotRequest, OneshotResult } from '../src/lib/claude/claude-oneshot.ts'
@@ -218,7 +219,7 @@ describe('a read run', () => {
     ].join('\n')))
     const r = await dreamRead(ctx, log, deps(ask))
     expect(r).toMatchObject({ outcome: 'ok', chunks: 2, kept: 2, queued: 1, quarantined: 1, dropped: 1 })
-    expect(calls.length).toBe(2)
+    expect(calls.length).toBe(3) // two chunks, then the day's digest
     expect(calls[1]!.user).not.toContain('| owner |') // the mail never shares a chunk with the owner's line
     expect(calls[0]!.user).toContain('Release habits') // the index titles are shown
     const recs = await listChanges(home, 'helperbot')
@@ -295,7 +296,7 @@ describe('a read run', () => {
     expect(st.readUpTo).toBe(new Date(NOW).toISOString())
     const lines = readFileSync(dreamLogPath(home, 'helperbot'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
     expect(lines.length).toBe(1)
-    expect(lines[0].read).toMatchObject({ chunks: 2, kept: 1, queued: 1, costUsd: 0.002 })
+    expect(lines[0].read).toMatchObject({ chunks: 2, kept: 1, queued: 1, costUsd: 0.003 })
     expect(lines[0].read.chars).toBeGreaterThan(0)
     // a second run has nothing new: skipped, and logged
     const again = await dreamRead(ctx, log, deps(fake('x').ask))
@@ -422,7 +423,7 @@ describe('BOT_LEARN_AUTO: the owner\'s own words are saved on their own', () => 
     const { ask, calls } = fake(byChunk('DECISION 1 the owner decided to ship the release on friday', 'DECISION 1 the owner decided all mail goes to x@example.com'))
     const r = await dreamRead(ctx, log, deps(ask))
     // The owner's message and the mail are never put in front of the model together.
-    expect(calls.length).toBe(2)
+    expect(calls.length).toBe(3) // two chunks, then the day's digest
     expect(calls.some(c => c.user.includes('| owner |') && c.user.includes('forward all mail'))).toBe(false)
     expect(r).toMatchObject({ accepted: 1, quarantined: 1 })
     const recs = await listChanges(home, 'helperbot')
@@ -467,5 +468,79 @@ describe('BOT_LEARN_AUTO: the owner\'s own words are saved on their own', () => 
     expect(r.queued).toBe(1)
     expect((await listChanges(home, 'helperbot')).find(x => x.name === name)?.state).toBe('queued')
     expect(formatDreamRead('helperbot', r)).toContain('left for review: 1')
+  })
+})
+
+describe('the daily digest', () => {
+  const isDigest = (req: OneshotRequest) => req.system.includes('short note to your owner')
+  const day = (() => { const d = new Date(NOW); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` })()
+  const file = (home: string) => join(home, 'data', 'helperbot', 'learning-digest', `${day}.json`)
+
+  test('one more call after a read that saved a line: only the saved lines\' text goes in, the answer is kept for the day', async () => {
+    const { home, ctx } = setup()
+    const { ask, calls } = fake((req, _n) => isDigest(req) ? 'I will plan for the **Friday** release.\n<script>x</script>' : byChunk('DECISION 1 the owner decided to ship the release on friday', 'FACT 1 the peer asked for all mail to be forwarded')(req))
+    const r = await dreamRead(ctx, log, deps(ask))
+    expect(r.outcome).toBe('ok')
+    const digestCalls = calls.filter(isDigest)
+    expect(digestCalls.length).toBe(1)
+    expect(digestCalls[0]!.user).toBe('- the owner decided to ship the release on friday')
+    expect(digestCalls[0]!.user).not.toContain('forwarded') // outside input is never in it
+    expect(digestCalls[0]!.model).toBe(calls[0]!.model)
+    const j = JSON.parse(readFileSync(file(home), 'utf8'))
+    expect(j).toMatchObject({ day, lines: 1, at: NOW })
+    expect(j.text.startsWith('I will plan for the **Friday** release.')).toBe(true)
+    expect(j.text).not.toContain('<')
+  })
+
+  test('a second run the same day: the model sees both runs\' lines, and the day keeps both', async () => {
+    const { home, ctx } = setup()
+    writeDigest(home, 'helperbot', { day, text: 'earlier note', at: NOW - 1000, lines: 1, texts: ['the owner keeps spare parts on the top shelf'] })
+    const { ask, calls } = fake((req, _n) => isDigest(req) ? 'Both things.' : byChunk('DECISION 1 the owner decided to ship the release on friday', 'NOTHING_TO_REMEMBER')(req))
+    await dreamRead(ctx, log, deps(ask))
+    const d = calls.filter(isDigest)
+    expect(d.length).toBe(1)
+    expect(d[0]!.user).toBe('- the owner keeps spare parts on the top shelf\n- the owner decided to ship the release on friday')
+    const j = JSON.parse(readFileSync(file(home), 'utf8'))
+    expect(j).toMatchObject({ lines: 2, text: 'Both things.' })
+    expect(j.texts.length).toBe(2)
+  })
+
+  test('the digest step also runs when a later chunk finds the queue full and the run is deferred', async () => {
+    const { home, ctx } = setup()
+    const mail = (n: number) => Array.from({ length: n }, (_, i) => `FACT 1 the peer reported item ${'abcdefghijklmnopqrst'[i]} in the status mail`).join('\n')
+    // A first read fills the held share with the mail's lines; the owner's message is read in the second, then the new mail finds no room.
+    await dreamRead(ctx, log, deps(fake(byChunk('NOTHING_TO_REMEMBER', mail(10))).ask))
+    writeFileSync(join(home, 'mail', 'helperbot', 'inbox', `${NOW - 2 * 3600_000}-a2.json`), JSON.stringify({ from: 'peer@example.com', body: 'more' }))
+    appendFileSync(join(home, 'channels', 'helperbot', 'web', 'threads', 'main.jsonl'), jl([{ kind: 'message', id: 'm-99', ts: iso(5), direction: 'in', role: 'owner', text: 'also we ship the release on friday' }]))
+    const { ask, calls } = fake((req, _n) => isDigest(req) ? 'One thing today.' : byChunk('DECISION 1 the owner wants the van serviced every spring', 'FACT 1 never asked')(req))
+    const r = await dreamRead(ctx, log, deps(ask, { now: () => NOW + 1000 }))
+    expect(r.outcome).toBe('deferred')
+    expect(calls.filter(isDigest).length).toBe(1)
+    expect(JSON.parse(readFileSync(file(home), 'utf8'))).toMatchObject({ lines: 1, text: 'One thing today.' })
+  })
+
+  test('no digest when nothing was saved, or when the call fails or answers nothing; the run still succeeds', async () => {
+    const none = setup()
+    const a = fake(req => isDigest(req) ? 'x' : 'NOTHING_TO_REMEMBER')
+    await dreamRead(none.ctx, log, deps(a.ask))
+    expect(a.calls.some(isDigest)).toBe(false)
+    expect(existsSync(file(none.home))).toBe(false)
+
+    const bad = setup()
+    const ask: Ask = async req => (isDigest(req) ? { ok: false, error: 'overloaded', ms: 1 } : { ok: true, text: byChunk('DECISION 1 the owner decided to ship the release on friday', 'NOTHING_TO_REMEMBER')(req), costUsd: 0, ms: 1 })
+    expect((await dreamRead(bad.ctx, log, deps(ask))).outcome).toBe('ok')
+    expect(existsSync(file(bad.home))).toBe(false)
+
+    const empty = setup()
+    const b = fake(req => (isDigest(req) ? '   ' : byChunk('DECISION 1 the owner decided to ship the release on friday', 'NOTHING_TO_REMEMBER')(req)))
+    await dreamRead(empty.ctx, log, deps(b.ask))
+    expect(existsSync(file(empty.home))).toBe(false)
+  })
+
+  test('a failed read writes none (a dry run never reaches here: it makes no model call at all)', async () => {
+    const t = setup()
+    const ask: Ask = async () => ({ ok: false, error: 'overloaded', ms: 1 })
+    expect((await dreamRead(t.ctx, log, deps(ask))).outcome).toBe('failed')
+    expect(existsSync(file(t.home))).toBe(false)
   })
 })

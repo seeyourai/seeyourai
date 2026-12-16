@@ -3,10 +3,10 @@
 // `memory/.flagged/<name>-<id>.md`, and only while it still holds exactly what was written. The record stays accepted, with `flagged` set.
 // The route checks it is the owner's signed-in session from this dashboard; nothing here does.
 
-import { readFile, realpath, rename } from 'node:fs/promises'
+import { link, readFile, realpath, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ChangeError, fileText, lst, readChange, realDirs, saveChange, targetOf, type ChangeRecord } from './brain-changes.ts'
-import { acceptTaught, appendGrowth, proposeUndo, rootInstructions, sha256 } from './teach.ts'
+import { ChangeError, deleteChange, fileText, lst, readChange, realDirs, saveChange, targetOf, type ChangeRecord } from './brain-changes.ts'
+import { acceptTaught, appendGrowth, proposeRule, proposeUndo, rootInstructions, sha256 } from './teach.ts'
 
 export type FlagResult = { ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }
 
@@ -50,6 +50,61 @@ export async function flagChange(o: { home: string; agent: string; agentDir: str
   await appendGrowth(o.home, {
     t: o.now, agent: o.agent, kind: prev.kind, file: prev.kind === 'instructions' ? (prev.file ?? 'CLAUDE.md') : targetOf(prev).rel, change: prev.id, event: 'flagged',
     before: '', after: '', source: prev.source, trigger: prev.trigger ?? 'agent', decision: reason || 'flagged', by: 'owner', ...(prev.auto ? { auto: true as const } : {}),
+  }).catch(() => {})
+  return { ok: true, rec: next }
+}
+
+/**
+ * RESTORE: the owner takes back a Flag. A note's file moves from `memory/.flagged/` back to `memory/<name>.md`, only when
+ * nothing is there under that name now. A rule is added again through the usual teach path (a new proposal from the owner,
+ * accepted at once, by the owner). The flag is cleared and the growth log says `restored`.
+ */
+export async function restoreChange(o: { home: string; agent: string; agentDir: string; id: string; now: number }): Promise<FlagResult> {
+  const prev = await readChange(o.home, o.agent, o.id)
+  if (!prev) return { ok: false, error: `no change ${o.id} for ${o.agent}`, status: 404 }
+  if (!prev.flagged) return { ok: false, error: `${o.id} is not flagged: nothing to restore`, status: 409 }
+  let as: string | undefined
+  try {
+    if (prev.kind === 'instructions') {
+      const added = await proposeRule({ home: o.home, agent: o.agent, agentDir: o.agentDir, now: o.now, rule: prev.content.trim(), why: 'You restored it', trigger: 'owner:/learn', source: 'owner' })
+      const f = await rootInstructions(o.agentDir)
+      const r = await acceptTaught(added, { home: o.home, agentDir: o.agentDir, now: o.now, by: 'owner', contentHash: sha256(added.content), fileHash: sha256(f.text) }).catch(async (e: unknown) => {
+        await deleteChange(o.home, o.agent, added.id).catch(() => {})
+        throw e
+      })
+      if (!r.ok) {
+        // The proposal was saved queued before the accept: a refused restore must not leave it showing as waiting for the owner.
+        await deleteChange(o.home, o.agent, added.id).catch(() => {})
+        return { ok: false, error: r.error, status: r.status }
+      }
+      as = r.rec.id
+    } else if (prev.kind === 'note') {
+      const root = await realpath(o.agentDir).catch(() => null)
+      if (!root) return { ok: false, error: 'the agent has no folder here', status: 404 }
+      const from = await realDirs(root, ['memory', '.flagged'], false)
+      const src = from ? join(from, `${prev.name}-${prev.id}.md`) : null
+      const st = src ? await lst(src) : null
+      if (!src || !st) return { ok: false, error: 'the flagged note is not in memory/.flagged any more: nothing to put back', status: 409 }
+      if (st.isSymbolicLink() || !st.isFile()) return { ok: false, error: 'the flagged note is a link or not a file: edit it by hand', status: 409 }
+      const parent = await realDirs(root, ['memory'], true)
+      const dest = join(parent!, `${prev.name}.md`)
+      // An exclusive move: link fails with EEXIST when a note took the name since, so nothing is overwritten.
+      try { await link(src, dest) } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'EEXIST') return { ok: false, error: 'a note with that name is there now', status: 409 }
+        throw e
+      }
+      await unlink(src)
+    } else return { ok: false, error: 'only rules and memory notes can be restored', status: 409 }
+  } catch (e) {
+    if (e instanceof ChangeError) return { ok: false, error: e.message, status: e.status }
+    throw e
+  }
+  const { flagged: _gone, ...rest } = await readChange(o.home, o.agent, o.id) ?? prev
+  const next: ChangeRecord = { ...rest, ...(as ? { restored: { at: o.now, as } } : {}) }
+  await saveChange(o.home, next)
+  await appendGrowth(o.home, {
+    t: o.now, agent: o.agent, kind: prev.kind, file: prev.kind === 'instructions' ? (prev.file ?? 'CLAUDE.md') : targetOf(prev).rel, change: prev.id, event: 'restored',
+    before: '', after: '', source: prev.source, trigger: prev.trigger ?? 'agent', decision: 'restored', by: 'owner', ...(prev.auto ? { auto: true as const } : {}),
   }).catch(() => {})
   return { ok: true, rec: next }
 }

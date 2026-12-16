@@ -1,5 +1,5 @@
-// The learning review: one list of every brain change waiting on the owner ("To review"), and a plain history of what the
-// agent has learned ("How it learned"), built from the change queue and the growth log. No new store: it only reads
+// The learning review: the brain changes waiting on the owner (the digest card's "things I didn't save on my own"), and a plain history of what the
+// agent has learned ("Day by day"), built from the change queue and the growth log. No new store: it only reads
 // (brain-changes.ts records, teach.ts growth log). The route is GET /api/brain-changes/review?bot=<agent>.
 
 import type { ChangeRecord } from './brain-changes.ts'
@@ -66,21 +66,26 @@ export function learnedRows(records: readonly ChangeRecord[], growth: readonly G
   const undoneIds = new Set(records.filter(r => r.undoes && r.state === 'accepted').map(r => r.undoes!))
   const hidden = new Set<string>()
   const flaggedIds = new Set(records.filter(r => r.flagged).map(r => r.id))
+  // A rule the owner restored was added again as a new change: that one is listed; the old row and its undo are not.
+  const restoredIds = new Set(records.filter(r => r.restored).map(r => r.id))
+  for (const r of records) if (r.restored) hidden.add(r.id)
   for (const g of growth) if (g.event === 'accepted' && g.undoes) undoneIds.add(g.undoes)
   for (const r of records) {
     if (r.state !== 'accepted') continue
     const undo = !!r.undoes
     // Flagging a rule undoes it: the flagged row says so, so the undo's own row is not listed too.
-    if (undo && flaggedIds.has(r.undoes!)) { hidden.add(r.id); continue }
+    if (undo && (flaggedIds.has(r.undoes!) || restoredIds.has(r.undoes!))) { hidden.add(r.id); continue }
+    if (hidden.has(r.id)) continue
     out.set(r.id, {
-      ...(r.auto ? { auto: true as const } : {}), ...(r.flagged ? { flagged: true } : {}),
+      ...(r.auto ? { auto: true as const } : {}), ...(r.flagged ? { flagged: true, flaggedAt: r.flagged.at, restorable: true } : {}),
       flaggable: !undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add'),
-      id: r.id, kind: r.kind, text: undo ? `Undid ${r.undoes}: ${textOf(r)}` : textOf(r), from: triggerOf(r), why: whyOf(r),
+      id: r.id, kind: r.kind, text: undo ? `Undid ${r.undoes}: ${textOf(r)}` : textOf(r), from: triggerOf(r), source: r.source, why: whyOf(r),
       how: undo ? 'undone' : r.promotedBy ? 'promoted' : 'accepted', at: r.decidedAt ?? r.createdAt, ...(r.undoes ? { undoes: r.undoes } : {}),
     })
   }
   // Growth lines cover changes whose record was pruned; a change already listed from its record is not listed twice.
-  const flaggedInLog = new Set(growth.filter(g => g.event === 'flagged').map(g => g.change))
+  const flaggedInLog = new Set<string>()
+  for (const g of [...growth].sort((a, b) => a.t - b.t)) { if (g.event === 'flagged') flaggedInLog.add(g.change); else if (g.event === 'restored') flaggedInLog.delete(g.change) }
   for (const g of growth) {
     if (g.event !== 'accepted' || out.has(g.change) || hidden.has(g.change)) continue
     out.set(g.change, {
@@ -88,8 +93,11 @@ export function learnedRows(records: readonly ChangeRecord[], growth: readonly G
       ...(g.auto ? { auto: true as const } : {}), ...(flaggedInLog.has(g.change) ? { flagged: true } : {}),
       // Its record is gone (pruned), and Flag needs it: no button. Undo it with a new /learn undo instead.
       flaggable: false,
-      from: g.trigger, why: g.why ?? '', how: g.undoes ? 'undone' : 'accepted', at: g.t, ...(g.undoes ? { undoes: g.undoes } : {}),
+      from: g.trigger, ...(g.source ? { source: g.source } : {}), why: g.why ?? '', how: g.undoes ? 'undone' : 'accepted', at: g.t, ...(g.undoes ? { undoes: g.undoes } : {}),
     })
   }
   return [...out.values()].sort((a, b) => b.at - a.at).slice(0, LEARNED_CAP)
 }
+
+/** The owner's local day, YYYY-MM-DD (the page groups by it, and the daily digest is kept under it). */
+export const localDay = (t: number): string => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
