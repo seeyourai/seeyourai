@@ -609,7 +609,7 @@ export interface ChangeOpts {
   /** The bot whose board this is, as the feed names it. Default: the folder's name. */
   bot?: string
   /** Who is changing it. Default: the person when `who` is the person, else the bot. */
-  by?: 'bot' | 'person'
+  by?: FeedBy
   /** The feed file's limits; a test passes small ones. */
   feed?: FeedLimits
   /** How a card's pull request is checked before Done (gh, the clock, the 60 s cache); a test passes its own. */
