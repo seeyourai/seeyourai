@@ -35,7 +35,7 @@ export const scenes: Scene[] = [
       await until(page, `!!document.querySelector('[data-testid="bot-row-menu"]') && document.getAnimations().every(a => a.playState !== 'running')`, false, 'the row menu open')
     },
   }),
-  shot('bot-menu-desktop', 'The menu on an agent in the sidebar, opened with a right-click on helperbot: make lead, open in new tab, copy name, Board, Memory, Settings, Notifications, Move to group, Restart', 'bot-groups', {
+  shot('bot-menu-desktop', 'The menu on an agent in the sidebar, opened with a right-click on helperbot: make lead, open in new tab, copy name, Board, Memory & learning, Settings, Notifications, Move to group, Restart', 'bot-groups', {
     path: '/bot/tripbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: grouped,
     act: async page => {
       await page.locator('[data-testid="sidebar-bot"][data-bot="helperbot"] a').click({ button: 'right' })

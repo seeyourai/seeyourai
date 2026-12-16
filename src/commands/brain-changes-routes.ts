@@ -8,6 +8,7 @@
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
 //   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
+//   GET  /api/brain-changes/review?bot=<agent>           everything waiting on the owner (queued + held) with why and from, and what was learned (lib/jobs/learning-review.ts)
 //   (list with ?state=quarantined; drop is the agent's or the owner's, like decline)
 //
 // Who may: the owner's signed-in session, or the agent itself at this computer (`bot`, self-declared like `job answer`: it
@@ -28,6 +29,7 @@ import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, listC
 import { messageBot, registerMailbox } from './mail.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
+import { learnedRows, reviewRows } from '../lib/jobs/learning-review.ts'
 import { heldStats } from '../lib/jobs/held-text.ts'
 import { callerIsInstance } from '../lib/jobs/job-caller.ts'
 import { fromThisComputer, homeOf, knownBots, no, nostore, ownerSessionRefusal, requireOwnerSession, isOwnerSession, type RouteCtx } from './route-kit.ts'
@@ -102,6 +104,11 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (!owner && !fromThisComputer(ctx)) return no('only the agent on this computer or the owner signed in may do this', 403)
   const home = homeOf(o)
   const now = (o.now ?? Date.now)()
+  if (id === 'review') {
+    // Held text is outside input: it is shown only to the signed-in owner session, like the held route.
+    const all = await listChanges(home, ref.name, now)
+    return Response.json({ agent: ref.name, canReadHeld: owner, review: reviewRows(all, owner), learned: learnedRows(all, await readGrowth(home, ref.name)) }, nostore)
+  }
   if (id === 'growth') return Response.json({ agent: ref.name, growth: await readGrowth(home, ref.name) }, nostore)
   if (id === 'learn') {
     // The agent proposes a rule (or the owner, from /learn in chat); nothing is written to its files. A copy (instance) does not.

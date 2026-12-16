@@ -160,7 +160,7 @@ A big session is compacted instead, which keeps a summary: at or over `IDLE_COMP
 
 ### What fills its context
 
-An agent's **Memory** tab has a **Context** section: what the agent sends the model each turn, split into parts with a
+An agent's **Memory & learning** tab has a **Context** section: what the agent sends the model each turn, split into parts with a
 token count each. The parts are its instruction files (with their `@` imports), its memory indexes, each MCP server and
 channel, the system prompt and the rest, and the conversation so far. It also shows how many sessions and sub-agents ran
 in the last 24 hours and what each one started with. Turn totals come from the session transcripts and are exact. File

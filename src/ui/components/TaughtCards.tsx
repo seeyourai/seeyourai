@@ -16,7 +16,7 @@ export interface TaughtItem {
 }
 
 /** sha256 hex of the rule the card is showing, so accept can refuse a record that changed after the card was drawn. */
-async function sha256Hex(text: string): Promise<string> {
+export async function sha256Hex(text: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('')
 }

@@ -224,9 +224,9 @@ export const scenes: Scene[] = [
     // is on a block. weekly-digest belongs to another agent and must stay off this page.
     ready: `!!document.querySelector('.app') && !!document.querySelector('[data-testid="bot-title"] [data-testid="bot-picture-status"]') && !!document.querySelector('[data-testid="back-to-chat"]') && document.body.innerText.includes('morning-brief') && !document.body.innerText.includes('weekly-digest')`,
   }),
-  ...pair('bot-tabs-memory', "An agent's Memory tab", 'bots', {
+  ...pair('bot-tabs-memory', "An agent's Memory & learning tab", 'bots', {
     ...still, path: '/bot/helperbot/memory',
-    ready: `${onTab('Memory')} && /memories/i.test(document.body.innerText) && !!document.querySelector('[data-testid="file-row"]')`,
+    ready: `${onTab('memory')} && /memories/i.test(document.body.innerText) && !!document.querySelector('[data-testid="file-row"]')`,
   }),
   ...pair('bot-tabs-settings', "An agent's Settings tab", 'bots', {
     ...still, path: '/bot/helperbot/settings',
