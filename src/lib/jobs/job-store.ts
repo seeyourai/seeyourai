@@ -61,7 +61,7 @@ export type JobEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; text: string }
   | { type: 'progress'; text: string }
-  | { type: 'note'; text: string }
+  | { type: 'note'; text: string; /** A clone's note call with choices: the owner's thread shows it as a tap decision card. */ choices?: string[] }
   | { type: 'link'; url: string; label?: string }
   | { type: 'error'; text: string }
   /** The clone's newest turn failed with the plan-limit error (a structural flag, never worded); resetsAt in ms when known. An older primary drops it. */

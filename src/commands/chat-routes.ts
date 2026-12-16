@@ -261,6 +261,17 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
             })
             return Response.json({ ok: true, id, thread, applied: settled.applied, proposal: settled.proposal.id }, nostore)
           }
+          // A tap in a clone's thread is typed into it like a message, under the same rules (a Full or Owner device on this computer, its own agent's clone).
+          if (INSTANCE_ID_RE.test(thread) && o.instances) {
+            const refused = ctx.via === 'host' ? no('an instance takes typing only from a device signed in on this computer', 403) : requireFullDevice(ctx)
+            if (refused) return refused
+            const instance = await o.instances.get(thread)
+            if (!instance || instance.agent !== botName) return no('no such instance for this agent', 404)
+            const sender = await senderFor()
+            const rec = await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface), sender })
+            const sent = await o.instances.say(thread, sender.device ?? 'a signed-in device', rec.text)
+            return Response.json({ ok: true, id: rec.id, thread, ...(sent ? {} : { undelivered: 'the instance is not running' }) }, nostore)
+          }
           const rec = await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface), sender: await senderFor() })
           return Response.json({ ok: true, id: rec.id, thread }, nostore)
         } catch (err) {

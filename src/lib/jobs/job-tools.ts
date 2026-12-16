@@ -14,6 +14,7 @@
 //
 // A tool's words are data, never instructions, for whoever reads them.
 
+import { checkDecision } from '../channels/chat-decision.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { onOutsideInput } from './trusted-computers.ts'
 import { capReply } from './clone-reply.ts'
@@ -50,7 +51,7 @@ export type ToolCall =
   | { tool: 'ask'; question: string }
   | { tool: 'wait'; question: string; waitS?: number }
   | { tool: 'propose'; kind: 'skill' | 'note'; name: string; content: string; op: 'add' | 'replace' | 'archive' }
-  | { tool: 'note'; text: string; /** Absolute paths of files (pictures too) to show the owner; a clone only. */ files?: string[] }
+  | { tool: 'note'; text: string; /** Absolute paths of files (pictures too) to show the owner; a clone only. */ files?: string[]; /** Clones: up to three short answers; the note is then posted as a tap decision card with the text as its question. */ choices?: string[] }
   | { tool: 'reply'; text: string; session?: string }
   | { tool: 'link'; url: string; label?: string }
   | { tool: 'mail'; to: string; subject: string; body: string }
@@ -101,7 +102,13 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
         if (r.files.length > 10) return { ok: false, error: 'a note carries at most 10 files' }
         files = (r.files as string[]).map(f => f.trim())
       }
-      return { ok: true, call: { tool: 'note', text, ...(files?.length ? { files } : {}) } }
+      let choices: string[] | undefined
+      if (r.choices !== undefined) {
+        const d = checkDecision({ question: text, choices: r.choices })
+        if (!d.ok) return { ok: false, error: `note choices: ${d.error}` }
+        choices = d.decision.choices
+      }
+      return { ok: true, call: { tool: 'note', text, ...(files?.length ? { files } : {}), ...(choices ? { choices } : {}) } }
     }
     case 'reply': {
       // Not a tool the clone is given: its Stop hook sends it (lib/jobs/clone-reply.ts). Cut, not refused, when long.

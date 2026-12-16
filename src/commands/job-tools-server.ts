@@ -24,8 +24,8 @@ export const TOOLS = [
   },
   {
     name: 'note',
-    description: 'Add a short progress note to the task card. CLONES: `files` (optional) sends pictures or other files to your owner in your chat, shown inline.',
-    inputSchema: { type: 'object', properties: { text: { type: 'string' }, files: { type: 'array', items: { type: 'string' }, description: 'CLONES ONLY: absolute paths of images (or other files) to show in your chat thread. Only files inside your working folder, none under a dot-name, max 25MB in all; anything else is refused and nothing is sent.' } }, required: ['text'] },
+    description: 'Add a short progress note to the task card. CLONES: `files` (optional) sends pictures or other files to your owner in your chat, shown inline; `choices` (optional, 1-3 short answers) makes the note a tap decision card in their thread, with `text` as the question.',
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, choices: { type: 'array', items: { type: 'string' }, description: 'CLONES ONLY: up to three short answers ("Archive it", "Not yet"); the owner taps one. Use it for the archive question.' }, files: { type: 'array', items: { type: 'string' }, description: 'CLONES ONLY: absolute paths of images (or other files) to show in your chat thread. Only files inside your working folder, none under a dot-name, max 25MB in all; anything else is refused and nothing is sent.' } }, required: ['text'] },
   },
   {
     name: 'link',
@@ -39,7 +39,7 @@ export const TOOLS = [
   },
   {
     name: 'done',
-    description: 'End the job. Say what was done and what is missing. Never end with a question: nobody can answer it once the job is over. If you need input, call ask instead, and call done after the answer. Set blocked=true when you stopped because a question went unanswered. The agent checks the work; you never close the card.',
+    description: 'End the job. Say what was done and what is missing. Never end with a question: nobody can answer it once the job is over. If you need input, call ask instead, and call done after the answer. Set blocked=true when you stopped because a question went unanswered. A CLONE calls done only after its owner says it may finish. The agent checks the work; you never close the card.',
     inputSchema: { type: 'object', properties: { summary: { type: 'string' }, blocked: { type: 'boolean' } }, required: ['summary'] },
   },
 ]
@@ -69,7 +69,7 @@ function declinedText(r: ToolResult): string {
 export function createJobToolsServer(o: JobToolsOpts): StdioMcpServer {
   const mcp = new StdioMcpServer({ name: 'seeyourai-job-tools', version: '1.0.0' }, {
     capabilities: { tools: {} },
-    instructions: 'You are a job run for an agent. Use `note` for progress and `done` when you finish. Whoever started you cannot see questions written in your reply: to ask anything (a choice, a fact, a preference, or when the task tells you to ask), you MUST call `ask`. Everything you send goes to your own agent only.',
+    instructions: 'You are a job run for an agent. Use `note` for progress and `done` when you finish (a CLONE calls `done` only after its owner says it may finish). Whoever started you cannot see questions written in your reply: to ask anything (a choice, a fact, a preference, or when the task tells you to ask), you MUST call `ask`. Everything you send goes to your own agent only.',
   })
   const now = o.now ?? Date.now
   const call = (c: unknown, timeoutMs = 60_000): Promise<ToolResult> => callBridge(o.dir, c, { timeoutMs, ...o.bridge })

@@ -561,7 +561,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       }
       if (call.tool === 'note' || call.tool === 'link') {
         if (call.tool === 'note' && secretKinds(call.text).length) return refuse('the note looks like it holds a secret; it was not written to the card', 422)
-        job = await addEvent(job, call.tool === 'note' ? { type: 'note', text: call.text } : { type: 'link', url: call.url, ...(call.label ? { label: call.label } : {}) })
+        job = await addEvent(job, call.tool === 'note' ? { type: 'note', text: call.text, ...(call.choices?.length ? { choices: call.choices } : {}) } : { type: 'link', url: call.url, ...(call.label ? { label: call.label } : {}) })
         await save(job)
         wake()
         await toCard(job)
