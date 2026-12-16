@@ -22,8 +22,8 @@ const links = {
   remote: [], hosts: [],
 }
 const phone = (path: string, ready: string, more: Partial<Shot> = {}): Shot => ({ path, size: [390, 844], scale: 2, ready: `${drawn} && ${text(ready)}`, ...more })
-/** The Usage page waits for its cost line and for the Plans section (both cards drawn). */
-const usageReady = 'at API list prices'
+/** The Usage page waits for its four spend numbers and for the Plans section (both cards drawn). */
+const usageReady = 'All time'
 const plansDrawn = `${text('7-day meter')} && document.querySelectorAll('[data-testid="plan-card"]').length === 2 && !!document.querySelector('[data-testid="plan-card"] svg')`
 
 /** GET /api/plan-meter with two made-up Claude accounts: one a week in (64%, calibrated, steady burn), one new (22%, too few samples). */
@@ -94,9 +94,10 @@ export const scenes: Scene[] = [
   shot('usage', 'Usage: cost by day and by agent', 'demo', desk('/usage', usageReady, { size: [1280, 1030], ...usageAnswer })),
   shot('links-phone', 'Links: what the agents serve, one card each (phone)', 'demo', phone('/links', 'Bed planner', { answer: { '**/api/links*': links } })),
   shot('machines-phone', 'Machines: this computer, its computers and the agent mail (phone)', 'demo', phone('/machines', 'demo-mac', { fullPage: true })),
-  shot('usage-phone', 'Usage on a phone: cost by day and by agent', 'demo', phone('/usage', usageReady, { size: [390, 2200], ...usageAnswer })),
+  shot('usage-phone', 'Usage on a phone: four numbers and the plan meters, the rest behind All the numbers', 'demo', phone('/usage', usageReady, { size: [390, 930], ...usageAnswer })),
+  shot('usage-phone-details', 'Usage on a phone with All the numbers open: what is empty is left out', 'demo', phone('/usage', usageReady, { size: [390, 2400], storage: { 'sya:usage-details': '1' }, ...usageAnswer })),
   ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`usage-kinds-${kind}`, `Usage by kind of work (${kind}): what each kind cost and its share, split into main session, sub-agents, clones and jobs`, 'demo', {
-    path: '/usage', size: [...size], ready: `!!document.querySelector('[data-testid="kind-rows"]')`,
+    path: '/usage', size: [...size], storage: { 'sya:usage-details': '1' }, ready: `!!document.querySelector('[data-testid="kind-rows"]')`,
     answer: { '**/api/plan-meter*': planMeter, '**/api/board/usage?by=kind*': kindsReport },
     act: async page => { await page.locator('[data-testid="kind-rows"]').evaluate(e => e.closest('section')?.scrollIntoView({ block: 'start' }) ?? e.scrollIntoView({ block: 'center' })) },
   })),

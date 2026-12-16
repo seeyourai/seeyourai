@@ -6,8 +6,13 @@
 // numbers into a demo shell, the same idea is rebuilt here against the actual
 // /api/usage shape, in the same spirit: plain SVG, no chart library.
 
-import type { CSSProperties } from 'react'
-import { api, compact, money, type Usage } from '../api.ts'
+import { useState, type CSSProperties, type ReactNode } from 'react'
+import { ChevronRightIcon } from 'lucide-react'
+import { api, compact, money, type PlanMeterAccount, type Usage } from '../api.ts'
+import { Button } from '../components/ui/button.tsx'
+import { cn } from '@/lib/utils'
+import { useDesk } from '../canvas/useDesk.ts'
+import { cardsEmpty, detailsOpen, jobsEmpty, kindsEmpty, localDetailsStore, rememberDetails, sessionsEmpty, whereEmpty } from '../usage-details.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { CapacityView } from './CapacityView.tsx'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -18,7 +23,7 @@ import { Bar } from '../components/Bar.tsx'
 import { CardUsageTables, JobUsageTables, KindTables, SessionTables, WhereTables } from '../components/CardUsageTables.tsx'
 import { Section } from '../components/Section.tsx'
 import { WindowUsage } from '../components/WindowUsage.tsx'
-import { PlansSection } from '../components/PlansSection.tsx'
+import { PlansHourly, PlansNote, PlansSection } from '../components/PlansSection.tsx'
 
 /** Input and output costs at list prices, as one proportional bar. */
 export function CostSplit({ breakdown }: { breakdown: Usage['breakdown'] }) {
@@ -99,113 +104,114 @@ function Ranked({ title, rows }: { title: string; rows: { label: string; value: 
   )
 }
 
-/** Card usage is its own read: a failure shows its own error and the rest of the page still shows. */
-function CardUsage() {
-  // The plan meter is a bonus: when it cannot be read the tables show without the share of the week.
-  const state = usePoll(async () => ({
-    byLabel: await api.boardUsage('label'), byAgent: await api.boardUsage('agent'),
-    plans: (await api.planMeter().catch(() => null))?.accounts ?? [],
-  }), 60_000)
-  return <Panel state={state} what="Reading card usage">{r => <CardUsageTables byLabel={r.byLabel} byAgent={r.byAgent} plans={r.plans} />}</Panel>
+/** The plan meter, read once for the page: the plans at the top and the hourly bars and note under Details. */
+type PlanState = ReturnType<typeof usePoll<{ accounts: PlanMeterAccount[] }>>
+
+/** The plan cards: each account's meter line and chart. The hourly bars and the estimate note are in Details. */
+function Plans({ state }: { state: PlanState }) {
+  return <Panel state={state} what="Reading the plan meter">{r => <PlansSection accounts={r.accounts} showHourly={false} showNote={false} />}</Panel>
 }
 
-/** Where the work ran, per agent. Its own read: a failure shows its own error. */
-function WhereUsage() {
-  const state = usePoll(() => api.boardUsage('where'), 60_000)
-  return <Panel state={state} what="Reading where the work ran">{r => <WhereTables report={r} />}</Panel>
+/** One section of Details that reads its own data and draws nothing when `empty` says there is nothing to show. */
+function DetailSection<T>({ state, what, empty, title, note, children }: { state: ReturnType<typeof usePoll<T>>; what: string; empty: (r: T) => boolean; title: string; note?: string; children: (r: T) => ReactNode }) {
+  return (
+    <Panel state={state} what={what}>
+      {r => empty(r) ? null : <Section title={title} note={note} className="mt-6">{children(r)}</Section>}
+    </Panel>
+  )
 }
 
-/** Jobs and clones by computer and kind, from the job records (no card needed). Its own read: a failure shows its own error. */
-function JobUsage() {
-  const state = usePoll(() => api.jobUsage(), 60_000)
-  return <Panel state={state} what="Reading job usage">{r => <JobUsageTables report={r} />}</Panel>
+/** Everything under the plans, in one fold: closed on a phone, open on a wide screen, and the choice is kept in this browser. */
+function UsageDetails({ u, plans }: { u: Usage; plans: PlanState }) {
+  const wide = useDesk()
+  const [open, setOpen] = useState(() => detailsOpen(localDetailsStore(), wide))
+  const toggle = () => { rememberDetails(localDetailsStore(), !open); setOpen(!open) }
+  return (
+    <div data-testid="usage-details">
+      <Button type="button" variant="ghost" className="mt-4 h-11 w-full justify-start gap-2 px-0.5 text-sm hover:bg-transparent" aria-expanded={open} aria-controls="usage-details-body" onClick={toggle}>
+        <ChevronRightIcon aria-hidden className={cn('size-3.5 flex-none text-dim transition-transform', open && 'rotate-90')} />
+        <b className="font-semibold text-fg">All the numbers</b>
+      </Button>
+      <div id="usage-details-body" hidden={!open}>{open ? <DetailsBody u={u} plans={plans} /> : null}</div>
+    </div>
+  )
 }
 
-/** Each session's cost and the cards it worked on. Its own read: a failure shows its own error. */
-function SessionUsage() {
-  const state = usePoll(() => api.boardUsage('session'), 60_000)
-  return <Panel state={state} what="Reading usage by session">{r => <SessionTables report={r} />}</Panel>
-}
+function DetailsBody({ u, plans }: { u: Usage; plans: PlanState }) {
+  const byLabel = usePoll(() => api.boardUsage('label'), 60_000)
+  const byAgent = usePoll(() => api.boardUsage('agent'), 60_000)
+  const where = usePoll(() => api.boardUsage('where'), 60_000)
+  const jobs = usePoll(() => api.jobUsage(), 60_000)
+  const sessions = usePoll(() => api.boardUsage('session'), 60_000)
+  const kinds = usePoll(() => api.boardUsage('kind'), 60_000)
+  const cards = { data: byLabel.data && byAgent.data ? { byLabel: byLabel.data, byAgent: byAgent.data } : null, error: byLabel.error ?? byAgent.error, loading: byLabel.loading || byAgent.loading, reload: byLabel.reload }
+  // Everything that can be empty has been read, and every one of them was.
+  const allEmpty = !!(where.data && jobs.data && sessions.data && kinds.data && cards.data)
+    && whereEmpty(where.data) && jobsEmpty(jobs.data) && sessionsEmpty(sessions.data) && kindsEmpty(kinds.data) && cardsEmpty(cards.data.byLabel, cards.data.byAgent)
+  return (
+    <>
+      <p className="mt-0 mb-0 text-xs text-dim tabular-nums" data-testid="usage-tokens">
+        {compact(u.totals.tokens.input)} input tokens · {compact(u.totals.tokens.output)} output · {compact(u.totals.tokens.cacheRead)} cache reads · {compact(u.totals.messages)} messages
+      </p>
+      <Panel state={plans}>{r => (<div className="mt-2 flex flex-col gap-2"><PlansHourly accounts={r.accounts} /><PlansNote /></div>)}</Panel>
 
-/** What each kind of work cost. Its own read: a failure shows its own error. */
-function KindUsage() {
-  const state = usePoll(() => api.boardUsage('kind'), 60_000)
-  return <Panel state={state} what="Reading usage by kind of work">{r => <KindTables report={r} />}</Panel>
-}
+      <Section title="Last hours" note="what started the work, which cards, and where it ran, with each one's cost and share" className="mt-6">
+        <WindowUsage />
+      </Section>
 
-/** The plan meter per Claude account. Its own read: a failure shows its own error. */
-function Plans() {
-  const state = usePoll(() => api.planMeter(), 60_000)
-  return <Panel state={state} what="Reading the plan meter">{r => <PlansSection accounts={r.accounts} />}</Panel>
+      <Section title="Cost over time" className="mt-6">
+        <CostTimeline usage={u} />
+      </Section>
+
+      <DetailSection state={where} what="Reading where the work ran" empty={whereEmpty} title="By where it ran" note="each agent's own session, its clones and the computers that ran jobs for it">{r => <WhereTables report={r} />}</DetailSection>
+      <DetailSection state={jobs} what="Reading job usage" empty={jobsEmpty} title="Jobs and clones" note="what the computers that ran jobs for you reported, with or without a card; ≈ is a list price, not a charge">{r => <JobUsageTables report={r} />}</DetailSection>
+      <DetailSection state={sessions} what="Reading usage by session" empty={sessionsEmpty} title="By session" note="each agent session, clone and job, with the cards it worked on">{r => <SessionTables report={r} />}</DetailSection>
+      <DetailSection state={kinds} what="Reading usage by kind of work" empty={kindsEmpty} title="By kind of work" note="what each kind of work cost, and who spent it; work with no kind or no card is shown as its own row">{r => <KindTables report={r} />}</DetailSection>
+      <DetailSection state={cards} what="Reading card usage" empty={r => cardsEmpty(r.byLabel, r.byAgent)} title="Cost per card">{r => <CardUsageTables byLabel={r.byLabel} byAgent={r.byAgent} plans={plans.data?.accounts ?? []} />}</DetailSection>
+      {allEmpty && <p className="mt-6 mb-0 text-xs text-dim" data-testid="usage-details-empty">Nothing recorded yet by where it ran, job, session, kind of work or card.</p>}
+
+      <Section title="Breakdown" className="mt-6">
+        <CostSplit breakdown={u.breakdown} />
+      </Section>
+
+      <div className="grid cols2 mt-3">
+        <Ranked
+          title="By model"
+          rows={u.models.slice(0, 8).map(m => ({
+            label: m.model.replace(/^claude-/, ''),
+            value: m.cost,
+            sub: m.priced ? `${compact(m.messages)} msg` : 'unpriced',
+          }))}
+        />
+        <Ranked
+          title="By project"
+          rows={u.projects.slice(0, 8).map(p => ({ label: p.label, value: p.cost }))}
+        />
+      </div>
+    </>
+  )
 }
 
 function SpendTab() {
   const state = usePoll(() => api.usage(), 60_000)
+  const plans = usePoll(() => api.planMeter(), 60_000)
   return (
     <Panel state={state} what="Reading usage">
       {u => (
         <>
-          {/* Four tiles, two by two at every width: what it cost. The token counts are one quiet line under them. */}
+          {/* Four tiles, two by two at every width: what it cost. */}
           <div className="grid grid-cols-2 gap-3" data-testid="usage-tiles">
             <Stat n={money(u.totals.costToday)} k="Today" />
             <Stat n={money(u.totals.costWeek)} k={u.weekLabel} />
             <Stat n={money(u.totals.costMonth)} k={u.monthLabel} />
             <Stat n={money(u.totals.cost)} k="All time" />
           </div>
-          <p className="mt-2 mb-0 text-xs text-dim tabular-nums" data-testid="usage-tokens">
-            {compact(u.totals.tokens.input)} input tokens · {compact(u.totals.tokens.output)} output · {compact(u.totals.tokens.cacheRead)} cache reads · {compact(u.totals.messages)} messages
-          </p>
 
           <Section title="Plans" className="mt-6">
-            <Plans />
+            <Plans state={plans} />
           </Section>
 
-          <Section title="Last hours" note="what started the work, which cards, and where it ran, with each one's cost and share" className="mt-6">
-            <WindowUsage />
-          </Section>
-
-          <Section title="Cost over time" className="mt-6">
-            <CostTimeline usage={u} />
-          </Section>
-
-          <Section title="By where it ran" note="each agent's own session, its clones and the computers that ran jobs for it" className="mt-6">
-            <WhereUsage />
-          </Section>
-
-          <Section title="Jobs and clones" note="what the computers that ran jobs for you reported, with or without a card; ≈ is a list price, not a charge" className="mt-6">
-            <JobUsage />
-          </Section>
-
-          <Section title="By session" note="each agent session, clone and job, with the cards it worked on" className="mt-6">
-            <SessionUsage />
-          </Section>
-
-          <Section title="By kind of work" note="what each kind of work cost, and who spent it; work with no kind or no card is shown as its own row" className="mt-6">
-            <KindUsage />
-          </Section>
-
-          <Section title="Cost per card" className="mt-6">
-            <CardUsage />
-          </Section>
-
-          <Section title="Breakdown" className="mt-6">
-            <CostSplit breakdown={u.breakdown} />
-          </Section>
-
-          <div className="grid cols2 mt-3">
-            <Ranked
-              title="By model"
-              rows={u.models.slice(0, 8).map(m => ({
-                label: m.model.replace(/^claude-/, ''),
-                value: m.cost,
-                sub: m.priced ? `${compact(m.messages)} msg` : 'unpriced',
-              }))}
-            />
-            <Ranked
-              title="By project"
-              rows={u.projects.slice(0, 8).map(p => ({ label: p.label, value: p.cost }))}
-            />
-          </div>
+          <UsageDetails u={u} plans={plans} />
         </>
       )}
     </Panel>

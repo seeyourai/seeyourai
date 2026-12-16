@@ -97,9 +97,9 @@ function RunRows({ rows, label }: { rows: JobUsageRow[]; label: string }) {
   return (
     <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs" data-testid="job-usage-rows">
       {rows.map(r => (
-        <li key={`${r.kind}:${r.id}`} className="flex flex-wrap items-baseline gap-x-2" title={`${compact(tokensTotal(r.tokens))} tokens${r.model ? ` · ${r.model}` : ''}`}>
-          <span className="tabular-nums">{r.id}</span>
-          <span className="text-dim">{r.computer}{r.agent ? ` · ${r.agent}` : ''}{r.card ? ` · ${r.card}` : ' · no card'}</span>
+        <li key={`${r.kind}:${r.id}`} className="flex flex-wrap items-baseline gap-x-2" title={`${r.kind} ${r.id} · ${compact(tokensTotal(r.tokens))} tokens${r.model ? ` · ${r.model}` : ''}`}>
+          <span className="tabular-nums">{r.agent ?? r.kind}</span>
+          <span className="text-dim">{r.computer}{r.card ? ` · ${r.card}` : ' · no card'}</span>
           <span className="ml-auto tabular-nums">{r.costUsd === null ? 'n/a' : r.approx && r.approxUsd < r.costUsd ? `${money(r.costUsd - r.approxUsd)} + ≈ ${money(r.approxUsd)} (list price)` : `${r.approx ? '≈ ' : ''}${money(r.costUsd)}${r.approx ? ' (list price)' : ''}`}</span>
         </li>
       ))}
@@ -158,9 +158,9 @@ export function SessionTables({ report }: { report: CardUsageReport }) {
   return (
     <div className="grid cols2">
       {sessions.map(s => (
-        <Card key={`${s.agent}:${s.id}`}><CardContent data-testid="session-block">
+        <Card key={`${s.agent}:${s.id}`}><CardContent data-testid="session-block" title={`Session ${s.id}`}>
           <div className="mb-1 flex items-baseline justify-between gap-2">
-            <span className="tabular-nums text-xs font-semibold">{s.agent} · {s.id}</span>
+            <span className="tabular-nums text-xs font-semibold">{s.agent}</span>
             <span className="tabular-nums text-xs" title={`${compact(s.totalTokens)} tokens`}>{s.costUsd === null ? 'n/a' : `${s.approxUsd ? '≈ ' : ''}${money(s.costUsd)}`}</span>
           </div>
           <div className="mb-2 text-xs text-dim">
