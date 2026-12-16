@@ -24,6 +24,8 @@ export interface ActivityEvent {
   schedule?: string
   cron?: string
   outcome?: 'delivered' | 'skipped' | 'failed'
+  /** learning: what became of it. */
+  change?: string
   /** Something went wrong: a short label. The text says what. */
   problem?: string
   /** A run of watchdog lines folded into this one event (activity-groups.ts), oldest first. */
@@ -41,6 +43,7 @@ export const KINDS: Record<string, KindLook> = {
   schedule: { label: 'schedule', tone: 'var(--violet)' },
   system: { label: 'system', tone: 'var(--text-faint)' },
   tool: { label: 'tool', tone: 'var(--text-faint)' },
+  learning: { label: 'learning', tone: 'var(--ok)' },
 }
 export const kindLook = (kind: string): KindLook => KINDS[kind] ?? { label: kind, tone: 'var(--text-faint)' }
 
@@ -143,7 +146,7 @@ export interface ActivityRow {
   to?: string
   kind: KindLook
   problem: string | null
-  /** mail: "pending" while it waits in the inbox. */
+  /** mail: "pending" while it waits in the inbox. A proposed or held change: "to review". */
   state?: string
   subject?: string
   text: string
@@ -164,6 +167,7 @@ const remote = (bot: string) => bot.includes('@')
 export function rowHref(e: ActivityEvent, scopedTo: string | null): string | null {
   const who = e.problem && e.kind === 'mail' && e.peer ? e.peer : e.bot
   if (!who || remote(who)) return null
+  if (e.kind === 'learning') return botTabHref(who, 'memory')
   if (e.kind === 'chat' || e.kind === 'telegram') return botTabHref(who, 'chat')
   if (e.kind === 'schedule' && e.schedule && !e.problem) return `/schedules/${encodeURIComponent(who)}/${encodeURIComponent(e.schedule)}`
   if (e.problem) return who === scopedTo ? `/terminal?bot=${encodeURIComponent(who)}` : botTabHref(who, 'chat')
@@ -181,7 +185,7 @@ export function activityRow(e: ActivityEvent, i: number, o: { now: number; scope
     ...(e.kind === 'mail' && e.peer ? { to: e.peer } : {}),
     kind: kindLook(e.kind),
     problem: e.problem ?? null,
-    ...(e.state === 'pending' ? { state: 'pending' } : {}),
+    ...(e.state === 'pending' ? { state: 'pending' } : e.kind === 'learning' && (e.change === 'proposed' || e.change === 'held') ? { state: 'to review' } : {}),
     ...(e.subject ? { subject: e.subject } : {}),
     text: e.text,
     href,

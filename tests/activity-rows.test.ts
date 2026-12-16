@@ -168,3 +168,28 @@ describe('the list is built from the shared components', () => {
     expect(html).not.toContain('class="tag')
   })
 })
+
+describe('learning rows', () => {
+  const L: ActivityEvent[] = [
+    { ts: at(3), bot: 'helperbot', kind: 'learning', change: 'proposed', text: 'Proposed a note for review: pantry-list' },
+    { ts: at(8), bot: 'helperbot', kind: 'learning', change: 'learned', text: 'Learned: Give prices with tax included.' },
+    ...EVENTS,
+  ]
+
+  test('a row opens the agent\'s Memory & learning tab, also on its own Activity tab', () => {
+    expect(rowHref(L[0]!, null)).toBe('/bot/helperbot/memory')
+    expect(rowHref(L[1]!, 'helperbot')).toBe('/bot/helperbot/memory')
+    expect(rowHref({ ...L[0]!, bot: 'codebot@demo-mac' }, null)).toBeNull()
+  })
+
+  test('the Learning chip keeps only learning rows and counts them', () => {
+    expect(kindLook('learning').label).toBe('learning')
+    expect(kindCounts(L).find(([k]) => k === 'learning')![1]).toBe(2)
+    expect(filterActivity(L, { ...NO_FILTER, kind: 'learning' })).toEqual(L.slice(0, 2))
+  })
+
+  test('a proposed change is marked to review; a learned one is not', () => {
+    expect(activityRow(L[0]!, 0, { now: NOW }).state).toBe('to review')
+    expect(activityRow(L[1]!, 1, { now: NOW }).state).toBeUndefined()
+  })
+})

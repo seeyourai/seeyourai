@@ -311,3 +311,38 @@ describe('gatherActivity · failed tool calls', () => {
     expect(tools[1]!.ts).toBe(at(30))
   })
 })
+
+describe('learning events', () => {
+  const T = Date.parse('2026-01-10T04:00:00Z')
+  const job = { id: 'j-1', worker: 'demo-host' }
+
+  test('one row per event: proposed, declined, learned, flagged, held, dream; a held change shows no text', async () => {
+    await setup()
+    const { makeChange, saveChange } = await import('../src/lib/jobs/brain-changes.ts')
+    const rec = (id: string, name: string, now: number, content: string, outside?: string) => makeChange({ id, agent: BOT, kind: 'note', name, op: 'add', content, job: { ...job, ...(outside ? { outside } : {}) }, now })
+    await saveChange(home, rec('c-00000001', 'pantry-list', T, 'Pantry list body'))
+    await saveChange(home, { ...rec('c-00000002', 'old-idea', T + 1000, 'Old idea body'), state: 'declined', decidedAt: T + 2000 })
+    await saveChange(home, { ...rec('c-00000003', 'oven-times', T + 3000, 'The oven takes 12 minutes'), state: 'accepted', decidedAt: T + 4000, flagged: { at: T + 5000 } })
+    await saveChange(home, rec('c-00000004', 'secret-lead', T + 6000, 'SECRET BODY TEXT', 'mail'))
+    await mkdir(join(home, 'data', BOT, 'dream'), { recursive: true })
+    await writeFile(join(home, 'data', BOT, 'dream', 'log.jsonl'), JSON.stringify({ startedAt: new Date(T + 7000).toISOString(), outcome: 'ok', line: 'Read 3 items.' }) + '\n')
+    const { events } = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false })
+    const l = events.filter(e => e.kind === 'learning')
+    expect(l.map(e => e.change).sort()).toEqual(['declined', 'dream', 'flagged', 'held', 'learned', 'proposed'])
+    expect(l.every(e => e.bot === BOT)).toBe(true)
+    expect(l.find(e => e.change === 'proposed')!.text).toBe('Proposed a note for review: pantry-list')
+    expect(l.find(e => e.change === 'learned')!.text).toContain('The oven takes 12 minutes')
+    expect(l.find(e => e.change === 'held')!.text).toBe('A change is held for your review')
+    expect(JSON.stringify(l)).not.toContain('SECRET')
+    expect(JSON.stringify(l)).not.toContain('secret-lead')
+    expect(JSON.stringify(l)).not.toContain('Pantry list body')
+    const ts = l.map(e => e.ts)
+    expect([...ts].sort().reverse()).toEqual(ts)
+  })
+
+  test('an agent with no queue or dream log has no learning rows', async () => {
+    await setup()
+    const { events } = await gatherActivity({ seeyouraiHome: home, hasSession: async () => false })
+    expect(events.filter(e => e.kind === 'learning')).toEqual([])
+  })
+})

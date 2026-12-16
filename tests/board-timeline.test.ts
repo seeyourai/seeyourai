@@ -42,6 +42,15 @@ const CASES: [string, FeedEvent, string, string][] = [
   ['an idea', ev('idea', { id: 'draft-1' }), 'Idea noted: ', ''],
   ['accepted', ev('accepted', { from: 'draft-1', to: 'task-9' }), 'Accepted into the queue: ', ''],
   ['sent back', ev('sent-back', { from: 'task-9', to: 'draft-1' }), 'Sent back to ideas: ', ''],
+  ['learned', ev('learning', { change: 'learned', title: 'Answer in one paragraph.' }), 'Learned: ', ''],
+  ['learned on its own', ev('learning', { change: 'auto' }), 'Learned on its own: ', ''],
+  ['kept after review', ev('learning', { change: 'kept' }), 'Kept after review: ', ''],
+  ['proposed', ev('learning', { change: 'proposed' }), 'Proposed (to review): ', ''],
+  ['declined', ev('learning', { change: 'declined' }), 'Declined: ', ''],
+  ['taken back', ev('learning', { change: 'flagged' }), 'Taken back: ', ''],
+  ['restored', ev('learning', { change: 'restored' }), 'Restored: ', ''],
+  ['held', ev('learning', { change: 'held', title: '' }), 'A change is held for your review. ', ''],
+  ['the nightly dream', ev('learning', { change: 'dream' }), 'Nightly dream: ', ''],
 ]
 
 describe('the sentence for each kind', () => {
@@ -75,7 +84,7 @@ describe('the sentence for each kind', () => {
 
 describe('what is strong', () => {
   test('only a status change', () => {
-    for (const k of FEED_KINDS) expect(sentenceOf(ev(k)).strong).toBe(k === 'status')
+    for (const k of FEED_KINDS.filter(k => k !== 'learning')) expect(sentenceOf(ev(k)).strong).toBe(k === 'status')
   })
   test('finished and started are toned; a plain move is not', () => {
     expect(sentenceOf(ev('status', { to: 'Done' })).tone).toBe('done')
@@ -429,5 +438,34 @@ describe('what the list draws', () => {
     expect(html).not.toContain('listitem')
     expect(html).not.toContain('Status changes')
     expect(EMPTY_TEXT.split('. ').length).toBe(1)
+  })
+})
+
+describe('learning lines', () => {
+  const l = (change: FeedEvent['change'], o: Partial<FeedEvent> = {}) => ev('learning', { id: 'learning-x', change, title: 'Answer in one paragraph.', ...o })
+  test('what was saved is green like Finished; the rest is plain', () => {
+    for (const c of ['learned', 'auto', 'kept'] as const) expect(sentenceOf(l(c))).toMatchObject({ strong: true, tone: 'done' })
+    for (const c of ['proposed', 'declined', 'flagged', 'restored', 'held', 'dream'] as const) expect(sentenceOf(l(c)).strong).toBe(false)
+  })
+  test('the Why uses the Memory tab\'s words, then the reason', () => {
+    expect(sentenceOf(l('learned', { from: 'owner:/learn', to: 'accepted' })).why).toBe('You taught me with /learn')
+    expect(sentenceOf(l('learned', { from: 'agent', to: 'accepted', why: 'It saves a step.' })).why).toBe('My idea, you accepted it · It saves a step.')
+    expect(sentenceOf(l('auto', { from: 'dream-owner', to: 'accepted', text: 'web:main#m-1 2026-12-01' })).why).toBe('From your web chat, 12-01')
+    expect(sentenceOf(l('proposed', { why: 'Two orders clashed.' })).why).toBe('Two orders clashed.')
+    expect(sentenceOf(l('dream')).why).toBeUndefined()
+  })
+  test('a held change never shows text, and its link says where to go', () => {
+    const s = sentenceOf(l('held', { title: '' }))
+    expect(s.linkText).toBe('Open Memory & learning')
+    expect(s.why).toBeUndefined()
+  })
+  test('the title opens the agent\'s Memory & learning tab', () => {
+    expect(cardHref(l('learned'))).toBe('/bot/alphabot/memory')
+  })
+  test('learning lines are listed with status lines, in time order by day', () => {
+    const events = [l('learned', { ts: '2026-12-06T16:00:00.000Z' }), ev('status', { to: 'Done', ts: '2026-12-06T15:30:00.000Z' }), ev('note', { text: 'x' }), l('dream', { ts: '2026-12-05T07:00:00.000Z' })]
+    const shown = statusEvents(events)
+    expect(shown.map(e => e.kind)).toEqual(['learning', 'status', 'learning'])
+    expect(groupByDay(shown, new Date('2026-12-06T18:00:00.000Z')).map(g => g.events.length)).toEqual([2, 1])
   })
 })

@@ -21,6 +21,7 @@ import { mergeFeeds, type FeedEvent } from '../lib/bot/board-feed.ts'
 import { loadSpaces, workByBot } from '../lib/bot/board-all.ts'
 import { sharedScanCache } from '../lib/bot/board-usage-turns.ts'
 import { isMaintainerBot } from '../lib/bot/maintainer-store.ts'
+import { learningFeed } from './activity-learning.ts'
 import { runUsage } from './board-usage-run.ts'
 import { messageBot } from './mail.ts'
 import type { RemoteServices } from './remote-services.ts'
@@ -148,6 +149,8 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
       if (fm && !refs[0]) return no(`unknown agent: ${fm[1]} (unknown bot)`, 404)
       if (fm && ctx.via === 'host' && isMaintainerBot(homeOf(o), refs[0]!.name)) return no('this is a computer\'s Maintainer: only its owner reads it, on that computer\'s own dashboard', 403)
       const feeds: FeedEvent[][] = await Promise.all(refs.map(r => loadFeed(r!.dir, r!.name, now, { limit, before, id })))
+      // What each agent learned joins the lines, in time order (not on one card's page): read, never written.
+      if (!id) feeds.push(...await Promise.all(refs.map(r => learningFeed(homeOf(o), r!.name, before))))
       const events = mergeFeeds(feeds, limit)
       return Response.json({ ...(fm ? { bot: refs[0]!.name } : {}), events, ...(events.length === limit ? { next: events[events.length - 1]!.ts } : {}) }, nostore)
     } catch (err) {
