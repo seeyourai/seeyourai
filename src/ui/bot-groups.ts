@@ -1,7 +1,7 @@
 // Bot groups on the page (lib/bot/bot-groups-shape.ts, GET/PUT /api/bot-groups): which of this computer's bots go
 // under which of the owner's sections in the bot list, and the edits (new, rename, delete, collapse, move)
 // as pure functions from one list to the next, so they are tested without a browser. Bots of other
-// computers are never grouped here; the lead bot is pinned above everything (bot-list.ts pinLead).
+// computers are never grouped here; the lead bot is listed like any other (it keeps its star).
 
 import type { BotGroup } from '../lib/bot/bot-groups-shape.ts'
 export type { BotGroup }

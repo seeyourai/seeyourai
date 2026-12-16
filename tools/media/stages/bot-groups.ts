@@ -1,5 +1,5 @@
-// Bot groups: four bots on demo-host, all running. gardenbot is the lead (pinned above the groups), the
-// owner's groups are "Home" (helperbot) and "Projects" (tripbot), and kitebot is in none, so it shows
+// Bot groups: four bots on demo-host, all running. gardenbot is the lead (listed like any other; the owner put it in a "Lead agent" group at the top), the
+// owner's groups are "Lead agent" (gardenbot), "Home" (helperbot) and "Projects" (tripbot), and kitebot is in none, so it shows
 // under "Other bots". bot-groups.json is the real file (lib/bot/bot-groups.ts).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -20,6 +20,7 @@ function exampleMachine(root: string, host: string, now: number): void {
   mkdirSync(botsDir, { recursive: true })
   writeFileSync(join(home, 'config'), 'LEAD_BOT=gardenbot\n')
   writeFileSync(join(home, 'bot-groups.json'), JSON.stringify({ groups: [
+    { id: 'lead', name: 'Lead agent', collapsed: false, bots: ['gardenbot'] },
     { id: 'home', name: 'Home', collapsed: false, bots: ['helperbot'] },
     { id: 'projects', name: 'Projects', collapsed: false, bots: ['tripbot'] },
   ] }))

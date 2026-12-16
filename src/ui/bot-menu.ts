@@ -5,7 +5,7 @@
 
 export type BotMenuItem = 'open-new-tab' | 'copy-name' | 'start-clone' | 'board' | 'memory' | 'settings' | 'notify' | 'move' | 'sleep' | 'wake' | 'restart' | 'disable' | 'enable'
 
-export interface BotMenuFacts { remote: boolean; running: boolean; lead: boolean; /** groups exist to move it between (and it is not the pinned lead) */ canMove: boolean
+export interface BotMenuFacts { remote: boolean; running: boolean; lead: boolean; /** groups exist to move it between */ canMove: boolean
   /** Its sleep state (BotBrief.sleep): absent = awake. */
   sleep?: string
   /** Disabled (BotBrief.disabled): the menu offers Enable, not Sleep or Restart. */

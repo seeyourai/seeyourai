@@ -1,5 +1,5 @@
 // The lead bot (stages.ts `lead-bot`): gardenbot is the lead, helperbot is shown as "Garden helper" (its
-// letters GH), tripbot is plain. The bot list pins the lead alone with a star and a divider; Home puts it
+// letters GH), tripbot is plain. The bot list lists the lead like any other, with a star; Home puts it
 // first; its Settings has the "Lead bot" control; a bot with no picture wears its display name's letters.
 
 import { shot, until, type Scene } from '../scene-kit.ts'
@@ -9,15 +9,15 @@ import { shot, until, type Scene } from '../scene-kit.ts'
 const request = { id: 'fr-20261207145200-a1b2c3', createdAt: '2026-12-07T14:52:00.000Z', askedBy: 'gardenbot', action: 'set-model', value: 'sonnet', restart: true, bots: ['helperbot', 'tripbot'], status: 'pending' }
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
-const pinned = `${drawn} && !!document.querySelector('[data-testid="sidebar-lead"] [data-testid="lead-star"]')
-  && !!document.querySelector('[data-testid="sidebar-lead-divider"]')
+const pinned = `${drawn} && !!document.querySelector('[data-testid="sidebar-bot"] [data-testid="lead-star"]')
+  && !document.querySelector('[data-testid="sidebar-lead"]')
   && [...document.querySelectorAll('[data-testid="sidebar-name"]')].some(n => n.textContent === 'Garden helper')`
 
 export const scenes: Scene[] = [
-  shot('lead-bot-desktop', 'The agent list on a wide screen with a lead agent: gardenbot pinned alone at the top with a star on its picture and a divider under it, the others below (helperbot shown as "Garden helper", its letters GH)', 'lead-bot', {
+  shot('lead-bot-desktop', 'The agent list on a wide screen with a lead agent: gardenbot listed with the others, a star on its picture (helperbot shown as "Garden helper", its letters GH)', 'lead-bot', {
     path: '/bot/tripbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000, ready: pinned,
   }),
-  shot('lead-bot-menu-phone', "The phone's Menu with a lead agent: gardenbot pinned alone with a star and a divider, then Garden helper (GH) and tripbot", 'lead-bot', {
+  shot('lead-bot-menu-phone', "The phone's Menu with a lead agent: gardenbot listed with its star among the others, with Garden helper (GH) and tripbot", 'lead-bot', {
     path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
     ready: `${drawn} && !!document.querySelector('.menu-btn')`,
     act: async page => {

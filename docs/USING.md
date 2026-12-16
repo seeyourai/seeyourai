@@ -450,9 +450,9 @@ Only the username changes: nothing is moved and nothing restarts. The old userna
 
 One agent can be your **lead agent**: the agent that knows you best, your main point of contact. At
 most one per install, you choose it and can change it any time. It is never a gate: every other
-agent can still be talked to directly. The lead agent is pinned alone at the top of the agent list
-(the sidebar, and the phone's Menu) with a star on its picture and a divider under it, and
-Home lists it first.
+agent can still be talked to directly. The lead agent is listed with the other agents (the sidebar, and the phone's Menu), with a star on its
+picture, and Home lists it first. Want it at the top of the agent list? Make a group called "Lead agent"
+and move it there.
 
 Choose it under **Lead agent** on the agent's **Settings** tab (**Make this your lead agent**, or
 **Stop** when it already is), or from a terminal:
@@ -495,7 +495,7 @@ Run by you at your terminal, `seeyourai fleet` applies at once after a yes (or w
 
 ![A fleet change waiting for your OK, on a phone](media/lead-bot-request-phone.webp)
 
-![The lead agent pinned with a star, and the Lead agent control](media/lead-bot-desktop.webp)
+![The lead agent in the agent list with its star, and the Lead agent control](media/lead-bot-desktop.webp)
 
 ![The lead agent control on a phone](media/lead-bot-settings-phone.webp)
 
@@ -508,9 +508,9 @@ Tap the folder button beside **Agents** to make one and name it, tap a group's n
 expand it (the list remembers), and use its **...** menu to rename it or delete it (its agents go
 back to **Other agents**; an agent is never deleted). To put an agent in a group, use the **...** on its
 row, **Move to** a group. Agents in no group show under **Other agents**, so nothing disappears, and
-the lead agent stays pinned above all groups. Agents from other computers are listed as before.
+the lead agent is moved and grouped like any other (make a "Lead agent" group to keep it at the top). Agents from other computers are listed as before.
 
-![The agent list with groups: the lead pinned, Home, Projects and Other agents](media/bot-groups-desktop.webp)
+![The agent list with groups: the lead in Home, then Projects and Other agents](media/bot-groups-desktop.webp)
 
 The groups are one small file in the install's home, `agent-groups.json` (groups with their agent
 IDs). A missing or damaged file means no groups. Only a device with full access can change them.

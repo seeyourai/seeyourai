@@ -18,7 +18,7 @@ import { canSeeNavItem } from '../access-banner.ts'
 import { usePathname, useSessionScope } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
 import { nameSaysMaintainer } from '../../lib/bot/maintainer-name.ts'
-import { isLead, isMaintainer, isOpenBot, hostTag, pinLead, readSleepingOpen, readStoppedOpen, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, splitSleeping, writeSleepingOpen, writeStoppedOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
+import { isLead, isMaintainer, isOpenBot, hostTag, readSleepingOpen, readStoppedOpen, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, splitSleeping, writeSleepingOpen, writeStoppedOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
 import { agentUnread, cloneKey, deviceKV, seedSeen, unreadByClone } from '../chat-seen.ts'
 import { badgeText, menuItems, type MenuItem, type PageId } from '../nav.ts'
 import { NavIcon } from '../nav-icons.tsx'
@@ -48,7 +48,7 @@ import { useUnreadCount } from '../views/UnreadView.tsx'
 import { Badge } from './ui/badge.tsx'
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator, SidebarTrigger, useSidebar,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTrigger, useSidebar,
 } from './ui/sidebar.tsx'
 
 /** The places the list itself shows at its top (Home, Unread), so the pages below leave them out. */
@@ -245,8 +245,6 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   const [stoppedOpen, setStoppedOpen] = useState(() => readStoppedOpen(deviceKV))
   const toggleStopped = () => setStoppedOpen(o => { writeStoppedOpen(deviceKV, !o); return !o })
   const toggleSleep = () => setSleepOpen(o => { writeSleepingOpen(deviceKV, !o); return !o })
-  // The lead bot stands alone above the rest, with a divider under it.
-  const pinned = pinLead([{ bots }])
 
   return (
     <Sidebar collapsible="icon" aria-label="Agents">
@@ -290,19 +288,9 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
             </SidebarMenuItem>
           </SidebarMenu>
         </SidebarGroup>
-        {pinned.lead && (
-          <>
-            <SidebarGroup className="pb-0" data-testid="sidebar-lead">
-              <SidebarMenu aria-label="Lead agent">
-                <BotItem b={pinned.lead} f={factsOf(pinned.lead)} route={route} seenTs={seen[pinned.lead.bot]} cloneUnread={cloneUnread} onPick={close} clones={clonesOf.get(pinned.lead.bot)} isOwner={cloneList.data?.isOwner === true} jobs={jobsOf.get(pinned.lead.bot)} />
-              </SidebarMenu>
-            </SidebarGroup>
-            <SidebarSeparator className="mx-3 w-auto" data-testid="sidebar-lead-divider" />
-          </>
-        )}
         {(() => {
           // ONE list: every computer's bots together, a bot elsewhere tagged with its computer (the tag, not a heading).
-          const { awake: rest, sleeping, stopped } = splitSleeping(pinned.groups[0]!.bots, factsOf, b => agentUnread(b.lastChat, seen[b.bot], b.bot, cloneUnread), Date.now(), b => isOpenBot(b, route), b => !b.remote && (clonesOf.get(b.bot)?.length ?? 0) > 0)
+          const { awake: rest, sleeping, stopped } = splitSleeping(bots, factsOf, b => agentUnread(b.lastChat, seen[b.bot], b.bot, cloneUnread), Date.now(), b => isOpenBot(b, route), b => !b.remote && (clonesOf.get(b.bot)?.length ?? 0) > 0)
           // Folded to pictures, the sleepers show too (a hidden group would hide its pictures).
           const sleepShown = sleepOpen || (!isMobile && !open)
           const stoppedShown = stoppedOpen || (!isMobile && !open)

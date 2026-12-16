@@ -49,7 +49,7 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
   const [mode, setMode] = useState<NotifyMode>('on')
   const remote = !!b.remote
   const lead = isLead(b)
-  const canMove = !!groups && groups.groups.length > 0 && !remote && !lead
+  const canMove = !!groups && groups.groups.length > 0 && !remote
   const sections = botMenuItems({ remote, running: b.running, lead, canMove, sleep: b.sleep, disabled: b.disabled })
   const fail = (e: unknown) => setSay({ kind: 'error', text: e instanceof Error ? e.message : String(e) })
 
