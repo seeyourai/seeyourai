@@ -35,6 +35,8 @@ export interface ChannelState extends DeclaredChannel {
   detail: string
   /** PID of the process backing it, when connected. */
   pid?: number
+  /** Not connected, but it WAS up in this session and went away (not "never started"). */
+  stopped?: boolean
 }
 
 export interface BotChannelStatus {
@@ -255,10 +257,20 @@ export function pluginDevFlagNote(botCmd: string, spec: string, claudeVersion: s
     'Switch this agent to the built-in server:telegram (same token and access list): docs/TELEGRAM.md#switching-an-agent-to-servertelegram'
 }
 
-/** Channels with the explanation as the detail of a Telegram plugin that has no process for that reason. */
-export function explainPluginDevFlag(channels: ChannelState[], botCmd: string, claudeVersion: string | undefined): ChannelState[] {
+/** Channels with the explanation as the detail of a Telegram plugin that has no process for that reason.
+ *  `stopped` words a channel that was up in this session and then went away (channel-watch.ts): that is
+ *  not the dev-flag case, so its words replace the dev-flag explanation. */
+export function explainPluginDevFlag(
+  channels: ChannelState[],
+  botCmd: string,
+  claudeVersion: string | undefined,
+  stopped?: (c: ChannelState) => string | undefined,
+): ChannelState[] {
   return channels.map(c => {
-    const note = c.health === 'not-connected' ? pluginDevFlagNote(botCmd, c.spec, claudeVersion) : undefined
+    if (c.health !== 'not-connected') return c
+    const gone = stopped?.(c)
+    if (gone) return { ...c, detail: gone, stopped: true }
+    const note = pluginDevFlagNote(botCmd, c.spec, claudeVersion)
     return note ? { ...c, detail: note } : c
   })
 }

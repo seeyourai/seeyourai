@@ -163,6 +163,16 @@ export function classify(o: Observed): Readiness {
     const names = down.map(c => c.name).join(' and ')
     if (age !== null && age < CHANNELS_AFTER_SEC) return { state: 'starting', detail: `Claude Code is up; waiting for ${names}.` }
     if (unknown) return stuck('channels', `It is running, but whether ${names} is connected could not be checked.`, { text: 'Look again in a moment.', command: `seeyourai agent status ${o.bot}` })
+    // One that was up in this session and went away says so, from the watchdog's own log line (channel-watch.ts).
+    const lost = down.flatMap(c => {
+      const at = [...o.log.matchAll(new RegExp(`channel check: ${c.name} went away mid-session \\(last seen (\\d\\d:\\d\\d)\\)`, 'g'))].at(-1)?.[1]
+      return at ? [`${c.name} (last seen ${at})`] : []
+    })
+    if (lost.length) {
+      return stuck('channels', `It is running, but ${lost.join(' and ')} started and then stopped, so messages there do not reach it. Claude Code does not start it again; ${/NOT restarting again/.test(o.log.slice(o.log.lastIndexOf('went away mid-session'))) ? 'seeyourai stopped restarting it after too many tries' : 'it is restarted when it is next idle'}.`, {
+        text: 'Restart it.', command: `seeyourai agent restart ${o.bot}`,
+      })
+    }
     return stuck('channels', `It is running, but ${names} is not connected, so messages there do not reach it.`, {
       text: 'Restart it; if that does not help, its /mcp screen says why.', command: `seeyourai agent restart ${o.bot}`,
     })

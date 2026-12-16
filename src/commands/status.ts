@@ -1,6 +1,7 @@
 // `seeyourai bot status`: per bot and channel, what is connected (lib/channels/channel-status.ts). `--json`
 // is the contract in docs/status-api.md.
 
+import { isTelegramPlugin, readChannelWatch, stoppedNote, switchToServerTelegramText } from '../lib/channels/channel-watch.ts'
 import { botChannelStatus, explainPluginDevFlag, formatChannelStatus, type BotChannelStatus, type ChannelState } from '../lib/channels/channel-status.ts'
 import { readProcTable } from '../lib/system/proc.ts'
 import { readLastGoodVersion, readClaudeVersion, claudeBinFromBotCmd } from '../lib/claude/claude-version.ts'
@@ -81,6 +82,7 @@ export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
     readLastGoodVersion(input.stateDir),
     readClaudeVersion(bin),
   ])
+  const watch = await readChannelWatch(input.stateDir)
   const subtree = rows.length ? await botSubtreePids(input.tmuxSession, rows) : new Set<number>()
   const agent = subtree.size ? await agentInfo(subtree, bin) : { up: false }
   // Its session runs and the agent does not: between two launches, so the last exit is why.
@@ -89,7 +91,10 @@ export async function collectBotStatus(input: StatusInput): Promise<BotStatus> {
     bot: input.botName,
     ...(input.disabled ? { disabled: true as const } : {}),
     agent,
-    channels: explainPluginDevFlag(chan.channels, input.botCmd, current),
+    channels: explainPluginDevFlag(chan.channels, input.botCmd, current, c => {
+      const note = chan.agentUp ? stoppedNote(watch, c) : undefined
+      return note ? `${note}${isTelegramPlugin(c) ? `. ${switchToServerTelegramText(input.botName)}` : ''}` : undefined
+    }),
     startCache: describeFreshFailures(input.botCmd, Date.now()),
     claudeVersion: current,
     lastGoodClaudeVersion: lastGood,

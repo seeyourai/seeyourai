@@ -23,6 +23,7 @@ import { createModelCache } from '../lib/claude/model-cache.ts'
 import { statSync } from 'node:fs'
 import { activeTranscript } from '../lib/claude/transcript.ts'
 import { readProcTable, type ProcRow } from '../lib/system/proc.ts'
+import { isTelegramPlugin, readChannelWatch, stoppedNote, switchToServerTelegramText, type ChannelWatch } from '../lib/channels/channel-watch.ts'
 import { botChannelStatus, type ChannelState } from '../lib/channels/channel-status.ts'
 import { capturePane, sessionCreated } from '../lib/system/tmux.ts'
 import { createWorkingCache } from '../lib/bot/working-cache.ts'
@@ -314,7 +315,7 @@ async function readBrief(
       ...(typedWeb ? { typedWeb: true } : {}),
       webServer,
       delivery,
-      channelStates: status?.channels ?? [],
+      channelStates: status ? explainStopped(status, await readChannelWatch(join(s.dir, '.watchdog')), s.bot) : [],
       ...(provider ? { provider } : {}),
       emoji,
       picture,
@@ -390,6 +391,14 @@ const withLastChat = (home: string, bot: string, dir: string, root: string | und
   lastActivityCache.touch(key, { dir, ...(root ? { root } : {}) })
   const newest = newestActivity(last, lastActivityCache.peek(key))
   return { ...(last ? { lastChat: last } : {}), ...(newest ? { lastActivity: newest } : {}) }
+}
+
+/** A channel that was up in this session and went away says so; the Telegram plugin also gets the switch. */
+function explainStopped(status: { agentUp: boolean; channels: ChannelState[] }, watch: ChannelWatch | null, bot: string): ChannelState[] {
+  return status.channels.map(c => {
+    const note = status.agentUp && c.health === 'not-connected' ? stoppedNote(watch, c) : undefined
+    return note ? { ...c, stopped: true, detail: `${note}${isTelegramPlugin(c) ? `. ${switchToServerTelegramText(bot)}` : ''}` } : c
+  })
 }
 
 // ONE process-table read for the whole list — see botChannelStatus(rows).
