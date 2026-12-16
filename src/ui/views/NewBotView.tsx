@@ -385,7 +385,7 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
         {s?.state === 'ready' && settled && !next && (
           <div className="row mt-3.5 flex-wrap">
             <Button asChild><Link to={talkHref(name)}>Talk to it</Link></Button>
-            <Button asChild variant="outline"><Link to={`/talk?bot=${enc}`}>Talk</Link></Button>
+            <Button asChild variant="outline"><Link to={`/talk?bot=${enc}`}>Call</Link></Button>
             <Button asChild variant="outline"><Link to={`/bot/${enc}`}>Its page</Link></Button>
           </div>
         )}
