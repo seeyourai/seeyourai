@@ -245,6 +245,20 @@ describe('a clone with a task speaks first', () => {
       expect(h).toContain('answer them at your next break')
     }
   })
+  test('every variant asks the owner before done, and no longer ends itself', () => {
+    const none = { ...task, task: '' }
+    for (const t of [task, none]) {
+      for (const h of [instanceHeader(t), instanceHeader(t, undefined, 'demo-host'), instanceHeader(t, { selfRun: ['seeyourai'], bridgeDir: '/demo/bridge' })]) {
+        expect(h).toContain("That's done. Anything else, or shall I archive this clone?")
+        expect(h).toContain('call done only after they say yes in your thread')
+        expect(h).toContain('The done call ends your clone')
+        expect(h).not.toContain('without asking the owner to confirm or approve')
+        expect(h).not.toContain('and then the done call')
+        expect(h).toContain('FIRST commit your work (no branch left with uncommitted changes)')
+        expect(h).toContain('tap card')
+      }
+    }
+  })
   test('a clone with no task keeps the short hello and does not get the task-speaking rules', () => {
     const h = instanceHeader({ ...task, task: '' })
     expect(h).not.toContain('SPEAK FIRST')

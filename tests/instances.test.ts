@@ -28,8 +28,9 @@ import { instanceRoutes } from '../src/commands/instance-routes.ts'
 import { runInstanceCli } from '../src/commands/instance-cli.ts'
 import { createInstanceService, realInstanceTmux, type InstanceService, type InstanceTmux } from '../src/commands/instances.ts'
 import type { AssistantTurn } from '../src/lib/claude/auth-health.ts'
-import { appendMessage, readThread } from '../src/commands/chat.ts'
+import { appendMessage, readThread, threadPath } from '../src/commands/chat.ts'
 import { readInbox, resolveMailDir } from '../src/commands/mail.ts'
+import { parseToolCall } from '../src/lib/jobs/job-tools.ts'
 import type { JobMail } from '../src/commands/job-mail.ts'
 
 const dirs: string[] = []
@@ -297,8 +298,8 @@ describe('the header', () => {
     expect(h).toMatch(/Do NOT write, edit, move or delete any file of the brain/)
     expect(h).toContain('propose')
     expect(h).toContain('mcp__job__ask')
-    expect(h).toContain('The done call ends your clone.')
-    expect(h).toContain('without asking the owner to confirm or approve')
+    expect(h).toContain('The done call ends your clone')
+    expect(h).not.toContain('without asking the owner to confirm or approve')
     expect(h).toContain('helperbot decides what happens to the card.')
     expect(h).toContain('Your task: sort notes')
     expect(instanceHeader({ id: 'i-0', agent: 'a', task: 't', base: 'b', address: 'a+i-0' })).toContain('not a')
@@ -510,6 +511,47 @@ describe('its tools, through the bridge folder', () => {
     const last = (await readThread(f.home, 'helperbot', id)).at(-1)!
     expect(last.text).toContain('looked like it held a secret')
     expect(last.text).not.toContain('sk-ant-api03')
+  })
+
+  test('the owner closing a clone from the dashboard mails its agent once, with its last message; a restart and done do not', async () => {
+    const f = await fixture()
+    const a = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!a.ok) throw new Error('start failed')
+    await via(f, a.instance.id, { tool: 'note', text: 'The plan is ready in plans/one.md' })
+    const n = f.sent.length
+    await f.svc.end(a.instance.id, { by: 'the owner', owner: true, reason: 'ended from the dashboard' })
+    await f.svc.end(a.instance.id, { by: 'the owner', owner: true, reason: 'ended from the dashboard' })
+    const closed = f.sent.slice(n)
+    expect(closed.length).toBe(1)
+    expect(closed[0]!.subject).toBe(`Instance ${a.instance.id} was closed by the owner`)
+    expect(closed[0]!.body).toContain('before it called done')
+    expect(closed[0]!.body).toContain('The plan is ready in plans/one.md')
+    // Restarted, or ended by its agent: no such mail.
+    const b = await f.svc.start({ agent: 'helperbot', task: 'y' })
+    if (!b.ok) throw new Error('start failed')
+    const m = f.sent.length
+    await f.svc.end(b.instance.id, { reason: 'restarted' })
+    await f.svc.end((await f.svc.start({ agent: 'helperbot', task: 'z' }) as { instance: { id: string } }).instance.id, { by: 'helperbot', reason: 'ended by its agent' })
+    expect(f.sent.slice(m).filter(x => x.subject.includes('closed by the owner')).length).toBe(0)
+    // done keeps its one mail, and a later dashboard close of the ended clone adds none.
+    const c = await f.svc.start({ agent: 'helperbot', task: 'w' })
+    if (!c.ok) throw new Error('start failed')
+    const k = f.sent.length
+    await via(f, c.instance.id, { tool: 'done', summary: 'All finished' })
+    await f.svc.end(c.instance.id, { by: 'the owner', owner: true, reason: 'ended from the dashboard' })
+    expect(f.sent.slice(k).map(x => x.subject)).toEqual([`Instance ${c.instance.id} is done`])
+  })
+
+  test('a note with choices is a tap decision card in the owner\'s thread; bad choices are refused', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error('start failed')
+    expect(parseToolCall({ tool: 'note', text: 'q', choices: ['a', 'b', 'c', 'd'] }).ok).toBe(false)
+    expect(parseToolCall({ tool: 'note', text: 'q', choices: 'yes' }).ok).toBe(false)
+    expect((await via(f, r.instance.id, { tool: 'note', text: "That's done. Anything else, or shall I archive this clone?", choices: ['Archive it', 'Not yet'] })).ok).toBe(true)
+    const card = (await readThread(f.home, 'helperbot', r.instance.id)).find(m => m.decision)!
+    expect(card).toMatchObject({ direction: 'out', decision: { question: "That's done. Anything else, or shall I archive this clone?", choices: ['Archive it', 'Not yet'] } })
+    expect(card.text).toContain('A. Archive it')
   })
 
   test('note goes on the card and in the thread; ask mails the agent and is answered by its reply; done ends it', async () => {
@@ -804,6 +846,29 @@ describe('review fixes', () => {
       const path = /\[attached image: ([^ |\]]+)/.exec(typed)?.[1]
       expect(path && (await Bun.file(path).exists())).toBe(true)
       expect(JSON.stringify(await readThread(f.home, 'helperbot', r.id))).toContain('attached image')
+    })
+    test('a tap on a decision card in a clone\'s thread is typed to the clone once; a tap in a normal thread types nothing', async () => {
+      const { f } = await setup()
+      const r = (await f.svc.list({ agent: 'helperbot' }))[0]!
+      const remote = createRemoteServices({ port: 4300, seeyouraiHome: f.home, now: () => 0, remotePeers: async () => [], findComputers: async () => [] })
+      const botsDir = join(f.home, 'bots')
+      const card = (id: string) => JSON.stringify({ direction: 'out', text: 'Shall I archive this clone?', ts: '2026-01-01T00:00:00.000Z', id, decision: { question: 'Shall I archive this clone?', choices: ['Archive it', 'Not yet'] } }) + '\n'
+      for (const t of [r.id, 'main']) { await mkdir(join(threadPath(f.home, 'helperbot', t), '..'), { recursive: true }); await writeFile(threadPath(f.home, 'helperbot', t), card('card0001')) }
+      const tap = (thread: string, ctx: Record<string, unknown>, agent = 'helperbot') => {
+        const u = new URL(`http://x/api/chat/${agent}/threads/${thread}/answer`)
+        return chatRoutes(new Request(u.href, { method: 'POST', body: JSON.stringify({ card: 'card0001', choice: 0 }) }), u, ctx as never, { botsDir, seeyouraiHome: f.home, remote, instances: f.svc })
+      }
+      const full = { access: 'full', via: 'session', signIn: true, scope: 'full' }
+      expect((await tap(r.id, { access: 'full', via: 'host', host: { name: 'demo-host' } }))?.status).toBe(403)
+      expect((await tap(r.id, { access: 'full', via: 'session', signIn: true, scope: 'chat' }))?.status).toBe(403)
+      expect((await tap(r.id, full, 'otherbot'))?.status).toBe(404)
+      expect(f.tmux.typed.length).toBe(0)
+      const ok = await tap(r.id, full)
+      expect(ok?.status).toBe(200)
+      expect(f.tmux.typed.length).toBe(1)
+      expect(f.tmux.typed[0]?.text).toContain('[card answer: A. Archive it]')
+      expect((await tap('main', full))?.status).toBe(200)
+      expect(f.tmux.typed.length).toBe(1)
     })
     test('a thread of another agent\'s instance is not typed into', async () => {
       const { f, send } = await setup()

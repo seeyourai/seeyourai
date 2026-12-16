@@ -225,7 +225,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       out(`Ended instance ${id}; it stops on ${inst.remote.worker} within a poll.`)
       return 0
     }
-    const r = await d.service.end(id, { by: 'the CLI' })
+    const r = await d.service.end(id, { by: 'the CLI', owner: true })
     if (!r.ok) { out(r.error); return 1 }
     out(`Ended instance ${id}.`)
     return 0
