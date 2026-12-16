@@ -133,6 +133,7 @@ from and the original can be opened from the dashboard's history view.
 |---|---|---|
 | `BOT_DREAM_MAX_CHUNKS` | 20 (about 400,000 characters) | chunks one night (or one backfill run) reads at most; quiet agents use far fewer |
 | `BOT_DREAM_MAX_DAYS` | 2 | how far back a nightly dream with no record starts; the backfill ignores it |
+| `BOT_DREAM_READ` | on | `on`/`off`: each night, at the agent's dreaming minute, the read runs on its own (detached, before the memory pass); its lines wait in the Memory tab's review list |
 
 A missing or invalid value keeps the default. Board changes are read as one summary line per day
 rather than one by one (next slice; today they are read one by one).
