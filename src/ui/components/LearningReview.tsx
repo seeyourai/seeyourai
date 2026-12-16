@@ -141,7 +141,7 @@ export function DigestCard({ agent, digest: sent, learned, review, now, children
           <div className="text-xs text-muted-foreground" data-testid="digest-when">{dayHeading(today)}{when && ` · ${when}`}</div>
         </div>
       </div>
-      <p className="m-0 text-[15px] leading-relaxed break-words text-foreground/90" data-testid="digest-summary" data-source={digest ? 'agent' : 'page'}>{digest ? <Bold text={digest.text} /> : fallbackSummary(mine)}</p>
+      <p className="m-0 text-base leading-relaxed break-words text-foreground/90" data-testid="digest-summary" data-source={digest ? 'agent' : 'page'}>{digest ? <Bold text={digest.text} /> : fallbackSummary(mine)}</p>
       <div className="flex gap-2" data-testid="digest-stats">
         <Stat n={saved.length} label="saved" testid="stat-saved" />
         <Stat n={saved.filter(r => r.kind === 'instructions').length} label="rules" testid="stat-rules" />
@@ -161,7 +161,7 @@ function Stat({ n, label, testid, hot }: { n: number; label: string; testid: str
   return (
     <div className="flex-1 rounded-lg bg-background/60 px-2 py-1.5" data-testid={testid}>
       <div className={`text-lg leading-tight font-bold ${hot ? 'text-primary' : ''}`}>{n}</div>
-      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
     </div>
   )
 }
@@ -231,7 +231,7 @@ export function LearnedRowView({ r, busy, onFlag, onRestore }: { r: LearnedRow; 
   const back = !!r.flagged
   return (
     <li className="flex min-w-0 items-start gap-2.5 px-3 py-2" data-testid="learned-row">
-      <span className={`mt-px grid size-[22px] shrink-0 place-items-center rounded-md text-[11px] font-bold ${back ? 'bg-muted text-dim' : r.kind === 'instructions' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`} data-testid="learned-chip">{r.kind === 'instructions' ? 'R' : 'N'}</span>
+      <span className={`mt-px grid size-[22px] shrink-0 place-items-center rounded-md text-xs font-bold ${back ? 'bg-muted text-dim' : r.kind === 'instructions' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`} data-testid="learned-chip">{r.kind === 'instructions' ? 'R' : 'N'}</span>
       <div className="flex min-w-0 flex-1 flex-col">
         <span className={`min-w-0 text-sm break-words${back ? ' line-through text-dim' : ''}`} data-testid="learned-text">{r.how === 'promoted' ? showHidden(r.text) : r.text}</span>
         <span className="text-xs break-words text-dim" data-testid="learned-source">{back ? `You took this back${r.flaggedAt ? ` at ${timeOf(r.flaggedAt)}` : ''}` : learnedSource(r)}</span>
@@ -247,7 +247,7 @@ function DayCard({ g, today, open, busy, onFlag, onRestore }: { g: DayGroup; tod
   const notes = g.rows.filter(r => r.kind !== 'instructions')
   const group = (title: string, rows: LearnedRow[]) => rows.length > 0 && (
     <div>
-      <h4 className="m-0 px-3 pt-2.5 pb-0.5 text-[11px] font-semibold tracking-wide text-dim uppercase" data-testid="learned-group">{title}</h4>
+      <h4 className="m-0 px-3 pt-2.5 pb-0.5 text-xs font-semibold text-dim" data-testid="learned-group">{title}</h4>
       <ul className="m-0 flex list-none flex-col p-0">{rows.map(r => <LearnedRowView key={r.id} r={r} busy={busy === r.id} onFlag={onFlag} onRestore={onRestore} />)}</ul>
     </div>
   )
@@ -255,7 +255,7 @@ function DayCard({ g, today, open, busy, onFlag, onRestore }: { g: DayGroup; tod
     <Collapsible defaultOpen={open} className="overflow-hidden rounded-xl border bg-card" data-testid="learned-day-card">
       <CollapsibleTrigger className="flex w-full min-w-0 flex-col gap-0.5 px-3 py-3 text-left" data-testid="learned-day">
         <span className="flex items-baseline justify-between gap-2"><span className="font-semibold" data-testid="learned-day-name">{dayLabel(g.day, today)}</span><span className="text-xs text-muted-foreground" data-testid="learned-day-counts">{dayCounts(g.rows)}</span></span>
-        <span className="truncate text-[13px] text-muted-foreground" data-testid="learned-day-gist">{dayGist(g.rows)}</span>
+        <span className="truncate text-sm text-muted-foreground" data-testid="learned-day-gist">{dayGist(g.rows)}</span>
       </CollapsibleTrigger>
       <CollapsibleContent className="border-t pb-1">
         {group('Rules I follow now', rules)}
@@ -274,7 +274,7 @@ export function DayByDay({ rows, now, busy, onFlag, onRestore }: { rows: Learned
   const shown = all ? days : days.slice(0, RECENT_DAYS)
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label="Day by day" data-testid="learned">
-      <h2 className="m-0 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Day by day</h2>
+      <h2 className="m-0 text-xs font-semibold text-muted-foreground">Day by day</h2>
       {days.length === 0 && <div className="text-sm text-muted-foreground" data-testid="learned-empty">Nothing learned yet.</div>}
       <div className="flex flex-col gap-2" data-testid="learned-list">
         {shown.map(g => <DayCard key={g.day} g={g} today={today} open={g.day === today} busy={busy} onFlag={onFlag} onRestore={onRestore} />)}
