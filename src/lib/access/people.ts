@@ -1,4 +1,4 @@
-// PEOPLE: someone the owner lets in to talk with some agents (docs/design/agent-scoped-access.md).
+// PEOPLE: someone the owner lets in to talk with some agents (docs/WHO-CAN-TALK.md#people).
 //
 // A person is a record in auth.json (`people`), made and changed only by the owner (routes and commands
 // that ask for the owner first; nothing here decides who may call). A device is approved FOR a person

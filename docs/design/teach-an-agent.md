@@ -38,7 +38,7 @@ Other pieces this design reuses:
 - **The change queue** (`src/lib/jobs/brain-changes.ts`, `seeyourai brain changes`): typed
   records (`c-<hex>`, kind `note | skill`, op `add | replace | archive`) that a job proposes and its
   agent accepts. Accept writes one file at a path built from kind and slug, never from the content.
-- **Propose, then tap** (`docs/design/maintainer.md`): a proposal saved by the daemon, a Yes/No
+- **Propose, then tap** (`docs/MAINTAINER.md`): a proposal saved by the daemon, a Yes/No
   decision card in the thread, and a tap that needs a signed-in Full or Owner session, so the agent
   cannot approve its own change.
 - **`send-command`** (`src/lib/bot/send-command.ts`, `POST /api/bot/<id>/send-command`, scope
@@ -262,4 +262,4 @@ change, with these limits:
 7. **Personality (tone, name, how it talks)?** The `soul` target: `SOUL.md`, imported from
    `CLAUDE.md`, so personality changes have a known home. brain-check checks the import.
 
-See also: [Brain](../BRAIN.md), [Maintainer](maintainer.md), [Workers quarantine](../WORKERS-QUARANTINE.md).
+See also: [Brain](../BRAIN.md), [Maintainer](../MAINTAINER.md), [Workers quarantine](../WORKERS.md#quarantine-memory-from-outside-input-is-kept-not-loaded).

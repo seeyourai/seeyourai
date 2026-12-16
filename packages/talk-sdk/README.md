@@ -54,3 +54,13 @@ The package is built from `src/` here and a few files it shares with the
 harness (`release.ts` lists them).
 Changes are made here, never in an app's copy. `build.ts` builds and packs it.
 `release.ts` defines what counts as a release.
+
+The source is in `packages/talk-sdk/src/`. The entries are `core.ts`, `ui.ts`, `server.ts` and
+`cli.ts`. `browser/` is the headless core, `react/` the default look (with `ui.css`), and
+`app-talk-client.ts` the server half. A few small files are shared with the harness's server and
+stay in `src/` (`release.ts` lists them). `build.ts` bundles it (ESM, readable, React left
+external), writes `.d.ts` files, `ui.css` and `build.json` (`name`, `version`, `sources`,
+`release`), and packs the tarball (`--out-dir <dir>` builds somewhere other than `out/`). The
+dashboard imports the same files, so there is never a second copy. Tests:
+`tests/talk-sdk-*.test.ts` and `tests/app-talk-client.test.ts` (the client against the real API
+handler; the built tarball in a fresh project with no harness on the path).

@@ -2,7 +2,7 @@
 
 Goal: the nightly dream also reads what happened since the last dream (chat threads, Telegram,
 mail, job reports, board changes) and keeps what is worth keeping, with a time marker so a missed
-night is caught up the next one. Design only; nothing here is built yet.
+night is caught up the next one. Slices 1 and 2 are built: the per-agent dream log, and `seeyourai dream <agent> --dry-run`. Slices 3 to 7 are not.
 
 All names are examples (`helperbot`, `demo-host`, `owner@example.com`).
 
@@ -85,7 +85,7 @@ Two halves, so the risky half can do nothing:
    memory in your own words, then run memory-consolidation." The agent already knows how to accept
    or decline.
 
-Because the harness does the reading, it works for an agent that is asleep (`docs/design/sleeping-agents.md`)
+Because the harness does the reading, it works for an agent that is asleep (`docs/USING.md#sleep-when-idle`)
 or whose session is down: the proposals wait and are folded at its next dream.
 
 **What it reads, per item:** who (owner, a person, a peer agent, a schedule), when, where, and the

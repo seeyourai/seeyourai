@@ -183,37 +183,12 @@ page said where they typed it: `android-app`, `phone-browser` or `computer`. It 
 channel with one set of threads; the label is a hint from the page (nothing checks it,
 so it never decides who may do what) and is left out when unknown. A message relayed by another app can also carry `source_app`, `source_place`, `source_conversation` and `source_label`, claimed by that app (see "Messages from another app" in USING.md).
 
-- It only types into the pane it is itself running in, and only when Claude Code's
-  empty input box is on screen: not into a dialog, a menu, someone's half-typed
-  draft, or a pane in copy mode. A busy session is fine with the `reply` tool alone:
-  Claude Code queues it. With `fallback` or `text` a message waits for its turn (next
-  section).
-- Oldest first, whichever thread it is in.
-- It presses Enter only while the box holds exactly what it pasted, looks again before
-  every Enter, and counts only an empty box as submitted. One injector types at a
-  time. Text a slow or killed try left in the box is recognised and submitted, not
-  pasted again (notes in `<SEEYOURAI_HOME>/providers/<name>/`, reset at each launch).
-- A paste that has not shown up yet may still come, so nothing else is pasted for 5
-  minutes (`BOT_PASTE_LATE_MS`); then it counts as lost and is pasted again. One that
-  shows up later still would leave two copies in the box.
-- The harness never clears the box. While it holds anything but the harness's own text
-  (a person's, or a paste Claude Code rewrote), nothing is typed: web messages wait and
-  say so in their thread after a minute, schedules are skipped and logged. Send or clear
-  that text, or restart the agent.
-- If the text left the box and nobody saw how, the agent's transcripts decide. If Enter
-  had been pressed and they don't have it, its thread is told that it may not have
-  arrived, and it is not typed again; an answer that comes after all is still posted. If
-  Enter had not been pressed, it is pasted again.
-- `<`, `>`, `&`, word-initial `@` and paths to images are escaped and control
-  characters dropped, so a message can't close the envelope, forge another, press
-  keys, or attach a file with `@path` or an image's path. It always starts with `<channel`, so it can't be a `/command` or a
-  `!` shell line.
-- A message counts as delivered only once submitted. Otherwise it is retried every
-  few seconds, and after a minute the thread says it has not arrived and why (the
-  full reason is in the MCP server's log). It also waits while Ollama does not answer;
-  one that fails after that is an API error in the session, which the thread hears of
-  only with `fallback` or `text`. At least once: a crash at the wrong moment can deliver one twice.
-
+- It types only into its own pane, and only when Claude Code's empty input box is on screen: not into a dialog, a menu, someone's half-typed draft, or a pane in copy mode. A busy session is fine with the `reply` tool alone (Claude Code queues it); with `fallback` or `text` a message waits for its turn (next section). Oldest first, whichever thread.
+- It presses Enter only while the box holds exactly what it pasted, and counts only an empty box as submitted. One injector types at a time. Text a slow or killed try left in the box is recognised and submitted, not pasted again. A paste that has not shown up yet may still come, so nothing else is pasted for 5 minutes (`BOT_PASTE_LATE_MS`); then it counts as lost and is pasted again.
+- The harness never clears the box. While it holds anything but the harness's own text, nothing is typed: web messages wait and say so in their thread after a minute, schedules are skipped and logged. Send or clear that text, or restart the agent.
+- If the text left the box and nobody saw how, the agent's transcripts decide: if Enter had been pressed and they don't have it, the thread is told it may not have arrived and it is not typed again; otherwise it is pasted again.
+- `<`, `>`, `&`, word-initial `@` and image paths are escaped and control characters dropped, so a message can't close the envelope, forge another, press keys, or attach a file. It always starts with `<channel`, so it can't be a `/command` or a `!` shell line.
+- A message counts as delivered only once submitted. Otherwise it is retried every few seconds, and after a minute the thread says it has not arrived and why (the full reason is in the MCP server's log). It also waits while Ollama does not answer. At least once: a crash at the wrong moment can deliver one twice.
 - Claude Code hands a longer paste to the model inside `<pasted_content id="…">`.
   **Any message of two or more lines, or longer than about 700 characters, arrives
   wrapped** like that.
@@ -225,42 +200,14 @@ is typed in backticks at the end of a line, since Claude Code would attach the p
 
 ### One message per turn
 
-Claude Code folds what is typed during a turn into one next turn, with one final
-text. With `fallback` and `text` that text is the answer, so the harness types a
-message only when the turn before it has ended and its answer is posted.
+Claude Code folds what is typed during a turn into one next turn, with one final text. With `fallback` and `text` that text is the answer, so the harness types a message only when the turn before it has ended and its answer is posted.
 
-- Hooks say when: `UserPromptSubmit` opens a turn, `Stop` and `StopFailure` close it
-  (`turn.json` in `<SEEYOURAI_HOME>/providers/<name>/`). The harness adds them to
-  the agent's own settings at launch, so a running agent gets this with its next restart.
-- An interrupted turn runs no hook. It counts as over when the screen has not changed
-  for 20 seconds and shows no running turn, or after 15 minutes without a sign of
-  life. Its message then gets a notice, once there is something else to type. So does
-  one the session died on, at the next launch.
-- A turn the screen shows running ("esc to interrupt", or the spinner's line) is not
-  ended by the clock while it shows a sign of life. Messages wait, and their threads are
-  told after 10 minutes. It ends by itself, and a restart always ends it. Esc does as
-  above, unless what is left on the screen still looks like a running turn and something
-  in it moves (a clock). A screen that has not moved at all for 15 minutes counts as no
-  running turn (the spinner's seconds move). One that moves counts as over after 30
-  minutes (`BOT_TURN_LOOKS_RUNNING_MS`) in which neither the session's transcript nor a
-  sub-agent's was written, while something waited to be typed all along (a machine that
-  slept starts the count again). Each turn ended so adds a line to
-  `<SEEYOURAI_HOME>/providers/<name>/turns.log`: when, how long it was watched, and how
-  long without a sign of life.
-- If such a guess is wrong, the turn may take in the next message. So the messages of a
-  turn that was only given up count as part of the next one until a hook says a turn
-  ended: its text is then posted nowhere, unless all are in one thread. That is kept over
-  a launch, for `--continue` and `--resume`: after a crash the first answer may be withheld.
-- A message that Claude Code has queued behind a turn stays open when that turn ends.
-- Only the agent's own session ends a turn. A `claude` the agent starts itself runs the same
-  hooks and is ignored by its transcript, except one that resumes the agent's conversation,
-  or whose whole prompt is a web message's envelope. A turn ended by Esc, after which
-  the agent goes on in a new session (`/clear`), ends at the first Stop of that session.
-- Waiting is not a fault: the thread hears of it only after 10 minutes.
-- A schedule that comes due during a turn waits too, and goes in at the first minute
-  that finds the agent idle (also after a restart). After an hour it is dropped, and logged.
-- What a person types at the terminal, and reports of background tasks, can still join
-  a message's turn. That message gets a notice instead of an answer.
+- Hooks say when: `UserPromptSubmit` opens a turn, `Stop` and `StopFailure` close it (`turn.json` in `<SEEYOURAI_HOME>/providers/<name>/`). The harness adds them to the agent's own settings at launch, so a running agent gets this with its next restart.
+- An interrupted turn runs no hook. It counts as over when the screen has not changed for 20 seconds and shows no running turn, or after 15 minutes without a sign of life; a turn the screen shows running ends by itself or on restart, and messages wait (their threads are told after 10 minutes). A screen that looks running but has not moved is treated the same as no running turn after 15 minutes, and one that moves with no transcript written for 30 minutes (`BOT_TURN_LOOKS_RUNNING_MS`) counts as over. Each turn ended so adds a line to `turns.log` in the same folder.
+- If such a guess is wrong, the turn may take in the next message: the messages of a turn that was only given up count as part of the next one until a hook says a turn ended, and its text is then posted nowhere unless all are in one thread. That is kept over a launch, so after a crash the first answer may be withheld.
+- Only the agent's own session ends a turn; a `claude` it starts itself is ignored. Waiting is not a fault: the thread hears of it only after 10 minutes.
+- A schedule that comes due during a turn waits too, and goes in at the first minute the agent is idle. After an hour it is dropped, and logged.
+- What a person types at the terminal, and reports of background tasks, can still join a message's turn. That message gets a notice instead of an answer.
 
 ## How it answers
 
@@ -278,33 +225,13 @@ next section says about the fallback.
 
 ## When the model forgets to reply
 
-Only the `reply` tool reaches the thread, and small models often just answer in
-their session. Unless `BOT_PROVIDER_REPLY_FALLBACK=0` (`tool`), a Stop hook in the agent's own
-`CLAUDE_CONFIG_DIR` (`settings.json`; the harness adds and removes it at launch)
-posts the turn's final text to the thread of the web message the turn left unanswered.
+Only the `reply` tool reaches the thread, and small models often just answer in their session. Unless `BOT_PROVIDER_REPLY_FALLBACK=0` (`tool`), a Stop hook in the agent's own `CLAUDE_CONFIG_DIR` (added and removed at launch) posts the turn's final text to the thread of the web message the turn left unanswered.
 
-- **Transcript text then reaches the web thread**, including whatever the model
-  wrote about files or tool output in its last message. Anyone who can open the
-  agent's threads can read it.
-- Only when every prompt of the turn was a web message and all of them, answered or not,
-  are in one thread. If the turn also took in something typed, a schedule, a background
-  task's report, or messages from two threads, each unanswered message gets a notice in
-  its thread instead: `[See Your AI] I couldn't match an answer to this. Please send it
-  again.` (A later answer to that message is not posted, only logged.) An API error gets one too, and with text replies so does an empty answer.
-  Reactions and subagents post nothing. All of it is logged.
-- A notice is an `out` line with `"unmatched": ["<message id>"]`, once per message. If
-  the hook fails, its turn's messages get one with `"unsure"` instead: an answer can
-  still follow. If even that cannot be written, the turn counts as interrupted, and they
-  get it then.
-- Answered means a successful `reply` into that message's own thread, after the
-  message arrived. One to another thread doesn't count, and stays where it went.
-- Once per message. Several messages in one turn share one post.
-- The thread comes from the envelope the harness typed, and the message must really
-  be in that thread's file. Message text can't name another thread.
-- The record is an ordinary `out` line plus `"fallback_for": ["<message id>"]`, cut
-  at 8000 characters. Posts and failures are in the agent's `.watchdog/harness.log`.
-- It needs Claude Code to run the hook: `disableAllHooks` stops the launch, and
-  flags in `BOT_CMD` that skip user settings turn it off unnoticed.
+- **Transcript text then reaches the web thread**, including whatever the model wrote about files or tool output in its last message. Anyone who can open the agent's threads can read it.
+- Only when every prompt of the turn was a web message, all in one thread. Otherwise (something typed, a schedule, a background report, two threads) each unanswered message gets a notice instead: `[See Your AI] I couldn't match an answer to this. Please send it again.` An API error gets one too, and with text replies so does an empty answer. Reactions and subagents post nothing. All of it is logged.
+- Answered means a successful `reply` into that message's own thread. Once per message; several messages in one turn share one post. The thread comes from the envelope the harness typed, so message text can't name another thread.
+- The record is an ordinary `out` line plus `"fallback_for": ["<message id>"]` (a notice has `"unmatched"`, or `"unsure"` if the hook failed), cut at 8000 characters. Failures are in `.watchdog/harness.log`.
+- It needs Claude Code to run the hook: `disableAllHooks` stops the launch, and flags in `BOT_CMD` that skip user settings turn it off unnoticed.
 
 ## Security
 

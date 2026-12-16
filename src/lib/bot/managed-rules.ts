@@ -3,7 +3,7 @@
 // Claude Code loads `.claude/rules/*.md` itself, so commands/bot-folder.ts writes one managed file
 // per rule there. Antigravity, Codex and Grok Build do not read that folder (Antigravity reads
 // AGENTS.md and GEMINI.md, Codex AGENTS.override.md / AGENTS.md, Grok AGENTS.md and CLAUDE.md:
-// docs/ANTIGRAVITY.md, docs/CODEX.md, docs/GROK.md; grok's own import of Claude rules is switched
+// docs/AGENT-TOOLS.md; grok's own import of Claude rules is switched
 // off, lib/harness/grok.ts COMPAT_ENV). They get the same texts as one marked block in AGENTS.md
 // (lib/harness/assemble-instructions.ts). A Claude Code agent never gets the block, so nothing loads twice.
 // The Telegram rule names Claude Code's reply tool, so it stays a Claude Code rule.

@@ -1,4 +1,4 @@
-// The People section of the Access page, and the pieces the approval cards share (design: agent-scoped-access.md, 3.3).
+// The People section of the Access page, and the pieces the approval cards share (docs/WHO-CAN-TALK.md#people).
 // A person is someone the owner lets talk with some agents and nothing else. Here: each person with their agents as
 // checkboxes, their devices, Rename and Remove. The server (owner only) decides; this draws what it answered.
 

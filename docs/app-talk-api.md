@@ -92,7 +92,7 @@ The token's agents only, never the whole fleet.
 agents can see which one is not ready.
 
 Sleep state comes from the record of an agent that sleeps when idle
-([design/sleeping-agents.md](design/sleeping-agents.md)),
+([Sleep when idle](USING.md#sleep-when-idle)),
 `<BOT_DIR>/.watchdog/idle-state.json` (`{"state": "awake"|"sleeping"|"asleep"|"waking", …}`).
 A missing, unreadable or unknown record means `awake` — agents that never sleep
 behave exactly as before.
@@ -190,7 +190,7 @@ length: at least 90 s for the decoder, up to 220 s for the longest clips. A clip
 is heard once, without the second pass that uses `context` for spelling.
 
 `?early=1`: the clip so far, at a pause that may not be the end (see
-`docs/live-talk.md`). Refused with `429` while anyone is being transcribed, given up
+[talk-sdk.md](talk-sdk.md#sooner-transcribe-at-the-pause)). Refused with `429` while anyone is being transcribed, given up
 with `429` as soon as an ordinary clip comes, and stopped when the request is
 aborted. It never delays anybody; on any error send the finished clip without it.
 **Only send it when `/health` lists `early-transcribe`**: an older host ignores the

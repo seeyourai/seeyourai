@@ -37,7 +37,7 @@ export interface PushSubscription {
   keys: { p256dh: string; auth: string }
   /** The session (lib/access/device-requests sessionHandle) that subscribed, so a notice can go to some devices and not others. */
   handle?: string
-  /** The person ("per_…") whose device subscribed, from the session's person record, never the body. Absent: the owner's (or an older) device. A person's subscription gets only that person's own messages (4.7 of docs/design/agent-scoped-access.md). */
+  /** The person ("per_…") whose device subscribed, from the session's person record, never the body. Absent: the owner's (or an older) device. A person's subscription gets only that person's own messages (docs/WHO-CAN-TALK.md#people). */
   personId?: string
 }
 

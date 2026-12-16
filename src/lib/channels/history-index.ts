@@ -1,4 +1,4 @@
-// A rebuildable index of chat threads (SYA-455, docs/design/history-at-scale.md 2.3, slice 7).
+// A rebuildable index of chat threads (docs/USING.md#the-history-index).
 //
 // The thread FILES stay the truth. This is a small SQLite database, <home>/index/history.db, that
 // remembers where each message line starts and which lines change a message (reactions, edits,

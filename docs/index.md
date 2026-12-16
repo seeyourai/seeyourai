@@ -34,38 +34,47 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 - [Using seeyourai](USING.md): settings, several agents, the Talk tab
 - [Schedules](SCHEDULES.md): prompts that run on a cron line
 - [Your brain: what goes where](BRAIN.md): every folder and file in a brain, who writes it, what is committed
+- [Sync](SYNC.md): the brain is a git repo, committed and pushed as it changes
 - [Dreaming](DREAMING.md): the nightly pass that tidies each agent's memory
 - [The Maintainer](MAINTAINER.md): the built-in agent that looks after its computer, and changes settings when you say yes
-- [Sync](SYNC.md): the brain is a git repo, committed and pushed as it changes
-- [How work flows](HOW-WORK-FLOWS.md): one primary for your agents, workers for the heavy work, jobs and sub-agents, in pictures
-- [Workers](WORKERS.md): another of your computers runs one-off jobs for this one (experimental)
+- [Agent browser](BROWSER.md): watch what an agent's browser is doing, live in the dashboard
+
+## Agent tools
+
 - [Ollama](OLLAMA.md): run an agent on a local model instead of your Claude plan (experimental)
-- [Antigravity](ANTIGRAVITY.md): run an agent on Google's Antigravity CLI instead of Claude Code (experimental)
-- [Grok Build](GROK.md): run an agent on xAI's grok CLI instead of Claude Code (experimental)
-- [Codex](CODEX.md): run an agent on OpenAI's Codex CLI instead of Claude Code (experimental)
+- [Codex, Grok Build and Antigravity](AGENT-TOOLS.md): run an agent on another company's coding CLI instead of Claude Code (experimental)
+
+## Workers and jobs
+
+- [How work flows](HOW-WORK-FLOWS.md): one primary for your agents, workers for the heavy work, jobs and clones, in pictures
+- [Workers](WORKERS.md): another of your computers runs one-off jobs for this one (experimental)
+- [Instances you can talk to](WORKERS-INSTANCES.md): a second running copy of an agent, on this computer or a worker
+- [The agent package](WORKERS-AGENT-PACKAGE.md): what an agent sends with a job
+- [Work the queue](WORKERS-QUEUE.md): leave ready cards to be worked overnight
 
 ## Channels
 
 - [Telegram](TELEGRAM.md): setting up an agent on Telegram, and the platform's gotchas
 - [Agent Mail](MAIL.md): write to any agent, and agents write to each other
+- [Buzz](BUZZ.md): talk to your agents from the Buzz chat app
 
 ## Talk & apps
 
 - [App talk API](app-talk-api.md): let your own app talk to an agent
-- [Talk SDK](talk-sdk.md): hold to talk, live talk and typing, from an app
-- [Live talk primitives](live-talk.md): the hands-free loop under the talk SDK
+- [Talk SDK](talk-sdk.md): hold to talk, live talk and typing from an app, and the Android call bridge
 - [Talk journal](talk-journal.md): short notes of finished web chats, for agents that clear their context
 - [Canvas](CANVAS.md): a pane beside the chat that the agent fills, and whose taps come back to it
 
 ## Security & privacy
 
 - [Security](SECURITY.md): what an agent and the dashboard can do, and how to tighten it
+- [Who can talk to an agent](WHO-CAN-TALK.md): who can message an agent on each channel, and People: someone who talks with only some agents
 - [Privacy](PRIVACY.md): keeping your brain private
 - [Device approval](device-approval.md): ask the owner for access instead of typing the password
-- [Registry check-in](registry-checkin.md): the optional, outbound-only summary sent to a registry (off by default)
 
 ## Reference
 
 - [Channel status](status-api.md): is each channel actually connected right now
 - [links.json](LINKS.md): what an agent is serving
+- [Registry check-in](registry-checkin.md): the optional, outbound-only summary sent to a registry (off by default)
 - [Every agent setting](https://github.com/seeyourai/seeyourai/blob/main/examples/config/bot.env.example) (`examples/config/bot.env.example`)

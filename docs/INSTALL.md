@@ -133,43 +133,16 @@ with a dashboard already running, `--with-daemon` asks you to end it first):
 | Restart | its page | `seeyourai agent restart mybot` |
 | Remove | its page | `seeyourai agent remove mybot --stop` |
 
-Both run the same code, with the same checks. An agent made this way has Agent Mail and
-Talk set up. Success means its session is up and its channels are connected; otherwise
-you are told what it is stuck on. Creating that fails leaves nothing behind; an agent that
-was made but does not come up stays, and `new` exits 2. If Claude is not signed in on
-this machine, a Claude agent is still made but not started (the button says *Create (start
-after you sign in)*; `new` says so and exits 2): sign in with `claude auth login`, or *Log
-in with Claude* on the setup page, then `seeyourai agent start mybot`. A new agent's instructions go in
-`AGENTS.md`; an `AGENTS.md` or `CLAUDE.md` already in the folder is never changed.
-Without a terminal `new` asks nothing: give it everything, with `--yes` for "it runs
-as you, in auto mode".
+Both run the same code, with the same checks. An agent made this way has Agent Mail and Talk set up. Success means its session is up and its channels are connected; otherwise you are told what it is stuck on (an agent that was made but does not come up stays, and `new` exits 2; one that fails to create leaves nothing behind). If Claude is not signed in on this machine, a Claude agent is still made but not started (`new` says so and exits 2): sign in with `claude auth login`, or *Log in with Claude* on the setup page, then `seeyourai agent start mybot`. A new agent's instructions go in `AGENTS.md`; an `AGENTS.md` or `CLAUDE.md` already in the folder is never changed. Without a terminal `new` asks nothing: give it everything, with `--yes` for "it runs as you, in auto mode". `seeyourai agent start --all` starts stopped agents declared on this computer one at a time, including agents with **Start at login** off, reports each result, and exits 1 if any start fails.
 
-`seeyourai agent start --all` starts stopped agents declared on this computer one at a
-time, including agents with **Start at login** off. It skips running agents, reports each
-agent's result, and exits with status 1 if any start fails.
+> **Over SSH on macOS:** macOS keeps the login keychain locked in an SSH session, so Claude Code there looks logged out, and an agent started from that session may come up signed out. `doctor` then asks your dashboard, or says it can't tell; `start` and `new` have the dashboard start the agent (or its service) instead.
 
-> **Over SSH on macOS:** macOS keeps the login keychain locked in an SSH session, so
-> Claude Code there looks logged out, and an agent started from that session may come up
-> signed out. `doctor` then asks your dashboard, or says it can't tell; `start` and `new`
-> have the dashboard start the agent (or its service) instead.
+Agents find programs on the PATH their watchdog gives them, which is not your shell's: `doctor` checks that one, and `EXTRA_PATH` in an agent's declaration adds to it.
 
-Agents find programs on the PATH their watchdog gives them, which is not your shell's:
-`doctor` checks that one, and `EXTRA_PATH` in an agent's declaration adds to it.
+**Setup** keeps no state of its own: each step is done when the machine says so (`claude auth status`, the models Ollama has, the agents declared). Without a terminal `seeyourai setup` prints what is missing and exits 1.
 
-**Setup** keeps no state of its own: each step is done when the machine says so (`claude
-auth status`, the models Ollama has, the agents declared), so a refresh or another day goes
-on from there. Without a terminal `seeyourai setup` prints what is missing and exits 1.
-
-- *Log in with Claude* runs `claude auth login` as you, in the dashboard's own session.
-  You open its link on any device and paste the code back. It ends by itself after 10
-  minutes. An API account works too; choose it on Claude's page. At a terminal the
-  command has your terminal to itself.
-- macOS keeps the sign-in in the login keychain. A dashboard started over SSH may not get
-  at it; setup says so. Start it at the machine, or as the service the installer sets up.
-- *Claude Code's first questions* (theme, notes, the bypass warning) are shown in its own
-  words, and a tap presses that key in the agent's terminal. Nothing is answered for you
-  and no file of Claude Code's is edited. A question the page can't read as a list says
-  to open the terminal; so does the terminal command, which waits while you do.
+- *Log in with Claude* runs `claude auth login` as you, in the dashboard's own session. You open its link on any device and paste the code back; it ends by itself after 10 minutes. An API account works too. A dashboard started over SSH on macOS may not get at the keychain; start it at the machine, or as the service the installer sets up.
+- *Claude Code's first questions* (theme, notes, the bypass warning) are shown in its own words, and a tap presses that key in the agent's terminal. Nothing is answered for you and no file of Claude Code's is edited. A question the page can't read as a list says to open the terminal; so does the terminal command, which waits while you do.
 - *Ollama* is described in [OLLAMA.md](OLLAMA.md).
 
 The rest of this section is the same by hand.
@@ -202,13 +175,9 @@ echo 'You are mybot. Keep answers short. Save durable facts to memory/.' > AGENT
 seeyourai agent add mybot --dir ~/bots/mybot  # writes ~/.seeyourai/bots/mybot.env
 ```
 
-`add` only declares the agent: it leaves the folder alone, so the agent has no channels
-until `mail setup` below (and Talk, below that). `seeyourai agent new mybot --dir ~/bots/mybot`
-does all of step 3 in one go, Talk included.
+`add` only declares the agent: it leaves the folder alone, so the agent has no channels until `mail setup` below (and Talk). `seeyourai agent new mybot --dir ~/bots/mybot` does all of step 3 in one go, Talk included.
 
-The launch command it writes includes `--remote-control` (drive the agent from the
-Claude app), which needs a Claude subscription login. **If you use an API key, take it
-out now:**
+The launch command it writes includes `--remote-control` (drive the agent from the Claude app), which needs a Claude subscription login. **If you use an API key, take it out now:**
 
 ```bash
 seeyourai agent config mybot set "BOT_CMD=claude --permission-mode auto"
@@ -221,13 +190,7 @@ seeyourai mail setup mybot             # lets the dashboard send it messages
 seeyourai agent run mybot                    # starts it and shows you its terminal
 ```
 
-`run` attaches you to the live session. **Ctrl-b then d** leaves it running; closing
-it with Ctrl-c or `/exit` ends that session and the watchdog starts another. Later,
-`seeyourai agent run mybot`, or just `mybot`, brings you back.
-
-On each start seeyourai writes hooks into the agent's `.claude/` folder, links its skills
-into `.claude/skills` (see [Skills](USING.md#skills)), and with `--remote-control` names
-the session after the agent and this computer.
+`run` attaches you to the live session. **Ctrl-b then d** leaves it running; closing it with Ctrl-c or `/exit` ends that session and the watchdog starts another. Later, `seeyourai agent run mybot`, or just `mybot`, brings you back. On each start seeyourai writes hooks into the agent's `.claude/` folder and links its skills into `.claude/skills` (see [Skills](USING.md#skills)).
 
 **4. If it looks stuck:**
 
@@ -313,25 +276,9 @@ on each machine you clone to.
 
 ## Keep it running
 
-A watchdog restarts an agent whose session ends. New agents get a service that starts them at login.
-To opt out, turn off **Start at login** when creating the agent or use `seeyourai agent new helperbot --no-service`.
-For an existing agent, use **Start at login** in Settings or `seeyourai agent service helperbot on`.
-You can also use the service templates described in
-[USING.md](USING.md#always-on-service).
+A watchdog restarts an agent whose session ends. New agents get a service that starts them at login; opt out with **Start at login** off when creating the agent or `seeyourai agent new helperbot --no-service`, and for an existing agent use **Start at login** in Settings or `seeyourai agent service helperbot on|off`. The service templates are described in [USING.md](USING.md#always-on-service). An Owner can change these in the dashboard: turning the agent switch on schedules it to start at the next login, turning it off removes the service and leaves the current session running; installing the dashboard service from Computers takes effect at the next login. On Linux these services need a working systemd user manager.
 
-An Owner can change these settings in the dashboard. Turning on the agent switch schedules it
-to start at the next login. Turning it off removes the service and leaves the agent's current session running.
-Installing the dashboard service from Computers takes effect at the next login. On Linux these
-services need a working systemd user manager.
-
-To stop an agent: `seeyourai agent stop mybot`, or Stop on its page. That unloads its service
-if it has one and ends its session, watchdog included. It stays stopped until it is
-started, the machine restarts (a service), or `restart --all`.
-To restart it: `seeyourai agent restart mybot`. To remove it: stop it, then
-`seeyourai agent remove mybot` (its folder stays). On Linux, units from before
-`KillMode=process` need one line: [LINUX.md](LINUX.md#service-always-on--systemd-user-unit).
-An agent service gets a short PATH from launchd or systemd; `doctor` says if one cannot
-find tmux there, which keeps its agent from starting.
+To stop an agent: `seeyourai agent stop mybot`, or Stop on its page. That unloads its service if it has one and ends its session, watchdog included; it stays stopped until it is started, the machine restarts (a service), or `restart --all`. To restart it: `seeyourai agent restart mybot`. To remove it: stop it, then `seeyourai agent remove mybot` (its folder stays). On Linux, units from before `KillMode=process` need one line: [LINUX.md](LINUX.md#service-always-on--systemd-user-unit). An agent service gets a short PATH from launchd or systemd; `doctor` says if one cannot find tmux there, which keeps its agent from starting.
 
 On a laptop: while it sleeps, its agents, schedules and dashboard don't run. On macOS,
 `caffeinate -s` keeps it awake while it is plugged in and that command runs.
@@ -384,9 +331,7 @@ update is available. Scripts can still pass `--yes`.
 
 ### A binary install
 
-In a binary install (the one-line install), `seeyourai update` installs another
-release's binary over this one. The latest release is the default; name one with
-`--version`:
+In a binary install (the one-line install), `seeyourai update` installs another release's binary over this one. The latest release is the default; name one with `--version`:
 
 ```bash
 seeyourai update --check                     # this version, the latest, and whether it is newer
@@ -395,112 +340,31 @@ seeyourai update --version v2026.12.1        # that release (2026.12.1 works too
 seeyourai update --check --version v2026.12.1   # does that release exist, and what would it be
 ```
 
-The latest is the newest release that is not a beta; a beta such as `v2026.12.2-beta.1` is
-installed only when named. An older release than the one you run is allowed (a rollback),
-and the output calls it a downgrade. The version you already run does
-nothing, unless `--force`. A release that does not exist is an error, and nothing is
-changed. This also applies when checking a named release.
+The latest is the newest release that is not a beta; a beta such as `v2026.12.2-beta.1` is installed only when named. An older release is allowed (a rollback; the output calls it a downgrade). The version you already run does nothing, unless `--force`. A release that does not exist is an error, and nothing is changed.
 
-It downloads the release's file for this machine and its `SHA256SUMS` beside the binary
-(the file's gzip copy when the release has one, unpacked in-process; an older release's binary
-itself), refuses it unless the checksums match (the copy's and the binary's), makes it runnable (on a Mac, signs it ad hoc if
-its signature does not hold, as the installer does), runs `<it> version` and refuses it
-unless it says the release's version, and only then renames it over the binary, in one
-step. Anything that fails before then leaves the old binary as it was. If the dashboard
-service runs this binary, it is restarted on the new one; if it does not answer as the
-new version, the old binary is put back and the dashboard restarted on that. Agents are
-not restarted: the output names the running ones, to restart each when it suits you.
-One update runs at a time: its locks are the home's and one beside the binary
-(`.seeyourai.update.lock`). Folders an older release wrote under `~/.seeyourai/runtime/`
-can be deleted once no agent runs it.
+It downloads the release's file for this machine and its `SHA256SUMS`, refuses it unless the checksums match, makes it runnable (on a Mac, signs it ad hoc if its signature does not hold), runs `<it> version` and refuses it unless it says the release's version, and only then renames it over the binary, in one step. Anything that fails before then leaves the old binary as it was. If the dashboard service runs this binary, it is restarted on the new one; if it does not answer as the new version, the old binary is put back. Agents are not restarted. One update runs at a time (locks in the home and beside the binary, `.seeyourai.update.lock`).
 
-Release lookups start anonymously on GitHub (`api.github.com`). On HTTP 403, 404 or
-429, the lookup is retried if a token is available from `GH_TOKEN`, `GITHUB_TOKEN` or
-a signed-in `gh`. The token is sent only to GitHub's API. A dashboard started as a service does not have
-your shell's `GH_TOKEN`, so there only a signed-in `gh` counts. `SEEYOURAI_RELEASE_URL`
-points `update` at a folder of one release's files instead, as it does the installer;
-such a folder says its version only through its binary, so `--check` downloads it to a
-temporary directory to tell.
+Release lookups start anonymously on GitHub (`api.github.com`); on HTTP 403, 404 or 429 the lookup is retried with a token from `GH_TOKEN`, `GITHUB_TOKEN` or a signed-in `gh` (a dashboard started as a service has only a signed-in `gh`). The token is sent only to GitHub's API. `SEEYOURAI_RELEASE_URL` points `update` at a folder of one release's files instead, as it does the installer.
 
-Each run also fetches the Android app of the release it installed (or found already
-installed), `seeyourai-android.apk`, from the same place, checks it against the same
-`SHA256SUMS`, and puts it on offer in `~/.seeyourai/android/` (the APK and its
-`latest.json`, switched in one rename; the previous APK is removed after). It never
-replaces a build on offer with a higher versionCode (a newer release, or one you published
-yourself), except after a deliberate downgrade. A release without the app, or any trouble
-fetching it, is one `app:` line and changes nothing else: the update's result is the
-binary's. `seeyourai update --app` does only that, for the release installed now (`--force`:
-even over a newer build). A checkout fetches no app: build it yourself.
+Each run also fetches the Android app of the release it installed, `seeyourai-android.apk`, checks it against the same `SHA256SUMS`, and puts it on offer in `~/.seeyourai/android/` (it never replaces a build on offer with a higher versionCode, except after a deliberate downgrade). A release without the app, or any trouble fetching it, is one `app:` line and changes nothing else. `seeyourai update --app` does only that (`--force`: even over a newer build). A checkout fetches no app: build it yourself.
 
-Or press **Update** under This harness on the dashboard's Computers page: in a binary
-install it shows this version and the latest release (asked at most every 10 minutes, or
-with **Check now**), and runs the same update for the release it showed.
+Or press **Update** under This harness on the dashboard's Computers page: it shows this version and the latest release (asked at most every 10 minutes, or with **Check now**), and runs the same update for the release it showed.
 
 ### A checkout
 
-Or press **Update** under This harness on the dashboard's Computers page: in a checkout it
-runs the same command for the commit the page showed (if the remote moved meanwhile, it refuses and
-asks you to look again), and waits for the dashboard to come back.
+Or press **Update** under This harness on the dashboard's Computers page: it runs the same command for the commit the page showed (if the remote moved meanwhile, it refuses and asks you to look again), and waits for the dashboard to come back.
 
-`update` follows the branch the checkout is on (normally `main`). With `--check` it
-compares the current and remote commits without fetching into the checkout. An update refuses, and
-changes nothing, when there are uncommitted changes to tracked files, commits the remote
-does not have, or a file (untracked, ignored, or marked skip-worktree) where the update
-would write one. One update runs at a time, from the command line or the dashboard. While
-applying the update it holds a lock for the harness home
-(`~/.seeyourai/.watchdog/update.lock`) and one for the checkout (`.git/seeyourai-update.lock`,
-for two homes on one checkout). A refusal names the lock file. A lock whose process has
-ended, or whose pid now belongs to another process (after a reboot: its start time is
-compared), counts as stale and is cleared by the next run. A run refreshes its lock at each
-step; only when its process's start time cannot be read does a lock not refreshed for 30
-minutes count as stale. A lock held by a live run is never taken from it, however long it
-runs. The refusal names the pid that holds it. If that run is hung: a SIGTERM only stops it
-between steps, so end it with `kill -9 <pid>`, then run the `restore` command its record
-holds (the refusal prints it when the record has one; otherwise the next `update` does).
+`update` follows the branch the checkout is on (normally `main`). With `--check` it compares the current and remote commits without fetching into the checkout. An update refuses, and changes nothing, when there are uncommitted changes to tracked files, commits the remote does not have, or a file where the update would write one. One update runs at a time: it holds a lock for the harness home (`~/.seeyourai/.watchdog/update.lock`) and one for the checkout (`.git/seeyourai-update.lock`), a refusal names the lock file and the pid that holds it, and a lock whose process has ended (or whose pid now belongs to another process, after a reboot) is stale and cleared by the next run; a live run's lock is never taken. If a live run is hung, SIGTERM only stops it between steps: end it with `kill -9 <pid>`, then run the `restore` command its record holds (the refusal prints it).
 
 In order:
 
-1. The new commit is checked out into a **temporary worktree**, never this checkout:
-   `bun install --frozen-lockfile` there if `package.json` or `bun.lock` changed, then
-   the checks: the new CLI starts and the dashboard page builds. If they fail, nothing
-   was changed (exit 1).
-2. Only then is this checkout fast-forwarded, and `bun install --frozen-lockfile` run in
-   it if the dependencies changed. **This is the window to know about:** cron's tick,
-   an agent relaunch, and the agents' channel servers start from this checkout, so from the
-   fast-forward on they get the new code, before the dashboard has proved it. It lasts the fast-forward, that install (fast: the packages are in bun's
-   cache from step 1), and the restart below — seconds, not the minute the checks take.
-3. The dashboard is restarted if it is this home's service **and runs this checkout**.
-   `update` reads the service file (the plist's ProgramArguments, the unit's ExecStart and
-   WorkingDirectory, through a symlinked launcher such as `~/.seeyourai/bin/seeyourai`):
-   run from a worktree or a second checkout, it updates that one and does not restart the
-   service, and says so. It then waits up to 30 seconds (`SEEYOURAI_UPDATE_HEALTH_SECONDS`
-   in the environment, 5 to 600) for the dashboard to answer with this home's proof, from a
-   **new process, on the new commit**. A dashboard that is slow to start (a cold disk, a
-   busy machine) can miss that window: the update is then rolled back, safely, and can be
-   run again with a longer one.
+1. The new commit is checked out into a **temporary worktree**, never this checkout: `bun install --frozen-lockfile` there if `package.json` or `bun.lock` changed, then the checks: the new CLI starts and the dashboard page builds. If they fail, nothing was changed (exit 1).
+2. Only then is this checkout fast-forwarded, and `bun install --frozen-lockfile` run in it if the dependencies changed. **This is the window to know about:** cron's tick, an agent relaunch, and the agents' channel servers start from this checkout, so from the fast-forward on they get the new code, before the dashboard has proved it. It lasts seconds.
+3. The dashboard is restarted if it is this home's service **and runs this checkout** (`update` reads the service file; run from a worktree or a second checkout, it updates that one and says it does not restart the service). It then waits up to 30 seconds (`SEEYOURAI_UPDATE_HEALTH_SECONDS`, 5 to 600) for the dashboard to answer with this home's proof, from a **new process, on the new commit**. A slow dashboard can miss that window: the update is then rolled back, safely, and can be run again with a longer one.
 
-If step 2 or 3 fails it puts the old commit back with `git reset --keep` (or `git
-checkout`), never `--hard`: an edit made to a tracked file meanwhile is kept, or the
-rollback stops and says the checkout was not restored, with the command that restores it.
-Then it reinstalls the old dependencies if they had changed and restarts the dashboard on
-the old code. Exit 2 = rolled back; exit 3 = not fully, and the output says whether the
-checkout was restored.
+If step 2 or 3 fails it puts the old commit back with `git reset --keep` (never `--hard`: an edit made to a tracked file meanwhile is kept, or the rollback stops and says the checkout was not restored, with the command that restores it), reinstalls the old dependencies if they had changed, and restarts the dashboard on the old code. Exit 2 = rolled back; exit 3 = not fully. Stopping it (Ctrl-C, `launchctl bootout`, `systemctl stop`) does the same; only `kill -9` cannot, and the next `update` and the dashboard then say the run was ended part way, with the command that puts the checkout back.
 
-Stopping it (Ctrl-C, `launchctl bootout`, `systemctl stop`) does the same: before step 2
-nothing is changed; after it, the step under way finishes and the old code is put back the
-same way, before it exits. Only a process killed outright (`kill -9`) cannot do that; the
-next `update` and the dashboard then say the run was ended part way, with the command that
-puts the checkout back.
-
-`--latest` (the newest `vYYYY.M.N` tag; betas only by name) or a tag (`<ref>`, or `--version v2026.12.1` / `2026.12.1`, as in a binary install) goes to a release instead: checked out detached (only the branch's own
-upstream moves the branch), and refused if it is older than what is checked out unless
-`--force`. Each run is a line in `~/.seeyourai/.watchdog/update.log`; the last run's
-output is `update-run.log` beside it.
-
-Agents are never restarted: a running process keeps the code it started with, so each
-agent picks up the update on its next restart. A dashboard that is not a service is
-restarted by ending it (`lsof -ti tcp:4300 -sTCP:LISTEN` prints its process id); the
-next command starts a new one.
+`--latest` (the newest `vYYYY.M.N` tag; betas only by name) or a tag (`--version v2026.12.1`) goes to a release instead: checked out detached, and refused if older than what is checked out unless `--force`. Each run is a line in `~/.seeyourai/.watchdog/update.log`; the last run's output is `update-run.log` beside it. Agents are never restarted: each picks up the update on its next restart. A dashboard that is not a service is restarted by ending it (`lsof -ti tcp:4300 -sTCP:LISTEN` prints its process id); the next command starts a new one.
 
 ## Uninstall
 
@@ -513,48 +377,13 @@ seeyourai uninstall --purge      # also removes ~/.seeyourai: settings, tokens, 
 
 It removes what the installer and `seeyourai install-cron` put down, in this order:
 
-1. **The tick**, so nothing starts again: its LaunchAgent on macOS, or its block in your
-   crontab on Linux. Only the lines between the two `SEEYOURAI TICK` markers go; every other
-   line of your crontab stays exactly as it was.
-2. **Every agent**, stopped one at a time as `seeyourai agent stop` stops it, and an agent's own
-   login service put away if installed.
-3. **The dashboard**: its LaunchAgent or systemd `--user` unit (stopped first), or the
-   dashboard running in the background where there is no service manager.
-4. **The `seeyourai` command** and the `<agent>` shortcuts next to it, the two lines the
-   installer added to your shell's startup file, and `~/.seeyourai/runtime`, the files the
-   binary writes out. A command in a seeyourai checkout stays, and so does the checkout.
+1. **The tick**, so nothing starts again: its LaunchAgent on macOS, or its block in your crontab on Linux (only the lines between the two `SEEYOURAI TICK` markers; every other line stays).
+2. **Every agent**, stopped one at a time as `seeyourai agent stop` stops it, and an agent's own login service put away if installed.
+3. **The dashboard**: its LaunchAgent or systemd `--user` unit (stopped first), or the dashboard running in the background.
+4. **The `seeyourai` command** and the `<agent>` shortcuts next to it, the two lines the installer added to your shell's startup file, and `~/.seeyourai/runtime`. A command in a seeyourai checkout stays, and so does the checkout.
 
-It keeps:
+It keeps **your agents' folders**, with their memory, always, `--purge` too (they may be your git repos; an agent declared without a `BOT_DIR` lives in `~/.seeyourai/checkouts/<agent>`, which stays too; push a repo first if you want to keep it). It keeps **`~/.seeyourai`**: settings, agent declarations, tokens and other secrets, mail and chat history; `--purge` removes these (a plain uninstall removes the `seeyourai` command too, so afterwards delete the folder yourself). And three folders in `~/.seeyourai` stay even with `--purge`, because they belong to agents that may no longer be declared: `checkouts/`, `provisioned/` (an app's users, and `provisioned/.removed/`) and `providers/` (Ollama agents' Claude Code sessions); delete one yourself with `rm -rf`.
 
-- **Your agents' folders**, with their memory, always, `--purge` too: they may be your git
-  repos. An agent declared without a `BOT_DIR` lives in `~/.seeyourai/checkouts/<agent>`; that
-  folder stays with `--purge` as well. Delete an agent's folder yourself when you no longer want
-  it. Push it first if it is a repo you want to keep.
-- **`~/.seeyourai`**: settings, agent declarations, Telegram tokens and other secrets, mail and
-  chat history. `--purge` removes these. Decide before you run it: a plain uninstall removes
-  the `seeyourai` command too, so afterwards delete the folder yourself.
-- **Three folders in `~/.seeyourai`, with `--purge` too**, kept whole, because what is in
-  them belongs to agents that may no longer be declared: `checkouts/` (agents' folders; `agent
-  remove` keeps a removed agent's), `provisioned/` (an app's users, and `provisioned/.removed/`,
-  where `provision remove` puts a removed one) and `providers/` (Ollama agents' Claude Code
-  sessions). The list says where each is; delete one yourself with `rm -rf` when you no
-  longer want it. A declared agent's folder elsewhere in `~/.seeyourai` stays too.
+It lists everything before it does anything, removes only those exact paths, and removes a link as a link. A service file or crontab block that belongs to another `SEEYOURAI_HOME`, or a startup-file line that is not exactly as the installer wrote it, is left alone and named. If a step fails (an agent that would not stop), the steps that would remove seeyourai itself are skipped, so `seeyourai uninstall` is still there to run again. The exit code is 1 if anything failed or could not be checked. With `SEEYOURAI_HOME` set, it uninstalls that home; a command installed with `--bindir` is found through the dashboard service, the tick or `SEEYOURAI_BINDIR`.
 
-It lists everything before it does anything, removes only those exact paths, and removes a
-link as a link: nothing it points to is touched. A service file or crontab block that belongs
-to another `SEEYOURAI_HOME`, or a startup-file line that is not exactly as the installer wrote
-it, is left alone and named. At the end it prints what was removed and what failed. If a step
-fails, for example an agent that would not stop, the steps that would remove seeyourai itself
-(the command, the shortcuts, the PATH line, the runtime and, with `--purge`, `~/.seeyourai`)
-are skipped, so `seeyourai uninstall` is still there to run again. The exit code is 1 if
-anything failed or could not be checked, for example a crontab it could not read. Run it
-again after fixing the problem.
-
-With `SEEYOURAI_HOME` set, it uninstalls that home. A command installed with `--bindir` is
-found through the dashboard service, the tick or `SEEYOURAI_BINDIR`.
-
-What it does not remove: an agent folder you made yourself has `.watchdog/`,
-`.claude/settings.local.json`, `.claude/.gitignore`, links under `.claude/skills/` (in a
-newer agent, `.agents/skills/` and the `.claude/skills` link to it), and `mail` and `web`
-entries in `.mcp.json`, all made by seeyourai. Service logs are `/tmp/seeyourai.*.log`.
-Tools you installed for seeyourai (bun, tmux, Claude Code, whisper-cpp) stay.
+What it does not remove: in an agent folder you made yourself, `.watchdog/`, `.claude/settings.local.json`, `.claude/.gitignore`, links under `.claude/skills/` (`.agents/skills/` in a newer agent) and the `mail` and `web` entries in `.mcp.json`, all made by seeyourai. Service logs are `/tmp/seeyourai.*.log`. Tools you installed for seeyourai (bun, tmux, Claude Code, whisper-cpp) stay.

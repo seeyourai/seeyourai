@@ -1,4 +1,4 @@
-// A bot on Grok Build beside a Claude Code one (docs/GROK.md). On demo-host: helperbot runs
+// A bot on Grok Build beside a Claude Code one (docs/AGENT-TOOLS.md#grok-build). On demo-host: helperbot runs
 // Claude Code, scoutbot runs grok and is on a turn, which its hooks wrote to
 // .watchdog/grok-state.json with the model grok named.
 

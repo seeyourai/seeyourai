@@ -1,5 +1,5 @@
 // What cards cost in LLM use, by kind of task and by agent, with the outliers under them (GET /api/board/usage;
-// design: docs/design/usage-per-card.md, section 6). Every figure is equivalent API cost at list prices.
+// design: docs/USING.md#usage-per-card). Every figure is equivalent API cost at list prices.
 
 import { Card, CardContent } from '@/components/ui/card'
 import type { CardUsageGroup, CardUsageReport, JobUsageReport, JobUsageRow, JobUsageTotals, PlanMeterAccount } from '../api.ts'

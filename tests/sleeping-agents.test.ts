@@ -1,4 +1,4 @@
-// Sleeping agents (docs/design/sleeping-agents.md): temp folders and fakes only, no tmux, no real clock.
+// Sleeping agents (docs/USING.md#sleep-when-idle): temp folders and fakes only, no tmux, no real clock.
 
 import { describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'

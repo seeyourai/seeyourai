@@ -1,5 +1,5 @@
 // WHO a message is from, as a person: person_id, person and role come from the session's person record on the SERVER
-// (lib/channels/sender-request), never from the page or another computer's header (SYA-749, docs/design/agent-scoped-access.md section 5).
+// (lib/channels/sender-request), never from the page or another computer's header (docs/WHO-CAN-TALK.md#people).
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'

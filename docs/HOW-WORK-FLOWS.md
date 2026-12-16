@@ -1,4 +1,4 @@
-# How work flows: agents, workers, jobs and sub-agents
+# How work flows: agents, workers, jobs and clones
 
 *Workers and jobs are experimental. This page is the idea; [Workers](WORKERS.md) is the reference: how to enrol one,
 every flag, every limit.*
@@ -25,10 +25,10 @@ flowchart TB
     agents -->|"start a job"| jobs
   end
   subgraph W1["Worker: demo-linux"]
-    r1["Runs one job at a time"]
+    r1["Runs jobs in its free slots"]
   end
   subgraph W2["Worker: demo-mac"]
-    r2["Runs one job at a time"]
+    r2["Runs jobs in its free slots"]
   end
   you <-->|"chat, Telegram, dashboard"| dash
   r1 -->|"dials out: any work for me?"| jobs
@@ -108,7 +108,7 @@ Two different things can go to a worker with a job. They answer different questi
   What the package does **not** carry: a running MCP server (they are listed by name, never started), its schedules, its channels, its board (only the one
   card), and any memory note not chosen for the job. Its skills are live for Claude Code jobs. A job with a repo gets the package too, outside the checkout.
 - **The repo checkout: what you work on.** With `--repo URL`, the worker checks out that code repository (your app,
-  not the brain) as a fresh `git worktree` for this job alone, from a clone it keeps for that URL.
+  not the brain) as its own clone for this job alone, made from a clone the worker keeps for that URL.
 
 <!-- diagram: what-travels -->
 ```mermaid
@@ -121,17 +121,13 @@ flowchart LR
   git[("Code repo<br/>github.com/org/app")]
   subgraph W["Worker: demo-linux"]
     ro["Read-only folder<br/>who you are"]
-    wt["Job folder: a fresh worktree<br/>what you work on"]
+    wt["Job folder: its own clone<br/>what you work on"]
   end
   pkg -->|"fetched by the worker, hash checked"| ro
   git -->|"--repo: fetched by the worker"| wt
 ```
 
 [Open as a picture](media/diagrams/what-travels.png)
-
-**Today a job carries one or the other, not both.** A job with `--repo` goes without an agent package, because the
-repo's own files would load as instructions too. So a job can be "a short-lived copy of helperbot" or "work in this
-repo", but not yet "helperbot, working in this repo". See [open questions](#open-questions) below.
 
 ## The life of a job
 
@@ -215,69 +211,19 @@ and send back their output.
 
 ### What a job can never do
 
-- **Write the brain.** The agent's brain is on the primary; a job only ever gets a read-only copy of part of it.
-  What it learns comes back as a proposal, and the agent decides.
-- **Move cards.** A job adds notes and links to its own card, nothing else. Moving a card is the agent's or yours.
-  (Run now and the queue move the card to In Progress when the job is made; that is your press, not the job.)
-- **Start jobs or manage workers.**
-- **Reach the agents' terminals.** Agents run in terminal sessions, and typing into one is acting as that agent, so
-  the folder where those sessions are reached is closed to a job.
-- **Read private folders** on the computer it runs on: the seeyourai home, the agents' folders, and the usual secret
-  places (`~/.ssh`, `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`). It sees only a short list of environment
-  variables: no agent tokens, no `GH_TOKEN`, no API keys.
+A job cannot write the brain (what it learns comes back as a proposal), move cards (it adds notes and links to its own card), start jobs, manage workers, reach the agents' terminals, read private folders or another job's folder, or change its checkout's git hooks. It sees only a short list of environment variables: no agent tokens, no `GH_TOKEN`, no API keys. These walls are Claude Code's sandbox and permission rules (Claude Code and Ollama jobs) and Grok Build's sandbox profile. **Codex and Antigravity jobs run with their tools' sandboxes off**: run them on a worker that holds nothing private, or don't run them. They are never given a repo. The full list: [What a job can and cannot do](WORKERS.md#what-a-job-can-and-cannot-do).
 
-- **Read another job's folder**, including one that starts after it, or another Claude Code session's temp files on
-  that computer.
-- **Change its checkout's git hooks** or the files that point git elsewhere; in a Claude Code or Ollama job, its git
-  settings (`.git/config`, `.gitmodules`) too.
+## Helpers, jobs and clones
 
-These walls are built from Claude Code's sandbox and permission rules (Claude Code and Ollama jobs) and Grok Build's
-sandbox profile (Grok jobs). **Codex and Antigravity jobs run with their tools' sandboxes off.** They still get the
-short environment and their own empty folder to start in, but nothing stops them reading or writing elsewhere on
-that worker as you. Run them on a worker that holds nothing private, or don't run them. They are never given a repo:
-a `--repo` job needs a sandboxed harness (Claude Code, Grok, Ollama or the Agent SDK runner), and one asked for Codex
-or Antigravity is refused.
+Three kinds of copy can work for an agent. They differ in where they run and how long they last.
 
-## Three different things called "sub-agent"
-
-"Sub-agent" gets used for three different things. They are not the same, and only the first two exist today.
-
-<!-- diagram: sub-agents -->
-```mermaid
-flowchart LR
-  subgraph A["1. In-session helpers: built"]
-    direction TB
-    a1["helperbot's session"] --> a2["helper"] & a3["helper"]
-    a4["Same process, same computer.<br/>Gone when the session ends."]
-  end
-  subgraph B["2. Jobs on workers: built"]
-    direction TB
-    b1["helperbot on the primary"] -->|"job + package"| b2["short-lived copy<br/>on demo-linux"]
-    b2 -.->|"ask, propose, done"| b1
-    b4["Another computer. Survives a restart<br/>of the agent. Ends when the job ends."]
-  end
-  subgraph C["3. Talk to a sub-agent: planned"]
-    direction TB
-    c1["You"] <-->|"chat"| c2["a job you can talk to"]
-    c2 -.->|"reports back"| c3["helperbot"]
-    c4["Not built yet."]
-  end
-  A ~~~ B ~~~ C
-```
-
-[Open as a picture](media/diagrams/sub-agents.png)
-
-1. **An agent's own helpers, in its session.** Claude Code (and other tools) can hand part of a task to helpers inside
-   the same session: Claude Code calls them sub-agents. They run in the agent's own process, on its computer, and die
-   with the session. seeyourai does not start or manage them; the dashboard only counts them. Use them for quick
-   parallel work inside one conversation. A Claude Code or Ollama job has no such helpers today.
-2. **Jobs on workers.** The durable, cross-computer kind, described on this page. The primary keeps the job's record,
-   a worker runs it, and it talks back only through its tools. If the agent's session restarts, the job carries on.
-3. **"Talk to a sub-agent"** (planned, not built): a job in a chat mode that you can talk to, which reports back to
-   its agent and ends. Today a job takes a brief and runs to the end; you cannot chat with it.
-
-**A true "clone"** (a second live copy of an agent, sharing one brain and writing to it) is **not built and not
-designed**. A job is not a clone: it gets a read-only snapshot and cannot write the brain.
+1. **Helpers in its session.** Claude Code (and other tools) can hand part of a task to helpers inside the same session;
+   Claude Code calls them sub-agents. They run in the agent's own process and end with the session. seeyourai does not
+   start them; the dashboard counts them. A Claude Code or Ollama job has none.
+2. **Jobs**, described on this page: a short-lived, read-only copy that does one piece of work, usually on a worker, and
+   talks back only through its tools. It carries on if the agent's session restarts.
+3. **Clones**: a second running session of the agent, started for one task, that you or the agent can talk to while it
+   works, on this computer or on a worker (`seeyourai instance start`). See [Instances you can talk to](WORKERS-INSTANCES.md).
 
 ## Trust
 
@@ -302,34 +248,7 @@ flowchart LR
 
 [Open as a picture](media/diagrams/trust.png)
 
-- **The worker dials out; the primary never reaches in.** Every call a worker makes goes to the primary's worker port,
-  over HTTPS pinned to the primary's own certificate, signed with the worker's own key, and only from the computer
-  that joined. Work, cancels and management commands all ride on the answers to the worker's own calls.
-- **Enrolling a worker is a grant of control.** The primary may then update the worker, restart its dashboard
-  service, and start or stop agents on it. It cannot run arbitrary commands there or copy files.
-- **Listing a computer for mail is a separate thing.** Adding another computer to the list (on the dashboard's
-  Sign-in & devices page, or `seeyourai auth hosts add demo-mac`) lets it send mail to the agents here and see which agents there
-  are (and, with chat allowed, use their chats). It does not make it a worker, and enrolling a worker does not list it
-  for mail.
-- **You grant trust, never an agent.** Adding a worker needs your signed-in session with full access; the server
-  refuses an agent, a limited device and the network alone. Listing a computer needs you too: on the Sign-in & devices page, an
-  Owner session with sign-in required and a sign-in in the last few minutes; at the terminal, `auth hosts add` asks
-  for your PIN or password and refuses inside an agent's session or without a real terminal. Run now, the queue, jobs
-  on this computer, and jobs billed to an API key are yours to start too.
-
-## Open questions
-
-Real gaps in what is built today, so the pattern above is clear about where it stops:
-
-- **Package or repo, not both.** A job cannot yet be "helperbot, working in this repo": a `--repo` job goes without
-  the agent package, and so without knowing whose job it is.
-- **How finished code gets back.** A job has no Git or GitHub credentials (no `GH_TOKEN`, no SSH agent), and its folder
-  is deleted when it ends. What comes back is its output, notes and links. How a worker's change becomes a branch or
-  a pull request is not settled.
-- **Codex and Antigravity jobs are unsandboxed**, so they take no `--repo`, and like Grok Build jobs they carry no agent
-  package and have no job tools, so they cannot `ask` or `propose`.
-- **Jobs at once per worker are the owner's setting** (Auto by memory, CPU and free disk, or a fixed number, up to 10). A
-  worker with a free slot starts a job at once; a job waits only when every slot is taken.
-- **No helpers inside a job.** A Claude Code or Ollama job has six tools and its job tools, so it cannot split its own
-  work across helpers the way an agent's session can.
-- **No chat with a running job** (the planned "talk to a sub-agent"), and no clone.
+- **The worker dials out; the primary never reaches in.** Every call a worker makes goes to the primary's worker port, over HTTPS pinned to the primary's own certificate, signed with the worker's own key, and only from the computer that joined. Work, cancels and management commands all ride on the answers to the worker's own calls.
+- **Enrolling a worker is a grant of control.** The primary may then update the worker, restart its dashboard service, and start or stop agents on it. It cannot run arbitrary commands there or copy files.
+- **Listing a computer for mail is a separate thing.** It lets that computer send mail to the agents here and see which agents there are (and, with chat allowed, use their chats), but does not make it a worker, and enrolling a worker does not list it for mail.
+- **You grant trust, never an agent.** Adding a worker or listing a computer needs your signed-in Owner session (at the terminal, `auth hosts add` asks for your PIN or password and refuses inside an agent's session). Run now, the queue, jobs on this computer, and jobs billed to an API key are yours to start too.

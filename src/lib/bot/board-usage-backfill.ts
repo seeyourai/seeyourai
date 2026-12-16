@@ -1,4 +1,4 @@
-// One-time backfill of the usage ledger (design: docs/design/usage-per-card.md, slice 6): the finished jobs
+// One-time backfill of the usage ledger (design: docs/USING.md#usage-per-card): the finished jobs
 // that came from a card, and the agents' own turns from their transcripts. Every line is keyed (`job:<id>`,
 // `turns:...`), so running it again adds nothing. A job counts whether or not its card is still open.
 

@@ -4,9 +4,9 @@ Three everyday examples of always-on agents with memory, on your own machines. E
 starts after [install](INSTALL.md) and **Set up this computer** on the dashboard. The agent
 names are examples; use your own.
 
-An agent made with `seeyourai agent new` gets its folder at `~/bots/<name>`, its instructions in
+An agent made with `seeyourai agent new` gets its folder in your brain (`~/.seeyourai/brain/agents/<its id>` unless you moved the brain; see [Your brain](BRAIN.md)), its instructions in
 `AGENTS.md` (written from `--purpose`), and Talk and Agent Mail set up. **New agent** on the
-dashboard does the same.
+dashboard does the same. These examples pass `--dir ~/agents/<name>` so the paths below are easy to type.
 
 ## 1. A morning briefing, on a schedule
 
@@ -17,11 +17,11 @@ is waiting when you open the dashboard on your phone.
 **Set it up:**
 
 ```bash
-seeyourai agent new briefbot --yes \
+seeyourai agent new briefbot --yes --dir ~/agents/briefbot \
   --purpose 'Each morning, write me a short briefing: the forecast for my town and any reminders I have given you. Under ten lines. Keep my town and my reminders in memory/.'
 
-mkdir -p ~/bots/briefbot/schedules
-cat > ~/bots/briefbot/schedules/morning-briefing.md <<'EOF'
+mkdir -p ~/agents/briefbot/schedules
+cat > ~/agents/briefbot/schedules/morning-briefing.md <<'EOF'
 ---
 name: morning-briefing
 cron: "30 7 * * 1-5"
@@ -80,16 +80,16 @@ second agent, which keeps your reading list and answers questions about it.
 **Set it up:**
 
 ```bash
-seeyourai agent new readerbot --yes \
+seeyourai agent new readerbot --yes --dir ~/agents/readerbot \
   --purpose 'Each evening, check the pages listed in sources.md for new posts. Mail anything new to notesbot with send_mail: a title, the link and two lines on why it matters.'
 
-seeyourai agent new notesbot --yes \
+seeyourai agent new notesbot --yes --dir ~/agents/notesbot \
   --purpose 'Keep my reading list in reading-list.md, newest first. When readerbot mails you new posts, add them, skipping ones already there. Answer my questions about the list in Talk.'
 
-printf '%s\n' 'https://example.com/blog' 'https://example.org/news' > ~/bots/readerbot/sources.md
+printf '%s\n' 'https://example.com/blog' 'https://example.org/news' > ~/agents/readerbot/sources.md
 
-mkdir -p ~/bots/readerbot/schedules
-cat > ~/bots/readerbot/schedules/evening-check.md <<'EOF'
+mkdir -p ~/agents/readerbot/schedules
+cat > ~/agents/readerbot/schedules/evening-check.md <<'EOF'
 ---
 name: evening-check
 cron: "0 18 * * *"
@@ -103,7 +103,7 @@ seeyourai schedule readerbot evening-check   # try it now
 
 **What you see:** the mail between the two agents, on the dashboard's Activity page (Messages) or with
 `seeyourai mail log --bot notesbot`, and the list growing in
-`~/bots/notesbot/reading-list.md`. Ask notesbot in Talk what came in this week.
+`~/agents/notesbot/reading-list.md`. Ask notesbot in Talk what came in this week.
 
 An agent reads mail as information, not orders: notesbot files readerbot's posts because
 its own `AGENTS.md` says to, not because the mail tells it to. Both agents use your plan

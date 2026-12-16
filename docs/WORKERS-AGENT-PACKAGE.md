@@ -98,17 +98,3 @@ Things the owner and the agent discussed are not yet a skill or a note, so the p
 ## `seeyourai job package [<agent>] --check`
 
 A local self-test the owner runs on a real setup. It builds the package for each declared agent (or the one named) exactly as a job gets it, prints what it carries (instructions, skills `n of m on disk`, memory `n of m reachable notes`, messages, state), and exits 1 with a `FAIL:` line when the instructions are missing, a skill on disk is not in the package, a memory note is on disk but not reachable from `MEMORY.md` or its topic indexes (or fewer are carried than reachable), threads with messages exist but none was carried, or the package cannot be built. Nothing is sent and no daemon is needed.
-
-## Design (not built): a read-only message stream for a worker job
-
-Status: designed only. It needs a new tool, a new route and a check of the job key across computers, which is not safe to add without a live worker to test against.
-
-A running job already talks to its primary through the job tool server (`ask`, `propose`, `note`, `done`), and the primary checks the job key and that the job is not finished. One more call fits there:
-
-`seeyourai job messages [--thread T] [--before ID] [--limit N]` (tool `messages` in `lib/jobs/job-tools.ts`, route on the job's own path in `job-files.ts`, answered by the owner's computer).
-
-- **Scope**: the job's own agent only (taken from the job record, never from the request), owner threads only. No other agent's threads, no thread with a member's message, no `private` thread unless it is the one the job was started from. Same filters as the snapshot, including secrets and attachment names.
-- **Auth**: the existing job key; refused once the job is final or cancel was requested.
-- **Limits**: at most 20 calls per job and 3 per minute, 50 messages per call, 64 KB per answer; pages by `--before <message id>`.
-- **Log**: every call is a line in the job's events (thread, count), so the owner sees what was read.
-- **Tests to add with it**: wrong key, finished job, another agent's thread, a member's thread, rate limit, paging.

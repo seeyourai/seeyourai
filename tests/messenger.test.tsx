@@ -2,7 +2,7 @@
 // address it asks the server for. Invented data only: the person Alex, the agents helperbot and gardenbot.
 //
 // The NETWORK AUDIT is the access-control check of the UI half: a member's session is refused every route not on the
-// member allowlist (docs/design/agent-scoped-access.md, section 4.2), so a reused component that quietly calls an
+// member allowlist (src/lib/access/member-policy.ts), so a reused component that quietly calls an
 // admin route would show up as a broken page. The allowlist below is written out from that table (member-policy.ts is
 // the server's copy of it) and every request the messenger makes must pass it.
 //

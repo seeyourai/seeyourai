@@ -26,7 +26,7 @@ export interface Io {
   stat(path: string): { ino: number; size: number } | null
   /** Bytes [start, end) of the file (fewer when it is shorter). */
   read(path: string, start: number, end: number): Buffer
-  /** File names in a folder; absent = no archives are looked for (docs/design/history-at-scale.md 2.2). */
+  /** File names in a folder; absent = no archives are looked for. */
   list?(dir: string): string[]
 }
 

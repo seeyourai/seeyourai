@@ -1,4 +1,4 @@
-// Where a slice of LLM work ran (design: docs/design/usage-per-card.md, "Where the work ran"). Pure: no files read.
+// Where a slice of LLM work ran (design: docs/USING.md#usage-per-card). Pure: no files read.
 //
 //   session  the agent's own session, on the computer it runs on
 //   clone    a clone's own turns (`i-` id), on the computer it runs on

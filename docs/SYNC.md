@@ -25,12 +25,7 @@ needs the tick (`seeyourai install-cron`; the one-line install sets it up).
 
 ## What the brain holds
 
-The brain is for what the agent *is*: its definition, instructions, memory and task boards.
-Everything it *produces or receives* stays out of git:
-
-- **In the brain:** the agent's definition and instructions, `memory/`, `schedules/`, the task board.
-- **In the seeyourai home, never in git:** chat threads, attachments, canvas, mail, Telegram state, logs.
-- **In the agent's data folder** (`$SEEYOURAI_DATA_DIR`): screenshots, videos, downloads, scratch and any other working file.
+The brain is the agent's definition, instructions, memory, schedules and task board; what lives where is in [The brain](BRAIN.md). Everything the agent *produces or receives* (chat threads, attachments, mail, logs, screenshots, downloads) stays out of git.
 
 The sync enforces this for **new** files. Before each commit it leaves out any new, untracked file
 that is an image or video or archive (`png jpg jpeg gif webp mp4 mov webm mkv heic zip tar tgz gz 7z`; not `pdf`, which can be a real note), is over

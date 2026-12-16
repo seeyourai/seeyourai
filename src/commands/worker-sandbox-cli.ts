@@ -1,4 +1,4 @@
-// `seeyourai worker sandbox install|uninstall` (docs/design/linux-worker-sandbox-apparmor.md, section 4).
+// `seeyourai worker sandbox install|uninstall` (docs/WORKERS.md#linux-ubuntus-user-namespace-restriction).
 // It prints the exact root script, and runs it with `sudo sh` only when the owner is at a terminal (so the password prompt can be
 // answered). Without a terminal it only prints the script and the command to run. It never runs sudo on its own.
 

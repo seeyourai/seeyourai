@@ -12,21 +12,31 @@
   pages:
     - { title: Using seeyourai, url: /USING.html }
     - { title: Schedules, url: /SCHEDULES.html }
+    - { title: "Your brain: what goes where", url: /BRAIN.html }
+    - { title: Sync, url: /SYNC.html }
     - { title: Dreaming, url: /DREAMING.html }
     - { title: The Maintainer, url: /MAINTAINER.html }
-    - { title: Sync, url: /SYNC.html }
+    - { title: Agent browser, url: /BROWSER.html }
+- title: Agent tools
+  pages:
+    - { title: Ollama, url: /OLLAMA.html }
+    - { title: "Codex, Grok Build and Antigravity", url: /AGENT-TOOLS.html }
+- title: Workers and jobs
+  pages:
     - { title: How work flows, url: /HOW-WORK-FLOWS.html }
     - { title: Workers, url: /WORKERS.html }
-    - { title: Ollama, url: /OLLAMA.html }
+    - { title: Instances you can talk to, url: /WORKERS-INSTANCES.html }
+    - { title: The agent package, url: /WORKERS-AGENT-PACKAGE.html }
+    - { title: Work the queue, url: /WORKERS-QUEUE.html }
 - title: Channels
   pages:
     - { title: Telegram, url: /TELEGRAM.html }
     - { title: Agent Mail, url: /MAIL.html }
+    - { title: Buzz, url: /BUZZ.html }
 - title: Talk & apps
   pages:
     - { title: App talk API, url: /app-talk-api.html }
     - { title: Talk SDK, url: /talk-sdk.html }
-    - { title: Live talk primitives, url: /live-talk.html }
     - { title: Talk journal, url: /talk-journal.html }
     - { title: Canvas, url: /CANVAS.html }
 - title: Security & privacy
@@ -35,8 +45,9 @@
     - { title: Who can talk to an agent, url: /WHO-CAN-TALK.html }
     - { title: Privacy, url: /PRIVACY.html }
     - { title: Device approval, url: /device-approval.html }
-    - { title: Registry check-in, url: /registry-checkin.html }
 - title: Reference
   pages:
     - { title: Channel status, url: /status-api.html }
     - { title: links.json, url: /LINKS.html }
+    - { title: Registry check-in, url: /registry-checkin.html }
+    - { title: Every agent setting, url: "https://github.com/seeyourai/seeyourai/blob/main/examples/config/bot.env.example" }

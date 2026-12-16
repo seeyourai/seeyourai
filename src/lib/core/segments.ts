@@ -1,4 +1,4 @@
-// Segments of an append-only history file (SYA-455, docs/design/history-at-scale.md 2.2).
+// Segments of an append-only history file.
 //
 // A file such as threads/main.jsonl may have finished months moved behind it:
 //

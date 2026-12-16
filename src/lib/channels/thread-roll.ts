@@ -1,4 +1,4 @@
-// Rolling a web chat thread into monthly archives (docs/design/history-at-scale.md 2.2).
+// Rolling a web chat thread into monthly archives.
 //
 // A thread's live file keeps its path. On the first append of a new month (UTC), the writer moves
 // the live file behind it, whole, as one archive, and the line goes into a fresh live file:

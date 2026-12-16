@@ -234,7 +234,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
   function readFile(b: Bot, file: string): boolean {
     const path = join(b.dir, file)
     const st = (() => { try { const x = statSync(path); return { size: x.size, ino: x.ino } } catch { return null } })()
-    // The newest archive, when it is the old live file renamed (same inode): the file rolled (docs/design/history-at-scale.md 2.2).
+    // The newest archive, when it is the old live file renamed (same inode): the file rolled.
     const was = b.inos.get(file)
     const rolledTo = (): string | null => {
       if (was === undefined || !b.offsets.has(file)) return null

@@ -1,4 +1,4 @@
-// Telegram for a SLEEPING agent. docs/design/sleeping-agents.md, docs/TELEGRAM.md.
+// Telegram for a SLEEPING agent. docs/USING.md#sleep-when-idle, docs/TELEGRAM.md.
 //
 // An agent on seeyourai's own Telegram channel (`server:telegram`) polls Telegram from inside its
 // session. While it sleeps there is no session, so the service (daemon) watches for it:

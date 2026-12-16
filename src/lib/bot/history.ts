@@ -417,8 +417,8 @@ const lineKey = (raw: string): string => {
  * it again changes nothing. Returns the threads that got lines on top of their own (a reader
  * that counts lines must treat those as read). The old folder is left as it was.
  *
- * A thread's finished months (<thread>.archive/*.jsonl and their .meta.json, docs/design/history-at-scale.md
- * 2.2) are copied as they are, by name, and never overwritten or merged: an archive does not change,
+ * A thread's finished months (<thread>.archive/*.jsonl and their .meta.json)
+ * are copied as they are, by name, and never overwritten or merged: an archive does not change,
  * so one the destination has already is the same one. Only the live file is merged line by line. An
  * archive that holds a line the secret scan would change is written scanned instead, without its meta
  * file (the meta describes the bytes of the original).

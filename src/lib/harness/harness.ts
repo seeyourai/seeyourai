@@ -1,8 +1,8 @@
 // Which agent tool a bot runs in its session, and the few things the rest of seeyourai has to ask
 // that tool about. Today every bot runs Claude Code; BOT_HARNESS=antigravity runs Google's
-// Antigravity CLI (`agy`) instead, which is experimental (docs/ANTIGRAVITY.md), BOT_HARNESS=grok
-// runs xAI's Grok Build (`grok`, docs/GROK.md), and BOT_HARNESS=codex runs OpenAI's Codex CLI
-// (`codex`, docs/CODEX.md), all experimental. BOT_HARNESS=claude-agent-sdk runs the Claude Agent
+// Antigravity CLI (`agy`) instead, which is experimental (docs/AGENT-TOOLS.md#antigravity), BOT_HARNESS=grok
+// runs xAI's Grok Build (`grok`, docs/AGENT-TOOLS.md#grok-build), and BOT_HARNESS=codex runs OpenAI's Codex CLI
+// (`codex`, docs/AGENT-TOOLS.md#codex), all experimental. BOT_HARNESS=claude-agent-sdk runs the Claude Agent
 // SDK with an Anthropic API key (lib/harness/sdk.ts, docs/design/agent-sdk-harness.md), also
 // experimental: its runner is fixed and BOT_CMD is never evaluated for it.
 //

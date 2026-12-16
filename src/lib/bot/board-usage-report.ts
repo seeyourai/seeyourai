@@ -1,4 +1,4 @@
-// Averages and outliers over the usage ledger (design: docs/design/usage-per-card.md, sections 4-5, slice 4).
+// Averages and outliers over the usage ledger (design: docs/USING.md#usage-per-card).
 // `buildReport` is pure: ledger lines in, the JSON shape of GET /api/board/usage and `board usage` out.
 // `gatherReport` reads the boards, brings each agent's turn slices up to date, and calls it.
 

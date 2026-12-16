@@ -1,4 +1,4 @@
-// A bot on the Antigravity CLI beside a Claude Code one (docs/ANTIGRAVITY.md). On demo-host:
+// A bot on the Antigravity CLI beside a Claude Code one (docs/AGENT-TOOLS.md#antigravity). On demo-host:
 // helperbot runs Claude Code, researchbot runs agy and is on a turn, which its hooks wrote to
 // .watchdog/agy-state.json with the model agy named. A stand-in agy lists models for its Settings.
 

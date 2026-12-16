@@ -1,4 +1,4 @@
-// Reading a web chat thread without reading all of it (SYA-455, docs/design/history-at-scale.md 2.1).
+// Reading a web chat thread without reading all of it.
 //
 // A thread file is append-only JSONL: messages, and later in the file the reaction / edit / delete
 // lines that change them. Reading "the newest 50" or "the page before this message" used to mean

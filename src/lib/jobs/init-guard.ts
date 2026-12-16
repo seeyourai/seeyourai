@@ -268,7 +268,7 @@ export function missingSandboxTool(which: (name: string) => string | null | unde
 
 /**
  * Why a job is refused when Ubuntu's AppArmor blocks Claude Code's nested user namespace and seeyourai's own bwrap copy
- * is not usable (docs/design/linux-worker-sandbox-apparmor.md, section 4). It stops before any model call; the job never
+ * is not usable (docs/WORKERS.md#linux-ubuntus-user-namespace-restriction). It stops before any model call; the job never
  * runs unsandboxed. The state is the one from detectJobSandbox.
  */
 export function sandboxExceptionRefusal(state: 'unsupported' | 'missing' | 'stale' | 'unsafe' | 'broken'): string {

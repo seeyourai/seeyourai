@@ -91,7 +91,7 @@ as an update.
   their hang-up button ends it, an incoming phone call can end it, the notification is a
   call notification on the lock screen, and it shows in the call log. Live keeps going with
   the screen off. The page and the app talk over `window.seeyourai` (capability `call` 4,
-  see [docs/live-talk.md](../../docs/live-talk.md)); the bridge is offered to the address you
+  see [docs/talk-sdk.md](../../docs/talk-sdk.md#the-android-app-call-bridge)); the bridge is offered to the address you
   connected to, and to no other page.
 - **Speaker and mute in a call.** A Speaker button next to Mute on the Talk page, and Mute and
   Speaker actions in the call notification beside Hang up (a call notification has room for

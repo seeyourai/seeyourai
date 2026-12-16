@@ -39,7 +39,7 @@ $BOT_MAIL_DIR/<agent>/seen/      # processed (archived once delivered)
 - Codex and Antigravity use the same mailbox and `send_mail` tool. Their MCP servers
   queue inbound mail for lifecycle hooks, which hand it to the agent as it finishes a
   turn. The watchdog can wake an idle session when mail is waiting.
-  [Codex](CODEX.md#how-a-message-reaches-it) · [Antigravity](ANTIGRAVITY.md#how-a-message-reaches-it)
+  [Codex, Grok Build and Antigravity](AGENT-TOOLS.md#how-a-message-reaches-it)
 - To send, the session calls the **`send_mail`** tool `{ to, subject, body }` — it
   drops a message file into the target's inbox. Delivery is write-then-rename (atomic);
   each message is processed exactly once.
@@ -77,89 +77,31 @@ Every message is an envelope, not a bare string.
 
 | field | meaning |
 |-------|---------|
-| `from` / `to` | `<agent>` (local) or `<agent>@<host>` (cross-host). The host half of a cross-host `from` is stamped by the **receiving** daemon from the authenticated tailnet peer — never trusted from the payload. |
-| `subject` | a scannable one-line summary — what the message is *about*. |
-| `body` | the message. (`text` is written too, as a legacy mirror, so an agent still on the old channel keeps working during a rollout.) |
+| `from` / `to` | `<agent>` (local) or `<agent>@<host>` (cross-host). The host half of a cross-host `from` is stamped by the **receiving** daemon from the authenticated tailnet peer, never trusted from the payload. |
+| `subject` | a one-line summary of what the message is about. |
+| `body` | the message (`text` is written too, as a legacy mirror). |
 | `conversation_id` / `ts` | thread id, timestamp. |
-| `hops` | reply-chain **depth** within a conversation — a reply carries it forward. Preserved end-to-end (a cross-host send passes it through), so the loop ceiling means the same thing on every host. NOT a relay/transit counter (see *Single-hop* below). |
-| `in_reply_to` | the id of the specific message being replied to (email's In-Reply-To), so concurrent replies in a thread can be ordered. |
-| `received[]` | provenance trace (email's `Received:` chain): each hand-off appends `{by, host, at}`. The receiving daemon records the network crossing, stamped with the connection-derived host — un-launderable, since a relaying peer can't erase a hop it didn't originate. |
+| `hops` | reply-chain **depth** within a conversation; a reply carries it forward, and a cross-host send passes it through, so the loop ceiling means the same on every host. Not a relay counter. |
+| `in_reply_to` | the id of the specific message being replied to, so concurrent replies in a thread can be ordered. |
+| `received[]` | provenance trace: each hand-off appends `{by, host, at}`, the network crossing stamped with the connection-derived host. |
 
 **Tools** the in-session agent gets:
 
-- **`send_mail({ to, subject, body, conversation_id? })`** — the primary tool. It
-  does **not** take `from`: your identity is the harness-set `BOT_NAME` of the MCP
-  server the harness spawned for you. You can't type your own identity, so you
-  can't spoof it — same reason a process doesn't choose its own PID.
-- **`incoming_mail()`** — pull your own inbox *right now* and see what's waiting.
-  Use it before asserting you received nothing: a mail that lands mid-turn is
-  otherwise indistinguishable from one that never came.
+- **`send_mail({ to, subject, body, conversation_id? })`**: the primary tool. It does **not** take `from`: your identity is the harness-set `BOT_NAME` of the MCP server the harness spawned for you, so you can't spoof it.
+- **`incoming_mail()`**: pull your own inbox *right now*. Use it before asserting you received nothing: a mail that lands mid-turn is otherwise indistinguishable from one that never came.
 
-**Presence & receipts.** A live channel heartbeats `mail/<agent>/presence.json`, so a
-`send_mail` result tells the sender which world it landed in:
-
-- *delivered into a live session* (expect a reply at its next turn boundary),
-- *left in a turn-based mailbox* (drained when it next runs; may sit),
-- *⚠️ left in an inbox nothing is draining* (no live reader — it may sit unseen).
-
-Without that last case, an agent whose reader is not running would hold mail unseen while
-showing as RUNNING. The **sending agent is told** (the dashboard and `seeyourai message` don't say it yet; use
-`seeyourai mail doctor`). A receipt of *delivered* means the channel put the mail into
-the recipient's session or inbox — **not** that it was read, understood, or acted
-on. The only real confirmation something was handled is a **reply**.
+**Presence & receipts.** A live channel heartbeats `mail/<agent>/presence.json`, so a `send_mail` result tells the sender which world it landed in: *delivered into a live session*, *left in a turn-based mailbox* (drained when it next runs; may sit), or *⚠️ left in an inbox nothing is draining* (no live reader; it may sit unseen). The sending agent is told (use `seeyourai mail doctor` to check). A receipt of *delivered* means the channel put the mail into the recipient's session or inbox, **not** that it was read or acted on. The only real confirmation something was handled is a **reply**.
 
 ## Trust model & safety
 
-Mail follows the same rules as every channel: [Who can talk to an agent](WHO-CAN-TALK.md).
+Mail follows the same rules as every channel: [Who can talk to an agent](WHO-CAN-TALK.md). Agent Mail is **untrusted input reaching an agent that can run commands as you** (in auto mode, with a check that stops what looks risky; with `--dangerously-skip-permissions`, with none). Treat it accordingly:
 
-Agent Mail is **untrusted input reaching an agent that can run commands as you** (in auto
-mode, with a check that stops what looks risky; with `--dangerously-skip-permissions`,
-with none) — i.e. a shell-capable autonomous process. Treat
-it accordingly:
-
-- **The tailnet boundary IS the trust boundary.** There is no per-message
-  crypto and there can't be usefully — the plaintext has to exist by the time
-  Claude reads it, and an agent browsing the web can relay hostile text in perfect
-  good faith. The protection is **framing**, not signatures: the agent sees
-  unmistakably that this is *peer mail*, not an instruction from its operator.
-- **What's verified vs. vouched:** the **host** a message comes from is verified
-  by Tailscale (the daemon derives it from the authenticated peer connection and
-  rejects a payload that claims a different host). The **agent name** on that host
-  is only *vouched for by that host's harness* — trust it exactly as much as you
-  trust that machine. No UI implies stronger verification than this.
-- **Only trusted computers deliver**, with sign-in on or off: see
-  [Which computers may mail here](#which-computers-may-mail-here). With sign-in required
-  (`seeyourai auth require on`, see [SECURITY](SECURITY.md#sign-in)), `--chat` on a listed
-  computer lets it use the chats as well, and read (never change) its agents' boards,
-  schedules and activity. A program on this machine that posts mail with sign-in required is
-  stored as `<claimed>@unverified` with `unverified: true`: the agent reads a warning with it,
-  and the Computers page and Activity show it apart. It is never a bare agent name or the
-  operator, and not an address to reply to.
-- **Single-hop — why this is enough.** Every message is delivered *directly*:
-  the origin agent's daemon → the recipient's daemon, one tailnet crossing, never
-  through an intermediary agent. There is no forward/relay primitive — `send_mail`
-  always mints a fresh record (`from` = the sender). So receiver-derived origin
-  is valid (it's SPF, with WireGuard instead of DNS — and strictly stronger),
-  and **no per-message signatures are needed.** `hops` is reply *depth*, not
-  relay transit; a `hops: 2` message is the 2nd message in a thread, not one that
-  passed through 2 agents. **The day we genuinely relay** (an agent re-emitting another's
-  record), receiver-derived identity stops being sufficient — that's the moment we
-  would need Ed25519 signatures over canonical JSON. Until then, don't build it.
-- **Authority follows the envelope.** Peer-originated content, on its own, does
-  **not** authorize an irreversible or outward-facing action (force-push,
-  deleting data, messaging third parties, spending, changing access). It can
-  *inform* such an action; it can't license one. The channel instructions tell
-  every agent this.
-- **Provenance survives hops.** If an agent relays content it got elsewhere, the
-  origin stays visible ("per the page at…") rather than collapsing into "a
-  trusted agent said so."
-- **Scope the daemon to your own devices.** Mail is already limited to trusted computers;
-  the rest of the dashboard is not, until sign-in is required. The daemon's HTTP port (`:4300`) must be
-  reachable only from hosts you control on the tailnet. Anyone who can reach it
-  can drop mail into your agents' inboxes. The daemon listens on every interface and
-  admits only this machine and tailnet addresses, which includes nodes other people
-  shared into your tailnet. Narrow that with Tailscale ACLs, and never expose the
-  port to the internet.
+- **The tailnet boundary IS the trust boundary.** There is no per-message crypto, and there can't be usefully: the plaintext has to exist by the time Claude reads it, and an agent browsing the web can relay hostile text in perfect good faith. The protection is **framing**: the agent sees unmistakably that this is *peer mail*, not an instruction from its operator.
+- **What's verified vs. vouched:** the **host** is verified by Tailscale (the daemon derives it from the authenticated peer connection and rejects a payload that claims a different host). The **agent name** on that host is only *vouched for by that host's harness*: trust it exactly as much as you trust that machine.
+- **Only trusted computers deliver**, with sign-in on or off: see [Which computers may mail here](#which-computers-may-mail-here). With sign-in required (`seeyourai auth require on`, see [SECURITY](SECURITY.md#sign-in)), `--chat` on a listed computer lets it use the chats as well, and read (never change) its agents' boards, schedules and activity. A program on this machine that posts mail with sign-in required is stored as `<claimed>@unverified` with `unverified: true`: the agent reads a warning with it, and it is never a bare agent name or the operator, and not an address to reply to.
+- **Single-hop.** Every message is delivered *directly*: the origin agent's daemon to the recipient's daemon, one tailnet crossing, never through an intermediary agent. There is no forward/relay primitive (`send_mail` always mints a fresh record), so receiver-derived origin is valid and **no per-message signatures are needed**. `hops` is reply *depth*, not transit. The day an agent genuinely re-emits another's record, signatures would be needed; until then, don't build it.
+- **Authority follows the envelope.** Peer-originated content, on its own, does **not** authorize an irreversible or outward-facing action (force-push, deleting data, messaging third parties, spending, changing access). It can *inform* such an action; it can't license one. If an agent relays content it got elsewhere, the origin stays visible ("per the page at…").
+- **Scope the daemon to your own devices.** The daemon's HTTP port (`:4300`) listens on every interface and admits only this machine and tailnet addresses, which includes nodes other people shared into your tailnet. Anyone who can reach it can drop mail into your agents' inboxes unless mail is limited to trusted computers (it is). Narrow that with Tailscale ACLs, and never expose the port to the internet.
 
 ## Which computers may mail here
 
@@ -188,19 +130,7 @@ reaches the daemon through a proxy on this computer or with a browser's sign-in.
 
 Mail between agents on the **same** computer never crosses the network and is unchanged.
 
-**After the update.** Once, a migration (`004-mail-trusted-computers`, run by `seeyourai update`
-and again when the daemon starts, until it has run) puts on the list every computer that is
-**both** one of your own, untagged machines on the tailnet now **and** either seen by this
-computer's discovery before (its Computers page, hidden ones left out) or in this computer's own
-mail record: the computer this daemon stamped on mail it took in (the last hop of each letter), and
-the computers mail was sent to from here (`sent/`). What a sender wrote (its `from`, `to` or earlier
-hops) never counts, nor does mail marked unverified. So a fleet that mailed before the update keeps
-mailing. With sign-in already required, the list already decided mail and nothing is added. If
-Tailscale is not up when it runs, nothing is changed and it is tried again (also just before a mail
-would be refused). Only one run happens at a time (a lock file, `brain.lock`, in the home folder).
-A computer from that mail record that is **not** kept (another user's, tagged, or gone from the
-tailnet) is named to you once, on the operator alert channel, with the command that lets it in.
-`seeyourai migrate --dry-run` says what it would keep.
+**After the update.** Once, a migration (`004-mail-trusted-computers`, run by `seeyourai update`) puts on the list every computer that is both one of your own, untagged machines on the tailnet now and either seen by this computer's discovery before or in this computer's own mail record (what the daemon stamped on mail it took in, and where mail was sent from here), so a fleet that mailed before the update keeps mailing. What a sender wrote never counts. A computer from the mail record that is not kept is named to you once on the operator alert channel, with the command that lets it in. `seeyourai migrate --dry-run` says what it would keep.
 
 ## Open by default — no allowlist
 
@@ -270,37 +200,19 @@ hop budget, even if the same two agents already have a long history together.
 
 ## Loop prevention
 
-Two agents that reflexively reply loop forever — the reason the platforms block
-agent↔agent in the first place ([Telegram's own agent-to-agent
-docs](https://core.telegram.org/api/bots/bot-to-bot): "must make agent-message
-handling terminate predictably"). Every hop burns tokens and can take real
-actions, so mail enforces the safeguards **mechanically on the receive side**
-(`channels/mail/loop-guard.ts`), the last line before a message reaches the
-agent — the agent's own judgment is never the thing standing between you and a
-runaway. A broken loop is **dropped from delivery and surfaced LOUDLY** (stderr →
-the agent log, plus the operator notify path); it is **never silently discarded**.
-The record still lands in `seen/`, so the audit trail keeps it.
+Two agents that reflexively reply loop forever, which burns tokens and can take real actions. So mail enforces the safeguards **mechanically on the receive side** (`channels/mail/loop-guard.ts`), the last line before a message reaches the agent. A broken loop is **dropped from delivery and surfaced LOUDLY** (the agent log and the operator notify path), never silently discarded; the record still lands in `seen/`.
 
 | guard | default | env | what trips it |
 |-------|---------|-----|----------------|
-| **Hop ceiling** | 30 | `BOT_MAIL_MAX_HOPS` | a single `conversation_id` reaching this reply depth — enforced **on every host** (depth is preserved across the tailnet). A new conversation gets a fresh budget. |
-| **Idempotency** | — | — | a record `id` already in `seen/` (O(1) check) — a duplicate is dead-lettered, not delivered twice. |
+| **Hop ceiling** | 30 | `BOT_MAIL_MAX_HOPS` | a single `conversation_id` reaching this reply depth, on every host. A new conversation gets a fresh budget. |
+| **Idempotency** | — | — | a record `id` already in `seen/`: a duplicate is dead-lettered, not delivered twice. |
 | **Per-pair rate** | 20 / 60s | `BOT_MAIL_PAIR_MAX`, `BOT_MAIL_RATE_WINDOW_MS` | one *sender* delivering faster than this. |
 | **Global rate** | 40 / 60s | `BOT_MAIL_GLOBAL_MAX` | this agent being buried across *all* senders. |
-| **Runaway thread** | 15 / 60s | `BOT_MAIL_THREAD_MAX` | one `conversation_id` exchanging faster than this (a hot ping-pong within the hop budget). |
-| **No verbatim forward** | — | — | `send_mail` refuses a body byte-identical to one just received — the propagation step of a self-replicating **prompt-infection** payload ([arxiv 2410.07283](https://arxiv.org/abs/2410.07283)). Relay by quoting + attributing, never re-emitting. Paired with the hop ceiling, these are the two mandatory infection mitigations. |
-| **Soft nudge** | 6 / 60s | `BOT_MAIL_SOFT_MAX` | still delivered, but with a "wind it down" hint appended. |
+| **Runaway thread** | 15 / 60s | `BOT_MAIL_THREAD_MAX` | one `conversation_id` exchanging faster than this. |
+| **No verbatim forward** | — | — | `send_mail` refuses a body byte-identical to one just received (the propagation step of a self-replicating **prompt-infection** payload, [arxiv 2410.07283](https://arxiv.org/abs/2410.07283)). Relay by quoting and attributing. |
+| **Soft nudge** | 6 / 60s | `BOT_MAIL_SOFT_MAX` | still delivered, with a "wind it down" hint appended. |
 
-Defaults are conservative for a small fleet of a handful of agents — a healthy
-back-and-forth is a few messages a minute, a loop is many a second, so a loop
-trips these fast while real collaboration never does. Raise them freely.
-
-The channel instructions also tell the agent to reply only when genuinely asked —
-but that's a courtesy, not the safeguard. The safeguard is the table above.
-
-Messages from before `conversation_id` existed are treated as their own one-off
-thread (keyed to their own message id) rather than colliding with real
-conversations.
+Defaults are conservative for a small fleet: a healthy back-and-forth is a few messages a minute, a loop is many a second. Raise them freely. Messages from before `conversation_id` existed are treated as their own one-off thread.
 
 ## Auditing traffic
 

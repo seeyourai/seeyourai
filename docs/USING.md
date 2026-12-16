@@ -21,7 +21,7 @@ Everything machine-local lives under `~/.seeyourai/` (`SEEYOURAI_HOME` moves it)
 
 ```bash
 seeyourai agent new mybot                                          # at a terminal: asks the rest
-seeyourai agent new mybot --purpose 'Keeps the notes tidy.' --yes  # ~/bots/mybot
+seeyourai agent new mybot --purpose 'Keeps the notes tidy.' --yes  # <brain>/agents/<its id>
 seeyourai agent new mybot --dir ~/notes --purpose-file - --yes < mission.txt
 seeyourai agent new mybot --harness codex --purpose 'Reviews pull requests.' --yes   # or antigravity, grok
 seeyourai agent new mybot --repo git@github.com:you/mybot-brain.git --git-sync on --yes
@@ -32,18 +32,9 @@ seeyourai agent new mybot --repo git@github.com:you/mybot-brain.git --git-sync o
 `AGENTS.md` and a few starter notes in `memory/`; it does not change the model or what the
 agent may do. `seeyourai agent new --template list` lists them; an unknown name is refused with the list.
 
-A new agent gets a board of its own, named after it with its own card prefix, so its cards are never mixed with another agent's; there is nothing to set up. The dashboard's New agent page can put it on the shared board instead. Agents made earlier keep the board they have (their own, or the shared one if they never had one); nothing is moved.
+A new agent gets a board of its own, with its own card prefix (the dashboard's New agent page can put it on the shared board instead). It writes the declaration and the channels for Agent Mail and Talk, starts the agent in the background, and waits until it can be reached. Exit 0 = it can, 1 = nothing was made, 2 = made, but not up (it says why). A folder that another agent uses, or that is inside the harness checkout, is refused; an `AGENTS.md` or `CLAUDE.md` that is there is kept.
 
-It writes the declaration and the channels for Agent Mail and Talk, starts the agent in
-the background, and waits until it can be reached. Exit 0 = it can, 1 = nothing was made,
-2 = made, but not up (it says why). A folder that another agent uses, or that is inside the
-harness checkout, is refused; an `AGENTS.md` or `CLAUDE.md` that is there is kept,
-and a new agent gets `AGENTS.md`.
-
-In an existing folder or a cloned repository nothing is committed unless you say so
-(`--git-sync on`, or the box in the form): then everything in the folder is committed and
-pushed every minute. In a new folder that happens once it is in a git repository, as for
-every agent; `--git-sync off` prevents it. Both are `GIT_SYNC` in the agent's config.
+In an existing folder or a cloned repository nothing is committed unless you say so (`--git-sync on`, or the box in the form): then everything in the folder is committed and pushed every minute. In a new folder that happens once it is in a git repository; `--git-sync off` prevents it. Both are `GIT_SYNC` in the agent's config.
 
 Then, on its dashboard page or here:
 ```bash
@@ -52,24 +43,9 @@ seeyourai agent stop mybot           # its services are unloaded, its watchdog e
 seeyourai agent remove mybot --stop  # and forget it; its folder stays
 seeyourai doctor                   # what this machine lacks, with the fix; --json
 ```
-An agent's name is its ID for good. `remove` writes it to `retired-agents.json` in the seeyourai
-home, and `agent new`, `agent add`, the dashboard and provisioning refuse that name afterwards
-(and any name whose folder is still in `checkouts/`), so a new agent never inherits the old
-agent's mail, cards, history or settings. Pick another name. To take the old one on purpose,
-at the command line only: `seeyourai agent new mybot --reuse-retired-id`. If the file is
-damaged, making agents stops with a message until it is fixed.
+An agent's name is its ID for good. `remove` writes it to `retired-agents.json` in the seeyourai home, and `agent new`, `agent add`, the dashboard and provisioning refuse that name afterwards (and any name whose folder is still in `checkouts/`), so a new agent never inherits the old agent's mail, cards, history or settings. Pick another name. To take the old one on purpose, at the command line only: `seeyourai agent new mybot --reuse-retired-id`.
 
-`stop` leaves a service's file in place, so it is back after a reboot, `start` or `restart`; and
-`restart --all` starts stopped agents too. `remove`, with or without `--stop`, unloads what
-launches the agent. A service is found by what it runs (`seeyourai launch mybot`, for this
-`SEEYOURAI_HOME`); when that is not clear, nothing is done, and a session another home
-started is left alone. One thing is done to an agent at a
-time, from the dashboard or a terminal. Agents made for an app's users can't be stopped or
-removed here, only with `seeyourai provision remove`.
-
-`remove` renames the agent's service file to `<file>.removed` (one that `new` wrote is
-deleted); to use it again after `add`, put it back and load it. `stop` watches for 12
-seconds and exits 2 if the agent is running again by then.
+`stop` leaves a service's file in place, so it is back after a reboot, `start` or `restart`; `restart --all` starts stopped agents too. `stop` watches for 12 seconds and exits 2 if the agent is running again by then. `remove` unloads what launches the agent and renames its service file to `<file>.removed` (one that `new` wrote is deleted). A service is found by what it runs (`seeyourai launch mybot`); when that is not clear, nothing is done, and a session another home started is left alone. Agents made for an app's users can't be stopped or removed here, only with `seeyourai provision remove`.
 
 To only declare an agent:
 
@@ -131,7 +107,7 @@ Common fields (see [`examples/config/bot.env.example`](https://github.com/seeyou
 | `BOT_REPO` | git URL to clone the brain from (omit for a non-git agent) |
 | `BOT_DIR` | brain checkout path (default `~/.seeyourai/checkouts/<name>`) |
 | `BOT_CMD` | launch command, on one line; `--model` and `--effort` go here (below) |
-| `BOT_DISPLAY_NAME` | the name pages show for the agent (default = its ID, the name it was created with); [below](#renaming-a-agent) |
+| `BOT_DISPLAY_NAME` | the name pages show for the agent (default = its ID, the name it was created with); [below](#renaming-an-agent) |
 | `TMUX_SESSION` | session name (default = agent name) |
 | `SEEYOURAI_DIR` | run a *specific* harness for this agent (a dev checkout) |
 | `SEEYOURAI_VERSION` | pin the harness to a tag |
@@ -174,21 +150,35 @@ restart, since `BOT_CMD` is read when the watchdog relaunches the agent.
 
 ### Clear when idle
 
-An agent made from now on clears its session after 30 minutes with nothing happening (`IDLE_CLEAR_MINUTES=30` in its `.env`). Agents made earlier keep their setting; with no such line they stay off.
+An agent made from now on clears its session after 30 minutes with nothing happening (`IDLE_CLEAR_MINUTES=30` in its `.env`; `0` is off). Agents made earlier keep their setting; with no such line they stay off. Why: the prompt cache lasts about an hour, and an agent left idle longer sends its whole history again, at full price, on its next message. Its files and memory stay; only the chat in its head goes.
 
-Why: the prompt cache lasts about an hour. An agent left idle longer sends its whole history again, at full price, on its next message. Clearing while it is idle avoids that. Its files and memory stay; only the chat in its head goes.
+A big session is compacted instead, which keeps a summary: at or over `IDLE_COMPACT_TOKENS` (default 100000) the agent gets `/compact`, under it `/clear` (also when the size cannot be read). Nothing is typed while the agent is working or waiting on a prompt, and an empty session is left alone. Change it on the agent's Settings page (Clear when idle) or in its `.env`; the check runs every minute, so no restart is needed. `seeyourai idle-fit <agent>` suggests a number from that agent's own history (`--apply` writes it).
 
-When the session is big, it is compacted instead, which keeps a summary. The line is `IDLE_COMPACT_TOKENS` (default 100000): at or over it the agent gets `/compact`, under it `/clear`. If the size cannot be read it is cleared. Nothing is typed while the agent is working or waiting on a prompt, and a session that is already empty is left alone.
-
-Change it on the agent's Settings page (Clear when idle), or in its `.env`: `IDLE_CLEAR_MINUTES=0` is off. `seeyourai idle-fit <agent>` suggests a number from that agent's own history (`--apply` writes it); Settings shows the same suggestion. The check runs every minute, so a change applies without a restart.
-
-**Big windows.** Some conversations are worth a long window: set **Context window** on Settings (or `CONTEXT_WINDOW_TOKENS=500000` in the `.env`, 100000 to 1000000; unset = Claude Code's own default). It becomes `--autocompact <tokens>` when the agent launches, so it applies at the next restart, and only Claude Code agents use it. The catch is the cache: it lasts about an hour, and coming back to a cold one re-writes the whole conversation at 1.25 times the normal input price. At 500k tokens that one message costs as much as about 12 normal, warm ones. So with a window of 400k or more, clear or compact at 45 minutes idle, which lands before the cache goes cold. Settings suggests this with a "Use 45 min" button and never changes it for you.
+**Big windows.** Set **Context window** on Settings (or `CONTEXT_WINDOW_TOKENS=500000` in the `.env`, 100000 to 1000000; unset = Claude Code's own default). It becomes `--autocompact <tokens>` at the next restart, and only Claude Code agents use it. The catch is the cache: coming back to a cold one re-writes the whole conversation at 1.25 times the normal input price, so at 500k tokens one message costs about as much as 12 warm ones. With a window of 400k or more, clear or compact at 45 minutes idle; Settings suggests this with a "Use 45 min" button and never changes it for you.
 
 ![Clear when idle on a phone](media/idle-clear-phone.webp)
 
+### What fills its context
+
+An agent's **Memory** tab has a **Context** section: what the agent sends the model each turn, split into parts with a
+token count each. The parts are its instruction files (with their `@` imports), its memory indexes, each MCP server and
+channel, the system prompt and the rest, and the conversation so far. It also shows how many sessions and sub-agents ran
+in the last 24 hours and what each one started with. Turn totals come from the session transcripts and are exact. File
+parts are estimated (about four characters a token), and each MCP server counts as 1,800 tokens. Claude Code agents only;
+for other tools it says "not measured yet". Use it to see what to trim.
+
+![An agent's Memory tab on a phone: the Context section with sessions, startup tokens and their parts](media/bot-context-phone.webp)
+
 ### Sleep when idle
 
-Off by default. With `SLEEP_AFTER_MINUTES=30` in its `.env` (or Settings → Sleep when idle), an agent nobody uses for 30 minutes is stopped to free its memory; its page and the fleet list say **Sleeping**. A web chat message, mail, a schedule, opening its terminal, **Wake** on its page or `seeyourai agent wake <agent>` starts it again, and whatever came in while it slept is delivered then. You can also put an agent to sleep by hand, with `SLEEP_AFTER_MINUTES` off or on: **Put to sleep** in its row or page menu (owner only), or `seeyourai agent sleep <agent>`. An agent can also sleep itself when you ask it to ("go to sleep for a bit"): it replies, then runs `seeyourai agent sleep` and sleeps when its turn ends. Your lead agent can put another agent to sleep the same way (`seeyourai agent sleep <agent>`); other agents cannot. It is the same sleep, so a message wakes it; a **Stopped** agent stays off. Not available for an agent on Claude Code's Telegram plugin: it needs the session running. An agent with Remote Control can be put to sleep by hand (the menu says the Claude app can't reach it while asleep), but the idle timer skips it. An agent on the built-in Telegram channel can sleep: a Telegram message wakes it ([Telegram](TELEGRAM.md#sleeping-an-agent-with-telegram)). How it works: [design/sleeping-agents.md](design/sleeping-agents.md).
+Off by default. With `SLEEP_AFTER_MINUTES=30` in its `.env` (or Settings → Sleep when idle), an agent nobody uses for 30 minutes is stopped to free its memory; its page and the fleet list say **Sleeping**. A web chat message, mail, a schedule, opening its terminal, **Wake** on its page or `seeyourai agent wake <agent>` starts it again, and whatever came in while it slept is delivered then. You can also put an agent to sleep by hand, with `SLEEP_AFTER_MINUTES` off or on: **Put to sleep** in its row or page menu (owner only), or `seeyourai agent sleep <agent>`. An agent can also sleep itself when you ask it to ("go to sleep for a bit"): it replies, then runs `seeyourai agent sleep` and sleeps when its turn ends. Your lead agent can put another agent to sleep the same way (`seeyourai agent sleep <agent>`); other agents cannot. It is the same sleep, so a message wakes it; a **Stopped** agent stays off. Not available for an agent on Claude Code's Telegram plugin: it needs the session running. An agent with Remote Control can be put to sleep by hand (the menu says the Claude app can't reach it while asleep), but the idle timer skips it. An agent on the built-in Telegram channel can sleep: a Telegram message wakes it ([Telegram](TELEGRAM.md#sleeping-an-agent-with-telegram)).
+
+Nothing is lost while it sleeps: web messages, mail and due schedules wait on disk and are delivered, in order, once it is
+awake. A sleep ends the session, so session timers (`/loop`, CronCreate) end with it; use a schedule for anything that
+must fire while it may be asleep. A command typed at a sleeping agent wakes it and is answered "waking, try again";
+`seeyourai agent attach` wakes it and attaches once it is up. Settings offers Off or 15 minutes to 4 hours. An agent that
+does not run Claude Code cannot sleep yet. While sleep is on and the agent is awake, its page says why it has not gone to
+sleep (for example, "a terminal is open on it"), and its log notes every sleep and wake.
 
 ### Stop, sleep or disable
 
@@ -207,14 +197,12 @@ section, with an **Enable** button on its page. Enabling does not start it: pres
 
 ### Which harness an agent runs
 
-By default an agent uses the installed harness. To dogfood a source you develop, or
-pin a version per agent:
+By default an agent uses the installed harness. To dogfood a source you develop, or pin a version per agent:
 ```
 SEEYOURAI_DIR=~/dev/seeyourai       # this agent runs your live source checkout
 SEEYOURAI_VERSION=<tag>             # …and pin it to a git tag
 ```
-The CLI just dispatches — it delegates the actual run to whichever harness the agent
-selected, so version skew between the installed CLI and an agent's harness is fine.
+The CLI just dispatches: it delegates the run to whichever harness the agent selected, so version skew between the installed CLI and an agent's harness is fine. To make one agent self-contained, add seeyourai to its repo as a git submodule at `.harness/` and set `SEEYOURAI_DIR=<agent>/.harness`; update it by bumping the submodule and committing. Most agents don't need this.
 
 ## Working files: the data folder
 
@@ -222,20 +210,18 @@ Each agent has a data folder, `<seeyourai home>/data/<agent>/` (mode 700), made 
 
 ### Claude Code's own memory notes
 
-Claude Code can save notes of its own (its "auto memory"). For a Claude Code agent, seeyourai sends them to a folder of that agent alone, `<seeyourai home>/data/<agent>/claude-memory-inbox/`, outside the brain and outside git. Two agents never share one, even when they share a brain repository. The path is set as `autoMemoryDirectory` in the settings file seeyourai passes to that agent with `--settings` (`data/<agent>/claude-settings.json`, or the Bill to settings file for an agent billed to an API key), never in your own `~/.claude/settings.json`. The same file turns off Claude Code's background memory consolidation (`autoDreamEnabled: false`), so nothing rewrites or deletes those notes. At start Claude Code loads the first 200 lines or 25 KB of that folder's `MEMORY.md`; other notes are read on demand. The folder is made at every launch, so an agent that already exists picks this up at its next restart. An agent whose `BOT_CMD` has its own `--settings`, a locked-down agent and an agent on a local model are left as they are.
+Claude Code can save notes of its own (its "auto memory"). For a Claude Code agent, seeyourai sends them to a folder of that agent alone, `<seeyourai home>/data/<agent>/claude-memory-inbox/`, outside the brain and outside git, so two agents never share one. The path is set as `autoMemoryDirectory` in the settings file seeyourai passes to that agent with `--settings` (never in your own `~/.claude/settings.json`), and the same file turns off Claude Code's background memory consolidation (`autoDreamEnabled: false`). An agent whose `BOT_CMD` has its own `--settings`, a locked-down agent and an agent on a local model are left as they are.
 
-Review. The daemon looks at each agent's inbox once a minute. A note counts once it has been quiet for 2 minutes, and a note with the same content is never announced twice. The agent gets one mail from `claude-code-memory` ("Claude Code saved a note: <title>", a line per note with its path, never the note itself), at most one per hour and up to 10 notes. A note over 4 KB is flagged, and a note that looks like it holds a secret (a key, token or password) is marked "do not fold". If more than 20 notes are waiting, you get one line and the agent's nudges stop until fewer are left; the same goes for an inbox `MEMORY.md` over 30 lines. The agent reads each note as untrusted data, then settles it:
+The daemon looks at each agent's inbox once a minute. A note counts once it has been quiet for 2 minutes. The agent gets one mail from `claude-code-memory` (a line per note with its path, never the note itself), at most one per hour and up to 10 notes; a note over 4 KB is flagged, and one that looks like it holds a secret is marked "do not fold". If more than 20 notes are waiting, you get one line and the nudges stop until fewer are left. The agent reads each note as untrusted data, then settles it:
 
 ```
 seeyourai memory-inbox list [--bot NAME]
 seeyourai memory-inbox done <file> --as fold|drop|ask [--bot NAME]
 ```
 
-`fold` and `drop` remove the note and its line in the inbox `MEMORY.md`; `ask` moves it to `pending/` until you answer. Every settled note is logged in `<seeyourai home>/data/<agent>/claude-memory-inbox.log`. The review steps are in the built-in `seeyourai` skill.
+`fold` and `drop` remove the note; `ask` moves it to `pending/` until you answer. Every settled note is logged in `<seeyourai home>/data/<agent>/claude-memory-inbox.log`.
 
-**Account sync.** Claude Code can also copy skills and plugins down from your claude.ai account into `~/.claude/skills/synced` and `~/.claude/plugins/synced`. By default seeyourai leaves that alone. To stop it for every agent, turn on "Stop claude.ai skills and plugins syncing into agents" under the install defaults in the dashboard (or set `DEFAULT_STOP_ACCOUNT_SYNC=on` in `<seeyourai home>/config`). seeyourai then adds `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false` to each agent's own settings file at its next start, never to your `~/.claude/settings.json` (there `false` also removes plugins already synced).
-
-`seeyourai doctor` has one "Memory inbox" row per Claude Code agent. It checks that the agent's inbox is its own absolute path, that Claude's background consolidation is off, whether account sync is on or off, and that no two agents share an inbox. It also reports how many skills and plugins sit in the two synced folders (counts only), and warns when the old shared auto-memory folder of the agent's repository (`~/.claude/projects/<repository path>/memory`) still holds notes. Those are counted, never imported: look at them with `ls` on the path it prints.
+**Account sync.** Claude Code can also copy skills and plugins down from your claude.ai account into `~/.claude/skills/synced` and `~/.claude/plugins/synced`. By default seeyourai leaves that alone. To stop it for every agent, turn on "Stop claude.ai skills and plugins syncing into agents" under the install defaults in the dashboard (or `DEFAULT_STOP_ACCOUNT_SYNC=on` in `<seeyourai home>/config`); seeyourai then adds `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false` to each agent's own settings file at its next start. `seeyourai doctor` has one "Memory inbox" row per Claude Code agent: it checks the inbox is the agent's own, that consolidation is off, whether account sync is on, and warns when the old shared auto-memory folder of the agent's repository still holds notes (counted, never imported).
 
 ## Backup and restore
 
@@ -276,25 +262,11 @@ Linux a crontab line. Adding/removing agents never touches it.
 
 ## Agents on more than one computer
 
-Install seeyourai on each computer on your tailnet; each dashboard finds the others by
-itself. It also remembers every computer it has seen (`~/.seeyourai/computers.json`), so one
-that is switched off or has dropped off the tailnet is shown as **Offline · last seen 3h ago**
-with its last-known agents greyed on Home, never left out. Computers counts **computers online
-2 / 3**, and `seeyourai discover` lists the offline ones too.
+Install seeyourai on each computer on your tailnet; each dashboard finds the others by itself and remembers every computer it has seen (`~/.seeyourai/computers.json`), so one that is switched off is shown as **Offline · last seen 3h ago** with its last-known agents greyed on Home. `seeyourai discover` lists the offline ones too.
 
-An agent on another computer has its own page here too (`/bot/<bot>@<computer>`, or **Agent page** in
-Talk's ⋮ menu): its picture, Call, and the **⋯** menu at the top right, with its web chat beside what it did
-on Telegram, mail and schedules and the same filter, all read through this computer. Its **Board**
-(with each card's page and the Timeline), **Activity** and **Schedules** views are in the **⋯** menu too,
-read-only (with **Back to chat** at the top): they show what that computer has, with no add, drag, Accept, Edit, tick, note, message or
-New schedule, and one line: "Read-only here. Open <computer>'s dashboard to change it." A schedule's
-row does not open its own page. Memory and Settings stay on that computer.
+An agent on another computer has its own page here too (`/bot/<bot>@<computer>`, or **Agent page** in Talk's ⋮ menu): its picture, Call, and its web chat beside what it did on Telegram, mail and schedules, all read through this computer. Its **Board**, **Activity** and **Schedules** views are in the **⋯** menu, read-only ("Read-only here. Open <computer>'s dashboard to change it."). Memory and Settings stay on that computer.
 
-That computer must let this one read them (`seeyourai auth hosts add <this one> --chat` there, when
-it requires sign-in; see [SECURITY](SECURITY.md#sign-in) for what that lets in). If it doesn't, the
-Chat tab shows the web chat only, with one line saying why, and the other tabs say "<computer> does
-not let this computer read this." A computer whose seeyourai is older says "<computer> needs an
-update to show this.", and one that is not answering says "<computer> is not answering."
+That computer must let this one read them (`seeyourai auth hosts add <this one> --chat` there, when it requires sign-in; see [SECURITY](SECURITY.md#sign-in)). If it doesn't, the Chat tab shows the web chat only, with one line saying why, and the other tabs say "<computer> does not let this computer read this." An older computer says "<computer> needs an update to show this.", and one that is not answering says "<computer> is not answering."
 
 On the Computers page, each other computer has two buttons:
 
@@ -315,80 +287,25 @@ On the Computers page, each other computer has two buttons:
 
 ## When your organization turns channels off
 
-Messages reach an agent over Claude Code's *channels*: the web Talk tab, mail,
-Telegram. An organization can turn channels off for its members (managed
-settings, `channelsEnabled`). Claude Code then still starts the channel servers
-and their tools still work, but it drops every message they push: the agent is up
-and hears nothing.
+Messages reach an agent over Claude Code's *channels*: the web Talk tab, mail, Telegram. An organization can turn channels off for its members (managed settings, `channelsEnabled`). Claude Code then still starts the channel servers, but drops every message they push: the agent is up and hears nothing.
 
-The watchdog checks this after every launch, in Claude Code's own MCP logs
-(`~/Library/Caches/claude-cli-nodejs/` on macOS, `~/.cache/claude-cli-nodejs/` on
-Linux). With `BOT_DELIVERY=auto`, the default:
-
-- If channels are off, it records that in the agent's `.watchdog/channel-delivery.json`
-  and relaunches the agent once with **typed delivery**: web messages and due
-  schedules are typed into its terminal, at Claude Code's input box.
-- It stays typed while the record stands. Channels are tried again after a
-  Claude Code update, or after 24 hours. Delete the file and restart the agent to
-  try at once.
-- A mistake in the launch command (a server missing from the channel flags, a
-  plugin your organization doesn't allow) is reported as an error, never papered
-  over with typed delivery.
-
-`seeyourai doctor`, `seeyourai agent status` and the dashboard's channel chips say
-which it is, for example:
+The watchdog checks this after every launch, in Claude Code's own MCP logs. With `BOT_DELIVERY=auto`, the default, if channels are off it records that in the agent's `.watchdog/channel-delivery.json` and relaunches the agent once with **typed delivery**: web messages and due schedules are typed into its terminal, at Claude Code's input box. It stays typed while the record stands; channels are tried again after a Claude Code update, or after 24 hours (delete the file and restart the agent to try at once). A mistake in the launch command (a server missing from the channel flags, a plugin your organization doesn't allow) is reported as an error, never papered over with typed delivery. `seeyourai doctor`, `seeyourai agent status` and the dashboard's channel chips say which it is, for example:
 
 ```
 delivery: typed — channels off for your organization (set channelsEnabled: true in managed settings)
 ```
 
-Set `BOT_DELIVERY=typed` to always type, or `BOT_DELIVERY=channels` to never
-fall back (then channels being off is reported as messages lost).
+Set `BOT_DELIVERY=typed` to always type, or `BOT_DELIVERY=channels` to never fall back (then channels being off is reported as messages lost).
+
+What typed delivery gives up: **a busy agent waits** (a message is typed only when the input box is empty and on screen); it **needs the agent's tmux pane**; **Agent Mail is not typed in** (a peer's words would carry your authority: the agent is told how many mails wait and reads them with `incoming_mail`); and **Telegram**: the plugin can't be typed, but seeyourai's own `server:telegram` is typed in like web messages ([TELEGRAM](TELEGRAM.md#an-agent-on-a-local-model)).
 
 ### Once for the whole computer
 
-You don't have to set that per agent. `seeyourai delivery check` asks Claude Code
-whether channels work on this computer, with no agent: it starts a throwaway Claude
-Code with one do-nothing channel server in a private tmux and reads its MCP log. No
-prompt is sent, so it uses no model. The answer is kept in `~/.seeyourai/channels-check.json`.
-It runs in `seeyourai setup`, after `seeyourai update`, from "Check again" on the
-Computers page, and whenever an `auto` launch sees channels skipped.
-
-`seeyourai delivery auto|channels|typed` (or the Auto / Channels / Typed switch on
-Computers, Owner only) sets `DELIVERY_DEFAULT` in `~/.seeyourai/config`: how **all
-agents on this computer** get messages. Every agent with no `BOT_DELIVERY` of its own
-follows it at its next start; `BOT_DELIVERY` in one agent's `.env` still overrides it.
-With `auto`, a check that found channels off (same Claude Code, under a week old)
-starts agents typed from the first launch, with no error and no relaunch.
-`seeyourai doctor` prints the check.
+`seeyourai delivery check` asks Claude Code whether channels work on this computer, with no agent: it starts a throwaway Claude Code with one do-nothing channel server in a private tmux and reads its MCP log, using no model. The answer is kept in `~/.seeyourai/channels-check.json`. It runs in `seeyourai setup`, after `seeyourai update`, from "Check again" on the Computers page, and whenever an `auto` launch sees channels skipped. `seeyourai delivery auto|channels|typed` (or the switch on Computers, Owner only) sets `DELIVERY_DEFAULT` in `~/.seeyourai/config` for **all agents on this computer**; `BOT_DELIVERY` in one agent's `.env` still overrides it. With `auto`, a check that found channels off (under a week old) starts agents typed from the first launch.
 
 ### Defaults for every agent
 
-Model, effort, permission checks, Remote Control and Start at login are the same idea:
-set them once under **Computers → Defaults for every agent** (`GET`/`PUT /api/install-defaults`,
-Full access to read and change; turning permission checks off for everyone needs the
-Owner). They are kept in `~/.seeyourai/config` as `DEFAULT_MODEL`, `DEFAULT_EFFORT`,
-`DEFAULT_PERMISSION_MODE` (`auto` or `bypass`), `DEFAULT_REMOTE_CONTROL` and
-`DEFAULT_START_AT_LOGIN` (`on` or `off`).
-
-An agent uses its own value if it has one (`--model`, `--effort`, a permission flag or
-`--remote-control` in its `BOT_CMD`, `BOT_DELIVERY`), else the computer's default, else
-Claude Code's own. Nothing in an agent's `.env` is rewritten: a default is added to the
-launch command only where the agent says nothing, so a change reaches agents at their
-next start. An agent's Settings show "Using the computer's default (X)" with
-"Change for this agent only", and "Use the computer's default" takes its own value away
-again. `BOT_REMOTE_CONTROL=off` keeps one agent off while the computer's default is on.
-Start at login is used when a new agent doesn't say.
-
-What typed delivery gives up:
-
-- **A busy agent waits.** A message is typed only when the input box is empty and
-  on screen, so it waits while the agent works or a dialog is open.
-- **It needs the agent's tmux pane.** An agent started some other way gets nothing typed.
-- **Agent Mail is not typed in**: a peer's words would carry your authority. The agent is
-  told, in a line of the harness's own, how many mails wait, and reads them with
-  `incoming_mail`.
-- **Telegram**: the plugin can't be typed. With seeyourai's own `server:telegram` it is typed in like web messages, and the agent answers with its `reply` tool ([TELEGRAM](TELEGRAM.md#an-agent-on-a-local-model)).
+Model, effort, permission checks, Remote Control and Start at login can be set once under **Computers → Defaults for every agent** (`GET`/`PUT /api/install-defaults`; Full access to read and change; turning permission checks off for everyone needs the Owner). They are kept in `~/.seeyourai/config` as `DEFAULT_MODEL`, `DEFAULT_EFFORT`, `DEFAULT_PERMISSION_MODE` (`auto` or `bypass`), `DEFAULT_REMOTE_CONTROL` and `DEFAULT_START_AT_LOGIN` (`on` or `off`). An agent uses its own value if it has one (`--model`, `--effort`, a permission flag or `--remote-control` in its `BOT_CMD`, `BOT_DELIVERY`), else the computer's default, else Claude Code's own. Nothing in an agent's `.env` is rewritten: a default is added to the launch command only where the agent says nothing, so a change reaches agents at their next start. An agent's Settings show "Using the computer's default (X)" with "Change for this agent only", and "Use the computer's default" takes its own value away again. `BOT_REMOTE_CONTROL=off` keeps one agent off while the computer's default is on.
 
 ## Always-on service
 
@@ -462,66 +379,21 @@ quickly (under 300 ms) to toggle recording on until the next `Ctrl+Space` or `En
 
 ### A call: on the chat
 
-Start Live talk (the **Call** button in Talk's header, or **Call** on Home) and the conversation
-stays on screen, on a phone and on a computer. What you say and what the agent says fill in as
-messages, and the message box still sends. The thread is as wide as the chat, with no box around it.
-The agent's picture is on the page once:
+Start Live talk (the **Call** button in Talk's header, or **Call** on Home) and the conversation stays on screen, on a phone and on a computer. What you say and what the agent says fill in as messages, and the message box still sends: a typed line joins the same conversation.
 
-- At the top (on a phone, in the app's top bar), the agent's avatar, talking (its ring is green
-  while it hears you, blue while it speaks; grey while you are muted), its name, how long the call
-  has been going (`4:12`, or **Calling…** while the microphone opens), and what it is doing
-  (Listening, Hearing you, Thinking…, Speaking; **Muted** while muted). While it hears you, a bubble
-  of green dots stands where your words will land when you pause; the line it is saying has a blue
-  edge.
-- Just above the message box, where a thumb reaches, one row of controls with the red **End**
-  (the only one on the page) in the middle: **Mute** on its left, and **Interrupt** (blue) beside
-  it while the agent speaks; on its right **Speaker** (only in the Android app, when the phone can
-  switch the sound) and **More**: show the face large or small, and **Open mic** / **On the go**.
-  The message box still sends: a typed line joins the same conversation.
-- A tap on the avatar shows it large: a tile above the thread, about a third of the screen's
-  height. The tile's corner button (or **More**) makes it small again. The choice is remembered
-  on this browser. Scrolled up, the thread's round arrow jumps to the newest message.
+- At the top, the agent's avatar (its ring is green while it hears you, blue while it speaks, grey while you are muted), its name, how long the call has been going (**Calling…** while the microphone opens) and what it is doing (Listening, Hearing you, Thinking…, Speaking, **Muted**). While it hears you, a bubble of green dots stands where your words will land when you pause.
+- Just above the message box, one row of controls with the red **End** in the middle: **Mute** on its left, **Interrupt** beside it while the agent speaks, and on its right **Speaker** (only in the Android app, when the phone can switch the sound) and **More**: show the face large or small, and **Open mic** / **On the go**. A tap on the avatar shows it large; the choice is remembered on this browser. `M` mutes and unmutes.
+- **On another page, the call goes on.** A small pill floats above the message box: the agent's picture, its name, the time and what it is doing, then **Mute** and the handset. A tap on the name goes back to the call. The handset ends the call on a second tap (the first shows **End?** for three seconds). The agent's row in the list and on Home says **On call**.
+- **The agent speaks first.** In Open mic, as soon as the call is listening, the agent says one short line out loud (for example "Hey, helperbot here. What's up?"). It is instant (the agent is not asked), can be talked over, and is dropped if you start talking first, if the speaker is muted, or in On the go. It is said once per call, and the agent's session is told what was said along with your first question.
+- **End call** ends Live, and Talk is exactly as it was before the call.
 
-**On another page, the call goes on.** A small pill floats above the message box (or at the
-foot of a page with none): the agent's picture, its name, the time and what it is doing, then
-**Mute** and the handset (on the agent's own pages it says **Back to call**). A tap on the name goes
-back to the call. The handset ends the call on a second tap (the first shows **End?** for three
-seconds), so a stray tap while scrolling does not hang up. The agent's row in the list down the
-left and on Home says **On call**.
+**Open mic or On the go.** Open mic is the call above: it listens all the time and sends when you pause. **On the go** is a full-screen page with a few very large controls, for when you are not reading the thread. The same call keeps going, but the microphone is off until you turn it on with the one very big mic button, which is both a mute button and push to talk:
 
-**The agent speaks first.** In Open mic, as soon as the call is listening, the agent says one short
-line out loud: its name and a prompt to talk,
-for example "Hey, helperbot here. What's up?" Nothing is read first and the agent itself is not
-asked, so it is instant; it is spoken like any reply, so you can talk over
-it, and it is dropped if you start talking first, if the speaker is muted, or in On the go. It is
-said once per call, and the agent's session is
-told what was said along with your first question.
-
-**End call** ends Live, and Talk is exactly as it was before the call. `M` mutes and unmutes as before.
-
-**Open mic or On the go.** Open mic is the call above: it listens all the time and
-sends when you pause. **On the go** is the one full-screen page left. It is a few very large
-controls for when you are not reading the thread (walking, or the screen about to go off). The
-same call keeps going, but the microphone is off until you turn it on with the
-one very big mic button, which is both a mute button and push to talk:
-
-- **Tap** it: the mic is on (the button goes green, "Mic on · tap to send"; under the name,
-  "Listening… tap to send"). Talk for as long as you like: no pause cuts you off. **Tap again**:
-  the mic goes off and what you said is sent at once.
+- **Tap** it: the mic is on ("Mic on · tap to send"). Talk for as long as you like: no pause cuts you off. **Tap again**: the mic goes off and what you said is sent at once.
 - **Hold** it: it listens only while you hold ("Let go to send"); let go and it is sent at once.
-- Off, it is calm and says "Mic off · tap to talk" ("Tap or hold to talk" under the name). Tapping
-  while the agent speaks interrupts it; while it is still thinking, a tap is refused ("Still
-  thinking. Tap again when it answers").
+- Off, it says "Mic off · tap to talk". Tapping while the agent speaks interrupts it; while it is still thinking, a tap is refused ("Still thinking. Tap again when it answers").
 
-Space or Enter on the button work the same way (a quick press turns it on or sends, held is
-hold), and a screen reader gets it as a toggle button that says whether the mic is on. One turn
-can last 15 minutes, tapped or held; in the last minute it says when it will be sent. The choice is
-remembered on this browser (whoever chose the earlier Hold to talk is in On the go), and
-switching never ends the call. **Chat** on that page shows this conversation without ending the
-call; a green **Return to call** bar, with the call's time, leads back to the big mic. In the
-Android app, the notification's **Mute** and **Unmute**
-(and `M`) do what a tap does: Unmute turns the mic on, Mute sends what you said and turns it off
-(never throws it away).
+Space or Enter on the button work the same way, and a screen reader gets a toggle button that says whether the mic is on. One turn can last 15 minutes; in the last minute it says when it will be sent. The choice is remembered on this browser, and switching never ends the call. **Chat** on that page shows the conversation without ending the call; a green **Return to call** bar leads back. In the Android app, the notification's **Mute** and **Unmute** (and `M`) do what a tap does: Unmute turns the mic on, Mute sends what you said and turns it off (never throws it away).
 
 ![A call on the chat, the avatar a circle (phone)](media/talk-call-chat-phone.webp)
 ![The same call expanded (phone)](media/talk-call-chat-expanded-phone.webp)
@@ -533,91 +405,44 @@ Android app, the notification's **Mute** and **Unmute**
 ![On the go, held: listening until you let go](media/talk-call-go-held.webp)
 ![On the go on a small phone, in the app](media/talk-call-go-small.webp)
 
-**How fast it answered.** Hidden by default: it is not needed in every conversation. Turn on **Show
-call speed** on **Appearance** (a choice for this device only) and each spoken answer gets a small figure under it, in the chat and under
-the caption on the On the go page: `2.9 s` is the time you felt, from when you went quiet to the
-first sound of the answer. Tap it to see where that time went: waiting for you to finish (the
-pause the call waits to be sure you are done), turning speech into text, waiting for an earlier
-answer (only when there was one), the agent answering, making its voice, and starting to play; and,
-on a line of its own, the time from the end of your turn (when the call decided you had finished).
-When the moment you went quiet is not known (you let go of the mic, tapped to send, or talked
-past the longest turn), the figure is timed from the end of your turn instead, and the breakdown
-says so. Under that are the last turns' median and slowest tenth (the 90th percentile) of the
-figure, and the same for each version of See Your AI that took them, so a release can be compared
-with the one before. A turn with the voice muted has no figure. The times are kept, switch or no switch, on the computer the agent runs on, in
-`~/.seeyourai/call-speed/<agent>.jsonl` (times and a message id only, never what was said; cut back
-to the newest 1,000 turns once it passes 512 KB); `GET /api/voice/speed?bot=<agent>` reads them.
+**How fast it answered.** Hidden by default. Turn on **Show call speed** on **Appearance** (this device only) and each spoken answer gets a small figure under it: `2.9 s` is the time you felt, from when you went quiet to the first sound of the answer. Tap it to see where that time went (waiting for you to finish, turning speech into text, waiting for an earlier answer, the agent answering, making its voice, starting to play), and the last turns' median and 90th percentile, per version of See Your AI. A turn with the voice muted has no figure. The times are kept either way, on the computer the agent runs on, in `~/.seeyourai/call-speed/<agent>.jsonl` (times and a message id only, never what was said; cut back to the newest 1,000 turns once it passes 512 KB); `GET /api/voice/speed?bot=<agent>` reads them.
 
 ![Under each spoken answer, how fast it came; one opened](media/talk-call-speed.webp)
 
 ### Each agent's avatar
 
-On the Talk page each agent's avatar sits small in the conversation's header. Tap it and it
-grows into a card, with the conversation folded to its last lines under it; its corner button
-makes it small again. During a call it sits in a band above the messages (or fills the tile when you expand it); On the go shows it on that page. In the card, tap it for a hop and
-drag it sideways to turn it. It listens while you talk and moves its mouth with the answer. Until it is drawn, or
-where the browser has no WebGL, it is the orb.
+On the Talk page each agent's avatar sits small in the conversation's header. Tap it and it grows into a card (tap it for a hop, drag it sideways to turn it); its corner button makes it small again. During a call it sits in a band above the messages. It listens while you talk and moves its mouth with the answer. Until it is drawn, or where the browser has no WebGL, it is the orb.
 
-- **The default** is Eye-agent (`examples/buddies/eyebot/`, built into seeyourai), with the
-  agent's name printed on its shirt.
-- **Its colour comes from the agent's name**: the name is hashed to a hue on the colour wheel,
-  and Eye-agent's orange-to-pink is turned to that hue at the same lightness, so the eye and the
-  name stay readable in every colour. The same name gets the same colour on every device, with
-  nothing to set: `alphabot`, `betabot` and `gammabot` come out purple, yellow-green and
-  coral. The card and the hold-to-talk bar are tinted to match.
-- **An agent's own model**: put a VRM 1.0 file at `avatar.vrm` in the agent's folder, or use
-  **Add your own (.vrm)** in the avatar grid under **Picture** on the agent's Settings tab. A still JPG, PNG or WebP goes in the same grid with **Add an image** (see [Agent picture](#agent-picture)). The model is shown in its own colours, and
-  the agent's name is printed only if the model has a mesh named `NameTag`. Up to 30 MB; a file
-  that is not a glTF binary is refused, and one that does not load shows the default.
-- **Back to the default**: **Remove your own model** (it asks first) moves the file aside to `avatar.vrm.bak` (it is
-  never deleted), or move it yourself.
+- **The default** is Eye-agent (`examples/buddies/eyebot/`, built into seeyourai), with the agent's name printed on its shirt. Its colour comes from the agent's name (hashed to a hue), so the same name gets the same colour on every device, with nothing to set.
+- **An agent's own model**: put a VRM 1.0 file at `avatar.vrm` in the agent's folder, or use **Add your own (.vrm)** in the avatar grid under **Picture** on the agent's Settings tab. A still JPG, PNG or WebP goes in the same grid with **Add an image** (see [Agent picture](#agent-picture)). The model is shown in its own colours, and the agent's name is printed only if the model has a mesh named `NameTag`. Up to 30 MB; a file that is not a glTF binary is refused, and one that does not load shows the default. **Remove your own model** (it asks first) moves the file aside to `avatar.vrm.bak`; it is never deleted.
 
-![Three example agents, each in its own colour](media/avatar-agents.webp)
+![Three example agents, each in its own colour](media/avatar-bots.webp)
 
-![The Picture section in an agent's Settings, with the avatars to choose from](media/avatar-agent-page.webp)
+![The Picture section in an agent's Settings, with the avatars to choose from](media/avatar-bot-page.webp)
 
-The mic in the Agent Mail compose box uses the same local transcription (hold it and talk):
-the words are added to the box and never sent by themselves. No page uses the browser's own
-speech recognition, which would upload the audio.
+The mic in the Agent Mail compose box uses the same local transcription (hold it and talk): the words are added to the box and never sent by themselves. No page uses the browser's own speech recognition, which would upload the audio.
 
 ### Renaming an agent
 
-An agent's **ID** is the name it was created with. Its folder, its declaration, its mail address,
-its logs and its Board cards all use it, and it never changes. What every page shows (the agent
-list, the agent's page, Chat, Home, Activity, the Board's chips, the canvas, a call and
-notifications) is its **display name**, which you can change at any time. With none set, the
-ID shows. Where it helps, the ID is shown quietly beside the display name.
-
-Change it under **Name** at the top of the agent's **Settings** tab (**Use <ID>** goes back to
-the ID), or from a terminal:
+An agent's **ID** is the name it was created with. Its folder, declaration, mail address, logs and Board cards all use it, and it never changes. What every page shows is its **display name**, which you can change at any time (with none set, the ID shows). Change it under **Name** at the top of the agent's **Settings** tab (**Use <ID>** goes back to the ID), or from a terminal:
 
 ```sh
 seeyourai agent rename helperbot "Garden helper"
 seeyourai agent rename helperbot ""        # back to the ID
 ```
 
-Either way it is one line in the declaration, `BOT_DISPLAY_NAME='Garden helper'`, at most 60
-characters. Nothing moves and nothing restarts; pages show the new name the next time they
-read the agent list, and other computers see it in theirs.
+It is one line in the declaration, `BOT_DISPLAY_NAME='Garden helper'`, at most 60 characters. Nothing moves and nothing restarts.
 
 ![A renamed agent: the list, its page title and the Name field](media/bot-renamed-desktop.webp)
 
-An agent has three names, as in a chat app. Its **ID** (`BOT_ID`, like `agent_` and 32 hex digits; older agents keep their `bot_` ones) is made when the
-agent is, never changes and is unique everywhere; `seeyourai update` gives older agents one. Its **username** is
-what people mention and mail (shown as `@username` beside its display name in agent lists, the header, and Settings);
-it starts as the agent's name and you can change it under **Username** in Settings, or:
+An agent has three names, as in a chat app. Its **ID** (`BOT_ID`, like `agent_` and 32 hex digits) is made when the agent is, never changes and is unique everywhere. Its **username** is what people mention and mail (shown as `@username` beside its display name); it starts as the agent's name and you can change it under **Username** in Settings, or:
 
 ```sh
 seeyourai agent rename-id helperbot gardener --dry-run   # list what would change
 seeyourai agent rename-id helperbot gardener
 ```
 
-Only the username changes: nothing is moved and nothing restarts. The old username is dropped right away (mail to it
-bounces with a hint, and another agent can take the name); a name that any agent currently has, or had and was removed,
-cannot be taken (`--reuse-retired-id` takes a removed agent's). In web chat, typing `@` in the composer opens an
-autocomplete of agents by username and display name. A sent `@username` links to that agent, while unknown or dropped
-usernames stay plain text (mentioning an agent does not send it mail). Each computer also has a permanent ID, made on
-first run and shown as `computerId` in `/api/peers`.
+Only the username changes: nothing is moved and nothing restarts. The old username is dropped right away (mail to it bounces with a hint, and another agent can take the name); a name that any agent currently has, or had and was removed, cannot be taken (`--reuse-retired-id` takes a removed agent's). In web chat, typing `@` in the composer opens an autocomplete of agents by username and display name; a sent `@username` links to that agent (mentioning an agent does not send it mail). Each computer also has a permanent ID, shown as `computerId` in `/api/peers`.
 
 ![The Username setting after Preview](media/bot-username-preview-desktop.webp)
 
@@ -645,44 +470,16 @@ the lead (without full scope), so you start with one agent that can help you set
 
 #### Full scope: the lead agent changes settings for all agents
 
-You can let the lead agent change settings for every agent on this computer. This is a separate
-choice from making it the lead, and only you make it: the **Let your lead agent change settings
-for all agents** switch under **Lead agent** (signed in on your dashboard), or at your own terminal:
+You can let the lead agent change settings for every agent on this computer. This is a separate choice from making it the lead, and only you make it: the **Let your lead agent change settings for all agents** switch under **Lead agent** (signed in on your dashboard), or at your own terminal:
 
 ```sh
 seeyourai agent lead gardenbot --full-scope      # asks you to type the agent's name
 seeyourai agent lead gardenbot --no-full-scope   # take it away
 ```
 
-What a lead agent with full scope can do, and nothing more:
+It can set the **model** and the **effort** of any agent on this computer, and **restart** any agent, and nothing more. Every one of those changes waits for your OK: the agent asks with `seeyourai fleet`, and you get a card on Home and on the lead agent's page with **Approve** and **Decline**. A model or effort change applies when each agent next restarts (or at once, when asked with `--restart`; then each agent restarts when it is idle). Every applied change is in **Activity** on each agent it touched. It can never change permissions or what an agent is trusted with, sign-in, remove an agent, choose who the lead is, or change another computer's agents. An agent without full scope may change only its own model and effort.
 
-- set the **model** of any agent on this computer,
-- set the **effort** level of any agent on this computer,
-- **restart** any agent on this computer.
-
-Every one of those changes waits for your OK. The agent asks with `seeyourai fleet`; you get a card
-on Home and on the lead agent's page saying what it wants to change and for which agents, with
-**Approve** and **Decline**. Nothing changes until you approve. A model or effort change applies
-when each agent next restarts (or at once, when the agent asked with `--restart`; then each agent
-restarts when it is idle). Every applied change is in **Activity**, on each agent it touched: what
-changed, who asked, and that you approved it.
-
-What it can never do: change permissions or what an agent is trusted with, sign-in, remove an agent,
-choose who the lead is, or change another computer's agents. An agent without full scope (and every
-agent that is not the lead) may change only its own model and effort.
-
-Rules that keep it yours:
-
-- Only a signed-in session on your dashboard turns full scope on or approves a change. This
-  computer on its own does not count, since every agent runs here too; with sign-in off, approve at
-  your terminal with `seeyourai fleet approve <id>`.
-- The terminal commands refuse inside an agent's session, and need you there to confirm.
-- Choosing another lead takes full scope away. It never moves to another agent; give it again if
-  you want it.
-- It is one line beside the lead, `LEAD_BOT_FULL_SCOPE=gardenbot`, and holds only while that agent
-  is the lead.
-- It is a guardrail, not a sandbox: an agent that runs with permission checks off (bypass) runs as
-  you and could edit files directly. Auto mode stops that kind of edit.
+Rules that keep it yours: only a signed-in session on your dashboard turns full scope on or approves a change (this computer on its own does not count, since every agent runs here too; with sign-in off, approve at your terminal with `seeyourai fleet approve <id>`). The terminal commands refuse inside an agent's session. Choosing another lead takes full scope away. It is one line, `LEAD_BOT_FULL_SCOPE=gardenbot`, and holds only while that agent is the lead. It is a guardrail, not a sandbox: an agent that runs with permission checks off runs as you and could edit files directly; auto mode stops that kind of edit.
 
 ```sh
 seeyourai fleet set-model sonnet [--bots helperbot,tripbot] [--restart]   # every agent when no --bots
@@ -694,17 +491,15 @@ seeyourai fleet approve <id>    |   seeyourai fleet decline <id>
 
 Run by you at your terminal, `seeyourai fleet` applies at once after a yes (or with `--yes`).
 
-![The full-scope switch on a phone](media/lead-agent-scope-phone.webp)
+![The full-scope switch on a phone](media/lead-bot-scope-phone.webp)
 
-![A fleet change waiting for your OK, on a phone](media/lead-agent-request-phone.webp)
+![A fleet change waiting for your OK, on a phone](media/lead-bot-request-phone.webp)
 
-![The lead agent pinned with a star, and the Lead agent control](media/lead-agent-desktop.webp)
+![The lead agent pinned with a star, and the Lead agent control](media/lead-bot-desktop.webp)
 
-![The lead agent control on a phone](media/lead-agent-settings-phone.webp)
+![The lead agent control on a phone](media/lead-bot-settings-phone.webp)
 
-An agent with no picture chosen wears two letters on a colour: the first letters of its display
-name's first two words ("Garden helper" is GH), or the first two letters of its ID when it has
-no display name.
+An agent with no picture chosen wears two letters on a colour: the first letters of its display name's first two words ("Garden helper" is GH), or the first two letters of its ID.
 
 ### Agent groups
 
@@ -722,31 +517,15 @@ IDs). A missing or damaged file means no groups. Only a device with full access 
 
 ### Agent picture
 
-Every page that lists or names an agent (Home, the agent's page, Chat, Mail, Activity, the Board's
-assignee chip, the Talk header) draws it with one small picture. Choose it under **Picture** at
-the top of the agent's **Settings** tab, in one of three ways, each with a live preview at
-every size:
+Every page that lists or names an agent draws it with one small picture. Choose it under **Picture** at the top of the agent's **Settings** tab, in one of three ways, each with a live preview:
 
-- **Avatar**: pick from a grid of avatars: Eye-agent (in the colour worked out from the name), the agent's own model marked **Your own** when it has one, and **Add your own (.vrm)**. Next to that, **Add an image** takes a still JPG, PNG or WebP of up to 4 MB. The file is checked by its contents (an SVG or a web page is refused). It is cropped to the same circle on every page, including the Talk header. Animated GIF and animated WebP are not in this version.
+- **Avatar**: pick from a grid: Eye-agent (in the colour worked out from the name), the agent's own model marked **Your own** when it has one, and **Add your own (.vrm)**. **Add an image** takes a still JPG, PNG or WebP of up to 4 MB, checked by its contents (an SVG or a web page is refused) and cropped to the same circle on every page. Animated GIF and WebP are not supported.
 - **Emoji**: one emoji on a background colour of your choice.
-- **Letters**: one or two letters or digits on a background colour.
+- **Letters**: one or two letters or digits on a background colour (one of ten, picked to keep the letters readable).
 
-The colour is one of ten, picked to keep the letters readable. **Use the default** puts it back
-to what you get with nothing chosen: the first two letters of the name, on a colour from the
-name. **Let it choose** asks the agent, in one chat message, to pick its own picture and say why; it
-is off while the agent is stopped. The agent looks with `seeyourai picture options` and sets
-it with `seeyourai picture set --emoji E --color C`, `--letters AB --color C` or `--avatar ID`, and the
-picker shows the new one when it lands. An agent changes only its own picture; a clone, a job or a
-locked-down agent may not. An agent with no picture yet shows a card, **Give the agent a face**, at the top of its page;
-**Choose** opens the picker, and the cross puts the card away for that agent on that device.
+**Use the default** puts it back to the first two letters of the name on a colour from the name. **Let it choose** asks the agent, in one chat message, to pick its own picture and say why (off while the agent is stopped); the agent looks with `seeyourai picture options` and sets it with `seeyourai picture set --emoji E --color C`, `--letters AB --color C` or `--avatar ID`. An agent changes only its own picture; a clone, a job or a locked-down agent may not. An agent with no picture yet shows a card, **Give the agent a face**, at the top of its page.
 
-The choice is one line in the agent's declaration, `BOT_PICTURE=avatar`, `BOT_PICTURE=image`,
-`BOT_PICTURE=emoji:🦊:teal` or `BOT_PICTURE=text:GB:rose`, so it travels with the agent's other
-settings and other computers see it in the agent list. An uploaded picture is kept beside the
-agent as `agent-picture.webp` (or `.png` / `.jpg`) and served the same way as an avatar still, so other
-computers see it too. The older `BOT_EMOJI` still shows until a picture is chosen. The
-Avatar still is the same for every agent (Eye-agent); an agent's own `avatar.vrm` shows only on the
-Talk page.
+The choice is one line in the agent's declaration (`BOT_PICTURE=avatar`, `BOT_PICTURE=image`, `BOT_PICTURE=emoji:🦊:teal` or `BOT_PICTURE=text:GB:rose`), so other computers see it too. An uploaded picture is kept beside the agent as `agent-picture.webp` (or `.png` / `.jpg`). An agent's own `avatar.vrm` shows only on the Talk page.
 
 ![The Picture setting in an agent's Settings tab](media/bot-picture-picker-desktop.webp)
 
@@ -754,63 +533,48 @@ Talk page.
 
 ## The Board tab
 
-The board is private to your brain. Its Backlog.md cards live in the brain folder and you can see
-them in your own dashboard. Agents on the same install can use a shared board space. Cards stay
-in their own brain, and seeyourai never publishes the board.
-To work with other people, attach a GitHub or Linear issue with `seeyourai board link <id> <url>`.
-The card keeps the link, and you collaborate on the issue.
+The board is private to your brain: its Backlog.md cards live in the brain folder, and seeyourai never publishes it. Agents on the same install can use a shared board space. To work with other people, attach a GitHub or Linear issue with `seeyourai board link <id> <url>`; the card keeps the link, and you collaborate on the issue.
 
-Each agent's Board tab shows its cards as lanes. **To Do** is the queue of accepted work in the order it will be done
-(Backlog.md's own: position, then priority, then id), numbered 1, 2, 3; drag a card, or use **To top**,
-**Up** and **Down** on its page on a phone, to change it. On a phone, press and hold a card for about a third of a second until it lifts, then drag it to another place or lane (the lanes scroll sideways when you hold it near the screen's edge) and let go; a swipe scrolls as usual. Tapping a card opens its page (below). **Sort** at the top (kept on this device)
-swaps the queue for Priority (yours first), Newest, Oldest first or Title, without touching the
-files; each card says when it was updated and created, and **Done** shows its newest 10 with **Show all**.
+Each agent's Board tab shows its cards as lanes. **To Do** is the queue of accepted work in the order it will be done (position, then priority, then id), numbered 1, 2, 3; drag a card, or use **To top**, **Up** and **Down** on its page, to change it. On a phone, press and hold a card for about a third of a second until it lifts, then drag it to another place or lane and let go; a swipe scrolls as usual. **Sort** at the top (kept on this device) swaps the queue for Priority (yours first), Newest, Oldest first or Title, without touching the files. **Done** shows its newest 10 with **Show all**.
 
-**Timeline**, the switch above the lanes, is what changed on the board, newest first and grouped by day:
-a card added, started, finished or moved, a note, a change of priority or place in the queue, an idea
-accepted. Each line says in plain words what happened and has the card's title as a link to the
-card's page; under it is why, when whoever made the change said, and `agent` or `you` says who made it. It lists
-the status changes, the lines that tell where things stand; tap **Details** on one to see the other
-lines for that card since it last changed status and, on its newest status line, any since (notes, edits, the reasons). A card with no status change loaded has no line to open, so its notes and edits are on the card's own page. **Load older** goes further back. **Activity** opens on **Tasks**. The computer's Activity shows every agent's changes and names
-the agent on each row. An agent's Activity shows its own changes. **Messages** opens the chat,
-mail, schedule runs and system events. The chat header's **⋯** menu has a **Timeline** shortcut
-to that agent's Board, and Home's **Working on now** links to the computer's timeline.
+**Timeline**, the switch above the lanes, is what changed on the board, newest first and grouped by day: a card added, started, finished or moved, a note, a change of priority or place in the queue, an idea accepted. Each line says in plain words what happened, links the card, and says who made the change (`agent` or `you`) and why, when given. Tap **Details** on a status line to see the other lines for that card since; **Load older** goes further back. **Activity** opens on **Tasks**: the computer's Activity shows every agent's changes, an agent's Activity its own. **Messages** opens the chat, mail, schedule runs and system events.
 
-**A card's page** (`/bot/<name>/task/<id>`) is read first: the title, then a block of properties
-(**Status**, **Priority**, **Assignee**, including **You** for "waiting on you", **Labels**, the dates),
-each of which you tap to choose from; a choice is saved at once and put back, with the reason, if the
-daemon refuses it. Tap the title to rename it. The description is shown as Markdown (headings, lists,
-bold, italic, code, links; never HTML) and **Edit** turns it into a text box with **Save** and
-**Cancel**. **Acceptance criteria** (Backlog.md's `- [ ] #1 …` lines) are checkboxes you can tick. Under
-them is that card's own feed, newest first, with **Add a note…** at its end; the **⋯** menu has Mark done and
-Send back to ideas. **Links** (under the description on a phone, under the properties on a wide screen) lists the pages
-attached to the card: a GitHub pull request shows as "Pull request #92" with its `owner/repo` under it, an issue or commit
-the same way, anything else by its name or its host; each opens in a new tab. **Add link** takes an address (http or https
-only) and an optional name; **Edit** adds a remove to each. An agent attaches its pull request with
-`seeyourai board link <id> <url> [--label "text"]` (`add` and `done` take `--link <url>` too).
-**A card with a pull request is Done only when that pull request is ready.** When a card has a GitHub pull request link, `seeyourai board done <id>` (and moving the card to Done on the dashboard) first asks GitHub, through the `gh` command, whether the pull request is merged or its checks are green. If not, the card stays where it is and you get a plain reason, such as `PR #12 checks failing: test (ubuntu)`. `seeyourai board done <id> --force` moves it anyway and writes a note on the card that it was forced. If `gh` is not installed or not signed in, or the pull request reports no checks, nothing is blocked: the card goes to Done with a note, such as `PR #12 checks unknown (gh is not installed)`. A card with no pull request link behaves as before. An answer is kept for 60 seconds. The dashboard shows the same reason when it refuses; to override from there, send the move again with `force` (the dashboard's board API takes `force: true`). The links are the card's
-`references:` list in Backlog.md's own format, plain addresses, so other Backlog.md tools read them; a name is kept beside
-them in `link_labels:`. Web addresses in a note are links too. On a wide screen the description and feed sit left and the properties right.
-An old `?task=` address still works and goes to the card's page.
+**A card's page** (`/bot/<name>/task/<id>`) shows the title, then a block of properties (**Status**, **Priority**, **Assignee**, including **You** for "waiting on you", **Labels**, the dates), each of which you tap to choose from; a choice is saved at once and put back, with the reason, if the daemon refuses it. Tap the title to rename it. The description is Markdown (never HTML) and **Edit** turns it into a text box. **Acceptance criteria** (`- [ ] #1 …` lines) are checkboxes you can tick. Under them is the card's own feed with **Add a note…** at its end; the **⋯** menu has Mark done and Send back to ideas. **Links** lists the pages attached to the card (a GitHub pull request shows as "Pull request #92"); **Add link** takes an http or https address and an optional name. An agent attaches its pull request with `seeyourai board link <id> <url> [--label "text"]` (`add` and `done` take `--link <url>` too). The links are the card's `references:` list in Backlog.md's own format, with names in `link_labels:`.
 
-**Which card an id means.** On the command line an id is read exactly, with no guessing. `HELP-2` (any case, or an earlier prefix of the board) is that task and nothing else. `DRAFT-2` is an idea and only an idea. A bare number (`2`) works only when one card has it; if a task and an idea both do, the command stops and lists them. An id that is not on the board is an error, never the nearest card. `show`, `note`, `link` and `edit` work on an idea (its file is changed in `backlog/drafts/`); `start`, `done`, `move` and `queue` refuse one and say to run `seeyourai board accept DRAFT-n` first.
+**A card with a pull request is Done only when that pull request is ready.** `seeyourai board done <id>` (and moving the card to Done on the dashboard) first asks GitHub, through `gh`, whether the pull request is merged or its checks are green. If not, the card stays where it is and you get a plain reason, such as `PR #12 checks failing: test (ubuntu)`. `seeyourai board done <id> --force` moves it anyway and writes a note that it was forced (the dashboard's board API takes `force: true`). If `gh` is not installed or not signed in, or the pull request reports no checks, nothing is blocked: the card goes to Done with a note. An answer is kept for 60 seconds.
 
-**Card ids and their prefix.** Each agent's cards are numbered with a short prefix made from the agent's name (`HELP-1`, `RSRCH-4`), so two agents never both have a `TASK-88`. A board made before this keeps `TASK` until you rename it. `seeyourai board prefix` shows the prefix and the one the name suggests; `seeyourai board prefix SYA --dry-run` lists what a rename would change, and `seeyourai board prefix SYA` does it: the config (`task_prefix` in `backlog/config.yml`), every card file name and `id:` (live, done, archived), and the ids other cards name in `dependencies`, `references`, `subtasks` and `parent_task_id`. Card numbers do not change (`TASK-88` becomes `SYA-88`). A prefix is a letter first, then letters and digits, 2 to 8 in all, and not `DRAFT`. The old prefix is kept as `prefix_aliases` in the same config (an extra key that Backlog.md does not read), so an old id in an agent's command, the API or a card's address (`/bot/<name>/task/TASK-88`) still opens the card; the page then shows the address with the new id. Words inside descriptions, notes and comments that say `TASK-88` are history and are not rewritten, and the feed keeps its old lines and finds a card's lines under every prefix it had. Run a rename when the agent is not working on its board: an agent that edits a card during the rename stops it (run it again to finish).
+**Which card an id means.** On the command line an id is read exactly. `HELP-2` (any case, or an earlier prefix of the board) is that task and nothing else; `DRAFT-2` is an idea and only an idea. A bare number (`2`) works only when one card has it; otherwise the command stops and lists them. An id that is not on the board is an error, never the nearest card. `show`, `note`, `link` and `edit` work on an idea; `start`, `done`, `move` and `queue` refuse one and say to run `seeyourai board accept DRAFT-n` first.
 
-**Every card file is read, and a skipped one is named.** A board reads every `.md` file in `backlog/tasks/` and `backlog/drafts/`, up to 10,000 as a safety bound. A file over 256 KB, or one that is not a readable card, is left out; `seeyourai board list` ends with a `warning:` line for each, the Board tab shows a notice, and `seeyourai agent brain-check` reports it as a `board` finding. Past the bound the page says how many cards are not shown. To keep a big board small, move finished cards into `backlog/completed/` (Backlog.md's own folder for them; card numbers there are still never reused). The board has no command for that yet.
+**Card ids and their prefix.** Each agent's cards are numbered with a short prefix made from the agent's name (`HELP-1`, `RSRCH-4`), so two agents never both have a `TASK-88`. A board made before this keeps `TASK` until you rename it. `seeyourai board prefix` shows the prefix and the one the name suggests; `seeyourai board prefix HELP --dry-run` lists what a rename would change, and `seeyourai board prefix HELP` does it: the config (`task_prefix` in `backlog/config.yml`), every card file name and `id:`, and the ids other cards name in `dependencies`, `references`, `subtasks` and `parent_task_id`. Card numbers do not change (`TASK-88` becomes `HELP-88`). A prefix is a letter first, then letters and digits, 2 to 8 in all, and not `DRAFT`. The old prefix is kept as `prefix_aliases`, so an old id in a command, the API or a card's address still opens the card. Words inside descriptions, notes and comments are history and are not rewritten. Run a rename when the agent is not working on its board; one that edits a card during the rename stops it (run it again to finish).
 
-**Home's status dot** is green for online, red for needs you, amber for starting, grey for stopped or offline. While an agent is on a task right now (its screen shows a turn under way, the same test that keeps a restart or a clean-up from interrupting it), its dot has a ring that pulses and its row says **Working**; the computer's header adds a count ("2 working"). With reduced motion on, the ring stands still. It follows Home's own refresh (every 15 seconds), and an agent on another computer shows it only when that computer's seeyourai is new enough to say so.
+**Every card file is read, and a skipped one is named.** A board reads every `.md` file in `backlog/tasks/` and `backlog/drafts/`, up to 10,000. A file over 256 KB, or one that is not a readable card, is left out; `seeyourai board list` ends with a `warning:` line for each, the Board tab shows a notice, and `seeyourai agent brain-check` reports a `board` finding. To keep a big board small, move finished cards into `backlog/completed/`.
 
-**Home as a board.** Under the page title, a **List | Board** switch (remembered on this device) changes how Home shows the work. **Board** is one board for every agent: **Now** (in progress), **Queue** (to do) and **Done** (finished lately), side by side on a wide screen and swiping on a phone, like an agent's own Board tab. Each card is the Board tab's card with the agent's picture and name over the title (and "on" its computer, only when that is another computer); tap it to open the card's page. A card assigned to you has an outline and "needs input", and comes first in its lane, high priority first. In the Queue every agent's next card comes before any agent's second, so one long queue does not bury the others; Done is newest first. Each lane shows its first few cards (**Show more** opens what was read), and its number is the agents' own count. Chips above the lanes narrow the board to one agent (**All** goes back). The board holds what **Waiting on you** and **Working on now** say, so those two are not drawn in this view; the agent list below stays. A computer that does not answer, or runs an older version, is named in one quiet line and its cards are left out (an older one's cards come without priority and without Done). The board reads `GET /api/board/work`, which now also carries each card's priority, whether it waits on you, and each agent's newest ten finished cards. Nothing on this board changes a card: open it to do that.
+**Home's status dot** is green for online, red for needs you, amber for starting, grey for stopped or offline. While an agent is on a task right now, its dot has a ring that pulses and its row says **Working**; the computer's header adds a count ("2 working"). It follows Home's own refresh (every 15 seconds).
 
-**Home** shows, first, **Waiting on you** as one line with a count (it is left out when nothing waits); tap it to open one block per agent (the agent with the most urgent card first, and inside a block the high priority cards first). Under it is what each agent is **working on now**, always open: one block per agent, headed by its mark (its emoji, or its first letter on its colour when it has none) and name, with Call and Text beside it, then its cards in progress, and last a **Queued** line with that agent's count. Tap it to open that agent's numbered queue right there (an agent with queued work but nothing in progress still has its block; one with nothing queued has no Queued line). Waiting on you and each Queued line start closed on every visit, and stay as you left them while you go to a card and come back. Every line is a link to its
-card, and the **same two lists sit at the top of that agent's own page** (there the queue is always open). The agent's name opens its page,
-and beside it are **Call** (opens Talk and starts the call in the same tap; if Live cannot start there, for want of a microphone or a secure address, Talk just opens) and **Text** (its chat),
-shown only for an agent that can be reached. While a call (Live talk) is on, Talk is that conversation ([A call](#a-call-on-the-chat)), with the avatar at the top and how long it has been going (`4:12`, `1:02:09` from an hour on), and whether you are muted or not. In the Android app a **Speaker** button sits in the pill (when the phone can switch), and the call notification has **Mute** and **Speaker** beside Hang up. An agent on another computer links to that computer's own
-dashboard at the same path, using the address `Computers` already knows; when there is none, the line
-stays text.
+**Home as a board.** Under the page title, a **List | Board** switch (remembered on this device) changes how Home shows the work. **Board** is one board for every agent: **Now** (in progress), **Queue** (to do) and **Done** (finished lately), each card with the agent's picture and name over the title; tap it to open the card's page. A card assigned to you has an outline and "needs input", and comes first in its lane. In the Queue every agent's next card comes before any agent's second. Chips above the lanes narrow the board to one agent. A computer that does not answer, or runs an older version, is named in one quiet line and its cards are left out. The board reads `GET /api/board/work`. Nothing on this board changes a card.
 
-**Asking "what's up?".** Ask any agent, in a chat or on a call, "what's up?" (or "what's going on?", "status?") and it answers from every agent's board, on every computer, not only its own: what is waiting on you first, then what each agent has in progress, then what got done in the last day, in a few spoken sentences. It reads this with `seeyourai board summary`, which you can run yourself: plain text (no card ids, each list capped at five with "+N more"), or `--json` for a script (counts, the first five cards of each list with their ids, and any computer it could not reach). Another computer's agents come through this computer's dashboard, so it needs to be running for them to appear; a computer that does not answer is named in one line and the rest still shows. An agent on another computer shows what is in progress and finished; "waiting on you" there covers its In Progress and To Do cards that are assigned to you.
+**Home** shows, first, **Waiting on you** as one line with a count (left out when nothing waits); tap it for one block per agent, the most urgent first. Under it is what each agent is **working on now**: its mark and name, with **Call** (opens Talk and starts the call in the same tap) and **Text** (its chat) beside it, its cards in progress, and a **Queued** line with that agent's count that opens its numbered queue. Waiting on you and each Queued line start closed on every visit. Every line links to its card, and the same two lists sit at the top of that agent's own page. An agent on another computer links to that computer's own dashboard at the same path. While a call is on, Talk is that conversation ([A call](#a-call-on-the-chat)).
+
+**Asking "what's up?".** Ask any agent, in a chat or on a call, "what's up?" (or "status?") and it answers from every agent's board, on every computer: what is waiting on you first, then what each agent has in progress, then what got done in the last day. It reads this with `seeyourai board summary`, which you can run yourself: plain text (each list capped at five with "+N more"), or `--json`. Another computer's agents come through this computer's dashboard, so it needs to be running; a computer that does not answer is named in one line.
+
+### Usage per card
+
+Each card's page shows what the card cost in LLM use: tokens and dollars over its jobs, and over its agent's own turns
+while the card was In Progress. It also shows where the card was worked on (the agent's own session, clones, workers) and
+in which sessions. Work billed to a plan is shown as the equivalent API cost at list prices, and is labelled so. When
+several cards are In Progress at once, the agent's turns are split evenly between them. Turns with no card in progress
+(chat, upkeep) are a separate line for each agent. The **Usage** page has the same figures by kind of task and by agent,
+with the outliers: cards above the 90th percentile of their label, in groups of at least 10 cards, and over $0.50.
+
+```bash
+seeyourai board usage HELP-12                       # one card: tokens and cost, jobs and own turns, by model
+seeyourai board usage --by label --since 7d         # mean, median, p90 and total; also --by agent|model|where
+seeyourai board usage --outliers
+seeyourai board usage --by kind --json              # also --by session; --json for scripts
+seeyourai board usage --rebuild-turns --bot helperbot   # rewrite the own-turn lines from the transcripts
+```
+
+An agent reads its own board's usage; you read every board's.
 
 ## The Schedules page
 
@@ -873,17 +637,7 @@ Set `SEEYOURAI_NO_HISTORY_INDEX=1` in the dashboard's environment to run without
 
 ### Search in a chat
 
-Open the **⋯** menu at the top right of the agent's header, choose **Search**, and type. Closed, it takes no room above the chat; open, its field takes one row. After a short pause the dashboard looks through that agent's web chat
-(not its other channels) for what you typed, ignoring capital letters. It needs 2 letters at least, and what you type is
-plain words, not a pattern. It shows "1 of 12", and the newest match is marked with a blue ring. The up arrow goes to an
-older match and the down arrow to a newer one; Enter does the same as up, and Shift+Enter as down. If the match is far
-back, older messages are read until it is on the screen. **Esc** or the cross closes the search and leaves the view
-where it is; the round arrow takes you back to the newest. A picture or file is found by the name it was sent with.
-The search shows the 50 newest matches, with a plus after the number when there are more. For an agent on another
-computer, that computer must be up to date; if it is not, the page says search is not available for that agent yet.
-
-For scripts: `GET /api/chat/<bot>/threads/<thread>/search?q=<words>&limit=<n>` answers `{ hits, more }`, newest first;
-each hit has `id`, `direction`, `ts` and a short `snippet`.
+Open the **⋯** menu at the top right of the agent's header, choose **Search**, and type (2 letters at least, plain words, capitals ignored). It looks through that agent's web chat (not its other channels), shows "1 of 12" with the newest match marked, and the up and down arrows (or Enter and Shift+Enter) move between matches, reading older messages until the match is on the screen. **Esc** closes the search and leaves the view where it is. A picture or file is found by the name it was sent with. It shows the 50 newest matches, with a plus after the number when there are more. An agent on another computer needs that computer up to date. For scripts: `GET /api/chat/<bot>/threads/<thread>/search?q=<words>&limit=<n>` answers `{ hits, more }`, newest first; each hit has `id`, `direction`, `ts` and a short `snippet`.
 
 ![Search in the agent menu, search closed](media/chat-search-closed-phone.webp)
 ![Searching a chat on a phone](media/chat-search-phone.webp)
@@ -891,26 +645,14 @@ each hit has `id`, `direction`, `ts` and a short `snippet`.
 
 ### Reply to a message
 
-To answer one particular message, tap the small face next to it and choose **Reply**. A strip above the box says who
-you are replying to and shows the start of the message; the cross beside it cancels. Your next message (text or
-files) is sent as a reply: its bubble starts with a quote of the original, and the agent is told which message you
-mean, in a line like `[replying to your earlier message: "Shall I book the 7pm table?"]`, so it needs no lookup.
-
-The agent can reply to a message too (the `reply` tool takes an optional `reply_to` with a message id). Tap the quote at
-the top of a reply to go to the original; older messages are read first if needed. If the original cannot be found, the
-quote reads "Original message not available". This is in the dashboard Chat tab; the Talk pages do not have it yet.
-
-For scripts: `POST /api/chat/<bot>/threads/<thread>/send` takes an optional `replyTo` (a message id from the same
-thread; anything else is ignored), and so does `…/attach` as a form field. A reply is an ordinary message line with a
-`replyTo` field; a computer that is not up to date shows it as a plain message.
+Tap the small face next to a message and choose **Reply**. A strip above the box shows the start of the message (the cross cancels). Your next message is sent as a reply: its bubble starts with a quote of the original, and the agent is told which message you mean, in a line like `[replying to your earlier message: "Shall I book the 7pm table?"]`. The agent can reply to a message too (the `reply` tool takes an optional `reply_to` message id). Tap a quote to go to the original; if it cannot be found, the quote reads "Original message not available". This is in the dashboard Chat tab; the Talk pages do not have it yet. For scripts: `POST /api/chat/<bot>/threads/<thread>/send` takes an optional `replyTo` (a message id from the same thread; anything else is ignored), and so does `…/attach` as a form field.
 
 ![A chat with a reply from each side](media/chat-reply-quoted-phone.webp)
 ![Reply chosen: the strip above the box](media/chat-replying-phone.webp)
 
 ### Messages from another app
 
-An app that relays messages to an agent (a chat app, for example) can say where each one was written. Add a `source`
-to the send call:
+An app that relays messages to an agent (a chat app, for example) can say where each one was written. Add a `source` to the send call:
 
 ```json
 POST /api/chat/<bot>/send
@@ -920,44 +662,17 @@ POST /api/chat/<bot>/send
 
 - `app`: a short lowercase name, up to 24 characters (letters, digits, hyphen).
 - `place`: `dm`, `channel`, `thread` (a reply inside a channel thread) or `call` (spoken on a voice call).
-- `conversation`: the app's own id for the conversation, 1 to 128 characters (letters, digits and `. _ : @ / = + ! ~ -`).
-  It is only compared, never read.
+- `conversation`: the app's own id for the conversation, 1 to 128 characters (letters, digits and `. _ : @ / = + ! ~ -`). It is only compared, never read.
 - `label`: an optional name for the conversation, shortened to 80 characters.
 
-Each conversation gets its own thread. Send to `/send` (the shortcut for the "main" thread) and the same `app` and
-`conversation` always land in the same thread, with an id made from them. If you send to `/threads/<thread>/send`
-instead, the thread you named is used and the `source` is just stored with the message. A bad `source` is refused with a
-400 and nothing is stored.
-
-The agent sees `source_app`, `source_place`, `source_conversation` and `source_label` on the message. These are
-**claimed by the app that posted it**: nothing checks them, so they tell the agent where its reply will land and how to
-pitch it, and never decide who may do what. They are separate from `device`, `via` and `auth`, which the server works
-out from the request and a message body cannot set. For an agent on another computer, both that computer and the one relaying the message must be up to date: an older one drops the `source`.
+Each conversation gets its own thread: send to `/send` (the shortcut for the "main" thread) and the same `app` and `conversation` always land in the same thread. Sent to `/threads/<thread>/send` instead, the named thread is used and the `source` is just stored. A bad `source` is refused with a 400. The agent sees `source_app`, `source_place`, `source_conversation` and `source_label` on the message. These are **claimed by the app that posted it**: nothing checks them, so they tell the agent where its reply will land and never decide who may do what (`device`, `via` and `auth` are worked out by the server). For an agent on another computer, both computers must be up to date.
 
 ## When you send a message, and while the agent works
 
-- **Your message shows at once**, a little dimmed with "Sending...", and turns plain when the dashboard has it. It is never shown twice.
-- **If it does not go** (the network is down, or the computer did not answer), it stays in the chat as "Not sent" with
-  your text kept. Tap **Retry** to send it again, or **Delete** to give it up.
-- **Ticks on your messages.** Small, in the line under each of your messages. A **clock** with "waiting for <agent>":
-  the message is saved and has not been handed to the agent yet (it is down or starting; it is delivered when it is
-  back). **One tick**: it reached the agent, meaning the web channel put it into the agent's session. **Two ticks**: the agent
-  picked it up, meaning the message entered its conversation (read from its Claude Code transcript), or it replied to
-  it or reacted. Tap the ticks to read it in words, with the time ("Reached helperbot 8:18. helperbot started on it
-  8:19"). One tick does not mean the agent has finished, and two ticks do not promise a reply: an agent that is busy
-  takes a new message up when its current turn allows. A message from before an agent's web channel was updated shows two ticks only if
-  the agent answered it, and none otherwise; agents on a computer that is not up to date show no ticks.
-- **Is the agent active?** A quiet row with the agent's picture and three dots sits at the end of the chat whenever the agent
-  is on a turn, whether or not it is about your message: "helperbot is working...". It says "waiting for permission"
-  while one of its prompts waits for you, and "helperbot is offline" when it is not running. Idle, it shows nothing.
-  It follows the same "working" word the agent list shows, which the dashboard reads about every 15 seconds, so for the
-  first 20 seconds after you send, the row shows even if that word has not caught up yet.
-- **Stop it now.** While the agent works and the message box is empty, a square **Stop** button takes the place of the
-  mic or Send. It presses Esc in the agent's session, the same as pressing Esc in Claude Code, so the turn stops now
-  instead of a "stop" message that the agent reads after its turn. The chat says "Interrupted" under the thread. If the
-  agent is not on a turn it does nothing and says "Not working". A clone's chat has the same button. It is for the
-  owner's signed-in session, works for Claude Code only (another tool answers "not supported"), and is written to the
-  agent's log, so it shows in Activity. From a shell: `seeyourai agent interrupt <agent|clone-id>`.
+- **Your message shows at once**, a little dimmed with "Sending...", and turns plain when the dashboard has it. If it does not go, it stays as "Not sent" with your text kept: **Retry** or **Delete**.
+- **Ticks on your messages**, in the line under each. A **clock**: saved, not yet handed to the agent (it is down or starting; it is delivered when it is back). **One tick**: the web channel put it into the agent's session. **Two ticks**: the agent picked it up (the message entered its conversation), or replied or reacted. Tap the ticks to read it in words, with the time. One tick does not mean the agent has finished, and two ticks do not promise a reply: a busy agent takes a new message up when its current turn allows. Agents on a computer that is not up to date show no ticks.
+- **Is the agent active?** A quiet row with the agent's picture and three dots sits at the end of the chat whenever the agent is on a turn: "helperbot is working...", "waiting for permission" while a prompt waits for you, "helperbot is offline" when it is not running. Idle, it shows nothing.
+- **Stop it now.** While the agent works and the message box is empty, a square **Stop** button takes the place of the mic or Send. It presses Esc in the agent's session, so the turn stops now instead of reading a "stop" message after its turn; the chat says "Interrupted". If the agent is not on a turn it does nothing and says "Not working". A clone's chat has the same button. It is for the owner's signed-in session, works for Claude Code only, and is written to the agent's log. From a shell: `seeyourai agent interrupt <agent|clone-id>`.
 - Not here yet: replies appearing piece by piece, editing a sent message.
 
 ![Ticks on your messages and the agent working](media/chat-ticks-working-phone.webp)
@@ -967,38 +682,11 @@ out from the request and a message body cannot set. For an agent on another comp
 
 ## Permission prompts in the chat
 
-An agent that runs without `--dangerously-skip-permissions` (see [SECURITY](SECURITY.md#permission-prompts))
-stops when it wants to use a tool its rules do not allow yet; in auto mode, the default, that is
-mostly a tool an `ask` rule names, since the auto-mode check blocks instead of asking. (When it
-blocks something, the agent says so in the chat and asks; say yes and it tries again.) Its web channel passes that question
-to the dashboard ([Claude Code's permission relay](https://code.claude.com/docs/en/channels-reference#relay-permission-prompts)),
-and its **Chat** shows it as a card above the composer: "helperbot wants to use Bash", the command or
-file in a monospace block, **Says:** the agent's own words for why (written by the model, so not
-proof of anything), **See more** for the rest of what it sent, then **Deny** and **Allow**. When not all of
-what you would allow is on the card (a long command, a file's new content), **Allow** waits until you
-have opened **See more**. When Claude Code left part of the input out because it was long, it cannot
-be allowed from the chat at all: allow it in the terminal, or **Deny** it here. After you answer, the card shrinks to
-one line that stays in the chat: "Allowed by you, 15:42" (or Denied). Everything on it is plain text: no links,
-no formatting, and characters that hide or reverse text show as ⍰.
+An agent that runs without `--dangerously-skip-permissions` (see [SECURITY](SECURITY.md#permission-prompts)) stops when it wants to use a tool its rules do not allow yet; in auto mode, the default, that is mostly a tool an `ask` rule names, since the auto-mode check blocks instead of asking (when it blocks something, the agent says so in the chat and asks; say yes and it tries again). Its web channel passes that question to the dashboard ([Claude Code's permission relay](https://code.claude.com/docs/en/channels-reference#relay-permission-prompts)), and its **Chat** shows a card above the composer: "helperbot wants to use Bash", the command or file in a monospace block, **Says:** the agent's own words for why (written by the model, so not proof of anything), **See more**, then **Deny** and **Allow**. When not all of what you would allow is on the card, **Allow** waits until you have opened **See more**. When Claude Code left part of the input out because it was long, it cannot be allowed from the chat at all: allow it in the terminal, or **Deny** it here. After you answer, the card shrinks to one line ("Allowed by you, 15:42"). Everything on it is plain text, and characters that hide or reverse text show as ⍰.
 
-The terminal, Telegram and any other channel that relays prompts keep working; the first answer
-from any of them wins. Claude Code does not tell the other channels, so the dashboard reads the answer
-from the agent's session transcript (the call and its result are written there, whoever answered): the
-card then drops its buttons and becomes one line, "Allowed in the terminal or another app", "Denied in the
-terminal or another app", "Answered in the terminal or another app" or "No longer waiting". A late Allow for
-a prompt already answered is refused and never logged as allowed. A card left over when the agent restarts says
-"Agent restarted". On Home, an agent that waits on a prompt is marked **Needs you** in the strip and on its
-row, and opens its chat. During a call the same card shows, with larger buttons; nothing said aloud
-allows anything. The **Activity** tab of an agent's page has a **Permission log** under **Messages** (Activity opens on
-**Tasks**) with the last 20
-prompts, what was answered, by which signed-in browser and when.
+The terminal, Telegram and any other channel that relays prompts keep working; the first answer from any of them wins. The dashboard reads the answer from the agent's session transcript, and the card then becomes one line ("Allowed in the terminal or another app", "No longer waiting", or "Agent restarted"). A late Allow for a prompt already answered is refused and never logged as allowed. On Home, an agent that waits on a prompt is marked **Needs you** and opens its chat. During a call the same card shows, with larger buttons; nothing said aloud allows anything. The **Permission log** under **Messages** on an agent's **Activity** tab has the last 20 prompts, what was answered, by which signed-in browser and when.
 
-Only a browser signed in with the PIN can see or answer prompts, so this needs
-[sign-in](#signing-in) on (`auth require on`); without it the log says so and no card is shown. A
-request from this machine's own `localhost`, another host, or a page on another site is refused.
-It is off for restricted and provisioned agents, and for any agent with `BOT_WEB_PERMISSIONS=off` in its
-declaration. Only agents on this computer, for now. The prompts are kept in
-`~/.seeyourai/channels/<agent>/web/permissions.jsonl` (readable by your user only), never in a chat.
+Only a browser signed in with the PIN can see or answer prompts, so this needs [sign-in](#signing-in) on (`auth require on`); without it the log says so and no card is shown. A request from this machine's own `localhost`, another host, or a page on another site is refused. It is off for restricted and provisioned agents, and for any agent with `BOT_WEB_PERMISSIONS=off`. Only agents on this computer, for now. The prompts are kept in `~/.seeyourai/channels/<agent>/web/permissions.jsonl` (readable by your user only), never in a chat.
 
 ![A permission prompt above an agent's chat composer, on a phone](media/chat-permission-prompt-phone.webp)
 
@@ -1008,92 +696,36 @@ declaration. Only agents on this computer, for now. The prompts are kept in
 
 ![A permission prompt during a call](media/talk-call-permission-phone.webp)
 
-## Migrations: how to add one
-
-A migration is a one-time change to what an install keeps on disk. `seeyourai update` runs the ones not yet applied after the new version is in place, and `seeyourai migrate [--dry-run]` runs them by hand. Each applied id is recorded in `~/.seeyourai/brain.json`; one that throws stops the run, is not recorded, and is tried again next time.
-
-`003-agents-folder` moves each agent's brain folder from `<brain>/bots/<id>` to `<brain>/agents/<id>`. It runs one agent at a time, only while that agent is not running, and each step can be run again if it stops half way: the folder is renamed and a link is left at the old path; its Claude Code sessions (`~/.claude/projects/<its real path>`) move to the new name, so it keeps its history (if the new name already exists, both are left as they are); `BOT_DIR` in its declaration is pointed at `agents/<id>` last. Only a folder at exactly `<brain>/bots/<agent ID>` moves; a folder you chose with `--dir` is never touched. Nothing is copied or deleted. An agent that is running is left alone and moves at its next start; the migration is recorded anyway, and `seeyourai migrate` and the Brain folder card keep listing the agents still to move. Anything only you can settle (both folders exist, the old name is a link that goes elsewhere) is a WARNING line and is left alone. In a brain that is one git repo, the move is committed once in that repo ("Move <id> to agents/", only if nothing else is staged; it moves the recorded files as they are, so a file you had deleted stays a deletion you still have to commit), and the link is kept out of git through `.git/info/exclude`; a brain where each agent is its own repo needs nothing. Hand-written service files that name the old folder keep working through the link, so do not delete the `bots/<id>` links while any service file still names them; change those files first. `seeyourai migrate --dry-run` lists what it would do. To undo one agent: stop it, set `BOT_DIR` back to `<brain>/bots/<id>`, then `rm <brain>/bots/<id> && mv <brain>/agents/<id> <brain>/bots/<id>`, and rename its session folder back under `~/.claude/projects/`.
-
-To add one: create `src/migrations/NNN-short-name.ts` exporting a `Migration` (`id`, `description`, `dryRun(ctx)` that only reports, `run(ctx)` that does the work and can be run again safely), then add it to the end of the list in `src/migrations/index.ts`. Copy and verify; never delete user data. Test it with a temp home, like `tests/migrations.test.ts`.
-
 ## Getting around the dashboard
 
-On a wide screen (1024 px and up) your agents are always down the left, on every page. At the top,
-**Home** leads to Home and says how many agents need you ("2 need you"). Then one row per agent,
-grouped by computer when you have more than one: its picture with a status mark, its name, one short
-line (the card it is working on, else its newest message), an unread count, and a filled **needs you**
-when it is stuck or a card on its board is waiting on you. Agents that need you come first, then those
-working, then the rest. The agent whose page is open is marked; picking another keeps the tab you are on
-(Board to Board). Under the agents are **Unread**, **Activity**, **Schedules**, **Boards** and **Computers**, then **Settings**, folded, with every other page (Notifications, Usage, Sign-in & devices, Links, Appearance and the rest): it opens by itself on one of its pages, and the counts of its rows show on the closed fold. The button beside the name
-folds the column to pictures only (Ctrl or Cmd+B does too), and this device remembers it.
+On a wide screen (1024 px and up) your agents are always down the left, on every page. At the top, **Home** says how many agents need you ("2 need you"). Then one row per agent, grouped by computer when you have more than one: its picture with a status mark, its name, one short line (the card it is working on, else its newest message), an unread count, and a filled **needs you** when it is stuck or a card is waiting on you. Agents that need you come first, then those working, then the rest. Picking another agent keeps the tab you are on. Under the agents are **Unread**, **Activity**, **Schedules**, **Boards** and **Computers**, then **Settings**, folded, with every other page (Notifications, Usage, Sign-in & devices, Links, Appearance and the rest). The button beside the name folds the column to pictures only (Ctrl or Cmd+B does too).
 
-On a narrower screen or a phone there is no column and no bar along the bottom, on any page: the
-**Menu** button at the top left of the header opens the same list of agents as a panel, with Unread, Activity, Schedules, Boards, Computers, the folded **Settings** and every page under it (Notifications, Usage, Sign-in & devices, Links and the rest), and **Back**, **Forward** and
-**Reload** last (an app around the dashboard has no browser buttons of its own). Home's rows say the
-same things in the same order. When this computer offers an Android build (`<seeyourai home>/android/`: a binary install
-fetches each release's app there when it updates; see
-[apps/android/README.md](../apps/android/README.md)), **Notifications** ends with **Get the Android app** and its version; the app, once installed, updates itself from the same place. On an Android phone's browser the same offer shows as one slim row at the bottom of **Home** (× hides it until a newer build); in the app, Home shows a row only when an update is waiting ("App update available · version" with an **Update** button that starts the install; an older app has no button and offers the install itself), and **Notifications** says "Android app <version> · up to date" otherwise. The page you are on is marked. Tap a row, tap outside it, or press Escape, and it closes. The header
-stays at the top as the page scrolls, so the Menu is always there. The **See Your AI** name in the
-header (and at the top of the column) also leads back to Home.
+On a narrower screen or a phone the **Menu** button at the top left of the header opens the same list as a panel, with **Back**, **Forward** and **Reload** last. When this computer offers an Android build (`<seeyourai home>/android/`; a binary install fetches each release's app there when it updates; see [apps/android/README.md](../apps/android/README.md)), **Notifications** ends with **Get the Android app** and its version, and the app, once installed, updates itself from the same place. On an Android phone's browser the same offer shows as one slim row at the bottom of **Home** (× hides it until a newer build). The **See Your AI** name in the header also leads back to Home.
 
 ![The agent list down the left of a wide screen](media/bot-list-desktop.webp)
 
 ### Notifications on your phone
 
-**Open in app.** A dashboard link you tap in another app (a chat app, say) opens in the phone's browser, because Android cannot let an app claim web links for a private address of your own. So in an Android phone's browser the page shows a slim bar under the header, **Open this page in the app** with an **Open in app** button, which is a plain link to `seeyourai://open?url=<this page>`. The app opens that page, but only if it is the dashboard it is connected to; any other address, or the link when no dashboard is connected yet, is ignored and the app opens as usual. The × hides the bar for 30 days. It never opens the app by itself, never shows in the app, on a computer or on an iPhone, and if the app is not installed the tap does nothing.
+**Open in app.** A dashboard link you tap in another app opens in the phone's browser, because Android cannot let an app claim web links for a private address of your own. So in an Android phone's browser the page shows a slim bar, **Open this page in the app**, a plain link to `seeyourai://open?url=<this page>`. The app opens that page only if it is the dashboard it is connected to; any other address is ignored. The × hides the bar for 30 days. It never shows in the app, on a computer or on an iPhone.
 
 ![The Open in app bar on Home in a phone browser](media/open-in-app-phone.webp)
 
-In the Android app (0.5.0 and up), Home offers **Get notified when an agent writes** with **Turn on**
-(× hides the offer; **Notifications** always has it). Turned on, an agent's message in web chat shows on your
-phone like a text: one conversation per agent, **Reply** right from the notification, **Mark as
-read**, and a tap opens that agent's chat. While you have that chat open nothing is notified for it,
-and opening it clears its notification. **Notifications** then says where it stands ("On · connected to
-<computer>") with **Turn off**.
+In the Android app (0.5.0 and up), Home offers **Get notified when an agent writes** with **Turn on** (× hides the offer; **Notifications** always has it). Turned on, an agent's message in web chat shows on your phone like a text: one conversation per agent, **Reply** right from the notification, **Mark as read**, and a tap opens that agent's chat. While you have that chat open nothing is notified for it. **Notifications** then says where it stands ("On · connected to <computer>") with **Turn off**.
 
 ![Home in the Android app, offering message notifications](media/notify-offer-phone.webp)
 ![Notifications with message notifications on](media/notify-on-phone.webp)
 
-**Per agent, and what matters.** **Notifications** lists this computer's agents under **Agents that notify you**, one
-choice each: **All messages** (the default), **Urgent only** or **Off**. It holds on every device, the app and web
-push alike; **Urgent only** lets through just the messages the agent marks urgent. The agent sets that
-itself (`priority` on its reply: `urgent` when you must see it now, `low` for what can wait); you
-change the setting only from your own signed-in session. In Android's own notification settings
-each agent also has its own channel under **Agents** (and an "(urgent)" one you can let through Do Not
-Disturb), so sound and Do Not Disturb can be set per agent there too.
+**Per agent.** **Notifications** lists this computer's agents under **Agents that notify you**, one choice each: **All messages** (the default), **Urgent only** or **Off**. It holds on every device, the app and web push alike; **Urgent only** lets through just the messages the agent marks urgent (`priority` on its reply: `urgent` when you must see it now, `low` for what can wait). You change the setting only from your own signed-in session. In Android's own notification settings each agent also has its own channel, and an "(urgent)" one you can let through Do Not Disturb.
 
-![Notifications: a switch for each agent, one on for urgent only, one off](media/notify-per-agent-phone.webp)
+![Notifications: one choice for each agent: All messages, Urgent only or Off](media/notify-per-bot-phone.webp)
 
-**On a watch.** Android passes these notifications to a paired Wear OS watch by itself: one
-conversation per agent with a short line, Reply and Mark as read, and a tap on the watch opens the chat
-on the phone. A message marked low is silent and does not vibrate the watch. The "Connected to
-<computer>" line stays on the phone. (Written to the platform's rules; not yet tried on a real watch.)
+**On a watch.** Android passes these notifications to a paired Wear OS watch by itself, with Reply and Mark as read; a message marked low is silent. (Written to the platform's rules; not yet tried on a real watch.)
 
-**What leaves your network: nothing.** The app keeps one quiet connection to your own computer,
-at the address and with the sign-in the dashboard already uses; no push service or anyone else
-is involved. Android shows a silent "Connected to <computer>" line while it listens; turn off its
-**Connection** category in Android's notification settings to hide it.
+**What leaves your network: nothing.** The app keeps one quiet connection to your own computer, at the address and with the sign-in the dashboard already uses; no push service or anyone else is involved. Android shows a silent "Connected to <computer>" line while it listens (turn off its **Connection** category to hide it). **The honest limit:** to save battery, Android can hold that connection back while the phone sits idle, so a message can arrive late; **Notifications** offers **Allow** to let the app run unrestricted. Only this computer's agents notify; for another computer's, connect the app to it. Details: [apps/android/README.md](../apps/android/README.md).
 
-**The honest limit:** to save battery, Android (and some phone makers more so) can hold that
-connection back while the phone sits idle, so a message can arrive late. **Notifications** offers
-**Allow** to let the app run unrestricted, if you want them right away. Only this computer's agents
-notify; for another computer's, connect the app to it. Details:
-[apps/android/README.md](../apps/android/README.md).
+**Only what is written to you.** Every notification is an agent's own message to you in one of your chats: its answer, or something it tells you on its own, including while it works through a schedule. A schedule firing, mail between agents, your own messages and See Your AI's own notices in a chat never notify.
 
-**Only what is written to you.** Every notification, in the app and in a browser, is an agent's own
-message to you in one of your chats: its answer, or something it tells you on its own, including
-while it works through a schedule. A schedule firing, mail between agents, your own messages and
-See Your AI's own notices in a chat ("not delivered yet") never notify.
-
-**In a browser (web push).** On a computer or an iPhone, with the dashboard at its https address,
-**Notifications** (under **Settings** in the menu) has **Notify me when an agent writes**: messages arrive even with the page closed, through
-the browser's own push service (the start of the message travels encrypted for your browser
-alone; the push service only sees that something was sent).
-When the dashboard is installed as an app (Chrome's **Install**, or **Add to Home Screen** on an
-iPhone), Home offers **Turn on notifications** once; in a plain browser tab nothing asks you, only
-the switch on Notifications does when you tap it. Once the browser allows notifications for the dashboard,
-that device stays subscribed by itself until you turn it off on **Notifications**. Nothing is shown while
-you are reading that agent's chat or are in a call.
+**In a browser (web push).** On a computer or an iPhone, with the dashboard at its https address, **Notifications** has **Notify me when an agent writes**: messages arrive even with the page closed, through the browser's own push service (the start of the message travels encrypted for your browser alone). When the dashboard is installed as an app (Chrome's **Install**, or **Add to Home Screen**), Home offers **Turn on notifications** once; in a plain tab only the switch on Notifications asks. Nothing is shown while you are reading that agent's chat or are in a call.
 
 ### Replies you have not seen
 
@@ -1121,14 +753,12 @@ signed-in browsers. Details: [SECURITY](SECURITY.md#sign-in).
 
 ### Access levels and Owner
 
-Every signed-in browser has a level. **Chat only** talks to agents. **No Terminal** (the default for an approved device) also runs agents and changes settings. **Full** adds the Terminal, the launch command and secrets. **Owner** decides who gets in. The full list is in [SECURITY](SECURITY.md#sign-in).
+Every signed-in browser has a level. **Chat only** talks to agents. **No Terminal** (the default for an approved device) also runs agents and changes settings. **Full** adds the Terminal, the launch command and secrets. **Owner** decides who gets in. A device approved for a person is a **Member**: only that person's agents and chats ([People](WHO-CAN-TALK.md#people)). The full list is in [SECURITY](SECURITY.md#access-levels-and-owner).
 
-- **Make your phone Owner.** Approve it as Owner, or open **Sign-in & devices**, find the device and tap **Make Owner**. You are asked to sign in again first (under 5 minutes old), and the phone must be on the https address. At a terminal: `seeyourai auth owner grant <id>`. Your other Owner devices and your alert channel are told.
+- **Make your phone Owner.** Approve it as Owner, or open **Sign-in & devices**, find the device and tap **Make Owner**. You are asked to sign in again first (under 5 minutes old), and the phone must be on the https address. At a terminal: `seeyourai auth owner grant <id>`. Your other Owner devices and your alert channel are told. Owner lasts 30 days.
 - **What Owner can do.** Approve, deny and revoke devices, change levels and the profile, switch the Terminal on or off, turn on remote sign-in, bypass mode and HTTPS-only, and add workers.
-- **Owner lasts 30 days.** Then the device signs in again.
-- **This Mac's own browser.** Signed in as the owner in this Mac's browser at `localhost`, open **Settings, Sign-in & devices** and press **Add a passkey** (name it if you like). If it says to confirm it is you, sign in again with the PIN or password first. Or, without being signed in: at a terminal on this Mac run `seeyourai auth browser`. Touch ID (or the Mac password) is asked, then it prints a one-time link good for 2 minutes. Open it in this Mac's browser and choose **Add a passkey (Touch ID)**. After that, **Sign in here with Touch ID** works on `localhost` with no terminal.
-- **The 12 hour and 5 minute rules at this Mac.** A sign-in made at `localhost` lasts 12 hours. For the first 5 minutes it does everything its level allows. After 5 minutes it only chats, and anything bigger (the Terminal, settings, Owner actions) opens a **Confirm it's you** sheet. Sign in again there (Touch ID, PIN or password) and the action carries on. A Terminal or live view that was already open is not cut off.
-- **Take Owner away.** On **Sign-in & devices**, tap **Revoke** on the device, or **Sign out all Owner devices** (`seeyourai auth owner revoke --all`). It takes effect at once and closes that device's open chats and terminals. Your PIN, password and passkeys are untouched, and this Mac's terminal always works, so you cannot lock yourself out.
+- **This Mac's own browser.** Signed in as the owner at `localhost`, open **Settings, Sign-in & devices** and press **Add a passkey**; or, without being signed in, run `seeyourai auth browser` at a terminal on this Mac (Touch ID or the Mac password), open the one-time link (good for 2 minutes) and choose **Add a passkey (Touch ID)**. After that, **Sign in here with Touch ID** works on `localhost`. A sign-in made at `localhost` lasts 12 hours; after 5 minutes it only chats, and anything bigger opens a **Confirm it's you** sheet (a Terminal or live view already open is not cut off).
+- **Take Owner away.** On **Sign-in & devices**, tap **Revoke** on the device, or **Sign out all Owner devices** (`seeyourai auth owner revoke --all`). It takes effect at once and closes that device's open chats and terminals. Your PIN, password and passkeys are untouched, so you cannot lock yourself out.
 
 ## Skills
 
@@ -1170,16 +800,7 @@ shows only those. The same list, read-only, is on the agent's **Settings** page 
 
 ### Which skills get used, and tidying the unused ones
 
-For a Claude Code agent the dashboard counts skill use, with no model and nothing per turn.
-Every 10 minutes it reads what is new in the agent's transcripts (and its sub-agents') and counts two things: a
-`Skill` tool call, and a Read of a path ending in `/<skill>/SKILL.md`. The counts are
-appended by day to `<seeyourai home>/data/<agent>/skill-usage.jsonl` (with a byte offset
-per transcript in `skill-usage-state.json`, so nothing is counted twice; a pass reads at
-most 8 MB). Claude Code deletes transcripts after about 30 days, which is why the counts
-are kept. Codex, Grok and Antigravity agents are not counted yet.
-
-Each skill on the agent's **Settings** page, and in `seeyourai skills list --bot <agent> --json`
-(`lastUsed`, `uses30d`), shows when it was last used and how often in the last 30 days.
+For a Claude Code agent the dashboard counts skill use, with no model and nothing per turn: every 10 minutes it reads what is new in the agent's transcripts and counts `Skill` tool calls and Reads of a `<skill>/SKILL.md`. The counts are kept by day in `<seeyourai home>/data/<agent>/skill-usage.jsonl` (Claude Code deletes transcripts after about 30 days, which is why). Codex, Grok and Antigravity agents are not counted yet. Each skill on the agent's **Settings** page, and in `seeyourai skills list --bot <agent> --json` (`lastUsed`, `uses30d`), shows when it was last used and how often in the last 30 days.
 
 ```bash
 seeyourai skills archive --bot <agent> <skill>   # move one of its OWN skills aside
@@ -1188,13 +809,7 @@ seeyourai skills tidy --bot <agent> --dry-run    # list its own skills unused fo
 seeyourai skills tidy --bot <agent>              # archive them
 ```
 
-Only a skill that is a real folder in the agent's own `.agents/skills` can be archived.
-Linked skills (built-in and library ones), and anything shared, from your user folder,
-synced or from a plugin, are refused. Archive moves the folder to
-`.agents/skills-archived/<name>`; nothing is ever deleted, and the skill stops loading when
-the agent next starts. `tidy` skips a skill written, or restored, less than 30 days ago, and says "not
-enough data yet" until the counts cover 30 days. It is a command you run; nothing runs it
-on a schedule.
+Only a skill that is a real folder in the agent's own `.agents/skills` can be archived; linked skills (built-in and library ones), and anything shared, synced or from a plugin, are refused. Archive moves the folder to `.agents/skills-archived/<name>`; nothing is ever deleted, and the skill stops loading when the agent next starts. `tidy` skips a skill written or restored less than 30 days ago, says "not enough data yet" until the counts cover 30 days, and is a command you run: nothing runs it on a schedule.
 
 ### Agents write and patch their own skills
 
@@ -1225,39 +840,12 @@ Remove the schedule to switch the pass off.
 ```bash
 seeyourai update
 ```
-In a binary install (the one-line install) it installs the latest release's binary,
-checked against the release's checksums, and restarts the dashboard service if it runs
-that binary. In a checkout it checks the new code in a temporary worktree, then fast-forwards the checkout, restarts
-the dashboard (if its service runs this checkout) and rolls back if the dashboard does not
-come back on the new commit; there, `--latest` (the newest `vYYYY.M.N` tag, never a beta)
-or a tag goes to a release instead, detached, and never backwards without `--force`.
-Details for both: [INSTALL](INSTALL.md#update). The dashboard's Computers page has the same
-as an Update button, and so does **Home**: when a newer release exists, this computer's
-heading gets a line, "Update available: 2026.12.14 → 2026.12.15", with an **Update** button
-(tap it, then tap **Update now?**; there is no pop-up). The page says "Updating…" while the
-dashboard restarts, waits for it to come back, says "Updated to …" and reloads the page by itself. A computer on an
-older release than another shows the same line with a link that opens *its own* dashboard: one
-computer never updates another. Agents are not restarted: each picks the new code up on its next
-restart (`seeyourai agent restart <agent>`).
+In a binary install (the one-line install) it installs the latest release's binary, checked against the release's checksums, and restarts the dashboard service if it runs that binary. In a checkout it checks the new code in a temporary worktree, then fast-forwards the checkout, restarts the dashboard (if its service runs this checkout) and rolls back if the dashboard does not come back on the new commit; there, `--latest` (the newest `vYYYY.M.N` tag, never a beta) or a tag goes to a release instead, detached, and never backwards without `--force`. Details for both: [INSTALL](INSTALL.md#update). The dashboard's Computers page has the same as an Update button, and so does **Home**: when a newer release exists, this computer's heading gets "Update available: 2026.12.14 → 2026.12.15" with an **Update** button (tap it, then **Update now?**). The page says "Updating…", waits for the dashboard to come back and reloads by itself. One computer never updates another. Agents are not restarted: each picks the new code up on its next restart (`seeyourai agent restart <agent>`).
 
-Which version does an agent run? Its watchdog writes `started-from.json` in the agent's `.watchdog/`
-folder when it starts: the version, whether it is the installed binary or a source checkout, the
-path of that binary or checkout, and the start time (nothing else). When that version differs
-from the one the computer's dashboard runs now, the agent's **Settings** page says, quietly,
-"Running 2026.12.20; restart to use 2026.12.22" (for an agent on another computer, its page says it
-under the title, compared with that computer's own version). Nothing is said when the versions match,
-or when an agent's watchdog is older than this feature and wrote no record: not knowing is never
-shown as a mismatch. `GET /api/bots`, `/api/fleet` and `/api/identity` (so `/api/peers`) carry
-`startedVersion` and `startedKind` (`binary` or `source`) per agent. The path, `startedPath`, is only
-in `/api/bots` and `/api/fleet` for this computer's own signed-in pages: never in `/api/peers`
-or `/api/identity`, never for another computer asking with `?local=1`, never for a device without full access.
+Which version does an agent run? Its watchdog writes `started-from.json` in the agent's `.watchdog/` folder when it starts. When that version differs from the one the computer's dashboard runs now, the agent's **Settings** page says, quietly, "Running 2026.12.20; restart to use 2026.12.22". Nothing is said when the versions match or when no record was written. `GET /api/bots`, `/api/fleet` and `/api/identity` carry `startedVersion` and `startedKind` (`binary` or `source`) per agent; the path, `startedPath`, is only for this computer's own signed-in pages.
 
-Opt into automatic updates per agent with `SEEYOURAI_AUTO_UPDATE=notify|latest` in its
-declaration (default `off`). On an applied update the watchdog re-execs itself so
-it never runs half-rewritten code.
+Opt into automatic updates per agent with `SEEYOURAI_AUTO_UPDATE=notify|latest` in its declaration (default `off`). On an applied update the watchdog re-execs itself so it never runs half-rewritten code.
 
-## Advanced: pin a version inside an agent's repo
+### Migrations
 
-To make one agent self-contained, add seeyourai to its repo as a git submodule at
-`.harness/` and set `SEEYOURAI_DIR=<agent>/.harness`. Update it by bumping the submodule and
-committing. Most agents don't need this: they use the shared install and their own `.env`.
+A migration is a one-time change to what an install keeps on disk. `seeyourai update` runs the ones not yet applied after the new version is in place, and `seeyourai migrate [--dry-run]` runs them by hand (`--dry-run` lists what it would do). Each applied id is recorded in `~/.seeyourai/brain.json`; one that throws stops the run and is tried again next time. `003-agents-folder` moves each agent's brain folder from `<brain>/bots/<id>` to `<brain>/agents/<id>`, one agent at a time and only while it is not running (it moves at its next start); a link is left at the old path, its Claude Code sessions move with it, and a folder you chose with `--dir` is never touched. Nothing is copied or deleted, and anything only you can settle is a WARNING line and is left alone. To undo one agent: stop it, set `BOT_DIR` back to `<brain>/bots/<id>`, then `rm <brain>/bots/<id> && mv <brain>/agents/<id> <brain>/bots/<id>`, and rename its session folder back under `~/.claude/projects/`.

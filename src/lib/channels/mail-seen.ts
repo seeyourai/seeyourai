@@ -1,5 +1,4 @@
-// A mailbox's seen/ folder, which grows with every message ever delivered (SYA-455,
-// docs/design/history-at-scale.md 2.2). New files go to seen/YYYY-MM/ by the epoch their name starts
+// A mailbox's seen/ folder, which grows with every message ever delivered. New files go to seen/YYYY-MM/ by the epoch their name starts
 // with; the files already in seen/ stay where they are and are read as the OLDEST month. A reader
 // of seen/ therefore looks in seen/ itself and in each month folder, oldest first.
 

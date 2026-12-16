@@ -1,4 +1,4 @@
-// A PERSON'S DEVICE, EVERY ROUTE (SYA-749, docs/design/agent-scoped-access.md section 8.2).
+// A PERSON'S DEVICE, EVERY ROUTE (docs/WHO-CAN-TALK.md#people).
 //
 // A device the owner approved for a person (Alex, who may reach helperbot and nothing else) is held to its own list
 // (lib/access/member-policy) by the gate, before any route runs. This walks every route the daemon names, every method,

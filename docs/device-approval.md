@@ -4,7 +4,7 @@ Anyone the dashboard would send to `/login` (an untrusted LAN device, or a
 device on a login-only network, see below) can press **Ask the owner
 for access** instead of typing the password. That creates a short-lived request
 with a 4-character code. The owner sees it, either through a notifier agent or on
-the dashboard's **Access** page (`/access`), or with `seeyourai auth devices`, and approves or
+the dashboard's **Sign-in & devices** page (`/access`), or with `seeyourai auth devices`, and approves or
 denies it (`seeyourai auth devices approve <code>`). On approval the browser that asked, and only that browser, is signed
 in. It holds a secret it got when it asked, so the approval goes to a browser
 and never to an IP address. The session lasts 90 days, or 2 hours if the address

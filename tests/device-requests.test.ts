@@ -1,4 +1,4 @@
-// A device approved FOR A PERSON (docs/design/agent-scoped-access.md, steps 2-3): the request store, the session it mints,
+// A device approved FOR A PERSON (docs/WHO-CAN-TALK.md#people): the request store, the session it mints,
 // what refuses to change it, and the gate that derives the member level from the person on every request. In process: no daemon.
 
 import { afterEach, describe, expect, test } from 'bun:test'
