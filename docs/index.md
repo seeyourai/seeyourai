@@ -36,6 +36,7 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 - [Your brain: what goes where](BRAIN.md): every folder and file in a brain, who writes it, what is committed
 - [Sync](SYNC.md): the brain is a git repo, committed and pushed as it changes
 - [Dreaming](DREAMING.md): the nightly pass that tidies each agent's memory
+- [Prior art](PRIOR-ART.md): the conventions we adopt from OpenClaw and Hermes Agent, and where we differ
 - [The Maintainer](MAINTAINER.md): the built-in agent that looks after its computer, and changes settings when you say yes
 - [Agent browser](BROWSER.md): watch what an agent's browser is doing, live in the dashboard
 
