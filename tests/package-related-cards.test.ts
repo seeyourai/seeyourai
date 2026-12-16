@@ -1,4 +1,4 @@
-// The cards a package carries besides its own: the cards of the agent's board that the task text names (SYA-752).
+// The cards a package carries besides its own: the cards of the agent's board that the task text names.
 
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'

@@ -2,7 +2,7 @@
 // the person can always do about it: "It's me: unlock full access" (sign in again, in place) and Sign out.
 // Pure and import-free, so the tests compile it. The hook is in hooks.ts.
 
-/** `member`: a device approved for a person (SYA-749): the messenger and nothing else. Derived by the server, never chosen. */
+/** `member`: a device approved for a person: the messenger and nothing else. Derived by the server, never chosen. */
 export type Scope = 'owner' | 'full' | 'no-terminal' | 'chat' | 'member'
 
 export interface AccessState {

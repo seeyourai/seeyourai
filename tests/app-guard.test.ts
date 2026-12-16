@@ -145,7 +145,7 @@ describe('provisioning', () => {
   })
 })
 
-describe('the read guard (SYA-591)', () => {
+describe('the read guard', () => {
   const tool = (tool_name: string, tool_input: Record<string, unknown>) => decideToolCall({ tool_name, tool_input, cwd: join(env.home, 'work') }, env)
   test('blocks containers, home walks and mdfind', () => {
     for (const c of [

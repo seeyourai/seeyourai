@@ -1,4 +1,4 @@
-// The owner's real journeys on a brand-new install (SYA-412), driven in a headless browser against
+// The owner's real journeys on a brand-new install, driven in a headless browser against
 // the real dashboard in this process. Each fails when a path dead-ends. A journey that dead-ends
 // TODAY is written as the owner expects it and marked `todo(...)` with its card in the name; it is
 // skipped until its fix lands, then changed to `flow(...)`.
@@ -53,7 +53,7 @@ flow('a. new install: with a PIN set, the owner opens localhost, signs in and se
   expect(await j.say(page)).toContain('helperbot')
 })
 
-todo('a. new install, SYA-411 row 1: nothing is set up yet, and the owner at localhost can get in without a terminal', async j => {
+todo('a. new install: nothing is set up yet, and the owner at localhost can get in without a terminal', async j => {
   const { page } = await j.open()
   await page.goto(`${j.inst.local()}/`)
   await settle(page)
@@ -64,7 +64,7 @@ todo('a. new install, SYA-411 row 1: nothing is set up yet, and the owner at loc
   await expect(page.locator('input[type="password"], input[inputmode="numeric"]').first().isVisible(), said).resolves.toBe(true)
 })
 
-todo('a. new install, SYA-410: after signing in at localhost the owner can add this computer\'s passkey without a terminal', async j => {
+todo('a. new install: after signing in at localhost the owner can add this computer\'s passkey without a terminal', async j => {
   await setPin(j.inst.home)
   const { page } = await j.open()
   await signInWithPin(page, j.inst.local(), '/access')
@@ -113,7 +113,7 @@ flow('b. step-up: a wrong PIN says so and keeps the sheet open', async j => {
   await expect(page.locator(SHEET_SECRET).isVisible()).resolves.toBe(true)
 })
 
-todo('b. step-up, SYA-409: past 5 minutes, opening an agent\'s Terminal offers to sign in again in place', async j => {
+todo('b. step-up: past 5 minutes, opening an agent\'s Terminal offers to sign in again in place', async j => {
   await setPin(j.inst.home)
   const { page } = await j.open()
   await signInWithPin(page, j.inst.local(), '/')
@@ -126,7 +126,7 @@ todo('b. step-up, SYA-409: past 5 minutes, opening an agent\'s Terminal offers t
   await until(async () => (await j.say(page)).includes('confirm it is you'), false)
 })
 
-todo('b. step-up, SYA-411 row 9: past 5 minutes, the Sign-in & devices page offers to sign in again in place', async j => {
+todo('b. step-up: past 5 minutes, the Sign-in & devices page offers to sign in again in place', async j => {
   await setPin(j.inst.home)
   const { page } = await j.open()
   await signInWithPin(page, j.inst.local(), '/')
@@ -221,7 +221,7 @@ flow('d. restart: after the restart the owner can still sign in with the PIN (no
   expect(await j.say(page)).toContain('helperbot')
 })
 
-todo('d. restart, SYA-407: one action brings every agent back after a restart (Start all)', async j => {
+todo('d. restart: one action brings every agent back after a restart (Start all)', async j => {
   await setPin(j.inst.home)
   const { page } = await j.open()
   await signInWithPin(page, j.inst.local(), '/')

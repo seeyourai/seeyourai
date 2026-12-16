@@ -814,7 +814,7 @@ describe('review fixes', () => {
   })
 })
 
-describe('a clone started on an older version (SYA-736)', () => {
+describe('a clone started on an older version', () => {
   const owner = { access: 'full' as const, via: 'session' as const, signIn: true }
   const loopback = { access: 'full' as const, via: 'loopback' as const, signIn: true }
   const restartReq = (id: string) => [new Request(`http://x/api/instances/${id}/restart`, { method: 'POST' }), new URL(`http://x/api/instances/${id}/restart`)] as const

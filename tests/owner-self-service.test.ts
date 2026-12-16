@@ -1,4 +1,4 @@
-// Owner self-service in the dashboard (SYA-424): Sign out everyone, new recovery code, Retry update.
+// Owner self-service in the dashboard: Sign out everyone, new recovery code, Retry update.
 // Each route is the owner's own hand: an Owner session AND a sign-in under 5 minutes old; never
 // another computer, a program on this machine, an agent, or a lesser device. The code is shown once.
 

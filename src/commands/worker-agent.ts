@@ -724,7 +724,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       for (;;) {
         const before = await readSelfCheck(d.home).catch(() => null)
         const verdict = await ensureSelfCheck({ home: d.home, version: currentHarnessVersion(d), run, pause: () => setWorkerPaused(d.home, true), now: d.now, log })
-        // Updated out of a failed check (SYA-742): the new release passed, so the pause that check set is lifted. An owner's pause is not touched.
+        // Updated out of a failed check: the new release passed, so the pause that check set is lifted. An owner's pause is not touched.
         if (verdict.ok && before?.status === 'failed' && await isWorkerPaused(d.home)) {
           await setWorkerPaused(d.home, false)
           log(`self-check passed on v${currentHarnessVersion(d)} after an update; the pause from the failed check on v${before.version} is lifted`)

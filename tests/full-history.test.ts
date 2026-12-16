@@ -1,4 +1,4 @@
-// An agent's full history (SYA-609): the merge and cursor logic as pure functions over fixed
+// An agent's full history: the merge and cursor logic as pure functions over fixed
 // fixtures, what one transcript or web line becomes, the backward reader against real temp files
 // (paged to the very start, a long line skipped, a carried-over folder found), and the route's gate.
 

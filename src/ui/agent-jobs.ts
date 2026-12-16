@@ -47,7 +47,7 @@ export function runningJobsByAgent(jobs: readonly RunRecordJob[] | null | undefi
   return out
 }
 
-/** The first real line of a job's prompt, cut to 80 characters (a "Build SYA-740 in the … repo." opener is skipped). */
+/** The first real line of a job's prompt, cut to 80 characters (a "Build HELP-740 in the … repo." opener is skipped). */
 export function titleOf(prompt: string | undefined): string | null {
   const lines = (prompt ?? '').split('\n').map(l => l.trim()).filter(Boolean)
   const line = lines.find(l => !/^build [A-Z]+-\d+\b/i.test(l) && !/^commit on the job branch/i.test(l)) ?? lines[0]

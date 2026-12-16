@@ -217,7 +217,7 @@ async function cmdTick(): Promise<void> {
   await checkTickLiveness(SEEYOURAI_HOME, SELF_HARNESS, { log })
   try {
     await tickAll(SEEYOURAI_HOME, SELF_HARNESS, log, ctx => autosync(ctx, log), {
-      // The plan meter's history, for burn rate and cost as a share of the plan (SYA-708).
+      // The plan meter's history, for burn rate and cost as a share of the plan.
       planMeter: async () => {
         const { recordPlanMeter } = await import('../commands/plan-meter-record.ts')
         const { shortHostName } = await import('../lib/system/system-info.ts')

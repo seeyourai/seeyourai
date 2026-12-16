@@ -1,4 +1,4 @@
-// A job's own temp folder (SYA-583): TMPDIR, TMP and TEMP point inside the job's folder, which the sandbox already lets it write.
+// A job's own temp folder: TMPDIR, TMP and TEMP point inside the job's folder, which the sandbox already lets it write.
 import { describe, expect, test } from 'bun:test'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'

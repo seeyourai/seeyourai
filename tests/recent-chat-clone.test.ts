@@ -1,4 +1,4 @@
-// A NEW CLONE STARTS WITH THE RECENT CHAT (SYA-758): `instance start --context-from web:<thread>` hands it the last
+// A NEW CLONE STARTS WITH THE RECENT CHAT: `instance start --context-from web:<thread>` hands it the last
 // messages of that thread as context/recent-chat.md, `--task` may be left out, a task may be up to 8000 characters
 // (or come from --task-file), and a clone that names a file only this computer has stays on this computer.
 // Invented threads (helperbot, Alex), temp homes, an injected clock and a fake tmux. `bun test` from the repo root only.

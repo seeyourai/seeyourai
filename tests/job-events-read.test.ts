@@ -1,4 +1,4 @@
-// SYA-763 F1: "events after N" reads from a remembered byte offset, not the whole events file.
+// "events after N" reads from a remembered byte offset, not the whole events file.
 
 import { describe, expect, test } from 'bun:test'
 import { JobEventReader } from '../src/lib/jobs/job-events-read.ts'

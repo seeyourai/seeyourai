@@ -72,23 +72,23 @@ describe('the choices', () => {
 describe('which card is ready', () => {
   const statuses = ['To Do', 'In Progress', 'Done']
   test('To Do + label ready + not assigned to you + not blocked; nothing else', () => {
-    const done = new Set(['sya-1'])
+    const done = new Set(['help-1'])
     const ok = (t: BoardTask) => notReady(t, { statuses, done })
-    expect(ok(task({ id: 'SYA-5' }))).toBeNull()
-    expect(ok(task({ id: 'SYA-5', labels: ['Ready'] }))).toBeNull()
-    expect(ok(task({ id: 'SYA-5', labels: [] }))).toMatch(/no 'ready' label/)
-    expect(ok(task({ id: 'SYA-5', status: 'In Progress' }))).toMatch(/not in To Do/)
-    expect(ok(task({ id: 'SYA-5', assignee: ['@human'] }))).toMatch(/assigned to you/)
-    expect(ok(task({ id: 'SYA-5', assignee: ['owner'] }))).toMatch(/assigned to you/)
-    expect(ok(task({ id: 'SYA-5', labels: ['ready', 'needs-you'] }))).toMatch(/waiting on you/)
-    expect(ok(task({ id: 'SYA-5', labels: ['ready', 'blocked'] }))).toMatch(/blocked/)
-    expect(ok(task({ id: 'SYA-5', dependencies: ['SYA-1'] }))).toBeNull()
-    expect(ok(task({ id: 'SYA-5', dependencies: ['SYA-2'] }))).toMatch(/waiting on SYA-2/)
+    expect(ok(task({ id: 'HELP-5' }))).toBeNull()
+    expect(ok(task({ id: 'HELP-5', labels: ['Ready'] }))).toBeNull()
+    expect(ok(task({ id: 'HELP-5', labels: [] }))).toMatch(/no 'ready' label/)
+    expect(ok(task({ id: 'HELP-5', status: 'In Progress' }))).toMatch(/not in To Do/)
+    expect(ok(task({ id: 'HELP-5', assignee: ['@human'] }))).toMatch(/assigned to you/)
+    expect(ok(task({ id: 'HELP-5', assignee: ['owner'] }))).toMatch(/assigned to you/)
+    expect(ok(task({ id: 'HELP-5', labels: ['ready', 'needs-you'] }))).toMatch(/waiting on you/)
+    expect(ok(task({ id: 'HELP-5', labels: ['ready', 'blocked'] }))).toMatch(/blocked/)
+    expect(ok(task({ id: 'HELP-5', dependencies: ['HELP-1'] }))).toBeNull()
+    expect(ok(task({ id: 'HELP-5', dependencies: ['HELP-2'] }))).toMatch(/waiting on HELP-2/)
   })
   test('the order is the queue (ordinal), and cards with a job or tried are left out', () => {
-    const tasks = [task({ id: 'SYA-3', ordinal: 3000 }), task({ id: 'SYA-1', ordinal: 1000 }), task({ id: 'SYA-2', ordinal: 2000, labels: [] }), task({ id: 'SYA-4', ordinal: 4000 })]
-    expect(readyCards(tasks, statuses).map(t => t.id)).toEqual(['SYA-1', 'SYA-3', 'SYA-4'])
-    expect(readyCards(tasks, statuses, new Set(['sya-1'])).map(t => t.id)).toEqual(['SYA-3', 'SYA-4'])
+    const tasks = [task({ id: 'HELP-3', ordinal: 3000 }), task({ id: 'HELP-1', ordinal: 1000 }), task({ id: 'HELP-2', ordinal: 2000, labels: [] }), task({ id: 'HELP-4', ordinal: 4000 })]
+    expect(readyCards(tasks, statuses).map(t => t.id)).toEqual(['HELP-1', 'HELP-3', 'HELP-4'])
+    expect(readyCards(tasks, statuses, new Set(['help-1'])).map(t => t.id)).toEqual(['HELP-3', 'HELP-4'])
   })
 })
 
@@ -120,8 +120,8 @@ describe('when to stop, and the words', () => {
     expect(w(run({ state: 'ended', stopReason: 'empty', summary: 'held' }))).toMatch(/no ready card was left.*in the morning/)
   })
   test('the summary: what ran, PRs, blocked, failed, spent, why; a job\'s words are plain text', () => {
-    const r = run({ state: 'ended', stopReason: 'window', jobs: [1, 2, 3, 4].map(n => ({ id: `j-00000${n}`, card: `SYA-${n}`, title: n === 4 ? 'Hostile [x](http://evil.example) *title*' : `Title ${n}`, at: 0 })), skipped: [{ card: 'SYA-9', reason: 'no runner' }] })
-    const job = (n: number, o: object): Job => ({ ...newJob({ id: `j-00000${n}`, worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: `SYA-${n}` }, queue: 'q-1' }, at(23)), status: 'done', endedAt: at(23, 20), ...o }) as Job
+    const r = run({ state: 'ended', stopReason: 'window', jobs: [1, 2, 3, 4].map(n => ({ id: `j-00000${n}`, card: `HELP-${n}`, title: n === 4 ? 'Hostile [x](http://evil.example) *title*' : `Title ${n}`, at: 0 })), skipped: [{ card: 'HELP-9', reason: 'no runner' }] })
+    const job = (n: number, o: object): Job => ({ ...newJob({ id: `j-00000${n}`, worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: `HELP-${n}` }, queue: 'q-1' }, at(23)), status: 'done', endedAt: at(23, 20), ...o }) as Job
     const text = summaryText(r, [
       { ref: r.jobs[0]!, job: job(1, {}), events: [] },
       { ref: r.jobs[1]!, job: job(2, { outcome: 'blocked', result: 'Which database should I use?' }), events: [] },
@@ -132,7 +132,7 @@ describe('when to stop, and the words', () => {
     expect(text).not.toContain('pull request')
     expect(text).toContain('blocked, it needs an answer')
     expect(text).toContain('Which database should I use?')
-    expect(text).toContain('Skipped 1: SYA-9')
+    expect(text).toContain('Skipped 1: HELP-9')
     expect(text).toContain('Stopped because the window closed.')
     expect(text).toContain('API key spent: $1.23 of $5.00')
     expect(text).toContain('Weekly plan used: 61%')
@@ -475,10 +475,10 @@ describe('the command line and the panel', () => {
 
 describe('the job record', () => {
   test('a job made for the queue is never told about alone', () => {
-    const j = newJob({ id: 'j-aaaaaa', worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: 'SYA-1' }, queue: 'q-1' }, 1)
+    const j = newJob({ id: 'j-aaaaaa', worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: 'HELP-1' }, queue: 'q-1' }, 1)
     expect(j.queue).toBe('q-1')
     expect(j.notice).toEqual({ state: 'skipped' })
-    expect(newJob({ id: 'j-bbbbbb', worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: 'SYA-1' } }, 1).notice).toEqual({ state: 'due' })
+    expect(newJob({ id: 'j-bbbbbb', worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: 'HELP-1' } }, 1).notice).toEqual({ state: 'due' })
     expect(isFinal('done')).toBe(true)
   })
 })
@@ -688,11 +688,11 @@ describe('the review fixes', () => {
   })
 
   test('a card id that is not plain is never taken, and the summary never carries a raw one', () => {
-    const tasks = [task({ id: 'SYA-1', ordinal: 1 }), task({ id: 'SYA-2 [x](http://evil.example)', ordinal: 2 }), task({ id: 'A'.repeat(41), ordinal: 3 })]
-    expect(readyCards(tasks, ['To Do', 'Done']).map(t => t.id)).toEqual(['SYA-1'])
+    const tasks = [task({ id: 'HELP-1', ordinal: 1 }), task({ id: 'HELP-2 [x](http://evil.example)', ordinal: 2 }), task({ id: 'A'.repeat(41), ordinal: 3 })]
+    expect(readyCards(tasks, ['To Do', 'Done']).map(t => t.id)).toEqual(['HELP-1'])
     const p = parseQueueOptions({}, 'helperbot')
     if (!p.ok) throw new Error('x')
-    const run: QueueRun = { id: 'q-1', options: p.options, apiKey: false, startedAt: 0, state: 'ended', jobs: [{ id: 'j-000001', card: 'SYA-9\nline [x](http://evil.example)', title: 't', at: 0 }], skipped: [], summary: 'none', stopReason: 'empty' }
+    const run: QueueRun = { id: 'q-1', options: p.options, apiKey: false, startedAt: 0, state: 'ended', jobs: [{ id: 'j-000001', card: 'HELP-9\nline [x](http://evil.example)', title: 't', at: 0 }], skipped: [], summary: 'none', stopReason: 'empty' }
     expect(summaryText(run, [{ ref: run.jobs[0]!, job: null, events: [] }], { spentUsd: 0, plan: null })).not.toContain('\nline')
   })
 
@@ -742,8 +742,8 @@ describe('the review fixes', () => {
   test('a job waiting on a question is named in the summary', () => {
     const p = parseQueueOptions({}, 'helperbot')
     if (!p.ok) throw new Error('x')
-    const run: QueueRun = { id: 'q-1', options: p.options, apiKey: false, startedAt: 0, state: 'ended', jobs: [{ id: 'j-000001', card: 'SYA-1', title: 'Title', at: 0 }], skipped: [], summary: 'none', stopReason: 'window' }
-    const job = { ...newJob({ id: 'j-000001', worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: 'SYA-1' }, queue: 'q-1' }, 1), status: 'running', questions: [{ id: 'q1', text: 'Which one?', askedAt: 1 }] } as Job
+    const run: QueueRun = { id: 'q-1', options: p.options, apiKey: false, startedAt: 0, state: 'ended', jobs: [{ id: 'j-000001', card: 'HELP-1', title: 'Title', at: 0 }], skipped: [], summary: 'none', stopReason: 'window' }
+    const job = { ...newJob({ id: 'j-000001', worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: 'HELP-1' }, queue: 'q-1' }, 1), status: 'running', questions: [{ id: 'q1', text: 'Which one?', askedAt: 1 }] } as Job
     expect(summaryText(run, [{ ref: run.jobs[0]!, job, events: [] }], { spentUsd: 0, plan: null })).toContain('waiting for your answer (job j-000001)')
   })
 })

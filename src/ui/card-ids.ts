@@ -1,9 +1,9 @@
-// Which runs of a chat message name a board card ("SYA-12"). Pure, no DOM.
+// Which runs of a chat message name a board card ("HELP-12"). Pure, no DOM.
 //
 // Only an id under a prefix of THIS bot's board counts (its current prefix, or an earlier one it
 // kept as an alias), so "COVID-19" and "ISO-8601" stay text. The id must stand alone: not inside a
-// longer word, path or address ("a/SYA-12", "SYA-12abc"), and a sentence's full stop after it is
-// not part of it ("see SYA-12." links SYA-12). Web addresses are split off first (chat-links.ts),
+// longer word, path or address ("a/HELP-12", "HELP-12abc"), and a sentence's full stop after it is
+// not part of it ("see HELP-12." links HELP-12). Web addresses are split off first (chat-links.ts),
 // so an id inside one never reaches this.
 
 import { canonicalId, findCard } from '../lib/bot/board-model.ts'

@@ -1,4 +1,4 @@
-// Two holes in jobs (SYA-332, SYA-373). Invented names, temp folders, no real processes.
+// Two holes in jobs. Invented names, temp folders, no real processes.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -34,7 +34,7 @@ async function setup() {
   return { home, post }
 }
 
-describe('SYA-332: worker-only harnesses need a Full session', () => {
+describe('worker-only harnesses need a Full session', () => {
   test('No Terminal + Codex on a worker is refused; Full and Owner are allowed; Claude stays open to No Terminal', async () => {
     const t = await setup()
     const job = { on: 'demo-linux', prompt: 'say hi', harness: 'codex' }
@@ -46,7 +46,7 @@ describe('SYA-332: worker-only harnesses need a Full session', () => {
   })
 })
 
-describe('SYA-373: a job never starts a job', () => {
+describe('a job never starts a job', () => {
   test('a request from inside a job is refused; the owner still starts one', async () => {
     const t = await setup()
     const body = { on: 'demo-linux', prompt: 'say hi' }

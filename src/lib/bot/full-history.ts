@@ -1,4 +1,4 @@
-// An agent's full history (SYA-609): one timeline across its web chat threads, Telegram, mail,
+// An agent's full history: one timeline across its web chat threads, Telegram, mail,
 // schedules and its Claude Code work sessions, read-only. This file is the pure half: what a line
 // of the timeline is, the cursor that pages it, how one page is merged from many sources, and how
 // one line of a source becomes timeline lines. The reading (files, folders, byte budgets) is

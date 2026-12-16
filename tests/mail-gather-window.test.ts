@@ -1,4 +1,4 @@
-// SYA-763 E1: the mail snapshot picks files by the epoch in their names (newest N, or a time window)
+// the mail snapshot picks files by the epoch in their names (newest N, or a time window)
 // instead of reading every file. Invented data only.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'

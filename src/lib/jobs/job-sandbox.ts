@@ -177,7 +177,7 @@ export async function sandboxWorks(): Promise<boolean> {
 
 /**
  * A `when:` check runs straight from the tick, so it is wrapped, on macOS only, in a profile that denies reading
- * other apps' containers: the system then refuses the read instead of asking the owner (SYA-591). Elsewhere, or
+ * other apps' containers: the system then refuses the read instead of asking the owner. Elsewhere, or
  * with no sandbox-exec, the command is returned unchanged.
  */
 export function guardedCheckArgv(command: string, home: string, o: { platform?: NodeJS.Platform; hasSandboxExec?: boolean } = {}): string[] {

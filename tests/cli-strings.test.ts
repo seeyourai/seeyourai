@@ -1,6 +1,6 @@
 // Every sentence in the product that tells the person to run `seeyourai <words>` names a command that
 // exists, with flags that command takes. The table is the CLI's own (src/cli.ts: COMMANDS, BOT_VERBS and
-// each command's help lines), not a list kept here. Found by SYA-412: the owner was told commands that
+// each command's help lines), not a list kept here. Found by the owner-flow tests: the owner was told commands that
 // do not exist. A string that is wrong today is listed in KNOWN_BAD (a ratchet: a new bad string fails
 // this test; fixing one while it is still listed fails it too, so the list only shrinks).
 
@@ -55,7 +55,7 @@ export function problem(t: Told): string | null {
 }
 
 /**
- * Wrong today (SYA-412): shown to the person, but not a command, or not with that flag. Each is
+ * Wrong today: shown to the person, but not a command, or not with that flag. Each is
  * `words|flags`. Fix the text (or add the command), then delete the line here.
  */
 export const KNOWN_BAD: readonly string[] = []
@@ -89,5 +89,5 @@ describe('every `seeyourai ...` the product tells the person to run is real', ()
   })
 
   // The owner expects one command to bring every agent back after a restart; `agent restart --all` is the only --all there is today.
-  test.todo('SYA-407: `seeyourai agent start --all` exists (the help lists it)', () => {})
+  test.todo('`seeyourai agent start --all` exists (the help lists it)', () => {})
 })

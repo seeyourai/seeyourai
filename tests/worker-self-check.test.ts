@@ -20,7 +20,7 @@ const nonceOf = (prompt: string): string => /printf %s (\S+)/.exec(prompt)![1]!
 const pass: SelfCheckRun = async j => ({ ok: true, result: `PONG ${expectedSelfCheckHash(nonceOf(j.prompt))}` })
 const fail = (reason: string): SelfCheckRun => async () => ({ ok: false, result: '', reason })
 
-describe('self-check proves a real command ran (SYA-766)', () => {
+describe('self-check proves a real command ran', () => {
   const base = async () => ({ home: await temp(), version: '1.0.0', pause: async () => {}, now: () => 1 })
   test('the right hash passes', async () => { expect(await ensureSelfCheck({ ...await base(), run: pass })).toEqual({ ok: true }) })
   test('a guessed hash fails', async () => {

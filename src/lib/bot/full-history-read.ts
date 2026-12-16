@@ -1,4 +1,4 @@
-// Reading an agent's full history (SYA-609) for one page: which files hold it, and each file read
+// Reading an agent's full history for one page: which files hold it, and each file read
 // from a point in time BACKWARDS, a chunk at a time, under one byte budget per request.
 //
 // Sources: every web chat thread (commands/chat.ts's JSONL files), every Claude Code transcript of

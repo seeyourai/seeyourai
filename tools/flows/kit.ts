@@ -1,4 +1,4 @@
-// The owner-flow tests' kit (SYA-412): a brand-new seeyourai home, the real dashboard started in this
+// The owner-flow tests' kit: a brand-new seeyourai home, the real dashboard started in this
 // process on a free port, and a headless browser to drive it the way the owner does.
 //
 // Nothing real is touched. The home is a temp folder; HOME-relative things (launchd, tmux, the

@@ -1,4 +1,4 @@
-// People access (SYA-751): a member's messenger on a phone, and the owner's side: the Access page's People
+// People access: a member's messenger on a phone, and the owner's side: the Access page's People
 // section and the device approval with "For a person" chosen. A device approved for a person sees the
 // messenger and nothing else, so the member scenes answer GET /api/access as a member browser, GET /api/me
 // as the one list of agents it gets, and the person's own thread. All names are invented.

@@ -67,7 +67,7 @@ export interface BinaryUpdateDeps extends FrameDeps, ReleaseDeps {
   daemon: () => Promise<DaemonControl>
   /** Running bots on this install. */
   runningBots: () => Promise<string[]>
-  /** After an update: ask the running agents to prepare for a restart onto the new code; the lines are printed (SYA-608). */
+  /** After an update: ask the running agents to prepare for a restart onto the new code; the lines are printed. */
   afterUpdate?: (bots: string[], version: string) => Promise<string[]>
   /**
    * After the binary is updated, or found current: offer that release's Android app

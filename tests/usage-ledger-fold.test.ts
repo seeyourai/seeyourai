@@ -1,4 +1,4 @@
-// SYA-763 D1: the usage ledger is folded by byte offset; a write's dedupe check is a set lookup and
+// the usage ledger is folded by byte offset; a write's dedupe check is a set lookup and
 // appends cost only the new bytes. Invented data only.
 
 import { describe, expect, test } from 'bun:test'

@@ -113,7 +113,7 @@ describe('pictures in a previewed file', () => {
   })
 })
 
-describe('tidy-ups (SYA-390)', () => {
+describe('tidy-ups', () => {
   const bubble = (text: string, p: object = {}) => renderToStaticMarkup(createElement(Markdown as never, { text, compact: true, ...p }))
   test('own attachment addresses: plain names only, and only the chat\'s own bot when known', () => {
     for (const bad of ['/api/chat/helperbot/attachments/%2e%2e', '/api/chat/%2e%2e/attachments/a.png', '/api/chat/helperbot/attachments/..', '/api/chat/../attachments/a.png', '/api/chat/helperbot/attachments/a%2fb.png'])

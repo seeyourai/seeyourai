@@ -1,4 +1,4 @@
-// SYA-455 slice 5: a thread that already has archives (<id>.archive/*.jsonl, in name order, then the
+// a thread that already has archives (<id>.archive/*.jsonl, in name order, then the
 // live file) reads exactly like the same lines in one file. Nothing writes archives yet; the
 // fixtures here are made by hand.
 
