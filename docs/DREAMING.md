@@ -94,6 +94,16 @@ The order is: the agent's own setting, then the computer's default, then the bui
   seeyourai agent config helperbot unset BOT_DREAMING   # follow the computer's default again
   ```
 
+- **Reading the day.** `BOT_DREAM_READ` (`on` or `off`, default `on` whenever the nightly pass is on) decides
+  whether the read runs first. `seeyourai dream <agent> --read --dry-run` shows what a read would keep and saves
+  nothing. Each night at the agent's dreaming minute, the read (`seeyourai dream <agent> --read`)
+  runs on its own, even when no memory file changed; its lines wait in the Memory tab's review list. With `off`,
+  only the memory pass runs and it writes the dream marker itself.
+
+  ```sh
+  seeyourai agent config helperbot set BOT_DREAM_READ=off
+  ```
+
 An agent's own `BOT_DREAMING` wins over the computer's default. The agent's page on the Schedules tab
 (the built-in entry) shows which of these applies and has the same wording.
 

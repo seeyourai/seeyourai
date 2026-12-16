@@ -60,6 +60,12 @@ const onOff = (v: string | undefined): boolean | null => {
   return t === 'on' ? true : t === 'off' ? false : null
 }
 
+/** Does the nightly pass first read the day (`seeyourai dream <agent> --read`)? BOT_DREAM_READ on|off; default on. */
+export const DREAM_READ_KEY = 'BOT_DREAM_READ'
+export function dreamReadOn(raw: Record<string, string | undefined>): boolean {
+  return onOff(raw[DREAM_READ_KEY]) !== false
+}
+
 /** A schedule that already consolidates memory: its name or its text says memory consolidation or dreaming. Paused ones do not count. */
 export function ownDreamingSchedule(files: readonly { name: string; text: string }[]): string | null {
   for (const f of files) {

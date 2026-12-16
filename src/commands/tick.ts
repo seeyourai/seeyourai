@@ -6,9 +6,11 @@
 // this module, not in crontab.
 
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { devCliRun } from '../lib/core/dev-run.ts'
+import { isCompiledPath } from '../lib/core/harness-root.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { isDisabled } from '../lib/bot/disabled.ts'
@@ -46,7 +48,7 @@ import { readProcTable, type ProcRow } from '../lib/system/proc.ts'
 import { capturePane } from '../lib/system/tmux.ts'
 import { topLevel } from '../lib/system/git.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
-import { DREAMING_NAME, DREAMING_PROMPT } from '../lib/bot/built-in-dreaming.ts'
+import { DREAMING_NAME, DREAMING_PROMPT, dreamReadOn } from '../lib/bot/built-in-dreaming.ts'
 import { dreamingCheck, dreamingPlan, noteDreamingPass, noteDreamingSince } from './built-in-dreaming.ts'
 import { nextDreamState } from '../lib/bot/dream-log.ts'
 import { appendDreamLog, readDreamState, writeDreamState } from '../lib/bot/dream-log-file.ts'
@@ -97,6 +99,8 @@ export async function tickOne(
     graceMs?: number
     /** Every declared agent, to give each its own minute of the nightly window. Absent = this one alone. */
     roster?: readonly string[]
+    /** Starts `seeyourai dream <agent> --read` detached, its output appended to the agent's log. Absent = the real one. */
+    startDreamRead?: (ctx: BotContext) => void
     /**
      * The minutes whose cron and repeat schedules fire, oldest first (minutesToFire). Absent = `now` alone.
      * Empty = this minute was fired already: only the rest of the tick runs.
@@ -471,13 +475,37 @@ export async function tickOne(
   }
 }
 
+/** Starts `seeyourai dream <agent> --read` as its own process, so the tick never waits on it. Its output goes to the agent's log. */
+function spawnDreamRead(ctx: BotContext): void {
+  const args = ['dream', ctx.botName, '--read']
+  const argv = isCompiledPath(import.meta.url) ? [process.execPath, ...args] : [...devCliRun(process.execPath, ctx.harnessDir), ...args]
+  mkdirSync(join(ctx.logFile, '..'), { recursive: true })
+  const fd = openSync(ctx.logFile, 'a')
+  try {
+    Bun.spawn(argv, { stdin: 'ignore', stdout: fd, stderr: fd, detached: true }).unref()
+  } finally {
+    closeSync(fd)
+  }
+}
+
 /** Types the nightly memory pass when this agent's minute has come. True = it was handed over (or tried). */
-async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>; roster?: readonly string[] }, now: Date, minutes: readonly Date[]): Promise<boolean> {
+async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>; roster?: readonly string[]; startDreamRead?: (ctx: BotContext) => void }, now: Date, minutes: readonly Date[]): Promise<boolean> {
   if (!ctx.botEnvPath) return false // a folder with no declaration is not an agent of this install
   const plan = dreamingPlan({ seeyouraiHome: ctx.seeyouraiHome, bot: ctx.botName, botDir: ctx.botDir, raw: ctx.raw, botCmd: ctx.botCmd, roster: deps.roster ?? [] })
   if (!plan.enabled) return false
   noteDreamingSince(ctx.seeyouraiHome, ctx.botName, now.getTime())
   if (!minutes.some(m => cronMatches(plan.cron, m))) return false
+  // Read the day first (detached: a read can take minutes). Chats happen even when no memory file changed, so this comes before the skip.
+  let readStarted = false
+  if (dreamReadOn(ctx.raw)) {
+    try {
+      ;(deps.startDreamRead ?? spawnDreamRead)(ctx)
+      readStarted = true
+      await deps.log(`dream read started for ${ctx.botName}`)
+    } catch (e) {
+      await deps.log(`dream read FAILED to start: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
   // The built-in `when:` check: nothing changed since the last pass = no model is started. It needs no approval (the framework ships it).
   const need = dreamingCheck({ home: ctx.seeyouraiHome, bot: ctx.botName, botDir: ctx.botDir, now })
   if (!need.run) {
@@ -493,6 +521,7 @@ async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: Bo
   try {
     await run(ctx, DREAMING_NAME, deps.log, { prompt })
     noteDreamingPass(ctx.seeyouraiHome, ctx.botName, now.getTime())
+    if (readStarted) return true // the read owns the marker and the dream log
     // The dream log: readUpTo is when this dream began (now), so what arrives while it runs is tomorrow's reading.
     const state = nextDreamState(readDreamState(ctx.seeyouraiHome, ctx.botName), { startedAt: now.getTime(), outcome: 'ok' })
     writeDreamState(ctx.seeyouraiHome, ctx.botName, state)

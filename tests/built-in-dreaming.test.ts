@@ -100,17 +100,19 @@ function setup(o: { memory?: boolean; env?: string; schedules?: Record<string, s
   return { home, dir }
 }
 
-async function tickAt(home: string, now: Date, deps: { fail?: boolean } = {}) {
+async function tickAt(home: string, now: Date, deps: { fail?: boolean; spawn?: (c: unknown) => void } = {}) {
   const ctx = await resolveBotContext({ selfHarnessDir: home, botEnvPath: join(home, 'bots', 'helperbot.env'), botNameOverride: 'helperbot', env: { ...process.env, SEEYOURAI_HOME: home } })
   const fired: { name: string; prompt?: string }[] = []
   const logs: string[] = []
+  const started: string[] = []
   await tickOne(ctx, {
     autosync: async () => {},
     log: async m => { logs.push(m) },
     run: async (_c, name, _l, prepared) => { fired.push({ name, prompt: prepared?.prompt }); if (deps.fail) throw new Error('delivery failed'); return true },
     roster: ['helperbot', ...NAMES],
+    startDreamRead: (c) => { if (deps.spawn) deps.spawn(c); else started.push(c.botName) },
   }, now)
-  return { fired, logs, ctx }
+  return { started, fired, logs, ctx }
 }
 
 const at = (cron: string) => {
@@ -159,7 +161,7 @@ describe('the tick', () => {
   })
 
   test('writes the dream log when it hands the pass over: readUpTo is the start of the dream', async () => {
-    const { home } = setup()
+    const { home } = setup({ env: 'BOT_DREAM_READ=off\n' })
     const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
     const when = at(cron)
     expect(readDreamState(home, 'helperbot')).toBeNull()
@@ -169,8 +171,41 @@ describe('the tick', () => {
     expect(st.lastDream).toEqual({ startedAt: when.toISOString(), outcome: 'ok' })
   })
 
+  test('on by default; off turns it off', async () => {
+    const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
+    expect((await tickAt(setup().home, at(cron))).started).toEqual(['helperbot'])
+    expect((await tickAt(setup({ env: 'BOT_DREAM_READ=off\n' }).home, at(cron))).started).toEqual([])
+  })
+
+  test('starts the read once at the agent\'s minute, and not at another minute', async () => {
+    const { home } = setup({ env: 'BOT_DREAM_READ=on\n' })
+    const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
+    expect((await tickAt(home, at(cron))).started).toEqual(['helperbot'])
+    expect((await tickAt(home, new Date(2026, 11, 12, 12, 0))).started).toEqual([])
+  })
+
+  test('with the read on, the marker is left to the read; with it off, the marker is written', async () => {
+    const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
+    const on = setup({ env: 'BOT_DREAM_READ=on\n' })
+    await tickAt(on.home, at(cron))
+    expect(readDreamState(on.home, 'helperbot')).toBeNull()
+    const off = setup({ env: 'BOT_DREAM_READ=off\n' })
+    const r = await tickAt(off.home, at(cron))
+    expect(r.started).toEqual([])
+    expect(readDreamState(off.home, 'helperbot')!.readUpTo).toBe(at(cron).toISOString())
+  })
+
+  test('a read that cannot start is logged and the pass is still typed', async () => {
+    const { home } = setup({ env: 'BOT_DREAM_READ=on\n' })
+    const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
+    const r = await tickAt(home, at(cron), { spawn: () => { throw new Error('no binary') } })
+    expect(r.logs.some(l => l.includes('dream read FAILED to start: no binary'))).toBe(true)
+    expect(r.fired.map(f => f.name)).toEqual([DREAMING_NAME])
+    expect(readDreamState(home, 'helperbot')!.lastDream.outcome).toBe('ok')
+  })
+
   test('a failed delivery leaves no dream record, so the next night reads from the old marker', async () => {
-    const { home } = setup()
+    const { home } = setup({ env: 'BOT_DREAM_READ=off\n' })
     const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
     await tickAt(home, at(cron), { fail: true })
     expect(readDreamState(home, 'helperbot')).toBeNull()
@@ -285,20 +320,22 @@ describe('the tick with the built-in check', () => {
   }
   const cronOf = () => dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
   const night = (day: number) => { const [m, h] = cronOf().split(' ').map(Number); return new Date(2026, 11, day, h!, m!, 0) }
-  const prepared = () => {
-    const s = setup()
+  const prepared = (env?: string) => {
+    const s = setup(env ? { env } : {})
     git(s.dir, 'init', '-q')
     return s
   }
 
   test('an unchanged agent is not woken and the Schedules tab says why', async () => {
-    const { home, dir } = prepared()
+    const { home, dir } = prepared('BOT_DREAM_READ=on\n')
     const t0 = night(11)
     commitAt(dir, 'a.md', 'add a note', Math.floor(t0.getTime() / 1000) - 3600)
     noteDreamingPass(home, 'helperbot', t0.getTime())
     commitAt(dir, 'b.md', 'dreaming(nightly): merged 1', Math.floor(t0.getTime() / 1000) + 60)
     const r = await tickAt(home, night(12))
     expect(r.fired).toEqual([])
+    // The chats are still read: they happen even when no memory file changed.
+    expect(r.started).toEqual(['helperbot'])
     expect(r.logs.some(l => l.includes('skipped') && l.includes('nothing had changed'))).toBe(true)
     expect(readChecks(home, 'helperbot').filter(c => c.schedule === DREAMING_NAME).map(c => c.state)).toEqual(['nothing'])
     const e = (await gatherSchedules({ seeyouraiHome: home, includeDeclared: true, hasSession: async () => true, now: new Date(2026, 11, 12, 12, 0) }))[0]!.schedules.find(s => s.name === DREAMING_NAME)!
