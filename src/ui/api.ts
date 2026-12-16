@@ -956,7 +956,7 @@ async function requestJSON<T>(path: string, o: Parameters<typeof request>[1] = {
     throw new ApiError(`HTTP ${res.status}`, res.status)
   }
   const err = (body as { error?: string } | null)?.error
-  if (err) throw new ApiError(err, res.status)
+  if (err) throw new ApiError(err, res.status, (body as { reason?: string }).reason)
   return body as T
 }
 

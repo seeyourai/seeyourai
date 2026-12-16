@@ -31,11 +31,14 @@ const devices = {
   shortSignIn: { state: 'ok', devices: [] },
   signIn: { mode: 'on', pin: true, password: false, passkeys: 1, hosts: [] },
 }
-const deviceOff = { allowed: false, reason: 'device-off', error: 'Terminal is off for this device. Turn it on in Sign-in & devices.' }
+const deviceOff = { __status: 403, body: { reason: 'device-off', error: 'Terminal is off for this device. Turn it on in Sign-in & devices.' } }
+
+const noSession = { __status: 403, body: { reason: 'no-session', error: 'Only a signed-in browser can use the terminal here. Sign in first.' } }
 
 const term = { path: '/terminal?bot=helperbot', motion: 'reduce', clock: 'fixed', maxChanged: 1500, ready: listed, act: openFull, then: attached } as const
 const typed = { ...term, act: startTyping, then: typingOn } as const
 const off = { path: '/terminal?bot=helperbot', motion: 'reduce', clock: 'fixed', ready: listed, act: openFull, then: refused, answer: { '**/api/terminal-access': deviceOff } } as const
+const unsigned = { ...off, answer: { '**/api/terminal-access': noSession } } as const
 const access = { path: '/access', motion: 'reduce', clock: 'fixed', ready: `document.body.innerText.includes('Kitchen tablet')`, answer: { '**/api/devices': devices } } as const
 
 export const scenes: Scene[] = [
@@ -59,6 +62,12 @@ export const scenes: Scene[] = [
   }),
   shot('terminal-full-refused-desktop', 'The full terminal refused on a wide screen, with what to do about it', 'terminal-full', {
     ...off, size: [1280, 800],
+  }),
+  shot('terminal-full-sign-in-phone', 'The full terminal for a browser that is not signed in, on a phone: "Only a signed-in browser can use the terminal here. Sign in first." with a Sign in button, and the Open Sign-in & devices link below it', 'terminal-full', {
+    ...unsigned, size: [390, 844], scale: 2,
+  }),
+  shot('terminal-full-sign-in-desktop', 'The full terminal for a browser that is not signed in, on a wide screen: a Sign in button under the refusal, and Open Sign-in & devices as the link', 'terminal-full', {
+    ...unsigned, size: [1280, 800],
   }),
   shot('devices-terminal-switch-phone', 'Sign-in & devices on a phone: each approved device has a Terminal switch (on for the phone, off for the kitchen tablet) beside Revoke', 'terminal-full', {
     ...access, size: [390, 844], scale: 2,
