@@ -36,6 +36,7 @@ import { isTailnet, normalizeIp } from '../lib/access/peer-access.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { fileOk, memberAllows, memberDeniedResponse, threadOk } from '../lib/access/member-policy.ts'
 import { randomBytes } from 'node:crypto'
+import { reactionNote } from '../../channels/web/reactions.ts'
 import { LEARN_RE, learnFromChat } from './learn-chat.ts'
 import type { InstanceService } from './instances.ts'
 import type { RemoteServices } from './remote-services.ts'
@@ -220,6 +221,14 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         if (body.remove !== undefined && typeof body.remove !== 'boolean') {
           return Response.json({ error: 'remove must be true or false' }, { status: 400 })
         }
+        // A clone's thread is typed into a live process, so a reaction there takes the same rules as a message (a signed-in Full or Owner device on this computer, its own agent's clone).
+        let instance: Awaited<ReturnType<InstanceService['get']>> = null
+        if (INSTANCE_ID_RE.test(thread) && o.instances) {
+          const refused = ctx.via === 'host' ? no('an instance takes typing only from a device signed in on this computer', 403) : requireFullDevice(ctx)
+          if (refused) return refused
+          instance = await o.instances.get(thread)
+          if (!instance || instance.agent !== botName) return no('no such instance for this agent', 404)
+        }
         try {
           const r = await appendReaction(home, botName, thread, {
             target: String(body.target ?? ''),
@@ -229,6 +238,15 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
             fromHost,
             sender: await senderFor(),
           })
+          // The main agent hears a reaction from its web channel; a clone has none, so the reaction (put on, not taken off) is typed to it like a message.
+          if (instance && o.instances && r.on) {
+            const target = (await readThread(home, botName, thread)).find(m => m.id === r.target)
+            if (target) {
+              const who = (await senderFor()).device ?? 'a signed-in device'
+              const sent = await o.instances.say(thread, who, reactionNote(r.emoji, target))
+              return Response.json({ ok: true, thread, ...r, ...(sent ? {} : { undelivered: 'the instance is not running' }) }, nostore)
+            }
+          }
           return Response.json({ ok: true, thread, ...r }, nostore)
         } catch (err) {
           if (err instanceof ReactionError) return Response.json({ error: err.message }, { status: err.status })

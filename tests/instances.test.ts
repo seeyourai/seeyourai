@@ -870,6 +870,34 @@ describe('review fixes', () => {
       expect((await tap('main', full))?.status).toBe(200)
       expect(f.tmux.typed.length).toBe(1)
     })
+    test('a reaction on a clone\'s message is stored, shown, and typed to the clone once; the same rules as typing apply', async () => {
+      const { f } = await setup()
+      const r = (await f.svc.list({ agent: 'helperbot' }))[0]!
+      const remote = createRemoteServices({ port: 4300, seeyouraiHome: f.home, now: () => 0, remotePeers: async () => [], findComputers: async () => [] })
+      const botsDir = join(f.home, 'bots')
+      await mkdir(join(threadPath(f.home, 'helperbot', r.id), '..'), { recursive: true })
+      await writeFile(threadPath(f.home, 'helperbot', r.id), JSON.stringify({ direction: 'out', text: 'Sorted the tomato notes.', ts: '2026-01-01T00:00:00.000Z', id: 'msg00001' }) + '\n')
+      const react = (agent: string, ctx: Record<string, unknown>, remove?: boolean) => {
+        const u = new URL(`http://x/api/chat/${agent}/threads/${r.id}/react`)
+        return chatRoutes(new Request(u.href, { method: 'POST', body: JSON.stringify({ target: 'msg00001', emoji: '👍', ...(remove === undefined ? {} : { remove }) }) }), u, ctx as never, { botsDir, seeyouraiHome: f.home, remote, instances: f.svc })
+      }
+      const full = { access: 'full', via: 'session', signIn: true, scope: 'full' }
+      expect((await react('helperbot', { access: 'full', via: 'host', host: { name: 'demo-host' } }))?.status).toBe(403)
+      expect((await react('helperbot', { access: 'full', via: 'session', signIn: true, scope: 'chat' }))?.status).toBe(403)
+      expect((await react('otherbot', full))?.status).toBe(404)
+      expect(f.tmux.typed.length).toBe(0)
+      expect((await readThread(f.home, 'helperbot', r.id))[0]!.reactions).toBeUndefined()
+      const ok = await react('helperbot', full)
+      expect(ok?.status).toBe(200)
+      expect(((await ok!.json()) as { on: boolean }).on).toBe(true)
+      expect((await readThread(f.home, 'helperbot', r.id))[0]!.reactions).toEqual([{ emoji: '👍', by: ['human'] }])
+      expect(f.tmux.typed.length).toBe(1)
+      expect(f.tmux.typed[0]?.text).toContain('[reaction 👍 on your message "Sorted the tomato notes."]')
+      // Taking it back is stored but not typed again.
+      expect((await react('helperbot', full))?.status).toBe(200)
+      expect((await readThread(f.home, 'helperbot', r.id))[0]!.reactions).toBeUndefined()
+      expect(f.tmux.typed.length).toBe(1)
+    })
     test('a thread of another agent\'s instance is not typed into', async () => {
       const { f, send } = await setup()
       const res = await send('otherbot', { access: 'full', via: 'session', signIn: true, scope: 'owner' })

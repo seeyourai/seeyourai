@@ -155,6 +155,8 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         sender={sender}
         // Reply (a quote) in a message's menu, as on the Chat tab: the send above carries its replyTo.
         replies
+        // Emoji reactions on the clone's messages (double-tap, the picker): the route types them to the clone.
+        reactions={composerState !== 'ended'}
         onJumpTo={goTo}
         focus={focus}
         history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: t.seenAt }}
