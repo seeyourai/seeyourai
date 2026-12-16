@@ -66,39 +66,53 @@ export const OWNER_SESSION_MS = 30 * 24 * 60 * 60 * 1000
 /** How old a PIN, password or passkey sign-in may be and still count as a fresh proof that it is the owner. */
 export const FRESH_PROOF_MS = 5 * 60 * 1000
 /**
- * How old a localhost Owner sign-in, used at the computer itself, may be for the EVERYDAY owner routes below
- * (EVERYDAY_OWNER_RULES) in the Locked profile. In Home there is no limit but the session's own. The dangerous
- * routes (requireFreshProof) still ask for a sign-in under FRESH_PROOF_MS, in every profile.
+ * The window at the computer: how long an Owner sign-in made at this computer's own browser (a localhost session, used
+ * from the computer itself) counts as freshly proven, for EVERY route and every fresh-proof check, in the Locked
+ * profile. Counted from the last proof (lastProofAt). In Home it lasts as long as the session. Only the routes in
+ * FRESH_PROOF_ALWAYS_RULES still ask for a sign-in under FRESH_PROOF_MS old. From anywhere else (another computer,
+ * a phone, Tailscale) there is no window: FRESH_PROOF_MS applies as it always did.
  */
-export const LOCAL_EVERYDAY_MS = 12 * 60 * 60 * 1000
+export const LOCAL_WINDOW_MS = 12 * 60 * 60 * 1000
 
-/**
- * The everyday owner routes: what an Owner at this computer does all day (start and stop a clone here, read the
- * settings pages and an agent's page). Reads, and the clone actions; never Terminal, the agent browser, MCP, an agent's
- * secrets or launch command (GET config with reveal), or any change to who gets in. A localhost Owner session at the computer keeps its Owner level for these past FRESH_PROOF_MS
- * (lib/access/gate stamps `everyday`, commands/route-kit isOwnerSession counts it). Nothing here grants Owner,
- * Terminal, secrets, bypass, or changes who gets in: those keep the 5-minute rule. An ALLOWLIST: a route not
- * named here is strict. A route here that can also do something dangerous checks for it itself
- * (POST /api/instances with `on` or an API-key runner, a restart of a clone on a worker).
- */
-export const EVERYDAY_OWNER_RULES: readonly { methods: readonly string[]; match: RegExp; label: string }[] = [
-  { methods: ['GET'], match: /^\/api\/access$/, label: 'the Access page (whether this browser is the owner)' },
-  { methods: ['GET'], match: /^\/api\/setup$/, label: 'Set up this computer' },
-  { methods: ['GET'], match: /^\/api\/(?:install-defaults|channels-check|own-responsibility|ai-setup|daemon-service)$/, label: 'settings pages, read' },
-  { methods: ['GET'], match: /^\/api\/bot-states$/, label: 'agent states, read' },
-  { methods: ['GET'], match: /^\/api\/bot\/[A-Za-z0-9._-]+\/(?:state|permission-mode|inheritance|helpers|context)$/, label: 'agent page and Settings, read' },
-  { methods: ['GET'], match: /^\/api\/bot-groups$/, label: 'how the sidebar groups agents, read' },
-  { methods: ['GET'], match: /^\/api\/bot\/[A-Za-z0-9._-]+\/permissions$/, label: 'permission prompts waiting on an agent, read (answering stays fresh-proof)' },
-  { methods: ['GET'], match: /^\/api\/(?:people|access\/hosts|brain-changes\/held)$/, label: 'who is let in and memory held for the owner, read' },
-  { methods: ['GET'], match: /^\/api\/instances$/, label: 'clones list' },
-  { methods: ['POST'], match: /^\/api\/instances$/, label: 'start a clone on this computer' },
-  { methods: ['POST'], match: /^\/api\/instances\/i-[a-f0-9]{8}\/(?:end|say|interrupt|restart)$/, label: 'stop, steer or restart a clone' },
+/** The things that ask for a sign-in under FRESH_PROOF_MS old even inside the window at the computer: who gets in, and permission checks. */
+export type AlwaysAsk = 'sign-in-secret' | 'sign-in-method' | 'sign-in-setting' | 'new-device' | 'let-in' | 'device-access' | 'worker-invite' | 'terminal-https' | 'sign-out-everywhere' | 'bypass'
+
+export type FreshAlwaysRule = {
+  id: AlwaysAsk
+  label: string
+  /** The routes that are strict as a whole (the gate gives them no window). Absent: the route asks for itself, for the one case that matters (requireFreshProof with this id). */
+  routes?: readonly { methods: readonly string[]; match: RegExp }[]
+}
+
+export const FRESH_PROOF_ALWAYS_RULES: readonly FreshAlwaysRule[] = [
+  { id: 'sign-in-secret', label: 'change or remove the PIN or password, and recovery codes', routes: [{ methods: ['POST'], match: /^\/api\/access\/(?:pin|recovery-code)$/ }] },
+  { id: 'sign-in-method', label: 'add or remove a passkey or a fingerprint key', routes: [
+    { methods: ['POST'], match: /^\/auth\/register\/(?:begin|finish)$/ },
+    // Proving with a fingerprint key already enrolled (proof/begin, proof/finish) is how the owner confirms: it never asks for a fresh proof itself.
+    { methods: ['POST'], match: /^\/api\/devices\/key\/(?:enroll\/(?:begin|finish)|remove)$/ },
+    { methods: ['POST'], match: /^\/api\/devices\/remove-local-passkey$/ },
+    // Adding a passkey at the computer (the page's own link or the dashboard): begin and finish.
+    { methods: ['POST'], match: /^\/auth\/local\/passkey\/(?:begin|finish)$/ },
+  ] },
+  { id: 'sign-in-setting', label: 'turn sign-in off, or change the access profile (Locked or Home)', routes: [{ methods: ['POST'], match: /^\/api\/access\/(?:profile|require-signin|remote-signin)$/ }] },
+  { id: 'new-device', label: 'approve a new device, or raise a device or person to Owner', routes: [{ methods: ['POST'], match: /^\/api\/devices\/(?:approve|grant-owner)$/ }] },
+  { id: 'let-in', label: 'let another computer in or take one off the list, or add a person or change what a person can reach', routes: [
+    { methods: ['POST', 'DELETE'], match: /^\/api\/access\/hosts(?:\/[^/]+)?$/ },
+    { methods: ['POST'], match: /^\/api\/people(?:\/[^/]+)?$/ },
+  ] },
+  { id: 'device-access', label: 'change what a device can do, or which devices get short sign-ins', routes: [
+    { methods: ['POST'], match: /^\/api\/devices\/(?:scope|capability|short-signin\/(?:add|remove|init))$/ },
+  ] },
+  { id: 'worker-invite', label: 'invite a new worker computer', routes: [{ methods: ['POST'], match: /^\/api\/workers\/invite$/ }] },
+  { id: 'terminal-https', label: 'switch the Terminal on or off, or change HTTPS-only', routes: [{ methods: ['POST'], match: /^\/api\/access\/(?:terminal|https-only)$/ }] },
+  { id: 'sign-out-everywhere', label: 'sign out everywhere', routes: [{ methods: ['POST'], match: /^\/api\/(?:access\/logout-all|devices\/revoke-owners)$/ }] },
+  { id: 'bypass', label: 'switch an agent, or every agent, to skip all permission checks' },
 ]
 
-/** Is this one of the everyday owner routes (EVERYDAY_OWNER_RULES)? */
-export function isEverydayOwnerRoute(method: string, pathname: string): boolean {
+/** Is this route strict as a whole (FRESH_PROOF_ALWAYS_RULES)? The gate gives it no window. */
+export function isFreshAlwaysRoute(method: string, pathname: string): boolean {
   const m = method.toUpperCase()
-  return EVERYDAY_OWNER_RULES.some(r => r.methods.includes(m) && r.match.test(pathname))
+  return FRESH_PROOF_ALWAYS_RULES.some(r => r.routes?.some(x => x.methods.includes(m) && x.match.test(pathname)))
 }
 
 /**

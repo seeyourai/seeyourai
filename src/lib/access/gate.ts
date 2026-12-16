@@ -19,11 +19,12 @@
 // program here still counts as this machine). With sign-in off, a request that reaches us
 // through a proxy here is judged by the address the proxy saw, never as this machine.
 
-import { accessProfile, digest, loadAuth, sessionRecord, signInMode, terminalOn, type AccessProfile, type AuthState } from './auth-store.ts'
-import { classifyRoute, FRESH_PROOF_MS, isEverydayOwnerRoute, lastProofAt, LOCAL_EVERYDAY_MS, scopeAllows, scopeDeniedResponse, sessionScope, type SessionScope } from './scope-policy.ts'
+import { accessProfile, digest, loadAuth, sessionRecord, signInMode, terminalOn, timingSafeEqual, type AccessProfile, type AuthState } from './auth-store.ts'
+import { classifyRoute, FRESH_PROOF_MS, isFreshAlwaysRoute, lastProofAt, LOCAL_WINDOW_MS, scopeAllows, scopeDeniedResponse, sessionScope, type SessionScope } from './scope-policy.ts'
 import { ignoredWideningNote, looksLikeBrowser, peerAccessFor } from './access-profile.ts'
 import { clientAddress, isDirectLocal } from './caller.ts'
 import { isLoopback } from './request-guard.ts'
+import { windowKeyOf } from './window-key.ts'
 import { hostRoute, isHostCall, type HostVerdict, type HostVerifier } from './host-credential.ts'
 import { signInHave, type SignInHave } from './sign-in-have.ts'
 import { isLoginOnlyPeer, type LoginOnlyOpts, type RequestAccess } from './login-only.ts'
@@ -67,11 +68,12 @@ export type Admitted = {
   /** The request is from the computer itself: direct loopback, this machine trusted (not a proxy's caller). The only place a first PIN is set with no sign-in. */
   atComputer?: true
   /**
-   * A localhost Owner session at the computer, past the 5-minute proof but inside the everyday window (scope-policy
-   * LOCAL_EVERYDAY_MS; no limit in Home), on an everyday owner route (EVERYDAY_OWNER_RULES): it is the owner for this
-   * request (route-kit isOwnerSession). Never fresh proof: requireFreshProof still asks.
+   * The window at the computer: a localhost Owner session used from the computer itself, past the 5-minute proof but
+   * inside LOCAL_WINDOW_MS of its last proof (no limit in Home). It counts as freshly proven for this request, whatever
+   * the route (route-kit isOwnerSession, requireFreshProof), except the routes in scope-policy FRESH_PROOF_ALWAYS_RULES,
+   * which never get it.
    */
-  everyday?: true
+  localWindow?: true
 }
 export type GateResult = { response: Response } | Admitted
 
@@ -260,21 +262,25 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
         sayDaily(`risk ${risks.join('|')}`, `daemon: SIGN-IN OFF: nobody counts as this computer, so the agent's own brain-change and instance-mail calls are refused: ${risks.join(' ')} Remove that, or set sign-in up (seeyourai auth pin, then seeyourai auth require on).`)
       }
     }
-    const age = sessionRec ? now() - sessionRec.createdAt : -1
     // Fresh proof: the sign-in itself, or a later fingerprint (lastProofAt).
     const proofTime = sessionRec ? lastProofAt(sessionRec) : undefined
     const pastProof = !o?.held && !!sessionRec?.local && !(proofTime !== undefined && now() - proofTime >= 0 && now() - proofTime < FRESH_PROOF_MS)
     // A member's level is never lowered to nothing, raised, or relaxed by being at this computer: none of the rules below apply.
     const ownScope = member ? ('member' as const) : sessionRec ? sessionScope(sessionRec, now()) : undefined
-    // Everyday owner routes (starting a clone here, reading the settings pages) do not ask again every 5 minutes: at the
-    // computer itself, an Owner sign-in made here counts for LOCAL_EVERYDAY_MS in Locked, and as long as it lasts in Home
-    // (where a browser here is this machine anyway). Only for the routes scope-policy names; the rest keep the 5 minutes.
-    const everyday = pastProof && !member && atComputer && ownScope === 'owner' && sessionRec?.kind !== 'device'
-      && (profile === 'home' || (age >= 0 && age < LOCAL_EVERYDAY_MS)) && isEverydayOwnerRoute(req.method, url.pathname)
-    const staleLocal = pastProof && !everyday
+    // The window at the computer: an Owner sign-in made in this computer's own browser counts as freshly proven for
+    // LOCAL_WINDOW_MS after its last proof in Locked, and as long as it lasts in Home (where a browser here is this machine
+    // anyway). It covers every route, except the few that change who gets in or skip permission checks
+    // (FRESH_PROOF_ALWAYS_RULES), which keep the 5 minutes. From another computer, a phone or Tailscale there is no window.
+    // It also needs the window key (lib/access/window-key): the cookie alone goes to every localhost port, the key only to this page.
+    const sinceProof = proofTime === undefined ? -1 : now() - proofTime
+    const sentKey = pastProof && sessionRec?.windowDigest ? windowKeyOf(req.headers) : null
+    const hasKey = sentKey !== null && timingSafeEqual(await digest(sentKey), sessionRec!.windowDigest!)
+    const localWindow = pastProof && hasKey && !member && atComputer && ownScope === 'owner' && sessionRec?.kind !== 'device'
+      && (profile === 'home' || (sinceProof >= 0 && sinceProof < LOCAL_WINDOW_MS)) && !isFreshAlwaysRoute(req.method, url.pathname)
+    const staleLocal = pastProof && !localWindow
     const scope: SessionScope | undefined = !ownScope ? undefined : member ? 'member' : !staleLocal ? ownScope : atComputer ? lowerOf(ownScope, STALE_LOCAL_SCOPE) : 'chat'
     const sessionKey = sessionRec ? await digest(token!) : undefined
-    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(member ? { person: member } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec?.method ? { sessionMethod: sessionRec.method } : {}), ...(sessionRec && lastProofAt(sessionRec) !== undefined ? { proofAt: lastProofAt(sessionRec) } : {}), ...(sessionRec?.local ? { local: true as const } : {}), ...(atComputer ? { atComputer: true as const } : {}), ...(everyday ? { everyday: true as const } : {}) })
+    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(member ? { person: member } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec?.method ? { sessionMethod: sessionRec.method } : {}), ...(sessionRec && lastProofAt(sessionRec) !== undefined ? { proofAt: lastProofAt(sessionRec) } : {}), ...(sessionRec?.local ? { local: true as const } : {}), ...(atComputer ? { atComputer: true as const } : {}), ...(localWindow ? { localWindow: true as const } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
       // Signing in, confirming it is you and the one-time link from \`seeyourai auth browser\` work whatever session the
       // browser already has: they are how a session that is too old, or too low, is replaced.

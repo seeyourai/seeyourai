@@ -21,13 +21,13 @@ const LOCAL = 'http://localhost:4300'
 const REMOTE_HOST = 'demo-host.example.ts.net:4301'
 const nodeSha = (t: string): Uint8Array => new Uint8Array(new Bun.CryptoHasher('sha256').update(t).digest())
 
-type Opts = { host?: string; peer?: string; cookie?: string; body?: unknown; headers?: Record<string, string> }
+type Opts = { host?: string; peer?: string; cookie?: string; body?: unknown; headers?: Record<string, string>; ctx?: Partial<RouteCtx> }
 const send = async (dir: string, path: string, o: Opts = {}): Promise<Response> => {
   const host = o.host ?? 'localhost:4300'
   const origin = `${host.startsWith('localhost') ? 'http' : 'https'}://${host}`
   const req = new Request(`${origin}${path}`, { method: 'POST', headers: { host, 'content-type': 'application/json', ...(o.cookie ? { cookie: `${SESSION_COOKIE}=${o.cookie}` } : {}), ...o.headers }, body: JSON.stringify(o.body ?? {}) })
   const peer = o.peer ?? '127.0.0.1'
-  const ctx: RouteCtx = { peerIp: peer }
+  const ctx: RouteCtx = { peerIp: peer, ...o.ctx }
   return (await authRoutes(req, new URL(req.url), ctx, { authDirPath: dir, origin, peerIp: peer }))!
 }
 const json = async (r: Response) => (await r.json()) as Record<string, unknown>
@@ -107,6 +107,16 @@ describe('add a passkey at localhost, from the dashboard', () => {
     expect((await send(dir, '/auth/local/passkey/begin', { cookie: owner, host: REMOTE_HOST })).status).toBe(403)
     expect((await send(dir, '/auth/local/passkey/begin', { cookie: owner, peer: '192.0.2.9' })).status).toBe(403)
     expect((await loadAuth(dir)).credentials).toHaveLength(0)
+  })
+
+  test('inside the 12-hour window at the computer, a sign-in past 5 minutes old still asks, at begin and at finish', async () => {
+    const dir = await home()
+    const cookie = await session(dir, { scope: 'owner', ageMs: FRESH_PROOF_MS + 1000 })
+    const ctx = { localWindow: true as const, atComputer: true as const, local: true as const }
+    for (const p of ['begin', 'finish']) {
+      const r = await send(dir, `/auth/local/passkey/${p}`, { cookie, ctx, body: {} })
+      expect([p, r.status, (await json(r)).reason]).toEqual([p, 403, 'confirm-it-is-you'])
+    }
   })
 
   test('the one-time link path keeps working, with no freshness asked of it', async () => {

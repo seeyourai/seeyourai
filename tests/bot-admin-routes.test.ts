@@ -585,7 +585,7 @@ describe('cliCommand: how the daemon runs its own CLI', () => {
 describe('launch control needs Full scope, in Home too', () => {
   const noTerm: RouteCtx = { access: 'full', via: 'session', scope: 'no-terminal', profile: 'home' }
   const full: RouteCtx = { ...noTerm, scope: 'full' }
-  const owner: RouteCtx = { ...noTerm, scope: 'owner', signIn: true }
+  const owner: RouteCtx = { ...noTerm, scope: 'owner', signIn: true, proofAt: Date.now() }
   const opts = () => ({ seeyouraiHome: bh, harnessDir: join(root, 'harness'), port: 0, hasSession: async () => false, deps: admin() })
   const send = (path: string, ctx: RouteCtx, body?: unknown, q = '') => {
     const url = new URL(`http://localhost${path}${q}`)

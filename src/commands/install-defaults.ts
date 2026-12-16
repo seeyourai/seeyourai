@@ -47,7 +47,7 @@ export async function installDefaultsRoute(req: Request, url: URL, ctx: RouteCtx
         const parsed = parseDefaultsPatch(await req.json().catch(() => null))
         if ('error' in parsed) return no(parsed.error, 400)
         if (loosensPermissions(readDefaults(o.seeyouraiHome), parsed.patch)) {
-          const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, clock(), 'turn bypass permissions on for every agent')
+          const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, clock(), 'turn bypass permissions on for every agent', 'bypass')
           if (notOwner) return notOwner
         }
         await writeDefaults(o.seeyouraiHome, parsed.patch)
@@ -85,7 +85,7 @@ export async function installDefaultsRoute(req: Request, url: URL, ctx: RouteCtx
     if (typeof field !== 'string' || !(FIELDS as readonly string[]).includes(field)) return no(`field is one of ${FIELDS.join(', ')}`, 400)
     // Following a computer default of bypass turns checks off for this agent: the owner's own session, as setting it would.
     if (field === 'permissionMode' && defaults.permissionMode === 'bypass') {
-      const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, clock(), 'turn bypass permissions on')
+      const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, clock(), 'turn bypass permissions on', 'bypass')
       if (notOwner) return notOwner
     }
     if (field === 'delivery') await configUnset(botsDir, bot, 'BOT_DELIVERY')
@@ -109,7 +109,7 @@ export async function installDefaultsRoute(req: Request, url: URL, ctx: RouteCtx
  */
 export function guardInheritedBypass(ctx: RouteCtx, now: number, seeyouraiHome: string, before: Record<string, string>, after: Record<string, string>): Response | null {
   if (!startsInheritingBypass(before, after, readDefaults(seeyouraiHome))) return null
-  return requireOwnerSession(ctx) ?? requireFreshProof(ctx, now, 'let this agent follow the computer default of skipping permission checks')
+  return requireOwnerSession(ctx) ?? requireFreshProof(ctx, now, 'let this agent follow the computer default of skipping permission checks', 'bypass')
 }
 
 /** The .env with `key` set to `value`, or taken out. */

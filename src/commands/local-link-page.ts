@@ -29,7 +29,7 @@ const token=${JSON.stringify(link.token)}
 const $=id=>document.getElementById(id), say=(t,c)=>{$('msg').textContent=t;$('msg').className=c||''}
 const b64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0))
 const b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')
-const post=async(p,b)=>{const r=await fetch(p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'failed ('+r.status+')');return d}
+const post=async(p,b)=>{const r=await fetch(p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'failed ('+r.status+')');if(typeof d.windowKey==='string'){try{localStorage.setItem('sya-window-key',d.windowKey)}catch(e){}}return d}
 $('go').onclick=async()=>{$('go').disabled=true;try{await post('/auth/local/'+token+'/signin');$('go').hidden=true;$('next').hidden=false;$('pk').hidden=false;say('Signed in.','ok')}catch(e){say(e.message,'err');$('go').disabled=false}}
 $('pk').onclick=async()=>{$('pk').disabled=true;try{
 const o=await post('/auth/local/passkey/begin')

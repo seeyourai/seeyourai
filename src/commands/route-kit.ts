@@ -5,7 +5,7 @@
 import type { Admitted } from '../lib/access/gate.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import type { RequestAccess } from '../lib/access/login-only.ts'
-import { FRESH_PROOF_MS } from '../lib/access/scope-policy.ts'
+import { FRESH_PROOF_MS, type AlwaysAsk } from '../lib/access/scope-policy.ts'
 import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.ts'
 
 /** What the daemon knows about a request beyond the request itself. */
@@ -37,8 +37,8 @@ export interface RouteCtx {
   signInHave?: Admitted['signInHave']
   /** From the computer itself (lib/access/gate): where a first PIN may be set with no sign-in. */
   atComputer?: Admitted['atComputer']
-  /** An everyday owner route from a localhost Owner session at the computer, past 5 minutes but inside the everyday window (lib/access/gate): Owner for this request, never fresh proof. */
-  everyday?: Admitted['everyday']
+  /** The window at the computer (lib/access/gate): a localhost Owner session used from the computer itself, inside 12 hours of its last proof. It counts as Owner and freshly proven, except for scope-policy FRESH_PROOF_ALWAYS_RULES. */
+  localWindow?: Admitted['localWindow']
 }
 
 /**
@@ -131,8 +131,8 @@ export function isFullSession(ctx: RouteCtx, now: number = Date.now(), o: { held
   if (!(ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'full' || ctx.scope === 'owner'))) return false
   // A session made on localhost: its cookie goes to every localhost port, so the shell and the like want a fresh sign-in too.
   // `held`: a socket already open (fresh when it opened), asked again by the sweep: its age is not counted again.
-  // `everyday`: an everyday owner route (scope-policy EVERYDAY_OWNER_RULES, reads and clones only) at the computer itself.
-  return !ctx.local || o.held === true || ctx.everyday === true || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
+  // `localWindow`: the owner at the computer itself, inside the window (lib/access/gate, scope-policy LOCAL_WINDOW_MS).
+  return !ctx.local || o.held === true || ctx.localWindow === true || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
 }
 
 /** Is this a signed-in session at Owner (the owner scope)? Full no longer means owner. */
@@ -140,16 +140,8 @@ export function isOwnerSession(ctx: RouteCtx, now: number = Date.now()): boolean
   if (ctx.scope === 'member' || ctx.person) return false
   if (!(ctx.access === 'full' && ctx.via === 'session' && (!ctx.scope || ctx.scope === 'owner'))) return false
   // A session made on localhost has a cookie every localhost port is sent: it is Owner only while its sign-in is fresh,
-  // or, on an everyday owner route at the computer itself, inside the everyday window (the gate says so: `everyday`).
-  return !ctx.local || ctx.everyday === true || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
-}
-
-/**
- * For an everyday owner route that can also do something dangerous (start a clone on another computer, bill an API
- * key): the Owner it lets in only by the everyday window has to confirm it is them. Null = go on.
- */
-export function requireFreshIfEveryday(ctx: RouteCtx): Response | null {
-  return ctx.everyday === true ? confirmItIsYou(ctx) : null
+  // or the owner at the computer itself, inside the window (the gate says so: `localWindow`).
+  return !ctx.local || ctx.localWindow === true || (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS)
 }
 
 /** The refusal for a Full-only action, as ownerSessionRefusal is for Owner: sign-in must be required. */
@@ -295,11 +287,16 @@ export const CONFIRM_REASON = 'confirm-it-is-you'
 
 /**
  * For what must not rest on a stolen, still-open Owner browser: granting Owner, turning bypass
- * permissions on, loosening the computer profile. The session has to have been made by a PIN,
- * password or passkey sign-in less than 5 minutes ago (an approved device, and an older sign-in,
- * sign in again in the sheet). Check the Owner session first; this adds the age. Null = fresh.
+ * permissions on, loosening the computer profile. The session must have a fresh proof: a PIN,
+ * password, passkey or fingerprint proof less than 5 minutes old (an approved device, and an older
+ * sign-in, sign in again in the sheet). Check the Owner session first; this adds the age. Null = fresh.
+ *
+ * At the computer itself (ctx.localWindow, the gate's 12-hour window) the session counts as fresh,
+ * EXCEPT for what is on scope-policy's FRESH_PROOF_ALWAYS_RULES: pass its `always` id, for a check that
+ * depends on the request body (bypass). The routes that list names as a whole never get the window from the gate.
  */
-export function requireFreshProof(ctx: RouteCtx, now: number, what = 'this'): Response | null {
+export function requireFreshProof(ctx: RouteCtx, now: number, what = 'this', always?: AlwaysAsk): Response | null {
+  if (ctx.localWindow === true && always === undefined) return null
   if (ctx.proofAt !== undefined && now - ctx.proofAt >= 0 && now - ctx.proofAt < FRESH_PROOF_MS) return null
   return no(`confirm it is you: sign in again with the PIN, password or a passkey to ${what}. It only counts if it is less than 5 minutes old.`, 403, { reason: CONFIRM_REASON, ...signInPart(ctx) })
 }

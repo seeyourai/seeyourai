@@ -4,8 +4,9 @@
 // This file is the logic with no DOM, so tests can run it; the sheet is components/OwnerSignInSheet.tsx.
 
 import { signInText, type SignInMethod } from '../lib/access/sign-in-text.ts'
-import { FRESH_PROOF_MS, LOCAL_EVERYDAY_MS } from '../lib/access/scope-policy.ts'
+import { FRESH_PROOF_MS, LOCAL_WINDOW_MS } from '../lib/access/scope-policy.ts'
 import { ACCESS_CHANGED } from './access-state.ts'
+import { rememberWindowKey } from './window-key-store.ts'
 
 export type { SignInMethod }
 
@@ -84,13 +85,13 @@ export function confirmedNote(ms: number = FRESH_PROOF_MS): string {
 }
 
 /** The Access page's one line on being asked again ("Confirm it's you"), for the profile in force. From the real windows, never typed numbers. */
-export function reaskLine(profile: 'locked' | 'home', everydayMs: number = LOCAL_EVERYDAY_MS, freshMs: number = FRESH_PROOF_MS): string {
-  const hours = Math.round(everydayMs / 3_600_000)
+export function reaskLine(profile: 'locked' | 'home', windowMs: number = LOCAL_WINDOW_MS, freshMs: number = FRESH_PROOF_MS): string {
+  const hours = Math.round(windowMs / 3_600_000)
   const mins = Math.round(freshMs / 60_000)
-  const strict = `changing who gets in, Terminal or permission checks always asks for a sign-in under ${mins} minutes old`
+  const strict = `changing how you sign in or who gets in, or skipping permission checks, always asks for a sign-in under ${mins} minutes old`
   return profile === 'locked'
-    ? `Asked again: in this computer's browser, everyday things (clones, settings) for ${hours} hours after you sign in; ${strict}. A passkey makes that one tap.`
-    : `Asked again: in this computer's browser, never for everyday things; ${strict}.`
+    ? `Asked again: in this computer's browser, nothing else for ${hours} hours after you sign in; ${strict}. A passkey makes that one tap.`
+    : `Asked again: in this computer's browser, nothing else while you stay signed in; ${strict}.`
 }
 
 /**
@@ -161,7 +162,7 @@ export async function signInWith(method: 'pin' | 'password', secret: string, sen
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(method === 'pin' ? { pin: secret.trim() } : { password: secret }),
   })
-  if (res.ok) return
+  if (res.ok) { rememberWindowKey(await res.json().catch(() => null)); return }
   const body = (await res.json().catch(() => null)) as { error?: string } | null
   const wrong = method === 'pin' ? 'That PIN is not right.' : 'That password is not right.'
   throw new Error(body?.error === 'incorrect' || body?.error === 'wrong PIN' ? wrong : body?.error || `Sign-in failed (HTTP ${res.status}).`)

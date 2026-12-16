@@ -329,6 +329,8 @@ describe('an agent starts its own copy on a worker', () => {
       end: async (id: string, o?: { by?: string }) => { ended.push(`${id}:${o?.by}`); return { ok: true as const, instance: inst('helperbot') } },
       say: async (_id: string, from: string, text: string) => { said.push(`${from}:${text}`); return true },
       list: async () => [], tick: async () => {},
+      // The tier 'small' routes to Claude Code here, so starting with it needs no fresh sign-in.
+      toolFor: async () => 'claude',
     } as unknown as InstanceService
     return { s, started, ended, said }
   }

@@ -1,7 +1,7 @@
-// Two tiers of owner action for a localhost sign-in at the computer itself. EVERYDAY ones (start and stop a clone here,
-// read the settings pages) count a sign-in for 12 hours in Locked and as long as it lasts in Home; DANGEROUS ones
-// (granting Owner, bypass, Terminal, loosening sign-in, adding devices, people or computers, recovery codes, adding a
-// passkey) still want a sign-in under 5 minutes old. Real gate over a temp home, injected clock; no daemon, no port.
+// The window at the computer: a localhost Owner sign-in used from the computer itself counts as freshly proven for 12
+// hours in Locked (as long as it lasts in Home), for EVERY route. Only the always-ask list (scope-policy
+// FRESH_PROOF_ALWAYS_RULES: sign-in changes, new devices, sign out everywhere, bypass) still wants a sign-in under 5
+// minutes old. From another computer nothing changes. Real gate over a temp home, injected clock; no daemon, no port.
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { rm } from 'node:fs/promises'
@@ -11,9 +11,12 @@ import { join } from 'node:path'
 import { accessSummary } from '../src/commands/access-routes.ts'
 import { instanceRoutes } from '../src/commands/instance-routes.ts'
 import { isFullSession, isOwnerSession, requireFreshProof, requireOwner, requirePower, type RouteCtx } from '../src/commands/route-kit.ts'
-import { createSession, hashPassword, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
+import { createSession, digest, hashPassword, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
 import { createGate, type Admitted, type GateResult } from '../src/lib/access/gate.ts'
-import { classifyRoute, EVERYDAY_OWNER_RULES, FRESH_PROOF_MS, isEverydayOwnerRoute, LOCAL_EVERYDAY_MS } from '../src/lib/access/scope-policy.ts'
+import { loginPage } from '../src/commands/login-page.ts'
+import { localLinkPage } from '../src/commands/local-link-page.ts'
+import { WINDOW_STORAGE, windowKeyOf, WINDOW_HEADER } from '../src/lib/access/window-key.ts'
+import { classifyRoute, FRESH_PROOF_ALWAYS_RULES, FRESH_PROOF_MS, isFreshAlwaysRoute, LOCAL_WINDOW_MS } from '../src/lib/access/scope-policy.ts'
 import { hasReadToConfirm, noteRefusedRead, ownerRefusalOf, passkeyOffer, reaskLine, resetReadAsks } from '../src/ui/owner-signin.ts'
 
 const dirs: string[] = []
@@ -23,24 +26,32 @@ const T0 = 1_800_000_000_000
 const MIN = 60_000
 const HOUR = 60 * MIN
 
-type Setup = { profile?: 'locked' | 'home'; enforce?: boolean; age: number; scope?: string; trustLoopback?: boolean; ttlMs?: number }
+/** The window key this test dashboard holds: the session stores only its digest. */
+const KEY = 'k'.repeat(43)
+type Setup = { profile?: 'locked' | 'home'; enforce?: boolean; age: number; scope?: string; trustLoopback?: boolean; ttlMs?: number; kind?: 'device'; proofAt?: number; noWindowKey?: boolean }
 
 async function setUp(o: Setup) {
   const dir = await mkdtemp(join(tmpdir(), 'sya-everyday-'))
   dirs.push(dir)
   await saveAuth(dir, { ...(await loadAuth(dir)), profile: o.profile ?? 'locked', ...(o.enforce ? { enforce: true } : {}), pinHash: await hashPassword('482913') })
-  const meta = { method: 'PIN', local: true, ...(o.scope ? { scope: o.scope } : {}) }
+  const meta = { method: 'PIN', local: true, ...(o.scope ? { scope: o.scope } : {}), ...(o.kind ? { kind: o.kind } : {}), ...(o.proofAt !== undefined ? { proofAt: o.proofAt } : {}), ...(o.noWindowKey ? {} : { windowDigest: await digest(KEY) }) }
   const cookie = (await createSession(dir, 'PIN', { now: T0, ttlMs: o.ttlMs ?? 30 * 24 * HOUR, meta: meta as never }))!
-  const gate = createGate({ authDirPath: dir, peerAccess: { trustLoopback: o.trustLoopback ?? true } as never, loginOnly: { cidrs: [] }, tokenOf: () => cookie, verifyHost: async () => ({ kind: 'unknown' }), logRefusal: () => {}, log: () => {}, now: () => T0 + o.age })
-  const local = (method: string, path: string, headers: Record<string, string> = {}) => {
-    const r = new Request(`http://localhost:4300${path}`, { method, headers: { host: 'localhost:4300', origin: 'http://localhost:4300', 'user-agent': 'Mozilla/5.0', ...headers } })
+  // A second session, made at the same computer with its own key: what "a cookie from another session" is checked against.
+  const other = (await createSession(dir, 'PIN', { now: T0, ttlMs: o.ttlMs ?? 30 * 24 * HOUR, meta: { method: 'PIN', local: true, windowDigest: await digest('o'.repeat(43)) } as never }))!
+  let who = cookie
+  const gate = createGate({ authDirPath: dir, peerAccess: { trustLoopback: o.trustLoopback ?? true } as never, loginOnly: { cidrs: [] }, tokenOf: () => who, verifyHost: async () => ({ kind: 'unknown' }), logRefusal: () => {}, log: () => {}, now: () => T0 + o.age })
+  /** At the computer, as the dashboard does: with the window key. A header set to null is left out; another value replaces it. */
+  const local = (method: string, path: string, headers: Record<string, string | null> = {}) => {
+    const h: Record<string, string> = { host: 'localhost:4300', origin: 'http://localhost:4300', 'user-agent': 'Mozilla/5.0', [WINDOW_HEADER]: KEY }
+    for (const [k, v] of Object.entries(headers)) { if (v === null) delete h[k]; else h[k] = v }
+    const r = new Request(`http://localhost:4300${path}`, { method, headers: h })
     return gate(r, new URL(r.url), '127.0.0.1')
   }
   const remote = (method: string, path: string) => {
     const r = new Request(`http://demo-host:4300${path}`, { method, headers: { host: 'demo-host:4300', origin: 'http://demo-host:4300', 'user-agent': 'Mozilla/5.0' } })
     return gate(r, new URL(r.url), '100.64.0.9')
   }
-  return { dir, local, remote, now: T0 + o.age }
+  return { dir, local, remote, now: T0 + o.age, asOtherSession: () => { who = other }, asFirstSession: () => { who = cookie } }
 }
 
 const admitted = (g: GateResult): g is Admitted => !('response' in g)
@@ -57,101 +68,129 @@ const EVERYDAY: [string, string][] = [
   ['GET', '/api/bot/helperbot/state'], ['GET', '/api/bot/helperbot/inheritance'], ['GET', '/api/bot/helperbot/permission-mode'], ['GET', '/api/people'],
   ['GET', '/api/bot-groups'], ['GET', '/api/bot/helperbot/permissions'],
 ]
-/** What must stay behind a sign-in under 5 minutes old, everyday window or not. */
-const DANGEROUS: [string, string][] = [
-  ['POST', '/api/access/profile'], ['POST', '/api/access/terminal'], ['POST', '/api/access/require-signin'], ['POST', '/api/access/remote-signin'],
-  ['POST', '/api/access/pin'], ['POST', '/api/access/recovery-code'], ['POST', '/api/access/logout-all'], ['POST', '/api/access/hosts'],
-  ['POST', '/api/devices/approve'], ['POST', '/api/devices/grant-owner'], ['POST', '/api/devices/scope'], ['POST', '/api/people'],
-  ['POST', '/auth/register/begin'], ['POST', '/api/bot/helperbot/send-command'], ['GET', '/api/terminal/sessions'], ['GET', '/ws/terminal/helperbot'],
-  ['GET', `/api/instances/${CLONE}/terminal`], ['GET', '/api/bot/helperbot/history'], ['POST', '/mcp'], ['GET', '/ws/browser/helperbot'], ['POST', `/api/instances/${CLONE}/continue`], ['POST', '/api/queue/work'],
+/** Everything else an Owner does at the computer: the window covers it too (the terminal, clones with a tier, settings, power routes). */
+const EVERY_OTHER: [string, string][] = [
+  ['POST', `/api/instances/${CLONE}/continue`], ['GET', `/api/instances/${CLONE}/terminal`], ['GET', '/api/terminal/sessions'], ['GET', '/ws/terminal/helperbot'],
+  ['POST', '/api/bot/helperbot/send-command'], ['GET', '/api/bot/helperbot/history'], ['GET', '/api/bot/helperbot/config'], ['POST', '/mcp'], ['POST', '/api/queue/work'],
   ['POST', '/api/buzz'], ['POST', '/api/bot/helperbot/service'], ['POST', '/api/local-jobs'], ['PUT', '/api/install-defaults'],
+  ['GET', '/api/access/hosts/candidates'], ['POST', '/api/people/p-00000001/remove']
 ]
-/** Close to an everyday route but not one: the route itself still wants a fresh sign-in (isFullSession). */
-const NEAR_MISS: [string, string][] = [
-  ['POST', '/api/bot/helperbot/permissions/p-abc/answer'], ['PUT', '/api/bot-groups'], ['GET', '/api/bot/helperbot/permissions/x'],
+/** One real route for each always-ask rule: still behind a sign-in under 5 minutes old, window or not. */
+const ALWAYS_ASK: [string, string][] = [
+  ['POST', '/api/access/pin'], ['POST', '/api/access/recovery-code'],
+  ['POST', '/auth/register/begin'], ['POST', '/auth/register/finish'], ['POST', '/api/devices/key/enroll/begin'], ['POST', '/api/devices/key/remove'], ['POST', '/api/devices/remove-local-passkey'],
+  ['POST', '/auth/local/passkey/begin'], ['POST', '/auth/local/passkey/finish'],
+  ['POST', '/api/access/profile'], ['POST', '/api/access/require-signin'], ['POST', '/api/access/remote-signin'],
+  ['POST', '/api/devices/approve'], ['POST', '/api/devices/grant-owner'],
+  ['POST', '/api/access/logout-all'], ['POST', '/api/devices/revoke-owners'],
+  ['POST', '/api/access/hosts'], ['DELETE', '/api/access/hosts/demo-linux'], ['POST', '/api/people'], ['POST', '/api/people/p-00000001'],
+  ['POST', '/api/devices/scope'], ['POST', '/api/devices/capability'], ['POST', '/api/workers/invite'], ['POST', '/api/access/terminal'], ['POST', '/api/access/https-only'],
+  ['POST', '/api/devices/short-signin/add'], ['POST', '/api/devices/short-signin/remove'], ['POST', '/api/devices/short-signin/init'],
 ]
 
 describe('the route table', () => {
-  test('every everyday route is named; no dangerous route is', () => {
-    for (const [m, p] of EVERYDAY) expect(`${m} ${p} ${isEverydayOwnerRoute(m, p)}`).toBe(`${m} ${p} true`)
-    for (const [m, p] of DANGEROUS) expect(`${m} ${p} ${isEverydayOwnerRoute(m, p)}`).toBe(`${m} ${p} false`)
-    for (const [m, p] of NEAR_MISS) expect(`${m} ${p} ${isEverydayOwnerRoute(m, p)}`).toBe(`${m} ${p} false`)
+  test('every always-ask route is on the list; nothing else is', () => {
+    for (const [m, p] of ALWAYS_ASK) expect(`${m} ${p} ${isFreshAlwaysRoute(m, p)}`).toBe(`${m} ${p} true`)
+    for (const [m, p] of [...EVERYDAY, ...EVERY_OTHER]) expect(`${m} ${p} ${isFreshAlwaysRoute(m, p)}`).toBe(`${m} ${p} false`)
   })
-  test('nothing a page writes is everyday but the clone actions; nothing under /auth/, /ws/, /mcp or the terminal is', () => {
-    for (const r of EVERYDAY_OWNER_RULES) {
-      const src = r.match.source
-      if (r.methods.some(m => m !== 'GET')) expect(src).toContain('instances')
-      expect(/auth|ws|mcp|browser|config|secret|send-command/.test(src)).toBe(false)
-      expect(src.includes('terminal') || src.includes('history')).toBe(false)
-    }
+  test('each rule has a label; the list is short and only the bypass rule is asked by the route itself', () => {
+    expect(FRESH_PROOF_ALWAYS_RULES.length).toBeLessThanOrEqual(12)
+    for (const r of FRESH_PROOF_ALWAYS_RULES) expect(r.label.length).toBeGreaterThan(5)
+    expect(FRESH_PROOF_ALWAYS_RULES.filter(r => !r.routes).map(r => r.id)).toEqual(['bypass'])
+  })
+  test('proving with an enrolled fingerprint key is how the owner confirms: it is not on the list', () => {
+    expect(isFreshAlwaysRoute('POST', '/api/devices/key/proof/begin')).toBe(false)
+    expect(isFreshAlwaysRoute('POST', '/api/devices/key/proof/finish')).toBe(false)
+    expect(isFreshAlwaysRoute('POST', '/api/devices/key/enroll/begin')).toBe(true)
   })
   test('the windows', () => {
     expect(FRESH_PROOF_MS).toBe(5 * MIN)
-    expect(LOCAL_EVERYDAY_MS).toBe(12 * HOUR)
+    expect(LOCAL_WINDOW_MS).toBe(12 * HOUR)
   })
 })
 
-describe('Locked: a localhost Owner sign-in at the computer, 6 minutes old', () => {
-  const AGE = 6 * MIN
-  test('the everyday routes pass the gate as the owner, and isOwnerSession says so', async () => {
+describe('Locked: a localhost Owner sign-in at the computer, 1 hour old', () => {
+  const AGE = HOUR
+  test('every route passes the gate as the owner with the window on, and isOwnerSession says so', async () => {
     const t = await setUp({ age: AGE })
-    for (const [m, p] of EVERYDAY) {
+    for (const [m, p] of [...EVERYDAY, ...EVERY_OTHER]) {
       const g = await t.local(m, p)
       expect(`${m} ${p} ${status(g)}`).toBe(`${m} ${p} admitted`)
-      expect(`${m} ${p} ${admitted(g) && g.scope} ${admitted(g) && g.everyday}`).toBe(`${m} ${p} owner true`)
+      expect(`${m} ${p} ${admitted(g) && g.scope} ${admitted(g) && g.localWindow}`).toBe(`${m} ${p} owner true`)
       expect(isOwnerSession(ctxOf(g), t.now)).toBe(true)
+      expect(isFullSession(ctxOf(g), t.now)).toBe(true)
     }
   })
-  test('the dangerous routes still ask to confirm it is you (the page opens its sheet)', async () => {
+  test('a clone terminal, a continue, and the power routes need no confirm', async () => {
     const t = await setUp({ age: AGE })
-    for (const [m, p] of DANGEROUS) {
+    const term = ctxOf(await t.local('GET', `/api/instances/${CLONE}/terminal`))
+    expect(requirePower({ ...term, profile: 'locked' })).toBeNull()
+    expect(requireOwner(term)).toBeNull()
+    expect(requireFreshProof(term, t.now, 'continue a clone')).toBeNull()
+  })
+  test('the always-ask routes still ask to confirm it is you (the page opens its sheet)', async () => {
+    const t = await setUp({ age: AGE })
+    for (const [m, p] of ALWAYS_ASK) {
       const g = await t.local(m, p)
+      // A route open to a lower level (a key's own session may remove it) is let in, but with no window: the route asks for itself.
+      if (admitted(g)) { expect(`${m} ${p} ${g.localWindow}`).toBe(`${m} ${p} undefined`); expect(requireOwner(ctxOf(g))).not.toBeNull(); continue }
       expect(`${m} ${p} ${status(g)} ${await reason(g)}`).toBe(`${m} ${p} 403 confirm-it-is-you`)
     }
   })
-  test('an everyday request is never fresh proof: requireFreshProof inside it still refuses', async () => {
+  test('bypass asks for itself: the window is no fresh proof for it, but is for any other check', async () => {
     const t = await setUp({ age: AGE })
     const ctx = ctxOf(await t.local('GET', '/api/access'))
-    const r = requireFreshProof(ctx, t.now, 'turn bypass permissions on')!
+    const r = requireFreshProof(ctx, t.now, 'turn bypass permissions on', 'bypass')!
     expect(r.status).toBe(403)
     expect(((await r.json()) as { reason: string }).reason).toBe('confirm-it-is-you')
+    expect(requireFreshProof(ctx, t.now, 'turn Terminal on')).toBeNull()
   })
-  test('the Access page says Owner: its switches are not greyed (a tap on one asks for the 5-minute proof)', async () => {
+  test('the Access page says Owner: its switches are not greyed', async () => {
     const t = await setUp({ age: AGE })
     const g = await t.local('GET', '/api/access')
     const a = accessSummary(await loadAuth(t.dir), ctxOf(g), {})
     expect(a.owner).toBe(true)
   })
-  test('a route not on the list gets no everyday mark, so a secret read stays strict', async () => {
-    const t = await setUp({ age: AGE })
-    const g = await t.local('GET', '/api/bot/helperbot/config')
-    expect(status(g)).toBe('admitted')
-    const ctx = ctxOf(g)
-    expect(ctx.everyday).toBeUndefined()
-    expect(isFullSession(ctx, t.now)).toBe(false)
-    expect(await reason({ response: requirePower({ ...ctx, profile: 'locked' })! })).toBe('confirm-it-is-you')
-    expect(await reason({ response: requireOwner(ctx)! })).toBe('confirm-it-is-you')
-  })
-  test('a fresh sign-in (1 minute) is the owner everywhere, as before, with no everyday mark', async () => {
+  test('a fresh sign-in (1 minute) is the owner everywhere, as before, with no window mark', async () => {
     const t = await setUp({ age: MIN })
     const g = await t.local('POST', '/api/access/terminal')
     expect(status(g)).toBe('admitted')
-    expect(admitted(g) && g.everyday).toBeUndefined()
+    expect(admitted(g) && g.localWindow).toBeUndefined()
+  })
+  test('13 hours old: every route asks to confirm it is you', async () => {
+    const t = await setUp({ age: 13 * HOUR })
+    for (const [m, p] of [...EVERYDAY, ...EVERY_OTHER]) {
+      const g = await t.local(m, p)
+      if (admitted(g)) { expect(g.localWindow).toBeUndefined(); expect(g.scope).not.toBe('owner'); continue }
+      expect(`${m} ${p} ${await reason(g)}`).toBe(`${m} ${p} confirm-it-is-you`)
+    }
+    expect(await reason(await t.local('GET', `/api/instances/${CLONE}/terminal`))).toBe('confirm-it-is-you')
+    expect(await reason(await t.local('POST', `/api/instances/${CLONE}/continue`))).toBe('confirm-it-is-you')
   })
 })
 
-describe('who does NOT get the everyday window', () => {
+describe('who does NOT get the window', () => {
   test('past 12 hours in Locked: starting a clone asks again', async () => {
-    const t = await setUp({ age: LOCAL_EVERYDAY_MS + MIN })
+    const t = await setUp({ age: LOCAL_WINDOW_MS + MIN })
     expect(await reason(await t.local('POST', '/api/instances'))).toBe('confirm-it-is-you')
     const access = await t.local('GET', '/api/access')
-    expect(admitted(access) && access.everyday).toBeUndefined()
+    expect(admitted(access) && access.localWindow).toBeUndefined()
   })
   test('the same cookie from another computer: chat-level', async () => {
     const t = await setUp({ age: 6 * MIN })
     expect(status(await t.remote('POST', '/api/instances'))).toBe(403)
     const g = await t.remote('GET', '/api/access')
     expect(admitted(g) && g.scope).toBe('chat')
+  })
+  test('another computer, 1 hour old: no window anywhere, so a route that needs fresh proof is refused', async () => {
+    const t = await setUp({ age: HOUR })
+    for (const [m, p] of [...EVERYDAY, ...EVERY_OTHER, ...ALWAYS_ASK]) {
+      const g = await t.remote(m, p)
+      expect(admitted(g) && g.localWindow).toBeFalsy()
+    }
+    const g = await t.remote('GET', '/api/access')
+    expect(admitted(g) && g.scope).toBe('chat')
+    expect(requireFreshProof(ctxOf(g), t.now, 'turn Terminal on')!.status).toBe(403)
   })
   test('forwarded by a proxy here: not the computer itself', async () => {
     const t = await setUp({ age: 6 * MIN })
@@ -165,25 +204,23 @@ describe('who does NOT get the everyday window', () => {
   test('a session below Owner is never raised by it', async () => {
     const t = await setUp({ age: 6 * MIN, scope: 'full' })
     const g = await t.local('GET', '/api/access')
-    expect(admitted(g) && g.everyday).toBeUndefined()
+    expect(admitted(g) && g.localWindow).toBeUndefined()
     expect(status(await t.local('POST', '/api/instances'))).toBe(403)
   })
 })
 
 describe('Home: a browser at this computer is this machine', () => {
-  test('sign-in required: everyday routes have no 12-hour limit; dangerous ones still want 5 minutes', async () => {
+  test('sign-in required: no 12-hour limit; the always-ask routes still want 5 minutes', async () => {
     const t = await setUp({ profile: 'home', enforce: true, age: 3 * 24 * HOUR })
     const g = await t.local('POST', '/api/instances')
-    expect(admitted(g) && g.everyday).toBe(true)
+    expect(admitted(g) && g.localWindow).toBe(true)
     expect(await reason(await t.local('POST', '/api/access/profile'))).toBe('confirm-it-is-you')
   })
-  test('sign-in required: a stale cookie never leaves it with less than no cookie: Terminal-level reads go as this machine', async () => {
+  test('sign-in required: a 6-minute-old cookie is the owner for Terminal-level reads too; the owner-only trust routes still ask', async () => {
     const t = await setUp({ profile: 'home', enforce: true, age: 6 * MIN })
     const g = await t.local('GET', '/api/terminal/sessions')
     expect(status(g)).toBe('admitted')
-    expect(admitted(g) && g.via).toBe('loopback')
-    expect(admitted(g) && g.scope).toBeUndefined()
-    // Owner routes are never given to this machine: they still ask the owner to confirm.
+    expect(admitted(g) && g.localWindow).toBe(true)
     expect(classifyRoute('POST', '/api/devices/approve')).toBe('owner')
     expect(await reason(await t.local('POST', '/api/devices/approve'))).toBe('confirm-it-is-you')
   })
@@ -196,38 +233,55 @@ describe('Home: a browser at this computer is this machine', () => {
   })
 })
 
-describe('POST /api/instances: everyday only for a clone on this computer, on the plan', () => {
+describe('POST /api/instances inside the window: no confirm for any start', () => {
   const started: unknown[] = []
-  const svc = { start: async (x: { agent: string }) => { started.push(x); return { ok: true, instance: { id: CLONE, agent: x.agent } } } }
+  // toolFor: a tier named 'big' routes to Claude Code, 'local' to codex; an agent that declares codex is 'codexbot'.
+  const svc = {
+    start: async (x: { agent: string }) => { started.push(x); return { ok: true, instance: { id: CLONE, agent: x.agent } } },
+    toolFor: async (x: { agent: string; tier?: string }) => (x.tier ? (x.tier === 'big' ? 'claude' : 'codex') : x.agent === 'codexbot' ? 'codex' : 'claude'),
+  }
   const post = (ctx: RouteCtx, body: object) => instanceRoutes(new Request('http://x/api/instances', { method: 'POST', body: JSON.stringify(body) }), new URL('http://x/api/instances'), ctx, { instances: svc as never, log: () => {} })
-  const everyday: RouteCtx = { access: 'full', via: 'session', signIn: true, scope: 'owner', local: true, proofAt: T0, atComputer: true, everyday: true }
-  test('on this computer: started', async () => {
-    const r = (await post(everyday, { agent: 'helperbot', task: 'tidy the notes' }))!
-    expect(r.status).toBe(201)
-    expect(started.length).toBe(1)
-  })
-  test('on another computer, or billed to an API key: confirm it is you first', async () => {
-    for (const extra of [{ on: 'demo-linux' }, { runner: 'agent-sdk' }]) {
-      const r = (await post(everyday, { agent: 'helperbot', task: 'tidy the notes', ...extra }))!
-      expect(r.status).toBe(403)
-      expect(((await r.json()) as { reason: string }).reason).toBe('confirm-it-is-you')
-    }
-    expect(started.length).toBe(1)
-  })
-  test('a tool, tier, repo, ref or kind override asks to confirm too; a claude tool is plain', async () => {
-    const n = started.length
-    for (const extra of [{ tool: 'codex' }, { tool: 'grok' }, { tier: 'big' }, { repo: 'demo/repo' }, { ref: 'main' }, { kind: 'build' }]) {
-      const r = (await post(everyday, { agent: 'helperbot', task: 'tidy the notes', ...extra }))!
-      expect(r.status).toBe(403)
-      expect(((await r.json()) as { reason: string }).reason).toBe('confirm-it-is-you')
+  const inWindow: RouteCtx = { access: 'full', via: 'session', signIn: true, scope: 'owner', local: true, proofAt: T0, atComputer: true, localWindow: true }
+  test('on this computer, on another, with a tier, a repo, a ref, a kind or tool claude: started', async () => {
+    let n = 0
+    for (const extra of [{}, { on: 'demo-linux' }, { tool: 'claude' }, { runner: 'claude-code' }, { tier: 'big' }, { repo: 'demo/repo' }, { ref: 'main' }, { kind: 'build' }]) {
+      const r = (await post(inWindow, { agent: 'helperbot', task: 'tidy the notes', ...extra }))!
+      expect(r.status).toBe(201)
+      n++
     }
     expect(started.length).toBe(n)
-    expect((await post(everyday, { agent: 'helperbot', task: 'tidy the notes', tool: 'claude' }))!.status).toBe(201)
   })
-  test('a fresh Owner sign-in starts one on another computer, as before', async () => {
-    const fresh: RouteCtx = { ...everyday, everyday: undefined, proofAt: Date.now() }
-    const r = (await post(fresh, { agent: 'helperbot', task: 'tidy the notes', on: 'demo-linux' }))!
+  test('a codex or grok tool, or a runner that is not claude-code, runs with no sandbox or approvals: refused in the window past 5 minutes', async () => {
+    const before = started.length
+    for (const extra of [{ tool: 'codex' }, { tool: 'grok' }, { runner: 'agent-sdk' }]) {
+      const r = (await post({ ...inWindow, proofAt: T0 }, { agent: 'helperbot', task: 'tidy the notes', ...extra }))!
+      expect(r.status).toBe(403)
+      expect(((await r.json()) as { reason: string }).reason).toBe('confirm-it-is-you')
+    }
+    expect(started.length).toBe(before)
+  })
+  test('a tier that routes to codex, or an agent that runs on codex, is refused past 5 minutes; a tier that routes to claude is let through', async () => {
+    const before = started.length
+    for (const body of [{ agent: 'helperbot', task: 't', tier: 'local' }, { agent: 'codexbot', task: 't' }]) {
+      const r = (await post({ ...inWindow, proofAt: T0 }, body))!
+      expect(r.status).toBe(403)
+      expect(((await r.json()) as { reason: string }).reason).toBe('confirm-it-is-you')
+    }
+    expect(started.length).toBe(before)
+    expect((await post(inWindow, { agent: 'helperbot', task: 't', tier: 'big' }))!.status).toBe(201)
+  })
+  test('a tier that cannot be resolved asks', async () => {
+    const r = (await instanceRoutes(new Request('http://x/api/instances', { method: 'POST', body: JSON.stringify({ agent: 'helperbot', task: 't', tier: 'big' }) }), new URL('http://x/api/instances'), { ...inWindow, proofAt: T0 }, { instances: { start: svc.start, toolFor: async () => null } as never, log: () => {} }))!
+    expect(r.status).toBe(403)
+  })
+  test('a codex start with a sign-in under 5 minutes old is let through', async () => {
+    const r = (await instanceRoutes(new Request('http://x/api/instances', { method: 'POST', body: JSON.stringify({ agent: 'helperbot', task: 'tidy the notes', tool: 'codex' }) }), new URL('http://x/api/instances'), { ...inWindow, localWindow: undefined, proofAt: Date.now() - MIN }, { instances: svc as never, log: () => {} }))!
     expect(r.status).toBe(201)
+  })
+  test('without the window and without a fresh proof: refused as before', async () => {
+    const old: RouteCtx = { ...inWindow, localWindow: undefined }
+    const r = await post(old, { agent: 'helperbot', task: 'tidy the notes', on: 'demo-linux' })
+    expect(r === null || r.status === 403).toBe(true)
   })
 })
 
@@ -250,7 +304,109 @@ describe('the page', () => {
   test('the Access page line, from the real windows', () => {
     expect(reaskLine('locked')).toContain('for 12 hours after you sign in')
     expect(reaskLine('locked')).toContain('under 5 minutes old')
-    expect(reaskLine('home')).toContain('never for everyday things')
+    expect(reaskLine('home')).toContain('nothing else while you stay signed in')
     expect(reaskLine('home')).toContain('under 5 minutes old')
+  })
+})
+
+describe('the window key: the cookie alone is not enough', () => {
+  const OK = (g: GateResult) => { expect(admitted(g)).toBe(true); expect(admitted(g) && g.localWindow).toBe(true); expect(admitted(g) && g.scope).toBe('owner') }
+  const NO = (g: GateResult) => { expect(admitted(g) && g.localWindow).toBeFalsy(); expect(admitted(g) ? g.scope : 'refused').not.toBe('owner') }
+
+  test('with the right header: Owner, no prompt, terminal included', async () => {
+    const t = await setUp({ age: HOUR })
+    for (const [m, p] of [['GET', '/api/terminal/sessions'], ['POST', '/api/bot/helperbot/send-command'], ['GET', '/ws/terminal/helperbot'], ['GET', '/api/access']] as const) OK(await t.local(m, p))
+    expect(requireFreshProof(ctxOf(await t.local('GET', '/api/access')), t.now, 'do this')).toBeNull()
+  })
+  test('the same cookie with no header, or a wrong one: no window, the no-terminal level as before', async () => {
+    const t = await setUp({ age: HOUR })
+    for (const h of [null, 'w'.repeat(43), 'short', '']) {
+      const g = await t.local('GET', '/api/terminal/sessions', { [WINDOW_HEADER]: h })
+      expect(`${h} ${status(g)}`).toBe(`${h} 403`)
+      expect(await reason(g)).toBe('confirm-it-is-you')
+      const a = await t.local('GET', '/api/access', { [WINDOW_HEADER]: h })
+      NO(a)
+      expect(admitted(a) && a.scope).toBe('no-terminal')
+    }
+  })
+  test('a header made for another session does not work with this cookie', async () => {
+    const t = await setUp({ age: HOUR })
+    t.asOtherSession()
+    NO(await t.local('GET', '/api/access'))
+    t.asFirstSession()
+    OK(await t.local('GET', '/api/access'))
+  })
+  test('a cookie made before the window key existed gets no window', async () => {
+    const t = await setUp({ age: HOUR, noWindowKey: true })
+    NO(await t.local('GET', '/api/access'))
+  })
+  test('the socket: the key rides in Sec-WebSocket-Protocol', async () => {
+    const t = await setUp({ age: HOUR })
+    const proto = (v: string) => t.local('GET', '/ws/terminal/helperbot', { [WINDOW_HEADER]: null, 'sec-websocket-protocol': v })
+    OK(await proto(`sya-terminal, sya-window.${KEY}`))
+    NO(await proto(`sya-terminal, sya-window.${'w'.repeat(43)}`))
+    NO(await proto('sya-terminal'))
+  })
+  test('the agent browser live view socket reads the key the same way', async () => {
+    const t = await setUp({ age: HOUR })
+    const proto = (v: string) => t.local('GET', '/ws/browser/helperbot', { [WINDOW_HEADER]: null, 'sec-websocket-protocol': v })
+    OK(await proto(`sya-terminal, sya-window.${KEY}`))
+    NO(await proto(`sya-terminal, sya-window.${'w'.repeat(43)}`))
+    NO(await proto('sya-terminal'))
+  })
+  test('a request from loopback that a proxy forwarded: no window, key or not', async () => {
+    const t = await setUp({ age: HOUR })
+    NO(await t.local('GET', '/api/access', { 'x-forwarded-for': '100.64.0.9' }))
+  })
+  test('a person or member session at the computer: no window, whatever key it sends', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'sya-everyday-'))
+    dirs.push(dir)
+    const pid = 'per_' + 'a'.repeat(26)
+    const token = 'p'.repeat(43)
+    const state = await loadAuth(dir)
+    await saveAuth(dir, {
+      ...state, profile: 'locked', enforce: true, pinHash: await hashPassword('482913'),
+      people: { [pid]: { id: pid, name: 'Demo Person', role: 'member', createdAt: T0, updatedAt: T0, agents: [{ id: 'a1', name: 'helperbot' }] } },
+      personSessions: { [await digest(token)]: { createdAt: T0, expiresAt: T0 + 30 * 24 * HOUR, label: 'demo phone', personId: pid, deviceId: 'dev1', requestId: 'req1', method: 'approved device', windowDigest: await digest(KEY) } as never },
+    })
+    const gate = createGate({ authDirPath: dir, peerAccess: { trustLoopback: true } as never, loginOnly: { cidrs: [] }, tokenOf: () => token, verifyHost: async () => ({ kind: 'unknown' }), logRefusal: () => {}, log: () => {}, now: () => T0 + HOUR })
+    const r = new Request('http://localhost:4300/api/bot/helperbot/send-command', { method: 'POST', headers: { host: 'localhost:4300', origin: 'http://localhost:4300', 'user-agent': 'Mozilla/5.0', [WINDOW_HEADER]: KEY } })
+    const g = await gate(r, new URL(r.url), '127.0.0.1')
+    expect(admitted(g) && g.localWindow).toBeFalsy()
+    expect(admitted(g) && g.scope).not.toBe('owner')
+  })
+  test('a device-kind Owner at the computer: no window', async () => {
+    const t = await setUp({ age: HOUR, scope: 'owner', kind: 'device' })
+    NO(await t.local('GET', '/api/access'))
+  })
+  test('a fingerprint proof restarts the 12-hour clock', async () => {
+    const old = await setUp({ age: 13 * HOUR })
+    NO(await old.local('GET', '/api/access'))
+    const proved = await setUp({ age: 13 * HOUR, proofAt: T0 + 12 * HOUR })
+    OK(await proved.local('GET', '/api/access'))
+    const tooOld = await setUp({ age: 25 * HOUR, proofAt: T0 + 12 * HOUR })
+    NO(await tooOld.local('GET', '/api/access'))
+  })
+  test('each always-ask route, including every new one, is refused in the window when the proof is over 5 minutes old', async () => {
+    const t = await setUp({ age: HOUR })
+    for (const [m, p] of ALWAYS_ASK) {
+      const g = await t.local(m, p)
+      if (admitted(g)) { expect(`${m} ${p} ${g.localWindow}`).toBe(`${m} ${p} undefined`); expect(requireOwner(ctxOf(g))).not.toBeNull(); continue }
+      expect(`${m} ${p} ${status(g)} ${await reason(g)}`).toBe(`${m} ${p} 403 confirm-it-is-you`)
+    }
+  })
+})
+
+describe('the window key on the wire', () => {
+  test('the header and the socket protocol are read; anything not shaped like a key is not', () => {
+    expect(windowKeyOf(new Headers({ [WINDOW_HEADER]: KEY }))).toBe(KEY)
+    expect(windowKeyOf(new Headers({ 'sec-websocket-protocol': `sya-terminal, sya-window.${KEY}` }))).toBe(KEY)
+    expect(windowKeyOf(new Headers({ [WINDOW_HEADER]: 'a b' }))).toBeNull()
+    expect(windowKeyOf(new Headers({ 'sec-websocket-protocol': 'sya-terminal' }))).toBeNull()
+    expect(windowKeyOf(new Headers())).toBeNull()
+  })
+  test('the pages that sign in by themselves keep the key under the same storage name', () => {
+    expect(localLinkPage({ code: '123', token: 'x'.repeat(43) }, null, 'Demo')).toContain(`'${WINDOW_STORAGE}'`)
+    expect(loginPage()).toContain(`'${WINDOW_STORAGE}'`)
   })
 })

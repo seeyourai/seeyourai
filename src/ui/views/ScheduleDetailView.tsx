@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { api, type ScheduleDetail } from '../api.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { copyText } from '../copy-text.ts'
+import { withWindowKey } from '../window-key-store.ts'
 import { DELIVERY_WORDS, describeRunView, lastDayLine, relative, runWhen } from '../format.ts'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
@@ -21,6 +22,24 @@ import { Section, SectionStack } from '../components/Section.tsx'
 import { ScheduleActions } from '../components/ScheduleActions.tsx'
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+
+/**
+ * A run's saved output, shown in a new tab. A plain link cannot carry the window key header, so it is fetched with it and
+ * shown from an object URL. The tab is opened first (a click's own moment, so it is not blocked) and given the text after.
+ */
+async function openPayload(bot: string, id: string): Promise<void> {
+  const tab = window.open('', '_blank')
+  try {
+    const r = await fetch(`/api/schedules/payload?bot=${encodeURIComponent(bot)}&id=${encodeURIComponent(id)}`, withWindowKey({ cache: 'no-store' }))
+    if (!r.ok) throw new Error(String(r.status))
+    const url = URL.createObjectURL(new Blob([await r.text()], { type: 'text/plain;charset=utf-8' }))
+    if (tab) tab.location.href = url
+    else window.location.href = url
+    setTimeout(() => URL.revokeObjectURL(url), 60_000)
+  } catch {
+    tab?.close()
+  }
+}
 
 /** The tone of a run's words: the `run-*` names stay as marker classes the tests and media scenes look for. */
 const RUN_TONE: Record<string, string> = { ok: 'run-ok text-ok', warn: 'run-warn text-warn', err: 'run-err text-err' }
@@ -118,7 +137,7 @@ function Runs({ d, now }: { d: ScheduleDetail; now: number }) {
                     <span className={cn('min-w-0 text-xs [overflow-wrap:anywhere]', w.tone && RUN_TONE[w.tone])} title={v.errorKind}>
                       <span className="run-mark inline-block w-[1em] text-center font-bold">{w.mark}</span> {w.text}
                       {v.way && <span className="text-faint"> · {v.way === 'channel' ? 'by channel' : 'typed'}</span>}
-                      {v.payloadId && <> · <a className="text-faint underline" href={`/api/schedules/payload?bot=${encodeURIComponent(d.bot)}&id=${encodeURIComponent(v.payloadId)}`}>{v.payload ?? 'check output'}</a></>}
+                      {v.payloadId && <> · <a className="text-faint underline" href="#payload" onClick={e => { e.preventDefault(); void openPayload(d.bot, v.payloadId!) }}>{v.payload ?? 'check output'}</a></>}
                     </span>
                   </Item>
                 )

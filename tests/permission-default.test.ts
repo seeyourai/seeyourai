@@ -177,7 +177,7 @@ describe('switchDefaultBypass on a declaration', () => {
 
 describe('who may keep bypass', () => {
   const KINDS: Record<string, RouteCtx> = {
-    owner: { access: 'full', via: 'session', signIn: true },
+    owner: { access: 'full', via: 'session', signIn: true, proofAt: Date.now() },
     loopback: { access: 'full', via: 'loopback', signIn: true },
     perimeter: { access: 'full', via: 'perimeter', signIn: false },
   }

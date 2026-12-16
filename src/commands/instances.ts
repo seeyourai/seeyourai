@@ -185,6 +185,8 @@ export interface InstanceDeps {
 
 export interface InstanceService {
   start(o: { agent: string; task: string; title?: string; forkSession?: string; /** Kind of work (lib/bot/work-kind.ts). */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; repo?: string; ref?: string; outside?: string; context?: ContextSpec; /** 5-15 lines for the package's state.md; left out, the agent's newest handoff note. */ state?: string }): Promise<{ ok: true; instance: Instance; command: string[] } | { ok: false; error: string }>
+  /** The tool a start with these arguments would run on (the named tool, the tier's route, or the agent's own); null = it cannot be told. For the route's fresh-proof check. */
+  toolFor?(o: { agent: string; tool?: string; tier?: string }): Promise<InstanceTool | null>
   list(o?: { agent?: string; all?: boolean; recent?: boolean }): Promise<Instance[]>
   get(id: string): Promise<Instance | null>
   end(id: string, o?: { reason?: string; by?: string; /** The owner closed it (dashboard or CLI): a clone that never called done tells its agent. */ owner?: boolean }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
@@ -448,6 +450,18 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       ...(Object.keys(credit).length ? { outOfCredit: credit } : {}), ...(Object.keys(low).length ? { lowCredit: low } : {}), ...(Object.keys(out).length ? { signedOut: out } : {}),
     }], routes)
   })
+
+  async function toolFor(a: { agent: string; tool?: string; tier?: string }): Promise<InstanceTool | null> {
+    if (a.tool) return parseInstanceTool(a.tool)
+    if (a.tier) {
+      const tier = parseTier(a.tier)
+      if (!tier) return null
+      const pk = await pickTier(tier)
+      return pk.ok ? parseInstanceTool(pk.harness) : null
+    }
+    const info = await botInfo(a.agent.trim())
+    return info ? agentTool(info.declared) : null
+  }
 
   const selfRun = (): readonly string[] => o.selfRun ?? (compiledBinary() ? [compiledBinary()!] : devCliRun(process.execPath, assets().root()))
 
@@ -1249,6 +1263,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
 
   return {
     start,
+    toolFor,
     restart,
     continue: continueClone,
     version,

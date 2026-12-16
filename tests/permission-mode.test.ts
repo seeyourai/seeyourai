@@ -173,6 +173,27 @@ describe('the routes', () => {
     expect(permissionModeOf(botCmd('helperbot')!).mode).toBe('auto')
   })
 
+  test('bypass on inside the window at the computer (proof over 5 minutes old) still asks again', async () => {
+    const inWindow = { ...KINDS.owner!, local: true, atComputer: true, localWindow: true, proofAt: Date.now() - 6 * 60_000 } as RouteCtx
+    const r = await call('POST', MODE, inWindow, { mode: 'bypass' })
+    expect([r.status, ((await r.json()) as { reason: string }).reason]).toEqual([403, 'confirm-it-is-you'])
+    expect(permissionModeOf(botCmd('helperbot')!).mode).toBe('auto')
+  })
+
+  test('bypass through the agent config (BOT_CMD with the skip flag, or the permissions key) asks again inside the window past 5 minutes', async () => {
+    const inWindow = { ...KINDS.owner!, local: true, atComputer: true, localWindow: true, proofAt: Date.now() - 6 * 60_000 } as RouteCtx
+    const CONFIG = '/api/bot/helperbot/config'
+    for (const body of [{ key: 'BOT_CMD', value: `claude ${SKIP}` }, { key: 'PERMISSIONS', value: 'bypass' }]) {
+      declare('helperbot', `BOT_CMD='claude --permission-mode auto'\n`)
+      const r = await call('POST', CONFIG, inWindow, body)
+      expect([body.key, r.status, ((await r.json()) as { reason?: string }).reason]).toEqual([body.key, 403, 'confirm-it-is-you'])
+      expect(permissionModeOf(botCmd('helperbot')!).mode).toBe('auto')
+    }
+    declare('helperbot', `BOT_CMD='claude --permission-mode auto'\n`)
+    const ok = await call('POST', CONFIG, { ...inWindow, proofAt: Date.now() - 60_000 }, { key: 'BOT_CMD', value: `claude ${SKIP}` })
+    expect(ok.status).toBe(200)
+  })
+
   test('the safer direction is open to any full-access caller; others are refused', async () => {
     for (const [k, ctx] of Object.entries(KINDS)) {
       declare('helperbot', `BOT_CMD='claude ${SKIP}'\n`)

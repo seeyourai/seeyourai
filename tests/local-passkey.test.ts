@@ -488,11 +488,29 @@ describe('review fixes', () => {
         const rec = (await sessionRecord(await loadAuth(dir), cookieOf(r)!))!
         expect(rec.local).toBe(true)
         expect(rec.expiresAt - rec.createdAt).toBeLessThanOrEqual(12 * 60 * 60 * 1000)
+        // The window key: returned once in the body, only its digest stored.
+        const key = ((await r.clone().json()) as { windowKey?: string }).windowKey!
+        expect(key).toMatch(/^[A-Za-z0-9_-]{40,}$/)
+        expect(rec.windowDigest).toBe(await digest(key))
+        expect(JSON.stringify(await loadAuth(dir))).not.toContain(key)
       }
     }
     // From elsewhere the PIN session is not marked and keeps its own life.
     const far = await send(dir, '/auth/pin', { host: 'demo-host.example.ts.net:4300', peer: '192.0.2.9', body: { pin: '482913' } }, { pinGuard })
-    if (far.status === 200) expect((await sessionRecord(await loadAuth(dir), cookieOf(far)!))!.local).toBeUndefined()
+    if (far.status === 200) {
+      expect((await sessionRecord(await loadAuth(dir), cookieOf(far)!))!.local).toBeUndefined()
+      expect(((await far.clone().json()) as { windowKey?: string }).windowKey).toBeUndefined()
+      expect((await sessionRecord(await loadAuth(dir), cookieOf(far)!))!.windowDigest).toBeUndefined()
+    }
+  })
+
+  test('the one-time link also returns a window key and stores its digest', async () => {
+    const dir = await home()
+    const link = await createLocalLink(dir)
+    const r = await send(dir, `/auth/local/${link.token}/signin`, { body: {} })
+    const key = ((await r.clone().json()) as { windowKey?: string }).windowKey!
+    expect(key).toBeTruthy()
+    expect((await sessionRecord(await loadAuth(dir), cookieOf(r)!))!.windowDigest).toBe(await digest(key))
   })
 
   // link spend notice

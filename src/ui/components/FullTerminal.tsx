@@ -13,7 +13,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Terminal } from '@xterm/xterm'
-import { api, ApiError, reconnectAfterSignIn, terminalSocketUrl, type TermAccess } from '../api.ts'
+import { api, ApiError, reconnectAfterSignIn, terminalSocketProtocols, terminalSocketUrl, type TermAccess } from '../api.ts'
 import { keyBytes, withCtrl, type RowKey } from '../terminal-key-row.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -170,7 +170,7 @@ function FullTerminal({ name }: { name: string }) {
       setStatus({ state: 'connecting' })
       typingRef.current = false
       setTyping(false)
-      const ws = new WebSocket(terminalSocketUrl(name, t.cols, t.rows))
+      const ws = new WebSocket(terminalSocketUrl(name, t.cols, t.rows), terminalSocketProtocols())
       const controller = new AbortController()
       const { signal } = controller
       let opened = false

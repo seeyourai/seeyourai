@@ -460,7 +460,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
           if (refused) return refused
         }
         if (ownerBypass) {
-          const refused = requireOwnerSession(ctx)
+          const refused = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'turn bypass permissions on', 'bypass')
           if (refused) return refused
         }
         // With the computer default on bypass, dropping the permission flag (or unsetting BOT_CMD) leaves this agent skipping every check: the owner's call too.
@@ -723,7 +723,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       }
       // Going back to Claude Code with the computer default on bypass can leave the agent skipping every check: the owner's call.
       if (readDefaults(home).permissionMode === 'bypass') {
-        const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'change the tool this agent runs on while the computer skips permission checks')
+        const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'change the tool this agent runs on while the computer skips permission checks', 'bypass')
         if (notOwner) return notOwner
       }
       const want = body as (HarnessChoice & { trust?: unknown; restart?: unknown }) | null
@@ -793,7 +793,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       if (lowScope) return lowScope
       const body = (await req.json().catch(() => null)) as ProviderChoice | null
       if (readDefaults(home).permissionMode === 'bypass') {
-        const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'change the model provider while the computer skips permission checks')
+        const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'change the model provider while the computer skips permission checks', 'bypass')
         if (notOwner) return notOwner
       }
       const saved = saveProvider(paths, body ?? {})
@@ -982,7 +982,7 @@ async function permissionModeRoutes(req: Request, url: URL, ctx: RouteCtx, o: Bo
       const notOwner = requireOwnerSession(ctx)
       if (notOwner) return notOwner
       // Turning checks OFF asks again, even from an Owner browser: a sign-in under 5 minutes old.
-      const stale = requireFreshProof(ctx, (o.clock ?? Date.now)(), 'turn bypass permissions on')
+      const stale = requireFreshProof(ctx, (o.clock ?? Date.now)(), 'turn bypass permissions on', 'bypass')
       if (stale) return stale
     }
     const r = await setPermissions(paths, mode)
