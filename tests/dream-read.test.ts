@@ -2,9 +2,10 @@
 // chunk and day caps, and the dry run. Temp homes and invented agents.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { formatDreamPlan, gatherDreamPlan } from '../src/commands/dream.ts'
+import { formatDreamPlan, gatherDreamPlan, soloOwnerOf } from '../src/commands/dream.ts'
+import { authDir, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
 import { nextDreamState } from '../src/lib/bot/dream-log.ts'
 import { writeDreamState } from '../src/lib/bot/dream-log-file.ts'
 import { cutChunks, dreamCaps, gapOf, isAfter, planDreamRead, readBoardSince, readJobsSince, readMailSince, readTelegramSince, readWebThreads, type DreamItem } from '../src/lib/bot/dream-read.ts'
@@ -191,9 +192,54 @@ describe('telegram, jobs, board', () => {
   })
 })
 
+describe('who wrote a web line', () => {
+  test('the role, an outside source and a side flag are carried from the server-set line', () => {
+    const dir = mkdtempSync('dream-read-')
+    const base = { kind: 'message', direction: 'in', text: 'hi' }
+    writeFileSync(join(dir, 'main.jsonl'), jl([
+      { ...base, id: 'a', ts: '2026-12-14T10:00:00.000Z', role: 'owner' },
+      { ...base, id: 'b', ts: '2026-12-14T10:01:00.000Z', role: 'member' },
+      { ...base, id: 'c', ts: '2026-12-14T10:02:00.000Z', role: 'owner', source: { app: 'chatapp', place: 'dm', conversation: 'x' } },
+      { ...base, id: 'd', ts: '2026-12-14T10:03:00.000Z', role: 'owner', side: 'note' },
+    ]))
+    const items = readWebThreads(dir, {}).out.get('web:main')!.items
+    expect(items.map(i => [i.role, !!i.fromSource, !!i.side])).toEqual([['owner', false, false], ['member', false, false], ['owner', true, false], ['owner', false, true]])
+  })
+
+  test('an owner sign-in is a passkey, password, PIN or recovery code on this computer, or a line from before sender fields', () => {
+    const dir = mkdtempSync('dream-read-')
+    const base = { kind: 'message', direction: 'in', text: 'hi' }
+    const here = { via: 'this computer', device: 'Safari on iPhone' }
+    const lines: [Record<string, unknown>, boolean][] = [
+      [{}, true],
+      [{ ...here, auth: 'passkey' }, true],
+      [{ ...here, auth: 'PIN' }, true],
+      [{ ...here, auth: 'approved device', device_id: 'dev_aaaa' }, false],
+      [{ ...here, auth: 'trusted network' }, false],
+      [{ ...here, auth: 'this computer' }, false],
+      [{ ...here }, false],
+      [{ device: 'relayed by another computer', auth: 'trusted network' }, false],
+      [{ via: 'demo-linux', auth: 'passkey' }, false],
+      [{ from_host: 'demo-linux' }, false],
+      [{ ...here, auth: 'passkey', person_id: 'per_aaaaaaaaaaaaaaaaaaaaaaaaaa' }, false],
+    ]
+    writeFileSync(join(dir, 'main.jsonl'), jl(lines.map(([extra], i) => ({ ...base, id: `x${i}`, ts: `2026-12-14T10:${String(i).padStart(2, '0')}:00.000Z`, ...extra }))))
+    const items = readWebThreads(dir, {}).out.get('web:main')!.items
+    expect(items.map(i => !!i.ownerSignIn)).toEqual(lines.map(([, want]) => want))
+  })
+})
+
 describe('the plan', () => {
   const item = (source: DreamItem['source'], ts: string, id: string, len = 100): DreamItem => ({ source, cursor: source, ts, id, text: 'x'.repeat(len) })
   const out = (items: DreamItem[]) => ({ items, oldest: items[0]?.ts ?? null, holdsCursor: true })
+
+  test('owner items and other items never share a chunk, in time order within each kind', () => {
+    const own = (it: DreamItem) => it.id.startsWith('o')
+    const p = planDreamRead({ now: NOW, state: null, ownerOnly: () => own, outs: [out([item('web', iso(5), 'o1'), item('mail', iso(4), 'mail1'), item('web', iso(3), 'o2'), item('mail', iso(2), 'mail2')])] })
+    expect(p.groups.map(g => g.map(i => i.id))).toEqual([['o1', 'o2'], ['mail1', 'mail2']])
+    expect(p.ownerChunks).toEqual([true, false])
+    expect(p.fresh.length).toBe(4)
+  })
 
   test('nothing new means skip', () => {
     const p = planDreamRead({ now: NOW, state: null, outs: [out([])] })
@@ -260,12 +306,29 @@ describe('the dry run on a demo seed', () => {
     const ctx = { seeyouraiHome: home, botName: 'helperbot', botDir, raw: {}, botMailDir: join(home, 'mail') }
     const p = await gatherDreamPlan(ctx, NOW)
     expect(p.counts).toEqual({ web: 2, telegram: 1, mail: 1, jobs: 1, board: 1 })
-    expect(p.chunks.length).toBe(1)
+    // No member people in this home, so the web lines are the owner's: an owner-only chunk and one for everything else.
+    expect(p.chunks.length).toBe(2)
     const text = formatDreamPlan('helperbot', p)
     expect(text).toContain('web       2')
-    expect(text).toContain('chunks tonight: 1')
+    expect(text).toContain('chunks tonight: 2')
     // a later marker with nothing after it: the night is skipped
     writeDreamState(home, 'helperbot', nextDreamState(null, { startedAt: NOW + 3600_000, outcome: 'ok' }))
     expect(formatDreamPlan('helperbot', await gatherDreamPlan(ctx, NOW + 7200_000))).toContain('nothing new')
+  })
+})
+
+describe('is the owner the only person here', () => {
+  test('no sign-in file: yes; an owner record only: yes; a member: no; a damaged file: no', async () => {
+    const home = mkdtempSync('dream-solo-')
+    expect(await soloOwnerOf(home)).toBe(true)
+    const owner = { id: 'per_aaaaaaaaaaaaaaaaaaaaaaaaaa', name: 'Owner', role: 'owner' as const, agents: [], createdAt: 1, updatedAt: 1 }
+    const auth = await loadAuth(authDir(home))
+    await saveAuth(authDir(home), { ...auth, people: { [owner.id]: owner } })
+    expect(await soloOwnerOf(home)).toBe(true)
+    const member = { ...owner, id: 'per_bbbbbbbbbbbbbbbbbbbbbbbbbb', name: 'Pat', role: 'member' as const, trust: 'talk' as const }
+    await saveAuth(authDir(home), { ...auth, people: { [owner.id]: owner, [member.id]: member } })
+    expect(await soloOwnerOf(home)).toBe(false)
+    writeFileSync(join(authDir(home), readdirSync(authDir(home)).find(f => f.endsWith('.json'))!), '{ not json')
+    expect(await soloOwnerOf(home)).toBe(false)
   })
 })

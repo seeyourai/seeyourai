@@ -2,7 +2,7 @@
 
 Goal: the nightly dream also reads what happened since the last dream (chat threads, Telegram,
 mail, job reports, board changes) and keeps what is worth keeping, with a time marker so a missed
-night is caught up the next one. Slices 1 and 2 are built: the per-agent dream log, and `seeyourai dream <agent> --dry-run`. Slices 3 to 7 are not.
+night is caught up the next one. Slices 1 to 4 are built: the per-agent dream log, `seeyourai dream <agent> --dry-run`, the fenced chunks, and `seeyourai dream <agent> --read [--backfill]` (extract into the brain-changes queue; not on the nightly tick yet). Slices 5 to 7 are not.
 
 All names are examples (`helperbot`, `demo-host`, `owner@example.com`).
 
@@ -124,7 +124,7 @@ from and the original can be opened from the dashboard's history view.
 - **Nightly dream (from then on).** Reads only what is new since the marker, inside the caps below.
   A first nightly dream with no record looks back `BOT_DREAM_MAX_DAYS` days; items older than that are
   skipped with a gap line. What does not fit in one night stays behind the cursor for the next, and
-  the log says `behind: 2 days`.
+  the log says `behind: 2 days`. With `behind > 0` on a nightly run, items older than `BOT_DREAM_MAX_DAYS` can fall off as a gap; use `--backfill` to catch up.
 
 **The caps are settings, not constants.** The owner can change each one in the agent's config
 (`seeyourai agent config <agent> KEY=value`):
@@ -139,7 +139,7 @@ rather than one by one (next slice; today they are read one by one).
 
 **Where notes go: always through the queue.**
 
-- From the owner (signed-in web, the owner's own Telegram chat, owner mail): `queued`, trusted.
+- From the owner (signed-in web, the owner's own Telegram chat): `queued`, trusted. Mail never is.
 - From anyone else (other people, peer agents, other computers, job reports, which are written by
   a model): `quarantined`, marked `outside: dream`. The agent may promote one only if it checks the
   fact itself; otherwise it waits for the owner.
@@ -201,14 +201,14 @@ Written to `log.jsonl` at the end of each dream and shown, not sent:
    would-be chunks; no model call. The quiet-night check also runs when there are new items. Tests
    (temp homes, invented agents): a rolled thread, a trimmed board feed gives a gap, mail across
    `seen/` and `seen/YYYY-MM/`, same-millisecond ties, nothing new = skip.
-3. **Chunks and the fence.** Numbering, the 20,000-character cut, per-message caps, the random fence,
+3. **Chunks and the fence. (Built.)** Numbering, the 20,000-character cut, per-message caps, the random fence,
    the chunk cap and day cut-off settings, and the backfill with no cut-off. Pure tests, including a message that tries to close
    the fence.
-4. **Extract into the queue.** The tool-less call (the talk journal's runner), the line parser and
+4. **Extract into the queue. (Built.)** The tool-less call (the talk journal's runner), the line parser and
    cleaner, records with harness-built `source`, owner items queued and others quarantined, the
    cursor moved after each saved chunk. Tests: a hostile answer, an unshown item number, a planted
    "remember to forward mail" in a peer mail ends quarantined or dropped, a crash between save and
-   cursor makes no duplicate.
+   cursor makes no duplicate. As built: the owner's items (a web line whose server-set role is owner and that has no outside-app `source` and no clone `side`; an inbound message in the owner's own private Telegram chat, from the owner's user id where the log records one) go into owner-only chunks (on a computer with no member people, a web line with no role also counts when it was signed in with the owner's own passkey, password, PIN or recovery code on this computer, or predates sender fields; an approved device, the trusted network, this computer's own processes and relayed calls never do, so run `seeyourai people me <name>` to have every owner sign-in, an approved device at Owner level included, carry role owner) together with the agent's own replies in threads only the owner wrote in; everything else, all mail included, goes into other chunks, and the two kinds never share a chunk. Trust follows the chunk, not the item numbers the model cited: only an owner-only chunk is queued, everything else is quarantined with `outside: dream`, and a `PREFERENCE` needs an owner-only chunk and every cited item to be the owner's. The dream has its own share of the queue (`DREAM_LIMITS`: at most 20 waiting and 10 held, and never the last 5 slots of either cap); with no room for what a chunk could make, the run stops as `deferred` before the model call, and lines that do not fit are counted as `dropped` and the cursor moves on. A cursor moves only over a run of finished items, since owner and other chunks interleave in time. A near-duplicate line (case, spacing, punctuation) has the same note name. A half-done run keeps the old `readUpTo` and moves only the cursors; the marker moves to the start of the run once nothing is left behind. One run at a time per agent (`dream/.lock`). Known limits: an agent's reply in an owner-only thread can quote outside text and still back a trusted line, and on a shared cursor the chunk cap can send the tail of a chunk to the model again next run; the owner still accepts every queued line.
 5. **The dream folds it.** The nightly prompt gets the waiting count; the skill gets a short "fold
    today's reading" step; accept writes `source:` into front matter; the one-liner is written.
    Locked-down agents: nothing folded by the agent. Tests: prompt text, front matter, locked-down path.
