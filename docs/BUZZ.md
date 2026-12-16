@@ -106,6 +106,11 @@ earlier messages are not followed.
 
 ### Replies and communities
 
+A reply goes back where the owner wrote. The agent passes `reply_to` (the message's `message_id`) and the
+channel server fills in community, channel and thread from what it remembers of that message: a message in a
+thread is answered in that thread, a top-level channel message in a thread under it, a DM in the DM. A post
+with a community and channel but no `reply_to` goes to the channel's top level. (The memory is per session: after a restart the agent's own fields are used.)
+
 One agent can be in several communities. `reply` takes `community` (from the message); it goes
 through the outbox to the Buzz agent of that community, never another. Without a community the
 reply is used only when the agent is in exactly one; otherwise it is refused with a line in
