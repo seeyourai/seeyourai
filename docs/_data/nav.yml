@@ -33,6 +33,7 @@
 - title: Security & privacy
   pages:
     - { title: Security, url: /SECURITY.html }
+    - { title: Who can talk to an agent, url: /WHO-CAN-TALK.html }
     - { title: Privacy, url: /PRIVACY.html }
     - { title: Device approval, url: /device-approval.html }
     - { title: Registry check-in, url: /registry-checkin.html }
