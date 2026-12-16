@@ -2,7 +2,6 @@ package com.seeyourai.app
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import android.graphics.Color
 import androidx.activity.SystemBarStyle
@@ -10,8 +9,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.fragment.app.FragmentActivity
 
-class MainActivity : ComponentActivity() {
+// A FragmentActivity: the fingerprint prompt (androidx.biometric) shows through one.
+class MainActivity : FragmentActivity() {
     /** Bumped to rebuild the app (and its WebView) from scratch. */
     private val generation = mutableIntStateOf(0)
     /** Bumped to open the front-door switcher over the page (the launcher shortcut). */

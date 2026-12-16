@@ -28,7 +28,7 @@ import { reverse } from 'node:dns/promises'
 import { hostname as osHostname } from 'node:os'
 import { join } from 'node:path'
 import { addDevice, defaultDeviceName, deviceOf, newDeviceId } from './devices.ts'
-import { allSessions, createSession, digest, randomToken, signInMode, timingSafeEqual, updateAuth, toB64Url, type AuthState } from './auth-store.ts'
+import { allSessions, createSession, digest, keysOfLiveSessions, randomToken, signInMode, timingSafeEqual, updateAuth, toB64Url, type AuthState } from './auth-store.ts'
 import { withMachineLock } from '../system/machine-lock.ts'
 import { normalizeIp } from './peer-access.ts'
 import { cleanLabel } from './short-signin.ts'
@@ -597,7 +597,8 @@ export async function revokeSessionByHandle(authDirPath: string, handle: string)
     const devices = Object.fromEntries(Object.entries(s.devices ?? {}).filter(([id]) => !gone.includes(id)))
     const kept = new Set(keep.map(([k]) => k))
     const personSessions = Object.fromEntries(Object.entries(s.personSessions ?? {}).filter(([k]) => kept.has(k)))
-    return { ...s, sessions: Object.fromEntries(Object.entries(s.sessions).filter(([k]) => kept.has(k))), ...(s.personSessions ? { personSessions } : {}), devices }
+    const ended: AuthState = { ...s, sessions: Object.fromEntries(Object.entries(s.sessions).filter(([k]) => kept.has(k))), ...(s.personSessions ? { personSessions } : {}), devices }
+    return s.deviceKeys ? { ...ended, deviceKeys: keysOfLiveSessions(ended) } : ended
   })
   return removed
 }
@@ -709,7 +710,8 @@ export async function revokeOwnerSessions(authDirPath: string, now = Date.now())
     const still = new Set(keep.map(([, v]) => v.deviceId).filter(Boolean))
     const goneDevices = dropped.map(([, v]) => v.deviceId).filter((d): d is string => !!d && !still.has(d))
     const devices = Object.fromEntries(Object.entries(s.devices ?? {}).filter(([id]) => !goneDevices.includes(id)))
-    return { ...s, sessions: Object.fromEntries(keep), devices, ownerRevokes: (s.ownerRevokes ?? 0) + 1 }
+    const ended: AuthState = { ...s, sessions: Object.fromEntries(keep), devices, ownerRevokes: (s.ownerRevokes ?? 0) + 1 }
+    return s.deviceKeys ? { ...ended, deviceKeys: keysOfLiveSessions(ended) } : ended
   })
   return gone
 }

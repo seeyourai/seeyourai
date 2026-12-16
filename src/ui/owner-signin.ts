@@ -248,3 +248,168 @@ export async function setPinThenSignIn(pin: string, setPin: (pin: string) => Pro
   await setPin(pin.trim())
   await signInWith('pin', pin, send)
 }
+
+// ---- The fingerprint (the Android app's device key, daemon: commands/device-key-routes.ts) ----
+//
+// Inside the app, `window.seeyourai.auth.*` (capability `auth` >= 1) signs a one-time challenge with a key in the phone's
+// secure hardware, after a strong biometric. The page only carries the challenge: the app builds the signed message itself.
+// A fingerprint counts as a fresh proof for the session it was enrolled under, the same five minutes a PIN gives.
+
+/** From this `capabilities.auth`, a new key is kept only by auth.commit (until then the old one stays), and dropped by auth.discard. */
+export const AUTH_COMMIT_CAPABILITY = 2
+
+/** The least `capabilities.auth` that has auth.status, auth.enroll, auth.sign and auth.forget. */
+export const AUTH_CAPABILITY = 1
+
+/** The part of `window.seeyourai` the fingerprint uses. Rejects with an Error that has a `code` (unsupported, no-biometric, cancelled, invalidated, busy, bad-args). */
+export interface AppAuthBridge {
+  capabilities?: Record<string, number>
+  call(name: string, args?: unknown): Promise<unknown>
+}
+
+/** The app's bridge, when this page is in an app that has the fingerprint (auth >= 1); else null. */
+export function appAuthBridge(w: object): AppAuthBridge | null {
+  const b = (w as { seeyourai?: unknown }).seeyourai as Partial<AppAuthBridge> | undefined
+  if (!b || typeof b !== 'object' || typeof b.call !== 'function') return null
+  const v = b.capabilities?.auth
+  return typeof v === 'number' && v >= AUTH_CAPABILITY ? (b as AppAuthBridge) : null
+}
+
+const codeOf = (e: unknown): string => (typeof (e as { code?: unknown })?.code === 'string' ? (e as { code: string }).code : 'failed')
+
+async function keyPost<T>(path: string, body: unknown, send: typeof fetch): Promise<{ ok: boolean; status: number; data: T & { error?: string } }> {
+  const r = await send(`/api/devices/key/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  return { ok: r.ok, status: r.status, data: ((await r.json().catch(() => ({}))) as T & { error?: string }) }
+}
+
+/**
+ * Is "Use fingerprint" on offer: this page is in the app, the daemon holds a key for this session, and the phone still holds
+ * its half (and can ask for a fingerprint now). Returns the key's id, or null. Never throws: any doubt is "no", and the PIN shows.
+ */
+export async function fingerprintReady(w: object, send: typeof fetch = fetch): Promise<string | null> {
+  const bridge = appAuthBridge(w)
+  if (!bridge) return null
+  try {
+    const r = await send('/api/devices/key/status', { cache: 'no-store' })
+    const s = (await r.json().catch(() => null)) as { enrolled?: unknown; keyId?: unknown } | null
+    if (!r.ok || s?.enrolled !== true || typeof s.keyId !== 'string') return null
+    const n = (await bridge.call('auth.status', { keyId: s.keyId })) as { available?: unknown; hasKey?: unknown } | null
+    return n?.available === true && n.hasKey === true ? s.keyId : null
+  } catch { return null }
+}
+
+/**
+ * Prove it is the owner with the fingerprint: ask the daemon for a challenge, have the phone sign it, give the signature back.
+ * True = proven (retry the action). False = fall back to the PIN, quietly. A key the phone says is gone (a fingerprint was added
+ * to the phone) is removed on both sides first.
+ */
+export async function proveWithFingerprint(bridge: AppAuthBridge, send: typeof fetch = fetch, onCode?: (code: string) => void): Promise<boolean> {
+  try {
+    const b = await keyPost<{ challenge?: string; keyId?: string }>('proof/begin', {}, send)
+    if (!b.ok || typeof b.data.challenge !== 'string') return false
+    let signed: { signature?: unknown } | null
+    try {
+      signed = (await bridge.call('auth.sign', { challenge: b.data.challenge })) as { signature?: unknown } | null
+    } catch (e) {
+      onCode?.(codeOf(e))
+      if (codeOf(e) === 'invalidated') {
+        if (typeof b.data.keyId === 'string') await keyPost('remove', { id: b.data.keyId }, send).catch(() => null)
+        await bridge.call('auth.forget', {}).catch(() => null)
+      }
+      return false
+    }
+    if (typeof signed?.signature !== 'string') return false
+    const f = await keyPost<{ reason?: string }>('proof/finish', { challenge: b.data.challenge, signature: signed.signature }, send)
+    if (f.ok) return true
+    if (f.data.reason === 'stale-challenge') onCode?.('stale-challenge')
+    else if (f.status === 404 || f.data.reason === 'key-mismatch') {
+      // The computer does not know this key, or the signature does not match it: the pair is broken, so drop both halves.
+      onCode?.('key-mismatch')
+      if (typeof b.data.keyId === 'string') await keyPost('remove', { id: b.data.keyId }, send).catch(() => null)
+      await bridge.call('auth.forget', {}).catch(() => null)
+    }
+    return false
+  } catch { return false }
+}
+
+/** Add the fingerprint key for this phone: begin, the phone makes the key and signs, finish. Throws a sentence for the person. A stale proof is `confirm-it-is-you`: the caller opens the sheet and tries again. */
+export async function enrollFingerprint(bridge: AppAuthBridge, label: string, send: typeof fetch = fetch): Promise<void> {
+  const b = await keyPost<{ challenge?: string; reason?: string }>('enroll/begin', {}, send)
+  if (!b.ok || typeof b.data.challenge !== 'string') throw Object.assign(new Error(b.data.error || `Could not start (HTTP ${b.status}).`), { status: b.status, body: b.data })
+  let made: { publicKey?: unknown; signature?: unknown; attestation?: unknown } | null
+  try {
+    made = (await bridge.call('auth.enroll', { challenge: b.data.challenge })) as { publicKey?: unknown; signature?: unknown; attestation?: unknown } | null
+  } catch (e) {
+    throw new Error(FINGERPRINT_ERRORS[codeOf(e)] ?? 'The fingerprint could not be set up on this phone.')
+  }
+  if (typeof made?.publicKey !== 'string' || typeof made.signature !== 'string') throw new Error('The app did not return a key.')
+  const f = await keyPost<{ keyId?: string }>('enroll/finish', { challenge: b.data.challenge, publicKey: made.publicKey, signature: made.signature, label: label.slice(0, 60), ...(Array.isArray(made.attestation) ? { attestation: made.attestation } : {}) }, send)
+  const pending = (bridge.capabilities?.auth ?? 0) >= AUTH_COMMIT_CAPABILITY
+  if (!f.ok) {
+    // The computer said no: drop only the new key (an older app has one key, made already, so it goes).
+    await bridge.call(pending ? 'auth.discard' : 'auth.forget', {}).catch(() => null)
+    throw Object.assign(new Error(enrollErrorText(f.status, f.data)), { status: f.status, body: f.data })
+  }
+  // Accepted: the new key replaces the old on the phone. If the phone cannot keep it, the computer must not keep its half either.
+  if (pending) {
+    try { await bridge.call('auth.commit', {}) } catch {
+      if (typeof f.data.keyId === 'string') await keyPost('remove', { id: f.data.keyId }, send).catch(() => null)
+      await bridge.call('auth.discard', {}).catch(() => null)
+      throw new Error(COMMIT_FAILED_TEXT)
+    }
+  }
+}
+
+/** Shown when the phone could not save the new key after the computer accepted it (the computer's copy is removed again). */
+export const COMMIT_FAILED_TEXT = 'Could not save the fingerprint key on this phone. Try again.'
+const STALE_TEXT = 'That took too long. Try again.'
+
+/** An enroll refusal in words for the person: never the daemon's raw text for the common cases. */
+export function enrollErrorText(status: number, body: { error?: string; reason?: string } | null | undefined): string {
+  if (body?.reason === 'stale-challenge' || body?.error === 'stale or unknown challenge') return STALE_TEXT
+  return body?.error || `Could not add the fingerprint (HTTP ${status}).`
+}
+
+/** The one line under the sheet's fingerprint button when the phone said no (a cancel says nothing). */
+export const SHEET_FINGERPRINT_NOTES: Record<string, string> = {
+  invalidated: 'Your phone’s fingerprints changed. Use the PIN, then add the fingerprint again in Settings.',
+  locked: 'Too many tries. Use the PIN.',
+  'stale-challenge': 'That took too long. Try again.',
+  'key-mismatch': 'The fingerprint key no longer matches this computer. Use the PIN, then add it again in Settings.',
+}
+
+/** The daemon's word on whether a fingerprint can be added from this session (null when it cannot be read: the button shows). */
+export async function fingerprintEnrollability(send: typeof fetch = fetch): Promise<{ canEnroll: boolean; reason?: string } | null> {
+  try {
+    const r = await send('/api/devices/key/status', { cache: 'no-store' })
+    const s = (await r.json().catch(() => null)) as { canEnroll?: unknown; reason?: unknown } | null
+    if (!r.ok || typeof s?.canEnroll !== 'boolean') return null
+    return { canEnroll: s.canEnroll, ...(typeof s.reason === 'string' ? { reason: s.reason } : {}) }
+  } catch { return null }
+}
+
+/**
+ * After a PIN, password or passkey sign-in in the app: the phone still holds its fingerprint key but the computer has none for
+ * this session (the old session ended, which removed it there). True = offer "Turn the fingerprint back on". Never throws.
+ */
+export async function fingerprintTurnBackOn(w: object, send: typeof fetch = fetch): Promise<boolean> {
+  const bridge = appAuthBridge(w)
+  if (!bridge) return false
+  try {
+    const r = await send('/api/devices/key/status', { cache: 'no-store' })
+    const s = (await r.json().catch(() => null)) as { enrolled?: unknown; canEnroll?: unknown } | null
+    if (!r.ok || s?.enrolled !== false || s.canEnroll === false) return false
+    const n = (await bridge.call('auth.status', {})) as { available?: unknown; hasKey?: unknown } | null
+    return n?.available === true && n.hasKey === true
+  } catch { return false }
+}
+
+/** What each app error code says to the person. */
+export const FINGERPRINT_ERRORS: Record<string, string> = {
+  unsupported: 'This phone cannot keep a fingerprint key for this app.',
+  'no-biometric': 'Set up a fingerprint (or face unlock) in Android’s settings first, then try again.',
+  cancelled: 'Cancelled.',
+  invalidated: 'A fingerprint was added or removed on this phone, so the key stopped working. Add it again.',
+  locked: 'Too many tries. Wait, then try again.',
+  busy: 'The fingerprint prompt is already open.',
+}

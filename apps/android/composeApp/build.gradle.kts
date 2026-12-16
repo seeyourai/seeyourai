@@ -34,6 +34,9 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.webkit)
             implementation(libs.androidx.core)
+            // The fingerprint for "Confirm it's you" (DeviceKey.kt): BiometricPrompt over a Keystore key.
+            implementation(libs.androidx.biometric)
+            implementation(libs.androidx.fragment)
         }
     }
 }

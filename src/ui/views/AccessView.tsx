@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react'
 import { GRANTABLE_LEVELS, levelOf } from '../access-levels.ts'
 import { LevelName } from '../components/LevelName.tsx'
 import type { PersonInfo } from '../api.ts'
-import { api, type DeviceRequestInfo, type DevicesState, type SessionInfo, type SessionScope, type ShortSignInInfo, type SignInInfo, type TlsInfo } from '../api.ts'
+import { api, type DeviceKeyInfo, type DeviceRequestInfo, type DevicesState, type SessionInfo, type SessionScope, type ShortSignInInfo, type SignInInfo, type TlsInfo } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -28,6 +28,7 @@ import { Section } from '../components/Section.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
 import { AddPasskey } from '../components/AddPasskey.tsx'
+import { FingerprintKeys } from '../components/FingerprintKeys.tsx'
 import { SetPinForm } from '../components/SetPinForm.tsx'
 import { appLine } from '../app-version-report.ts'
 import { pinOffer, requireSwitch, terminalSwitchView } from '../access-state.ts'
@@ -259,7 +260,7 @@ function DevicesPanel() {
   const logins = sessions.filter(s => s && s.kind !== 'device')
   return (
     <>
-      {d?.signIn && <SignInPanel info={d.signIn} tls={d.tls} reload={st.reload} />}
+      {d?.signIn && <SignInPanel info={d.signIn} tls={d.tls} reload={st.reload} keys={d.deviceKeys ?? []} sessions={d.sessions ?? []} />}
       <Section title="Device requests">
         <Card className="gap-2 px-4">
           {!d && (st.error ? <ErrorBox error={st.error} /> : <Loading what="Loading requests" />)}
@@ -534,7 +535,7 @@ function TlsNote({ tls }: { tls: TlsInfo }) {
   )
 }
 
-function SignInPanel({ info, tls, reload }: { info: SignInInfo; tls?: TlsInfo; reload?: () => void }) {
+function SignInPanel({ info, tls, reload, keys = [], sessions = [] }: { info: SignInInfo; tls?: TlsInfo; reload?: () => void; keys?: DeviceKeyInfo[]; sessions?: SessionInfo[] }) {
   const [removing, setRemoving] = useState<string | null>(null)
   const removeLocal = async (id: string) => {
     if (!confirm("Remove this Mac's Touch ID passkey? Add a new one with Add a passkey on this page to sign in with Touch ID again.")) return
@@ -559,6 +560,7 @@ function SignInPanel({ info, tls, reload }: { info: SignInInfo; tls?: TlsInfo; r
           </div>
         ))}
         <AddPasskey reload={reload} />
+        <FingerprintKeys keys={keys} sessions={sessions} reload={reload} />
         {tls && <TlsNote tls={tls} />}
         <p className="tiny faint">
           Changed by you on the machine, in a terminal (each asks for the PIN or password): <code>seeyourai auth pin</code>, <code>seeyourai auth require watch</code> / <code>on</code> / <code>off</code>, <code>seeyourai auth profile</code>.

@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { withMachineLock } from '../system/machine-lock.ts'
 import { initShortSignInIfFresh } from './short-signin.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
-import { isSessionScope, type SessionScope } from './scope-policy.ts'
+import { isSessionScope, sessionScope, type SessionScope } from './scope-policy.ts'
 
 export type StoredCredential = {
   /** base64url credential id from the authenticator. */
@@ -68,6 +68,11 @@ export type SessionRecord = {
   ownerUntil?: number
   /** Whether the browser got its cookie on the HTTPS address (Secure). Owner is granted only to a session that did. */
   secure?: boolean
+  /**
+   * When a fingerprint on a device key (lib/access/device-key) last proved this session is the owner's. Read through
+   * lastProofAt() with the sign-in time; never set by anything else.
+   */
+  proofAt?: number
   /** Made at http://localhost (the Mac's own browser): its cookie goes to every localhost port, so it lives 12 hours and Owner actions want fresh proof. */
   local?: true
   /**
@@ -78,8 +83,31 @@ export type SessionRecord = {
   personId?: string
 }
 
+/**
+ * A signing key held by one device's secure hardware, enrolled under a fresh proof (lib/access/device-key). Its
+ * fingerprint-signed challenge counts as a fresh proof for the one session it was enrolled under. One per session.
+ */
+export type DeviceKeyRecord = {
+  /** "dk_" and base32. */
+  id: string
+  /** The session's token digest it belongs to. */
+  sessionKey: string
+  /** The approved device it was made on, when the session is one. */
+  deviceId?: string
+  /** The dashboard address the key was made for. A signature for another one is refused. */
+  origin: string
+  /** base64 SPKI of the P-256 public key. */
+  publicKeySpki: string
+  /** The owner's name for it (control characters stripped, bounded). */
+  label: string
+  createdAt: number
+  lastUsedAt: number | null
+  /** The phone's key attestation chain (base64 DER certificates, leaf first), kept as it was sent. Not checked yet. */
+  attestation?: string[]
+}
+
 /** A grant waiting to be told to the other Owner devices (lib/access/owner-notice). */
-export type OwnerNotice = { id: string; at: number; device: string; /** The new Owner's session handle: it is not told. */ handle: string; /** Times it could not be told to anyone (lib/access/owner-notice). */ tries?: number }
+export type OwnerNotice = { id: string; at: number; device: string; /** The new Owner's session handle: it is not told. */ handle: string; /** Times it could not be told to anyone (lib/access/owner-notice). */ tries?: number; /** Words to send instead of the "is now Owner" line, for a notice that is not a grant. */ text?: string }
 
 /**
  * An approved device (lib/access/devices.ts). Its `id` is issued here by the server, at random,
@@ -145,6 +173,8 @@ export type AuthState = {
   sessions: Record<string, SessionRecord>
   /** Approved devices, by their id. */
   devices: Record<string, DeviceRecord>
+  /** Device keys (fingerprint proof), one per session. Absent: none. Changed only through updateAuth. */
+  deviceKeys?: DeviceKeyRecord[]
   /** People the owner lets in, by id (lib/access/people). Absent: none. */
   people?: Record<string, PersonRecord>
   /**
@@ -315,6 +345,7 @@ const looksLikeState = fits({
     agents: listOf({ id: text, name: text }),
     links: opt(listOf({ kind: text, id: text })),
   })),
+  deviceKeys: opt(listOf({ id: text, sessionKey: text, origin: text, publicKeySpki: text, label: text, createdAt: num })),
   personSessions: opt(mapOf({ createdAt: num, expiresAt: num, label: text, personId: text, deviceId: text, requestId: text, method: v => v === 'approved device' })),
   enrollments: opt(mapOf({ expiresAt: num })),
   hosts: opt(listOf({ name: text, nodeId: text, addedAt: num, chat: opt(bool) })),
@@ -472,7 +503,7 @@ export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000 // 30 days
 export async function createSession(
   dir: string,
   label: string,
-  o: { now?: number; ttlMs?: number; meta?: Omit<SessionRecord, 'createdAt' | 'expiresAt' | 'label'>; allowed?: (s: AuthState) => boolean; also?: (s: AuthState) => AuthState } = {},
+  o: { now?: number; ttlMs?: number; meta?: Omit<SessionRecord, 'createdAt' | 'expiresAt' | 'label'>; allowed?: (s: AuthState) => boolean; also?: (s: AuthState) => AuthState; carryKeysFrom?: { sessionKey: string; origin: string } } = {},
 ): Promise<string | null> {
   const now = o.now ?? Date.now()
   const token = randomToken()
@@ -482,7 +513,22 @@ export async function createSession(
     ok = o.allowed?.(s) ?? true
     if (!ok) return null
     const next = o.also?.(s) ?? s
-    return { ...next, ...(next.personSessions ? { personSessions: prunePersonSessions(next.personSessions, now) } : {}), sessions: { ...pruneSessions(next.sessions, now), [key]: { ...o.meta, createdAt: now, expiresAt: now + (o.ttlMs ?? SESSION_TTL_MS), label } } }
+    const fresh: SessionRecord = { ...o.meta, createdAt: now, expiresAt: now + (o.ttlMs ?? SESSION_TTL_MS), label }
+    let sessions = { ...pruneSessions(next.sessions, now), [key]: fresh }
+    let deviceKeys = next.deviceKeys
+    const from = o.carryKeysFrom
+    if (from && next.deviceKeys?.some(k => k.sessionKey === from.sessionKey && k.origin === from.origin)) {
+      const old = Object.hasOwn(next.sessions, from.sessionKey) ? next.sessions[from.sessionKey] : undefined
+      // Only an Owner sign-in on https, replacing a live Owner session on https that is not a person's: its fingerprint keys follow.
+      if (old && old.expiresAt > now && old.secure === true && !old.person && old.personId === undefined && sessionScope(old, now) === 'owner' && fresh.secure === true && sessionScope(fresh, now) === 'owner') {
+        deviceKeys = next.deviceKeys.map(k => (k.sessionKey === from.sessionKey && k.origin === from.origin ? { ...k, sessionKey: key } : k))
+        const { [from.sessionKey]: _gone, ...rest } = sessions
+        sessions = rest
+      }
+    }
+    // A key lives and dies with its session: an expired session's keys go with it.
+    if (deviceKeys) deviceKeys = deviceKeys.filter(k => Object.hasOwn(sessions, k.sessionKey))
+    return { ...next, ...(deviceKeys ? { deviceKeys } : {}), ...(next.personSessions ? { personSessions: prunePersonSessions(next.personSessions, now) } : {}), sessions }
   })
   return ok ? token : null
 }
@@ -543,7 +589,8 @@ export async function revokeSession(dir: string, token: string): Promise<void> {
     if (!has(s)) return null
     const { [key]: _, ...sessions } = s.sessions
     const { [key]: __, ...personSessions } = s.personSessions ?? {}
-    return { ...s, sessions, ...(s.personSessions ? { personSessions } : {}) }
+    const ended: AuthState = { ...s, sessions, ...(s.personSessions ? { personSessions } : {}) }
+    return s.deviceKeys ? { ...ended, deviceKeys: keysOfLiveSessions(ended) } : ended
   })
 }
 
@@ -555,6 +602,12 @@ export function withoutPinSessions(sessions: AuthState['sessions'], keep?: strin
   return Object.fromEntries(Object.entries(sessions).filter(([k, v]) => k === keep || v.method !== 'PIN'))
 }
 
+/** The device keys whose session is still in the state: a key lives and dies with its session. */
+export function keysOfLiveSessions(s: AuthState): DeviceKeyRecord[] | undefined {
+  if (!s.deviceKeys) return undefined
+  return s.deviceKeys.filter(k => Object.hasOwn(s.sessions, k.sessionKey))
+}
+
 /** Drop every session, and whatever was on its way to becoming one (and every approved device with them). Returns how many sessions there were. */
 export async function revokeAllSessions(dir: string, now = Date.now(), keep?: string): Promise<number> {
   let n = 0
@@ -564,7 +617,8 @@ export async function revokeAllSessions(dir: string, now = Date.now(), keep?: st
     n = Object.keys(s.sessions).length - (kept ? 1 : 0) + Object.keys(s.personSessions ?? {}).length
     // `keep` is one session's key (the caller's own): it stays signed in, with its approved-device record.
     const devices = kept?.deviceId && s.devices?.[kept.deviceId] ? { [kept.deviceId]: s.devices[kept.deviceId]! } : {}
-    return { ...s, sessions: kept ? { [keep!]: kept } : {}, ...(s.personSessions ? { personSessions: {} } : {}), devices, enrollments: {}, logoutAllAt: now }
+    const ended: AuthState = { ...s, sessions: kept ? { [keep!]: kept } : {}, ...(s.personSessions ? { personSessions: {} } : {}), devices, enrollments: {}, logoutAllAt: now }
+    return s.deviceKeys ? { ...ended, deviceKeys: keysOfLiveSessions(ended) } : ended
   })
   return n
 }

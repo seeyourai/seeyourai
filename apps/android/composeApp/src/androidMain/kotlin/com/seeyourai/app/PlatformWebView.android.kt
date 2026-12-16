@@ -130,7 +130,17 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             override fun battery() = NotifyHub.openBatterySettings(context)
         }
     }
-    val dispatcher = remember { BridgeDispatcher(call, updater, notifications, openSwitcher = { Handler(Looper.getMainLooper()).post { currentOnSwitcher() } }, computers = computers) }
+    // The fingerprint for "Confirm it's you" (capability `auth`): a Keystore key for this computer's origin, signed with BiometricPrompt.
+    val deviceKey = remember(url) {
+        originOf(url)?.let { origin ->
+            DeviceKey(
+                activity = { context.findFragmentActivity() },
+                origin = origin,
+                computerName = { computers?.doors()?.current?.name ?: Uri.parse(origin).host ?: origin },
+            )
+        }
+    }
+    val dispatcher = remember(deviceKey) { BridgeDispatcher(call, updater, notifications, openSwitcher = { Handler(Looper.getMainLooper()).post { currentOnSwitcher() } }, computers = computers, auth = deviceKey) }
     /** The way back to the page's current document (from its hello). */
     var pageProxy by remember { mutableStateOf<JavaScriptReplyProxy?>(null) }
 
@@ -524,7 +534,7 @@ private fun installBridge(
     }
     val rules = setOf(origin)
     try {
-        WebViewCompat.addWebMessageListener(webView, BRIDGE_NATIVE_NAME, rules) { _, message, _, isMainFrame, proxy ->
+        WebViewCompat.addWebMessageListener(webView, BRIDGE_NATIVE_NAME, rules) { _, message, sourceOrigin, isMainFrame, proxy ->
             if (!isMainFrame) return@addWebMessageListener
             val m = runCatching { JSONObject(message.data ?: "") }.getOrNull() ?: return@addWebMessageListener
             if (m.has("hello")) { onHello(proxy); return@addWebMessageListener }
@@ -532,6 +542,11 @@ private fun installBridge(
             val id = m.opt("id") as? Number ?: return@addWebMessageListener
             val name = m.optString("name", "")
             val args = (m.opt("args") as? JSONObject)?.let(::toMap) ?: emptyMap()
+            // The fingerprint is for the saved computer's own page only: the listener's rules say so, and it is checked again here.
+            if (name.startsWith("auth.") && !authSourceAllowed(sourceOrigin.toString(), origin)) {
+                runCatching { proxy.postMessage(replyJson(id, BridgeReply.Err("unsupported", "the fingerprint is only for this computer's own page"))) }
+                return@addWebMessageListener
+            }
             dispatcher.handle(name, args) { reply -> runCatching { proxy.postMessage(replyJson(id, reply)) } }
         }
         val shellVersion = runCatching {
@@ -541,6 +556,16 @@ private fun installBridge(
     } catch (e: Exception) {
         Log.w(TAG, "no bridge: ${e.message}")
     }
+}
+
+/** The activity behind a (possibly wrapped) context, when it can show the fingerprint prompt. */
+private fun android.content.Context.findFragmentActivity(): androidx.fragment.app.FragmentActivity? {
+    var c: android.content.Context? = this
+    while (c is android.content.ContextWrapper) {
+        if (c is androidx.fragment.app.FragmentActivity) return c
+        c = c.baseContext
+    }
+    return null
 }
 
 private fun toMap(o: JSONObject): Map<String, Any?> =

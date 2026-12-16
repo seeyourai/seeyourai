@@ -278,8 +278,10 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
     const sessions = listSessions(state, deps.seen, t)
     // Which session is the caller's own, so the page can say "this browser".
     let mine: string | null = null
+    let mineKey: string | null = null
     if (token) {
       const key = await digest(token)
+      mineKey = key
       const s = state.sessions[key]
       if (s && s.expiresAt > t) mine = sessionHandle(key, s)
     }
@@ -305,6 +307,11 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
         hosts: state.hosts.map(h => ({ name: h.name, chat: h.chat === true })),
         ...(state.damaged ? { damaged: true } : {}),
       },
+      // The fingerprint keys of live sessions, under their devices (device-key-routes): a key whose session has ended is not listed.
+      deviceKeys: (state.deviceKeys ?? []).flatMap(k => {
+        const sess = Object.hasOwn(state.sessions, k.sessionKey) ? state.sessions[k.sessionKey] : undefined
+        return sess && sess.expiresAt > t ? [{ id: k.id, label: k.label, createdAt: k.createdAt, lastUsedAt: k.lastUsedAt, handle: sessionHandle(k.sessionKey, sess), mine: k.sessionKey === mineKey }] : []
+      }),
       ...(tls ? { tls } : {}),
     })
   }

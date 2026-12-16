@@ -12,7 +12,7 @@ package com.seeyourai.app
  *     shellVersion: "0.3.0",          // the app's versionName
  *     bridgeVersion: 1,               // bumped only when the envelope below changes
  *     platform: "android",
- *     capabilities: { call: 4, update: 2, notify: 1 }, // name -> version; additive
+ *     capabilities: { call: 4, update: 2, notify: 1, computers: 2, auth: 2 }, // name -> version; additive
  *     call(name, args) -> Promise,    // rejects an Error with .code ("unsupported", "failed", "bad-args")
  *     on(event, handler) -> off()     // "call.ended" {reason}, "call.mute", "call.audio"
  *   }
@@ -93,6 +93,16 @@ package com.seeyourai.app
  *                             v4. Where the sound is: once the call is on (if known), and on every
  *                             change, also one made from the notification or by the system.
  *
+ * Fingerprint (capability `auth`, DeviceKeyAuth.kt, DeviceKey.kt): "Confirm it's you" with a key in the phone's secure
+ * hardware instead of the PIN. Only the main frame of the computer's own origin may call these.
+ *   auth.status {keyId?}      Resolves {available, hasKey}.
+ *   auth.enroll {challenge}   Makes this computer's key and signs the challenge. Resolves {publicKey, signature, keyId, attestation}.
+ *   auth.sign {challenge}     Asks for the fingerprint, resolves {signature}. Rejects "invalidated" when the phone's fingerprints changed.
+ *   auth.forget {}            Deletes the key. Resolves {forgotten}.
+ *   auth.commit {} / auth.discard {}   (version 2) Keep / drop a key just made by auth.enroll (the old one stays until commit).
+ *                             Errors: unsupported, no-biometric, cancelled, invalidated, busy, bad-args. The app builds the signed
+ *                             message (seeyourai-device-key-v1|<enroll|proof>|<origin>|<challenge>); the page passes only the challenge.
+ *
  * System bars: the shell itself reads the page's `<meta name="theme-color">` (no call; an older
  * page works too) and paints the status and navigation bars that colour, icons dark or light to match.
  *
@@ -112,7 +122,7 @@ const val BRIDGE_PLATFORM = "android"
 const val BRIDGE_NATIVE_NAME = "seeyouraiNative"
 
 /** Capability name -> version. Add a name when a native feature lands; bump one when it changes. */
-val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2, "notify" to 1, "computers" to 2)
+val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2, "notify" to 1, "computers" to 2, "auth" to 2)
 
 /** The document-start script that defines `window.seeyourai` over [BRIDGE_NATIVE_NAME]. */
 fun bridgeScript(
@@ -220,6 +230,8 @@ class BridgeDispatcher(
     private val openSwitcher: (() -> Unit)? = null,
     /** The saved computers for the page's own sheet (capability `computers` 2, Computers.kt). */
     private val computers: ComputersHost? = null,
+    /** The fingerprint for "Confirm it's you" (capability `auth`, DeviceKeyAuth.kt); null where the shell has none. */
+    private val auth: AppAuth? = null,
 ) {
     fun handle(name: String, args: Map<String, Any?>, reply: (BridgeReply) -> Unit) {
         when (name) {
@@ -277,7 +289,8 @@ class BridgeDispatcher(
                 reply(BridgeReply.Ok(mapOf("opened" to true)))
             }
             else ->
-                if (name.startsWith("computers.")) handleComputers(computers, name, args, reply)
+                if (name.startsWith("auth.")) handleAuth(auth, name, args, reply)
+                else if (name.startsWith("computers.")) handleComputers(computers, name, args, reply)
                 else if (name.startsWith("notify.")) handleNotify(notifications, name, args, reply)
                 else reply(BridgeReply.Err("unsupported", "the app does not know $name"))
         }

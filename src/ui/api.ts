@@ -1301,7 +1301,10 @@ export interface DevicesState {
   shortSignIn?: ShortSignInInfo
   signIn?: SignInInfo
   tls?: TlsInfo
+  /** The fingerprint keys of live sessions (the Android app): `handle` is the session's, `mine` this browser's own. */
+  deviceKeys?: DeviceKeyInfo[]
 }
+export interface DeviceKeyInfo { id: string; label: string; createdAt: number; lastUsedAt: number | null; handle: string; mine: boolean }
 /** Whether sign-in is required here, and what there is to sign in with. Changed on the machine only. */
 export interface SignInInfo { mode: 'off' | 'watch' | 'on'; pin: boolean; password: boolean; passkeys: number; /** The passkeys that sign in this computer's own browser at localhost. */ localPasskeys?: { id: string; label: string; createdAt: number; lastUsedAt: number | null }[]; hosts: { name: string; chat: boolean }[]; damaged?: boolean }
 /** Devices whose sign-ins last 2 hours. Not 'ok' = the list is missing or damaged, and EVERY sign-in is short. */
@@ -1777,6 +1780,7 @@ export const api = {
   personRemove: (id: string) => postJSON<{ ok: true; endedSessions: number }>(`/api/people/${encodeURIComponent(id)}/remove`, {}),
   deviceScope: (id: string, scope: SessionScope) => postJSON<{ ok: true; id: string; scope: SessionScope }>('/api/devices/scope', { id, scope }),
   deviceDeny: (id: string, reason?: string) => postJSON<{ ok: true }>('/api/devices/deny', { id, ...(reason ? { reason } : {}) }),
+  deviceKeyRemove: (id: string) => postJSON<{ ok: true }>('/api/devices/key/remove', { id }),
   deviceRevoke: (id: string) => postJSON<{ ok: true }>('/api/devices/revoke', { id }),
   deviceCapability: (id: string, name: string, on: boolean) => postJSON<{ ok: true }>('/api/devices/capability', { id, name, on }),
   deviceRename: (id: string, name: string) => postJSON<{ ok: true; id: string; name: string }>('/api/devices/rename', { id, name }),

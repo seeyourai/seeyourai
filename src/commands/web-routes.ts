@@ -55,6 +55,7 @@ import { pushRoutes } from './push-routes.ts'
 import { sessionHandleOf } from './session-handle.ts'
 import { botEnvPath, botRefs, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { deviceKeyRoutes } from './device-key-routes.ts'
 import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
 import { peopleRoutes } from './people-routes.ts'
 import { insightRoutes } from './insight-routes.ts'
@@ -309,6 +310,11 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // People the owner lets in (people-routes.ts): owner only.
     {
       const r = await peopleRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, seen: opts.deviceSeen, terminals: opts.terminals, push, extraHosts })
+      if (r) return r
+    }
+    // The fingerprint key of an Owner session on a phone (device-key-routes.ts).
+    {
+      const r = await deviceKeyRoutes(req, url, ctx, { authDirPath: aDir, origin, throttle, peerIp: clientIp, extraHosts, ownerNotices: opts.ownerNotices })
       if (r) return r
     }
     // Device approval: request/status (login surface) and the owner's side.

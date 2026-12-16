@@ -20,7 +20,7 @@
 // through a proxy here is judged by the address the proxy saw, never as this machine.
 
 import { accessProfile, digest, loadAuth, sessionRecord, signInMode, terminalOn, type AccessProfile, type AuthState } from './auth-store.ts'
-import { classifyRoute, FRESH_PROOF_MS, isEverydayOwnerRoute, LOCAL_EVERYDAY_MS, scopeAllows, scopeDeniedResponse, sessionScope, type SessionScope } from './scope-policy.ts'
+import { classifyRoute, FRESH_PROOF_MS, isEverydayOwnerRoute, lastProofAt, LOCAL_EVERYDAY_MS, scopeAllows, scopeDeniedResponse, sessionScope, type SessionScope } from './scope-policy.ts'
 import { ignoredWideningNote, looksLikeBrowser, peerAccessFor } from './access-profile.ts'
 import { clientAddress, isDirectLocal } from './caller.ts'
 import { isLoopback } from './request-guard.ts'
@@ -261,7 +261,9 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
       }
     }
     const age = sessionRec ? now() - sessionRec.createdAt : -1
-    const pastProof = !o?.held && !!sessionRec?.local && !(age >= 0 && age < FRESH_PROOF_MS)
+    // Fresh proof: the sign-in itself, or a later fingerprint (lastProofAt).
+    const proofTime = sessionRec ? lastProofAt(sessionRec) : undefined
+    const pastProof = !o?.held && !!sessionRec?.local && !(proofTime !== undefined && now() - proofTime >= 0 && now() - proofTime < FRESH_PROOF_MS)
     // A member's level is never lowered to nothing, raised, or relaxed by being at this computer: none of the rules below apply.
     const ownScope = member ? ('member' as const) : sessionRec ? sessionScope(sessionRec, now()) : undefined
     // Everyday owner routes (starting a clone here, reading the settings pages) do not ask again every 5 minutes: at the
@@ -272,7 +274,7 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     const staleLocal = pastProof && !everyday
     const scope: SessionScope | undefined = !ownScope ? undefined : member ? 'member' : !staleLocal ? ownScope : atComputer ? lowerOf(ownScope, STALE_LOCAL_SCOPE) : 'chat'
     const sessionKey = sessionRec ? await digest(token!) : undefined
-    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(member ? { person: member } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec?.method ? { sessionMethod: sessionRec.method } : {}), ...(sessionRec && sessionRec.kind !== 'device' ? { proofAt: sessionRec.createdAt } : {}), ...(sessionRec?.local ? { local: true as const } : {}), ...(atComputer ? { atComputer: true as const } : {}), ...(everyday ? { everyday: true as const } : {}) })
+    const stamp = (r: GateResult): GateResult => ('response' in r ? r : { ...r, profile, terminal: terminalOn(auth), signInHave: signInHave(auth, isDirectLocal(req, peer)), ...(scope ? { scope } : {}), ...(member ? { person: member } : {}), ...(sessionKey ? { sessionKey } : {}), ...(sessionRec?.method ? { sessionMethod: sessionRec.method } : {}), ...(sessionRec && lastProofAt(sessionRec) !== undefined ? { proofAt: lastProofAt(sessionRec) } : {}), ...(sessionRec?.local ? { local: true as const } : {}), ...(atComputer ? { atComputer: true as const } : {}), ...(everyday ? { everyday: true as const } : {}) })
     const admitSession = (signIn: boolean): GateResult => {
       // Signing in, confirming it is you and the one-time link from \`seeyourai auth browser\` work whatever session the
       // browser already has: they are how a session that is too old, or too low, is replaced.

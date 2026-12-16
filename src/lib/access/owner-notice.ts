@@ -42,7 +42,7 @@ export async function drainOwnerNotices(dir: string, send: OwnerNoticeSend, now 
   const again: typeof taken = []
   for (const n of taken) {
     const recipients = ownerHandles(state, now).filter(h => h !== n.handle)
-    const reached = (await send({ device: n.device, text: ownerNoticeText(n.device), recipients }).catch(() => false)) !== false
+    const reached = (await send({ device: n.device, text: n.text ?? ownerNoticeText(n.device), recipients }).catch(() => false)) !== false
     if (reached) continue
     const tries = (n.tries ?? 0) + 1
     if (tries >= NOTICE_MAX_TRIES) log(`daemon: OWNER NOTICE GIVEN UP: nobody could be told that ${n.device} became Owner (${tries} tries). Check Access for devices you do not know.`)

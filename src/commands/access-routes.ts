@@ -10,7 +10,7 @@
 // Owner only means a signed-in browser, in either profile: never this machine by itself, so a
 // bot asked in chat to "let that computer in" has no route here that does it.
 
-import { accessProfile, allSessions, authDir, revokeAllSessions, setRecoveryCode, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
+import { accessProfile, allSessions, authDir, revokeAllSessions, setRecoveryCode, hashPassword, pinProblem, verifyPassword, withoutPinSessions, httpsOnlyOn, isConfigured, lockedTo, loadAuth, keysOfLiveSessions, remoteSignInMethods, requireBlocker, signInMode, terminalOn, updateAuth, type AccessProfile, type AuthState } from '../lib/access/auth-store.ts'
 import { remotePasskeys } from '../lib/access/local-link.ts'
 import { ignoredWideningNote } from '../lib/access/access-profile.ts'
 import { looksLikeBrowser } from '../lib/access/access-profile.ts'
@@ -342,7 +342,8 @@ async function pinRoute(req: Request, ctx: RouteCtx, o: AccessRouteOpts, dir: st
     if (s.damaged) return null
     if (firstAtComputer && (s.pinHash !== null || !nothingSetUp(s))) { raced = true; return null }
     // A PIN change ends the other PIN sign-ins (this browser's stays).
-    return { ...s, pinHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1, ...(s.pinHash !== null ? { sessions: withoutPinSessions(s.sessions, ctx.sessionKey) } : {}) }
+    const next: AuthState = { ...s, pinHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1, ...(s.pinHash !== null ? { sessions: withoutPinSessions(s.sessions, ctx.sessionKey) } : {}) }
+    return s.deviceKeys ? { ...next, deviceKeys: keysOfLiveSessions(next) } : next
   })
   if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)
   if (raced) return no('a way to sign in was just set up: sign in with it, then change the PIN', 409, { reason: 'raced' })
