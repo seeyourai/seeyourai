@@ -246,12 +246,12 @@ describe('no bottom tab bar', () => {
       const header = html.slice(html.indexOf('<header class="topbar">'), html.indexOf('</header>'))
       expect(header).toContain('data-testid="topbar-bot"')
       expect(header).toContain('data-testid="bot-picture"')
-      expect(header).toMatch(/<h1 class="topbar-bot-name"[^>]*>helperbot<span class="botname-host[^"]*">@/)
+      expect(header).toMatch(/<h1 class="topbar-bot-name"[^>]*>helperbot<span class="botname-host[^"]*"[^>]*>· /)
       if (!href.includes('%40')) expect(header).toContain('data-testid="bot-menu-button"')
       expect(header).not.toContain('nav-current')
       expect(header).not.toContain('wordmark')
     }
-    expect(layout('/bot/helperbot%40demo-mac')).toMatch(/>helperbot<span class="botname-host[^"]*">@demo-mac<\/span>/)
+    expect(layout('/bot/helperbot%40demo-mac')).toMatch(/>helperbot<span class="botname-host[^"]*"[^>]*>· demo-mac<\/span>/)
     for (const href of ['/activity', '/talk?bot=helperbot']) {
       const html = layout(href)
       expect(html).not.toContain('topbar-bot')

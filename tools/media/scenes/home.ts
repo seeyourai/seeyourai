@@ -208,6 +208,11 @@ export const scenes: Scene[] = [
     ...still, path: '/bot/helperbot', clock: 'paused', maxChanged: COMPOSER_NOISE,
     ready: `${onTab('Chat')} && document.body.innerText.includes('pick up the parcel') && !!document.querySelector('.chat-event')`,
   }),
+  // An agent with a display name: its own @handle after the name, then the computer as `· host`.
+  ...pair('bot-title-handle', "An agent with a display name: its @handle after the name, then the computer it runs on", 'bots', {
+    ...still, path: '/bot/researchbot', clock: 'paused', maxChanged: COMPOSER_NOISE,
+    ready: `${onTab('Chat')} && !!document.querySelector('.botname-host')`,
+  }),
   // A bot that needs you: what is wrong stays above the tabs, with the button that helps.
   ...pair('bot-tabs-needs-you', 'An agent that needs you: what is wrong, above its tabs', 'bots', {
     ...still, path: '/bot/homebot', clock: 'paused', maxChanged: COMPOSER_NOISE,

@@ -190,7 +190,7 @@ describe('a bot on another computer', () => {
     expect(html).toContain('data-testid="bot-title"')
     expect(html).toContain('data-testid="bot-picture"')
     expect(html).toContain('helperbot<span class="botname-host')
-    expect(html).toContain('>@demo-mac</span>')
+    expect(html).toContain('>· demo-mac</span>')
     expect(html).toContain('data-testid="reach"')
     expect(html).toContain('Call helperbot on demo-mac')
     expect(html).not.toContain('Text helperbot on demo-mac')
@@ -231,7 +231,7 @@ describe('a bot on another computer', () => {
   })
   test('while the list is read: header and chat, nothing said yet about the computer', () => {
     const html = page('chat', { listed: false, entry: undefined })
-    expect(html).toContain('>@demo-mac</span>')
+    expect(html).toContain('>· demo-mac</span>')
     expect(html).not.toContain('remote-note')
     expect(html).not.toContain('bot-picture-status')
   })
