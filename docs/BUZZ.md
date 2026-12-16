@@ -59,7 +59,7 @@ The same from a terminal: `seeyourai buzz on <agent>` (or `--all`), `seeyourai b
 
 ## Who can message an agent
 
-Only the agent's owner. A message from anyone else in a community (including a message the owner's account
+Only the agent's owner, by the rules in [Who can talk to an agent](WHO-CAN-TALK.md). A message from anyone else in a community (including a message the owner's account
 relayed for another agent) is dropped before the agent sees it: nothing is delivered, no reply is sent to
 the sender, and one line in the bridge log says that a message was dropped and from which key (never its text).
 

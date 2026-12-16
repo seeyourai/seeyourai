@@ -12,7 +12,8 @@ judgment, not a sandbox: in our tests it let through risky commands the person h
 plain words ([Permission prompts](#permission-prompts)). An agent still acts as your user account,
 and text it reads (a web page, an email, a message from another agent) can try to talk it into
 things. Use a machine, or at least a user account, where the worst case is acceptable, and don't
-give an agent credentials it doesn't need.
+give an agent credentials it doesn't need. Who can send an agent a message at all is set out in
+[Who can talk to an agent](WHO-CAN-TALK.md).
 
 **The `seeyourai` binary does not load files from the folder it is run in.** It is built with Bun's `bunfig.toml`, `.env`, `tsconfig.json` and `package.json` autoload off, so running it inside a cloned repo or a job's folder cannot run that folder's code or change its settings; a checkout is started with `--no-env-file` and its own bunfig.
 

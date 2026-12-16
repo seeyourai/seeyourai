@@ -153,6 +153,8 @@ one is still cached. To clear it by hand, delete just the Telegram entry from th
 
 ## Access is per-agent (multi-agent isolation)
 
+Who may write follows [Who can talk to an agent](WHO-CAN-TALK.md): everyone on the allowlist can steer the agent with your rights.
+
 Each agent runs its Telegram channel **isolated** — its own token and its own
 `TELEGRAM_STATE_DIR` (`~/.seeyourai/channels/<agent>/telegram`), so pairing state,
 allowlist, and inbox never collide between agents.
