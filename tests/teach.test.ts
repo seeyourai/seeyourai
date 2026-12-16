@@ -30,7 +30,7 @@ async function setup(claude = '# helperbot\n\nBe brief.\n') {
   await mkdir(botDir, { recursive: true })
   await mkdir(join(home, 'bots'), { recursive: true })
   await writeFile(join(botDir, 'CLAUDE.md'), claude)
-  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\n`)
+  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\nBOT_LEARN_AUTO=off\n`)
   let now = 1_800_000_000_000
   const jobs = createJobService({ home, authDirPath: authDir(home), now: () => now, botDir: async b => (b === 'helperbot' ? botDir : null), localEnabled: async () => true, mail: createJobMail({ home, botsDir: join(home, 'bots') }), log: () => {} })
   const call = async (ctx: unknown, method: string, path: string, body?: unknown, headers?: Record<string, string | null>) => {

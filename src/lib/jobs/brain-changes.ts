@@ -89,6 +89,10 @@ export interface ChangeRecord {
   taughtAfter?: string
   /** When this change created the section: the file's old trailing whitespace, so undo can put the bytes back. Whitespace only. */
   taughtSeam?: string
+  /** Accepted on its own, from the owner's own words (BOT_LEARN_AUTO), not by a tap. */
+  auto?: true
+  /** The owner took it back with Flag (rule undone, note file moved to memory/.flagged). */
+  flagged?: { at: number; reason?: string }
   /** After accept: did the rule load at the start of a session. */
   check?: { loads: boolean; file: string; bytes: number; warn: boolean; text: string }
 }

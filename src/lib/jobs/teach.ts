@@ -131,7 +131,7 @@ export interface GrowthEntry {
   kind: string
   file: string
   change: string
-  event: 'proposed' | 'accepted' | 'declined' | 'refused' | 'stale'
+  event: 'proposed' | 'accepted' | 'declined' | 'refused' | 'stale' | 'flagged'
   /** The `## Taught` section before and after (what the card showed). */
   before: string
   after: string
@@ -144,6 +144,8 @@ export interface GrowthEntry {
   source: string
   why?: string
   undoes?: string
+  /** Accepted on its own (BOT_LEARN_AUTO). */
+  auto?: true
   /** What the load-at-start check found. */
   check?: ChangeRecord['check']
 }
@@ -329,7 +331,7 @@ export async function loadCheck(home: string, agentDir: string, rule: string, ex
 
 /** Accept one 'instructions' change. The caller (the route) has already checked it is the owner's signed-in session.
  * `contentHash` is the sha256 of the rule the card showed; `fileHash` is the file hash the card showed. Either differing from the record is a 409. */
-export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDir: string; now: number; by?: string; contentHash?: string; fileHash?: string }): Promise<TeachResult> {
+export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDir: string; now: number; by?: string; contentHash?: string; fileHash?: string; auto?: boolean }): Promise<TeachResult> {
   const by = o.by ?? 'owner'
   const refuse = async (error: string, status: number, stale = false): Promise<TeachResult> => {
     const r: ChangeRecord = stale && rec.state !== 'stale' ? { ...rec, state: 'stale', reason: error } : rec
@@ -367,12 +369,12 @@ export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDi
   } else return refuse('not a taught change', 400)
   await writeFileAtomic(f.abs, next, { mode: f.mode })
   const check = await loadCheck(o.home, o.agentDir, rec.content, rec.op === 'add' ? 'present' : 'absent')
-  const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: o.now, path: f.abs, check }
+  const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: o.now, path: f.abs, check, ...(o.auto ? { auto: true as const } : {}) }
   delete done.reason
   await saveChange(o.home, done)
   await appendGrowth(o.home, {
     t: o.now, agent: rec.agent, kind: 'instructions', file: f.rel, change: rec.id, event: 'accepted', before: taughtOf(f.text), after: taughtOf(next),
-    source: rec.source, trigger: rec.trigger ?? 'agent', decision: 'accepted', by, check, ...(rec.undoes ? { undoes: rec.undoes } : {}),
+    source: rec.source, trigger: rec.trigger ?? 'agent', decision: 'accepted', by, check, ...(o.auto ? { auto: true as const } : {}), ...(rec.undoes ? { undoes: rec.undoes } : {}),
   })
   return { ok: true, rec: done, path: f.abs }
 }

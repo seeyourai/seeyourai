@@ -133,3 +133,5 @@ warns. See [Your brain](BRAIN.md) for what lives in `memory/`.
 
 Dreaming is also not the [talk journal](talk-journal.md), which the harness writes from conversations
 and which never reads or changes an agent's own notes.
+
+Lines the dream takes from your own chat are saved on their own and shown in **How it learned** with a **Flag** button to take one back; lines from outside input still wait for your review. `BOT_LEARN_AUTO=off` turns the automatic saving off (see [Brain](BRAIN.md#automatic-by-default-with-a-log-and-flag)).

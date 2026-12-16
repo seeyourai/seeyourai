@@ -63,19 +63,31 @@ function addedRule(g: Pick<GrowthEntry, 'before' | 'after' | 'change'>): string 
 /** Accepted / promoted / undone changes and growth-log lines, newest first, one row per change, at most LEARNED_CAP. */
 export function learnedRows(records: readonly ChangeRecord[], growth: readonly GrowthEntry[]): LearnedRow[] {
   const out = new Map<string, LearnedRow>()
+  const undoneIds = new Set(records.filter(r => r.undoes && r.state === 'accepted').map(r => r.undoes!))
+  const hidden = new Set<string>()
+  const flaggedIds = new Set(records.filter(r => r.flagged).map(r => r.id))
+  for (const g of growth) if (g.event === 'accepted' && g.undoes) undoneIds.add(g.undoes)
   for (const r of records) {
     if (r.state !== 'accepted') continue
     const undo = !!r.undoes
+    // Flagging a rule undoes it: the flagged row says so, so the undo's own row is not listed too.
+    if (undo && flaggedIds.has(r.undoes!)) { hidden.add(r.id); continue }
     out.set(r.id, {
+      ...(r.auto ? { auto: true as const } : {}), ...(r.flagged ? { flagged: true } : {}),
+      flaggable: !undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add'),
       id: r.id, kind: r.kind, text: undo ? `Undid ${r.undoes}: ${textOf(r)}` : textOf(r), from: triggerOf(r), why: whyOf(r),
       how: undo ? 'undone' : r.promotedBy ? 'promoted' : 'accepted', at: r.decidedAt ?? r.createdAt, ...(r.undoes ? { undoes: r.undoes } : {}),
     })
   }
   // Growth lines cover changes whose record was pruned; a change already listed from its record is not listed twice.
+  const flaggedInLog = new Set(growth.filter(g => g.event === 'flagged').map(g => g.change))
   for (const g of growth) {
-    if (g.event !== 'accepted' || out.has(g.change)) continue
+    if (g.event !== 'accepted' || out.has(g.change) || hidden.has(g.change)) continue
     out.set(g.change, {
       id: g.change, kind: g.kind, text: g.undoes ? `Undid ${g.undoes}` : addedRule(g),
+      ...(g.auto ? { auto: true as const } : {}), ...(flaggedInLog.has(g.change) ? { flagged: true } : {}),
+      // Its record is gone (pruned), and Flag needs it: no button. Undo it with a new /learn undo instead.
+      flaggable: false,
       from: g.trigger, why: g.why ?? '', how: g.undoes ? 'undone' : 'accepted', at: g.t, ...(g.undoes ? { undoes: g.undoes } : {}),
     })
   }
