@@ -228,7 +228,10 @@ export function createContextReader({ now = Date.now, after = (fn, ms) => setTim
         const fresh2 = st.history.filter((e) => !done.has(e.id) && (first || e.pubkey !== agent.pubkey));
         const shown = fresh2.slice(-MAX_HISTORY);
         if (shown.length) {
-          out.history = shown.map((e) => ({ id: e.id, pubkey: e.pubkey, ...(e.pubkey === agent.pubkey ? { you: true } : {}), ...(name(e.pubkey) ? { name: name(e.pubkey) } : {}), created_at: e.created_at, text: trusted(e.pubkey) ? String(e.content ?? "").slice(0, MAX_HISTORY_TEXT + 1) : "" }));
+          // An earlier event the owner's account relayed for another agent is that agent's text: by key
+          // only, with no owner name, like any member (senderOf decides, as for the new message).
+          const said = (e) => e.pubkey === agent.pubkey || senderOf(e, agent.owner).owner;
+          out.history = shown.map((e) => ({ id: e.id, pubkey: e.pubkey, ...(e.pubkey === agent.pubkey ? { you: true } : {}), ...(!said(e) && e.pubkey === agent.owner ? { relayed: true } : {}), ...(said(e) && name(e.pubkey) ? { name: name(e.pubkey) } : {}), created_at: e.created_at, text: said(e) ? String(e.content ?? "").slice(0, MAX_HISTORY_TEXT + 1) : "" }));
           if (fresh2.length > shown.length) out.history_total = fresh2.length;
         }
         for (const e of shown) done.add(e.id);

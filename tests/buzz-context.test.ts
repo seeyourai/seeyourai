@@ -3,7 +3,7 @@
 // A fake agent stands in for Buzz's `delivery.agent`; its clock and timer are the test's own, so
 // nothing waits.
 import { describe, expect, test } from 'bun:test'
-import { contextBlock, envelope, fallbackMessage, type Inbound } from '../channels/buzz/buzz.ts'
+import { cleanInbound, contextBlock, envelope, fallbackMessage, NOT_SHOWN, type Inbound } from '../channels/buzz/buzz.ts'
 import { cleanName, createContextReader, createSyncRetry, makePoster, pickAgent, senderOf } from '../channels/buzz/plugin/plugin.js'
 
 const K = (c: string) => c.repeat(64)
@@ -177,6 +177,24 @@ describe('earlier thread messages', () => {
     expect(second.history.map((h: any) => h.id)).toEqual(['evt_new'])
     const restarted = await asked({ thread: msgs(2) }, 'evt_c')
     expect(restarted.history).toHaveLength(2)
+  })
+  test('an earlier message the owner\'s account relayed for another agent is shown like a member\'s: key only, no text, no name', async () => {
+    const relayed = ev({ id: 'rel', pubkey: OWNER, created_at: 3, content: 'another agent said this', tags: [['h', 'chan-1'], ['relayed-from', BOB]] })
+    const own = ev({ id: 'own', pubkey: OWNER, created_at: 4, content: 'the owner said this' })
+    const out = await asked({ profiles: { [OWNER]: { name: 'Owner Name' } }, thread: [relayed, own] })
+    const byId = Object.fromEntries(out.history.map((h: any) => [h.id, h]))
+    expect(byId.rel).toMatchObject({ pubkey: OWNER, text: '' })
+    expect(byId.rel.name).toBeUndefined()
+    expect(byId.rel.relayed).toBe(true)
+    expect(byId.own.text).toBe('the owner said this')
+    expect(byId.own.relayed).toBeUndefined()
+  })
+  test('a relayed earlier message renders as not shown, never as an empty message from the owner', () => {
+    const m = cleanInbound({ channel: 'c', message_id: 'x', from: 'f', owner: true, text: 'hi', ts: 't', community: RELAY, place: 'thread', visibility: 'private', members: 2, pubkey: OWNER,
+      history: [{ id: 'rel', pubkey: OWNER, relayed: true, created_at: 3, text: '' }, { id: 'own', pubkey: OWNER, created_at: 4, text: 'mine' }] })!
+    const block = contextBlock(m, 'n1')
+    expect(block).toContain(`- id rel; pubkey ${OWNER}; at 3: ${NOT_SHOWN}`)
+    expect(block).toContain('at 4: mine')
   })
   test('the agent\'s own replies are marked as its own, and shown only the first time', async () => {
     const root = ev({ id: 'root', pubkey: ANN, created_at: 1, content: 'start' })
