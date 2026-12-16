@@ -3,8 +3,8 @@
 // night's dream would read: counts per source, gaps, and the would-be chunks. No model call.
 //
 // Sources: web chat threads (with their rolled archives), the Telegram log, mail (inbox, seen/, seen/YYYY-MM/),
-// finished job reports and the board feed. Messages only: never the agent's tool output (a Claude Code
-// transcript is not read here).
+// finished job reports and the board feed, and the agent's Claude Code session transcripts (dream-session.ts: its
+// inbound Telegram turns when no history is kept, and a record of the tools it ran). Never tool output or file contents.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -28,7 +28,7 @@ function ownerSignIn(r: Record<string, unknown>): boolean {
   return typeof r.auth === 'string' && OWNER_AUTH.has(r.auth)
 }
 
-export const DREAM_SOURCES = ['web', 'telegram', 'mail', 'jobs', 'board'] as const
+export const DREAM_SOURCES = ['web', 'telegram', 'mail', 'jobs', 'board', 'session'] as const
 export type DreamSource = (typeof DREAM_SOURCES)[number]
 
 /** About one chunk's size, the talk journal's size. */
@@ -220,7 +220,7 @@ export function readTelegramSince(stateDir: string, c: DreamCursor | undefined, 
     }
   }
   held.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
-  const gap = sawFile ? undefined : 'telegram: no history is kept for this agent (no chat-log.jsonl, and HISTORY_TO_REPO is off); Telegram messages are not read'
+  const gap = sawFile ? undefined : 'telegram: no history is kept for this agent (no chat-log.jsonl, and HISTORY_TO_REPO is off) and no session transcript was found; Telegram messages are not read'
   return { items: items.sort(byTime), oldest: held[0]?.ts ?? null, holdsCursor: cursorHeld(held, c), ...(gap ? { gap } : {}) }
 }
 
@@ -337,6 +337,8 @@ export interface DreamReadPlan {
   /** Items skipped for being older than the catch-up window. */
   tooOld: number
   gaps: string[]
+  /** What is read in a way worth saying (for example Telegram from the session transcripts). */
+  notes: string[]
   /** What this night would read: at most DREAM_READ_MAX_CHUNKS chunks, oldest first. */
   chunks: DreamChunk[]
   /** Items left behind the cursor for a later night (the cap). */
@@ -372,10 +374,10 @@ export function cutChunks(items: readonly DreamItem[], size = DREAM_CHUNK_CHARS)
 }
 
 /** Puts the readers' output together into the plan. Pure; `now` is passed in. */
-export function planDreamRead(o: { now: number; state: DreamState | null; outs: ReaderOut[]; gapNames?: string[]; maxChunks?: number; maxDays?: number; chunkChars?: number; ownerOnly?: OwnerOnly }): DreamReadPlan {
+export function planDreamRead(o: { now: number; state: DreamState | null; outs: ReaderOut[]; gapNames?: string[]; notes?: string[]; maxChunks?: number; maxDays?: number; chunkChars?: number; ownerOnly?: OwnerOnly }): DreamReadPlan {
   const maxDays = o.maxDays ?? DREAM_READ_MAX_DAYS
   const floor = Number.isFinite(maxDays) ? new Date(o.now - maxDays * 86_400_000).toISOString() : ''
-  const counts: Record<DreamSource, number> = { web: 0, telegram: 0, mail: 0, jobs: 0, board: 0 }
+  const counts: Record<DreamSource, number> = { web: 0, telegram: 0, mail: 0, jobs: 0, board: 0, session: 0 }
   const gaps = [...(o.gapNames ?? [])]
   // With no cursor for a source, the marker (the start of the last dream) says where reading begins.
   const marker = o.state?.readUpTo ?? null
@@ -405,6 +407,7 @@ export function planDreamRead(o: { now: number; state: DreamState | null; outs: 
     counts,
     tooOld,
     gaps,
+    notes: o.notes ?? [],
     chunks: kept.map(c => ({ items: c.length, chars: c.reduce((n, i) => n + i.text.length, 0), from: c[0]!.ts, to: c[c.length - 1]!.ts })),
     behind: fresh.length - items.length,
     skip: fresh.length === 0,
