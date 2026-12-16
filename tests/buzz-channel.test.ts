@@ -278,3 +278,61 @@ describe('reply carries the community', () => {
     expect(await outbox(dir)).toHaveLength(1)
   })
 })
+
+describe('a reply goes back where the message was written', () => {
+  const COMM = 'wss://demo-host.example.com'
+  async function inbound(c: ChannelServer, dir: string, n: number, over: object) {
+    await writeFile(join(dir, 'inbox', `${n}-x.json`), JSON.stringify({ community: COMM, channel: 'chan-1', from: 'someone', owner: true, text: 'hi', ts: 'now', ...over }))
+    await c.until(() => (c.delivered().length >= n ? true : null), 'the message')
+  }
+  const last = async (dir: string) => {
+    await Bun.sleep(5) // file names start with the time: keep them in order
+    const files = (await outbox(dir)).sort()
+    return JSON.parse(await readFile(join(dir, 'outbox', files[files.length - 1]!), 'utf8'))
+  }
+
+  test('a top-level channel message is answered in a thread under it, from reply_to alone', async () => {
+    const { ch, dir } = await start()
+    await ch.logged('buzz[mybot]: up')
+    await inbound(ch, dir, 1, { message_id: 'evt_top', place: 'channel' })
+    await reply(ch, { reply_to: 'evt_top', text: 'on it' })
+    expect(await last(dir)).toMatchObject({ community: COMM, channel: 'chan-1', thread: 'evt_top', reply_to: 'evt_top' })
+  })
+
+  test('a post with no reply_to goes to the top level, even right after a message there', async () => {
+    const { ch, dir } = await start()
+    await ch.logged('buzz[mybot]: up')
+    await inbound(ch, dir, 1, { message_id: 'evt_top', place: 'channel' })
+    await reply(ch, { community: COMM, channel: 'chan-1', text: 'release note' })
+    expect(await last(dir)).toMatchObject({ channel: 'chan-1', thread: '', reply_to: '' })
+  })
+
+  test('a message in a thread is answered in that thread, even if the model passed the wrong thread', async () => {
+    const { ch, dir } = await start()
+    await ch.logged('buzz[mybot]: up')
+    await inbound(ch, dir, 1, { message_id: 'evt_2', thread: 'evt_root', place: 'thread' })
+    await reply(ch, { reply_to: 'evt_2', thread: 'evt_other', channel: 'chan-1', text: 'ok' })
+    expect(await last(dir)).toMatchObject({ channel: 'chan-1', thread: 'evt_root', reply_to: 'evt_2' })
+  })
+
+  test('a direct message is answered in the DM, with no thread made', async () => {
+    const { ch, dir } = await start()
+    await ch.logged('buzz[mybot]: up')
+    await inbound(ch, dir, 1, { channel: 'dm-1', message_id: 'evt_dm', place: 'dm' })
+    await reply(ch, { reply_to: 'evt_dm', text: 'hello' })
+    expect(await last(dir)).toMatchObject({ channel: 'dm-1', thread: '' })
+    await Bun.sleep(5)
+    // A DM that already has a thread is answered in it.
+    await inbound(ch, dir, 2, { channel: 'dm-1', message_id: 'evt_dm2', thread: 'evt_dmroot', place: 'dm' })
+    await reply(ch, { reply_to: 'evt_dm2', text: 'again' })
+    expect(await last(dir)).toMatchObject({ channel: 'dm-1', thread: 'evt_dmroot' })
+  })
+
+  test('an unprompted post to a channel stays at its top level', async () => {
+    const { ch, dir } = await start()
+    const r = await reply(ch, { community: COMM, channel: 'chan-1', text: 'news' })
+    expect(r.isError).toBeFalsy()
+    expect(await last(dir)).toMatchObject({ community: COMM, channel: 'chan-1', thread: '', reply_to: '' })
+  })
+})
+

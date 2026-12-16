@@ -39,6 +39,45 @@ const ID = /^[0-9a-zA-Z_.:-]{1,200}$/
 const COMMUNITY = /^wss?:\/\/[0-9a-zA-Z.:\-[\]]{1,200}$/
 export const MAX_TEXT = 20_000
 
+interface Seen { community: string; channel: string; thread: string; place: string }
+
+/**
+ * Remembers where each inbound message was written, so a reply lands exactly there whatever the
+ * model passed back: a message in a thread is answered in that thread, a top-level channel message
+ * in a thread under it, a DM in the DM (a DM has no thread of its own unless it is in one).
+ * In memory only: a reply to a message from before a restart falls back to what the model passed.
+ */
+export class ReplyMemory {
+  private byId = new Map<string, Seen>()
+  constructor(private max = 500) {}
+
+  remember(m: Pick<Inbound, 'community' | 'channel' | 'thread' | 'message_id' | 'place'>): void {
+    if (!m.message_id || !m.channel) return
+    const seen: Seen = { community: m.community || '', channel: m.channel, thread: m.thread || '', place: m.place || '' }
+    this.byId.set(m.message_id, seen)
+    while (this.byId.size > this.max) this.byId.delete(this.byId.keys().next().value as string)
+  }
+
+  /** The arguments the post should carry: where the answered message was written, filled in. */
+  resolve(args: Record<string, unknown>): Record<string, unknown> {
+    const str = (v: unknown) => (v == null ? '' : String(v).trim())
+    const out: Record<string, unknown> = { ...args }
+    const replyTo = str(args.reply_to)
+    const community = str(args.community)
+    const seen = replyTo ? this.byId.get(replyTo) : undefined
+    if (seen) {
+      out.community = seen.community || community || undefined
+      out.channel = seen.channel
+      // A DM top-level message has no thread to join; anywhere else the reply goes under the message.
+      out.thread = seen.thread || (seen.place === 'dm' ? '' : replyTo)
+      out.reply_to = replyTo
+    } else if (replyTo && !str(args.thread)) {
+      out.thread = replyTo // not remembered: treat it as the thread's root, as the instructions say
+    }
+    return out
+  }
+}
+
 /**
  * Queue one post for the Buzz plugin: validates the ids Buzz gave, then writes the file whole
  * (temp name, then rename) so the plugin never reads half of one. Returns the file name.
