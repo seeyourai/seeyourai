@@ -28,4 +28,10 @@ export interface LearnedRow {
   at: number
   /** For an undo: the change it reversed. */
   undoes?: string
+  /** Saved on its own from the owner's own words (BOT_LEARN_AUTO). */
+  auto?: true
+  /** The owner took it back with Flag. */
+  flagged?: boolean
+  /** The owner may Flag it: an accepted rule or note that is not an undo, not flagged, not undone. */
+  flaggable?: boolean
 }

@@ -81,7 +81,26 @@ accept, decline, keep and drop actions as `seeyourai brain changes`; nothing is 
 
 **How it learned** below it is a plain history, grouped by day, of what was accepted, kept or undone,
 where each line came from, and when. It reads the agent's change queue and its growth log. A rule you
-accepted keeps its **Undo** there. The page asks for the list at `GET /api/brain-changes/review?bot=<agent>`.
+accepted can be taken back there with **Flag**. The page asks for the list at `GET /api/brain-changes/review?bot=<agent>`.
+
+### Automatic by default, with a log and Flag
+
+You do not have to approve everything. What an agent learns from your **own words** is saved on its own:
+a line the nightly dream takes from your own chat, and a rule you give with `/learn`. Each shows in
+**How it learned** marked **auto**, with a **Flag** button. **Flag** takes it back: a rule is undone, and a
+memory note's file is moved to `memory/.flagged/` (nothing is deleted). A note you have edited since is
+not touched: Flag says so and you edit it by hand. A flagged line stays in the history, struck through and
+marked **flagged**. Flag is yours only: your signed-in session, from the dashboard (not the command line,
+and never the agent).
+
+Anything that comes from **outside input** (mail, other people, a job working on outside input) is not
+saved on its own: it waits in **To review** or is held, as above. A rule the agent proposes itself waits for
+your **Accept** too. A line that cannot be saved on its own (its file is already there, or it looks like it
+holds a secret) is left in **To review**.
+One dream saves at most 20 lines on its own; the rest wait in **To review**.
+
+To review everything yourself, set `BOT_LEARN_AUTO=off` in the agent's config
+(`seeyourai agent config <agent> set BOT_LEARN_AUTO=off`). The default is `on`.
 
 ## Autosync
 

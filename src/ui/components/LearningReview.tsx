@@ -96,7 +96,7 @@ export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll,
   )
 }
 
-export function LearnedList({ rows, undoable, busy, onUndo }: { rows: LearnedRow[]; undoable?: (r: LearnedRow) => boolean; busy?: string | null; onUndo?: (r: LearnedRow) => void }) {
+export function LearnedList({ rows, busy, onFlag }: { rows: LearnedRow[]; busy?: string | null; onFlag?: (r: LearnedRow) => void }) {
   if (rows.length === 0) return <div className="text-sm text-muted-foreground" data-testid="learned-empty">Nothing learned yet.</div>
   const days: { day: string; rows: LearnedRow[] }[] = []
   for (const r of rows) {
@@ -111,10 +111,16 @@ export function LearnedList({ rows, undoable, busy, onUndo }: { rows: LearnedRow
           <h3 className="m-0 text-xs font-semibold text-dim" data-testid="learned-day">{d.day}</h3>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {d.rows.map(r => (
-              <li key={r.id} className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm" data-testid="learned-row">
-                <span className="min-w-0 break-words">{r.how === 'promoted' ? showHidden(r.text) : r.text}</span>
-                <span className="text-xs text-muted-foreground">from {fromLabel({ trigger: r.from, source: '' })} · {r.how === 'promoted' ? 'kept' : r.how} {timeOf(r.at)}</span>
-                {undoable?.(r) && <Button variant="outline" size="sm" disabled={busy === r.id} onClick={() => onUndo?.(r)} data-testid="learned-undo">Undo</Button>}
+              <li key={r.id} className="flex min-w-0 items-start gap-2 text-sm" data-testid="learned-row">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className={`min-w-0 break-words${r.flagged ? ' line-through text-muted-foreground' : ''}`} data-testid="learned-text">{r.how === 'promoted' ? showHidden(r.text) : r.text}</span>
+                  <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                    <span>from {fromLabel({ trigger: r.from, source: '' })} · {r.how === 'promoted' ? 'kept' : r.how} {timeOf(r.at)}</span>
+                    {r.auto && !r.flagged && <Badge variant="outline" data-testid="learned-auto">auto</Badge>}
+                    {r.flagged && <Badge variant="outline" data-testid="learned-flagged">flagged</Badge>}
+                  </span>
+                </div>
+                {r.flaggable && !r.flagged && <Button variant="outline" size="sm" className="shrink-0" disabled={busy === r.id} onClick={() => onFlag?.(r)} data-testid="learned-flag">Flag</Button>}
               </li>
             ))}
           </ul>
@@ -131,7 +137,7 @@ export function LearningReview({ bot }: { bot: string }) {
   const [full, setFull] = useState<Record<string, string>>({})
   if (data.error && !data.data) return <Section title="To review" testid="learning-review"><ErrorBox error={`Could not load what is waiting: ${data.error}`} /></Section>
   if (!data.data) return null
-  const { review, learned, canReadHeld } = data.data
+  const { review, learned, canReadHeld, auto } = data.data
   const act = async (id: string, run: () => Promise<unknown>) => {
     setBusy(id); setError(null)
     try { await run(); data.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(null) }
@@ -143,11 +149,11 @@ export function LearningReview({ bot }: { bot: string }) {
     const content = r.state === 'quarantined' ? (await api.heldText(bot, r.id)).content : (await api.changeOf(bot, r.id)).change.content
     setFull(f => ({ ...f, [r.id]: content }))
   })
-  const undone = new Set(learned.filter(l => l.how === 'undone' && l.undoes).map(l => l.undoes!))
   return (
     <div className="flex flex-col gap-4 pb-2" data-testid="learning">
       <Section title={`To review (${review.length})`} testid="learning-review">
         {error && <ErrorBox error={error} />}
+        {auto && <div className="text-xs text-muted-foreground" data-testid="review-auto-note">Lines from your own words are saved on their own; flag any in How it learned.</div>}
         {review.length === 0
           ? <div className="text-sm text-muted-foreground" data-testid="review-empty">Nothing to review.</div>
           : <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0">
@@ -161,7 +167,7 @@ export function LearningReview({ bot }: { bot: string }) {
             </ul>}
       </Section>
       <Section title="How it learned" testid="learned">
-        <LearnedList rows={learned} busy={busy} undoable={r => r.kind === 'instructions' && r.how === 'accepted' && !undone.has(r.id)} onUndo={r => void act(r.id, () => api.undoTaught(bot, r.id))} />
+        <LearnedList rows={learned} busy={busy} onFlag={r => void act(r.id, () => api.flagLearned(bot, r.id))} />
       </Section>
     </div>
   )

@@ -35,7 +35,7 @@ async function setup() {
   await mkdir(botDir, { recursive: true })
   await mkdir(join(home, 'bots'), { recursive: true })
   await writeFile(join(botDir, 'CLAUDE.md'), '# helperbot\n')
-  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\n`)
+  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\nBOT_LEARN_AUTO=off\n`)
   const jobs = createJobService({ home, authDirPath: authDir(home), now: () => NOW, botDir: async b => (b === 'helperbot' ? botDir : null), localEnabled: async () => true, mail: createJobMail({ home, botsDir: join(home, 'bots') }), log: () => {} })
   const get = async (ctx: unknown, path = '/api/brain-changes/review?bot=helperbot') => {
     const url = new URL(`http://127.0.0.1:4300${path}`)
@@ -153,11 +153,11 @@ describe('LearningReview page parts', () => {
       { id: 'c-00000001', kind: 'instructions', text: 'Be kind.', from: 'owner:/learn', why: '', how: 'accepted', at: Date.UTC(2026, 11, 15, 10, 5) },
       { id: 'c-00000002', kind: 'note', text: 'Use tabs.', from: 'dream-owner', why: '', how: 'accepted', at: Date.UTC(2026, 11, 14, 9, 0) },
     ] as never
-    const out = renderToStaticMarkup(createElement(LearnedList, { rows, undoable: (r: any) => r.kind === 'instructions' }))
+    const out = renderToStaticMarkup(createElement(LearnedList, { rows, }))
     expect(out.match(/learned-day/g)?.length).toBe(2)
     expect(out).toContain('2026-12-15')
     expect(out).toContain('from you, with /learn · accepted 10:05')
-    expect(out.match(/learned-undo/g)?.length).toBe(1)
+    expect(out).not.toContain('learned-flag')
     expect(renderToStaticMarkup(createElement(LearnedList, { rows: [] }))).toContain('Nothing learned yet.')
   })
 })
@@ -174,5 +174,20 @@ describe('words a person can read', () => {
   test('a note shows its name as a title and hides its header lines', () => {
     expect(noteParts('---\nname: Supplier lead times\ndescription: How long\n---\nOrders take 5 days.')).toEqual({ title: 'Supplier lead times', body: 'Orders take 5 days.' })
     expect(noteParts('Just a line.')).toEqual({ title: null, body: 'Just a line.' })
+  })
+})
+
+describe('automatic learning on the page', () => {
+  test('the page: auto badge and Flag on an accepted line, struck-through text and "flagged" on a flagged one', () => {
+    const base = { kind: 'note', from: 'dream-owner', why: '', how: 'accepted', at: Date.UTC(2026, 11, 15, 10, 5) }
+    const out = renderToStaticMarkup(createElement(LearnedList, { rows: [
+      { ...base, id: 'c-00000001', text: 'Shop opens at 7.', auto: true, flaggable: true },
+      { ...base, id: 'c-00000002', text: 'Old fact.', auto: true, flagged: true, flaggable: false },
+    ] as never }))
+    expect(out.match(/learned-flag"/g)?.length).toBe(1)
+    expect(out.match(/data-testid="learned-auto"/g)?.length).toBe(1)
+    expect(out.match(/data-testid="learned-flagged"/g)?.length).toBe(1)
+    expect(out).toMatch(/line-through[^>]*data-testid="learned-text">Old fact\./)
+    expect(out).not.toContain('learned-undo')
   })
 })

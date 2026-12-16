@@ -6,6 +6,7 @@
 //   decline <c-id> --reason "..." [--agent X]  the reason goes back to the job
 //   quarantine [--agent X]                    what came from outside input and is held, never loaded
 //   promote <c-id> [--agent X]                the OWNER's, from the dashboard only (Held for you); the agent may only show or drop
+//   flag <c-id>                               the OWNER's, from the dashboard only (Memory & learning, How it learned): takes back a learned line
 //   drop <c-id> [--agent X]                   delete a held change
 //
 // What a job proposed is text written by the job: it is printed between framing lines saying so.
@@ -34,7 +35,7 @@ const line = (r: ChangeRecord & { bytes?: number }) =>
 
 async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
   const [group, verb, ...rest] = args
-  if (group !== 'changes' || !verb) throw new Stop('usage: seeyourai brain changes list|show|accept|decline|quarantine|promote|drop (see --help)')
+  if (group !== 'changes' || !verb) throw new Stop('usage: seeyourai brain changes list|show|accept|decline|quarantine|promote|flag|drop (see --help)')
   const f = flags(rest, ['agent', 'reason', 'state'], ['force'])
   const agent = f.v.agent ?? d.env.BOT_NAME ?? (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
   const api = await client(d)
@@ -76,6 +77,10 @@ async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
       d.write(`promoted ${cid}; wrote ${String(r.path)}\n`)
       return 0
     }
+    case 'flag': {
+      need()
+      throw new Stop('flag is the owner\'s, from the dashboard: open the agent\'s Memory & learning tab and press Flag in How it learned')
+    }
     case 'drop': {
       const cid = need()
       await api('POST', `/api/brain-changes/${encodeURIComponent(cid)}/drop`, { bot: agent })
@@ -90,5 +95,5 @@ async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
       return 0
     }
   }
-  throw new Stop(`brain changes: unknown verb '${verb}' (list|show|accept|decline|quarantine|promote|drop)`)
+  throw new Stop(`brain changes: unknown verb '${verb}' (list|show|accept|decline|quarantine|promote|flag|drop)`)
 }

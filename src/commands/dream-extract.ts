@@ -14,7 +14,8 @@ import { nextDreamState, type DreamCursor, type DreamLogLine, type DreamState } 
 import { appendDreamLog, dreamDir, readDreamState, writeDreamState } from '../lib/bot/dream-log-file.ts'
 import type { DreamItem, DreamReadPlan } from '../lib/bot/dream-read.ts'
 import { FsMemoryStore } from '../lib/bot/memory-store.ts'
-import { brainHead, CHANGE_LIMITS, DREAM_LIMITS, listChanges, makeChange, newChangeId, saveChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
+import { acceptChange, brainHead, CHANGE_LIMITS, DREAM_LIMITS, listChanges, makeChange, newChangeId, saveChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
+import { learnAutoOf } from '../lib/jobs/learn-auto.ts'
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { quarantineChange } from '../lib/jobs/quarantine.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
@@ -42,6 +43,10 @@ export interface DreamReadResult {
   chunks: number
   kept: number
   queued: number
+  /** Saved on their own from the owner's own words (BOT_LEARN_AUTO). */
+  accepted: number
+  /** Owner-only lines that could not be saved on their own and wait in To review (counted in `queued`). */
+  leftForReview: number
   quarantined: number
   duplicates: number
   /** Lines the answer had that were refused (a bad item number, a PREFERENCE not from the owner alone, text the cleaner refused) or that did not fit in the dream's share of the queue. */
@@ -88,16 +93,18 @@ export function dreamRoom(have: readonly ChangeRecord[]): { queued: number; held
   }
 }
 
-type Saved = { ok: true; queued: number; quarantined: number; duplicates: number; dropped: number } | { ok: false; error: string }
+type Saved = { ok: true; queued: number; accepted: number; leftForReview: number; quarantined: number; duplicates: number; dropped: number } | { ok: false; error: string }
 
 /** Records for one chunk's kept lines. Queued for lines of an owner-only chunk, quarantined (`outside: dream`) for everything else. A line with no room is dropped and counted. */
-async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: readonly DreamItem[], authors: Authors, ownerChunk: boolean, o: { now: number; git?: Git }): Promise<Saved> {
+async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: readonly DreamItem[], authors: Authors, ownerChunk: boolean, o: { now: number; git?: Git; auto?: boolean; autoLeft?: number }): Promise<Saved> {
   const home = ctx.seeyouraiHome
   const base = await brainHead(ctx.botDir, o.git)
   const have = await listChanges(home, ctx.botName)
   const names = new Set(have.map(r => r.name))
   const room = dreamRoom(have)
   let queued = 0
+  let accepted = 0
+  let leftForReview = 0
   let held = 0
   let duplicates = 0
   let dropped = 0
@@ -111,14 +118,22 @@ async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: 
       job: { id: 'dream', worker: LOCAL_WORKER, ...(base ? { brainBase: base } : {}), ...(trusted ? {} : { outside: 'dream' }) }, now: o.now,
     })
     const rec: ChangeRecord = { ...made, source: sourceOf(items, l.items) }
-    if (trusted) { await saveChange(home, rec); queued++ } else {
+    if (trusted) {
+      await saveChange(home, rec)
+      queued++
+      // A line from the owner's own words is kept on its own (BOT_LEARN_AUTO); one that cannot be (exists, stale, secret) waits in To review.
+      if (o.auto && accepted < (o.autoLeft ?? Infinity)) {
+        const a = await acceptChange(rec, { home, agentDir: ctx.botDir, now: () => o.now, ...(o.git ? { git: o.git } : {}) })
+        if (a.ok) { await saveChange(home, { ...a.rec, auto: true }); queued--; accepted++ } else { leftForReview++; if (a.rec.state !== 'queued') await saveChange(home, rec) }
+      }
+    } else {
       const q = await quarantineChange(rec, { home })
       if (!q.ok) return { ok: false, error: q.error }
       held++
     }
     names.add(name)
   }
-  return { ok: true, queued, quarantined: held, duplicates, dropped }
+  return { ok: true, queued, accepted, leftForReview, quarantined: held, duplicates, dropped }
 }
 
 /** Reads the day now: plan, then each chunk through the model, save, move the cursors. One run at a time per agent. */
@@ -126,7 +141,7 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
   const home = ctx.seeyouraiHome
   const agent = ctx.botName
   const now = deps.now ?? Date.now
-  const empty: DreamReadResult = { outcome: 'ok', chunks: 0, kept: 0, queued: 0, quarantined: 0, duplicates: 0, dropped: 0, behind: 0, chars: 0, costUsd: 0 }
+  const empty: DreamReadResult = { outcome: 'ok', chunks: 0, kept: 0, queued: 0, accepted: 0, leftForReview: 0, quarantined: 0, duplicates: 0, dropped: 0, behind: 0, chars: 0, costUsd: 0 }
   mkdirSync(dreamDir(home, agent), { recursive: true, mode: 0o700 })
   const release = tryMachineLock(lockPath(home, agent))
   if (!release) {
@@ -147,7 +162,7 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
       const line: DreamLogLine = {
         startedAt: new Date(startedAt).toISOString(), finishedAt: new Date(now()).toISOString(), outcome: outcome === 'failed' ? 'failed' : outcome === 'deferred' ? 'deferred' : 'ok',
         counts: plan.counts, ...(plan.gaps.length ? { gaps: plan.gaps } : {}),
-        read: { chunks: r.chunks, chars: r.chars, kept: r.kept, queued: r.queued, quarantined: r.quarantined, ...(r.dropped ? { dropped: r.dropped } : {}), behind: r.behind, ...(r.costUsd ? { costUsd: Number(r.costUsd.toFixed(4)) } : {}), ms: now() - startedAt, ...(note ? { note } : {}) },
+        read: { chunks: r.chunks, chars: r.chars, kept: r.kept, queued: r.queued, ...(r.accepted ? { accepted: r.accepted } : {}), ...(r.leftForReview ? { leftForReview: r.leftForReview } : {}), quarantined: r.quarantined, ...(r.dropped ? { dropped: r.dropped } : {}), behind: r.behind, ...(r.costUsd ? { costUsd: Number(r.costUsd.toFixed(4)) } : {}), ms: now() - startedAt, ...(note ? { note } : {}) },
       }
       appendDreamLog(home, agent, line)
       return r
@@ -200,12 +215,14 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
         return finish('failed', `chunk ${i + 1}: the answer had no usable lines`)
       }
       result.chars += prompt.user.length
-      const saved = await saveLines(ctx, parsed.lines, chunk, authors, ownerChunk, { now: now(), git: deps.git })
+      const saved = await saveLines(ctx, parsed.lines, chunk, authors, ownerChunk, { now: now(), git: deps.git, auto: learnAutoOf(ctx.raw), autoLeft: DREAM_LIMITS.queued - result.accepted })
       if (!saved.ok) { save({}, false, 'failed'); return finish('failed', `chunk ${i + 1}: ${saved.error}`) }
       await deps.afterSaved?.(i)
       result.chunks++
       result.kept += parsed.lines.length
       result.queued += saved.queued
+      result.accepted += saved.accepted
+      result.leftForReview += saved.leftForReview
       result.quarantined += saved.quarantined
       result.duplicates += saved.duplicates
       result.dropped += saved.dropped + parsed.dropped
@@ -231,7 +248,9 @@ export function formatDreamRead(agent: string, r: DreamReadResult): string {
     `Dream read for ${agent}: ${r.outcome === 'ok' ? 'done' : r.outcome === 'deferred' ? `DEFERRED (${r.note})` : `FAILED (${r.note})`}`,
     `  chunks read:   ${r.chunks}`,
     `  lines kept:    ${r.kept}`,
+    `  saved:         ${r.accepted}`,
     `  queued:        ${r.queued}`,
+    ...(r.leftForReview ? [`  left for review: ${r.leftForReview}`] : []),
     `  quarantined:   ${r.quarantined}`,
     ...(r.duplicates ? [`  already there: ${r.duplicates}`] : []),
     ...(r.dropped ? [`  dropped:       ${r.dropped}`] : []),
