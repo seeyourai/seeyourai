@@ -305,7 +305,7 @@ describe('the dry run on a demo seed', () => {
     writeDreamState(home, 'helperbot', nextDreamState(null, { startedAt: NOW - 24 * 3600_000, outcome: 'ok' }))
     const ctx = { seeyouraiHome: home, botName: 'helperbot', botDir, raw: {}, botMailDir: join(home, 'mail') }
     const p = await gatherDreamPlan(ctx, NOW)
-    expect(p.counts).toEqual({ web: 2, telegram: 1, mail: 1, jobs: 1, board: 1 })
+    expect(p.counts).toEqual({ web: 2, telegram: 1, mail: 1, jobs: 1, board: 1, session: 0 })
     // No member people in this home, so the web lines are the owner's: an owner-only chunk and one for everything else.
     expect(p.chunks.length).toBe(2)
     const text = formatDreamPlan('helperbot', p)

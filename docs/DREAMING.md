@@ -112,6 +112,8 @@ An agent's own `BOT_DREAMING` wins over the computer's default. The agent's page
 
 `seeyourai dream <agent> --dry-run` shows what a night's pass would read since its last marker, counted per source (web chats, Telegram, mail, job reports, the board), with no model call; `--backfill` reads all history.
 
+Two things come from the agent's own Claude Code session transcripts. When the agent keeps no Telegram history (no chat log, no history files), its inbound Telegram messages are read from the transcript, with the same trust as always: only a message in the owner's own private chat counts as the owner's, and a group never does; if a chat log exists, it is used and the transcript lines are skipped. And a `session` source records what the agent did: one short line per tool call (the tool, a Bash command cut to about 300 characters or a file path, ok or failed), grouped into windows of work and read once the window has been quiet for 30 minutes. Tool results and file contents are never read, and anything shaped like a token, key, `KEY=value` assignment or bearer header is masked first. Session items are never the owner's, so what comes from them is always held for review.
+
 ![The built-in nightly memory pass on the Schedules page, on, failed, skipped and off](media/schedule-builtin-phone.webp)
 
 ## brain-tidy and brain-check
