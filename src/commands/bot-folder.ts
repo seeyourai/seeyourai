@@ -332,6 +332,24 @@ const APP_GUARD_DENY = [
   ...CONTAINER_READ_DENY,
 ]
 
+// An agent may remove and prune its own git worktrees, never with --force (it would drop
+// uncommitted work). `remove:*` is a prefix rule, so the deny rules carry the --force limit:
+// before or after the path, long or short, and git's abbreviations of it (`--fo`, `--forc`),
+// so any option starting `--f` is denied. Also in the `git -C <checkout>` form. A deny always
+// wins over an allow.
+const WORKTREE_ALLOW = [
+  'Bash(git worktree remove:*)', 'Bash(git worktree prune)',
+  'Bash(git -C * worktree remove *)', 'Bash(git -C * worktree prune)',
+]
+const WORKTREE_DENY = [
+  'Bash(git worktree remove --f*)',
+  'Bash(git worktree remove -f*)',
+  'Bash(git worktree remove * --f*)',
+  'Bash(git worktree remove * -f*)',
+  'Bash(git -C * worktree remove *--f*)',
+  'Bash(git -C * worktree remove *-f*)',
+]
+
 interface HookEntry {
   type: string
   command: string
@@ -434,8 +452,12 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
       ? (settings.permissions as Record<string, unknown>)
       : {}
   const deny: unknown[] = Array.isArray(perms.deny) ? perms.deny : []
-  for (const d of APP_GUARD_DENY) if (!deny.includes(d)) deny.push(d)
+  for (const d of [...APP_GUARD_DENY, ...WORKTREE_DENY]) if (!deny.includes(d)) deny.push(d)
   perms.deny = deny
+  // Merge, never overwrite: allow entries the owner added by hand stay.
+  const allow: unknown[] = Array.isArray(perms.allow) ? perms.allow : []
+  for (const a of WORKTREE_ALLOW) if (!allow.includes(a)) allow.push(a)
+  perms.allow = allow
   settings.permissions = perms
 
   // As above: filter ours out, then re-add only if still wanted.
