@@ -73,6 +73,7 @@ function cloneLiveFields(a: CloneActivity): CloneActivity {
   return {
     ...(typeof a.working === 'boolean' ? { working: a.working } : {}),
     ...(a.waitingForAnswer === true ? { waitingForAnswer: true } : {}),
+    ...(a.undelivered && Number.isFinite(a.undelivered.since) ? { undelivered: { since: a.undelivered.since } } : {}),
     ...(typeof a.lastActivityAt === 'number' && Number.isFinite(a.lastActivityAt) ? { lastActivityAt: a.lastActivityAt } : {}),
     ...(a.planLimit ? { planLimit: typeof a.planLimit.resetsAt === 'number' && Number.isFinite(a.planLimit.resetsAt) ? { resetsAt: a.planLimit.resetsAt } : {} } : {}),
   }
@@ -155,7 +156,7 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if ('status' in r) return no(r.detail, r.status)
     return Response.json({ ok: r.ok, state: r.state, detail: r.detail }, nostore)
   }
-  const m = /^\/api\/instances\/([^/]+)\/(end|say|restart|continue)$/.exec(p)
+  const m = /^\/api\/instances\/([^/]+)\/(end|say|restart|continue|wake)$/.exec(p)
   if (!m) return no('not found', 404)
   if (req.method !== 'POST') return no('POST only', 405)
   const id = decodeURIComponent(m[1]!)
@@ -189,6 +190,12 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (!r.ok) return no(r.error, r.status)
     log(`daemon: INSTANCE ${id} continued as ${r.instance.id} by ${owner ? 'the owner' : `its agent ${inst!.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
     return Response.json({ ok: true, id, instance: r.instance.id }, { status: 201, ...nostore })
+  }
+  if (m[2] === 'wake') {
+    // Same hands as steering: the owner, or the agent this is a copy of. Types only when the pane is free; never into a busy one.
+    const r = await o.instances.wake(id)
+    if (!r.ok) return no(r.error, r.status)
+    return Response.json({ ok: true, id, delivered: r.delivered, ...(r.detail ? { detail: r.detail } : {}) }, nostore)
   }
   if (m[2] === 'say') {
     const text = typeof b?.text === 'string' ? b.text : ''

@@ -6,9 +6,14 @@
 
 import { open, stat } from 'node:fs/promises'
 import { paneFree } from '../bot/pane-free.ts'
+export { UNSEEN_AFTER_MS, cloneUnseen } from './clone-unseen.ts'
 
 /** planLimit: its newest turn failed with the plan-limit error (see clone-limit.ts); resetsAt (ms) only when known. */
-export interface CloneActivity { working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; planLimit?: { resetsAt?: number } }
+/**
+ * undelivered: the owner's message(s) are held for a local clone's pane (busy, a dialog, or text stuck in its input box) and not typed yet;
+ * `since` is when the oldest began to wait (ms).
+ */
+export interface CloneActivity { working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; planLimit?: { resetsAt?: number }; undelivered?: { since: number } }
 
 /** A clone on a worker is working while its newest event is this fresh (and its turn is not known to be over). */
 export const WORKING_WINDOW_MS = 2 * 60_000

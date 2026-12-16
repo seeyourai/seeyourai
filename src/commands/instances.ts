@@ -66,6 +66,7 @@ import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { NOTE_EVERY_MS } from '../lib/jobs/job-card.ts'
 import { interruptAgent, type InterruptResult } from '../lib/bot/interrupt.ts'
 import { paneTypable } from '../lib/bot/pane-free.ts'
+import { inputBox } from '../lib/bot/prompt-detect.ts'
 import { paneActivity, readEventsTail, remoteActivity, type CloneActivity, type EventsTail } from '../lib/jobs/clone-activity.ts'
 import { cloneTurn, limitState } from '../lib/jobs/clone-limit.ts'
 import { limitThreadLine, type CloneLimit } from '../lib/jobs/clone-limit-words.ts'
@@ -93,13 +94,36 @@ export interface InstanceTmux {
   pane?(session: string): Promise<string | null>
   /** Press Escape in the pane (the owner's Interrupt). Missing = interrupting is not possible. */
   escape?(session: string): Promise<boolean>
+  /** What unsent text sits in the pane's input box (whitespace collapsed), or null when none does (empty or placeholder box, a turn, a dialog). Read only: it presses nothing. Missing = cannot tell. */
+  draft?(session: string, tool?: string): Promise<string | null>
 }
+
+const collapse = (t: string): string => t.replace(/\s+/g, ' ').trim()
 
 export const realInstanceTmux: InstanceTmux = {
   has: s => realTmux.hasSession(s),
   start: (s, o) => realTmux.newSession(s, o),
   kill: s => realTmux.killSession(s),
-  type: async (s, text) => (await realTmux.pasteBlock(s, text)) && (await realTmux.sendEnter(s)),
+  type: async (s, text) => {
+    if (!(await realTmux.pasteBlock(s, text)) || !(await realTmux.sendEnter(s))) return false
+    // Claude Code can swallow the Enter while it still handles the paste: the text then sits in the box and nothing ever runs it. Look again, and press Enter
+    // again only while the box holds OUR text. Anything else there (a prompt suggestion, someone's draft) is never submitted.
+    const ours = collapse(text).slice(0, 40)
+    for (let k = 0; k < 2; k++) {
+      await new Promise(r => setTimeout(r, 600))
+      const pane = await realTmux.capturePane(s, { escapes: true })
+      if (pane === null || paneTypable(pane, { claudeCode: true }) !== 'draft') break
+      const box = collapse(inputBox(pane).text)
+      // The box must START with our text: a shorter one (a prefix of ours) could be someone's own words.
+      if (!ours || !box.startsWith(ours)) break
+      await realTmux.sendEnter(s)
+    }
+    return true
+  },
+  draft: async (s, tool) => {
+    const pane = await realTmux.capturePane(s, { escapes: true })
+    return pane !== null && paneTypable(pane, { claudeCode: (tool ?? 'claude') === 'claude' }) === 'draft' ? collapse(inputBox(pane).text) : null
+  },
   // The positive test, as injectText uses it: Claude Code's empty input box is on screen (captured WITH escapes). An unknown menu is not free.
   free: async (s, tool) => paneTypable(await realTmux.capturePane(s, { escapes: true }), { claudeCode: (tool ?? 'claude') === 'claude' }) === 'free',
   capture: s => realTmux.capturePane(s),
@@ -169,6 +193,12 @@ export interface InstanceService {
   announce(id: string, text: string): Promise<boolean>
   /** The running instance of this id, for the route's checks. */
   get(id: string): Promise<Instance | null>
+  /**
+   * The owner's Wake: deliver what is held for a clone now. A free pane (empty box, or only a grey placeholder or suggestion) gets the held text.
+   * A busy pane, a dialog, or text in its box that is not ours is never typed into and no key is pressed: the text stays queued.
+   * `delivered` = nothing is left waiting. A clone on a worker cannot be woken from here.
+   */
+  wake(id: string): Promise<{ ok: true; delivered: boolean; detail?: string } | { ok: false; status: number; error: string }>
   /** A running clone's pane, read only (the dashboard's Terminal tab). Refuses an unknown, ended or remote clone, or one whose session is gone. */
   pane(id: string): Promise<{ ok: true; text: string; session: string } | { ok: false; status: number; error: string }>
   /** A running clone's liveness for the owner's dashboard: working, waiting for an answer, last activity. Cached ~3 s per clone; never reads an ended clone. Fields it cannot know are absent. */
@@ -1009,15 +1039,29 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   const heldFile = (id: string) => join(dir, `${id}.held.json`)
   const readHeld = async (id: string): Promise<string[]> => { try { return (JSON.parse(await readFile(heldFile(id), 'utf8')) as unknown[]).filter((x): x is string => typeof x === 'string') } catch { return [] } }
   const writeHeld = async (id: string, q: string[]): Promise<void> => {
-    if (!q.length) { await rm(heldFile(id), { force: true }); return }
+    if (!q.length) { heldSince.delete(id); await rm(heldFile(id), { force: true }); return }
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await writeFileAtomic(heldFile(id), JSON.stringify(q.slice(-50)), { mode: 0o600 })
   }
+  /** When each clone's oldest waiting text began to wait (ms); a restart falls back to the file's age. */
+  const heldSince = new Map<string, number>()
   const hold = async (id: string, text: string): Promise<void> => {
-    const q = [...(await readHeld(id)), text]
+    const prev = await readHeld(id)
+    const q = [...prev, text]
+    // After a restart the map is empty: texts already in the file waited from before now.
+    if (!heldSince.has(id)) heldSince.set(id, prev.length ? await stat(heldFile(id)).then(s => s.mtimeMs, () => now()) : now())
     // The file keeps the newest 50: say so when the oldest go, never drop them silently.
     if (q.length > 50) { const i = await read(id); if (i) await say1(i, `${q.length - 50} older message(s) for this instance were dropped: it is not taking them in (a full queue).`) }
     await writeHeld(id, q)
+  }
+  /** The owner's words wait for this clone's pane: since when (ms), or null when nothing waits. */
+  async function undeliveredSince(id: string): Promise<number | null> {
+    if (!(await readHeld(id)).length) return null
+    const known = heldSince.get(id)
+    if (known !== undefined) return known
+    const t = await stat(heldFile(id)).then(s => s.mtimeMs, () => now())
+    heldSince.set(id, t)
+    return t
   }
   async function flushHeld(inst: Instance): Promise<void> {
     const q = await readHeld(inst.id)
@@ -1196,6 +1240,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         if (i.remote) value = i.remote.job ? remoteActivity(await (o.eventsTail ?? readEventsTail)(join(jobsDir(o.home), `${i.remote.job}.events.jsonl`)), t) : {}
         else if (tmux.capture && (await tmux.has(i.session))) value = paneActivity(await tmux.capture(i.session))
       } catch { value = {} }
+      if (!i.remote) { const since = await undeliveredSince(i.id); if (since !== null) value = { ...value, undelivered: { since } } }
       const lim = limited.get(i.id)
       // Past its reset it can answer again, even before it is asked to.
       if (lim && !(lim.resetsAt !== undefined && lim.resetsAt <= t)) value = { ...value, planLimit: lim.resetsAt !== undefined ? { resetsAt: lim.resetsAt } : {} }
@@ -1228,6 +1273,18 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       return { ...r, agent: i.agent }
     },
     end,
+    wake: async id => {
+      const i = await read(id)
+      if (!i) return { ok: false, status: 404, error: 'no such clone' }
+      if (i.state !== 'running') return { ok: false, status: 409, error: 'this clone has ended' }
+      if (i.remote) return { ok: false, status: 409, error: `This clone runs on ${i.remote.worker}; it reads your message at its next turn and cannot be woken from here.` }
+      if (!(await tmux.has(i.session))) return { ok: false, status: 409, error: 'this clone has no terminal running' }
+      await flushHeld(i)
+      if (!(await readHeld(i.id)).length) { activityCache.delete(i.id); return { ok: true, delivered: true } }
+      // Still waiting. No key is ever pressed here: text in the box is not ours to submit.
+      if (tmux.draft && (await tmux.draft(i.session, i.tool))) return { ok: true, delivered: false, detail: 'its input box shows text you did not send; open its terminal and clear it' }
+      return { ok: true, delivered: false, detail: 'it is busy or at a question; your message is queued and goes in when it is free' }
+    },
     say: async (id, from, text, files) => {
       const i = await read(id)
       if (!i || i.state !== 'running') return false

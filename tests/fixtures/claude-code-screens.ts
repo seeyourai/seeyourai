@@ -191,7 +191,7 @@ export const CLAUDE_CODE_WORDINGS: Wording[] = [
   { says: 'Pondering…', becomes: 'Pondering', screen: 'busySpinnerOnly', reading: 'idle', where: 'src/lib/claude/turn.ts:261 (SPINNER, its ellipsis)' },
   { says: '❯ \x1b[7m', becomes: '> \x1b[7m', screen: 'idle', reading: 'box', where: 'src/lib/bot/prompt-detect.ts:211 (the ❯ of the input box)' },
   { says: '─'.repeat(72), becomes: '━'.repeat(72), screen: 'idle', reading: 'box', where: 'src/lib/bot/prompt-detect.ts:154 (RULE, the box\'s lines)' },
-  { says: '\x1b[2m', becomes: '\x1b[90m', screen: 'idle', reading: 'box', where: 'src/lib/bot/prompt-detect.ts:163 (isDim: the placeholder is dim)' },
+  { says: '\x1b[2m', becomes: '\x1b[22m', screen: 'idle', reading: 'box', where: 'src/lib/bot/prompt-detect.ts:168 (applySgr: the placeholder is drawn dim or grey)' },
   { says: '1 background task', becomes: '1 job still going', screen: 'background', reading: 'background', where: 'src/lib/bot/pane-free.ts:22 (paneShowsBackground)' },
   { says: 'Do you want to proceed?', becomes: 'Shall Claude go ahead?', screen: 'toolPermission', reading: 'kind', where: 'src/lib/bot/prompt-detect.ts:46 and :70' },
   { says: 'Yes, I trust this folder', becomes: 'Yes, continue', screen: 'trust', reading: 'trust', where: 'src/lib/bot/trust-dialog.ts:11 (YES_RE)' },

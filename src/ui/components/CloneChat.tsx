@@ -9,7 +9,7 @@ import { navigate, usePoll } from '../hooks.ts'
 import { useChatThread } from '../useChatThread.ts'
 import { useJumpTo } from '../useJumpTo.ts'
 import { botTabHref, taskHref } from '../bot-tabs.ts'
-import { CLONE_CONTINUE_NOTE, CLONE_ENDED_NOTE, cloneComposer, cloneName, cloneSpeaker } from '../clones.ts'
+import { CLONE_CONTINUE_NOTE, CLONE_ENDED_NOTE, CLONE_UNSEEN_NOTE, cloneUnseen, cloneComposer, cloneName, cloneSpeaker } from '../clones.ts'
 import { cloneComputer, computerHref } from '../computer-page.ts'
 import { computerLabel } from '../../lib/jobs/run-record.ts'
 import { cloneTitle } from '../../lib/jobs/instance-title.ts'
@@ -55,6 +55,10 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
     text: async (text, replyTo) => { await api.sayToInstance(bot, id, text, replyTo); t.refresh(); return { id: '' } },
     files: async (files, caption, replyTo) => { const r = await api.sendFilesToInstance(bot, id, files, caption, replyTo); t.refresh(); return { id: r.id } },
   }
+  const wake = async () => {
+    setBusy(true); setError(null)
+    try { await api.wakeInstance(id); q.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
   const end = async () => {
     setBusy(true); setError(null)
     try { await api.endInstance(id); setEnding(false); navigate(botTabHref(bot, 'chat')) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
@@ -87,6 +91,12 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
             <p className="m-0 mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="clone-stale">
               {stale}
               <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void restart()} data-testid="clone-restart">{busy ? '…' : 'Restart'}</Button>
+            </p>
+          )}
+          {clone && owner && !clone.on && cloneUnseen(clone, q.data?.now ?? Date.now()) && (
+            <p className="m-0 mt-0.5 flex flex-wrap items-center gap-2 text-xs text-warn" data-testid="clone-unseen">
+              {CLONE_UNSEEN_NOTE}
+              <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void wake()} data-testid="clone-wake">{busy ? '…' : 'Wake'}</Button>
             </p>
           )}
           {clone?.planLimit && owner && !clone.on && (

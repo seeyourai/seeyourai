@@ -32,6 +32,9 @@ const spanWords = (ms: number): string => {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`
 }
 
+/** The quiet line for a message to an idle clone on a worker, which cannot be woken from here. */
+export const REMOTE_NEXT_TURN = 'will see this at its next turn'
+
 /** The line under the thread, or null for none. An ended clone has none here: the page already shows its ended note. */
 export function cloneLiveLine(o: { clone: LiveClone; lines: readonly LiveLine[]; now: number; computer?: LiveComputer | null }): string | null {
   const { clone, lines, now, computer } = o
@@ -47,6 +50,8 @@ export function cloneLiveLine(o: { clone: LiveClone; lines: readonly LiveLine[];
   const unanswered = times.filter(l => l.dir === 'in' && (lastOut === null || l.at > lastOut))
   const since = unanswered.length ? Math.min(...unanswered.map(l => l.at)) : null
   if (clone.waitingForAnswer) return 'waiting for an answer in its terminal'
+  // A clone on a worker has no terminal to wake from here: an idle one reads a new message only when its next turn starts.
+  if (clone.on && since !== null && clone.working === false) return REMOTE_NEXT_TURN
   // A clone on a worker counts as working for a while after its newest event. When that event was its reply (nothing came after it, and no
   // message waits), it has answered: do not keep saying it works.
   const answered = !!clone.on && since === null && lastOut !== null && typeof clone.lastActivityAt === 'number' && clone.lastActivityAt - lastOut <= REPLY_SETTLE_MS

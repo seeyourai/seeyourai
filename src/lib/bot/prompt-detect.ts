@@ -159,14 +159,30 @@ const AGENT = /^ {1,4}[⏺◯●○] /
 /** Below a live box is Claude Code's footer; below one it left behind, the harness's log. */
 const LOG_LINE = /^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] /
 
-/** Only a parameter of its own: the 2 in `38;2;r;g;b` or `38;5;2` is part of a colour. */
-function isDim(sgr: string): boolean {
-  const p = sgr.slice(2, -1).split(';')
+/** A grey foreground: SGR 90, 38;5;N for N = 8 or 240-255, or 38;2;r;g;b with r = g = b between 80 and 200. */
+const isGrey = (code: number, rest: number[]): boolean =>
+  code === 90 || (code === 38 && rest[0] === 5 && (rest[1] === 8 || (rest[1]! >= 240 && rest[1]! <= 255))) ||
+  (code === 38 && rest[0] === 2 && rest[1] === rest[2] && rest[2] === rest[3] && rest[1]! >= 80 && rest[1]! <= 200)
+
+/** Read one SGR escape into the style a run is drawn in. Only a parameter of its own counts: the 2 in `38;2;r;g;b` (or 48, or 58 for an underline) is part of a colour. */
+function applySgr(sgr: string, st: { dim: boolean; grey: boolean; inverse: boolean }): { dim: boolean; grey: boolean; inverse: boolean } {
+  let { dim, grey, inverse } = st
+  const p = sgr.slice(2, -1).split(/[;:]/).map(x => (x === '' ? 0 : Number(x)))
   for (let i = 0; i < p.length; i++) {
-    if (/^[345]8$/.test(p[i]!)) i += p[i + 1] === '2' ? 4 : p[i + 1] === '5' ? 2 : 0
-    else if (Number(p[i]) === 2) return true
+    const c = p[i]!
+    if (c === 38 || c === 48 || c === 58) {
+      const n = p[i + 1] === 2 ? 4 : p[i + 1] === 5 ? 2 : 0
+      if (c === 38) grey = isGrey(c, p.slice(i + 1, i + 1 + n))
+      i += n
+    } else if (c === 0) { dim = false; grey = false; inverse = false }
+    else if (c === 2) dim = true
+    else if (c === 22) dim = false
+    else if (c === 7) inverse = true
+    else if (c === 27) inverse = false
+    else if (c === 39 || (c >= 30 && c <= 37) || (c >= 91 && c <= 97)) grey = false
+    else if (c === 90) grey = true
   }
-  return false
+  return { dim, grey, inverse }
 }
 
 export interface InputBox {
@@ -210,16 +226,27 @@ export function inputBox(paneWithEscapes: string): InputBox {
   if (/↑ \d+ more/.test(plain[top]!)) return draft(true)
   if (!/^[❯!]/.test(first)) return absent
   if (bottom - top > 2 || first[0] === '!') return draft(false)
-  // The cursor sits on a placeholder's first letter, so only that one is not dim.
-  const text = raw[top + 1]!.slice(raw[top + 1]!.indexOf('❯') + 1)
+  // The cursor sits on a placeholder's first letter (drawn inverse). A placeholder or a prompt suggestion is
+  // drawn dim or in a grey foreground; text someone typed is in the normal colour.
+  const line = raw[top + 1]!
+  const text = line.slice(line.indexOf('❯') + 1)
   let dim = false
-  let solid = ''
+  let grey = false
+  let inverse = false
+  let faint = 0
+  let cursor = 0
+  let solid = 0
   for (const [, sgr, run] of text.matchAll(/(\x1b\[[0-9;:]*m)?([^\x1b]*)/g)) {
-    if (sgr && isDim(sgr)) dim = true
-    else solid += run
+    if (sgr) ({ dim, grey, inverse } = applySgr(sgr, { dim, grey, inverse }))
+    for (const ch of run!) {
+      if (!ch.trim()) continue
+      if (inverse) cursor++
+      else if (dim || grey) faint++
+      else solid++
+    }
   }
-  solid = solid.trim()
-  return solid === '' || (dim && solid.length === 1) ? { state: 'ready', text: '', scrolled: false } : draft(false)
+  // Only one cell is the cursor, and it sits on a placeholder: a lone inverse letter is someone's text.
+  return solid === 0 && cursor <= 1 && (cursor === 0 || faint > 0) ? { state: 'ready', text: '', scrolled: false } : draft(false)
 }
 
 /**

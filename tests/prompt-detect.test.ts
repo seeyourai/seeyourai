@@ -102,6 +102,14 @@ describe('inputBoxState', () => {
     ['idle', frame('\x1b[39m❯\u00a0\x1b[7m \x1b[0m')],
     ['busy', frame('\x1b[39m❯\u00a0\x1b[7m \x1b[0m', '  ⏸ manual mode on · esc to interrupt')],
     ['a dim placeholder under the cursor', frame('\x1b[38;5;246m❯\u00a0\x1b[7m\x1b[39mP\x1b[0;2mress up to edit queued messages\x1b[0m')],
+    ['a dim placeholder', frame('\x1b[39m❯\u00a0\x1b[2mAsk anything\x1b[0m')],
+    ['a grey 256-colour prompt suggestion', frame('\x1b[39m❯\u00a0\x1b[38;5;246mjust get it merged, follow-ups later\x1b[0m')],
+    // Claude Code 2.1.348's real prompt suggestion line (dim, no cursor cell), under its real footer.
+    ['a real prompt suggestion (Claude Code 2.1.348)', frame('\x1b[39m❯\u00a0\x1b[2mlist three vegetables, one per line\x1b[0m', '\x1b[39m  \x1b[38;5;220m⏵⏵ auto mode on\x1b[38;5;248m (shift+tab to cycle)\x1b[39m')],
+    ['a grey 256-colour 8', frame('❯\u00a0\x1b[38;5;8mjust get it merged\x1b[0m')],
+    ['a grey SGR 90 suggestion', frame('❯\u00a0\x1b[90mjust get it merged\x1b[0m')],
+    ['a grey true-colour prompt suggestion', frame('❯\u00a0\x1b[38;2;136;136;136mjust get it merged, follow-ups later\x1b[0m')],
+    ['an inverse cursor letter and a grey rest', frame('❯\u00a0\x1b[7mj\x1b[0;38;5;246must get it merged\x1b[0m')],
     ['a narrow pane', [`${'─'.repeat(40)}`, '❯\u00a0', `${'─'.repeat(40)}`, '  ⏸ manual mode on · ? for shortcuts …'].join('\n')],
     ['a session name in the top rule', [`${'─'.repeat(40)} pip ──`, '❯\u00a0', '─'.repeat(45), '  ? for shortcuts'].join('\n')],
   ])('ready: %s', (_n, pane) => expect(inputBoxState(pane)).toBe('ready'))
@@ -111,6 +119,13 @@ describe('inputBoxState', () => {
     ['a typed letter in a true colour with a 2 in it', frame('❯\u00a0\x1b[38;2;100;100;2my\x1b[0m')],
     ['one typed letter', frame('\x1b[39m❯\u00a0y\x1b[7m \x1b[0m')],
     ['several lines', frame('❯\u00a0one\n  two')],
+    ['several grey lines', frame('❯\u00a0\x1b[90mone\x1b[0m\n  \x1b[90mtwo\x1b[0m')],
+    ['typed text in the normal colour', frame('❯\u00a0\x1b[39mjust get it merged\x1b[7m \x1b[0m')],
+    // A real typed line's colours (Claude Code 2.1.348): a grey ❯ on a grey background, the text itself in 231.
+    ['a real typed draft (Claude Code 2.1.348)', frame('\x1b[38;5;248m\x1b[48;5;236m❯ \x1b[38;5;231mlist three fruits, one per line\x1b[39m')],
+    ['a typed word after an underline colour with a 2 in it', frame('❯\u00a0\x1b[58;5;2mhello\x1b[0m')],
+    ['typed text in a bright colour', frame('❯\u00a0\x1b[38;2;230;230;230mhello\x1b[0m')],
+    ['one typed letter under the cursor', frame('❯\u00a0\x1b[7my\x1b[0m')],
     ['a slash command and its menu', frame('❯\u00a0/cl', undefined, '  ❯ /clear     Start a new session')],
     ['a draft taller than the box', ['⏺ ok', `─── \x1b[2m↑ 1 more\x1b[0m ${'─'.repeat(68)}`, '  xxxx', '  xxxx', '  </channel>\x1b[7m \x1b[0m', rule, '  ⏸ manual mode on'].join('\n')],
     ['shell mode', frame('!\u00a0\x1b[7m\x1b[39m \x1b[0m', '  ! for shell mode')],
