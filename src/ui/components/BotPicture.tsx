@@ -27,8 +27,8 @@ export type PictureStatus = 'online' | 'working' | 'needs' | 'starting' | 'off'
 export const PICTURE_STATUS: Record<BotStatusKind, PictureStatus> = { online: 'online', needs: 'needs', starting: 'starting', stopped: 'off', offline: 'off', sleeping: 'off', limited: 'needs', disabled: 'off' }
 
 const BOX: Record<PictureSize, string> = { xs: 'size-5', sm: 'size-7', md: 'size-10', lg: 'size-16' }
-const TEXT: Record<PictureSize, string> = { xs: 'text-[9px]', sm: 'text-[12px]', md: 'text-[16px]', lg: 'text-[26px]' }
-const EMOJI: Record<PictureSize, string> = { xs: 'text-[11px]', sm: 'text-[15px]', md: 'text-[22px]', lg: 'text-[34px]' }
+const TEXT: Record<PictureSize, string> = { xs: 'text-xs', sm: 'text-xs', md: 'text-[16px]', lg: 'text-[26px]' }
+const EMOJI: Record<PictureSize, string> = { xs: 'text-xs', sm: 'text-[15px]', md: 'text-[22px]', lg: 'text-[34px]' }
 /** The corner mark's size; shadcn's Avatar sizes its badge by its own three sizes, so the default one is overridden here. */
 const BADGE: Record<PictureSize, string> = {
   xs: 'group-data-[size=default]/avatar:size-2',
@@ -45,6 +45,9 @@ const DOT: Record<PictureStatus, string> = {
   starting: 'bg-warn',
   off: 'bg-(--off)',
 }
+
+/** Under ~24px (xs) two letters spill out of the circle: show the first only. */
+export const lettersFor = (text: string, size: PictureSize): string => (size === 'xs' ? (Array.from(text)[0] ?? '') : text)
 
 /** What the picture is made of, without the chrome: the face of the avatar. */
 export function PictureFace({ look, size, bot, imageSrc }: { look: PictureLook; size: PictureSize; bot: string; imageSrc?: string }) {
@@ -64,7 +67,7 @@ export function PictureFace({ look, size, bot, imageSrc }: { look: PictureLook; 
   }
   if (look.kind === 'image') {
     const color = pictureColorOf(bot)
-    const letters = <AvatarFallback className={cn('bg-(--pic-bg) font-bold leading-none tracking-tight text-[#111111]', TEXT[size])} style={{ '--pic-bg': pictureBg(color) } as CSSProperties}>{initialsOfName(bot)}</AvatarFallback>
+    const letters = <AvatarFallback className={cn('bg-(--pic-bg) font-bold leading-none tracking-tight text-[#111111]', TEXT[size])} style={{ '--pic-bg': pictureBg(color) } as CSSProperties}>{lettersFor(initialsOfName(bot), size)}</AvatarFallback>
     const src = imageSrc || look.src
     if (!src) return letters
     return <><AvatarImage src={src} alt="" data-picture-image="" />{letters}</>
@@ -72,7 +75,7 @@ export function PictureFace({ look, size, bot, imageSrc }: { look: PictureLook; 
   const style = { background: look.bg, color: PICTURE_INK } as CSSProperties
   return look.kind === 'emoji'
     ? <AvatarFallback className={cn('leading-none', EMOJI[size])} style={style}>{look.emoji}</AvatarFallback>
-    : <AvatarFallback className={cn('font-bold leading-none tracking-tight', TEXT[size])} style={style}>{look.text}</AvatarFallback>
+    : <AvatarFallback className={cn('font-bold leading-none tracking-tight', TEXT[size])} style={style}>{lettersFor(look.text, size)}</AvatarFallback>
 }
 
 /**

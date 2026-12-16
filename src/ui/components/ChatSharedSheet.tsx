@@ -191,7 +191,7 @@ export function ChatSharedSheet({
                             </div>
                             <div className="truncate text-xs text-primary">{l.href}</div>
                             {l.snippet && <div className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{l.snippet}</div>}
-                            {dateText && <div className="mt-0.5 text-[11px] text-faint">{dateText}</div>}
+                            {dateText && <div className="mt-0.5 text-xs text-faint">{dateText}</div>}
                           </a>
                           <Button type="button" variant="ghost" size="sm"
                             className="mt-0.5 h-8 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"

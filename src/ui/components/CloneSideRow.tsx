@@ -4,7 +4,6 @@
 import { useState } from 'react'
 import { ChevronDownIcon } from 'lucide-react'
 import { sideLabel, sidePreview, type CloneSide } from '../../lib/jobs/clone-chat.ts'
-import { BotPicture } from './BotPicture.tsx'
 
 export function CloneSideRow({ original, side, ask, text, time, clone }: { original: string; side: CloneSide; ask?: boolean; text: string; time?: string; /** The clone's own name, shown on its notes. */ clone?: string }) {
   // A clone's own note is its status update to the owner (its instructions tell it to post them): shown whole, quieter than a bubble.
@@ -13,10 +12,9 @@ export function CloneSideRow({ original, side, ask, text, time, clone }: { origi
   const voice = from ? 'original' : 'clone' // who is speaking; the look is the same neutral row for all
   const long = sidePreview(text) !== text.replace(/\s+/g, ' ').trim() || text.includes('\n')
   return (
-    <div className={`flex w-full ${from ? 'justify-start' : 'justify-end'}`} role="note" data-testid="clone-side-row" data-side={side} data-voice={voice}>
-      <div className={`clone-side min-w-0 max-w-[92%] rounded-md border border-dashed px-2.5 py-1.5 text-xs text-muted-foreground`}>
+    <div className="flex w-full justify-start pl-9" role="note" data-testid="clone-side-row" data-side={side} data-voice={voice}>
+      <div className={`clone-side min-w-0 max-w-full rounded-md border border-dashed px-2.5 py-1.5 text-xs text-muted-foreground`}>
         <button type="button" className="flex w-full min-h-8 appearance-none items-center gap-1.5 border-0 bg-transparent p-0 text-left font-[inherit] text-xs text-muted-foreground" aria-expanded={open} onClick={() => setOpen(o => !o)} data-testid="clone-side-toggle">
-          {from && <BotPicture bot={original} size="sm" className="size-4 shrink-0" />}
           <span className="shrink-0 font-medium text-foreground/80">{side === 'note' && clone ? `${clone} · update ↗` : sideLabel(side, original, ask)}</span>
           {!open && <span className="min-w-0 flex-1 truncate">{sidePreview(text)}</span>}
           {open && <span className="min-w-0 flex-1" />}

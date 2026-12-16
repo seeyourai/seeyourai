@@ -122,8 +122,9 @@ describe('the rows, drawn', () => {
 
   test("every row carries the bot's picture, so who is who can be told at a glance", () => {
     expect(html.match(/data-testid="bot-picture"/g)?.length).toBeGreaterThanOrEqual(EVENTS.length)
-    // Nothing chosen: its first two letters, on a colour from its name.
-    expect(html).toContain('>HE<')
+    // Nothing chosen: a row picture is tiny, so one letter, on a colour from its name.
+    expect(html).toContain('data-pic-size="xs"')
+    expect(html).toMatch(/>H<\/span>/)
   })
 
   test('a failure is marked, says its error, and links to the bot', () => {
