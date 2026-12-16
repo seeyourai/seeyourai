@@ -73,6 +73,7 @@ import { agentInboxOf, dropForAgent, pushToAgent } from '../agent-inbox.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
 import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writeWebStore } from '../../src/lib/bot/history.ts'
 import { appendThreadChunk, threadsLockPath } from '../../src/lib/channels/thread-roll.ts'
+import { markThreadWriter } from '../../src/lib/channels/thread-writers.ts'
 import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from './permissions.ts'
 import { PERMISSIONS_FILE } from '../../src/lib/channels/permission-log.ts'
 import { RECEIPTS_FILE, receiptIdsOf, receiptLine, sinceLine, type ReceiptStage } from '../../src/lib/channels/chat-receipts.ts'
@@ -196,6 +197,8 @@ const threadFile = (tid: string) => join(THREADS_DIR, `${sanitizeId(tid)}.jsonl`
 // Every writer of a thread holds the threads lock; the first append of a month may roll the live file
 // into its archive first (src/lib/channels/thread-roll.ts, ROLL_THREADS / SEEYOURAI_ROLL_THREADS).
 const THREADS_LOCK = threadsLockPath(CHAT_DIR)
+// This process takes that lock and reads archives: say so, or no thread of this home rolls while it runs (src/lib/channels/thread-writers.ts).
+markThreadWriter(HOME_DIR, 'web-channel')
 const rollLog = (s: string) => process.stderr.write(`web channel: ${s}\n`)
 async function keepLine(file: string, rec: object): Promise<void> {
   if (!HISTORY) {

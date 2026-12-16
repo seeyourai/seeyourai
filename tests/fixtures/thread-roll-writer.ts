@@ -13,9 +13,10 @@ const [home, bot, thread, writer, count, switchAt, nowBefore, nowAfter, crashAt]
 // Ready: wait for the word to start (a line on stdin), so two writers begin at the same moment.
 process.stdout.write('ready\n')
 for await (const _ of Bun.stdin.stream()) break
+const noGate = () => null // no check for older thread writers here (thread-writers.test.ts has its own)
 const step = crashAt ? (s: RollStep) => { if (s === crashAt) process.exit(9) } : undefined
 for (let n = 0; n < Number(count); n++) {
   const ts = n < Number(switchAt) ? nowBefore : nowAfter
-  await appendThreadLine(home, bot, thread, { direction: 'in', text: `${writer} line ${n}`, ts, id: `${writer}-${n}`, writer, n }, { enabled: true, now: () => new Date(ts), step, log: () => {} })
+  await appendThreadLine(home, bot, thread, { direction: 'in', text: `${writer} line ${n}`, ts, id: `${writer}-${n}`, writer, n }, { enabled: true, gate: noGate, now: () => new Date(ts), step, log: () => {} })
 }
 process.stdout.write('done\n')

@@ -29,6 +29,8 @@ const FIRST_NEW = '2031-02-01T00:00:01.000Z'
 const NEXT = '2031-03-01T00:00:01.000Z'
 const at = (iso: string) => () => new Date(iso)
 const quiet = () => {}
+// No check for older thread writers (lib/channels/thread-writers.ts): its own tests are in thread-writers.test.ts.
+const noGate = () => null
 
 function newHome(): string {
   const home = mkdtempSync(join(tmpdir(), 'thread-roll-'))
@@ -62,12 +64,12 @@ describe('the roll', () => {
     const before = (await listThreads(home, BOT)).find(t => t.id === 'main')!
 
     // Still January: no roll.
-    await appendThreadLine(home, BOT, 'main', line('jan-last', LAST_OLD), { enabled: true, now: at(LAST_OLD), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('jan-last', LAST_OLD), { enabled: true, gate: noGate, now: at(LAST_OLD), log: quiet })
     expect(existsSync(join(home, 'channels', BOT, 'web', 'threads', 'main.archive'))).toBe(false)
     const jan = readFileSync(live, 'utf8')
     expect(jan).toBe(text + JSON.stringify(line('jan-last', LAST_OLD)) + '\n')
 
-    await appendThreadLine(home, BOT, 'main', line('feb-first', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-first', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     const archive = join(home, 'channels', BOT, 'web', 'threads', 'main.archive', `${OLD}.jsonl`)
     expect(archiveFilesSync(live)).toEqual([archive])
     expect(statSync(archive).ino).toBe(ino) // renamed, never copied
@@ -90,7 +92,7 @@ describe('the roll', () => {
     expect(after).toEqual({ id: 'main', title: before.title, lastTs: FIRST_NEW, count: before.count + 2 })
 
     // Later appends of the same month do not roll again.
-    await appendThreadLine(home, BOT, 'main', line('feb-second', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-second', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     expect(archiveFilesSync(live)).toHaveLength(1)
     expect(parsed(live).map(l => l.id)).toEqual(['feb-first', 'feb-second'])
   })
@@ -102,7 +104,7 @@ describe('the roll', () => {
     for (let m = 1; m <= 12; m++) for (let d = 1; d <= 20; d++) lines.push(JSON.stringify({ direction: 'in', text: `x${m}-${d}`, ts: `2030-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}T00:00:00.000Z`, id: `l${m}-${d}` }))
     const text = lines.join('\n') + '\n'
     writeFileSync(live, text)
-    await appendThreadLine(home, BOT, 'legacy', line('now', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'legacy', line('now', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     const archives = archiveFilesSync(live)
     expect(archives.map(a => a.split('/').at(-1))).toEqual(['2030-12.jsonl'])
     expect(readFileSync(archives[0]!, 'utf8')).toBe(text)
@@ -128,12 +130,12 @@ describe('the roll', () => {
     let t = 0
     const write = (id: string) => () => writeFileSync(live, JSON.stringify(line(id, FIRST_NEW)) + '\n', { flag: 'a' })
     const busy = await appendThreadChunk(live, write('a'), {
-      lockPath: threadsLockPath(chatDir(home, BOT)), enabled: true, now: at(FIRST_NEW), log: s => logs.push(s),
+      lockPath: threadsLockPath(chatDir(home, BOT)), enabled: true, gate: noGate, now: at(FIRST_NEW), log: s => logs.push(s),
       tryLock: () => null, waitMs: 100, clock: () => (t += 60), sleep: async () => {},
     })
     expect(busy.archive).toBeUndefined()
     const broken = await appendThreadChunk(live, write('b'), {
-      lockPath: threadsLockPath(chatDir(home, BOT)), enabled: true, now: at(FIRST_NEW), log: s => logs.push(s),
+      lockPath: threadsLockPath(chatDir(home, BOT)), enabled: true, gate: noGate, now: at(FIRST_NEW), log: s => logs.push(s),
       tryLock: () => { throw new Error('read-only') },
     })
     expect(broken.archive).toBeUndefined()
@@ -161,10 +163,10 @@ describe('the roll', () => {
       const before = readFileSync(live, 'utf8')
       // "Written this month": the injected month is the file's real mtime month.
       const now = why === 'written this month' ? () => new Date() : at(FIRST_NEW)
-      expect(rollIfDue(live, { enabled: true, now })).toEqual({ why })
+      expect(rollIfDue(live, { enabled: true, gate: noGate, now })).toEqual({ why })
       expect(readFileSync(live, 'utf8')).toBe(before)
     }
-    expect(rollIfDue(join(newHome(), 'none.jsonl'), { enabled: true, now: at(FIRST_NEW) })).toEqual({ why: 'no live file' })
+    expect(rollIfDue(join(newHome(), 'none.jsonl'), { enabled: true, gate: noGate, now: at(FIRST_NEW) })).toEqual({ why: 'no live file' })
   })
 })
 
@@ -277,7 +279,7 @@ describe('a crash between each pair of steps', () => {
 
       // The next append (another writer, same month): the kernel let go of the dead writer's lock.
       const logs: string[] = []
-      await appendThreadLine(home, BOT, 'main', line('next', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: s => logs.push(s) })
+      await appendThreadLine(home, BOT, 'main', line('next', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: s => logs.push(s) })
       expect(logs.filter(l => l.includes('lock'))).toEqual([])
       w.drain()
       const archives = archiveFilesSync(live)
@@ -293,7 +295,7 @@ describe('a crash between each pair of steps', () => {
       expect((await listThreads(home, BOT)).find(t => t.id === 'main')!.count).toBe(ids.length)
 
       // The next month's roll writes any meta a crash left out, and clears a half-written one.
-      await appendThreadLine(home, BOT, 'main', line('march', NEXT), { enabled: true, now: at(NEXT), log: quiet })
+      await appendThreadLine(home, BOT, 'main', line('march', NEXT), { enabled: true, gate: noGate, now: at(NEXT), log: quiet })
       const arch = join(dir, 'main.archive')
       expect(readdirSync(arch).sort()).toEqual([`${OLD}.jsonl`, `${OLD}.meta.json`, '2031-02.jsonl', '2031-02.meta.json'])
       for (const a of archiveFilesSync(live)) expect(readSegmentMeta(a)).toEqual(computeSegmentMeta(a))
@@ -307,7 +309,7 @@ describe('a crash between each pair of steps', () => {
 /** A thread of 300 January messages, rolled by one February line. */
 async function rolled(home: string, thread = 'main'): Promise<string> {
   const { live } = seed(home, thread, 300)
-  await appendThreadLine(home, BOT, thread, line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+  await appendThreadLine(home, BOT, thread, line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
   expect(archiveFilesSync(live)).toHaveLength(1)
   return live
 }
@@ -321,7 +323,7 @@ describe('readers across a roll', () => {
     const p2 = await readThreadPage(home, BOT, 'main', { cursor: p1.cursor, limit: 50, reader })
     const p3 = await readThreadPage(home, BOT, 'main', { cursor: p2.cursor, limit: 50, reader })
     const since = await readThreadSince(home, BOT, 'main', oldId(250), 2, reader)
-    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     expect(archiveFilesSync(threadPath(home, BOT, 'main'))).toHaveLength(1)
     for (const r of [reader, new ThreadReader()]) { // one that had the old file's overlay cached, and a fresh one
       const again2 = await readThreadPage(home, BOT, 'main', { cursor: p1.cursor, limit: 50, reader: r })
@@ -369,7 +371,7 @@ describe('readers across a roll', () => {
     const home = newHome()
     const live = await rolled(home)
     await appendReaction(home, BOT, 'main', { target: oldId(0), emoji: '👍', by: 'human' })
-    await appendThreadLine(home, BOT, 'main', line('feb-2', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-2', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     // What an older release does: fold the live file alone (a reaction to a message it cannot see is dropped).
     const records = readFileSync(live, 'utf8').split('\n').filter(l => l.trim()).map(l => JSON.parse(l))
     expect(foldThread<ChatMessage>(records).map(m => m.id)).toEqual(['feb-1', 'feb-2'])
@@ -387,7 +389,7 @@ describe('readers across a roll', () => {
     const reader = new ThreadReader()
     reader.useIndex(index)
     expect(await reader.has(live, oldId(7))).toBe(true)
-    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     const archive = archiveFilesSync(live)[0]!
     // Before the index has caught up: the answers come from the files (no false "not there").
     const fresh = new ThreadReader()
@@ -437,7 +439,7 @@ describe('history in the repo (HISTORY_TO_REPO=on)', () => {
     await git(botDir, 'commit', '-q', '-m', 'January')
     const oldBlob = await git(botDir, 'rev-parse', 'HEAD:history/web/main.jsonl')
 
-    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     expect(existsSync(join(botDir, '.git', 'seeyourai-sync.lock'))).toBe(false) // let go
     await git(botDir, 'add', '-A')
     // The archive is the very blob git already has: the commit stores only the small live file and the meta.
@@ -461,10 +463,10 @@ describe('a reader that stats the live file just before it rolls', () => {
     const dir = join(home, 'channels', BOT, 'web', 'threads')
     const w = watcher(dir, 'main.jsonl')
     w.drain()
-    await appendThreadLine(home, BOT, 'main', line('jan-x', LAST_OLD), { enabled: true, now: at(LAST_OLD), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('jan-x', LAST_OLD), { enabled: true, gate: noGate, now: at(LAST_OLD), log: quiet })
     const stale = realIo.stat(live)! // what a stat a moment before the roll saw
-    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW, { text: 'a longer first line of the new month '.repeat(8) }), { enabled: true, now: at(FIRST_NEW), log: quiet })
-    await appendThreadLine(home, BOT, 'main', line('feb-2', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW, { text: 'a longer first line of the new month '.repeat(8) }), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-2', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     expect(archiveFilesSync(live)).toHaveLength(1)
     // The stats of the live path up to the reads (the cursor's, and the read's own two) answer what it was
     // before the roll; every read is of the file on disk now; the stat after the reads is true again.
@@ -493,7 +495,7 @@ describe('a backup taken while a thread rolls', () => {
       beforeCopy: async rel => {
         if (rel.endsWith('threads/main.jsonl') && !rolledNow) {
           rolledNow = true
-          await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+          await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
         }
       },
     })
@@ -514,7 +516,7 @@ describe('a backup taken while a thread rolls', () => {
       beforeCopy: async rel => {
         if (rel.endsWith('threads/zeta.jsonl') && !rolledNow) {
           rolledNow = true
-          await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+          await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
         }
       },
     })
@@ -584,9 +586,9 @@ describe('the inbound watcher finds its place in any archive', () => {
     seed(home, 'main', 10)
     const w = watcher(dirOf(home), 'main.jsonl')
     w.drain()
-    await appendThreadLine(home, BOT, 'main', line('jan-x', LAST_OLD), { enabled: true, now: at(LAST_OLD), log: quiet })
-    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
-    await appendThreadLine(home, BOT, 'main', line('mar-1', NEXT), { enabled: true, now: at(NEXT), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('jan-x', LAST_OLD), { enabled: true, gate: noGate, now: at(LAST_OLD), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('mar-1', NEXT), { enabled: true, gate: noGate, now: at(NEXT), log: quiet })
     expect(archiveFilesSync(threadPath(home, BOT, 'main'))).toHaveLength(2)
     w.drain()
     w.drain()
@@ -596,7 +598,7 @@ describe('the inbound watcher finds its place in any archive', () => {
   test('a thread the watcher has no cursor for (its state was lost), rolled once: after the agent\'s own last message, not from the oldest archive', async () => {
     const home = newHome()
     seed(home, 'main', 10) // the agent's last message is the last line of January
-    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     const w = watcher(dirOf(home), 'main.jsonl')
     w.drain()
     expect(w.delivered).toEqual(['feb-1'])
@@ -612,7 +614,7 @@ describe('the inbound watcher finds its place in any archive', () => {
   test('an old line-count state, then a roll: the count runs across the archive and the live file', async () => {
     const home = newHome()
     seed(home, 'main', 10)
-    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     const w = watcher(dirOf(home), 'main.jsonl')
     w.state.processed.main = 6 // an older binary read six lines, before cursors
     w.drain()
@@ -624,8 +626,8 @@ describe('the inbound watcher finds its place in any archive', () => {
     const { live } = seed(home, 'main', 10)
     const w = watcher(dirOf(home), 'main.jsonl')
     w.drain()
-    await appendThreadLine(home, BOT, 'main', line('jan-x', LAST_OLD), { enabled: true, now: at(LAST_OLD), log: quiet })
-    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('jan-x', LAST_OLD), { enabled: true, gate: noGate, now: at(LAST_OLD), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     const archive = archiveFilesSync(live)[0]!
     const bytes = readFileSync(archive)
     const ino = statSync(archive).ino
@@ -644,7 +646,7 @@ describe('the inbound watcher finds its place in any archive', () => {
     seed(home, 'i-0123abcd', 2)
     const w = watcher(dirOf(home), 'main.jsonl')
     w.drain()
-    await appendThreadLine(home, BOT, 'main', line('jan-x', LAST_OLD), { enabled: true, now: at(LAST_OLD), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('jan-x', LAST_OLD), { enabled: true, gate: noGate, now: at(LAST_OLD), log: quiet })
     mkdirSync(join(dirOf(home), 'main.archive'))
     renameSync(live, join(dirOf(home), 'main.archive', `${OLD}.jsonl`))
     expect(watchedThreadFiles(dirOf(home))).toEqual(['main.jsonl'])
@@ -663,7 +665,7 @@ describe('a reader that lists the archives just before the thread rolls', () => 
         try { return await nodeTranscriptFs.list!(dir) } finally {
           if (armed) {
             armed = false
-            await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+            await appendThreadLine(home, BOT, 'main', line('feb-1', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
           }
         }
       },
@@ -710,7 +712,7 @@ describe('a roll never replaces an archive', () => {
     writeFileSync(join(arch, `${OLD}.jsonl`), 'the month that must stay\n')
     chmodSync(arch, 0o300) // writable, not listable
     try {
-      const r = rollIfDue(live, { enabled: true, now: at(FIRST_NEW) })
+      const r = rollIfDue(live, { enabled: true, gate: noGate, now: at(FIRST_NEW) })
       expect(r.archive).toBeUndefined()
       expect(r.why).toContain('could not be listed')
     } finally { chmodSync(arch, 0o700) }
@@ -723,7 +725,7 @@ describe('a roll never replaces an archive', () => {
     const live = threadPath(home, BOT, 'main')
     writeFileSync(live, `${JSON.stringify(line('a', LAST_OLD))}\n`)
     const target = join(home, 'channels', BOT, 'web', 'threads', 'main.archive', `${OLD}.jsonl`)
-    const r = rollIfDue(live, { enabled: true, now: at(FIRST_NEW), step: s => { if (s === 'rename') writeFileSync(target, 'already here\n') } })
+    const r = rollIfDue(live, { enabled: true, gate: noGate, now: at(FIRST_NEW), step: s => { if (s === 'rename') writeFileSync(target, 'already here\n') } })
     expect(r.archive).toBeUndefined()
     expect(readFileSync(target, 'utf8')).toBe('already here\n')
     expect(parsed(live).map(l => l.id)).toEqual(['a'])
@@ -738,16 +740,16 @@ describe('a month whose first append did not roll', () => {
     let t = 0
     // The month's first append: the lock was not to be had, so no roll.
     await appendThreadChunk(live, () => writeFileSync(live, `${JSON.stringify(line('feb-a', FIRST_NEW))}\n`, { flag: 'a' }), {
-      lockPath, enabled: true, now: at(FIRST_NEW), log: quiet, tryLock: () => null, waitMs: 100, clock: () => (t += 60), sleep: async () => {},
+      lockPath, enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet, tryLock: () => null, waitMs: 100, clock: () => (t += 60), sleep: async () => {},
     })
     expect(archiveFilesSync(live)).toEqual([])
-    await appendThreadLine(home, BOT, 'main', line('feb-b', FIRST_NEW), { enabled: true, now: at(FIRST_NEW), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('feb-b', FIRST_NEW), { enabled: true, gate: noGate, now: at(FIRST_NEW), log: quiet })
     const archives = archiveFilesSync(live)
     expect(archives.map(a => a.split('/').at(-1))).toEqual([`${OLD}.jsonl`])
     expect(readFileSync(archives[0]!, 'utf8')).toBe(text + JSON.stringify(line('feb-a', FIRST_NEW)) + '\n')
     expect(parsed(live).map(l => l.id)).toEqual(['feb-b'])
     // March rolls as usual, after it.
-    await appendThreadLine(home, BOT, 'main', line('mar-1', NEXT), { enabled: true, now: at(NEXT), log: quiet })
+    await appendThreadLine(home, BOT, 'main', line('mar-1', NEXT), { enabled: true, gate: noGate, now: at(NEXT), log: quiet })
     expect(archiveFilesSync(live).map(a => a.split('/').at(-1))).toEqual([`${OLD}.jsonl`, '2031-02.jsonl'])
   })
 
@@ -758,7 +760,7 @@ describe('a month whose first append did not roll', () => {
     const feb = new Date('2031-02-02T00:00:00.000Z')
     utimesSync(live, feb, feb)
     let reads = 0
-    const o = { enabled: true, now: at('2031-02-03T00:00:00.000Z'), read: (p: string, s: number, e: number) => { reads++; return readFileSync(p).subarray(s, e) } }
+    const o = { enabled: true, gate: noGate, now: at('2031-02-03T00:00:00.000Z'), read: (p: string, s: number, e: number) => { reads++; return readFileSync(p).subarray(s, e) } }
     expect(rollIfDue(live, o)).toEqual({ why: 'written this month' })
     const first = reads
     expect(rollIfDue(live, o)).toEqual({ why: 'written this month' })

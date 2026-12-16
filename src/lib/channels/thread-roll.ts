@@ -44,6 +44,7 @@ import { tryMachineLock } from '../system/machine-lock.ts'
 import { archiveDirOf, parseSegmentMeta, segmentMetaPath, type SegmentMeta } from '../core/segments.ts'
 import { foldThread, isMessageLine, type FoldableMessage } from './chat-reactions.ts'
 import { isDeleteLine, isEditLine } from './chat-edits.ts'
+import { lockOwner, rollWaitsFor } from './thread-writers.ts'
 
 /**
  * THE switch for rolling. false: thread files are never rolled (every reader already understands
@@ -55,7 +56,11 @@ import { isDeleteLine, isEditLine } from './chat-edits.ts'
  * running until its agent restarts, appends without the lock: its line can land in the old file just
  * after the roll renamed it, so it is in the archive, behind where the inbound watcher already read.
  * Shipping this file with the switch off for one release, and restarting every agent on it, makes
- * that true; turning it on in the release before that does not.
+ * that true; turning it on in the release before that does not. A due roll also checks it each time
+ * (lib/channels/thread-writers.ts): while a web channel server or dashboard that left no marker is
+ * running (a build older than that file), it waits. An older channel server does worse than append
+ * without the lock: one from before archives were read (before history-at-scale's readers) takes the
+ * new live file for a replaced one and skips the messages already in it.
  */
 export const ROLL_THREADS = false
 
@@ -157,6 +162,12 @@ export interface RollOpts {
   /** Called just before each step. */
   step?: (s: RollStep) => void
   log?: (s: string) => void
+  /**
+   * Why a roll that is due must wait (a running process may write thread files without the threads
+   * lock: lib/channels/thread-writers.ts), or null. Asked only when a roll is due. appendThreadChunk
+   * gives the real check; none = no check (tests of the roll itself).
+   */
+  gate?: () => string | null
 }
 
 /** "2026-11" for a time, in UTC. */
@@ -322,6 +333,8 @@ export function rollIfDue(live: string, o: RollOpts = {}): RollResult {
   const nowMs = (o.now ?? (() => new Date()))().getTime()
   const due = rollDue(live, nowMs, o.read ?? readRange)
   if ('why' in due) return { why: due.why }
+  const wait = o.gate?.() ?? null
+  if (wait) return { why: wait }
   const dir = archiveDirOf(live)
   const archive = join(dir, `${due.month}.jsonl`)
   o.step?.('mkdir')
@@ -502,7 +515,7 @@ export async function appendThreadChunk<T>(live: string, write: () => T, o: Appe
     let metaDue = false
     if (held) {
       // A roll that fails part way leaves one of the states a crash would; the line still goes to the live file.
-      try { r = rollIfDue(live, o) } catch (e) {
+      try { r = rollIfDue(live, { ...o, gate: o.gate ?? (() => { const w = lockOwner(o.lockPath); return rollWaitsFor(w.home, w.bot, { log: o.log }) }) }) } catch (e) {
         o.log?.(`thread roll: ${live} not rolled: ${e instanceof Error ? e.message : String(e)}`)
       }
       // A live file that is not there while archives are: a roll's append never happened; see that the archives have their meta.
