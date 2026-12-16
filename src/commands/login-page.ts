@@ -232,7 +232,7 @@ async function init() {
   // ?confirm=1: this browser is signed in, but too long ago (or too low) for the page it asked for: sign in again here.
   const confirming = new URLSearchParams(location.search).get('confirm') === '1';
   if (state.authenticated && !confirming) { location.href = nextPath(); return; }
-  if (confirming) msg("Confirm it's you: sign in again to carry on.", 'ok');
+  if (confirming && state.authenticated) msg("Confirm it's you: sign in again to carry on.", 'ok');
   // Anyone who can see this page may ask the owner instead, or scan the QR code.
   if (state.configured) {
     $('main').classList.add('wide');

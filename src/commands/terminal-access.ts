@@ -8,6 +8,7 @@
 //     The network is the only lock then, and a switch per device would be no lock at all.
 //   - sign-in required:
 //       someone at this machine itself (the gate's `loopback`): yes, they have tmux anyway;
+//       a localhost session: only while its sign-in is under 5 minutes old, or inside the gate's window at the computer;
 //       a signed-in session: its `terminal` capability (lib/access/capabilities), set on the devices page;
 //       anything else (another host's daemon, the sign-in pages): no.
 //
@@ -51,8 +52,12 @@ export async function terminalPermission(req: Request, ctx: RouteCtx, authDirPat
   const key = await digest(token)
   const s = Object.hasOwn(state.sessions, key) ? state.sessions[key] : undefined
   if (!s || s.expiresAt <= now) return refuse('no-session')
-  // Made at localhost, its cookie reaches every localhost port: the shell needs a sign-in under 5 minutes old.
-  if (!o.held && s.local && !(lastProofAt(s) !== undefined && now - lastProofAt(s)! >= 0 && now - lastProofAt(s)! < FRESH_PROOF_MS)) return refuse('no-session')
+  // Made at localhost, its cookie reaches every localhost port: the shell needs a sign-in under 5 minutes old, or the
+  // owner at the computer itself inside the window (the gate says so for this very session: `localWindow`, which needs
+  // the window key only this dashboard's page holds). Without that, the gate let it in and this said "Sign in first",
+  // and /login, seeing a signed-in browser, sent it straight back: a loop.
+  const inWindow = ctx.localWindow === true && ctx.via === 'session' && ctx.sessionKey === key && s.kind !== 'device'
+  if (!o.held && s.local && !inWindow && !(lastProofAt(s) !== undefined && now - lastProofAt(s)! >= 0 && now - lastProofAt(s)! < FRESH_PROOF_MS)) return refuse('no-session')
   const level = sessionScope(s)
   if (level !== 'full' && level !== 'owner') return refuse('device-off')
   if (!capabilityOn(s, 'terminal')) return refuse('device-off')

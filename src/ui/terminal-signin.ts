@@ -16,9 +16,10 @@ export function terminalReturnPath(pathname: string, search: string): string {
   return `${pathname}?${q.toString()}`
 }
 
-/** What the refusal's main button does: not signed in goes to sign in and back; signed in but not allowed goes to Sign-in & devices. Null for anything else. */
+/** What the refusal's main button does: not signed in (or signed in too long ago) goes to sign in again and back; signed in but not allowed goes to Sign-in & devices. Null for anything else. */
 export function refusalButton(reason: string | undefined, pathname: string, search: string): { label: string; href: string } | null {
-  if (reason === 'no-session') return { label: 'Sign in', href: `/login?next=${encodeURIComponent(terminalReturnPath(pathname, search))}` }
+  // confirm=1: /login otherwise sends a browser that already holds a session (too old, or too low) straight back, unsigned.
+  if (reason === 'no-session') return { label: 'Sign in', href: `/login?confirm=1&next=${encodeURIComponent(terminalReturnPath(pathname, search))}` }
   if (reason === 'device-off') return { label: 'Open Sign-in & devices', href: '/access' }
   return null
 }

@@ -4,7 +4,7 @@ import { initialTerminalMode, refusalButton, terminalReturnPath } from '../src/u
 test('not signed in: the button is Sign in, going to /login and back to this same terminal on the Full terminal tab', () => {
   const b = refusalButton('no-session', '/terminal', '?bot=helperbot')
   expect(b?.label).toBe('Sign in')
-  expect(b?.href).toBe(`/login?next=${encodeURIComponent('/terminal?bot=helperbot&term=full')}`)
+  expect(b?.href).toBe(`/login?confirm=1&next=${encodeURIComponent('/terminal?bot=helperbot&term=full')}`)
   const next = new URL(b!.href, 'http://demo-host').searchParams.get('next')!
   expect(next).toBe('/terminal?bot=helperbot&term=full')
 })
