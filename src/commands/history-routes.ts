@@ -1,4 +1,4 @@
-// An agent's full history (SYA-609), read-only: one timeline across its web chat threads, Telegram,
+// An agent's full history, read-only: one timeline across its web chat threads, Telegram,
 // mail, schedules and its Claude Code work sessions, newest last, a page at a time.
 //
 //   GET /api/bot/<bot>/history?before=<cursor>&limit=<n>&q=<text>

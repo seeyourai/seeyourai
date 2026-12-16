@@ -1,4 +1,4 @@
-// SYA-455 slice 7: the history index (<home>/index/history.db). It is a rebuildable copy of where
+// the history index (<home>/index/history.db). It is a rebuildable copy of where
 // messages lie in the thread files; the files stay the truth. Temp homes and invented data only.
 
 import { afterAll, describe, expect, test } from 'bun:test'

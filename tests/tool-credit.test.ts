@@ -1,4 +1,4 @@
-// A tool that is installed but out of credit is greyed out and skipped (SYA-468). Unknown is not empty. All invented.
+// A tool that is installed but out of credit is greyed out and skipped. Unknown is not empty. All invented.
 import { describe, expect, test } from 'bun:test'
 import { lowCreditReason, outOfCreditReason } from '../src/lib/ai-setup/credit.ts'
 import { creditOf, lowCreditOf } from '../src/commands/job-routes.ts'

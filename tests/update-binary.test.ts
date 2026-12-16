@@ -623,7 +623,7 @@ describe('the GitHub token', () => {
   })
 })
 
-// --- the running agents are asked to restart onto the new code (SYA-608, SYA-634) ----------------
+// --- the running agents are asked to restart onto the new code ----------------
 // The deps `seeyourai update` passes (updateAgentHooks, as src/cli/machine.ts wires it), over a temp
 // home with declared agents. tmux is never asked: "running" is a fake hasSession.
 

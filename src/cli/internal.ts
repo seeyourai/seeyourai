@@ -187,7 +187,7 @@ async function cmdInternal(args: string[]): Promise<void> {
     process.exit(r.code)
   }
 
-  // An agent says it is ready to be restarted onto new code (SYA-608): only writes the mark for the
+  // An agent says it is ready to be restarted onto new code: only writes the mark for the
   // calling agent; the tick restarts it when it is idle (an agent cannot restart itself).
   if (sub === 'ready-to-restart') {
     const { markReady } = await import('../lib/bot/restart-after-update.ts')

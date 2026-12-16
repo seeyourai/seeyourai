@@ -170,7 +170,7 @@ describe('a job that reported it could not finish', () => {
   })
   test('the card note says it ended blocked', async () => {
     const { planCard } = await import('../src/lib/jobs/job-card.ts')
-    const j = job({ status: 'done', outcome: 'blocked', result: 'Could not reach the repo.', card: { id: 'SYA-1', bot: 'helperbot' } } as Partial<Job>)
+    const j = job({ status: 'done', outcome: 'blocked', result: 'Could not reach the repo.', card: { id: 'HELP-1', bot: 'helperbot' } } as Partial<Job>)
     const plan = planCard(j, [], T0)
     const text = plan?.actions.map(x => ('text' in x ? x.text : '')).join('\n') ?? ''
     expect(text).toContain('ended blocked')

@@ -1,4 +1,4 @@
-// A worker whose Tailscale lookup hangs stops talking to its primary for good (SYA-605).
+// A worker whose Tailscale lookup hangs stops talking to its primary for good.
 //
 // The bug: before each poll the worker asks Tailscale who the primary is (`tailscale whois`). Its 3 s
 // timeout killed only the process it started; on macOS `tailscale` is often a shell script that starts

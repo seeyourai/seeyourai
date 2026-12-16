@@ -1,4 +1,4 @@
-// SYA-645: Agent SDK as its own harness choice — pure tests for the picker option list,
+// Agent SDK as its own harness choice — pure tests for the picker option list,
 // the one-line hint, and the harness + billing label across run rows, job notices and cards.
 
 import { describe, expect, test } from 'bun:test'
@@ -22,7 +22,7 @@ const baseJob = (o: Partial<Job> = {}): Job => ({
   seq: 1,
   events: 0,
   eventBytes: 0,
-  card: { bot: 'helperbot', id: 'SYA-645', written: 0, noteAt: 0, started: false, closed: false },
+  card: { bot: 'helperbot', id: 'HELP-645', written: 0, noteAt: 0, started: false, closed: false },
   ...o,
 })
 

@@ -1,4 +1,4 @@
-// SYA-455 slice 1: a chat thread is read from its end, a page at a time, through an overlay. The
+// a chat thread is read from its end, a page at a time, through an overlay. The
 // file here is synthetic (50 MB, in memory) and the fs counts the bytes it hands out, so the test
 // says what a page costs as well as what it answers.
 
@@ -242,7 +242,7 @@ describe('callers', () => {
   }, 60_000)
 })
 
-describe('review findings (SYA-455 slice 1)', () => {
+describe('review findings', () => {
   const HOME = '/synthetic-home'
   const BOT = 'helperbot'
   const path = threadPath(HOME, BOT, 'main')

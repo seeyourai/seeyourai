@@ -43,7 +43,7 @@ export interface Board {
   tasks: BoardTask[]
   /** Backlog.md's drafts (backlog/drafts/): noted, not accepted into the queue yet. Absent from an older daemon. */
   ideas?: BoardTask[]
-  /** The prefix new card ids get (`SYA` in SYA-12), upper case. Absent from an older daemon. */
+  /** The prefix new card ids get (`HELP` in HELP-12), upper case. Absent from an older daemon. */
   prefix?: string
   /** Earlier prefixes of this board (upper case): an id that starts with one still finds its card. Absent from an older daemon. */
   prefixAliases?: string[]
@@ -116,13 +116,13 @@ export const PREFIX_RE = /^[A-Za-z][A-Za-z0-9]{1,7}$/
 const RESERVED_PREFIXES = ['draft']
 /** The reason `prefix` cannot be a board's prefix, or null when it can. */
 export function prefixProblem(prefix: string): string | null {
-  if (!PREFIX_RE.test(prefix)) return 'a prefix is a letter first, then letters and digits, 2 to 8 characters in all (SYA, HELP, M1)'
+  if (!PREFIX_RE.test(prefix)) return 'a prefix is a letter first, then letters and digits, 2 to 8 characters in all (HELP, TASK, B2)'
   if (RESERVED_PREFIXES.includes(prefix.toLowerCase())) return `${prefix.toUpperCase()} is used for ideas; pick another prefix`
   return null
 }
 
 const CARD_ID = /^([A-Za-z][A-Za-z0-9_]*)-(\d+(?:\.\d+)*)$/
-/** An id split into its prefix and number (`SYA-12.1` is `SYA` and `12.1`), or null when it is not of that shape. */
+/** An id split into its prefix and number (`HELP-12.1` is `HELP` and `12.1`), or null when it is not of that shape. */
 export function splitId(id: string): { prefix: string; num: string } | null {
   const m = CARD_ID.exec(id.trim())
   return m ? { prefix: m[1]!, num: m[2]! } : null
@@ -130,7 +130,7 @@ export function splitId(id: string): { prefix: string; num: string } | null {
 
 /**
  * An id as the board writes it now: an id whose prefix is the board's prefix or one of its
- * earlier ones (`task-88` on a board renamed to SYA) is the same number under the current
+ * earlier ones (`task-88` on a board renamed to HELP) is the same number under the current
  * prefix, upper case. Anything else (a bare number, another prefix, DRAFT-3) comes back trimmed and otherwise as it was.
  */
 export function canonicalId(id: string, prefix: string | undefined, aliases: string[] = []): string {

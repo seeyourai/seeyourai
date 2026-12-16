@@ -1,11 +1,11 @@
-// Renaming a board's prefix (`task-12` -> `sya-12`): the config, every card file's name and `id:`,
+// Renaming a board's prefix (`task-12` -> `help-12`): the config, every card file's name and `id:`,
 // and the ids other cards name in `dependencies`, `references`, `subtasks` and `parent_task_id`.
 //
 // The numbers do not change. Nothing else in a card is touched: not the body (a description or note
 // that says TASK-12 is history and stays), not `updated_date`, not any key this code does not know.
 // The old prefix is kept in `prefix_aliases` in config.yml (an extra key Backlog.md does not read and
 // so leaves alone) and every place that looks a card up by id accepts an id under an alias (see
-// canonicalId in board-model.ts), so a bot that still says TASK-12 reaches SYA-12.
+// canonicalId in board-model.ts), so a bot that still says TASK-12 reaches HELP-12.
 //
 // The feed (lib/bot/board-feed.ts): its lines are history and keep the ids they were written with; a
 // card's lines are found under every prefix it has had (loadFeed). Its index (what each card looked like at the last compare)
@@ -108,7 +108,7 @@ function configWith(text: string | null, prefix: string, aliases: string[]): str
 }
 
 /**
- * Rename the prefix of a board to `want` (`SYA`; lower case is accepted). With `dryRun` only the plan is made.
+ * Rename the prefix of a board to `want` (`HELP`; lower case is accepted). With `dryRun` only the plan is made.
  * Refuses, writing nothing, when `want` is not a valid prefix, or when two cards would get one id or a new file name is taken.
  */
 export function renameBoardPrefix(botDir: string, want: string, o: { dryRun?: boolean; /** Called once the plan is made, before anything is written; a test changes a file here. */ afterPlan?: () => Promise<void> } = {}): Promise<PrefixResult> {

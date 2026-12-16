@@ -81,12 +81,12 @@ describe('what the primary keeps from a worker', () => {
 describe('shown where the owner looks', () => {
   const job = (o: Partial<Job> = {}): Job => ({
     id: ID, worker: 'demo-linux', prompt: 'x', status: 'done', createdAt: 0, startedAt: 0, claimedAt: 0, endedAt: 14 * 60_000, timeoutSec: 1800, seq: 1, events: 0, eventBytes: 0, result: 'Fixed it.',
-    card: { bot: 'helperbot', id: 'SYA-12', written: 0, noteAt: 0, started: true, closed: false }, repo: 'https://example.com/example-org/demo.git', diffStat: STAT, ...o,
+    card: { bot: 'helperbot', id: 'HELP-12', written: 0, noteAt: 0, started: true, closed: false }, repo: 'https://example.com/example-org/demo.git', diffStat: STAT, ...o,
   })
   test('the notice says the counts, never a file name', () => {
     const j = job()
     const text = noticeText({ job: j, kind: noticeKind(j, [])!, title: 'Fix the call button', events: [] })
-    expect(text).toBe('Job notice: SYA-12 *Fix the call button*: done, ready for you to check (job on demo-linux, Claude Code · billing unknown, 14 min). Commits: 3 files changed, +120 -14.')
+    expect(text).toBe('Job notice: HELP-12 *Fix the call button*: done, ready for you to check (job on demo-linux, Claude Code · billing unknown, 14 min). Commits: 3 files changed, +120 -14.')
     expect(text).not.toContain('src/app.ts')
     const failed = job({ status: 'failed', reason: 'the worker disconnected' })
     expect(noticeText({ job: failed, kind: 'failed', events: [] })).toContain('failed (job on demo-linux, Claude Code · billing unknown, 14 min). Commits: 3 files changed, +120 -14. Reason given:')
@@ -119,7 +119,7 @@ describe('shown where the owner looks', () => {
     await mkdir(join(home, 'bots'), { recursive: true })
     await writeFile(join(home, 'bots', 'helperbot.env'), 'BOT_CMD=true\n')
     const n = jobNotifier({ seeyouraiHome: home })
-    await n.mail!('helperbot', job(), 'Job notice: SYA-12: done')
+    await n.mail!('helperbot', job(), 'Job notice: HELP-12: done')
     const dir = join(home, 'mail', 'helperbot', 'inbox')
     const msg = JSON.parse(await readFile(join(dir, (await readdir(dir))[0]!), 'utf8')) as { text: string }
     const fence = /between the two (CHANGED-FILES-[0-9a-f]{12}) lines/.exec(msg.text)![1]!

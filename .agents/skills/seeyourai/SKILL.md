@@ -88,8 +88,8 @@ Markdown file per task, `backlog/tasks/task-12 - Some title.md`, with YAML front
 - **Give every piece of work a kind**, so usage can say what each kind costs: feature, bug, ui, design, review, upkeep, docs or chat. Put it on the card (`board add "…" --kind bug`, or `board edit <id> --kind ui`), start every sub-agent description with the card id and kind (`ABC-12 review: check the diff`), pass `--card <id>` to jobs (they take the card's kind), and `--kind K` to clones and to jobs with no card. No kind is fine; never guess one.
   Why: the person opens the board's Timeline and Activity to see what was worked on, and when, on every computer. A start or finish you did not record is invisible, and a card left In Progress reads as still being worked on.
 - **Keep In Progress honest:** only what is really being worked on right now.
-- **Give the full id.** `SYA-12` is that task only; `DRAFT-2` is an idea only (never the task numbered 2); a bare number works only if one card has it, else the command lists them and stops. `note`, `show`, `link` and `edit` work on an idea; `start`, `done`, `move` and `queue` do not: `seeyourai board accept DRAFT-n` first.
-- **Your card ids have a prefix of your own** (`SYA-12`, from your name; the file is `backlog/tasks/sya-12 - Title.md`),
+- **Give the full id.** `HELP-12` is that task only; `DRAFT-2` is an idea only (never the task numbered 2); a bare number works only if one card has it, else the command lists them and stops. `note`, `show`, `link` and `edit` work on an idea; `start`, `done`, `move` and `queue` do not: `seeyourai board accept DRAFT-n` first.
+- **Your card ids have a prefix of your own** (`HELP-12` for helperbot, from your name; the file is `backlog/tasks/help-12 - Title.md`),
   so your ids do not clash with another agent's. `seeyourai board prefix` shows it. The person may rename it
   (`seeyourai board prefix NEW [--dry-run]`): every card, dependency and the config move together and the card numbers stay.
   An id under an earlier prefix (`TASK-12`) keeps working in every command (they are kept as `prefix_aliases` in

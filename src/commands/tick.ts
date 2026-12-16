@@ -59,7 +59,7 @@ export const ONE_TIME_GRACE_MS = 12 * 60 * 60_000
 export interface TickHooks {
   now?: () => number
   startCheck?: (job: WhenJob) => void | Promise<unknown>
-  /** Restarts this agent onto the new code (SYA-608). Absent = pending restarts wait. */
+  /** Restarts this agent onto the new code. Absent = pending restarts wait. */
   restart?: (ctx: BotContext) => Promise<void>
   /** The agent's pane text, captured with escapes; the real tmux one when absent. Only read when a restart is pending or a hold for no input box was noted. */
   pane?: (ctx: BotContext) => Promise<string | null>
@@ -71,7 +71,7 @@ export interface TickHooks {
   noBoxAlert?: (message: string, dedupKey: string) => Promise<boolean>
   /** The process table, for the channel watch; the real one when absent. */
   procRows?: () => Promise<ProcRow[]>
-  /** Once per machine tick: records the plan meter sample (SYA-708). Absent = none, so tests touch no network. */
+  /** Once per machine tick: records the plan meter sample. Absent = none, so tests touch no network. */
   planMeter?: () => Promise<unknown>
 }
 
@@ -186,7 +186,7 @@ export async function tickOne(
     await log(`built-in dreaming failed: ${e instanceof Error ? e.message : String(e)}`)
   }
 
-  // An update asked this agent to restart onto the new code: do it when it is idle (SYA-608).
+  // An update asked this agent to restart onto the new code: do it when it is idle.
   try {
     if (awake && hooks?.restart) {
       const restart = hooks.restart

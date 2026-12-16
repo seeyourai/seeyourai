@@ -1,4 +1,4 @@
-// SYA-455 slice 5: a mailbox's seen/ folder with month folders (seen/YYYY-MM/). The files already
+// a mailbox's seen/ folder with month folders (seen/YYYY-MM/). The files already
 // in seen/ are the oldest month. Nothing writes month folders yet; these fixtures are made by hand.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'

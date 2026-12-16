@@ -1,4 +1,4 @@
-// SYA-763 C2: the SDK transcript's last entries are read from the file's end, not the whole file.
+// the SDK transcript's last entries are read from the file's end, not the whole file.
 
 import { describe, expect, test } from 'bun:test'
 import { readTranscript, type TailFs, type TranscriptEntry } from '../src/lib/harness/sdk-transcript.ts'

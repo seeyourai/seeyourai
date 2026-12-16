@@ -1,4 +1,4 @@
-// Research jobs (SYA-619): `job run --web` gives a job web search on the owner's say only, and `job run --needs browser`
+// Research jobs: `job run --web` gives a job web search on the owner's say only, and `job run --needs browser`
 // places it only on a computer that reports a usable headless browser. Invented names, temp homes, no network, no ports.
 
 import { afterAll, describe, expect, test } from 'bun:test'

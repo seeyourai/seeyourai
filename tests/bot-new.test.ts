@@ -960,7 +960,7 @@ describe('Runs on: Antigravity and Grok Build', () => {
   })
 })
 
-describe('inside a brain repo (SYA-737)', () => {
+describe('inside a brain repo', () => {
   const brain = () => join(root, 'brainrepo')
   const makeBrain = (shared = true) => {
     mkdirSync(join(brain(), '.git'), { recursive: true })

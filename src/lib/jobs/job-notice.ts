@@ -80,7 +80,7 @@ export function minutesWords(ms: number): string {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
 }
 
-/** The notice, written to stand alone: "SYA-12 *Fix the call button*: PR #340 ready (job on demo-linux, Claude Code · plan, 14 min)." */
+/** The notice, written to stand alone: "HELP-12 *Fix the call button*: PR #340 ready (job on demo-linux, Claude Code · plan, 14 min)." */
 export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; events: readonly JobEvent[] }): string {
   const { job, kind } = o
   const head = job.card ? `${job.card.id}${o.title ? ` *${oneLine(o.title, 80)}*` : ''}` : `job ${job.id}`

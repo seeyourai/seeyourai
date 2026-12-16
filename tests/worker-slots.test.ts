@@ -1,4 +1,4 @@
-// SYA-769: a worker runs several jobs at once, as many as its owner allows (docs/WORKERS.md "Job slots").
+// a worker runs several jobs at once, as many as its owner allows (docs/WORKERS.md "Job slots").
 // The owner's setting lives on the primary (workers.json), reaches the worker as the claim cap and a response header, and
 // the worker holds one lock per running job so that an update (which takes every lock) waits for all of them.
 // Invented names, injected clock, no sleeps.

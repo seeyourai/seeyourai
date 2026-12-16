@@ -395,8 +395,8 @@ export function botsLines(bots: string[]): string[] {
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /**
- * After an update: which agents run on the old code, and the ask to restart them (SYA-608). Never
- * throws, and a failure is a printed line, not silence (SYA-634).
+ * After an update: which agents run on the old code, and the ask to restart them. Never
+ * throws, and a failure is a printed line, not silence.
  */
 export async function agentsAfterUpdate(
   d: { runningBots: () => Promise<string[]>; afterUpdate?: (bots: string[], version: string) => Promise<string[]> },
@@ -422,7 +422,7 @@ export async function agentsAfterUpdate(
 export async function botsOnThisHarness(botsDir: string, harnessDir: string, hasSession: (s: string) => Promise<boolean>, o: { home?: string } = {}): Promise<string[]> {
   const mine = real(harnessDir)
   // A binary runs from <home>/runtime/<build>/, a folder per build: an agent declared on any build's folder
-  // (or on runtime/current, which names the new build once it has run) runs this binary (SYA-634).
+  // (or on runtime/current, which names the new build once it has run) runs this binary.
   const inRuntime = (p: string) => !!o.home && (runtimeBuildOf(o.home, p) !== null || runtimeBuildOf(real(o.home), real(p)) !== null)
   const binaryHere = inRuntime(harnessDir)
   const out: string[] = []

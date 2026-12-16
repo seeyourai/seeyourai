@@ -1,4 +1,4 @@
-// SYA-455 slice 2: the write paths (reaction, edit, delete, answer card, replyTo) and the thread
+// the write paths (reaction, edit, delete, answer card, replyTo) and the thread
 // list find their message through the overlay instead of reading the whole thread. The thread is a
 // real 50 MB file in a temp home; the reader's fs counts the bytes it hands out.
 

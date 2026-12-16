@@ -1,4 +1,4 @@
-// A joined worker comes back by itself (SYA-458), and what waits for it is delivered or explained (SYA-457).
+// A joined worker comes back by itself, and what waits for it is delivered or explained.
 //   - the worker service retries with backoff when a run ends in an error (Tailscale not ready at
 //     startup, the primary unreachable): a restart, update or reboot never leaves it stopped;
 //   - a paused worker stays stopped; a revoked one stops for good;

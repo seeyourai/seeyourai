@@ -15,7 +15,7 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /**
  * Asks every named running agent; returns the lines to print. Nothing happens when the owner setting is off.
- * An agent that cannot be asked does not stop the rest, and is named with the reason (SYA-634).
+ * An agent that cannot be asked does not stop the rest, and is named with the reason.
  */
 export async function askRunningAgents(home: string, botsDir: string, bots: string[], version: string, now = Date.now()): Promise<string[]> {
   if (!restartAfterUpdateOn(loadGlobalConfig(home))) return [`${RESTART_SETTING_KEY} is off: agents are not restarted for you.`]

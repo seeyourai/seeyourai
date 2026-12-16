@@ -20,11 +20,11 @@ describe('clones in the sidebar', () => {
     expect(cloneSpeaker({ agent: 'tidybot', id: 'i-063dabcd' })).toBe('clone i-063d of tidybot')
   })
   test('the line is the card, then the task', () => {
-    expect(cloneLine({ task: ' fix  the\nlinks ', card: 'SYA-1' })).toBe('SYA-1 · fix the links')
+    expect(cloneLine({ task: ' fix  the\nlinks ', card: 'HELP-1' })).toBe('HELP-1 · fix the links')
     expect(cloneLine({ task: 'fix' })).toBe('fix')
   })
   test('the line uses the title, not the long brief', () => {
-    expect(cloneLine({ task: 'Sort the tomato notes. Sources: a, b, c.', card: 'SYA-1' })).toBe('SYA-1 · Sort the tomato notes')
+    expect(cloneLine({ task: 'Sort the tomato notes. Sources: a, b, c.', card: 'HELP-1' })).toBe('HELP-1 · Sort the tomato notes')
     expect(cloneLine({ task: 'long brief', title: 'Tomato plan' })).toBe('Tomato plan')
   })
   test('title derivation: sentence, word boundary, very long, empty', () => {

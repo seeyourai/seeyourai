@@ -255,7 +255,7 @@ test('keys: a reaction key has its emoji; a message with no id gets a key from i
   expect(again.items).toEqual([])
 })
 
-// SYA-455 round 2
+// Round 2
 test('F1: a replaced file whose last line changed resumes after the lines already read, not from byte 0', () => {
   let body = ''
   for (let i = 1; i <= 600; i++) body += line(`r${String(i).padStart(3, '0')}`)
@@ -311,7 +311,7 @@ test('F4: commitCursor reports a state that gained a count once, then nothing on
   expect(commitCursor(io, dir, F, state, state.cursors.demo!, idle2, idle2.end)).toBe(false)
 })
 
-// -- archives (SYA-455 slice 5): <id>.archive/*.jsonl in name order, then the live file ----------
+// -- archives: <id>.archive/*.jsonl in name order, then the live file ----------
 
 const ioWithList: Io = { ...io, list: d => realIo.list!(d) }
 const ARCH = join('demo.archive')
