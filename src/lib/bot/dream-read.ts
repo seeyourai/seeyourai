@@ -14,6 +14,19 @@ import { telegramLogPath, type TelegramLogLine } from '../channels/telegram-log.
 import { webLineItem } from './full-history.ts'
 import { readFeed } from './board-feed.ts'
 import type { DreamCursor, DreamState } from './dream-log.ts'
+import { RELAYED_UNLISTED, THIS_COMPUTER } from '../channels/sender.ts'
+
+/** The owner's own sign-in methods. An approved device, the trusted network and this computer are not: anyone may hold them. */
+const OWNER_AUTH = new Set(['passkey', 'password', 'PIN', 'recovery code'])
+
+/** See DreamItem.ownerSignIn. */
+function ownerSignIn(r: Record<string, unknown>): boolean {
+  if (r.person_id || r.device_id || r.from_host || r.device === RELAYED_UNLISTED) return false
+  if (r.via !== undefined && r.via !== THIS_COMPUTER) return false
+  // Sender fields came in with a device: a line with neither is from before them (only this computer's browser wrote then).
+  if (r.auth === undefined) return r.device === undefined && r.via === undefined
+  return typeof r.auth === 'string' && OWNER_AUTH.has(r.auth)
+}
 
 export const DREAM_SOURCES = ['web', 'telegram', 'mail', 'jobs', 'board'] as const
 export type DreamSource = (typeof DREAM_SOURCES)[number]
@@ -50,6 +63,21 @@ export interface DreamItem {
   /** The tie-break within one millisecond (a message id, a job id, a mail file name). Empty when the source has none. */
   id: string
   who?: string
+  /** Web only, set by the server and never by the message: the sender's role ('owner' | 'member'); absent = no person known. */
+  role?: string
+  /** Web only: an outside app posted it (the line has a `source`). Not the owner, whatever the role says. */
+  fromSource?: boolean
+  /** Web only: a side message of a clone's thread. Not the owner. */
+  side?: boolean
+  /**
+   * Web only, from the server-set sender fields: the line was written in a session signed in on this computer with an
+   * owner's own secret (passkey, password, PIN, recovery code) or predates sender fields altogether, and names no person,
+   * no approved device, no other computer. Approved devices (any level), the trusted network, this computer's own
+   * processes and relayed calls never are.
+   */
+  ownerSignIn?: boolean
+  /** Telegram only: the sender's user id, when the log records it (the history files do; chat-log.jsonl does not). */
+  senderId?: string
   text: string
 }
 
@@ -126,7 +154,13 @@ export function readWebThreads(threadsDir: string, cursors: Record<string, Dream
         if (!it) continue
         const id = (rec as { id: string }).id
         held.push({ ts: it.ts, id })
-        if (isAfter({ ts: it.ts, id }, c)) items.push({ source: 'web', cursor: key, ts: it.ts, id, who: it.direction === 'in' ? 'person' : 'agent', text: capItem(it.text) })
+        if (isAfter({ ts: it.ts, id }, c)) {
+          const r = rec as Record<string, unknown>
+          items.push({
+            source: 'web', cursor: key, ts: it.ts, id, who: it.direction === 'in' ? 'person' : 'agent', text: capItem(it.text),
+            ...(typeof r.role === 'string' ? { role: r.role } : {}), ...(r.source ? { fromSource: true } : {}), ...(r.side ? { side: true } : {}), ...(ownerSignIn(r) ? { ownerSignIn: true } : {}),
+          })
+        }
       }
     }
     held.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
@@ -149,9 +183,9 @@ export function readTelegramSince(stateDir: string, c: DreamCursor | undefined, 
   const items: DreamItem[] = []
   let sawFile = false
   const logged = new Set<string>()
-  const add = (ts: string, id: string, who: string, text: string) => {
+  const add = (ts: string, id: string, who: string, text: string, senderId?: string) => {
     held.push({ ts, id })
-    if (isAfter({ ts, id }, c)) items.push({ source: 'telegram', cursor: 'telegram', ts, id, who, text: capItem(text) })
+    if (isAfter({ ts, id }, c)) items.push({ source: 'telegram', cursor: 'telegram', ts, id, who, text: capItem(text), ...(senderId ? { senderId } : {}) })
   }
   const logPath = telegramLogPath(stateDir)
   if (existsSync(logPath)) sawFile = true
@@ -182,7 +216,7 @@ export function readTelegramSince(stateDir: string, c: DreamCursor | undefined, 
       if (logged.has(`${chat}:${m.message_id}`)) continue // the same message is in the channel's own log already
       const text = typeof m.text === 'string' ? m.text : typeof m.caption === 'string' ? m.caption : ''
       const bot = m.from?.is_bot === true
-      add(ts, `${chat}:${m.message_id}:${bot ? 'out' : 'in'}:`, bot ? 'agent' : m.from?.username ?? m.from?.first_name ?? 'person', text)
+      add(ts, `${chat}:${m.message_id}:${bot ? 'out' : 'in'}:`, bot ? 'agent' : m.from?.username ?? m.from?.first_name ?? 'person', text, m.from?.id != null ? String(m.from.id) : undefined)
     }
   }
   held.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0))
@@ -309,9 +343,18 @@ export interface DreamReadPlan {
   behind: number
   /** Nothing new: no model call, the night is skipped. */
   skip: boolean
-  /** The items of the chunks above, in order (what slice 3 will fence). */
+  /** The items of the chunks above, in order. */
   items: DreamItem[]
+  /** The same items, one array per chunk (what the extract step fences and sends). */
+  groups: DreamItem[][]
+  /** Per chunk: every item in it is the owner's (or the agent's own reply in an owner thread). Such chunks never hold anything else. */
+  ownerChunks: boolean[]
+  /** Every item inside the window, oldest first, read or behind: a cursor may only move over a run of items that are all done. */
+  fresh: DreamItem[]
 }
+
+/** Says which items are the owner's (or the agent's reply in the owner's thread), given everything the night would read. */
+export type OwnerOnly = (fresh: readonly DreamItem[]) => (it: DreamItem) => boolean
 
 /** Cuts items (oldest first) into chunks of about `size` characters; an item is never split (each is already capped). Pure. */
 export function cutChunks(items: readonly DreamItem[], size = DREAM_CHUNK_CHARS): DreamItem[][] {
@@ -329,7 +372,7 @@ export function cutChunks(items: readonly DreamItem[], size = DREAM_CHUNK_CHARS)
 }
 
 /** Puts the readers' output together into the plan. Pure; `now` is passed in. */
-export function planDreamRead(o: { now: number; state: DreamState | null; outs: ReaderOut[]; gapNames?: string[]; maxChunks?: number; maxDays?: number; chunkChars?: number }): DreamReadPlan {
+export function planDreamRead(o: { now: number; state: DreamState | null; outs: ReaderOut[]; gapNames?: string[]; maxChunks?: number; maxDays?: number; chunkChars?: number; ownerOnly?: OwnerOnly }): DreamReadPlan {
   const maxDays = o.maxDays ?? DREAM_READ_MAX_DAYS
   const floor = Number.isFinite(maxDays) ? new Date(o.now - maxDays * 86_400_000).toISOString() : ''
   const counts: Record<DreamSource, number> = { web: 0, telegram: 0, mail: 0, jobs: 0, board: 0 }
@@ -348,8 +391,14 @@ export function planDreamRead(o: { now: number; state: DreamState | null; outs: 
   }
   if (tooOld) gaps.push(`${tooOld} items older than ${maxDays} days skipped`)
   fresh.sort(byTime)
-  const all = cutChunks(fresh, o.chunkChars)
-  const kept = all.slice(0, o.maxChunks ?? DREAM_READ_MAX_CHUNKS)
+  // Owner items and everything else never share a chunk, so what the model is shown beside an owner line is only owner context.
+  const isOwn = o.ownerOnly ? o.ownerOnly(fresh) : () => false
+  const mine = fresh.filter(isOwn)
+  const rest = fresh.filter(it => !isOwn(it))
+  const all = [...cutChunks(mine, o.chunkChars).map(c => ({ c, own: true })), ...cutChunks(rest, o.chunkChars).map(c => ({ c, own: false }))]
+    .sort((a, b) => byTime(a.c[0]!, b.c[0]!))
+  const picked = all.slice(0, o.maxChunks ?? DREAM_READ_MAX_CHUNKS)
+  const kept = picked.map(p => p.c)
   const items = kept.flat()
   return {
     since: marker,
@@ -360,5 +409,8 @@ export function planDreamRead(o: { now: number; state: DreamState | null; outs: 
     behind: fresh.length - items.length,
     skip: fresh.length === 0,
     items,
+    groups: kept,
+    ownerChunks: picked.map(p => p.own),
+    fresh,
   }
 }

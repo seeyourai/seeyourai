@@ -37,6 +37,12 @@ export const CHANGE_LIMITS = {
   keepQuarantinedMs: 14 * 24 * 60 * 60 * 1000,
 } as const
 
+/**
+ * What the nightly dream may hold at once, its own share of the caps above: it never fills them, so jobs always have room.
+ * `reserve` slots of each cap are kept back for jobs even when the dream is under its own number.
+ */
+export const DREAM_LIMITS = { quarantined: 10, queued: 20, reserve: 5 } as const
+
 /** Records made before this moment have no trust field and are trusted; from here on, no field means untrusted. */
 export const TRUST_STAMPED_FROM = 1_797_040_000_000
 export const trustOf = (rec: Pick<ChangeRecord, 'trust' | 'createdAt'>): 'trusted' | 'untrusted' => rec.trust ?? (rec.createdAt < TRUST_STAMPED_FROM ? 'trusted' : 'untrusted')

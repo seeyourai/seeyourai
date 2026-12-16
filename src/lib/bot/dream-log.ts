@@ -98,6 +98,8 @@ export interface DreamLogLine {
   gaps?: string[]
   /** The morning one-liner (shown on the dashboard only). */
   line?: string
+  /** A read run (`seeyourai dream <agent> --read`): what it did. */
+  read?: { chunks: number; chars: number; kept: number; queued: number; quarantined: number; dropped?: number; behind: number; costUsd?: number; ms?: number; note?: string }
 }
 
 /** A log line's text: one JSON object and a newline. */

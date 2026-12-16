@@ -3,11 +3,13 @@
 import { join } from 'node:path'
 import { telegramStateDirOf, type BotContext } from '../lib/bot/config.ts'
 import { readDreamState } from '../lib/bot/dream-log-file.ts'
+import { authorsOf, ownerOnlyFor } from '../lib/bot/dream-extract.ts'
+import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import { dreamCaps, gapOf, planDreamRead, readBoardSince, readJobsSince, readMailSince, readTelegramSince, readWebThreads, DREAM_SOURCES, type DreamReadPlan, type ReaderOut } from '../lib/bot/dream-read.ts'
 import { threadsDir } from './chat.ts'
 
 /** Reads every source forwards from its cursor and plans the night's reading. */
-export async function gatherDreamPlan(ctx: Pick<BotContext, 'seeyouraiHome' | 'botName' | 'botDir' | 'raw'> & { botMailDir?: string }, now: number, o: { backfill?: boolean } = {}): Promise<DreamReadPlan> {
+export async function gatherDreamPlan(ctx: Pick<BotContext, 'seeyouraiHome' | 'botName' | 'botDir' | 'raw' | 'telegramChatId'> & { botMailDir?: string }, now: number, o: { backfill?: boolean; soloOwner?: boolean } = {}): Promise<DreamReadPlan> {
   const home = ctx.seeyouraiHome
   const state = readDreamState(home, ctx.botName)
   const cursors = state?.cursors ?? {}
@@ -21,7 +23,7 @@ export async function gatherDreamPlan(ctx: Pick<BotContext, 'seeyouraiHome' | 'b
   note('board', await readBoardSince(ctx.botDir, cursors.board))
   const caps = dreamCaps(ctx.raw)
   // The backfill reads all the history there is: no day limit, and the same chunk cap per run.
-  return planDreamRead({ now, state, outs, gapNames, maxChunks: caps.maxChunks, maxDays: o.backfill ? Infinity : caps.maxDays })
+  return planDreamRead({ now, state, outs, gapNames, maxChunks: caps.maxChunks, maxDays: o.backfill ? Infinity : caps.maxDays, ownerOnly: ownerOnlyFor(authorsOf(ctx.raw, ctx.telegramChatId, o.soloOwner ?? await soloOwnerOf(home))) })
 }
 
 /** The plan as the lines the command prints. */
@@ -34,4 +36,11 @@ export function formatDreamPlan(agent: string, p: DreamReadPlan, o: { backfill?:
   lines.push(`  chunks tonight: ${p.chunks.length}${p.behind ? ` (${p.behind} items stay behind for the next night)` : ''}`)
   p.chunks.forEach((c, i) => lines.push(`    ${i + 1}. ${c.items} items, ${c.chars} characters, ${c.from} .. ${c.to}`))
   return `${lines.join('\n')}\n`
+}
+
+/** No member people on this computer (and the sign-in record is readable): only the owner can write in its dashboard. */
+export async function soloOwnerOf(home: string): Promise<boolean> {
+  const auth = await loadAuth(authDir(home))
+  if (auth.damaged) return false
+  return !Object.values(auth.people ?? {}).some(p => p.role === 'member')
 }
