@@ -249,10 +249,15 @@ describe('the display name', () => {
 })
 
 describe('templates', () => {
-  test('the default template is today\'s AGENTS.md, byte for byte', async () => {
+  test('the default template is the personal assistant: its section, and no starter files', async () => {
     const dir = newDir()
     await createBot(req({ template: 'assistant' }), deps())
-    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.'))
+    const md = readFileSync(join(dir, 'AGENTS.md'), 'utf8')
+    expect(md).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.', findTemplate('assistant') as never))
+    expect(md).toContain('## How you help as a personal assistant')
+    expect(md).toContain('Never send anything for them without a yes')
+    expect(md).toContain('suggest making a specialist agent')
+    expect(findTemplate('assistant')).toMatchObject({ summary: 'A personal assistant: trips, places nearby, writing, a morning brief, to-dos. The default; branch out later.', files: {} })
     expect(existsSync(join(dir, 'memory'))).toBe(false)
   })
 
@@ -324,7 +329,7 @@ describe('create', () => {
     expect(envOf().BOT_DIR).toBe(dir)
     expect(envOf().BOT_CMD).toBe('claude --permission-mode auto --no-chrome --dangerously-load-development-channels server:mail server:web')
     expect(statSync(r.envPath).mode & 0o777).toBe(0o600)
-    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.'))
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.', findTemplate('assistant') as never))
     expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(false)
     expect(Object.keys(JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers).sort()).toEqual(['mail', 'web'])
   })

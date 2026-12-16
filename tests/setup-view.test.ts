@@ -53,6 +53,14 @@ const { Form } = (await ui('views/NewBotView.tsx')) as { Form: (p: { settled?: o
 const markup = (settled?: object) => renderToStaticMarkup(createElement(Form, { settled }))
 const switches = (h: string) => [...h.matchAll(/<button[^>]*role="switch"[^>]*>/g)].map(m => m[0])
 
+test('New bot: the placeholder is people-first, and the things to try are plain text', async () => {
+  expect(markup()).toContain('placeholder="Plans my trips, finds good places nearby, helps me write, and keeps my to-dos."')
+  expect(markup()).not.toContain('Keeps an eye on the build')
+  const { THINGS_TO_TRY } = await ui('views/NewBotView.tsx') as { THINGS_TO_TRY: string[] }
+  expect(THINGS_TO_TRY).toHaveLength(5)
+  expect(THINGS_TO_TRY).toContain('Every morning, brief me on my day')
+})
+
 test('a created agent that did not start links to its Settings', async () => {
   const { StoppedAfterCreate } = await ui('views/NewBotView.tsx') as { StoppedAfterCreate: (p: { name: string }) => import('react').ReactElement }
   const html = renderToStaticMarkup(createElement(StoppedAfterCreate, { name: 'helperbot' }))
