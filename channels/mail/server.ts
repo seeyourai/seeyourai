@@ -36,6 +36,7 @@ import { agentInboxOf, clientDropsChannels, dropForAgent, pushToAgent } from '..
 import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
 import { pastUsernameHint, resolveBot } from '../../src/lib/bot/bot-username.ts'
 import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
+import { sourceMailMeta } from '../../src/lib/gateway/render.ts'
 import { findSeen } from '../../src/lib/channels/mail-seen.ts'
 
 const SELF = process.env.BOT_NAME || 'bot'
@@ -447,7 +448,14 @@ function drainQueuedMail(deliver: boolean, hookInbox: string | null): MailRecord
       continue // not delivered to the agent, not returned by incoming_mail
     }
 
-    const message = {
+    // Gateway mail (a source block plus the writer's marker) carries the source's own tag attributes
+    // and the plain text. Only the typed/inject form (renderSourceMailEnvelope, not yet called by any
+    // delivery path) matches today's per-source tags byte for byte. Here, on the channel push and
+    // hook paths, the tag is named after this server (source="mail"), and the peer fields a reply
+    // would thread on (from, id, conversation_id) are not carried: the PR that first writes gateway
+    // mail must handle both. Peer mail keeps the envelope below.
+    const srcMeta = sourceMailMeta(rec)
+    const message = srcMeta ? { content: bodyOf(rec), meta: srcMeta } : {
       content: renderMailContent(rec, { hot: !!decision.nudge, maxHops: MAX_HOPS }),
       meta: {
         from,
@@ -463,7 +471,7 @@ function drainQueuedMail(deliver: boolean, hookInbox: string | null): MailRecord
     }
     if (hookInbox) {
       try {
-        dropForAgent(hookInbox, 'mail', message, Number(f.match(/^\d+(?=-)/)?.[0]) || Date.parse(message.meta.ts) || 0, id || f)
+        dropForAgent(hookInbox, 'mail', message, Number(f.match(/^\d+(?=-)/)?.[0]) || Date.parse(message.meta.ts ?? '') || 0, id || f)
         try {
           renameSync(full, claimed)
         } catch (e) {

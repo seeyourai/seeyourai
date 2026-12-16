@@ -51,6 +51,28 @@ export interface MailRecord {
   ndr?: boolean
   /** Set by the receiving daemon: it could not tell which host delivered this, so `from` is only a claim. */
   unverified?: boolean
+  /**
+   * Present only on gateway mail (docs/design/messaging-gateway.md): where an outside message came
+   * from. Mail without it is peer mail. An older reader ignores it (records are read with JSON.parse
+   * and only known fields are used). Its shape is checked by parseGatewayMailSource
+   * (src/lib/gateway/types.ts); kept loose here so this plugin dir stays self-contained.
+   * Honoured only together with `gateway: true` (see below).
+   */
+  source?: {
+    plugin: string
+    connection: string
+    conversation: { key: string; kind: string; attrs?: Record<string, string>; label?: string }
+    sender: { id: string; proof: string; owner?: boolean; name?: string }
+    key: string
+    files: { ref: string; name: string; mime: string; size: number }[]
+    attrs?: Record<string, string>
+  }
+  /**
+   * The marker writeGatewayMail (src/lib/gateway/write.ts) sets next to `source`. A reader honours a
+   * source block only when this is true; otherwise the mail renders as plain peer mail. Remote ingest
+   * never copies it.
+   */
+  gateway?: true
 }
 
 /** Said to the reader with the message itself, so it cannot be missed or read as a peer's. */

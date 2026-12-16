@@ -380,6 +380,13 @@ export async function ingestRemoteRecord(
   if (typeof r.in_reply_to === 'string' && r.in_reply_to) stored.in_reply_to = r.in_reply_to
   if (typeof r.via === 'string' && r.via && !unverified) stored.via = r.via
   if (unverified) stored.unverified = true
+  // On purpose: `source` and the `gateway` marker are never taken from a peer. Mail from another
+  // computer may never claim to be a local source (it would drop from/unverified/peer notices and
+  // read as the operator's own chat). `stored` is built field by field, and these are removed
+  // explicitly so a later change that spreads `r` cannot let them through.
+  const loose = stored as unknown as Record<string, unknown>
+  delete loose.source
+  delete loose.gateway
   return await deliverRecord(seeyouraiHome, stored, { botsDir: opts.botsDir, requireKnown: !!opts.botsDir })
 }
 
