@@ -110,6 +110,8 @@ An agent's own `BOT_DREAMING` wins over the computer's default. The agent's page
 - **The result** is the git history of the agent's folder (the `dreaming(...)` commits) and, if there
   was something for you, the agent's own message.
 
+`seeyourai dream <agent> --dry-run` shows what a night's pass would read since its last marker, counted per source (web chats, Telegram, mail, job reports, the board), with no model call; `--backfill` reads all history.
+
 ![The built-in nightly memory pass on the Schedules page, on, failed, skipped and off](media/schedule-builtin-phone.webp)
 
 ## brain-tidy and brain-check

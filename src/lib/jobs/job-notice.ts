@@ -1,4 +1,4 @@
-// The ONE message a card's job sends the owner, at its end (docs/DELEGATION.md "Run now"). Pure: the text,
+// The ONE message a card's job sends the owner, at its end (docs/HOW-WORK-FLOWS.md#the-life-of-a-job). Pure: the text,
 // how a job ended, and the quiet hours; the harness sends it (jobs-service in job-files.ts), never the model,
 // so it cannot be forgotten, and never for progress. A job's own words in it are data and are quoted short.
 

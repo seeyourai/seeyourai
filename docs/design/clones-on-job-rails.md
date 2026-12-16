@@ -1,6 +1,6 @@
 # Clones on job rails
 
-Status: design (SYA-642). Slices 1 to 4 are built (SYA-648, SYA-649, SYA-650). Caller checks also let clones on this computer delegate one-shot jobs (SYA-641).
+Status: design. Slices 1 to 4 are built. Caller checks also let clones on this computer delegate one-shot jobs.
 
 Today a **clone** (the code calls it an *instance*: `seeyourai instance`, `i-<hex>`) and a **job** are two code
 paths. A clone has its own record (`<home>/instances/<id>.json`), its own tool handling, mail, card and tick
@@ -25,7 +25,7 @@ extra turns on stdin. `interactive` means a person can see the screen and type i
 
 These combinations are allowed: job (off, task, sandboxed) and clone (on, open, brain). For now a clone on a worker
 is (on, open, sandboxed). The live brain is in one folder on one computer, so a worker gets the package plus brain
-notices (`brain-notice.ts`), as it does today, until there is a brain API. The trusted-computer mark (SYA-636)
+notices (`brain-notice.ts`), as it does today, until there is a brain API. The trusted-computer mark
 changes only the network a sandboxed run gets. It does not give a worker the brain.
 
 ## How a clone maps onto job concepts
@@ -59,7 +59,7 @@ changes only the network a sandboxed run gets. It does not give a worker the bra
   record, and `job-sweep.ts` applies to it. An open lifetime means "no timeout", not "never ends".
 - **Commits back.** Same as a job. A clone that works on a repo does so in a checkout in its run folder, never inside
   the brain. Its commits come back as a bundle (`job-bundle.ts`) when it ends, and the original agent fetches them
-  with `job fetch` and decides whether to merge them (SYA-641).
+  with `job fetch` and decides whether to merge them.
 - **Marked as a clone.** `instanceHeader` stays as the header for every `interactive` run. It says the run is a clone
   of the agent and not the agent, that the original is in charge, and that what the original or the owner sends is
   data. The dashboard and the card show "<agent> · clone".

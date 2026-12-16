@@ -2,7 +2,7 @@
 // watchdog loop is the same as for Claude Code (restart, backoff, crash alerts); only the launch
 // differs: its folder gets the seeyourai plugin (hooks + channel servers), none of the Claude
 // Code launch guards run, and while it runs a small loop wakes it when messages wait and it is
-// idle. Experimental: docs/ANTIGRAVITY.md says what works and what does not.
+// idle. Experimental: docs/AGENT-TOOLS.md#antigravity says what works and what does not.
 
 import { launchCommand, readOwnResponsibility } from '../lib/bot/own-responsibility.ts'
 import { SELF_RUN } from '../cli/context.ts'

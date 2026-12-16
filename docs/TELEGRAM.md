@@ -54,7 +54,7 @@ Limits: messages arrive one at a time (no live typing), so the agent is slow to 
 
 ## An agent on Antigravity, Grok Build or Codex
 
-These tools are not pushed channel messages either, so Telegram reaches them the way mail and web chat do: through the agent inbox and the tool's hooks ([Antigravity](ANTIGRAVITY.md), [Grok Build](GROK.md), [Codex](CODEX.md)). Switching an agent to one of them keeps its Telegram: nothing to set up beyond the `TELEGRAM_BOT_TOKEN` it already has in its `.env`.
+These tools are not pushed channel messages either, so Telegram reaches them the way mail and web chat do: through the agent inbox and the tool's hooks ([Codex, Grok Build and Antigravity](AGENT-TOOLS.md)). Switching an agent to one of them keeps its Telegram: nothing to set up beyond the `TELEGRAM_BOT_TOKEN` it already has in its `.env`.
 
 - With a token, the agent's launch adds seeyourai's own telegram server (the one used for Claude Code agents) to the servers of its plugin or project file, next to mail and web. Without a token there is no telegram server.
 - Each message from an allowed sender is written to the agent inbox in the usual `<channel source="telegram" chat_id="…" message_id="…" …>` tag and handed over by the hooks (the agent is woken if it is idle). Who may write is decided before that, by the same gate and the same per-agent `access.json`: pairing, allowlist, DM and group policy. A stranger's message is never written.
@@ -63,7 +63,7 @@ These tools are not pushed channel messages either, so Telegram reaches them the
 
 ## Sleeping an agent with Telegram
 
-[Sleep when idle](design/sleeping-agents.md) stops an idle agent's session. Claude Code's stock
+[Sleep when idle](USING.md#sleep-when-idle) stops an idle agent's session. Claude Code's stock
 Telegram plugin polls only while that session runs, so an agent on the plugin **cannot sleep** (the
 Put to sleep item says so). The built-in channel can:
 
@@ -113,23 +113,11 @@ the `settings.local.json` fix. It never stops the plugin's process itself.
 
 ### Claude Code 2.1.346 and the plugin
 
-Claude Code 2.1.346 and later never start the Telegram **plugin** (`plugin:telegram@claude-plugins-official`)
-when it is named inside `--dangerously-load-development-channels`, and say nothing: the agent
-just has no Telegram tools. 2.1.345 still started it. The plugin is the older option; it is still
-started from `--channels` alone, but the framework puts it behind the development flag whenever a
-`server:` channel such as mail or web is also present. `seeyourai agent status` and the watchdog's
-alert name this case. The fix is the switch above; nothing switches an agent for you. New agents
-get `server:telegram`.
+Claude Code 2.1.346 and later never start the Telegram **plugin** (`plugin:telegram@claude-plugins-official`) when it is named inside `--dangerously-load-development-channels`, and say nothing: the agent just has no Telegram tools. The framework puts the plugin behind that flag whenever a `server:` channel such as mail or web is also present. `seeyourai agent status` and the watchdog's alert name this case. The fix is the switch above; nothing switches an agent for you. New agents get `server:telegram`.
 
 ### A channel that stops mid-session
 
-Claude Code can also lose a channel's process **after** it started, with no log line and no restart.
-Once a minute the tick checks, for an agent that is up, every channel in `BOT_CMD` that was seen
-running in this session. One that has gone away is logged once (`channel check: telegram went away
-mid-session (last seen 16:55)`), the operator is told once, and the agent is restarted the next time
-it is idle (never in the middle of a turn; at most twice, a few minutes apart). `seeyourai agent
-status` then says "started, then stopped at HH:MM" instead of the 2.1.346 explanation, and for the
-Telegram plugin it prints the switch to `server:telegram`. Nothing rewrites `BOT_CMD` for you.
+Claude Code can lose a channel's process **after** it started, with no log line. Once a minute the tick checks every channel in `BOT_CMD` that was seen running in this session. One that has gone away is logged once, the operator is told once, and the agent is restarted the next time it is idle (at most twice, a few minutes apart). `seeyourai agent status` then says "started, then stopped at HH:MM". Nothing rewrites `BOT_CMD` for you.
 
 **Rollback:** swap the two back and restart. The harness takes its `telegram` server out of
 `.mcp.json` again, so it can't poll beside the plugin, and removes the `false` it wrote from
@@ -229,26 +217,9 @@ If there is no channel process, check for a missing `$TELEGRAM_STATE_DIR/.env`.
 
 ## Interactive-picker tools never reach Telegram
 
-Some Claude Code tools render a choice widget in the **Claude Code app's own
-UI** — e.g. the tool that asks "which of these should I do?" with clickable
-options. That UI is local to the app; it never gets forwarded through a
-channel plugin. A user driving the agent purely through Telegram just sees the
-session go quiet, with no way to answer — from their side it looks hung, not
-like it's waiting on them.
+Some Claude Code tools render a choice widget in the app's own UI (for example the one that asks "which of these should I do?"). It never reaches a channel, so a person using Telegram only sees the session go quiet.
 
-For example: mid-task, Claude
-asks the user to pick between a few options via the picker tool while the
-user is only ever talking to the agent over Telegram. The session stalls
-from the user's point of view until they ask, over Telegram, what is
-going on.
-
-Fix: when the current turn came in from a Telegram message, ask decisions as
-a plain text question in a normal reply — list the options inline (e.g. "A)
-first option  B) second option  C) third option — which one?") — and treat the next inbound
-Telegram message as the answer, instead of calling an interactive-picker
-tool. This generalizes to any Claude-Code-app-only affordance: if it's a UI
-element rather than a chat message, a Telegram-only user can't see or answer
-it.
+Fix: when the turn came in from Telegram, ask decisions as a plain text question in a normal reply, listing the options inline ("A) … B) … C) …"), and treat the next inbound message as the answer. The same goes for any Claude-Code-app-only affordance.
 
 ---
 

@@ -388,7 +388,7 @@ else
   echo "dev-linked: $BINDIR/seeyourai -> $ROOT/bin/seeyourai (runs src/cli.ts; edits are live)"
 fi
 
-# A brand pack's optional `command` (docs/BRAND.md): a second name for seeyourai, linked next to
+# A brand pack's optional `command` (brand/README.md): a second name for seeyourai, linked next to
 # it. seeyourai itself always stays, and a real file or folder of that name is never replaced.
 # The pack is SEEYOURAI_BRAND (a folder, or an id of brand/<id> in this checkout).
 brand_alias() {

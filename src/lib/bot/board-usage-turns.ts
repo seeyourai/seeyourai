@@ -1,4 +1,4 @@
-// An agent's own turns, attributed to cards (design: docs/design/usage-per-card.md, section 2, slice 3).
+// An agent's own turns, attributed to cards (design: docs/USING.md#usage-per-card).
 //
 // Work intervals come from the board feed: a card is "open" for an agent from the line that moved it
 // into In Progress until the line that moved it out (or removed it). A closed 5-minute bucket of the

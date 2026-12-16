@@ -50,9 +50,9 @@ export interface PermissionState {
 }
 
 export const LOCKED_DOWN = 'This agent is launched locked down (provisioned or --restricted) with its own permission settings; they are not changed here.'
-export const OTHER_TOOL = 'This agent runs Antigravity, not Claude Code: its own launch flags set what it may do (docs/ANTIGRAVITY.md), and auto mode does not apply. It is not changed here.'
-export const OTHER_TOOL_GROK = 'This agent runs Grok Build, not Claude Code: its own launch flags set what it may do (docs/GROK.md), and auto mode does not apply. It is not changed here.'
-export const OTHER_TOOL_CODEX = 'This agent runs Codex, not Claude Code: its own launch flags set what it may do (docs/CODEX.md), and auto mode does not apply. It is not changed here.'
+export const OTHER_TOOL = 'This agent runs Antigravity, not Claude Code: its own launch flags set what it may do (docs/AGENT-TOOLS.md#antigravity), and auto mode does not apply. It is not changed here.'
+export const OTHER_TOOL_GROK = 'This agent runs Grok Build, not Claude Code: its own launch flags set what it may do (docs/AGENT-TOOLS.md#grok-build), and auto mode does not apply. It is not changed here.'
+export const OTHER_TOOL_CODEX = 'This agent runs Codex, not Claude Code: its own launch flags set what it may do (docs/AGENT-TOOLS.md#codex), and auto mode does not apply. It is not changed here.'
 export const LOCAL_MODEL = 'This agent runs on a local model, which asks before acting unless BOT_PROVIDER_ALLOW_BYPASS=1 (docs/OLLAMA.md); it is not changed here.'
 
 async function declaration(p: PermissionPaths): Promise<Record<string, string>> {

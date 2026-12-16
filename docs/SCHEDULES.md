@@ -13,47 +13,14 @@ The prompt body — what the agent should do when this fires.
 
 ## How it fires
 
-- **One** machine-wide tick runs `<seeyourai> tick` every minute. The one-line
-  install sets it up; from a checkout, `./install.sh --with-tick` or
-  `seeyourai install-cron` does. On macOS it is a LaunchAgent (`ai.seeyour.tick`);
-  on Linux, one managed crontab block, `* * * * * <seeyourai> tick` with a `PATH=`
-  line above it. Nothing fires until it is installed.
-- Every minute `seeyourai tick` ([src/commands/tick.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/tick.ts))
-  walks every declared agent and, for each:
-  1. routes a flagged conflict to the live session (see [SYNC.md](SYNC.md)),
-  2. reads each `schedules/*.md` and tests its `cron:`, its one-time `at:`, or its
-     `repeat:` rule against the current minute.
+- **One** machine-wide tick runs `<seeyourai> tick` every minute. The one-line install sets it up; from a checkout, `./install.sh --with-tick` or `seeyourai install-cron` does. On macOS it is a LaunchAgent (`ai.seeyour.tick`); on Linux, one managed crontab block, `* * * * * <seeyourai> tick`. Nothing fires until it is installed. The tick never changes when schedules or agents do: add or remove schedule *files* freely.
+- Every minute `seeyourai tick` ([src/commands/tick.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/tick.ts)) walks every declared agent, routes a flagged conflict to the live session (see [SYNC.md](SYNC.md)), and reads each `schedules/*.md` and tests its `cron:`, its one-time `at:`, or its `repeat:` rule against the current minute. Then it commits and pushes each agent's brain changes ([sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/sync.ts)), a few repos at once, so a slow push never holds another agent's schedules.
+- **A tick that runs long.** Nothing fires twice and nothing due is lost. Only one tick at a time fires schedules (an OS file lock, `.watchdog/tick.lock`, which goes away when the tick ends, even when it crashes); a tick that finds it taken only saves. The tick writes down the minute it fired (`.watchdog/tick-minute`), and the next one fires each minute since then that no tick reached, once and late (the log says `due <time>`), up to 10 minutes back. A push or fetch that hangs is given up after 30 seconds, and the agents left are saved on the next tick. A tick that is still firing schedules after 10 minutes is reported as failed.
+- On a match, [run-schedule.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/run-schedule.ts) pastes the schedule's **whole body** into the already-running agent's tmux session, under a header line:
 
-  Then, once every agent's schedules are done, it commits and pushes each agent's brain
-  changes ([sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/sync.ts)): a
-  few repos at once, the agents of one repo one after another. So a slow push never holds
-  another agent's schedules.
-- **A tick that runs long.** launchd does not start a tick while one is running, and cron
-  starts a second one. Either way nothing fires twice and nothing due is lost:
-  - Only one tick at a time fires schedules. It holds an OS file lock
-    (`.watchdog/tick.lock`), which goes away when the tick ends, even when it crashes or is
-    killed. A tick that finds the lock taken skips the schedules and only saves.
-  - The tick writes down the minute it fired (`.watchdog/tick-minute`). The next one fires
-    each minute since then that no tick reached, once and late (the log says `due <time>`), up
-    to 10 minutes back. A second tick in a minute that was already fired fires nothing again.
-  - A repo another tick is still saving is left to the next tick. A push or fetch that hangs
-    is given up after 30 seconds, and no save starts after 40 seconds of saving: the agents
-    left are saved on the next tick. Each minute starts with another agent, so nobody is always last.
-  - A tick that is still firing schedules after 10 minutes is reported as a failed tick.
-- On a match, [run-schedule.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/run-schedule.ts) pastes the
-  schedule's **whole body** into the already-running agent's tmux session, under a
-  header line:
+  > `[scheduled-tick <time>] Time to run the "<name>" schedule — its full instructions follow (also saved in schedules/<name>.md). Execute them now.`
 
-  > `[scheduled-tick <time>] Time to run the "<name>" schedule — its full
-  > instructions follow (also saved in schedules/<name>.md). Execute them now.`
-
-No fresh `claude` processes are spawned: the schedule reuses the live,
-authenticated session with its full tool surface (filesystem, MCP tools, browser,
-channel). If the agent's session isn't running, that fire is skipped and logged.
-
-(Not for an agent whose [runs are followed](#following-the-runs): it gets them when it is idle.)
-
-Keep bodies short and link to files in the brain for detail.
+No fresh `claude` processes are spawned: the schedule reuses the live, authenticated session with its full tool surface. If the agent's session isn't running, that fire is skipped and logged. (Not for an agent whose [runs are followed](#following-the-runs): it gets them when it is idle.) Keep bodies short and link to files in the brain for detail.
 
 `seeyourai schedules` lists what is declared (a paused one says so); `seeyourai schedule <agent> <name>`
 runs one now.
@@ -209,12 +176,7 @@ The Schedules page opens on the week. **Day**, **Week**, **Month**, and **List**
 
 ## Did they run?
 
-The dashboard's Schedule page shows each schedule's last run, and above them a line
-such as "Last 24 h: 4 of 5 ran". It covers the last 7 days. A run that reached the
-agent is read from its transcript, so it needs no setting and works with every way of
-delivery. A check that found nothing, or failed, never reaches a transcript; those
-are read from the check log. Each run that was pasted is found by its header line,
-and what came after it decides:
+The dashboard's Schedule page shows each schedule's last run, and above them a line such as "Last 24 h: 4 of 5 ran" (the last 7 days). A run that reached the agent is read from its transcript, so it needs no setting; a check that found nothing, or failed, is read from the check log. Each pasted run is found by its header line, and what came after it decides:
 
 | | |
 | --- | --- |
@@ -223,12 +185,10 @@ and what came after it decides:
 | ⚠ no reply | it reached the session, and no answer came in 30 minutes, or the session went on to something else |
 | ✕ error | the answer was an error (logged out, over a usage limit), it was interrupted, or it stopped before it finished |
 | ○ missed | a time its `cron:` was due, more than 15 minutes ago, with no header line in any transcript: the agent or its computer was off, or the text was lost on the way |
-| – checked, nothing new | the check ran and exited non-zero, so nothing was pasted and the agent was not woken |
+| – checked, nothing new | the check exited non-zero, so nothing was pasted and the agent was not woken |
 | ✕ check error | the check could not start, crashed, or timed out. The reason is on the row |
 
-A slot from before the schedule file existed is never counted as missed. A run
-started by hand counts too. `GET /api/schedules/runs?days=1-7&agent=<name>` answers
-the same as JSON.
+A slot from before the schedule file existed is never counted as missed. A run started by hand counts too. `GET /api/schedules/runs?days=1-7&agent=<name>` answers the same as JSON.
 
 ![Did they run?](media/schedule-runs.webp)
 
@@ -280,15 +240,6 @@ the computer the dashboard runs on (an agent on another computer shows no action
 `POST /api/schedules/change` (`action`: create, update, pause, resume, delete, run), `GET /api/schedules/source`
 and `GET /api/schedules/preview?cron=` do this; all need a signed-in device.
 
-## Why one static tick
-
-The tick never changes when schedules or agents do: add or remove schedule *files*
-freely. On macOS a crontab write asks whether your terminal may "administer your
-computer" (a TCC prompt a piped installer cannot answer), so the tick is a
-LaunchAgent there, and installing it takes out a crontab block an earlier install
-wrote, so it never runs twice. On Linux there's no such prompt, and one crontab
-entry is the simplest thing that runs as you whether or not you are logged in.
-
 ## Cron expression support
 
 Standard 5 fields: `minute hour day-of-month month day-of-week`. Supports `*`,
@@ -307,9 +258,7 @@ An agent whose runs are followed (below) does not have this problem.
 
 ## Following the runs
 
-Typing has other weak spots too: two schedules in the same second can lose one, a body
-of more than about 16 KB may never run, and nothing shows whether the session read it.
-Two settings per agent help. Both are off unless you turn them on:
+Typing has weak spots: two schedules in the same second can lose one, a body of more than about 16 KB may never run, and nothing shows whether the session read it. Two settings per agent help; both are off unless you turn them on:
 
 ```sh
 seeyourai schedules tracked mybot on     # typed as before, and followed
@@ -323,65 +272,29 @@ seeyourai agent restart mybot              # only for channel: it loads at the n
 | `tracked` | typed when the agent is idle, with a run id in the header line; followed |
 | `channel` | a channel message when the agent is idle; followed. Typed, as with `tracked`, what cannot go that way |
 
-`tracked` is one line in the agent's declaration. `channel` also adds the `scheduler`
-server to its `.mcp.json` and to its BOT_CMD. `off` takes exactly that out again (the
-formatting of `.mcp.json` and the quotes around BOT_CMD may change; a BOT_CMD that was not
-set stays as `claude`); its schedules are typed at once again.
+`tracked` is one line in the agent's declaration. `channel` also adds the `scheduler` server to its `.mcp.json` and BOT_CMD; `off` takes exactly that out again.
 
 What happens to a schedule that is due:
 
-1. It is **queued** until the agent is idle: at its input box, on no turn, no prompt open.
-   If the same schedule is due again by then, it is still one run. If it waits for an
-   hour you get an alert, and again every 12 hours. 12 hours after it was last due it is
-   dropped, and you get another. (Not for an agent that does not run: that is only logged, as
-   with typing.)
-2. It is **delivered**: typed, or a file in `~/.seeyourai/scheduler/<agent>/inbox/`,
-   which the channel hands to the session. One at a time per agent. Typed with the same
-   care as [a web message to an agent on Ollama](OLLAMA.md#how-a-web-message-arrives): not
-   into a dialog, a draft or copy mode, and Enter only while the box holds just that text.
+1. It is **queued** until the agent is idle (at its input box, on no turn, no prompt open). If the same schedule is due again by then, it is still one run. If it waits for an hour you get an alert, and again every 12 hours; 12 hours after it was last due it is dropped, and you get another.
+2. It is **delivered**: typed (with the same care as [a web message to an agent on Ollama](OLLAMA.md#how-a-web-message-arrives)), or a file in `~/.seeyourai/scheduler/<agent>/inbox/` which the channel hands to the session. One at a time per agent.
 3. It is **in the session** when Claude Code's transcript shows it, by its run id.
-4. It is **processed** when the transcript shows that its turn finished, without an
-   error. This says the turn ended, not that the task went well.
+4. It is **processed** when the transcript shows that its turn finished, without an error. This says the turn ended, not that the task went well.
 
 | Otherwise | |
 | --- | --- |
 | the channel did not take it in 5 minutes | it is taken back, and sent or typed once more |
-| the agent restarted after it was handed over, and the transcript does not show it | once more, at once. What the channel had not taken yet, the new session takes |
-| neither, and not in the session after 5 minutes | no second copy: **lost**. If the agent is not idle, only after an hour |
-| the typing is refused, or the Enter does not go through | it waits, and the same text is tried again each minute; if the transcript shows it by then, it is not typed again |
+| the agent restarted after it was handed over, and the transcript does not show it | once more, at once |
+| neither, and not in the session after 5 minutes | no second copy: **lost** (if the agent is not idle, only after an hour) |
+| the typing is refused, or the Enter does not go through | it waits, and the same text is tried again each minute |
 | the turn ended early: an error, an interruption, a restart, or the session went on to something else | **failed**; not sent again |
-| idle for an hour without a finished turn, or 3 hours in the session | **unknown**; not sent again |
-| the transcript shows something the harness does not know | **unknown**; not sent again |
+| idle for an hour without a finished turn, or 3 hours in the session; or the transcript shows something the harness does not know | **unknown**; not sent again |
 
-The second copy has the same id and says what it is. There is never a third.
+The second copy has the same id and says what it is. There is never a third. What was lost, failed, unknown or dropped is told in one message per agent, at most every half hour, and not in `ALERT_QUIET_HOURS` (22:00-07:00 unless you set it); while the agent's Claude does not answer (logged out, over its limit) they wait. What cannot be sent is tried again after 5 minutes, then 10, 20 and so on up to 6 hours. After two in a row that the session never showed, the schedules of that agent are typed until it restarts, each one once, and stay **typed**: not proven. The transcript format is Claude Code's own and can change with an update: then runs become unknown or lost, never processed.
 
-What was lost, failed, unknown or dropped is told, in one message per agent, at most every
-half hour, and not in `ALERT_QUIET_HOURS` (22:00-07:00 unless you set it). While there is
-an alert that the agent's Claude does not answer (logged out, over its limit), they wait.
-What cannot be sent is kept and tried again after 5 minutes, then 10, 20 and so on up to
-6 hours.
+With `channel` some schedules are still typed, and the run says why: a body that starts with `/`; while the channel is not connected; after two in a row that the session never showed; and every one of an agent on Ollama (use `tracked`). Neither setting works where the harness cannot tell which transcript is the agent's: a BOT_CMD that sets `CLAUDE_CONFIG_DIR` or `HOME`, changes the folder, or starts anything but `claude` itself; `on` refuses then.
 
-After two in a row that the session never showed, the schedules of that agent are typed until
-it restarts, each one once, and stay **typed**: not proven. The second alert says so.
-
-The transcript format is Claude Code's own and can change with an update. Then runs
-become unknown or lost, never processed.
-
-With `channel` some schedules are still typed. The run says so, and why:
-
-- a body that starts with `/`
-- while the channel is not connected (before the restart, for example)
-- after two in a row that the session never showed (above)
-- every one of an agent on Ollama. For such an agent use `tracked`.
-
-Neither setting works where the harness cannot tell which transcript is the agent's: a
-BOT_CMD that sets `CLAUDE_CONFIG_DIR` or `HOME` (also in its `--settings`), changes the
-folder, or starts anything but `claude` itself. `on` refuses then. If the BOT_CMD became
-so later, its schedules are typed and stay **typed**: not proven.
-
-`seeyourai schedules` (also `--json`) shows the last run of each schedule; the
-dashboard's Schedule page lists the ones that are not done. `seeyourai agent remove` deletes
-what was kept about the runs of that agent.
+`seeyourai schedules` (also `--json`) shows the last run of each schedule; the dashboard's Schedule page lists the ones that are not done. `seeyourai agent remove` deletes what was kept about that agent's runs.
 
 ### `ack: required`
 

@@ -81,7 +81,7 @@ seeyourai instance end i-3f9a1c20
 - **End** (CLI or button) stops the pane, marks the record ended and adds a note to the card. A pane that dies, or an
   instance that calls `done`, ends the same way.
 
-![An agent page with two instances running, as one line that opens on a tap](media/bot-instances-phone.webp)
+![The phone's Menu with an agent's two clones as indented rows under it](media/clones-sidebar-phone.webp)
 
 **Not a sandbox.** In this first step an instance runs as the same user in the agent's real folder. "Do not write the brain"
 is an instruction it is given, not a wall: it works in the agent's real, live working tree, and `base` in its record

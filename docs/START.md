@@ -65,7 +65,7 @@ Read it first.
 | **memory** | The `memory/` folder in an agent's brain, where the agent writes down what it learns so it still knows it tomorrow. |
 | **harness** | See Your AI itself: the program that starts the agents, keeps them running and serves the dashboard. On the command line it is `seeyourai`. |
 | **dashboard** | The web page at port 4300 on your computer: every agent, their chats, schedules and settings. |
-| **fleet** | All your agents together; the dashboard's Fleet page shows them. |
+| **fleet** | All your agents together; the dashboard's Home page shows them. |
 | **Talk** | The dashboard page where you chat with an agent by typing or by holding a button and speaking. Speech is turned into text on your own computer. |
 | **schedule** | A prompt that runs at set times, like "every weekday at 7:30". It is a small text file in the agent's `schedules/` folder with a `cron:` line. |
 | **tick** | The timer that runs once a minute, fires any schedule that is due and backs up memory. The one-line install sets it up. |

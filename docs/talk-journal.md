@@ -136,65 +136,30 @@ seeyourai journal mybot --rebuild --since 2026-01-01 --confirm-calls 35 # the nu
 
 ## How it works
 
-1. Once a minute the daemon does a few `stat`s per enabled thread. If a thread
-   changed and has been quiet, it starts one detached worker and moves on.
-2. One summary runs at a time on the whole machine (a lock the OS drops when the
-   holder dies, so there is no stale lock to clean up). At most 3 conversations per
-   run; the next check continues.
-3. The worker strips the wrapping apps add (a leading bracketed header, the
-   "spoken on the talk page" suffix), splits by silence, and asks the model. The
-   model is also shown the current facts and open things, as numbered lists.
-4. It writes the **log**, then the **journal**, then the **already-said list** (each an atomic replace), **then**
-   advances its position. If it dies in between, the next run finishes the other two
-   from the log without another model call, and the entry's id in the log shows the
-   work is done. If the position (`~/.seeyourai/journal/<agent>.json`) is lost, it
-   is recovered from the ids in the log.
-5. Failures lose nothing: retry with backoff (2 minutes up to 6 hours; when nobody
-   is signed in, 15 minutes at most), a log line
-   each time, an operator alert on the third. A conversation whose answer is
-   unusable 4 times is skipped, loudly.
+1. Once a minute the daemon does a few `stat`s per enabled thread. If a thread changed and has been quiet, it starts one detached worker.
+2. One summary runs at a time on the whole machine (a lock the OS drops when the holder dies). At most 3 conversations per run; the next check continues.
+3. The worker strips the wrapping apps add, splits by silence, and asks the model, which is also shown the current facts and open things as numbered lists.
+4. It writes the **log**, then the **journal**, then the **already-said list** (each an atomic replace), **then** advances its position. If it dies in between, the next run finishes the rest from the log without another model call. A lost position (`~/.seeyourai/journal/<agent>.json`) is recovered from the ids in the log.
+5. Failures lose nothing: retry with backoff (2 minutes up to 6 hours), a log line each time, an operator alert on the third. A conversation whose answer is unusable 4 times is skipped, loudly.
 
-The journal holds the newest 8 conversations in full, up to 45 older ones as one
-line each (the first note, shortened by code, not by a model), up to 8 open things and
-up to 20 facts.
-Hard cap 10 KB; the oldest go first, and stay in the log. A backfilled conversation
-enters the journal only if it is recent enough to fit.
+The journal holds the newest 8 conversations in full, up to 45 older ones as one line each, up to 8 open things and up to 20 facts. Hard cap 10 KB; the oldest go first, and stay in the log.
 
-The log has one file per local month of the conversation, oldest entry first, with
-every note, every fact (and the one it replaced), and everything opened, settled or said.
-Before a file gets too big to be read back whole it rolls to
-`YYYY-MM-2.md`, `-3` and so on. **The log grows without limit**: nothing is ever
-removed from it by the harness. The whole log is read when a summary is due.
+The log has one file per local month of the conversation, oldest entry first, with every note, fact (and the one it replaced), and everything opened, settled or said. It rolls to `YYYY-MM-2.md` before a file gets too big. **The log grows without limit**: the harness never removes anything from it.
 
-Reads and writes go through `MemoryStore` (`src/lib/bot/memory-store.ts`), which takes a
-agent and a relative path. It refuses a file too big to read whole instead of
-returning part of it. `BOT_DIR` does not have to be a git repository.
+Reads and writes go through `MemoryStore` (`src/lib/bot/memory-store.ts`), which refuses a file too big to read whole instead of returning part of it. `BOT_DIR` does not have to be a git repository.
 
 ## What is known, and what is open
 
-The model may add at most 2 new facts and 3 open things per conversation, replace a fact
-(`FACT-UPDATE: <n>: …`) and close an open thing (`DONE: <n>`). A number counts only if it is
-in the list that call was shown, and stands for that line's text: it cannot remove
-anything else.
+The model may add at most 2 new facts and 3 open things per conversation, replace a fact (`FACT-UPDATE: <n>: …`) and close an open thing (`DONE: <n>`). A number counts only if it is in the list that call was shown.
 
-- **Rewordings.** A new fact is compared with the others by its words (small words,
-  endings, and which verb of liking it was do not count). One that says the same takes
-  the old one's place; one that says less keeps the fuller line. This is a plain word
-  comparison: it misses synonyms, and now and then takes two similar facts for one.
-  Nothing is lost by that: the log has both.
+- **Rewordings.** A new fact is compared with the others by its words. One that says the same takes the old one's place; one that says less keeps the fuller line. It misses synonyms; nothing is lost, since the log has both.
 - **Contradictions.** What was said last stands, still as something someone *said*.
-- **Older conversations.** A backfill can add facts behind the newer ones. It cannot replace
-  a fact, or open or close anything.
-- **21 days** count from the day a thing was last said to be open. With no new
-  conversation, the next check after that takes it out.
-
-Files from before there were open things are read as they are. Facts already in the
-file are not compared with each other; `--rebuild` does that.
+- **Older conversations.** A backfill can add facts behind the newer ones. It cannot replace a fact, or open or close anything.
+- **21 days** after a thing was last said to be open, the next check takes it out.
 
 ## The already-said list
 
-One line per item: date, short label, and "(knew it)" if the person plainly said they knew
-it. In order of what matters most:
+One line per item: date, short label, and "(knew it)" if the person plainly said they knew it.
 
 | Kind | Is |
 | --- | --- |
@@ -202,22 +167,11 @@ it. In order of what matters most:
 | `shared` | a fact, tip, suggestion, recommendation or anecdote the agent gave |
 | `activity` | a riddle, joke, quiz question or story: the answer, and a few key words |
 
-Hard cap 12 KB, oldest first out. Activities have at most a third of it, and go first when
-the rest needs the room; then shared things down to a quarter; then questions. Every item
-is also in its conversation's block in the log.
+Hard cap 12 KB, oldest first out (activities go first when the rest needs the room, then shared things, then questions). Every item is also in the log. A long conversation is cut at 24,000 characters or 60 turns.
 
-Up to 40 items per model call; with more, the first kinds win. A long conversation is cut
-at 24,000 characters or 60 turns, and a later part is shown the few turns before it, so
-that a question cut off from its answer is still understood.
-
-- The model writes the list: it can miss one, pair one with the wrong answer, or word the
-  same one differently next time. Questions and shared things are compared by their words,
-  like facts; activities only by their exact label, so a reworded one is listed twice.
-- Only the first 2,000 characters of a single message are read.
-- A label that reads like an order is cut to its first part, or dropped.
-- Older files, with the kinds riddle, joke, quiz, story and other, are read as
-  activities. A longer list is cut to the new caps at its next write; the log keeps the rest.
-- Conversations that are in the log already are not gone over again, except by `--rebuild`.
+- The model writes the list, so it can miss one or pair one with the wrong answer. Questions and shared things are compared by their words; activities only by exact label, so a reworded one is listed twice.
+- Only the first 2,000 characters of a single message are read. A label that reads like an order is cut or dropped.
+- Conversations already in the log are not gone over again, except by `--rebuild`.
 
 ## Short-term and long-term
 
@@ -228,46 +182,19 @@ that a question cut off from its answer is still understood.
 | | `talk-topics/<slug>.md` | no | the notes behind one topic, with dates, and what used to be said about it |
 | source | `talk-log/` | no | everything, for good |
 
-Once per local day, after `TALK_JOURNAL_DAILY_AT`, the worker gives the model the log
-entries no pass has seen, the numbered list of topics and the current facts. It runs only if
-there is something new, only when every configured thread has been quiet, and after
-the conversations that were due. After days of downtime there is one pass, over all of
-it. The first one is on the day after it is turned on. Each call is given up to 20,000
-characters, oldest first; what is left over is done by the next check.
+Once per local day, after `TALK_JOURNAL_DAILY_AT`, the worker gives the model the log entries no pass has seen, the numbered list of topics and the current facts. It runs only if there is something new and every configured thread has been quiet. After days of downtime there is one pass. The first is the day after it is turned on. Each call gets up to 20,000 characters, oldest first.
 
-The model answers with `TOPIC-NEW`, `TOPIC-UPDATE <n>`, `TOPIC-MERGE <n> <m>` and
-`NOTE <n>` lines, at most 6, 15, 3 and 30 of them. It points at topics and conversations by
-number; a number it was not shown means nothing. The harness makes the file names, counts
-and dates.
+The model answers with `TOPIC-NEW`, `TOPIC-UPDATE <n>`, `TOPIC-MERGE <n> <m>` and `NOTE <n>` lines, at most 6, 15, 3 and 30 of them. It points at topics by number; the harness makes the file names, counts and dates.
 
-- **What becomes a topic**: a person, pet or project after one conversation; an interest
-  after two; an activity when it comes up on two different days. For the last two, what
-  the 14 days before held counts too. The model says which kind it is: that is judgement,
-  the numbers are checked.
-- **Contradictions.** What was said last stands. The old wording stays in the topic's
-  file with its date.
-- **Not seen for 120 days**: it leaves the index. Its file stays, and it is back when it
-  comes up (the 40 most recent of those are shown to the model; one with the same name is
-  always recognised).
-- **Merged**: the other topic's file stays too, marked with what it is now part of.
-- **Facts** that a topic now says in full leave the journal, once the index is written, and
-  are not added to it again. The log keeps them.
-- **Caps**: the index 8 KB and 40 topics (then the ones longest not seen drop out of it),
-  a topic 4 KB (its oldest lines go; the log has their source), 200 topic files. Nothing
-  else is ever removed.
+- **What becomes a topic**: a person, pet or project after one conversation; an interest after two; an activity when it comes up on two different days.
+- **Contradictions.** What was said last stands. The old wording stays in the topic's file with its date.
+- **Not seen for 120 days**: it leaves the index. Its file stays, and it is back when it comes up. A merged topic's file stays too.
+- **Facts** that a topic now says in full leave the journal. The log keeps them.
+- **Caps**: the index 8 KB and 40 topics, a topic 4 KB, 200 topic files. Nothing else is ever removed.
 
-The answer is turned into whole files and kept in the state before the first one is written:
-topic files, then the index made from them, then the facts, then the position. A crash in
-between is finished by the next run without another call. Failing is as with summaries
-(backoff, one alert, a chunk with 4 unusable answers is skipped loudly), is counted apart,
-and never holds up a conversation. If the state is lost, the index says how far it had got.
+A crash in the middle is finished by the next run without another call. Failing is as with summaries and never holds up a conversation.
 
-**Not the same as the agent tidying its own memory** (a scheduled "dreaming" session, see the
-memory-consolidation skill). There the agent itself, with its tools, rewrites notes it chose
-to keep, and judges what to prune. Here the agent takes no part: the harness does it, from
-conversations only, with a model that can touch nothing, into files only it writes, and
-nothing is pruned. It neither reads nor changes the agent's own notes, and that pass should
-leave these files alone.
+**Not the same as the agent tidying its own memory** (a scheduled "dreaming" session). There the agent rewrites notes it chose to keep. Here the harness does it, from conversations only, with a model that can touch nothing, into files only it writes, and nothing is pruned. It neither reads nor changes the agent's own notes.
 
 ## Removing an entry
 

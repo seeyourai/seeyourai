@@ -1,6 +1,6 @@
 // Sleeping agents: stop an idle agent's session so it uses no memory, and launch it again when
 // something arrives for it. OFF unless SLEEP_AFTER_MINUTES is set; refused with Telegram.
-// docs/design/sleeping-agents.md.
+// docs/USING.md#sleep-when-idle.
 //
 // Two processes share the work through <BOT_DIR>/.watchdog/idle-state.json (lib/bot/sleep-state.ts):
 //

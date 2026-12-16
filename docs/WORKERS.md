@@ -2,9 +2,9 @@
 
 *Experimental.*
 
-**On this page:** [Quickstart](#quickstart) · [When it goes wrong](#when-it-goes-wrong) · [Before you start](#before-you-start) · [Enrol a worker](#enrol-a-worker) · [Hand it a job](#hand-it-a-job) · [Jobs on this computer](#jobs-on-this-computer-no-worker-needed) · [Job tools](#questions-proposals-and-the-end-the-job-tools) · [Runners and billing](#which-runner-a-job-uses-and-what-it-is-billed-to) · [Limits](#what-a-job-can-and-cannot-do) · [Managing workers](#managing-workers) · [Stopping and revoking](#stopping-and-revoking)
+**On this page:** [Quickstart](#quickstart) · [When it goes wrong](#when-it-goes-wrong) · [Before you start](#before-you-start) · [Enrol a worker](#enrol-a-worker) · [Hand it a job](#hand-it-a-job) · [Jobs on this computer](#jobs-on-this-computer-no-worker-needed) · [Job tools](#questions-proposals-and-the-end-the-job-tools) · [Runners and billing](#which-harness-a-job-uses-and-what-it-is-billed-to) · [Limits](#what-a-job-can-and-cannot-do) · [Managing workers](#managing-workers) · [Stopping and revoking](#stopping-and-revoking)
 
-**Longer guides:** [Instances you can talk to](WORKERS-INSTANCES.md) · [The agent package](WORKERS-AGENT-PACKAGE.md) · [Quarantine](WORKERS-QUARANTINE.md) · [Work the queue](WORKERS-QUEUE.md)
+**Longer guides:** [Instances you can talk to](WORKERS-INSTANCES.md) · [The agent package](WORKERS-AGENT-PACKAGE.md) · [Work the queue](WORKERS-QUEUE.md)
 
 ## Quickstart
 
@@ -35,27 +35,25 @@ Further reading: [How work flows](HOW-WORK-FLOWS.md) is the idea and the picture
 
 Each entry is what you see, why, and what to do. `seeyourai job status <id>` and `seeyourai job logs <id>` show the reason a job ended.
 
-**The worker is asleep or off, and the job stays queued.** The run row says "Waiting for demo-linux to connect". The worker dials out, so a computer that is asleep, offline or has its worker service stopped never asks for work. Wake it, or start the service, and the job runs when the worker connects. Check with `seeyourai worker list`; a worker that went quiet for a minute while running a job ends that job failed ("the worker disconnected"). To stop waiting, `seeyourai job cancel <id>`.
+**The worker is asleep or off, and the job stays queued** ("Waiting for demo-linux to connect"). The worker dials out, so a computer that is asleep, offline or has its worker service stopped never asks for work. Wake it, or start the service; check with `seeyourai worker list`. A worker that went quiet for a minute while running a job ends that job failed ("the worker disconnected"). To stop waiting, `seeyourai job cancel <id>`.
 
-**A queued job gives up after 3 hours.** If no worker takes a queued job within 3 hours (change it with `--queue-timeout`), it ends failed with "no worker took it in 3h: demo-linux last seen ...". Bring the worker back, then run the job again; or pick another with `--on`. `job run` warns when you submit: "demo-linux last seen 2h ago; queued until it connects (gives up after 3h)". A worker never seen shows "not seen since this computer started".
+**A queued job gives up after 3 hours** (change it with `--queue-timeout`): "no worker took it in 3h: demo-linux last seen ...". Bring the worker back and run the job again, or pick another with `--on`.
 
-**The repo cannot be cloned or fetched.** The job fails at the start with "git clone failed: ... Repository not found" (or "git fetch failed"). The clone is made by the worker, with the worker's own git credentials, and git never prompts. Fix it on the worker: the repo URL is right, the worker's ssh key or credential helper can read it, and for ssh the host is in the worker's `known_hosts`. When git said "permission denied" or "host key verification failed" the message ends with a hint saying so. A first clone that takes longer than 15 minutes ends "git clone timed out after 15 min".
+**The repo cannot be cloned or fetched** ("git clone failed: ... Repository not found"). The worker clones with its own git credentials and git never prompts. Fix it on the worker: the repo URL is right, its ssh key or credential helper can read it, and for ssh the host is in its `known_hosts`. A first clone that takes longer than 15 minutes ends "git clone timed out after 15 min".
 
-**The worker has no sandbox.** The job fails at the start with "this computer has no sandbox for it (sandbox-exec on macOS, bwrap on Linux)" or "the sandbox was not on", and never runs unsandboxed. On Linux install `bubblewrap` (for example `sudo apt install bubblewrap`) on the worker and run the job again. A repo job that cannot pack its commits for the same reason says "refused, this computer has no sandbox to pack them in".
+**The worker has no sandbox** ("this computer has no sandbox for it (sandbox-exec on macOS, bwrap on Linux)" or "the sandbox was not on"). The job never runs unsandboxed. On Linux install `bubblewrap` (for example `sudo apt install bubblewrap`) on the worker and run the job again. A repo job that cannot pack its commits for the same reason says "refused, this computer has no sandbox to pack them in".
 
-**"the package has expired".** The agent package a job carries is good for 3 hours from the moment the primary builds it. A job that waited longer than that for its worker, or started late, is refused it. Run the job again; a new package is built.
+**"the package has expired".** The agent package a job carries is good for 3 hours from the moment the primary builds it. Run the job again; a new package is built.
 
-**A question is never answered.** A job that calls `ask` is blocked and waits up to about 20 minutes for the answer. `seeyourai job status <id>` shows "blocked" and the exact command to answer, which is `seeyourai job answer <id> "..."` (add `--question q2` when several are open). Only the agent that started the job, or you signed in, may answer. A question that asks for a secret is never passed on: only you can answer it. A job that writes its question as plain text, not through `ask`, ends unanswered; ask it again with the answer in the words.
+**A question is never answered.** A job that calls `ask` is blocked and waits up to about 20 minutes. `job status <id>` shows "blocked" and the command to answer: `seeyourai job answer <id> "..."` (add `--question q2` when several are open). Only the agent that started the job, or you signed in, may answer, and a question that asks for a secret is only yours to answer. A job that writes its question as plain text, not through `ask`, ends unanswered (also: "done" but ended asking a question); run it again with the answer in the prompt, or tell it to use `ask`.
 
-**The commits did not come back.** `job status` says "the worker stopped before it sent the commits". The worker packs a repo job's commits when the job ends; if it was stopped, restarted or lost its connection first, they are gone with the checkout. Run the job again. When the worker was still running but could not pack or send them (a change over 50 MB, a refused link, the primary not taking them), it keeps the checkout for 3 days (at most 5 are kept) and the result says on which computer and where. A change over 50 MB is not sent and the result says so; ask for smaller steps.
+**The commits did not come back** ("the worker stopped before it sent the commits"). The worker packs a repo job's commits when the job ends; if it was stopped, restarted or lost its connection first, they are gone with the checkout: run the job again. When the worker was still running but could not pack or send them (a change over 50 MB, a refused link, the primary not taking them), it keeps the checkout for 3 days (at most 5 are kept) and the result says where; ask for smaller steps.
 
-**The job is "done" but ended asking a question.** Its final plain-text answer ended in a question without using the `ask` tool, so no one could answer it. Run it again with the answer in the prompt, or tell it to use the `ask` tool.
+**The start-up check stopped the job.** The worker reads Claude Code's start-up report and ends the job at once, as failed, if more was loaded than the job asked for (another MCP server, a plugin, a skill or command that does not ship with Claude Code, no sandbox, a key from a helper program), or if the first event is not that report or it does not arrive within 45 seconds. The failure reason says what it found. "Claude Code 2.x added skills 'x'; update the allowlist" means a new release added something bundled: update seeyourai and run again. Otherwise remove what the worker's Claude Code loads (an extra plugin or hook).
 
-**The start-up check stopped the job.** The worker reads Claude Code's start-up report and ends the job at once, as failed, if more was loaded than the job asked for: another MCP server, a plugin, a skill or command that does not ship with Claude Code, no sandbox, or a key from a helper program. It also stops a job whose first event is not that report, or whose report does not arrive within 45 seconds. The reason is the job's failure reason, so `seeyourai job status <id>` and `job logs <id>` say what it found (for example "the sandbox was not on"). A message like "Claude Code 2.x added skills 'x'; update the allowlist" means a new Claude Code release added something bundled: update seeyourai, then run the job again. Otherwise remove what the worker's Claude Code loads (an extra plugin or hook) and run again.
+**A job timed out** ("timed out after 1800s", exit code 1). A job stops after 30 minutes unless you give `--timeout` (`90s`, `30m`, `2h`; the most is 2 hours). Run it again with a longer `--timeout`, or split the work.
 
-**A job timed out.** It ends failed with "timed out after 1800s" (exit code 1). A job stops after 30 minutes unless you give `--timeout` (`90s`, `30m`, `2h`); the most is 2 hours. Run it again with a longer `--timeout`, or split the work into smaller jobs.
-
-**Ctrl-C on a `job run` does not stop the job.** Pressing Ctrl-C while `job run` follows a job detaches: the job keeps running on the worker, and the command prints the `seeyourai job status <id>` and `seeyourai job cancel <id>` commands. It exits 130. To end it, run the cancel command.
+**Ctrl-C on a `job run` does not stop the job.** It detaches: the job keeps running on the worker, and the command prints the `job status` and `job cancel` commands and exits 130.
 
 ## How it works
 
@@ -143,8 +141,16 @@ start, before any model call, and never runs unsandboxed:
   /usr/bin/bwrap … Run: `seeyourai worker sandbox install`."
 
 To remove it: `seeyourai worker sandbox uninstall` (the same way: prints the script, runs it with `sudo` at
-a terminal). `seeyourai worker leave` says when it is still installed. The reasoning and the options
-that were rejected are in `docs/design/linux-worker-sandbox-apparmor.md`.
+a terminal). `seeyourai worker leave` says when it is still installed.
+
+**Why a copy of bwrap, and not something simpler.** Turning the restriction off
+(`sysctl kernel.apparmor_restrict_unprivileged_userns=0`) lets every program of every account create user namespaces
+again, so seeyourai never does it; it stays your own last resort. Loosening Ubuntu's profile for `/usr/bin/bwrap` opens it
+to everyone who can run bwrap. A profile for Claude Code's own sandbox helper has no fixed path to attach to, and that
+path would be in a folder the account can write. Claude Code settings that skip the nested namespace
+(`sandbox.network.allowAllUnixSockets`) would let a job's commands reach the account's systemd, D-Bus, tmux or docker
+sockets and run things outside the sandbox. If a later Claude Code or Ubuntu makes the system's bwrap work, the probe
+passes, nothing is asked, and `seeyourai worker sandbox uninstall` removes the copy.
 
 ## Enrol a worker
 
@@ -250,7 +256,7 @@ and it prints and records why. Every choice is optional and independent, and wha
 | `--tier small` | the model level | the tool's default |
 | `--model M`, `--harness grok` | an exact model, the tool | Claude Code |
 | `--bot helperbot` | whose brain (agent package) goes along | the agent you are |
-| `--card SYA-12` | the card the results come back on | none |
+| `--card HELP-12` | the card the results come back on | none |
 
 `seeyourai job status <id>` lists which of these you gave and which were defaulted. A job that is not given a
 computer and has to run on this one is the owner's to start; an agent's request then comes back with that reason.
@@ -281,178 +287,29 @@ With more control, on the primary (an agent does the same from its session):
 seeyourai job run --on demo-linux "run the test suite in ./app and report failures"
 seeyourai job run --on demo-linux --repo https://github.com/org/repo.git --ref main "run tests"
 seeyourai job run --on demo-linux --harness grok --model grok-3 "summarize changes"
-seeyourai job run --on demo-linux --card SYA-12 --detach     # the job is the card; prints its id
+seeyourai job run --on demo-linux --card HELP-12 --detach     # the job is the card; prints its id
 seeyourai job logs <id> --follow
 seeyourai job status <id>
 seeyourai job answer <id> "<answer>" [--question q1]
 seeyourai job cancel <id>
-seeyourai job list [--card SYA-12]
+seeyourai job list [--card HELP-12]
 ```
 
-- `--repo URL [--ref BRANCH]` gives the job its own clone, made from a shared clone
-  under `<home>/worker/repos/` (fetched before the job starts, outside the sandbox). The job's
-  clone is self-contained (the objects are copied, nothing points back into the worker's private
-  folders), so `git log`, `git diff`, `git checkout origin/<branch>` (every branch of the repo is
-  fetched, so a pull request branch works) and `git commit` all run inside the job. Its `origin`
-  is the real repo URL, but the job has no credentials and no network by default, so it cannot
-  fetch or push on its own; anything it needs from the remote is fetched before it starts. Only
-  `http(s)` and `ssh` URLs are allowed; `file://` and local paths are refused.
-  **Its commits come back.** The checkout is deleted when the job ends, so the worker (outside the sandbox) first
-  packs what the job added on top of the commit it was given (its HEAD; other branches it made are not sent) into a `git bundle`, after checking that the job left no link, redirect or program-naming config in its `.git`, and running git inside a sandbox (it reads only what the job could read, writes only the job's folder and one output folder, has no network; with no sandbox available the commits are not packed) and sends
-  it to the primary with the result (at most 50 MB: a bigger change is not sent, and the result says so). The primary
-  checks that the bundle holds only this job's own branches and keeps it with the job for two weeks. `job status <id>`
-  then says "N commits ready: seeyourai job fetch <id>", with what they change: files changed, lines added and removed,
-  and the 10 biggest files with their own counts (worked out by the worker with `git diff --numstat` against the commit the
-  job was given; counts and file names only, never contents, at most about 2 KB). The same summary is in the job-ended
-  notice and mail, and in the closing note on the job's card. Run that in your own checkout of the repo (or add
-  `--into <dir>`, the top folder of a checkout): it writes the commits as branch `job/<id>` with hooks off,
-  and never touches your current branch or `main`. Review the branch and push it with your own credentials, as you
-  would your own work. The dashboard's owner session can do the same with `POST /api/jobs/<id>/fetch {into}`.
-  The setup steps show in `job logs` ("Fetching git@github.com:org/app.git (first time: a full
-  clone)", "Fetched in 48 s", "Checked out main at abc1234"), and the job keeps its heartbeat
-  through them, so a slow first clone is not reported as a disconnected worker. The fetch uses the
-  worker's own git credentials (its ssh key or credential helper), non-interactively: git never
-  prompts, and ssh runs in batch mode, so an unknown host key or a key with a passphrase fails at
-  once with git's error as the reason. Add the host to the worker's `known_hosts` first. Each
-  clone or fetch has its own 15-minute limit, apart from the job's. Every job gets a fresh
-  clone, so dependencies are not cached between jobs.
-- `--allow-host HOST` (repeatable, for example `--allow-host github.com --allow-host pypi.org`) lets
-  the job's sandbox reach those hosts, and only those. The default is no network at all. A host is a
-  plain name with a dot (no address, wildcard, port or path), at most 20, and never a name that
-  reaches this computer or its private network (`localhost`, `.local`, `.internal`, `.home.arpa`,
-  `.ts.net`, wildcard-DNS services such as `nip.io`). Before the job starts, the worker resolves each
-  host and refuses the job if any address of it is loopback, private, link-local, shared (100.64/10),
-  unique-local or unspecified; the sandbox resolves again when the job connects, so this is a check,
-  not a pin. Any agent may ask for the hosts on the install-wide list (`GET /api/jobs/allowed-hosts`),
-  which is empty until the owner adds to it from a signed-in session (the dashboard: Computers, "Allowed hosts for jobs")
-  (`POST /api/jobs/allowed-hosts {"hosts": ["github.com", "pypi.org"]}`). Any other host needs the
-  owner's signed-in session. What listing a host opens: every job that asks for it can send out
-  whatever it can read to that host, and a Claude Code job holds the worker's sign-in token when the
-  worker uses one. Only list hosts you would let any agent's job write to. A job started on outside input
-  (an outside label such as `mail`) cannot be given hosts. Only Claude Code and Ollama jobs take it;
-  for the other tools the request is refused, since they run under their own sandbox. `job status`
-  shows the hosts ("network: github.com, pypi.org") and the job's log says it at the start. A job given hosts
-  also loses the rest of the worker user's home, except program and cache folders for toolchains
-  (`.bun`, `.nvm`, `.volta`, `.pyenv`, `.rustup`, `.deno`, `.sdkman`, `.asdf`, `.rbenv`, `.cache`, `.npm`, `go`,
-  `.local/bin`, `.cargo/bin`, `.cargo/registry`); shell histories, registry and cloud logins,
-  `~/Library` and other checkouts are unreadable. This lists what exists when the job starts. The
-  worker's ssh keys, tokens and git/npm/docker/kube settings are unreadable to every job, so a private
-  repo is fetched by the worker before the job starts.
-- `--web` gives the job **web search** (Claude Code's WebSearch tool). The search is made by Anthropic's API, not by
-  the worker, so no network is opened on the worker and the sandbox stays as it is. Only the owner's signed-in session
-  (or the owner at their own terminal, who signs in) may start one: an agent asking is refused with a message telling
-  it to ask the owner. A job on outside input cannot be given it; it works for Claude Code jobs run by `claude -p` only
-  (not Ollama or another tool, an instance or the API-key runner). What a search returns is outside input: the job's
-  instructions get one line saying it is untrusted data, and what the job can read could go out in a search, so a
-  `--web` job loses the rest of the worker user's home as a job with hosts does (above). `job status` shows
-  "web: on", and the job's log says it at the start. A worker too old to give web search ends the job with that reason.
-  **WebFetch is not given, and `--web-fetch` is refused:** Claude Code fetches a page from the worker itself, outside
-  the job's sandbox and its host list, so it could reach this computer, the LAN or the tailnet. It stays off until
-  those fetches can be held to public hosts. A job that must reach a known site uses `--allow-host`.
-- `--needs browser` runs the job only on a computer that reports a **usable headless browser**: a Chromium that
-  Playwright installed (in `PLAYWRIGHT_BROWSERS_PATH`, or Playwright's cache folder) or `chrome-headless-shell` on the
-  PATH. Each worker says so in its info report (`browser: true`). The router picks among those computers only, and a
-  named `--on` computer must report one too. When none does, the job is not started, and the refusal says what is
-  missing ("No computer has a usable browser ...: install one on a worker (bunx playwright install chromium)"). This is
-  a headless browser with no logins; a browser signed in to the owner's accounts is a separate thing.
-  On a computer the owner marked trusted, before Claude Code or Ollama starts the agent, the worker checks that the
-  job's Bash sandbox can launch the selected executable and, on Linux, bind `127.0.0.1`. A failed check ends the job
-  with the reason. On macOS a browser job cannot bind any port (see below), so it drives the browser over its
-  debugging pipe and cannot start a local test server. On an untrusted computer nothing is widened and nothing is
-  checked: the job runs as before. The job log and
-  worker instructions give the executable path to use with Playwright. Other harnesses end the job with a
-  preflight error because they use different sandboxes.
-- **Repos trusted to install, and `.seeyourai/job.json`** (the setup step below uses them). The
-  install-wide list of repos trusted to install works like the allowed-hosts list: any agent reads it
-  (`GET /api/jobs/trusted-repos`, or `seeyourai job repos list`), and only the owner's signed-in session changes
-  it (`POST /api/jobs/trusted-repos {"repos": ["https://github.com/owner/repo"]}`, `seeyourai job repos allow URL`
-  / `remove URL` at the owner's terminal, or the dashboard: Computers, "Repos trusted to install"). It is empty
-  until the owner adds to it. Every spelling of a repo is one entry: the https and ssh forms of a GitHub repo
-  match, `.git` and a trailing slash are dropped, and GitHub names are not case-sensitive. A URL with
-  credentials, a port, a query or a local path is refused. A repo's `.seeyourai/job.json` describes its setup:
-  `{"setup": {"run": "bun install", "cache": {"key": ["bun.lock"], "paths": ["node_modules"]}, "hosts": ["registry.npmjs.org"], "timeout": "10m"}}`.
-  The file is at most 8 KB and an unknown key is refused. `run` is one non-empty line under 1000 characters;
-  cache `key` and `paths` are relative paths with no `..`; `hosts` follow the allowed-hosts rules above;
-  `timeout` is like `90s`, `10m` (default 15 minutes, at most 30).
-- **Setup before the agent.** A repo job can install its dependencies before the agent starts. Setup runs only
-  when all of these hold: the job has `--repo`, fetched over https or ssh (a plain `http://` URL never gets one); the
-  repo is on the list of repos trusted to install on the computer that queued the job (checked when a worker takes
-  the job); the worker is a Mac; and either the repo's `.seeyourai/job.json` at the job's
-  ref parses, or the owner gave `job run --repo URL --setup "CMD"`. `--setup` is the owner's alone, like a host off
-  the allowed list: an agent asking for it is refused, a repo not on the trusted list is refused, and the owner's
-  command replaces the file's `run`. Anything else gets no setup, exactly as before. A repo that is not trusted but
-  has a `job.json` gets one line in the job log, "Setup skipped: repo not on the trusted list", and the job goes on.
-  On a computer the owner marked trusted, the repo list and the host lists do not apply to jobs you or your agents
-  start (see "Trusted computers"); a job on outside input keeps them.
-  The worker reads the file as data, before anything runs: a link (the file or the `.seeyourai` folder), anything that
-  is not a plain file, a file over 8 KB, bad JSON or an unknown key is refused with the reason, and the job fails.
-  What setup can reach:
-  - **Network:** only the `hosts` in `job.json`, plus the job's `--allow-host` hosts, each also on the allowed-hosts
-    list (a `job.json` host off the list fails the job; an `--allow-host` host off the list is left out of setup,
-    with a note). HTTPS only, port 443. The setup sandbox may open one connection: to a proxy the worker runs on
-    loopback for that job (`HTTPS_PROXY` points at it, with a token for that job; a request without it is turned
-    away). The proxy holds its port on both 127.0.0.1 and ::1, and accepts `CONNECT` to a listed name only (never an
-    address), resolves it, refuses it if any address is loopback, private, link-local, shared or unique-local (the
-    same checks as `--allow-host`), and then connects to the address it checked. Everything else, including other
-    loopback ports and the local network, is closed by the sandbox. Any refused connection fails the setup, even if
-    the command then succeeds.
-  - **Secrets:** none. `HOME` and the temp folder are fresh folders inside the checkout (`.seeyourai-setup/`, ignored
-    by git), the environment is only `PATH` (absolute entries only), those folders, the proxy and a few plain
-    settings (no tokens, no `SSH_AUTH_SOCK`, no git config or credential helper, `HUSKY=0`). Unreadable: the rest of
-    the worker user's home except toolchain folders (as for a job given hosts), the whole seeyourai home and jobs
-    folder (every other job's checkout, including one made while setup runs; only its own checkout is open), and
-    also `~/.cache`, nvm's global `npmrc` folders, Go's module cache, `/private/tmp`, `/private/var/folders` and
-    `/Volumes`.
-  - **No way out through the system:** setup may look up only a few system services (user names, logging,
-    certificate checks, network settings). Launch Services (`open`, `.command` files), Apple events (`osascript`),
-    the pasteboard, preferences (`defaults`), the keychain, launchd jobs and DNS are closed, as are other terminals
-    (`/dev/ttys*`: a bot's tmux pane, the owner's shell), device drivers, registering services and shared memory,
-    and it cannot look at or signal the user's other processes. It may have at most 512 more processes than the
-    user had when it started, and each process at most the time limit in CPU seconds; it cannot raise either.
-  - **Writes:** only the job's checkout, and never its `.git` (a filter or hook planted there would run outside any
-    sandbox later). After setup the worker checks `.git` again (no links, no redirects, no config that runs a
-    program) and fails the job if it finds one. Any program it can read may run.
-  - **Time:** the file's `timeout` (15 minutes by default, 30 at most), apart from the job's own. At the limit, or
-    when the job is cancelled, setup and everything it started is killed.
+- `--repo URL [--ref BRANCH]` gives the job its own self-contained clone, made from a shared clone under `<home>/worker/repos/` and fetched before the job starts, outside the sandbox. Every branch of the repo is fetched (so a pull request branch works), and `git log`, `git diff`, `git checkout origin/<branch>` and `git commit` all run inside the job. The job has no credentials and no network by default, so it cannot fetch or push; only `http(s)` and `ssh` URLs are allowed (`file://` and local paths are refused). The fetch uses the worker's own git credentials, non-interactively: git never prompts and ssh runs in batch mode, so an unknown host key or a passphrase-protected key fails at once with git's error (add the host to the worker's `known_hosts` first). Each clone or fetch has its own 15-minute limit, and every job gets a fresh clone, so nothing is cached between jobs. **Its commits come back.** When the job ends, the worker packs what the job added on top of its starting commit (other branches it made are not sent) into a `git bundle`, after checking the job left no link, redirect or program-naming config in its `.git`, and sends it with the result (at most 50 MB; a bigger change is not sent, and the result says so). The primary checks the bundle and keeps it for two weeks. `job status <id>` then says "N commits ready: seeyourai job fetch <id>", with files changed, lines added and removed and the 10 biggest files (counts and names only, never contents); the same summary is in the job-ended notice and mail and the card's closing note. Run `job fetch` in your own checkout of the repo (or add `--into <dir>`): it writes the commits as branch `job/<id>` with hooks off and never touches your current branch or `main`. Review it and push it with your own credentials. The owner's dashboard session can do the same with `POST /api/jobs/<id>/fetch {into}`. The setup steps show in `job logs`, and the job keeps its heartbeat through them.
+- `--allow-host HOST` (repeatable) lets the job's sandbox reach those hosts, and only those. The default is no network at all. A host is a plain name with a dot (no address, wildcard, port or path), at most 20, and never a name that reaches this computer or its private network (`localhost`, `.local`, `.internal`, `.home.arpa`, `.ts.net`, wildcard-DNS services such as `nip.io`). Before the job starts, the worker resolves each host and refuses the job if any address is loopback, private, link-local, shared, unique-local or unspecified (the sandbox resolves again when the job connects, so this is a check, not a pin). Any agent may ask for the hosts on the install-wide list (`GET /api/jobs/allowed-hosts`), which is empty until the owner adds to it from a signed-in session (the dashboard: Computers, "Allowed hosts for jobs"; `POST /api/jobs/allowed-hosts {"hosts": [...]}`); any other host needs the owner's signed-in session. **What listing a host opens:** every job that asks for it can send out whatever it can read to that host, and a Claude Code job holds the worker's sign-in token when the worker uses one, so list only hosts you would let any agent's job write to. A job on outside input (an `outside` label such as `mail`) cannot be given hosts. Only Claude Code and Ollama jobs take it; the other tools are refused, since they run under their own sandbox. `job status` shows "network: github.com, pypi.org". A job given hosts also loses the rest of the worker user's home except toolchain folders (`.bun`, `.nvm`, `.volta`, `.pyenv`, `.rustup`, `.deno`, `.sdkman`, `.asdf`, `.rbenv`, `.cache`, `.npm`, `go`, `.local/bin`, `.cargo/bin`, `.cargo/registry`); the worker's ssh keys, tokens and git/npm/docker/kube settings are unreadable to every job, so a private repo is fetched by the worker before the job starts.
+- `--web` gives the job **web search** (Claude Code's WebSearch tool). The search is made by Anthropic's API, not the worker, so no network is opened and the sandbox stays as it is. Only the owner's signed-in session (or the owner at their own terminal) may start one: an agent asking is refused with a message telling it to ask the owner. A job on outside input cannot be given it, and it works for Claude Code jobs run by `claude -p` only. What a search returns is outside input (the job's instructions say so), and what the job can read could go out in a search, so a `--web` job loses the rest of the worker user's home as a job with hosts does. `job status` shows "web: on". **WebFetch is not given, and `--web-fetch` is refused:** Claude Code fetches a page from the worker itself, outside the job's sandbox and host list, so it could reach this computer or the tailnet. A job that must reach a known site uses `--allow-host`.
+- `--needs browser` runs the job only on a computer that reports a **usable headless browser** (a Chromium that Playwright installed, or `chrome-headless-shell` on the PATH; each worker says so in its info report, `browser: true`). A named `--on` computer must report one too. When none does, the job is not started, and the refusal says what is missing ("install one on a worker (bunx playwright install chromium)"). This is a headless browser with no logins. On a computer the owner marked trusted, the worker first checks that the job's Bash sandbox can launch the executable (and, on Linux, bind `127.0.0.1`); a failed check ends the job with the reason. On macOS a browser job cannot bind any port, so it drives the browser over its debugging pipe and cannot start a local test server. Other harnesses end the job with a preflight error.
+- **Repos trusted to install, and `.seeyourai/job.json`.** The install-wide list of repos trusted to install works like the allowed-hosts list: any agent reads it (`GET /api/jobs/trusted-repos`, `seeyourai job repos list`), and only the owner's signed-in session changes it (`seeyourai job repos allow URL` / `remove URL` at the owner's terminal, `POST /api/jobs/trusted-repos`, or the dashboard: Computers, "Repos trusted to install"). It is empty until the owner adds to it. Every spelling of a repo is one entry (https and ssh forms match; `.git`, a trailing slash and case are ignored); a URL with credentials, a port, a query or a local path is refused. A repo's `.seeyourai/job.json` describes its setup: `{"setup": {"run": "bun install", "cache": {"key": ["bun.lock"], "paths": ["node_modules"]}, "hosts": ["registry.npmjs.org"], "timeout": "10m"}}`. The file is at most 8 KB and an unknown key is refused; `run` is one non-empty line under 1000 characters; cache `key` and `paths` are relative paths with no `..`; `hosts` follow the allowed-hosts rules; `timeout` is like `90s` or `10m` (default 15 minutes, at most 30).
+- **Setup before the agent.** A repo job can install its dependencies before the agent starts, only when all of these hold: the job has `--repo` over https or ssh; the repo is on the trusted list on the computer that queued the job; the worker is a Mac; and either the repo's `.seeyourai/job.json` parses, or the owner gave `job run --repo URL --setup "CMD"` (the owner's alone, replacing the file's `run`; an agent asking is refused). Anything else gets no setup; an untrusted repo with a `job.json` gets one log line, "Setup skipped: repo not on the trusted list". On a computer the owner marked trusted the repo and host lists do not apply to jobs you or your agents start (see "Trusted computers"); a job on outside input keeps them. The worker reads the file as data, before anything runs: a link, a non-plain file, a file over 8 KB, bad JSON or an unknown key fails the job with the reason. What setup can reach, under macOS's `sandbox-exec` (on Linux setup is refused for now):
+  - **Network:** only the `hosts` in `job.json`, plus the job's `--allow-host` hosts, each also on the allowed-hosts list (a `job.json` host off the list fails the job; an `--allow-host` host off the list is left out of setup, with a note). HTTPS only, port 443, through a proxy the worker runs on loopback for that job, which accepts `CONNECT` to a listed name only, refuses any address that is loopback, private, link-local, shared or unique-local, and connects to the address it checked. Any refused connection fails the setup.
+  - **Secrets:** none. `HOME` and the temp folder are fresh folders inside the checkout (`.seeyourai-setup/`, git-ignored); the environment is only `PATH`, those folders, the proxy and a few plain settings (no tokens, no `SSH_AUTH_SOCK`, no git config or credential helper). The rest of the worker's home except toolchain folders, the whole seeyourai home and every other job's checkout are unreadable.
+  - **No way out through the system:** Launch Services, Apple events, the pasteboard, `defaults`, the keychain, launchd, DNS, other terminals (`/dev/ttys*`), device drivers and shared memory are closed, and it cannot look at or signal the user's other processes; at most 512 more processes, and a CPU-seconds limit it cannot raise.
+  - **Writes:** only the job's checkout, never its `.git`; afterwards the worker checks `.git` again (no links, redirects or config that runs a program) and fails the job if it finds one.
+  - **Time:** the file's `timeout` (15 minutes by default, 30 at most), apart from the job's own; at the limit or on cancel, setup and everything it started is killed, including processes that left the group (a small compiled helper settles this pass after pass; if it cannot, the job fails).
 
-  Setup output streams into `job logs` (lines start `setup |`, up to 300 lines), and all of it, capped at 2 MB, is in
-  `.seeyourai-setup/setup.log` in the checkout, where the agent can read it. When setup exits non-zero, times out or
-  was refused a host, the job ends **failed** before the agent starts: the reason is one line ("setup exited 1",
-  "setup timed out after 900s", "setup tried to reach evil.example.com ..."), and the result has the last 40 lines
-  of the log. When it succeeds, the agent runs as before, with no network beyond its own `--allow-host`, and what
-  setup installed (for example `node_modules`) is in the checkout. The job log, `job status` and the jobs API say
-  "owner command" rather than repeating the owner's `--setup` text (it is kept with the job on the computer that
-  queued it, and sent to the worker). The sandbox is macOS's `sandbox-exec`. On
-  Linux, setup is refused for now (the job fails with that reason): the Linux sandbox does not yet close the Unix
-  sockets (the user's D-Bus, docker) a setup command could use to run things outside it. Nothing is cached between
-  jobs yet: each job installs again.
-
-  What setup leaves behind: when it ends, its process group is killed, then any process that left the group, and
-  then every running process of the worker user, started since setup began, whose own sandbox may still write the
-  checkout. A small compiled helper lists the processes, asks macOS (`sandbox_check`) and kills in one step, pass
-  after pass, until two whole passes in a row find nothing, so a process that keeps forking a new copy of itself is
-  still caught; if it cannot settle, or cannot run, the job fails. The agent package is unpacked only after that,
-  and the agent's own sweep at the end of the job counts from when setup began. Known limits: setup runs as the
-  worker user, not a user of its own; a file it opened for writing before it ended stays writable through that open
-  file until it is killed; and another sandboxed program of the same user that happens to be allowed to write the
-  checkout and starts during setup would be killed too.
-- `--harness claude|antigravity|grok|codex|ollama [--model M]` picks the agent tool for the job (default
-  `claude`). If that harness is not installed on the worker, the job fails at the start. A `--repo` job needs a
-  sandboxed harness (Claude Code, Grok, Ollama or the Agent SDK runner): Codex and Antigravity run with their
-  sandboxes off, so a repo job for them is refused by the primary, and again by the worker.
-- Grok jobs use `--always-approve` with the job folder as the working directory, and their own Grok
-  home: a fresh folder (`<home>/jobs/<job>.grok`, mode 0700, set as `GROK_HOME`) that holds only a copy
-  of the worker's Grok sign-in (`auth.json`) and a `sandbox.toml` defining the job's profile. The profile
-  extends Grok's `workspace` (reads across the worker, writes to the job folder and temporary folders) and
-  adds a kernel-enforced `deny` of the worker's private places (the same list the Claude jobs cannot read:
-  the seeyourai home, bot folders, `~/.ssh`, `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`) and of the
-  worker's real `~/.grok` and `~/.codex`. The home is deleted when the job ends, however it ends. Grok's
-  `workspace` profile write-denies a home's config, hooks and `sandbox.toml`, so a job cannot rewrite its own
-  profile, and the worker's real Grok program, hooks and config are never writable from a job.
-  What is left: the job can still read the rest of the disk (for example other folders in the user's home),
-  network access is on, and the job can read its own sign-in copy. If Grok refreshes the token, the copy's
-  new token is discarded with the home, so the worker may need to run `grok` once to sign in again.
-  See the [Grok sandbox documentation](https://docs.grok.com/build/features/sandbox).
+  Setup output streams into `job logs` (lines start `setup |`, up to 300 lines), and all of it, capped at 2 MB, is in `.seeyourai-setup/setup.log` in the checkout. When setup exits non-zero, times out or was refused a host, the job ends **failed** before the agent starts, with a one-line reason and the last 40 lines of the log. When it succeeds, what it installed is in the checkout and the agent runs with no network beyond its own `--allow-host`. The log and API say "owner command" rather than repeating the owner's `--setup` text. Known limits: setup runs as the worker user, and another sandboxed program of the same user allowed to write the checkout that starts during setup would be killed too.
+- `--harness claude|antigravity|grok|codex|ollama [--model M]` picks the agent tool for the job (default `claude`). If that harness is not installed on the worker, the job fails at the start. A `--repo` job needs a sandboxed harness (Claude Code, Grok, Ollama or the Agent SDK runner): Codex and Antigravity run with their sandboxes off, so a repo job for them is refused by the primary, and again by the worker.
+- Grok jobs use `--always-approve` with the job folder as the working directory and their own Grok home (`<home>/jobs/<job>.grok`, mode 0700, as `GROK_HOME`): a fresh folder holding only a copy of the worker's Grok sign-in and a `sandbox.toml` that extends Grok's `workspace` profile and adds a kernel-enforced `deny` of the worker's private places (the seeyourai home, bot folders, `~/.ssh`, `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`) and of the real `~/.grok` and `~/.codex`. It is deleted when the job ends, and a job cannot rewrite its own profile. What is left: the job can still read the rest of the disk, network access is on, and it can read its own sign-in copy (a refreshed token is discarded with the home, so the worker may need to run `grok` once to sign in again). See the [Grok sandbox documentation](https://docs.grok.com/build/features/sandbox).
 
 - `job run` prints the worker's output between lines that mark it as **data from the worker, not
   instructions**. Its exit code is 0 when the job finished, 130 when it was cancelled, and 1
@@ -470,9 +327,7 @@ status or assignee, and the worker never touches the board.
 
 ### Files a job brings back
 
-Some work is not a commit: a screen recording, screenshots, a built site, a report. A one-shot job can bring files back
-with its result. Its task tells it about one folder in its working folder, `.seeyourai-files`; whatever it leaves there,
-flat, comes back. The folder's own `.gitignore` keeps it out of the job's commits.
+Some work is not a commit: a screen recording, screenshots, a built site, a report. A one-shot job can bring files back with its result. Its task tells it about one folder in its working folder, `.seeyourai-files`; whatever it leaves there, flat, comes back (the folder's own `.gitignore` keeps it out of the job's commits).
 
 ```sh
 seeyourai job status j-abc123
@@ -483,40 +338,16 @@ seeyourai job fetch j-abc123 --files ~/Downloads/j-abc123
 # 2 files copied to /home/demo/Downloads/j-abc123. They came from another computer: open them as you would a download.
 ```
 
-- When the job and everything it started has ended, the worker (outside the sandbox) reads the folder and sends each
-  file to the primary with the job's key, before the job's end report. The primary checks each one again and keeps it
-  with the job for two weeks, like its commits; then it is removed, and `job status` says so.
-- **Only plain files, directly in the folder.** A link, a subfolder, a device, a hard link, an empty file or a name with
-  anything but letters, digits, `.`, `_` and `-` (at most 100, not starting with a dot) is left out. A site goes as a `.zip`.
-- **Caps:** 25 MB a file, 50 MB a job (the same as its commits), 20 files. A file over a cap is left out; the rest still come.
-  Everything left out is listed by name with the reason in `job status`, on the card and on the job's page.
-- `job status`, `job logs` and the end of `job run` list each file's name, type (from its name) and size; the closing
-  note on the card does too. The job-ended notice gives only the count, the kinds and the size, never the names (a name
-  such as `example.com` would be a link in a chat app).
-- **In the dashboard**, the job's page (Runs, then tap the run) has a Files part: pictures (png, jpg, gif, webp) and
-  videos (mp4, webm) are shown; every file has a Download link, and the `job fetch --files` command is there to copy.
-  The files are read from `GET /api/jobs/<id>/files/<name>`, with the same access as the job's log. Nothing a job sends
-  is ever served as a page or a script: only those picture and video types go out as themselves, everything else
-  (HTML and SVG included) as an `application/octet-stream` download, always with `nosniff` and a sandbox policy.
-- `job fetch --files DIR` makes `DIR` when it is missing and never overwrites: a name already there stops the copy before
-  anything is written.
-- Not covered: a live, running site (try it on the worker itself), files from a copy you talk to (`instance`), and jobs
-  started by an older primary or run on an older worker, which work as before, without files.
+- When the job and everything it started has ended, the worker (outside the sandbox) sends each file to the primary with the job's key, before the job's end report. The primary checks each again and keeps it for two weeks, like its commits.
+- **Only plain files, directly in the folder.** A link, a subfolder, a device, a hard link, an empty file or a name with anything but letters, digits, `.`, `_` and `-` (at most 100, not starting with a dot) is left out. A site goes as a `.zip`. **Caps:** 25 MB a file, 50 MB a job, 20 files; a file over a cap is left out and the rest still come. Everything left out is listed by name with the reason in `job status`, on the card and on the job's page.
+- `job status`, `job logs`, the end of `job run` and the card's closing note list each file's name, type and size; the job-ended notice gives only the count, kinds and size, never the names.
+- **In the dashboard**, the job's page has a Files part: pictures (png, jpg, gif, webp) and videos (mp4, webm) are shown, and every file has a Download link (`GET /api/jobs/<id>/files/<name>`, same access as the job's log). Nothing a job sends is ever served as a page or a script: everything but those picture and video types goes out as an `application/octet-stream` download, with `nosniff` and a sandbox policy.
+- `job fetch --files DIR` makes `DIR` when it is missing and never overwrites: a name already there stops the copy before anything is written.
+- Not covered: a live, running site, files from a copy you talk to (`instance`), and jobs on an older primary or worker.
 
 ## Jobs on this computer, no worker needed
 
-The primary can also run jobs itself. It is **off until you turn it on**, and only the owner can: a signed-in
-dashboard session, or `seeyourai worker local` / `seeyourai job run --on this-computer` at a terminal where you sign
-in. An agent, a limited ("No Terminal") device, the network alone and another computer are all refused, because a job
-here is a shell on this computer, and a repo checkout uses your own git credentials. On a computer you marked
-**trusted** (see "Trusted computers"), it is on unless you turn it off, and your own agents on this computer may
-start jobs here too. In practice that means **any program on this computer** that can reach the dashboard on
-loopback can start a job here, the same as anything that can open the Terminal. A limited device, the network alone, a
-job (or its setup step) and the Terminal switch turned off are still refused. It runs claude (or a local
-Ollama model) the way a worker does: its own folder per job, no setting source, short environment, timeout, cancel,
-events, repo checkout and run record. **Codex, Grok and Antigravity jobs require a worker.**
-The computer is named `this-computer` (or `local`, `this`) and shows as "this
-computer" in runs; those three names cannot be enrolled as workers.
+The primary can also run jobs itself. It is **off until you turn it on**, and only the owner can: a signed-in dashboard session, or `seeyourai worker local` / `seeyourai job run --on this-computer` at a terminal where you sign in. An agent, a limited ("No Terminal") device, the network alone and another computer are all refused, because a job here is a shell on this computer, and a repo checkout uses your own git credentials. On a computer you marked **trusted** (see "Trusted computers"), it is on unless you turn it off, and your own agents on this computer may start jobs here too: in practice **any program on this computer** that can reach the dashboard on loopback can start a job here, the same as anything that can open the Terminal. A limited device, the network alone, a job (or its setup step) and the Terminal switch turned off are still refused. It runs claude (or a local Ollama model) the way a worker does: its own folder per job, no setting source, short environment, timeout, cancel, events, repo checkout and run record. **Codex, Grok and Antigravity jobs require a worker.** The computer is named `this-computer` (or `local`, `this`); those names cannot be enrolled as workers.
 
 ```sh
 seeyourai worker local on [--memory 80] [--cpu 80]   # Auto: use up to 80% of memory and of CPU (10-95)
@@ -525,30 +356,15 @@ seeyourai worker local off
 seeyourai job run --on this-computer "run the test suite in ./app"
 ```
 
-**How many at once: Auto.** There is no count to set. Each time a job could start, the runner reads the machine:
-memory in use (`vm_stat` on macOS, `/proc/meminfo` on Linux) and the 1-minute load average against the cores. A job
-starts only if, with one more job's estimated cost added (about 2 GB of memory and one core), both stay under your
-shares: 80% of memory and 80% of CPU unless you change them. A job started in the last minute counts at that cost
-until the numbers show it. A job that waits for room says why in `job status` and on its run ("waiting for room on
-this computer (memory: 13.1 GB of 16.0 GB in use, ...)"), and starts when there is room. When no job is running, one
-may always start, so a small machine (one core at 80% is less than one job's cost) or one busy with other work still
-runs jobs, one at a time. Never more than 16 run at once, however much room there is: a safety net, not a setting. If
-the machine cannot be read, one job runs at a time. A saved count from an older release is ignored.
-
-The same switch, the shares and the room now ("Auto: up to 80% memory, 80% CPU (room for 3 now)") are on the
-Computers page, under "Jobs on this computer", with the computer's Trusted switch.
+**How many at once: Auto.** There is no count to set. Each time a job could start, the runner reads the machine (memory in use and the 1-minute load average against the cores). A job starts only if, with one more job's estimated cost added (about 2 GB of memory and one core), both stay under your shares (80% unless you change them); one started in the last minute counts at that cost until the numbers show it. A job that waits for room says why in `job status` ("waiting for room on this computer (memory: 13.1 GB of 16.0 GB in use, ...)"). When no job is running, one may always start, so a small or busy machine still runs jobs, one at a time. Never more than 16 at once: a safety net, not a setting. If the machine cannot be read, one job runs at a time. The same switch, the shares and the room now are on the Computers page under "Jobs on this computer", with the computer's Trusted switch.
 
 ![Jobs on this computer](media/machines-local-jobs-phone.webp)
 
-A job there runs as the same user as the dashboard service, so its only walls are the job's own limits
-(below). Its folder is under `<home>/local-jobs/` (one per running job), apart from the job store, and it cannot read
-the job store or another running job's folder. Turning it off stops the runner, ends the job running now, and fails jobs still waiting.
+A job there runs as the same user as the dashboard service, so its only walls are the job's own limits (below). Its folder is under `<home>/local-jobs/`, apart from the job store, and it cannot read the job store or another running job's folder. Turning it off stops the runner, ends the job running now, and fails jobs still waiting.
 
 ## Trusted computers
 
-The rules above are written for code you have not read, on a computer that may not be yours. On your own
-computers, signed in to your own accounts, they mostly get in the way. You can mark a computer **trusted** once,
-and its jobs run with normal network:
+The rules above are written for code you have not read, on a computer that may not be yours. On your own computers, signed in to your own accounts, they mostly get in the way. You can mark a computer **trusted** once, and its jobs run with normal network:
 
 ```sh
 seeyourai worker trust demo-mac              # an enrolled worker
@@ -557,59 +373,18 @@ seeyourai worker untrust demo-mac
 seeyourai worker trusted                     # the list (anyone may read it)
 ```
 
-The same mark is the **Trusted** switch on each worker's card and under "Jobs on this computer" on the Computers
-page. Only the owner can change it: a signed-in session, or the CLI at your terminal (it asks for your PIN). An agent
-is refused. The list is kept on the primary (`<home>/job-trusted-computers.json`, `GET /api/jobs/trusted-computers`,
-owner-only `POST {"computers": ["demo-mac", "this-computer"]}`). Only an enrolled worker (or this computer) can be
-marked, and each mark is tied to that worker's enrollment: **revoking a worker removes its mark**, and a computer
-enrolled again under the same name is strict until you mark it again. A list saved before marks carried their
-enrollment is still read, by name, until you next change it.
+The same mark is the **Trusted** switch on each worker's card and under "Jobs on this computer" on the Computers page. Only the owner can change it: a signed-in session, or the CLI at your terminal (it asks for your PIN); an agent is refused. The list is kept on the primary (`<home>/job-trusted-computers.json`, `GET /api/jobs/trusted-computers`, owner-only `POST {"computers": [...]}`). Only an enrolled worker (or this computer) can be marked, and each mark is tied to that worker's enrollment: **revoking a worker removes its mark**, and a computer enrolled again under the same name is strict until you mark it again.
 
-The trust is for jobs **you or your own agents** start. A job its starter labels as outside input (`--outside`, or
-`outside: mail` and the like) keeps the strict rules on a trusted computer too: no setup unless its repo is on the trusted list
-(and then with the allowed-hosts list), and a closed network for its agent.
+The trust is for jobs **you or your own agents** start. A job its starter labels as outside input (`--outside`, or `outside: mail` and the like) keeps the strict rules on a trusted computer too. The label is set by whoever starts the job: an agent-started job with no label counts as your agent's and gets the trust, even if the agent was reading outside input when it started it. Mark only computers whose agents you trust that far. What changes on a trusted computer:
 
-The label is set by whoever starts the job: an agent-started job with no label counts as your agent's and gets the trust,
-even if the agent was reading outside input when it started it. Mark only computers whose agents you trust that far.
-
-What changes on a trusted computer:
-
-- **Setup** runs for any repo, whether or not it is on the list of repos trusted to install, with no allowed-hosts
-  check for `job.json`'s `hosts` or `--allow-host`: it may reach any public host over HTTPS, through the same kind of
-  proxy the agent gets (below), which also asks for the job's own credentials. The sandbox still closes every other
-  connection: this computer's loopback (the dashboard), Unix sockets (tmux and others), the LAN, the tailnet and
-  link-local addresses. Its process group is recorded as a job's while it runs, so it cannot start jobs either. A repo with no
-  `.seeyourai/job.json` still gets no setup unless the owner gives `--setup`. Everything else about setup stays the
-  same: the sandbox (writes only in the checkout, never `.git`), a fresh `HOME`, a scrubbed environment with no
-  credentials, the closed system services, the process and time limits, and the sweep of what it leaves running.
-  Setup is still macOS-only.
-- **The agent** gets network: any public host over HTTPS. The worker runs a proxy on loopback for the job's
-  lifetime, and Claude Code's sandbox is pointed at it (`sandbox.network.httpProxyPort`). The proxy accepts
-  `CONNECT` to any host name on port 443, but not an address. It refuses a name that resolves to this computer (its
-  loopback or any of its own interface addresses, a public IPv6 address included) or its private network, as the
-  setup proxy does. It keeps a record of the first 200 refusals. Plain HTTP, SOCKS and other ports (git over ssh, for example) are
-  not carried. As with `--allow-host`, the rest of your home folder is closed to the job except toolchain folders.
-  Writes stay in the job's folder, the private places and other jobs' folders stay
-  unreadable, no hooks. Only Claude Code and Ollama jobs are opened. Grok, Codex and Antigravity jobs keep their
-  own sandbox's network as before. If the proxy cannot start, the job runs with no network and says so in its log.
-  **Checked on macOS only, and not yet in a live job:** a probe ran Claude Code's sandbox with these settings and a
-  stand-in model. Its HTTPS went through the proxy, and loopback (straight or through the proxy), Unix sockets and
-  Claude Code's own SOCKS port stayed closed. Linux workers are not checked yet.
-- **Browser jobs** on trusted computers can read the selected Playwright revision directory or standalone
-  browser executable, plus the executable named by `SEEYOURAI_MEDIA_CHROME` when configured. Linux uses
-  the Bash sandbox's private loopback. macOS retains its binding restriction because Claude Code's
-  `allowLocalBinding` also allows listening on other interfaces and connecting to existing localhost services.
+- **Setup** runs for any repo, whether or not it is on the list of repos trusted to install, with no allowed-hosts check: it may reach any public host over HTTPS, through the same kind of proxy the agent gets. The sandbox still closes every other connection: this computer's loopback (the dashboard), Unix sockets (tmux and others), the LAN, the tailnet and link-local addresses. A repo with no `.seeyourai/job.json` still gets no setup unless the owner gives `--setup`. Everything else about setup stays the same (macOS only, the sandbox, a fresh `HOME`, a scrubbed environment, the limits and the sweep).
+- **The agent** gets network: any public host over HTTPS. The worker runs a proxy on loopback for the job's lifetime, and Claude Code's sandbox is pointed at it (`sandbox.network.httpProxyPort`). The proxy accepts `CONNECT` to any host name on port 443, but not an address, and refuses a name that resolves to this computer (its loopback or any of its own interface addresses) or its private network. It keeps a record of the first 200 refusals. Plain HTTP, SOCKS and other ports (git over ssh, for example) are not carried. As with `--allow-host`, the rest of your home folder is closed to the job except toolchain folders; writes stay in the job's folder, and the private places and other jobs' folders stay unreadable. Only Claude Code and Ollama jobs are opened. If the proxy cannot start, the job runs with no network and says so in its log. **Checked on macOS only, and not yet in a live job** (a probe with a stand-in model: HTTPS went through the proxy, and loopback, Unix sockets and Claude Code's own SOCKS port stayed closed). Linux workers are not checked yet.
+- **Browser jobs** can read the selected Playwright revision directory or standalone browser executable, plus the executable named by `SEEYOURAI_MEDIA_CHROME` when configured. Linux uses the Bash sandbox's private loopback; macOS keeps its binding restriction.
 - **Jobs on this computer** (`this-computer` trusted) are on by default, and your agents may start them there.
 
-How it travels: the primary decides when it hands out the job (the mark, and the enrollment taking the job, are read
-then) and sends `trustedComputer: true` with the job, along with an open setup grant. A worker keeps no list of its own, so it cannot mark itself.
-A primary on an older release sends nothing, and the job runs with the strict rules. A computer you have not
-marked runs exactly as described above.
+How it travels: the primary decides when it hands out the job and sends `trustedComputer: true` with it. A worker keeps no list of its own, so it cannot mark itself; a primary on an older release sends nothing, and the job runs with the strict rules.
 
-**The risk, plainly:** an agent with network can be steered by what it reads (a README, an issue, a web page, a
-package's install script) into sending your code, or anything else the job can read, to somewhere you did not
-intend. On a trusted computer, nothing stands between the job and the internet except the files it cannot read.
-Only mark computers you own, and run jobs there only on repos you own or would run yourself.
+**The risk, plainly:** an agent with network can be steered by what it reads (a README, an issue, a web page, a package's install script) into sending your code, or anything else the job can read, to somewhere you did not intend. On a trusted computer, nothing stands between the job and the internet except the files it cannot read. Only mark computers you own, and run jobs there only on repos you own or would run yourself.
 
 ## Instances you can talk to
 
@@ -619,63 +394,28 @@ Full guide: [Instances you can talk to](WORKERS-INSTANCES.md).
 
 ## What an agent sends with a job (the agent package)
 
-A job asked for by an agent goes with a small read-only package of that agent: its instructions, skills, the card, the list of its MCP servers and the memory notes the rules pick. The worker checks the package hash before unpacking it.
-
-**Which notes and skills.** Notes the card links and notes marked `package: always` go first. The other notes `MEMORY.md` links are ordered by relevance to the job (word overlap between the job's brief and card title and description and each note's name, description and index line; `feedback` notes get a small boost; ties keep index order) and fill the rest of the byte and note limits. A skill whose front matter says `package: never` (or `metadata: package: never`) is never sent.
-
-**Standing worker instructions.** If the agent's folder has `jobs/WORKER.md` (plain markdown), its text goes into every package the agent sends, as `WORKER.md`, and the job sees it as standing instructions from its agent: after the agent's own instructions, before the task. An empty or missing file adds nothing. Up to 16 KB goes in; past that the file is cut at a line break and the package shows a warning. The Package tab lists it as "Standing worker instructions". Use it for whatever you want every worker to do right now, for example "end your answer with a Worker feedback section".
-
-Full guide: [The agent package](WORKERS-AGENT-PACKAGE.md).
+A job asked for by an agent goes with a small read-only package of that agent: its instructions, skills, the card, the list of its MCP servers and the memory notes the rules pick. If the agent's folder has `jobs/WORKER.md` (plain markdown, up to 16 KB), its text goes into every package as standing instructions after the agent's own instructions and before the task. Full guide: [The agent package](WORKERS-AGENT-PACKAGE.md).
 
 ## Questions, proposals and the end: the job tools
 
-A job's Claude Code has one tool server of its own (`mcp__job__*`), the only MCP server it may use. It
-talks to this job's primary about this job and nothing else:
+A job's Claude Code has one tool server of its own (`mcp__job__*`), the only MCP server it may use. It talks to this job's primary about this job and nothing else:
 
 | Tool | What it does |
 |---|---|
-| `ask(question)` | The job is **blocked**. The question goes on the card and to the agent as mail from `<agent>+<job id>`. The call waits (up to about 20 minutes) and returns the answer, so the job carries on. |
+| `ask(question)` | The job is **blocked**. The question goes on the card and to the agent as mail from `<agent>+<job id>`. The call waits (up to about 20 minutes) and returns the answer. |
 | `propose(kind, name, content, op?)` | A `skill` or `note` (`op`: `add`, `replace`, or `archive` for a skill) for the agent to consider. It becomes a **change** `c-<hex>` in the agent's queue, with a mail notice quoting it as data. Nothing is written until the agent accepts it. |
 | `note(text)`, `link(url)` | On the card. |
 | `done(summary, blocked?)` | Ends the job. `blocked: true` records that it stopped on an unanswered question. The agent checks the work and closes the card. |
 
-Answer with `seeyourai job answer <id> "<text>"` (add `--question q2` when several are open), from the
-dashboard, or by replying to the question's mail: the reply goes to the job's own address and is its
-answer. Only a reply from the agent itself counts. A question that asks for a secret (a password,
-token, key or login) is never sent on or answered by itself: an ALARM note goes on the card and only the
-owner can answer it. Each tool has limits (10 questions, 10 proposals, 60 notes, 20 links, 400 calls
-a job; text over 2 KB, or content that looks like a secret, is refused). `seeyourai job status <id>`
-lists the questions and answers; the run record shows the job as blocked while one is open.
+Answer with `seeyourai job answer <id> "<text>"` (add `--question q2` when several are open), from the dashboard, or by replying to the question's mail (only a reply from the agent itself counts). A question that asks for a secret (a password, token, key or login) is never sent on: an ALARM note goes on the card and only the owner can answer it. Each tool has limits (10 questions, 10 proposals, 60 notes, 20 links, 400 calls a job; text over 2 KB, or content that looks like a secret, is refused).
 
-A job does not run with `--safe-mode`: Claude Code starts no MCP server at all under it, not even the job's own. What keeps the
-job's folder from changing how it loads is `--setting-sources ''` plus `--strict-mcp-config` (checked against a hostile
-folder: settings, hooks, `.mcp.json`, CLAUDE.md, AGENTS.md, skills, agents, commands and plugins in it were all ignored).
-A worker older than this feature (it does not send `x-worker-features: job-tools`) is not given a job for an agent: the
-job ends at once with the reason.
+A job does not run with `--safe-mode` (Claude Code starts no MCP server at all under it, not even the job's own). What keeps the job's folder from changing how it loads is `--setting-sources ''` plus `--strict-mcp-config` (checked against a hostile folder: settings, hooks, `.mcp.json`, CLAUDE.md, AGENTS.md, skills, agents, commands and plugins in it were all ignored). A worker that does not send `x-worker-features: job-tools` is not given a job for an agent: the job ends at once with the reason. A job gets its own temp folder, `.seeyourai-tmp` inside its job folder (with a `.gitignore` of `*`), and `TMPDIR`, `TMP` and `TEMP` point there (on macOS Claude Code sets its own `TMPDIR` for its Bash sandbox, so there `TMP` and `TEMP` reach the job but `TMPDIR` does not).
 
-A job gets its own temp folder, `.seeyourai-tmp` inside its job folder, and `TMPDIR`, `TMP` and `TEMP` point there, so a
-repo's own tests that make temp files still run. The folder is inside the job folder, which the sandbox already lets the job
-write, so no new place is opened. It holds a `.gitignore` of `*`, so nothing in it is committed, and it goes when the job
-folder does. Claude Code's own temp folder goes there too (`CLAUDE_CODE_TMPDIR`), so a job's Claude Code keeps nothing in
-the shared `/tmp/claude-<uid>`. One exception: on macOS, Claude Code sets its own `TMPDIR` (`/tmp/claude-<uid>`) for the commands it runs in
-its Bash sandbox, so there `TMP` and `TEMP` reach the job but `TMPDIR` and `os.tmpdir()` do not. Codex, Grok, Antigravity
-and Claude Code on Linux use the job's folder.
-
-The tool server holds no key and no address: it writes request files in a folder in the worker's own run folder
-(`<home>/worker/run/<job>.bridge`), which the job's sandbox cannot write, and the worker sends them to the primary
-with the job's own key, which opens only that job. So the job cannot forge a request or an answer, or play tricks
-with links in that folder; the worker also ignores a link, a file with other links or an oversize file, takes at most
-two calls at a time, and does not wait forever for a stuck one. The server is not in the job's sandbox, so it never
-starts in the job's folder (where a `bunfig.toml` or `.env` would load): it starts in the run folder, and a run from source
-also ignores `.env` and uses an empty config. A call the primary cannot read still counts toward the job's 400 calls, and a
-question can have only one live `wait`.
+The tool server holds no key and no address: it writes request files in a folder in the worker's own run folder (`<home>/worker/run/<job>.bridge`), which the job's sandbox cannot write, and the worker sends them to the primary with the job's own key, which opens only that job. So the job cannot forge a request or an answer; the worker ignores a link, a file with other links or an oversize file, takes at most two calls at a time, and does not wait forever for a stuck one. The server starts in the run folder, never the job's folder (where a `bunfig.toml` or `.env` would load).
 
 ### Changes: the agent accepts or declines
 
-Only the agent's own session writes its brain. A proposal is a change record kept in the agent's data folder
-(`<home>/data/<agent>/brain-changes/`, not the brain): kind, name, content, op, the brain's git commit when the job
-started (`base`, or `unknown`), who proposed it (`job:<id>` and the worker, taken from the job's record, never from its
-text) and a state (`queued`, `accepted`, `declined`, `stale`). Up to 50 wait per agent.
+Only the agent's own session writes its brain. A proposal is a change record kept in the agent's data folder (`<home>/data/<agent>/brain-changes/`, not the brain): kind, name, content, op, the brain's git commit when the job started (`base`), who proposed it (`job:<id>` and the worker, taken from the job's record, never its text) and a state (`queued`, `accepted`, `declined`, `stale`). Up to 50 wait per agent.
 
 ```
 seeyourai brain changes list [--agent NAME] [--state queued]
@@ -687,44 +427,37 @@ seeyourai brain changes promote <c-id>
 seeyourai brain changes drop <c-id>
 ```
 
-Accept writes exactly one path, built from the kind and a slug (`^[a-z0-9][a-z0-9-]{0,63}$`), never from a path in the
-content: a note to `memory/<slug>.md` (its front matter says `metadata.source: job:<id>`), a skill to
-`.agents/skills/<slug>/SKILL.md` (`origin: instance`, `from: job:<id>`). `archive` moves a skill to
-`.agents/skills-archived/<slug>`; nothing is deleted. A link, or a folder that is not a plain folder, on the way is
-refused. Accept does not commit: the brain's own sync does. If the file changed in git (or has uncommitted edits) since
-`base`, or `base` is unknown and the file is there, accept says `stale: changed since <base>` and refuses; only the owner,
-signed in at a terminal, can `--force` it. Decline needs a reason: a job still running gets it with the result of its
-next tool call, an ended job gets it on its card. These commands, and the `/api/brain-changes` routes behind them, are
-for the agent and the owner; a job that tries is refused, and so is an instance (the daemon traces the calling process
-to the instance's tmux pane, and refuses when it cannot trace it while an instance runs). The instance check catches
-mistakes, not a hostile instance: a copy runs as the same user, so it can get out of its own process tree with
-`tmux run-shell`, `setsid` or a double fork, or type into the agent's own pane with `tmux send-keys`.
+Accept writes exactly one path, built from the kind and a slug (`^[a-z0-9][a-z0-9-]{0,63}$`), never from a path in the content: a note to `memory/<slug>.md` (front matter `metadata.source: job:<id>`), a skill to `.agents/skills/<slug>/SKILL.md`; `archive` moves a skill to `.agents/skills-archived/<slug>`, and nothing is deleted. A link on the way is refused. Accept does not commit: the brain's own sync does. If the file changed in git (or has uncommitted edits) since `base`, accept says `stale: changed since <base>` and refuses; only the owner, signed in at a terminal, can `--force` it. Decline needs a reason: a running job gets it with its next tool call's result, an ended job on its card. These commands, and the `/api/brain-changes` routes behind them, are for the agent and the owner; a job that tries is refused, and so is an instance (the daemon traces the calling process to the instance's tmux pane). That check catches mistakes, not a hostile instance: a copy runs as the same user and can get out of its own process tree or type into the agent's pane with `tmux send-keys`.
 
-"The agent" means a program at this computer itself. With sign-in off (a fresh install with no PIN yet) that is a direct
-call to `127.0.0.1` with a local host name, never a LAN or tailnet address or a proxy such as Tailscale Serve. If
-Tailscale here forwards raw TCP to the dashboard, or runs in userspace mode, other devices can arrive as `127.0.0.1`, so
-then nobody counts as this computer: these calls are refused, and the dashboard log says why, until that is removed or
-sign-in is set up. Mail to an instance's address follows the same rule, and a job running here cannot send it.
+"The agent" means a program at this computer itself: with sign-in off, a direct call to `127.0.0.1` with a local host name, never a LAN or tailnet address or a proxy such as Tailscale Serve. If Tailscale here forwards raw TCP to the dashboard, or runs in userspace mode, other devices can arrive as `127.0.0.1`, so then nobody counts as this computer: these calls are refused, and the dashboard log says why, until that is removed or sign-in is set up. Mail to an instance's address follows the same rule, and a job running here cannot send it.
 
 #### Quarantine: memory from outside input is kept, not loaded
 
-When a job works on input from outside the owner, what it proposes is held outside the brain until the owner promotes or drops it.
+A note or skill learned from outside input can carry a prompt injection, and a note merged into memory is read at the
+start of every session. So when a job works on input from outside the owner, what it proposes is not queued for accept. Its
+text is kept in the agent's data folder, outside the brain (`<home>/data/<agent>/quarantine/<change-id>.held`), so it is out
+of git, autosync and any folder a tool reads `CLAUDE.md` or `AGENTS.md` from. The change record is kept with state
+`quarantined`.
 
-Full guide: [Quarantine](WORKERS-QUARANTINE.md).
+A job counts as outside input when the owner did not start it: any job made over the API without the owner's signed-in
+session (an agent starting a job) is marked `outside: agent`, and `seeyourai job run --outside` or an `outside` label of
+your own (for example `mail`) marks one too. The owner's own Run now and a queue run the owner started are not outside. A
+job cannot set or clear the mark, and a job on outside input cannot archive a skill. An agent has at most 20 held changes
+(apart from the 50 queued ones); a held change nobody promotes or drops is deleted after 14 days.
 
-The mail about a question or proposal quotes the job's text with `> ` in front of every line, so nothing in it can pass for
-the end of the quote or for our own words; a proposal is labelled as untrusted text from the job, and nothing is saved
-unless the agent accepts its change. An answer over the dashboard's API comes from the owner's signed-in session
-or from the job's own agent, nobody else.
+`promote <c-id>` is the owner's, signed in, on the dashboard (Held for you), never the command line: the agent may have
+read the text, so it cannot promote it or copy it into memory by hand. Promote moves the held text into the brain like a
+normal accept, stamped with `source`, `outside_input` and `promoted_by: owner`; if it is refused (the file changed, or is
+already there) the change stays held. `drop <c-id>` deletes the held text and is the agent's or the owner's, like decline.
+`seeyourai brain changes quarantine` lists what is held.
 
-The worker also reads Claude Code's start-up report and stops the job at once, with a reason, if more loaded than asked: any
-MCP server other than the job's own, a plugin that is not built in, a tool outside the six plus the job tools, a skill, command
-or agent that does not ship with Claude Code, no sandbox, a permission mode other than `dontAsk`, or a key from a helper program.
-The check also stops a job whose first event is not that report, or whose report does not arrive within 45 seconds. It detects after Claude Code has started, so a hook or key helper would already have run: the real protection is `--setting-sources ''` plus `--strict-mcp-config`, and this check is a second net that makes a failure of that visible. (`bot` on the answer route is self-declared: it prevents mistakes, not a hostile local caller.) (A new Claude Code release that adds a bundled skill or command may need `src/lib/jobs/init-guard.ts` updated.)
+The mail about a question or proposal quotes the job's text with `> ` in front of every line, so nothing in it can pass for the end of the quote or for our own words; a proposal is labelled as untrusted text from the job, and nothing is saved unless the agent accepts its change. An answer over the dashboard's API comes from the owner's signed-in session or from the job's own agent, nobody else.
+
+The worker also reads Claude Code's start-up report and stops the job at once if more loaded than asked: any MCP server other than the job's own, a plugin that is not built in, a tool outside the six plus the job tools, a skill, command or agent that does not ship with Claude Code, no sandbox, a permission mode other than `dontAsk`, or a key from a helper program. It also stops a job whose first event is not that report or whose report does not arrive within 45 seconds. It detects after Claude Code has started, so the real protection is `--setting-sources ''` plus `--strict-mcp-config`; this is a second net that makes a failure visible.
 
 ## Which harness a job uses, and what it is billed to
 
-A Claude job runs on one of two harnesses: **Claude Code — your plan** (`runner: 'claude-code'`, default) or **Claude Agent SDK — API key, billed per token, up to $N** (`runner: 'agent-sdk'`). Every harness/tool picker in the dashboard (Run now, Work the queue, the agent's Runs on setting, and Start a copy) lists them as two separate options, and picking the Claude Agent SDK maps onto `runner: 'agent-sdk'` on the wire. The record of every job (Run rows, job notices, and cards) always says which harness ran and what paid for it (for example, `Claude Agent SDK · API key · $0.42` vs `Claude Code · plan`).
+A Claude job runs on one of two harnesses: **Claude Code — your plan** (`runner: 'claude-code'`, default) or **Claude Agent SDK — API key, billed per token, up to $N** (`runner: 'agent-sdk'`). Every harness picker in the dashboard (Run now, Work the queue, the agent's Runs on setting, and Start a copy) lists them as two options. The record of every job always says which harness ran and what paid for it (for example, `Claude Agent SDK · API key · $0.42` vs `Claude Code · plan`).
 
 | Harness (`runner`) | Billed to | Notes |
 |---|---|---|
@@ -733,7 +466,7 @@ A Claude job runs on one of two harnesses: **Claude Code — your plan** (`runne
 
 The harness/runner is chosen in this order: `--runner` on `seeyourai job run` (or the dashboard picker), else a label on the card (`runner:agent-sdk` or `runner:claude-code`), else the agent's own "Runs on" setting (an agent that runs on the Claude Agent SDK sends its jobs there), else `claude-code`. A label that names no runner is refused, not guessed. Codex, Antigravity and Grok jobs keep their `--harness` setting and have no runner choice.
 
-An Agent SDK job has exactly the limits of a Claude Code job: the same tools, only the job's own tool server, no user, project or local settings, plugins, hooks, MCP servers or memory (a `CLAUDE.md`, `.mcp.json` or `.claude/settings.json` planted in the job's folder does not load), its own folder as the working folder, the same deny rules and Bash sandbox, the same environment allowlist, and the same time limit. The worker checks the real start-up report of Claude Code before the job does anything, and stops the job if more was loaded than asked for, or if the key did not come from the job's key file. If a limit cannot be held, the job is refused with the reason, never run looser.
+An Agent SDK job has exactly the limits of a Claude Code job: the same tools, only the job's own tool server, no user, project or local settings, plugins, hooks, MCP servers or memory (a `CLAUDE.md`, `.mcp.json` or `.claude/settings.json` planted in the job's folder does not load), the same deny rules, Bash sandbox, environment allowlist and time limit. The worker checks Claude Code's real start-up report and stops the job if more was loaded than asked for, or if the key did not come from the job's key file. If a limit cannot be held, the job is refused with the reason, never run looser.
 
 **Only the owner starts a job billed to a key.** The Run now button and the owner's signed-in dashboard can; an agent cannot start one by asking, not even for its own key (who an agent says it is is not proof). The card box says it before you press: "Billed to an API key (Agent SDK), not your plan: up to $5, 100 turns, from the agent's key" (or "from this computer's jobs key"). An agent whose Runs on is the Agent SDK must send `runner: claude-code` to start its own jobs, or it gets a 403.
 
@@ -741,11 +474,22 @@ An Agent SDK job has exactly the limits of a Claude Code job: the same tools, on
 
 **A Linux computer needs `bubblewrap` and `socat` installed** for any job: the job runs only inside Claude Code's Bash sandbox and fails with that reason when it cannot start, never without it.
 
-**Keys stay on the computer they were given to.** An Agent SDK job needs a key on the computer that runs it, and a computer with none refuses the job. A key file that cannot be used (others can read it, or it is not a file) fails the job with that reason; it never falls through to another key. The worker looks, in order, for the job's agent's own key on that computer (`seeyourai agent config <agent> sdk-key`, then its bill-to-key key), but only if the agent allows jobs from this main computer (`BOT_JOBS_FROM` in its declaration: the main computer's node ids, comma separated; `*` is refused with a message; this computer's own agents are always allowed here), then this computer's key for jobs: a file `job-credentials/anthropic-api-key` in the seeyourai home, one line, readable by you only (`chmod 600`). The key is never in an agent package, a job, an event, a log or the record. While the job runs it is a private file in the worker's run folder (which the job's sandbox cannot read), named by Claude Code's key helper, and it is deleted when the job ends. It is not in the job's environment.
+**Keys stay on the computer they were given to.** An Agent SDK job needs a key on the computer that runs it, and a computer with none refuses the job; a key file that cannot be used (others can read it, or it is not a file) fails the job with that reason and never falls through to another key. The worker looks, in order, for the job's agent's own key on that computer (`seeyourai agent config <agent> sdk-key`, then its bill-to-key key), but only if the agent allows jobs from this main computer (`BOT_JOBS_FROM` in its declaration: the main computer's node ids, comma separated; `*` is refused; this computer's own agents are always allowed here), then this computer's key for jobs: a file `job-credentials/anthropic-api-key` in the seeyourai home, one line, readable by you only (`chmod 600`). The key is never in an agent package, a job, an event, a log or the record; while the job runs it is a private file in the worker's run folder (which the job's sandbox cannot read), and it is deleted when the job ends.
 
-**An organization-scoped key needs a workspace id.** Anthropic refuses an organization key unless the request carries `anthropic-workspace-id: <id>` (the id the Console shows, like `wrkspc_example123`). For this computer's jobs key, set it with `seeyourai job key workspace wrkspc_example123` (`--clear` removes it): that writes a one-line file `job-credentials/anthropic-workspace-id`, readable by you only (`chmod 600`). For an agent's own key, the job uses the workspace id set for that agent (`seeyourai agent config <agent> sdk-workspace <id>`); the jobs key's file is never used with an agent's key. The id goes to Claude Code as a header in the job's private settings file, not in the job's environment, and is not in an event, a log or the record. A workspace id file that others can read, or that is not a valid id, fails the job with that reason.
+**An organization-scoped key needs a workspace id.** Anthropic refuses an organization key unless the request carries `anthropic-workspace-id: <id>` (like `wrkspc_example123`). For this computer's jobs key, set it with `seeyourai job key workspace wrkspc_example123` (`--clear` removes it): a one-line file `job-credentials/anthropic-workspace-id`, readable by you only. For an agent's own key, the job uses `seeyourai agent config <agent> sdk-workspace <id>`; the jobs key's file is never used with an agent's key. The id goes to Claude Code as a header in the job's private settings file, not in the job's environment, an event, a log or the record. A workspace id file that others can read, or that is not a valid id, fails the job.
 
-The record keeps the runner, the model the runner said it ran, the billing (`plan` or `api-key`), and the cost and token counts when the runner reports them (the `result` line of Claude Code's stream-json carries both). A number the runner did not report is shown as unknown, never estimated.
+The record keeps the runner, the model it said it ran, the billing (`plan` or `api-key`), and the cost and token counts when the runner reports them; a number it did not report is shown as unknown, never estimated.
+
+**Spreading jobs across your plans (Auto mode, off by default).** A job that asks for a tier normally tries that tier's
+routes in a fixed order (`seeyourai tier pick <tier>` shows what it would pick now, and why). It moves a tool under 10%
+of its plan to the back and skips one that is out. With `AUTO_MODE=on` in `~/.seeyourai/config`, the router ranks a
+tier's routes by how each plan stands. Every plan may run to empty unless you cap it (`PLAN_CAPS`, a percent per plan).
+Your order (`PLAN_ORDER`) wins over the meters, and holds on its own when no meter is known. Small plans go first for
+Small and Workhorse jobs. The plans you keep for hard work (`PLAN_HARD_WORK`) go first for Flagship and Frontier jobs.
+API-key credit (`API_KEY_BUDGET`: an amount, its start and its expiry) waits until the subscriptions for that tier are
+used up, unless it is close to expiring; it is offered only to jobs you start yourself, signed in. A job that names a
+tool or a model still gets it. The job's placement line says why it went where it did, and you are told when a plan
+runs out.
 
 ## Work the queue: leave ready cards to be worked overnight
 
@@ -823,9 +567,7 @@ unchanged. An older worker release keeps running one job at a time.
 
 ## Managing workers
 
-Because enrolling a worker places it under the primary's management, the primary
-instance can inspect and manage it over the same outbound worker channel (the worker dials out; no
-arbitrary shell or file transfer is allowed):
+Because enrolling a worker places it under the primary's management, the primary can inspect and manage it over the same outbound worker channel (the worker dials out; no arbitrary shell or file transfer is allowed):
 
 ```sh
 seeyourai worker info demo-linux                 # version, OS, CPU/RAM/disk, harnesses, agents, uptime
@@ -836,70 +578,13 @@ seeyourai worker agent demo-linux stop helperbot # stop an agent on the worker (
 seeyourai worker agent demo-linux start helperbot
 ```
 
-- All management commands require a signed-in owner session. The CLI signs in from the owner's
-  terminal using a dashboard PIN, password, or recovery code. With passkeys, use the dashboard's
-  **Computers** page. Agent sessions cannot run management commands or change worker enrollment.
-- A command sent while the worker is not connected waits for it: the Update or Restart button says
-  "Waiting for <worker> to connect…", and the worker gets it when it connects again. If it does not
-  connect within 10 minutes, the command fails with "did not connect", and nothing runs.
-- `inspect` is read-only and takes no path or option. The worker answers with its version and last
-  self-check, free disk on its home volume, whether a job is running, its uptime, its agents (up or
-  down), and the last 50 lines of its own manage log with secrets redacted. The answer is capped at
-  16 KB, and the primary checks and redacts it again. It works while the worker is paused or busy.
-  A worker on a release older than `inspect` is not sent it: the command says to update it first.
-  The Computers page has an **Inspect** button on each worker.
-- If the primary dashboard restarts, issue any pending management command again. The primary keeps
-  live authorizations in memory and writes the command IDs and outcomes to its audit log.
-- `update` always runs the worker's own `seeyourai update` to the newest official release (auto-update: to the primary's own release) with its
-  existing release checks. The primary cannot supply a URL, file, or ref. If the worker's
-  harness is a submodule of an agent repo, commit the submodule bump in that repo to persist the pin.
-- Home shows each enrolled worker that runs an older release than the newest known ("Update available: 2026.12.10 → 2026.12.15", with What's new and its count), and the owner's Update button there sends this same command. A computer that is not an enrolled worker only gets a link to its own dashboard.
-- **Auto-update (on by default).** Once the primary runs a newer release than an enrolled
-  worker, it asks that worker to update to the same release, with no step from you. The primary
-  checks about once a minute, so this also happens right after its own update restarts it. A
-  worker with a job running is left alone and asked again once the job is done; no job is ever
-  stopped for an update. Clones are different, because they never finish on their own: when only
-  clones hold an update back, it waits until every clone has been quiet for 30 minutes (no message
-  to or from it; `WORKER_CLONE_GRACE_MIN` in the install config changes it), so a clone you are
-  talking to is never ended mid-conversation. Then each is told in its thread that it ends in 5
-  minutes, then it is ended with the reason "update" and the worker updates. A message to a clone
-  during those 5 minutes withdraws the notice ("Never mind, the update waits for you") and the quiet
-  time starts over. An update cannot wait forever: a clone that stays active for more than 24 hours
-  after the update became pending (`WORKER_CLONE_MAX_WAIT_HOURS`) is told and ended anyway, and a
-  message does not withdraw that notice. Start a new clone afterwards. The worker takes the update only from the official releases and never to
-  an older release than it runs; the same checks as `seeyourai update` apply. If the primary runs a
-  test build, nothing is asked. `seeyourai worker list` and the worker's card on the **Computers**
-  page show where each one stands ("updated to v…", "waiting for its job to finish", or the reason it
-  failed). A failed update is tried again an hour later, three times at most per release. Turn it off
-  for the whole install with `seeyourai worker auto-update off` (owner at terminal) or the switch
-  on the **Computers** page. Computers that are not enrolled workers are never asked.
-- **Self-check after an update.** The first time a worker starts on a release it has not checked
-  (after an auto-update, `worker update`, or any restart onto new code), and before it takes any
-  job, it runs a tiny job on its own machine through the normal job path ("Reply with the single
-  word PONG.", 2-minute limit, Claude Code). That catches what a test environment cannot: a broken
-  setup in the worker's real home. If it passes, `seeyourai worker list` and the **Computers** card
-  say "self-check passed on v…". If it fails, the worker pauses (the same pause as `seeyourai worker
-  stop`), the list and the card say "self-check failed on v…: <reason>", and you get one alert
-  through your agents' operator channel. An update keeps no previous build and a worker never takes
-  an older release, so nothing is rolled back. The worker stays connected for commands but takes no
-  jobs. If Claude Code on that computer is signed out or out of plan, the reason says so (sign in or
-  check the plan; the release is fine). To resume, press **Resume** on the worker's card on the
-  **Computers** page (owner only, shown while it is paused for a failed check), or run
-  `seeyourai worker start` on that computer. Both do the same: clear the pause and the failure and
-  check again. A worker you paused yourself with `seeyourai worker stop` is not running, so it is
-  resumed on that computer only.
-  A worker paused by a failed self-check also takes `update` (the way out when a newer release
-  carries a better check): the official-source and no-older-release rules still apply, and after the
-  update the new release's self-check runs again, and when it passes the pause is lifted (a pause you set
-  with `seeyourai worker stop` is not). A paused worker takes only `resume`, `info`,
-  `inspect` and, in that case, `update`; anything else is refused as `worker_paused` ("<worker> is
-  paused (its self-check failed); it takes only resume, info and inspect"), which is different from
-  `authorization_failed` (the computer could not confirm the command). The primary's auto-update
-  waits on a paused worker and asks again later; it does not count that as a failed attempt.
-  If Claude Code fails to start at all (signed out, no sandbox tools), the check's reason is that
-  error's own text, not "loaded more than it was asked to".
-- Every management action is logged on both sides (`<home>/worker-commands/audit.log` on the primary
-  instance, `<home>/worker/manage.log` on the worker).
+- All management commands require a signed-in owner session. The CLI signs in from the owner's terminal using a dashboard PIN, password, or recovery code (with passkeys, use the dashboard's **Computers** page). Agent sessions cannot run management commands or change worker enrollment.
+- A command sent while the worker is not connected waits for it ("Waiting for <worker> to connect…"). If it does not connect within 10 minutes, the command fails with "did not connect", and nothing runs. If the primary dashboard restarts, issue any pending command again.
+- `inspect` is read-only and takes no path or option: version and last self-check, free disk on its home volume, whether a job is running, uptime, its agents (up or down), and the last 50 lines of its manage log with secrets redacted (capped at 16 KB, and the primary redacts again). It works while the worker is paused or busy. The Computers page has an **Inspect** button on each worker; a worker older than `inspect` is told to update first.
+- `update` always runs the worker's own `seeyourai update` to the newest official release (auto-update: to the primary's own release) with its existing release checks. The primary cannot supply a URL, file, or ref. Home shows each enrolled worker that runs an older release ("Update available: 2026.12.10 → 2026.12.15"), and the owner's Update button there sends this same command.
+- **Auto-update (on by default).** Once the primary runs a newer release than an enrolled worker, it asks that worker to update to the same release (it checks about once a minute). A worker with a job running is left alone and asked again once the job is done; no job is ever stopped for an update. Clones never finish on their own, so when only clones hold an update back it waits until every clone has been quiet for 30 minutes (`WORKER_CLONE_GRACE_MIN` in the install config), then each is told in its thread that it ends in 5 minutes, and ended with the reason "update". A message to a clone during those 5 minutes withdraws the notice and the quiet time starts over, but a clone that stays active for more than 24 hours after the update became pending (`WORKER_CLONE_MAX_WAIT_HOURS`) is told and ended anyway. The worker takes the update only from the official releases and never to an older release; if the primary runs a test build, nothing is asked. `seeyourai worker list` and the worker's card show where each one stands. A failed update is tried again an hour later, three times at most per release. Turn it off for the whole install with `seeyourai worker auto-update off` (owner at terminal) or the switch on the **Computers** page. Computers that are not enrolled workers are never asked.
+- **Self-check after an update.** The first time a worker starts on a release it has not checked, and before it takes any job, it runs a tiny job on its own machine through the normal job path ("Reply with the single word PONG.", 2-minute limit, Claude Code). That catches what a test environment cannot: a broken setup in the worker's real home. If it passes, the list and card say "self-check passed on v…". If it fails, the worker pauses (the same pause as `seeyourai worker stop`), the list and card say "self-check failed on v…: <reason>", and you get one alert through your agents' operator channel. Nothing is rolled back (an update keeps no previous build and a worker never takes an older release). The worker stays connected for commands but takes no jobs; if Claude Code on that computer is signed out or out of plan, the reason says so. To resume, press **Resume** on the worker's card (owner only), or run `seeyourai worker start` on that computer: both clear the pause and check again. A worker you paused yourself with `seeyourai worker stop` is resumed on that computer only. A worker paused by a failed self-check also takes `update` (the way out when a newer release carries a better check; after it the self-check runs again and, when it passes, the pause is lifted). A paused worker takes only `resume`, `info`, `inspect` and, in that case, `update`; anything else is refused as `worker_paused`, which is different from `authorization_failed`. The primary's auto-update waits on a paused worker and does not count that as a failed attempt.
+- Every management action is logged on both sides (`<home>/worker-commands/audit.log` on the primary, `<home>/worker/manage.log` on the worker).
 
 ## Stopping and revoking
 

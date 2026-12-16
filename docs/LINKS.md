@@ -79,7 +79,7 @@ server red. A bad cert on a *remote* host is still reported as down.
 
 ## Links from the other computers
 
-The Links page (Other, then Links) lists every agent's links on this computer and on the other
+The Links page (Settings, then Links) lists every agent's links on this computer and on the other
 seeyourai computers on your network. It asks each one for its agents' links, the way the agent list
 asks for their agents, so each computer works out its own links and nothing is guessed here.
 

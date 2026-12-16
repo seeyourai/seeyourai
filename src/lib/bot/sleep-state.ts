@@ -1,5 +1,5 @@
 // Sleeping agents, on disk: the state record, the wake request, and the pure decisions made
-// from them. docs/design/sleeping-agents.md has the whole picture.
+// from them. docs/USING.md#sleep-when-idle has the whole picture.
 //
 //   <BOT_DIR>/.watchdog/idle-state.json   {"state": SleepState, "at": ms, "activeUntil"?: ms}
 //   <BOT_DIR>/.watchdog/wake-request      why, one line: someone asked for it to wake

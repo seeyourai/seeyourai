@@ -1,5 +1,5 @@
 // A bot on Google's Antigravity CLI (`agy`), the pure half: what goes into its folder, what its
-// hooks answer, whether it is on a turn, and when to wake it. Experimental (docs/ANTIGRAVITY.md).
+// hooks answer, whether it is on a turn, and when to wake it. Experimental (docs/AGENT-TOOLS.md#antigravity).
 //
 // How a message reaches it. agy has no channel notifications, so the mail and web servers run in
 // "hook" delivery (channels/agent-inbox.ts): each message becomes one file in the bot's agent

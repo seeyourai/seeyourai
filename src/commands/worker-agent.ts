@@ -484,7 +484,7 @@ export interface RunDeps {
   /** Tests: look up a program on PATH, and the platform it is on (the Linux sandbox tools check). */
   which?: (name: string, o?: { PATH?: string }) => string | null
   platform?: NodeJS.Platform
-  /** Tests: which bwrap Claude Code gets on Linux (default: the real check, docs/design/linux-worker-sandbox-apparmor.md). */
+  /** Tests: which bwrap Claude Code gets on Linux (default: the real check, docs/WORKERS.md#linux-ubuntus-user-namespace-restriction). */
   jobSandbox?: () => Promise<JobSandboxChoice>
   browserPreflight?: typeof browserPreflight
   /** Bots' folders on this computer: a job may not read them, and cleanup never touches them. */

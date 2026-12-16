@@ -124,6 +124,10 @@ green (see the testing convention below — real behavior, not syntax-only).
 - Write a clear subject (≤72 chars, imperative) and a useful body; group related
   changes.
 
+## Migrations
+
+To add one: create `src/migrations/NNN-short-name.ts` exporting a `Migration` (`id`, `description`, `dryRun(ctx)` that only reports, `run(ctx)` that does the work and can be run again safely), then add it to the end of the list in `src/migrations/index.ts`. Copy and verify; never delete user data. Test it with a temp home, like `tests/migrations.test.ts`.
+
 ## Releasing
 
 A release is a git **tag** on main: `vYYYY.M.N`, the N-th release of that month

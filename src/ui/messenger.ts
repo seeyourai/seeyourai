@@ -1,4 +1,4 @@
-// The member's messenger: what a device approved for a person shows (docs/design/agent-scoped-access.md, section 6).
+// The member's messenger: what a device approved for a person shows (docs/WHO-CAN-TALK.md#people).
 // Pure, so tests read it without a DOM. A member has no sidebar and no pages: only `/` and `/m/<agent>`, drawn from
 // GET /api/me, the one list of agents the server gives a member.
 

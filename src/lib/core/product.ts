@@ -1,7 +1,7 @@
 // The names a person sees outside the dashboard, and the ones other programs look for, in ONE place,
 // so a rename is a change here (plus `bun src/lib/buzz/plugin-manifest.ts --write` for the Buzz
 // plugin's committed manifest). The dashboard's own name, icon and colours come from the brand pack
-// (brand.ts, docs/BRAND.md); these are the constants that code outside the page needs synchronously.
+// (brand.ts, brand/README.md); these are the constants that code outside the page needs synchronously.
 
 export interface Product {
   readonly name: string

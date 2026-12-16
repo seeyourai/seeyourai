@@ -1,6 +1,6 @@
 // A bot on xAI's Grok Build (`grok`), the pure half: what goes into its folder, what its hooks
 // answer, which of its own screens wait for a person, and what must NOT reach it. Experimental
-// (docs/GROK.md). It mirrors lib/harness/antigravity.ts: the same agent inbox, the same busy or
+// (docs/AGENT-TOOLS.md#grok-build). It mirrors lib/harness/antigravity.ts: the same agent inbox, the same busy or
 // idle state, the same wake line.
 //
 // How a message reaches it. grok has no channel notifications, so the mail and web servers run in

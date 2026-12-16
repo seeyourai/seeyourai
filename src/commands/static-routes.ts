@@ -126,7 +126,7 @@ export function bundleTag(js: Uint8Array): string {
 
 const escapeAttr = (s: string): string => s.replace(/[&"<>]/g, c => `&#${c.charCodeAt(0)};`)
 
-/** Tells the page, before it draws anything, that this device is a person's: it mounts the messenger and never the admin app (docs/design/agent-scoped-access.md 6.1). */
+/** Tells the page, before it draws anything, that this device is a person's: it mounts the messenger and never the admin app (docs/WHO-CAN-TALK.md#people). */
 export const SHELL_MARKER = '<meta name="sya-shell" content="messenger">'
 
 /** This computer's name, for the page: its own Maintainer is shown as `maintainer@<it>` even when no list of computers names it (a lone install). */

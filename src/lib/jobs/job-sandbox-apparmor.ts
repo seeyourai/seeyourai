@@ -1,4 +1,4 @@
-// Claude Code's Bash sandbox on Ubuntu with AppArmor's user-namespace restriction (docs/design/linux-worker-sandbox-apparmor.md,
+// Claude Code's Bash sandbox on Ubuntu with AppArmor's user-namespace restriction (docs/WORKERS.md#linux-ubuntus-user-namespace-restriction,
 // option C). Ubuntu lets /usr/bin/bwrap create a user namespace but strips every capability from what bwrap starts, and Claude Code's
 // sandbox needs a nested one. seeyourai keeps its own root-owned copy of bwrap, with an AppArmor profile of its own, and puts it
 // first on PATH for the Claude Code a job starts. PATH only decides what Claude Code picks by default: any program run by the worker

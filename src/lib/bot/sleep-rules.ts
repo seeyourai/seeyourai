@@ -1,5 +1,5 @@
 // Sleeping agents: the rules that need no file system, shared by the tick, the watchdog, the
-// config write (CLI and dashboard) and the Settings page. docs/design/sleeping-agents.md.
+// config write (CLI and dashboard) and the Settings page. docs/USING.md#sleep-when-idle.
 
 import { usesStockTelegram } from './channel-flags.ts'
 

@@ -137,26 +137,15 @@ files; the keys above can change between its versions.
 
 ### Watch for one-time *feature* prompts too
 
-Even after the three gates above, a **feature-announcement** prompt can appear on
-the first launch after a CLI update and block the agent — e.g. *"Try the new
-fullscreen renderer?"*. Mitigate by:
-
-- pinning the renderer so it never asks: `"tui": "default"` in
-  `~/.claude/settings.json` (use `"fullscreen"` if you prefer it), and
-- after any major CLI update, running `claude` interactively once to clear
-  whatever new one-time prompt shipped, then restarting the agent.
+Even after the three gates, a **feature-announcement** prompt can appear on the first launch after a CLI update and block the agent (e.g. *"Try the new fullscreen renderer?"*). Pin the renderer so it never asks (`"tui": "default"` in `~/.claude/settings.json`), and after any major CLI update run `claude` interactively once, then restart the agent.
 
 ### Isolated vs. shared CLI config
 
-By default the agent's `claude` shares `~/.claude.json` with your interactive/desktop
-Claude Code. That's the quickest path (auth is reused) but the agent and your own
-sessions then share global CLI state. The harness has no per-agent setting for this.
+By default the agent's `claude` shares `~/.claude.json` with your interactive/desktop Claude Code: auth is reused, but the agent and your own sessions share global CLI state. The harness has no per-agent setting for this.
 
 ## Service (always-on) — systemd user unit
 
-Run each agent as a **systemd user service** so it survives crashes and reboots.
-Copy [`src/templates/services/linux/seeyourai.service.example`](https://github.com/seeyourai/seeyourai/blob/main/src/templates/services/linux/seeyourai.service.example)
-to `~/.config/systemd/user/seeyourai-<agent>.service` and replace `BOTNAME`.
+New agents get a systemd user service so they survive crashes and reboots (`seeyourai agent service <agent> on`; the template stays at `src/templates/services/linux/seeyourai.service.example`).
 
 **On Linux, check the unit's `PATH`.** A user service does not get
 your shell's PATH. The template lists the usual places (`~/.bun/bin`,
@@ -164,14 +153,10 @@ your shell's PATH. The template lists the usual places (`~/.bun/bin`,
 elsewhere, add its directory there.
 
 ```bash
-systemctl --user daemon-reload
-systemctl --user enable --now seeyourai-<agent>
 systemctl --user status  seeyourai-<agent>      # -> Active: active (running)
 ```
 
-`enable --now` is safe if the agent is **already** running in a tmux session — the
-service *adopts* it (the log says "already running") and supervises
-from there; `Restart=always` relaunches it if the session dies.
+A service is safe to enable while the agent is **already** running in a tmux session: it *adopts* it and supervises from there; `Restart=always` relaunches it if the session dies.
 
 **Units from before `KillMode=process` was in the templates** need it added. Without it
 systemd ends everything a unit ever started, and the first agent (or the dashboard) started

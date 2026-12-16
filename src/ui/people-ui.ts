@@ -1,4 +1,4 @@
-// People on the Access page and the approval cards (docs/design/agent-scoped-access.md, sections 3.1 to 3.3), as
+// People on the Access page and the approval cards (docs/WHO-CAN-TALK.md#people), as
 // pure functions so a test can hold every case without a DOM. The server decides everything; these only choose the
 // words and say whether a choice is complete enough to send.
 

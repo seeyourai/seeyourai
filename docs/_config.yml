@@ -22,6 +22,7 @@ plugins:
   - jekyll-optional-front-matter
   - jekyll-titles-from-headings
   - jekyll-seo-tag
+  - jekyll-redirect-from
 
 relative_links:
   enabled: true

@@ -36,7 +36,7 @@ export type Picked = (typeof PICKS)[number]
 const LABEL: Record<Picked, string> = { 'claude-code': CLAUDE_CODE.label, 'claude-agent-sdk': 'Agent SDK', antigravity: ANTIGRAVITY.label, grok: GROK.label, codex: CODEX.label, ollama: 'Ollama' }
 const BINARY: Partial<Record<Picked, string>> = { 'claude-code': 'claude', antigravity: 'agy', grok: 'grok', codex: 'codex' }
 
-/** What a tool does not do for a bot, from docs/ANTIGRAVITY.md, docs/GROK.md and docs/OLLAMA.md ("What works"). */
+/** What a tool does not do for a bot, from docs/AGENT-TOOLS.md and docs/OLLAMA.md ("what works"). */
 export interface Lack { key: string; text: string }
 const TELEGRAM: Lack = { key: 'telegram', text: 'Telegram stops working for this agent.' }
 const USAGE: Lack = { key: 'usage', text: 'Cost, token use, plan limits and the signed-out alert are not shown.' }
@@ -134,7 +134,7 @@ export const modelInCmd = (id: Picked, cmd: string | undefined): string | null =
 
 // --- reading -------------------------------------------------------------------------------
 
-/** The `@file` imports in a bot's CLAUDE.md (lines that start with @): Claude Code follows them, agy does not (docs/ANTIGRAVITY.md). */
+/** The `@file` imports in a bot's CLAUDE.md (lines that start with @): Claude Code follows them, agy does not (docs/AGENT-TOOLS.md#antigravity). */
 export function claudeImports(dir: string): string[] {
   let text: string
   try { text = readFileSync(join(dir, 'CLAUDE.md'), 'utf8') } catch { return [] }

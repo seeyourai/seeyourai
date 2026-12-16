@@ -1,4 +1,4 @@
-// What a card cost in LLM use: an append-only ledger beside the board (design: docs/design/usage-per-card.md).
+// What a card cost in LLM use: an append-only ledger beside the board (design: docs/USING.md#usage-per-card).
 //
 //   <board dir>/usage.jsonl   {key, card, agent, kind, at, model, tokens, costUsd}, one line per closed slice
 //   <board dir>/usage.archive/YYYY-MM.jsonl   finished months, read before it (lib/core/segments.ts)

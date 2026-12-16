@@ -1,6 +1,6 @@
 // A bot on OpenAI's Codex CLI (`codex`), the pure half: what goes into its folder, what its
 // notify command and hooks answer, which of its own screens wait for a person, and its launch
-// environment. Experimental (docs/CODEX.md). Mirrors lib/harness/antigravity.ts and grok.ts:
+// environment. Experimental (docs/AGENT-TOOLS.md#codex). Mirrors lib/harness/antigravity.ts and grok.ts:
 // the same agent inbox, the same busy or idle state, the same wake line.
 //
 // How a message reaches it and how idle is detected:

@@ -4,7 +4,7 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
-// The app's name and launcher icon come from a brand pack (docs/BRAND.md) at build time:
+// The app's name and launcher icon come from a brand pack (brand/README.md) at build time:
 //   ./gradlew :androidApp:assembleDebug -PbrandDir=/absolute/path/to/pack
 // The default is the repo's brand/seeyourai. The pack's brand.json gives the name and the two accent
 // colours (the launcher background); android/ic_launcher_foreground.xml in the pack replaces the

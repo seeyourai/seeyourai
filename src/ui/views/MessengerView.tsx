@@ -1,7 +1,7 @@
-// The member's messenger (docs/design/agent-scoped-access.md, section 6): what a device approved for a person shows,
+// The member's messenger (docs/WHO-CAN-TALK.md#people): what a device approved for a person shows,
 // in place of the whole dashboard. One agent: its chat, full height. Several: a list, then a chat with a back arrow.
 // A small menu: Notifications and Sign out. No sidebar, no pages, no settings, no boards, no computers, no Terminal,
-// no "unlock". Every read comes from the routes a member may call (the table in section 4.2), which the network
+// no "unlock". Every read comes from the routes a member may call (src/lib/access/member-policy.ts), which the network
 // audit in tests/messenger.test.tsx pins.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'

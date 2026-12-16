@@ -1,4 +1,4 @@
-// Claude Code's Bash sandbox under Ubuntu's AppArmor user-namespace restriction (SYA-765, docs/design/linux-worker-sandbox-apparmor.md).
+// Claude Code's Bash sandbox under Ubuntu's AppArmor user-namespace restriction (docs/WORKERS.md#linux-ubuntus-user-namespace-restriction).
 // No root, no AppArmor, no bwrap: every check of the machine is a fake. Invented names (demo-linux, demo).
 
 import { afterAll, describe, expect, test } from 'bun:test'

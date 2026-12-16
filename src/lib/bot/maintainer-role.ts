@@ -1,5 +1,5 @@
 // The Maintainer: the one built-in agent of an install, named `maintainer` on every computer, that looks after
-// that computer (docs/MAINTAINER.md, docs/design/maintainer.md). Pure: its role key, its name, its
+// that computer (docs/MAINTAINER.md). Pure: its role key, its name, its
 // template and its pinned permissions. Making it is commands/maintainer.ts.
 
 import { join, relative, isAbsolute } from 'node:path'
@@ -113,7 +113,7 @@ export function maintainerDeny(seeyouraiHome: string, userHome: string): string[
   const claude = ['.claude/**', '~/.claude/**'].map(f => f)
   const files = [...SYSTEM_FOLDERS.map(f => `/${f}/**`), ...own, ...claude]
   // Defence in depth only. The real boundaries are the owner-only gate and the tap on proposals
-  // (docs/design/maintainer.md), plus auto mode's checks and this deny list.
+  // (docs/MAINTAINER.md#settings-by-conversation), plus auto mode's checks and this deny list.
   return [
     'Read(~/.claude/**)',
     'Bash(* > *.claude/*)',

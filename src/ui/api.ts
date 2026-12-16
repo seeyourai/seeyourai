@@ -1313,7 +1313,7 @@ import type { AccessInfo } from './access-banner.ts'
 export type { AccessInfo }
 export interface AuthStateInfo { configured: boolean; authenticated: boolean; hasPassword: boolean; hasPin?: boolean; shortSignIn?: boolean; approvedDevice?: boolean }
 
-// People and agent-scoped access (docs/design/agent-scoped-access.md, sections 3.2 and 4.5).
+// People and agent-scoped access (docs/WHO-CAN-TALK.md#people).
 /** One agent a person may reach, as GET /api/people names it. */
 export interface PersonAgent { id: string; name: string; displayName: string }
 /** One device signed in for a person. */

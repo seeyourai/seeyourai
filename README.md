@@ -197,7 +197,7 @@ top ([SCHEDULES](docs/SCHEDULES.md)).
 - [SECURITY](docs/SECURITY.md): what an agent and the dashboard can do, and how to tighten it
 - [USING](docs/USING.md): settings, several agents, the Talk tab
 - [SCHEDULES](docs/SCHEDULES.md), [SYNC](docs/SYNC.md), [PRIVACY](docs/PRIVACY.md), [TELEGRAM](docs/TELEGRAM.md), [BUZZ](docs/BUZZ.md), [MAIL](docs/MAIL.md), [LINUX](docs/LINUX.md)
-- Building on it: [app-talk-api](docs/app-talk-api.md), [live-talk](docs/live-talk.md), [talk-journal](docs/talk-journal.md), [status-api](docs/status-api.md), [LINKS](docs/LINKS.md), [device-approval](docs/device-approval.md)
+- Building on it: [app-talk-api](docs/app-talk-api.md), [talk-sdk](docs/talk-sdk.md), [talk-journal](docs/talk-journal.md), [status-api](docs/status-api.md), [LINKS](docs/LINKS.md), [device-approval](docs/device-approval.md)
 - Every agent setting: [examples/config/bot.env.example](examples/config/bot.env.example)
 
 Early: releases are `vYYYY.M.N` tags ([releases](https://github.com/seeyourai/seeyourai/releases)), and settings can still change between them. To work on seeyourai itself see
