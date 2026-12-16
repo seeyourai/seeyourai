@@ -10,7 +10,9 @@ import { homedir, hostname } from 'node:os'
 import { botRoster, botsDirOf, readDeclared, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { isTerminalKey } from '../lib/system/terminal-keys.ts'
 import { attachCommand } from '../lib/system/tmux-attach.ts'
-import { capturePane, killSession, listSessions, newSession, sendEnter, sendKeysLiteral, sendTerminalKey } from '../lib/system/tmux.ts'
+import { capturePane, hasSession, killSession, listSessions, newSession, sendEnter, sendKeysLiteral, sendTerminalKey } from '../lib/system/tmux.ts'
+import type { InstanceService } from './instances.ts'
+import { instanceSession } from '../lib/jobs/instance.ts'
 import { harnessOf } from '../lib/harness/harness.ts'
 import { authDir } from '../lib/access/auth-store.ts'
 import { failed, homeOf, knownBots, no, nostore, requirePower, type RouteCtx } from './route-kit.ts'
@@ -140,6 +142,19 @@ export async function terminalTarget(name: string, o: TerminalOpts): Promise<{ s
   // Asleep (idle-sleep.ts): opening its terminal, or typing into it, wakes it.
   if (ref && running && sleepStateOf(ref.dir) !== 'awake') requestWake(ref.dir, 'its terminal was opened')
   return !ref && !running ? null : { session, adhoc, running, ...(ref ? { dir: ref.dir } : {}) }
+}
+
+/**
+ * A clone's tmux session, by its id (i-0123abcd), for the full terminal: only a clone on this computer that is running, and whose
+ * session is there. A clone on a worker has its pane on that worker: null, as for an unknown id. The caller asks the same
+ * terminal-access question as for an agent: typing into a clone is a shell on this computer like typing into its agent.
+ */
+export async function cloneTerminalTarget(id: string, instances: Pick<InstanceService, 'get'> | undefined, has: (session: string) => Promise<boolean> = hasSession): Promise<{ session: string; adhoc: false; running: boolean; dir?: string } | null> {
+  const inst = instances ? await instances.get(id).catch(() => null) : null
+  if (!inst || inst.remote) return null
+  // Only the clone's own session: a stored record that names any other session (the agent's own, say) is refused.
+  if (inst.session !== instanceSession(inst.agent, id)) return null
+  return { session: inst.session, adhoc: false, running: inst.state === 'running' && (await has(inst.session)) }
 }
 
 /** A new ad-hoc session with no command: the user's own login shell. */

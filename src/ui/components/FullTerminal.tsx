@@ -24,13 +24,14 @@ import { Maximize2, X } from 'lucide-react'
 
 type Mode = 'lines' | 'full'
 
-export function TerminalModes({ name, children }: { name: string; children: ReactNode }) {
+/** `name`: an agent, an ad-hoc session, or a clone's id (i-0123abcd): the server finds its session. `linesLabel`: the first tab's name. */
+export function TerminalModes({ name, children, linesLabel = 'Watch & type' }: { name: string; children: ReactNode; linesLabel?: string }) {
   const [mode, setMode] = useState<Mode>('lines')
   return (
     <div className="flex-1 min-w-0">
       <Tabs value={mode} onValueChange={v => setMode(v as Mode)} className="mb-2.5">
         <TabsList aria-label="Terminal view">
-          <TabsTrigger value="lines" className="px-3">Watch &amp; type</TabsTrigger>
+          <TabsTrigger value="lines" className="px-3">{linesLabel}</TabsTrigger>
           <TabsTrigger value="full" className="px-3">Full terminal</TabsTrigger>
         </TabsList>
       </Tabs>

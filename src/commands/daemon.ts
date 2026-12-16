@@ -55,7 +55,8 @@ import { registerTick } from './register-cron.ts'
 import { notify } from './notify.ts'
 import { drainOwnerNotices, type OwnerNoticeSend } from '../lib/access/owner-notice.ts'
 import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
-import { terminalTarget } from './terminal-routes.ts'
+import { cloneTerminalTarget, terminalTarget } from './terminal-routes.ts'
+import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { clientAddress } from '../lib/access/caller.ts'
 import { extendHold } from '../lib/core/hold-timeout.ts'
 import { createRequestGuard, declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
@@ -555,7 +556,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       console.error(`daemon: TERMINAL REFUSED ${bot} from ${at ?? '<unknown>'}: ${v.reason}`)
       return terminalRefusalResponse(v)
     }
-    const target = await terminalTarget(bot, opts)
+    const target = INSTANCE_ID_RE.test(bot) ? await cloneTerminalTarget(bot, instances) : await terminalTarget(bot, opts)
     if (!target) return Response.json({ error: `unknown agent or session '${bot}'` }, { status: 404 })
     if (!target.running) return Response.json({ error: `'${bot}' is not running` }, { status: 409 })
     const asked = new Request(req.url, { headers: req.headers })
