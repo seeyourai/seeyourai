@@ -74,7 +74,7 @@ import { chooseJobSandbox, pathWithSandbox, type JobSandboxChoice } from '../lib
 import { jobEnv, startUpdateJob } from './update-job.ts'
 import { autoRoom, readMachine } from '../lib/jobs/local-jobs.ts'
 import { parseCapacityHeader, type WorkerCapacity } from '../lib/jobs/worker-tokens.ts'
-import { jobSlotsHeld, MAX_JOB_SLOTS, tryJobSlot, type Maintenance, type ManagementResult } from './worker-maintenance.ts'
+import { jobSlotsHeld, MAX_JOB_SLOTS, tryAllJobSlots, tryJobSlot, type Maintenance, type ManagementResult } from './worker-maintenance.ts'
 
 /** What a worker keeps about the primary it joined: <home>/worker/primary.json, 0600. */
 /** The real check, unless a test replaced it with setJobSandboxCheckForTests (the test preload does, so a Linux CI host with the restriction on does not refuse every job). */
@@ -671,7 +671,19 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   if (d.signal?.aborted) loopAc.abort(d.signal.reason)
   if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d)
   // Beside the start-up report and the one after each job: a modest timer, so the primary's numbers for this computer never go stale while it idles.
-  const stopReports = d.manage ? (d.reportEvery ?? ((fn: () => void) => { const t = setInterval(fn, REPORT_EVERY_MS); return () => clearInterval(t) }))(() => { if (!loopAc.signal.aborted) void reportWorkerInfo(primary, d) }) : () => {}
+  // The same timer does the housekeeping: while no job holds a slot, every job-id folder here is a leftover, and a kept checkout past its time goes
+  // (sweepLeftovers: one log line per folder). Before this, that happened only when the worker started.
+  // A live instance holds no job slot but does stand in a job-id folder: nothing is swept while one runs.
+  const instancesRunning = (): number => instances.size
+  const stopReports = (d.reportEvery ?? ((fn: () => void) => { const t = setInterval(fn, REPORT_EVERY_MS); return () => clearInterval(t) }))(() => {
+    if (loopAc.signal.aborted) return
+    if (d.manage) void reportWorkerInfo(primary, d)
+    if (instancesRunning() > 0) return
+    // Every slot held while it sweeps (none free: a job runs, so nothing is touched), so no job can start in the middle of it.
+    const release = tryAllJobSlots(d.home)
+    if (!release) return
+    void sweepLeftovers(d, log).catch(e => log(`housekeeping failed: ${e instanceof Error ? e.message : String(e)}`)).finally(release)
+  })
 
   let outcome: RunOutcome = { stopped: 'signal' }
   const setOutcome = (o: RunOutcome) => { if (!loopAc.signal.aborted) { outcome = o; loopAc.abort() } }

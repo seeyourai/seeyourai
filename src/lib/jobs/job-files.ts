@@ -163,6 +163,9 @@ export const BUNDLE_KEEP_MS = 14 * 24 * 3600_000
 /** The SHA-256 of a file, read as a stream (a bundle is never held whole in memory by the service). */
 const sha256OfFile = (file: string): Promise<string> => new Promise((resolve, reject) => { const h = createHash('sha256'); createReadStream(file).on('data', c => h.update(c)).on('end', () => resolve(h.digest('hex'))).on('error', reject) })
 export const jobsDir = (home: string): string => join(home, 'jobs')
+/** Ended jobs older than this move (record and events) to the archive folder beside the jobs folder: `job list` and the dashboard read only recent ones. */
+export const ARCHIVE_AFTER_MS = 30 * 24 * 3600_000
+export const jobsArchiveDir = (home: string): string => join(home, 'jobs-archive')
 /** Live instances one worker runs at once (they are apart from its one job at a time). */
 export const MAX_INSTANCES_PER_WORKER = 3
 /** A file the owner sent with a message to an instance on a worker: its bytes ride in the inbox message (base64) and the worker saves them in the job's folder. */
@@ -180,6 +183,9 @@ export function createJobService(o: JobServiceOpts): JobService {
   const log = o.log ?? ((l: string) => process.stderr.write(`daemon: jobs: ${l}\n`))
   const file = (id: string) => join(dir, `${id}.json`)
   const evFile = (id: string) => join(dir, `${id}.events.jsonl`)
+  const archDir = jobsArchiveDir(o.home)
+  /** Where to read a job's events: the jobs folder, or the archive once the job has moved there. */
+  const evFileForRead = async (id: string) => ((await stat(evFile(id)).catch(() => null)) || !(await stat(join(archDir, `${id}.events.jsonl`)).catch(() => null)) ? evFile(id) : join(archDir, `${id}.events.jsonl`))
   const pkgFile = (id: string) => join(dir, `${id}.package.tar.gz`)
   const inboxFile = (id: string) => join(dir, `${id}.inbox.jsonl`)
   /** What each worker said it can do on its last poll: an instance is refused up front for one that said it cannot. */
@@ -279,7 +285,8 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   const read = async (id: string): Promise<Job | null> => {
     if (!JOB_ID_RE.test(id)) return null
-    const text = await readFile(file(id), 'utf8').catch(() => null)
+    // An archived job is still found by id (status, logs); only the list leaves it out.
+    const text = await readFile(file(id), 'utf8').catch(() => null) ?? await readFile(join(archDir, `${id}.json`), 'utf8').catch(() => null)
     if (text === null) return null
     try { return JSON.parse(text) as Job } catch { return null }
   }
@@ -650,7 +657,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const job = hit?.job ?? (await read(id))
       if (!job) return null
       const base = job.eventBase ?? 0
-      const events = await eventReader.from(evFile(id), base, Math.max(from, base))
+      const events = await eventReader.from(await evFileForRead(id), base, Math.max(from, base))
       return { job, events, next: Math.max(from, base) + events.length }
     },
     cancel: (id, reason) => serial(async () => {
@@ -937,6 +944,15 @@ export function createJobService(o: JobServiceOpts): JobService {
         }
       }
       for (const j of await all()) if (!isFinal(j.status) || (j.card && !j.card.closed) || j.notice?.state === 'due') await settle(j, enrolled)
+      // An old ended job, settled, moves to the archive (record and events; nothing is deleted).
+      for (const j of await all()) {
+        if (!isFinal(j.status) || j.endedAt === undefined || now() - j.endedAt <= ARCHIVE_AFTER_MS) continue
+        if ((j.card && !j.card.closed) || j.notice?.state === 'due' || j.bundle || j.files) continue
+        await mkdir(archDir, { recursive: true, mode: 0o700 })
+        await rename(evFile(j.id), join(archDir, `${j.id}.events.jsonl`)).catch(() => {})
+        const moved = await rename(file(j.id), join(archDir, `${j.id}.json`)).then(() => true, e => { log(`job ${j.id}: could not archive: ${e instanceof Error ? e.message : String(e)}`); return false })
+        if (moved) log(`job ${j.id}: archived (ended more than 30 days ago)`)
+      }
       await releaseHeld(await all())
     }),
     flushNotices: async () => { kick(); await flushing },
