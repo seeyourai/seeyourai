@@ -208,3 +208,13 @@ test('GET install defaults hides the permission mode below Full', async () => {
   const low = await call({ ...ctxFull, scope: 'no-terminal' } as RouteCtx, 'GET', '/api/install-defaults')
   expect(low.body.defaults).toMatchObject({ permissionMode: null, model: 'opus' })
 })
+
+test('PUT bypass for everyone, inside the window at the computer with a sign-in over 5 minutes old: asks again', async () => {
+  const { h, call } = await fixture()
+  const inWindow = { ...ctxOwner, local: true, atComputer: true, localWindow: true, proofAt: Date.now() - 6 * 60_000 } as RouteCtx
+  const r = await call(inWindow, 'PUT', '/api/install-defaults', { permissionMode: 'bypass' })
+  expect([r.status, r.body.reason]).toEqual([403, 'confirm-it-is-you'])
+  expect(readDefaults(h).permissionMode).toBeNull()
+  // Other changes stay inside the window.
+  expect((await call(inWindow, 'PUT', '/api/install-defaults', { effort: 'high' })).status).toBe(200)
+})

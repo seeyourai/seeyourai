@@ -18,7 +18,7 @@ import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { callerIsInstance, callerIsJob } from '../lib/jobs/job-caller.ts'
 import type { CloneActivity } from '../lib/jobs/clone-activity.ts'
 import type { InstanceService } from './instances.ts'
-import { fromThisComputer, isOwnerSession, no, nostore, ownerSessionRefusal, requireFreshIfEveryday, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { fromThisComputer, isOwnerSession, no, nostore, ownerSessionRefusal, requireFreshProof, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
 export interface InstanceRouteOpts {
   instances?: InstanceService
@@ -92,15 +92,18 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
       return no('an instance on another computer is the owner\'s to start, or the agent\'s own for a copy of itself (name yourself with bot)', 403)
     }
     const isOwner = ownerSessionRefusal(ctx) === null
-    // An Owner let in by the everyday window (a localhost sign-in over 5 minutes old) starts a clone on this computer on the
-    // plan; a shell on another computer, or a clone billed to an API key, asks it to confirm it is them first.
-    // The same for any override that can change what runs: a tool other than claude (codex and grok run without a sandbox or approvals),
-    // a tier (it can route to one of those), a repo, a ref or a kind. Only a plain clone of the agent's own setup gets the 12 h window.
-    const tool = str('tool')
-    const overrides = (tool && tool !== 'claude' && tool !== 'claude-code') || str('tier') || str('repo') || str('ref') || str('kind')
-    if (isOwner && (str('on') || overrides || (str('runner') && str('runner') !== 'claude-code'))) {
-      const fresh = requireFreshIfEveryday(ctx)
-      if (fresh) return fresh
+    // A clone on codex or grok, or on the Agent SDK runner, runs without a sandbox or approvals: that is the bypass case, so
+    // the owner's sign-in must be under 5 minutes old even inside the window at the computer. Anything else (a tier, repo, ref, kind, `on`) stays inside it.
+    if (isOwner) {
+      // The tool that will really run: the one named, the tier's route, or the agent's own. One we cannot tell asks, as does a runner that is not Claude Code.
+      const named = str('tool')
+      let resolved: string | null = named || null
+      if (!named) resolved = o.instances.toolFor ? await o.instances.toolFor({ agent: str('agent'), ...(str('tier') ? { tier: str('tier') } : {}) }).catch(() => null) : (str('tier') ? null : 'claude')
+      const notClaude = resolved === null || (resolved !== 'claude' && resolved !== 'claude-code')
+      if (notClaude || (str('runner') && str('runner') !== 'claude-code')) {
+        const fresh = requireFreshProof(ctx, Date.now(), 'start a copy that skips permission checks', 'bypass')
+        if (fresh) return fresh
+      }
     }
     // The owner may leave `on` out to start the copy on this computer (the dashboard's Start a copy), and may name a tier for it.
     // An agent's own start always names a worker: its copy here is started with the CLI.
@@ -173,11 +176,6 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
   if (m[2] === 'restart') {
     // A restart ends a process and starts another: the owner's hand only, not the agent's.
     if (!owner) return no('only the owner may restart a clone', 403)
-    // Restarting a clone on a worker starts a shell there: an everyday-window Owner confirms it is them first.
-    if (inst?.remote) {
-      const fresh = requireFreshIfEveryday(ctx)
-      if (fresh) return fresh
-    }
     const r = await o.instances.restart(id, { by: 'the owner' })
     if (!r.ok) return no(r.error, r.status)
     log(`daemon: INSTANCE ${id} restarted as ${r.instance.id} by the owner from ${ctx.peerIp ?? 'this computer'}`)

@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeftIcon, KeyboardIcon, ArrowRightIcon, ExternalLinkIcon, GlobeIcon, RotateCwIcon, StickyNoteIcon } from 'lucide-react'
 import { cn } from 'cn'
-import { browserSocketUrl, reconnectAfterSignIn } from '../api.ts'
+import { browserSocketUrl, reconnectAfterSignIn, terminalSocketProtocols } from '../api.ts'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { browserPopoutHref, canPopOut, messagesForInput, paneHidden, pinnedLabel, POPOUT_CHANNEL, type PopoutMsg } from './browser-input.ts'
@@ -237,7 +237,7 @@ function BrowserLive({ bot, popout, thread }: { bot: string; popout: boolean; th
       if (gone) return
       let ws: WebSocket
       try {
-        ws = new WebSocket(browserSocketUrl(bot))
+        ws = new WebSocket(browserSocketUrl(bot), terminalSocketProtocols())
       } catch {
         return
       }

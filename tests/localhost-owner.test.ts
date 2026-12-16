@@ -1,5 +1,6 @@
-// At the computer itself (http://localhost, no proxy) the person is never left with less than a program here gets:
-// a localhost sign-in over 5 minutes old keeps everything but Terminal-level and Owner (which ask to confirm), the
+// At the computer itself (http://localhost, no proxy) an Owner sign-in counts for 12 hours, whatever the route (the rest
+// is tests/everyday-owner.test.ts). Past that, the person is never left with less than a program here gets:
+// a localhost sign-in too old keeps everything but Terminal-level and Owner (which ask to confirm), the
 // sign-in routes and the one-time link always work, and a page in the address bar never gets raw JSON. The same
 // cookie from anywhere else stays chat-level. Injected clock; temp homes.
 
@@ -9,9 +10,10 @@ import { mkdtemp } from './tmp.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { accessSummary } from '../src/commands/access-routes.ts'
-import { createSession, hashPassword, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
+import { createSession, digest, hashPassword, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
 import { createGate, STALE_LOCAL_SCOPE, type Admitted, type GateResult } from '../src/lib/access/gate.ts'
-import { FRESH_PROOF_MS } from '../src/lib/access/scope-policy.ts'
+import { WINDOW_HEADER } from '../src/lib/access/window-key.ts'
+import { FRESH_PROOF_MS, LOCAL_WINDOW_MS } from '../src/lib/access/scope-policy.ts'
 import { ACCESS_CHANGED, ACCESS_UNKNOWN, accessFrom, showSignOut, showUnlock } from '../src/ui/access-state.ts'
 import { askOwnerSignIn, finishOwnerSignIn, refusalFromAccess } from '../src/ui/owner-signin.ts'
 
@@ -21,17 +23,21 @@ afterEach(async () => { await Promise.all(dirs.splice(0).map(d => rm(d, { recurs
 
 const T0 = 1_800_000_000_000
 const STALE = FRESH_PROOF_MS + 60_000
+/** Past the 12-hour window at the computer (the session itself lasts 30 days here, so it is still a session). */
+const PAST = LOCAL_WINDOW_MS + 60 * 60_000
 
-type Setup = { profile?: 'locked' | 'home'; pin?: boolean; meta?: Record<string, unknown>; age?: number; cookie?: boolean; trustLoopback?: boolean }
+/** The window key this test dashboard holds (the session stores its digest). */
+const KEY = 'k'.repeat(43)
+type Setup = { profile?: 'locked' | 'home'; pin?: boolean; meta?: Record<string, unknown>; age?: number; ttlMs?: number; cookie?: boolean; trustLoopback?: boolean }
 
 async function setUp(o: Setup = {}) {
   const dir = await home()
   await saveAuth(dir, { ...(await loadAuth(dir)), profile: o.profile ?? 'locked', ...(o.pin === false ? {} : { pinHash: await hashPassword('482913') }) })
-  const cookie = o.cookie === false ? undefined : (await createSession(dir, 'PIN', { now: T0, ttlMs: 12 * 3600_000, meta: { method: 'PIN', local: true, ...o.meta } as never }))!
+  const cookie = o.cookie === false ? undefined : (await createSession(dir, 'PIN', { now: T0, ttlMs: o.ttlMs ?? 12 * 3600_000, meta: { method: 'PIN', local: true, windowDigest: await digest(KEY), ...o.meta } as never }))!
   const gate = createGate({ authDirPath: dir, peerAccess: { trustLoopback: o.trustLoopback ?? true } as never, loginOnly: { cidrs: [] }, tokenOf: () => cookie, verifyHost: async () => ({ kind: 'unknown' }), logRefusal: () => {}, log: () => {}, now: () => T0 + (o.age ?? STALE) })
   // The browser at the computer itself: loopback peer, localhost Host, its own Origin.
   const local = (method: string, path: string, headers: Record<string, string> = {}) => {
-    const r = new Request(`http://localhost:4300${path}`, { method, headers: { host: 'localhost:4300', origin: 'http://localhost:4300', 'user-agent': 'Mozilla/5.0', ...headers } })
+    const r = new Request(`http://localhost:4300${path}`, { method, headers: { host: 'localhost:4300', origin: 'http://localhost:4300', 'user-agent': 'Mozilla/5.0', [WINDOW_HEADER]: KEY, ...headers } })
     return gate(r, new URL(r.url), '127.0.0.1')
   }
   // The same cookie from another computer on the network.
@@ -46,9 +52,9 @@ const admitted = (g: GateResult): g is Admitted => !('response' in g)
 const status = (g: GateResult) => ('response' in g ? g.response.status : 'admitted')
 const reason = async (g: GateResult) => ('response' in g ? ((await g.response.clone().json().catch(() => ({}))) as { reason?: string }).reason : undefined)
 
-describe('Locked: a localhost sign-in over 5 minutes old, at the computer itself', () => {
+describe('Locked: a localhost sign-in past the 12-hour window, at the computer itself', () => {
   test('keeps No Terminal: the pages and actions the trimmed menu hid all answer', async () => {
-    const t = await setUp()
+    const t = await setUp({ age: PAST, ttlMs: 30 * 24 * 3600_000 })
     // (GET /api/access is an everyday owner route, tests/everyday-owner.test.ts: it is read here with another page's read.)
     const devices = await t.local('GET', '/api/devices')
     expect(admitted(devices) && devices.scope).toBe(STALE_LOCAL_SCOPE)
@@ -58,7 +64,7 @@ describe('Locked: a localhost sign-in over 5 minutes old, at the computer itself
   })
 
   test('Terminal-level and Owner routes ask to confirm it is you (the page opens its sign-in sheet)', async () => {
-    const t = await setUp()
+    const t = await setUp({ age: PAST, ttlMs: 30 * 24 * 3600_000 })
     for (const [m, p] of [['POST', '/api/bot/helperbot/send-command'], ['POST', '/mcp'], ['POST', '/api/devices/approve'], ['POST', '/api/access/terminal']] as const) {
       const g = await t.local(m, p)
       expect(status(g)).toBe(403)
@@ -151,8 +157,8 @@ describe('a page loaded in the address bar never gets raw JSON', () => {
 })
 
 describe('Home (sign-in off): a cookie never leaves the computer itself with less than no cookie', () => {
-  test('a stale localhost session is let in as the network lets everyone here in', async () => {
-    const t = await setUp({ profile: 'home' })
+  test('a stale localhost session (below Owner, so no window) is let in as the network lets everyone here in', async () => {
+    const t = await setUp({ profile: 'home', meta: { scope: 'full' } })
     const g = await t.local('GET', '/api/devices')
     expect(status(g)).toBe('admitted')
     expect(admitted(g) && g.via).toBe('perimeter')

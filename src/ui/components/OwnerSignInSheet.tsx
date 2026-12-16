@@ -4,7 +4,7 @@
 // a test or a media scene can draw each state; OwnerSignInSheet connects it.
 
 import { useEffect, useState } from 'react'
-import { FingerprintIcon, KeyRoundIcon } from 'lucide-react'
+import { FingerprintIcon, KeyRoundIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { SetPinForm } from './SetPinForm.tsx'
 import { appAuthBridge, confirmedNote, enrollFingerprint, finishOwnerSignIn, fingerprintReady, fingerprintTurnBackOn, proveWithFingerprint, SHEET_FINGERPRINT_NOTES, offeredMethods, pageIsLocal, passkeyNeedsSecureAddress, passkeyOffer, secureAddresses, setPinThenSignIn, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
@@ -92,7 +92,9 @@ export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, bu
  */
 export function ConfirmedNote({ offer, state = 'idle', onAdd, onClose, fingerprintOffer = false, fingerprintState = 'idle', onFingerprint }: { offer: string | null; state?: 'idle' | 'adding' | 'added' | string; onAdd?: () => void; onClose?: () => void; fingerprintOffer?: boolean; fingerprintState?: 'idle' | 'adding' | 'added' | string; onFingerprint?: () => void }) {
   return (
-    <div role="status" data-testid="owner-confirmed" className="fixed inset-x-4 bottom-4 z-50 m-0 flex flex-col items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-center text-sm">
+    <div role="status" data-testid="owner-confirmed" className="fixed right-[calc(var(--safe-right,0px)+1rem)] top-[calc(var(--safe-top,0px)+4rem)] z-50 m-0 flex w-[min(24rem,calc(100vw-2rem))] flex-col items-center gap-2 rounded-md border border-border bg-card py-2 pl-3 pr-8 text-center text-sm shadow-md lg:top-[calc(var(--safe-top,0px)+1rem)]">
+      {/* Below 1024px the header bar (Menu, account) is on top: the note sits under it. The X always closes, offer or not. */}
+      <button type="button" aria-label="Close" data-testid="owner-confirmed-close" onClick={onClose} className="absolute right-1 top-1 inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-foreground"><XIcon aria-hidden="true" className="size-4" /></button>
       <span>{confirmedNote()}</span>
       {offer && state !== 'added' && (
         <div className="flex flex-wrap items-center justify-center gap-2">

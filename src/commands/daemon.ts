@@ -1,6 +1,7 @@
 // The all-in-one daemon: one HTTP server hosting the dashboard, the JSON API
 // (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
 
+import { WINDOW_WS_PROTOCOL } from '../lib/access/window-key.ts'
 import { realTelegramSleepWatch } from './telegram-sleep-service.ts'
 import { maybeGzip } from './compress.ts'
 import { withFrameGuard } from './frame-guard.ts'
@@ -527,7 +528,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
 
   // Live chat WebSocket /ws/chat/<bot>/<thread>, for requests past `guard` and
   // `gate`. false = not a chat path; undefined = upgraded.
-  type Upgrader = { upgrade(req: Request, o: { data: WsData }): boolean; timeout?(req: Request, seconds: number): void }
+  type Upgrader = { upgrade(req: Request, o: { data: WsData; headers?: Record<string, string> }): boolean; timeout?(req: Request, seconds: number): void }
   const chatUpgrade = async (req: Request, url: URL, s: Upgrader, admitted: () => Promise<boolean>): Promise<Response | undefined | false> => {
     const chat = matchChatWs(url.pathname)
     if (!chat) return false
@@ -572,7 +573,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         return !v.ok && v.reason === 'device-off' ? { code: 4403, reason: 'Terminal was turned off for this device' } : undefined
       },
     }
-    return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
+    // The window key came in the offered protocols (a socket cannot set headers): pick the plain one, never the entry that holds the key.
+    const offered = (req.headers.get('sec-websocket-protocol') ?? '').split(',').some(p => p.trim() === WINDOW_WS_PROTOCOL)
+    return s.upgrade(req, { data, ...(offered ? { headers: { 'sec-websocket-protocol': WINDOW_WS_PROTOCOL } } : {}) }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
   // Live view of an agent's headless browser, /ws/browser/<bot> (commands/browser-ws).
   // Full or Owner (requireFullDevice: signed-in Full-or-above session; loopback is NOT owner) + own Origin.
@@ -608,7 +611,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         return !('response' in fresh) && requireFullDevice({ peerIp: peer, ...fresh }, { held: true }) === null
       },
     }
-    return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
+    // The window key came in the offered protocols: answer with the plain one only, never the entry that holds the key.
+    const offered = (req.headers.get('sec-websocket-protocol') ?? '').split(',').some(p => p.trim() === WINDOW_WS_PROTOCOL)
+    return s.upgrade(req, { data, ...(offered ? { headers: { 'sec-websocket-protocol': WINDOW_WS_PROTOCOL } } : {}) }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
   const websocket = {
     open(ws: ServerWebSocket<WsData>) {

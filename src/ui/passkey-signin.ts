@@ -1,3 +1,5 @@
+import { rememberWindowKey } from './window-key-store.ts'
+
 // The browser half of a passkey sign-in from the sheet (owner-signin.ts has the rest): the same two
 // calls the login page makes. Kept apart because it needs the DOM.
 
@@ -8,6 +10,7 @@ async function postAuth<T>(path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) })
   const data = (await r.json().catch(() => ({}))) as { error?: string }
   if (!r.ok) throw new Error(data.error || `Sign-in failed (HTTP ${r.status}).`)
+  rememberWindowKey(data)
   return data as T
 }
 

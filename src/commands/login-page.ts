@@ -209,6 +209,8 @@ const post = async (url, body) => {
   const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || ('request failed: ' + r.status));
+  // At the computer a sign-in returns the window key: this origin keeps it (lib/access/window-key).
+  if (typeof data.windowKey === 'string') { try { localStorage.setItem('sya-window-key', data.windowKey); } catch (e) {} }
   return data;
 };
 

@@ -76,6 +76,12 @@ export type SessionRecord = {
   /** Made at http://localhost (the Mac's own browser): its cookie goes to every localhost port, so it lives 12 hours and Owner actions want fresh proof. */
   local?: true
   /**
+   * The digest of the window key (lib/access/window-key) made with a sign-in at the computer. The 12-hour window at the
+   * computer needs the cookie AND this key, which only the dashboard's own origin (its page, its port) holds.
+   * Absent on a session made before this, and on any not made at the computer: those never get the window.
+   */
+  windowDigest?: string
+  /**
    * Set by sessionRecord() / allSessions() on a session read from `personSessions`, in memory only; never written to
    * `sessions` (a stored session that says so is refused). The person it belongs to is `personId`.
    */
@@ -455,6 +461,12 @@ export function randomToken(bytes = 32): string {
  */
 export async function digest(token: string): Promise<string> {
   return toB64Url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))
+}
+
+/** A new window key (random, 256 bits) and its digest. The key goes to the dashboard once; only the digest is stored. */
+export async function newWindowKey(): Promise<{ key: string; digest: string }> {
+  const key = randomToken()
+  return { key, digest: await digest(key) }
 }
 
 /** Compare two strings without leaking their common prefix through timing. */

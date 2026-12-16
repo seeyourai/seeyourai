@@ -18,6 +18,8 @@ import type { QueueRun, QueueStatus } from '../lib/jobs/work-queue-defaults.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { Surface } from '../lib/channels/surface.ts'
 import { currentSurface } from './surface.ts'
+import { withWindowKey } from './window-key-store.ts'
+export { windowSocketProtocols as terminalSocketProtocols } from './window-key-store.ts'
 import { actionFor, CONFIRM_READ_TEXT, hasOwnerSignInHost, noteRefusedRead, retryAfterSignIn } from './owner-signin.ts'
 import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
 import type { ChatReceipt } from '../lib/channels/chat-receipts.ts'
@@ -918,7 +920,7 @@ const inFlight = new Map<string, Promise<Response>>()
  * Raw `fetch` callers that read startup data use this too, so they get both.
  */
 export function readOnce(path: string, init: RequestInit = {}): Promise<Response> {
-  const go = () => fetchWithin((u, i) => fetch(u, i), path, { cache: 'no-store', ...init }, READ_DEADLINE_MS)
+  const go = () => fetchWithin((u, i) => fetch(u, i), path, withWindowKey({ cache: 'no-store', ...init }), READ_DEADLINE_MS)
   if (init.signal || (init.method ?? 'GET') !== 'GET') return go()
   let p = inFlight.get(path)
   if (!p) {
@@ -933,13 +935,13 @@ function send(
   o: { method?: 'GET' | 'POST' | 'PUT' | 'DELETE'; json?: unknown; body?: BodyInit; type?: string; signal?: AbortSignal },
 ): Promise<Response> {
   const type = o.json !== undefined ? 'application/json' : o.type
-  const init: RequestInit = {
+  const init: RequestInit = withWindowKey({
     method: o.method ?? 'GET',
     ...(type ? { headers: { 'content-type': type } } : {}),
     ...(o.json !== undefined ? { body: JSON.stringify(o.json ?? {}) } : o.body !== undefined ? { body: o.body } : {}),
     cache: 'no-store',
     ...(o.signal ? { signal: o.signal } : {}),
-  }
+  })
   // Plain reads wait at most READ_DEADLINE_MS; writes, long-polls and calls with their own signal keep their own limits.
   return deadlineFor(path, init.method, !!o.signal) === null ? fetch(path, init) : readOnce(path, init)
 }

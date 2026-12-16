@@ -274,7 +274,10 @@ describe("a schedule's page", () => {
       ...detail,
       runs: [view('ran', 30, { payload: 'data/alpha/runs/k7ab-0123abcd.txt', payloadId: 'k7ab-0123abcd' }), view('checked', 90), view('check-error', 120, { error: 'timed out after 60s' })],
     })
-    expect(linked).toContain('href="/api/schedules/payload?bot=alpha&amp;id=k7ab-0123abcd"')
+    // A plain link cannot carry the window key: the page fetches it with the header (no href to the API).
+    expect(linked).not.toContain('/api/schedules/payload')
+    expect(linked).toContain('href="#payload"')
+    expect(linked).toContain('data/alpha/runs/k7ab-0123abcd.txt')
     expect(linked).toContain('checked, nothing new')
     expect(linked).toContain('check error: timed out after 60s')
   })

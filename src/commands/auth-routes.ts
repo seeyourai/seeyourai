@@ -12,6 +12,7 @@ import {
   createSession,
   SESSION_TTL_MS,
   digest,
+  newWindowKey,
   fromB64Url,
   isConfigured,
   loadAuth,
@@ -46,6 +47,7 @@ const BEGIN_PROOF_LEFT_MS = 2 * 60 * 1000
 /** HH:MM on this computer's clock. */
 const hhmm = (t: number): string => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 import { NO_STORE, no, requireFreshProof, type RouteCtx } from './route-kit.ts'
+import { WINDOW_FIELD } from '../lib/access/window-key.ts'
 import { lastProofAt, sessionScope } from '../lib/access/scope-policy.ts'
 import { getBrand } from '../lib/core/brand.ts'
 
@@ -173,8 +175,12 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
   const secureMeta = secure ? { secure: true as const } : {}
   const oldCookie = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
   const carry = async () => (secure && oldCookie ? { carryKeysFrom: { sessionKey: await digest(oldCookie), origin: deps.origin } } : {})
+  // At the computer a sign-in also makes the window key (lib/access/window-key): its digest on the session, the key in the response, once.
+  const win = local ? await newWindowKey() : null
+  const winMeta = win ? { windowDigest: win.digest } : {}
+  const winBody = win ? { [WINDOW_FIELD]: win.key } : {}
   const mint = async (label: string, method: string, o: Pick<NonNullable<Parameters<typeof createSession>[2]>, 'allowed' | 'also'>) =>
-    createSession(dir, shortSignIn ? `${label} (short sign-in)` : label, { ttlMs: sessionTtl, meta: { method, ...secureMeta, ...(local ? { local: true as const } : {}) }, ...o, ...(await carry()) })
+    createSession(dir, shortSignIn ? `${label} (short sign-in)` : label, { ttlMs: sessionTtl, meta: { method, ...secureMeta, ...(local ? { local: true as const } : {}), ...winMeta }, ...o, ...(await carry()) })
   const loginCookie = (token: string) => sessionCookie(token, secure, Math.floor(sessionTtl / 1000))
 
   /**
@@ -193,7 +199,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     if (!t || !rec) return no('sign in on this dashboard first, then add the passkey there', 403, { reason: 'no-session', ...have })
     if (sessionScope(rec) !== 'owner') return no('only an Owner device can add a passkey: sign in with the PIN, password or a passkey on this computer', 403, { reason: 'owner-only', ...have })
     // An approved device carries no sign-in of its own, so it is never a fresh proof.
-    const stale = requireFreshProof({ ..._ctx, proofAt: lastProofAt(rec) }, Date.now() + minLeftMs, 'add a passkey')
+    const stale = requireFreshProof({ ..._ctx, proofAt: lastProofAt(rec) }, Date.now() + minLeftMs, 'add a passkey', 'sign-in-method')
     return stale ?? { key: await digest(t) }
   }
 
@@ -231,13 +237,13 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       }
       throttle.succeed(ip, 'admin')
       const spentAt = Date.now()
-      const token = await createSession(dir, 'This Mac (one-time link)', { ttlMs: LOCAL_SESSION_TTL_MS, meta: { method: LOCAL_LINK_METHOD, scope: 'owner', local: true, ...(ip ? { ip } : {}) } })
+      const token = await createSession(dir, 'This Mac (one-time link)', { ttlMs: LOCAL_SESSION_TTL_MS, meta: { method: LOCAL_LINK_METHOD, scope: 'owner', local: true, ...winMeta, ...(ip ? { ip } : {}) } })
       if (!token) return json({ error: 'try again' }, 403)
       // Another Owner device is told the moment the link is spent, whether or not a passkey follows.
       const spentState = await loadAuth(dir)
       const spentRec = await sessionRecord(spentState, token)
       if (spentRec) await queueOwnerNotice(dir, { device: `This Mac's browser (one-time link used at ${hhmm(spentAt)})`, handle: sessionHandle(await digest(token), spentRec), now: spentAt })
-      return json({ ok: true }, 200, { 'set-cookie': sessionCookie(token, false, Math.floor(LOCAL_SESSION_TTL_MS / 1000)) })
+      return json({ ok: true, ...winBody }, 200, { 'set-cookie': sessionCookie(token, false, Math.floor(LOCAL_SESSION_TTL_MS / 1000)) })
     }
 
     // Add the localhost passkey: only the browser that just used the link, and only here.
@@ -426,7 +432,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       return { ...s, credentials, ...(ownerNotices ? { ownerNotices } : {}) }
     } })
     if (!token) return json({ error: 'you were signed out meanwhile: start again' }, 403)
-    return json({ ok: true, label: cred.label, passkeys }, 200, {
+    return json({ ok: true, label: cred.label, passkeys, ...winBody }, 200, {
       'set-cookie': loginCookie(token),
     })
   }
@@ -485,7 +491,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       }),
     })
     if (!token) return json({ error: 'this passkey was just removed or used elsewhere, try again' }, 403)
-    return json({ ok: true }, 200, { 'set-cookie': loginCookie(token) })
+    return json({ ok: true, ...winBody }, 200, { 'set-cookie': loginCookie(token) })
   }
 
   // There is no route that sets a PIN: use `seeyourai auth pin` on this machine.
@@ -508,10 +514,10 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     const ttl = local ? Math.min(LOCAL_SESSION_TTL_MS, shortSignIn ? SHORT_SESSION_TTL_MS : PIN_SESSION_TTL_MS) : shortSignIn ? SHORT_SESSION_TTL_MS : PIN_SESSION_TTL_MS
     const device = summarizeUserAgent(req.headers.get('user-agent'))
     const token = await createSession(dir, shortSignIn ? 'PIN (short sign-in)' : `PIN · ${device}`, {
-      ttlMs: ttl, meta: { device, method: 'PIN', ...secureMeta, ...(local ? { local: true as const } : {}), ...(ip ? { ip } : {}) }, allowed: s => s.pinHash === state.pinHash, ...(await carry()),
+      ttlMs: ttl, meta: { device, method: 'PIN', ...secureMeta, ...(local ? { local: true as const } : {}), ...winMeta, ...(ip ? { ip } : {}) }, allowed: s => s.pinHash === state.pinHash, ...(await carry()),
     })
     if (!token) return json({ error: 'the PIN was just changed, try again' }, 403)
-    return json({ ok: true }, 200, { 'set-cookie': sessionCookie(token, secure, Math.floor(ttl / 1000)) })
+    return json({ ok: true, ...winBody }, 200, { 'set-cookie': sessionCookie(token, secure, Math.floor(ttl / 1000)) })
   }
 
   if (url.pathname === '/auth/password' && req.method === 'POST') {
@@ -535,7 +541,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
       allowed: s => (viaRecovery ? s.recoveryHash === state.recoveryHash : s.passwordHash === state.passwordHash),
     })
     if (!token) return json({ error: 'it was just changed, try again' }, 403)
-    return json({ ok: true, viaRecovery }, 200, { 'set-cookie': loginCookie(token) })
+    return json({ ok: true, viaRecovery, ...winBody }, 200, { 'set-cookie': loginCookie(token) })
   }
 
   if (url.pathname === '/auth/logout' && req.method === 'POST') {

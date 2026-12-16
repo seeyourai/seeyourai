@@ -6,6 +6,7 @@
 // comes during one.
 
 import { useCallback, useEffect, useState } from 'react'
+import { withWindowKey } from './window-key-store.ts'
 import { autoSubscribeDue, INSTALLED_DISPLAY_MODES, isInstalled, keyBytes, PUSH_OFF_KEY, PUSH_OFFER_DISMISSED_KEY, pushOffer, pushSupport, type PushFacts, type PushSupport } from './push-setting.ts'
 
 const env = () => ({
@@ -26,7 +27,7 @@ const installed = () => isInstalled(q => !!window.matchMedia?.(q).matches, (navi
 const CHANGED = 'sya:push-changed'
 
 const postJson = (path: string, body: unknown) =>
-  fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  fetch(path, withWindowKey({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
 
 async function registration(): Promise<ServiceWorkerRegistration> {
   return (await navigator.serviceWorker.getRegistration('/')) ?? (await navigator.serviceWorker.ready)

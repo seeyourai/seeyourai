@@ -4,6 +4,7 @@
 // The server decides who may: an Owner session whose sign-in is under 5 minutes old (auth-routes).
 
 import { askOwnerSignIn, hasOwnerSignInHost, ownerRefusalOf, pageIsLocal } from './owner-signin.ts'
+import { rememberWindowKey, withWindowKey } from './window-key-store.ts'
 
 export type AddPasskeyState =
   | { kind: 'ready'; local: boolean; note: string }
@@ -55,9 +56,9 @@ const bytesToB64u = (b: ArrayBuffer): string => btoa(String.fromCharCode(...new 
  */
 async function post<T>(path: string, body: unknown, canAsk: boolean, send: typeof fetch = fetch): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    const r = await send(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    const r = await send(path, withWindowKey({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }))
     const data = (await r.json().catch(() => ({}))) as { error?: string }
-    if (r.ok) return data as T
+    if (r.ok) { rememberWindowKey(data); return data as T }
     const refusal = canAsk && attempt === 0 && hasOwnerSignInHost() ? ownerRefusalOf(r.status, data, 'add a passkey') : null
     if (refusal && (await askOwnerSignIn(refusal))) continue
     throw new Error(data.error || `Could not add the passkey (HTTP ${r.status}).`)
