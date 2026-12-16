@@ -1,3 +1,4 @@
+import { deniesTerminalQuestion, TERMINAL_QUESTION_TOOL } from '../bot/no-terminal-question.ts'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -303,6 +304,8 @@ export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: stri
   // The outbox goes in as a settings folder (permissions.additionalDirectories), NOT as `--add-dir`: Claude Code asks "Adding a new directory… do you trust it?" for a flag folder, and nothing answers it in a clone.
   const settings = o.stopHook || o.outbox ? mergedSettings(flags, o.stopHook, o.outbox) : null
   if (settings) flags = flags.filter((f, i, all) => f !== '--settings' && all[i - 1] !== '--settings')
+  // A clone talks in its thread: Claude Code's terminal question would wait where nobody looks (lib/bot/no-terminal-question.ts).
+  if (!deniesTerminalQuestion(flags.join(' '))) flags = [...flags, '--disallowedTools', TERMINAL_QUESTION_TOOL]
   return [
     o.bin, ...flags, ...(o.model ? ['--model', o.model] : []),
     '--strict-mcp-config', '--mcp-config', o.mcpFile ?? cloneMcpConfig({ ...(o.botCmd ? { botCmd: o.botCmd } : {}), ...(o.agentDir ? { agentDir: o.agentDir } : {}), toolServer: o.toolServer }),

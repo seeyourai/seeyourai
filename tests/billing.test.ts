@@ -14,6 +14,7 @@ import { botAdminRoutes, type BotAdminOpts } from '../src/commands/bot-admin-rou
 import { configList } from '../src/commands/bots.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { mkdtempSync } from './tmp'
+const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (lib/bot/no-terminal-question.ts), tested in no-terminal-question.test.ts
 
 const KEY = 'sk-ant-test-0000'
 const BOT = 'helperbot'
@@ -38,13 +39,13 @@ const mode = (f: string) => statSync(f).mode & 0o777
 describe('the launch command', () => {
   test('plan (the default) launches BOT_CMD as written', async () => {
     declare("BOT_CMD='claude --permission-mode auto'", `BOT_ANTHROPIC_API_KEY=${KEY}`)
-    expect((await resolve()).botCmd).toBe(`claude --permission-mode auto --settings '${agentSettingsFile(home, BOT)}'`)
+    expect(noAsk((await resolve()).botCmd)).toBe(`claude --permission-mode auto --settings '${agentSettingsFile(home, BOT)}'`)
   })
 
   test('api-key adds --settings with the generated file; the key is in no command or env', async () => {
     declare("BOT_CMD='claude --permission-mode auto'", 'BOT_BILL_TO=api-key', `BOT_ANTHROPIC_API_KEY=${KEY}`, 'BOT_ANTHROPIC_WORKSPACE_ID=wrkspc_demo')
     const ctx = await resolve()
-    expect(ctx.botCmd).toBe(`claude --permission-mode auto --settings '${billingSettingsFile(home, BOT)}'`)
+    expect(noAsk(ctx.botCmd)).toBe(`claude --permission-mode auto --settings '${billingSettingsFile(home, BOT)}'`)
     expect(ctx.botCmd).not.toContain(KEY)
     expect(JSON.stringify(ctx.childEnv)).not.toContain(KEY)
     // The settings file the watchdog writes before the launch.
@@ -69,7 +70,7 @@ describe('the launch command', () => {
 
   test('api-key with no key saved adds nothing', async () => {
     declare("BOT_CMD='claude'", 'BOT_BILL_TO=api-key')
-    expect((await resolve()).botCmd).toBe(`claude --settings '${agentSettingsFile(home, BOT)}'`)
+    expect(noAsk((await resolve()).botCmd)).toBe(`claude --settings '${agentSettingsFile(home, BOT)}'`)
   })
 
   test('a local-model agent never gets it', async () => {
@@ -98,7 +99,7 @@ describe('changing it', () => {
     expect(st).toEqual({ bot: BOT, applies: true, to: 'api-key', hasKey: true, workspace: 'wrkspc_demo', handSettings: null, restricted: false })
 
     expect(await setBilling(paths(), { to: 'plan' })).toEqual({ changed: true })
-    expect((await resolve()).botCmd).toBe(`claude --settings '${agentSettingsFile(home, BOT)}'`)
+    expect(noAsk((await resolve()).botCmd)).toBe(`claude --settings '${agentSettingsFile(home, BOT)}'`)
     expect(existsSync(billingSettingsFile(home, BOT))).toBe(true) // still there for the live session
     syncBillingFiles((await resolve()).raw, home, BOT)
     expect(existsSync(join(billingSettingsFile(home, BOT), '..'))).toBe(false)
@@ -125,7 +126,7 @@ describe('changing it', () => {
     declare(`BOT_CMD='${cmd}'`)
     expect((await readBilling(paths())).handSettings).toBe('--settings ~/.seeyourai/billing.json')
     expect(await setBilling(paths(), { dropHandSettings: true })).toEqual({ changed: true })
-    expect((await resolve()).botCmd).toBe(`claude --permission-mode auto --chrome --settings '${agentSettingsFile(home, BOT)}'`)
+    expect(noAsk((await resolve()).botCmd)).toBe(`claude --permission-mode auto --chrome --settings '${agentSettingsFile(home, BOT)}'`)
     expect((await readBilling(paths())).handSettings).toBeNull()
   })
 
@@ -266,9 +267,9 @@ describe('a locked-down agent keeps its own --settings', () => {
     declare(`BOT_CMD='${LOCK}'`, 'BOT_BILL_TO=api-key', `BOT_ANTHROPIC_API_KEY=${KEY}`)
     const st = await readBilling(paths())
     expect(st.restricted).toBe(true)
-    expect((await resolve()).botCmd).toBe(LOCK) // no second --settings is added
+    expect(noAsk((await resolve()).botCmd)).toBe(LOCK) // no second --settings is added
     expect(await setBilling(paths(), { to: 'plan' })).toEqual({ changed: true })
-    expect((await resolve()).botCmd).toBe(LOCK)
+    expect(noAsk((await resolve()).botCmd)).toBe(LOCK)
     await expect(setBilling(paths(), { to: 'api-key' })).rejects.toThrow('locked down')
     await expect(setBilling(paths(), { dropHandSettings: true })).rejects.toThrow('locked down')
     expect(readFileSync(envFile(), 'utf8')).toContain('--settings /demo/lockdown.json')
@@ -276,7 +277,7 @@ describe('a locked-down agent keeps its own --settings', () => {
   test('a plain agent keeps a hand-written --settings through a Plan switch', async () => {
     declare("BOT_CMD='claude --settings /demo/own.json'")
     await setBilling(paths(), { to: 'plan', workspace: 'wrkspc_demo' })
-    expect((await resolve()).botCmd).toBe('claude --settings /demo/own.json')
+    expect(noAsk((await resolve()).botCmd)).toBe('claude --settings /demo/own.json')
   })
 })
 
@@ -330,7 +331,7 @@ describe('the CLI', () => {
     const back = cli(['plan'])
     outs.push(back.out)
     expect(back.out).toContain('bills its plan')
-    expect((await resolve()).botCmd).toBe(`claude --settings '${agentSettingsFile(home, BOT)}'`)
+    expect(noAsk((await resolve()).botCmd)).toBe(`claude --settings '${agentSettingsFile(home, BOT)}'`)
     for (const o of outs) expect(o).not.toContain(KEY)
   })
 

@@ -15,6 +15,7 @@ import { gapsForBotDir } from '../src/commands/idle-fit.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'
+const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (lib/bot/no-terminal-question.ts), tested in no-terminal-question.test.ts
 
 let home: string
 let botDir: string
@@ -68,7 +69,7 @@ describe('an ordinary bot', () => {
     const ctx = await resolve(["BOT_CMD='claude --dangerously-skip-permissions'"])
     expect(ctx.provider).toBeUndefined()
     expect('provider' in ctx).toBe(false)
-    expect(ctx.botCmd).toMatch(/^claude --dangerously-skip-permissions --settings '[^']*claude-settings\.json'$/)
+    expect(noAsk(ctx.botCmd)).toMatch(/^claude --dangerously-skip-permissions --settings '[^']*claude-settings\.json'$/)
     const { PATH: _p, ...ambient } = AMBIENT
     expect(ctx.childEnv).toMatchObject(ambient)
     const added = Object.keys(ctx.childEnv).filter(k => !(k in AMBIENT)).sort()
@@ -109,30 +110,30 @@ describe('a provider bot', () => {
   })
 
   test('asks for permission prompts unless BOT_CMD chose a mode', async () => {
-    expect((await resolve(OLLAMA)).botCmd).toBe('claude --permission-mode default')
-    expect((await resolve([...OLLAMA, "BOT_CMD='claude --permission-mode plan'"])).botCmd).toBe('claude --permission-mode plan')
+    expect(noAsk((await resolve(OLLAMA)).botCmd)).toBe('claude --permission-mode default')
+    expect(noAsk((await resolve([...OLLAMA, "BOT_CMD='claude --permission-mode plan'"])).botCmd)).toBe('claude --permission-mode plan')
     const bypass = await resolve([...OLLAMA, "BOT_CMD='claude --dangerously-skip-permissions'", 'BOT_PROVIDER_ALLOW_BYPASS=1'])
-    expect(bypass.botCmd).toBe('claude --dangerously-skip-permissions')
+    expect(noAsk(bypass.botCmd)).toBe('claude --dangerously-skip-permissions')
     expect(bypass.provider!.error).toBeUndefined()
   })
 
   test('gets Telegram by typed delivery: our own channel in place of the plugin, which Claude Code turns off there', async () => {
     const tg = 'plugin:telegram@claude-plugins-official'
     const ctx = await resolve([...OLLAMA, `BOT_CMD='claude --channels ${tg}'`, 'TELEGRAM_BOT_TOKEN=123:abc', 'TELEGRAM_CHAT_ID=42'])
-    expect(ctx.botCmd).toBe('claude --dangerously-load-development-channels server:telegram --permission-mode default')
+    expect(noAsk(ctx.botCmd)).toBe('claude --dangerously-load-development-channels server:telegram --permission-mode default')
     // Its server types (BOT_CHANNEL_DELIVERY=inject) and reads its token from the state folder's .env, not the env.
     expect(ctx.childEnv.TELEGRAM_BOT_TOKEN).toBeUndefined()
     expect(ctx.childEnv.TELEGRAM_STATE_DIR).toBe(ctx.telegramStateDir)
     expect(ctx.childEnv.BOT_CHANNEL_DELIVERY).toBe('inject')
     expect(ctx.telegramBotToken).toBe('123:abc')
     // Other channels stay.
-    expect((await resolve([...OLLAMA, `BOT_CMD='claude --dangerously-load-development-channels ${tg} server:web'`])).botCmd)
+    expect(noAsk((await resolve([...OLLAMA, `BOT_CMD='claude --dangerously-load-development-channels ${tg} server:web'`])).botCmd))
       .toBe('claude --dangerously-load-development-channels server:web server:telegram --permission-mode default')
-    expect((await resolve([...OLLAMA, "BOT_CMD='claude --dangerously-load-development-channels server:telegram server:web'"])).botCmd)
+    expect(noAsk((await resolve([...OLLAMA, "BOT_CMD='claude --dangerously-load-development-channels server:telegram server:web'"])).botCmd))
       .toBe('claude --dangerously-load-development-channels server:web server:telegram --permission-mode default')
     // No Telegram in BOT_CMD: none added, and no token handed to the session.
     const none = await resolve([...OLLAMA, "BOT_CMD='claude --dangerously-load-development-channels server:web'", 'TELEGRAM_BOT_TOKEN=123:abc'])
-    expect(none.botCmd).toBe('claude --dangerously-load-development-channels server:web --permission-mode default')
+    expect(noAsk(none.botCmd)).toBe('claude --dangerously-load-development-channels server:web --permission-mode default')
     expect(none.childEnv.TELEGRAM_BOT_TOKEN).toBeUndefined()
   })
 

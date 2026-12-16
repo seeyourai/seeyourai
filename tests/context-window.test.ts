@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { configSet } from '../src/commands/bots.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { bigWindowHint, contextWindowLaunchCmd, parseContextWindow } from '../src/lib/bot/context-window.ts'
+const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (lib/bot/no-terminal-question.ts), tested in no-terminal-question.test.ts
 
 let dir = ''
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'ctxwin-')) })
@@ -17,7 +18,7 @@ async function launchOf(env: string): Promise<string> {
   const envPath = join(botsDir, 'helperbot.env')
   await writeFile(envPath, `BOT_NAME=helperbot\nBOT_DIR=${botDir}\n${env}`)
   const ctx = await resolveBotContext({ selfHarnessDir: dir, botEnvPath: envPath, botNameOverride: 'helperbot', seeyouraiHome: dir } as never)
-  return ctx.botCmd.replace(/ --settings '[^']*claude-settings\.json'/, '') // the generated settings file (lib/bot/memory-inbox.ts) is not what this tests
+  return noAsk(ctx.botCmd).replace(/ --settings '[^']*claude-settings\.json'/, '') // the generated settings file (lib/bot/memory-inbox.ts) is not what this tests
 }
 
 describe('the launch command', () => {

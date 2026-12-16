@@ -219,6 +219,8 @@ const TEXT_REPLIES = process.env.BOT_WEB_REPLIES === 'text'
 // the person hears about it only if the bot says so, here, in the conversation they are in.
 const BLOCKED_NOTE = 'BLOCKED ACTIONS. If Claude Code stops something you tried (auto mode blocks it, or a permission request is denied), tell the person in this same thread: what you tried, why it was stopped, and ask whether to go ahead. Try it again only after they say yes; do not look for another way around it.'
 
+const QUESTION_NOTE = 'QUESTIONS. Never use Claude Code\'s own question tool (AskUserQuestion): it waits in the terminal where nobody is looking, and it is turned off for this agent. Ask in the chat: the `ask` tool for a choice, or a plain question in your reply.'
+
 const mcp = new StdioMcpServer(
   { name: 'web', version: '0.2.0' },
   {
@@ -237,6 +239,8 @@ const mcp = new StdioMcpServer(
       'A note like `[edited their earlier message <id>: "…"]` updates what they said earlier; `[deleted their earlier message <id>]` means they withdrew it.',
       '',
       BLOCKED_NOTE,
+      '',
+      QUESTION_NOTE,
     ] : [
       `You are the agent "${SELF}", chatting with a human over the See Your AI dashboard's web "Talk" tab — NOT Telegram, NOT mail.`,
       '',
@@ -268,6 +272,8 @@ const mcp = new StdioMcpServer(
       'THE CANVAS. The `canvas` tool puts something bigger beside their conversation for them to look at: a page of the dashboard, numbers, a status list, pictures, as a small A2UI surface. Keep decisions in the chat with `ask`. A message like `[canvas tap: pick on b1 — {"item":"one"}]` is the human tapping something you put there; it is the human talking, answer it as you would a spoken request.',
       '',
       BLOCKED_NOTE,
+      '',
+      QUESTION_NOTE,
     ]).join('\n'),
   },
 )
