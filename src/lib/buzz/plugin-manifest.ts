@@ -33,13 +33,15 @@ export function launcherScript(p: Product = PRODUCT): string {
     '  \' "$f" | sort -r)',
     'fi',
     'tab=$(printf "\\t")',
-    'while IFS="$tab" read -r s b h; do',
+    // The list is read on fd 3, so the command run below keeps the plugin's own stdin: `say --json`
+    // gets its message there. Read from fd 0, the here-document would be the command's stdin.
+    'while IFS="$tab" read -r s b h <&3; do',
     // Only an absolute path to a file named like the command, with an absolute home: a relative
     // path or another program named in the file is skipped, never run.
     `  case "$b" in /*/${p.cli}) ;; *) continue;; esac`,
     '  case "$h" in /*) ;; *) continue;; esac',
-    '  if [ -f "$b" ] && [ -x "$b" ]; then SEEYOURAI_HOME="$h" exec "$b" internal buzz-bridge "$@"; fi',
-    'done <<EOF',
+    '  if [ -f "$b" ] && [ -x "$b" ]; then SEEYOURAI_HOME="$h" exec "$b" internal buzz-bridge "$@" 3<&-; fi',
+    'done 3<<EOF',
     '$list',
     'EOF',
     `echo "${notInstalledMessage(p)}" >&2`,

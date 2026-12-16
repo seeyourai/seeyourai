@@ -71,9 +71,9 @@ describe('the plugin launcher (the real manifest command, run with sh)', () => {
   const MSG = notInstalledMessage()
 
   /** Runs the manifest's bridge process with HOME = root, on the platform's real path. */
-  function launch(env: Record<string, string> = {}, cwd?: string): { code: number; stdout: string; stderr: string } {
+  function launch(env: Record<string, string> = {}, cwd?: string, stdin?: string): { code: number; stdout: string; stderr: string } {
     const p = (pluginManifest() as any).host.processes[0] as { program: string; args: string[] }
-    const r = Bun.spawnSync([p.program, ...p.args, 'hello'], { cwd, env: { PATH: process.env.PATH ?? '', HOME: root, XDG_CONFIG_HOME: join(root, '.config'), ...env } })
+    const r = Bun.spawnSync([p.program, ...p.args, 'hello'], { cwd, stdin: stdin === undefined ? undefined : Buffer.from(stdin), env: { PATH: process.env.PATH ?? '', HOME: root, XDG_CONFIG_HOME: join(root, '.config'), ...env } })
     return { code: r.exitCode ?? -1, stdout: r.stdout.toString(), stderr: r.stderr.toString() }
   }
   const pointerFile = () => process.platform === 'darwin' ? join(root, 'Library', 'Application Support', PRODUCT.pointerDir, 'installs.json') : join(root, '.config', PRODUCT.pointerDir, 'installs.json')
@@ -99,6 +99,13 @@ describe('the plugin launcher (the real manifest command, run with sh)', () => {
     const a = install('a')
     point([a])
     expect(launch().stdout.trim()).toBe(`ran a home=${a.home} args=internal buzz-bridge hello`)
+  })
+
+  test("the plugin's stdin reaches the command, not the launcher's own list", () => {
+    const a = install('a')
+    writeFileSync(a.binary, '#!/bin/sh\necho "stdin=[$(cat)]"\n')
+    point([a])
+    expect(launch({}, undefined, '{"text":"hi"}').stdout.trim()).toBe('stdin=[{"text":"hi"}]')
   })
 
   test('with several, the setting picks one; without it the most recently started wins', () => {
