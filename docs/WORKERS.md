@@ -71,6 +71,8 @@ the agent reads it.
 - The worker can also run its own declared agents, whose sessions and memory are
   separate from jobs.
 
+**Where jobs live, and what is cleaned.** The job's folder is its checkout only; the small records (`<id>.json`, `<id>.events.jsonl`) sit beside it in `<home>/jobs/`, so `job status` and `job logs` never need the checkout. The worker removes the folder when the job ends. A folder it kept because its commits could not be sent (`.kept/`) is removed after 3 days, and any leftover folder from a stopped run is removed too: on start, then every 10 minutes while no job or instance is running (each removal is one log line). The worker is not told when you run `job fetch`, so age is the rule there. On the primary, an ended job older than 30 days moves its record and events to `<home>/jobs-archive/`: `job list` and the dashboard show only recent jobs, and `job status <id>` and `job logs <id>` still find an archived one.
+
 ## Before you start
 
 - Both computers run seeyourai and are signed in to Tailscale as **you**. Computers that are
