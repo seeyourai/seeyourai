@@ -47,6 +47,7 @@ import { InventoryBlocks, FileBrowser } from '../components/BotMemory.tsx'
 import { BotRules } from '../components/BotRules.tsx'
 import { BotPackage } from '../components/BotPackage.tsx'
 import { BotChecks } from '../components/BotChecks.tsx'
+import { TaughtCards } from '../components/TaughtCards.tsx'
 import { HeldMemory, heldCount, useHeldMemory } from '../components/HeldMemory.tsx'
 import { BotContextSection } from '../components/BotContext.tsx'
 import { InheritedSettings } from '../components/InheritedSettings.tsx'
@@ -138,6 +139,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
       {tab === 'schedules' && <SchedulesPage bot={bot} />}
       {tab === 'memory' && inv && (
         <>
+          <TaughtCards bot={bot} />
           <HeldMemory bot={bot} held={held} />
           <BotChecks bot={bot} />
           <InventoryBlocks inv={inv} held={heldCount(held)} />

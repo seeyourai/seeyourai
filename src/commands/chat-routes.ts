@@ -6,6 +6,8 @@ import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.ts'
 import {
   appendMessage,
+  appendThreadLine,
+  type ChatMessage,
   appendReaction,
   answerCard,
   attachmentMessage,
@@ -34,9 +36,10 @@ import { isTailnet, normalizeIp } from '../lib/access/peer-access.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { fileOk, memberAllows, memberDeniedResponse, threadOk } from '../lib/access/member-policy.ts'
 import { randomBytes } from 'node:crypto'
+import { LEARN_RE, learnFromChat } from './learn-chat.ts'
 import type { InstanceService } from './instances.ts'
 import type { RemoteServices } from './remote-services.ts'
-import { failed, homeOf, knownBots, no, nostore, requireFullDevice, type RouteCtx } from './route-kit.ts'
+import { failed, homeOf, isOwnerSession, knownBots, no, nostore, requireFullDevice, type RouteCtx } from './route-kit.ts'
 import { scopeBelow } from '../lib/access/scope-policy.ts'
 import { MAINTAINER_NEEDS_SCOPE, MAINTAINER_ONLY_OWNER } from './maintainer-gate.ts'
 import { isMaintainerBot } from '../lib/bot/maintainer-store.ts'
@@ -50,6 +53,8 @@ export interface ChatOpts {
   remote: RemoteServices
   /** An instance's thread (named by its id) is typed into its pane, not read by the agent. */
   instances?: InstanceService
+  /** The job lock: /learn takes it around the proposal, as the brain-changes routes do. */
+  jobs?: { exclusive<T>(fn: () => Promise<T>): Promise<T> }
 }
 
 export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatOpts): Promise<Response | null> {
@@ -127,7 +132,18 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
           instance = await o.instances.get(thread)
           if (!instance || instance.agent !== botName) return no('no such instance for this agent', 404)
         }
-        const rec = await appendMessage(home, botName, thread, 'in', text, fromHost, parseSurface(body.surface), body.replyTo, await senderFor(), source)
+        // `/learn <rule>` and `/learn undo <c-id>`, typed by the signed-in owner on this computer: the daemon (not the model) makes the proposal and posts what will change; the agent is told it exists and not to edit its own files.
+        let delivered = text
+        if (thread === 'main' && !instance && !person && ctx.via !== 'host' && LEARN_RE.test(text) && isOwnerSession(ctx)) {
+          const made = await learnFromChat(home, botName, text, o.botsDir, o.jobs ? o.jobs.exclusive : undefined)
+          if (made) {
+            await appendThreadLine(home, botName, thread, { direction: 'out', text: made.card, ts: new Date().toISOString(), id: randomBytes(4).toString('hex') } as ChatMessage)
+            delivered = made.id !== 'none'
+              ? `[The owner typed /learn. The daemon already made proposal ${made.id} and showed it on the dashboard: follow this rule for the rest of this session and keep working; it becomes permanent only if the owner accepts it later, so do not wait for that, do not edit your instruction files and do not propose it again.]\n\n${text}`
+              : `[The owner typed /learn but the daemon could not make the proposal and told the owner why. Do not edit your instruction files directly and do not act on it.]\n\n${text}`
+          }
+        }
+        const rec = await appendMessage(home, botName, thread, 'in', delivered, fromHost, parseSurface(body.surface), body.replyTo, await senderFor(), source)
         // A message in an instance's own thread goes to its pane; if it is not running the page is told.
         if (instance && o.instances) {
           const who = (await senderFor()).device ?? 'a signed-in device'

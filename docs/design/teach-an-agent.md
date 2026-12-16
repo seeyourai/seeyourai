@@ -111,7 +111,7 @@ stays an ordinary message; only `/learn` and the button start a proposal.
    decision card in thread T: the target file, a before/after of only the lines that change, and
    the agent's one-line why. Buttons: **Accept**, **Edit**, **No**. Edit opens the new text in the
    composer and re-posts the card.
-4. **Accept writes.** Same rules as a Maintainer tap: a signed-in Full or Owner session; refused if
+4. **Accept writes.** The owner's signed-in session only, from this dashboard. Refused if
    the file changed since (stale), expired (24 h) or already settled; written inside a lock. The
    agent's autosync commits it. Accepting also starts the check in section 3.
 
@@ -202,6 +202,31 @@ That alone answers "did it do it": the owner sees the exact line and that it loa
 the fresh-context question, `skill-trigger`, the Taught list with undo, the Growth timeline, then `/<skill>` in chat
 (independent; it can ship in parallel), then other harnesses, then learning from use (below).
 
+### What shipped in the first slice
+
+- **Change queue kind `instructions`** (`src/lib/jobs/teach.ts`). Accept writes one bullet under `## Taught` in the
+  root `CLAUDE.md` (else a hand-written `AGENTS.md`; a generated one is refused). The proposal pins the file's sha256;
+  accept is refused as **stale** when the file no longer hashes to it, and after 24 hours. The generic
+  `brain changes accept` path refuses this kind.
+- **Propose:** `seeyourai learn <rule> [--why ...] [--agent X]`, or `/learn <rule>` typed by the signed-in owner in dashboard
+  chat (the daemon recognises it only when the message starts with `/learn`, not from a member, another computer or a
+  clone's thread; it posts the before/after as a chat message and tells the agent not to edit its files). Neither writes anything.
+- **Decide:** a **Taught** card on the agent's Memory tab shows the section before and after, with Accept / No. Accept is the
+  owner's signed-in dashboard session only (same origin checks as keeping held memory); the agent, a lower device and the
+  command line are refused (`reason: owner-only`) and the refusal is logged.
+- **Proof it loads:** after accept the card shows brain-check's `startLoad` result: the file loads at start, holds the rule,
+  and the start-of-session size against `LOAD_WARN_BYTES`.
+- **Growth log:** `<home>/data/<agent>/growth/log.jsonl`, append-only, one line per proposal and decision (time, agent, kind,
+  file, change id, event, before/after of the `## Taught` section, trigger, decision, by whom, check). It sits in the agent's
+  data folder because `seeyourai backup` carries that folder whole, while brains are left to their git remote; it does not
+  depend on git. `seeyourai learn history [--agent X] [--since DATE]` prints it.
+- **Undo:** `seeyourai learn undo <c-id>`, `/learn undo <c-id>` or the card's Undo propose the reverse as a new card
+  (accepted the same way; refused when the rule is no longer there).
+
+Left for the next slices: the fresh-context question, `soul` and `skill-trigger` targets, the Taught list with Check again,
+the Growth timeline view, protecting direct agent writes to `CLAUDE.md`/`AGENTS.md`/`SOUL.md` (the "no always allow" rule),
+`/<skill>` in chat, other harnesses (the load check assumes Claude Code's reading of `CLAUDE.md`), and Telegram `/learn`.
+
 ## Later slice: learning from use, propose-only
 
 An agent can notice, after hard work, that a skill misled it or a lesson is worth keeping. A
@@ -256,7 +281,7 @@ change, with these limits:
 5. **Can the agent still edit its own instructions directly?** Only with the owner's yes each time
    (see section 2), and the queue is how it asks. brain-check also reports when `CLAUDE.md`,
    `AGENTS.md` or `SOUL.md` changed in a commit no teach record covers, shown in the Taught list as
-   "changed outside Teach".
+   "changed outside Teach". An agent can still edit `CLAUDE.md` through the filesystem; blocking that is a later slice.
 6. **`/<skill>` for an agent on another computer?** Not in v1: the composer sends it as text with
    "runs only on its own computer's dashboard". Peer relay of commands needs its own trust review.
 7. **Personality (tone, name, how it talks)?** The `soul` target: `SOUL.md`, imported from

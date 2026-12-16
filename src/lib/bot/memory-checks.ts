@@ -82,7 +82,7 @@ function skillDescription(text: string): string | null {
 }
 
 /** Count each startup file once, and keep imported indexes for the index checks. */
-async function startLoad(o: CheckOpts, skills: BrainSkill[]): Promise<{ instruction: string; parts: Part[]; imported: Map<string, Document>; stale: boolean }> {
+export async function startLoad(o: CheckOpts, skills: BrainSkill[]): Promise<{ instruction: string; parts: Part[]; imported: Map<string, Document>; stale: boolean }> {
   const parts: Part[] = []
   const visited = new Set<string>()
   const imported = new Map<string, Document>()

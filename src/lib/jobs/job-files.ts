@@ -25,7 +25,7 @@ import { recordJobUsage } from '../bot/board-usage.ts'
 import { onOutsideInput } from './trusted-computers.ts'
 import { asksForSecret, cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
-import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange } from './brain-changes.ts'
+import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange, teachExpired } from './brain-changes.ts'
 import { dropChange, quarantineChange } from './quarantine.ts'
 import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from './agent-package.ts'
@@ -542,7 +542,8 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (secretKinds(call.content).length) return refuse('the content looks like it holds a secret (a token, key or password); it was not sent. Take it out and propose again.', 422)
         if (!o.mail || !job.agent) return refuse('this job has no agent to send a proposal to', 409)
         const all = await listChanges(o.home, job.agent, now())
-        const waiting = all.filter(r => r.state === 'queued' || r.state === 'stale' || r.state === 'quarantined')
+        // An expired teach proposal is not waiting: it must not fill the cap.
+        const waiting = all.filter(r => (r.state === 'queued' || r.state === 'stale' || r.state === 'quarantined') && !teachExpired(r, now()))
         if (waiting.filter(r => r.state !== 'quarantined').length >= CHANGE_LIMITS.queued) return refuse(`the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`, 429)
         if (waiting.filter(r => r.source === (job.instance ? `instance:${job.instance}` : `job:${job.id}`)).length >= CHANGE_LIMITS.perJob) return refuse(`this job already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`, 429)
         const change = newChangeId()

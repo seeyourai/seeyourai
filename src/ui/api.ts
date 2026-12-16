@@ -1623,6 +1623,14 @@ export const api = {
   heldText: (bot: string, id: string) => getJSON<{ id: string; content: string }>(`/api/brain-changes/held?bot=${encodeURIComponent(bot)}&id=${encodeURIComponent(id)}`),
   keepHeld: (bot: string, id: string) => postJSON<{ path?: string }>(`/api/brain-changes/${encodeURIComponent(id)}/promote`, { bot }),
   dropHeld: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/drop`, { bot }),
+  /** Taught rules waiting for the owner (kind instructions), each with its before/after. */
+  taughtWaiting: async (bot: string) => {
+    const list = (await getJSON<{ changes: { id: string; kind: string; state: string }[] }>(`/api/brain-changes?bot=${encodeURIComponent(bot)}`)).changes.filter(c => c.kind === 'instructions' && (c.state === 'queued' || c.state === 'accepted'))
+    return Promise.all(list.map(c => getJSON<import('./components/TaughtCards.tsx').TaughtItem>(`/api/brain-changes/${encodeURIComponent(c.id)}?bot=${encodeURIComponent(bot)}`)))
+  },
+  acceptTaught: (bot: string, id: string, hashes: { contentHash: string; fileHash: string }) => postJSON<{ check?: { loads: boolean; text: string } }>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot, contentHash: hashes.contentHash, fileHash: hashes.fileHash }),
+  declineTaught: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/decline`, { bot, reason: 'the owner said no' }),
+  undoTaught: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/undo`, { bot }),
   aboutYou: () => getJSON<AboutYouInfo>('/api/about-you'),
   setAboutYou: (text: string) => requestJSON<AboutYouInfo>('/api/about-you', { method: 'PUT', json: { text } }),
   setBrainFolder: (path: string, create = false, repo?: string) => postJSON<BrainFolderInfo>('/api/brain-folder', { path, create, ...(repo ? { repo } : {}) }),

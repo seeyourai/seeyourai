@@ -3,11 +3,14 @@
 // writes exactly one path built from the kind and slug. No real model, no real home: temp folders, an injected clock.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtempSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+// Git aborts every command when $HOME/.gitconfig cannot be read. These tests pass the committer with -c, so they do not need that file.
+process.env.HOME = mkdtempSync(join(tmpdir(), 'syai-githome-'))
 import { authDir } from '../src/lib/access/auth-store.ts'
-import { acceptChange, CHANGE_LIMITS, fileText, listChanges, makeChange, readChange, realGit } from '../src/lib/jobs/brain-changes.ts'
+import { acceptChange, CHANGE_LIMITS, ChangeError, fileText, listChanges, makeChange, readChange, realGit, saveChange, targetOf, TEACH_TTL_MS, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { LOCAL_WORKER } from '../src/lib/jobs/local-jobs.ts'
 import { createJobMail } from '../src/commands/job-mail.ts'
@@ -541,5 +544,33 @@ describe('quarantine: memory from outside input is kept, never loaded', () => {
     const after = await listChanges(t.home, 'helperbot', t.now() + CHANGE_LIMITS.keepQuarantinedMs + 1000)
     expect(after.filter(r => r.state === 'quarantined')).toHaveLength(0)
     expect(await lstat(held(t, first.id)).catch(() => null)).toBeNull()
+  })
+})
+
+describe('instructions targets and the teach cap', () => {
+  test('an instructions change can only target CLAUDE.md or AGENTS.md', () => {
+    expect(targetOf({ kind: 'instructions', name: 'taught', op: 'add', file: 'CLAUDE.md' }).rel).toBe('CLAUDE.md')
+    expect(targetOf({ kind: 'instructions', name: 'taught', op: 'add', file: 'AGENTS.md' }).rel).toBe('AGENTS.md')
+    expect(targetOf({ kind: 'instructions', name: 'taught', op: 'add' }).rel).toBe('CLAUDE.md')
+    expect(() => targetOf({ kind: 'instructions', name: 'taught', op: 'add', file: '../../etc/passwd' })).toThrow(ChangeError)
+    try { targetOf({ kind: 'instructions', name: 'taught', op: 'add', file: '../../etc/passwd' }) } catch (e) {
+      expect(e).toBeInstanceOf(ChangeError)
+      expect((e as Error).message).toBe('an instructions change can only target CLAUDE.md or AGENTS.md')
+    }
+  })
+
+  test('expired teach proposals do not fill the job proposal cap', async () => {
+    const t = await setup()
+    const j = await t.start()
+    for (let i = 0; i < CHANGE_LIMITS.queued; i++) {
+      const rec: ChangeRecord = {
+        id: `c-${i.toString(16).padStart(8, '0')}`, agent: 'helperbot', kind: 'instructions', name: 'taught', op: 'add', content: `seeded rule ${i}`,
+        base: 'unknown', source: 'agent:helperbot', worker: 'local', createdAt: t.now(), state: 'queued', trust: 'trusted', file: 'CLAUDE.md', trigger: 'agent',
+      }
+      await saveChange(t.home, rec)
+    }
+    expect(await t.tool(j, { tool: 'propose', kind: 'note', name: 'deploy-port', content: 'The port is 4300.\n' })).toMatchObject({ ok: false, status: 429 })
+    t.advance(TEACH_TTL_MS + 1)
+    expect((await t.tool(j, { tool: 'propose', kind: 'note', name: 'deploy-port', content: 'The port is 4300.\n' })).ok).toBe(true)
   })
 })
