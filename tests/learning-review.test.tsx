@@ -14,7 +14,8 @@ import { brainChangeRoutes } from '../src/commands/brain-changes-routes.ts'
 import { saveChange, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
 import { growthFile, type GrowthEntry } from '../src/lib/jobs/teach.ts'
 import { firstLine, learnedRows, reviewRows } from '../src/lib/jobs/learning-review.ts'
-import { fromLabel, kindLabel, LearnedList, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
+import { writeDigest } from '../src/lib/jobs/learning-digest.ts'
+import { boldParts, DayByDay, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, groupDays, kindLabel, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -66,6 +67,21 @@ describe('GET /api/brain-changes/review', () => {
     expect(dream).toMatchObject({ trigger: 'dream-owner', why: '', source: 'telegram:#1 2026-12-15' })
     expect(rule).toMatchObject({ kind: 'instructions', text: 'Answer in one line.', why: 'you asked', trigger: 'owner:/learn' })
     expect(r.body.learned.map((x: any) => [x.id, x.text])).toEqual([['c-00000004', 'Use tabs.'], ['c-00000009', 'Be kind.']])
+  })
+
+  test('digest: today\'s message when there is one, null otherwise or when it is for another day', async () => {
+    const { home, get } = await setup()
+    expect((await get(OWNER)).body.digest).toBeNull()
+    const d = new Date(NOW)
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    writeDigest(home, 'helperbot', { day: '2020-01-01', text: 'old', at: NOW - 1, lines: 1 })
+    expect((await get(OWNER)).body.digest).toBeNull()
+    writeDigest(home, 'helperbot', { day, text: 'I now close at **2pm** on Saturdays.', at: NOW, lines: 2 })
+    expect((await get(OWNER)).body.digest).toEqual({ day, text: 'I now close at **2pm** on Saturdays.', at: NOW })
+    const y = new Date(NOW); y.setDate(y.getDate() - 1)
+    const prev = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`
+    writeDigest(home, 'helperbot', { day: prev, text: 'yesterday', at: NOW - 86_400_000, lines: 1 })
+    expect((await get(OWNER)).body.digests.map((x: { day: string }) => x.day)).toEqual([day, prev])
   })
 
   test('the agent on this computer gets the rows but not the held text; a remote caller is refused', async () => {
@@ -128,11 +144,11 @@ describe('LearningReview page parts', () => {
     const walk = (n: any): void => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.props?.['data-testid']?.startsWith?.('review-') && n.props.onClick) buttons.push(n); walk(n.props?.children) }
     walk(tree)
     buttons.forEach(b => b.props.onClick())
-    expect(calls).toEqual(['accept', 'decline'])
+    expect(calls).toEqual(['decline', 'accept'])
     const heldCalls: string[] = []
     const heldTree = (ReviewRowView as any)({ row: row({ state: 'quarantined' }), onAccept: () => heldCalls.push('accept'), onKeep: () => heldCalls.push('keep'), onDrop: () => heldCalls.push('drop') })
     buttons.length = 0; walk(heldTree); buttons.forEach(b => b.props.onClick())
-    expect(heldCalls).toEqual(['keep', 'drop'])
+    expect(heldCalls).toEqual(['drop', 'keep'])
   })
 
   test('a note shows a preview and Read all; held text is kept only once all of it is read, hidden characters spelled out', () => {
@@ -148,18 +164,6 @@ describe('LearningReview page parts', () => {
     expect(read).toContain('Line one.')
   })
 
-  test('the history groups by day, undo only where allowed, empty says so', () => {
-    const rows = [
-      { id: 'c-00000001', kind: 'instructions', text: 'Be kind.', from: 'owner:/learn', why: '', how: 'accepted', at: Date.UTC(2026, 11, 15, 10, 5) },
-      { id: 'c-00000002', kind: 'note', text: 'Use tabs.', from: 'dream-owner', why: '', how: 'accepted', at: Date.UTC(2026, 11, 14, 9, 0) },
-    ] as never
-    const out = renderToStaticMarkup(createElement(LearnedList, { rows, }))
-    expect(out.match(/learned-day/g)?.length).toBe(2)
-    expect(out).toContain('2026-12-15')
-    expect(out).toContain('from you, with /learn · accepted 10:05')
-    expect(out).not.toContain('learned-flag')
-    expect(renderToStaticMarkup(createElement(LearnedList, { rows: [] }))).toContain('Nothing learned yet.')
-  })
 })
 
 describe('words a person can read', () => {
@@ -177,17 +181,101 @@ describe('words a person can read', () => {
   })
 })
 
-describe('automatic learning on the page', () => {
-  test('the page: auto badge and Flag on an accepted line, struck-through text and "flagged" on a flagged one', () => {
-    const base = { kind: 'note', from: 'dream-owner', why: '', how: 'accepted', at: Date.UTC(2026, 11, 15, 10, 5) }
-    const out = renderToStaticMarkup(createElement(LearnedList, { rows: [
-      { ...base, id: 'c-00000001', text: 'Shop opens at 7.', auto: true, flaggable: true },
-      { ...base, id: 'c-00000002', text: 'Old fact.', auto: true, flagged: true, flaggable: false },
-    ] as never }))
-    expect(out.match(/learned-flag"/g)?.length).toBe(1)
-    expect(out.match(/data-testid="learned-auto"/g)?.length).toBe(1)
-    expect(out.match(/data-testid="learned-flagged"/g)?.length).toBe(1)
-    expect(out).toMatch(/line-through[^>]*data-testid="learned-text">Old fact\./)
-    expect(out).not.toContain('learned-undo')
+const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getTime()
+const NOW_PAGE = at(16, 9, 30)
+const lr = (o: object) => ({ id: 'c-00000001', kind: 'note', text: 'Shop opens at 7.', from: 'dream-owner', source: 'web:main#m-1 2026-12-15', how: 'accepted', why: '', at: at(16, 9, 12), auto: true, flaggable: true, ...o }) as never
+
+describe('the digest card', () => {
+  const agentRows = [lr({ id: 'c-00000001', text: 'Saturdays close at 2pm.' }), lr({ id: 'c-00000002', kind: 'instructions', text: 'Quote cakes with a deposit.', from: 'owner:/learn', source: 'owner' })]
+  const decision = createElement(ReviewRowView, { row: { id: 'c-00000009', kind: 'note', state: 'quarantined', name: 'n', text: 'Lead times.', why: '', trigger: 'dream-outside', source: 'mail:m7', outside: 'dream', createdAt: NOW_PAGE - 3_600_000 } as never, now: NOW_PAGE })
+  const card = (extra: object = {}, kids: unknown = decision) => renderToStaticMarkup(createElement(DigestCard, { agent: 'helperbot', digest: null, learned: agentRows, review: [{} as never], now: NOW_PAGE, ...extra }, kids as never))
+
+  test('the agent\'s own summary with only **bold** marked up, three tiles, and the decisions inside the card', () => {
+    const out = card({ digest: { day: '2026-12-16', text: 'Saturdays close at **2pm**. <img src=x onerror=alert(1)>', at: at(16, 9, 12) } })
+    expect(out).toContain('data-source="agent"')
+    expect(out).toContain('<strong class="font-semibold text-foreground">2pm</strong>')
+    expect(out).not.toContain('<img')
+    expect(out).toContain('&lt;img')
+    expect(out).toContain('What I learned today')
+    expect(out).toContain('Wed 12-16 · updated')
+    expect(out).toMatch(/data-testid="stat-saved"[^>]*><div[^>]*>2<\/div>/)
+    expect(out).toMatch(/data-testid="stat-rules"[^>]*><div[^>]*>1<\/div>/)
+    expect(out).toMatch(/data-testid="stat-need"[^>]*><div class="[^"]*text-primary[^"]*">1<\/div>/)
+    expect(out).toContain('1 thing I didn&#x27;t save on my own:')
+    const inside = out.slice(out.indexOf('data-testid="digest-decisions"'))
+    expect(inside).toContain('data-testid="review-row"')
+    expect(inside).toContain('From a mail · held')
+    expect(inside).toContain('Outside text.')
+  })
+
+  test('a digest for another day is not shown as today\'s: the page builds its own line', () => {
+    const out = card({ digest: { day: '2026-12-15', text: 'Yesterday I learned something.', at: at(15, 9, 12) } })
+    expect(out).toContain('data-source="page"')
+    expect(out).not.toContain('Yesterday I learned something')
+    expect(card({ digest: { day: '2026-12-16', text: 'Today I learned something.', at: at(16, 9, 12) } })).toContain('data-source="agent"')
+  })
+
+  test('with no digest the page builds one line itself; with no decisions the sub-section is gone', () => {
+    const out = card({ review: [] }, null)
+    expect(out).toContain('data-source="page"')
+    expect(out).toContain('Today I saved 2 things: Saturdays close at 2pm; Quote cakes with a deposit.')
+    expect(out).not.toContain('digest-decisions')
+    expect(out).toMatch(/data-testid="stat-need"[^>]*><div class="[^"]*"[^>]*>0<\/div>/)
+    expect(out).not.toMatch(/data-testid="stat-need"[^>]*><div class="[^"]*text-primary/)
+    expect(fallbackSummary([])).toBe('I have not saved anything today.')
+    expect(boldParts('a **b** c')).toEqual([{ text: 'a ', bold: false }, { text: 'b', bold: true }, { text: ' c', bold: false }])
+  })
+})
+
+describe('day by day', () => {
+  const rows = [
+    lr({ id: 'c-00000001', text: 'Saturdays close at 2pm.', at: at(16, 9, 12) }),
+    lr({ id: 'c-00000002', kind: 'instructions', text: 'Quote cakes with a deposit.', from: 'owner:/learn', source: 'owner', why: 'two cakes clashed', at: at(16, 8, 0) }),
+    lr({ id: 'c-00000003', text: 'Closed Mondays in January.', flagged: true, flaggedAt: at(15, 18, 40), flaggable: false, restorable: true, at: at(15, 10, 0) }),
+    lr({ id: 'c-00000004', text: 'Van is in the shop.', at: at(15, 9, 0) }),
+    lr({ id: 'c-00000005', text: 'Holiday menu is set.', at: at(14, 9, 0) }),
+    lr({ id: 'c-00000006', text: 'New card reader.', at: at(13, 9, 0) }),
+    lr({ id: 'c-00000007', text: 'Staff schedule changed.', at: at(12, 9, 0) }),
+  ]
+  const out = renderToStaticMarkup(createElement(DayByDay, { rows, now: NOW_PAGE }))
+
+  test('one card per day, newest first, the first three days; Earlier days shows the rest', () => {
+    expect(out.match(/data-testid="learned-day-card"/g)?.length).toBe(3)
+    expect(out.match(/data-testid="learned-day-name">([^<]*)</g)).toEqual(['data-testid="learned-day-name">Today<', 'data-testid="learned-day-name">Yesterday<', 'data-testid="learned-day-name">Mon 12-14<'])
+    expect(out).toContain('data-testid="learned-earlier"')
+    expect(dayLabel('2026-12-16', '2026-12-16')).toBe('Today')
+    expect(dayLabel('2026-12-15', '2026-12-16')).toBe('Yesterday')
+    expect(dayLabel('2026-12-14', '2026-12-16')).toBe('Mon 12-14')
+    expect(groupDays(rows).map(g => g.rows.length)).toEqual([2, 2, 1, 1, 1])
+  })
+
+  test('today is open with rules and notes in two groups; the others are closed; counts and gist in the header', () => {
+    expect(out.match(/data-testid="learned-group">([^<]*)</g)).toEqual(['data-testid="learned-group">Rules I follow now<', 'data-testid="learned-group">Things I&#x27;ll remember<'])
+    expect(out.match(/data-testid="learned-row"/g)?.length).toBe(2)
+    expect(out).toContain('You taught me with /learn · two cakes clashed')
+    expect(out).toContain('From your web chat, 12-15')
+    expect(out).toContain('2 saved')
+    expect(out).toContain('1 saved · 1 taken back')
+    expect(dayCounts(rows.slice(2, 4))).toBe('1 saved · 1 taken back')
+    expect(dayGist([lr({ text: 'A very long line that goes on and on and on.' })])).toBe('A very long line that goes on…')
+    expect(dayGist([lr({ text: 'Out of stock until the supplier ships again.' })])).toBe('Out of stock until the…')
+    expect(dayGist([lr({ text: 'Supercalifragilisticexpialidocious' })])).toBe('Supercalifragilisticexpialidocious')
+    expect(dayGist(rows.slice(0, 2))).toBe('Saturdays close at 2pm, Quote cakes with a deposit')
+  })
+
+  test('Flag on a live row, Restore on a taken-back one (struck through, with when)', () => {
+    expect(out.match(/data-testid="learned-flag"/g)?.length).toBe(2)
+    const all = renderToStaticMarkup(createElement(DayByDay, { rows: rows.slice(2, 4), now: at(15, 12) }))
+    expect(all).toContain('data-testid="learned-restore"')
+    expect(all).toMatch(/line-through[^>]*data-testid="learned-text">Closed Mondays in January\./)
+    expect(all).toContain('You took this back at')
+    expect(all.match(/data-testid="learned-flag"/g)?.length).toBe(1)
+    expect(all).not.toContain('↶')
+    expect(all).toMatch(/bg-muted text-dim[^>]*data-testid="learned-chip">[RN]</)
+  })
+
+  test('few days: no Earlier days button; none at all says so', () => {
+    expect(renderToStaticMarkup(createElement(DayByDay, { rows: rows.slice(0, 2), now: NOW_PAGE }))).not.toContain('learned-earlier')
+    expect(renderToStaticMarkup(createElement(DayByDay, { rows: [], now: NOW_PAGE }))).toContain('Nothing learned yet.')
   })
 })

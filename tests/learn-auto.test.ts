@@ -11,7 +11,7 @@ import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { createJobMail } from '../src/commands/job-mail.ts'
 import { brainChangeRoutes } from '../src/commands/brain-changes-routes.ts'
 import { learnFromChat } from '../src/commands/learn-chat.ts'
-import { acceptChange, fileText, readChange, saveChange, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
+import { acceptChange, fileText, listChanges, readChange, saveChange, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
 import { learnAutoOf } from '../src/lib/jobs/learn-auto.ts'
 import { learnedRows } from '../src/lib/jobs/learning-review.ts'
 import { readGrowth } from '../src/lib/jobs/teach.ts'
@@ -176,6 +176,93 @@ describe('POST /api/brain-changes/<id>/flag', () => {
     await saveChange(t.home, { id: 'c-000000b2', agent: 'helperbot', kind: 'note', name: 'a-note', op: 'add', content: 'x', base: 'unknown', source: 'job:j-1', worker: 'local', createdAt: NOW, state: 'queued', trust: 'trusted' })
     expect((await t.call(OWNER, 'POST', '/api/brain-changes/c-000000b2/flag', { bot: 'helperbot' })).status).toBe(409)
     expect((await t.call(OWNER, 'POST', '/api/brain-changes/c-000000ff/flag', { bot: 'helperbot' })).status).toBe(404)
+  })
+})
+
+describe('POST /api/brain-changes/<id>/restore', () => {
+  test('only the owner\'s signed-in session from this dashboard: the agent, a remote caller, a member and a bare request are refused', async () => {
+    const t = await setup()
+    const n = await t.note()
+    expect((await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/flag`, { bot: 'helperbot' })).status).toBe(200)
+    const body = { bot: 'helperbot' }
+    expect((await t.call(AGENT, 'POST', `/api/brain-changes/${n.id}/restore`, body)).status).toBe(403)
+    expect((await t.call(REMOTE, 'POST', `/api/brain-changes/${n.id}/restore`, body)).status).toBe(403)
+    expect((await t.call(FULL_NOT_OWNER, 'POST', `/api/brain-changes/${n.id}/restore`, body)).status).toBe(403)
+    expect((await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/restore`, body, { origin: null })).status).toBe(403)
+    expect((await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/restore`, body, { origin: 'http://evil.example.com' })).status).toBe(403)
+    expect((await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/restore`, body, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+    expect(existsSync(join(t.botDir, 'memory', `${n.name}.md`))).toBe(false)
+    expect((await readChange(t.home, 'helperbot', n.id))?.flagged).toBeDefined()
+  })
+
+  test('a note: the file moves back, the flag is cleared, the growth log says restored; it can be flagged again', async () => {
+    const t = await setup()
+    const n = await t.note()
+    await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/flag`, { bot: 'helperbot' })
+    const row = (await t.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')).body.learned[0]
+    expect(row).toMatchObject({ flagged: true, restorable: true, flaggedAt: NOW })
+    const r = await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/restore`, { bot: 'helperbot' })
+    expect(r.status).toBe(200)
+    expect(await readFile(join(t.botDir, 'memory', `${n.name}.md`), 'utf8')).toBe(fileText(n))
+    expect(existsSync(join(t.botDir, 'memory', '.flagged', `${n.name}-${n.id}.md`))).toBe(false)
+    expect((await readChange(t.home, 'helperbot', n.id))?.flagged).toBeUndefined()
+    expect((await readGrowth(t.home, 'helperbot')).find(e => e.event === 'restored')).toMatchObject({ change: n.id, by: 'owner' })
+    const after = (await t.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')).body.learned[0]
+    expect(after).toMatchObject({ id: n.id, flaggable: true })
+    expect(after.flagged).toBeUndefined()
+    expect((await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/restore`, { bot: 'helperbot' })).status).toBe(409)
+  })
+
+  test('a note whose name is taken now is refused with 409 and nothing moves', async () => {
+    const t = await setup()
+    const n = await t.note()
+    await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/flag`, { bot: 'helperbot' })
+    await writeFile(join(t.botDir, 'memory', `${n.name}.md`), 'a new note with the same name\n')
+    const r = await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/restore`, { bot: 'helperbot' })
+    expect(r.status).toBe(409)
+    expect(r.body.error).toBe('a note with that name is there now')
+    expect(await readFile(join(t.botDir, 'memory', `${n.name}.md`), 'utf8')).toBe('a new note with the same name\n')
+    expect(existsSync(join(t.botDir, 'memory', '.flagged', `${n.name}-${n.id}.md`))).toBe(true)
+    expect((await readChange(t.home, 'helperbot', n.id))?.flagged).toBeDefined()
+  })
+
+  test('a rule: added again through the teach path by the owner, the old row and its undo give way to one live row', async () => {
+    const t = await setup()
+    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), undefined, true))!
+    await t.call(OWNER, 'POST', `/api/brain-changes/${made.id}/flag`, { bot: 'helperbot' })
+    expect(await t.claude()).not.toContain('always answer in one line')
+    const r = await t.call(OWNER, 'POST', `/api/brain-changes/${made.id}/restore`, { bot: 'helperbot' })
+    expect(r.status).toBe(200)
+    expect(await t.claude()).toContain('- always answer in one line')
+    const old = await readChange(t.home, 'helperbot', made.id)
+    expect(old?.flagged).toBeUndefined()
+    expect(old?.restored?.as).toMatch(/^c-/)
+    expect(await readChange(t.home, 'helperbot', old!.restored!.as!)).toMatchObject({ state: 'accepted', trigger: 'owner:/learn', source: 'owner', kind: 'instructions' })
+    expect((await readGrowth(t.home, 'helperbot')).filter(e => e.event === 'restored').length).toBe(1)
+    const learned = (await t.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')).body.learned
+    expect(learned.map((l: any) => l.id)).toEqual([old!.restored!.as])
+    expect(learned[0]).toMatchObject({ flaggable: true, text: 'always answer in one line' })
+  })
+
+  test('a rule whose accept is refused leaves no proposal behind', async () => {
+    const t = await setup()
+    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), undefined, true))!
+    await t.call(OWNER, 'POST', `/api/brain-changes/${made.id}/flag`, { bot: 'helperbot' })
+    const before = (await listChanges(t.home, 'helperbot')).map(c => c.id).sort()
+    // The rule is put back by hand under ## Taught, so the restore's accept is refused.
+    await writeFile(join(t.botDir, 'CLAUDE.md'), `${await t.claude()}\n## Taught\n\n- always answer in one line\n`)
+    const r = await t.call(OWNER, 'POST', `/api/brain-changes/${made.id}/restore`, { bot: 'helperbot' })
+    expect(r.status).toBeGreaterThanOrEqual(400)
+    expect((await listChanges(t.home, 'helperbot')).map(c => c.id).sort()).toEqual(before)
+    expect((await t.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')).body.review).toEqual([])
+    expect((await readChange(t.home, 'helperbot', made.id))?.flagged).toBeDefined()
+  })
+
+  test('an unflagged line, an unknown id: 409 and 404', async () => {
+    const t = await setup()
+    const n = await t.note()
+    expect((await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/restore`, { bot: 'helperbot' })).status).toBe(409)
+    expect((await t.call(OWNER, 'POST', '/api/brain-changes/c-000000ff/restore', { bot: 'helperbot' })).status).toBe(404)
   })
 })
 

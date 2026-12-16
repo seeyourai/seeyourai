@@ -6,6 +6,7 @@
 //   POST /api/brain-changes/<c-id>/decline {bot, reason}  say no; the job is told
 //   POST /api/brain-changes/<c-id>/promote {bot}          OWNER'S signed-in session only: a QUARANTINED change (outside input) into the brain, stamped
 //   POST /api/brain-changes/<c-id>/flag {bot, reason?}    OWNER'S signed-in session only, from this dashboard: take back an accepted rule or note (a rule is undone; a note's file moves to memory/.flagged)
+//   POST /api/brain-changes/<c-id>/restore {bot}          OWNER'S signed-in session only, from this dashboard: put a flagged rule or note back (a note's file moves back from memory/.flagged unless the name is taken)
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
 //   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
@@ -31,8 +32,9 @@ import { messageBot, registerMailbox } from './mail.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { autoAcceptRule, learnAutoFor } from '../lib/jobs/learn-auto.ts'
-import { flagChange } from '../lib/jobs/flag.ts'
-import { learnedRows, reviewRows } from '../lib/jobs/learning-review.ts'
+import { flagChange, restoreChange } from '../lib/jobs/flag.ts'
+import { readDigest } from '../lib/jobs/learning-digest.ts'
+import { learnedRows, localDay, reviewRows } from '../lib/jobs/learning-review.ts'
 import { heldStats } from '../lib/jobs/held-text.ts'
 import { callerIsInstance } from '../lib/jobs/job-caller.ts'
 import { fromThisComputer, homeOf, knownBots, no, nostore, ownerSessionRefusal, requireOwnerSession, isOwnerSession, type RouteCtx } from './route-kit.ts'
@@ -66,7 +68,10 @@ async function tellInstance(home: string, botsDir: string | undefined, agent: st
 export const TEACH_OWNER_ONLY = 'only the owner, signed in, can accept a change to the agent\'s own instructions, and only from the dashboard card: the agent proposes, the owner decides'
 
 /** Why flag is refused to anyone but the owner's signed-in dashboard session. */
-export const FLAG_OWNER_ONLY = 'only the owner, signed in, can flag what the agent learned, and only from the dashboard (Memory & learning, How it learned)'
+export const FLAG_OWNER_ONLY = 'only the owner, signed in, can flag what the agent learned, and only from the dashboard (Memory & learning, Day by day)'
+
+/** Why restore is refused to anyone but the owner's signed-in dashboard session. */
+export const RESTORE_OWNER_ONLY = 'only the owner, signed in, can restore what the agent learned, and only from the dashboard (Memory & learning, Day by day)'
 
 export const isBrainChangePath = (p: string): boolean => p === '/api/brain-changes' || p.startsWith('/api/brain-changes/')
 
@@ -75,7 +80,7 @@ const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
 
 export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
-  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop|undo|flag))?)?$/.exec(url.pathname)
+  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop|undo|flag|restore))?)?$/.exec(url.pathname)
   if (!m) return no('not found', 404)
   const [, id, verb] = m
   const post = req.method === 'POST'
@@ -113,7 +118,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (id === 'review') {
     // Held text is outside input: it is shown only to the signed-in owner session, like the held route.
     const all = await listChanges(home, ref.name, now)
-    return Response.json({ agent: ref.name, canReadHeld: owner, auto: await learnAutoFor(o.botsDir ?? botsDirOf(home), ref.name), review: reviewRows(all, owner), learned: learnedRows(all, await readGrowth(home, ref.name)) }, nostore)
+    return Response.json({ agent: ref.name, canReadHeld: owner, auto: await learnAutoFor(o.botsDir ?? botsDirOf(home), ref.name), review: reviewRows(all, owner), learned: learnedRows(all, await readGrowth(home, ref.name)), digest: readDigest(home, ref.name, localDay(now)), digests: [localDay(now), localDay(new Date(new Date(now).setDate(new Date(now).getDate() - 1)).getTime())].map(d => readDigest(home, ref.name, d)).filter((d): d is NonNullable<typeof d> => !!d) }, nostore)
   }
   if (id === 'growth') return Response.json({ agent: ref.name, growth: await readGrowth(home, ref.name) }, nostore)
   if (id === 'learn') {
@@ -157,13 +162,20 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     log(`daemon: brain change ${id} ${verb} refused: from inside an instance (or a caller that could not be traced while one runs)`)
     return no('an instance cannot accept or decline the agent\'s brain changes: the agent does', 403, { reason: 'from-instance' })
   }
-  if (verb === 'flag') {
-    // Flag takes a learned line back. Like promote: the owner's signed-in session, from this dashboard, never the agent or the command line.
-    if (req.headers.get('origin') === null) return no(FLAG_OWNER_ONLY, 403, { reason: 'owner-only' })
+  if (verb === 'flag' || verb === 'restore') {
+    // Flag takes a learned line back; Restore puts it back. Like promote: the owner's signed-in session, from this dashboard, never the agent or the command line.
+    const only = verb === 'flag' ? FLAG_OWNER_ONLY : RESTORE_OWNER_ONLY
+    if (req.headers.get('origin') === null) return no(only, 403, { reason: 'owner-only' })
     if (!isOwnOrigin(req, ctx.peerIp, declaredHosts())) return no('not from this dashboard', 403)
     const site = req.headers.get('sec-fetch-site')
     if (site !== null && site !== 'same-origin') return no('not from this dashboard', 403)
-    if (!owner) return no(FLAG_OWNER_ONLY, 403, { reason: 'owner-only' })
+    if (!owner) return no(only, 403, { reason: 'owner-only' })
+    if (verb === 'restore') {
+      const back = await o.jobs.exclusive(() => restoreChange({ home, agent: ref.name, agentDir: ref.dir, id, now }))
+      if (!back.ok) return no(back.error, back.status)
+      log(`daemon: brain change ${id} restored for ${ref.name}`)
+      return Response.json({ change: view(back.rec, false) }, nostore)
+    }
     const r = await o.jobs.exclusive(() => flagChange({ home, agent: ref.name, agentDir: ref.dir, id, now, ...(typeof b.reason === 'string' ? { reason: b.reason } : {}) }))
     if (!r.ok) return no(r.error, r.status)
     log(`daemon: brain change ${id} flagged for ${ref.name}`)

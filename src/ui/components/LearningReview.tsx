@@ -1,19 +1,21 @@
-// "To review" and "How it learned", at the top of an agent's Memory tab: every brain change waiting on the owner (a taught
-// rule, a memory note, a line held from outside input), each with why it was added and where it came from, and a plain
-// history of what was accepted. It reuses the accept / decline / keep / drop routes; the queue is the only store.
+// The learning section at the top of an agent's Memory tab, as a daily digest: a card "What I learned today" (the agent's own
+// short message when it wrote one, three counts, and the decisions still waiting on the owner), then "Day by day": one
+// collapsible card per local day, each line with Flag (or Restore once taken back). It reuses the accept / decline / keep /
+// drop / flag / restore routes; the change queue and growth log are the only stores.
 // Held text is outside input: it is drawn as a React text node with hidden characters spelled out, never as markup.
+// The agent's digest is untrusted text too: only its **bold** pairs become <strong>, nothing else is markup.
 
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { showHidden } from '../../lib/jobs/held-text.ts'
-import type { LearnedRow, ReviewRow } from '../../lib/jobs/learning-review-types.ts'
+import type { LearnedRow, LearningDigest, ReviewRow } from '../../lib/jobs/learning-review-types.ts'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { heldAge } from '../held-memory.ts'
 import { ErrorBox } from './basics.tsx'
-import { Section } from './Section.tsx'
 import { sha256Hex } from './TaughtCards.tsx'
-import { Badge } from './ui/badge.tsx'
+import { Avatar, AvatarFallback } from './ui/avatar.tsx'
 import { Button } from './ui/button.tsx'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx'
 
 export const kindLabel = (r: Pick<ReviewRow, 'kind' | 'state'>): string =>
   r.state === 'quarantined' ? 'Held: from outside' : r.kind === 'instructions' ? 'Rule' : r.kind === 'skill' ? 'Skill' : 'Memory note'
@@ -66,10 +68,11 @@ export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll,
   // A note is accepted whole: its first line is a preview. Held outside input is kept only after the owner has read all of it.
   const whole = row.kind === 'instructions' || full !== undefined
   const shown = full ?? row.text
+  const tag = held ? `⚠ ${fromOutside(row)} · held` : row.kind === 'instructions' && row.trigger === 'agent' ? "I'd like a new rule" : kindLabel(row)
   return (
-    <li className="flex min-w-0 flex-col gap-1 rounded-md border p-3" data-testid="review-row">
+    <li className={`flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-2.5 ${held ? 'border-warn/40' : ''}`} data-testid="review-row">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-        <Badge variant="outline" data-testid="review-kind">{kindLabel(row)}</Badge>
+        <span className={`rounded-md px-1.5 py-px font-semibold ${held ? 'bg-warn/10 text-warn' : 'bg-primary/10 text-primary'}`} data-testid="review-kind">{tag}</span>
         <span className="text-muted-foreground" data-testid="review-when">{heldAge(row.createdAt, now)}</span>
       </div>
       {shown !== null
@@ -77,56 +80,207 @@ export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll,
             const { title, body } = noteParts(shown)
             const show = (t: string) => (held ? showHidden(t) : t)
             return <>
-              {title && <div className="min-w-0 text-sm font-medium break-words" data-testid="review-title">{show(title)}</div>}
+              {title && <div className="min-w-0 text-sm font-semibold break-words" data-testid="review-title">{show(title)}</div>}
               <div className="min-w-0 text-sm break-words whitespace-pre-wrap" data-testid="review-text">{show(body)}</div>
             </>
           })()
         : <div className="text-sm text-muted-foreground" data-testid="review-text">Turn on Require sign-in to read this.</div>}
-      {!whole && shown !== null && onReadAll && <Button variant="link" size="sm" className="h-auto min-h-0 self-start p-0" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read all of it</Button>}
+      {!held && !whole && shown !== null && onReadAll && <Button variant="link" size="sm" className="h-auto min-h-0 self-start p-0" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read all of it</Button>}
       {row.why && <div className="text-xs text-muted-foreground" data-testid="review-why">Why: {held ? showHidden(row.why) : row.why}</div>}
       <div className="text-xs text-muted-foreground" data-testid="review-from">From: {fromLabel(row)}</div>
-      {held && !whole && shown !== null && <div className="text-xs text-muted-foreground" data-testid="review-keep-hint">Read all of it before you keep it: it came from outside.</div>}
+      {held && !whole && shown !== null && <div className="text-xs text-muted-foreground" data-testid="review-keep-hint">Outside text. Read all of it before you keep it: it came from outside.</div>}
       {(held ? canRead : true) && (
         <div className="flex gap-2 pt-1">
-          <Button className="min-h-11 flex-1" disabled={busy || (held && !whole)} title={held && !whole ? 'Read all of it first' : undefined} onClick={held ? onKeep : onAccept} data-testid={held ? 'review-keep' : 'review-accept'}>{held ? 'Keep' : 'Accept'}</Button>
+          {held && !whole && shown !== null && onReadAll && <Button variant="outline" className="min-h-11 flex-1" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read it</Button>}
           <Button variant={held ? 'destructive' : 'outline'} className="min-h-11 flex-1" disabled={busy} onClick={held ? onDrop : onDecline} data-testid={held ? 'review-drop' : 'review-decline'}>{held ? 'Drop' : 'Decline'}</Button>
+          <Button className="min-h-11 flex-1" disabled={busy || (held && !whole)} title={held && !whole ? 'Read all of it first' : undefined} onClick={held ? onKeep : onAccept} data-testid={held ? 'review-keep' : 'review-accept'}>{held ? 'Keep' : 'Accept'}</Button>
         </div>
       )}
     </li>
   )
 }
 
-export function LearnedList({ rows, busy, onFlag }: { rows: LearnedRow[]; busy?: string | null; onFlag?: (r: LearnedRow) => void }) {
-  if (rows.length === 0) return <div className="text-sm text-muted-foreground" data-testid="learned-empty">Nothing learned yet.</div>
-  const days: { day: string; rows: LearnedRow[] }[] = []
+/** "From a mail" / "From outside": where held text came from, in words. */
+const fromOutside = (r: Pick<ReviewRow, 'source' | 'trigger'>): string => { const w = sourceWords(r.source); return w ? `From ${w.split(',')[0]}` : 'From outside' }
+
+// ------------------------------------------------------------------ the digest card
+
+/** The agent's text with only its **bold** pairs marked up: every piece is a React text node, never HTML. */
+export function boldParts(text: string): { text: string; bold: boolean }[] {
+  return text.split('**').map((t, i) => ({ text: t, bold: i % 2 === 1 })).filter(p => p.text !== '')
+}
+const Bold = ({ text }: { text: string }) => <>{boldParts(text).map((p, i) => p.bold ? <strong key={i} className="font-semibold text-foreground">{p.text}</strong> : <Fragment key={i}>{p.text}</Fragment>)}</>
+
+const noPeriod = (t: string): string => t.trim().replace(/[.\s]+$/, '')
+/** What was saved on a day: not taken back, not an undo. */
+const savedOf = (rows: readonly LearnedRow[]): LearnedRow[] => rows.filter(r => !r.flagged && r.how !== 'undone')
+
+/** The page's own one-line summary, built without a model, for a day with no digest. */
+export function fallbackSummary(today: readonly LearnedRow[]): string {
+  const saved = savedOf(today)
+  if (saved.length === 0) return 'I have not saved anything today.'
+  return `Today I saved ${saved.length} ${saved.length === 1 ? 'thing' : 'things'}: ${saved.slice(0, 3).map(r => noPeriod(r.text)).join('; ')}${saved.length > 3 ? '; and more' : ''}.`
+}
+
+export function DigestCard({ agent, digest: sent, learned, review, now, children }: {
+  agent: string; digest: LearningDigest | null | undefined; learned: readonly LearnedRow[]; review: readonly ReviewRow[]; now: number; children?: React.ReactNode
+}) {
+  const today = dayOf(now)
+  // The daemon's day and the browser's day can differ: a message for another day is not shown as today's.
+  const digest = sent && sent.day === today ? sent : null
+  const mine = learned.filter(r => dayOf(r.at) === today)
+  const saved = savedOf(mine)
+  const need = review.length
+  const when = digest ? `updated ${timeOf(digest.at)}` : ''
+  return (
+    <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5" aria-label="What I learned today" data-testid="learning-digest">
+      <div className="flex items-center gap-2.5">
+        <Avatar><AvatarFallback className="bg-primary/20 font-bold text-primary">{agent.slice(0, 1).toLowerCase()}</AvatarFallback></Avatar>
+        <div className="min-w-0">
+          <h2 className="m-0 text-sm font-semibold">What I learned today</h2>
+          <div className="text-xs text-muted-foreground" data-testid="digest-when">{dayHeading(today)}{when && ` · ${when}`}</div>
+        </div>
+      </div>
+      <p className="m-0 text-[15px] leading-relaxed break-words text-foreground/90" data-testid="digest-summary" data-source={digest ? 'agent' : 'page'}>{digest ? <Bold text={digest.text} /> : fallbackSummary(mine)}</p>
+      <div className="flex gap-2" data-testid="digest-stats">
+        <Stat n={saved.length} label="saved" testid="stat-saved" />
+        <Stat n={saved.filter(r => r.kind === 'instructions').length} label="rules" testid="stat-rules" />
+        <Stat n={need} label="need you" testid="stat-need" hot={need > 0} />
+      </div>
+      {need > 0 && (
+        <div className="flex flex-col gap-2 border-t border-primary/20 pt-3" data-testid="digest-decisions">
+          <div className="text-sm text-muted-foreground">{need === 1 ? '1 thing I didn\'t save on my own:' : `${need} things I didn't save on my own:`}</div>
+          {children}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Stat({ n, label, testid, hot }: { n: number; label: string; testid: string; hot?: boolean }) {
+  return (
+    <div className="flex-1 rounded-lg bg-background/60 px-2 py-1.5" data-testid={testid}>
+      <div className={`text-lg leading-tight font-bold ${hot ? 'text-primary' : ''}`}>{n}</div>
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------ day by day
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+/** "Today", "Yesterday", or "Mon 12-14" for a local day YYYY-MM-DD. */
+export function dayLabel(day: string, today: string): string {
+  if (day === today) return 'Today'
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number]
+  const [ty, tm, td] = today.split('-').map(Number) as [number, number, number]
+  if (dayOf(new Date(ty, tm - 1, td - 1).getTime()) === day) return 'Yesterday'
+  return `${WEEKDAYS[new Date(y, m - 1, d).getDay()]} ${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+}
+/** The heading of the digest card: "Wed 12-16". */
+const dayHeading = (day: string): string => { const [y, m, d] = day.split('-').map(Number) as [number, number, number]; return `${WEEKDAYS[new Date(y, m - 1, d).getDay()]} ${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` }
+
+/** Where a learned line came from, in words, with why and when: "From your web chat, 12-15 · you corrected it twice · 9:12 AM". */
+export function learnedSource(r: LearnedRow): string {
+  const w = sourceWords(r.source ?? '')
+  const from = r.how === 'undone' ? 'An undo'
+    : r.from === 'owner:/learn' ? 'You taught me with /learn'
+    : r.from === 'agent' ? 'My idea, you accepted it'
+    : r.from === 'dream-owner' ? `From ${w || 'your chat'}`
+    : r.from === 'dream-outside' ? `From ${w || 'outside input'}, you kept it`
+    : r.from === 'job' ? (r.how === 'promoted' ? 'From a job working on outside input, you kept it' : 'From a job')
+    : fromLabel({ trigger: r.from, source: r.source ?? '' })
+  return [from, r.why, timeOf(r.at)].filter(Boolean).join(' · ')
+}
+
+export interface DayGroup { day: string; rows: LearnedRow[] }
+/** The rows (newest first) grouped by local day, newest day first. */
+export function groupDays(rows: readonly LearnedRow[]): DayGroup[] {
+  const days: DayGroup[] = []
   for (const r of rows) {
     const day = dayOf(r.at)
     const last = days[days.length - 1]
     if (last && last.day === day) last.rows.push(r); else days.push({ day, rows: [r] })
   }
+  return days
+}
+
+/** "5 saved · 1 taken back". */
+export function dayCounts(rows: readonly LearnedRow[]): string {
+  const saved = savedOf(rows).length, back = rows.filter(r => r.flagged).length, undone = rows.filter(r => r.how === 'undone').length
+  return [`${saved} saved`, back ? `${back} taken back` : '', undone ? `${undone} undone` : ''].filter(Boolean).join(' · ')
+}
+/** At most about `n` characters, cut after a whole word, with the ellipsis after it. */
+export const shorten = (t: string, n = 30): string => {
+  const s = noPeriod(t)
+  if (s.length <= n) return s
+  const cut = s.slice(0, n + 1)
+  const sp = cut.lastIndexOf(' ')
+  // A first word longer than the limit has no boundary to cut at: keep it whole rather than split it.
+  const end = sp > 0 ? sp : (s.indexOf(' ') > 0 ? s.indexOf(' ') : s.length)
+  const head = s.slice(0, end).replace(/[\s,;:.\-–]+$/, '')
+  return end >= s.length ? s : `${head}…`
+}
+/** The first few lines of a day, short. */
+export function dayGist(rows: readonly LearnedRow[]): string {
+  const list = savedOf(rows)
+  return list.slice(0, 3).map(r => shorten(r.text)).join(', ') + (list.length > 3 ? ` +${list.length - 3} more` : '')
+}
+
+export function LearnedRowView({ r, busy, onFlag, onRestore }: { r: LearnedRow; busy?: boolean; onFlag?: (r: LearnedRow) => void; onRestore?: (r: LearnedRow) => void }) {
+  const back = !!r.flagged
   return (
-    <div className="flex flex-col gap-3" data-testid="learned-list">
-      {days.map(d => (
-        <div key={d.day} className="flex flex-col gap-1">
-          <h3 className="m-0 text-xs font-semibold text-dim" data-testid="learned-day">{d.day}</h3>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {d.rows.map(r => (
-              <li key={r.id} className="flex min-w-0 items-start gap-2 text-sm" data-testid="learned-row">
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className={`min-w-0 break-words${r.flagged ? ' line-through text-muted-foreground' : ''}`} data-testid="learned-text">{r.how === 'promoted' ? showHidden(r.text) : r.text}</span>
-                  <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-                    <span>from {fromLabel({ trigger: r.from, source: '' })} · {r.how === 'promoted' ? 'kept' : r.how} {timeOf(r.at)}</span>
-                    {r.auto && !r.flagged && <Badge variant="outline" data-testid="learned-auto">auto</Badge>}
-                    {r.flagged && <Badge variant="outline" data-testid="learned-flagged">flagged</Badge>}
-                  </span>
-                </div>
-                {r.flaggable && !r.flagged && <Button variant="outline" size="sm" className="shrink-0" disabled={busy === r.id} onClick={() => onFlag?.(r)} data-testid="learned-flag">Flag</Button>}
-              </li>
-            ))}
-          </ul>
-        </div>
-      ))}
+    <li className="flex min-w-0 items-start gap-2.5 px-3 py-2" data-testid="learned-row">
+      <span className={`mt-px grid size-[22px] shrink-0 place-items-center rounded-md text-[11px] font-bold ${back ? 'bg-muted text-dim' : r.kind === 'instructions' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'}`} data-testid="learned-chip">{r.kind === 'instructions' ? 'R' : 'N'}</span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className={`min-w-0 text-sm break-words${back ? ' line-through text-dim' : ''}`} data-testid="learned-text">{r.how === 'promoted' ? showHidden(r.text) : r.text}</span>
+        <span className="text-xs break-words text-dim" data-testid="learned-source">{back ? `You took this back${r.flaggedAt ? ` at ${timeOf(r.flaggedAt)}` : ''}` : learnedSource(r)}</span>
+      </div>
+      {r.flaggable && !back && <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" disabled={busy} onClick={() => onFlag?.(r)} data-testid="learned-flag">Flag</Button>}
+      {back && r.restorable && <Button variant="ghost" size="sm" className="shrink-0 font-semibold text-primary" disabled={busy} onClick={() => onRestore?.(r)} data-testid="learned-restore">Restore</Button>}
+    </li>
+  )
+}
+
+function DayCard({ g, today, open, busy, onFlag, onRestore }: { g: DayGroup; today: string; open: boolean; busy?: string | null; onFlag?: (r: LearnedRow) => void; onRestore?: (r: LearnedRow) => void }) {
+  const rules = g.rows.filter(r => r.kind === 'instructions')
+  const notes = g.rows.filter(r => r.kind !== 'instructions')
+  const group = (title: string, rows: LearnedRow[]) => rows.length > 0 && (
+    <div>
+      <h4 className="m-0 px-3 pt-2.5 pb-0.5 text-[11px] font-semibold tracking-wide text-dim uppercase" data-testid="learned-group">{title}</h4>
+      <ul className="m-0 flex list-none flex-col p-0">{rows.map(r => <LearnedRowView key={r.id} r={r} busy={busy === r.id} onFlag={onFlag} onRestore={onRestore} />)}</ul>
     </div>
+  )
+  return (
+    <Collapsible defaultOpen={open} className="overflow-hidden rounded-xl border bg-card" data-testid="learned-day-card">
+      <CollapsibleTrigger className="flex w-full min-w-0 flex-col gap-0.5 px-3 py-3 text-left" data-testid="learned-day">
+        <span className="flex items-baseline justify-between gap-2"><span className="font-semibold" data-testid="learned-day-name">{dayLabel(g.day, today)}</span><span className="text-xs text-muted-foreground" data-testid="learned-day-counts">{dayCounts(g.rows)}</span></span>
+        <span className="truncate text-[13px] text-muted-foreground" data-testid="learned-day-gist">{dayGist(g.rows)}</span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="border-t pb-1">
+        {group('Rules I follow now', rules)}
+        {group("Things I'll remember", notes)}
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}
+
+export const RECENT_DAYS = 3
+
+export function DayByDay({ rows, now, busy, onFlag, onRestore }: { rows: LearnedRow[]; now: number; busy?: string | null; onFlag?: (r: LearnedRow) => void; onRestore?: (r: LearnedRow) => void }) {
+  const [all, setAll] = useState(false)
+  const today = dayOf(now)
+  const days = groupDays(rows)
+  const shown = all ? days : days.slice(0, RECENT_DAYS)
+  return (
+    <section className="flex min-w-0 flex-col gap-2" aria-label="Day by day" data-testid="learned">
+      <h2 className="m-0 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Day by day</h2>
+      {days.length === 0 && <div className="text-sm text-muted-foreground" data-testid="learned-empty">Nothing learned yet.</div>}
+      <div className="flex flex-col gap-2" data-testid="learned-list">
+        {shown.map(g => <DayCard key={g.day} g={g} today={today} open={g.day === today} busy={busy} onFlag={onFlag} onRestore={onRestore} />)}
+      </div>
+      {!all && days.length > RECENT_DAYS && <Button variant="ghost" size="sm" className="self-center text-muted-foreground" onClick={() => setAll(true)} data-testid="learned-earlier">Earlier days</Button>}
+    </section>
   )
 }
 
@@ -135,9 +289,10 @@ export function LearningReview({ bot }: { bot: string }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [full, setFull] = useState<Record<string, string>>({})
-  if (data.error && !data.data) return <Section title="To review" testid="learning-review"><ErrorBox error={`Could not load what is waiting: ${data.error}`} /></Section>
+  if (data.error && !data.data) return <section aria-label="Learning" data-testid="learning-review"><ErrorBox error={`Could not load what is waiting: ${data.error}`} /></section>
   if (!data.data) return null
-  const { review, learned, canReadHeld, auto } = data.data
+  const { review, learned, canReadHeld } = data.data
+  const digests = data.data.digests ?? (data.data.digest ? [data.data.digest] : [])
   const act = async (id: string, run: () => Promise<unknown>) => {
     setBusy(id); setError(null)
     try { await run(); data.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(null) }
@@ -149,26 +304,22 @@ export function LearningReview({ bot }: { bot: string }) {
     const content = r.state === 'quarantined' ? (await api.heldText(bot, r.id)).content : (await api.changeOf(bot, r.id)).change.content
     setFull(f => ({ ...f, [r.id]: content }))
   })
+  const now = Date.now()
   return (
     <div className="flex flex-col gap-4 pb-2" data-testid="learning">
-      <Section title={`To review (${review.length})`} testid="learning-review">
-        {error && <ErrorBox error={error} />}
-        {auto && <div className="text-xs text-muted-foreground" data-testid="review-auto-note">Lines from your own words are saved on their own; flag any in How it learned.</div>}
-        {review.length === 0
-          ? <div className="text-sm text-muted-foreground" data-testid="review-empty">Nothing to review.</div>
-          : <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0">
-              {review.map(r => (
-                <ReviewRowView key={r.id} row={r} canRead={canReadHeld} busy={busy === r.id} full={full[r.id]} onReadAll={() => void readAll(r)}
-                  onAccept={() => void acceptRow(r)}
-                  onDecline={() => void act(r.id, () => api.declineTaught(bot, r.id))}
-                  onKeep={() => void act(r.id, () => api.keepHeld(bot, r.id))}
-                  onDrop={() => void act(r.id, () => api.dropHeld(bot, r.id))} />
-              ))}
-            </ul>}
-      </Section>
-      <Section title="How it learned" testid="learned">
-        <LearnedList rows={learned} busy={busy} onFlag={r => void act(r.id, () => api.flagLearned(bot, r.id))} />
-      </Section>
+      {error && <ErrorBox error={error} />}
+      <DigestCard agent={bot} digest={digests.find(d => d.day === dayOf(now)) ?? null} learned={learned} review={review} now={now}>
+        <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0" data-testid="review-list">
+          {review.map(r => (
+            <ReviewRowView key={r.id} row={r} canRead={canReadHeld} busy={busy === r.id} full={full[r.id]} onReadAll={() => void readAll(r)}
+              onAccept={() => void acceptRow(r)}
+              onDecline={() => void act(r.id, () => api.declineTaught(bot, r.id))}
+              onKeep={() => void act(r.id, () => api.keepHeld(bot, r.id))}
+              onDrop={() => void act(r.id, () => api.dropHeld(bot, r.id))} />
+          ))}
+        </ul>
+      </DigestCard>
+      <DayByDay rows={learned} now={now} busy={busy} onFlag={r => void act(r.id, () => api.flagLearned(bot, r.id))} onRestore={r => void act(r.id, () => api.restoreLearned(bot, r.id))} />
     </div>
   )
 }
