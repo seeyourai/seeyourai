@@ -2,6 +2,7 @@
 // this page asks it as you type and shows what it says.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { FIRST_AGENT_NAME, FIRST_AGENT_PURPOSE } from '../../lib/bot/bot-templates.ts'
 import { usernameFromName } from '../../lib/bot/display-name.ts'
 import { AGENT_SDK_HINT, agentSdkOptionLabel, CLAUDE_CODE_OPTION_LABEL } from '../harness-choices.ts'
 import { api, ApiError, type BotModelInfo, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn, type RunsOnId } from '../api.ts'
@@ -74,6 +75,15 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   }
 
   useEffect(() => { draft = settled ? { ...EMPTY, name: r.name, purpose: r.purpose } : r }, [r])
+  // The first agent on this computer starts as a personal assistant: filled in, and still editable.
+  useEffect(() => {
+    let live = true
+    void api.botsHere().then(l => {
+      if (!live || l.bots.length > 0) return
+      setR(p => (p.name || p.purpose || (p.displayName ?? '')) ? p : { ...p, displayName: FIRST_AGENT_NAME, name: usernameFromName(FIRST_AGENT_NAME), purpose: FIRST_AGENT_PURPOSE })
+    }).catch(() => {})
+    return () => { live = false }
+  }, [])
   useEffect(() => { api.newBot().then(setInfo, e => setErr({ text: e instanceof Error ? e.message : String(e) })) }, [])
 
   // Ask as it is typed; only the newest answer counts.
@@ -174,7 +184,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         <Field id="nb-purpose" label="What it is for" hint="its AGENTS.md" error={plan?.instructionsFile ? undefined : shown('purpose')}>
           {plan?.instructionsFile
             ? <div className="small muted">That folder has a {plan.instructionsFile}. It is kept as it is.</div>
-            : <Textarea id="nb-purpose" rows={5} value={r.purpose} placeholder="Keeps an eye on the build and tells me what broke and why." onChange={e => set({ purpose: e.target.value })} />}
+            : <Textarea id="nb-purpose" rows={5} value={r.purpose} placeholder="Plans my trips, finds good places nearby, helps me write, and keeps my to-dos." onChange={e => set({ purpose: e.target.value })} />}
         </Field>
 
         {!settled && <>
@@ -384,8 +394,33 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
             {s.state === 'stopped' && !starting ? <StoppedAfterCreate name={name} /> : <>This page keeps looking.{s.state === 'stuck' ? '' : ' A start takes up to a minute or two.'} <Link to={`/bot/${enc}`}>Its page</Link></>}
           </div>
         )}
+        {s?.state === 'ready' && settled && !next && <ThingsToTry />}
         {s?.dir && <div className="tiny faint mono-sm wrap mt-3">{s.dir}</div>}
       </Card>
     </>
+  )
+}
+
+/** Asks a new assistant can take at once. Plain text: the chat has no way to be opened with a message filled in. */
+export const THINGS_TO_TRY = [
+  "Plan a weekend trip and keep track of it while I'm away",
+  'Find a good place for dinner near me',
+  'Help me write a short post about my week',
+  'Every morning, brief me on my day',
+  "Add 'call the plumber' to my to-dos",
+]
+
+export function ThingsToTry() {
+  // Only for the first agent on this computer (itself the only one).
+  const [first, setFirst] = useState(false)
+  useEffect(() => { void api.botsHere().then(l => setFirst(l.bots.length <= 1)).catch(() => {}) }, [])
+  if (!first) return null
+  return (
+    <div className="mt-3.5" data-testid="things-to-try">
+      <div className="small muted">Things to try</div>
+      <ul className="small m-0 mt-1.5 pl-5">
+        {THINGS_TO_TRY.map(t => <li key={t}>{t}</li>)}
+      </ul>
+    </div>
   )
 }

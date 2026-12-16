@@ -11,13 +11,12 @@ const FILL = `(() => {
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v)
     el.dispatchEvent(new Event('input', { bubbles: true }))
   }
-  type('nb-display', "Helper's Agent") // the username fills itself in: helpers-agent
-  type('nb-purpose', 'Keeps the notes in this folder tidy and answers questions about them.')
+  // Nothing typed: the first agent's form comes filled in (Name "Assistant", the purpose, username assistant).
   const consent = document.querySelector('[data-testid=consent] [role=switch]')
   if (consent.getAttribute('aria-checked') !== 'true') consent.click()
 })()`
-const READY = `!!document.getElementById('nb-name') && document.querySelectorAll('input[name="nb-on"]').length >= 2 && !!document.querySelector('[data-testid=machine]') && document.querySelector('[data-testid=machine]').innerText.includes('Logged in to Claude')`
-const DONE = `document.querySelector('[data-testid=will]').innerText.includes('helpers-agent') && /Create/.test([...document.querySelectorAll('[data-testid=create]')].map(b => b.innerText).join(' ')) && !document.querySelector('[data-testid=create]').disabled`
+const READY = `!!document.getElementById('nb-name') && document.getElementById('nb-name').value === 'assistant' && document.getElementById('nb-purpose').value.length > 20 && document.querySelectorAll('input[name="nb-on"]').length >= 2 && !!document.querySelector('[data-testid=machine]') && document.querySelector('[data-testid=machine]').innerText.includes('Logged in to Claude')`
+const DONE = `document.querySelector('[data-testid=will]').innerText.includes('assistant') && /Create/.test([...document.querySelectorAll('[data-testid=create]')].map(b => b.innerText).join(' ')) && !document.querySelector('[data-testid=create]').disabled`
 const form = { motion: 'reduce', path: '/new', size: [900, 1500], ready: READY, act: FILL, then: DONE, trim: true } as const
 
 // Setup, with what the machine says made up (it is a page of a live check): every check passes, nobody is
@@ -29,6 +28,18 @@ const SETUP_NOW = {
   pull: { state: 'idle' },
 }
 const SETUP = { motion: 'reduce', answer: { '**/api/setup': SETUP_NOW }, ready: `!!document.querySelector('[data-testid=login][data-state=waiting]')`, trim: true } as const
+
+// The first agent, made and answering: what the page shows after Create (stand-in state; nothing is made).
+const FIRST_READY = {
+  bot: 'assistant', state: 'ready', detail: 'Running and answering.', channels: [], dir: '~/.seeyourai/brain/agents/assistant',
+  job: { what: 'create', running: false, result: { ok: true } },
+}
+const FIRST_READY_SCENE = {
+  motion: 'reduce', path: '/new?made=assistant', size: [390, 900] as [number, number],
+  answer: { '**/api/bot/assistant/state': FIRST_READY },
+  ready: `document.querySelector('[data-testid=progress]')?.getAttribute('data-state') === 'ready' && !!document.querySelector('[data-testid=things-to-try]')`,
+  trim: true,
+} as const
 
 const SETUP_BRAIN_NOW = {
   host: 'demo-host', bots: [], needs: [],
@@ -64,6 +75,7 @@ export const scenes: Scene[] = [
   shot('new-bot-signed-in', 'New agent, signed in to Claude', 'new-agent-signed-in', { ...form, size: [900, 1500] }),
   shot('new-bot-not-signed-in-phone', 'New agent on a phone, not signed in to Claude', 'new-agent-signed-out', { ...form, size: [390, 1900] }),
   shot('new-bot-signed-in-phone', 'New agent on a phone, signed in to Claude', 'new-agent-signed-in', { ...form, size: [390, 1900] }),
+  shot('new-agent-first-ready-phone', 'The first agent is ready: Things to try, example asks to send it', 'new-agent-signed-in', FIRST_READY_SCENE),
   shot('setup-brain-phone', 'Setup on a phone: where should your brain live', 'new-agent-signed-out', { ...SETUP_BRAIN, path: '/setup', size: [390, 720] }),
   shot('setup-brain-desktop', 'Setup on a computer: where should your brain live', 'new-agent-signed-out', { ...SETUP_BRAIN, path: '/setup', size: [900, 900] }),
   shot('setup-login-phone', 'Setup on a phone: the steps, and Log in with Claude', 'new-agent-signed-out', { ...SETUP, path: '/setup?on=claude', size: [390, 720] }),

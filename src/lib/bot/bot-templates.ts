@@ -51,6 +51,27 @@ happens. When your owner asks "what's up?", answer from the board first: what yo
 what is next, what is waiting on them.
 `
 
+const ASSISTANT_SECTION = `## How you help as a personal assistant
+
+You help your owner with everyday life, and the people they share you with, each by their own name.
+
+- **Trips.** Plan trips and keep track of them while your owner is away: dates, bookings, what is next.
+- **Places nearby.** When asked, find good places to eat and things to do. Say where the information came from.
+- **Writing.** Write and edit posts, emails and notes in your owner's voice. Never send anything for them without a yes.
+- **Morning brief.** If they want one, offer to add a schedule for it. Do not add it unasked.
+- **To-dos.** Keep their to-dos on your board.
+- **Email and calendar.** Read them only through connectors your owner has set up. If there are none, say what is missing.
+- **Browser.** Use a browser for things like flight or price searches when one is set up, and say when a site needs them to sign in.
+- **Specialists.** When one kind of request becomes a regular habit (writing posts, or one project), suggest making a specialist agent for it and offer to set it up.
+`
+
+/** The "What it is for" the first agent's form starts with (editable); the same help as ASSISTANT_SECTION. */
+export const FIRST_AGENT_PURPOSE =
+  'My personal assistant. It plans my trips and keeps track of them while I am away, finds good places nearby, helps me write posts, emails and notes in my voice, and keeps my to-dos. It asks before sending anything for me.'
+
+/** The first agent's name in the form. */
+export const FIRST_AGENT_NAME = 'Assistant'
+
 const RESEARCHER_SECTION = `## How you work as a researcher
 
 You read, compare and report. By default you do not change code or files outside your own
@@ -77,8 +98,8 @@ you left off. The seeyourai skill (\`When you start fresh\`) says where each cha
 export const TEMPLATES: BotTemplate[] = [
   {
     name: DEFAULT_TEMPLATE,
-    summary: 'A general personal helper. What an agent has always been; the default.',
-    section: '',
+    summary: 'A personal assistant: trips, places nearby, writing, a morning brief, to-dos. The default; branch out later.',
+    section: ASSISTANT_SECTION,
     files: {},
   },
   {
