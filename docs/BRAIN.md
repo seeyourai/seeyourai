@@ -68,6 +68,21 @@ Every night an agent that keeps a `memory/` folder tidies it (merges duplicates,
 commit). See [Dreaming](DREAMING.md). `seeyourai agent brain-check` warns when the start-of-session
 load or the index grows too large, and the built-in `brain-tidy` skill fixes what it finds.
 
+## Reviewing what an agent wants to learn
+
+At the top of an agent's **Memory & learning** tab, **To review (N)** lists every change waiting on you, newest
+first: a rule proposed for the agent's own instructions, a memory note from a job or from the nightly
+[dreaming](DREAMING.md) pass, and lines held back because they came from outside input (mail, for
+example). Each row shows the line, **Why** it was proposed (for a dreamed line, the chats, mail or
+jobs it cites), **From** (you with `/learn`, the agent, dreaming of your chat, dreaming of outside
+input, or a job id) and how long ago. Rules and notes have **Accept** and **Decline**; held lines have
+**Keep** and **Drop**, and their text is readable only in your signed-in session. A note shows its first line; **Read all of it** shows the whole note, and a held note can be kept only after you have opened all of it. These are the same
+accept, decline, keep and drop actions as `seeyourai brain changes`; nothing is stored separately.
+
+**How it learned** below it is a plain history, grouped by day, of what was accepted, kept or undone,
+where each line came from, and when. It reads the agent's change queue and its growth log. A rule you
+accepted keeps its **Undo** there. The page asks for the list at `GET /api/brain-changes/review?bot=<agent>`.
+
 ## Autosync
 
 Every minute the tick commits the agent's folder when it changed and pushes it (rebasing if the

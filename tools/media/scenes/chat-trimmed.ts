@@ -15,7 +15,7 @@ export const scenes: Scene[] = [
     // A phone has no side panel at all (RightNowSplit draws it on a wide screen only).
     final: `!document.querySelector('[role="tablist"]') && !document.querySelector('[data-testid="right-now"]')`,
   }),
-  shot('chat-trimmed-menu-phone', 'Agent menu open on a phone: Search, Shared, source filter, Terminal, Timeline, Board, Activity, Schedules, Memory, About, Settings', 'board', {
+  shot('chat-trimmed-menu-phone', 'Agent menu open on a phone: Search, Shared, source filter, Terminal, Timeline, Board, Activity, Schedules, Memory & learning, About, Settings', 'board', {
     path: '/bot/helperbot', size: PHONE, motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE,
     ready: `${drawn} && !!document.querySelector('[data-testid="topbar-bot"] [data-testid="bot-menu-button"]')`,
     act: async page => {

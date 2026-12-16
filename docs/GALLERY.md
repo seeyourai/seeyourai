@@ -60,7 +60,7 @@ With no agent yet, a welcome: is this computer ready, are you logged in to Claud
 
 ## One agent
 
-Its page, from the **⋮** menu on Talk (Settings, where Restart is; Agent page; Details: Activity, Usage, Schedules, Memory; Terminal): restart, terminal, channels and settings, on tabs. Back returns to Talk.
+Its page, from the **⋮** menu on Talk (Settings, where Restart is; Agent page; Details: Activity, Usage, Schedules, Memory & learning; Terminal): restart, terminal, channels and settings, on tabs. Back returns to Talk.
 
 ![Agent page](media/bot.webp)
 

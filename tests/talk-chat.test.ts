@@ -79,7 +79,7 @@ describe('talkMenu: what the ⋮ holds', () => {
     const d = talkMenu(base).find(x => x.id === 'details')
     expect(d?.kind).toBe('group')
     if (d?.kind !== 'group') throw new Error('no group')
-    expect(d.items.map(i => i.label)).toEqual(['Activity', 'Usage', 'Schedules', 'Memory'])
+    expect(d.items.map(i => i.label)).toEqual(['Activity', 'Usage', 'Schedules', 'Memory & learning'])
   })
   test('a bot on another computer: only its page (Settings, Details and Terminal are that computer\'s)', () => {
     const m = talkMenu({ ...base, bot: 'helperbot@demo-mac' })

@@ -40,7 +40,7 @@ export function detailsMenu(bot: string): { label: string; href: string }[] {
     { label: 'Activity', href: botTabHref(bot, 'activity') },
     { label: 'Usage', href: '/usage' },
     { label: 'Schedules', href: botTabHref(bot, 'schedules') },
-    { label: 'Memory', href: botTabHref(bot, 'memory') },
+    { label: 'Memory & learning', href: botTabHref(bot, 'memory') },
   ]
 }
 

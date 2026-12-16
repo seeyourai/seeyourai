@@ -132,7 +132,7 @@ describe("tapping a bot, and Talk's way out to its page", () => {
   })
   test('the ⓘ menu: Settings first, then Activity, Usage, Schedules, Memory, each a real page', () => {
     const items = detailsMenu('helperbot')
-    expect(items.map(i => i.label)).toEqual(['Settings', 'Activity', 'Usage', 'Schedules', 'Memory'])
+    expect(items.map(i => i.label)).toEqual(['Settings', 'Activity', 'Usage', 'Schedules', 'Memory & learning'])
     expect(items.map(i => i.href)).toEqual(['/bot/helperbot/settings', '/bot/helperbot/activity', '/usage', '/bot/helperbot/schedules', '/bot/helperbot/memory'])
     for (const i of items) expect(parseRoute(i.href).unknown).toBeUndefined()
     expect(parseRoute(items[1]!.href)).toMatchObject({ kind: 'bot', botTab: 'activity' })

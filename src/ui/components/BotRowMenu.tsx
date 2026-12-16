@@ -81,7 +81,7 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
       case 'copy-name': return <ContextMenuItem key={id} onSelect={() => void copyText(name).catch(fail)}>Copy name</ContextMenuItem>
       case 'start-clone': return <ContextMenuItem key={id} onSelect={() => setCloning(true)} data-testid="menu-start-clone">Start a clone</ContextMenuItem>
       case 'board': return <ContextMenuItem key={id} onSelect={() => go('board')}>Board</ContextMenuItem>
-      case 'memory': return <ContextMenuItem key={id} onSelect={() => go('memory')}>Memory</ContextMenuItem>
+      case 'memory': return <ContextMenuItem key={id} onSelect={() => go('memory')}>Memory &amp; learning</ContextMenuItem>
       case 'settings': return <ContextMenuItem key={id} onSelect={() => go('settings')}>Settings</ContextMenuItem>
       case 'restart': return <ContextMenuItem key={id} onSelect={() => setSay({ kind: 'restart' })} data-testid="menu-restart">Restart…</ContextMenuItem>
       case 'sleep': return (
