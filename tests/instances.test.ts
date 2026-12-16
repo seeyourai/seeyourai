@@ -22,6 +22,8 @@ import { chatRoutes } from '../src/commands/chat-routes.ts'
 import { createRemoteServices } from '../src/commands/remote-services.ts'
 import { mailRoutes } from '../src/commands/mail-routes.ts'
 import { staleCloneLine } from '../src/lib/jobs/instance-version.ts'
+import { UNSEEN_AFTER_MS, cloneUnseen } from '../src/lib/jobs/clone-activity.ts'
+import { REMOTE_NEXT_TURN, cloneLiveLine } from '../src/ui/clone-live.ts'
 import { instanceRoutes } from '../src/commands/instance-routes.ts'
 import { runInstanceCli } from '../src/commands/instance-cli.ts'
 import { createInstanceService, realInstanceTmux, type InstanceService, type InstanceTmux } from '../src/commands/instances.ts'
@@ -1023,5 +1025,72 @@ describe('a clone on a used-up login', () => {
     expect(said).toHaveLength(1)
     f.advance(61 * 60_000)
     expect(await limit()).toBeUndefined()
+  })
+})
+
+describe('waking a clone that has not seen a message', () => {
+  type T = Fake & { free: (s: string) => Promise<boolean>; draft: (s: string) => Promise<string | null> }
+  const mk = (state: { free: boolean; stuck: boolean }) => {
+    // `stuck` = the box holds text nobody here sent. Wake only reads it: it never presses a key.
+    const tmux = fakeTmux() as T
+    tmux.free = async () => state.free
+    tmux.draft = async () => (state.stuck ? 'just get it merged, follow-ups later' : null)
+    return tmux
+  }
+
+  test('an owner message to an idle clone is typed at once and nothing is left undelivered', async () => {
+    const f = await fixture({ tmux: mk({ free: true, stuck: false }) })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error(r.error)
+    expect(await f.svc.say(r.instance.id, 'the owner', 'are you there')).toBe(true)
+    expect(f.tmux.typed.at(-1)?.text).toBe('[message from the owner] are you there')
+    expect((await f.svc.activity(r.instance)).undelivered).toBeUndefined()
+  })
+
+  test('a busy clone queues it, shows it as undelivered, and types it after the turn', async () => {
+    const state = { free: false, stuck: false }
+    const f = await fixture({ tmux: mk(state) })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error(r.error)
+    await f.svc.say(r.instance.id, 'the owner', 'when you can')
+    expect(f.tmux.typed.length).toBe(0)
+    expect((await f.svc.activity(r.instance)).undelivered?.since).toBe(f.now())
+    f.advance(10_000)
+    expect((await f.svc.wake(r.instance.id))).toMatchObject({ ok: true, delivered: false }) // busy: never typed into
+    expect(f.tmux.typed.length).toBe(0)
+    state.free = true
+    await f.svc.tick()
+    expect(f.tmux.typed.at(-1)?.text).toBe('[message from the owner] when you can')
+    f.advance(10_000)
+    expect((await f.svc.activity(r.instance)).undelivered).toBeUndefined()
+  })
+
+  test('stale undelivered state: held for over two minutes reads as unseen; Wake over text it did not send says so and presses nothing; once the box is free the message goes in', async () => {
+    const state = { free: false, stuck: true }
+    const f = await fixture({ tmux: mk(state) })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'x' })
+    if (!r.ok) throw new Error(r.error)
+    await f.svc.say(r.instance.id, 'the owner', 'hello?')
+    const at = f.now()
+    f.advance(UNSEEN_AFTER_MS - 1_000)
+    expect(cloneUnseen(await f.svc.activity(r.instance), f.now())).toBe(false)
+    f.advance(5_000)
+    const a = await f.svc.activity(r.instance)
+    expect(a.undelivered?.since).toBe(at)
+    expect(cloneUnseen(a, f.now())).toBe(true)
+    const w = await f.svc.wake(r.instance.id)
+    expect(w).toEqual({ ok: true, delivered: false, detail: 'its input box shows text you did not send; open its terminal and clear it' })
+    expect(f.tmux.typed.length).toBe(0)
+    state.free = true
+    expect(await f.svc.wake(r.instance.id)).toEqual({ ok: true, delivered: true })
+    expect(f.tmux.typed.at(-1)?.text).toBe('[message from the owner] hello?')
+  })
+
+  test('a clone on a worker cannot be woken; its thread line says it reads the message at its next turn', async () => {
+    const f = await fixture()
+    expect((await f.svc.wake('i-0000dead'))).toMatchObject({ ok: false, status: 404 })
+    const clone = { state: 'running' as const, created: Date.parse('2026-01-01T11:00:00Z'), on: 'demo-linux', working: false }
+    const line = cloneLiveLine({ clone, lines: [{ direction: 'in', ts: '2026-01-01T11:50:00Z' }], now: Date.parse('2026-01-01T12:00:00Z') })
+    expect(line).toBe(REMOTE_NEXT_TURN)
   })
 })

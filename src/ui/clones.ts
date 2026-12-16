@@ -55,6 +55,11 @@ export function cloneComposer(o: { loaded: boolean; clone?: { state?: string } |
   return o.misses >= CLONE_MISSES_TO_END ? 'ended' : 'show'
 }
 
+/** The clone's header words when your message has waited too long for its terminal (see cloneUnseen). */
+export const CLONE_UNSEEN_NOTE = "hasn't seen your message"
+
+export { UNSEEN_AFTER_MS, cloneUnseen } from '../lib/jobs/clone-unseen.ts'
+
 /** The one line shown instead of the box once a clone has ended. */
 export const CLONE_ENDED_NOTE = 'This clone has ended, so it can no longer be messaged. Its messages are below.'
 
