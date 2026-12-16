@@ -24,7 +24,7 @@ import { normalizeKind } from '../lib/bot/work-kind.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
 import { cloneSandboxLine, cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
-import { TASK_MAX, AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
+import { TASK_MAX, AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, cloneMcpConfig, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../lib/jobs/agent-package.ts'
@@ -57,6 +57,7 @@ import * as realTmux from '../lib/system/tmux.ts'
 import { checkDecision, decisionText } from '../lib/channels/chat-decision.ts'
 import { appendMessage, appendSide, appendThreadLine, type ChatMessage, attachmentsDir, createThread, readThread } from './chat.ts'
 import { cloneNoteWithFiles } from '../lib/jobs/clone-files.ts'
+import { resolveFilePolicy } from '../../channels/web/file-policy.ts'
 import { isDisabled } from '../lib/bot/disabled.ts'
 import { noticeFor, partOf, takeDueNotices, queueNotice, wasAnnounced } from '../lib/jobs/brain-notice.ts'
 import { CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, readChange, realGit, saveChange, type Git } from '../lib/jobs/brain-changes.ts'
@@ -289,6 +290,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     try { return JSON.parse(await readFile(file(id), 'utf8')) as Instance } catch { return null }
   }
   /** The file that says an ended clone was continued, and as which: made once with exclusive create, so a second Continue (here or in another process) cannot also start. A finished clone's record is read once and kept, so this is not written on it. */
+  /** A clone's own folder for pictures and files it sends the owner: in the run folder, no dot-name, never synced. */
+  const outboxOf = (id: string) => join(dir, `${id}.outbox`)
   const continuedFile = (id: string) => join(dir, `${id}.continued`)
   const withContinued = async (i: Instance | null): Promise<Instance | null> => {
     if (!i || i.continuedAs) return i
@@ -522,6 +525,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const ctx = await recentChatFor(agent, a)
     if (!ctx.ok) return ctx
     if (!task && a.context && !ctx.text) return { ok: false as const, error: noTaskError(a) }
+    // The agent's MCP config must be readable before anything is created (a card, a mailbox): a clone never starts with fewer servers than its agent.
+    if (tool === 'claude') { try { cloneMcpConfig({ ...(info.botCmd ? { botCmd: info.botCmd } : {}), agentDir: info.dir, toolServer: { command: 'x', args: [] } }) } catch (e) { return { ok: false as const, error: e instanceof Error ? e.message : String(e) } } }
     const id = a.id ?? o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const session = instanceSession(agent, id)
@@ -536,8 +541,9 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     // The recent chat is a file beside the header; the clone is told its path.
     const contextFile = ctx.text ? join(dir, `${id}.context.md`) : undefined
     if (contextFile) await writeFile(contextFile, ctx.text!, { mode: 0o600 })
-    await writeFile(headerFile, instanceHeader(inst, tool === 'claude' ? undefined : { selfRun: selfRun(), bridgeDir: bridge }, undefined, contextFile), { mode: 0o600 })
+    await writeFile(headerFile, instanceHeader(inst, tool === 'claude' ? undefined : { selfRun: selfRun(), bridgeDir: bridge }, undefined, contextFile, outboxOf(id)), { mode: 0o600 })
     await mkdir(bridge, { recursive: true, mode: 0o700 })
+    await mkdir(outboxOf(id), { recursive: true, mode: 0o700 })
     await registerMailbox(o.home, inst.address)
     await createThread(o.home, agent, inst.thread)
     await appendMessage(o.home, agent, inst.thread, 'out', cloneStartedLine(cloneTitle(inst))).catch(() => {})
@@ -545,8 +551,13 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (a.restartOf) await appendMessage(o.home, agent, inst.thread, 'out', `Restarted from ${a.restartOf}${a.forkSession ? ', with its conversation' : ', without its conversation (its session was not recorded)'}.`).catch(() => {})
 
     const toolServer = toolServerCommand({ runDir: dir, argv: [...selfRun(), 'internal', 'job-tools'], bridgeDir: bridge })
+    // The clone's MCP servers (the agent's own, never its channels, plus the job tools) go in a 0600 file, so no server value is in argv.
+    const mcpFile = join(dir, `${id}.mcp.json`)
+    if (tool === 'claude') {
+      await writeFile(mcpFile, cloneMcpConfig({ ...(info.botCmd ? { botCmd: info.botCmd } : {}), agentDir: info.dir, toolServer }), { mode: 0o600 })
+    }
     const args = tool === 'claude'
-      ? instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, prompt: instanceKickoff(inst), stopHook: stopHookSettings({ selfRun: selfRun(), bridgeDir: bridge }), ...(a.forkSession ? { forkSession: a.forkSession } : {}), model })
+      ? instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, agentDir: info.dir, mcpFile, prompt: instanceKickoff(inst), outbox: outboxOf(id), stopHook: stopHookSettings({ selfRun: selfRun(), bridgeDir: bridge }), ...(a.forkSession ? { forkSession: a.forkSession } : {}), model })
       : otherToolArgs({ tool, bin: o.bins?.[tool] ?? findHarnessBin(tool === 'antigravity' ? 'agy' : tool, (o.env ?? process.env).PATH) ?? (tool === 'antigravity' ? 'agy' : tool), model, prompt: await readFile(headerFile, 'utf8') })
     const env = instanceEnv(o.env ?? process.env, info.declared ?? {}, { home: o.home, ...(process.env.SEEYOURAI_PORT ? { port: process.env.SEEYOURAI_PORT } : {}), agentDir: info.dir, agent })
     Object.assign(env, otherToolEnv(tool))
@@ -574,6 +585,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         // The record is already there: it is marked failed, so it never stays running without a session.
         inst.state = 'ended'; inst.ended = now(); inst.endReason = 'session is gone: tmux did not start it'
         await save(inst).catch(e => log(`${id}: could not mark its record failed: ${e instanceof Error ? e.message : String(e)}`))
+        await rm(mcpFile, { force: true })
         await cardNote(inst, `Instance ${id} could not start: its tmux session did not start.`)
         return { ok: false as const, error: started.error }
       }
@@ -607,6 +619,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       inst.state = 'ended'; inst.ended = now(); inst.endReason = e.reason ?? 'ended'
       await save(inst)
       bridges.delete(id)
+      // Its MCP config is of no use once it has ended (the outbox stays until the record is cleaned up: files it sent may still be wanted).
+      await rm(join(dir, `${id}.mcp.json`), { force: true })
       await cardNote(inst, `Instance ${id} ended${e.by ? ` by ${e.by}` : ''}${e.reason && e.reason !== 'ended' ? ` (${e.reason})` : ''}.`)
       // The owner closed a clone that never called done: the agent gets what the clone said last, as data.
       const doneSummary = inst.remote && job && job.status === 'done' ? (job.result ?? '').trim() : ''
@@ -710,7 +724,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           // Pictures and files: copied (the web `reply` tool's own code) into the agent's attachments, and shown as a message in the clone's thread, not a compact row.
           const info = await botInfo(cur.agent)
           let shown: string
-          try { shown = cloneNoteWithFiles({ attachmentsDir: attachmentsDir(o.home, cur.agent), thread: cur.thread, text: c.text, files: c.files, roots: [...(info ? [info.dir] : []), dir] }).text }
+          try { shown = cloneNoteWithFiles({ attachmentsDir: attachmentsDir(o.home, cur.agent), thread: cur.thread, text: c.text, files: c.files, roots: [outboxOf(cur.id)], ...(info ? { policy: resolveFilePolicy({ ...(info.declared ?? {}), SEEYOURAI_HOME: o.home, BOT_NAME: cur.agent, BOT_DIR: info.dir, ...(info.restricted === undefined ? {} : { BOT_RESTRICTED: info.restricted ? '1' : '0' }) }) } : {}), outbox: outboxOf(cur.id) }).text }
           catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e), status: 422 } }
           await cardNote(cur, `${c.text} (${c.files.length} file${c.files.length === 1 ? '' : 's'} shown in the chat)`)
           await say1(cur, secret ? 'A note that looked like it held a secret was not shown.' : shown)
@@ -746,6 +760,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           if (fresh.state === 'ended') return
           fresh.state = 'ended'; fresh.ended = now(); fresh.endReason = c.blocked ? 'done (blocked)' : 'done'
           await save(fresh)
+          await rm(join(dir, `${fresh.id}.mcp.json`), { force: true })
         })
         return { ok: true }
       }
@@ -1346,6 +1361,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
 export async function removeInstanceFiles(home: string, id: string, { keepRecord = false } = {}): Promise<void> {
   if (!INSTANCE_ID_RE.test(id)) return
   if (!keepRecord) await rm(join(dirOf(home), `${id}.json`), { force: true })
-  for (const n of [`${id}.header.md`, `${id}.context.md`, `${id}.env`, `${id}.held.json`, ...(keepRecord ? [] : [`${id}.continued`])]) await rm(join(dirOf(home), n), { force: true })
+  for (const n of [`${id}.header.md`, `${id}.context.md`, `${id}.env`, `${id}.mcp.json`, `${id}.held.json`, ...(keepRecord ? [] : [`${id}.continued`])]) await rm(join(dirOf(home), n), { force: true })
   await rm(join(dirOf(home), `${id}.bridge`), { recursive: true, force: true })
+  await rm(join(dirOf(home), `${id}.outbox`), { recursive: true, force: true })
 }

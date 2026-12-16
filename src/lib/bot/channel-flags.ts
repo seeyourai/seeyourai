@@ -51,8 +51,9 @@ function splitChannels(cmd: string): { words: string[]; channels: string[]; at: 
       continue
     }
     // The development flag takes every word up to the next flag.
-    if (t === DEV_CHANNELS_FLAG) {
+    if (t === DEV_CHANNELS_FLAG || t.startsWith(`${DEV_CHANNELS_FLAG}=`)) {
       if (at < 0) at = words.length
+      if (t !== DEV_CHANNELS_FLAG) { const v = unquote(t.slice(DEV_CHANNELS_FLAG.length + 1)); if (v) channels.push(v) }
       while (i + 1 < tokens.length && !tokens[i + 1]!.startsWith('-')) channels.push(unquote(tokens[++i]!))
       continue
     }
@@ -110,7 +111,10 @@ export function pluginsInDevFlag(cmd: string): string[] {
   const tokens = cmd.trim().split(/\s+/).filter(Boolean)
   const out: string[] = []
   for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i] !== DEV_CHANNELS_FLAG) continue
+    if (tokens[i] === `${DEV_CHANNELS_FLAG}` ) { /* words follow */ } else if (tokens[i]!.startsWith(`${DEV_CHANNELS_FLAG}=`)) {
+      const c = unquote(tokens[i]!.slice(DEV_CHANNELS_FLAG.length + 1))
+      if (c.startsWith('plugin:')) out.push(c)
+    } else continue
     while (i + 1 < tokens.length && !tokens[i + 1]!.startsWith('-')) {
       const c = unquote(tokens[++i]!)
       if (c.startsWith('plugin:')) out.push(c)

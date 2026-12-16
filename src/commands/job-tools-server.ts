@@ -25,7 +25,7 @@ export const TOOLS = [
   {
     name: 'note',
     description: 'Add a short progress note to the task card. CLONES: `files` (optional) sends pictures or other files to your owner in your chat, shown inline; `choices` (optional, 1-3 short answers) makes the note a tap decision card in their thread, with `text` as the question.',
-    inputSchema: { type: 'object', properties: { text: { type: 'string' }, choices: { type: 'array', items: { type: 'string' }, description: 'CLONES ONLY: up to three short answers ("Archive it", "Not yet"); the owner taps one. Use it for the archive question.' }, files: { type: 'array', items: { type: 'string' }, description: 'CLONES ONLY: absolute paths of images (or other files) to show in your chat thread. Only files inside your working folder, none under a dot-name, max 25MB in all; anything else is refused and nothing is sent.' } }, required: ['text'] },
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, choices: { type: 'array', items: { type: 'string' }, description: 'CLONES ONLY: up to three short answers ("Archive it", "Not yet"); the owner taps one. Use it for the archive question.' }, files: { type: 'array', items: { type: 'string' }, description: 'CLONES ONLY: absolute paths of images (or other files) to show in your chat thread. Files saved in your outbox folder (its path is in your instructions) always work, and so do the folders your original may send from; none under a dot-name inside a folder, none through a link that leads out, max 25MB in all; anything else is refused and nothing is sent.' } }, required: ['text'] },
   },
   {
     name: 'link',

@@ -1,11 +1,15 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { CHANNEL_SERVERS } from '../channels/channel-setup.ts'
+import { channelsOf } from '../bot/channel-flags.ts'
 import type { WorkKind } from '../bot/work-kind.ts'
 // An INSTANCE: a copy of an agent you can talk to, running in its own tmux session beside the agent's
 // own. Pure parts only (the record, its words, the launch command); commands/instances.ts does the
 // files, the tmux session and the card.
 //
 // A copy, not the agent: it starts from the agent's folder as it is now (`base` = the brain's HEAD),
-// it is told it must not write the brain, and it reaches the agent through the same job tools a job
+// it is told it must not write the brain, and it keeps the agent's launch flags and MCP servers (never its channels), and reaches the agent through the same job tools a job
 // has (mcp__job__ask, propose, note, link, done). Nothing here enforces the "no writes" rule: there
 // is no sandbox in this first step (docs/WORKERS.md, "Instances you can talk to").
 //
@@ -86,7 +90,7 @@ export const instanceSession = (agent: string, id: string): string => `${agent}-
 export const instanceAddress = (agent: string, id: string): string => `${agent}+${id}`
 
 /** The instance header, appended to the system prompt. It says what the copy is and what it must not do. */
-export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'title' | 'base' | 'address' | 'card'>, shell?: { selfRun: readonly string[]; bridgeDir: string }, on?: string, contextFile?: string): string {
+export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'title' | 'base' | 'address' | 'card'>, shell?: { selfRun: readonly string[]; bridgeDir: string }, on?: string, contextFile?: string, outbox?: string): string {
   return [
     `# You are a CLONE of ${i.agent}, not ${i.agent} itself`,
     '',
@@ -120,6 +124,7 @@ export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'titl
     '',
     'Rules:',
     '- Do NOT write, edit, move or delete any file of the brain (AGENTS.md, CLAUDE.md, memory/, skills/, schedules/, backlog/, .claude/). Read it freely. Do your work in other folders, or in a new folder you make for it.',
+    ...(outbox ? [`- To send the owner a picture or a file (a chart, a screenshot), save it in your outbox folder ${outbox} (not in the brain, not in /tmp), then pass its full path in the \`files\` list of the note call. Files from the folders your original itself may send from also work. A file anywhere else, under a dot-name, or reached through a link that leads out is refused, and the whole note with it.`] : []),
     '- You do not save memory, skills or notes yourself. To suggest one, use the propose tool; the agent decides.',
     '- A line starting "[message from <agent>] Brain changed:" (sent by the agent) says a note or skill of the agent changed after you started (and who made it). Your folder is the live brain, so read that path again before you rely on what you remember of it.',
     ...(shell ? shellCallLines({ ...shell, ...(i.card ? { card: i.card.id } : {}) }) : [`- Use mcp__${JOB_TOOLS_SERVER_NAME}__ask when you cannot go on without an answer from ${i.agent} (never ask for a password, token or key), mcp__${JOB_TOOLS_SERVER_NAME}__propose for a note or skill worth keeping, mcp__${JOB_TOOLS_SERVER_NAME}__note and mcp__${JOB_TOOLS_SERVER_NAME}__link for progress${i.card ? ` on card ${i.card.id}` : ''}, and mcp__${JOB_TOOLS_SERVER_NAME}__done to report once the owner has said you may finish.`]),
@@ -142,6 +147,9 @@ export function instanceHeader(i: Pick<Instance, 'id' | 'agent' | 'task' | 'titl
 
 /** BOT_CMD flags an instance keeps, EVERY occurrence of each (a second --add-dir or --settings counts). Everything else (channels, Telegram, remote control, a session name) is left out: a copy must never poll the agent's own channels. */
 const KEEP_VALUE = ['--model', '--effort', '--permission-mode', '--settings', '--add-dir', '--tools', '--disallowedTools', '--disallowed-tools'] as const
+/** Read apart from the kept flags: instanceArgs merges them with the job's own (MCP servers, allowed tools). */
+const MCP_CONFIG = '--mcp-config'
+const ALLOWED_TOOLS = ['--allowedTools', '--allowed-tools'] as const
 const KEEP_BOOL = ['--dangerously-skip-permissions'] as const
 
 /** One shell word without its quotes, nothing else touched: `'{"a":1}'` becomes `{"a":1}` and the quotes inside survive. */
@@ -149,11 +157,14 @@ function unquoteWord(w: string): string {
   return (w.match(/'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^'"\\]+/g) ?? []).map(t => (t[0] === "'" ? t.slice(1, -1) : t[0] === '"' ? t.slice(1, -1).replace(/\\(.)/g, '$1') : t[0] === '\\' ? t.slice(1) : t)).join('')
 }
 
-/** The program and the kept flags of an agent's BOT_CMD, as words. A flag keeps every word after it up to the next `-` flag. */
-export function keptLaunch(botCmd: string | undefined): { bin: string; flags: string[] } {
+/** The program, the kept flags, and (read apart) the MCP configs, strictness and allowed tools of an agent's BOT_CMD, as words. A flag keeps every word after it up to the next `-` flag. */
+export function keptLaunch(botCmd: string | undefined): { bin: string; flags: string[]; mcpConfigs: string[]; strictMcp: boolean; allowedTools: string[] } {
   const ws = (words(botCmd ?? '') ?? []).map(unquoteWord)
   const prog = ws.find(w => /(^|\/)claude$/.test(w)) ?? 'claude'
   const flags: string[] = []
+  const mcpConfigs: string[] = []
+  const allowedTools: string[] = []
+  let strictMcp = false
   for (let i = 0; i < ws.length; i++) {
     const w = ws[i]!
     for (const f of KEEP_VALUE) {
@@ -162,16 +173,129 @@ export function keptLaunch(botCmd: string | undefined): { bin: string; flags: st
         while (ws[i + 1] !== undefined && !ws[i + 1]!.startsWith('-')) { flags.push(ws[i + 1]!); i++ }
       } else if (w.startsWith(`${f}=`) && w.length > f.length + 1) flags.push(f, w.slice(f.length + 1))
     }
+    for (const [f, into] of [[MCP_CONFIG, mcpConfigs], ...ALLOWED_TOOLS.map(a => [a, allowedTools] as const)] as const) {
+      if (w === f) { while (ws[i + 1] !== undefined && !ws[i + 1]!.startsWith('-')) { into.push(ws[i + 1]!); i++ } }
+      else if (w.startsWith(`${f}=`) && w.length > f.length + 1) into.push(w.slice(f.length + 1))
+    }
+    if (w === '--strict-mcp-config') strictMcp = true
     if ((KEEP_BOOL as readonly string[]).includes(w)) flags.push(w)
   }
-  return { bin: prog, flags }
+  return { bin: prog, flags, mcpConfigs, strictMcp, allowedTools: allowedTools.flatMap(splitTools) }
 }
+
+/** Tool rules split on commas and spaces, but never inside parentheses: `Bash(git status:*)` is one rule. */
+export function splitTools(v: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  let depth = 0
+  for (const ch of v) {
+    if (ch === '(') depth++
+    else if (ch === ')' && depth > 0) depth--
+    if (depth === 0 && (ch === ',' || /\s/.test(ch))) { if (cur) out.push(cur); cur = '' } else cur += ch
+  }
+  if (cur) out.push(cur)
+  return out
+}
+
+type McpServers = Record<string, unknown>
+
+/** The servers of one MCP config: inline JSON, or a JSON file. A missing `.mcp.json` is normal (`optional`); anything unreadable otherwise throws, so a clone never starts with fewer servers than its agent. */
+function mcpServersOf(v: string, optional: boolean): McpServers {
+  let text: string
+  if (v.trim().startsWith('{')) text = v
+  else {
+    try { text = readFileSync(v, 'utf8') } catch (e) {
+      if (optional && (e as NodeJS.ErrnoException).code === 'ENOENT') return {}
+      throw new Error(`the agent's MCP config could not be read (${v.slice(0, 80)}); a clone does not start without it`)
+    }
+  }
+  try {
+    const o = JSON.parse(text) as { mcpServers?: unknown }
+    return o.mcpServers && typeof o.mcpServers === 'object' && !Array.isArray(o.mcpServers) ? o.mcpServers as McpServers : {}
+  } catch { throw new Error(`the agent's MCP config is not valid JSON (${v.slice(0, 80)}); a clone does not start without it`) }
+}
+
+/** The names of the servers BOT_CMD loads as CHANNELS (`--channels` / `--dangerously-load-development-channels` with `server:<name>`): they receive the agent's inbound messages. */
+export const channelServerNames = (botCmd: string | undefined): Set<string> =>
+  new Set(channelsOf(botCmd ?? '').filter(c => c.startsWith('server:')).map(c => c.slice('server:'.length)))
+
+/** Names a clone never loads, whatever the agent's launch says: the servers that watch an agent's inbound messages. */
+const ALWAYS_DROPPED = ['mail', 'web', 'telegram']
+
+/** Does this server entry start one of seeyourai's own channel servers (any form: `internal channel <x>`, `channels/<x>/server.ts`, in command or args)? */
+export function runsBuiltInChannel(spec: unknown): boolean {
+  const s = spec as { command?: unknown; args?: unknown } | null
+  const parts = [s?.command, ...(Array.isArray(s?.args) ? s!.args as unknown[] : [])].filter((x): x is string => typeof x === 'string')
+  const line = parts.join(' ')
+  return CHANNEL_SERVERS.some(n => new RegExp(`(^|[\\/\\s"'])channels[\\/]${n}[\\/]server\\.[cm]?[jt]s(\\s|$|["'])`).test(line) || new RegExp(`(^|\\s)internal\\s+channel\\s+${n}(\\s|$)`).test(line))
+}
+
+const readJson = (p: string): Record<string, unknown> | null => { try { const o = JSON.parse(readFileSync(p, 'utf8')); return o && typeof o === 'object' && !Array.isArray(o) ? o as Record<string, unknown> : null } catch { return null } }
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+
+/** The settings files Claude Code reads for the agent that hold project-server approvals: its folder, the git root above it, each `--settings` file, and the user's. */
+function approvalSettings(agentDir: string, settingsFlags: string[], claudeHome: string): Record<string, unknown>[] {
+  const files = [join(agentDir, '.claude', 'settings.json'), join(agentDir, '.claude', 'settings.local.json')]
+  for (let d = resolve(agentDir); ; d = dirname(d)) {
+    if (existsSync(join(d, '.git'))) { if (d !== resolve(agentDir)) files.push(join(d, '.claude', 'settings.json'), join(d, '.claude', 'settings.local.json')); break }
+    if (dirname(d) === d) break
+  }
+  files.push(join(claudeHome, 'settings.json'), ...settingsFlags.filter(f => !f.trim().startsWith('{')).map(f => resolve(agentDir, f)))
+  return [...files.map(readJson), ...settingsFlags.filter(f => f.trim().startsWith('{')).map(f => { try { return JSON.parse(f) as Record<string, unknown> } catch { return null } })].filter((x): x is Record<string, unknown> => !!x)
+}
+
+/** The names a clone drops from the agent's .mcp.json because the agent's Claude Code would not load them: disabled in any settings file, or (unless the launch skips permissions) not approved. */
+function unapprovedProjectServers(names: string[], o: { botCmd?: string; agentDir: string; claudeHome: string }): Set<string> {
+  const kept = keptLaunch(o.botCmd)
+  const settingsFlags = kept.flags.flatMap((f, i, all) => (all[i - 1] === '--settings' ? [f] : []))
+  const docs = approvalSettings(o.agentDir, settingsFlags, o.claudeHome)
+  const disabled = new Set(docs.flatMap(d => strs(d.disabledMcpjsonServers)))
+  const enabled = new Set(docs.flatMap(d => strs(d.enabledMcpjsonServers)))
+  const all = docs.some(d => d.enableAllProjectMcpServers === true)
+  const skips = kept.flags.includes('--dangerously-skip-permissions')
+  return new Set(names.filter(n => disabled.has(n) || !(all || skips || enabled.has(n))))
+}
+
+/** The clone's servers, and the names dropped (so their tool rules go too). */
+function cloneServers(o: { botCmd?: string; agentDir?: string; claudeHome?: string }): { servers: McpServers; dropped: Set<string> } {
+  const kept = keptLaunch(o.botCmd)
+  const dropped = new Set<string>([...channelServerNames(o.botCmd), ...ALWAYS_DROPPED])
+  const servers: McpServers = {}
+  if (!kept.strictMcp && o.agentDir) {
+    const project = mcpServersOf(join(o.agentDir, '.mcp.json'), true)
+    const no = unapprovedProjectServers(Object.keys(project), { ...(o.botCmd ? { botCmd: o.botCmd } : {}), agentDir: o.agentDir, claudeHome: o.claudeHome ?? join(homedir(), '.claude') })
+    for (const n of no) dropped.add(n)
+    Object.assign(servers, project)
+  }
+  for (const c of kept.mcpConfigs) Object.assign(servers, mcpServersOf(o.agentDir && !c.trim().startsWith('{') ? resolve(o.agentDir, c) : c, false))
+  for (const [n, spec] of Object.entries(servers)) if (runsBuiltInChannel(spec)) dropped.add(n)
+  for (const n of dropped) delete servers[n]
+  return { servers, dropped }
+}
+
+/**
+ * The MCP config of a clone: the servers its agent's launch loads (each `--mcp-config`, and the agent folder's `.mcp.json`
+ * unless the agent is launched `--strict-mcp-config`, honouring the agent's project-server approvals), minus every channel
+ * server (by BOT_CMD's channel names, by the names mail/web/telegram, and by what the entry runs: a clone's BOT_NAME is its
+ * agent, so any channel server it loaded would read and move the agent's own inbound messages), plus the job tool server.
+ * A clone is always launched strict, so exactly this set loads. User-scope and local-scope servers and claude.ai connectors do not.
+ */
+export function cloneMcpConfig(o: { botCmd?: string; agentDir?: string; toolServer: JobToolServer; claudeHome?: string }): string {
+  const { servers } = cloneServers(o)
+  servers[JOB_TOOLS_SERVER_NAME] = { command: o.toolServer.command, args: o.toolServer.args }
+  return JSON.stringify({ mcpServers: servers })
+}
+
+/** A tool rule of a channel server (`mcp__web__reply`, `mcp__web`). */
+const isChannelTool = (t: string, channels: Set<string>): boolean => { const m = /^mcp__([^_](?:[^_]|_(?!_))*)(?:__|$)/.exec(t); return !!m && channels.has(m[1]!) }
 
 export const INSTANCE_TOOLS = ['ask', 'propose', 'note', 'link', 'mail', 'done'].map(t => `mcp__${JOB_TOOLS_SERVER_NAME}__${t}`)
 
-/** The Claude Code command line of an instance: the agent's launch flags, the job tool server only, the header, and the fork when asked. */
-export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: string; toolServer: JobToolServer; stopHook?: string; forkSession?: string; model?: string | null; /** The first user message, passed as the launch prompt so the first turn starts by itself (nothing is typed into the pane). */ prompt?: string }): string[] {
+/** The Claude Code command line of an instance: the agent's launch flags, its MCP servers (never its channels) and the job tool server, the header, and the fork when asked. */
+export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: string; toolServer: JobToolServer; stopHook?: string; forkSession?: string; model?: string | null; /** The first user message, passed as the launch prompt so the first turn starts by itself (nothing is typed into the pane). */ prompt?: string; /** The clone's outbox folder: added as a working folder so it can write there. */ outbox?: string; /** The agent's folder (its .mcp.json). */ agentDir?: string; /** Where the user's Claude Code settings live (tests); default ~/.claude. */ claudeHome?: string; /** A file holding the clone's MCP config (cloneMcpConfig), so no server value is in argv; without it the config is inline. */ mcpFile?: string }): string[] {
   const kept = keptLaunch(o.botCmd)
+  let droppedNames: Set<string>
+  try { droppedNames = cloneServers({ ...(o.botCmd ? { botCmd: o.botCmd } : {}), ...(o.agentDir ? { agentDir: o.agentDir } : {}), ...(o.claudeHome ? { claudeHome: o.claudeHome } : {}) }).dropped } catch { droppedNames = new Set([...channelServerNames(o.botCmd), ...ALWAYS_DROPPED]) }
   // A model chosen for it (a tier's) replaces the agent's own.
   let flags = o.model ? kept.flags.filter((f, i, all) => f !== '--model' && all[i - 1] !== '--model') : kept.flags
   // Claude Code takes ONE --settings: a second would replace the agent's own (a kid's locked-down rules, say). So the
@@ -180,8 +304,10 @@ export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: stri
   if (settings) flags = flags.filter((f, i, all) => f !== '--settings' && all[i - 1] !== '--settings')
   return [
     o.bin, ...flags, ...(o.model ? ['--model', o.model] : []),
-    '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: { [JOB_TOOLS_SERVER_NAME]: { command: o.toolServer.command, args: o.toolServer.args } } }),
-    '--allowedTools', INSTANCE_TOOLS.join(','),
+    '--strict-mcp-config', '--mcp-config', o.mcpFile ?? cloneMcpConfig({ ...(o.botCmd ? { botCmd: o.botCmd } : {}), ...(o.agentDir ? { agentDir: o.agentDir } : {}), toolServer: o.toolServer }),
+    // The agent's own allowed tools, minus those of its channel servers, plus the job tools: never fewer than the agent's.
+    '--allowedTools', [...kept.allowedTools.filter(t => !isChannelTool(t, droppedNames)), ...INSTANCE_TOOLS].join(','),
+    ...(o.outbox ? ['--add-dir', o.outbox] : []),
     // The Stop hook that brings each finished turn's plain text into the thread (lib/jobs/clone-reply.ts).
     ...(settings ? ['--settings', settings] : []),
     '--append-system-prompt-file', o.headerFile,
