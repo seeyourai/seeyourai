@@ -142,6 +142,8 @@ android {
 dependencies {
     implementation(project(":composeApp"))
     implementation(libs.androidx.activity.compose)
+    // MainActivity is a FragmentActivity (the fingerprint prompt needs one).
+    implementation(libs.androidx.fragment)
     implementation(libs.compose.runtime)
     implementation(libs.compose.ui)
 }

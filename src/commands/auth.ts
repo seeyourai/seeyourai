@@ -30,6 +30,7 @@ import {
   verifyPassword,
   verifyRecovery,
   withoutPinSessions,
+  keysOfLiveSessions,
   ENROLL_TTL_MS,
   type AccessProfile,
   type PersonRecord,
@@ -363,7 +364,7 @@ export async function authPin(pin: string | null, deps: AuthCliDeps = {}): Promi
   if (problem) return `Not set: ${problem}.\n`
   const pinHash = await hashPassword(pin)
   let before: AuthState | undefined
-  const state = await updateAuth(dir, s => { before = s; return { ...s, pinHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1, ...(s.pinHash ? { sessions: withoutPinSessions(s.sessions) } : {}) } })
+  const state = await updateAuth(dir, s => { before = s; const next: AuthState = { ...s, pinHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1, ...(s.pinHash ? { sessions: withoutPinSessions(s.sessions) } : {}) }; return s.deviceKeys ? { ...next, deviceKeys: keysOfLiveSessions(next) } : next })
   const had = !!before?.pinHash
   return [
     `PIN ${had ? 'changed' : 'set'}.${had ? ' Browsers that signed in with the old PIN were signed out.' : ''}`,

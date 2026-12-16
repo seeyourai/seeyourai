@@ -46,7 +46,7 @@ const BEGIN_PROOF_LEFT_MS = 2 * 60 * 1000
 /** HH:MM on this computer's clock. */
 const hhmm = (t: number): string => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
 import { NO_STORE, no, requireFreshProof, type RouteCtx } from './route-kit.ts'
-import { sessionScope } from '../lib/access/scope-policy.ts'
+import { lastProofAt, sessionScope } from '../lib/access/scope-policy.ts'
 import { getBrand } from '../lib/core/brand.ts'
 
 export const SESSION_COOKIE = 'sya_session'
@@ -168,8 +168,13 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
   const ttlMs = shortSignIn ? SHORT_SESSION_TTL_MS : SESSION_TTL_MS
   // A session made at localhost is short (12 hours) and marked: its cookie reaches every localhost port (lib/access/local-link).
   const sessionTtl = local ? Math.min(LOCAL_SESSION_TTL_MS, ttlMs) : ttlMs
-  const mint = (label: string, method: string, o: Pick<NonNullable<Parameters<typeof createSession>[2]>, 'allowed' | 'also'>) =>
-    createSession(dir, shortSignIn ? `${label} (short sign-in)` : label, { ttlMs: sessionTtl, meta: { method, ...(local ? { local: true as const } : {}) }, ...o })
+  // A sign-in over https is a secure session (Owner things that need https read this). It also keeps the fingerprint
+  // keys of the live Owner session whose cookie came with it: they move to the new session (createSession carryKeysFrom).
+  const secureMeta = secure ? { secure: true as const } : {}
+  const oldCookie = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
+  const carry = async () => (secure && oldCookie ? { carryKeysFrom: { sessionKey: await digest(oldCookie), origin: deps.origin } } : {})
+  const mint = async (label: string, method: string, o: Pick<NonNullable<Parameters<typeof createSession>[2]>, 'allowed' | 'also'>) =>
+    createSession(dir, shortSignIn ? `${label} (short sign-in)` : label, { ttlMs: sessionTtl, meta: { method, ...secureMeta, ...(local ? { local: true as const } : {}) }, ...o, ...(await carry()) })
   const loginCookie = (token: string) => sessionCookie(token, secure, Math.floor(sessionTtl / 1000))
 
   /**
@@ -188,7 +193,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     if (!t || !rec) return no('sign in on this dashboard first, then add the passkey there', 403, { reason: 'no-session', ...have })
     if (sessionScope(rec) !== 'owner') return no('only an Owner device can add a passkey: sign in with the PIN, password or a passkey on this computer', 403, { reason: 'owner-only', ...have })
     // An approved device carries no sign-in of its own, so it is never a fresh proof.
-    const stale = requireFreshProof({ ..._ctx, proofAt: rec.kind === 'device' ? undefined : rec.createdAt }, Date.now() + minLeftMs, 'add a passkey')
+    const stale = requireFreshProof({ ..._ctx, proofAt: lastProofAt(rec) }, Date.now() + minLeftMs, 'add a passkey')
     return stale ?? { key: await digest(t) }
   }
 
@@ -503,7 +508,7 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
     const ttl = local ? Math.min(LOCAL_SESSION_TTL_MS, shortSignIn ? SHORT_SESSION_TTL_MS : PIN_SESSION_TTL_MS) : shortSignIn ? SHORT_SESSION_TTL_MS : PIN_SESSION_TTL_MS
     const device = summarizeUserAgent(req.headers.get('user-agent'))
     const token = await createSession(dir, shortSignIn ? 'PIN (short sign-in)' : `PIN · ${device}`, {
-      ttlMs: ttl, meta: { device, method: 'PIN', ...(local ? { local: true as const } : {}), ...(ip ? { ip } : {}) }, allowed: s => s.pinHash === state.pinHash,
+      ttlMs: ttl, meta: { device, method: 'PIN', ...secureMeta, ...(local ? { local: true as const } : {}), ...(ip ? { ip } : {}) }, allowed: s => s.pinHash === state.pinHash, ...(await carry()),
     })
     if (!token) return json({ error: 'the PIN was just changed, try again' }, 403)
     return json({ ok: true }, 200, { 'set-cookie': sessionCookie(token, secure, Math.floor(ttl / 1000)) })

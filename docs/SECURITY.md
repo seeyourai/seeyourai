@@ -366,6 +366,32 @@ API. Tokens you give an agent are in `~/.seeyourai/bots/*.env`, readable by your
 The harness has no analytics. Operator alerts, if you set up Telegram, go through
 Telegram.
 
+### Fingerprint on the Android app
+
+In the Android app an Owner session on the https address can confirm "it's you" with the phone's fingerprint instead of the
+PIN. Settings, Sign-in & devices, **Use fingerprint on this phone** (asked for under a fresh proof) makes an EC P-256
+signing key in the phone's Keystore: one per computer, never exported, usable only after a strong biometric (no screen-lock
+fallback), turned off by Android when a fingerprint is added or removed. The computer keeps its public key against that one
+session (`deviceKeys` in `auth.json`, at most one per session, gone with the session). To confirm, it sends a one-time
+challenge (32 random bytes, 60 seconds, used once, tied to the session); the app signs
+`seeyourai-device-key-v1|proof|<origin>|<challenge>` and the computer checks the signature. A good one counts as a fresh proof
+for the same five minutes a PIN gives. The app builds the signed text itself from the address it was set up for; a signature for
+another address or purpose does not verify. An approved device has no sign-in of its own, so its fingerprint is its only fresh
+proof, and it cannot add a key without one (it is asked to sign in first, when a way to sign in is open). Enrolling and confirming work only on an https session; an older session on https that was not marked secure is asked to sign in again, which makes one. A wrong fingerprint proof does not count toward the sign-in lockout: the caller is already a signed-in Owner and a signature cannot be guessed. Members never reach it.
+
+The key follows the owner's next sign-in. Signing in again with the PIN, password or a passkey over https, with the old session's
+cookie still valid, moves that session's key to the new session in the same write and ends the old session. This is for an
+Owner session on the same address only: a key never moves from a person's or other session, across addresses, or to a sign-in
+that arrives without the old cookie. A key whose session has ended (sign-out, a PIN change, expiry) is deleted.
+
+The status route (`GET /api/devices/key/status`) says `canEnroll` and, when it is false, a one-line `reason` (not https, an
+plain http, or no way to sign in again from here); Settings shows the reason instead of the button.
+On the phone, a new key is made beside the old one and only replaces it (`auth.commit`) after the computer has accepted it;
+backing out or a refusal (`auth.discard`) leaves the old key alone.
+
+The key's Android attestation chain is sent when the key is made and kept with it. It is not checked yet, so today the computer
+trusts that the key was enrolled under a fresh proof, not that it is held in hardware.
+
 ## Permission prompts
 
 An agent answers Claude Code's permission prompts one of two ways, set per agent and applied when it

@@ -4,10 +4,10 @@
 // a test or a media scene can draw each state; OwnerSignInSheet connects it.
 
 import { useEffect, useState } from 'react'
-import { KeyRoundIcon } from 'lucide-react'
+import { FingerprintIcon, KeyRoundIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { SetPinForm } from './SetPinForm.tsx'
-import { confirmedNote, finishOwnerSignIn, offeredMethods, pageIsLocal, passkeyNeedsSecureAddress, passkeyOffer, secureAddresses, setPinThenSignIn, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
+import { appAuthBridge, confirmedNote, enrollFingerprint, finishOwnerSignIn, fingerprintReady, fingerprintTurnBackOn, proveWithFingerprint, SHEET_FINGERPRINT_NOTES, offeredMethods, pageIsLocal, passkeyNeedsSecureAddress, passkeyOffer, secureAddresses, setPinThenSignIn, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
 import { browserHasPasskeys, signInWithPasskey } from '../passkey-signin.ts'
 import { addPasskeyHere, defaultPasskeyName } from '../passkey-add.ts'
 import { Button } from '@/components/ui/button'
@@ -30,12 +30,15 @@ export interface OwnerSignInViewProps {
   onSetPin?: (pin: string) => void
   /** This page's address, to offer the https one or this computer when a passkey cannot run here. */
   where?: { protocol: string; hostname: string; port: string }
+  /** In the app, with a fingerprint key for this session: "Use fingerprint" leads, the PIN stays below. */
+  fingerprint?: boolean
+  onFingerprint?: () => void
 }
 
 const LABEL: Record<SignInMethod, string> = { passkey: 'Passkey', pin: 'PIN', password: 'Password' }
 
 /** The sheet's content. */
-export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, busy = false, error, onPick, onSubmit, onSetPin, where }: OwnerSignInViewProps) {
+export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, busy = false, error, onPick, onSubmit, onSetPin, where, fingerprint = false, onFingerprint }: OwnerSignInViewProps) {
   const offered = offeredMethods(refusal, { passkeys })
   const chosen = method && offered.includes(method) ? method : offered[0] ?? null
   const [secret, setSecret] = useState('')
@@ -52,6 +55,11 @@ export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, bu
           </ul>
         )
       })()}
+      {fingerprint && (
+        <Button type="button" size="lg" disabled={busy} onClick={() => onFingerprint?.()} data-testid="owner-signin-fingerprint">
+          <FingerprintIcon aria-hidden="true" /> Use fingerprint
+        </Button>
+      )}
       {offered.length > 1 && (
         <div className="flex gap-2" role="group" aria-label="Sign in with">
           {offered.map(m => (
@@ -82,7 +90,7 @@ export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, bu
  * The note after a sign-in in the sheet: "Confirmed: …", and, when there is no passkey yet and this browser can make one,
  * the button that adds one so the next confirm is a single tap. Controlled, for tests and media scenes.
  */
-export function ConfirmedNote({ offer, state = 'idle', onAdd, onClose }: { offer: string | null; state?: 'idle' | 'adding' | 'added' | string; onAdd?: () => void; onClose?: () => void }) {
+export function ConfirmedNote({ offer, state = 'idle', onAdd, onClose, fingerprintOffer = false, fingerprintState = 'idle', onFingerprint }: { offer: string | null; state?: 'idle' | 'adding' | 'added' | string; onAdd?: () => void; onClose?: () => void; fingerprintOffer?: boolean; fingerprintState?: 'idle' | 'adding' | 'added' | string; onFingerprint?: () => void }) {
   return (
     <div role="status" data-testid="owner-confirmed" className="fixed inset-x-4 bottom-4 z-50 m-0 flex flex-col items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-center text-sm">
       <span>{confirmedNote()}</span>
@@ -92,6 +100,14 @@ export function ConfirmedNote({ offer, state = 'idle', onAdd, onClose }: { offer
           <Button type="button" size="sm" variant="ghost" onClick={onClose}>Not now</Button>
         </div>
       )}
+      {fingerprintOffer && fingerprintState !== 'added' && (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button type="button" size="sm" disabled={fingerprintState === 'adding'} onClick={onFingerprint} data-testid="owner-confirmed-fingerprint"><FingerprintIcon aria-hidden="true" /> Turn the fingerprint back on</Button>
+          {!offer && <Button type="button" size="sm" variant="ghost" onClick={onClose}>Not now</Button>}
+        </div>
+      )}
+      {fingerprintState === 'added' && <span data-testid="owner-confirmed-fingerprint-added">Fingerprint is on again.</span>}
+      {fingerprintState !== 'idle' && fingerprintState !== 'adding' && fingerprintState !== 'added' && <span role="alert" className="text-err">{fingerprintState}</span>}
       {state === 'added' && <span data-testid="owner-confirmed-passkey-added">Passkey added. Next time it is one tap.</span>}
       {state !== 'idle' && state !== 'adding' && state !== 'added' && <span role="alert" className="text-err">{state}</span>}
     </div>
@@ -106,10 +122,24 @@ export function OwnerSignInSheet() {
   const [error, setError] = useState<string | null>(null)
   const [confirmed, setConfirmed] = useState(false)
   const [offer, setOffer] = useState<string | null>(null)
+  const [fingerprint, setFingerprint] = useState(false)
   const [adding, setAdding] = useState<string>('idle')
-  useEffect(() => watchOwnerSignIn(r => { setRefusal(r); setMethod(null); setError(null); setBusy(false) }), [])
+  const [restore, setRestore] = useState(false)
+  const [restoring, setRestoring] = useState<string>('idle')
+  useEffect(() => watchOwnerSignIn(r => { setRefusal(r); setMethod(null); setError(null); setBusy(false); setFingerprint(false) }), [])
   // With a passkey offer the note stays until it is answered; without one it goes after a few seconds.
-  const confirm = (o: string | null) => { setOffer(o); setAdding('idle'); setConfirmed(true); if (!o) setTimeout(() => setConfirmed(false), 6000) }
+  const confirm = (o: string | null, again = false) => { setOffer(o); setAdding('idle'); setRestore(again); setRestoring('idle'); setConfirmed(true); if (!o && !again) setTimeout(() => setConfirmed(false), 6000) }
+  // The proof is fresh right after a sign-in, so the key can be added back at once.
+  const turnFingerprintOn = async () => {
+    const bridge = appAuthBridge(window)
+    if (!bridge) return
+    setRestoring('adding')
+    try {
+      await enrollFingerprint(bridge, 'Fingerprint')
+      setRestoring('added')
+      setTimeout(() => setConfirmed(false), 4000)
+    } catch (e) { setRestoring(e instanceof Error ? e.message : String(e)) }
+  }
   const addPasskey = async () => {
     setAdding('adding')
     try {
@@ -120,6 +150,13 @@ export function OwnerSignInSheet() {
       setAdding(e instanceof Error ? e.message : String(e))
     }
   }
+  // In the app, a fingerprint can answer "confirm it's you" when this session has a key and the phone still holds its half.
+  useEffect(() => {
+    if (refusal?.reason !== 'confirm-it-is-you') return
+    let live = true
+    void fingerprintReady(window).then(k => { if (live) setFingerprint(k !== null) })
+    return () => { live = false }
+  }, [refusal])
   const submit = async (m: SignInMethod, secret: string) => {
     setBusy(true); setError(null)
     const ask = refusal
@@ -127,11 +164,25 @@ export function OwnerSignInSheet() {
       if (m === 'passkey') await signInWithPasskey()
       else await signInWith(m, secret)
       finishOwnerSignIn(true)
-      confirm(ask ? passkeyOffer(ask, m, { passkeys: browserHasPasskeys() }, pageIsLocal(window.location.hostname)) : null)
+      const again = await fingerprintTurnBackOn(window)
+      confirm(ask ? passkeyOffer(ask, m, { passkeys: browserHasPasskeys() }, pageIsLocal(window.location.hostname)) : null, again)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
       setBusy(false)
     }
+  }
+  // Any trouble falls back to the PIN below, quietly: the button goes away only when the key itself is gone.
+  const useFingerprint = async () => {
+    const bridge = appAuthBridge(window)
+    if (!bridge) return
+    setBusy(true); setError(null)
+    let code = ''
+    const ok = await proveWithFingerprint(bridge, fetch, c => { code = c })
+    if (ok) { finishOwnerSignIn(true); confirm(null); return }
+    setBusy(false)
+    // The PIN stays below; say in one line why the fingerprint did not do it (a cancel needs no words).
+    if (SHEET_FINGERPRINT_NOTES[code]) setError(SHEET_FINGERPRINT_NOTES[code]!)
+    if (await fingerprintReady(window) === null) setFingerprint(false)
   }
   const setPin = async (pin: string) => {
     setBusy(true); setError(null)
@@ -146,14 +197,14 @@ export function OwnerSignInSheet() {
   }
   return (
     <>
-    {confirmed && <ConfirmedNote offer={offer} state={adding} onAdd={() => { void addPasskey() }} onClose={() => setConfirmed(false)} />}
+    {confirmed && <ConfirmedNote offer={offer} state={adding} onAdd={() => { void addPasskey() }} onClose={() => setConfirmed(false)} fingerprintOffer={restore} fingerprintState={restoring} onFingerprint={() => { void turnFingerprintOn() }} />}
     <Sheet open={refusal !== null} onOpenChange={o => { if (!o) finishOwnerSignIn(false) }}>
       <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-xl" data-testid="owner-signin-sheet">
         <SheetHeader>
           <SheetTitle>{refusal?.reason === 'confirm-it-is-you' ? `Confirm it's you to ${refusal.action}` : `Sign in to ${refusal?.action ?? 'do this'}`}</SheetTitle>
           <SheetDescription>{refusal?.reason === 'confirm-it-is-you' ? 'You are signed in, but this is too important to rest on a browser left open. Sign in again now, and it carries on.' : 'Only the owner can do this. Sign in, and it carries on.'}</SheetDescription>
         </SheetHeader>
-        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} thisMac={pageIsLocal(window.location.hostname)} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} onSetPin={setPin} where={window.location} />}
+        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} thisMac={pageIsLocal(window.location.hostname)} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} onSetPin={setPin} where={window.location} fingerprint={fingerprint} onFingerprint={useFingerprint} />}
       </SheetContent>
     </Sheet>
     </>

@@ -102,6 +102,18 @@ export function isEverydayOwnerRoute(method: string, pathname: string): boolean 
 }
 
 /**
+ * When this session last proved it is the owner: its sign-in time, or a later fingerprint proof (device key). An
+ * approved device (`kind: 'device'`) has no sign-in of its own, so only a fingerprint proof counts for it.
+ * Undefined = never. This is the one place that reads a session's age as proof.
+ */
+export function lastProofAt(rec: { createdAt: number; proofAt?: number; kind?: unknown }): number | undefined {
+  const fromSignIn = rec.kind !== 'device' ? rec.createdAt : undefined
+  const fromKey = typeof rec.proofAt === 'number' ? rec.proofAt : undefined
+  if (fromSignIn === undefined) return fromKey
+  return fromKey === undefined ? fromSignIn : Math.max(fromSignIn, fromKey)
+}
+
+/**
  * A session's level. MIGRATION: a stored session with no scope is a browser that signed in with the
  * PIN, password, a passkey or the recovery code, and those are Owner. An approved device always
  * stored its scope, so one at Full stays Full (it can no longer approve others). An approved device
@@ -152,6 +164,10 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/access\/(?:profile|terminal|remote-signin|https-only|require-signin|pin|logout-all|recovery-code)$/, label: 'access trust settings' },
   { minScope: 'owner', methods: ['GET', 'POST'], match: /^\/api\/people(?:\/per_[a-z2-7]{26}(?:\/remove)?)?$/, label: 'people the owner lets in' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/devices\/(?:approve|deny|revoke|revoke-owners|grant-owner|remove-local-passkey|capability|scope|rename|short-signin\/(?:add|remove|init))$/, label: 'device management' },
+  // The fingerprint key of an Owner session on a phone. Removing one is also the key's own session's (the route checks), so that rule is open to every signed-in level; a member is refused by member-policy.
+  { minScope: 'owner', methods: ['GET'], match: /^\/api\/devices\/key\/status$/, label: 'fingerprint key status' },
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/devices\/key\/(?:enroll\/(?:begin|finish)|proof\/(?:begin|finish))$/, label: 'fingerprint key enrol and proof' },
+  { minScope: 'chat', methods: ['POST'], match: /^\/api\/devices\/key\/remove$/, label: 'remove a fingerprint key' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/brain-changes\/c-[0-9a-f]{8}\/(?:accept|decline|promote)$/, label: 'the agent\'s brain changes' },
   { minScope: 'owner', methods: ['GET'], match: /^\/api\/brain-changes\/held$/, label: 'memory held for the owner' },
   { minScope: 'owner', methods: ['POST'], match: /^\/auth\/register\/(?:begin|finish)$/, label: 'passkey enrolment' },
