@@ -119,7 +119,17 @@ const savedOf = (rows: readonly LearnedRow[]): LearnedRow[] => rows.filter(r => 
 export function fallbackSummary(today: readonly LearnedRow[]): string {
   const saved = savedOf(today)
   if (saved.length === 0) return 'I have not saved anything today.'
-  return `Today I saved ${saved.length} ${saved.length === 1 ? 'thing' : 'things'}: ${saved.slice(0, 3).map(r => noPeriod(r.text)).join('; ')}${saved.length > 3 ? '; and more' : ''}.`
+  const rest = saved.length - 3
+  return `Today I saved ${saved.length} ${saved.length === 1 ? 'thing' : 'things'}: ${saved.slice(0, 3).map(r => summaryItem(r.text)).join('; ')}${rest > 0 ? `; and ${rest} more` : ''}.`
+}
+
+/** One saved line as it reads in the summary: its first line only, cut at a word near 80 characters. */
+export function summaryItem(text: string, max = 80): string {
+  const line = noPeriod(text.trim().split('\n')[0] ?? '')
+  if (line.length <= max) return line
+  const cut = line.slice(0, max)
+  const at = cut.lastIndexOf(' ')
+  return `${(at > max / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.]+$/, '')}…`
 }
 
 export function DigestCard({ agent, digest: sent, learned, review, now, children }: {

@@ -15,7 +15,7 @@ import { saveChange, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
 import { growthFile, type GrowthEntry } from '../src/lib/jobs/teach.ts'
 import { firstLine, learnedRows, reviewRows } from '../src/lib/jobs/learning-review.ts'
 import { writeDigest } from '../src/lib/jobs/learning-digest.ts'
-import { boldParts, DayByDay, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, groupDays, kindLabel, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
+import { boldParts, DayByDay, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, summaryItem, groupDays, kindLabel, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -223,6 +223,23 @@ describe('the digest card', () => {
     expect(out).toMatch(/data-testid="stat-need"[^>]*><div class="[^"]*"[^>]*>0<\/div>/)
     expect(out).not.toMatch(/data-testid="stat-need"[^>]*><div class="[^"]*text-primary/)
     expect(fallbackSummary([])).toBe('I have not saved anything today.')
+  })
+
+  test('the plain summary keeps each line short: first line only, cut at a word, at most 3, then how many more', () => {
+    const long = 'Checked against the source today for the bakery order tool and the delivery calendar, both projects agree on the cutoff'
+    expect(summaryItem('Short line.')).toBe('Short line')
+    expect(summaryItem('First line.\nA second line that should not show')).toBe('First line')
+    const cut = summaryItem(long)
+    expect(cut.length).toBeLessThanOrEqual(81)
+    expect(cut.endsWith('…')).toBe(true)
+    expect(long.startsWith(cut.slice(0, -1))).toBe(true)
+    expect(long[cut.length - 1]).toBe(' ')
+    const rows = Array.from({ length: 5 }, (_, i) => ({ id: `c-${i}`, kind: 'note', text: i === 0 ? long : `Line ${i}.`, from: 'dream-owner', source: '', how: 'accepted', why: '', at: 0, auto: true, flaggable: true }))
+    const s = fallbackSummary(rows as never)
+    expect(s).toContain('Today I saved 5 things: ')
+    expect(s).toContain('; and 2 more.')
+    expect(s).not.toContain('Line 3')
+    expect(s.length).toBeLessThan(200)
     expect(boldParts('a **b** c')).toEqual([{ text: 'a ', bold: false }, { text: 'b', bold: true }, { text: ' c', bold: false }])
   })
 })
