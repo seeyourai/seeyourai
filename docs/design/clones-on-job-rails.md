@@ -47,6 +47,18 @@ changes only the network a sandboxed run gets. It does not give a worker the bra
   `skills/`, `schedules/`, `backlog/` and `.claude/`. They deny reads of `<home>/bots`, `auth`, `mail` and the usual
   secret folders, and deny the tmux server's socket folder (see the tmux socket escape fixed in v2026.12.58). The
   agent's own kept launch flags (`keptLaunch`) still apply, and `instanceEnv` still strips channels and tokens.
+  A clone on this computer has the same permissions as its original: the same MCP servers (each `--mcp-config` and the
+  agent folder's `.mcp.json`, written by `cloneMcpConfig` to a 0600 file), the same allowed tools plus the job tools, and
+  the same note-file folders as the original's web reply tool plus its own outbox. Servers left out: every channel
+  server, because a clone's `BOT_NAME` is its original, so a channel server it loaded would read and move the original's
+  inbound messages. That is decided three ways: by the names BOT_CMD gives as channels (`server:<name>`, in either flag
+  form), by the names `mail`, `web` and `telegram` always, and by what an entry runs (`internal channel <x>` or
+  `channels/<x>/server.ts`), so a renamed entry or a channel switched off in BOT_CMD is still dropped. Servers from
+  `.mcp.json` that the original's Claude Code settings disable, or have not approved (`disabledMcpjsonServers`,
+  `enabledMcpjsonServers`, `enableAllProjectMcpServers`), are left out too, as they would not load for the original.
+  A clone always runs strict (`--strict-mcp-config`), so user-scope and local-scope MCP servers and claude.ai
+  connectors do not load in it: those come from the person's own Claude Code account, not from the agent's launch, and
+  loading them would hand a clone more than its original's launch grants. A clone on a worker still runs the job sandbox with only the job tools.
 - **Tool server.** One server (`job-tools-server.ts`, `tool-bridge.ts`) and one handler for every run: the job
   service's ask, propose, note, link and done. The clone's own copy of this handler goes away (`handleTool` in
   `instances.ts`). For an `interactive` run, `ask` is mailed to the agent as it is now, and can also be answered by
