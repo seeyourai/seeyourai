@@ -43,6 +43,8 @@ on port 4300 on **every network interface**. Who gets in depends on the computer
 | another computer you listed (`seeyourai auth hosts add`), or an enrolled worker (mail only) | mail, its agent list, and what you allowed it | the same |
 | anyone else | the sign-in page, or refused when nothing to sign in with is set up | the same |
 
+A board change is credited to you only when it comes from you: a browser or device you signed in or approved, or this computer where it is yours (Home profile, or sign-in off). A change from a program on this computer in the Locked profile, or from a member, is kept and labelled as theirs.
+
 `/healthz` answers everyone, with only that a dashboard is here and its version. Network
 addresses are a fence, not a lock; [sign-in](#sign-in) is the lock. Traffic is plain HTTP unless
 you set up HTTPS (`seeyourai tls setup`, needs Tailscale). Without Tailscale,
