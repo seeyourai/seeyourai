@@ -38,18 +38,6 @@ export function leadFirst<B extends { lead?: boolean; remote?: unknown }>(bots: 
   return i <= 0 ? [...bots] : [bots[i]!, ...bots.slice(0, i), ...bots.slice(i + 1)]
 }
 
-/** The lead bot taken out of the groups (it is drawn alone above them), and the groups without it. At most one lead: the first found. */
-export function pinLead<G extends { bots: { lead?: boolean; remote?: unknown }[] }>(groups: readonly G[]): { lead: G['bots'][number] | null; groups: G[] } {
-  let lead: G['bots'][number] | null = null
-  const rest = groups.map(g => {
-    const mine = lead ? undefined : g.bots.find(isLead)
-    if (!mine) return g
-    lead = mine
-    return { ...g, bots: g.bots.filter(b => b !== mine) }
-  })
-  return { lead, groups: rest }
-}
-
 /** A bot's one name across the lists: `name` here, `name@host` on another computer. */
 export const listKey = (bot: string, host?: string): string => (host ? `${bot}@${host}` : bot)
 const keyOf = (b: Pick<ListBot, 'bot' | 'remote'>): string => (b.remote ? listKey(b.remote.bot, b.remote.host) : b.bot)
@@ -165,11 +153,11 @@ export const isOpenBot = (b: Pick<ListBot, 'bot' | 'remote'>, route: ListRoute):
   !b.remote && (route.kind === 'bot' || route.kind === 'task') && route.bot === b.bot
 
 /** The ONE list of bots, whichever computer they are on: needs you first, then working, then the rest in Home's order (newest
- *  conversation first); a bot on a computer that is not answering sinks below those that do (order kept); the lead bot first. */
+ *  conversation first); a bot on a computer that is not answering sinks below those that do (order kept). The lead bot is listed like any other (it keeps its star). */
 export function oneList<B extends HomeBot>(groups: readonly HomeGroup<B>[], factsOf: (b: B) => RowFacts): B[] {
   const ordered = listOrder(groups.flatMap(g => g.bots).sort(byConversation), factsOf)
   const away = (b: B): boolean => !!b.remote && !b.remote.reachable
-  return leadFirst([...ordered.filter(b => !away(b)), ...ordered.filter(away)])
+  return [...ordered.filter(b => !away(b)), ...ordered.filter(away)]
 }
 
 /** The small muted tag after a name: the computer a bot is on, and "offline" when it is not answering. Nothing for this computer's own bots. */
@@ -191,7 +179,7 @@ export const IDLE_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
  * Is this agent sleeping, for the list? It is stopped (or already put to sleep), or nobody has written to it for 7 days
- * (or ever); AND it does not need you, has no unread messages, is not working now, and is not the pinned lead.
+ * (or ever); AND it does not need you, has no unread messages, is not working now, and is not the lead.
  * Only talk counts: its web chat, or a newest message that came by web or Telegram. Mail between agents and
  * schedules do not keep it awake. Pure, so Home can reuse it.
  */
@@ -213,7 +201,7 @@ export function lastTalkTs(b: Pick<ListBot, 'lastChat' | 'lastActivity'>): numbe
 /**
  * The list split: the agents awake, the ones sleeping, and the ones stopped. `sleeping` is idle (running, but nobody has
  * talked to it for 7 days) or put to sleep. `stopped` is not running: stopped, or on a computer that is offline. An unread
- * message does not keep a stopped agent in the main list (its badge shows in the Stopped section); the pinned lead, the
+ * message does not keep a stopped agent in the main list (its badge shows in the Stopped section); the lead, the
  * agent open on screen, one that needs you and one with a running clone (`hasClones`) do stay awake. Order kept.
  */
 export function splitSleeping<B extends ListBot>(bots: readonly B[], factsOf: (b: B) => RowFacts, unreadOf: (b: B) => number, now: number, isOpen: (b: B) => boolean = () => false, hasClones: (b: B) => boolean = () => false): { awake: B[]; sleeping: B[]; stopped: B[] } {

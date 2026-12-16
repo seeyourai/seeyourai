@@ -13,7 +13,7 @@ import { webRoute } from '../src/commands/web-routes.ts'
 import { botLeadRoutes } from '../src/commands/bot-lead.ts'
 import { leadBot, leadNamed, LEAD_KEY, setLeadBot } from '../src/lib/bot/lead-bot.ts'
 import { initialsOf, initialsOfName } from '../src/lib/bot/picture.ts'
-import { isLead, leadFirst, pinLead } from '../src/ui/bot-list.ts'
+import { isLead, leadFirst } from '../src/ui/bot-list.ts'
 import { decidePicture } from '../src/ui/bot-picture.ts'
 import { registerNames } from '../src/ui/bot-names.ts'
 import { mkdtempSync } from './tmp'
@@ -150,16 +150,8 @@ describe('on the page', () => {
     expect(leadFirst([b('helperbot'), b('tripbot'), b('gardenbot', true)]).map(x => x.bot)).toEqual(['gardenbot', 'helperbot', 'tripbot'])
     expect(leadFirst([b('helperbot'), b('tripbot')]).map(x => x.bot)).toEqual(['helperbot', 'tripbot'])
   })
-  test('pinning takes it out of the groups (alone), leaving the others as they were', () => {
-    const groups = [{ host: 'demo-host', bots: [b('gardenbot', true), b('helperbot')] }, { host: 'other-host', bots: [b('tripbot')] }]
-    const p = pinLead(groups)
-    expect(p.lead?.bot).toBe('gardenbot')
-    expect(p.groups.map(g => g.bots.map(x => x.bot))).toEqual([['helperbot'], ['tripbot']])
-    expect(pinLead([{ bots: [b('helperbot')] }]).lead).toBeNull()
-  })
   test('a bot on another computer is never the lead, even if its host flags one', () => {
     expect(isLead(b('gardenbot@demo-host', true, { host: 'demo-host' }))).toBe(false)
-    expect(pinLead([{ bots: [b('gardenbot@demo-host', true, { host: 'demo-host' })] }]).lead).toBeNull()
   })
 
   test('letters come from the display name: two words are their initials, one word its first two letters, none the ID', () => {

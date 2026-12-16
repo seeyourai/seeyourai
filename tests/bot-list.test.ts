@@ -128,7 +128,7 @@ describe('the order', () => {
     expect(listOrder(['a', 'b', 'c', 'd', 'e', 'g'], k => f[k]!)).toEqual(['c', 'g', 'b', 'e', 'a', 'd'])
   })
 
-  test('one list across computers: same order for all, an offline computer sinks, the lead first, a tag only for bots elsewhere', () => {
+  test('one list across computers: same order for all, an offline computer sinks, the lead in its place, a tag only for bots elsewhere', () => {
     const away = (name: string, host: string, reachable: boolean, o: Partial<ListBot> = {}) =>
       bot(`${name}@${host}`, { remote: { host, bot: name, reachable, seenAt: iso(5) }, ...o })
     const chat = (min: number) => ({ lastChat: { direction: 'out' as const, text: 'x', ts: iso(min) } })
@@ -138,10 +138,10 @@ describe('the order', () => {
     ]
     const groups = homeGroups({ bots: list }, [{ name: 'demo-host', self: true }])
     const names = (f: (b: ListBot) => RowFacts) => oneList(groups, f).map(b => b.bot)
-    // The lead first; then newest conversation across computers; the computer not answering last.
-    expect(names(() => facts())).toEqual(['gardenbot', 'codebot@demo-mac', 'buildbot@demo-linux', 'helperbot', 'oldbot@demo-linux'])
+    // The lead is listed like any other (newest conversation across computers); the computer not answering last.
+    expect(names(() => facts())).toEqual(['codebot@demo-mac', 'gardenbot', 'buildbot@demo-linux', 'helperbot', 'oldbot@demo-linux'])
     // Needs you outranks the computer it is on.
-    expect(oneList(groups, b => facts({ needsYou: b.bot === 'buildbot@demo-linux' })).map(b => b.bot)[1]).toBe('buildbot@demo-linux')
+    expect(oneList(groups, b => facts({ needsYou: b.bot === 'buildbot@demo-linux' })).map(b => b.bot)[0]).toBe('buildbot@demo-linux')
     expect(hostTag(list[0]!)).toBeNull()
     expect(hostTag(list[2]!)).toBe('demo-mac')
     expect(hostTag(list[4]!)).toBe('demo-linux (offline)')

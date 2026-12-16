@@ -1,5 +1,5 @@
 // Bot groups (lib/bot/bot-groups.ts): the file, the route and its access rule, the edits, and the list drawn
-// with groups, the lead pinned above them and the bots in none under "Other bots".
+// with groups, the lead listed like any other agent, and the bots in none under "Other bots".
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -113,7 +113,7 @@ describe('the list drawn', () => {
     { bot: 'gardenbot', running: true, channels: [], lead: true, lastChat: line('Peas are in.', 4) },
     { bot: 'kitebot', running: true, channels: [], lastChat: line('Wind is up.', 5) },
   ]
-  test('lead pinned alone above the groups; grouped bots under their group; the rest under Other bots; a collapsed group hides its bots', async () => {
+  test('the lead sits in the list like any other agent (not pinned); grouped bots under their group; the rest under Other bots; a collapsed group hides its bots', async () => {
     const { pollStore } = (await ui('shared-poll.ts')) as { pollStore: { prime(k: string, d: unknown): void } }
     const { AppLayout } = (await ui('components/AppLayout.tsx')) as { AppLayout: (p: Record<string, unknown>) => null }
     const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Record<string, unknown> }
@@ -131,10 +131,11 @@ describe('the list drawn', () => {
       if (had) Object.defineProperty(globalThis, 'location', had); else delete (globalThis as { location?: unknown }).location
       pollStore.prime('bot-groups', { groups: [] })
     }
-    const body = html.slice(html.indexOf('data-testid="sidebar-lead"'))
-    // Lead first and alone, then Home (helperbot), Projects (collapsed: tripbot hidden), Other bots (kitebot).
-    expect([...body.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1])).toEqual(['gardenbot', 'helperbot', 'kitebot'])
-    expect(html).toContain('data-testid="sidebar-lead-divider"')
+    // No pinned slot. The lead is in Home with helperbot (it keeps its star); Projects is collapsed (tripbot hidden); kitebot is under Other agents.
+    expect(html).not.toContain('data-testid="sidebar-lead"')
+    expect(html).not.toContain('data-testid="sidebar-lead-divider"')
+    expect([...html.matchAll(/data-testid="sidebar-bot" data-bot="([^"]+)"/g)].map(m => m[1])).toEqual(['helperbot', 'gardenbot', 'kitebot'])
+    expect(html).toContain('data-testid="lead-star"')
     expect([...html.matchAll(/data-testid="group-name">([^<]+)</g)].map(m => m[1])).toEqual(['Home', 'Projects'])
     expect(html).toContain('Other agents')
     // Every row has the ⋯ that opens its menu (Move to group is in it, bot-menu.test.ts).
