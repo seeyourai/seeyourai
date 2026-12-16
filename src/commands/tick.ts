@@ -44,6 +44,8 @@ import { topLevel } from '../lib/system/git.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
 import { DREAMING_NAME, DREAMING_PROMPT } from '../lib/bot/built-in-dreaming.ts'
 import { dreamingCheck, dreamingPlan, noteDreamingPass, noteDreamingSince } from './built-in-dreaming.ts'
+import { nextDreamState } from '../lib/bot/dream-log.ts'
+import { appendDreamLog, readDreamState, writeDreamState } from '../lib/bot/dream-log-file.ts'
 import { buildSchedulePrompt } from './run-schedule.ts'
 
 /** How late a one-time schedule may still fire (e.g. after sleep) before being marked missed. */
@@ -458,6 +460,10 @@ async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: Bo
   try {
     await run(ctx, DREAMING_NAME, deps.log, { prompt })
     noteDreamingPass(ctx.seeyouraiHome, ctx.botName, now.getTime())
+    // The dream log: readUpTo is when this dream began (now), so what arrives while it runs is tomorrow's reading.
+    const state = nextDreamState(readDreamState(ctx.seeyouraiHome, ctx.botName), { startedAt: now.getTime(), outcome: 'ok' })
+    writeDreamState(ctx.seeyouraiHome, ctx.botName, state)
+    appendDreamLog(ctx.seeyouraiHome, ctx.botName, { startedAt: state.lastDream.startedAt, outcome: 'ok' })
   } catch (e) {
     await deps.log(`schedule ${DREAMING_NAME} FAILED: ${e instanceof Error ? e.message : String(e)}`)
   }

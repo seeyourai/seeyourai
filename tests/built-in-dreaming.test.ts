@@ -14,6 +14,7 @@ import { tickOne } from '../src/commands/tick.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { cronMatches } from '../src/lib/bot/cron.ts'
 import { DREAMING_NAME, DREAMING_PROMPT, dreamingNeeded, DREAMING_SKIP_WORDS, isDreamingCommit, dreamingSlots, dreamingState, ownDreamingSchedule } from '../src/lib/bot/built-in-dreaming.ts'
+import { readDreamState } from '../src/lib/bot/dream-log-file.ts'
 import { readChecks } from '../src/lib/bot/schedule-check.ts'
 import { memoryInboxDir } from '../src/lib/bot/memory-inbox.ts'
 import { tickStamp } from '../src/lib/bot/schedule-file.ts'
@@ -155,6 +156,24 @@ describe('the tick', () => {
     const { home } = setup({ schedules: { 'nightly-brain': '---\ncron: "0 3 * * *"\n---\nRun memory consolidation in nightly mode.\n' } })
     const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
     expect((await tickAt(home, at(cron))).fired).toEqual([])
+  })
+
+  test('writes the dream log when it hands the pass over: readUpTo is the start of the dream', async () => {
+    const { home } = setup()
+    const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
+    const when = at(cron)
+    expect(readDreamState(home, 'helperbot')).toBeNull()
+    await tickAt(home, when)
+    const st = readDreamState(home, 'helperbot')!
+    expect(st.readUpTo).toBe(when.toISOString())
+    expect(st.lastDream).toEqual({ startedAt: when.toISOString(), outcome: 'ok' })
+  })
+
+  test('a failed delivery leaves no dream record, so the next night reads from the old marker', async () => {
+    const { home } = setup()
+    const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
+    await tickAt(home, at(cron), { fail: true })
+    expect(readDreamState(home, 'helperbot')).toBeNull()
   })
 
   test('a delivery that throws is logged, not fatal', async () => {
