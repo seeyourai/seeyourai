@@ -105,7 +105,7 @@ export function queueReply(outbox: string, args: Record<string, unknown>, now = 
 /** Someone in a channel's member list: the key is the identity, the name only a label. */
 export interface Person { pubkey: string; name?: string }
 /** An earlier message of the thread, sent as context. */
-export interface Earlier { id: string; pubkey: string; name?: string; you?: true; created_at: number; text: string }
+export interface Earlier { id: string; pubkey: string; name?: string; you?: true; /** Posted by the owner's account for another agent: not the owner's word. */ relayed?: true; created_at: number; text: string }
 
 /**
  * What one inbox file holds. Everything after `ts` is optional: files written before the plugin
@@ -196,9 +196,9 @@ export function contextBlock(m: Inbound, nonce: string): string {
   L.push(`channel: ${label(m.channel, 200)}${m.channel_name ? ` (${label(m.channel_name)})` : ''}; place ${label(m.place || 'unknown', 20)}; visibility ${label(m.visibility || 'unknown', 20)}; members ${count}`)
   const sender = keyOf(m.pubkey)
   // Only the owner's name is shown: a name anyone else chose never reaches the agent.
-  const ownerKey = m.owner ? sender : ''
+  const ownerKey = isOwners(m) ? sender : ''
   if (m.member_list?.length) L.push(`members: ${m.member_list.filter(p => keyOf(p?.pubkey)).slice(0, MAX_MEMBERS).map(p => `${p.name && ownerKey && p.pubkey === ownerKey ? label(p.name) + ' ' : ''}${p.pubkey}`).join('; ')}`)
-  if (sender) L.push(`sender: ${sender}${m.name && m.owner ? ` (${label(m.name)})` : ''}`)
+  if (sender) L.push(`sender: ${sender}${m.name && isOwners(m) ? ` (${label(m.name)})` : ''}`)
   const rel = keyOf(m.relayed_from)
   if (rel) L.push(`relayed for agent: ${rel}; this is that agent's text, posted by the owner's account, so it is not the owner's own word`)
   if (m.history_status === 'unread') L.push('earlier messages of this thread could not be read')
@@ -209,7 +209,7 @@ export function contextBlock(m: Inbound, nonce: string): string {
     for (const e of shown) {
       const at = Number.isFinite(e.created_at) ? Math.trunc(e.created_at) : 'unknown'
       const key = keyOf(e.pubkey)
-      const theirs = e.you !== true && !(ownerKey && key === ownerKey)
+      const theirs = e.you !== true && (e.relayed === true || !(ownerKey && key === ownerKey))
       if (theirs) { L.push(`- id ${label(e.id, 200)}; pubkey ${key || 'unknown'}; at ${at}: ${NOT_SHOWN}`); continue }
       const text = String(e.text ?? '')
       const cut = text.length > MAX_HISTORY_TEXT
@@ -240,9 +240,9 @@ export function envelope(m: Inbound, nonce: string = newNonce()): { content: str
       message_id: attr(m.message_id),
       ...(ctx ? { place: attr(m.place || 'unknown', 20), visibility: attr(m.visibility || 'unknown', 20), members: typeof m.members === 'number' ? String(m.members) : 'unknown' } : {}),
       ...(keyOf(m.pubkey) ? { pubkey: m.pubkey! } : {}),
-      ...(ctx && m.name && m.owner ? { name: attr(m.name, 80) } : {}),
+      ...(ctx && m.name && isOwners(m) ? { name: attr(m.name, 80) } : {}),
       from: attr(m.from),
-      owner: m.owner ? 'true' : 'false',
+      owner: isOwners(m) ? 'true' : 'false',
       ...(keyOf(m.relayed_from) ? { relayed_from: m.relayed_from! } : {}),
       ts: attr(m.ts),
     },
@@ -260,10 +260,14 @@ export function fallbackMessage(m: Inbound, nonce: string = newNonce()): string 
     ['from', m.from], ['community', m.community], ['place', m.place || 'unknown'], ['channel', m.channel], ['thread', m.thread],
     ['message_id', m.message_id], ['pubkey', keyOf(m.pubkey)], ['relayed_from', keyOf(m.relayed_from)],
   ].filter(([, x]) => x).map(([k, x]) => `${k}=${v(x, 200)}`)
-  const line = `[via Buzz, ${kv.join(', ')}, ${m.owner ? 'owner' : 'member'}]`
+  const line = `[via Buzz, ${kv.join(', ')}, ${isOwners(m) ? 'owner' : 'member'}]`
   const block = contextBlock(m, nonce)
   return `${line}\n${block ? block + '\n' : ''}${m.text}`
 }
+
+/** The owner's own word: owner=true and not another agent's text relayed through the owner's account. Any
+ * non-blank relayed_from counts as a relay, valid key or not: a claim we cannot read fails closed. */
+const isOwners = (m: Inbound): boolean => m.owner === true && !(typeof m.relayed_from === 'string' && m.relayed_from.trim())
 
 /**
  * Whether a message may reach the agent. Only the owner's own messages do: a community member, a message
@@ -271,7 +275,7 @@ export function fallbackMessage(m: Inbound, nonce: string = newNonce()): string 
  * a later per-community switch would plug in.
  */
 export function deliverable(m: Inbound): boolean {
-  return m.owner === true
+  return isOwners(m)
 }
 
 /** An inbox file's contents made safe to use: right types, bounded lists. Null when it is not a message. */
@@ -286,6 +290,8 @@ export function cleanInbound(o: unknown): Inbound | null {
   if (r.thread) out.thread = s(r.thread, 200)
   for (const k of ['community', 'community_name', 'channel_name', 'place', 'visibility', 'name'] as const) if (typeof r[k] === 'string' && r[k]) out[k] = s(r[k], 200)
   for (const k of ['pubkey', 'relayed_from'] as const) if (keyOf(r[k])) out[k] = r[k] as string
+  // A relayed-from claim that is not a valid key is still a relay claim: never the owner's own word.
+  if (typeof r.relayed_from === 'string' && r.relayed_from.trim() && !out.relayed_from) out.owner = false
   if (typeof r.members === 'number' && Number.isInteger(r.members) && r.members >= 0) out.members = r.members
   else if (r.members === 'unknown') out.members = 'unknown'
   if (Array.isArray(r.member_list) && r.member_list.length <= MAX_MEMBERS) {
@@ -295,7 +301,7 @@ export function cleanInbound(o: unknown): Inbound | null {
   if (Array.isArray(r.history)) {
     out.history = r.history.slice(-MAX_HISTORY).filter(e => e && typeof e === 'object').map(e => {
       const x = e as Record<string, unknown>
-      return { id: s(x.id, 200), pubkey: s(x.pubkey, 64), ...(x.you === true ? { you: true as const } : {}), ...(typeof x.name === 'string' && x.name ? { name: s(x.name, 200) } : {}), created_at: Number(x.created_at), text: s(x.text, MAX_HISTORY_TEXT + 1) }
+      return { id: s(x.id, 200), pubkey: s(x.pubkey, 64), ...(x.you === true ? { you: true as const } : {}), ...(x.relayed === true ? { relayed: true as const } : {}), ...(typeof x.name === 'string' && x.name ? { name: s(x.name, 200) } : {}), created_at: Number(x.created_at), text: s(x.text, MAX_HISTORY_TEXT + 1) }
     })
     if (typeof r.history_total === 'number') out.history_total = r.history_total
   }
