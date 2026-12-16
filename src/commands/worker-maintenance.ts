@@ -227,7 +227,9 @@ export async function runWorkerMaintenance(o: {
         ? { ok: true, result: { oldVersion: task.oldVersion, newVersion, updated: task.oldVersion !== newVersion } }
         : { ok: false, error: 'command_failed' }
     }
-  } catch {
+  } catch (e) {
+    // Why, in maintenance.log: the card only says the worker could not confirm the command.
+    if (failure === 'authorization_failed') log(`id=${task.claim.id} authorization failed: ${(e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').slice(0, 200)}`)
     result = { ok: false, error: failure }
   }
   try { await finish(result) } finally { release?.() }
