@@ -9,6 +9,7 @@ import { resolveBotContext } from '../src/lib/bot/config.ts'
 import { billingSettingsFile, syncBillingFiles } from '../src/lib/bot/billing.ts'
 import { agentSettingsFile, memoryInboxDir, syncMemoryInbox } from '../src/lib/bot/memory-inbox.ts'
 import { mkdtempSync } from './tmp'
+const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (lib/bot/no-terminal-question.ts), tested in no-terminal-question.test.ts
 
 const BOT = 'helperbot'
 let home: string
@@ -37,7 +38,7 @@ describe('the inbox settings', () => {
   test('an agent on its plan launches with the generated settings, and the launch makes the folder and file', async () => {
     declare("BOT_CMD='claude --permission-mode auto'")
     const ctx = await resolve()
-    expect(ctx.botCmd).toBe(`claude --permission-mode auto --settings '${agentSettingsFile(home, BOT)}'`)
+    expect(noAsk(ctx.botCmd)).toBe(`claude --permission-mode auto --settings '${agentSettingsFile(home, BOT)}'`)
     expect(existsSync(memoryInboxDir(home, BOT))).toBe(false)
     syncMemoryInbox(ctx.raw, ctx.botCmd, home, BOT)
     const s = JSON.parse(readFileSync(agentSettingsFile(home, BOT), 'utf8'))
@@ -67,14 +68,14 @@ describe('the inbox settings', () => {
   test('an agent with its own --settings keeps it: nothing added, no folder', async () => {
     declare("BOT_CMD='claude --settings /demo/own.json'")
     const ctx = await resolve()
-    expect(ctx.botCmd).toBe('claude --settings /demo/own.json')
+    expect(noAsk(ctx.botCmd)).toBe('claude --settings /demo/own.json')
     syncMemoryInbox(ctx.raw, ctx.botCmd, home, BOT)
     expect(existsSync(memoryInboxDir(home, BOT))).toBe(false)
   })
 
   test('a locked-down agent and a local-model agent are left alone', async () => {
     declare("BOT_CMD='claude --restricted'")
-    expect((await resolve()).botCmd).toBe('claude --restricted')
+    expect(noAsk((await resolve()).botCmd)).toBe('claude --restricted')
     declare("BOT_CMD='claude'", 'BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=qwen3:8b')
     expect((await resolve()).botCmd).not.toContain(agentSettingsFile(home, BOT))
   })

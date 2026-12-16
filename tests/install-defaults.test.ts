@@ -12,6 +12,7 @@ import { webRoute } from '../src/commands/web-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { classifyRoute } from '../src/lib/access/scope-policy.ts'
 import { mkdtemp } from './tmp.ts'
+const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (lib/bot/no-terminal-question.ts), tested in no-terminal-question.test.ts
 /** The launch command without the per-agent auto-memory settings flag seeyourai adds (memory-inbox.ts). */
 const noInbox = (cmd: string): string => cmd.replace(/ --settings '[^']*claude-settings\.json'/, '')
 
@@ -71,16 +72,16 @@ test('a launch picks up the install default, and an agent\'s own value is not re
   const env = (name: string, cmd: string) => { const p = join(h, 'bots', `${name}.env`); writeFileSync(p, `BOT_DIR=${join(h, 'agents', name)}\nGIT_SYNC=off\nBOT_CMD='${cmd}'\n`); return p }
   const ctxOf = (name: string, p: string) => resolveBotContext({ selfHarnessDir: '/opt/harness', botEnvPath: p, botNameOverride: name, env: { PATH: process.env.PATH!, HOME: h, SEEYOURAI_HOME: h } })
   const plain = env('helperbot', 'claude'), mine = env('demo-agent', 'claude --model sonnet --effort high')
-  expect(noInbox((await ctxOf('helperbot', plain)).botCmd)).toBe('claude')
+  expect(noInbox(noAsk((await ctxOf('helperbot', plain)).botCmd))).toBe('claude')
   await writeDefaults(h, { model: 'opus', effort: 'medium', permissionMode: 'auto' })
   expect(readFileSync(join(h, 'config'), 'utf8')).toContain('DEFAULT_MODEL=opus')
-  expect(noInbox((await ctxOf('helperbot', plain)).botCmd)).toBe('claude --permission-mode auto --effort medium --model opus')
-  expect(noInbox((await ctxOf('demo-agent', mine)).botCmd)).toBe('claude --permission-mode auto --model sonnet --effort high')
+  expect(noInbox(noAsk((await ctxOf('helperbot', plain)).botCmd))).toBe('claude --permission-mode auto --effort medium --model opus')
+  expect(noInbox(noAsk((await ctxOf('demo-agent', mine)).botCmd))).toBe('claude --permission-mode auto --model sonnet --effort high')
   // its .env still says what it said: nothing was migrated
   expect(readFileSync(plain, 'utf8')).toContain("BOT_CMD='claude'")
   expect(readFileSync(mine, 'utf8')).toContain("BOT_CMD='claude --model sonnet --effort high'")
   await writeDefaults(h, { model: null, effort: null, permissionMode: null })
-  expect(noInbox((await ctxOf('helperbot', plain)).botCmd)).toBe('claude')
+  expect(noInbox(noAsk((await ctxOf('helperbot', plain)).botCmd))).toBe('claude')
   expect(readDefaults(h)).toEqual(NO_DEFAULTS)
 })
 

@@ -26,7 +26,7 @@ describe('a web message to a provider bot', () => {
   test('is typed into its session in the channel envelope, and not sent as a notification', async () => {
     await up()
     const started = JSON.parse(read(f('started.json')))
-    expect(started.argv).toEqual(['--permission-mode', 'default'])
+    expect(started.argv).toEqual(['--permission-mode', 'default', '--disallowedTools', 'AskUserQuestion'])
     expect(started.env).toMatchObject({ ANTHROPIC_BASE_URL: `http://127.0.0.1:${healthz.port}`, ANTHROPIC_API_KEY: '', ANTHROPIC_MODEL: 'tiny', CLAUDE_CONFIG_DIR: `${home}/providers/pip/claude` })
     expect(JSON.stringify(started.env)).not.toContain('operator')
     expect(JSON.parse(read(`${home}/providers/pip/claude/.claude.json`)).hasCompletedOnboarding).toBe(true)
@@ -61,7 +61,7 @@ describe('a web message to a provider bot', () => {
     await until(() => read(f('mcp.err')).includes('up as "pip"'), 'the bot and its web server to start', 25000)
     const started = JSON.parse(read(f('started.json')))
     const photos = `Read(/${home}/channels/pip/web/attachments/**)`
-    expect(started.argv).toEqual(['--no-chrome', '--strict-mcp-config', '--mcp-config', '.mcp.json', ...(replies === 'tool' ? ['--allowedTools', 'mcp__web__reply,mcp__web__react', photos] : ['--disallowedTools', 'mcp__web__reply,mcp__web__react', '--allowedTools', photos]), '--permission-mode', 'default'])
+    expect(started.argv).toEqual(['--no-chrome', '--strict-mcp-config', '--mcp-config', '.mcp.json', ...(replies === 'tool' ? ['--allowedTools', 'mcp__web__reply,mcp__web__react', photos] : ['--disallowedTools', 'mcp__web__reply,mcp__web__react', '--allowedTools', photos]), '--permission-mode', 'default', '--disallowedTools', 'AskUserQuestion'])
     expect(started.env).toMatchObject({ PWD: expect.stringContaining('/made'), ANTHROPIC_BASE_URL: url, ANTHROPIC_MODEL: 'tiny:1b', CLAUDE_CODE_MAX_CONTEXT_TOKENS: '40960', BOT_PROVIDER_REPLY_FALLBACK: replies === 'tool' ? '0' : '1' })
     say('hello', 'm1')
     await until(() => submitted().length === 1, 'the message')

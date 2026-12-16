@@ -23,6 +23,7 @@ import { applyProviderEnv, dropLeakedProviderEnv, providerBotCmd, resolveProvide
 import { HARNESS_KEY, harnessOf, launchCmdOf, type HarnessKind } from '../harness/harness.ts'
 import { applyAgyEnv } from '../harness/antigravity.ts'
 import { applyCodexEnv } from '../harness/codex.ts'
+import { noTerminalQuestionLaunchCmd } from './no-terminal-question.ts'
 import { contextWindowLaunchCmd } from './context-window.ts'
 import { installDefaultsLaunchCmd, readInstallDefaults } from './install-defaults.ts'
 import { loadGlobalConfig } from '../channels/operator.ts'
@@ -185,6 +186,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   else if (harness === 'claude-code') botCmd = memoryInboxLaunchCmd(billingLaunchCmd(botCmd, raw, seeyouraiHome, botName), raw, seeyouraiHome, botName)
   // The context window (lib/bot/context-window.ts): Claude Code only; another tool or a model provider ignores it.
   if (harness === 'claude-code' && !provider) botCmd = contextWindowLaunchCmd(botCmd, raw)
+  // Questions go through the chat, never Claude Code's terminal question (lib/bot/no-terminal-question.ts).
+  if (harness === 'claude-code') botCmd = noTerminalQuestionLaunchCmd(botCmd)
 
   const schedulesDir = join(botDir, 'schedules')
   const memoryDir = join(botDir, 'memory')
