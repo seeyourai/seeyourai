@@ -28,11 +28,13 @@ const hexOfId = (id) => /^(?:agent|bot)_([0-9a-f]+)$/.exec(id || "")?.[1];
 const SYNC_MS = 2 * 60_000;
 /** After a sync that failed (e.g. "Connect to a community first"): tried again after these, then every RETRY_EVERY_MS. */
 export const RETRY_STEPS_MS = [5_000, 15_000, 60_000];
-export const RETRY_EVERY_MS = 5 * 60_000;
+export const RETRY_EVERY_MS = 30_000;
+/** While a sync keeps failing, a change in the agents (a community joined) retries at once, but not more often than this. */
+export const KICK_MIN_MS = 3_000;
 
 /**
  * Runs `run` (a sync that answers true when it worked) now and keeps it going: after a success again
- * in `okMs`; after a failure on a short backoff (5 s, 15 s, 60 s, then every 5 min). `kick()` runs it
+ * in `okMs`; after a failure on a short backoff (5 s, 15 s, 60 s, then every 30 s). `kick()` runs it
  * at once and starts the backoff over (a community connected). `later(fn, ms)` returns a handle and
  * `clear(handle)` cancels it, so a test uses a fake clock.
  *
@@ -412,9 +414,13 @@ export function apply(ctx) {
   const syncer = createSyncRetry(sync, { alive: () => active });
   ctx.effect(() => () => syncer.stop());
   let wasReady = false;
+  let lastKick = 0;
   ctx.effect(() => ctx.agents.subscribe(() => {
     const ready = ctx.agents.snapshot().status === "ready";
-    if (ready && !wasReady) void syncer.kick();
+    // Buzz tells us of every change in its agents; a join is one. While a sync is failing (no
+    // community yet) a change retries at once, so the agent appears as soon as a community is joined.
+    const t = Date.now();
+    if ((ready && !wasReady) || (ready && syncer.failures() > 0 && t - lastKick >= KICK_MIN_MS)) { lastKick = t; void syncer.kick(); }
     wasReady = ready;
   }));
   void syncer.start();

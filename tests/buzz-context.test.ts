@@ -330,7 +330,7 @@ describe('the sync retry (a fake clock)', () => {
     }
   }
 
-  test('a failing sync is tried again after 5 s, 15 s, 60 s, then every 5 min', async () => {
+  test('a failing sync is tried again after 5 s, 15 s, 60 s, then every 30 s', async () => {
     const clock = fakeClock()
     let calls = 0
     const r = createSyncRetry(async () => { calls++; return false }, clock)
@@ -342,9 +342,9 @@ describe('the sync retry (a fake clock)', () => {
     await clock.advance(1); expect(calls).toBe(3)
     await clock.advance(59_999); expect(calls).toBe(3)
     await clock.advance(1); expect(calls).toBe(4)
-    await clock.advance(299_999); expect(calls).toBe(4)
+    await clock.advance(29_999); expect(calls).toBe(4)
     await clock.advance(1); expect(calls).toBe(5)
-    await clock.advance(300_000); expect(calls).toBe(6)
+    await clock.advance(30_000); expect(calls).toBe(6)
     r.stop()
   })
 
