@@ -22,6 +22,11 @@ The tests never touch your own setup. `preload.ts` (loaded by `bunfig.toml`) rem
 test works in its own temp folder, and tests that need tmux start their own server
 (`tmux-sandbox.ts`).
 
+A test that needs a tmux server, `ps` or `lsof`, a listening port or a nested `sandbox-exec`
+says so with `needs(...)` from `helpers/capabilities.ts`. Where one is missing (a job's
+sandbox) the test is skipped with "[skipped here: needs ...]" in its name, so a skip is never
+mistaken for a regression. On a normal computer nothing is skipped.
+
 - `fixtures/`: stand-ins used by the tests (a fake `claude`, a fake Ollama, a live daemon
   with a PIN, sample audio).
 

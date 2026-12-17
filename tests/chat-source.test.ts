@@ -3,6 +3,7 @@
 // server-derived sender attributes.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -125,7 +126,7 @@ describe('what the agent gets', () => {
   })
 })
 
-describe('another host\'s chat (proxy)', () => {
+needs('listen').describe('another host\'s chat (proxy)', () => {
   const run = async (path: string, body: unknown, check: (r: Response, seen: { url: string; body: unknown }[]) => Promise<void>) => {
     const seen: { url: string; body: unknown }[] = []
     const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(req) { seen.push({ url: new URL(req.url).pathname, body: JSON.parse(await req.text()) }); return Response.json({ ok: true, id: 'a1', thread: 'x' }) } })

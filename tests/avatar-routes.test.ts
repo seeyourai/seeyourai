@@ -3,6 +3,7 @@
 // example bots in a throwaway home.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -71,7 +72,7 @@ const holds = (path: string, b: Uint8Array) => Buffer.compare(readFileSync(path)
 const post = (url: string, body: Uint8Array | string, headers: Record<string, string> = {}) =>
   fetch(url, { method: 'POST', body, headers: { 'content-type': 'model/gltf-binary', ...headers } })
 
-describe('the default: Eye-bot', () => {
+needs('listen').describe('the default: Eye-bot', () => {
   test('is served, a glTF binary with a name tag on it', async () => {
     const base = await up()
     const r = await fetch(`${base}/api/avatar/eyebot.vrm`)
@@ -107,7 +108,7 @@ describe("a bot's own", () => {
     expect((await call('HEAD'))?.status).toBe(200)
   })
 
-  test('its avatar.vrm, as it is', async () => {
+  needs('listen').test('its avatar.vrm, as it is', async () => {
     const dir = declare('alphabot')
     const file = glb(4096)
     writeFileSync(join(dir, AVATAR_FILE), file)
@@ -120,7 +121,7 @@ describe("a bot's own", () => {
     expect((await fetch(`${base}/api/bot/alphabot/avatar`, { headers: { 'if-none-match': r.headers.get('etag')! } })).status).toBe(304)
   })
 
-  test('a file that is not a glTF binary, is cut short, too big or not a file: never served', async () => {
+  needs('listen').test('a file that is not a glTF binary, is cut short, too big or not a file: never served', async () => {
     const dir = declare('alphabot')
     const base = await up()
     const bad: [string, () => void][] = [
@@ -137,7 +138,7 @@ describe("a bot's own", () => {
     }
   })
 
-  test('a bad name or an unknown bot: refused, and nothing outside a bot is read', async () => {
+  needs('listen').test('a bad name or an unknown bot: refused, and nothing outside a bot is read', async () => {
     declare('alphabot')
     // A file a path trick would reach.
     writeFileSync(join(bh, AVATAR_FILE), glb())
@@ -162,7 +163,7 @@ describe("a bot's own", () => {
 })
 
 describe('setting it', () => {
-  test('an upload becomes the avatar, whole', async () => {
+  needs('listen').test('an upload becomes the avatar, whole', async () => {
     const dir = declare('betabot')
     const base = await up()
     const file = glb(200_000)
@@ -175,7 +176,7 @@ describe('setting it', () => {
     expect(readdirSync(dir).sort()).toEqual(['CLAUDE.md', AVATAR_FILE])
   })
 
-  test('only a .vrm: the wrong magic, version or length is refused, and the old one stays', async () => {
+  needs('listen').test('only a .vrm: the wrong magic, version or length is refused, and the old one stays', async () => {
     const dir = declare('betabot')
     const old = glb(96)
     writeFileSync(join(dir, AVATAR_FILE), old)
@@ -197,7 +198,7 @@ describe('setting it', () => {
     expect(readdirSync(dir).sort()).toEqual(['CLAUDE.md', AVATAR_FILE])
   })
 
-  test('too big: refused by its length before it is read, and as it arrives', async () => {
+  needs('listen').test('too big: refused by its length before it is read, and as it arrives', async () => {
     const dir = declare('betabot')
     const base = await up()
     const r = await post(`${base}/api/bot/betabot/avatar`, glb(MAX_AVATAR_BYTES + 1))
@@ -242,7 +243,7 @@ describe('setting it', () => {
     expect(readdirSync(dir)).toEqual(['CLAUDE.md'])
   })
 
-  test('and never from another web page', async () => {
+  needs('listen').test('and never from another web page', async () => {
     const dir = declare('betabot')
     const base = await up()
     const r = await post(`${base}/api/bot/betabot/avatar`, glb(), { origin: 'https://evil.example' })
@@ -251,7 +252,7 @@ describe('setting it', () => {
   })
 })
 
-describe('use default', () => {
+needs('listen').describe('use default', () => {
   test('moves the bot\'s own aside, never deletes it', async () => {
     const dir = declare('gammabot')
     const file = glb(128)
@@ -274,7 +275,7 @@ describe('use default', () => {
   })
 })
 
-test('a symlinked avatar.vrm that leads out of the bot: served only if it is a real model', async () => {
+needs('listen').test('a symlinked avatar.vrm that leads out of the bot: served only if it is a real model', async () => {
   // The bot's folder is its owner's; what is in it is theirs to point anywhere. What is checked is
   // that whatever it is, only a well-formed glTF binary under the cap goes out.
   const dir = declare('alphabot')

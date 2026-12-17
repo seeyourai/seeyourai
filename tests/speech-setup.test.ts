@@ -1,6 +1,7 @@
 // Setting up speech to text: in a temp folder, with a fake Homebrew, download and voice.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -543,10 +544,10 @@ describe('the runner', () => {
   test('stopped: one that does not listen is waited for, not killed', async () => {
     expect(await stopped("trap '' INT; echo up; sleep 12; echo done > MARK")).toMatchObject({ marked: true })
   }, 20_000)
-  test('stopped: what it leaves behind is waited for', async () => {
+  needs('ps').test('stopped: what it leaves behind is waited for', async () => {
     expect(await stopped("(trap '' INT; sleep 2; echo done > MARK) & trap 'exit 130' INT; echo up; wait")).toMatchObject({ marked: true })
   })
-  test('stopped: also in a group of its own, also a grandchild of one that went', async () => {
+  needs('ps').test('stopped: also in a group of its own, also a grandchild of one that went', async () => {
     const own = `${process.execPath} -e 'Bun.spawn(["/bin/sh", "-c", "sleep 2; echo done > MARK"], { detached: true, stdio: ["ignore", "ignore", "ignore"] }); console.log("up"); setInterval(() => {}, 1000)'`
     expect(await stopped(own)).toMatchObject({ marked: true })
   })

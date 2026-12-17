@@ -4,6 +4,7 @@
 // an outsider) while [::1] is a fully trusted loopback caller on the same port.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -343,7 +344,7 @@ async function inbox(home: string, bot: string): Promise<{ from: string; subject
   return Promise.all(files.map(async f => JSON.parse(await readFile(join(d, f), 'utf8'))))
 }
 
-describe('device approval, end to end through the daemon', () => {
+needs('listen').describe('device approval, end to end through the daemon', () => {
   test('a request with no usable address gets a plain 400, never a page with our paths', async () => {
     await withDaemon(async ({ port }) => {
       for (const raw of ['GET / HTTP/1.0\r\n\r\n', 'GET / HTTP/1.1\r\nHost: a@localhost\r\nConnection: close\r\n\r\n', 'GET / HTTP/1.1\r\nHost: [\r\nConnection: close\r\n\r\n']) {

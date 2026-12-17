@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -121,7 +122,7 @@ describe('httpsOnly defaults', () => {
   })
 })
 
-describe('httpsOnly enforcement on plain HTTP vs HTTPS', () => {
+needs('listen').describe('httpsOnly enforcement on plain HTTP vs HTTPS', () => {
   test('loopback allowed; remote page GET -> 308 redirect; remote API/POST/WS -> 403; /healthz allowed; HTTPS unchanged + Secure cookie', async () => {
     await withDaemon({
       fresh: true,

@@ -13,6 +13,7 @@ import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
 // No real `claude`, Tailscale, daemon on 4300, or home: everything is a temp folder and a fake.
 
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -253,7 +254,7 @@ describe('joining: the link, the pin, https only', () => {
   }
   const loopbackPrimary = tailnet(WORKER, [{ ...PRIMARY, ips: ['127.0.0.1'] }])
 
-  test('a certificate whose key is not the pinned one is refused, and the token is never sent', async () => {
+  needs('listen').test('a certificate whose key is not the pinned one is refused, and the token is never sent', async () => {
     const real = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
     const impostor = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
     const srv = tlsServer(impostor)
@@ -286,7 +287,7 @@ describe('joining: the link, the pin, https only', () => {
     expect(await loadPrimary(home)).toBeNull()
   })
 
-  test('after joining, only the pinned certificate is trusted: a server with another key is refused', async () => {
+  needs('listen').test('after joining, only the pinned certificate is trusted: a server with another key is refused', async () => {
     const real = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
     const impostor = generateSelfSignedCert({ commonName: 'example', dnsNames: [], ipAddresses: [] })
     const good = tlsServer(real)
@@ -1062,7 +1063,7 @@ const managementInfo: WorkerInfo = {
 }
 
 describe('the primary instance manages its worker instances', () => {
-  test('only an owner session queues and reads management commands; the outbound service executes and audits them', async () => {
+  needs('listen').test('only an owner session queues and reads management commands; the outbound service executes and audits them', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const primary = (await loadPrimary(h.workerHome))!
@@ -1125,7 +1126,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('a worker sends its plan meter samples once, and the primary lists that account under the worker\'s name', async () => {
+  needs('listen').test('a worker sends its plan meter samples once, and the primary lists that account under the worker\'s name', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
@@ -1162,7 +1163,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('a worker sends its own cost buckets (numbers only), newer than the last it sent, and the primary stores them under its name', async () => {
+  needs('listen').test('a worker sends its own cost buckets (numbers only), newer than the last it sent, and the primary stores them under its name', async () => {
     // One fixed time for both sides, taken once: the invite made during enrolment is checked against the routes' clock.
     const clock = Date.now()
     await withPair(async h => {
@@ -1197,7 +1198,7 @@ describe('the primary instance manages its worker instances', () => {
     }, () => ({ workerClock: () => clock }))
   })
 
-  test('a worker keeps sending its buckets until the primary says it took them', async () => {
+  needs('listen').test('a worker keeps sending its buckets until the primary says it took them', async () => {
     // One fixed time for both sides, taken once: the invite made during enrolment is checked against the routes' clock.
     const clock = Date.now()
     await withPair(async h => {
@@ -1237,7 +1238,7 @@ describe('the primary instance manages its worker instances', () => {
     }, () => ({ workerClock: () => clock }))
   })
 
-  test('a lost offer is redelivered, invalid completion nonces are refused, and a finish refusal is dropped', async () => {
+  needs('listen').test('a lost offer is redelivered, invalid completion nonces are refused, and a finish refusal is dropped', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const primary = (await loadPrimary(h.workerHome))!
@@ -1296,7 +1297,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('live inventory completes despite an inventory-cache write failure', async () => {
+  needs('listen').test('live inventory completes despite an inventory-cache write failure', async () => {
     await withPair(async h => {
       await enrolPair(h)
       await mkdir(commandsDir(h.home), { recursive: true })
@@ -1313,7 +1314,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('a paused worker can refuse an offer without claiming it', async () => {
+  needs('listen').test('a paused worker can refuse an offer without claiming it', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const primary = (await loadPrimary(h.workerHome))!
@@ -1348,7 +1349,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('resume: the owner clears a self-check pause from the dashboard; the worker does what `worker start` does', async () => {
+  needs('listen').test('resume: the owner clears a self-check pause from the dashboard; the worker does what `worker start` does', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
@@ -1371,7 +1372,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('inspect: the real worker answers read-only, redacted, under a pause; the CLI prints it; an older worker is told to update', async () => {
+  needs('listen').test('inspect: the real worker answers read-only, redacted, under a pause; the CLI prints it; an older worker is told to update', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
@@ -1422,7 +1423,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('cached inventory is validated again after a primary restart', async () => {
+  needs('listen').test('cached inventory is validated again after a primary restart', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const enrollment = await digest((await loadPrimary(h.workerHome))!.token)
@@ -1439,7 +1440,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('a pinned update (worker auto-update): refuses an older release and another source, waits out a running job, else updates to exactly that release', async () => {
+  needs('listen').test('a pinned update (worker auto-update): refuses an older release and another source, waits out a running job, else updates to exactly that release', async () => {
     let svc: ReturnType<typeof createWorkerCommandService> | undefined
     await withPair(async h => {
       await enrolPair(h)
@@ -1479,7 +1480,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('maintenance refuses a running job and the CLI and dashboard API get the busy reason', async () => {
+  needs('listen').test('maintenance refuses a running job and the CLI and dashboard API get the busy reason', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
@@ -1516,7 +1517,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('the command response and CLI show audit failures from either machine', async () => {
+  needs('listen').test('the command response and CLI show audit failures from either machine', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const ac = new AbortController()
@@ -1541,7 +1542,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('inventory, start and stop use the same custom roster when names collide', async () => {
+  needs('listen').test('inventory, start and stop use the same custom roster when names collide', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const botsDir = join(h.workerHome, 'custom-roster')
@@ -1598,7 +1599,7 @@ describe('the primary instance manages its worker instances', () => {
     expect(await botServices('gardenbot', { ...deps, botsDir: join(home, 'custom-roster') })).toEqual([])
   })
 
-  test('CLI management uses an authenticated daemon session and requires a terminal outside an agent', async () => {
+  needs('listen').test('CLI management uses an authenticated daemon session and requires a terminal outside an agent', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const primary = (await loadPrimary(h.workerHome))!
@@ -1636,7 +1637,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('agent sessions cannot invite, revoke, join or leave', async () => {
+  needs('listen').test('agent sessions cannot invite, revoke, join or leave', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const out: string[] = []
@@ -1657,7 +1658,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('changed Tailscale identity after a poll stops work before another request', async () => {
+  needs('listen').test('changed Tailscale identity after a poll stops work before another request', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const peers = [{ ...PRIMARY, ips: ['127.0.0.1'] }]
@@ -1675,7 +1676,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('a delivered command cannot change the authorized action or arguments', async () => {
+  needs('listen').test('a delivered command cannot change the authorized action or arguments', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const primary = (await loadPrimary(h.workerHome))!
@@ -1700,7 +1701,7 @@ describe('the primary instance manages its worker instances', () => {
     })
   })
 
-  test('the worker rejects a bare success response to command authorization', async () => {
+  needs('listen').test('the worker rejects a bare success response to command authorization', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const primary = (await loadPrimary(h.workerHome))!
@@ -1791,7 +1792,7 @@ describe('the primary instance manages its worker instances', () => {
     } finally { svc.close() }
   })
 
-  test('a worker refuses an agent command after the primary revokes a delivered claim', async () => {
+  needs('listen').test('a worker refuses an agent command after the primary revokes a delivered claim', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const cookie = `sya_session=${await createSession(authDir(h.home), 'example owner')}`
@@ -2137,7 +2138,7 @@ describe('the primary instance manages its worker instances', () => {
 })
 
 describe('end to end: a primary daemon, a worker, a fake claude', () => {
-  test('a job from a card runs, streams back, notes the card, and leaves nothing behind', async () => {
+  needs('listen').test('a job from a card runs, streams back, notes the card, and leaves nothing behind', async () => {
     await withPair(async h => {
       await enrolPair(h)
       const code = await h.job(['run', '--on', 'worker-box', '--card', h.cardId, '--bot', 'helperbot', '--detach', 'and open a PR'])
@@ -2182,7 +2183,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
     })
   }, 30_000)
 
-  test('cancel reaches the worker on its next heartbeat and kills the whole process group', async () => {
+  needs('listen').test('cancel reaches the worker on its next heartbeat and kills the whole process group', async () => {
     await withPair(async h => {
       await enrolPair(h)
       expect(await h.job(['run', '--on', 'worker-box', '--detach', 'HANG please'])).toBe(0)
@@ -2207,7 +2208,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
     })
   }, 30_000)
 
-  test('a worker that stops while a job runs ends it as failed and says why: nobody cancelled it', async () => {
+  needs('listen').test('a worker that stops while a job runs ends it as failed and says why: nobody cancelled it', async () => {
     await withPair(async h => {
       await enrolPair(h)
       expect(await h.job(['run', '--on', 'worker-box', '--detach', 'HANG please'])).toBe(0)
@@ -2221,7 +2222,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
     })
   }, 30_000)
 
-  test('revoke stops the worker mid-job and ends the job as failed', async () => {
+  needs('listen').test('revoke stops the worker mid-job and ends the job as failed', async () => {
     await withPair(async h => {
       await enrolPair(h)
       expect(await h.job(['run', '--on', 'worker-box', '--detach', 'HANG please'])).toBe(0)
@@ -2527,7 +2528,7 @@ pwd -P
     expect(ollama.env.GH_TOKEN).toBeUndefined()
   })
 
-  test('missing harness fails the job at the start with a clear message; fake agy runs and logs brief, progress, result', async () => {
+  needs('listen').test('missing harness fails the job at the start with a clear message; fake agy runs and logs brief, progress, result', async () => {
     const primaryHome = await authHome(true)
     const workerHome = await temp('harness-worker')
     const binDir = await temp('harness-bin')
@@ -2657,7 +2658,7 @@ process.exit(2);
 
 // ------------------------------------------------------------------ background service
 
-describe('worker background service: join, status, stop, start, leave, daemon restart', () => {
+needs('listen').describe('worker background service: join, status, stop, start, leave, daemon restart', () => {
   test('CLI join, status, stop, start, leave talk to the stubbed service layer without touching launchd/systemd', async () => {
     const primaryHome = await authHome(true)
     const workerHome = await temp('svc-worker')
@@ -2793,7 +2794,7 @@ describe('worker background service: join, status, stop, start, leave, daemon re
 
 // ------------------------------------------------------------------ the worker port opens only when needed
 
-describe('the worker port opens only when something needs it', () => {
+needs('listen').describe('the worker port opens only when something needs it', () => {
   const selfNet = tailnet({ ...PRIMARY, ips: ['127.0.0.1'] }, [{ ...WORKER, ips: ['127.0.0.1'] }])
   async function primary(o: { signIn: boolean; when?: 'now' | 'needed'; port?: number | null; invite?: boolean; host?: DaemonOpts['workerHost']; probe?: DaemonOpts['workerProbe'] }) {
     const ticks: (() => Promise<void>)[] = []
@@ -2966,7 +2967,7 @@ describe('the worker port opens only when something needs it', () => {
   })
 })
 
-describe('worker invite from the terminal checks the dashboard first', () => {
+needs('listen').describe('worker invite from the terminal checks the dashboard first', () => {
   test('nothing serving the worker port: no link, no invite spent', async () => {
     const home = await authHome(true)
     const free = Bun.serve({ port: 0, fetch: () => new Response('x') })

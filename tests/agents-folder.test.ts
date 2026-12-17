@@ -2,6 +2,7 @@
 // temp homes, a private tmux server for "running", and real git for the brain guard. Nothing sleeps.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -230,7 +231,7 @@ describe('old and new side by side', () => {
 })
 
 describe('a running agent', () => {
-  test('is left (its tmux session exists), and moves when it is started; the migration is recorded either way', async () => {
+  needs('tmux').test('is left (its tmux session exists), and moves when it is started; the migration is recorded either way', async () => {
     declare('helperbot', OLD, undefined, ['TMUX_SESSION=syaf-helper'])
     session(join(realBrain(), 'bots', OLD))
     expect(await newSession('syaf-helper', { cwd: root, command: ['sleep', '120'] })).toBe(true)

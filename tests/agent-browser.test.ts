@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -45,7 +46,7 @@ describe('findHeadlessShell', () => {
   })
 })
 
-describe('launchHeadlessShell', () => {
+needs('listen').describe('launchHeadlessShell', () => {
   test('passes --mute-audio and serves CDP on the pipe, with no debugging port', async () => {
     const dir = makeTemp()
     const argsFile = join(dir, 'args')
@@ -108,7 +109,7 @@ while (true) {
   })
 })
 
-describe('createAgentBrowserManager', () => {
+needs('listen').describe('createAgentBrowserManager', () => {
   const fakeSpawn = () => {
     const spawned: { bot: string; profileDir: string; killed: boolean; resolveExit: (c: number) => void }[] = []
     const spawn = async ({ bot, profileDir }: { bot: string; profileDir: string }): Promise<SpawnedBrowser> => {

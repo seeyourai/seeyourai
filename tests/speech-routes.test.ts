@@ -2,6 +2,7 @@
 // would touch injected.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { createHash } from 'node:crypto'
 import { connect } from 'node:net'
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -102,7 +103,7 @@ describe('who may', () => {
     s.on('error', reject)
   })
 
-  test('another web page cannot: foreign Origin on what acts, a rebound name on everything', async () => {
+  needs('listen').test('another web page cannot: foreign Origin on what acts, a rebound name on everything', async () => {
     await up()
     for (const [method, path] of ROUTES) {
       for (const origin of ['https://evil.example', 'null', `http://127.0.0.1:${server!.port + 1}`]) {
@@ -134,13 +135,13 @@ describe('who may', () => {
     untouched()
   })
 
-  test('and through the daemon, from an address held to the sign-in page', async () => {
+  needs('listen').test('and through the daemon, from an address held to the sign-in page', async () => {
     const base = await up({ loginOnly: { cidrs: ['127.0.0.0/8'], invalid: [] } } as Partial<DaemonOpts>)
     for (const [method, path] of ROUTES) expect([path, (await fetch(base + path, { method, redirect: 'manual' })).status]).toEqual([path, 403])
     untouched()
   })
 
-  test('only with the method it takes', async () => {
+  needs('listen').test('only with the method it takes', async () => {
     const base = await up()
     expect((await call(`${base}/api/speech`, 'POST')).status).toBe(405)
     for (const p of ['setup', 'cancel']) expect((await call(`${base}/api/speech/${p}`)).status).toBe(405)
@@ -148,7 +149,7 @@ describe('who may', () => {
   })
 })
 
-describe('setting up', () => {
+needs('listen').describe('setting up', () => {
   test('start, watch, done; and the microphone works with no restart', async () => {
     const base = await up()
     expect((await call(`${base}/api/voice`)).body.transcribe.ok).toBe(false)

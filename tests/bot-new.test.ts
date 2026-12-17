@@ -1,5 +1,6 @@
 import { withSoulImport } from '../src/lib/bot/soul.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -763,7 +764,7 @@ describe('a repository', () => {
   }, 20_000)
 })
 
-describe('on Ollama', () => {
+needs('listen').describe('on Ollama', () => {
   const serve = (models: object[]) => {
     ollama = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async r => {
       if (new URL(r.url).pathname === '/api/tags') return Response.json({ models })

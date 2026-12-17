@@ -6,6 +6,7 @@
 // `mail/<bot>@<host>` ghost inbox on either end.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, readdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -77,7 +78,7 @@ describe('routeMessage — local', () => {
 })
 
 describe('routeMessage — remote', () => {
-  test('delivers across a host boundary, stamps origin, bumps hops, no ghost dir', async () => {
+  needs('listen').test('delivers across a host boundary, stamps origin, bumps hops, no ghost dir', async () => {
     // Inert fixture, obviously-fake identities — never a real bot/host name.
     const port = startReceiver()
     const r = await routeMessage(

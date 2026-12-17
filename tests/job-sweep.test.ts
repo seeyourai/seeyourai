@@ -1,12 +1,15 @@
 // Ending a job leaves nothing of it running, even a process that double-forked and called setsid().
 // Run from the repo root: env -u TMUX -u TMUX_PANE -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u NOTIFY_CMD bun test tests/job-sweep.test.ts
 
-import { afterAll, describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { trackJob } from '../src/lib/jobs/job-sweep.ts'
 import { mkdtemp } from './tmp.ts'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe, afterAll } = needs('ps')
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
 const cleanup: number[] = []

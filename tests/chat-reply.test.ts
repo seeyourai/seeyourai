@@ -3,6 +3,7 @@
 // for real over stdio (what the bot is told, and its `reply_to`).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -146,7 +147,7 @@ describe('POST …/send and …/attach with replyTo', () => {
 
 // ---------------------------------------------------------------- the remote proxy
 
-describe('remote proxy: …/send with replyTo', () => {
+needs('listen').describe('remote proxy: …/send with replyTo', () => {
   const servers: { stop: (f?: boolean) => void }[] = []
   afterEach(() => { for (const s of servers.splice(0)) s.stop(true) })
   const start = () => {

@@ -1,6 +1,7 @@
 // `add --provider ollama`: what it makes, what it refuses, and that a refusal
 // leaves nothing behind. A fake Ollama; the real CLI where it matters.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { addOllamaBot, type AddOllamaDeps, type AddOllamaOpts } from '../src/commands/bot-create.ts'
@@ -10,6 +11,8 @@ import { renderBotEnvScaffold } from '../src/commands/bots.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { mkdtempSync } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe, afterEach, beforeEach } = needs('listen')
 
 const ROOT = join(import.meta.dir, '..')
 const CLI = join(ROOT, 'src', 'cli.ts')

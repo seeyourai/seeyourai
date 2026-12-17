@@ -1,6 +1,7 @@
 // Inject delivery to a bot that answers by its final text: when an open turn counts as
 // over, by which clock (the sandbox: inject-sandbox.ts).
-import { describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +10,8 @@ import { noteRunning } from '../src/lib/bot/provider.ts'
 import { endTurn, giveUpTurn, hash, openTurn, readOpenTurn, turnSeemsOver } from '../src/lib/claude/turn.ts'
 import { pastedSince, pasteMayStillCome } from '../src/commands/inject.ts'
 import { useInjectSandbox, home, f, read, submitted, until, declare, up, TEXT, turns, answers, at, context, upText, seems } from './inject-sandbox.ts'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe } = needs('listen', 'tmux')
 
 useInjectSandbox()
 

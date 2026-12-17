@@ -4,6 +4,7 @@
 // isolation but wired in the wrong place protects nothing.
 
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { inCidr, judgePeer, parseTrustedCidrs, peerAccessFromEnv } from '../src/lib/access/peer-access.ts'
 import { startDaemon, type DaemonServer } from '../src/commands/daemon.ts'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -94,7 +95,7 @@ describe('inCidr', () => {
   })
 })
 
-describe('the gate as actually wired into the daemon', () => {
+needs('listen').describe('the gate as actually wired into the daemon', () => {
   async function daemon(peerAccess: Parameters<typeof startDaemon>[0]['peerAccess']): Promise<DaemonServer> {
     const base = await mkdtemp(join(tmpdir(), 'syai-peer-'))
     await mkdir(join(base, 'bots', 'weatherbot'), { recursive: true })

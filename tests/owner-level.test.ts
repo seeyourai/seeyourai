@@ -2,6 +2,7 @@
 // migration of stored sessions, and who is never Owner. Temp homes, no clock waits.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -222,7 +223,7 @@ describe('never Owner', () => {
   })
 })
 
-describe('through the real gate: a Full device becomes Owner by signing in', () => {
+needs('listen').describe('through the real gate: a Full device becomes Owner by signing in', () => {
   test('Full cookie: approve = 403 owner-only with the sign-in methods; POST /auth/pin gives an Owner cookie; approve then works; the device approval stays', async () => {
     const h = await home()
     const botsDir = join(h, 'bots')

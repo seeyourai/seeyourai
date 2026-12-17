@@ -2,6 +2,7 @@
 // all of it or none. Over the real web routes, against real .env files and a fake
 // Ollama.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -346,7 +347,7 @@ describe('access', () => {
     expect(file()).toBe(before)
   })
 
-  test('outside the perimeter it needs a sign-in, and another web page cannot use it', async () => {
+  needs('listen').test('outside the perimeter it needs a sign-in, and another web page cannot use it', async () => {
     declare('BOT_CMD=claude')
     await authSetPassword('correct horse battery', { seeyouraiHome: home })
     const start = (trustLoopback: boolean) => startDaemon({
@@ -369,7 +370,7 @@ describe('access', () => {
   }, 20000)
 })
 
-describe('installed models', () => {
+needs('listen').describe('installed models', () => {
   let asked: string[]
   let answer: (path: string, req: Request) => Response | Promise<Response>
   let fake: ReturnType<typeof Bun.serve>

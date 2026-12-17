@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -248,7 +249,7 @@ describe('scoped device pairing and enforcement', () => {
     expect(updated.find(s => s.id === req2.request.id)?.scope).toBe('full')
   })
 
-  test('gate + daemon enforce full, no-terminal, and chat scopes across representative HTTP and WS routes', async () => {
+  needs('listen').test('gate + daemon enforce full, no-terminal, and chat scopes across representative HTTP and WS routes', async () => {
     const home = await makeHome()
     const botsDir = join(home, 'bots')
     await mkdir(join(botsDir, 'helperbot'), { recursive: true })

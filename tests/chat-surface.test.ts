@@ -3,6 +3,7 @@
 // A hint, never an access decision.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -118,7 +119,7 @@ describe('the chat chip', () => {
   })
 })
 
-describe('another host\'s chat (proxy)', () => {
+needs('listen').describe('another host\'s chat (proxy)', () => {
   test('carries a known surface, drops a bad one', async () => {
     const seen: string[] = []
     const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(req) { seen.push(await req.text()); return Response.json({ ok: true, id: 'a1', thread: 'main' }) } })

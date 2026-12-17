@@ -3,6 +3,7 @@
 // (commands/chat.ts answerCard), the remote proxy, and the card as the page draws it.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -184,7 +185,7 @@ describe('POST …/threads/<tid>/answer', () => {
   })
 })
 
-describe('remote proxy: …/answer', () => {
+needs('listen').describe('remote proxy: …/answer', () => {
   const servers: { stop: (f?: boolean) => void }[] = []
   afterEach(() => { for (const s of servers.splice(0)) s.stop(true) })
   test('only { card, choice } cross; a malformed one never reaches the peer', async () => {

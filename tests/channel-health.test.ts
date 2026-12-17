@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import {
   CHANNEL_RESTART_CEILING,
   CHANNEL_SETTLE_MS,
@@ -228,7 +229,7 @@ describe('channelRecovery', () => {
     expect(channelRecovery(missing, 999).action).toBe('give-up')
   })
 
-  test('the agent SURVIVES a give-up — verified against a real process', async () => {
+  needs('ps').test('the agent SURVIVES a give-up — verified against a real process', async () => {
     // This check must never SIGTERM a live, healthy
     // agent forever. Spawn a real child and prove we leave it alone.
     const streak = { restarts: 0, gaveUp: false }
@@ -284,7 +285,7 @@ describe('channelRecovery', () => {
   })
 })
 
-test.each(['checkout', 'binary'])('built-in Telegram (%s) needs a live server process', async form => {
+needs('ps').test.each(['checkout', 'binary'])('built-in Telegram (%s) needs a live server process', async form => {
   const home = mkdtempSync(join(tmpdir(), 'telegram-health-'))
   const botDir = join(home, 'helperbot')
   const env = { ...process.env, HOME: home, XDG_CACHE_HOME: join(home, 'cache') }
@@ -369,7 +370,7 @@ describe('hasSplitChannelFlags', () => {
   })
 })
 
-describe('give-up alert throttling', () => {
+needs('ps').describe('give-up alert throttling', () => {
   test('a durable latch keeps one streak to one alert across watchdog restarts', async () => {
     let latched = false
     const alertLatch = {
@@ -416,7 +417,7 @@ describe('deafLaunchProblem', () => {
   })
 })
 
-describe('a channel that connects during the settle wait', () => {
+needs('ps').describe('a channel that connects during the settle wait', () => {
   const run = async (recheck: () => Promise<{ name: string; marketplace: string; marker: string }[]>) => {
     const child = Bun.spawn(['sleep', '30'], { stdio: ['ignore', 'ignore', 'ignore'] })
     const logged: string[] = []

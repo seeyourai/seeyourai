@@ -1,8 +1,11 @@
 // Models for a bot, through a fake Ollama's API.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { copyName, memoryNotes, modelNameError, ollamaNow, OllamaPull, prepareModel, type OllamaDeps } from '../src/commands/ollama-setup.ts'
 import { FakeOllama } from './fixtures/fake-ollama.ts'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe, afterEach, beforeEach } = needs('listen')
 
 let o: FakeOllama
 let d: OllamaDeps

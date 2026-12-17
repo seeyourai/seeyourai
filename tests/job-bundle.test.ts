@@ -3,6 +3,7 @@
 // Run from the repo root: env -u TMUX -u TMUX_PANE -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u NOTIFY_CMD bun test tests/job-bundle.test.ts
 
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { generateKeyPairSync } from 'node:crypto'
 import { link, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -65,7 +66,7 @@ describe('what a bundle may hold', () => {
   })
 })
 
-describe('packing a job\'s commits', () => {
+needs('sandbox-exec').describe('packing a job\'s commits', () => {
   test('two commits come back as the one ref job/<id>; a side branch the job made is not sent', async () => {
     const w = await world()
     await commit(w.jobDir, 'b.txt', 'second')
@@ -167,7 +168,7 @@ describe('a job cannot make the worker bundle another repository (links planted 
       expect(await stat(w.out).then(() => true, () => false)).toBe(false)
     }
   })
-  test('an honest clone with commits passes the walk, and the victim\'s branch is never in the bundle', async () => {
+  needs('sandbox-exec').test('an honest clone with commits passes the walk, and the victim\'s branch is never in the bundle', async () => {
     const w = await world()
     const v = await victim(w.root)
     await commit(w.jobDir, 'mine.txt', 'my honest commit')
@@ -247,7 +248,7 @@ describe('a hostile or broken bundle is refused', () => {
     expect(!r.ok && r.error).toContain('does not have the commit the job started from: run git fetch in this checkout first')
     expect(await git(w.mine, 'for-each-ref', 'refs/heads/job')).toBe('')
   })
-  test('a checkout that is only behind its remote is fetched once, and then the commits land', async () => {
+  needs('sandbox-exec').test('a checkout that is only behind its remote is fetched once, and then the commits land', async () => {
     const w = await world()
     // The repo moved on after this checkout was cloned; the job started from the newer commit.
     await commit(w.origin, 'b.txt', 'published later')
@@ -287,7 +288,7 @@ describe('a hostile or broken bundle is refused', () => {
     expect(!r.ok && r.error).toContain('git fetch origin failed: fatal: could not read from remote repository')
     expect(!r.ok && r.error).toContain('run git fetch in this checkout first')
   })
-  test('a cut-off bundle', async () => {
+  needs('sandbox-exec').test('a cut-off bundle', async () => {
     const w = await world()
     await commit(w.jobDir, 'b.txt', 'second')
     await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })
@@ -300,7 +301,7 @@ describe('a hostile or broken bundle is refused', () => {
 })
 
 describe('fetching into the starter\'s own checkout', () => {
-  test('main and the current branch do not move; hooks do not run; fetching again changes nothing', async () => {
+  needs('sandbox-exec').test('main and the current branch do not move; hooks do not run; fetching again changes nothing', async () => {
     const w = await world()
     await commit(w.jobDir, 'b.txt', 'second')
     await commit(w.jobDir, 'c.txt', 'third')
@@ -333,7 +334,7 @@ describe('fetching into the starter\'s own checkout', () => {
     expect(r.ok).toBe(false)
     expect((await git(w.mine, 'rev-parse', `job/${ID}`)).trim()).toBe(w.base)
   })
-  test('with a repo named, a checkout of another repo is refused; a folder that is no checkout is refused', async () => {
+  needs('sandbox-exec').test('with a repo named, a checkout of another repo is refused; a folder that is no checkout is refused', async () => {
     const w = await world()
     await commit(w.jobDir, 'b.txt', 'second')
     await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })
@@ -359,7 +360,7 @@ describe('fetch does not trust the checkout\'s own config, and never creates or 
     await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: w.mine })
     expect(await readFile(marker, 'utf8').catch(() => 'never')).toBe('never')
   })
-  test('a folder that does not exist is not created; a subfolder of a checkout is refused unless the caller is its own cwd', async () => {
+  needs('sandbox-exec').test('a folder that does not exist is not created; a subfolder of a checkout is refused unless the caller is its own cwd', async () => {
     const w = await world()
     await commit(w.jobDir, 'b.txt', 'second')
     expect(await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })).toMatchObject({ kind: 'ok' })
@@ -385,7 +386,7 @@ describe('fetch does not trust the checkout\'s own config, and never creates or 
   })
 })
 
-describe('the owner route: POST /api/jobs/<id>/fetch', () => {
+needs('sandbox-exec').describe('the owner route: POST /api/jobs/<id>/fetch', () => {
   async function rig() {
     const home = await mkdtemp(join(tmpdir(), 'syai-fetchroute-'))
     const dir = authDir(home)
@@ -477,7 +478,7 @@ describe('the bundle step runs in a sandbox (C1, T1)', () => {
     expect(r.code).not.toBe(0)
     expect(await readFile(marker, 'utf8').catch(() => 'never')).toBe('never')
   })
-  test('T1: a read of a place the job could not read is denied inside the sandbox, even through a link planted late', async () => {
+  needs('sandbox-exec').test('T1: a read of a place the job could not read is denied inside the sandbox, even through a link planted late', async () => {
     if (!sandboxKind()) return
     const w = await world()
     const victim = join(w.root, 'victim')
@@ -527,7 +528,7 @@ describe('the bundle step runs in a sandbox (C1, T1)', () => {
       await git(w.jobDir, 'config', '--unset', key)
     }
   })
-  test('the sandbox runs git and nothing else: perl, node and sh are refused', async () => {
+  needs('sandbox-exec').test('the sandbox runs git and nothing else: perl, node and sh are refused', async () => {
     if (sandboxKind() !== 'seatbelt') return
     const w = await world()
     const spec = { cwd: w.jobDir, readDeny: [], writeDirs: [w.jobDir], env: { PATH: process.env.PATH ?? '/usr/bin:/bin' } }
@@ -540,7 +541,7 @@ describe('the bundle step runs in a sandbox (C1, T1)', () => {
 })
 
 describe('a lost bundle is said plainly, never "no commits"', () => {
-  test('the real case: a job checkout made the way the worker makes it, inside a home the sandbox hides, still packs its two commits', async () => {
+  needs('sandbox-exec').test('the real case: a job checkout made the way the worker makes it, inside a home the sandbox hides, still packs its two commits', async () => {
     const root = await mkdtemp(join(tmpdir(), 'syai-real-'))
     const origin = join(root, 'origin')
     await mkdir(origin)
@@ -574,7 +575,7 @@ describe('a lost bundle is said plainly, never "no commits"', () => {
     const m2 = await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out, git: unreadable })
     expect(m2.kind).toBe('failed')
   })
-  test('no new commits is still "none"; the words name the cause', async () => {
+  needs('sandbox-exec').test('no new commits is still "none"; the words name the cause', async () => {
     const w = await world()
     expect((await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out })).kind).toBe('none')
     expect(bundleLostWhy({ kind: 'failed', why: 'x' }, null)).toStartWith('the worker could not pack the commits: x')

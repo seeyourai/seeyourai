@@ -2,6 +2,7 @@
 // the first PIN only at the computer itself (or by an owner), never by a visitor on the network.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -42,7 +43,7 @@ describe('the first PIN', () => {
     expect(r.status).toBe(403)
     expect((await loadAuth(authDir(h))).pinHash).toBeNull()
   })
-  test('over a live daemon: refused from another device, set at the computer itself, and then it signs in', async () => {
+  needs('listen').test('over a live daemon: refused from another device, set at the computer itself, and then it signs in', async () => {
     await withDaemon({ pin: false, ...DEVICE }, async h => {
       expect((await post(`${h.http}/api/access/pin`, { pin: NEW_PIN })).status).toBe(403)
       expect((await post(`${h.http}/auth/pin`, { pin: NEW_PIN })).status).not.toBe(200)

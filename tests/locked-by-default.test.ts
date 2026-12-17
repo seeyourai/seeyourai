@@ -3,6 +3,7 @@
 // owner, never a program on this machine (a bot). Every case with invented callers only.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { mkdtemp } from './tmp.ts'
 import { tmpdir } from 'node:os'
@@ -302,7 +303,7 @@ const send = (port: number, [method, path, body]: [string, string, unknown], hea
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   })
 
-describe('the daemon, end to end', () => {
+needs('listen').describe('the daemon, end to end', () => {
   test('new install ⇒ Locked: owner and power routes refuse this machine, a browser here signs in, the owner gets through', async () => {
     await withDaemon({ fresh: true, pin: true, env: { extraCidrs: '192.0.2.0/24', allowAny: true } }, async h => {
       expect(h.logs.join('')).toContain('IGNORED')

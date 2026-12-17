@@ -4,6 +4,7 @@
 // loopback-only and the dashboard port does not serve it.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { networkInterfaces, tmpdir } from 'node:os'
@@ -627,7 +628,7 @@ describe('POST /speak', () => {
 
 // ------------------------------------------------------------------ real sockets
 
-describe('listeners (spare ports)', () => {
+needs('listen').describe('listeners (spare ports)', () => {
   test('the listener binds 127.0.0.1 only: a LAN address of this machine cannot connect', async () => {
     const l = startAppApiListener({ port: 0, seeyouraiHome: home, hasSession: async () => false, voice: fakeVoice().voice, log: () => {} })
     if (!l) throw new Error('listener did not start')

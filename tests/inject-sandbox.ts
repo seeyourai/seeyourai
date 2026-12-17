@@ -2,6 +2,7 @@
 // SEEYOURAI_HOME per test, a stand-in for Claude Code (fixtures/fake-claude.ts), and the
 // harness launching a provider bot in it. One file each, so they run side by side.
 import { afterAll, afterEach, beforeAll, beforeEach } from 'bun:test'
+import { missing } from './helpers/capabilities.ts'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { channelEnvelope } from '../channels/web/inject.ts'
@@ -25,6 +26,8 @@ const LOOK_MS = '50'
 
 /** Call once at the top of a test file. */
 export function useInjectSandbox(): void {
+  // Where these cannot run (a job's sandbox), the files' tests are skipped (needs) and nothing here starts.
+  if (missing('listen', 'tmux')) return
   const savedTmux = process.env.TMUX_TMPDIR
   beforeAll(() => {
     sock = mkdtempSync('/tmp/bhi-')

@@ -1,12 +1,15 @@
 // A bot named `foo` must never reach the session of a bot named `foobar`, which is
 // what a bare `-t foo` does while foo is down. Real tmux, on a socket dir of its own
 // (the preload strips $TMUX, which would win over TMUX_TMPDIR).
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { rmSync } from 'node:fs'
 import { capturePane, hasSession, killSession, newSession, paneInMode, panePids, pasteBlock, sendEnter, sendKey, sendKeysLiteral, sendTerminalKey, sessionCreated } from '../src/lib/system/tmux.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, afterAll, beforeAll } = needs('tmux')
 
 const hasTmux = Bun.which('tmux') !== null
 const sockDir = mkdtempSync('/tmp/bht-x-')

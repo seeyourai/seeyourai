@@ -3,6 +3,7 @@
 // computer, this machine itself, mail, a bot or a tool.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -112,7 +113,7 @@ describe('suggestions', () => {
   })
 })
 
-describe('through the real gate', () => {
+needs('listen').describe('through the real gate', () => {
   test('a program on this machine with no sign-in cookie is refused, with sign-in off or required', async () => {
     for (const mode of [undefined, 'on'] as const) {
       await withDaemon({ ...(mode ? { mode } : {}) }, async h => {

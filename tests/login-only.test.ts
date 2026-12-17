@@ -4,6 +4,7 @@
 // the source, so a route added later is walked without anyone remembering to.
 
 import { describe, expect, spyOn, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -186,7 +187,7 @@ const CASES: [string, Partial<DaemonOpts> & { password?: boolean; enforce?: bool
   ['listed, and no password configured: not even the sign-in page', { loginOnly: HELD, peerAccess: { trustLoopback: true }, password: false }],
 ]
 
-describe('every route, as a caller that may only sign in', () => {
+needs('listen').describe('every route, as a caller that may only sign in', () => {
   for (const [name, o] of CASES) {
     test(`HTTP: ${name}`, async () => {
       await withDaemon(o, async h => {

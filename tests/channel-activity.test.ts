@@ -3,6 +3,7 @@
 // how the page sets it among the thread (src/ui/chat-activity.ts).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { closeSync, mkdirSync, openSync, realpathSync, rmSync, utimesSync, writeFileSync, writeSync, ftruncateSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -273,7 +274,7 @@ describe('GET /api/bot/<name>/activity', () => {
     } as DaemonOpts)
   }
 
-  test('the newest items as JSON, never cached; an unknown bot is a 404, a POST a 405', async () => {
+  needs('listen').test('the newest items as JSON, never cached; an unknown bot is a 404, a POST a 405', async () => {
     transcript('s', SAMPLE)
     server = await startActivityDaemon()
     const base = `http://127.0.0.1:${server.port}`
@@ -287,7 +288,7 @@ describe('GET /api/bot/<name>/activity', () => {
     expect((await fetch(`${base}/api/bot/helperbot/activity`, { method: 'POST' })).status).toBe(405)
   })
 
-  test('the operator’s own Telegram chat is marked from the harness config, and no chat number goes to the browser', async () => {
+  needs('listen').test('the operator’s own Telegram chat is marked from the harness config, and no chat number goes to the browser', async () => {
     writeFileSync(join(home, 'config'), 'TELEGRAM_ADMIN_CHAT_ID=5550001\n')
     transcript('s', [
       userRec(tg(1, 'from the operator', 1), 1),
@@ -307,7 +308,7 @@ describe('GET /api/bot/<name>/activity', () => {
     expect(items.some(i => 'chat' in i || /\d{5,}/.test(`${i.from ?? ''} ${i.to ?? ''}`))).toBe(false)
   })
 
-  test('an agent off Claude Code gets its Telegram items from the channel log, with a picture copied in, and nothing from a transcript', async () => {
+  needs('listen').test('an agent off Claude Code gets its Telegram items from the channel log, with a picture copied in, and nothing from a transcript', async () => {
     writeFileSync(join(home, 'config'), 'TELEGRAM_ADMIN_CHAT_ID=5550001\n')
     writeFileSync(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir()}\nBOT_HARNESS=antigravity\n`)
     transcript('s', [userRec(tg(1, 'a Claude transcript line that must not show twice', 1), 1)])

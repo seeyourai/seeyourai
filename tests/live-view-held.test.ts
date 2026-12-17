@@ -4,6 +4,7 @@
 // session's record is aged by 5 minutes and a second instead of waiting.
 
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { authDir, digest, updateAuth } from '../src/lib/access/auth-store.ts'
 import { FRESH_PROOF_MS } from '../src/lib/access/scope-policy.ts'
 import { requireFullDevice, requireOwner } from '../src/commands/route-kit.ts'
@@ -27,7 +28,7 @@ const age = (home: string, cookie: string) => async () => {
 }
 const pause = (ms: number) => new Promise(r => setTimeout(r, ms))
 
-describe('the live view from this computer', () => {
+needs('listen').describe('the live view from this computer', () => {
   test('stays open at 5 minutes and a second, and sign-out closes it', async () => {
     await withDaemon({ mode: 'on', socketSweepMs: 50, ...DEVICE }, async h => {
       const c = await signIn(h.http)

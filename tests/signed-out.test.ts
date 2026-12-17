@@ -2,9 +2,12 @@
 // and again every few seconds, so a revoked, expired or logged-out session does not
 // keep a live line. A real daemon, a real socket, a sweep every 50 ms.
 
-import { describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { authLogoutAll, authRequire } from '../src/commands/auth.ts'
 import { DEVICE, get, post, signIn, withDaemon } from './fixtures/live-daemon.ts'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe } = needs('listen')
 
 const SWEEP = { socketSweepMs: 50, ...DEVICE }
 

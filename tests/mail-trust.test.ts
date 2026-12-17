@@ -2,6 +2,7 @@
 // here, on the receiving computer. Tailscale is made up: the real host-credential verifier runs against it.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -211,7 +212,7 @@ describe('who may mail the agents here', () => {
   })
 })
 
-describe('an agent cannot add a trusted computer', () => {
+needs('listen').describe('an agent cannot add a trusted computer', () => {
   test('not from this machine, another computer, or a mail; only an Owner sign-in or the terminal', async () => {
     await withDaemon({ mode: 'on' }, async h => {
       // A program on this machine (an agent) asking the dashboard.

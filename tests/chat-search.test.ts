@@ -3,6 +3,7 @@
 // (ui/chat-search.ts).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -175,7 +176,7 @@ describe('GET /api/chat/<bot>/threads/<tid>/search', () => {
   })
 })
 
-describe('the remote proxy', () => {
+needs('listen').describe('the remote proxy', () => {
   const servers: Array<{ stop(force?: boolean): void }> = []
   afterEach(() => { for (const s of servers.splice(0)) s.stop(true) })
   function peerWith(handler: (url: URL) => Response) {

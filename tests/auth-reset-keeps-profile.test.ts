@@ -1,6 +1,7 @@
 // A sign-in reset (auth.json and auth.enforced moved away) keeps the computer's profile. Invented data only.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -95,7 +96,7 @@ describe('a reset keeps the profile', () => {
     expect([accessProfile(s), s.httpsOnly, signInMode(s)]).toEqual(['locked', true, 'on'])
   })
 
-  test('an existing Locked install with no profile record: daemon start writes it, a reset then stays Locked', async () => {
+  needs('listen').test('an existing Locked install with no profile record: daemon start writes it, a reset then stays Locked', async () => {
     const home = await tmp()
     await mkdir(join(home, 'bots'), { recursive: true })
     await saveAuth(authDir(home), { ...(await loadAuth(authDir(home))), profile: 'locked' })

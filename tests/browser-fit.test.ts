@@ -3,6 +3,7 @@
 // Fakes only: no Chrome, no sockets.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -96,7 +97,7 @@ describe('a size from a viewer', () => {
   })
 })
 
-describe('fit, pin and fit again', () => {
+needs('listen').describe('fit, pin and fit again', () => {
   test('the page follows the viewer; a pinned size beats it; --fit gives it back', async () => {
     const h = harness()
     await h.manager.ensure('helperbot')

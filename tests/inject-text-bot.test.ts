@@ -1,6 +1,7 @@
 // Inject delivery to a bot that answers by its final text: one message per turn, and
 // the schedules that wait for it (the sandbox: inject-sandbox.ts).
-import { describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runSchedule, runWaitingSchedules } from '../src/commands/run-schedule.ts'
@@ -10,6 +11,8 @@ import { noteRunning } from '../src/lib/bot/provider.ts'
 import { giveUpTurn, openTurn, readDropped, readOpenTurn } from '../src/lib/claude/turn.ts'
 import { pasteMayStillCome } from '../src/commands/inject.ts'
 import { useInjectSandbox, ROOT, home, f, until, declare, TEXT, turns, answers, at, context, upText } from './inject-sandbox.ts'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe } = needs('listen', 'tmux')
 
 useInjectSandbox()
 

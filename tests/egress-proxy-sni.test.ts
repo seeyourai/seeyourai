@@ -2,6 +2,7 @@
 // proxy itself with a stand-in upstream that records every byte it is sent. Invented names, loopback only, no real network.
 
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { connect, createServer, type Server, type Socket } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
 import { helloRefusal, MAX_HELLO, readClientHello, startEgressProxy, type Dial } from '../src/lib/jobs/egress-proxy.ts'
@@ -154,7 +155,7 @@ async function through(p: { port: number; url: string }, host: string, bytes: Bu
   })
 }
 
-describe('the setup proxy checks the TLS server name', () => {
+needs('listen').describe('the setup proxy checks the TLS server name', () => {
   test('the right name: the ClientHello and what follows reach the upstream exactly, in pieces or whole', async () => {
     const up = await recorder()
     const p = await startEgressProxy({ hosts: ['registry.example.org'], resolve, dial: up.dial })

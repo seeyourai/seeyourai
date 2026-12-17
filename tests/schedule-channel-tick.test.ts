@@ -1,7 +1,8 @@
 // The minute tick with schedules by channel: it queues, hands over through the real
 // screen check, and never waits for a bot. A fake session draws an idle input box.
 
-import { afterEach, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +12,8 @@ import { readRuns, schedulerDir } from '../src/lib/bot/schedule-runs.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { killTestServer, untilWritten, writeDownLines } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, afterEach } = needs('tmux')
 
 const ROOT = join(import.meta.dir, '..')
 afterEach(() => killTestServer(process.env.TMUX_TMPDIR))

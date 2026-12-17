@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { watchForLateChannels, POST_GIVEUP_WATCH_MS, POST_GIVEUP_POLL_MS, type PluginChannel } from '../src/lib/channels/channel-health.ts'
 
 // Giving up must not end OBSERVATION as well as remediation: the channel check
@@ -26,7 +27,7 @@ describe('watchForLateChannels', () => {
     expect(out).toBe('agent-gone')
   })
 
-  test('gives up watching when the window closes with the channel still missing', async () => {
+  needs('ps').test('gives up watching when the window closes with the channel still missing', async () => {
     // This machine's real process table: no telegram child of pid 4242 (a pid the test made up), so it stays missing.
     const started = Date.now()
     const out = await watchForLateChannels(AGENT, CH, 60, 10, () => true)
@@ -44,7 +45,7 @@ describe('watchForLateChannels', () => {
     expect(POST_GIVEUP_WATCH_MS / POST_GIVEUP_POLL_MS).toBeLessThan(100)
   })
 
-  test('an agent that dies partway through is caught at the next poll', async () => {
+  needs('ps').test('an agent that dies partway through is caught at the next poll', async () => {
     let polls = 0
     const out = await watchForLateChannels(AGENT, CH, 10_000, 5, () => ++polls < 3)
     expect(out).toBe('agent-gone')
