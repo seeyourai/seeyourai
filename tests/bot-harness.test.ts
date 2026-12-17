@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { applyHarnessToEnv, stockClaudeCmd, type HarnessProbe, type HarnessState } from '../src/commands/bot-harness.ts'
+import { applyHarnessToEnv, readHarnessState, stockClaudeCmd, type HarnessProbe, type HarnessState } from '../src/commands/bot-harness.ts'
 import { hasSplitChannelFlags } from '../src/lib/channels/channel-health.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { setSdkKey } from '../src/lib/harness/sdk-auth.ts'
@@ -308,5 +308,20 @@ describe('the Agent SDK in the same list', () => {
     expect((await post({ harness: 'claude-agent-sdk', model: 'opus' })).status).toBe(400)
     expect((await post({ harness: 'claude-agent-sdk' }, { access: 'read' } as never)).status).toBe(403)
     expect(vars().BOT_HARNESS).toBeUndefined()
+  })
+})
+
+describe('an agent on Pi (set by hand)', () => {
+  const PI_ENV = 'BOT_HARNESS=pi\nBOT_CMD=pi --no-approve\n'
+  test('the Runs on list shows it as Pi (experimental), not Claude Code, and offers no way to it for other agents', async () => {
+    const on = await readHarnessState(PI_ENV, probe)
+    expect(on.current).toBe('pi')
+    expect(on.harnesses.find(h => h.id === 'pi')?.label).toBe('Pi (experimental)')
+    const other = await readHarnessState('BOT_CMD=claude\n', probe)
+    expect(other.harnesses.some(h => h.id === 'pi')).toBe(false)
+  })
+  test('saving the page never rewrites a Pi agent, and switching to Pi from elsewhere is refused', () => {
+    expect(applyHarnessToEnv(PI_ENV, 'pi').text).toBe(PI_ENV)
+    expect(() => applyHarnessToEnv('BOT_CMD=claude\n', 'pi')).toThrow(/by hand/)
   })
 })

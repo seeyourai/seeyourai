@@ -282,6 +282,8 @@ const TOOLS = {
   codex: { name: 'Codex', title: 'Model & effort', none: 'System default (no -m)', show: (id: string) => id },
   // A bot on Ollama has no default: launch needs a model.
   ollama: { name: 'Ollama', title: 'Model', none: null, show: (id: string) => id },
+  // Set by hand (BOT_HARNESS=pi): shown, never a switch target.
+  pi: { name: 'Pi (experimental)', title: 'Model', none: null, show: (id: string) => id },
 } as const
 
 /** The checklist before a switch: one line each, with an icon that is not only a colour. `items` null while the checks run. */

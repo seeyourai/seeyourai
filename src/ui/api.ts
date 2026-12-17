@@ -110,7 +110,7 @@ export interface FleetBot {
   /** Schedules kept waiting because Claude Code's input box is not found. Absent: none. */
   schedulesHeld?: number
   /** Runs another agent tool than Claude Code (Antigravity, Grok Build); absent = Claude Code. */
-  harness?: 'antigravity' | 'grok' | 'codex' | 'claude-agent-sdk'
+  harness?: 'antigravity' | 'grok' | 'codex' | 'pi' | 'claude-agent-sdk'
   /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
   working?: true
   /** Put to sleep when idle: 'asleep' | 'sleeping' | 'waking'; absent = awake (commands/idle-sleep.ts). */
@@ -148,7 +148,7 @@ export interface BotModelInfo {
   configured: string | null
   effort: { level: string; source: string }
   /** An Antigravity or Grok Build bot (BOT_HARNESS): the model comes from its hooks. */
-  harness?: 'antigravity' | 'grok' | 'codex' | 'claude-agent-sdk'
+  harness?: 'antigravity' | 'grok' | 'codex' | 'pi' | 'claude-agent-sdk'
   /** A bot on a provider (Ollama): `configured` is its BOT_PROVIDER_MODEL, and the list is what its Ollama has installed. */
   provider?: boolean
   /** With ?choices=1: the models its tool lists (lib/harness/model-choices.ts); error when the tool could not be run. */
@@ -159,7 +159,7 @@ export interface BotModelInfo {
 export interface JobTerms { billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: 'agent' | 'jobs' | 'none' | 'worker'; worker?: string; problem?: string }
 
 /** Which tool a bot runs on, and which this computer can run (GET /api/bot/<name>/harness; commands/bot-harness.ts). */
-export type RunsOnId = 'claude-code' | 'claude-agent-sdk' | 'antigravity' | 'grok' | 'codex' | 'ollama'
+export type RunsOnId = 'claude-code' | 'claude-agent-sdk' | 'antigravity' | 'grok' | 'codex' | 'ollama' | 'pi'
 export interface BotHarnessState {
   bot: string
   current: RunsOnId

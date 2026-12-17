@@ -61,6 +61,7 @@ import { provisionAboutYou, provisionAgentFolder, provisionLearningRule, provisi
 import { checkLaunchDelivery, planLaunchDelivery, undeliveredSnapshot, type DeliveryDeps } from './delivery.ts'
 import { runAgyOnce } from './agy-watchdog.ts'
 import { runCodexOnce } from './codex-watchdog.ts'
+import { runPiOnce } from './pi-watchdog.ts'
 import { runGrokOnce } from './grok-watchdog.ts'
 import { runSdkOnce, type SdkOnceOpts } from './sdk-watchdog.ts'
 import { markAwakeWhenReady, newsSince, noteSleepActive, settleExit, stillBusy, waitForWake, watchForSleep } from './idle-sleep.ts'
@@ -167,6 +168,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   if (ctx.harness === 'antigravity') return runAgyOnce(ctx, log, fastExits, { staggerMs: o.staggerMs, screen: o.screen })
   if (ctx.harness === 'grok') return runGrokOnce(ctx, log, fastExits, { staggerMs: o.staggerMs, screen: o.screen })
   if (ctx.harness === 'codex') return runCodexOnce(ctx, log, fastExits, { screen: o.screen })
+  if (ctx.harness === 'pi') return runPiOnce(ctx, log, fastExits, { screen: o.screen })
   if (ctx.harness === 'claude-agent-sdk') return runSdkOnce(ctx, log, fastExits, o.sdk)
   if (ctx.provider) {
     try {

@@ -48,7 +48,7 @@ export type SwitchStatus = HarnessSwitchStatus & { to?: Picked }
 
 const RECORD = 'harness-switch.json'
 const LAST = 'harness-switch-last.json'
-const LABEL: Record<Picked, string> = { 'claude-code': 'Claude', 'claude-agent-sdk': 'the Agent SDK', antigravity: 'Antigravity', grok: 'Grok Build', codex: 'Codex', ollama: 'Ollama' }
+const LABEL: Record<Picked, string> = { 'claude-code': 'Claude', 'claude-agent-sdk': 'the Agent SDK', antigravity: 'Antigravity', grok: 'Grok Build', codex: 'Codex', ollama: 'Ollama', pi: 'Pi' }
 
 const isPick = (x: unknown): x is Picked => typeof x === 'string' && (PICKS as readonly string[]).includes(x)
 
