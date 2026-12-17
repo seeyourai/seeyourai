@@ -442,3 +442,113 @@ describe('pending markers, purged rewrites, the waiting-rules cap, the running a
     expect(evs).toMatchObject([{ part: 'memory', path: 'memory/prepush-stray-files.md' }])
   })
 })
+
+describe('Change it… (revise a waiting rewrite)', () => {
+  const REV1 = 'Check the repo for stray files before pushing.'
+  const REV2 = 'Before pushing, run git status and remove stray files.'
+  /** Ask, answer (revision 1), ask for a change, and answer it as the Maintainer would. */
+  async function twoRevisions(t: Awaited<ReturnType<typeof setup>>, n: ChangeRecord) {
+    const first = await t.answer(n.id, REV1)
+    const rwId = first.body.change.id as string
+    const rev = await t.call(OWNER, 'POST', `/api/brain-changes/${rwId}/generalize-revise`, { bot: 'helperbot', ask: 'Mention git status.' })
+    expect(rev.status).toBe(200)
+    return { rwId, first, rev }
+  }
+  const result = async (t: Awaited<ReturnType<typeof setup>>, origId: string, card: string, text: string) =>
+    t.call(AGENT, 'POST', `/api/brain-changes/${origId}/generalize-result`, { bot: 'helperbot', card, nonce: await t.nonceOf(card), text })
+
+  test('the card gets the ORIGINAL, the proposed text and every request in order; the answer replaces the same card', async () => {
+    const t = await setup()
+    const n = await t.note()
+    const { rwId, rev } = await twoRevisions(t, n)
+    const body = (await loadBoard(t.mDir, 'maintainer')).tasks.find(c => c.id === rev.body.card)!.description ?? ''
+    expect(body).toContain('PR 42')
+    expect(body).toContain(REV1)
+    expect(body.indexOf('PR 42')).toBeLessThan(body.indexOf(REV1))
+    expect(body).toContain('1. Make it more general and keep one short example.')
+    expect(body).toContain('2. Mention git status.')
+    // The marker is keyed by the original line and says which rewrite it replaces.
+    expect((await readPending(t.home, 'helperbot'))[n.id]!.revise).toBe(rwId)
+    const out = await result(t, n.id, rev.body.card, REV2)
+    expect(out.status).toBe(200)
+    expect(out.body.change.id).toBe(rwId)
+    const rec = (await readChange(t.home, 'helperbot', rwId))!
+    expect(rec.content).toContain(REV2)
+    expect(rec.generalizes).toMatchObject({ of: n.id, rev: 2, asks: ['Make it more general and keep one short example.', 'Mention git status.'], earlier: [expect.stringContaining(REV1)] })
+    expect(Object.keys(await readPending(t.home, 'helperbot'))).toEqual([])
+  })
+
+  test('one card per line: a revision never adds a second waiting rewrite, and the original is the Before every time', async () => {
+    const t = await setup()
+    const n = await t.note()
+    const { rev } = await twoRevisions(t, n)
+    await result(t, n.id, rev.body.card, REV2)
+    const waiting = (await listChanges(t.home, 'helperbot')).filter(r => r.generalizes && r.state === 'queued')
+    expect(waiting.length).toBe(1)
+    const row = reviewRows(await listChanges(t.home, 'helperbot'), true, {}).find(r => r.generalizes)!
+    expect(row.generalizes!.before).toContain('PR 42')
+    expect(row.generalizes).toMatchObject({ rev: 2 })
+    expect(row.generalizes!.asks!.length).toBe(2)
+    expect(row.generalizes!.earlier!.length).toBe(1)
+    expect((await readChange(t.home, 'helperbot', n.id))!.state).toBe('accepted')
+  })
+
+  test('while the Maintainer works the row says so, a second request and Accept are refused', async () => {
+    const t = await setup()
+    const n = await t.note()
+    const { rwId } = await twoRevisions(t, n)
+    const rows = reviewRows(await listChanges(t.home, 'helperbot'), true, await readPending(t.home, 'helperbot'))
+    expect(rows.find(r => r.id === rwId)!.generalizing).toBeDefined()
+    expect((await t.call(OWNER, 'POST', `/api/brain-changes/${rwId}/generalize-revise`, { bot: 'helperbot', ask: 'again' })).status).toBe(409)
+    expect((await t.call(OWNER, 'POST', `/api/brain-changes/${rwId}/accept`, { bot: 'helperbot' })).status).toBe(409)
+  })
+
+  test('accept applies the LATEST revision; the note file holds it', async () => {
+    const t = await setup()
+    const n = await t.note()
+    const { rwId, rev } = await twoRevisions(t, n)
+    await result(t, n.id, rev.body.card, REV2)
+    const acc = await t.call(OWNER, 'POST', `/api/brain-changes/${rwId}/accept`, { bot: 'helperbot' })
+    expect(acc.status).toBe(200)
+    const file = await t.memory('prepush-stray-files')
+    expect(file).toContain(REV2)
+    expect(file).not.toContain(REV1)
+  })
+
+  test('decline drops the whole thread, keeps the original and closes both cards', async () => {
+    const t = await setup()
+    const n = await t.note()
+    const { rwId, first, rev } = await twoRevisions(t, n)
+    expect((await t.call(OWNER, 'POST', `/api/brain-changes/${rwId}/decline`, { bot: 'helperbot' })).status).toBe(200)
+    expect(await readChange(t.home, 'helperbot', rwId)).toBeNull()
+    expect((await readChange(t.home, 'helperbot', n.id))!.state).toBe('accepted')
+    expect(await t.memory('prepush-stray-files')).toContain('PR 42')
+    expect(Object.keys(await readPending(t.home, 'helperbot'))).toEqual([])
+    const board = await loadBoard(t.mDir, 'maintainer')
+    const last = board.statuses[board.statuses.length - 1]
+    for (const c of [first.card, rev.body.card]) expect(board.tasks.find(x => x.id === c)!.status).toBe(last!)
+  })
+
+  test('only the owner\'s dashboard session; an unknown id or an empty request is refused', async () => {
+    const t = await setup()
+    const n = await t.note()
+    const first = await t.answer(n.id, REV1)
+    const rwId = first.body.change.id as string
+    const url = `/api/brain-changes/${rwId}/generalize-revise`
+    expect((await t.call(AGENT, 'POST', url, { bot: 'helperbot', ask: 'x' })).status).toBe(403)
+    expect((await t.call(OWNER, 'POST', url, { bot: 'helperbot', ask: '  ' })).status).toBe(400)
+    expect((await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/generalize-revise`, { bot: 'helperbot', ask: 'x' })).status).toBe(404)
+  })
+
+  test('if the Maintainer\'s card is closed unanswered, the marker is dropped and the rewrite stays as it was', async () => {
+    const t = await setup()
+    const n = await t.note()
+    const { rwId, rev } = await twoRevisions(t, n)
+    await changeBoard(t.mDir, { action: 'done', id: rev.body.card, why: 'gave up' }, new Date(NOW), HUMAN, { bot: 'maintainer', by: 'person' })
+    const rows = (await t.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')).body.review as any[]
+    const row = rows.find(r => r.id === rwId)
+    expect(row.generalizing).toBeUndefined()
+    expect(row.generalizes.rev).toBe(1)
+    expect((await readChange(t.home, 'helperbot', rwId))!.content).toContain(REV1)
+  })
+})

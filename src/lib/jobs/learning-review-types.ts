@@ -15,7 +15,7 @@ export interface ReviewRow {
   outside: string | null
   createdAt: number
   /** A rewrite of an earlier line ("Rewritten as you asked"): the line it replaces and that line's text (null when held text may not be read). `text` is the After. */
-  generalizes?: { of: string; before: string | null }
+  generalizes?: { of: string; before: string | null; rev?: number; asks?: string[]; earlier?: string[] }
   /** The owner may ask for it to be rewritten (Rewrite…). */
   generalizable?: boolean
   /** A request is out: the Maintainer's card for it. */

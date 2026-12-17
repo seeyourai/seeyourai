@@ -8,7 +8,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { moveIndex, type MediaItem } from '../chat-media.ts'
 import { attachmentDownloadUrl, safeDownloadName } from '../chat-files.ts'
-import { useCloseOnBack } from '../useCloseOnBack.ts'
 import { useViewerGestures } from '../useViewerGestures.ts'
 import { Button } from '@/components/ui/button'
 
@@ -45,7 +44,6 @@ export function MediaViewer({ items, index, onIndex, onClose, over }: MediaViewe
   const closeRef = useRef(onClose)
   closeRef.current = onClose
 
-  useCloseOnBack(open, () => closeRef.current())
   useEffect(() => { if (open) openedAt.current = performance.now() }, [open])
   useEffect(() => {
     if (!open) return

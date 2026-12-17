@@ -15,7 +15,7 @@ import { saveChange, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
 import { growthFile, type GrowthEntry } from '../src/lib/jobs/teach.ts'
 import { firstLine, learnedRows, reviewRows } from '../src/lib/jobs/learning-review.ts'
 import { writeDigest } from '../src/lib/jobs/learning-digest.ts'
-import { boldParts, DayByDay, DEFAULT_REWRITE_ASK, RewriteAsk, generalizingText, LearnedRowView, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, summaryItem, groupDays, kindLabel, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
+import { boldParts, RewriteDecision, revisionLine, DayByDay, DEFAULT_REWRITE_ASK, RewriteAsk, generalizingText, LearnedRowView, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, summaryItem, groupDays, kindLabel, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -355,5 +355,59 @@ describe('Rewrite (page parts)', () => {
     expect(pending).toContain('Rewriting… (card HELP-4)')
     expect(pending).not.toContain('data-testid="learned-generalize"')
     expect(fromLabel({ trigger: 'generalize', source: '' })).toBe('a rewrite you asked for')
+  })
+})
+
+describe('Change it… (page parts)', () => {
+  const rw = (g: object = {}, o: object = {}) => ({ id: 'c-00000001', kind: 'note', state: 'queued', name: 'n', text: 'Latest text.', why: '', trigger: 'generalize', source: 'generalize:HELP-4', outside: null, createdAt: NOW, generalizes: { of: 'c-00000009', before: 'The original.', rev: 2, asks: ['Shorter.', 'Add an example.'], earlier: ['First try.'], ...g }, ...o }) as never
+  const view = (row: never, extra: object = {}) => renderToStaticMarkup(createElement(ReviewRowView, { row, now: NOW, ...extra }))
+
+  test('revision 2: original struck, latest After, the requests line, earlier revisions, and three buttons', () => {
+    const out = view(rw())
+    expect(out).toMatch(/line-through[^>]*data-testid="review-before"[^>]*>.*The original\./)
+    expect(out).toContain('Latest text.')
+    expect(out).toContain('Revision 2 · your requests: Shorter.; Add an example.')
+    expect(out).toContain('Earlier revisions (1)')
+    for (const id of ['review-decline', 'review-change', 'review-accept']) expect(out).toContain(`data-testid="${id}"`)
+    expect(out.indexOf('review-decline')).toBeLessThan(out.indexOf('review-change'))
+    expect(out.indexOf('review-change')).toBeLessThan(out.indexOf('review-accept'))
+    expect(out).not.toContain('review-change-box')
+  })
+
+  test('revision 1 has no revision line; the box is closed until Change it… is tapped, and opens with a send button', () => {
+    expect(view(rw({ rev: 1, asks: undefined, earlier: undefined }))).not.toContain('review-revision')
+    const open = view(rw(), { reviseOpen: true })
+    expect(open).toContain('What should change?')
+    expect(open).toContain('data-testid="review-change-send"')
+    expect(open).toContain('data-testid="review-change-cancel"')
+  })
+
+  test('while the Maintainer works: it says so, and Accept and Change it… are off', () => {
+    const out = view(rw({}, { generalizing: { card: 'HELP-9' } }))
+    expect(out).toContain('The Maintainer is revising it… (card HELP-9)')
+    expect(out).toMatch(/<button[^>]*disabled[^>]*data-testid="review-change"/)
+    expect(out).toMatch(/<button[^>]*disabled[^>]*data-testid="review-accept"/)
+    expect(out.slice(out.indexOf('<button', out.indexOf('review-generalizing')), out.indexOf('data-testid="review-decline"'))).not.toContain('disabled=""')
+  })
+
+  test('Change it… hands the typed request to the handler', () => {
+    const calls: string[] = []
+    const tree = (RewriteDecision as any)
+    // Render the pieces' wiring through the row: the handler is passed down untouched.
+    const row = (ReviewRowView as any)({ row: rw(), onRevise: (a: string) => calls.push(a) })
+    const found: any[] = []
+    const walk = (n: any): void => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.type === tree) found.push(n); walk(n.props?.children) }
+    walk(row)
+    found[0].props.onChange('Shorter please')
+    expect(calls).toEqual(['Shorter please'])
+    expect(revisionLine({ rev: 1 })).toBeNull()
+  })
+
+  test('Rewrite… and Flag are real (outline) buttons, not link-looking text', () => {
+    const rewrite = renderToStaticMarkup(createElement(RewriteAsk, { testid: 'x' }))
+    expect(rewrite).toContain('data-testid="x"')
+    expect(rewrite).not.toMatch(/underline|p-0 /)
+    const flag = renderToStaticMarkup(createElement(LearnedRowView, { r: { id: 'c-1', kind: 'note', text: 't', from: 'agent', how: 'accepted', why: '', at: NOW, flaggable: true } as never }))
+    expect(flag).toMatch(/border[^"]*"[^>]*data-testid="learned-flag"|data-testid="learned-flag"[^>]*border/)
   })
 })

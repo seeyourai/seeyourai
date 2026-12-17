@@ -8,7 +8,8 @@
 //   POST /api/brain-changes/<c-id>/flag {bot, reason?}    OWNER'S signed-in session only, from this dashboard: take back an accepted rule or note (a rule is undone; a note's file moves to memory/.flagged)
 //   POST /api/brain-changes/<c-id>/restore {bot}          OWNER'S signed-in session only, from this dashboard: put a flagged rule or note back (a note's file moves back from memory/.flagged unless the name is taken)
 //   POST /api/brain-changes/<c-id>/generalize {bot}       OWNER'S signed-in session only, from this dashboard: {bot, ask?}: ask the Maintainer to rewrite a learned line the way the owner says (a card on its board); the line shows "Rewriting…"
-//   POST /api/brain-changes/<c-id>/generalize-result {bot, card, nonce, text}   the Maintainer's answer (the nonce is on its card only), from this computer: a before/after rewrite waiting on the owner (accept / decline as for any change)
+//   POST /api/brain-changes/<c-id>/generalize-revise {bot, ask}   OWNER'S signed-in session only, from this dashboard: <c-id> is a waiting rewrite; ask the Maintainer for a new revision of it (it gets the ORIGINAL, the proposed text and every request so far); the answer replaces the same card
+//   POST /api/brain-changes/<c-id>/generalize-result {bot, card, nonce, text}   the Maintainer's answer (the nonce is on its card only), from this computer: a before/after rewrite waiting on the owner (accept / decline as for any change); for a revision it replaces the waiting rewrite in place
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
 //   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
@@ -92,7 +93,7 @@ const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
 
 export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
-  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop|undo|flag|restore|generalize|generalize-result))?)?$/.exec(url.pathname)
+  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop|undo|flag|restore|generalize|generalize-revise|generalize-result))?)?$/.exec(url.pathname)
   if (!m) return no('not found', 404)
   const [, id, verb] = m
   const post = req.method === 'POST'
@@ -232,11 +233,46 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       } catch (e) { return no(e instanceof Error ? e.message : String(e), e instanceof BoardError ? e.status : 500) }
       if (!card) return no('the Maintainer\'s board did not give the card an id', 500)
       await appendMessage(home, mref.name, 'main', 'in', threadMessage(ref.name, card)).catch(() => {})
-      await setPending(home, ref.name, id, { card, by: mref.name, at: now, nonce })
+      await setPending(home, ref.name, id, { card, by: mref.name, at: now, nonce, ask })
       log(`daemon: rewrite asked for ${id} of ${ref.name}: card ${card} on ${mref.name}`)
       return Response.json({ ok: true, card, maintainer: mref.name }, nostore)
     })
     return r
+  }
+  if (verb === 'generalize-revise') {
+    const refused = dashboardOwner(GENERALIZE_OWNER_ONLY)
+    if (refused) return refused
+    return o.jobs.exclusive(async (): Promise<Response> => {
+      const rw = await readChange(home, ref.name, id)
+      const g = rw?.generalizes
+      if (!rw || !g) return no(`${id} is not a rewrite waiting on you`, 404)
+      if (rw.state !== 'queued') return no(`${id} is ${rw.state === 'quarantined' ? 'held outside text: keep it first' : rw.state}: it cannot be revised`, 409)
+      if ((await prunePending(ref.name))[g.of]) return no(`the Maintainer is already working on ${id}`, 409)
+      const orig = await readChange(home, ref.name, g.of)
+      if (!orig || orig.flagged || orig.replacedBy) return no(`the line ${g.of} was taken back or replaced: decline this rewrite`, 409)
+      const ask = (typeof b.ask === 'string' ? b.ask : '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, 500)
+      if (!ask) return no('say what should change', 400)
+      const mt = maintainerOf(home)
+      if (!mt) return no(NO_MAINTAINER, 409)
+      const mref = await resolveBotRef(mt.name, knownBots({ botsDir: o.botsDir, seeyouraiHome: home }))
+      if (!mref) return no(NO_MAINTAINER, 409)
+      const text = (await currentText(orig, ref.dir)).trim()
+      const asks = [...(g.asks ?? []), ask]
+      const nonce = newNonce()
+      let card = ''
+      try {
+        const done = await changeBoard(mref.dir, {
+          action: 'add', title: cardTitle(text), assignee: [mref.name], why: 'The owner asked for another revision of a rewrite',
+          description: cardBody({ agent: ref.name, id: g.of, kind: orig.kind, text, nonce, ask, revise: { proposed: rw.content, asks } }),
+        }, new Date(now), HUMAN, { bot: mref.name, by: 'person' })
+        card = /^added (\S+) /.exec(done.summary)?.[1] ?? ''
+      } catch (e) { return no(e instanceof Error ? e.message : String(e), e instanceof BoardError ? e.status : 500) }
+      if (!card) return no('the Maintainer\'s board did not give the card an id', 500)
+      await appendMessage(home, mref.name, 'main', 'in', threadMessage(ref.name, card)).catch(() => {})
+      await setPending(home, ref.name, g.of, { card, by: mref.name, at: now, nonce, ask, revise: id })
+      log(`daemon: rewrite revision asked for ${id} of ${ref.name}: card ${card} on ${mref.name}`)
+      return Response.json({ ok: true, card, maintainer: mref.name }, nostore)
+    })
   }
   if (verb === 'generalize-result') {
     // The Maintainer's answer. Only for a request that is out, named by its card; it becomes a proposal the owner decides.
@@ -248,10 +284,12 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       if (!nonceOk(p, b.nonce)) return no('the nonce on the Maintainer\'s card is missing or wrong: run the command the card gives', 403, { reason: 'bad-nonce' })
       const orig = await readChange(home, ref.name, id)
       if (!orig) return no(`no change ${id} for ${ref.name}`, 404)
-      const made = await makeProposal({ home, agent: ref.name, orig, card, by: p.by, text: typeof b.text === 'string' ? b.text : '', now })
+      const revising = p.revise ? await readChange(home, ref.name, p.revise) : null
+      if (p.revise && (!revising || revising.generalizes?.of !== id || revising.state !== 'queued')) return no(`the rewrite ${p.revise} is not waiting any more`, 409)
+      const made = await makeProposal({ home, agent: ref.name, orig, card, by: p.by, text: typeof b.text === 'string' ? b.text : '', now, ...(p.ask ? { ask: p.ask } : {}), ...(revising ? { revising } : {}) })
       if (!made.ok) return no(made.error, made.status)
-      log(`daemon: rewrite: proposal ${made.rec.id} for ${id} of ${ref.name}`)
-      return Response.json({ change: view(made.rec, false) }, nostore)
+      log(`daemon: rewrite: ${revising ? 'revision' : 'proposal'} ${made.rec.id} for ${id} of ${ref.name}`)
+      return Response.json({ change: view(made.rec, false), ...(revising ? { revised: true } : {}) }, nostore)
     })
     return out
   }
@@ -264,6 +302,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       if (refused) return refused
       const g = cur.generalizes
       if (deciding) {
+        if ((await prunePending(ref.name))[g.of]) return no('the Maintainer is revising this rewrite: wait for it, or decline', 409)
         const r = await o.jobs.exclusive(async () => { const live = await readChange(home, ref.name, id); return live?.generalizes ? acceptGeneralized(live, { home, agent: ref.name, agentDir: ref.dir, now }) : null })
         if (!r) return no(`no change ${id} for ${ref.name}`, 404)
         if (!r.ok) return no(r.error, r.status)
@@ -276,8 +315,10 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
         log(`daemon: rewrite ${id} accepted for ${ref.name}`)
         return Response.json({ change: view(r.rec, false), path: r.path }, nostore)
       }
+      const out = (await readPending(home, ref.name))[g.of]
       await o.jobs.exclusive(async () => { const live = await readChange(home, ref.name, id); if (live?.generalizes && (live.state === 'queued' || live.state === 'quarantined')) await declineGeneralized(live, { home, agent: ref.name, now }) })
       await closeCard(g, 'owner declined')
+      if (out && out.card !== g.card) await closeCard(out, 'owner declined')
       return Response.json({ ok: true }, nostore)
     }
   }
