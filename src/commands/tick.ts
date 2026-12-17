@@ -23,6 +23,8 @@ import { markCronRun, markOneTime, markWindowEnded, markWindowStart } from '../l
 import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, parseWindowEndedFrontmatter, parseWindowStartFrontmatter, tickStamp, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import { parseRepeat, repeatMatches, repeatProblem, windowCloseDue, windowEndPrompt } from '../lib/bot/schedule-repeat.ts'
 import { localDateKey, onceWords, parseAtDate, parseCountValue, parseLocalDate, parseRunsValue } from '../lib/bot/schedule-when.ts'
+import { frameworkWrites, ownEditScanDue, scanOwnEdits } from '../lib/jobs/own-edits.ts'
+import { listChanges } from '../lib/jobs/brain-changes.ts'
 import { opsAlert } from './ops-alert.ts'
 import { reconcileCheck } from './reconcile-check.ts'
 import { runSchedule, runWaitingSchedules, waitingCount, type PreparedRun } from './run-schedule.ts'
@@ -124,6 +126,15 @@ export async function tickOne(
   // Disabled (lib/bot/disabled.ts): no schedule fires and nothing wakes it. Its folder is still saved above, so what it
   // wrote last (and the owner's edits to its board) are not lost when it is paused or moved.
   if (isDisabled(ctx.raw)) return
+
+  // What the agent writes straight into its own brain (lib/jobs/own-edits.ts): the baseline is taken on the first tick after the
+  // agent exists (so its day-one edits show), then a look at most every 10 minutes. Never breaks the tick.
+  try {
+    const home = ctx.seeyouraiHome
+    if (home && ownEditScanDue(home, ctx.botName, now.getTime())) {
+      scanOwnEdits({ home, agent: ctx.botName, agentDir: ctx.botDir, now: now.getTime(), framework: frameworkWrites(await listChanges(home, ctx.botName)) })
+    }
+  } catch { /* the page and the nightly dream scan too */ }
 
   // The heartbeat schedule (commands/heartbeat.ts): the file follows the agent's HEARTBEAT setting; `auto` is looked at once a day.
   try {

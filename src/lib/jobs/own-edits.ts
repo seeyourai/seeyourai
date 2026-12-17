@@ -4,7 +4,8 @@
 // in the brain: `<data>/own-edits/{snapshot.json, entries.json, blobs/<sha256>}`. The blobs hold file copies (at most 64 KB
 // each) so an entry can be undone: the old content is put back atomically, a removed file comes back, an added one is moved
 // aside. Changes the framework makes itself (files with the managed marker, the managed rules block, a change the owner
-// accepted or flagged through the change queue) are not listed. The first scan only takes the baseline.
+// accepted or flagged through the change queue) are not listed. The first scan only takes the baseline; the daemon tick takes it within a minute of the agent being declared
+// (and rescans at most every 10 minutes), so edits made before anyone opens the page still show.
 // The routes are in commands/brain-changes-routes.ts; the owner's session alone may flag or undo.
 
 import { createHash } from 'node:crypto'
@@ -226,6 +227,15 @@ export function scanOwnEdits(o: ScanOpts): OwnEdit[] {
     pruneBlobs(o.home, o.agent, files, all)
     return added
   } catch { return [] }
+}
+
+/** How often the daemon tick looks for the agent's own edits (the first look, the baseline, is taken at once). */
+export const OWN_EDIT_TICK_GAP_MS = 10 * 60 * 1000
+
+/** True when there is no snapshot yet, or the last one is older than `gapMs`: the tick scans only then, so it stays cheap. */
+export function ownEditScanDue(home: string, agent: string, now: number, gapMs = OWN_EDIT_TICK_GAP_MS): boolean {
+  const prev = readSnap(home, agent)
+  return !prev || now - prev.at >= gapMs || now < prev.at
 }
 
 function pruneBlobs(home: string, agent: string, files: Record<string, Snap>, entries: readonly OwnEdit[]): void {
