@@ -297,6 +297,58 @@ export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHo
   return [...new Set(out)].filter(d => !inside(o.jobDir, d))
 }
 
+/**
+ * Claude Code's folder for the sessions started in `cwd`: `<config>/projects/<cwd with every character but a letter or digit
+ * made '-'>`. A session keeps the output of a command too large to show in its own folder there (`<session>/tool-results/`)
+ * and tells the model to read it back, so a job that cannot read this folder loses every large output. The session id is
+ * Claude Code's own (it is not the one --session-id names when sessions are not kept), so the job gets the folder of its cwd,
+ * which only it uses: a job's folder has the job's id in its name and is never reused (makeJobDir).
+ * Null when the name would be longer than 200 characters: Claude Code then shortens it and adds a hash not made here, and the
+ * job simply cannot read its saved output, as before.
+ */
+export function claudeProjectDir(configDir: string, cwd: string): string | null {
+  const name = cwd.replace(/[^a-zA-Z0-9]/g, '-')
+  return name.length > 200 ? null : join(configDir, 'projects', name)
+}
+
+/**
+ * Every entry beside the way from `root` down to `own`: for /r and /r/a/b, the entries of /r but `a` and of /r/a but `b`.
+ * `list` lists a folder (empty when it is not there). With them denied one by one, `root` itself need not be, so `own` stays
+ * readable (a permission deny always wins over an allow).
+ */
+export function denyAround(o: { root: string; own: string; list: (dir: string) => readonly string[] }): string[] {
+  if (!inside(o.own, o.root) || o.own === o.root) return []
+  const out: string[] = []
+  let dir = o.root.replace(/\/+$/, '')
+  for (const step of o.own.slice(dir.length + 1).split('/').filter(Boolean)) {
+    for (const e of o.list(dir)) if (e !== step && e !== '.' && e !== '..') out.push(join(dir, e))
+    dir = join(dir, step)
+  }
+  return out
+}
+
+/**
+ * Re-open the job's own folders that lie inside a private place (the job's Claude Code session folder, claudeProjectDir, inside
+ * the worker's ~/.claude). Each private place that holds one leaves the list, replaced by every entry beside the way down to it
+ * (denyAround), and is returned in `closed`: it goes to jobSettings' closedRoots, so the sandbox still closes it whole (what
+ * appears in it later included) and opens only the own folder again. Claude Code's own tools read only what an allow rule names.
+ */
+export function openOwnDirs(o: { privateDirs: readonly string[]; own: readonly string[]; list: (dir: string) => readonly string[] }): { privateDirs: string[]; closed: string[] } {
+  const keep: string[] = []
+  const add: string[] = []
+  const closed: string[] = []
+  for (const p of o.privateDirs) {
+    const held = o.own.filter(x => inside(x, p))
+    if (!held.length) { keep.push(p); continue }
+    closed.push(p)
+    for (const x of held) {
+      add.push(...denyAround({ root: p, own: x, list: o.list }))
+    }
+  }
+  // An entry beside one own folder may hold another: it stays open (denyAround never names a folder on the way down).
+  return { privateDirs: [...new Set([...keep, ...add])].filter(p => !o.own.some(x => inside(x, p))), closed }
+}
+
 /** A rule for one file or folder exactly as named, and everything in it. */
 const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
 
@@ -312,9 +364,11 @@ const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
  * allow rule names it (the job's folder and package), and in `dontAsk` mode everything else is refused. So Glob and Grep are
  * never allowed bare: a bare allow let Grep read a later job's checkout.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string; /** The job's own Claude Code session folder (claudeProjectDir): readable, so its saved large outputs can be read back. Never writable here (Claude Code writes it itself, outside the Bash sandbox). */ ownReadDirs?: readonly string[] }): Record<string, unknown> {
   const browser = o.trustedComputer === true ? o.browser : undefined
   const browserRead = browser ? [browser.readPath, ...(browser.mediaChrome ? [browser.mediaChrome] : [])] : []
+  // Never one inside a private place still on the list (its deny would win anyway) or the root.
+  const ownRead = (o.ownReadDirs ?? []).filter(x => x !== '/' && !o.privateDirs.some(p => inside(x, p)))
   // On macOS this flag also permits non-loopback listeners and connections to host-local services.
   // Linux keeps each sandboxed command's loopback private.
   const allowLocalBinding = browser && (o.platform ?? process.platform) === 'linux'
@@ -337,7 +391,7 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
   return {
     permissions: {
       defaultMode: 'dontAsk',
-      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : []), ...(o.skills ? [`Skill(${SKILLS_PLUGIN_NAME}:*)`] : []), ...(o.web ? WEB_TOOLS : [])],
+      allow: ['Bash', `Read(${abs(o.jobDir)})`, ...(o.packageDir ? [`Read(${abs(o.packageDir)})`] : []), ...ownRead.map(x => `Read(${abs(x)})`), `Edit(${abs(o.jobDir)})`, `Write(${abs(o.jobDir)})`, ...(o.withTools ? [`mcp__${JOB_TOOLS_SERVER_NAME}`] : []), ...(o.skills ? [`Skill(${SKILLS_PLUGIN_NAME}:*)`] : []), ...(o.web ? WEB_TOOLS : [])],
       deny,
     },
     sandbox: {
@@ -352,8 +406,8 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
         allowWrite: [o.jobDir],
         denyWrite: [...(o.packageDir ? [o.packageDir] : []), ...gitDeny, ...globs],
         denyRead: [...new Set([...o.privateDirs, ...closed, ...globs])],
-        ...(closed.length || browserRead.length ? { allowRead: [...new Set([
-          ...(closed.length ? [o.jobDir, ...(o.packageDir ? [o.packageDir] : [])] : []), ...browserRead,
+        ...(closed.length || browserRead.length || ownRead.length ? { allowRead: [...new Set([
+          ...(closed.length ? [o.jobDir, ...(o.packageDir ? [o.packageDir] : [])] : []), ...ownRead, ...browserRead,
         ])] } : {}),
       },
     },
