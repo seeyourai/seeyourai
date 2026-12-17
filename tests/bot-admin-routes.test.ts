@@ -2,6 +2,7 @@
 // everything they would touch injected.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { connect } from 'node:net'
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -155,7 +156,7 @@ describe('who may', () => {
     s.on('error', reject)
   })
 
-  test("another web page cannot: foreign Origin on what acts, a rebound name on everything", async () => {
+  needs('listen').test("another web page cannot: foreign Origin on what acts, a rebound name on everything", async () => {
     declare('one')
     sessions.add('one')
     await up()
@@ -189,7 +190,7 @@ describe('who may', () => {
     expect(calls).toEqual([])
   })
 
-  test('and through the daemon, from an address held to the sign-in page', async () => {
+  needs('listen').test('and through the daemon, from an address held to the sign-in page', async () => {
     declare('one')
     sessions.add('one')
     const base = await up({ loginOnly: { cidrs: ['127.0.0.0/8'], invalid: [] } } as Partial<DaemonOpts>)
@@ -200,14 +201,14 @@ describe('who may', () => {
     expect(sessions.has('one')).toBe(true)
   })
 
-  test('only with the method it takes', async () => {
+  needs('listen').test('only with the method it takes', async () => {
     const base = await up()
     for (const p of ['/api/bot/one/start', '/api/bot/one/stop', '/api/bot/one/remove', '/api/new-bot/plan']) expect((await call(base + p)).status, p).toBe(405)
     for (const p of ['/api/machine', '/api/new-bot/models', '/api/bot/one/state']) expect((await call(base + p, {})).status, p).toBe(405)
   })
 })
 
-describe('make', () => {
+needs('listen').describe('make', () => {
   test('makes it, starts it, and leaves whether it is up to /state', async () => {
     const base = await up()
     const r = await call(`${base}/api/new-bot`, NEW)
@@ -303,7 +304,7 @@ describe('make', () => {
   })
 })
 
-describe('start, stop, remove', () => {
+needs('listen').describe('start, stop, remove', () => {
   const plist = (label: string) => `<plist><dict><key>Label</key><string>${label}</string><key>ProgramArguments</key><array><string>/x/seeyourai</string><string>launch</string><string>one</string></array></dict></plist>`
 
   test('start and stop', async () => {
@@ -436,7 +437,7 @@ describe('start, stop, remove', () => {
   })
 })
 
-describe('telegram', () => {
+needs('listen').describe('telegram', () => {
   const TOKEN = '123456789:AAHsecretSECRETsecret_-x'
   const TG = 'server:telegram'
   const env = (name: string) => readFileSync(join(bh, 'bots', `${name}.env`), 'utf8')
@@ -564,7 +565,7 @@ describe('telegram', () => {
   })
 })
 
-test('this machine', async () => {
+needs('listen').test('this machine', async () => {
   const base = await up()
   const r = (await call(`${base}/api/machine`)).body
   expect(r.ok).toBe(false)

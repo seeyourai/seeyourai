@@ -1,6 +1,7 @@
 // Typing into a session: what an earlier paste left behind, and its retries (the
 // sandbox: inject-sandbox.ts).
-import { describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { appendFileSync, mkdirSync, rmdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sendEnter } from '../src/lib/system/tmux.ts'
@@ -9,6 +10,8 @@ import { inputBox } from '../src/lib/bot/prompt-detect.ts'
 import { lockClock } from '../src/commands/reply-fallback.ts'
 import { boxHolds, injectText, withInputLock } from '../src/commands/inject.ts'
 import { useInjectSandbox, ROOT, home, f, read, submitted, thread, say, until, cliEnv, dir, MSG, screen, start, SHORT, toldOf, unsureOf } from './inject-sandbox.ts'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe } = needs('listen', 'tmux')
 
 useInjectSandbox()
 

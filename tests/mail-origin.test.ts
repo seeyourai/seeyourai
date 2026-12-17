@@ -6,6 +6,7 @@
 // enough to be let in, so 127.0.0.1 stands in for any other device.
 
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,7 +23,7 @@ describe('whose mail it is', () => {
     return Promise.all((await readdir(dir)).filter(f => f.endsWith('.json')).map(async f => JSON.parse(await readFile(join(dir, f), 'utf8'))))
   }
 
-  test('a listed host: its listed name, and not one it claims', async () => {
+  needs('listen').test('a listed host: its listed name, and not one it claims', async () => {
     await withDaemon({ mode: 'on', ...DEVICE }, async h => {
       h.verdict.v = { kind: 'listed', name: 'linuxbox', aliases: ['linuxbox', 'box'], chat: false }
       expect((await post(`${h.http}/api/mail`, rec(), HOST_CALL)).status).toBe(200)
@@ -35,7 +36,7 @@ describe('whose mail it is', () => {
     })
   })
 
-  test('a listed host without the header is told to update', async () => {
+  needs('listen').test('a listed host without the header is told to update', async () => {
     await withDaemon({ mode: 'on', ...DEVICE }, async h => {
       h.verdict.v = { kind: 'listed', name: 'linuxbox', aliases: [], chat: true }
       const r = await post(`${h.http}/api/mail`, rec())
@@ -44,7 +45,7 @@ describe('whose mail it is', () => {
     })
   })
 
-  test('an unlisted host is refused with what to do', async () => {
+  needs('listen').test('an unlisted host is refused with what to do', async () => {
     await withDaemon({ mode: 'on', ...DEVICE }, async h => {
       h.verdict.v = { kind: 'unlisted', name: 'linuxbox' }
       const r = await post(`${h.http}/api/mail`, rec())
@@ -55,7 +56,7 @@ describe('whose mail it is', () => {
     })
   })
 
-  test('anyone else who may post is nobody in particular, whatever name they use', async () => {
+  needs('listen').test('anyone else who may post is nobody in particular, whatever name they use', async () => {
     await withDaemon({ mode: 'on' }, async h => {
       const { cookie } = await signIn(h.http)
       const names = ['alphabot', 'dashboard', 'claude_dispatch', 'betabot@linuxbox', 'dashboard@homebot', 'x@unverified', '@', '../../etc', 'a b\nc', 'z'.repeat(99)]
@@ -86,7 +87,7 @@ describe('whose mail it is', () => {
     } finally { await rm(home, { recursive: true, force: true }) }
   })
 
-  test('a sender from another host is never the operator, whatever it is called', async () => {
+  needs('listen').test('a sender from another host is never the operator, whatever it is called', async () => {
     await withDaemon({ mode: 'on', ...DEVICE }, async h => {
       for (const d of ['inbox', 'seen']) await mkdir(join(h.home, 'mail', 'claude_dispatch', d), { recursive: true })
       h.verdict.v = { kind: 'listed', name: 'hostb', aliases: [], chat: false }
@@ -100,7 +101,7 @@ describe('whose mail it is', () => {
     })
   })
 
-  test('a chat message from a listed host says so, in the file', async () => {
+  needs('listen').test('a chat message from a listed host says so, in the file', async () => {
     await withDaemon({ mode: 'on', ...DEVICE }, async h => {
       h.verdict.v = { kind: 'listed', name: 'hostb', aliases: [], chat: true }
       await mkdir(join(h.home, 'bots'), { recursive: true })
@@ -118,7 +119,7 @@ describe('whose mail it is', () => {
     })
   })
 
-  test('a sender cannot take the mark off, and a listed one cannot put it on', async () => {
+  needs('listen').test('a sender cannot take the mark off, and a listed one cannot put it on', async () => {
     await withDaemon({ mode: 'on', ...DEVICE }, async h => {
       h.verdict.v = { kind: 'listed', name: 'linuxbox', aliases: [], chat: false }
       await post(`${h.http}/api/mail`, rec({ unverified: true }), HOST_CALL)
@@ -126,7 +127,7 @@ describe('whose mail it is', () => {
     })
   })
 
-  test('the bot reads it with the message, and the operator sees it apart', async () => {
+  needs('listen').test('the bot reads it with the message, and the operator sees it apart', async () => {
     await withDaemon({ mode: 'on' }, async h => {
       await mkdir(join(h.home, 'mail', 'claude_dispatch', 'inbox'), { recursive: true })
       await mkdir(join(h.home, 'mail', 'claude_dispatch', 'seen'), { recursive: true })
@@ -142,7 +143,7 @@ describe('whose mail it is', () => {
     })
   })
 
-  test('from the dashboard: as the operator, and only this machine as a bot', async () => {
+  needs('listen').test('from the dashboard: as the operator, and only this machine as a bot', async () => {
     await withDaemon({ mode: 'on', ...DEVICE }, async h => {
       const send = (from: string | undefined, headers: Record<string, string>) => post(`${h.http}/api/mailgraph/send`, { to: 'alphabot', text: 'hi', ...(from ? { from } : {}) }, headers)
       expect((await send('dashboard', {})).status).toBe(401)
@@ -159,7 +160,7 @@ describe('whose mail it is', () => {
     })
   }, 30_000)
 
-  test('off: exactly as before', async () => {
+  needs('listen').test('off: exactly as before', async () => {
     await withDaemon({ pin: false }, async h => {
       expect((await post(`${h.http}/api/mail`, rec({ from: 'betabot@linuxbox' }))).status).toBe(200)
       expect((await post(`${h.http}/api/mailgraph/send`, { to: 'alphabot', from: 'betabot', text: 'hi' })).status).toBe(200)

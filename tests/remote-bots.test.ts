@@ -4,6 +4,7 @@
 // this machine.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -156,7 +157,7 @@ describe('findPeer — only discovered, reachable, non-self peers', () => {
 
 // ---------------------------------------------------------------- the proxy
 
-describe('chat proxy', () => {
+needs('listen').describe('chat proxy', () => {
   test('thread list and read go through, relabelled with the address', async () => {
     const s = startPeer()
     const p = proxyFor([peerFor(s)])
@@ -280,7 +281,7 @@ describe('chat proxy', () => {
   })
 })
 
-describe('chat proxy — long-poll', () => {
+needs('listen').describe('chat proxy — long-poll', () => {
   test('an OLDER peer that ignores waitMs: the proxy short-polls until the reply lands', async () => {
     let lines = [msg('q1', 'in', 'question')]
     setTimeout(() => { lines = [...lines, msg('r1', 'out', 'answer')] }, 250)
@@ -316,7 +317,7 @@ describe('chat proxy — long-poll', () => {
 // ---------------------------------------------------------------- the fleet
 
 describe('remote fleet', () => {
-  test('a reachable peer\'s bots appear as bot@host, detail passed through, local paths and relayed remotes dropped', async () => {
+  needs('listen').test('a reachable peer\'s bots appear as bot@host, detail passed through, local paths and relayed remotes dropped', async () => {
     const s = startPeer()
     const rf = createRemoteFleet({ peers: async () => [peerFor(s)], log: () => {} })
     const r = await rf.get()
@@ -332,7 +333,7 @@ describe('remote fleet', () => {
     expect(s.seen[0]!.search).toBe('?local=1')
   })
 
-  test('a newer peer\'s started version and kind come through, never a path; an older peer sends none', async () => {
+  needs('listen').test('a newer peer\'s started version and kind come through, never a path; an older peer sends none', async () => {
     const s = startPeer({
       handler: (_r, u) => (u.pathname === '/api/fleet'
         ? Response.json({ bots: [
@@ -346,7 +347,7 @@ describe('remote fleet', () => {
     expect(JSON.stringify(r)).not.toContain('/srv/demo')
   })
 
-  test('a newer peer\'s lastActivity comes through, checked; an older peer sends none and the bot has none', async () => {
+  needs('listen').test('a newer peer\'s lastActivity comes through, checked; an older peer sends none and the bot has none', async () => {
     const sent = { source: 'telegram', direction: 'in', text: 'Are we out of milk?', ts: '2026-12-04T15:00:00.000Z', who: 'alex' } as const
     const s = startPeer({
       handler: (_r, u) => (u.pathname === '/api/fleet'
@@ -361,14 +362,14 @@ describe('remote fleet', () => {
     expect(r.bots.map(b => b.lastActivity)).toEqual([sent, undefined, undefined])
   })
 
-  test('cached: repeated polls inside the TTL ask the peer once', async () => {
+  needs('listen').test('cached: repeated polls inside the TTL ask the peer once', async () => {
     const s = startPeer()
     const rf = createRemoteFleet({ peers: async () => [peerFor(s)], ttlMs: 60_000, log: () => {} })
     await rf.get(); await rf.get(); await rf.get()
     expect(s.seen.filter(x => x.path === '/api/fleet').length).toBe(1)
   })
 
-  test('a peer whose /api/fleet fails falls back to the discovery bot list, and says so', async () => {
+  needs('listen').test('a peer whose /api/fleet fails falls back to the discovery bot list, and says so', async () => {
     const s = startPeer({ handler: (_r, u) => (u.pathname === '/api/fleet' ? new Response('boom', { status: 500 }) : null) })
     const r = await createRemoteFleet({ peers: async () => [peerFor(s)], log: () => {} }).get()
     expect(r.bots.map(b => [b.bot, b.running, b.remote.source])).toEqual([['weatherbot@otherhost', true, 'identity']])
@@ -376,7 +377,7 @@ describe('remote fleet', () => {
     expect(r.hosts[0]!.error).toContain('/api/fleet failed')
   })
 
-  test('a peer that drops off: its bots stay listed OFFLINE, loudly, and the local list is untouched', async () => {
+  needs('listen').test('a peer that drops off: its bots stay listed OFFLINE, loudly, and the local list is untouched', async () => {
     const s = startPeer()
     let peers: RemotePeer[] = [peerFor(s)]
     let t = 1_000_000
@@ -456,7 +457,7 @@ describe('dashboard routes for remote bots', () => {
     return webRoute({ port: 0, seeyouraiHome: home, hasSession: async () => false, voice, remotePeers: async () => peers, ...(remoteFetch ? { remoteFetch } : {}) })
   }
 
-  test('GET /api/chat/<bot>@<host>/threads is proxied; /api/fleet lists the remote bot; ?local=1 does not', async () => {
+  needs('listen').test('GET /api/chat/<bot>@<host>/threads is proxied; /api/fleet lists the remote bot; ?local=1 does not', async () => {
     const s = startPeer()
     const web = await setup([peerFor(s)])
     const list = (await web(new Request('http://h/api/chat/weatherbot%40otherhost/threads')))!

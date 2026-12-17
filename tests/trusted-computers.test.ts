@@ -3,6 +3,7 @@
 // each job, so a worker cannot grant it to itself. Unmarked computers keep today's rules. Invented names, temp homes, no network.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -378,7 +379,7 @@ async function ask(port: number, request: string): Promise<string> {
 }
 
 describe('the any-host proxy (a trusted computer\'s agent)', () => {
-  test('any public host on 443, no credentials asked; never inside this computer or its network, never an address or another port', async () => {
+  needs('listen').test('any public host on 443, no credentials asked; never inside this computer or its network, never an address or another port', async () => {
     const up = upstream()
     const p = await startEgressProxy({ hosts: [], anyHost: true, resolve: async h => (h === 'inside.example.com' ? ['192.168.1.20'] : [PUBLIC]), dial: up.dial })
     try {
@@ -391,7 +392,7 @@ describe('the any-host proxy (a trusted computer\'s agent)', () => {
       expect(p.reached).toEqual(['registry.example.org', 'api.example.net'])
     } finally { await p.close(); up.server.stop(true) }
   })
-  test('never this computer\'s own addresses, a public IPv6 of its own included (in any spelling)', async () => {
+  needs('listen').test('never this computer\'s own addresses, a public IPv6 of its own included (in any spelling)', async () => {
     const up = upstream()
     const mine = '2a00:1:2:3:0:0:0:44'
     const p = await startEgressProxy({ hosts: [], anyHost: true, ownAddress: a => isOwnAddress(a, () => ({ en0: [{ address: '2a00:1:2:3::44', netmask: 'ffff:ffff:ffff:ffff::', family: 'IPv6', mac: '00:00:00:00:00:00', internal: false, cidr: null, scopeid: 0 }] })),
@@ -412,7 +413,7 @@ describe('the any-host proxy (a trusted computer\'s agent)', () => {
     expect(isOwnAddress('2a00:1:2:3::45', ifs)).toBe(false)
     expect(isOwnAddress(PUBLIC, ifs)).toBe(false)
   })
-  test('the setup step\'s any-host proxy asks for its job\'s credentials', async () => {
+  needs('listen').test('the setup step\'s any-host proxy asks for its job\'s credentials', async () => {
     const up = upstream()
     const p = await startEgressProxy({ hosts: [], anyHost: true, auth: true, resolve: async () => [PUBLIC], dial: up.dial })
     try {
@@ -423,7 +424,7 @@ describe('the any-host proxy (a trusted computer\'s agent)', () => {
       expect(p.refused).toEqual([])
     } finally { await p.close(); up.server.stop(true) }
   })
-  test('the record of refusals keeps the first 200; the count keeps them all', async () => {
+  needs('listen').test('the record of refusals keeps the first 200; the count keeps them all', async () => {
     const p = await startEgressProxy({ hosts: [], anyHost: true, resolve: async () => [PUBLIC] })
     try {
       for (let i = 0; i < MAX_LOG + 25; i++) await ask(p.port, `CONNECT 10.0.0.${i % 250}:443 HTTP/1.1\r\n\r\n`)
@@ -432,7 +433,7 @@ describe('the any-host proxy (a trusted computer\'s agent)', () => {
       expect(p.refusedCount).toBe(225)
     } finally { await p.close() }
   })
-  test('the strict proxy still asks for its token; the two modes do not mix', async () => {
+  needs('listen').test('the strict proxy still asks for its token; the two modes do not mix', async () => {
     const p = await startEgressProxy({ hosts: ['registry.example.org'], resolve: async () => [PUBLIC] })
     try { expect(await ask(p.port, 'CONNECT registry.example.org:443 HTTP/1.1\r\n\r\n')).toContain('407') } finally { await p.close() }
     await expect(startEgressProxy({ hosts: ['registry.example.org'], anyHost: true })).rejects.toThrow()
@@ -473,7 +474,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
 }
 
 describe('the worker: agent network only when the primary said trusted', () => {
-  test('trusted: the settings point at a live proxy port; said in the log', async () => {
+  needs('listen').test('trusted: the settings point at a live proxy port; said in the log', async () => {
     const r = await runWith({ trustedComputer: true })
     expect(typeof r.settings.sandbox.network?.httpProxyPort).toBe('number')
     expect(r.events.some(e => e.startsWith('Network: normal for this job (trusted computer)'))).toBe(true)

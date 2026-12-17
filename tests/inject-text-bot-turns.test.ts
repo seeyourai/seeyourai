@@ -1,12 +1,15 @@
 // Inject delivery to a bot that answers by its final text: turns that end oddly, or
 // are never told to end (the sandbox: inject-sandbox.ts).
-import { describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { suggestProviderCmd } from '../src/commands/bot-provider.ts'
 import { openTurn, readDropped, readOpenTurn } from '../src/lib/claude/turn.ts'
 import { dropTurn } from '../src/commands/inject.ts'
 import { useInjectSandbox, ROOT, home, f, read, until, declare, TEXT, turns, outs, answers, at, upText, submitted } from './inject-sandbox.ts'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe } = needs('listen', 'tmux')
 
 useInjectSandbox()
 

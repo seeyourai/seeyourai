@@ -3,12 +3,15 @@
 // bot's inbox: it moves each record into seen/ (the delivered receipt) and notifies a
 // session that no longer exists, so the mail is silently lost. The server checks its parent
 // every 5 s and exits once it has been reparented (channels/mail/server.ts).
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gone, goneSoon, startOrphanable } from './channel-server.ts'
 import { mkdtempSync } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, afterEach, beforeEach } = needs('ps')
 
 const SERVER = 'channels/mail/server.ts'
 let home: string

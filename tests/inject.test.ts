@@ -2,7 +2,8 @@
 // tmux server, the bot runs the real web channel server, and a web message has to
 // arrive as typed input. Only Claude Code itself is faked (fixtures/fake-claude.ts).
 // The sandbox is inject-sandbox.ts; the other inject-*.test.ts files share it.
-import { describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { channelEnvelope, escapeInjected, inject } from '../channels/web/inject.ts'
@@ -19,6 +20,8 @@ import { killTestServer } from './tmux-sandbox.ts'
 import { startChannelServer } from './channel-server.ts'
 import { useInjectSandbox, OLLAMA, launchPip, ROOT, CLI, sock, healthz, home, launch, f, read, submitted, thread, processed, say, until, cliEnv, declare, up, screen } from './inject-sandbox.ts'
 import { mkdtempSync } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe } = needs('listen', 'tmux')
 
 useInjectSandbox()
 

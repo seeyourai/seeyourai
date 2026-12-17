@@ -1,6 +1,7 @@
 // Create, start, wait, stop, remove: the real watchdog, the real channel servers, a
 // private tmux server, a HOME of its own, and a stand-in for Claude Code.
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +12,8 @@ import { hasSession, killSession, newSession } from '../src/lib/system/tmux.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { Changes } from './wait.ts'
 import { mkdtempSync } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, afterAll, beforeAll } = needs('tmux')
 
 const harnessDir = join(import.meta.dir, '..')
 let root: string

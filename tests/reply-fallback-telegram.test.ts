@@ -1,7 +1,8 @@
 // The reply fallback for a Telegram message typed into a local-model agent (docs/TELEGRAM.md): the
 // real `seeyourai internal reply-fallback` hook, a transcript in the shape Claude Code writes, and a
 // LOCAL mock of the Bot API (a plain HTTP server on loopback). No real token, nothing leaves the machine.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,6 +11,8 @@ import { typedEnvelope } from '../channels/telegram/typed.ts'
 import { parseEnvelope, postNotice, readTurn } from '../src/commands/reply-fallback.ts'
 import { telegramThread } from '../src/lib/channels/telegram-typed.ts'
 import { mkdtempSync } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe, afterEach, beforeEach } = needs('listen')
 
 const ROOT = join(import.meta.dir, '..')
 const TOKEN = '123456:TEST-not-a-real-token'

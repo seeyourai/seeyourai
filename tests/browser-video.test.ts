@@ -3,6 +3,7 @@
 // no ffmpeg, no Chrome, no real waiting.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -348,7 +349,7 @@ async function watching(r: Awaited<ReturnType<typeof rig>>) {
   return a
 }
 
-describe('the live view: video or JPEG', () => {
+needs('listen').describe('the live view: video or JPEG', () => {
   test('a viewer that cannot play video gets JPEG only, and no ffmpeg runs', async () => {
     const r = await rig()
     const a = r.viewer()
@@ -408,7 +409,7 @@ describe('the live view: video or JPEG', () => {
   })
 })
 
-describe('the encoder runs only while it is wanted', () => {
+needs('listen').describe('the encoder runs only while it is wanted', () => {
   test('last viewer leaves: ffmpeg is killed, the screencast closes', async () => {
     const r = await rig()
     const a = await watching(r)
@@ -504,7 +505,7 @@ describe('the encoder runs only while it is wanted', () => {
   })
 })
 
-describe('the idle guard', () => {
+needs('listen').describe('the idle guard', () => {
   test('10 minutes with no input and no new picture pauses the encoder; the last picture stays; input resumes it', async () => {
     const r = await rig({ auto: true })
     const a = await watching(r)

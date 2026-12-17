@@ -2,6 +2,7 @@
 // is only passed when video can be used (ffmpeg exists). A fake Chrome answers; no real browser.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { headlessShellArgs, defaultSpawn } from '../src/lib/browser/agent-browser.ts'
 import { cssSizedScreenshotParams, openCdpGate, ratioFromMetrics, type LayoutMetrics } from '../src/lib/browser/cdp-gate.ts'
 
@@ -97,7 +98,7 @@ async function connect(upstream: string, extra: { blocked?: () => boolean; ownCa
 
 const shotParams = (log: Array<{ method: string; params: Record<string, unknown> }>) => log.filter(l => l.method === 'Page.captureScreenshot').map(l => l.params)
 
-describe('the gate keeps the agent at CSS size', () => {
+needs('listen').describe('the gate keeps the agent at CSS size', () => {
   test('on a 2x page the screenshot asks for scale 0.5, the page is never asked for its ratio, and the agent id comes back', async () => {
     let asked = 0
     const chrome = fakeChrome({ onEvaluate: () => { asked++ } })

@@ -5,6 +5,7 @@
 // (run for real over stdio — no ports).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -326,7 +327,7 @@ describe('POST /api/chat/<bot>/threads/<t>/react', () => {
   })
 })
 
-describe('remote proxy: …/threads/<t>/react', () => {
+needs('listen').describe('remote proxy: …/threads/<t>/react', () => {
   const servers: { stop: (f?: boolean) => void }[] = []
   afterEach(() => { for (const s of servers.splice(0)) s.stop(true) })
   const startPeer = (thread: () => unknown[]) => {

@@ -2,6 +2,7 @@
 // dashboard service on the way (a test's dashboard on a port of its own once did, on the
 // default port), and takes the app API's port only where that is the usual thing to do.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -94,7 +95,7 @@ describe('the app API of a dashboard in the foreground', () => {
     expect(await foregroundAppApi({ port: 4300, env: { SEEYOURAI_APP_PORT: 'off' }, held: h.held })).toEqual({})
     expect(h.asked).toEqual([])
   })
-  test('a port is held while something listens on it', async () => {
+  needs('listen').test('a port is held while something listens on it', async () => {
     const l = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { data: () => {} } })
     const port = l.port
     expect(await portHeld(port)).toBe(true)
@@ -105,7 +106,7 @@ describe('the app API of a dashboard in the foreground', () => {
 
 // The CLI itself, outside the test sandbox, in a home of its own: launchctl is a fake that
 // writes down what it was asked, and every port is a free one.
-describe('seeyourai dashboard, run', () => {
+needs('listen').describe('seeyourai dashboard, run', () => {
   let home: string
   const children: { kill: () => void }[] = []
   const ports: number[] = []

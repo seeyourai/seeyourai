@@ -2,6 +2,7 @@
 // itself (real process, real stdio), and switching it on and off. No Claude anywhere.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1173,7 +1174,7 @@ describe('tracked: typed, and followed', () => {
 
   // The session is fixtures/fake-claude.ts; the first look at it says idle and empty.
   for (const raw of ['tracked', 'channel'])
-    describe(`at a real input box, ${raw}`, () => {
+    needs('tmux').describe(`at a real input box, ${raw}`, () => {
       const f = (n: string) => join(home, 'fake', n)
       const of = (n: string) => (existsSync(f(n)) ? readFileSync(f(n), 'utf8') : '')
       const submitted = () => of('submitted.jsonl').split('\n').filter(Boolean).map(l => JSON.parse(l) as string)
@@ -1492,7 +1493,7 @@ test('where a transcript is: what is followed, and what is not', async () => {
   for (const no of ['claude --mcp-config  x.json', 'claude --mcp-config=x.json', 'claude --strict-mcp-config']) expect([no, refused(no)]).toEqual([no, expect.stringMatching(/mcp-config/)])
 })
 
-test('the transcripts of a session are where its tmux server says, not the tick', async () => {
+needs('tmux').test('the transcripts of a session are where its tmux server says, not the tick', async () => {
   const b = bot()
   delete b.deps.transcripts
   const there = join(home, 'elsewhere')
@@ -1670,7 +1671,7 @@ describe('runSchedule', () => {
   }
 
   for (const raw of [{}, { SCHEDULE_DELIVERY: 'type' }, { SCHEDULE_DELIVERY: 'chanel' }] as Record<string, string>[])
-    test(`typed at once, no run kept: ${JSON.stringify(raw)}`, async () => {
+    needs('tmux').test(`typed at once, no run kept: ${JSON.stringify(raw)}`, async () => {
       const b = bot({ raw })
       const { typedText } = await pane(b.ctx, true)
       await runSchedule(b.ctx, 'brief', b.log)
@@ -1683,7 +1684,7 @@ describe('runSchedule', () => {
       expect(Object.keys(JSON.parse(readFileSync(join(schedulerDir(home, b.ctx.botName), 'fired.json'), 'utf8')))).toEqual(['brief'])
     })
 
-  test('opted in, but a folder that is not declared, which no tick looks after: typed', async () => {
+  needs('tmux').test('opted in, but a folder that is not declared, which no tick looks after: typed', async () => {
     const b = bot({ botEnvPath: undefined })
     const { typedText } = await pane(b.ctx, true)
     await runSchedule(b.ctx, 'brief', b.log)
@@ -1691,7 +1692,7 @@ describe('runSchedule', () => {
     expect(existsSync(join(schedulerDir(home, b.ctx.botName), 'runs.json'))).toBe(false)
   })
 
-  test('opted in: queued, and nothing typed into a pane without an input box', async () => {
+  needs('tmux').test('opted in: queued, and nothing typed into a pane without an input box', async () => {
     const b = bot()
     const { before } = await pane(b.ctx)
     await runSchedule(b.ctx, 'brief', b.log)

@@ -3,6 +3,7 @@
 // process spawn against a fake `claude`. No real model, home or bot is touched.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { appendFile, chmod, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -190,7 +191,7 @@ describe('the timer', () => {
     expect([started, most, clock.pending()]).toEqual([3, 1, 0])
     expect(reports).toHaveLength(1)
   })
-  test('in the daemon: runs while it is up, and not after stop()', async () => {
+  needs('listen').test('in the daemon: runs while it is up, and not after stop()', async () => {
     const clock = fakeClock()
     let n = 0
     const server = await startDaemon({

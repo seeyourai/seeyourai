@@ -4,6 +4,7 @@
 // at the bottom with a fake launchctl / systemd-run.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -187,7 +188,7 @@ describe('POST needs the Owner session', () => {
 })
 
 describe('POST', () => {
-  test('takes the lock and records the run BEFORE the job starts; the job is `update --yes --expect`, for this home and port, outside tmux', async () => {
+  needs('listen').test('takes the lock and records the run BEFORE the job starts; the job is `update --yes --expect`, for this home and port, outside tmux', async () => {
     const was = { tmux: process.env.TMUX, xpc: process.env.XPC_SERVICE_NAME, secret: process.env.SOME_TOKEN }
     process.env.TMUX = '/tmp/fake,1,0'
     process.env.XPC_SERVICE_NAME = 'ai.seeyour.daemon'
@@ -269,7 +270,7 @@ describe('POST', () => {
   })
 })
 
-describe('through the daemon', () => {
+needs('listen').describe('through the daemon', () => {
   const voice = {
     config: {}, availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, missing: [], voices: [] } }),
     transcribe: async () => ({ text: '', empty: true }), speak: async () => new Uint8Array(), pending: 0,
@@ -303,7 +304,7 @@ describe('through the daemon', () => {
   })
 })
 
-describe('/healthz for the update', () => {
+needs('listen').describe('/healthz for the update', () => {
   test('which process, on which commit and version: only beside this home\'s proof', async () => {
     const env = process.env.SEEYOURAI_TLS_PORT
     process.env.SEEYOURAI_TLS_PORT = String(tlsTestPort())

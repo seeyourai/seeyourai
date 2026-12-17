@@ -3,7 +3,8 @@
 import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
 import { withBotLock } from '../src/lib/bot/bot-lock.ts'
 import { providerStateDir } from '../src/lib/bot/provider.ts'
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { connect } from 'node:net'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,6 +19,8 @@ import type { VoiceService } from '../src/lib/voice/voice.ts'
 import { FakeOllama } from './fixtures/fake-ollama.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
 import { mkdtempSync } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe, afterEach, beforeEach } = needs('listen')
 
 const voice = {
   config: {}, availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, missing: [], voices: [] } }),

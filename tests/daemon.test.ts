@@ -2,13 +2,16 @@
 // dashboard, the JSON API, /healthz, and the MCP endpoint. Bound to loopback on
 // an OS-assigned port; hasSession is stubbed so no tmux is needed.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonServer } from '../src/commands/daemon.ts'
 import { daemonRunning } from '../src/commands/daemon-service.ts'
 import { mkdtemp } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe, afterEach, beforeEach } = needs('listen')
 
 let base: string
 let server: DaemonServer

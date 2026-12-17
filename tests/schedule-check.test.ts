@@ -2,6 +2,7 @@
 // command runner are injected, so nothing here waits on a timer.
 
 import { expect, test, describe } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -209,7 +210,7 @@ describe('the check decides', () => {
   })
 })
 
-describe('a real command', () => {
+needs('sandbox-exec').describe('a real command', () => {
   test('a missing script is a check error, not a quiet skip', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'syai-when-'))
     const result = await performCheck({
@@ -465,7 +466,7 @@ describe('owner approval gate for when: checks', () => {
     return { base, dir, ctx, logs, deps }
   }
 
-  test('unapproved command never runs, approved runs, and editing re-requires approval', async () => {
+  needs('sandbox-exec').test('unapproved command never runs, approved runs, and editing re-requires approval', async () => {
     const marker = 'ran-marker.txt'
     const cmd1 = `touch ${marker} && exit 1`
     const { base, dir, ctx, logs, deps } = setupBot(cmd1, 30)
@@ -589,7 +590,7 @@ describe('when: together with one-time and count', () => {
     expect(fired).toEqual([])
   })
 
-  test('count goes up only when the check finds work', async () => {
+  needs('sandbox-exec').test('count goes up only when the check finds work', async () => {
     const base = mkdtempSync(join(tmpdir(), 'syai-when-count-'))
     const dir = join(base, 'whenbot')
     mkdirSync(join(dir, 'schedules'), { recursive: true })

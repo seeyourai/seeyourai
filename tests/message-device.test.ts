@@ -3,6 +3,7 @@
 // the bot as attributes and shown in the chat. Never taken from the message body.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -415,7 +416,7 @@ describe('relayed from another computer', () => {
     expect(b).not.toHaveProperty('device')
   })
 
-  describe('the proxy to another computer', () => {
+  needs('listen').describe('the proxy to another computer', () => {
     async function viaProxy(sender: Parameters<typeof senderHeader>[0], path = 'send') {
       const seen: { header: string | null; body: string }[] = []
       const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(r) { seen.push({ header: r.headers.get(SENDER_HEADER), body: await r.text() }); return Response.json({ ok: true, id: 'a1', thread: 'main' }) } })

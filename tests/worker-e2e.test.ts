@@ -17,6 +17,7 @@
 // Run from the repo root: env -u TMUX -u TMUX_PANE -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u NOTIFY_CMD bun test tests/worker-e2e.test.ts
 
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -358,7 +359,7 @@ beforeAll(async () => {
 const pkgFiles = () => (world.report.package?.packageFiles ?? {}) as Record<string, string>
 const get = <T>(r: Report | undefined, k: string) => r?.[k] as T | undefined
 
-describe('setup', () => {
+needs('listen').describe('setup', () => {
   test('a primary, a joined worker, and two jobs that reached an end', () => {
     expect(world.setupError).toBeUndefined()
     expect({ answerCode: world.answerCode, answerOut: world.answerOut }).toEqual({ answerCode: 0, answerOut: expect.stringContaining('answered q1') })
@@ -367,7 +368,7 @@ describe('setup', () => {
   })
 })
 
-describe('the job\'s commits come back', () => {
+needs('listen').describe('the job\'s commits come back', () => {
   test.skipIf(!HAS_SANDBOX)('status says how many commits are ready and the command that gets them', () => {
     expect(world.repoStatus).toContain(`2 commits ready: seeyourai job fetch ${world.repoJob}`)
   })
@@ -402,13 +403,13 @@ describe('the job\'s commits come back', () => {
 })
 
 describe('1. what reached the job from the agent (package)', () => {
-  test('the instructions, with the shared-tier and card in place', () => {
+  needs('listen').test('the instructions, with the shared-tier and card in place', () => {
     const files = pkgFiles()
     expect(files['AGENTS.md']).toContain('water the tomatoes before noon')
     expect(get<string>(world.report.package, 'instructions')).toContain('short-lived copy')
     expect(files['card.md']).toContain('Water the tomatoes')
   })
-  test('both skills are in the package, as text the job Reads', () => {
+  needs('listen').test('both skills are in the package, as text the job Reads', () => {
     const files = pkgFiles()
     expect(files['skills/watering/SKILL.md']).toContain('Water at the base')
     expect(files['skills/weeding/SKILL.md']).toContain('Pull weeds after rain')
@@ -416,7 +417,7 @@ describe('1. what reached the job from the agent (package)', () => {
     expect(text).toContain('watering')
     expect(text).toContain('weeding')
   })
-  test('memory: an index of only the chosen notes, and each chosen note; never the private one', () => {
+  needs('listen').test('memory: an index of only the chosen notes, and each chosen note; never the private one', () => {
     const files = pkgFiles()
     expect(files['memory/always-note.md']).toContain('hose lives behind the shed')
     expect(files['memory/card-note.md']).toContain('Tomato bed two')
@@ -430,7 +431,7 @@ describe('1. what reached the job from the agent (package)', () => {
   test('the agent\'s secret never reaches the job', () => {
     expect(JSON.stringify(world.report.package ?? {})).not.toContain(SECRET)
   })
-  test('the skills are LIVE for Claude Code: a plugin folder is passed with --plugin-dir', () => {
+  needs('listen').test('the skills are LIVE for Claude Code: a plugin folder is passed with --plugin-dir', () => {
     const r = world.report.package
     const dir = get<string>(r, 'pluginDir')
     expect(dir).toBeTruthy()
@@ -441,7 +442,7 @@ describe('1. what reached the job from the agent (package)', () => {
     // Never a skills folder in the job's own folder.
     expect(get<boolean>(r, 'liveSkillFolder')).toBe(false)
   })
-  test('the agent\'s MCP servers are listed with every secret replaced, and none is started in the job', () => {
+  needs('listen').test('the agent\'s MCP servers are listed with every secret replaced, and none is started in the job', () => {
     const r = world.report.package
     const mcp = JSON.parse(pkgFiles()['mcp.json'] ?? '{}') as { mcpServers?: Record<string, { command?: string; envNames?: string[] }> }
     expect(Object.keys(mcp.mcpServers ?? {})).toEqual(['weather'])
@@ -451,22 +452,22 @@ describe('1. what reached the job from the agent (package)', () => {
     expect(get<string[]>(r, 'mcpServers')).toEqual(['job'])
     expect(world.packageLogs).toMatch(/MCP servers are listed with secrets removed and NOT started in this job: weather/)
   })
-  test('the shared memory INDEX (not only the named note) reaches the job', () => {
+  needs('listen').test('the shared memory INDEX (not only the named note) reaches the job', () => {
     expect(pkgFiles()['memory/shared-MEMORY.md']).toContain('team-rule')
     expect(pkgFiles()['memory/shared-MEMORY.md']).not.toContain('secret-plan')
     expect(pkgFiles()['memory/MEMORY.md']).toContain('shared-MEMORY.md')
   })
-  test('CLAUDE.md reaches the job beside AGENTS.md, without a second copy of the instructions', () => {
+  needs('listen').test('CLAUDE.md reaches the job beside AGENTS.md, without a second copy of the instructions', () => {
     const files = pkgFiles()
     expect(files['CLAUDE.md']).toContain('AGENTS.md')
     expect(files['CLAUDE.md']).not.toContain('water the tomatoes')
   })
-  test('the job log says how big the package is', () => {
+  needs('listen').test('the job log says how big the package is', () => {
     expect(world.packageLogs).toMatch(/Package size: \d+ bytes \(/)
   })
 })
 
-describe('1c. files a job leaves come back with it', () => {
+needs('listen').describe('1c. files a job leaves come back with it', () => {
   test('over the real signed worker call, a 9 MB one too; listed in the status, and never in the commits', () => {
     expect(world.files).toMatchObject({ code: 0, notes: 'the latch is fixed\n', clipBytes: 9 * 1024 * 1024 })
     expect(world.repoStatus).toContain('2 files came back')
@@ -475,7 +476,7 @@ describe('1c. files a job leaves come back with it', () => {
   })
 })
 
-describe('1b. a job WITH a repo gets the package too, outside the checkout', () => {
+needs('listen').describe('1b. a job WITH a repo gets the package too, outside the checkout', () => {
   const files = () => (world.report.repo?.packageFiles ?? {}) as Record<string, string>
   test('the instructions, skills, notes and card reached the repo job', () => {
     expect(files()['AGENTS.md']).toContain('water the tomatoes before noon')
@@ -497,7 +498,7 @@ describe('1b. a job WITH a repo gets the package too, outside the checkout', () 
   })
 })
 
-describe('2. git inside the job\'s real sandbox (repo job)', () => {
+needs('listen').describe('2. git inside the job\'s real sandbox (repo job)', () => {
   const step = (cmd: string) => (get<{ cmd: string; code: number; out: string }[]>(world.report.repo, 'steps') ?? []).find(s => s.cmd.startsWith(cmd))
   test.skipIf(!HAS_SANDBOX)('the sandbox profile was built from the settings the worker wrote', () => {
     expect(get<string[]>(world.report.repo, 'allowWrite')?.length).toBeGreaterThan(0)
@@ -520,7 +521,7 @@ describe('2. git inside the job\'s real sandbox (repo job)', () => {
   })
 })
 
-describe('3. ask-back through the primary', () => {
+needs('listen').describe('3. ask-back through the primary', () => {
   test('the question reached the primary and showed on the job', () => {
     expect(world.packageStatus).toMatch(/q1: Which tomato bed/)
   })
@@ -531,7 +532,7 @@ describe('3. ask-back through the primary', () => {
   })
 })
 
-describe('4. steering (job say)', () => {
+needs('listen').describe('4. steering (job say)', () => {
   test('a message sent mid-run arrives as a user turn, labelled with who sent it, and the job then finishes', () => {
     expect(world.sayCode).toBe(0)
     expect(world.steerStatus).toMatch(/\sdone\b/)
@@ -539,7 +540,7 @@ describe('4. steering (job say)', () => {
   })
 })
 
-describe('4b. cancel kills the whole process tree', () => {
+needs('listen').describe('4b. cancel kills the whole process tree', () => {
   test('background processes the job started are gone after job cancel', () => {
     expect(world.bgPids?.length).toBe(3)
     expect(world.bgBefore).toEqual([true, true, true])
@@ -553,7 +554,7 @@ describe('4b. cancel kills the whole process tree', () => {
   })
 })
 
-describe('6. what the agent gives a job by default', () => {
+needs('listen').describe('6. what the agent gives a job by default', () => {
   test('memory goes in by default: every note MEMORY.md links, never the private one', () => {
     const files = pkgFiles()
     expect(files['memory/always-note.md']).toBeDefined()
@@ -570,7 +571,7 @@ describe('6. what the agent gives a job by default', () => {
   })
 })
 
-describe('5. the result lands on the card', () => {
+needs('listen').describe('5. the result lands on the card', () => {
   test('the package job\'s closing words are on its card', () => {
     expect(world.cardNotes.pkg).toContain('Checked the package job')
   })

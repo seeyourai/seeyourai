@@ -1,12 +1,15 @@
 // The web channel's server goes when the session that started it does, in either mode: a
 // stale one would go on reading the threads and lose what it "delivers" to nobody (as the
 // orphaned mail servers did).
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gone, goneSoon, startOrphanable } from './channel-server.ts'
 import { mkdtempSync } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, afterEach, beforeEach } = needs('ps')
 
 const SERVER = 'channels/web/server.ts'
 let home: string

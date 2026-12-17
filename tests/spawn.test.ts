@@ -13,6 +13,7 @@
 // process with --dangerously-skip-permissions.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -206,7 +207,7 @@ describe('spawnSession (isolated tmux server + fake claude shim)', () => {
     sessionsToKill = []
   })
 
-  test('spawns a new session running the (shimmed) claude with expected args', async () => {
+  needs('tmux').test('spawns a new session running the (shimmed) claude with expected args', async () => {
     const dir = join(base, 'projdir')
     await mkdir(dir, { recursive: true })
     const logs: string[] = []
@@ -227,7 +228,7 @@ describe('spawnSession (isolated tmux server + fake claude shim)', () => {
     expect(marker).toContain('hello world')
   })
 
-  test('does not spawn a duplicate session when one is already running', async () => {
+  needs('tmux').test('does not spawn a duplicate session when one is already running', async () => {
     const dir = join(base, 'projdir2')
     await mkdir(dir, { recursive: true })
 

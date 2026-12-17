@@ -2,6 +2,7 @@
 // Temp homes, fake runners, a fake key and a local mock server: no real API call, no real key.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -404,7 +405,7 @@ const realClaude = (() => {
 // bubblewrap and socat; a machine without them cannot start the real program as a job, so this test skips there, loudly.
 const sandboxReady = process.platform !== 'linux' || (!!Bun.which('bwrap') && !!Bun.which('socat'))
 if (realClaude && !sandboxReady) console.warn('skipping the hostile-folder test with the real SDK program: bubblewrap and socat are not installed, and a job cannot start without its sandbox')
-describe.skipIf(!realClaude || !sandboxReady)('a hostile job folder under the real SDK program', () => {
+needs('listen').describe.skipIf(!realClaude || !sandboxReady)('a hostile job folder under the real SDK program', () => {
   test('a planted CLAUDE.md, .mcp.json, settings with hooks and a key helper, and bunfig load nothing', async () => {
     const { jobSettings: js } = await import('../src/lib/jobs/job-command.ts')
     const root = await mkdtemp(join(tmpdir(), 'syai-runner-hostile-'))

@@ -4,7 +4,8 @@
 // A test can only dial from this machine. With `trustLoopback: false` that is not
 // enough to be let in, so 127.0.0.1 stands in for any other device.
 
-import { describe, expect, spyOn, test } from 'bun:test'
+import { expect, spyOn } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +14,8 @@ import { authDir, createSession, loadAuth, saveAuth, updateAuth } from '../src/l
 import type { PinGuard } from '../src/lib/access/pin-guard.ts'
 import { cookieOf, DEVICE, get, PIN, post, PW, said, signIn, withDaemon } from './fixtures/live-daemon.ts'
 import { mkdtemp } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe } = needs('listen')
 
 /** Does a chat socket open? */
 const opens = (url: string, headers: Record<string, string> = {}) => new Promise<boolean>(done => {

@@ -2,6 +2,7 @@
 // Linux a tmux server started by a service or cron has a PATH without the install folder, and
 // a bot's shell is not a login shell, so nothing else puts it there.
 import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { botPath, resolveBotContext } from '../src/lib/bot/config.ts'
@@ -53,7 +54,7 @@ afterAll(async () => {
   else process.env.TMUX_TMPDIR = before.tmpdir
 })
 
-test.if(hasTmux)('a session started by a process with the command folder on its PATH has it, on a server without', async () => {
+needs('tmux').test.if(hasTmux)('a session started by a process with the command folder on its PATH has it, on a server without', async () => {
   const tmuxDir = join(Bun.which('tmux')!, '..')
   process.env.PATH = `${tmuxDir}:${service}` // the server starts with this one
   expect(await newSession('first', { cwd: '/', command: ['cat'] })).toBe(true)

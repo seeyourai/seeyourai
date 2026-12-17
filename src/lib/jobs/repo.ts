@@ -6,7 +6,7 @@
 // URLs are allowed; file:// and local paths are refused.
 
 import { createHash } from 'node:crypto'
-import { mkdir, rm, stat } from 'node:fs/promises'
+import { appendFile, lstat, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { tryMachineLock } from '../system/machine-lock.ts'
 import { execCapture, execGroup } from '../system/proc.ts'
@@ -230,6 +230,7 @@ export async function prepareJobWorktree(o: {
     const c = await jobGit(['git', '-C', o.jobDir, 'config', '--local', k, v])
     if (c.code !== 0) throw gitFail(`git config ${k}`, c)
   }
+  await excludeJobLeftovers(o.jobDir)
   // Every branch the shared clone fetched (so a job can check out a PR branch), and the tags.
   const fe = await jobGit(['git', '-C', o.jobDir, 'fetch', '--no-write-fetch-head', cloneDir, '+refs/remotes/origin/*:refs/remotes/origin/*', '+refs/tags/*:refs/tags/*'], true)
   if (fe.code !== 0) throw gitFail('git fetch (job checkout)', fe)
@@ -241,6 +242,33 @@ export async function prepareJobWorktree(o: {
   const head = await jobGit(['git', '-C', o.jobDir, 'rev-parse', '--short', 'HEAD'])
   step(`Checked out ${ref ?? 'the default branch'} at ${head.code === 0 && head.stdout.trim() ? head.stdout.trim().slice(0, 12) : 'its latest commit'}`)
   return { cloneDir }
+}
+
+/**
+ * What git in a job's checkout never counts as the job's work: folders its tools make there by themselves. Claude Code's sandbox
+ * makes `.claude/.cc-writes/` in its working folder and the job cannot remove it, so `git stash -u` (or `git clean`) failed half
+ * way on it and left a stray stash. A job's git reads no global excludes file (jobEnv: core.excludesFile is /dev/null), so the
+ * checkout's own `.git/info/exclude` lists them; the worker's own git on the checkout reads it too.
+ */
+export const JOB_GIT_EXCLUDES: readonly string[] = ['**/.claude/.cc-writes/']
+
+/** Add JOB_GIT_EXCLUDES to the checkout's `.git/info/exclude`, once. Only in a real `.git` folder (never through a link). */
+export async function excludeJobLeftovers(jobDir: string): Promise<void> {
+  const gitDir = join(jobDir, '.git')
+  const st = await lstat(gitDir).catch(() => null)
+  if (!st?.isDirectory()) return
+  const info = join(gitDir, 'info')
+  const infoSt = await lstat(info).catch(() => null)
+  if (infoSt && !infoSt.isDirectory()) return
+  if (!infoSt) await mkdir(info, { mode: 0o755 })
+  const file = join(info, 'exclude')
+  const fileSt = await lstat(file).catch(() => null)
+  if (fileSt && !fileSt.isFile()) return
+  const have = fileSt ? await readFile(file, 'utf8') : ''
+  const lines = new Set(have.split('\n').map(l => l.trim()))
+  const add = JOB_GIT_EXCLUDES.filter(p => !lines.has(p))
+  if (!add.length) return
+  await appendFile(file, `${have && !have.endsWith('\n') ? '\n' : ''}# Made by the job's own tools (seeyourai)\n${add.join('\n')}\n`)
 }
 
 /** The repo URL as the job's own `origin`: no embedded user:password (the job could read it). */

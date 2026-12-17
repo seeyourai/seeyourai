@@ -1,12 +1,15 @@
 // Every call one host makes to another says so (HOST_CALL): without it the other
 // side takes it for somebody's browser.
 
-import { expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { fetchIdentity } from '../src/commands/discover.ts'
 import { messageBotRemote } from '../src/commands/mail.ts'
 import { HOST_CALL } from '../src/lib/access/host-credential.ts'
 import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
 import { createRemoteFleet } from '../src/lib/channels/remote-fleet.ts'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test } = needs('listen')
 
 test('identity, mail, fleet and chat', async () => {
   const seen: [string, string | null][] = []

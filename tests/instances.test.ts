@@ -10,6 +10,7 @@
 // Temp homes, an injected clock, fake mail. `bun test` from the repo root only.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -665,7 +666,7 @@ describe('the dashboard', () => {
   })
 })
 
-describe('a real tmux on a PRIVATE socket, with a fake claude', () => {
+needs('tmux').describe('a real tmux on a PRIVATE socket, with a fake claude', () => {
   test('start runs a pane, end kills it, and the live tmux server is never touched', async () => {
     if (!Bun.which('tmux')) return
     const priv = await temp()

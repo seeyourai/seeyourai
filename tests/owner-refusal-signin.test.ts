@@ -3,6 +3,7 @@
 // computer by itself is still never the owner.
 
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { requireOwner, requireOwnerSession } from '../src/commands/route-kit.ts'
 import { ownerAsk } from '../src/commands/auth.ts'
 import { signInHave } from '../src/lib/access/sign-in-have.ts'
@@ -95,7 +96,7 @@ describe('the terminal prompt names what is set', () => {
   })
 })
 
-describe('end to end, on a real daemon', () => {
+needs('listen').describe('end to end, on a real daemon', () => {
   // This machine by itself is trusted for everything BUT being the owner.
   const LOCAL = { peerAccess: { allowAny: true, trustLoopback: true } }
 
@@ -148,7 +149,7 @@ describe('end to end, on a real daemon', () => {
   }, 30_000)
 })
 
-describe('Terminal turn-on from the Terminal page', () => {
+needs('listen').describe('Terminal turn-on from the Terminal page', () => {
   test('the route still refuses without an owner sign-in, with the sign-in methods for the sheet', async () => {
     await withDaemon({ mode: 'on', peerAccess: { allowAny: true, trustLoopback: true } }, async h => {
       const r = await post(`${h.http}/api/access/terminal`, { on: true })

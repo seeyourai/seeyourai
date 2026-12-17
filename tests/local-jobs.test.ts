@@ -9,6 +9,7 @@
 // A fake `claude` prints stream-json; a temp home; no real claude, daemon or clock sleeps.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -435,7 +436,7 @@ describe('the owner switch (/api/local-jobs)', () => {
     expect(await readdir(join(outside, 'j-cccccc'))).toEqual([])
   })
 
-  test('the real group lookup (ps + lsof) finds a detached group leader and its folder', async () => {
+  needs('ps').test('the real group lookup (ps + lsof) finds a detached group leader and its folder', async () => {
     const dir = await temp('grp')
     const child = Bun.spawn(['sleep', '30'], { cwd: dir, detached: true } as never)
     try {
@@ -553,7 +554,7 @@ describe('running a job here', () => {
     await t.runner.stop()
   }, 30_000)
 
-  test('cancel kills the whole process group', async () => {
+  needs('ps').test('cancel kills the whole process group', async () => {
     const t = await setup()
     await t.runner.startIfReady()
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'HANG until cancelled' })

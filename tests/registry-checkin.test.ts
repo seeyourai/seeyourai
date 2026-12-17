@@ -1,6 +1,7 @@
 // The registry check-in: what is sent, what is not, and that nothing in a reply is ever acted on.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +13,8 @@ import {
   backoffMs, buildCheckin, dashboardUrl, describeRegistry, readRecord, readRegistryConfig, sendCheckin, MAX_REPLY_BYTES,
 } from '../src/lib/system/registry-checkin.ts'
 import { mkdtemp } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe, afterEach, beforeEach } = needs('listen')
 
 const KEY = 'example-registry-key'
 const NOW = new Date(2026, 11, 5, 10, 30)

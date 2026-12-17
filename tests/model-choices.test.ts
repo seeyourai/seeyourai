@@ -2,6 +2,7 @@
 // {model}), the flag rewritten in BOT_CMD for Claude Code (--model) and Grok Build (-m), "System
 // default" taking it out, full access only. No model is called and no real home is read.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -89,7 +90,7 @@ describe('GET and POST /api/bot/<name>/model', () => {
     expect(botCmd('helperbot')).toBe('claude --effort high --dangerously-skip-permissions')
   })
 
-  test('a bot on Ollama: lists the models installed in its Ollama; POST sets BOT_PROVIDER_MODEL, not BOT_CMD; full access only', async () => {
+  needs('listen').test('a bot on Ollama: lists the models installed in its Ollama; POST sets BOT_PROVIDER_MODEL, not BOT_CMD; full access only', async () => {
     const tags = { models: [{ name: 'demo-model:8b', size: 4_700_000_000 }, { name: 'demo-tiny:latest' }, { name: 'bad name' }] }
     let hits = 0
     const ollama = Bun.serve({ port: 0, fetch: () => { hits++; return Response.json(tags) } })
@@ -116,7 +117,7 @@ describe('GET and POST /api/bot/<name>/model', () => {
     }
   })
 
-  test('a bot on Ollama: when Ollama does not answer, the error comes back and the model stays', async () => {
+  needs('listen').test('a bot on Ollama: when Ollama does not answer, the error comes back and the model stays', async () => {
     const dead = Bun.serve({ port: 0, fetch: () => new Response('x') })
     const port = dead.port
     await dead.stop(true)

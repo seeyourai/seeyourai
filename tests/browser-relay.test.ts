@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -114,7 +115,7 @@ function setupBotHome(home: string, bot = 'helperbot') {
   writeFileSync(join(botsDir, `${bot}.env`), `BOT_DIR=${botDir}\nBOT_CMD=echo\n`)
 }
 
-describe('browserRoutes access control', () => {
+needs('listen').describe('browserRoutes access control', () => {
   test('status is owner-only (loopback and limited scopes refused), endpoint is loopback-only', async () => {
     const home = makeTemp()
     setupBotHome(home)
@@ -206,7 +207,7 @@ describe('browserRoutes access control', () => {
   })
 })
 
-describe('daemon /ws/browser/<bot> live view', () => {
+needs('listen').describe('daemon /ws/browser/<bot> live view', () => {
   test('enforces owner-only WS and streams state + binary JPEG frames from fake CDP', async () => {
     const home = makeTemp()
     setupBotHome(home)

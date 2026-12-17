@@ -5,6 +5,7 @@
 // so nothing sleeps. The last test runs it through a real daemon, signed in with a PIN.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { appendFileSync, mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -339,7 +340,7 @@ describe('GET /api/notify/feed', () => {
     expect(await route(feed, '/api/notify/other')).toBeNull()
   })
 
-  test('a real daemon: refused without a session; signed in, a held read brings the bot’s reply', async () => {
+  needs('listen').test('a real daemon: refused without a session; signed in, a held read brings the bot’s reply', async () => {
     await withDaemon({ mode: 'on', peerAccess: { allowAny: true, trustLoopback: false } }, async h => {
       expect((await get(`${h.http}${NOTIFY_FEED_PATH}`)).status).toBe(401)
       const file = threadPath(h.home, 'alphabot', 'voice')

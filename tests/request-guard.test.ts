@@ -3,6 +3,7 @@
 // keep working is everything else that talks to this daemon today.
 
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { connect as netConnect } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
@@ -82,7 +83,7 @@ const ws = (port: number, path: string, headers: Record<string, string> = {}, tl
 const MAIL = JSON.stringify({ from: 'dashboard', to: 'homebot', body: 'hello', cwd: '/nonexistent-for-tests', cmd: 'true' })
 const inbox = (h: H) => readdir(join(h.home, 'mail', 'homebot', 'inbox')).catch(() => [] as string[])
 
-describe('sign-in off: another web page cannot act on the dashboard', () => {
+needs('listen').describe('sign-in off: another web page cannot act on the dashboard', () => {
   test('state-changing requests and sockets with a foreign Origin are refused on both listeners, and change nothing', async () => {
     await withDaemon({}, async h => {
       for (const origin of ['https://evil.example', 'null', `http://127.0.0.1:${h.port + 1}`, 'http://127.0.0.1', `http://127.0.0.1:${h.port}.evil.example`, 'chrome-extension://abc', 'garbage', 'file://']) {
@@ -130,7 +131,7 @@ describe('sign-in off: another web page cannot act on the dashboard', () => {
 const FROM_TAILNET = { 'x-forwarded-for': '100.101.102.103' }
 const fromTailnet = (host: string): Record<string, string> => ({ host, ...FROM_TAILNET })
 
-describe('sign-in off: everything that talks to it today keeps working', () => {
+needs('listen').describe('sign-in off: everything that talks to it today keeps working', () => {
   test('callers with no Origin: mail delivery, phone, CLI, MCP client, sockets', async () => {
     await withDaemon({}, async h => {
       // A state-changing POST from a phone or CLI through a proxy here (the dashboard's send).

@@ -12,6 +12,7 @@
 // Names are invented: Alex (the member), Blake (a second person), helperbot (Alex's agent), gardenbot (not Alex's).
 
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1067,7 +1068,7 @@ function socket(url: string, cookie: string): Promise<{ opened: boolean; closed:
   })
 }
 
-describe('the real daemon, Alex\'s cookie', () => {
+needs('listen').describe('the real daemon, Alex\'s cookie', () => {
   test('every route, every method: let in where MEMBER_DECISIONS says, otherwise 403 (or a redirect to the messenger for a page)', async () => {
     await withDaemon(async h => {
       const paths = [...new Set([...Object.keys(MEMBER_DECISIONS), ...SURFACE])]

@@ -3,6 +3,7 @@
 // The sandbox tests run where macOS's sandbox-exec is (setup's network needs it); elsewhere they return early.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
@@ -212,7 +213,7 @@ async function rawAsk(p: { port: number; url: string }, request: string, o: { au
   })
 }
 
-describe('the setup proxy', () => {
+needs('listen').describe('the setup proxy', () => {
   test('a listed host on 443 is tunnelled to the address it checked', async () => {
     const up = upstream()
     const p = await startEgressProxy({ hosts: ['registry.example.org'], resolve: resolver({ 'registry.example.org': [PUBLIC] }), dial: up.dial })
@@ -256,7 +257,7 @@ describe('the setup proxy', () => {
   })
 })
 
-describe('the setup proxy serves only its own job', () => {
+needs('listen').describe('the setup proxy serves only its own job', () => {
   test('no token or a wrong one: 407, and nothing is counted against the job', async () => {
     const up = upstream()
     const p = await startEgressProxy({ hosts: ['registry.example.org'], resolve: resolver({ 'registry.example.org': [PUBLIC] }), dial: up.dial })
@@ -305,7 +306,7 @@ async function rig(o: { hosts?: string[]; deny?: string[] } = {}) {
 }
 
 describe('the setup sandbox', () => {
-  test('a trusted setup runs in the checkout; its output is in the log and the lines', async () => {
+  needs('listen').test('a trusted setup runs in the checkout; its output is in the log and the lines', async () => {
     if (!seatbelt) return
     const r = await rig()
     try {
@@ -321,7 +322,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop() }
   })
 
-  test('a listed host is reached through the proxy; a host off the list is refused and fails the setup', async () => {
+  needs('listen').test('a listed host is reached through the proxy; a host off the list is refused and fails the setup', async () => {
     if (!seatbelt) return
     const r = await rig({ hosts: ['registry.example.org'] })
     try {
@@ -335,7 +336,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop() }
   })
 
-  test('loopback, link-local and private addresses are out of reach, straight or through the proxy', async () => {
+  needs('listen').test('loopback, link-local and private addresses are out of reach, straight or through the proxy', async () => {
     if (!seatbelt) return
     const local = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('the worker\'s own service\n') })
     const r = await rig({ hosts: ['registry.example.org'] })
@@ -351,7 +352,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop(); local.stop(true) }
   })
 
-  test('a trusted computer (open): any public host through its own proxy, but still no loopback, no Unix socket, no LAN; its group is told at once', async () => {
+  needs('listen').test('a trusted computer (open): any public host through its own proxy, but still no loopback, no Unix socket, no LAN; its group is told at once', async () => {
     if (!seatbelt) return
     const local = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('the dashboard on this computer\n') })
     const sockDir = await temp('sock')
@@ -380,7 +381,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop(); local.stop(true); unix.stop(true) }
   })
 
-  test('no tokens: a fresh HOME in the job folder, nothing of the worker\'s env, a planted key unreadable', async () => {
+  needs('listen').test('no tokens: a fresh HOME in the job folder, nothing of the worker\'s env, a planted key unreadable', async () => {
     if (!seatbelt) return
     const fakeHome = await temp('userhome')
     await mkdir(join(fakeHome, '.ssh'))
@@ -399,7 +400,7 @@ describe('the setup sandbox', () => {
     } finally { delete process.env.SYAI_TEST_FAKE_TOKEN; r.stop() }
   })
 
-  test('writes outside the checkout are denied', async () => {
+  needs('listen').test('writes outside the checkout are denied', async () => {
     if (!seatbelt) return
     const r = await rig()
     try {
@@ -411,7 +412,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop() }
   })
 
-  test('the time limit ends it, with everything it started', async () => {
+  needs('listen').test('the time limit ends it, with everything it started', async () => {
     if (!seatbelt) return
     const r = await rig()
     try {
@@ -423,7 +424,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop() }
   })
 
-  test('no way out through the system: apps, .command files, Apple events, preferences, the pasteboard, launchd, other processes', async () => {
+  needs('listen').test('no way out through the system: apps, .command files, Apple events, preferences, the pasteboard, launchd, other processes', async () => {
     if (!seatbelt) return
     // The worker closes the whole home but toolchains; here the part preferences live in is enough.
     const r = await rig({ deny: [join(homedir(), 'Library')] })
@@ -453,7 +454,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop() }
   })
 
-  test('setup cannot write the checkout\'s .git: config, hooks, attributes', async () => {
+  needs('listen').test('setup cannot write the checkout\'s .git: config, hooks, attributes', async () => {
     if (!seatbelt) return
     const r = await rig()
     try {
@@ -472,7 +473,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop() }
   })
 
-  test('a .git that is already untrusted after setup stops the job before the agent', async () => {
+  needs('listen').test('a .git that is already untrusted after setup stops the job before the agent', async () => {
     if (!seatbelt) return
     const r = await rig()
     try {
@@ -484,7 +485,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop() }
   })
 
-  test('a process that leaves the group, the folder and its environment is still found by its sandbox and killed', async () => {
+  needs('listen').test('a process that leaves the group, the folder and its environment is still found by its sandbox and killed', async () => {
     if (!seatbelt) return
     const r = await rig()
     try {
@@ -495,7 +496,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop() }
   })
 
-  test('the survivor check kills only processes whose own sandbox may write the checkout', async () => {
+  needs('sandbox-exec').test('the survivor check kills only processes whose own sandbox may write the checkout', async () => {
     if (!seatbelt) return
     const jobDir = await temp('surv')
     const elsewhere = await temp('surv-other')
@@ -516,7 +517,7 @@ describe('the setup sandbox', () => {
     } finally { for (const p of [ours, theirs, plain]) p.kill('SIGKILL') }
   })
 
-  test('a process that keeps forking a new copy of itself and exiting (every 0.5 ms) is still killed, 10 runs out of 10', async () => {
+  needs('sandbox-exec').test('a process that keeps forking a new copy of itself and exiting (every 0.5 ms) is still killed, 10 runs out of 10', async () => {
     if (!seatbelt) return
     for (let run = 0; run < 10; run++) {
       const jobDir = await temp('hop')
@@ -551,7 +552,7 @@ describe('the setup sandbox', () => {
     expect(existsSync(join(dir, 'ran.txt'))).toBe(false)
   })
 
-  test('no other terminal: a ttys device cannot be opened for reading or writing', async () => {
+  needs('listen').test('no other terminal: a ttys device cannot be opened for reading or writing', async () => {
     if (!seatbelt) return
     const ttys = (await readdir('/dev')).filter(n => /^ttys[0-9]+$/.test(n)).slice(0, 3)
     if (!ttys.length) return
@@ -566,7 +567,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop() }
   })
 
-  test('limits it cannot raise: processes, and CPU seconds per process (the time limit)', async () => {
+  needs('listen').test('limits it cannot raise: processes, and CPU seconds per process (the time limit)', async () => {
     if (!seatbelt) return
     const r = await rig()
     try {
@@ -579,7 +580,7 @@ describe('the setup sandbox', () => {
     } finally { r.stop() }
   })
 
-  test('the jobs root and the seeyourai home are closed as wholes: a job folder made after the list is unreadable', async () => {
+  needs('sandbox-exec').test('the jobs root and the seeyourai home are closed as wholes: a job folder made after the list is unreadable', async () => {
     if (!seatbelt) return
     const home = await temp('syhome')
     const jobs = join(home, 'jobs')
@@ -601,7 +602,7 @@ describe('the setup sandbox', () => {
     expect(await readFile(join(own, 'mine.txt'), 'utf8')).toBe('own\n') // its own folder still works
   })
 
-  test('a repo link named like the setup folder is replaced, never followed', async () => {
+  needs('listen').test('a repo link named like the setup folder is replaced, never followed', async () => {
     if (!seatbelt) return
     const r = await rig()
     try {
@@ -728,7 +729,7 @@ describe('the worker runs setup before the agent', () => {
     expect(r.installedAtStart).toBe(false)
   })
 
-  test('a trusted repo: setup runs first, its output in the job log, its files there for the agent', async () => {
+  needs('ps').test('a trusted repo: setup runs first, its output in the job log, its files there for the agent', async () => {
     if (!seatbelt) return
     const w = workerRig({ '.seeyourai/job.json': JSON.stringify({ setup: { run: 'echo resolving packages; echo ok > installed.txt' } }) })
     const r = await w.run({ setup: { trusted: true, hosts: [] } })
@@ -740,7 +741,7 @@ describe('the worker runs setup before the agent', () => {
     expect(w.finished[0]).toMatchObject({ status: 'done' })
   })
 
-  test('setup cannot read what else is in the jobs root (closed as a whole, not by listing what is there)', async () => {
+  needs('ps').test('setup cannot read what else is in the jobs root (closed as a whole, not by listing what is there)', async () => {
     if (!seatbelt) return
     const w = workerRig({ '.seeyourai/job.json': JSON.stringify({ setup: { run: 'cat ../.not-listed.txt || echo NOT-READ; cat ../../job-allowed-hosts.json || echo HOME-NOT-READ' } }) })
     await w.run({ setup: { trusted: true, hosts: [] } }, async home => {
@@ -755,7 +756,7 @@ describe('the worker runs setup before the agent', () => {
     expect(all).not.toContain('HOME-SECRET')
   })
 
-  test('a failed setup ends the job before the agent: failed, one-line reason, the last lines in the result', async () => {
+  needs('ps').test('a failed setup ends the job before the agent: failed, one-line reason, the last lines in the result', async () => {
     if (!seatbelt) return
     const w = workerRig({ '.seeyourai/job.json': JSON.stringify({ setup: { run: 'echo lockfile is out of date; exit 3' } }) })
     const r = await w.run({ setup: { trusted: true, hosts: [] } })

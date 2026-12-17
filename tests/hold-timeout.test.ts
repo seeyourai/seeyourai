@@ -3,6 +3,7 @@
 // ~10 s cut itself is too slow for the suite and was shown by hand.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -67,7 +68,7 @@ describe('holdSeconds', () => {
   })
 })
 
-describe('the daemon applies it', () => {
+needs('listen').describe('the daemon applies it', () => {
   let base: string
   let server: DaemonServer
   const held: [string, string, number][] = []

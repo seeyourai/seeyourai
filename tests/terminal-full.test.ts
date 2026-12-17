@@ -3,13 +3,16 @@
 // one, that what is typed runs, that the switch and a revoke end it, and that ending it never
 // ends the bot's session.
 
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { hasSession, newSession } from '../src/lib/system/tmux.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'
 import { DEVICE, get, post, signIn, withDaemon, type H } from './fixtures/live-daemon.ts'
 import type { InstanceService } from '../src/commands/instances.ts'
 import type { Instance } from '../src/lib/jobs/instance.ts'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe, afterAll, beforeAll } = needs('listen', 'tmux')
 
 const hasTmux = Bun.which('tmux') !== null
 const sockDir = mkdtempSync('/tmp/bht-term-')

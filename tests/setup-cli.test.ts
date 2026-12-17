@@ -1,7 +1,8 @@
 // `seeyourai setup`: its steps, with a fake Ollama and nobody's claude; the real CLI
 // where nobody is at the terminal.
 
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { expect } from 'bun:test'
+import { needs as needsCapability } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +13,8 @@ import type { DeclaredBrief } from '../src/lib/bot/bot-roster.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { FakeOllama } from './fixtures/fake-ollama.ts'
 import { mkdtempSync } from './tmp'
+// Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
+const { test, describe, afterEach, beforeEach } = needsCapability('listen')
 
 let o: FakeOllama
 let said: string[]

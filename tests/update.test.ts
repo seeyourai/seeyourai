@@ -4,6 +4,7 @@
 // manager, daemon or real home is touched.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -489,7 +490,7 @@ describe('one at a time', () => {
     expect(existsSync(updateFiles(home).lock)).toBe(false)
   })
 
-  test('a lock whose pid now belongs to another process (a reboot) is stale', () => {
+  needs('ps').test('a lock whose pid now belongs to another process (a reboot) is stale', () => {
     expect(acquireUpdateLock(home, { id: 'before-reboot', pid: process.pid, at: new Date().toISOString(), started: 946684800 }).ok).toBe(true) // 2000-01-01
     expect(updateLockHolder(home)).toBeNull()
     expect(acquireUpdateLock(home, lockHolderMe('after')).ok).toBe(true)
@@ -503,7 +504,7 @@ describe('one at a time', () => {
     expect(acquireUpdateLock(home, lockHolderMe('next')).ok).toBe(true)
   })
 
-  test('a holder proven to be the same process counts however long ago it last refreshed the lock', () => {
+  needs('ps').test('a holder proven to be the same process counts however long ago it last refreshed the lock', () => {
     const at = new Date(Date.now() - LOCK_MAX_MS - 60 * 60_000).toISOString()
     expect(acquireUpdateLock(home, { ...lockHolderMe('slow'), at }).ok).toBe(true)
     expect(updateLockHolder(home)?.id).toBe('slow')
@@ -670,7 +671,7 @@ describe("the holder's start time", () => {
     expect(lockLive(l, Date.now() + LOCK_MAX_MS + 1000, () => true, () => null)).toBe(false)
   })
 
-  test('ps lstart in UTC and the C locale, to seconds since the epoch', () => {
+  needs('ps').test('ps lstart in UTC and the C locale, to seconds since the epoch', () => {
     expect(parseLstartUtc('Tue Dec  2 04:15:03 2026')).toBe(Date.UTC(2026, 11, 2, 4, 15, 3) / 1000)
     expect(parseLstartUtc('Sun Mar 1 9:05:00 2026')).toBe(Date.UTC(2026, 2, 1, 9, 5, 0) / 1000)
     expect(parseLstartUtc('mar.  2 déc. 04:15:03 2026')).toBeNull()

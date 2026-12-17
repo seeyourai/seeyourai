@@ -16,6 +16,7 @@
 // up (and tears down) its own throwaway server, never the shared default one.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -80,7 +81,7 @@ afterEach(async () => {
   createdSessions = []
 })
 
-describe('launchService', () => {
+needs('tmux').describe('launchService', () => {
   test('detects an already-running session, logs it, and returns once the session ends', async () => {
     const session = uniqueSession('launch-already')
     const ctx = makeTestCtx(session)
@@ -172,7 +173,7 @@ describe('whileSessionLives', () => {
   })
 })
 
-describe('attachOrStart', () => {
+needs('tmux').describe('attachOrStart', () => {
   test('bootstraps the session when none is running, then returns a numeric exit code', async () => {
     const session = uniqueSession('bot-bootstrap')
     const ctx = makeTestCtx(session)
@@ -255,7 +256,7 @@ describe('what tmux says is believed', () => {
     })
   })
 
-  test('which home a session is of', async () => {
+  needs('tmux').test('which home a session is of', async () => {
     const said = async (env: Record<string, string>) => {
       const session = uniqueSession('home')
       expect(await newSession(session, { cwd: scratch, command: ['sleep', '5'], env })).toBe(true)
@@ -268,7 +269,7 @@ describe('what tmux says is believed', () => {
     expect(await sessionHome('no-such-session')).toBeNull()
   })
 
-  test('a folder name is not a format: nothing in it is run', async () => {
+  needs('tmux').test('a folder name is not a format: nothing in it is run', async () => {
     for (const name of ['a#(touch pwned)b', 'c##d', 'e#{pid}']) {
       const dir = join(scratch, `lit-${Date.now()}`, name)
       await mkdir(dir, { recursive: true })
@@ -288,7 +289,7 @@ describe('what tmux says is believed', () => {
   })
 })
 
-describe('restartService', () => {
+needs('tmux').describe('restartService', () => {
   test('kills the running session, and throws when the (fake) service label brings nothing back', async () => {
     const session = uniqueSession('restart-normal')
     const ctx = makeTestCtx(session)

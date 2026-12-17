@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -491,7 +492,7 @@ const pointer = (x: number, y: number, phase = 'down') => JSON.stringify({
   t: 'pointer', phase, x, y, displayWidth: 390, displayHeight: 844,
 })
 
-describe('viewer size', () => {
+needs('listen').describe('viewer size', () => {
   const size = (width: number, height: number, scale?: number) => JSON.stringify({ t: 'size', width, height, scale })
 
   test('a viewer that has not taken over does not size the screencast it opens', async () => {
@@ -562,7 +563,7 @@ describe('viewer size', () => {
 })
 
 describe('owner take-over', () => {
-  test('refuses input until take-over, then maps the point and sends it', async () => {
+  needs('listen').test('refuses input until take-over, then maps the point and sends it', async () => {
     const h = harness()
     await h.manager.ensure('helperbot')
     const { v, sent } = h.viewer()
@@ -599,7 +600,7 @@ describe('owner take-over', () => {
     expect(h.calls.at(-1)).toMatchObject({ op: 'key', type: 'keyDown', key: 'Enter' })
   })
 
-  test('navigate, back, forward, and reload go to the page only while controlling', async () => {
+  needs('listen').test('navigate, back, forward, and reload go to the page only while controlling', async () => {
     const h = harness()
     await h.manager.ensure('helperbot')
     const { v, sent } = h.viewer()
@@ -621,7 +622,7 @@ describe('owner take-over', () => {
     expect(h.calls.map(c => c.op)).toEqual(['navigate', 'navigate', 'back', 'forward', 'reload'])
   })
 
-  test('hand back, disconnect, and idle each end control', async () => {
+  needs('listen').test('hand back, disconnect, and idle each end control', async () => {
     const h = harness()
     await h.manager.ensure('helperbot')
     const owner = h.viewer('Alex')
@@ -664,7 +665,7 @@ describe('owner take-over', () => {
     expect(h.manager.isOwnerControlled('helperbot')).toBe(false)
   })
 
-  test('input during control resets the idle timer', async () => {
+  needs('listen').test('input during control resets the idle timer', async () => {
     const h = harness()
     await h.manager.ensure('helperbot')
     const { v } = h.viewer()
@@ -681,7 +682,7 @@ describe('owner take-over', () => {
     expect(h.hub.sweepControl()).toEqual(['helperbot'])
   })
 
-  test('input is refused for a non-owner scope, including after the socket is already open', async () => {
+  needs('listen').test('input is refused for a non-owner scope, including after the socket is already open', async () => {
     let scope: SessionScope = 'owner'
     const h = harness(() => requireOwner({ access: 'full', via: 'session', scope, peerIp: '100.64.0.2' }) === null)
     await h.manager.ensure('helperbot')
@@ -714,7 +715,7 @@ describe('owner take-over', () => {
     expect(h.manager.isOwnerControlled('helperbot')).toBe(false)
   })
 
-  test('the agent endpoint fails while the owner has the browser', async () => {
+  needs('listen').test('the agent endpoint fails while the owner has the browser', async () => {
     const h = harness()
     await h.manager.ensure('helperbot')
     const { v } = h.viewer()
@@ -744,7 +745,7 @@ describe('owner take-over', () => {
     expect(h.hub.status('helperbot').ownerControlled).toBe(false)
   })
 
-  test('the agent cannot stop the browser during a takeover', async () => {
+  needs('listen').test('the agent cannot stop the browser during a takeover', async () => {
     const h = harness()
     await h.manager.ensure('helperbot')
     const { v } = h.viewer()
@@ -771,7 +772,7 @@ describe('owner take-over', () => {
     expect(h.manager.isOwnerControlled('helperbot')).toBe(false)
   })
 
-  test('a take-over that lands after the viewer has left does not lock the agent out', async () => {
+  needs('listen').test('a take-over that lands after the viewer has left does not lock the agent out', async () => {
     let releaseAdmit: (ok: boolean) => void = () => {}
     const h = harness(() => new Promise<boolean>(resolve => { releaseAdmit = resolve }))
     await h.manager.ensure('helperbot')
@@ -786,7 +787,7 @@ describe('owner take-over', () => {
   })
 })
 
-describe('a page that does not answer', () => {
+needs('listen').describe('a page that does not answer', () => {
   test('the CDP call times out so Hand back still runs', async () => {
     const home = makeTemp()
     setupBotHome(home)
@@ -1062,7 +1063,7 @@ describe('a page that does not answer', () => {
   })
 })
 
-describe('the browser idles out after the viewer leaves', () => {
+needs('listen').describe('the browser idles out after the viewer leaves', () => {
   test('detaches the screencast session so an idle sweep can stop it', async () => {
     const home = makeTemp()
     setupBotHome(home)
@@ -1131,7 +1132,7 @@ describe('the browser idles out after the viewer leaves', () => {
   })
 })
 
-describe('daemon owner check on every browser message', () => {
+needs('listen').describe('daemon owner check on every browser message', () => {
   test('a session that loses full access can no longer send input', async () => {
     const home = makeTemp()
     setupBotHome(home)
@@ -1223,7 +1224,7 @@ describe('daemon owner check on every browser message', () => {
   })
 })
 
-describe('owner input ordering, windows and flood control', () => {
+needs('listen').describe('owner input ordering, windows and flood control', () => {
   test('down, up, key and text sent while a call is pending all reach CDP in order', async () => {
     const home = makeTemp()
     setupBotHome(home)

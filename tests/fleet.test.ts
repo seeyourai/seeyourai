@@ -1,6 +1,7 @@
 // Tests for the Fleet control-room aggregator (src/commands/fleet.ts).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -99,7 +100,7 @@ describe('gatherFleet', () => {
     expect(corp.channels).toEqual(['web'])
   })
 
-  test('reports declared bots with model, channels and running state', async () => {
+  needs('tmux').test('reports declared bots with model, channels and running state', async () => {
     // a declared bot whose brain dir looks like a bot (has CLAUDE.md + schedules)
     const botDir = join(home, 'brains', 'alpha')
     await mkdir(join(botDir, 'schedules'), { recursive: true })

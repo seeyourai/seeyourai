@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -402,7 +403,7 @@ test('a bot service that cannot find tmux: its bot never starts at login', async
   expect((await get('services', { ...tmuxIn('/opt/local/bin'), platform: 'linux' })).detail).toContain('seeyourai-one.service')
 })
 
-describe('whose daemon', () => {
+needs('listen').describe('whose daemon', () => {
   const serve = (key: string | null) => Bun.serve({ port: 0, hostname: 'localhost', fetch: r => {
     const n = new URL(r.url).searchParams.get('nonce') ?? ''
     return Response.json({ ok: true, service: 'seeyourai', ...(key && NONCE_RE.test(n) ? { proof: daemonProof(key, n) } : {}) })

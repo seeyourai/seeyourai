@@ -2,6 +2,7 @@
 // and a daemon under launchd often has no locale at all.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { attachArgs, clientEnv } from '../src/commands/terminal-ws.ts'
 import { capturePane, newSession, sendKeysLiteral } from '../src/lib/system/tmux.ts'
 import { killTestServer } from './tmux-sandbox.ts'
@@ -33,7 +34,7 @@ describe('the full terminal is a UTF-8 client', () => {
 })
 
 const hasTmux = Bun.which('tmux') !== null
-describe.skipIf(!hasTmux)('Watch & type (capture-pane)', () => {
+needs('tmux').describe.skipIf(!hasTmux)('Watch & type (capture-pane)', () => {
   const sockDir = mkdtempSync('/tmp/bht-utf8-')
   const before = { dir: process.env.TMUX_TMPDIR, lang: process.env.LANG, all: process.env.LC_ALL, ctype: process.env.LC_CTYPE }
   beforeAll(() => {

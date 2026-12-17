@@ -8,6 +8,7 @@
 // Temp homes, an injected clock. `bun test` from the repo root only.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -324,7 +325,7 @@ describe('the worker runs an instance', () => {
     expect(rig.finished[0]).toMatchObject({ status: expect.stringMatching(/done|failed|cancelled/) })
   }, 20_000)
 
-  test.each([true, false])('a clone on a computer with trust=%s: network and web search only when trusted', async trusted => {
+  needs('listen').test.each([true, false])('a clone on a computer with trust=%s: network and web search only when trusted', async trusted => {
     const rig = await workerRig(async () => { await wait(() => rig.events.some(e => e.text === 'heard you')); return { messages: [], ended: true } }, {}, false, trusted ? { trustedComputer: true } : {})
     await rig.run()
     const args = await Bun.file(join(rig.scratch, 'args.txt')).text()
