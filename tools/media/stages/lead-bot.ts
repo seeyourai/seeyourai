@@ -2,7 +2,7 @@
 // config), helperbot has the display name "Garden helper" and wears its letters (GH), tripbot is plain.
 // arg 'scope': gardenbot also has full scope (LEAD_BOT_FULL_SCOPE), and has asked to change the model of
 // Garden helper and tripbot to sonnet: a request waiting for the owner's OK (commands/fleet-change.ts).
-// arg 'maintainer': this computer's Maintainer is there too, shown as maintainer@demo-host.
+// arg 'maintainer': this computer's Host is there too, shown as maintainer@demo-host.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

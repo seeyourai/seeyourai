@@ -38,7 +38,7 @@ import { mailTrustedComputers, mailTrustedComputersWith, runMailTrustMigration }
 
 export interface MailOpts {
   port: number
-  /** Port other hosts' daemons are probed on (remote-services.ts). */
+  /** Port other computers' daemons are probed on (remote-services.ts). */
   peerPort?: number
   botsDir?: string
   seeyouraiHome?: string

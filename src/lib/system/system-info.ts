@@ -102,7 +102,7 @@ export async function bhNetworkInfo(): Promise<NetworkInfo> {
   return { hostname: hn.stdout || '?', lanIp, tailscaleIp }
 }
 
-// The name another device should use to REACH this host: the full tailnet DNS name, else the
+// The name another device should use to REACH this computer: the full tailnet DNS name, else the
 // tailnet IP, the LAN IP, `localhost`. (shortHostName() is a short label and may not resolve.)
 let cachedTailnetName: string | null = null
 /** This computer's full tailnet DNS name, or null when Tailscale is not here. Cached once found. */

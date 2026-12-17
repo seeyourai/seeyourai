@@ -10,7 +10,7 @@ export interface BotNames {
   displayName?: string
   /** Optional page key when used by the UI registry. */
   bot?: string
-  /** This computer's Maintainer (lib/bot/maintainer-role.ts): reached by its owner only. */
+  /** This computer's Host (lib/bot/maintainer-role.ts): reached by its owner only. */
   maintainer?: true
 }
 

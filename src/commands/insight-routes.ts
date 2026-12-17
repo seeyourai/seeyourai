@@ -86,7 +86,7 @@ function withClaudeModel(botCmd: string, model: string): string {
 const HELPERS_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/helpers$/
 const MODEL_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/model$/
 const ACTIVITY_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/activity$/
-/** The same for a bot on another host: `<bot>@<host>` (the `@` arrives as %40). */
+/** The same for a bot on another computer: `<bot>@<host>` (the `@` arrives as %40). */
 const REMOTE_ACTIVITY_RE = /^\/api\/bot\/([^/]+)\/activity$/
 
 /**
@@ -105,7 +105,7 @@ function hostRead(ctx: RouteCtx, url: URL, home: string): Response | null {
   if (ctx.access !== 'host' && ctx.via !== 'host') return null
   const bot = url.searchParams.get('bot') ?? ''
   if (!(ctx.host?.chat === true && /^[A-Za-z0-9._-]{1,64}$/.test(bot))) return no('not allowed from this device', 403)
-  return isMaintainerBot(home, bot) ? no('this is a computer\'s Maintainer: only its owner reads it, on that computer\'s own dashboard', 403) : null
+  return isMaintainerBot(home, bot) ? no('this is a computer\'s Host: only its owner reads it, on that computer\'s own dashboard', 403) : null
 }
 
 export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
@@ -299,7 +299,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       if (name) {
         const ref = await resolveBotRef(name, bots)
         if (!ref) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
-        if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Maintainer: only its owner reads it, on that computer\'s own dashboard', 403)
+        if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Host: only its owner reads it, on that computer\'s own dashboard', 403)
         const [one] = await gatherLinks([{ name: ref.name, dir: ref.dir }], { probe, ownPort })
         return Response.json(one, nostore)
       }
@@ -409,7 +409,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     ])
     return Response.json({ ...plan, agyPlan, grokPlan, codexPlan }, nostore)
   }
-  // Fleet status per bot. Bots on other hosts are appended as `<bot>@<host>`
+  // Fleet status per bot. Bots on other computers are appended as `<bot>@<host>`
   // unless ?local=1, which peers send so hosts never list each other's lists back.
   // /api/bots is the same list, briefly: no transcripts, no usage, and it never waits on a
   // peer's own /api/fleet, so a page can draw from it at once (fleet.ts gatherBriefs).
@@ -417,7 +417,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       const brief = url.pathname === '/api/bots'
       const wantRemote = url.searchParams.get('local') !== '1'
-      // This host and the others at the same time: a slow peer and a slow local read overlap.
+      // This computer and the others at the same time: a slow peer and a slow local read overlap.
       const [local, remote] = await Promise.all([
         brief ? gatherBriefs(running) : gatherFleet(running),
         wantRemote ? (brief ? o.remote.fleet.list() : o.remote.fleet.get()) : null,
@@ -427,7 +427,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const lead = leadBot(homeOf(o), o.botsDir ?? botsDirOf(homeOf(o)))
       const full = lead !== null && leadHasFullScope(homeOf(o), o.botsDir ?? botsDirOf(homeOf(o)))
       if (lead) for (const b of list.bots as { bot: string; lead?: boolean; leadFullScope?: boolean; remote?: unknown }[]) if (b.bot === lead && !b.remote) { b.lead = true; if (full) b.leadFullScope = true }
-      // This computer's Maintainer (lib/bot/maintainer-role.ts), flagged on its row as the lead is.
+      // This computer's Host (lib/bot/maintainer-role.ts), flagged on its row as the lead is.
       const maintainer = maintainerOf(homeOf(o))?.name
       if (maintainer) for (const b of list.bots as { bot: string; maintainer?: boolean; remote?: unknown }[]) if (b.bot === maintainer && !b.remote) b.maintainer = true
       // Another computer never sees it: only its owner reads it, on this computer's own dashboard.
@@ -455,7 +455,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   }
   // GET /api/bot/<name>/activity?limit=: what the bot did on Telegram, mail and schedules, read
   // from the tails of its transcripts (lib/claude/channel-activity.ts) for the Chat timeline.
-  // The text is the people's own, so a full-access device only, or another seeyourai host listed
+  // The text is the people's own, so a full-access device only, or another seeyourai computer listed
   // here to read this computer's chats (`auth hosts add <name> --chat`: lib/access/host-credential
   // hostRoute), which already reads the web chats and each bot's newest line on any channel
   // (lastActivity in /api/fleet). A Telegram item is named by person (never by chat number) and
@@ -630,7 +630,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       const ref = await resolveBotRef(activity[1]!, bots)
       if (!ref) return no(`unknown agent: ${activity[1]} (unknown bot)`, 404)
-      if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Maintainer: only its owner reads it, on that computer\'s own dashboard', 403)
+      if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Host: only its owner reads it, on that computer\'s own dashboard', 403)
       const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || ACTIVITY_LIMIT))
       const home = homeOf(o)
       const raw = await readFile(botEnvPath(o.botsDir ?? botsDirOf(home), ref.name), 'utf8')

@@ -190,7 +190,7 @@ export interface RemoteSendResult {
   ip: string
 }
 
-// Deliver to a bot on another host by POSTing to its daemon (`POST /api/mail`). `host` is
+// Deliver to a bot on another computer by POSTing to its daemon (`POST /api/mail`). `host` is
 // a tailnet IP or a MagicDNS/short name.
 export async function messageBotRemote(
   host: string,
@@ -253,7 +253,7 @@ export async function messageBotRemote(
 export interface RouteResult {
   conversationId: string
   id: string
-  /** true if this went out over the tailnet to another host. */
+  /** true if this went out over the tailnet to another computer. */
   remote: boolean
   /** Resolved local mailbox name (local sends only). */
   to?: string
@@ -335,7 +335,7 @@ export async function ingestRemoteRecord(
   }
 
   // The host half of `from` comes from the tailnet connection, not the payload; a payload
-  // claiming another host is rejected as a spoof. The bot name is only vouched for by that host.
+  // claiming another computer is rejected as a spoof. The bot name is only vouched for by that host.
   let from = r.from
   if (opts.originHost) {
     const at = from.indexOf('@')
@@ -349,7 +349,7 @@ export async function ingestRemoteRecord(
     }
     from = `${bareFrom}@${opts.originHost}`
   } else if (opts.unverified) {
-    // Never a bare name: that would read as a bot (or the operator) of this host.
+    // Never a bare name: that would read as a bot (or the operator) of this computer.
     const claimed = from.split('@')[0]!.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 40)
     from = `${claimed || 'someone'}@${UNVERIFIED}`
   }
@@ -407,7 +407,7 @@ export interface MailboxMeta {
   note?: string
 }
 
-// True if `name` is already a mail participant on this host (has an inbox dir).
+// True if `name` is already a mail participant on this computer (has an inbox dir).
 export function mailParticipantExists(seeyouraiHome: string, name: string): boolean {
   return existsSync(join(resolveMailDir(seeyouraiHome), name, 'inbox'))
 }

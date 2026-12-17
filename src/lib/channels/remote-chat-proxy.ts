@@ -93,7 +93,7 @@ const readCapped = (req: Request, max: number): Promise<Uint8Array> =>
 async function remoteDetail(res: Response): Promise<string> {
   let detail = ''
   try {
-    // Only the start is kept, so only the start is read: an error page cannot fill this host's memory.
+    // Only the start is kept, so only the start is read: an error page cannot fill this computer's memory.
     const t = new TextDecoder().decode(await readBodyUpTo(res, 16 * 1024, () => new Error('long')))
     try { detail = String((JSON.parse(t) as { error?: unknown }).error ?? '') } catch { detail = t }
   } catch { /* no body */ }
@@ -107,7 +107,7 @@ async function mapRemoteFailure(res: Response, where: string): Promise<ProxyErro
 
 function failureOf(s: number, detail: string, where: string): ProxyError {
   if (s === 401 || s === 403) {
-    return new ProxyError(502, `${where} refused this host (HTTP ${s}) — ${detail || 'it must let this machine in'}`, { remoteStatus: s })
+    return new ProxyError(502, `${where} refused this computer (HTTP ${s}) — ${detail || 'it must let this machine in'}`, { remoteStatus: s })
   }
   if (s >= 500) return new ProxyError(502, `${where} failed (HTTP ${s})${detail ? `: ${detail}` : ''}`, { remoteStatus: s })
   // 400 / 404 / 405 / 413 / 416 …: the caller's request was the problem; keep the status.
@@ -160,7 +160,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
   const call = (peer: RemotePeer, bot: string, segs: string[], init: RequestInit & { query?: URLSearchParams; timeout?: number; api?: 'chat' | 'bot' } = {}): Promise<Response> =>
     callPath(peer, `/api/${init.api === 'bot' ? 'bot' : 'chat'}/${[encodeURIComponent(bot), ...segs.map(s => encodeURIComponent(s))].join('/')}`, init)
 
-  /** One call to the peer at `path` (already encoded), with this host's mark and nothing of the caller's. */
+  /** One call to the peer at `path` (already encoded), with this computer's mark and nothing of the caller's. */
   const callPath = async (peer: RemotePeer, path: string, init: RequestInit & { query?: URLSearchParams; timeout?: number } = {}): Promise<Response> => {
     const qs = init.query && [...init.query.keys()].length ? `?${init.query.toString()}` : ''
     const url = `${peerBase(peer)}${path}${qs}`
@@ -308,7 +308,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
         const len = Number(res.headers.get('content-length'))
         if (Number.isFinite(len) && len > maxDownload) {
           await res.body?.cancel().catch(() => {})
-          throw new ProxyError(413, `the attachment is larger than this host relays (${maxDownload} bytes)`)
+          throw new ProxyError(413, `the attachment is larger than this computer relays (${maxDownload} bytes)`)
         }
         // Use this dashboard's policy for both the opaque page and the ordinary attachment.
         const out = new Headers(page ? HTML_ATTACHMENT_HEADERS : {
@@ -464,7 +464,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
       const res = await call(peer, addr.bot, ['activity'], { api: 'bot', ...(limit ? { query: new URLSearchParams({ limit: String(limit) }) } : {}) })
       if (res.status >= 300 && res.status < 400) throw new ProxyError(502, `${where} answered with a redirect, which is not followed`)
       if (!res.ok) throw await mapRemoteFailure(res, where)
-      const bytes = await readBodyUpTo(res, PROXY_LIMITS.activityBytes, () => new ProxyError(502, `${where} sent more activity than this host relays (${PROXY_LIMITS.activityBytes} bytes)`))
+      const bytes = await readBodyUpTo(res, PROXY_LIMITS.activityBytes, () => new ProxyError(502, `${where} sent more activity than this computer relays (${PROXY_LIMITS.activityBytes} bytes)`))
       let body: { items?: unknown }
       try { body = JSON.parse(new TextDecoder().decode(bytes)) as { items?: unknown } } catch { throw new ProxyError(502, `${where} sent a response that is not JSON`) }
       return Response.json({ bot: addr.address, host: peer.name, items: remoteActivityItems(body?.items, limit ?? PROXY_LIMITS.activityItems) }, { headers: nostore })
@@ -475,7 +475,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
   }
 
   /**
-   * The read-only tabs of a bot on another host: one GET to that host's own route for the bare
+   * The read-only tabs of a bot on another computer: one GET to that host's own route for the bare
    * bot. The query is checked and made again here (never copied), the answer is size-capped
    * (REMOTE_READ_BYTES) and cut to what the tab draws (remote-reads.ts). When it cannot be read,
    * the `error` is the page's own plain line (reachLine) and `reach` says which kind it is.
@@ -493,13 +493,13 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
         e.extra.detail = detail
         throw e
       }
-      const bytes = await readBodyUpTo(res, cap, () => new ProxyError(502, `${where} sent a larger ${what} than this host relays (${cap} bytes)`))
+      const bytes = await readBodyUpTo(res, cap, () => new ProxyError(502, `${where} sent a larger ${what} than this computer relays (${cap} bytes)`))
       let body: unknown
       try { body = JSON.parse(new TextDecoder().decode(bytes)) } catch { throw new ProxyError(502, `${where} sent a response that is not JSON`) }
       return Response.json(shape(body), { headers: nostore })
     } catch (err) {
       if (!(err instanceof ProxyError)) return jsonError(500, err instanceof Error ? err.message : String(err), { remote: addr.address })
-      // A request this host refused itself says so; anything about the other host is one plain line.
+      // A request this computer refused itself says so; anything about the other host is one plain line.
       if (err.status === 400 || err.status === 405) return jsonError(err.status, err.message, { remote: addr.address })
       const remoteStatus = typeof err.extra.remoteStatus === 'number' ? err.extra.remoteStatus : undefined
       const reach = reachProblem(err.status, remoteStatus, String(err.extra.detail ?? err.message))
@@ -586,7 +586,7 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
       const res = await callPath(peer, botPath(addr, 'avatar-still'))
       if (res.status >= 300 && res.status < 400) throw new ProxyError(502, `${where} answered with a redirect, which is not followed`)
       if (!res.ok) throw await mapRemoteFailure(res, where)
-      const bytes = await readBodyUpTo(res, MAX_STILL_BYTES, () => new ProxyError(502, `${where} sent a still larger than this host relays (${MAX_STILL_BYTES} bytes)`))
+      const bytes = await readBodyUpTo(res, MAX_STILL_BYTES, () => new ProxyError(502, `${where} sent a still larger than this computer relays (${MAX_STILL_BYTES} bytes)`))
       const type = stillType(bytes)
       if (!type) throw new ProxyError(502, `${where} sent a still that is not a WebP or PNG picture`)
       return new Response(m === 'HEAD' ? null : bytes, {

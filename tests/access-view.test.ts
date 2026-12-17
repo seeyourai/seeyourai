@@ -30,7 +30,7 @@ describe('Access page', () => {
   })
   test('missing or damaged: says every sign-in is short, and never offers to add to a list it cannot read', () => {
     const missing = panel({ state: 'missing' })
-    expect(missing).toContain('every sign-in on this host lasts 2 hours')
+    expect(missing).toContain('every sign-in on this computer lasts 2 hours')
     expect(missing).toContain('Start an empty list')
     const bad = panel({ state: 'corrupt', error: 'x' })
     expect(bad).toContain('damaged')

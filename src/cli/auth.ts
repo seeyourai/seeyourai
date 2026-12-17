@@ -18,7 +18,7 @@ const auth: Command = {
   name: 'auth',
   help: [
     '  seeyourai auth [status|pin [--off]|require on|off|watch|enroll|password|recovery|remove NAME|logout-all]  [whole computer]',
-    '  seeyourai auth hosts [add NAME [--chat] | remove NAME]   other hosts that may mail (with --chat: also chat with) the agents here when sign-in is required',
+    '  seeyourai auth hosts [add NAME [--chat] | remove NAME]   other computers that may mail (with --chat: also chat with) the agents here when sign-in is required',
     '  seeyourai auth devices [approve CODE [--scope owner|full|no-terminal|chat | --person PERSON] | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
     '  seeyourai auth owner [grant ID | revoke ID | revoke --all]   who is Owner; make a device Owner (30 days, https only); sign Owner devices out at once',
     "  seeyourai auth browser   a one-time link (2 minutes) to sign in this Mac's own browser and add a Touch ID passkey for localhost",
@@ -34,7 +34,7 @@ const auth: Command = {
 }
 
 // Dashboard login: passkeys first, password fallback. `enroll` bootstraps: with no
-// credential yet, a shell on this host is the only voucher.
+// credential yet, a shell on this computer is the only voucher.
 /**
  * What the system sheet says for this command, or null = no Touch ID, only the PIN, password or
  * recovery code. Touch ID is for approving or removing a device and nothing else: anything that

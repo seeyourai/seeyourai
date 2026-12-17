@@ -50,7 +50,7 @@ function Fix({ bot, path }: { bot: string; path: string }) {
     <div className="flex flex-col gap-1 rounded-md border border-border p-2" data-testid="why-fix">
       <div className="text-sm break-words">{row.text}</div>
       <div className="flex items-start gap-3">
-        {row.generalizable && !row.generalizing && <RewriteAsk busy={busy} onSend={ask => void act(() => api.generalizeLearned(bot, row.id, ask), 'Sent to your Maintainer. The before and after wait in Memory & learning.')} testid="why-rewrite" />}
+        {row.generalizable && !row.generalizing && <RewriteAsk busy={busy} onSend={ask => void act(() => api.generalizeLearned(bot, row.id, ask), 'Sent to your Host. The before and after wait in Memory & learning.')} testid="why-rewrite" />}
         {row.flaggable && <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void act(() => api.flagLearned(bot, row.id), 'Flagged: the agent no longer uses this note.')} data-testid="why-flag">Flag</Button>}
       </div>
       {note && <div className="text-xs text-muted-foreground" role="status">{note}</div>}

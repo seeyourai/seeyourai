@@ -325,7 +325,7 @@ export async function markEnforced(dir: string, on: boolean): Promise<void> {
   const p = enforceMarkerPath(dir)
   if (!on) return rm(p, { force: true })
   await mkdir(dirname(p), { recursive: true })
-  await writeFile(p, 'Sign-in is required on this host. Removed by: seeyourai auth require off\n', { mode: 0o600, flag: 'wx' }).catch(err => {
+  await writeFile(p, 'Sign-in is required on this computer. Removed by: seeyourai auth require off\n', { mode: 0o600, flag: 'wx' }).catch(err => {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
   })
 }
@@ -399,7 +399,7 @@ export async function saveAuth(dir: string, state: AuthState): Promise<void> {
   // Before the file when locking, after it when unlocking: a crash in between leaves
   // the marker up, which only matters if the file then goes missing.
   if (mustSignIn(state)) await markEnforced(dir, true)
-  // First state on this host: start an empty short sign-in list (a missing one
+  // First state on this computer: start an empty short sign-in list (a missing one
   // means every sign-in is short).
   await initShortSignInIfFresh(dir)
   // The profile record follows the same order: Locked is written before the file, Home after it,

@@ -79,7 +79,7 @@ export interface OperatorTransport {
   relayed: boolean
 }
 
-// How THIS bot reaches the admin, always on this host, because the network may be what is
+// How THIS bot reaches the admin, always on this computer, because the network may be what is
 // failing: its own token, else OPERATOR_TRANSPORT_BOT's, else any token-holding bot's
 // (deterministic pick). null: the caller must FAIL LOUD. The message still names the
 // originating bot.

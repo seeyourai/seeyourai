@@ -34,7 +34,7 @@ export function draftAfterSend(current: string, sent: string): string {
  * What the compose box shows for voice. `secure`: this page can record at all (dom-mic's
  * micSupported). `avail`: GET /api/voice, null until it answers.
  *   none   no button: no secure page, no bot, or the host has not answered yet
- *   setup  speech to text is not installed on this host: the button offers to set it up
+ *   setup  speech to text is not installed on this computer: the button offers to set it up
  *   mic    hold to dictate
  */
 export function micChoice(o: { secure: boolean; voiceBot?: string; avail: { transcribe: { ok: boolean } } | null }): 'none' | 'setup' | 'mic' {
@@ -51,7 +51,7 @@ function emptyMessage(reason: string | undefined): string {
 
 export function createDictation(o: {
   recorder: RecorderDeps
-  /** POST the clip to this host. */
+  /** POST the clip to this computer. */
   transcribe(audio: Blob, signal: AbortSignal): Promise<DictationTranscript>
   /** The words to add to the box. */
   onText(text: string): void

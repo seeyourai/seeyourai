@@ -46,7 +46,7 @@ export function ChannelChips({ states, declared, delivery, running = true }: {
       <div className="chips mt-2.5">
         <DeliveryChip delivery={delivery} />
         {declared.map(c => (
-          <Badge key={c} variant="outline" title="declared in BOT_CMD — connection state not reported by this host">
+          <Badge key={c} variant="outline" title="declared in BOT_CMD — connection state not reported by this computer">
             {c.replace(/^plugin:/, '').split('@')[0]}
           </Badge>
         ))}

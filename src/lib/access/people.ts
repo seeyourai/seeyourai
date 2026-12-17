@@ -83,7 +83,7 @@ export function resolvePersonAgents(names: unknown, bots: readonly BotNames[]): 
     if (name.includes('@')) return bad(`'${name}' is an agent on another computer: only agents on this computer can be given to a person`)
     const bot = bots.find(b => b.name === name)
     if (!bot) return bad(`unknown agent '${name}'`)
-    if (bot.maintainer) return bad(`'${name}' is this computer's Maintainer, which only the owner can talk to`)
+    if (bot.maintainer) return bad(`'${name}' is this computer's Host, which only the owner can talk to`)
     if (!bot.id) return bad(`agent '${name}' has no permanent id yet: run seeyourai update (or seeyourai doctor), then try again`)
     if (!out.some(a => a.id === bot.id)) out.push({ id: bot.id, name: bot.name })
   }
@@ -104,7 +104,7 @@ export function findPerson(s: Pick<AuthState, 'people'>, ref: string): PersonRec
  * the one the person was given. An agent removed, or made again under the same name, is not here.
  */
 export function personAgentsNow(person: Pick<PersonRecord, 'agents'>, bots: readonly BotNames[]): string[] {
-  // The Maintainer is the owner's alone: a person record that names it (an old one, or one edited by hand) does not reach it.
+  // The Host is the owner's alone: a person record that names it (an old one, or one edited by hand) does not reach it.
   return person.agents.filter(a => bots.some(b => b.name === a.name && b.id === a.id && !b.maintainer)).map(a => a.name)
 }
 

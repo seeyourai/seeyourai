@@ -103,7 +103,7 @@ describe('remote activity proxy', () => {
     }
     const refused = await status(() => Response.json({ error: 'sign-in is required' }, { status: 401 }))
     expect(refused.status).toBe(502)
-    expect(refused.error).toContain('refused this host (HTTP 401)')
+    expect(refused.error).toContain('refused this computer (HTTP 401)')
     expect((await status(() => Response.json({ error: 'not allowed from this device' }, { status: 403 }))).status).toBe(502)
     expect((await status(() => new Response('boom', { status: 500 }))).status).toBe(502)
     // An older peer with no such route: the 404 passes through, and the page shows only the web chat.
@@ -121,7 +121,7 @@ describe('remote activity proxy', () => {
     expect(declared.status).toBe(502)
     const streamed = await ask(proxyWith(peer(() => new Response(new Blob([big]).stream())).fetch))
     expect(streamed.status).toBe(502)
-    expect(((await streamed.json()) as { error: string }).error).toContain('more activity than this host relays')
+    expect(((await streamed.json()) as { error: string }).error).toContain('more activity than this computer relays')
   })
 
   test('items are checked: wrong shapes dropped, sizes cut, at most `max`, newest kept', () => {
@@ -237,7 +237,7 @@ describe('the Chat tab\'s decision (channelsView)', () => {
     expect(failed(504, "remote host 'demo-host' did not answer in time").note).toBe('demo-host is not answering.')
     expect(failed(502, "remote host 'demo-host' is unreachable: connection refused").note).toBe('demo-host is not answering.')
     expect(failed(502, "remote host 'demo-host' sent a response that is not JSON").note).toContain('needs an update')
-    expect(failed(502, "remote host 'demo-host' refused this host (HTTP 401) — sign-in is required").note).toBe("demo-host needs an update, or has to let this computer read its chats, to show helperbot's Telegram, mail and schedules here.")
+    expect(failed(502, "remote host 'demo-host' refused this computer (HTTP 401) — sign-in is required").note).toBe("demo-host needs an update, or has to let this computer read its chats, to show helperbot's Telegram, mail and schedules here.")
     // This device itself may not read them: nothing to say about the other computer.
     expect(failed(403, 'not allowed from this device').note).toBeNull()
     // Another bot's failure (the page moved on) says nothing.

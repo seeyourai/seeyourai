@@ -79,7 +79,7 @@ const processInterrupt = (handler: () => void): (() => void) => { process.on('SI
 
 /** The plain refusal for hosts the owner has not allowed. */
 export function offListText(extra: string[], listed: string[]): string {
-  return `${extra.join(', ')} ${extra.length > 1 ? 'are' : 'is'} not on the owner's allowed hosts list (${listed.length ? listed.join(', ') : 'empty'}), and only the owner may allow another host. `
+  return `${extra.join(', ')} ${extra.length > 1 ? 'are' : 'is'} not on the owner's allowed hosts list (${listed.length ? listed.join(', ') : 'empty'}), and only the owner may allow another computer. `
     + `The owner can add it in the dashboard (Computers, "Allowed hosts for jobs", signed in; the route is POST /api/jobs/allowed-hosts with {"hosts":[...]}), or run this job at their own terminal with --allow-host. No job was started.`
 }
 

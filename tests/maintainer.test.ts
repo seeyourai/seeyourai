@@ -1,4 +1,4 @@
-// The Maintainer (docs/MAINTAINER.md): made once per install, owner only, and settings changed by a
+// The Host (docs/HOST.md): made once per install, owner only, and settings changed by a
 // proposal the owner taps Yes on. Real files in a temp home; createBot runs for real against a stub
 // harness folder (as tests/bot-new.test.ts does), nothing is started.
 
@@ -17,7 +17,7 @@ import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
 import { maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal, actsOnItsOwn } from '../src/lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord } from '../src/lib/bot/maintainer-store.ts'
 import { createBot, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
-import { ensureMaintainer, refreshMaintainerSettings, repairMaintainerLaunch, repairMaintainerLaunchFile, type EnsureDeps } from '../src/commands/maintainer.ts'
+import { ensureMaintainer, migrateHostInstructions, MAINTAINER_ALLOW_ADDED, MAINTAINER_DENY_ADDED, refreshMaintainerSettings, repairMaintainerLaunch, repairMaintainerLaunchFile, type EnsureDeps } from '../src/commands/maintainer.ts'
 import { actsEnabled, doNow, changeText, propose, PROPOSAL_TTL_MS, PROPOSALS_FILE, proposalCard, readProposals, settleProposal } from '../src/commands/maintainer-proposals.ts'
 import { readDefaults, writeDefaults } from '../src/commands/install-defaults.ts'
 import { readThread } from '../src/commands/chat.ts'
@@ -64,8 +64,8 @@ const ensure = (over: Partial<EnsureDeps> = {}) => ensureMaintainer({
   bringUp: async (name, service) => { started.push({ name, service }); return { did: [`started ${name}`] } },
   ...over,
 })
-/** The owner's setting "Act on its own", turned on for the Maintainer (the owner's own write). */
-const actsOff = async (): Promise<void> => { await configSet(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS', 'off', true) }
+/** The owner's setting "Act on its own", turned on for the Host (the owner's own write). */
+const actsOff = async (): Promise<void> => { await configSet(join(bh, 'bots'), 'host', 'MAINTAINER_ACTS', 'off', true) }
 const envOf = (name: string) => parseEnvFile(readFileSync(join(bh, 'bots', `${name}.env`), 'utf8'))
 
 describe('made once', () => {
@@ -79,10 +79,10 @@ describe('made once', () => {
     writeFileSync(join(bh, 'config'), 'DEFAULT_START_AT_LOGIN=on\n')
     started.length = 0
     const r = await ensure()
-    expect(r).toMatchObject({ made: true, name: 'maintainer', clash: null })
+    expect(r).toMatchObject({ made: true, name: 'host', clash: null })
     // started like any agent, with the computer's start-at-login default
-    expect(started).toEqual([{ name: 'maintainer', service: true }])
-    const env = envOf('maintainer')
+    expect(started).toEqual([{ name: 'host', service: true }])
+    const env = envOf('host')
     expect(env.BOT_ROLE).toBe('maintainer')
     expect(env.GIT_SYNC).toBe('off')
     expect(env.BOT_CMD).toContain('server:web')
@@ -93,14 +93,14 @@ describe('made once', () => {
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('## How you look after this computer')
     expect(existsSync(join(dir, 'memory', 'this-computer.md'))).toBe(true)
     expect(JSON.parse(readFileSync(join(dir, '.claude', 'settings.json'), 'utf8'))).toEqual(JSON.parse(maintainerSettingsJson(bh, home)))
-    expect(readMaintainerRecord(bh)).toMatchObject({ name: 'maintainer', id: env.BOT_ID })
+    expect(readMaintainerRecord(bh)).toMatchObject({ name: 'host', id: env.BOT_ID })
     expect(leadNamed(bh)).toBe('')
   })
 
   test('running it again makes no second one', async () => {
     agent()
     await ensure()
-    expect(await ensure()).toEqual({ made: false, why: 'exists', name: 'maintainer' })
+    expect(await ensure()).toEqual({ made: false, why: 'exists', name: 'host' })
     expect(readBotNames(bh).filter(b => b.maintainer)).toHaveLength(1)
   })
 
@@ -114,22 +114,22 @@ describe('made once', () => {
   test('one the owner removed is remembered, and not made again', async () => {
     agent()
     await ensure()
-    rmSync(join(bh, 'bots', 'maintainer.env'))
-    expect(await ensure()).toEqual({ made: false, why: 'removed', name: 'maintainer' })
+    rmSync(join(bh, 'bots', 'host.env'))
+    expect(await ensure()).toEqual({ made: false, why: 'removed', name: 'host' })
     expect(maintainerOf(bh)).toBeNull()
   })
 
-  test('an ordinary agent already has the name: maintainer-2, and it says so; that agent is left alone', async () => {
-    agent('maintainer')
-    expect(await ensure()).toMatchObject({ made: true, name: 'maintainer-2', clash: 'maintainer' })
-    expect(envOf('maintainer').BOT_ROLE).toBeUndefined()
-    expect(envOf('maintainer-2').BOT_ROLE).toBe('maintainer')
+  test('an ordinary agent already has the name: host-2, and it says so; that agent is left alone', async () => {
+    agent('host')
+    expect(await ensure()).toMatchObject({ made: true, name: 'host-2', clash: 'host' })
+    expect(envOf('host').BOT_ROLE).toBeUndefined()
+    expect(envOf('host-2').BOT_ROLE).toBe('maintainer')
   })
 
   test('maintainer and maintainer-2 both taken: maintainer-3', async () => {
-    agent('maintainer')
-    agent('maintainer-2')
-    expect(await ensure()).toMatchObject({ made: true, name: 'maintainer-3', clash: 'maintainer' })
+    agent('host')
+    agent('host-2')
+    expect(await ensure()).toMatchObject({ made: true, name: 'host-3', clash: 'host' })
   })
 
   test('two runs at once make one', async () => {
@@ -142,7 +142,7 @@ describe('made once', () => {
 
   test('the role is never taken from a request; the template is not offered', async () => {
     expect(templateNames()).not.toContain('maintainer')
-    expect(typeof findTemplate('maintainer')).toBe('string')
+    expect(typeof findTemplate('host')).toBe('string')
     agent()
     const r = { id: `bot_${'cd34'.repeat(8)}`, name: 'scout', purpose: 'Notes.', where: 'new', consent: true, role: 'maintainer', template: 'assistant' } as NewBotRequest
     await createBot(r, { seeyouraiHome: bh, harnessDir: harness, home, shortcut: null, ...newBotDeps })
@@ -151,9 +151,9 @@ describe('made once', () => {
   })
 
   test('names: maintainer, then a free number', () => {
-    expect(maintainerNameFor(() => false)).toEqual({ name: 'maintainer', clash: null })
-    const taken = new Set(['maintainer', 'maintainer-2'])
-    expect(maintainerNameFor(n => taken.has(n))).toEqual({ name: 'maintainer-3', clash: 'maintainer' })
+    expect(maintainerNameFor(() => false)).toEqual({ name: 'host', clash: null })
+    const taken = new Set(['host', 'host-2'])
+    expect(maintainerNameFor(n => taken.has(n))).toEqual({ name: 'host-3', clash: 'host' })
   })
 })
 
@@ -166,8 +166,8 @@ describe('pinned permissions', () => {
       'Bash(seeyourai daemon status)', 'Bash(seeyourai agent list)', 'Bash(seeyourai agent status:*)', 'Bash(seeyourai agent info:*)',
       'Bash(seeyourai agent brain-check:*)', 'Bash(seeyourai agent restart:*)', 'Bash(seeyourai update --check)', 'Bash(seeyourai update)',
       'Bash(seeyourai worker status)', 'Bash(seeyourai worker start)', 'Bash(seeyourai worker stop)',
-      'Bash(seeyourai maintainer status)', 'Bash(seeyourai maintainer settings)', 'Bash(seeyourai maintainer propose:*)',
-      'Bash(seeyourai maintainer do:*)', 'Bash(seeyourai maintainer history)', 'Bash(seeyourai maintainer history:*)', 'Bash(seeyourai internal exposure)', 'Bash(seeyourai internal exposure:*)',
+      'Bash(seeyourai internal host status)', 'Bash(seeyourai internal host settings)', 'Bash(seeyourai internal host settings:*)', 'Bash(seeyourai internal host propose:*)',
+      'Bash(seeyourai internal host do:*)', 'Bash(seeyourai internal host history)', 'Bash(seeyourai internal host history:*)', 'Bash(seeyourai internal exposure)', 'Bash(seeyourai internal exposure:*)',
       'Bash(df:*)', 'Bash(du -sh:*)', 'Bash(uname:*)', 'Bash(sw_vers)',
     ])
     expect([...MAINTAINER_READ_ALLOW]).toEqual([
@@ -181,7 +181,7 @@ describe('pinned permissions', () => {
   test('its settings allow its web channel, and a refresh adds it to an old file without touching the rest', async () => {
     agent()
     await ensure()
-    const dir = envOf('maintainer').BOT_DIR!
+    const dir = envOf('host').BOT_DIR!
     const file = join(dir, '.claude', 'settings.json')
     expect(JSON.parse(readFileSync(file, 'utf8')).permissions.allow).toContain('mcp__web')
     const old = JSON.parse(maintainerSettingsJson(bh, home))
@@ -202,7 +202,7 @@ describe('pinned permissions', () => {
   test('a refresh adds the read-only allows and the find denies, and a removed rm stays out', async () => {
     agent()
     await ensure()
-    const file = join(envOf('maintainer').BOT_DIR!, '.claude', 'settings.json')
+    const file = join(envOf('host').BOT_DIR!, '.claude', 'settings.json')
     const old = JSON.parse(readFileSync(file, 'utf8'))
     const dropAllow = new Set<string>(MAINTAINER_READ_ALLOW)
     old.permissions.allow = old.permissions.allow.filter((a: string) => !dropAllow.has(a))
@@ -222,7 +222,7 @@ describe('pinned permissions', () => {
   test('the deny list: rm, sudo, system folders, seeyourai files, but not its own folder', () => {
     const deny = maintainerDeny(bh, home)
     for (const d of ['Bash(rm:*)', 'Bash(sudo:*)', 'Bash(find * -delete*)', 'Bash(find * -exec*)', 'Bash(find * -ok*)', 'Bash(seeyourai agent config:*)', 'Bash(seeyourai agent remove:*)', 'Bash(seeyourai uninstall:*)', 'Bash(seeyourai auth:*)',
-      'Bash(seeyourai maintainer on:*)', 'Bash(seeyourai maintainer off:*)', 'Edit(//Applications/**)', 'Write(//System/**)', 'Edit(//Library/**)',
+      'Bash(seeyourai internal host on:*)', 'Bash(seeyourai internal host off:*)', 'Edit(//Applications/**)', 'Write(//System/**)', 'Edit(//Library/**)',
       'Edit(~/.seeyourai/config)', 'Write(~/.seeyourai/bots/**)', 'Edit(~/.seeyourai/auth/**)', 'Edit(~/.seeyourai/maintainer.json)', 'Write(~/.seeyourai/maintainer-proposals.json)', 'Edit(.claude/**)']) expect(deny).toContain(d)
     // the agent's own folder (under the brain) stays writable
     expect(deny.some(d => /\.seeyourai\/(\*\*|brain)/.test(d))).toBe(false)
@@ -239,55 +239,55 @@ describe('owner only', () => {
 
   test('people: it cannot be given to a person, and a record that names it is ignored', () => {
     const bots = readBotNames(bh)
-    expect(resolvePersonAgents(['maintainer'], bots)).toMatchObject({ ok: false })
+    expect(resolvePersonAgents(['host'], bots)).toMatchObject({ ok: false })
     expect(resolvePersonAgents(['helperbot'], bots)).toMatchObject({ ok: true })
-    const m = bots.find(b => b.name === 'maintainer')!
+    const m = bots.find(b => b.name === 'host')!
     const h = bots.find(b => b.name === 'helperbot')!
     expect(personAgentsNow({ agents: [{ id: m.id!, name: m.name }, { id: h.id!, name: h.name }] }, bots)).toEqual(['helperbot'])
   })
 
   test('never the lead; no mail', async () => {
-    await expect(setLeadBot(bh, join(bh, 'bots'), 'maintainer')).rejects.toThrow(/never the lead/)
-    await expect(mailSetup(join(bh, 'bots'), 'maintainer', harness)).rejects.toThrow(/no mail/)
+    await expect(setLeadBot(bh, join(bh, 'bots'), 'host')).rejects.toThrow(/never the lead/)
+    await expect(mailSetup(join(bh, 'bots'), 'host', harness)).rejects.toThrow(/no mail/)
   })
 
   test('chat: members and other computers are refused; the owner is not', async () => {
     const { call } = routes()
-    const member = { access: 'full', via: 'session', scope: 'member', signIn: true, person: { id: 'per_demo', name: 'Alex', agents: ['maintainer'] } } satisfies RouteCtx
+    const member = { access: 'full', via: 'session', scope: 'member', signIn: true, person: { id: 'per_demo', name: 'Alex', agents: ['host'] } } satisfies RouteCtx
     const host = { access: 'host', via: 'host', signIn: true, host: { name: 'demo-linux', aliases: [], chat: true } } as RouteCtx
-    expect((await call(member, 'POST', '/api/chat/maintainer/threads/main/send', { text: 'hi' })).status).toBe(403)
-    expect((await call(host, 'POST', '/api/chat/maintainer/threads/main/send', { text: 'hi' })).status).toBe(403)
-    expect((await call(host, 'GET', '/api/chat/maintainer/threads/main')).status).toBe(403)
-    expect((await call(ctxFull, 'POST', '/api/chat/maintainer/threads/main/send', { text: 'hi' })).status).toBe(200)
+    expect((await call(member, 'POST', '/api/chat/host/threads/main/send', { text: 'hi' })).status).toBe(403)
+    expect((await call(host, 'POST', '/api/chat/host/threads/main/send', { text: 'hi' })).status).toBe(403)
+    expect((await call(host, 'GET', '/api/chat/host/threads/main')).status).toBe(403)
+    expect((await call(ctxFull, 'POST', '/api/chat/host/threads/main/send', { text: 'hi' })).status).toBe(200)
     // an ordinary agent is unchanged for another computer
     expect((await call(host, 'GET', '/api/chat/helperbot/threads/main')).status).toBe(200)
   })
 
-  test('chat: a Chat-only device may read the Maintainer but not write to it', async () => {
+  test('chat: a Chat-only device may read the Host but not write to it', async () => {
     const { call } = routes()
     const noTerminal = { access: 'full', via: 'session', scope: 'no-terminal', profile: 'locked', signIn: true } satisfies RouteCtx
-    expect((await call(ctxChat, 'POST', '/api/chat/maintainer/threads/main/send', { text: 'restart' })).status).toBe(403)
-    expect((await call(ctxChat, 'POST', '/api/chat/maintainer/threads/main/answer', { card: 'x', choice: 0 })).status).toBe(403)
-    expect((await call(ctxChat, 'DELETE', '/api/chat/maintainer/threads/main')).status).toBe(403)
-    expect((await call(ctxChat, 'GET', '/api/chat/maintainer/threads/main')).status).toBe(200)
-    expect((await call(noTerminal, 'POST', '/api/chat/maintainer/threads/main/send', { text: 'hi' })).status).toBe(200)
+    expect((await call(ctxChat, 'POST', '/api/chat/host/threads/main/send', { text: 'restart' })).status).toBe(403)
+    expect((await call(ctxChat, 'POST', '/api/chat/host/threads/main/answer', { card: 'x', choice: 0 })).status).toBe(403)
+    expect((await call(ctxChat, 'DELETE', '/api/chat/host/threads/main')).status).toBe(403)
+    expect((await call(ctxChat, 'GET', '/api/chat/host/threads/main')).status).toBe(200)
+    expect((await call(noTerminal, 'POST', '/api/chat/host/threads/main/send', { text: 'hi' })).status).toBe(200)
     // an ordinary agent is still open to a Chat-only device
     expect((await call(ctxChat, 'POST', '/api/chat/helperbot/threads/main/send', { text: 'hi' })).status).toBe(200)
   })
 
   test('the app talk API refuses it, whatever the token lists', async () => {
-    const t = await createAppToken(authDir(bh), 'demo-app', ['maintainer', 'helperbot'])
+    const t = await createAppToken(authDir(bh), 'demo-app', ['host', 'helperbot'])
     if (!t.ok) throw new Error(t.error)
     const api = createAppApi({ seeyouraiHome: bh, hasSession: async () => false, voice: {} as never, botState: async () => ({ awake: true, busy: false, running: true, waking: false, state: 'awake' }) as never, log: () => {} })
     const get = (bot: string) => api(new Request(`http://127.0.0.1:4302/api/app/v1/bots/${bot}/messages`, { headers: { authorization: `Bearer ${t.token}`, host: '127.0.0.1:4302' } }), { peerIp: '127.0.0.1' })
-    expect((await get('maintainer')).status).toBe(403)
+    expect((await get('host')).status).toBe(403)
     expect((await get('helperbot')).status).toBe(200)
   })
 
   test('/api/bots flags it', async () => {
     const { call } = routes()
     const r = await call(ctxFull, 'GET', '/api/bots?local=1')
-    expect(r.body.bots.find((b: any) => b.bot === 'maintainer')?.maintainer).toBe(true)
+    expect(r.body.bots.find((b: any) => b.bot === 'host')?.maintainer).toBe(true)
     expect(r.body.bots.find((b: any) => b.bot === 'helperbot')?.maintainer).toBeUndefined()
   })
 })
@@ -297,7 +297,7 @@ describe('owner only', () => {
 const ctxOwner = { access: 'full', via: 'session', scope: 'owner', profile: 'locked', signIn: true, proofAt: Date.now() } satisfies RouteCtx
 const ctxFull = { access: 'full', via: 'session', scope: 'full', profile: 'locked', signIn: true, proofAt: Date.now() } satisfies RouteCtx
 const ctxChat = { access: 'full', via: 'session', scope: 'chat', profile: 'locked', signIn: true } satisfies RouteCtx
-/** A program on this computer, the Maintainer included, with sign-in on. */
+/** A program on this computer, the Host included, with sign-in on. */
 const ctxLocal = { access: 'full', via: 'loopback', signIn: true } satisfies RouteCtx
 
 function routes() {
@@ -317,7 +317,7 @@ describe('propose, then tap (the default effort)', () => {
   const ask = (call: ReturnType<typeof routes>['call'], set: object = { effort: 'high' }) =>
     call(ctxLocal, 'POST', '/api/maintainer/propose', { thread: 'main', set, why: 'Replies are too shallow.' })
   const tap = (call: ReturnType<typeof routes>['call'], ctx: RouteCtx, card: string, choice: number) =>
-    call(ctx, 'POST', '/api/chat/maintainer/threads/main/answer', { card, choice })
+    call(ctx, 'POST', '/api/chat/host/threads/main/answer', { card, choice })
 
   test('scopes', () => {
     expect(classifyRoute('POST', '/api/maintainer/propose')).toBe('full')
@@ -328,7 +328,7 @@ describe('propose, then tap (the default effort)', () => {
     const { call } = routes()
     const p = await ask(call)
     expect(p).toMatchObject({ status: 200, body: { ok: true, change: "Change this computer's default effort to high?" } })
-    const card = (await readThread(bh, 'maintainer', 'main')).find(m => m.id === p.body.card)!
+    const card = (await readThread(bh, 'host', 'main')).find(m => m.id === p.body.card)!
     expect(card).toMatchObject({ direction: 'out', decision: { question: "Change this computer's default effort to high?", choices: ['Yes, change it', 'No'] } })
     expect((await tap(call, ctxLocal, p.body.card, 0)).status).toBe(403)
     expect((await tap(call, ctxChat, p.body.card, 0)).status).toBe(403)
@@ -383,8 +383,8 @@ describe('propose, then tap (the default effort)', () => {
   test('a forged card that names a real proposal is refused', async () => {
     const { call } = routes()
     const p = await ask(call)
-    const real = (await readThread(bh, 'maintainer', 'main')).find(m => m.id === p.body.card)!
-    const thread = join(bh, 'channels', 'maintainer', 'web', 'threads', 'main.jsonl')
+    const real = (await readThread(bh, 'host', 'main')).find(m => m.id === p.body.card)!
+    const thread = join(bh, 'channels', 'host', 'web', 'threads', 'main.jsonl')
     writeFileSync(thread, readFileSync(thread, 'utf8') + JSON.stringify({ ...real, id: 'f0f0f0f0' }) + '\n')
     expect(await tap(call, ctxFull, 'f0f0f0f0', 0)).toMatchObject({ status: 409, body: { error: 'this card is not the proposal it names' } })
     // the real card, its text kept, but drawn as another question: refused
@@ -399,9 +399,9 @@ describe('propose, then tap (the default effort)', () => {
   test('expired after a day', async () => {
     const { call } = routes()
     const p = await ask(call)
-    const line = (await proposalCard(bh, 'maintainer', 'main', p.body.card))!
+    const line = (await proposalCard(bh, 'host', 'main', p.body.card))!
     let answered = false
-    await expect(settleProposal(bh, 'maintainer', 'main', line, 0, async () => { answered = true }, Date.now() + PROPOSAL_TTL_MS + 60_000)).rejects.toThrow(/expired/)
+    await expect(settleProposal(bh, 'host', 'main', line, 0, async () => { answered = true }, Date.now() + PROPOSAL_TTL_MS + 60_000)).rejects.toThrow(/expired/)
     expect(answered).toBe(false)
     expect(readDefaults(bh).effort).toBeNull()
   })
@@ -414,15 +414,15 @@ describe('propose, then tap (the default effort)', () => {
   })
 
   test('propose straight from the module: the card carries the proposal', async () => {
-    const { proposal, card } = await propose(bh, { bot: 'maintainer', thread: 'side', set: { dreaming: false }, why: '' })
+    const { proposal, card } = await propose(bh, { bot: 'host', thread: 'side', set: { dreaming: false }, why: '' })
     expect(card).toMatchObject({ id: proposal.card, maintainerProposal: proposal.id })
-    expect((await proposalCard(bh, 'maintainer', 'side', proposal.card))?.maintainerProposal).toBe(proposal.id)
+    expect((await proposalCard(bh, 'host', 'side', proposal.card))?.maintainerProposal).toBe(proposal.id)
   })
 })
 
 // ---- hardening: auto permission mode, the role, remote control, other computers -------------
 
-describe('the Maintainer keeps its own permission mode, and the owner can change it', () => {
+describe('the Host keeps its own permission mode, and the owner can change it', () => {
   const hostCtx = { access: 'host', via: 'host', signIn: true, host: { name: 'demo-linux', aliases: [], chat: true } } as RouteCtx
   beforeEach(async () => {
     agent()
@@ -430,7 +430,7 @@ describe('the Maintainer keeps its own permission mode, and the owner can change
   })
 
   test('made with --permission-mode auto and no remote control', () => {
-    const env = envOf('maintainer')
+    const env = envOf('host')
     expect(env.BOT_CMD).toContain('--permission-mode auto')
     expect(env.BOT_CMD).not.toContain('--permission-mode default')
     expect(env.BOT_CMD).not.toContain('--remote-control')
@@ -468,59 +468,59 @@ describe('the Maintainer keeps its own permission mode, and the owner can change
 
   test('the owner sets its permission mode in Settings: auto, and bypass with a fresh proof; a local program and a plain Full session cannot loosen it', async () => {
     const { call } = routes()
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'auto' })).status).toBe(200)
-    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
-    // the Maintainer itself (a local program) and a session below Owner never loosen it
-    expect((await call(ctxLocal, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'bypass' })).status).toBeGreaterThanOrEqual(403)
-    expect((await call(ctxFull, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'bypass' })).status).toBe(403)
+    expect((await call(ctxOwner, 'POST', '/api/bot/host/permission-mode', { mode: 'auto' })).status).toBe(200)
+    expect(envOf('host').BOT_CMD).toContain('--permission-mode auto')
+    // the Host itself (a local program) and a session below Owner never loosen it
+    expect((await call(ctxLocal, 'POST', '/api/bot/host/permission-mode', { mode: 'bypass' })).status).toBeGreaterThanOrEqual(403)
+    expect((await call(ctxFull, 'POST', '/api/bot/host/permission-mode', { mode: 'bypass' })).status).toBe(403)
     // an owner session without a fresh proof is asked again
-    expect((await call({ ...ctxOwner, proofAt: Date.now() - 3_600_000 }, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'bypass' })).status).toBe(403)
-    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'bypass' })).status).toBe(200)
-    expect(envOf('maintainer').BOT_CMD).toContain('--dangerously-skip-permissions')
-    expect(envOf('maintainer').PERMISSIONS).toBe('bypass')
+    expect((await call({ ...ctxOwner, proofAt: Date.now() - 3_600_000 }, 'POST', '/api/bot/host/permission-mode', { mode: 'bypass' })).status).toBe(403)
+    expect(envOf('host').BOT_CMD).toContain('--permission-mode auto')
+    expect((await call(ctxOwner, 'POST', '/api/bot/host/permission-mode', { mode: 'bypass' })).status).toBe(200)
+    expect(envOf('host').BOT_CMD).toContain('--dangerously-skip-permissions')
+    expect(envOf('host').PERMISSIONS).toBe('bypass')
     // the launch repair leaves the owner's choice alone, and puts it right when it was not the owner's
-    expect(repairMaintainerLaunchFile(join(bh, 'bots', 'maintainer.env'))).toBeNull()
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'auto' })).status).toBe(200)
-    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
+    expect(repairMaintainerLaunchFile(join(bh, 'bots', 'host.env'))).toBeNull()
+    expect((await call(ctxOwner, 'POST', '/api/bot/host/permission-mode', { mode: 'auto' })).status).toBe(200)
+    expect(envOf('host').BOT_CMD).toContain('--permission-mode auto')
     expect((await call(ctxOwner, 'POST', '/api/bot/helperbot/permission-mode', { mode: 'auto' })).status).toBe(200)
   })
 
   test('the config route: the owner may switch its checks off; acceptEdits and a Full session still cannot; auto and default are accepted', async () => {
     const { call } = routes()
-    const cmd = envOf('maintainer').BOT_CMD!
+    const cmd = envOf('host').BOT_CMD!
     for (const value of ['claude --permission-mode acceptEdits', 'claude --permission-mode bypassPermissions', 'claude --permission-mode=bypassPermissions']) {
-      expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value })).status).toBe(403)
+      expect((await call(ctxOwner, 'POST', '/api/bot/host/config', { key: 'BOT_CMD', value })).status).toBe(403)
     }
-    expect((await call(ctxFull, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value: 'claude --dangerously-skip-permissions' })).status).toBe(403)
-    expect(envOf('maintainer').BOT_CMD).toBe(cmd)
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value: cmd })).status).toBe(200)
+    expect((await call(ctxFull, 'POST', '/api/bot/host/config', { key: 'BOT_CMD', value: 'claude --dangerously-skip-permissions' })).status).toBe(403)
+    expect(envOf('host').BOT_CMD).toBe(cmd)
+    expect((await call(ctxOwner, 'POST', '/api/bot/host/config', { key: 'BOT_CMD', value: cmd })).status).toBe(200)
     const asDefault = cmd.replace('--permission-mode auto', '--permission-mode default')
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value: asDefault })).status).toBe(200)
-    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode default')
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value: 'claude --dangerously-skip-permissions' })).status).toBe(200)
-    expect(envOf('maintainer').BOT_CMD).toBe('claude --dangerously-skip-permissions')
+    expect((await call(ctxOwner, 'POST', '/api/bot/host/config', { key: 'BOT_CMD', value: asDefault })).status).toBe(200)
+    expect(envOf('host').BOT_CMD).toContain('--permission-mode default')
+    expect((await call(ctxOwner, 'POST', '/api/bot/host/config', { key: 'BOT_CMD', value: 'claude --dangerously-skip-permissions' })).status).toBe(200)
+    expect(envOf('host').BOT_CMD).toBe('claude --dangerously-skip-permissions')
   })
 
   test('BOT_ROLE can be set, changed or removed by no config route, for any agent', async () => {
     const { call } = routes()
     expect((await call(ctxOwner, 'POST', '/api/bot/helperbot/config', { key: 'BOT_ROLE', value: 'maintainer' })).status).toBe(403)
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_ROLE', value: 'other' })).status).toBe(403)
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_ROLE', unset: true })).status).toBe(403)
-    expect(envOf('maintainer').BOT_ROLE).toBe('maintainer')
+    expect((await call(ctxOwner, 'POST', '/api/bot/host/config', { key: 'BOT_ROLE', value: 'other' })).status).toBe(403)
+    expect((await call(ctxOwner, 'POST', '/api/bot/host/config', { key: 'BOT_ROLE', unset: true })).status).toBe(403)
+    expect(envOf('host').BOT_ROLE).toBe('maintainer')
     expect(envOf('helperbot').BOT_ROLE).toBeUndefined()
     // the lower-level writers refuse too
     await expect(configSet(join(bh, 'bots'), 'helperbot', 'BOT_ROLE', 'maintainer')).rejects.toThrow(/role/)
-    await expect(configUnset(join(bh, 'bots'), 'maintainer', 'BOT_ROLE')).rejects.toThrow(/role/)
-    const cmd = envOf('maintainer').BOT_CMD!
-    await configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', cmd)
-    await expect(configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', 'claude --permission-mode bypassPermissions')).rejects.toThrow(/auto permission mode/)
+    await expect(configUnset(join(bh, 'bots'), 'host', 'BOT_ROLE')).rejects.toThrow(/role/)
+    const cmd = envOf('host').BOT_CMD!
+    await configSet(join(bh, 'bots'), 'host', 'BOT_CMD', cmd)
+    await expect(configSet(join(bh, 'bots'), 'host', 'BOT_CMD', 'claude --permission-mode bypassPermissions')).rejects.toThrow(/auto permission mode/)
     // the skip flag is the owner's alone: refused unless the caller says it is the owner's own change
-    await expect(configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', 'claude --dangerously-skip-permissions')).rejects.toThrow(/owner's alone/)
+    await expect(configSet(join(bh, 'bots'), 'host', 'BOT_CMD', 'claude --dangerously-skip-permissions')).rejects.toThrow(/owner's alone/)
     expect(maintainerWriteRefusal('BOT_CMD', 'claude --dangerously-skip-permissions', true)).toBeNull()
     expect(maintainerWriteRefusal('BOT_CMD', 'claude --dangerously-skip-permissions --permission-mode auto', true)).not.toBeNull()
-    await expect(configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', 'claude --permission-mode acceptEdits')).rejects.toThrow(/auto permission mode/)
-    expect(envOf('maintainer').BOT_CMD).toBe(cmd)
+    await expect(configSet(join(bh, 'bots'), 'host', 'BOT_CMD', 'claude --permission-mode acceptEdits')).rejects.toThrow(/auto permission mode/)
+    expect(envOf('host').BOT_CMD).toBe(cmd)
   })
 
   test('the deny list keeps it out of Claude Code settings', () => {
@@ -532,7 +532,7 @@ describe('the Maintainer keeps its own permission mode, and the owner can change
 
   test("another computer cannot read its activity or board", async () => {
     const { call } = routes()
-    for (const path of ['/api/bot/maintainer/activity', '/api/bot/maintainer/board', '/api/bot/maintainer/board/feed']) {
+    for (const path of ['/api/bot/host/activity', '/api/bot/host/board', '/api/bot/host/board/feed']) {
       expect((await call(hostCtx, 'GET', path)).status).toBe(403)
       expect((await call(ctxFull, 'GET', path)).status).toBe(200)
     }
@@ -540,7 +540,7 @@ describe('the Maintainer keeps its own permission mode, and the owner can change
   })
 })
 
-describe('the Maintainer cannot be moved off its pinned launch', () => {
+describe('the Host cannot be moved off its pinned launch', () => {
   const hostCtx = { access: 'host', via: 'host', signIn: true, host: { name: 'demo-linux', aliases: [], chat: true } } as RouteCtx
   beforeEach(async () => {
     agent()
@@ -549,56 +549,56 @@ describe('the Maintainer cannot be moved off its pinned launch', () => {
   const bots = () => join(bh, 'bots')
 
   test('a harness switch is refused by the route and by the function; the file is unchanged', async () => {
-    const before = readFileSync(join(bots(), 'maintainer.env'), 'utf8')
+    const before = readFileSync(join(bots(), 'host.env'), 'utf8')
     const { call } = routes()
     for (const harness of ['codex', 'antigravity', 'grok', 'claude-code', 'ollama']) {
-      expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/harness', { harness })).status).toBe(403)
+      expect((await call(ctxOwner, 'POST', '/api/bot/host/harness', { harness })).status).toBe(403)
     }
     const { switchHarness } = await import('../src/commands/bot-harness.ts')
-    const p = { envPath: join(bots(), 'maintainer.env'), bot: 'maintainer', seeyouraiHome: bh, harnessDir: harness }
+    const p = { envPath: join(bots(), 'host.env'), bot: 'host', seeyouraiHome: bh, harnessDir: harness }
     await expect(switchHarness(p, { harness: 'codex' }, { which: () => '/usr/bin/codex' } as any)).rejects.toThrow(/cannot be changed/)
     const { saveProvider } = await import('../src/commands/bot-provider.ts')
     expect(() => saveProvider(p, { provider: 'ollama', model: 'm', rev: 'x' } as any)).toThrow(/cannot be changed/)
-    expect(readFileSync(join(bots(), 'maintainer.env'), 'utf8')).toBe(before)
+    expect(readFileSync(join(bots(), 'host.env'), 'utf8')).toBe(before)
     expect((await call(ctxOwner, 'GET', '/api/bot/helperbot/harness')).status).toBe(200)
   })
 
   test('BOT_HARNESS and BOT_PROVIDER writes are refused, set or unset', async () => {
     for (const key of ['BOT_HARNESS', 'BOT_PROVIDER']) {
-      await expect(configSet(bots(), 'maintainer', key, 'codex')).rejects.toThrow(/cannot be changed/)
-      await expect(configUnset(bots(), 'maintainer', key)).rejects.toThrow(/cannot be changed/)
+      await expect(configSet(bots(), 'host', key, 'codex')).rejects.toThrow(/cannot be changed/)
+      await expect(configUnset(bots(), 'host', key)).rejects.toThrow(/cannot be changed/)
     }
     await configSet(bots(), 'helperbot', 'BOT_HARNESS', 'codex') // another agent is untouched
   })
 
   test('BOT_CMD must be the pinned launch: no --settings, --allowedTools, unset, or a changed mode', async () => {
-    const cmd = envOf('maintainer').BOT_CMD!
+    const cmd = envOf('host').BOT_CMD!
     for (const value of [`${cmd} --settings /x.json`, `${cmd} --allowedTools Bash`, `${cmd} --allowed-tools=Bash`, 'claude', 'claude --permission-mode acceptEdits', 'claude --permission-mode plan']) {
-      await expect(configSet(bots(), 'maintainer', 'BOT_CMD', value)).rejects.toThrow()
+      await expect(configSet(bots(), 'host', 'BOT_CMD', value)).rejects.toThrow()
     }
-    await expect(configUnset(bots(), 'maintainer', 'BOT_CMD')).rejects.toThrow(/cannot be removed/)
-    expect(envOf('maintainer').BOT_CMD).toBe(cmd)
-    await configSet(bots(), 'maintainer', 'BOT_CMD', cmd) // the pinned value itself is fine
+    await expect(configUnset(bots(), 'host', 'BOT_CMD')).rejects.toThrow(/cannot be removed/)
+    expect(envOf('host').BOT_CMD).toBe(cmd)
+    await configSet(bots(), 'host', 'BOT_CMD', cmd) // the pinned value itself is fine
   })
 
   test('resetting permission mode to the computer default is refused for it', async () => {
     const { call } = routes()
-    const cmd = envOf('maintainer').BOT_CMD
-    const r = await call(ctxOwner, 'POST', '/api/bot/maintainer/use-default', { field: 'permissionMode' })
+    const cmd = envOf('host').BOT_CMD
+    const r = await call(ctxOwner, 'POST', '/api/bot/host/use-default', { field: 'permissionMode' })
     expect(r.status).toBe(500); expect(JSON.stringify(r.body)).toMatch(/permission/)
-    expect(envOf('maintainer').BOT_CMD).toBe(cmd)
+    expect(envOf('host').BOT_CMD).toBe(cmd)
   })
 
   test('another computer cannot read its calendar, runs or activity, nor see it in the fleet or board lists', async () => {
     const { call } = routes()
-    for (const path of ['/api/activity?bot=maintainer', '/api/calendar?bot=maintainer', '/api/schedules/runs?bot=maintainer']) {
+    for (const path of ['/api/activity?bot=host', '/api/calendar?bot=host', '/api/schedules/runs?bot=host']) {
       expect((await call(hostCtx, 'GET', path)).status).toBe(403)
     }
     expect((await call(hostCtx, 'GET', '/api/activity?bot=helperbot')).status).toBe(200)
     const fleet = await call(hostCtx, 'GET', '/api/fleet?local=1')
     expect(fleet.body.bots.map((b: any) => b.bot)).toEqual(['helperbot'])
     const own = await call(ctxFull, 'GET', '/api/fleet?local=1')
-    expect(own.body.bots.map((b: any) => b.bot)).toContain('maintainer')
+    expect(own.body.bots.map((b: any) => b.bot)).toContain('host')
     const work = await call(hostCtx, 'GET', '/api/board/work?local=1')
     expect(work.body.bots.map((b: any) => b.bot)).toEqual(['helperbot'])
   })
@@ -607,31 +607,31 @@ describe('the Maintainer cannot be moved off its pinned launch', () => {
     const { call } = routes()
     const links = await call(hostCtx, 'GET', '/api/links?local=1')
     expect(links.status).toBe(200)
-    expect(links.body.bots.map((b: any) => b.bot ?? b.name)).not.toContain('maintainer')
-    expect((await call(hostCtx, 'GET', '/api/links?bot=maintainer')).status).toBe(403)
+    expect(links.body.bots.map((b: any) => b.bot ?? b.name)).not.toContain('host')
+    expect((await call(hostCtx, 'GET', '/api/links?bot=host')).status).toBe(403)
     const own = await call(ctxFull, 'GET', '/api/links?local=1')
-    expect(own.body.bots.map((b: any) => b.bot ?? b.name)).toContain('maintainer')
-    expect((await call(hostCtx, 'GET', '/api/bot/maintainer/avatar-still')).status).toBe(403)
+    expect(own.body.bots.map((b: any) => b.bot ?? b.name)).toContain('host')
+    expect((await call(hostCtx, 'GET', '/api/bot/host/avatar-still')).status).toBe(403)
     expect((await call(hostCtx, 'GET', '/api/bot/helperbot/avatar-still')).status).not.toBe(403)
   })
 
   test('no Telegram for it: enable, built-in, allow and policy are refused; helperbot is not', async () => {
     const { call } = routes()
     for (const body of [{ action: 'enable' }, { action: 'builtin' }, { action: 'allow', id: '123456789' }, { action: 'policy', policy: 'allowlist' }]) {
-      const r = await call(ctxOwner, 'POST', '/api/bot/maintainer/telegram', body)
+      const r = await call(ctxOwner, 'POST', '/api/bot/host/telegram', body)
       expect(r.status).toBe(403)
     }
-    expect(envOf('maintainer').BOT_CMD).not.toContain('telegram')
+    expect(envOf('host').BOT_CMD).not.toContain('telegram')
     expect((await call(ctxOwner, 'POST', '/api/bot/helperbot/telegram', { action: 'enable' })).status).not.toBe(403)
   })
 
   test('the CLI prints one plain line and exits non-zero', () => {
-    const run = (...a: string[]) => Bun.spawnSync(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'agent', 'config', 'maintainer', ...a], { env: { ...process.env, SEEYOURAI_HOME: bh }, stderr: 'pipe', stdout: 'pipe' })
+    const run = (...a: string[]) => Bun.spawnSync(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'agent', 'config', 'host', ...a], { env: { ...process.env, SEEYOURAI_HOME: bh }, stderr: 'pipe', stdout: 'pipe' })
     for (const a of [['set', 'BOT_HARNESS=codex'], ['unset', 'BOT_CMD'], ['set', 'BOT_CMD=claude --permission-mode bypassPermissions'], ['set', 'BOT_CMD=claude --permission-mode acceptEdits']]) {
       const r = run(...a)
       expect(r.exitCode).not.toBe(0)
       const err = r.stderr.toString()
-      expect(err).toMatch(/Maintainer|launch command|default permission/)
+      expect(err).toMatch(/Host|launch command|default permission/)
       expect(err).not.toMatch(/\n\s+at /)
     }
   })
@@ -641,10 +641,10 @@ describe('model and effort changes keep the pin', () => {
   beforeEach(async () => { agent(); await ensure() })
   test('--model and --effort set through config are accepted and the pin stays', async () => {
     const bots = join(bh, 'bots')
-    const pinned = envOf('maintainer').BOT_CMD!
-    await configSet(bots, 'maintainer', 'BOT_CMD', withFlagValue(pinned, '--model', 'opus'))
-    await configSet(bots, 'maintainer', 'BOT_CMD', withFlagValue(envOf('maintainer').BOT_CMD!, '--effort', 'high'))
-    const cmd = envOf('maintainer').BOT_CMD!
+    const pinned = envOf('host').BOT_CMD!
+    await configSet(bots, 'host', 'BOT_CMD', withFlagValue(pinned, '--model', 'opus'))
+    await configSet(bots, 'host', 'BOT_CMD', withFlagValue(envOf('host').BOT_CMD!, '--effort', 'high'))
+    const cmd = envOf('host').BOT_CMD!
     expect(cmd).toContain('--model opus')
     expect(cmd).toContain('--effort high')
     expect(cmd).toContain('--permission-mode auto')
@@ -653,16 +653,16 @@ describe('model and effort changes keep the pin', () => {
   test('the fleet change applies model and effort to it', async () => {
     const bots = join(bh, 'bots')
     const f = { seeyouraiHome: bh, botsDir: bots, restart: async () => 'restarted' } as any
-    const r = { id: 'r-1', action: 'set-model', value: 'opus', bots: ['maintainer'], status: 'pending', createdAt: new Date().toISOString() } as any
+    const r = { id: 'r-1', action: 'set-model', value: 'opus', bots: ['host'], status: 'pending', createdAt: new Date().toISOString() } as any
     const done = await applyChange(r, 'owner', f)
     expect(done.results?.[0]?.skipped).toBeFalsy()
     const r2 = await applyChange({ ...r, id: 'r-2', action: 'set-effort', value: 'high' }, 'owner', f)
     expect(r2.results?.[0]?.skipped).toBeFalsy()
-    const cmd = envOf('maintainer').BOT_CMD!
+    const cmd = envOf('host').BOT_CMD!
     expect(cmd).toMatch(/--model opus/); expect(cmd).toMatch(/--effort high/); expect(cmd).toContain('--permission-mode auto')
   })
   test('anything that loosens or adds a channel is still refused', () => {
-    const cmd = envOf('maintainer').BOT_CMD!
+    const cmd = envOf('host').BOT_CMD!
     for (const extra of ['--remote-control', '--add-dir /x', '--permission-prompt-tool t', '--settings s', '--allowedTools Bash', '--channels plugin:telegram@x', '--dangerously-load-development-channels server:web server:telegram', '; rm x', '$(x)']) {
       expect(maintainerWriteRefusal('BOT_CMD', `${cmd} ${extra}`)).not.toBeNull()
     }
@@ -675,23 +675,23 @@ describe('model and effort changes keep the pin', () => {
   })
 })
 
-describe('an existing Maintainer is moved to auto on repair', () => {
+describe('an existing Host is moved to auto on repair', () => {
   beforeEach(async () => { agent(); await ensure() })
-  const envPath = () => join(bh, 'bots', 'maintainer.env')
+  const envPath = () => join(bh, 'bots', 'host.env')
   const put = (cmd: string) => {
     const text = readFileSync(envPath(), 'utf8')
-    const current = envOf('maintainer').BOT_CMD!
+    const current = envOf('host').BOT_CMD!
     writeFileSync(envPath(), text.replace(current, cmd))
   }
 
   test('default, bypass and acceptEdits become auto; a command the check refuses is left', () => {
-    const made = envOf('maintainer').BOT_CMD!
+    const made = envOf('host').BOT_CMD!
     expect(made).toContain('--permission-mode auto')
     const older = made.replace('--permission-mode auto', '--permission-mode default --model opus')
     put(older)
-    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode default')
+    expect(envOf('host').BOT_CMD).toContain('--permission-mode default')
     expect(repairMaintainerLaunch(bh)).toMatch(/--permission-mode auto/)
-    const cmd = envOf('maintainer').BOT_CMD!
+    const cmd = envOf('host').BOT_CMD!
     expect(cmd).toContain('--permission-mode auto')
     expect(cmd).not.toContain('default')
     expect(cmd).toContain('--model opus')
@@ -700,28 +700,28 @@ describe('an existing Maintainer is moved to auto on repair', () => {
     for (const mode of ['acceptEdits', 'bypassPermissions']) {
       put(cmd.replace('--permission-mode auto', `--permission-mode ${mode}`))
       expect(repairMaintainerLaunch(bh)).toMatch(/auto/)
-      expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
-      expect(envOf('maintainer').BOT_CMD).not.toContain(mode)
+      expect(envOf('host').BOT_CMD).toContain('--permission-mode auto')
+      expect(envOf('host').BOT_CMD).not.toContain(mode)
     }
     put(cmd.replace('--permission-mode auto', '--permission-mode default --settings /x.json'))
     expect(repairMaintainerLaunch(bh)).toBeNull()
-    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode default')
-    expect(envOf('maintainer').BOT_CMD).toContain('--settings')
+    expect(envOf('host').BOT_CMD).toContain('--permission-mode default')
+    expect(envOf('host').BOT_CMD).toContain('--settings')
     expect(repairMaintainerLaunchFile(join(bh, 'bots', 'helperbot.env'))).toBeNull()
   })
 
   test('a model without auto mode gets default, and the repair follows a model change both ways', () => {
     expect(maintainerLaunchCmd('claude --model haiku')).toBe('claude --permission-mode default --model haiku')
     expect(maintainerLaunchCmd('claude --model opus --dangerously-skip-permissions')).toBe('claude --permission-mode auto --model opus')
-    const cmd = envOf('maintainer').BOT_CMD!
+    const cmd = envOf('host').BOT_CMD!
     put(`${cmd} --model haiku`)
     expect(repairMaintainerLaunch(bh)).toMatch(/default/)
-    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode default')
-    expect(envOf('maintainer').BOT_CMD).toContain('--model haiku')
+    expect(envOf('host').BOT_CMD).toContain('--permission-mode default')
+    expect(envOf('host').BOT_CMD).toContain('--model haiku')
     expect(repairMaintainerLaunch(bh)).toBeNull()
-    put(envOf('maintainer').BOT_CMD!.replace('--model haiku', '--model opus'))
+    put(envOf('host').BOT_CMD!.replace('--model haiku', '--model opus'))
     expect(repairMaintainerLaunch(bh)).toMatch(/auto/)
-    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
+    expect(envOf('host').BOT_CMD).toContain('--permission-mode auto')
     expect(envOf('helperbot').BOT_CMD).toBe('claude')
   })
 })
@@ -768,24 +768,24 @@ describe('the launch command is parsed, not searched', () => {
   })
 })
 
-describe('the canvas tap follows the Maintainer door', () => {
+describe('the canvas tap follows the Host door', () => {
   beforeEach(async () => { agent(); await ensure() })
   const ctxMember = { access: 'full', via: 'session', scope: 'member', profile: 'locked', signIn: true } satisfies RouteCtx
   const ctxHost = { access: 'full', via: 'host', scope: 'owner', profile: 'locked', signIn: true } satisfies RouteCtx
   test('Chat-only, member and host are refused; other agents are not', async () => {
     const { call } = routes()
     const path = (b: string) => `/api/bot/${b}/canvas/action`
-    for (const ctx of [ctxChat, ctxMember, ctxHost]) expect((await call(ctx, 'POST', path('maintainer'), {})).status).toBe(403)
+    for (const ctx of [ctxChat, ctxMember, ctxHost]) expect((await call(ctx, 'POST', path('host'), {})).status).toBe(403)
     expect((await call(ctxChat, 'POST', path('helperbot'), {})).status).not.toBe(403)
-    expect((await call(ctxOwner, 'POST', path('maintainer'), {})).status).not.toBe(403)
+    expect((await call(ctxOwner, 'POST', path('host'), {})).status).not.toBe(403)
   })
 })
 
 // ---- cleanup and agent config: propose, do, undo, trash, history -------------------------------
 
-describe('the Maintainer cleans up and sets agent config: tap or do', () => {
+describe('the Host cleans up and sets agent config: tap or do', () => {
   const tap = (call: ReturnType<typeof routes>['call'], ctx: RouteCtx, card: string, choice: number) =>
-    call(ctx, 'POST', '/api/chat/maintainer/threads/main/answer', { card, choice })
+    call(ctx, 'POST', '/api/chat/host/threads/main/answer', { card, choice })
   const ask = (call: ReturnType<typeof routes>['call'], body: object) =>
     call(ctxLocal, 'POST', '/api/maintainer/propose', { thread: 'main', why: 'Old and unused.', ...body })
   const junk = (name: string, bytes = 100): string => {
@@ -795,7 +795,7 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     return d
   }
   const env = (over: object = {}) => ({ restartAgent: async () => ({ ok: true }), ...over })
-  const input = (over: object) => ({ bot: 'maintainer', thread: 'main', why: 'tidy', ...over })
+  const input = (over: object) => ({ bot: 'host', thread: 'main', why: 'tidy', ...over })
   const trashIds = () => trashDirs().flatMap(d => readdirSync(join(bh, 'trash', d)))
   const trashDirs = () => (existsSync(join(bh, 'trash')) ? readdirSync(join(bh, 'trash')) : [])
 
@@ -863,7 +863,7 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     expect(moved).toContain('manifest.json')
     expect(existsSync(join(bh, 'trash', day!, id!, '0-old-cache', 'a.log'))).toBe(true)
     // said in the thread, and written to the history
-    expect((await readThread(bh, 'maintainer', 'main')).some(m => m.direction === 'out' && /Moved 1 item to the trash/.test(m.text))).toBe(true)
+    expect((await readThread(bh, 'host', 'main')).some(m => m.direction === 'out' && /Moved 1 item to the trash/.test(m.text))).toBe(true)
     expect(readDecisions(bh)).toMatchObject([{ kind: 'delete', event: 'applied', how: 'tap', paths: [dir] }])
     expect((await tap(call, ctxOwner, p.body.card, 0)).status).toBe(409)
   })
@@ -876,8 +876,8 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     expect(existsSync(a)).toBe(true)
     expect(readDecisions(bh)).toMatchObject([{ event: 'declined', paths: [a] }])
     const q = await propose(bh, input({ kind: 'delete', paths: [a] }))
-    const line = (await proposalCard(bh, 'maintainer', 'main', q.card.id))!
-    await expect(settleProposal(bh, 'maintainer', 'main', line, 0, async () => {}, Date.now() + PROPOSAL_TTL_MS + 60_000)).rejects.toThrow(/expired/)
+    const line = (await proposalCard(bh, 'host', 'main', q.card.id))!
+    await expect(settleProposal(bh, 'host', 'main', line, 0, async () => {}, Date.now() + PROPOSAL_TTL_MS + 60_000)).rejects.toThrow(/expired/)
     expect(existsSync(a)).toBe(true)
   })
 
@@ -926,7 +926,7 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     expect(existsSync(a)).toBe(false)
     expect(r.card.decision).toMatchObject({ choices: ['Undo', 'Fine'] })
     expect(r.card.text).toContain('Moved 1 item to the trash')
-    const line = (await proposalCard(bh, 'maintainer', 'main', r.card.id))!
+    const line = (await proposalCard(bh, 'host', 'main', r.card.id))!
     // a non-owner may not undo (the route's gate), and the owner's tap restores it
     const { call } = routes()
     expect((await tap(call, ctxLocal, r.card.id, 0)).status).toBe(403)
@@ -957,7 +957,7 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     // b goes back, a does not: said in the thread, the receipt stays open, a is still in the trash
     expect(await tap(call, ctxOwner, r.card.id, 0)).toMatchObject({ status: 200 })
     expect(existsSync(join(b, 'a.log'))).toBe(true)
-    expect((await readThread(bh, 'maintainer', 'main')).some(m => /Put back 1 of 2.*exists again/.test(m.text))).toBe(true)
+    expect((await readThread(bh, 'host', 'main')).some(m => /Put back 1 of 2.*exists again/.test(m.text))).toBe(true)
     const [day] = trashDirs()
     const [id] = readdirSync(join(bh, 'trash', day!))
     const manifest = JSON.parse(readFileSync(join(bh, 'trash', day!, id!, 'manifest.json'), 'utf8'))
@@ -975,8 +975,8 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     mkdirSync(c, { recursive: true })
     const r2 = await doNow(bh, input({ kind: 'delete', paths: [c] }))
     mkdirSync(c)
-    const line = (await proposalCard(bh, 'maintainer', 'main', r2.card.id))!
-    await expect(settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})).rejects.toThrow(/exists again/)
+    const line = (await proposalCard(bh, 'host', 'main', r2.card.id))!
+    await expect(settleProposal(bh, 'host', 'main', line, 0, async () => {})).rejects.toThrow(/exists again/)
     rmSync(c, { recursive: true })
     // an untouched entry: the sweep keeps it for 7 days, then empties it
     const d = join(root, 'far2', 'd')
@@ -984,7 +984,7 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     expect(await doNow(bh, input({ kind: 'delete', paths: [d] }))).toMatchObject({ done: true })
     expect(await sweepTrash(bh, Date.now() + 8 * 86_400_000)).toBe(1) // d (c is held)
     expect(trashIds()).toHaveLength(1)
-    await expect(settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})).resolves.toMatchObject({ undone: true })
+    await expect(settleProposal(bh, 'host', 'main', line, 0, async () => {})).resolves.toMatchObject({ undone: true })
   })
 
   test('the trash sweep never follows a link planted in the trash, and never removes a folder it did not write', async () => {
@@ -1015,8 +1015,8 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     const x = junk('x1')
     const first = await doNow(bh, input({ kind: 'delete', paths: [x] }))
     expect(first.done).toBe(true)
-    const line = (await proposalCard(bh, 'maintainer', 'main', first.card.id))!
-    await settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})
+    const line = (await proposalCard(bh, 'host', 'main', first.card.id))!
+    await settleProposal(bh, 'host', 'main', line, 0, async () => {})
     const y = junk('x2')
     const again = await doNow(bh, input({ kind: 'delete', paths: [y] }))
     expect(again).toMatchObject({ done: false })
@@ -1038,12 +1038,12 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
       expect([JSON.stringify(bad), (await set('helperbot', bad)).status]).toEqual([JSON.stringify(bad), 403])
     }
     expect((await set('helperbot', { IDLE_COMPACT_TOKENS: '9' }, { unset: ['BOT_ANTHROPIC_KEY'] })).status).toBe(403)
-    expect((await set('maintainer', { BOT_EMOJI: 'x' })).status).toBe(403)
+    expect((await set('host', { BOT_EMOJI: 'x' })).status).toBe(403)
     expect((await set('nobody', { BOT_EMOJI: 'x' })).status).toBe(404)
     expect((await set('helperbot', { CONTEXT_WINDOW_TOKENS: 'banana' })).status).toBe(400)
     expect(envOf('helperbot').BOT_CMD).toBe('claude')
     expect(readProposals(bh)).toHaveLength(0)
-    // a launch command is never the Maintainer's to change, even a harmless-looking one
+    // a launch command is never the Host's to change, even a harmless-looking one
     expect((await set('helperbot', { BOT_CMD: 'claude --permission-mode auto' })).status).toBe(403)
     expect((await set('helperbot', { BOT_CMD: 'claude --mcp-config x.json' })).status).toBe(403)
     expect((await set('helperbot', { BOT_CMD: 'FOO=1 claude' })).status).toBe(403)
@@ -1068,8 +1068,8 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     // the module path, with a restart stub, as the daemon's tap runs it
     const r = await propose(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { IDLE_COMPACT_TOKENS: '150000' }, restart: true }))
     const restarted: string[] = []
-    const line = (await proposalCard(bh, 'maintainer', 'main', r.card.id))!
-    const s = await settleProposal(bh, 'maintainer', 'main', line, 0, async () => {}, Date.now(), { restartAgent: async a => { restarted.push(a); return { ok: true } } })
+    const line = (await proposalCard(bh, 'host', 'main', r.card.id))!
+    const s = await settleProposal(bh, 'host', 'main', line, 0, async () => {}, Date.now(), { restartAgent: async a => { restarted.push(a); return { ok: true } } })
     expect(restarted).toEqual(['helperbot'])
     expect(s.report).toContain('helperbot was restarted')
     expect(envOf('helperbot').IDLE_COMPACT_TOKENS).toBe('150000')
@@ -1080,8 +1080,8 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     expect(r.done).toBe(true)
     expect(envOf('helperbot').BOT_DESCRIPTION).toBe('tidy bot')
     expect(r.card.text).toContain('Changed helperbot: set BOT_DESCRIPTION to tidy bot')
-    const line = (await proposalCard(bh, 'maintainer', 'main', r.card.id))!
-    await settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})
+    const line = (await proposalCard(bh, 'host', 'main', r.card.id))!
+    await settleProposal(bh, 'host', 'main', line, 0, async () => {})
     expect(envOf('helperbot').BOT_DESCRIPTION).toBeUndefined()
     expect(readDecisions(bh).map(d => [d.event, d.agent, d.keys])).toEqual([['applied', 'helperbot', ['BOT_DESCRIPTION']], ['undone', 'helperbot', ['BOT_DESCRIPTION']]])
     expect(await doNow(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { BOT_DESCRIPTION: 'again' }, env: env() }))).toMatchObject({ done: false })
@@ -1091,14 +1091,14 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
     expect(envOf('helperbot').BOT_CMD).toBe('claude')
   })
 
-  test('do settings: applied and undone; the Maintainer\'s own allow list has the new commands; its deny list still stops rm and config', async () => {
+  test('do settings: applied and undone; the Host\'s own allow list has the new commands; its deny list still stops rm and config', async () => {
     const r = await doNow(bh, input({ set: { effort: 'high' } }))
     expect(r.done).toBe(true)
     expect(readDefaults(bh).effort).toBe('high')
-    const line = (await proposalCard(bh, 'maintainer', 'main', r.card.id))!
-    await settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})
+    const line = (await proposalCard(bh, 'host', 'main', r.card.id))!
+    await settleProposal(bh, 'host', 'main', line, 0, async () => {})
     expect(readDefaults(bh).effort).toBeNull()
-    for (const a of ['Bash(seeyourai maintainer propose:*)', 'Bash(seeyourai maintainer do:*)', 'Bash(seeyourai maintainer history:*)']) expect(MAINTAINER_ALLOW).toContain(a)
+    for (const a of ['Bash(seeyourai internal host propose:*)', 'Bash(seeyourai internal host do:*)', 'Bash(seeyourai internal host history:*)']) expect(MAINTAINER_ALLOW).toContain(a)
     const deny = maintainerDeny(bh, home)
     for (const d of ['Bash(rm:*)', 'Bash(seeyourai agent config:*)', 'Edit(~/.seeyourai/maintainer-decisions.jsonl)', 'Write(~/.seeyourai/trash/**)']) expect(deny).toContain(d)
     expect(classifyRoute('POST', '/api/maintainer/do')).toBe('full')
@@ -1107,9 +1107,9 @@ describe('the Maintainer cleans up and sets agent config: tap or do', () => {
 
 // ---- the security round: no env-guessed owner, allow-list cleanup, no race, partial undo ---------
 
-describe('the Maintainer cannot loosen itself, and cleanup stays inside an allow list', () => {
+describe('the Host cannot loosen itself, and cleanup stays inside an allow list', () => {
   const botsDir = () => join(bh, 'bots')
-  const input = (over: object) => ({ bot: 'maintainer', thread: 'main', why: 'tidy', ...over })
+  const input = (over: object) => ({ bot: 'host', thread: 'main', why: 'tidy', ...over })
   const mk = (...parts: string[]): string => {
     const d = join(bh, ...parts)
     mkdirSync(d, { recursive: true })
@@ -1127,32 +1127,32 @@ describe('the Maintainer cannot loosen itself, and cleanup stays inside an allow
     await ensure()
   })
 
-  test('from the CLI path (byOwner false), the Maintainer\'s permission mode and launch command cannot be loosened, whatever the env says', async () => {
-    const before = envOf('maintainer').BOT_CMD
+  test('from the CLI path (byOwner false), the Host\'s permission mode and launch command cannot be loosened, whatever the env says', async () => {
+    const before = envOf('host').BOT_CMD
     for (const [k, v] of [['PERMISSIONS', 'bypass'], ['MAINTAINER_BYPASS_BY', 'dashboard'], ['BOT_CMD', 'claude --dangerously-skip-permissions'], ['BOT_CMD', 'claude --permission-mode bypassPermissions']] as const) {
-      await expect(configSet(botsDir(), 'maintainer', k, v)).rejects.toThrow()
-      await expect(configSet(botsDir(), 'maintainer', k, v, false)).rejects.toThrow()
+      await expect(configSet(botsDir(), 'host', k, v)).rejects.toThrow()
+      await expect(configSet(botsDir(), 'host', k, v, false)).rejects.toThrow()
     }
-    await expect(setPermissions({ botsDir: botsDir(), bot: 'maintainer' }, 'bypass')).rejects.toThrow(/owner/)
-    expect(envOf('maintainer').BOT_CMD).toBe(before)
-    expect(envOf('maintainer').PERMISSIONS).toBeUndefined()
+    await expect(setPermissions({ botsDir: botsDir(), bot: 'host' }, 'bypass')).rejects.toThrow(/owner/)
+    expect(envOf('host').BOT_CMD).toBe(before)
+    expect(envOf('host').PERMISSIONS).toBeUndefined()
   })
 
   test('bypass kept by the launch repair only when the dashboard recorded it', async () => {
-    const f = join(botsDir(), 'maintainer.env')
+    const f = join(botsDir(), 'host.env')
     // the owner's route: recorded, and kept
-    await setPermissions({ botsDir: botsDir(), bot: 'maintainer' }, 'bypass', true)
-    expect(envOf('maintainer')).toMatchObject({ PERMISSIONS: 'bypass', MAINTAINER_BYPASS_BY: 'dashboard' })
+    await setPermissions({ botsDir: botsDir(), bot: 'host' }, 'bypass', true)
+    expect(envOf('host')).toMatchObject({ PERMISSIONS: 'bypass', MAINTAINER_BYPASS_BY: 'dashboard' })
     expect(repairMaintainerLaunchFile(f)).toBeNull()
     // the same two lines written another way (no record): repaired to auto
     const text = readFileSync(f, 'utf8').replace(/^MAINTAINER_BYPASS_BY=.*\n/m, '')
     writeFileSync(f, text)
     expect(repairMaintainerLaunchFile(f)).toContain('auto')
-    expect(envOf('maintainer').BOT_CMD).not.toContain('--dangerously-skip-permissions')
+    expect(envOf('host').BOT_CMD).not.toContain('--dangerously-skip-permissions')
     // switching back to auto drops the record
-    await setPermissions({ botsDir: botsDir(), bot: 'maintainer' }, 'bypass', true)
-    await setPermissions({ botsDir: botsDir(), bot: 'maintainer' }, 'auto')
-    expect(envOf('maintainer').MAINTAINER_BYPASS_BY).toBeUndefined()
+    await setPermissions({ botsDir: botsDir(), bot: 'host' }, 'bypass', true)
+    await setPermissions({ botsDir: botsDir(), bot: 'host' }, 'auto')
+    expect(envOf('host').MAINTAINER_BYPASS_BY).toBeUndefined()
   })
 
   test('agent-config cards show every value in full; a change too long for the card is refused, not cut; BOT_CMD is refused for do and propose', async () => {
@@ -1207,21 +1207,21 @@ describe('the Maintainer cannot loosen itself, and cleanup stays inside an allow
     writeFileSync(join(elsewhere, 'build', 'precious.txt'), 'keep')
     rmSync(join(base, 'repo'), { recursive: true })
     symlinkSync(elsewhere, join(base, 'repo'))
-    const line = (await proposalCard(bh, 'maintainer', 'main', p.card.id))!
-    await expect(settleProposal(bh, 'maintainer', 'main', line, 0, async () => {}, Date.now(), env)).rejects.toThrow()
+    const line = (await proposalCard(bh, 'host', 'main', p.card.id))!
+    await expect(settleProposal(bh, 'host', 'main', line, 0, async () => {}, Date.now(), env)).rejects.toThrow()
     expect(existsSync(join(elsewhere, 'build', 'precious.txt'))).toBe(true)
   })
 })
 
 describe('"Act on its own": on by default, the owner turns it back on', () => {
-  const input = (over: object) => ({ bot: 'maintainer', thread: 'main', why: 'tidy', ...over })
+  const input = (over: object) => ({ bot: 'host', thread: 'main', why: 'tidy', ...over })
   beforeEach(async () => {
     agent()
     await ensure()
   })
 
   test('on (the default): do applies at once', async () => {
-    expect(actsEnabled(bh, 'maintainer')).toBe(true)
+    expect(actsEnabled(bh, 'host')).toBe(true)
     expect(await doNow(bh, input({ set: { effort: 'high' } }))).toMatchObject({ done: true })
     expect(readDefaults(bh).effort).toBe('high')
   })
@@ -1238,8 +1238,8 @@ describe('"Act on its own": on by default, the owner turns it back on', () => {
     expect(r.asked).toContain('Act on its own')
     expect(readDefaults(bh).effort).toBeNull()
     expect(readProposals(bh).map(p => p.state)).toEqual(['open'])
-    const line = (await proposalCard(bh, 'maintainer', 'main', r.card.id))!
-    await settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})
+    const line = (await proposalCard(bh, 'host', 'main', r.card.id))!
+    await settleProposal(bh, 'host', 'main', line, 0, async () => {})
     expect(readDefaults(bh).effort).toBe('high')
     const dir = join(root, 'junk', 'old')
     mkdirSync(dir, { recursive: true })
@@ -1249,33 +1249,33 @@ describe('"Act on its own": on by default, the owner turns it back on', () => {
   })
 
   test('an unknown value, or an unreadable env file, asks', async () => {
-    await configSet(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS', 'sometimes', true)
-    expect(actsEnabled(bh, 'maintainer')).toBe(false)
+    await configSet(join(bh, 'bots'), 'host', 'MAINTAINER_ACTS', 'sometimes', true)
+    expect(actsEnabled(bh, 'host')).toBe(false)
     expect(actsEnabled(bh, 'no-such-bot')).toBe(false)
   })
 
   test('a non-owner may turn it off but never back on (not by unset, not by an on value)', async () => {
-    await configSet(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS', 'off')
-    expect(envOf('maintainer').MAINTAINER_ACTS).toBe('off')
-    await expect(configUnset(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS')).rejects.toThrow(/owner/)
-    await expect(configSet(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS', 'on')).rejects.toThrow(/owner/)
-    await expect(configSet(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS', '')).rejects.toThrow(/owner/)
-    expect(envOf('maintainer').MAINTAINER_ACTS).toBe('off')
+    await configSet(join(bh, 'bots'), 'host', 'MAINTAINER_ACTS', 'off')
+    expect(envOf('host').MAINTAINER_ACTS).toBe('off')
+    await expect(configUnset(join(bh, 'bots'), 'host', 'MAINTAINER_ACTS')).rejects.toThrow(/owner/)
+    await expect(configSet(join(bh, 'bots'), 'host', 'MAINTAINER_ACTS', 'on')).rejects.toThrow(/owner/)
+    await expect(configSet(join(bh, 'bots'), 'host', 'MAINTAINER_ACTS', '')).rejects.toThrow(/owner/)
+    expect(envOf('host').MAINTAINER_ACTS).toBe('off')
     expect(maintainerWriteRefusal('MAINTAINER_ACTS', 'on')).not.toBeNull()
     expect(maintainerWriteRefusal('MAINTAINER_ACTS', null)).not.toBeNull()
     expect(maintainerWriteRefusal('MAINTAINER_ACTS', 'off')).toBeNull()
     expect(maintainerWriteRefusal('MAINTAINER_ACTS', null, true)).toBeNull()
   })
 
-  test('the Maintainer cannot turn it on again: not from the routes, not from the do route', async () => {
+  test('the Host cannot turn it on again: not from the routes, not from the do route', async () => {
     const { call } = routes()
     await actsOff()
     for (const c of [ctxLocal, ctxFull, ctxChat]) {
-      expect((await call(c, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', value: 'on' })).status).toBe(403)
-      expect((await call(c, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', unset: true })).status).toBe(403)
+      expect((await call(c, 'POST', '/api/bot/host/config', { key: 'MAINTAINER_ACTS', value: 'on' })).status).toBe(403)
+      expect((await call(c, 'POST', '/api/bot/host/config', { key: 'MAINTAINER_ACTS', unset: true })).status).toBe(403)
     }
-    await call(ctxLocal, 'POST', '/api/maintainer/do', { thread: 'main', kind: 'agent-config', agent: 'maintainer', set: { MAINTAINER_ACTS: 'on' } })
-    expect(envOf('maintainer').MAINTAINER_ACTS).toBe('off')
+    await call(ctxLocal, 'POST', '/api/maintainer/do', { thread: 'main', kind: 'agent-config', agent: 'host', set: { MAINTAINER_ACTS: 'on' } })
+    expect(envOf('host').MAINTAINER_ACTS).toBe('off')
     expect(deniedFile()).toBe(true)
   })
 
@@ -1283,14 +1283,50 @@ describe('"Act on its own": on by default, the owner turns it back on', () => {
     const { call } = routes()
     await actsOff()
     const stale = { ...ctxOwner, proofAt: Date.now() - 3_600_000 }
-    expect((await call(stale, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', unset: true })).status).toBe(403)
-    expect((await call(stale, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', value: 'on' })).status).toBe(403)
-    expect(envOf('maintainer').MAINTAINER_ACTS).toBe('off')
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', unset: true })).status).toBe(200)
-    expect(envOf('maintainer').MAINTAINER_ACTS).toBeUndefined()
-    expect((await call(stale, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', value: 'off' })).status).toBe(200)
-    expect(envOf('maintainer').MAINTAINER_ACTS).toBe('off')
+    expect((await call(stale, 'POST', '/api/bot/host/config', { key: 'MAINTAINER_ACTS', unset: true })).status).toBe(403)
+    expect((await call(stale, 'POST', '/api/bot/host/config', { key: 'MAINTAINER_ACTS', value: 'on' })).status).toBe(403)
+    expect(envOf('host').MAINTAINER_ACTS).toBe('off')
+    expect((await call(ctxOwner, 'POST', '/api/bot/host/config', { key: 'MAINTAINER_ACTS', unset: true })).status).toBe(200)
+    expect(envOf('host').MAINTAINER_ACTS).toBeUndefined()
+    expect((await call(stale, 'POST', '/api/bot/host/config', { key: 'MAINTAINER_ACTS', value: 'off' })).status).toBe(200)
+    expect(envOf('host').MAINTAINER_ACTS).toBe('off')
   })
 
   const deniedFile = () => maintainerDeny(bh, home).some(d => d.includes('bots/**'))
+})
+
+describe('an existing Host after the rename', () => {
+  test('its instructions: only `seeyourai maintainer ` becomes `seeyourai internal host `, once, atomically', () => {
+    agent('host', 'BOT_ROLE=maintainer\n')
+    const dir = envOf('host').BOT_DIR!
+    const file = join(dir, 'CLAUDE.md')
+    writeFileSync(file, 'Run `seeyourai maintainer status`, then `seeyourai maintainer do settings --set effort=high`.\nThe Maintainer role; seeyourai maintainers stay; seeyourai agent list.\n')
+    const envPath = join(bh, 'bots', 'host.env')
+    expect(migrateHostInstructions(envPath)).toContain('seeyourai internal host')
+    expect(readFileSync(file, 'utf8')).toBe('Run `seeyourai internal host status`, then `seeyourai internal host do settings --set effort=high`.\nThe Maintainer role; seeyourai maintainers stay; seeyourai agent list.\n')
+    expect(readdirSync(dir).filter(f => f.includes('.tmp-'))).toEqual([])
+    const once = readFileSync(file, 'utf8')
+    expect(migrateHostInstructions(envPath)).toBeNull()
+    expect(readFileSync(file, 'utf8')).toBe(once)
+  })
+
+  test('an ordinary agent\'s instructions are never touched', () => {
+    agent('helperbot')
+    const file = join(envOf('helperbot').BOT_DIR!, 'AGENTS.md')
+    writeFileSync(file, 'seeyourai maintainer status\n')
+    expect(migrateHostInstructions(join(bh, 'bots', 'helperbot.env'))).toBeNull()
+    expect(readFileSync(file, 'utf8')).toBe('seeyourai maintainer status\n')
+  })
+
+  test('the Host\'s allow and deny gain the new entries, and its old ones stay', () => {
+    for (const a of ['Bash(seeyourai internal host status)', 'Bash(seeyourai internal host settings)', 'Bash(seeyourai internal host settings:*)']) {
+      expect(MAINTAINER_ALLOW).toContain(a)
+      expect(MAINTAINER_ALLOW_ADDED).toContain(a)
+    }
+    const deny = maintainerDeny(bh, home)
+    for (const d of ['Bash(seeyourai internal host on)', 'Bash(seeyourai internal host off)', 'Bash(seeyourai internal host on:*)', 'Bash(seeyourai internal host off:*)', 'Bash(seeyourai maintainer on:*)', 'Bash(seeyourai maintainer off:*)']) {
+      expect(deny).toContain(d)
+      expect(MAINTAINER_DENY_ADDED).toContain(d)
+    }
+  })
 })

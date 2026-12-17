@@ -1,5 +1,5 @@
 // Links from the other seeyourai computers: what THEIR bots serve (each daemon's /api/links),
-// gathered beside this host's own so one page shows every link.
+// gathered beside this computer's own so one page shows every link.
 //
 // Same plumbing as the remote fleet (lib/channels/remote-fleet.ts): the peer list comes from
 // discovery, a call carries the host-call header and goes to the peer's discovered IPv4 and

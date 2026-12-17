@@ -40,7 +40,7 @@ import { isLoopback } from '../lib/access/request-guard.ts'
 import { isMaintainerBot } from '../lib/bot/maintainer-store.ts'
 
 /**
- * What this host's talk SDK is, so an app can check its copy: the checkout's version (its release
+ * What this computer's talk SDK is, so an app can check its copy: the checkout's version (its release
  * tag; src/lib/core/release-version.ts) and the sha256 of the SDK's sources. Read at the first /health
  * and kept: a running process serves the code it started with. Sources null when the tree cannot
  * say (not a git checkout).
@@ -365,7 +365,7 @@ export function createAppApi(opts: AppApiOpts): AppApiHandler {
     try {
       const audio = await readCappedBody(req, MAX_AUDIO_BYTES)
       const voice = (await ownVoice(dir)).name
-      // vocab 'caller': an app's user has no use for this host's bot names, so
+      // vocab 'caller': an app's user has no use for this computer's bot names, so
       // neither the roster nor the bot's own name is put in front of the decoder.
       const r = await opts.voice.transcribe(audio, req.headers.get('content-type'), {
         ...early,
@@ -536,9 +536,9 @@ export function createAppApi(opts: AppApiOpts): AppApiHandler {
         return apiError(403, 'forbidden', `this token may not use agent '${bot.slice(0, 64)}'`)
       }
       const ref = await resolveBotRef(bot, gather)
-      if (!ref) return apiError(404, 'unknown_bot', `no agent '${bot}' on this host`)
-      // The Maintainer answers its owner only, on the dashboard: never an app, whatever its token lists.
-      if (isMaintainerBot(home, ref.name)) return apiError(403, 'forbidden', `agent '${bot}' is this computer's Maintainer, which only its owner talks to`)
+      if (!ref) return apiError(404, 'unknown_bot', `no agent '${bot}' on this computer`)
+      // The Host answers its owner only, on the dashboard: never an app, whatever its token lists.
+      if (isMaintainerBot(home, ref.name)) return apiError(403, 'forbidden', `agent '${bot}' is this computer's Host, which only its owner talks to`)
 
       if (action === 'transcribe') return await transcribe(req, url, bot, ref.dir)
       if (action === 'speak') return await speak(req, url, ref)

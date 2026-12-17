@@ -108,7 +108,7 @@ export interface NewBotDeps {
   reuseRetired?: boolean
   /** Set by the owner entry points. Never taken from a creation request. */
   trustAgy?: boolean
-  /** The built-in Maintainer (commands/maintainer.ts ensureMaintainer): web chat only, its own template
+  /** The built-in Host (commands/maintainer.ts ensureMaintainer): web chat only, its own template
    *  and permissions, BOT_ROLE in its .env, never the lead. Only ensureMaintainer sets it; never taken
    *  from a creation request (the dashboard's page or `agent new`). */
   role?: typeof MAINTAINER_ROLE
@@ -174,7 +174,7 @@ async function retiredProblem(home: string, name: string): Promise<string | null
   }
 }
 
-/** Why this cannot be an agent's name, or null. `maintainer` is the Maintainer's alone (`isMaintainer`). */
+/** Why this cannot be an agent's name, or null. `maintainer` is the Host's alone (`isMaintainer`). */
 export function nameError(name: string, isMaintainer = false): string | null {
   if (!name) return 'Give it a name.'
   if (!BOT_NAME_RE.test(name)) return "Letters, digits, '-' and '_' only, starting with a letter or digit, at most 64."
@@ -540,7 +540,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const repo = r.where === 'repo' ? expandTilde(oneLine(r.repo ?? ''), d.home ?? homedir()) : undefined
   const clone = d.clone ?? cloneQuietly
   const maintainer = d.role === MAINTAINER_ROLE
-  if (maintainer && (runsOn !== 'claude-code' || r.where !== 'new')) throw new NewBotError('the Maintainer runs on Claude Code, in a new folder', 400)
+  if (maintainer && (runsOn !== 'claude-code' || r.where !== 'new')) throw new NewBotError('the Host runs on Claude Code, in a new folder', 400)
   const purpose = maintainer ? MAINTAINER_PURPOSE : cleanPurpose(r.purpose ?? '')
   const template = maintainer ? maintainerTemplate(d.seeyouraiHome, d.home ?? homedir()) : findTemplate(r.template) as BotTemplate
   const brainTop = d.cwd ? brainRepoAt(d.cwd) : null
@@ -554,7 +554,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const bin = runsOn === 'antigravity' ? 'agy' : runsOn === 'grok' ? 'grok' : runsOn === 'codex' ? 'codex' : 'claude'
   const missing = await missingProgram(bin, undefined, d.ready, { service: r.service })
   if (missing) throw new NewBotError(bin === 'claude' ? missingProgramSays(missing) : `'${missing}' is not installed, or not where agents look for it, so an agent could not run.`, 400)
-  // The Maintainer has the web chat only: no mail server, so no peer's mail reaches it.
+  // The Host has the web chat only: no mail server, so no peer's mail reaches it.
   for (const channel of ollama || maintainer ? (['web'] as const) : (['mail', 'web'] as const)) {
     const why = missingChannelServer(channel, d.harnessDir)
     if (why) throw new NewBotError(`the ${channel} channel cannot start: ${why}`, 500)

@@ -1,5 +1,5 @@
 // Make it general (lib/jobs/generalize.ts): the owner asks for a too-specific learned line to be said more generally. The
-// request is a card on the Maintainer's own board plus a short message to its thread; its answer (`learn generalize-result`)
+// request is a card on the Host's own board plus a short message to its thread; its answer (`learn generalize-result`)
 // is a before/after proposal the owner accepts or declines. Server side only; the page's parts are in learning-review.test.tsx.
 
 import { afterAll, describe, expect, test } from 'bun:test'
@@ -55,14 +55,14 @@ async function setup(o: { maintainer?: boolean } = { maintainer: true }) {
     return r.rec
   }
   const ask = (id: string, extra: object = {}) => call(OWNER, 'POST', `/api/brain-changes/${id}/generalize`, { bot: 'helperbot', ...extra })
-  /** Ask, then answer as the Maintainer does; returns the proposal. */
+  /** Ask, then answer as the Host does; returns the proposal. */
   const answer = async (id: string, text: string) => {
     const a = await ask(id)
     expect(a.status).toBe(200)
     const r = await call(AGENT, 'POST', `/api/brain-changes/${id}/generalize-result`, { bot: 'helperbot', card: a.body.card, nonce: await nonceOf(a.body.card), text })
     return { card: a.body.card as string, ...r }
   }
-  /** The nonce is written only on the Maintainer's card, in the command it gives. */
+  /** The nonce is written only on the Host's card, in the command it gives. */
   const nonceOf = async (card: string): Promise<string> => /--nonce (\w+)/.exec((await loadBoard(mDir, 'maintainer')).tasks.find(c => c.id === card)!.description ?? '')![1]!
   const memory = (n: string) => readFile(join(botDir, 'memory', `${n}.md`), 'utf8')
   return { home, botDir, mDir, call, base, note, ask, answer, memory, nonceOf }
@@ -110,7 +110,7 @@ describe('POST /api/brain-changes/<id>/generalize', () => {
     expect(card2.description).toContain('What the owner asked: Make it more general and keep one short example.')
   })
 
-  test('makes a card on the Maintainer\'s own board, tells its thread, and marks the line pending; a second ask is 409', async () => {
+  test('makes a card on the Host\'s own board, tells its thread, and marks the line pending; a second ask is 409', async () => {
     const t = await setup()
     const n = await t.note()
     const r = await t.ask(n.id)
@@ -138,17 +138,17 @@ describe('POST /api/brain-changes/<id>/generalize', () => {
     expect(row.generalizable).toBeUndefined()
   })
 
-  test('no Maintainer: 409 with where to set one up, nothing recorded', async () => {
+  test('no Host: 409 with where to set one up, nothing recorded', async () => {
     const t = await setup({})
     const n = await t.note()
     const r = await t.ask(n.id)
     expect(r.status).toBe(409)
-    expect(r.body.error).toContain('no Maintainer on this computer')
-    expect(r.body.error).toContain('docs/MAINTAINER.md')
+    expect(r.body.error).toContain('no Host on this computer')
+    expect(r.body.error).toContain('docs/HOST.md')
     expect(await readPending(t.home, 'helperbot')).toEqual({})
   })
 
-  test('held outside text is never sent to the Maintainer: keep it first (409), no card, no marker', async () => {
+  test('held outside text is never sent to the Host: keep it first (409), no card, no marker', async () => {
     const t = await setup()
     await saveChange(t.home, t.base('c-000000b1', { state: 'quarantined', trust: 'untrusted', outside: 'mail' }))
     const r = await t.ask('c-000000b1')
@@ -162,7 +162,7 @@ describe('POST /api/brain-changes/<id>/generalize', () => {
     expect(reviewRows(await listChanges(t.home, 'helperbot'), true)[0]!.generalizable).toBeUndefined()
   })
 
-  test('the nonce is only on the Maintainer\'s card: never in a GET, and the card has it in the command', async () => {
+  test('the nonce is only on the Host\'s card: never in a GET, and the card has it in the command', async () => {
     const t = await setup()
     const n = await t.note()
     const a = await t.ask(n.id)
@@ -380,7 +380,7 @@ describe('pending markers, purged rewrites, the waiting-rules cap, the running a
   const review = (t: Awaited<ReturnType<typeof setup>>) => t.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')
   const closeCardOf = (t: Awaited<ReturnType<typeof setup>>, id: string) => changeBoard(t.mDir, { action: 'done', id, why: 'x' }, new Date(NOW), HUMAN, { bot: 'maintainer', by: 'person' })
 
-  test('a marker whose Maintainer card is done or missing is dropped when the review is built, and the line can be asked again', async () => {
+  test('a marker whose Host card is done or missing is dropped when the review is built, and the line can be asked again', async () => {
     const t = await setup()
     const n = await t.note()
     const a = await t.ask(n.id)
@@ -410,7 +410,7 @@ describe('pending markers, purged rewrites, the waiting-rules cap, the running a
     expect((await loadBoard(t.mDir, 'maintainer')).tasks.find(c => c.id === a.body.card)!.status).toBe('Done')
   })
 
-  test('a held rewrite purged after two weeks closes its Maintainer card', async () => {
+  test('a held rewrite purged after two weeks closes its Host card', async () => {
     const t = await setup()
     const n = await t.note()
     const a = await t.ask(n.id)
@@ -446,7 +446,7 @@ describe('pending markers, purged rewrites, the waiting-rules cap, the running a
 describe('Change it… (revise a waiting rewrite)', () => {
   const REV1 = 'Check the repo for stray files before pushing.'
   const REV2 = 'Before pushing, run git status and remove stray files.'
-  /** Ask, answer (revision 1), ask for a change, and answer it as the Maintainer would. */
+  /** Ask, answer (revision 1), ask for a change, and answer it as the Host would. */
   async function twoRevisions(t: Awaited<ReturnType<typeof setup>>, n: ChangeRecord) {
     const first = await t.answer(n.id, REV1)
     const rwId = first.body.change.id as string
@@ -493,7 +493,7 @@ describe('Change it… (revise a waiting rewrite)', () => {
     expect((await readChange(t.home, 'helperbot', n.id))!.state).toBe('accepted')
   })
 
-  test('while the Maintainer works the row says so, a second request and Accept are refused', async () => {
+  test('while the Host works the row says so, a second request and Accept are refused', async () => {
     const t = await setup()
     const n = await t.note()
     const { rwId } = await twoRevisions(t, n)
@@ -540,7 +540,7 @@ describe('Change it… (revise a waiting rewrite)', () => {
     expect((await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/generalize-revise`, { bot: 'helperbot', ask: 'x' })).status).toBe(404)
   })
 
-  test('if the Maintainer\'s card is closed unanswered, the marker is dropped and the rewrite stays as it was', async () => {
+  test('if the Host\'s card is closed unanswered, the marker is dropped and the rewrite stays as it was', async () => {
     const t = await setup()
     const n = await t.note()
     const { rwId, rev } = await twoRevisions(t, n)

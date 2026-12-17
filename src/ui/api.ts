@@ -55,7 +55,7 @@ export interface ChannelState {
 
 export interface FleetBot {
   bot: string
-  /** Set for a bot on another host (`bot` is then `<name>@<host>`). Only what the remote reported; `channels` may be absent. */
+  /** Set for a bot on another computer (`bot` is then `<name>@<host>`). Only what the remote reported; `channels` may be absent. */
   remote?: { host: string; bot: string; reachable: boolean; source: 'fleet' | 'identity' | 'last-known'; seenAt: string; version?: string; error?: string }
   dir: string
   running: boolean
@@ -94,7 +94,7 @@ export interface FleetBot {
   lead?: boolean
   /** The lead bot has full scope from the owner: it may ask to change every bot's model, effort and restart (commands/fleet-change.ts). */
   leadFullScope?: boolean
-  /** This computer's Maintainer (lib/bot/maintainer-role.ts): looks after this computer, talked to by its owner only. Absent otherwise. */
+  /** This computer's Host (lib/bot/maintainer-role.ts): looks after this computer, talked to by its owner only. Absent otherwise. */
   maintainer?: boolean
   /** Started before the last update: runs the old code until it restarts. */
   updateReady?: boolean
@@ -210,7 +210,7 @@ export interface FleetLinks {
 }
 
 /**
- * A port-shorthand link is stored against this host's best-known name, but the
+ * A port-shorthand link is stored against this computer's best-known name, but the
  * hostname the viewer loaded the dashboard from is known to reach it. Prefer that.
  */
 export function viewerUrl(link: { url: string; hostRelative: boolean }): string {
@@ -1506,7 +1506,7 @@ export const api = {
   },
   /** What each agent can reach and what to back up (commands/exposure-routes.ts). */
   exposure: () => getJSON<ExposureReport>('/api/exposure'),
-  /** Asks the Maintainer to review the exposure report in its thread. */
+  /** Asks the Host to review the exposure report in its thread. */
   askExposureReview: () => postJSON<{ ok: true; maintainer: string }>('/api/exposure/review', {}),
   botConfig: (bot: string, reveal = false) =>
     getJSON<BotConfig>(`/api/bot/${encodeURIComponent(bot)}/config${reveal ? '?reveal=1' : ''}`),
@@ -1649,7 +1649,7 @@ export const api = {
   acceptNote: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot }),
   flagLearned: (bot: string, id: string, reason?: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/flag`, { bot, ...(reason ? { reason } : {}) }),
   restoreLearned: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/restore`, { bot }),
-  /** Rewrite: ask the Maintainer to rewrite a learned line the way the owner says (a card on its board). */
+  /** Rewrite: ask the Host to rewrite a learned line the way the owner says (a card on its board). */
   reviseRewrite: (bot: string, id: string, ask: string) => postJSON<{ card: string }>(`/api/brain-changes/${encodeURIComponent(id)}/generalize-revise`, { bot, ask }),
   generalizeLearned: (bot: string, id: string, ask?: string) => postJSON<{ card: string }>(`/api/brain-changes/${encodeURIComponent(id)}/generalize`, { bot, ...(ask ? { ask } : {}) }),
   /** The owner's answer to a rewrite waiting on the review list. */
@@ -1839,7 +1839,7 @@ export const api = {
     const res = await request('/api/voice/speak', { method: 'POST', json: { text, ...opts }, signal })
     return { clip: await res.blob(), engine: res.headers.get('x-voice-engine'), fellBack: res.headers.has('x-voice-fallback') }
   },
-  /** How fast this bot's Live turns were answered on this host (lib/voice/call-speed-log.ts). */
+  /** How fast this bot's Live turns were answered on this computer (lib/voice/call-speed-log.ts). */
   callSpeed: (bot: string) => getJSON<SpeedReport>(`/api/voice/speed?bot=${encodeURIComponent(bot)}`),
   saveSpeed: (bot: string, rec: SpeedRecord) => postJSON<{ ok: true }>(`/api/voice/speed?bot=${encodeURIComponent(bot)}`, rec),
   // The mail bots have sent each other, as the dashboard's mail log has it.

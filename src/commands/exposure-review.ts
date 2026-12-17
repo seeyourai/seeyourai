@@ -1,7 +1,7 @@
-// The Maintainer's exposure review: a request in its chat thread to read the exposure report
+// The Host's exposure review: a request in its chat thread to read the exposure report
 // (lib/system/exposure.ts) and answer with the top risks and up to five actions, each a decision card.
 // Asked three ways: the owner's button on the Exposure page, once a week, and whenever the report's
-// list of biggest exposures changes. The request carries no report data: the Maintainer reads the
+// list of biggest exposures changes. The request carries no report data: the Host reads the
 // report itself (`seeyourai internal exposure`).
 
 import { readFileSync } from 'node:fs'
@@ -24,7 +24,7 @@ const WHY: Record<ReviewReason, string> = {
   changed: 'The list of biggest exposures changed.',
 }
 
-/** What the Maintainer is asked. Short: its own instructions say how to answer. */
+/** What the Host is asked. Short: its own instructions say how to answer. */
 export const reviewRequest = (reason: ReviewReason): string =>
   `Exposure review. ${WHY[reason]} Read the report with \`seeyourai internal exposure\`, then post one short summary here: the top risks in plain words and up to 5 recommended actions, each as a decision card (Do it / Not now), the one you recommend first.`
 
@@ -35,13 +35,13 @@ function readState(home: string): ReviewState {
   try { return JSON.parse(readFileSync(statePath(home), 'utf8')) as ReviewState } catch { return {} }
 }
 
-/** Put the request in the Maintainer's main thread. Null = this computer has no Maintainer. */
+/** Put the request in the Host's main thread. Null = this computer has no Host. */
 const OWNER_ASK_EVERY_MS = 10 * 60_000
 
 export async function askMaintainerReview(home: string, reason: ReviewReason, now = Date.now(), signature?: string): Promise<{ maintainer: string } | null> {
   const m = maintainerOf(home)
   if (!m) return null
-  // One ask from the page per 10 minutes: a loop of requests (any program here can reach the route) never floods the Maintainer.
+  // One ask from the page per 10 minutes: a loop of requests (any program here can reach the route) never floods the Host.
   const last = readState(home).askedAt
   if (reason === 'owner' && last !== undefined && now - last < OWNER_ASK_EVERY_MS) return { maintainer: m.name }
   await appendMessage(home, m.name, 'main', 'in', reviewRequest(reason))

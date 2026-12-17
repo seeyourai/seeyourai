@@ -1,6 +1,6 @@
 // A bot's own default voice, from its `memory/page.json`:
 //   { "voice": { "name": "kokoro:af_heart", "pitch": 1.1, "rate": 0.95 } }
-// The name must be installed on this host, pitch and rate are clamped, and a missing, oversized,
+// The name must be installed on this computer, pitch and rate are clamped, and a missing, oversized,
 // escaping or unparseable file means no preference. botDir must never come from a request.
 
 import { open, realpath, stat } from 'node:fs/promises'

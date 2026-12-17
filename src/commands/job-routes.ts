@@ -11,7 +11,7 @@
 //   GET  /api/worker/jobs/<id>/inbox?after=N&wait=25  (x-job-key)   → {messages, ended}   a live instance's messages (docs/WORKERS.md)
 //
 // THIS computer's routes, for its own bots (loopback) and its signed-in owner; never a worker
-// token, never another host:
+// token, never another computer:
 //   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=&agent=]  GET /api/jobs/<id>
 //   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
 //   POST /api/jobs/<id>/answer {text, question?, bot?}     answers a blocked job's question

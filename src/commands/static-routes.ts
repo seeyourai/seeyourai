@@ -65,7 +65,7 @@ const DEFAULT_MANIFEST_BRAND = { name: 'See Your AI', shortName: 'See Your AI', 
 // 4) so a long-press on the homescreen icon opens a bot's inbox thread. Named for its host,
 // so the dashboards of two machines install as two apps you can tell apart. The short name
 // (under the icon, where a launcher cuts it short) puts the host first.
-export function buildManifest(bots: { name: string; running: boolean }[], host = shortHost(), brand: Pick<Brand, 'name' | 'shortName' | 'primary'> & { iconSmallSvg?: string } = DEFAULT_MANIFEST_BRAND): string {
+export function buildManifest(bots: { name: string; running: boolean }[], host = shortHost(), brand: Pick<Brand, 'name' | 'shortName' | 'primary'> = DEFAULT_MANIFEST_BRAND): string {
   const top = [...bots]
     .sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name))
     .slice(0, 4)
@@ -80,8 +80,6 @@ export function buildManifest(bots: { name: string; running: boolean }[], host =
     theme_color: '#0a0a0a',
     icons: [
       { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' },
-      // A pack's simpler mark, for the sizes a launcher or a tab draws small.
-      ...(brand.iconSmallSvg ? [{ src: '/icon-small.svg', sizes: '16x16 32x32 48x48', type: 'image/svg+xml', purpose: 'any' }] : []),
     ],
     shortcuts: top.map(b => ({
       name: `Talk to ${b.name}`,
@@ -131,7 +129,7 @@ const escapeAttr = (s: string): string => s.replace(/[&"<>]/g, c => `&#${c.charC
 /** Tells the page, before it draws anything, that this device is a person's: it mounts the messenger and never the admin app (docs/WHO-CAN-TALK.md#people). */
 export const SHELL_MARKER = '<meta name="sya-shell" content="messenger">'
 
-/** This computer's name, for the page: its own Maintainer is shown as `maintainer@<it>` even when no list of computers names it (a lone install). */
+/** This computer's name, for the page: its own Host is shown as `maintainer@<it>` even when no list of computers names it (a lone install). */
 export const COMPUTER_META = 'sya-computer'
 
 async function nextShell(o: { member?: boolean } = {}): Promise<string> {
@@ -155,7 +153,7 @@ async function nextShell(o: { member?: boolean } = {}): Promise<string> {
 <meta name="apple-mobile-web-app-title" content="${host ? `${escapeAttr(host)} · ` : ''}${escapeAttr(brand.shortName)}">
 <meta name="${BRAND_META}" content="${escapeAttr(JSON.stringify(publicBrand(brand)))}">
 <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
-<link rel="icon" href="${brand.iconSmallSvg ? '/icon-small.svg' : '/icon.svg'}">
+<link rel="icon" href="/icon.svg">
 <link rel="apple-touch-icon" href="/icon.svg">
 <title>${escapeAttr(brand.name)}</title>
 <style>${css}</style>${brandStyle ? `\n<style>${brandStyle}</style>` : ''}
@@ -205,11 +203,6 @@ export async function staticRoutes(req: Request, url: URL, ctx: RouteCtx, o: Sta
   }
   if (url.pathname === '/icon.svg') {
     return new Response((await getBrand()).iconSvg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8' } })
-  }
-  // The small mark (tab, sidebar): the pack's icon-small.svg, or the full icon when it has none.
-  if (url.pathname === '/icon-small.svg') {
-    const b = await getBrand()
-    return new Response(b.iconSmallSvg || b.iconSvg, { headers: { 'content-type': 'image/svg+xml; charset=utf-8' } })
   }
   // The React UI is the catch-all for any non-API path not already claimed. An
   // unknown /api/* stays a 404 rather than being handed HTML.

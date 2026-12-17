@@ -2,7 +2,7 @@
 // conversation (the thread and its composer, with a push-to-talk mic and Live), the bot's buddy
 // small in its header. Tapping the buddy, or starting Live, EXPANDS it: the buddy big, the
 // conversation folded to its last lines as captions; ending Live, or making the buddy small,
-// folds it back. Audio is transcribed on this host, the text goes to the bot over the web chat
+// folds it back. Audio is transcribed on this computer, the text goes to the bot over the web chat
 // channel (thread "voice"), and when expanded the answer is read aloud.
 //
 // While Live is on, the page IS the chat (components/call-in-chat.tsx): the bubbles keep filling in,

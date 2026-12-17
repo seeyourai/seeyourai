@@ -256,7 +256,7 @@ describe('chat proxy', () => {
     const forbid = startPeer({ status: 403 })
     const r403 = await call(proxyFor([peerFor(forbid)]), '/api/chat/weatherbot%40otherhost/threads')
     expect(r403.status).toBe(502)
-    expect(((await r403.json()) as { error: string }).error).toContain('refused this host (HTTP 403)')
+    expect(((await r403.json()) as { error: string }).error).toContain('refused this computer (HTTP 403)')
 
     const missing = startPeer()
     const r404 = await call(proxyFor([peerFor(missing)]), '/api/chat/weatherbot%40otherhost/threads/voice/attach', { method: 'POST', headers: { 'content-type': 'multipart/form-data; boundary=x' }, body: '--x--' }, 'threads/voice/attach')

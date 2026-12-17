@@ -1,7 +1,7 @@
 // The Chat tab's other channels: what the bot did on Telegram, Buzz, mail and schedules (read from the
 // host, refreshed while the page is in view), and the filter that chooses what the timeline
 // shows: one small menu at the right of the bot page's tab row (BotTabs.tsx BotTabBar `end`). The
-// choice is remembered per bot on this device. A bot on another host is read from that host
+// choice is remembered per bot on this device. A bot on another computer is read from that host
 // through this one (remote-chat-proxy.ts activity()); an older host, or one that does not let this
 // one read them, leaves just the web chat (channelsView), and no filter. (The Talk page does not
 // use this: it is just that conversation.)
@@ -24,7 +24,7 @@ export interface ChatChannels {
   /** Schedule runs shown in the chat (kept in this browser). */
   showSchedules: boolean
   setShowSchedules: (on: boolean) => void
-  /** This bot has them: it is on this host, or its host has answered for them. */
+  /** This bot has them: it is on this computer, or its host has answered for them. */
   can: boolean
   /** The other channels' items, for ChatThread's `others`; undefined until they are read, or when they cannot be. */
   others: readonly ChannelItem[] | undefined

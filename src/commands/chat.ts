@@ -68,7 +68,7 @@ export interface ChatMessage {
   reactions?: ReactionSummary[]
   /** The id of the message this one answers (lib/channels/chat-reply.ts). Absent = not a reply. */
   replyTo?: string
-  /** Has the bot got it (lib/channels/chat-receipts.ts): on a message of the person's. Absent = this host does not know. */
+  /** Has the bot got it (lib/channels/chat-receipts.ts): on a message of the person's. Absent = this computer does not know. */
   receipt?: ChatReceipt
   /** Set on the harness's own "has not received this yet" notice, which is not the bot answering. */
   undelivered?: string
@@ -76,7 +76,7 @@ export interface ChatMessage {
   decision?: unknown
   /** The person's tap on a decision card: the choice's index, on an "in" line that replies to the card. */
   choice?: number
-  /** A Maintainer's proposed settings change (commands/maintainer-proposals.ts), on its card. Written by the dashboard only. */
+  /** A Host's proposed settings change (commands/maintainer-proposals.ts), on its card. Written by the dashboard only. */
   maintainerProposal?: string
   /** Timestamp of the latest edit, when the person edited their message. Absent = never edited. */
   edited?: string

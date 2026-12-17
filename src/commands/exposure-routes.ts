@@ -1,7 +1,7 @@
 // /api/exposure: what each agent on this computer can reach, and what the owner would lose if it died
 // (lib/system/exposure.ts). Read only.
 //   GET  /api/exposure[?agent=NAME][&names=1]   the report. Names of people only with names=1.
-//   POST /api/exposure/review                    ask the Maintainer to review it (exposure-review.ts)
+//   POST /api/exposure/review                    ask the Host to review it (exposure-review.ts)
 // Owner settings rules: this computer's own Full scope (never a person's device, another computer, or a
 // signed-in device below Full). The report holds no environment value and no token.
 
@@ -37,7 +37,7 @@ export async function exposureRoute(req: Request, url: URL, ctx: RouteCtx, o: Ex
     const site = req.headers.get('sec-fetch-site')
     if (site !== null && site !== 'same-origin') return no('not from this dashboard', 403)
     const asked = await askMaintainerReview(o.seeyouraiHome, 'owner', (o.now ?? (() => new Date()))().getTime())
-    if (!asked) return no('this computer has no Maintainer', 404)
+    if (!asked) return no('this computer has no Host', 404)
     return Response.json({ ok: true, maintainer: asked.maintainer }, nostore)
   } catch (e) {
     return no(errorText(e), 500)

@@ -11,11 +11,13 @@ import { cmdCodexHook, cmdCodexNotify } from '../commands/codex-hook.ts'
 import { cmdGrokHook } from '../commands/grok-hook.ts'
 import { runWatchdogLoop } from '../commands/watchdog.ts'
 import { switchDefaultBypassAt } from '../commands/bot-permissions.ts'
-import { repairMaintainerLaunchFile } from '../commands/maintainer.ts'
+import { migrateHostInstructions, repairMaintainerLaunchFile } from '../commands/maintainer.ts'
 import { notifyRestart } from '../commands/notify.ts'
 import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import type { Command } from './command.ts'
+import type { DaemonStart } from './context.ts'
+import { hostStartsDaemon, runHost } from './maintainer-cli.ts'
 import { runLimitsContext } from './plan.ts'
 import { runJournalWorker } from './schedules.ts'
 import { runWhenWorker } from '../commands/schedule-check.ts'
@@ -27,9 +29,9 @@ import { isAgentSession } from '../lib/bot/agent-session.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure'].includes(args[0] ?? ''),
+  startsDaemon: args => args[0] === 'host' ? hostStartsDaemon(args.slice(1)) : !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure'].includes(args[0] ?? ''),
   unattended: true,
-  run: cmdInternal,
+  run: (args, daemon) => cmdInternal(args, daemon),
 }
 
 // What the harness runs itself: the dashboard service (daemon), the plan hook (limits-context),
@@ -37,8 +39,10 @@ const internal: Command = {
 // (agy-hook), the talk-journal worker (journal), a bot's watchdog loop (watchdog) and its
 // restart message (notify-restart). A bot's channel servers (channel), and for install.sh a
 // file of the harness's (asset) and whose the dashboard service is (daemon-unit).
-async function cmdInternal(args: string[]): Promise<void> {
+async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   const sub = args[0]
+  // The Host's own tools (not in the help): `internal host <verb>`.
+  if (sub === 'host') return runHost(args.slice(1), daemon)
   if (sub === 'job-browser-probe') {
     const [, executable, tmpDir, marker, bind] = args
     if (!executable || !tmpDir || !marker) die('job browser probe: missing executable, temp folder or marker')
@@ -47,7 +51,7 @@ async function cmdInternal(args: string[]): Promise<void> {
     return
   }
   // What the bundled Buzz plugin starts: text between Buzz and the agents (commands/buzz-bridge.ts).
-  // The exposure report, for the Maintainer and other agents to read (not in the help): `internal exposure [--agent NAME] [--json] [--verbose]`.
+  // The exposure report, for the Host and other agents to read (not in the help): `internal exposure [--agent NAME] [--json] [--verbose]`.
   if (sub === 'exposure') {
     const { collectExposure, exposureText } = await import('../lib/system/exposure.ts')
     const { values, bools } = parseArgs(args.slice(1), { valueFlags: ['agent'], boolFlags: ['json', 'verbose'] })
@@ -258,7 +262,7 @@ async function cmdInternal(args: string[]): Promise<void> {
   const botEnvPath = process.env.BOT_ENV
   // Before its launch command is read: bypass by default becomes auto mode, once (bot-permissions.ts).
   const permSwitch = sub === 'watchdog' && botEnvPath ? await switchDefaultBypassAt(botEnvPath) : null
-  // An existing Maintainer pinned to default (or bypass / acceptEdits) is rewritten to auto before this launch.
+  // An existing Host pinned to default (or bypass / acceptEdits) is rewritten to auto before this launch.
   const maintainerMode = sub === 'watchdog' && botEnvPath ? repairMaintainerLaunchFile(botEnvPath) : null
   const resolveOpts = {
     selfHarnessDir: SELF_HARNESS,
@@ -274,6 +278,8 @@ async function cmdInternal(args: string[]): Promise<void> {
       if (d?.action === 'switch') await log('permissions: switched from bypass (the old default) to auto mode; PERMISSIONS=auto recorded')
       if (d?.action === 'warn') await log(`permissions: kept on bypass, auto mode does not work on ${d.on}; the owner decides in Settings → Permissions`)
       if (maintainerMode) await log(`permissions: ${maintainerMode}`)
+      const hostText = botEnvPath ? migrateHostInstructions(botEnvPath) : null
+      if (hostText) await log(hostText)
       // The binary when compiled, else the checkout: what this watchdog's code is, until the bot restarts.
       const binary = isCompiledPath(fileURLToPath(import.meta.url))
       // Before each launch: a changed BOT_CMD applies without restarting this watchdog. No file, no refresh.
@@ -283,6 +289,8 @@ async function cmdInternal(args: string[]): Promise<void> {
             // Each launch, not only the first: a command put back to default, bypass or acceptEdits is repaired again.
             const said = repairMaintainerLaunchFile(botEnvPath)
             if (said) await log(`permissions: ${said}`)
+            const hostSaid = migrateHostInstructions(botEnvPath)
+            if (hostSaid) await log(hostSaid)
             return resolveBotContext(resolveOpts)
           }
         : undefined

@@ -213,7 +213,7 @@ async function sayRefused(ip: string, port: number, res: Response): Promise<void
   if (refused.has(key)) return
   refused.add(key)
   const why = await res.json().then(b => String((b as { error?: unknown } | null)?.error ?? ''), () => '')
-  console.error(`discover: ${key} refuses this host (HTTP ${res.status})${why ? `: ${why.replace(/[^\x20-\x7e]/g, ' ').slice(0, 300)}` : ''}`)
+  console.error(`discover: ${key} refuses this computer (HTTP ${res.status})${why ? `: ${why.replace(/[^\x20-\x7e]/g, ' ').slice(0, 300)}` : ''}`)
 }
 
 export async function fetchIdentity(ip: string, port: number, timeoutMs: number): Promise<PeerIdentity | null> {
