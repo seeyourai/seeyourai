@@ -578,14 +578,15 @@ export function ChatComposer({
       try { el.setSelectionRange(next.cursor, next.cursor) } catch { /* */ }
     })
   }
-  // Slash commands: `/` as the first character lists the agent's skills (asked for once, the first time).
+  // Slash commands: `/` at a line start or after a space lists the agent's skills (asked for once, the first time).
   const [slashIdx, setSlashIdx] = useState(0)
   const [slashDismissed, setSlashDismissed] = useState<string | null>(null)
+  const slashKeyOf = (m: { start: number; query: string }) => `${m.start}:${m.query}`
   const slashMatch = composer && caps.slash && !busy ? slashQueryAt(draft, Math.min(cursor, draft.length)) : null
   const skills = usePoll(() => api.skillSources(bot), 0, [bot], !!slashMatch)
   const slashAll = chatCommandsOf(skills.data)
-  const slashList = slashMatch && slashMatch.query !== slashDismissed ? filterSlashCommands(slashMatch.query, slashAll) : []
-  const slashEmpty = !!slashMatch && slashMatch.query !== slashDismissed && !skills.loading && slashAll.length === 0
+  const slashList = slashMatch && slashKeyOf(slashMatch) !== slashDismissed ? filterSlashCommands(slashMatch.query, slashAll) : []
+  const slashEmpty = !!slashMatch && slashKeyOf(slashMatch) !== slashDismissed && !skills.loading && slashAll.length === 0
   const activeSlashIdx = slashList.length > 0 ? Math.min(slashIdx, slashList.length - 1) : 0
   const pickSlash = (name: string) => {
     const match = slashQueryAt(draft, liveCursor())
@@ -605,13 +606,13 @@ export function ChatComposer({
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
     const sm = composer && caps.slash && !busy ? slashQueryAt(draft, e.currentTarget.selectionStart ?? draft.length) : null
     if (sm) {
-      const sl = sm.query !== slashDismissed ? filterSlashCommands(sm.query, slashAll) : []
-      const act = resolveSlashKey(e.key, { shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, open: sm.query !== slashDismissed, query: sm.query, candidates: sl, activeIdx: sl.length > 0 ? Math.min(slashIdx, sl.length - 1) : 0 })
+      const sl = slashKeyOf(sm) !== slashDismissed ? filterSlashCommands(sm.query, slashAll) : []
+      const act = resolveSlashKey(e.key, { shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, open: slashKeyOf(sm) !== slashDismissed, query: sm.query, candidates: sl, activeIdx: sl.length > 0 ? Math.min(slashIdx, sl.length - 1) : 0 })
       if (act) {
         e.preventDefault()
         if (act.action === 'move') setSlashIdx(act.nextIdx)
         else if (act.action === 'pick') pickSlash(act.name)
-        else setSlashDismissed(sm.query)
+        else setSlashDismissed(slashKeyOf(sm))
         return
       }
     }

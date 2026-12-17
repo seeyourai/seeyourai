@@ -20,7 +20,10 @@ const common = {
   then: `document.querySelectorAll('[data-testid="slash-option"]').length === 3`,
 }
 
+const mid = { ...common, act: async (page: { locator: (s: string) => { fill: (t: string) => Promise<void> } }) => { await page.locator('.chat-composer textarea').fill('Before the trip, please use /') } }
+
 export const scenes: Scene[] = [
   shot('chat-slash-phone', 'Typing / in the chat box lists the agent\'s skills above the box (phone)', 'chat-reply', { ...common, size: [390, 844] }),
   shot('chat-slash-desktop', 'Typing / in the chat box lists the agent\'s skills above the box (desktop)', 'chat-reply', { ...common, size: [1280, 800] }),
+  shot('chat-slash-mid-phone', 'Typing / after a space in the middle of a message lists the skills (phone)', 'chat-reply', { ...mid, size: [390, 844] }),
 ]
