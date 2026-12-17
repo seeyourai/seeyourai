@@ -6,7 +6,7 @@ transcripts to claude.ai), builds a throwaway plugin folder, runs the isolation-
 (a run must not reach the live dashboard or the real home), then the suite. Nothing in the repo changes.
 
 ```
-evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|dreaming|recall-session-start|start-load> [--model haiku|sonnet] [--runs N]
+evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package [--live]|recall|dreaming|recall-session-start|start-load> [--model haiku|sonnet] [--runs N]
 ```
 
 Layout: `cases/<suite>/<case>/case.yaml` (prompt + graders) and, when the case needs files,
@@ -96,8 +96,16 @@ leg's grader table and the tail of one transcript per case, and asks `claude -p 
 `judge-prompt.md` and calls no model. The loop is: run the matrix, read the verdict, change the package
 wording or the packer, run again.
 
-Not covered yet: skills as live Claude Code skills (`--plugin-dir`, in review as a separate change);
-until then a skill is read from the file the system prompt points to, as on main.
+### Live skills: the worker's own flags
+
+`evals/run.sh --no-publish --suite agent-package --live --model haiku` runs the same cases with `claude -p`
+started the way a worker starts a job (`agent-package/live.ts`): the argv and settings come from the
+worker's own builders (`jobArgs`, `jobSettings`), the package is unpacked with live skills, and the system
+prompt is `--append-system-prompt-file` plus `--plugin-dir`, so the skills are the Skill tool
+(`agent-skills:*`), not text the model opens. The prompt carries only the task. `skill-used` passes only on a
+Skill call to `agent-skills:release-notes`; `skill-not-used` fails on one. The "read the package" checks are
+dropped (the package is the system prompt here). Results are labelled `agent-package-live` in the ledger.
+Without `--live` the suite is the plugin runner with a prompt pointer, as before.
 
 ## The ledger: measure a change, don't guess
 
