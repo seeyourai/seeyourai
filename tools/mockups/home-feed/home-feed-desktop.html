@@ -1,0 +1,433 @@
+<!doctype html>
+<!--
+  MOCKUP, not the feature: Home as one feed across every agent (desktop, 1280 wide).
+  Static and self-contained: inline CSS, no scripts from the network, no fonts fetched.
+  Colours are the dashboard's own tokens, copied from src/ui/styles.css (:root/.dark and .light).
+  Dark is the default; open with ?theme=light (or #light) for the light palette.
+  Every name here is invented example data.
+-->
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280">
+<title>Mockup: Home as the feed (desktop)</title>
+<script>
+  if (/light/.test(location.search + location.hash)) document.documentElement.className = 'light'
+</script>
+<style>
+/* ---------- the dashboard's tokens (src/ui/styles.css) ---------- */
+:root, .dark {
+  color-scheme: dark;
+  --bg: #0a0a0a; --surface: #111111; --raised: #161616;
+  --border: #262626; --border-soft: #1d1d1d; --border-strong: #3a3a3a;
+  --hover: #141414;
+  --text: #e0e0e0; --text-dim: #888888; --text-faint: #808080;
+  --brand: #f97316; --primary: #f97316; --primary-foreground: #111111;
+  --ok: #22c55e; --warn: #f5a524; --err: #ef4444; --info: #38bdf8; --violet: #a78bfa;
+  --radius: 10px; --radius-sm: 6px;
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --note: #a78bfa; /* mockup annotations only, not product UI */
+}
+.light {
+  color-scheme: light;
+  --bg: #f5f5f6; --surface: #ffffff; --raised: #efeff1;
+  --border: #d8d8de; --border-soft: #e6e6ea; --border-strong: #b9b9c2;
+  --hover: #f0f0f2;
+  --text: #1c1c1f; --text-dim: #5d5d66; --text-faint: #6b6b73;
+  --brand: #c2410c; --primary: #c2410c; --primary-foreground: #ffffff;
+  --ok: #15803d; --warn: #b45309; --err: #dc2626; --info: #0369a1; --violet: #7c3aed;
+  --note: #7c3aed;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.5; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.mono { font-family: var(--mono); }
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---------- shadcn-like pieces (Button, Badge, Card, Tabs, Avatar) ---------- */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid transparent; background: var(--primary); color: var(--primary-foreground); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.btn.outline { background: var(--bg); border-color: var(--border); color: var(--text); }
+.btn.ghost { background: transparent; color: var(--text-dim); }
+.btn.destructive { background: color-mix(in oklab, var(--err) 14%, transparent); color: var(--err); border-color: color-mix(in oklab, var(--err) 30%, transparent); }
+.btn.sm { height: 28px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
+.btn.lg { min-height: 36px; }
+.badge { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; }
+.tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--raised); }
+.tabs span { padding: 5px 16px; border-radius: 7px; font-size: 13px; color: var(--text-dim); }
+.tabs span.on { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.25); }
+.av { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 999px; font-size: 12px; font-weight: 700; background: color-mix(in oklab, var(--c) 20%, transparent); color: var(--c); }
+.av.lg { width: 32px; height: 32px; font-size: 14px; }
+.av.help { --c: var(--brand); } .av.note { --c: var(--info); } .av.gard { --c: var(--ok); }
+.stack { display: inline-flex; } .stack .av { box-shadow: 0 0 0 2px var(--surface); } .stack .av + .av { margin-left: -8px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px 0 6px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; color: var(--text-dim); }
+.chip.plain { padding: 0 12px; }
+.chip[aria-pressed=true] { border-color: var(--border-strong); background: var(--raised); color: var(--text); }
+.chip .av { width: 20px; height: 20px; font-size: 11px; }
+.muted { color: var(--text-dim); } .faint { color: var(--text-faint); }
+
+/* ---------- app frame ---------- */
+.app { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
+.side { border-right: 1px solid var(--border-soft); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; }
+.brandrow { display: flex; align-items: center; gap: 8px; padding: 4px 8px 14px; font-weight: 700; }
+.logo { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, #f97316, #ec4899); }
+.nav { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; color: var(--text-dim); font-size: 14px; }
+.nav.on { background: var(--raised); color: var(--text); font-weight: 600; }
+.nav .n { margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.navhead { margin: 14px 10px 4px; font-size: 12px; font-weight: 600; color: var(--text-faint); display: flex; align-items: center; gap: 6px; }
+.nav.moved { outline: 1.5px dashed var(--note); outline-offset: -1px; color: var(--text); }
+.nav.gone { text-decoration: line-through; opacity: .45; }
+.agentrow { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; font-size: 13px; }
+.agentrow small { display: block; color: var(--text-faint); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
+.dot { width: 7px; height: 7px; border-radius: 99px; background: var(--ok); flex: none; }
+
+.main { padding: 22px 32px 60px; display: grid; grid-template-columns: minmax(0, 760px) 260px; gap: 28px; align-items: start; }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.pagehead { display: flex; align-items: center; gap: 14px; }
+.pagehead h1 { margin: 0; font-size: 20px; }
+
+/* ---------- "Waiting on you" (Home's folded line, unchanged) ---------- */
+.fold { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+.fold .count { min-width: 20px; height: 20px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+
+/* ---------- the digest card (LearningReview.tsx DigestCard, across agents) ---------- */
+.digest { border: 1px solid color-mix(in oklab, var(--primary) 30%, transparent); background: color-mix(in oklab, var(--primary) 5%, var(--surface)); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.digest h2 { margin: 0; font-size: 13px; }
+.digest p { margin: 0; font-size: 14px; line-height: 1.65; color: color-mix(in oklab, var(--text) 90%, transparent); }
+.digest p b { color: var(--text); font-weight: 600; }
+.stats { display: flex; gap: 8px; }
+.stat { flex: 1; border-radius: 10px; background: color-mix(in oklab, var(--bg) 60%, transparent); padding: 6px 10px; }
+.stat b { display: block; font-size: 16px; line-height: 1.25; }
+.stat span { font-size: 12px; color: var(--text-dim); }
+.stat.hot b { color: var(--primary); }
+.decisions { border-top: 1px solid color-mix(in oklab, var(--primary) 20%, transparent); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.review { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); background: var(--surface); border-radius: 10px; padding: 10px; }
+.review.held { border-color: color-mix(in oklab, var(--warn) 40%, transparent); }
+.review .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.review .acts { display: flex; gap: 6px; flex: none; align-self: center; }
+.tag { display: inline-block; border-radius: 6px; padding: 0 6px; font-size: 12px; font-weight: 600; background: color-mix(in oklab, var(--primary) 10%, transparent); color: var(--primary); }
+.tag.warn { background: color-mix(in oklab, var(--warn) 10%, transparent); color: var(--warn); }
+.meta { font-size: 12px; color: var(--text-faint); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+
+/* ---------- the stream ---------- */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.filters .sep { width: 1px; height: 20px; background: var(--border); margin: 0 6px; }
+.day { display: flex; flex-direction: column; gap: 6px; }
+.dayhead { display: flex; align-items: baseline; gap: 10px; margin: 10px 2px 0; }
+.dayhead h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.dayhead .counts { font-size: 12px; color: var(--text-dim); }
+.quiet { display: flex; align-items: center; gap: 6px; margin: 0 2px 2px; font-size: 12px; color: var(--text-faint); }
+.quiet .w { color: var(--warn); }
+.rows { overflow: hidden; }
+.row { position: relative; display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-top: 1px solid var(--border-soft); }
+.row:first-child { border-top: 0; }
+.row:hover, .row.hover { background: var(--hover); }
+.row .body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.row .text { font-size: 13px; overflow-wrap: anywhere; }
+.row .acts { display: flex; gap: 6px; flex: none; align-items: center; }
+.row .go { color: var(--text-faint); align-self: center; }
+.kind { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; font-size: 12px; font-weight: 700; flex: none; background: var(--raised); color: var(--text-dim); }
+.kind.rule { background: color-mix(in oklab, var(--primary) 10%, transparent); color: var(--primary); }
+.kind.start { color: var(--info); background: color-mix(in oklab, var(--info) 10%, transparent); }
+.kind.done { color: var(--ok); background: color-mix(in oklab, var(--ok) 12%, transparent); }
+.who { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-weight: 500; }
+.who .av { width: 16px; height: 16px; font-size: 10px; }
+.cardid { font-family: var(--mono); font-size: 11px; color: var(--text-dim); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+.pr { display: inline-flex; align-items: center; gap: 4px; color: var(--text-dim); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+.pr svg.i { width: 12px; height: 12px; }
+.task-done .text b { color: var(--ok); font-weight: 600; }
+.task-start .text b { color: var(--info); font-weight: 600; }
+.taken .text { text-decoration: line-through; color: var(--text-faint); }
+.collapsed { display: flex; flex-direction: column; gap: 2px; padding: 12px; }
+.collapsed .gist { font-size: 13px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* the Promote menu, shown open on one row */
+.menu { position: absolute; right: 12px; top: 44px; z-index: 3; width: 268px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.menu .mi { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; font-size: 13px; }
+.menu .mi.hl { background: var(--raised); }
+.menu .mh { padding: 6px 8px 2px; font-size: 12px; color: var(--text-faint); }
+.menu hr { border: 0; border-top: 1px solid var(--border-soft); margin: 4px 0; }
+
+/* ---------- mockup annotations (not product UI) ---------- */
+.ann { border: 1.5px dashed var(--note); border-radius: 12px; padding: 12px 14px; font-size: 12px; color: var(--text-dim); background: color-mix(in oklab, var(--note) 6%, transparent); }
+.ann h4 { margin: 0 0 6px; font-size: 12px; color: var(--note); text-transform: uppercase; letter-spacing: .04em; }
+.ann ol, .ann ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.ann b { color: var(--text); }
+.rail { position: sticky; top: 22px; display: flex; flex-direction: column; gap: 14px; }
+.syslog { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.syslog .bars { display: flex; align-items: flex-end; gap: 2px; height: 34px; }
+.syslog .bars i { flex: 1; background: var(--border-strong); border-radius: 1px; }
+.syslog .bars i.r { background: var(--err); }
+.logrow { display: flex; gap: 8px; font-size: 11px; color: var(--text-dim); font-family: var(--mono); }
+.logrow .t { color: var(--text-faint); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></symbol>
+    <symbol id="inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v7H2v-7z"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="kanban" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 7v7M12 7v4M16 7v9"/></symbol>
+    <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="cog" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 19.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 13.6H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10.4 3V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.5 2.9H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="bug" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="13" rx="5"/><path d="M12 11v9M3 13h4M17 13h4M5 7l3 2M19 7l-3 2M5 20l3-2M19 20l-3-2M9 4l1.5 2M15 4l-1.5 2"/></symbol>
+    <symbol id="activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+    <symbol id="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="chevd" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="pr" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V9a3 3 0 0 0-3-3h-4"/><path d="m13 4-2 2 2 2"/></symbol>
+    <symbol id="flag" viewBox="0 0 24 24"><path d="M4 22V4s1.5-1 5-1 5 2 8 2 3-1 3-1v11s-1 1-3 1-5-2-8-2-5 1-5 1"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+    <symbol id="undo" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-7.7L3 8"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+    <symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/></symbol>
+  </defs>
+</svg>
+
+<div class="app">
+  <!-- ======================= sidebar (AppLayout, with the nav change) ======================= -->
+  <aside class="side" aria-label="Menu">
+    <div class="brandrow"><span class="logo"></span>See Your AI</div>
+    <a class="nav on"><svg class="i"><use href="#home"/></svg>Home</a>
+    <a class="nav"><svg class="i"><use href="#inbox"/></svg>Unread<span class="n">3</span></a>
+    <a class="nav gone" title="Moved: see Settings › System log"><svg class="i"><use href="#activity"/></svg>Activity</a>
+    <a class="nav"><svg class="i"><use href="#clock"/></svg>Schedules</a>
+    <a class="nav"><svg class="i"><use href="#kanban"/></svg>Boards</a>
+    <a class="nav"><svg class="i"><use href="#monitor"/></svg>Computers</a>
+
+    <div class="navhead"><svg class="i" style="width:14px;height:14px"><use href="#chevd"/></svg>Settings</div>
+    <a class="nav" style="font-size:13px">Notifications</a>
+    <a class="nav" style="font-size:13px">Usage</a>
+    <a class="nav moved" style="font-size:13px"><svg class="i"><use href="#bug"/></svg>System log</a>
+    <a class="nav" style="font-size:13px">Terminal</a>
+    <a class="nav faint" style="font-size:13px">…</a>
+
+    <div class="navhead">demo-host</div>
+    <div class="agentrow"><span class="av lg help">h</span><div><div>helperbot</div><small>On HELP-41 · Reminder times</small></div></div>
+    <div class="agentrow"><span class="av lg note">n</span><div><div>notesbot</div><small>Weekly summary sent</small></div></div>
+    <div class="agentrow"><span class="av lg gard">g</span><div><div>gardenbot</div><small>Quiet since yesterday</small></div></div>
+  </aside>
+
+  <!-- ======================= Home ======================= -->
+  <main class="main">
+    <div class="col">
+      <div class="pagehead">
+        <h1>Home</h1>
+        <div class="tabs" role="tablist"><span class="on">Feed</span><span>Agents</span><span>Board</span></div>
+        <span style="flex:1"></span>
+        <span class="faint" style="font-size:12px">Thu 12-17 · updated 4:52 PM</span>
+      </div>
+
+      <!-- Home's existing "Waiting on you" stays above everything, folded -->
+      <div class="card fold"><span class="count">2</span><b style="font-size:13px">Waiting on you</b><span class="muted" style="font-size:13px">2 cards: helperbot asks which calendar; gardenbot needs a login</span><span style="flex:1"></span><svg class="i muted"><use href="#chevd"/></svg></div>
+
+      <!-- 1. What we learned today -->
+      <section class="digest" aria-label="What we learned today">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="stack"><span class="av lg help">h</span><span class="av lg note">n</span><span class="av lg gard">g</span></span>
+          <div><h2>What we learned today</h2><div class="faint" style="font-size:12px">Thu 12-17 · 3 agents · updated 4:52 PM</div></div>
+        </div>
+        <p><b>helperbot</b> now puts the time zone on every reminder, and saved three notes about the recipe site's new layout.
+           <b>notesbot</b> has a new rule: the weekly summary goes out on Friday morning, not Sunday.
+           <b>gardenbot</b> was quiet today; one thing it read in a mail is held for you.</p>
+        <div class="stats">
+          <div class="stat"><b>7</b><span>saved</span></div>
+          <div class="stat"><b>2</b><span>rules</span></div>
+          <div class="stat hot"><b>3</b><span>need you</span></div>
+        </div>
+        <div class="decisions">
+          <div class="muted" style="font-size:13px">3 things your agents didn't save on their own:</div>
+          <div class="review held">
+            <span class="av gard">g</span>
+            <div class="body">
+              <div class="meta"><span class="tag warn">⚠ From a mail · held</span><span>gardenbot</span><span>2h ago</span></div>
+              <div style="font-size:13px">The shared plot's watering day moved to Wednesday; check with the group before changing it again.</div>
+              <div class="meta">From: dreaming, from a mail, 12-17 (outside input)</div>
+            </div>
+            <div class="acts"><button class="btn destructive lg">Drop</button><button class="btn lg">Keep</button></div>
+          </div>
+          <div class="review">
+            <span class="av help">h</span>
+            <div class="body">
+              <div class="meta"><span class="tag">I'd like a new rule</span><span>helperbot</span><span>40 min ago</span></div>
+              <div style="font-size:13px">Ask before booking anything that costs money, even when the price was agreed earlier.</div>
+              <div class="meta">Why: you stopped two bookings this week</div>
+            </div>
+            <div class="acts"><button class="btn outline lg">Decline</button><button class="btn lg">Accept</button></div>
+          </div>
+          <div class="review">
+            <span class="av note">n</span>
+            <div class="body">
+              <div class="meta"><span class="tag">Memory note</span><span>notesbot</span><span>1h ago</span></div>
+              <div style="font-size:13px">The reading list lives in the "Later" folder, newest first.</div>
+            </div>
+            <div class="acts"><button class="btn outline lg">Decline</button><button class="btn lg">Accept</button></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. agent filter + kind filter -->
+      <div class="filters" aria-label="Filter the feed">
+        <span class="chip plain" aria-pressed="true">All agents</span>
+        <span class="chip"><span class="av help">h</span>helperbot</span>
+        <span class="chip"><span class="av note">n</span>notesbot</span>
+        <span class="chip"><span class="av gard">g</span>gardenbot</span>
+        <span class="sep"></span>
+        <span class="chip plain" aria-pressed="true">Everything</span>
+        <span class="chip plain">Learned</span>
+        <span class="chip plain">Tasks</span>
+      </div>
+
+      <!-- 2. the stream: Today -->
+      <section class="day" aria-label="Today">
+        <div class="dayhead"><h3>Today</h3><span class="counts">7 saved · 2 rules · 2 started · 3 finished</span></div>
+        <div class="quiet"><svg class="i" style="width:13px;height:13px"><use href="#moon"/></svg>Quiet: gardenbot (no chat or tasks since yesterday 6:10 PM).</div>
+        <div class="card rows">
+          <div class="row task-done">
+            <span class="kind done">✓</span>
+            <div class="body">
+              <div class="text"><b>Finished</b> Put the time zone on reminder times</div>
+              <div class="meta"><span class="who"><span class="av help">h</span>helperbot</span><span class="cardid">HELP-41</span><span class="pr"><svg class="i"><use href="#pr"/></svg>PR #57 merged</span><span>4:31 PM</span></div>
+            </div>
+            <svg class="i go"><use href="#chev"/></svg>
+          </div>
+          <div class="row">
+            <span class="kind rule">R</span>
+            <div class="body">
+              <div class="text">Every reminder says its time zone, as "9:00 AM ET".</div>
+              <div class="meta"><span class="who"><span class="av help">h</span>helperbot</span><span>You taught me with /learn</span><span>4:12 PM</span></div>
+            </div>
+            <div class="acts"><button class="btn outline sm"><svg class="i" style="width:13px;height:13px"><use href="#flag"/></svg>Flag</button><button class="btn outline sm"><svg class="i" style="width:13px;height:13px"><use href="#up"/></svg>Promote</button></div>
+          </div>
+          <div class="row hover">
+            <span class="kind rule">R</span>
+            <div class="body">
+              <div class="text">The weekly summary goes out Friday at 8 AM, not Sunday.</div>
+              <div class="meta"><span class="who"><span class="av note">n</span>notesbot</span><span>From your web chat, 12-17 · you corrected it twice</span><span>2:05 PM</span></div>
+            </div>
+            <div class="acts"><button class="btn outline sm"><svg class="i" style="width:13px;height:13px"><use href="#flag"/></svg>Flag</button><button class="btn sm" style="background:var(--raised);color:var(--text);border-color:var(--border-strong)"><svg class="i" style="width:13px;height:13px"><use href="#up"/></svg>Promote</button></div>
+            <div class="menu" role="menu" aria-label="Promote">
+              <div class="mh">Promote this rule to…</div>
+              <div class="mi hl"><svg class="i"><use href="#users"/></svg>Every agent (shared memory)</div>
+              <hr>
+              <div class="mi"><span class="av help" style="width:18px;height:18px;font-size:10px">h</span>helperbot only</div>
+              <div class="mi"><span class="av gard" style="width:18px;height:18px;font-size:10px">g</span>gardenbot only</div>
+              <hr>
+              <div class="mh" style="padding-bottom:6px">You see it before it is saved.</div>
+            </div>
+          </div>
+          <div class="row task-start">
+            <span class="kind start">▶</span>
+            <div class="body">
+              <div class="text"><b>Started</b> Sort the reading list by date added</div>
+              <div class="meta"><span class="who"><span class="av note">n</span>notesbot</span><span class="cardid">NOTE-12</span><span>1:48 PM</span></div>
+            </div>
+            <svg class="i go"><use href="#chev"/></svg>
+          </div>
+          <div class="row">
+            <span class="kind">N</span>
+            <div class="body">
+              <div class="text">The recipe site moved its print button into the ⋯ menu.</div>
+              <div class="meta"><span class="who"><span class="av help">h</span>helperbot</span><span>From a job</span><span>11:20 AM</span></div>
+            </div>
+            <div class="acts"><button class="btn outline sm"><svg class="i" style="width:13px;height:13px"><use href="#flag"/></svg>Flag</button><button class="btn outline sm"><svg class="i" style="width:13px;height:13px"><use href="#up"/></svg>Promote</button></div>
+          </div>
+          <div class="row taken">
+            <span class="kind">N</span>
+            <div class="body">
+              <div class="text">Recipes should always be doubled.</div>
+              <div class="meta"><span class="who"><span class="av help">h</span>helperbot</span><span>You took this back at 10:58 AM</span></div>
+            </div>
+            <div class="acts"><button class="btn outline sm" style="color:var(--primary);font-weight:600"><svg class="i" style="width:13px;height:13px"><use href="#undo"/></svg>Restore</button></div>
+          </div>
+          <div class="row task-done">
+            <span class="kind done">✓</span>
+            <div class="body">
+              <div class="text"><b>Finished</b> Send the weekly summary</div>
+              <div class="meta"><span class="who"><span class="av note">n</span>notesbot</span><span class="cardid">NOTE-11</span><span>9:02 AM</span></div>
+            </div>
+            <svg class="i go"><use href="#chev"/></svg>
+          </div>
+          <div class="row" style="justify-content:center;color:var(--text-dim);font-size:13px">Show 4 more from today</div>
+        </div>
+      </section>
+
+      <!-- Yesterday -->
+      <section class="day" aria-label="Yesterday">
+        <div class="dayhead"><h3>Yesterday</h3><span class="counts">5 saved · 1 taken back · 1 started · 2 finished</span></div>
+        <div class="quiet"><span class="w">●</span>notesbot missed its dream at 3:00 AM: its computer was asleep. Nothing from that day is lost; it runs tonight.</div>
+        <div class="card rows">
+          <div class="row task-done">
+            <span class="kind done">✓</span>
+            <div class="body">
+              <div class="text"><b>Finished</b> Make a planting calendar for spring</div>
+              <div class="meta"><span class="who"><span class="av gard">g</span>gardenbot</span><span class="cardid">GARD-7</span><span class="pr"><svg class="i"><use href="#pr"/></svg>PR #12 merged</span><span>6:10 PM</span></div>
+            </div>
+            <svg class="i go"><use href="#chev"/></svg>
+          </div>
+          <div class="row">
+            <span class="kind">N</span>
+            <div class="body">
+              <div class="text">Tomatoes go in after the last frost, around mid-May here.</div>
+              <div class="meta"><span class="who"><span class="av gard">g</span>gardenbot</span><span>From your Telegram chat, 12-16</span><span>5:44 PM</span></div>
+            </div>
+            <div class="acts"><button class="btn outline sm"><svg class="i" style="width:13px;height:13px"><use href="#flag"/></svg>Flag</button><button class="btn outline sm"><svg class="i" style="width:13px;height:13px"><use href="#up"/></svg>Promote</button></div>
+          </div>
+          <div class="row task-start">
+            <span class="kind start">▶</span>
+            <div class="body">
+              <div class="text"><b>Started</b> Put the time zone on reminder times</div>
+              <div class="meta"><span class="who"><span class="av help">h</span>helperbot</span><span class="cardid">HELP-41</span><span>3:15 PM</span></div>
+            </div>
+            <svg class="i go"><use href="#chev"/></svg>
+          </div>
+          <div class="row" style="justify-content:center;color:var(--text-dim);font-size:13px">Show 5 more from yesterday</div>
+        </div>
+      </section>
+
+      <!-- An older day, folded like the Memory tab's day cards -->
+      <section class="day" aria-label="Tue 12-15">
+        <div class="dayhead"><h3>Tue 12-15</h3><span class="counts">4 saved · 3 finished</span></div>
+        <div class="quiet"><svg class="i" style="width:13px;height:13px"><use href="#moon"/></svg>Quiet: helperbot.</div>
+        <div class="card collapsed">
+          <span style="display:flex;align-items:center;gap:8px"><span class="stack"><span class="av note">n</span><span class="av gard">g</span></span><span class="gist">Finished NOTE-10 and GARD-6 · Seed packets are in the shed drawer, Summaries skip empty weeks +2 more</span><svg class="i muted" style="margin-left:auto"><use href="#chevd"/></svg></span>
+        </div>
+      </section>
+      <button class="btn ghost" style="align-self:center">Earlier days</button>
+    </div>
+
+    <!-- ======================= mockup notes (not product UI) ======================= -->
+    <aside class="rail">
+      <div class="ann">
+        <h4>Mockup notes</h4>
+        <ol>
+          <li><b>Feed is Home's first tab.</b> The old list is "Agents"; Board stays. On a desktop the agents are also down the left.</li>
+          <li><b>Rows open things.</b> A learning row opens that agent's Memory &amp; learning tab at the line; a task row opens the card. Buttons on a row do not open it.</li>
+          <li><b>Promote</b> sends a line to every agent (shared memory) or to one other agent; you see it before it is saved.</li>
+          <li>Each day has one muted line for <b>quiet agents</b> and <b>missed dreams</b>, so a thin day explains itself.</li>
+        </ol>
+      </div>
+      <div class="ann">
+        <h4>Nav change</h4>
+        <ul>
+          <li><b>Activity</b> leaves the main places.</li>
+          <li>Its <b>Tasks</b> tab is gone: tasks are in the feed.</li>
+          <li>Its <b>Messages</b> tab becomes <b>Settings › System log</b>: chat, mail, schedules, tools and problems, for when something looks wrong.</li>
+          <li>Old <span class="mono">/activity</span> links go to System log.</li>
+        </ul>
+      </div>
+      <div class="card syslog" aria-label="System log sketch">
+        <div style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600"><svg class="i"><use href="#bug"/></svg>System log<span class="badge" style="margin-left:auto">Problems only</span></div>
+        <div class="bars"><i style="height:30%"></i><i style="height:45%"></i><i style="height:20%"></i><i style="height:60%"></i><i class="r" style="height:25%"></i><i style="height:40%"></i><i style="height:80%"></i><i style="height:35%"></i><i style="height:50%"></i><i style="height:15%"></i><i style="height:70%"></i><i style="height:30%"></i></div>
+        <div class="logrow"><span class="t">16:40</span>helperbot · mail in · 1</div>
+        <div class="logrow"><span class="t">16:31</span>schedule · nightly-check · ok</div>
+        <div class="logrow" style="color:var(--err)"><span class="t">03:00</span>notesbot · dream skipped</div>
+        <div class="faint" style="font-size:11px">Today's Activity › Messages, unchanged, under a new name.</div>
+      </div>
+    </aside>
+  </main>
+</div>
+</body>
+</html>
