@@ -220,7 +220,9 @@ export interface Job {
   outside?: string
   /** The agent declined a change this job proposed; `told` once the job's next tool result carried it. */
   declines?: { change: string; reason: string; at: number; told?: true }[]
-  toolUse?: { ask: number; propose: number; note: number; link: number; total: number }
+  toolUse?: { ask: number; propose: number; note: number; link: number; total: number; /** `card` and `board` calls. */ read?: number; move?: number }
+  /** When its latest notes were written (ms, the last TOOL_LIMITS.notesPerMinute at most): the per-minute cap's memory. */
+  noteTimes?: number[]
   /** An INSTANCE job (commands/instances.ts): a live copy of an agent on a worker. It has no timeout; it lives until it is ended, its worker is lost, or it says done. */
   lifetime?: 'open' | 'persistent'
   /** A person can talk to it live (a clone in tmux); default false. */
@@ -254,6 +256,8 @@ export interface JobClone {
   continuedFrom?: string
   /** The Claude Code session its own transcript is (reported by its Stop hook with its first reply): how its spend is told from the agent's. */
   sessionId?: string
+  /** `move` calls on its card, refused ones too (the clone's own cap, like a job's). */
+  boardMoves?: number
   questions: { id: string; text: string; at: number; answer?: string }[]
   /** Its card on the agent's own board (the clone's notes; not a job card, so the job service never writes on it). */
   card?: { id: string; bot: string }

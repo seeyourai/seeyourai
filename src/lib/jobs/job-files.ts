@@ -14,6 +14,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { digest, randomToken, timingSafeEqual } from '../access/auth-store.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { changeBoard, loadBoard } from '../bot/board.ts'
+import type { Board } from '../bot/board-model.ts'
 import { BUNDLE_MAX_BYTES, inspectBundle, jobBundlePath } from './job-bundle.ts'
 import { jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
@@ -21,8 +22,9 @@ import { LOCAL_WORKER } from './local-jobs.ts'
 import { JobEventReader } from './job-events-read.ts'
 import type { TranscriptFs } from '../claude/transcript-cache.ts'
 import { planCard, jobAuthor } from './job-card.ts'
+import { planMove, readBoard, readCard } from './job-board.ts'
 import { recordJobUsage } from '../bot/board-usage.ts'
-import { onOutsideInput } from './trusted-computers.ts'
+import { jobTrustedComputer, onOutsideInput } from './trusted-computers.ts'
 import { asksForSecret, cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange, teachExpired } from './brain-changes.ts'
@@ -142,7 +144,7 @@ export interface JobService {
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
   finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }): Promise<Step>
   /** A job's tool call (lib/jobs/job-tools.ts): only with the job's own key, only about that job. */
-  tool(id: string, worker: string, jobKey: string | null, call: unknown): Promise<ToolResult>
+  tool(id: string, worker: string, jobKey: string | null, call: unknown, enrollment?: string): Promise<ToolResult>
   /** The agent or owner answers a question (the oldest open one when none is named). */
   answer(id: string, o: { question?: string; text: string; by: string; force?: boolean }): Promise<{ ok: true; job: Job; question: string } | { ok: false; error: string; status: number }>
   /**
@@ -442,7 +444,7 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   const refuse = (error: string, status: number): ToolResult => ({ ok: false, error, status })
 
-  const toolCall = async (id: string, worker: string, jobKey: string | null, raw: unknown): Promise<ToolResult> => {
+  const toolCall = async (id: string, worker: string, jobKey: string | null, raw: unknown, enrollment?: string): Promise<ToolResult> => {
     const parsed = parseToolCall(raw)
     const pre = async (): Promise<{ job: Job; fail?: undefined } | { fail: ToolResult }> => {
       const job = await read(id)
@@ -458,7 +460,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       return serial(async (): Promise<ToolResult> => {
         const g = await pre()
         if (g.fail) return g.fail
-        const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...g.job.toolUse }
+        const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, read: 0, move: 0, ...g.job.toolUse }
         if (use.total >= TOOL_LIMITS.total) return refuse(`this job has used its ${TOOL_LIMITS.total} tool calls`, 429)
         use.total++
         await save({ ...g.job, toolUse: use })
@@ -496,13 +498,47 @@ export function createJobService(o: JobServiceOpts): JobService {
       const g = await pre()
       if (g.fail) return g.fail
       let job = g.job
-      const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...job.toolUse }
+      const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, read: 0, move: 0, ...job.toolUse }
       if (use.total >= TOOL_LIMITS.total) return refuse(`this job has used its ${TOOL_LIMITS.total} tool calls`, 429)
-      const kind = call.tool === 'done' || call.tool === 'mail' || call.tool === 'rename' ? null : call.tool
+      const kind = call.tool === 'done' || call.tool === 'mail' || call.tool === 'rename' ? null : call.tool === 'card' || call.tool === 'board' ? 'read' : call.tool
       if (kind && use[kind] >= TOOL_LIMITS[kind]) return refuse(`this job has used its ${TOOL_LIMITS[kind]} ${kind} calls`, 429)
+      // Notes are also capped a minute at a time, so a loop cannot flood the card before the job's total runs out.
+      const recentNotes = (job.noteTimes ?? []).filter(t => now() - t < 60_000)
+      if (call.tool === 'note' && recentNotes.length >= TOOL_LIMITS.notesPerMinute) return refuse(`at most ${TOOL_LIMITS.notesPerMinute} notes a minute: wait a little, or put more in one note`, 429)
       use.total++
       if (kind) use[kind]++
-      job = { ...job, toolUse: use }
+      job = { ...job, toolUse: use, ...(call.tool === 'note' ? { noteTimes: [...recentNotes, now()] } : {}) }
+
+      if (call.tool === 'card' || call.tool === 'board' || call.tool === 'move') {
+        // The pipe back (lib/jobs/job-board.ts): the board of the agent the job works for, read here on the primary,
+        // about this job's own card. Counted even when refused, so probing runs out like any loop.
+        await save(job)
+        const bot = job.card?.bot ?? job.agent
+        const botDir = bot ? await o.botDir(bot).catch(() => null) : null
+        if (!bot || !botDir) return refuse('this job has no agent board to read', 404)
+        let board: Board
+        try { board = await loadBoard(botDir, bot) } catch { return refuse('the board could not be read', 409) }
+        // The board list and linked cards only for a job on a computer the owner marked trusted (never one on outside input).
+        const reader = { ...(job.card ? { card: job.card.id } : {}), outside: onOutsideInput(job.outside), trusted: await jobTrustedComputer(o.home, job, enrollment) }
+        if (call.tool === 'card') {
+          const r = readCard(board, reader, call.id)
+          return r.ok ? { ok: true, card: r.card } : r
+        }
+        if (call.tool === 'board') {
+          const r = readBoard(board, reader)
+          return r.ok ? { ok: true, cards: r.cards, more: r.more, done: r.done } : r
+        }
+        const m = planMove(board, reader, call.status, jobAuthor(job))
+        if (!m.ok) return m
+        if (m.action) {
+          try { await changeBoard(botDir, m.action, new Date(now()), jobAuthor(job), { bot, by: 'bot' }) }
+          catch (e) { log(`job ${job.id}: could not move card ${m.action.id}: ${e instanceof Error ? e.message : String(e)}`); return refuse('the card could not be moved', 409) }
+          job = await addEvent(job, { type: 'progress', text: `Moved its card ${m.action.id} to ${m.status}.` })
+          await save(job)
+          wake()
+        }
+        return { ok: true, status: m.status, moved: !!m.action }
+      }
 
       if (call.tool === 'rename') return refuse('rename is for a clone on this computer: a one-shot job, or a clone on a worker, is renamed by the owner in the dashboard', 403)
       if (call.tool === 'mail') {
@@ -887,8 +923,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       wake()
       return { ok: true, job: await planNotice(await toCard(step.job)) }
     }),
-    tool: async (id, worker, jobKey, raw) => {
-      const r = await toolCall(id, worker, jobKey, raw)
+    tool: async (id, worker, jobKey, raw, enrollment) => {
+      const r = await toolCall(id, worker, jobKey, raw, enrollment)
       if (!r.ok) return r
       // A decline the job has not heard yet rides on this result, once.
       return serial(async (): Promise<ToolResult> => {

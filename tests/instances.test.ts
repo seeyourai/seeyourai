@@ -30,7 +30,7 @@ import { createInstanceService, realInstanceTmux, type InstanceService, type Ins
 import type { AssistantTurn } from '../src/lib/claude/auth-health.ts'
 import { appendMessage, readThread, threadPath } from '../src/commands/chat.ts'
 import { readInbox, resolveMailDir } from '../src/commands/mail.ts'
-import { parseToolCall } from '../src/lib/jobs/job-tools.ts'
+import { parseToolCall, TOOL_LIMITS } from '../src/lib/jobs/job-tools.ts'
 import type { JobMail } from '../src/commands/job-mail.ts'
 
 const dirs: string[] = []
@@ -424,6 +424,15 @@ describe('its tools, through the bridge folder', () => {
     await via(f, r.instance.id, { tool: 'mail', to: 'helperbot', subject: 'plan', body: 'is the plan ok?' })
     expect((await readThread(f.home, 'helperbot', r.instance.id)).filter(m => m.side).map(m => [m.side, m.text])).toEqual([['to-original', 'plan: is the plan ok?']])
   }, 20000)
+
+  test('a clone lists the board and moves its own card, but only 10 move calls (refused ones count)', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'tidy the demo notes' })
+    if (!r.ok) throw new Error('start failed')
+    expect(await via(f, r.instance.id, { tool: 'board' })).toMatchObject({ ok: true })
+    for (let i = 0; i < TOOL_LIMITS.move; i++) expect(await via(f, r.instance.id, { tool: 'move', status: 'Done' })).toMatchObject({ ok: false, status: 403 })
+    expect(await via(f, r.instance.id, { tool: 'move', status: 'In Progress' })).toMatchObject({ ok: false, status: 429 })
+  }, 60000)
 
   test('a clone started with --context-from and a task posts its replies to its OWN thread, never the source thread; one without context is the same', async () => {
     const f = await fixture()

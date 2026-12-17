@@ -72,6 +72,8 @@ export interface Instance {
   tier?: string
   model?: string
   card?: { id: string; bot: string }
+  /** `move` calls the clone has made on its card (refused ones too): capped like a job's. */
+  boardMoves?: number
   /** The kind of work this clone is for (lib/bot/work-kind.ts), chosen with --kind. */
   workKind?: WorkKind
   /** Set when it runs on a worker computer: which one, the job that carries it, and how many of the job's events are in its thread. */
@@ -292,7 +294,7 @@ export function cloneMcpConfig(o: { botCmd?: string; agentDir?: string; toolServ
 /** A tool rule of a channel server (`mcp__web__reply`, `mcp__web`). */
 const isChannelTool = (t: string, channels: Set<string>): boolean => { const m = /^mcp__([^_](?:[^_]|_(?!_))*)(?:__|$)/.exec(t); return !!m && channels.has(m[1]!) }
 
-export const INSTANCE_TOOLS = ['ask', 'propose', 'note', 'link', 'mail', 'rename', 'done'].map(t => `mcp__${JOB_TOOLS_SERVER_NAME}__${t}`)
+export const INSTANCE_TOOLS = ['ask', 'propose', 'note', 'link', 'mail', 'rename', 'done', 'card', 'board', 'move'].map(t => `mcp__${JOB_TOOLS_SERVER_NAME}__${t}`)
 
 /** The Claude Code command line of an instance: the agent's launch flags, its MCP servers (never its channels) and the job tool server, the header, and the fork when asked. */
 export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: string; toolServer: JobToolServer; stopHook?: string; forkSession?: string; model?: string | null; /** The first user message, passed as the launch prompt so the first turn starts by itself (nothing is typed into the pane). */ prompt?: string; /** The clone's outbox folder: added as a working folder so it can write there. */ outbox?: string; /** The agent's folder (its .mcp.json). */ agentDir?: string; /** Where the user's Claude Code settings live (tests); default ~/.claude. */ claudeHome?: string; /** A file holding the clone's MCP config (cloneMcpConfig), so no server value is in argv; without it the config is inline. */ mcpFile?: string }): string[] {
