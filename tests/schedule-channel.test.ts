@@ -1677,7 +1677,9 @@ describe('runSchedule', () => {
       const stamp = /scheduled-tick (.{16})\]/.exec(text)![1]!
       expect(text).toBe(buildSchedulePrompt('brief', 'Say good morning.', stamp) + '\n')
       expect(b.logs).toEqual([expect.stringMatching(/^injecting schedule: brief \(17b body inline\) → tmux\(pip\)$/)])
-      expect(existsSync(join(home, 'scheduler'))).toBe(false)
+      // No run is kept; the hand-over still counts as the schedule's last fire.
+      expect(existsSync(join(schedulerDir(home, b.ctx.botName), 'runs.json'))).toBe(false)
+      expect(Object.keys(JSON.parse(readFileSync(join(schedulerDir(home, b.ctx.botName), 'fired.json'), 'utf8')))).toEqual(['brief'])
     })
 
   test('opted in, but a folder that is not declared, which no tick looks after: typed', async () => {
@@ -1685,7 +1687,7 @@ describe('runSchedule', () => {
     const { typedText } = await pane(b.ctx, true)
     await runSchedule(b.ctx, 'brief', b.log)
     expect(await typedText('good morning')).toMatch(/^\[scheduled-tick .{16}\] /)
-    expect(existsSync(join(home, 'scheduler'))).toBe(false)
+    expect(existsSync(join(schedulerDir(home, b.ctx.botName), 'runs.json'))).toBe(false)
   })
 
   test('opted in: queued, and nothing typed into a pane without an input box', async () => {

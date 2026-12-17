@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { describeCron, nextRuns } from './cron.ts'
 import { isPaused, parseCronFrontmatter, scheduleBody } from './schedule-file.ts'
-import { lastRuns, schedulerDir } from './schedule-runs.ts'
+import { lastRuns, schedulerDir, type RunState } from './schedule-runs.ts'
 
 /** A slot passed this long ago without a fire counts as missed (a tick that is a little late is not). */
 export const MISSED_GRACE_MS = 30 * 60_000
@@ -25,6 +25,8 @@ export interface GlanceEntry {
   /** The slot that was due and never fired, when missed. */
   missedSlot: number | null
 }
+
+const NOT_A_RUN = new Set<RunState>(['missed', 'lost', 'failed'])
 
 const firedFile = (home: string, agent: string) => join(schedulerDir(home, agent), 'fired.json')
 
@@ -70,7 +72,7 @@ export function scheduleGlance(o: { home: string; agent: string; botDir: string;
     return []
   }
   const fired = readFired(o.home, o.agent)
-  let runs = new Map<string, { queuedAt: number }>()
+  let runs = new Map<string, { queuedAt: number; state: RunState }>()
   try { runs = lastRuns(schedulerDir(o.home, o.agent)) } catch { /* shown as none */ }
   const out: GlanceEntry[] = []
   for (const f of files) {
@@ -79,7 +81,9 @@ export function scheduleGlance(o: { home: string; agent: string; botDir: string;
     const cron = parseCronFrontmatter(text)?.trim()
     if (!cron) continue
     const name = f.slice(0, -3)
-    const times = [fired[name], runs.get(name)?.queuedAt].filter((t): t is number => typeof t === 'number')
+    // A followed run that never arrived or failed (a manual one too) covers nothing; the scheduler's own fire record still does.
+    const run = runs.get(name)
+    const times = [fired[name], run && !NOT_A_RUN.has(run.state) ? run.queuedAt : undefined].filter((t): t is number => typeof t === 'number')
     const lastFired = times.length ? Math.max(...times) : null
     let missedSlot: number | null = null
     if (lastFired !== null && !isPaused(text)) {
