@@ -2,7 +2,7 @@
 // delivery default for all agents here (lib/channels/channels-check.ts, commands/channels-check.ts).
 // Claude Code is never run: the probe is injected.
 
-import { expect, test } from 'bun:test'
+import { expect, test, setSystemTime } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createElement } from 'react'
@@ -158,7 +158,9 @@ test('Auto on a computer whose check says off starts typed from the first launch
   const h = await home()
   writeChannelsCheck(h, classify({ kind: 'lines', lines: [line('Channel notifications skipped: not enabled by org policy')] }))
   expect(await plan(h, {})).toMatchObject({ mode: 'typed', check: 'none' })
-  expect(botDelivery(agent(h)).text).toBe('delivery: typed — channels are off on this computer')
+  // botDelivery reads the real clock: pin it to the test's day, or the fixed check goes stale after a week.
+  setSystemTime(new Date(now + 1000))
+  try { expect(botDelivery(agent(h)).text).toBe('delivery: typed — channels are off on this computer') } finally { setSystemTime() }
   writeChannelsCheck(h, classify({ kind: 'lines', lines: [line('Channel notifications registered')] }))
   expect(await plan(h, {})).toMatchObject({ mode: 'channels', check: 'fallback' })
 })
