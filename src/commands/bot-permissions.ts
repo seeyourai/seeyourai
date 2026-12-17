@@ -7,6 +7,7 @@
 // permission settings that this must not touch, and one on a local model (BOT_PROVIDER) asks
 // every time unless BOT_PROVIDER_ALLOW_BYPASS says otherwise (docs/OLLAMA.md).
 
+import { isMaintainerEnv, maintainerCmdProblem } from '../lib/bot/maintainer-role.ts'
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -21,7 +22,6 @@ import type { StartedFrom } from '../lib/bot/started-from.ts'
 import type { PermissionSummary } from '../lib/bot/permission-label.ts'
 export type { PermissionSummary }
 import { configSet } from './bots.ts'
-import { isMaintainerEnv, MAINTAINER_MODE_PINNED } from '../lib/bot/maintainer-role.ts'
 
 export class PermissionsError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -107,17 +107,22 @@ export async function readPermissionState(p: PermissionPaths): Promise<Permissio
  * Switch BOT_CMD to `to`, and record it as the owner's choice (PERMISSIONS), so the switch from
  * the old default never undoes it. `changed` false = it already said so. Takes effect on the next restart.
  */
-export async function setPermissions(p: PermissionPaths, to: PermissionChoice): Promise<{ changed: boolean; mode: PermissionChoice }> {
+export async function setPermissions(p: PermissionPaths, to: PermissionChoice, byOwner = false): Promise<{ changed: boolean; mode: PermissionChoice }> {
   if (to !== 'auto' && to !== 'bypass') throw new PermissionsError('mode must be auto or bypass')
   const raw = await declaration(p)
-  if (isMaintainerEnv(raw)) throw new PermissionsError(MAINTAINER_MODE_PINNED, 403)
   const why = fixedWhy(raw)
   if (why) throw new PermissionsError(why, 409)
   const cmd = raw.BOT_CMD || 'claude'
   const next = setPermissionMode(cmd, to)
-  if ((raw[PERMISSIONS_KEY] ?? '').trim() !== to) await configSet(p.botsDir, p.bot, PERMISSIONS_KEY, to)
+  // `byOwner` is true only from the Settings route (an owner session with a fresh proof for bypass). From the CLI it is never: an agent's env says nothing about who is typing.
+  if (isMaintainerEnv(raw) && !byOwner && to === 'bypass') throw new PermissionsError(maintainerCmdProblem('claude --dangerously-skip-permissions') ?? 'only the owner, on the dashboard', 403)
+  if (next !== cmd && isMaintainerEnv(raw)) {
+    const problem = maintainerCmdProblem(next, byOwner)
+    if (problem) throw new PermissionsError(problem, 403)
+  }
+  if ((raw[PERMISSIONS_KEY] ?? '').trim() !== to) await configSet(p.botsDir, p.bot, PERMISSIONS_KEY, to, byOwner)
   if (next === cmd) return { changed: false, mode: to }
-  await configSet(p.botsDir, p.bot, 'BOT_CMD', next)
+  await configSet(p.botsDir, p.bot, 'BOT_CMD', next, byOwner)
   return { changed: true, mode: to }
 }
 

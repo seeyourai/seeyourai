@@ -244,6 +244,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'full', methods: ['PUT'], match: /^\/api\/install-defaults$/, label: 'settings every agent follows' },
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/maintainer$/, label: 'this computer\'s Maintainer' },
   { minScope: 'full', methods: ['POST'], match: /^\/api\/maintainer\/propose$/, label: 'a settings change for the owner to answer' },
+  { minScope: 'full', methods: ['POST'], match: /^\/api\/maintainer\/do$/, label: 'a change the Maintainer makes and the owner can undo' },
   { minScope: 'full', methods: ['PUT'], match: /^\/api\/model-tiers$/, label: 'what each model tier is good at' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/own-responsibility$/, label: 'agents answer for themselves in macOS warnings' },
   { minScope: 'no-terminal', methods: ['POST'], match: new RegExp(`^/api/bot/${BOT}/(?:restart|restart-when-idle|start|wake|stop|remove|config|model|use-default|harness|provider|telegram|permission-mode|about|avatar|avatar/reset|picture|picture-image|lead|skills|permissions(?:/.*)?)$`), label: 'agent admin mutations' },

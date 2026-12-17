@@ -3,7 +3,7 @@
 // "This machine". Every decision is made in bot-new.ts, bot-lifecycle.ts,
 // bot-ready.ts, bot-provider.ts and machine-check.ts, which the CLI calls too.
 
-import { isMaintainerEnv, MAINTAINER_FIXED, MAINTAINER_MODE_PINNED } from '../lib/bot/maintainer-role.ts'
+import { ACTS_KEY, actsOnItsOwn, isMaintainerEnv, MAINTAINER_FIXED } from '../lib/bot/maintainer-role.ts'
 import { readSleepWhy } from './idle-sleep.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { asleepRefusal } from './terminal-routes.ts'
@@ -60,9 +60,8 @@ import { fleetRequestRoutes } from './fleet-routes.ts'
 import { staleBots } from './stale-bots.ts'
 import { botNow, type ReadyDeps } from './bot-ready.ts'
 import { botTrouble } from './bot-trouble.ts'
-import { configSet, configUnset, isSecretKey, protectedWrite } from './bots.ts'
+import { AGENT_TUNING_KEYS, configSet, configUnset, isSecretKey, protectedWrite } from './bots.ts'
 import { maintainerWriteGate } from './maintainer-gate.ts'
-import { isMaintainerBot } from '../lib/bot/maintainer-store.ts'
 import { gapsForBotDir } from './idle-fit.ts'
 import { fitThreshold } from '../lib/bot/idle-fit.ts'
 import { BillingError, readBilling, setBilling, type BillingChange } from './bot-billing.ts'
@@ -180,7 +179,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await dashboardServiceRoute(req, url, ctx, o)) ??
     (await channelsCheckRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, probe: o.deps?.channelsProbe })) ??
     (await installDefaultsRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, botsDir: o.botsDir, clock: o.clock })) ??
-    (await maintainerRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, clock: o.clock })) ??
+    (await maintainerRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, clock: o.clock, restartAgent: o.deps?.restartAgent ?? (o.givenHarnessDir ? restartAgentDefault(o, homeOf(o)) : undefined) })) ??
     (await exposureRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await modelTierRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await runtimeRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
@@ -453,12 +452,19 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         // machine's other processes, the bot itself included, nor a device without a session.
         const before = parseEnvFile(await readFile(f, 'utf8'))
         // The role is set once, when the agent is made; the Maintainer's permission mode stays the one its launch command pins.
-        const protectedWhy = protectedWrite(before, key, body?.unset ? null : body?.value ?? '')
+        // Only an owner session may switch the Maintainer's own checks off (and bypass below asks for a fresh proof as well).
+        const byOwner = requireOwnerSession(ctx) === null
+        const protectedWhy = protectedWrite(before, key, body?.unset ? null : body?.value ?? '', byOwner)
         if (protectedWhy) return no(protectedWhy, 403)
         const ownerBypass = !body?.unset && bypassKey(key, body?.value ?? '', before)
         // A launch command that adds, removes or swaps a settings file, apiKeyHelper or Anthropic key/endpoint variable can switch who pays: Bill to's rule.
         if (key === 'BOT_CMD' && changesBilling(before.BOT_CMD ?? '', body?.unset ? '' : body?.value ?? '')) {
           const refused = requireOwnerSession(ctx)
+          if (refused) return refused
+        }
+        // "Act on its own" is on by default: turning it (back) on, by unsetting it or writing an on value, is the owner's, with a fresh proof, as bypass is. Turning it off needs no more than the normal config rights.
+        if (key === ACTS_KEY && (body?.unset || actsOnItsOwn({ [ACTS_KEY]: body?.value ?? '' }))) {
+          const refused = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'let the Maintainer act on its own', 'bypass')
           if (refused) return refused
         }
         if (ownerBypass) {
@@ -469,13 +475,13 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         const inherits = guardInheritedBypass(ctx, (o.clock ?? Date.now)(), home, before, withKey(before, key, body?.unset ? null : body?.value ?? ''))
         if (inherits) return inherits
         if (body?.unset) {
-          await configUnset(botsDir, name, key)
+          await configUnset(botsDir, name, key, byOwner)
           return Response.json({ ok: true, path: f, unset: key }, nostore)
         }
-        await configSet(botsDir, name, key, body?.value ?? '')
+        await configSet(botsDir, name, key, body?.value ?? '', byOwner)
         // The owner turned bypass on in the launch command: recorded as their choice, so the switch
         // from the old default (lib/bot/permission-default.ts) leaves it.
-        if (ownerBypass && key === 'BOT_CMD') await configSet(botsDir, name, PERMISSIONS_KEY, 'bypass')
+        if (ownerBypass && key === 'BOT_CMD') await configSet(botsDir, name, PERMISSIONS_KEY, 'bypass', true)
         return Response.json({ ok: true, path: f, key }, nostore)
       } catch (err) {
         if (err instanceof SleepRefusedError) return no(err.message, 409)
@@ -849,8 +855,8 @@ async function billingRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
 // The Telegram section (bot-telegram.ts): GET what it shows, POST one change. Full access only,
 // as the provider routes. The token goes out of this machine only to Telegram's getMe, and
 // never back to the page.
-/** The keys a session below Full may write: display and tuning only, none of which runs anything or points at a file. */
-const SAFE_CONFIG_KEYS = new Set(['BOT_DISPLAY_NAME', 'BOT_DESCRIPTION', 'BOT_EMOJI', 'IDLE_CLEAR_MINUTES', 'IDLE_COMPACT_TOKENS', 'BOT_TURN_LOOKS_RUNNING_MS', 'BOT_WEB_REPLIES', 'CONTEXT_WINDOW_TOKENS'])
+/** The keys a session below Full may write (bots.ts). */
+const SAFE_CONFIG_KEYS = AGENT_TUNING_KEYS
 /** Tools whose stock launch command skips approvals: switching to one turns bypass on, so it is the Owner's. */
 const SKIP_APPROVALS_HARNESSES = new Set(['antigravity', 'grok', 'codex'])
 
@@ -979,7 +985,6 @@ async function permissionModeRoutes(req: Request, url: URL, ctx: RouteCtx, o: Bo
     const b = (await req.json().catch(() => null)) as { mode?: unknown } | null
     const mode = b?.mode
     if (mode !== 'auto' && mode !== 'bypass') return no('mode must be auto or bypass', 400)
-    if (isMaintainerBot(home, paths.bot)) return no(MAINTAINER_MODE_PINNED, 403)
     if (mode === 'bypass') {
       const notOwner = requireOwnerSession(ctx)
       if (notOwner) return notOwner
@@ -987,7 +992,7 @@ async function permissionModeRoutes(req: Request, url: URL, ctx: RouteCtx, o: Bo
       const stale = requireFreshProof(ctx, (o.clock ?? Date.now)(), 'turn bypass permissions on', 'bypass')
       if (stale) return stale
     }
-    const r = await setPermissions(paths, mode)
+    const r = await setPermissions(paths, mode, true)
     return Response.json({ ok: true, ...r, ...(await readPermissionState(paths)) }, nostore)
   } catch (e) {
     return no(errorText(e), e instanceof PermissionsError ? e.status : 500)

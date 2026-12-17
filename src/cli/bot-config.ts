@@ -179,7 +179,7 @@ async function cmdConfig(args: string[]): Promise<void> {
       const kv = args[2] ?? die('usage: seeyourai agent config <agent> set KEY=VALUE')
       const eq = kv.indexOf('=')
       if (eq === -1) die('set needs KEY=VALUE')
-      await configSet(BOTS_DIR, name, kv.slice(0, eq), kv.slice(eq + 1)).catch(e => (e instanceof SleepRefusedError || e instanceof RoleProtectedError ? die(e.message) : Promise.reject(e)))
+      await configSet(BOTS_DIR, name, kv.slice(0, eq), kv.slice(eq + 1), false).catch(e => (e instanceof SleepRefusedError || e instanceof RoleProtectedError ? die(e.message) : Promise.reject(e)))
       process.stdout.write(`set ${kv.slice(0, eq)} in ${join(BOTS_DIR, name)}.env\n`)
       if (kv.slice(0, eq) === 'TALK_JOURNAL') {
         const declared = parseEnvFile(await Bun.file(join(BOTS_DIR, `${name}.env`)).text())
@@ -195,7 +195,7 @@ async function cmdConfig(args: string[]): Promise<void> {
     case 'unset':
     case 'rm': {
       const key = args[2] ?? die('usage: seeyourai agent config <agent> unset KEY')
-      await configUnset(BOTS_DIR, name, key).catch(e => (e instanceof RoleProtectedError ? die(e.message) : Promise.reject(e)))
+      await configUnset(BOTS_DIR, name, key, false).catch(e => (e instanceof RoleProtectedError ? die(e.message) : Promise.reject(e)))
       process.stdout.write(`unset ${key} in ${join(BOTS_DIR, name)}.env\n`)
       return
     }

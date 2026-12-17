@@ -440,6 +440,7 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'settings every agent follows': 'refused: settings',
   "this computer's Maintainer": 'refused: the Maintainer is the owner\'s',
   'a settings change for the owner to answer': 'refused: the Maintainer is the owner\'s',
+  'a change the Maintainer makes and the owner can undo': 'refused: the Maintainer is the owner\'s',
   'what each model tier is good at': 'refused: settings',
   'agents answer for themselves in macOS warnings': 'refused: owner',
   'agent admin mutations': 'refused: settings',

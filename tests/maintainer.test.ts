@@ -3,7 +3,7 @@
 // harness folder (as tests/bot-new.test.ts does), nothing is started.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync } from './tmp'
@@ -11,13 +11,14 @@ import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { findTemplate, templateNames } from '../src/lib/bot/bot-templates.ts'
 import { installDefaultsLaunchCmd, inheritsPermissionMode } from '../src/lib/bot/install-defaults.ts'
 import { configSet, configUnset } from '../src/commands/bots.ts'
+import { setPermissions } from '../src/commands/bot-permissions.ts'
 import { applyChange } from '../src/commands/fleet-change.ts'
 import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
-import { maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal } from '../src/lib/bot/maintainer-role.ts'
+import { maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal, actsOnItsOwn } from '../src/lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord } from '../src/lib/bot/maintainer-store.ts'
 import { createBot, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
 import { ensureMaintainer, refreshMaintainerSettings, repairMaintainerLaunch, repairMaintainerLaunchFile, type EnsureDeps } from '../src/commands/maintainer.ts'
-import { changeText, propose, PROPOSAL_TTL_MS, PROPOSALS_FILE, proposalCard, readProposals, settleProposal } from '../src/commands/maintainer-proposals.ts'
+import { actsEnabled, doNow, changeText, propose, PROPOSAL_TTL_MS, PROPOSALS_FILE, proposalCard, readProposals, settleProposal } from '../src/commands/maintainer-proposals.ts'
 import { readDefaults, writeDefaults } from '../src/commands/install-defaults.ts'
 import { readThread } from '../src/commands/chat.ts'
 import { personAgentsNow, resolvePersonAgents } from '../src/lib/access/people.ts'
@@ -29,7 +30,8 @@ import { createAppApi } from '../src/commands/app-api.ts'
 import { createAppToken } from '../src/lib/access/app-tokens.ts'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import { classifyRoute } from '../src/lib/access/scope-policy.ts'
-import { parseSets } from '../src/cli/maintainer-cli.ts'
+import { parseAction, parseSets } from '../src/cli/maintainer-cli.ts'
+import { readDecisions, sweepTrash } from '../src/commands/maintainer-actions.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 
 let root: string
@@ -62,6 +64,8 @@ const ensure = (over: Partial<EnsureDeps> = {}) => ensureMaintainer({
   bringUp: async (name, service) => { started.push({ name, service }); return { did: [`started ${name}`] } },
   ...over,
 })
+/** The owner's setting "Act on its own", turned on for the Maintainer (the owner's own write). */
+const actsOff = async (): Promise<void> => { await configSet(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS', 'off', true) }
 const envOf = (name: string) => parseEnvFile(readFileSync(join(bh, 'bots', `${name}.env`), 'utf8'))
 
 describe('made once', () => {
@@ -163,7 +167,7 @@ describe('pinned permissions', () => {
       'Bash(seeyourai agent brain-check:*)', 'Bash(seeyourai agent restart:*)', 'Bash(seeyourai update --check)', 'Bash(seeyourai update)',
       'Bash(seeyourai worker status)', 'Bash(seeyourai worker start)', 'Bash(seeyourai worker stop)',
       'Bash(seeyourai maintainer status)', 'Bash(seeyourai maintainer settings)', 'Bash(seeyourai maintainer propose:*)',
-      'Bash(seeyourai internal exposure)', 'Bash(seeyourai internal exposure:*)',
+      'Bash(seeyourai maintainer do:*)', 'Bash(seeyourai maintainer history)', 'Bash(seeyourai maintainer history:*)', 'Bash(seeyourai internal exposure)', 'Bash(seeyourai internal exposure:*)',
       'Bash(df:*)', 'Bash(du -sh:*)', 'Bash(uname:*)', 'Bash(sw_vers)',
     ])
     expect([...MAINTAINER_READ_ALLOW]).toEqual([
@@ -418,7 +422,7 @@ describe('propose, then tap (the default effort)', () => {
 
 // ---- hardening: auto permission mode, the role, remote control, other computers -------------
 
-describe('the Maintainer keeps its own permission mode', () => {
+describe('the Maintainer keeps its own permission mode, and the owner can change it', () => {
   const hostCtx = { access: 'host', via: 'host', signIn: true, host: { name: 'demo-linux', aliases: [], chat: true } } as RouteCtx
   beforeEach(async () => {
     agent()
@@ -462,25 +466,40 @@ describe('the Maintainer keeps its own permission mode', () => {
     expect(maintainerWriteRefusal('BOT_CMD', 'claude --permission-mode bypassPermissions')).not.toBeNull()
   })
 
-  test('the permission-mode route refuses auto and bypass for it, not for another agent', async () => {
+  test('the owner sets its permission mode in Settings: auto, and bypass with a fresh proof; a local program and a plain Full session cannot loosen it', async () => {
     const { call } = routes()
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'auto' })).status).toBe(403)
-    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'bypass' })).status).toBe(403)
+    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'auto' })).status).toBe(200)
+    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
+    // the Maintainer itself (a local program) and a session below Owner never loosen it
+    expect((await call(ctxLocal, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'bypass' })).status).toBeGreaterThanOrEqual(403)
+    expect((await call(ctxFull, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'bypass' })).status).toBe(403)
+    // an owner session without a fresh proof is asked again
+    expect((await call({ ...ctxOwner, proofAt: Date.now() - 3_600_000 }, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'bypass' })).status).toBe(403)
+    expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
+    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'bypass' })).status).toBe(200)
+    expect(envOf('maintainer').BOT_CMD).toContain('--dangerously-skip-permissions')
+    expect(envOf('maintainer').PERMISSIONS).toBe('bypass')
+    // the launch repair leaves the owner's choice alone, and puts it right when it was not the owner's
+    expect(repairMaintainerLaunchFile(join(bh, 'bots', 'maintainer.env'))).toBeNull()
+    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/permission-mode', { mode: 'auto' })).status).toBe(200)
     expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode auto')
     expect((await call(ctxOwner, 'POST', '/api/bot/helperbot/permission-mode', { mode: 'auto' })).status).toBe(200)
   })
 
-  test('the config route refuses bypass and acceptEdits, and accepts auto and default', async () => {
+  test('the config route: the owner may switch its checks off; acceptEdits and a Full session still cannot; auto and default are accepted', async () => {
     const { call } = routes()
     const cmd = envOf('maintainer').BOT_CMD!
-    for (const value of ['claude --permission-mode bypassPermissions', 'claude --permission-mode acceptEdits', 'claude --dangerously-skip-permissions', 'claude --permission-mode=bypassPermissions']) {
+    for (const value of ['claude --permission-mode acceptEdits', 'claude --permission-mode bypassPermissions', 'claude --permission-mode=bypassPermissions']) {
       expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value })).status).toBe(403)
     }
+    expect((await call(ctxFull, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value: 'claude --dangerously-skip-permissions' })).status).toBe(403)
     expect(envOf('maintainer').BOT_CMD).toBe(cmd)
     expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value: cmd })).status).toBe(200)
     const asDefault = cmd.replace('--permission-mode auto', '--permission-mode default')
     expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value: asDefault })).status).toBe(200)
     expect(envOf('maintainer').BOT_CMD).toContain('--permission-mode default')
+    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'BOT_CMD', value: 'claude --dangerously-skip-permissions' })).status).toBe(200)
+    expect(envOf('maintainer').BOT_CMD).toBe('claude --dangerously-skip-permissions')
   })
 
   test('BOT_ROLE can be set, changed or removed by no config route, for any agent', async () => {
@@ -496,6 +515,10 @@ describe('the Maintainer keeps its own permission mode', () => {
     const cmd = envOf('maintainer').BOT_CMD!
     await configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', cmd)
     await expect(configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', 'claude --permission-mode bypassPermissions')).rejects.toThrow(/auto permission mode/)
+    // the skip flag is the owner's alone: refused unless the caller says it is the owner's own change
+    await expect(configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', 'claude --dangerously-skip-permissions')).rejects.toThrow(/owner's alone/)
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --dangerously-skip-permissions', true)).toBeNull()
+    expect(maintainerWriteRefusal('BOT_CMD', 'claude --dangerously-skip-permissions --permission-mode auto', true)).not.toBeNull()
     await expect(configSet(join(bh, 'bots'), 'maintainer', 'BOT_CMD', 'claude --permission-mode acceptEdits')).rejects.toThrow(/auto permission mode/)
     expect(envOf('maintainer').BOT_CMD).toBe(cmd)
   })
@@ -756,4 +779,518 @@ describe('the canvas tap follows the Maintainer door', () => {
     expect((await call(ctxChat, 'POST', path('helperbot'), {})).status).not.toBe(403)
     expect((await call(ctxOwner, 'POST', path('maintainer'), {})).status).not.toBe(403)
   })
+})
+
+// ---- cleanup and agent config: propose, do, undo, trash, history -------------------------------
+
+describe('the Maintainer cleans up and sets agent config: tap or do', () => {
+  const tap = (call: ReturnType<typeof routes>['call'], ctx: RouteCtx, card: string, choice: number) =>
+    call(ctx, 'POST', '/api/chat/maintainer/threads/main/answer', { card, choice })
+  const ask = (call: ReturnType<typeof routes>['call'], body: object) =>
+    call(ctxLocal, 'POST', '/api/maintainer/propose', { thread: 'main', why: 'Old and unused.', ...body })
+  const junk = (name: string, bytes = 100): string => {
+    const d = join(root, 'junk', name)
+    mkdirSync(d, { recursive: true })
+    writeFileSync(join(d, 'a.log'), 'x'.repeat(bytes))
+    return d
+  }
+  const env = (over: object = {}) => ({ restartAgent: async () => ({ ok: true }), ...over })
+  const input = (over: object) => ({ bot: 'maintainer', thread: 'main', why: 'tidy', ...over })
+  const trashIds = () => trashDirs().flatMap(d => readdirSync(join(bh, 'trash', d)))
+  const trashDirs = () => (existsSync(join(bh, 'trash')) ? readdirSync(join(bh, 'trash')) : [])
+
+  beforeEach(async () => {
+    agent()
+    await ensure()
+  })
+
+  test('the paths it refuses, for propose and do alike', async () => {
+    const { call } = routes()
+    const ok = junk('ok')
+    const brain = join(home, 'agents', 'helperbot')
+    mkdirSync(join(brain, 'cache'), { recursive: true })
+    mkdirSync(join(root, 'junk', 'memory'), { recursive: true })
+    mkdirSync(join(root, 'junk', '.claude'), { recursive: true })
+    mkdirSync(join(root, 'junk', 'repo', '.git'), { recursive: true })
+    for (const d of ['auth', 'bots', 'channels', 'mail']) mkdirSync(join(bh, d, 'x'), { recursive: true })
+    writeFileSync(join(bh, 'config'), 'A=1\n')
+    symlinkSync(ok, join(root, 'junk', 'link'))
+    const bad: [string, string][] = [
+      ['junk/ok', 'absolute'], [join(root, 'junk', '*'), 'globs'], [root + '/junk/x/../ok', '".."'],
+      [join(root, 'junk', 'link'), 'symbolic link'], [join(root, 'junk', 'nope'), 'does not exist'],
+      ['/Applications', 'system'], [home, "agent's own folder"], [bh, 'whole folder'], [join(brain, 'cache'), "agent's own folder"],
+      [join(root, 'junk', 'memory'), 'brain'], [join(root, 'junk', '.claude'), 'brain'], [join(root, 'junk', 'repo', '.git'), '.git'],
+      [join(bh, 'auth', 'x'), 'auth'], [join(bh, 'bots', 'x'), 'bots'], [join(bh, 'channels', 'x'), 'channels'], [join(bh, 'mail', 'x'), 'mail'],
+      [join(bh, 'config'), "install's own files"], ['/usr/bin', 'not in the seeyourai folder'],
+    ]
+    for (const [path, why] of bad) {
+      const p = await ask(call, { kind: 'delete', paths: [path] })
+      expect([path, (p.status ?? 0) < 400]).toEqual([path, false])
+      expect(String(p.body.error)).toContain(why)
+      const d = await call(ctxLocal, 'POST', '/api/maintainer/do', { thread: 'main', kind: 'delete', paths: [path] })
+      expect(d.status).toBeGreaterThanOrEqual(400)
+    }
+    expect((await ask(call, { kind: 'delete', paths: Array.from({ length: 51 }, (_, i) => join(root, `f${i}`)) })).body.error).toContain('at most 50')
+    expect(existsSync(ok)).toBe(true)
+    expect(readProposals(bh)).toHaveLength(0)
+    // the user's home folder itself, and ~/Library, whatever the temp folder is
+    mkdirSync(join(root, 'uh', 'Library', 'Caches'), { recursive: true })
+    for (const p of [join(root, 'uh'), join(root, 'uh', 'Library', 'Caches')]) {
+      await expect(propose(bh, input({ kind: 'delete', paths: [p], env: { userHome: join(root, 'uh') } }))).rejects.toThrow(/home folder|system or application/)
+    }
+    // a known worktree folder may hold a .git of its own
+    const wt = join(root, 'wts', 'repo__branch')
+    mkdirSync(join(wt, '.git'), { recursive: true })
+    const r = await doNow(bh, input({ kind: 'delete', paths: [join(wt, '.git')], env: env({ worktreeRoots: [join(root, 'wts')] }) }))
+    expect(r.done).toBe(true)
+  })
+
+  test('propose delete: the card lists paths and size; a local program and a Chat device cannot say yes; the owner can; it goes to the trash', async () => {
+    const { call } = routes()
+    const dir = junk('old-cache', 3000)
+    const p = await ask(call, { kind: 'delete', paths: [dir] })
+    expect(p.status).toBe(200)
+    expect(p.body.change).toContain(dir)
+    expect(p.body.change).toContain('3 KB')
+    expect((await tap(call, ctxLocal, p.body.card, 0)).status).toBe(403)
+    expect((await tap(call, ctxChat, p.body.card, 0)).status).toBe(403)
+    expect(existsSync(dir)).toBe(true)
+    expect(await tap(call, ctxFull, p.body.card, 0)).toMatchObject({ status: 200, body: { applied: true } })
+    expect(existsSync(dir)).toBe(false)
+    const [day] = trashDirs()
+    const [id] = readdirSync(join(bh, 'trash', day!))
+    const moved = readdirSync(join(bh, 'trash', day!, id!))
+    expect(moved).toContain('manifest.json')
+    expect(existsSync(join(bh, 'trash', day!, id!, '0-old-cache', 'a.log'))).toBe(true)
+    // said in the thread, and written to the history
+    expect((await readThread(bh, 'maintainer', 'main')).some(m => m.direction === 'out' && /Moved 1 item to the trash/.test(m.text))).toBe(true)
+    expect(readDecisions(bh)).toMatchObject([{ kind: 'delete', event: 'applied', how: 'tap', paths: [dir] }])
+    expect((await tap(call, ctxOwner, p.body.card, 0)).status).toBe(409)
+  })
+
+  test('No does nothing; an old proposal has expired', async () => {
+    const { call } = routes()
+    const a = junk('a')
+    const p = await ask(call, { kind: 'delete', paths: [a] })
+    expect(await tap(call, ctxFull, p.body.card, 1)).toMatchObject({ status: 200, body: { applied: false } })
+    expect(existsSync(a)).toBe(true)
+    expect(readDecisions(bh)).toMatchObject([{ event: 'declined', paths: [a] }])
+    const q = await propose(bh, input({ kind: 'delete', paths: [a] }))
+    const line = (await proposalCard(bh, 'maintainer', 'main', q.card.id))!
+    await expect(settleProposal(bh, 'maintainer', 'main', line, 0, async () => {}, Date.now() + PROPOSAL_TTL_MS + 60_000)).rejects.toThrow(/expired/)
+    expect(existsSync(a)).toBe(true)
+  })
+
+  test('stale: a path that grew by more than 10%, changed kind, or now resolves elsewhere is refused at the tap', async () => {
+    const { call } = routes()
+    const grown = junk('grown', 1000)
+    const swapped = junk('swapped')
+    const kind = junk('kind')
+    const gp = await ask(call, { kind: 'delete', paths: [grown] })
+    const sp = await ask(call, { kind: 'delete', paths: [swapped] })
+    const kp = await ask(call, { kind: 'delete', paths: [kind] })
+    writeFileSync(join(grown, 'b.log'), 'x'.repeat(2000))
+    expect(await tap(call, ctxFull, gp.body.card, 0)).toMatchObject({ status: 409 })
+    // a path whose realpath changed between propose and apply: the folder is replaced by a link elsewhere
+    rmSync(swapped, { recursive: true })
+    const elsewhere = junk('elsewhere')
+    symlinkSync(elsewhere, swapped)
+    expect(await tap(call, ctxFull, sp.body.card, 0)).toMatchObject({ status: 409 })
+    expect(existsSync(join(elsewhere, 'a.log'))).toBe(true)
+    // a folder that became a file
+    rmSync(kind, { recursive: true })
+    writeFileSync(kind, 'x'.repeat(100))
+    expect(await tap(call, ctxFull, kp.body.card, 0)).toMatchObject({ status: 409 })
+    expect(existsSync(grown)).toBe(true)
+    expect(trashDirs()).toEqual([])
+  })
+
+  test('a swapped record cannot name other paths than its card', async () => {
+    const { call } = routes()
+    const a = junk('a')
+    const b = junk('b')
+    const p = await ask(call, { kind: 'delete', paths: [a] })
+    const file = join(bh, PROPOSALS_FILE)
+    const saved = JSON.parse(readFileSync(file, 'utf8'))
+    saved.proposals[0].action.items[0].path = b
+    saved.proposals[0].action.items[0].real = realpathSync(b)
+    writeFileSync(file, JSON.stringify(saved))
+    expect((await tap(call, ctxFull, p.body.card, 0)).status).toBe(409)
+    expect(existsSync(b)).toBe(true)
+  })
+
+  test('do delete: applied at once, a receipt with Undo, Undo restores, Fine keeps; history says so', async () => {
+    const a = junk('a', 500)
+    const r = await doNow(bh, input({ kind: 'delete', paths: [a] }))
+    expect(r).toMatchObject({ done: true })
+    expect(existsSync(a)).toBe(false)
+    expect(r.card.decision).toMatchObject({ choices: ['Undo', 'Fine'] })
+    expect(r.card.text).toContain('Moved 1 item to the trash')
+    const line = (await proposalCard(bh, 'maintainer', 'main', r.card.id))!
+    // a non-owner may not undo (the route's gate), and the owner's tap restores it
+    const { call } = routes()
+    expect((await tap(call, ctxLocal, r.card.id, 0)).status).toBe(403)
+    expect(await tap(call, ctxOwner, r.card.id, 0)).toMatchObject({ status: 200, body: { undone: true } })
+    expect(readFileSync(join(a, 'a.log'), 'utf8')).toBe('x'.repeat(500))
+    expect(readProposals(bh).find(p => p.id === r.proposal.id)).toMatchObject({ state: 'undone', reviewed: 'undone' })
+    expect(readDecisions(bh).map(d => d.event)).toEqual(['applied', 'undone'])
+    expect(line.maintainerProposal).toBe(r.proposal.id)
+    // a second tap on the same receipt is refused; Fine on another keeps it
+    expect((await tap(call, ctxOwner, r.card.id, 0)).status).toBe(409)
+    const b = join(root, 'other', 'b')
+    mkdirSync(b, { recursive: true })
+    const r2 = await doNow(bh, input({ kind: 'delete', paths: [b] }))
+    expect(await tap(call, ctxOwner, r2.card.id, 1)).toMatchObject({ status: 200 })
+    expect(existsSync(b)).toBe(false)
+    expect(readDecisions(bh).at(-1)).toMatchObject({ event: 'kept', how: 'tap' })
+  })
+
+  test('undo: an item whose place is taken stays in the trash, held from the sweep, and a later Undo retries it; the sweep empties after 7 days only', async () => {
+    const a = junk('a')
+    const b = junk('b')
+    const r = await doNow(bh, input({ kind: 'delete', paths: [a, b] }))
+    expect(r.card.text).toContain('kept 7 days')
+    expect(r.card.text).toContain('when emptied')
+    expect(r.card.text).not.toMatch(/freeing/)
+    mkdirSync(a)
+    const { call } = routes()
+    // b goes back, a does not: said in the thread, the receipt stays open, a is still in the trash
+    expect(await tap(call, ctxOwner, r.card.id, 0)).toMatchObject({ status: 200 })
+    expect(existsSync(join(b, 'a.log'))).toBe(true)
+    expect((await readThread(bh, 'maintainer', 'main')).some(m => /Put back 1 of 2.*exists again/.test(m.text))).toBe(true)
+    const [day] = trashDirs()
+    const [id] = readdirSync(join(bh, 'trash', day!))
+    const manifest = JSON.parse(readFileSync(join(bh, 'trash', day!, id!, 'manifest.json'), 'utf8'))
+    expect(manifest.held).toBe(true)
+    expect(manifest.items.map((i: { real: string }) => i.real)).toEqual([realpathSync(a)])
+    expect(await sweepTrash(bh, Date.now() + 30 * 86_400_000)).toBe(0)
+    expect(trashIds()).toHaveLength(1)
+    // a later Undo retries just that one
+    rmSync(a, { recursive: true })
+    expect(await tap(call, ctxOwner, r.card.id, 0)).toMatchObject({ status: 200, body: { undone: true } })
+    expect(existsSync(join(a, 'a.log'))).toBe(true)
+    expect(trashIds()).toEqual([])
+    // nothing could go back: refused, and the receipt stays
+    const c = join(root, 'far1', 'c')
+    mkdirSync(c, { recursive: true })
+    const r2 = await doNow(bh, input({ kind: 'delete', paths: [c] }))
+    mkdirSync(c)
+    const line = (await proposalCard(bh, 'maintainer', 'main', r2.card.id))!
+    await expect(settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})).rejects.toThrow(/exists again/)
+    rmSync(c, { recursive: true })
+    // an untouched entry: the sweep keeps it for 7 days, then empties it
+    const d = join(root, 'far2', 'd')
+    mkdirSync(d, { recursive: true })
+    expect(await doNow(bh, input({ kind: 'delete', paths: [d] }))).toMatchObject({ done: true })
+    expect(await sweepTrash(bh, Date.now() + 8 * 86_400_000)).toBe(1) // d (c is held)
+    expect(trashIds()).toHaveLength(1)
+    await expect(settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})).resolves.toMatchObject({ undone: true })
+  })
+
+  test('the trash sweep never follows a link planted in the trash, and never removes a folder it did not write', async () => {
+    const victim = join(bh, 'keepme')
+    mkdirSync(join(victim, 'inner'), { recursive: true })
+    writeFileSync(join(victim, 'inner', 'secret.txt'), 'demo')
+    mkdirSync(join(bh, 'trash'), { recursive: true })
+    symlinkSync(victim, join(bh, 'trash', '2020-01-01'))
+    mkdirSync(join(bh, 'trash', '2020-01-02', 'foreign'), { recursive: true })
+    writeFileSync(join(bh, 'trash', '2020-01-02', 'foreign', 'x.txt'), 'demo')
+    expect(await sweepTrash(bh, Date.now() + 30 * 86_400_000)).toBe(0)
+    expect(existsSync(join(victim, 'inner', 'secret.txt'))).toBe(true)
+    expect(existsSync(join(bh, 'trash', '2020-01-02', 'foreign', 'x.txt'))).toBe(true)
+  })
+
+  test('do falls back to the Yes/No card: --ask, too many items, and something the owner undid or declined before', async () => {
+    const a = junk('a')
+    const asked = await doNow(bh, input({ kind: 'delete', paths: [a], ask: true }))
+    expect(asked).toMatchObject({ done: false, asked: 'marked to ask first' })
+    expect(asked.card.decision).toMatchObject({ choices: ['Yes, change it', 'No'] })
+    expect(existsSync(a)).toBe(true)
+    const many = Array.from({ length: 21 }, (_, i) => junk(`m${i}`))
+    expect(await doNow(bh, input({ kind: 'delete', paths: many }))).toMatchObject({ done: false })
+    expect(many.every(p => existsSync(p))).toBe(true)
+  })
+
+  test('history: undone and declined things make a similar do ask instead; the CLI words', async () => {
+    const x = junk('x1')
+    const first = await doNow(bh, input({ kind: 'delete', paths: [x] }))
+    expect(first.done).toBe(true)
+    const line = (await proposalCard(bh, 'maintainer', 'main', first.card.id))!
+    await settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})
+    const y = junk('x2')
+    const again = await doNow(bh, input({ kind: 'delete', paths: [y] }))
+    expect(again).toMatchObject({ done: false })
+    expect(again.asked).toMatch(/you undid a similar cleanup/)
+    expect(readDecisions(bh, 'delete').map(d => d.event)).toEqual(['applied', 'undone'])
+    expect(readDecisions(bh, 'settings')).toEqual([])
+    expect(parseAction(['delete', '/tmp/a', '/tmp/b', '--why', 'old', '--ask'], 'do')).toEqual({ kind: 'delete', thread: 'main', why: 'old', ask: true, paths: ['/tmp/a', '/tmp/b'] })
+    expect(parseAction(['agent-config', 'helperbot', 'IDLE_COMPACT_TOKENS=150000', '--unset', 'BOT_EMOJI', '--restart', '--thread', 't'], 'propose')).toMatchObject({ kind: 'agent-config', agent: 'helperbot', set: { IDLE_COMPACT_TOKENS: '150000' }, unset: ['BOT_EMOJI'], restart: true, thread: 't' })
+    expect(parseAction(['--set', 'effort=high'], 'propose')).toMatchObject({ kind: 'settings', set: { effort: 'high' } })
+    expect(() => parseAction(['delete', '/tmp/a', '--ask'], 'propose')).toThrow()
+    expect(() => parseAction(['delete'], 'do')).toThrow()
+  })
+
+  test('agent-config: what it never sets', async () => {
+    const { call } = routes()
+    const set = (agent: string, s: Record<string, string>, extra: object = {}) => ask(call, { kind: 'agent-config', agent, set: s, ...extra })
+    for (const bad of <Record<string, string>[]>[{ TELEGRAM_BOT_TOKEN: 'x' }, { ANTHROPIC_API_KEY: 'x' }, { BOT_SECRET: 'x' }, { DB_PASSWORD: 'x' }, { TELEGRAM_CHAT_ID: '1' }, { BOT_ROLE: 'maintainer' }, { BOT_DIR: '/tmp' }, { NOT_A_SETTING: '1' },
+      { BOT_CMD: 'claude --dangerously-skip-permissions' }, { BOT_CMD: 'claude --permission-mode bypassPermissions' }, { BOT_CMD: 'claude --permission-mode acceptEdits' }]) {
+      expect([JSON.stringify(bad), (await set('helperbot', bad)).status]).toEqual([JSON.stringify(bad), 403])
+    }
+    expect((await set('helperbot', { IDLE_COMPACT_TOKENS: '9' }, { unset: ['BOT_ANTHROPIC_KEY'] })).status).toBe(403)
+    expect((await set('maintainer', { BOT_EMOJI: 'x' })).status).toBe(403)
+    expect((await set('nobody', { BOT_EMOJI: 'x' })).status).toBe(404)
+    expect((await set('helperbot', { CONTEXT_WINDOW_TOKENS: 'banana' })).status).toBe(400)
+    expect(envOf('helperbot').BOT_CMD).toBe('claude')
+    expect(readProposals(bh)).toHaveLength(0)
+    // a launch command is never the Maintainer's to change, even a harmless-looking one
+    expect((await set('helperbot', { BOT_CMD: 'claude --permission-mode auto' })).status).toBe(403)
+    expect((await set('helperbot', { BOT_CMD: 'claude --mcp-config x.json' })).status).toBe(403)
+    expect((await set('helperbot', { BOT_CMD: 'FOO=1 claude' })).status).toBe(403)
+    expect((await set('helperbot', { BOT_EMOJI: 'x' }, { unset: ['BOT_CMD'] })).status).toBe(403)
+    expect(envOf('helperbot').BOT_CMD).toBe('claude')
+  })
+
+  test('agent-config: a Yes sets it through the config code, with a restart when asked; a stale value is refused; No does nothing', async () => {
+    const { call } = routes()
+    const p = await ask(call, { kind: 'agent-config', agent: 'helperbot', set: { IDLE_COMPACT_TOKENS: '150000' }, unset: ['BOT_EMOJI'], restart: true })
+    expect(p.status).toBe(200)
+    expect(p.body.change).toBe('For helperbot: set IDLE_COMPACT_TOKENS to 150000, unset BOT_EMOJI, then restart it?')
+    expect(await tap(call, ctxChat, p.body.card, 0)).toMatchObject({ status: 403 })
+    expect(envOf('helperbot').IDLE_COMPACT_TOKENS).toBeUndefined()
+    const q = await ask(call, { kind: 'agent-config', agent: 'helperbot', set: { BOT_DESCRIPTION: 'one' } })
+    await configSet(join(bh, 'bots'), 'helperbot', 'BOT_DESCRIPTION', 'two')
+    expect((await tap(call, ctxFull, q.body.card, 0)).status).toBe(409)
+    expect(envOf('helperbot').BOT_DESCRIPTION).toBe('two')
+    const n = await ask(call, { kind: 'agent-config', agent: 'helperbot', set: { BOT_DESCRIPTION: 'three' } })
+    expect(await tap(call, ctxFull, n.body.card, 1)).toMatchObject({ body: { applied: false } })
+    expect(envOf('helperbot').BOT_DESCRIPTION).toBe('two')
+    // the module path, with a restart stub, as the daemon's tap runs it
+    const r = await propose(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { IDLE_COMPACT_TOKENS: '150000' }, restart: true }))
+    const restarted: string[] = []
+    const line = (await proposalCard(bh, 'maintainer', 'main', r.card.id))!
+    const s = await settleProposal(bh, 'maintainer', 'main', line, 0, async () => {}, Date.now(), { restartAgent: async a => { restarted.push(a); return { ok: true } } })
+    expect(restarted).toEqual(['helperbot'])
+    expect(s.report).toContain('helperbot was restarted')
+    expect(envOf('helperbot').IDLE_COMPACT_TOKENS).toBe('150000')
+  })
+
+  test('do agent-config: applied at once and undone; a restart, a launch command and a re-do of an undone change ask first', async () => {
+    const r = await doNow(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { BOT_DESCRIPTION: 'tidy bot' }, env: env() }))
+    expect(r.done).toBe(true)
+    expect(envOf('helperbot').BOT_DESCRIPTION).toBe('tidy bot')
+    expect(r.card.text).toContain('Changed helperbot: set BOT_DESCRIPTION to tidy bot')
+    const line = (await proposalCard(bh, 'maintainer', 'main', r.card.id))!
+    await settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})
+    expect(envOf('helperbot').BOT_DESCRIPTION).toBeUndefined()
+    expect(readDecisions(bh).map(d => [d.event, d.agent, d.keys])).toEqual([['applied', 'helperbot', ['BOT_DESCRIPTION']], ['undone', 'helperbot', ['BOT_DESCRIPTION']]])
+    expect(await doNow(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { BOT_DESCRIPTION: 'again' }, env: env() }))).toMatchObject({ done: false })
+    expect(await doNow(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { BOT_EMOJI: 'x' }, restart: true, env: env() }))).toMatchObject({ done: false, asked: expect.stringContaining('restart') })
+    await expect(doNow(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { BOT_CMD: 'claude --model opus' }, env: env() }))).rejects.toThrow(/launch command/)
+    expect(envOf('helperbot').BOT_EMOJI).toBeUndefined()
+    expect(envOf('helperbot').BOT_CMD).toBe('claude')
+  })
+
+  test('do settings: applied and undone; the Maintainer\'s own allow list has the new commands; its deny list still stops rm and config', async () => {
+    const r = await doNow(bh, input({ set: { effort: 'high' } }))
+    expect(r.done).toBe(true)
+    expect(readDefaults(bh).effort).toBe('high')
+    const line = (await proposalCard(bh, 'maintainer', 'main', r.card.id))!
+    await settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})
+    expect(readDefaults(bh).effort).toBeNull()
+    for (const a of ['Bash(seeyourai maintainer propose:*)', 'Bash(seeyourai maintainer do:*)', 'Bash(seeyourai maintainer history:*)']) expect(MAINTAINER_ALLOW).toContain(a)
+    const deny = maintainerDeny(bh, home)
+    for (const d of ['Bash(rm:*)', 'Bash(seeyourai agent config:*)', 'Edit(~/.seeyourai/maintainer-decisions.jsonl)', 'Write(~/.seeyourai/trash/**)']) expect(deny).toContain(d)
+    expect(classifyRoute('POST', '/api/maintainer/do')).toBe('full')
+  })
+})
+
+// ---- the security round: no env-guessed owner, allow-list cleanup, no race, partial undo ---------
+
+describe('the Maintainer cannot loosen itself, and cleanup stays inside an allow list', () => {
+  const botsDir = () => join(bh, 'bots')
+  const input = (over: object) => ({ bot: 'maintainer', thread: 'main', why: 'tidy', ...over })
+  const mk = (...parts: string[]): string => {
+    const d = join(bh, ...parts)
+    mkdirSync(d, { recursive: true })
+    writeFileSync(join(d, 'f.txt'), 'x'.repeat(50))
+    return d
+  }
+  const refused = async (path: string, env: object = {}) => {
+    await expect(propose(bh, input({ kind: 'delete', paths: [path], env }))).rejects.toThrow()
+    await expect(doNow(bh, input({ kind: 'delete', paths: [path], env }))).rejects.toThrow()
+    expect(existsSync(path)).toBe(true)
+  }
+
+  beforeEach(async () => {
+    agent()
+    await ensure()
+  })
+
+  test('from the CLI path (byOwner false), the Maintainer\'s permission mode and launch command cannot be loosened, whatever the env says', async () => {
+    const before = envOf('maintainer').BOT_CMD
+    for (const [k, v] of [['PERMISSIONS', 'bypass'], ['MAINTAINER_BYPASS_BY', 'dashboard'], ['BOT_CMD', 'claude --dangerously-skip-permissions'], ['BOT_CMD', 'claude --permission-mode bypassPermissions']] as const) {
+      await expect(configSet(botsDir(), 'maintainer', k, v)).rejects.toThrow()
+      await expect(configSet(botsDir(), 'maintainer', k, v, false)).rejects.toThrow()
+    }
+    await expect(setPermissions({ botsDir: botsDir(), bot: 'maintainer' }, 'bypass')).rejects.toThrow(/owner/)
+    expect(envOf('maintainer').BOT_CMD).toBe(before)
+    expect(envOf('maintainer').PERMISSIONS).toBeUndefined()
+  })
+
+  test('bypass kept by the launch repair only when the dashboard recorded it', async () => {
+    const f = join(botsDir(), 'maintainer.env')
+    // the owner's route: recorded, and kept
+    await setPermissions({ botsDir: botsDir(), bot: 'maintainer' }, 'bypass', true)
+    expect(envOf('maintainer')).toMatchObject({ PERMISSIONS: 'bypass', MAINTAINER_BYPASS_BY: 'dashboard' })
+    expect(repairMaintainerLaunchFile(f)).toBeNull()
+    // the same two lines written another way (no record): repaired to auto
+    const text = readFileSync(f, 'utf8').replace(/^MAINTAINER_BYPASS_BY=.*\n/m, '')
+    writeFileSync(f, text)
+    expect(repairMaintainerLaunchFile(f)).toContain('auto')
+    expect(envOf('maintainer').BOT_CMD).not.toContain('--dangerously-skip-permissions')
+    // switching back to auto drops the record
+    await setPermissions({ botsDir: botsDir(), bot: 'maintainer' }, 'bypass', true)
+    await setPermissions({ botsDir: botsDir(), bot: 'maintainer' }, 'auto')
+    expect(envOf('maintainer').MAINTAINER_BYPASS_BY).toBeUndefined()
+  })
+
+  test('agent-config cards show every value in full; a change too long for the card is refused, not cut; BOT_CMD is refused for do and propose', async () => {
+    const long = 'a'.repeat(70)
+    const p = await propose(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { BOT_DESCRIPTION: long } }))
+    expect(p.proposal.question).toContain(long)
+    expect(p.proposal.question).not.toContain('…')
+    await expect(propose(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { BOT_DESCRIPTION: long, BOT_EMOJI: 'e'.repeat(60), IDLE_CLEAR_MINUTES: '5' } }))).rejects.toThrow(/too long to show in full/)
+    for (const cmd of ['claude --dangerously-skip-permissions', 'claude --permission-mode plan', 'claude --mcp-config x.json', 'claude --strict-mcp-config', 'claude --plugin-dir /x', 'claude --allowedTools Bash', 'claude --add-dir /', 'claude --settings x.json', 'claude --dangerously-load-development-channels server:other', 'FOO=1 claude']) {
+      await expect(propose(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { BOT_CMD: cmd } }))).rejects.toThrow(/launch command/)
+      await expect(doNow(bh, input({ kind: 'agent-config', agent: 'helperbot', set: { BOT_CMD: cmd } }))).rejects.toThrow(/launch command/)
+    }
+    expect(envOf('helperbot').BOT_CMD).toBe('claude')
+  })
+
+  test('delete: an allow list inside the seeyourai home; credentials, providers, billing and the rest are refused', async () => {
+    const no = [
+      mk('credentials', 'x'), mk('job-credentials', 'x'), mk('providers', 'helperbot'), mk('billing', 'x'), mk('bin', 'x'), mk('auth', 'x'), mk('bots', 'x'),
+      mk('channels', 'x'), mk('mail', 'x'), mk('tls', 'x'), mk('jobs', 'j-1', 'credentials'), mk('trash', 'x'), mk('somethingnew', 'x'),
+      mk('data', 'helperbot'), mk('logs'), mk('cache'), mk('runtime'), mk('instances'), mk('jobs'),
+    ]
+    writeFileSync(join(bh, 'x.json'), '{}')
+    no.push(join(bh, 'x.json'))
+    for (const p of no) await refused(p)
+  })
+
+  test('delete: what the allow list does permit', async () => {
+    mkdirSync(join(bh, 'instances'), { recursive: true })
+    mkdirSync(join(bh, 'runtime', 'old-build'), { recursive: true })
+    mkdirSync(join(bh, 'runtime', 'new-build'), { recursive: true })
+    symlinkSync('new-build', join(bh, 'runtime', 'current'))
+    const ok: string[] = [mk('logs', 'a'), mk('cache', 'b'), mk('runtime', 'old-build'), mk('jobs', 'j-1', 'output'), mk('data', 'helperbot', 'scratch')]
+    writeFileSync(join(bh, 'instances', 'i-0000aaaa.json'), '{"state":"ended"}')
+    writeFileSync(join(bh, 'instances', 'i-0000bbbb.json'), '{"state":"running"}')
+    ok.push(join(bh, 'instances', 'i-0000aaaa.json'))
+    await refused(join(bh, 'instances', 'i-0000bbbb.json'))
+    await expect(refused(join(bh, 'runtime', 'new-build'))).resolves.toBeUndefined()
+    for (const p of ok) {
+      expect([p, (await propose(bh, input({ kind: 'delete', paths: [p] }))).proposal.kind]).toEqual([p, 'delete'])
+    }
+  })
+
+  test('delete: a component swapped to a symlink after the proposal is refused right before the move', async () => {
+    const base = join(root, 'wt')
+    const inner = join(base, 'repo', 'build')
+    mkdirSync(inner, { recursive: true })
+    writeFileSync(join(inner, 'f.txt'), 'x')
+    const env = { worktreeRoots: [base] }
+    const p = await propose(bh, input({ kind: 'delete', paths: [inner], env }))
+    const elsewhere = join(root, 'elsewhere')
+    mkdirSync(join(elsewhere, 'build'), { recursive: true })
+    writeFileSync(join(elsewhere, 'build', 'precious.txt'), 'keep')
+    rmSync(join(base, 'repo'), { recursive: true })
+    symlinkSync(elsewhere, join(base, 'repo'))
+    const line = (await proposalCard(bh, 'maintainer', 'main', p.card.id))!
+    await expect(settleProposal(bh, 'maintainer', 'main', line, 0, async () => {}, Date.now(), env)).rejects.toThrow()
+    expect(existsSync(join(elsewhere, 'build', 'precious.txt'))).toBe(true)
+  })
+})
+
+describe('"Act on its own": on by default, the owner turns it back on', () => {
+  const input = (over: object) => ({ bot: 'maintainer', thread: 'main', why: 'tidy', ...over })
+  beforeEach(async () => {
+    agent()
+    await ensure()
+  })
+
+  test('on (the default): do applies at once', async () => {
+    expect(actsEnabled(bh, 'maintainer')).toBe(true)
+    expect(await doNow(bh, input({ set: { effort: 'high' } }))).toMatchObject({ done: true })
+    expect(readDefaults(bh).effort).toBe('high')
+  })
+
+  test('reading the value: unset/empty and on-words act; off-words and unknown values ask', () => {
+    for (const v of [undefined, '', ' ON ', 'yes', 'true', '1']) expect(actsOnItsOwn({ MAINTAINER_ACTS: v })).toBe(true)
+    for (const v of ['off', 'no', 'false', '0', 'maybe', 'onn']) expect(actsOnItsOwn({ MAINTAINER_ACTS: v })).toBe(false)
+  })
+
+  test('off: do posts a card and changes nothing until Yes; then it applies', async () => {
+    await actsOff()
+    const r = await doNow(bh, input({ set: { effort: 'high' } }))
+    expect(r.done).toBe(false)
+    expect(r.asked).toContain('Act on its own')
+    expect(readDefaults(bh).effort).toBeNull()
+    expect(readProposals(bh).map(p => p.state)).toEqual(['open'])
+    const line = (await proposalCard(bh, 'maintainer', 'main', r.card.id))!
+    await settleProposal(bh, 'maintainer', 'main', line, 0, async () => {})
+    expect(readDefaults(bh).effort).toBe('high')
+    const dir = join(root, 'junk', 'old')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'a.log'), 'x')
+    expect(await doNow(bh, input({ kind: 'delete', paths: [dir] }))).toMatchObject({ done: false })
+    expect(existsSync(dir)).toBe(true)
+  })
+
+  test('an unknown value, or an unreadable env file, asks', async () => {
+    await configSet(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS', 'sometimes', true)
+    expect(actsEnabled(bh, 'maintainer')).toBe(false)
+    expect(actsEnabled(bh, 'no-such-bot')).toBe(false)
+  })
+
+  test('a non-owner may turn it off but never back on (not by unset, not by an on value)', async () => {
+    await configSet(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS', 'off')
+    expect(envOf('maintainer').MAINTAINER_ACTS).toBe('off')
+    await expect(configUnset(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS')).rejects.toThrow(/owner/)
+    await expect(configSet(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS', 'on')).rejects.toThrow(/owner/)
+    await expect(configSet(join(bh, 'bots'), 'maintainer', 'MAINTAINER_ACTS', '')).rejects.toThrow(/owner/)
+    expect(envOf('maintainer').MAINTAINER_ACTS).toBe('off')
+    expect(maintainerWriteRefusal('MAINTAINER_ACTS', 'on')).not.toBeNull()
+    expect(maintainerWriteRefusal('MAINTAINER_ACTS', null)).not.toBeNull()
+    expect(maintainerWriteRefusal('MAINTAINER_ACTS', 'off')).toBeNull()
+    expect(maintainerWriteRefusal('MAINTAINER_ACTS', null, true)).toBeNull()
+  })
+
+  test('the Maintainer cannot turn it on again: not from the routes, not from the do route', async () => {
+    const { call } = routes()
+    await actsOff()
+    for (const c of [ctxLocal, ctxFull, ctxChat]) {
+      expect((await call(c, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', value: 'on' })).status).toBe(403)
+      expect((await call(c, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', unset: true })).status).toBe(403)
+    }
+    await call(ctxLocal, 'POST', '/api/maintainer/do', { thread: 'main', kind: 'agent-config', agent: 'maintainer', set: { MAINTAINER_ACTS: 'on' } })
+    expect(envOf('maintainer').MAINTAINER_ACTS).toBe('off')
+    expect(deniedFile()).toBe(true)
+  })
+
+  test('only an owner session with a fresh proof turns it back on (unset or an on value); turning it off needs no proof', async () => {
+    const { call } = routes()
+    await actsOff()
+    const stale = { ...ctxOwner, proofAt: Date.now() - 3_600_000 }
+    expect((await call(stale, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', unset: true })).status).toBe(403)
+    expect((await call(stale, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', value: 'on' })).status).toBe(403)
+    expect(envOf('maintainer').MAINTAINER_ACTS).toBe('off')
+    expect((await call(ctxOwner, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', unset: true })).status).toBe(200)
+    expect(envOf('maintainer').MAINTAINER_ACTS).toBeUndefined()
+    expect((await call(stale, 'POST', '/api/bot/maintainer/config', { key: 'MAINTAINER_ACTS', value: 'off' })).status).toBe(200)
+    expect(envOf('maintainer').MAINTAINER_ACTS).toBe('off')
+  })
+
+  const deniedFile = () => maintainerDeny(bh, home).some(d => d.includes('bots/**'))
 })

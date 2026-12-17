@@ -27,6 +27,7 @@ import { SleepPanel } from './SleepPanel.tsx'
 import { HeartbeatPanel } from './HeartbeatPanel.tsx'
 import { IdleClearPanel } from './IdleClearPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
+import { ActsOnItsOwnPanel, ACTS_KEY } from './ActsOnItsOwnPanel.tsx'
 import { Link } from './bot-parts.tsx'
 import { HelpersSheet } from './HelpersSheet.tsx'
 import { agentWrittenText, SOURCE_LABEL, usageText } from '../../lib/bot/skill-source-types.ts'
@@ -677,6 +678,9 @@ export function BotConfigPanel({ bot, sdk, userHome }: { bot: string; sdk?: bool
                     onSaveToken={saveToken} onRemoveToken={removeToken} onChanged={() => void changed()} />
                 )}
                 {g.title === 'Launch command' && <PermissionModePanel bot={bot} edits={edits} onChanged={() => void changed()} />}
+                {g.title === 'Launch command' && entries.some(x => x.key === 'BOT_ROLE' && x.value.trim().toLowerCase() === 'maintainer') && (
+                  <ActsOnItsOwnPanel bot={bot} on={(v => v === '' || ['on', 'yes', 'true', '1'].includes(v))((entries.find(x => x.key === ACTS_KEY)?.value ?? '').trim().toLowerCase())} onChanged={() => void load(reveal)} />
+                )}
                 {cmd.map(e => (
                   <BotCmdEditor key={e.key} value={e.value} ollama={entries.some(x => x.key === 'BOT_PROVIDER' && x.value !== '')} agy={otherToolIn(entries)} busy={busy === e.key} onSave={v => save(e.key, v)} />
                 ))}
