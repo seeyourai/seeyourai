@@ -75,7 +75,7 @@ export function cloneEndStatus(reason: string): { status: JobStatus; blocked: bo
  */
 export function withInstance(cur: Job, i: Instance): Job {
   const c = cur.clone!
-  let next: Job = { ...cur, clone: { ...c, ...(i.sessionId ? { sessionId: i.sessionId } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), questions: i.questions.map(q => ({ ...q })), ...(i.card ? { card: { ...i.card } } : {}) } }
+  let next: Job = { ...cur, clone: { ...c, ...(i.title ? { title: i.title } : {}), ...(i.sessionId ? { sessionId: i.sessionId } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), questions: i.questions.map(q => ({ ...q })), ...(i.card ? { card: { ...i.card } } : {}) } }
   if (i.state === 'ended' && !isFinal(cur.status)) {
     const reason = i.endReason ?? 'ended'
     const { status, blocked } = cloneEndStatus(reason)

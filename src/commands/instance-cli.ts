@@ -4,6 +4,7 @@
 //   list [--agent A] [--all] [--last]                        the running ones (--all: ended too)
 //   show ID [--messages N]                          the last N messages of a clone's thread with the owner (its own agent, or the owner, only)
 //   end ID                                          stop its pane and mark it ended
+//   rename ID "title"                               give a running clone a new title (one line, at most 80 characters); only the title changes. Its agent or the owner; a clone renames itself with its rename tool
 //   continue ID                                     an ENDED clone: start a NEW clone on the same computer that has read its chat, card and repo (not its session, which is gone)
 //
 // It works on this computer's own files and tmux, like `seeyourai board`: whoever can run it has the shell
@@ -230,6 +231,17 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     out(`Ended instance ${id}.`)
     return 0
   }
+  if (verb === 'rename') {
+    const id = rest[0]
+    if (!id || rest.length !== 2) { out('usage: seeyourai instance rename <i-id> "<title>"'); return 2 }
+    const inst = await d.service.get(id)
+    if (!inst) { out(`no instance ${id}`); return 1 }
+    if (!canReadThread(d.env, inst)) { out(`refused: instance ${id} is a clone of ${inst.agent}; only ${inst.agent} and the owner rename it (a clone uses its rename tool)`); return 1 }
+    const r = await d.service.rename(id, rest[1], { by: 'the CLI' })
+    if (!r.ok) { out(r.error); return 1 }
+    out(`Renamed instance ${id}: ${cloneTitle(r.instance)}`)
+    return 0
+  }
   if (verb === 'continue') {
     const id = rest[0]
     if (!id) { out('usage: seeyourai instance continue <i-id>'); return 2 }
@@ -244,6 +256,6 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     if (r.instance.card) out(`  card:    ${r.instance.card.id}`)
     return 0
   }
-  out('usage: seeyourai instance start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD] [--title "short name"] [--kind K] [--tool T | --tier T] [--fork-session ID] [--on WORKER | --here] | list [--agent A] [--all] [--last] | show ID [--messages N] | end ID | continue ID')
+  out('usage: seeyourai instance start [AGENT] (--task "…" | --task-file FILE) [--context-from web:THREAD] [--title "short name"] [--kind K] [--tool T | --tier T] [--fork-session ID] [--on WORKER | --here] | list [--agent A] [--all] [--last] | show ID [--messages N] | end ID | rename ID "title" | continue ID')
   return verb ? 2 : 0
 }

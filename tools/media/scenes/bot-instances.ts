@@ -96,6 +96,18 @@ export const scenes: Scene[] = [
       ] },
     },
   }),
+  shot('clone-rename-phone', 'One clone\'s page on a phone while the owner renames it: the short title under the name is an editable box holding the current title (Enter saves, Esc cancels)', 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20?rename=1', size: [390, 844],
+    ready: `!!document.querySelector('[data-testid="clone-title-input"]') && document.querySelector('[data-testid="clone-title-input"]').value.includes('Tomato notes') && document.body.innerText.includes('sunny beds')`,
+    answer: {
+      '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES,
+      '**/api/chat/helperbot/threads/i-3f9a1c20*': { messages: [
+        { id: 'c0', direction: 'out', ts: '2026-12-02T14:41:00Z', text: 'Clone started: Tomato notes: one plan for the spring beds' },
+        { id: 'c2', direction: 'in', ts: '2026-12-02T14:47:00Z', text: 'Which beds are you planning first?' },
+        { id: 'c3', direction: 'out', ts: '2026-12-02T14:48:00Z', text: 'The two sunny beds by the fence. Helperbot decides anything beyond that.' },
+      ] },
+    },
+  }),
   shot('clone-stale-phone', 'One clone\'s chat on a phone after an update: under its name, a quiet line "Started on v2026.12.4; restart it to get newer fixes" with a Restart button (the owner\'s)', 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [390, 844],
     ready: `!!document.querySelector('[data-testid="clone-stale"]') && !!document.querySelector('[data-testid="clone-restart"]') && document.body.innerText.includes('sunny beds')`,

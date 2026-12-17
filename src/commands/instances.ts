@@ -23,7 +23,7 @@ import { changeBoard, loadBoard } from '../lib/bot/board.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
-import { cloneSandboxLine, cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
+import { checkRename, cloneSandboxLine, cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
 import { TASK_MAX, AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, cloneMcpConfig, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
@@ -215,6 +215,8 @@ export interface InstanceService {
   restart(id: string, o?: { by?: string }): Promise<{ ok: true; instance: Instance; forked: boolean } | { ok: false; error: string; status: number }>
   /** An ended clone's Continue: a NEW clone on the same computer with the same agent, task, card, kind and repo, seeded with its chat (the session itself is gone). */
   continue(id: string, o?: { by?: string; /** Set when an agent, not the owner, asks: its proposals are held, as for any clone an agent starts. */ outside?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
+  /** Rename a running clone: only its display title changes (id, session, address, thread and card stay). */
+  rename(id: string, title: unknown, o?: { by?: string }): Promise<{ ok: true; instance: Instance } | { ok: false; error: string; status: number }>
   /** Serve tool calls, hand over mail, end what is gone. Called by the daemon every half second. */
   tick(): Promise<void>
 }
@@ -756,6 +758,12 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         lastNote.set(cur.id, c.text.trim())
         return { ok: true }
       }
+      case 'rename': {
+        // A clone renames ITSELF (the owner asked it to); only the display title changes, never its card.
+        const r = await rename(cur.id, c.title, { by: 'the clone' })
+        if (!r.ok) return { ok: false, error: r.error, status: r.status }
+        return { ok: true, title: r.instance.title }
+      }
       case 'reply': {
         // The Stop hook says which Claude Code session this clone is, so its spend is told from the agent's (board-usage-turns.ts).
         if (c.session && cur.sessionId !== c.session) await serial(async () => { const fresh = (await read(cur.id)) ?? cur; fresh.sessionId = c.session; await save(fresh) }).catch(() => {})
@@ -1186,6 +1194,20 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     }
   }
 
+  /** Rename a running clone. An ended clone's record is final, so it keeps its title. */
+  async function rename(id: string, raw: unknown, _e: { by?: string } = {}) {
+    const t = checkRename(raw)
+    if (!t.ok) return { ok: false as const, error: t.error, status: 400 }
+    return serial(async () => {
+      const inst = await read(id)
+      if (!inst) return { ok: false as const, error: `no instance '${id}'`, status: 404 }
+      if (inst.state !== 'running') return { ok: false as const, error: `instance ${id} has ended: only a running clone can be renamed`, status: 409 }
+      inst.title = t.title
+      await save(inst)
+      return { ok: true as const, instance: inst }
+    })
+  }
+
   /** Restart a clone: end it, then start a new one with its task, title and card, forked from its Claude session when that is known. */
   async function restart(id: string, e: { by?: string } = {}) {
     const old = await read(id)
@@ -1332,6 +1354,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       return { ...r, agent: i.agent }
     },
     end,
+    rename,
     wake: async id => {
       const i = await read(id)
       if (!i) return { ok: false, status: 404, error: 'no such clone' }

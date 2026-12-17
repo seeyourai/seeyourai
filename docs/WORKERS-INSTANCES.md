@@ -88,6 +88,14 @@ is an instruction it is given, not a wall: it works in the agent's real, live wo
 is the brain's commit then. Use it for work you would trust the agent itself with. The changes it proposes reach the agent
 as mail to consider; nothing a copy proposes is saved for it.
 
+## Rename a running clone
+
+A clone starts with a default title (the first sentence of its task). The owner can change it: click the title on the
+clone's page (Enter saves, Esc cancels), or use **Rename** in the clone's menu or the sidebar row's menu. The agent it
+copies can run `seeyourai instance rename i-3f9a1c20 "Bed plan"`, and a clone can rename itself with its `rename` tool
+when the owner asks ("call this clone Bed plan"). A title is one line of at most 80 characters. Only the title
+changes: the id, session, address, thread and card (and its title) stay as they were. An ended clone keeps its title.
+
 ## Continue an ended clone
 
 An ended clone's session is gone with its job folder, so it cannot be reopened. **Continue** in its chat (or

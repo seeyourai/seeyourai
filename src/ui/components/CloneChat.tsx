@@ -3,7 +3,7 @@
 // the name its messages carry. End clone is in the ⋯ menu (the owner's).
 
 import { useMemo, useRef, useState } from 'react'
-import { EllipsisIcon } from 'lucide-react'
+import { EllipsisIcon, PencilIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { useChatThread } from '../useChatThread.ts'
@@ -25,6 +25,7 @@ import { Link } from './bot-parts.tsx'
 import { WaitingOnOriginal } from './CloneSideRow.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
+import { Input } from './ui/input.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
 
@@ -76,6 +77,17 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
     try { const r = await api.continueInstance(id); navigate(`/bot/${encodeURIComponent(bot)}/clone/${encodeURIComponent(r.instance)}`) } catch (e) { setError(e instanceof Error ? e.message : String(e)); setContinuing(false) }
   }
   const title = cloneName({ agent: bot, id })
+  // Rename: click the title (or Rename in a menu, which opens this page with ?rename=1). Enter saves, Esc cancels.
+  const [renaming, setRenaming] = useState(() => new URLSearchParams(window.location.search).get('rename') === '1')
+  const [draft, setDraft] = useState('')
+  const startRename = () => { if (clone) { setDraft(cloneTitle(clone)); setRenaming(true) } }
+  const rename = async () => {
+    const next = draft.trim()
+    if (!clone || !next || next === cloneTitle(clone)) { setRenaming(false); return }
+    setBusy(true); setError(null)
+    try { await api.renameInstance(id, next); setRenaming(false); q.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  const editing = renaming && !!clone && owner && clone.state === 'running'
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2" data-testid="clone-chat">
       <div className="flex items-start gap-3">
@@ -107,7 +119,19 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
           )}
           {clone?.continuedFrom && <p className="m-0 mt-0.5 text-xs text-muted-foreground" data-testid="clone-continues">Continues <Link to={cloneHref(bot, clone.continuedFrom)}>{cloneName({ agent: bot, id: clone.continuedFrom })}</Link>: a new clone that has read its chat, not its session.</p>}
           {error && !ending && <ErrorBox error={error} />}
-          {clone && <p className="m-0 mt-0.5 truncate text-sm font-medium" data-testid="clone-title" title={cloneTitle(clone)}>{cloneTitle(clone)}</p>}
+          {clone && editing && (
+            <Input
+              autoFocus maxLength={80} value={draft} disabled={busy} aria-label="Clone title"
+              className="mt-0.5 h-8 text-sm font-medium" data-testid="clone-title-input"
+              onFocus={e => { if (!draft) { setDraft(cloneTitle(clone)); e.currentTarget.select() } }}
+              onChange={e => setDraft(e.target.value.replace(/[\r\n]+/g, ' '))}
+              onBlur={() => setRenaming(false)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void rename() } else if (e.key === 'Escape') { e.preventDefault(); setRenaming(false) } }}
+            />
+          )}
+          {clone && !editing && (owner && clone.state === 'running'
+            ? <button type="button" className="group m-0 mt-0.5 flex max-w-full cursor-text items-center gap-1.5 border-0 bg-transparent p-0 text-left text-sm font-medium" data-testid="clone-title" title="Click to rename" onClick={startRename}><span className="truncate">{cloneTitle(clone)}</span><PencilIcon aria-hidden className="size-3 shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100" /></button>
+            : <p className="m-0 mt-0.5 truncate text-sm font-medium" data-testid="clone-title" title={cloneTitle(clone)}>{cloneTitle(clone)}</p>)}
           {clone && clone.task.trim() && cloneTitle(clone) !== clone.task.trim() && (
             <details className="mt-1 text-xs text-muted-foreground" data-testid="clone-brief">
               <summary className="cursor-pointer select-none">Brief</summary>
@@ -121,6 +145,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48" data-testid="clone-menu">
             <DropdownMenuItem asChild className="min-h-10 text-sm"><Link to={botTabHref(bot, 'chat')}>Back to {bot}</Link></DropdownMenuItem>
+            {owner && clone?.state === 'running' && <DropdownMenuItem className="min-h-10 text-sm" onSelect={startRename} data-testid="clone-rename">Rename</DropdownMenuItem>}
             {owner && clone && <DropdownMenuItem className="min-h-10 text-sm" onSelect={() => setEnding(true)} data-testid="clone-end">End clone</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>

@@ -36,6 +36,20 @@ export function cloneTitle(c: { title?: string; task: string }): string {
   return t ? (t.length > 80 ? `${t.slice(0, 79).trimEnd()}…` : t) : deriveTitle(c.task)
 }
 
+/** The longest title an owner or a clone may give a clone by renaming it. */
+export const RENAME_MAX = 80
+
+/** A new title for a clone, checked: trimmed, one line, 1 to 80 characters. The error says what to fix. */
+export function checkRename(raw: unknown): { ok: true; title: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') return { ok: false, error: 'send a title (text)' }
+  const title = raw.trim()
+  if (!title) return { ok: false, error: 'the title is empty' }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(title)) return { ok: false, error: 'the title must be one line, with no control characters' }
+  if ([...title].length > RENAME_MAX) return { ok: false, error: `the title is over ${RENAME_MAX} characters: shorten it` }
+  return { ok: true, title }
+}
+
 /** True when `text` is the clone's started announcement, including one whose prefix was applied more than once. */
 export function isCloneStartedText(text: string): boolean {
   return CLONE_STARTED_LEAD.test(text.trim())

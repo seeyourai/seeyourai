@@ -65,6 +65,7 @@ export function CloneRowMenu({ c, isOwner, onPick, children }: { c: InstanceBrie
       case 'card': return <ContextMenuItem key={id} onSelect={() => { onPick(); navigate(taskHref(c.agent, c.card!)) }}>Open its card</ContextMenuItem>
       case 'terminal': return <ContextMenuItem key={id} onSelect={() => { onPick(); navigate(`${href}?view=terminal`) }}>Terminal</ContextMenuItem>
       case 'computer': return <ContextMenuItem key={id} onSelect={() => { onPick(); navigate(computerHref(cloneComputer(c))) }}>Computer: {computerLabel(cloneComputer(c))}</ContextMenuItem>
+      case 'rename': return <ContextMenuItem key={id} onSelect={() => { onPick(); navigate(`${href}?rename=1`) }} data-testid="menu-rename-clone">Rename…</ContextMenuItem>
       case 'end': return <ContextMenuItem key={id} variant="destructive" onSelect={() => setAsk({ kind: 'end' })} data-testid="menu-end-clone">End clone…</ContextMenuItem>
     }
   }

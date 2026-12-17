@@ -44,14 +44,15 @@ test('a refused sleep says why in a few words (a phone shows no hover title)', (
 import { cancelJobQuestion, cloneMenuItems, jobLogsCommand, jobMenuItems } from '../src/ui/row-menu.ts'
 
 describe('the menu on a clone row', () => {
-  test('the owner: open, copy, its card, Terminal, the computer, and End clone last', () => {
+  test('the owner: open, copy, its card, Terminal, the computer, Rename, and End clone last', () => {
     expect(cloneMenuItems({ isOwner: true, hasCard: true })).toEqual([
       ['open', 'open-new-tab', 'copy-id'],
       ['card', 'terminal', 'computer'],
+      ['rename'],
       ['end'],
     ])
   })
-  test('a member has no Terminal and no End clone', () => {
+  test('a member has no Terminal, no Rename and no End clone', () => {
     const all = cloneMenuItems({ isOwner: false, hasCard: true }).flat()
     expect(all).toEqual(['open', 'open-new-tab', 'copy-id', 'card', 'computer'])
   })

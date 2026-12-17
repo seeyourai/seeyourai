@@ -1355,6 +1355,8 @@ export const api = {
   /** The owner's End button. */
   endInstance: (id: string) => postJSON<{ ok: true; id: string }>(`/api/instances/${encodeURIComponent(id)}/end`, {}),
   /** The owner's Restart on an older clone: a new clone with the same task and card, forked from its session. */
+  /** Give a running clone a new title (the owner's). */
+  renameInstance: (id: string, title: string) => postJSON<{ ok: true; id: string; title: string }>(`/api/instances/${encodeURIComponent(id)}/rename`, { title }),
   restartInstance: (id: string) => postJSON<{ ok: true; id: string; instance: string; forked: boolean }>(`/api/instances/${encodeURIComponent(id)}/restart`, {}),
   /** The owner's Continue on an ended clone: a NEW clone seeded with its chat, card and repo (not its session). */
   continueInstance: (id: string) => postJSON<{ ok: true; id: string; instance: string }>(`/api/instances/${encodeURIComponent(id)}/continue`, {}),

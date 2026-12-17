@@ -498,12 +498,13 @@ export function createJobService(o: JobServiceOpts): JobService {
       let job = g.job
       const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...job.toolUse }
       if (use.total >= TOOL_LIMITS.total) return refuse(`this job has used its ${TOOL_LIMITS.total} tool calls`, 429)
-      const kind = call.tool === 'done' || call.tool === 'mail' ? null : call.tool
+      const kind = call.tool === 'done' || call.tool === 'mail' || call.tool === 'rename' ? null : call.tool
       if (kind && use[kind] >= TOOL_LIMITS[kind]) return refuse(`this job has used its ${TOOL_LIMITS[kind]} ${kind} calls`, 429)
       use.total++
       if (kind) use[kind]++
       job = { ...job, toolUse: use }
 
+      if (call.tool === 'rename') return refuse('rename is for a clone on this computer: a one-shot job, or a clone on a worker, is renamed by the owner in the dashboard', 403)
       if (call.tool === 'mail') {
         // Clones only. The sender is made here from the job's own record (its agent and its instance id), never from the call.
         if (!job.instance || !job.agent) return refuse(MAIL_ONLY_CLONES, 403)

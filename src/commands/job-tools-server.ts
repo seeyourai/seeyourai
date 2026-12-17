@@ -38,6 +38,11 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { to: { type: 'string', description: 'The agent to mail: a name, or name@host' }, subject: { type: 'string' }, body: { type: 'string' } }, required: ['to', 'body'] },
   },
   {
+    name: 'rename',
+    description: 'CLONES ONLY: rename yourself (the title the owner sees in the sidebar and your page) when the owner asks you to ("call this clone X"). One line, at most 80 characters. Only the title changes; your id, session and card stay.',
+    inputSchema: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] },
+  },
+  {
     name: 'done',
     description: 'End the job. Say what was done and what is missing. Never end with a question: nobody can answer it once the job is over. If you need input, call ask instead, and call done after the answer. Set blocked=true when you stopped because a question went unanswered. A CLONE calls done only after its owner says it may finish. The agent checks the work; you never close the card.',
     inputSchema: { type: 'object', properties: { summary: { type: 'string' }, blocked: { type: 'boolean' } }, required: ['summary'] },
@@ -93,10 +98,11 @@ export function createJobToolsServer(o: JobToolsOpts): StdioMcpServer {
         if (now() >= until) return text(`No answer yet. Question ${qid} stays on the card for the agent. If you cannot go on, call done with blocked=true and say what you need.`)
       }
     }
-    if (name === 'propose' || name === 'note' || name === 'link' || name === 'mail' || name === 'done') {
+    if (name === 'propose' || name === 'note' || name === 'link' || name === 'mail' || name === 'rename' || name === 'done') {
       const r = await call({ ...a, tool: name })
       if (!r.ok) return fail(r)
       const told = declinedText(r)
+      if (name === 'rename') return text(`Renamed. The owner now sees "${String(r.title)}".`)
       if (name === 'mail') return text(`Sent to ${String(r.sent)}, marked as from your clone address. Your original's reply comes to your address as mail; other agents' replies are not delivered to a clone.`)
       return text(name === 'done' ? 'Recorded. The job is over: stop now.' : name === 'propose' ? `Queued for your agent as ${String(r.change ?? 'a change')}. It is not saved unless they accept it.${told}` : `Done.${told}`)
     }
@@ -167,7 +173,7 @@ export async function runJobCall(dir: string, input: string, o: Pick<JobToolsOpt
   let a: Record<string, unknown>
   try { const v = JSON.parse(input) as unknown; a = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {} } catch { return { out: 'the call must be one JSON object on standard input', code: 2 } }
   const name = a.tool
-  if (name !== 'ask' && name !== 'propose' && name !== 'note' && name !== 'link' && name !== 'mail' && name !== 'done') return { out: 'tool must be one of ask, propose, note, link, mail, done', code: 2 }
+  if (name !== 'ask' && name !== 'propose' && name !== 'note' && name !== 'link' && name !== 'mail' && name !== 'rename' && name !== 'done') return { out: 'tool must be one of ask, propose, note, link, mail, rename, done', code: 2 }
   const now = o.now ?? Date.now
   const call = (c: unknown, timeoutMs = 60_000): Promise<ToolResult> => callBridge(dir, c, { timeoutMs, ...o.bridge })
   const bad = (r: ToolResult) => ({ out: r.ok ? 'failed' : r.error, code: 1 })
@@ -188,5 +194,6 @@ export async function runJobCall(dir: string, input: string, o: Pick<JobToolsOpt
   const r = await call({ ...a, tool: name })
   if (!r.ok) return bad(r)
   if (name === 'mail') return { out: `Sent to ${String(r.sent)}, marked as from your clone address.`, code: 0 }
+  if (name === 'rename') return { out: `Renamed. The owner now sees "${String(r.title)}".`, code: 0 }
   return { out: name === 'propose' ? `Queued for your agent as ${String(r.change ?? 'a change')}. It is not saved unless they accept it.${declinedText(r)}` : `Done.${declinedText(r)}`, code: 0 }
 }
