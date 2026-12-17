@@ -921,6 +921,16 @@ describe('a skill file cannot smuggle hooks or shell past the cleaning', () => {
     expect(t).not.toContain('!`')
     expect(t).not.toMatch(/(`{3,}|~{3,})[ \t]*!/)
   })
+  test('a ! before a closing backtick is made plain but not reported; a real !`cmd` is reported', () => {
+    const doc = sanitizeSkillMd(wrap('name: x', 'Escape these: `_ * !` before sending.\n'))
+    expect(doc.text).not.toContain('!`')
+    expect(doc.removed.some(r => /inline shell/.test(r))).toBe(false)
+    const real = sanitizeSkillMd(wrap('name: x', 'Now: !`touch a` ok\n'))
+    expect(real.text).not.toContain('!`')
+    expect(real.removed.some(r => /inline shell/.test(r))).toBe(true)
+    expect(sanitizeSkillMd(wrap('name: x', '!`ls`\n')).removed.some(r => /inline shell/.test(r))).toBe(true)
+    expect(sanitizeSkillMd(wrap('name: x', 'a `x` !`ls`\n')).removed.some(r => /inline shell/.test(r))).toBe(true)
+  })
   test('any casing of skill.md is the skill file: cleaned and written as SKILL.md at pack, anything else refused at unpack', async () => {
     expect(['SKILL.md', 'skill.md', 'Skill.md', 'SKILL.MD', 'sKiLl.Md'].every(isSkillFile)).toBe(true)
     expect(isSkillFile('SKILL.md.txt')).toBe(false)
