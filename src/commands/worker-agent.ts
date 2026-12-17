@@ -44,7 +44,7 @@ import type { JobTokens, RunnerChoice } from '../lib/jobs/job-runner.ts'
 import { redactSecrets } from '../lib/harness/sdk.ts'
 import { withToolReminder, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobNeed, type JobPackage } from '../lib/jobs/job-store.ts'
-import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../lib/jobs/agent-package.ts'
+import { PackageError, PACKAGE_LIMITS, rulesTextFromPackage, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../lib/jobs/agent-package.ts'
 import { browserJobNote, findJobBrowser, hasUsableBrowser } from '../lib/jobs/browser-check.ts'
 import { browserPreflight } from '../lib/jobs/browser-preflight.ts'
 import { clearSelfCheck, ensureSelfCheck, readSelfCheck, type SelfCheckRun } from '../lib/jobs/worker-self-check.ts'
@@ -875,7 +875,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,package-rules,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight' } })
       } catch (e) {
         d.onJobLoop?.('failed')
         if (loopAc.signal.aborted) return
@@ -1486,11 +1486,21 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let promptFile: string | undefined
     let pluginDir: string | undefined
     let pkgSkills: string[] = []
-    if (job.package) {
-      if (harness !== 'claude' && harness !== 'ollama') {
-        await failEarly('an agent package is only sent to jobs run by Claude Code or Ollama')
+    // Another provider (Codex, Grok, Antigravity) gets the agent's RULES ONLY, as text at the head of its prompt: nothing is unpacked.
+    let rulesText: string | undefined
+    if (job.package && harness !== 'claude' && harness !== 'ollama') {
+      try {
+        const gz = await link.fetchPackage?.()
+        if (!gz) throw new PackageError('the package could not be fetched from the primary')
+        const got = rulesTextFromPackage(gz, { sha256: job.package.sha256, jobId: job.id, now: now() })
+        rulesText = got.text
+        log(`job ${job.id}: rules given as text (rules only: no profile, notes or messages), ${got.files} files, ${got.bytes} bytes, ${job.package.sha256.slice(0, 12)}`)
+        setup.step(`Rules given as text (rules only: no profile, notes or messages): ${Buffer.byteLength(got.text)} bytes at the head of the prompt`)
+      } catch (e) {
+        await failEarly(`the agent's rules were refused: ${e instanceof Error ? e.message : String(e)}`)
         return 'ok'
       }
+    } else if (job.package) {
       try {
         const gz = await link.fetchPackage?.()
         if (!gz) throw new PackageError('the package could not be fetched from the primary')
@@ -1511,7 +1521,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         await failEarly(`the agent package was refused: ${e instanceof Error ? e.message : String(e)}`)
         return 'ok'
       }
-    } else if (job.agent && harness !== 'claude' && harness !== 'ollama') setup.step(`Skills, notes and instructions are not sent to ${harness} jobs (only Claude Code reads the package): this job has the prompt alone`)
+    } else if (job.agent && harness !== 'claude' && harness !== 'ollama') setup.step(`No rules came with this ${harness} job: it has the prompt alone`)
 
     if (setup.stopped) return await stoppedInSetup()
     // The job's tool server (ask, propose, note, link, done), for Claude Code and Ollama jobs: it talks to the runner
@@ -1618,7 +1628,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
     // A web job with no agent package (whose instructions say it) is told in its task that what the web returns is data.
     // So is a clone that has web search from its computer's trust: its package was built without --web, so it does not say it.
-    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, outputs ? outputsTaskLine() : undefined, job.prompt]
+    const prompt = [rulesText, web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, outputs ? outputsTaskLine() : undefined, job.prompt]
       .filter((part): part is string => part !== undefined).join('\n\n')
     const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')

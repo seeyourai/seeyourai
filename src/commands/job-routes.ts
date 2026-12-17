@@ -315,7 +315,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight') }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), packageRules: said.includes('package-rules'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight') }
     // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
@@ -1406,13 +1406,17 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   }
   // The agent package: instructions, skills, card, MCP list and chosen notes of the asking bot. A job
   // with a repo gets it too (read-only, outside the checkout: nothing of it can be committed). One run
-  // by another harness than Claude Code or Ollama goes without one; asking for notes for such a job
-  // is refused rather than dropped.
-  const packable = !harness || harness === 'claude' || harness === 'ollama'
-  if (!packable && memory.length) return no('--memory needs a job run by Claude Code or Ollama', 400)
-  const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
+  // by another harness than Claude Code or Ollama (another provider, trusted less) gets the RULES-ONLY
+  // package: the agent's standing rules, its worker instructions and the task card, as text at the head of
+  // its prompt; never its instructions body, owner profile, notes, messages or MCP list. Asking for notes
+  // for such a job is refused rather than dropped.
+  const rulesOnly = !!harness && harness !== 'claude' && harness !== 'ollama'
+  if (rulesOnly && memory.length) return no('--memory needs a job run by Claude Code or Ollama (other tools get the agent\'s rules only)', 400)
+  const agentRef = askedBy ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
   if (!agentRef && memory.length) return no('--memory needs the asking agent: send {bot}', 400)
-  const buildPackage = agentRef
+  const buildPackage = agentRef && rulesOnly
+    ? async (jobId: string) => (o.buildPackage ?? buildAgentPackage)({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, [], { jobId, now: (o.now ?? Date.now)(), worker, primary: primaryName(), rulesOnly: true, ...(repo ? { repo: true } : {}) })
+    : agentRef
     ? async (jobId: string) => (o.buildPackage ?? buildAgentPackage)({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, ...(await relatedCardsOf(agentRef.dir, agentRef.name, prompt, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, primary: primaryName(), tools: JOB_TOOL_NAMES, ...(repo ? { repo: true } : {}), ...(web ? { web: true } : {}), ...(typeof b.state === 'string' && b.state.trim() ? { state: b.state } : {}), messages: await gatherRecentMessages(homeOf(o), agentRef.name, { now: (o.now ?? Date.now)() }) })
     : undefined
   // An API-key job the owner pressed Run now on: refused if its caps are now higher than the ones the page showed.

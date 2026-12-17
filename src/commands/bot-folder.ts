@@ -18,7 +18,7 @@ import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../lib/bot/
 import { CONTAINER_READ_DENY } from '../lib/bot/app-guard.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { RESUME_REMINDER } from '../lib/bot/bot-templates.ts'
-import { aboutYouRuleText, actThenTellRuleText, learningRuleText, RULE_MARKER, safetyRuleText, shapeSoulRuleText } from '../lib/bot/managed-rules.ts'
+import { ABOUT_YOU_RULE_FILE, ACT_THEN_TELL_RULE_FILE, SAFETY_RULE_FILE, aboutYouRuleText, actThenTellRuleText, learningRuleText, RULE_MARKER, safetyRuleText, shapeSoulRuleText } from '../lib/bot/managed-rules.ts'
 import { instructionsFileIn } from '../lib/bot/instructions-file.ts'
 import { SOUL_FILE, withSoulImport } from '../lib/bot/soul.ts'
 import { AGENT_SESSION_ENV } from '../lib/bot/agent-session.ts'
@@ -196,10 +196,10 @@ export async function provisionTelegramInstructions(ctx: BotContext): Promise<vo
   if (before !== rule) await writeFileAtomic(file, rule)
 }
 
-const ABOUT_YOU_RULE = 'rules/seeyourai-about-you.md'
-const SAFETY_RULE = 'rules/seeyourai-safety.md'
+const ABOUT_YOU_RULE = `rules/${ABOUT_YOU_RULE_FILE}`
+const SAFETY_RULE = `rules/${SAFETY_RULE_FILE}`
 const LEARNING_RULE = 'rules/seeyourai-learning.md'
-const ACT_THEN_TELL_RULE = 'rules/seeyourai-act-then-tell.md'
+const ACT_THEN_TELL_RULE = `rules/${ACT_THEN_TELL_RULE_FILE}`
 const SHAPE_SOUL_RULE = 'rules/seeyourai-shape-soul.md'
 /** Write, update or remove one managed project rule. A file of that name that is not ours is never touched. */
 async function provisionManagedRule(ctx: BotContext, rulePath: string, text: string | null): Promise<void> {
