@@ -52,7 +52,7 @@ export function TimelineRow({ e, showBot, statuses, details = [] }: { e: FeedEve
         {by && <Badge variant="outline" className="ml-auto text-dim" title={by.title}>{by.word}</Badge>}
       </div>
       <div className={cn('text-sm leading-snug text-dim [overflow-wrap:anywhere]', s.strong && 'text-lg font-semibold text-foreground', s.strong && s.tone === 'done' && 'text-ok')}>
-        {s.lead}<Link className="text-foreground underline decoration-border underline-offset-3 hover:decoration-dim" to={cardHref(e)}>{e.title}</Link>{s.tail}
+        {s.lead}<Link className="text-foreground underline decoration-border underline-offset-3 hover:decoration-dim" to={cardHref(e)}>{s.linkText ?? e.title}</Link>{s.tail}
       </div>
       {s.text && <blockquote className={QUOTE}><LinkedText text={s.text} links /></blockquote>}
       {s.why && <blockquote className={cn(QUOTE, "before:text-faint before:content-['Why:_']")}>{s.why}</blockquote>}

@@ -2,8 +2,11 @@
 // one list only, no imports, so the dashboard's pages can use them without the file functions.
 
 /** `added`, `removed`, `status`, `note`, `reorder`, or the name of the field that changed. */
-export type FeedKind = 'added' | 'removed' | 'status' | 'title' | 'priority' | 'assignee' | 'labels' | 'dependencies' | 'reorder' | 'note' | 'description' | 'idea' | 'accepted' | 'sent-back'
-export const FEED_KINDS: readonly FeedKind[] = ['added', 'removed', 'status', 'title', 'priority', 'assignee', 'labels', 'dependencies', 'reorder', 'note', 'description', 'idea', 'accepted', 'sent-back']
+export type FeedKind = 'added' | 'removed' | 'status' | 'title' | 'priority' | 'assignee' | 'labels' | 'dependencies' | 'reorder' | 'note' | 'description' | 'idea' | 'accepted' | 'sent-back' | 'learning'
+export const FEED_KINDS: readonly FeedKind[] = ['added', 'removed', 'status', 'title', 'priority', 'assignee', 'labels', 'dependencies', 'reorder', 'note', 'description', 'idea', 'accepted', 'sent-back', 'learning']
+
+/** On a `learning` line: what became of it. Learning lines are not on the board's feed file; the feed route adds them (commands/activity-learning.ts). */
+export type LearningChange = 'learned' | 'auto' | 'kept' | 'undone' | 'proposed' | 'declined' | 'flagged' | 'restored' | 'held' | 'dream'
 
 /** Who made the change: the bot (its CLI), the person (the dashboard), or not known (found by a compare with no hint). */
 export type FeedBy = 'bot' | 'person' | 'unknown'
@@ -24,5 +27,7 @@ export interface FeedEvent {
   who?: string
   /** Why it was added, started, finished or moved, when the one who did it said. */
   why?: string
+  /** `learning` lines: what became of it. Its `title` is the one line, `from` the trigger and `text` the source (for the Why words). */
+  change?: LearningChange
   by: FeedBy
 }

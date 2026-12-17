@@ -7,6 +7,7 @@
 //              restarts, crashes, channel failures, git sync, auto-accepted prompts,
 //              schedule injections — and its auth watch (.watchdog/auth-health.json)
 //   - tool   : a tool call that failed (the tool and the first line of its error), from the transcripts
+//   - learning: what an agent learned and how its memory changed (activity-learning.ts)
 //   - fleet  : a model / effort / restart change the lead bot asked for and the owner answered
 //              (commands/fleet-change.ts), shown as a system line on each bot it touched
 // Merged and sorted newest-first so you can watch the fleet live. An event that is
@@ -21,11 +22,12 @@ import { readTail } from '../lib/claude/transcript.ts'
 import { listThreads, readThread } from './chat.ts'
 import { bodyOf, gatherMail, MAIL_WINDOW_MS, subjectOf } from './mail.ts'
 import { fleetChangeEvents } from './fleet-change.ts'
+import { learningEvents } from './activity-learning.ts'
 import { gatherTelemetry } from '../lib/claude/telemetry.ts'
 
 /** Where an event came from. A new source adds its kind here, and its look in the dashboard's
  *  src/ui/activity-rows.ts (an unknown kind still shows, under its own name). */
-export type ActivityKind = 'mail' | 'chat' | 'system' | 'schedule' | 'tool'
+export type ActivityKind = 'mail' | 'chat' | 'system' | 'schedule' | 'tool' | 'learning'
 export interface ActivityEvent {
   ts: string // ISO
   bot: string
@@ -42,6 +44,8 @@ export interface ActivityEvent {
   schedule?: string
   cron?: string
   outcome?: 'delivered' | 'skipped' | 'failed'
+  /** learning: what became of it (proposed, learned, declined, flagged, held, dream). */
+  change?: 'proposed' | 'learned' | 'declined' | 'flagged' | 'held' | 'dream'
   /** Something went wrong: a short label ("Crashed", "Channel down", "Logged out"). */
   problem?: string
 }
@@ -331,6 +335,7 @@ export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
     ...bots.map(b => authEvents(b.dir, b.name)),
     scheduleEvents(home, all.map(b => ({ name: b.name, dir: b.dir })), opts.bot),
     fleetChangeEvents(home, opts.bot).filter(e => local.has(e.bot)),
+    ...bots.map(b => learningEvents(home, b.name)),
     toolFailureEvents(bots.map(b => ({ name: b.name, dir: b.dir })), now, opts.sinceHours ?? 24, opts.claudeProjectsDir),
   ])
   let events = parts.flat().filter(e => e.ts)

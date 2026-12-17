@@ -9,6 +9,8 @@ import { Fragment, useState } from 'react'
 import { showHidden } from '../../lib/jobs/held-text.ts'
 import type { LearnedRow, LearningDigest, ReviewRow } from '../../lib/jobs/learning-review-types.ts'
 import { api } from '../api.ts'
+import { fromLabel, learnedFrom, sourceWords } from '../learning-words.ts'
+export { fromLabel, sourceWords }
 import { usePoll } from '../hooks.ts'
 import { heldAge } from '../held-memory.ts'
 import { ErrorBox } from './basics.tsx'
@@ -20,37 +22,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collap
 export const kindLabel = (r: Pick<ReviewRow, 'kind' | 'state'>): string =>
   r.state === 'quarantined' ? 'Held: from outside' : r.kind === 'instructions' ? 'Rule' : r.kind === 'skill' ? 'Skill' : 'Memory note'
 
-/** A dream's citation ("web:main#a1 2026-12-01", "mail:m7", "telegram:#4 2026-12-02 +2 more") in words: "your web chat, 12-01". */
-export function sourceWords(source: string): string {
-  const first = source.split(',')[0]!.trim()
-  if (!first) return ''
-  const day = /(\d{4})-(\d{2})-(\d{2})/.exec(first)
-  const kind = first.split(':')[0]
-  const what = kind === 'mail' ? 'a mail' : kind === 'telegram' ? 'your Telegram chat' : kind === 'board' ? 'the board' : kind === 'job' ? 'a job' : first.includes('#') ? 'your web chat' : ''
-  if (!what) return ''
-  const more = source.includes(',') || / \+\d+ more$/.test(source) ? ' and more' : ''
-  return `${what}${day ? `, ${day[2]}-${day[3]}` : ''}${more}`
-}
-
 /** A note's whole text without its header: the header's `name:` as a title, then the body. */
 export function noteParts(text: string): { title: string | null; body: string } {
   const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text)
   if (!m) return { title: null, body: text }
   const name = /^name:\s*(.+)$/m.exec(m[1]!)?.[1]?.trim() ?? null
   return { title: name || null, body: text.slice(m[0].length).replace(/^\s+/, '') }
-}
-
-/** Where a line came from, in words (there is no job page to link to yet, so a job shows as its id). */
-export function fromLabel(r: { trigger: string; source: string; outside?: string | null }): string {
-  switch (r.trigger) {
-    case 'owner:/learn': return 'you, with /learn'
-    case 'agent': return 'the agent'
-    case 'undo': return 'an undo'
-    case 'dream-owner': return `dreaming, from ${sourceWords(r.source) || 'your chat'}`
-    case 'dream-outside': { const w = sourceWords(r.source); return w ? `dreaming, from ${w} (outside input)` : 'dreaming, from outside input' }
-    case 'job': return `job ${r.source.slice(4)}${r.outside ? `, working on outside input (${r.outside})` : ''}`
-    default: return r.trigger
-  }
 }
 
 /** The local day, YYYY-MM-DD, so the history groups by the owner's own days. */
@@ -192,14 +169,7 @@ const dayHeading = (day: string): string => { const [y, m, d] = day.split('-').m
 
 /** Where a learned line came from, in words, with why and when: "From your web chat, 12-15 · you corrected it twice · 9:12 AM". */
 export function learnedSource(r: LearnedRow): string {
-  const w = sourceWords(r.source ?? '')
-  const from = r.how === 'undone' ? 'An undo'
-    : r.from === 'owner:/learn' ? 'You taught me with /learn'
-    : r.from === 'agent' ? 'My idea, you accepted it'
-    : r.from === 'dream-owner' ? `From ${w || 'your chat'}`
-    : r.from === 'dream-outside' ? `From ${w || 'outside input'}, you kept it`
-    : r.from === 'job' ? (r.how === 'promoted' ? 'From a job working on outside input, you kept it' : 'From a job')
-    : fromLabel({ trigger: r.from, source: r.source ?? '' })
+  const from = learnedFrom(r)
   return [from, r.why, timeOf(r.at)].filter(Boolean).join(' · ')
 }
 

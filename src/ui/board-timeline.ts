@@ -3,7 +3,8 @@
 // are put together. components/Timeline.tsx draws it. The tests import this file directly.
 
 import { assigneeKind, isDone, isHuman, laneName } from '../lib/bot/board-model.ts'
-import type { FeedBy, FeedEvent } from '../lib/bot/board-feed-event.ts'
+import type { FeedBy, FeedEvent, LearningChange } from '../lib/bot/board-feed-event.ts'
+import { learnedFrom } from './learning-words.ts'
 import { botTabHref, taskHref } from './bot-tabs.ts'
 
 /** The statuses a board starts with; used to name a lane when the board's own are not known (the all-bots timeline). */
@@ -23,6 +24,8 @@ export interface Sentence {
   why?: string
   /** What a note says. */
   text?: string
+  /** The words of the title's link when the line has no title of its own (a held change never shows its text). */
+  linkText?: string
 }
 
 const STARTED = /\b(in progress|doing|started|active|working)\b/i
@@ -73,8 +76,27 @@ export function sentenceOf(e: FeedEvent, statuses: readonly string[] = []): Sent
     case 'idea': return { ...base, lead: 'Idea noted: ' }
     case 'accepted': return { ...base, lead: 'Accepted into the queue: ' }
     case 'sent-back': return { ...base, lead: 'Sent back to ideas: ' }
+    case 'learning': return learningSentence(e)
     default: return { ...base, lead: 'Changed: ' }
   }
+}
+
+const LEARNING_LEADS: Record<LearningChange, string> = {
+  learned: 'Learned: ', auto: 'Learned on its own: ', kept: 'Kept after review: ', undone: 'An undo: ', proposed: 'Proposed (to review): ',
+  declined: 'Declined: ', flagged: 'Taken back: ', restored: 'Restored: ', held: 'A change is held for your review. ', dream: 'Nightly dream: ',
+}
+
+/** What an agent learned, in the same shape as a card line: green when it was saved; its Why in the Memory tab's words. */
+function learningSentence(e: FeedEvent): Sentence {
+  const change = e.change ?? 'learned'
+  const lead = LEARNING_LEADS[change] ?? 'Learned: '
+  const saved = change === 'learned' || change === 'auto' || change === 'kept'
+  const base = { lead, tail: '', strong: saved, ...(saved ? { tone: 'done' as const } : {}) }
+  if (change === 'held') return { ...base, linkText: 'Open Memory & learning' }
+  const words = change === 'learned' || change === 'auto' || change === 'kept' || change === 'undone'
+    ? (e.from ? learnedFrom({ how: change === 'undone' ? 'undone' : change === 'kept' ? 'promoted' : e.to, from: e.from, source: e.text }) : '') : ''
+  const why = [words, e.why?.trim()].filter(Boolean).join(' · ')
+  return { ...base, ...(why ? { why } : {}) }
 }
 
 /** The reason the one who did it gave, when they gave one. */
@@ -92,8 +114,8 @@ export function byLabel(by: FeedBy | undefined): { word: string; title: string }
 
 // ---------------------------------------------------------------- filter
 
-/** The lines the timeline lists: the status changes, where things stand; the rest opens from each line (`detailsOf`). */
-export const statusEvents = (events: readonly FeedEvent[]): FeedEvent[] => events.filter(e => e.kind === 'status')
+/** The lines the timeline lists: the status changes, where things stand, and what agents learned; the rest opens from each line (`detailsOf`). */
+export const statusEvents = (events: readonly FeedEvent[]): FeedEvent[] => events.filter(e => e.kind === 'status' || e.kind === 'learning')
 
 /**
  * The line a status row opens to: the other lines of the same card (same bot and id) since its status last
@@ -146,8 +168,9 @@ export function groupByDay(events: readonly FeedEvent[], now: Date): DayGroup[] 
 
 // ---------------------------------------------------------------- links
 
-/** Where a line's title goes: that card's page. A card that is gone, or was only an idea, has no page, so the title goes to the board. */
+/** Where a line's title goes: that card's page. A learning line goes to that agent's Memory & learning tab. A card that is gone, or was only an idea, has no page, so the title goes to the board. */
 export function cardHref(e: Pick<FeedEvent, 'bot' | 'id' | 'kind'>): string {
+  if (e.kind === 'learning') return botTabHref(e.bot, 'memory')
   return e.kind === 'removed' || e.kind === 'idea' || e.kind === 'sent-back' ? botTabHref(e.bot, 'board') : taskHref(e.bot, e.id)
 }
 
