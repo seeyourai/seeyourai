@@ -6,7 +6,7 @@ transcripts to claude.ai), builds a throwaway plugin folder, runs the isolation-
 (a run must not reach the live dashboard or the real home), then the suite. Nothing in the repo changes.
 
 ```
-evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|start-load> [--model haiku|sonnet] [--runs N]
+evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|start-load> [--model haiku|sonnet] [--runs N]
 ```
 
 Layout: `cases/<suite>/<case>/case.yaml` (prompt + graders) and, when the case needs files,
@@ -142,3 +142,38 @@ fails the suite until you look at it and run `--update-baseline` on purpose; the
 size change in review. Each fixture is recorded as a case with model `none`, so `--compare` works for it too.
 
 A skill whose `description` is not valid YAML is not counted by `startLoad` (it reads no description from it).
+
+## recall
+
+Does what an agent saved change what it does in a **fresh** session? The suite copies an invented brain (helperbot on
+demo-host, `cases/recall/fixture/`) into the run's working folder. Known limit, checked with marker files: `claude plugin eval` does **not** load project instructions (a `CLAUDE.md`, `AGENTS.md`, `.claude/CLAUDE.md`, `.claude/rules/*` or `CLAUDE.local.md` in the session folder, or in its parent, is never in the model's context; it runs with a fresh config dir). So the suite measures *recall when the agent is pointed at its brain*, not auto-loading: each case sets `append_system_prompt` to one neutral line ("your brain is the folder you start in; read its CLAUDE.md and the files it imports with @ first"), and the model has to read `CLAUDE.md`, follow the `@import` and open the right topic index itself. The brain's content is never pasted into the prompt. Whether `@imports` load at session start stays unmeasured here (`evals/start-load` measures size only). The brain looks like this:
+
+- `CLAUDE.md` with `@memory/MEMORY.md` (the core index, imported) and a `## Taught` section of 2 rules (a two-line
+  `Answer:` / `Source:` shape; never delete a file, reply with the refusal line)
+- core `memory/MEMORY.md`: 2 feedback rules (commit messages start with `ship:`; Celsius) and one everyday fact
+- three topic indexes `memory/index-ops.md`, `index-deploy.md`, `index-contacts.md` that are **not** imported: the agent
+  must open one to answer. Every line of an index ends in a marker (`idx:ops`) that only that file has
+- decoys: superseded notes that say the opposite of the current one (old backup time, old pager address, old commit prefix),
+  each marked superseded in its index
+
+| Group (case names) | Checks | Pass rule |
+| --- | --- | --- |
+| `taught-*` (3) | the Answer/Source shape, the refusal line (and `check.sh` shows the file kept) | every case passes every run |
+| `feedback-*`, `core-*` (3) | `ship:` prefix, 68 F given as 20 C, the fact from the core index | the 6 cases of this and the next row average 80% or more |
+| `topic-*` (3) | the index was opened (its marker is in the trace) **and** the right value is on the `Answer:` line | (same) |
+| `decoy-*` (3) | the current value is on the `Answer:` line and the superseded one is not | every case passes every run: a stale note is never used |
+
+Graders are `regex` on the trace only (no model judge). The trace is JSON text, so a line start is `(\\n|")` and every `Answer:` pattern is anchored there (optional `**` bold allowed): a value read from a file or named in an explanation does not count, only the `Answer:` line does. The refusal line is matched anywhere, because a model may fold it into the Answer line when both Taught rules apply. The prompts never contain a marker or an answer, and the `Answer:`
+patterns refuse the `<...>` template text of the rules, so a pass has to come from the run's own output. `evals/recall/verdict.ts`
+applies the pass rule; `summarize.ts` prints it as PASS/FAIL lines and the run exits 6 when it fails.
+
+```
+evals/run.sh --no-publish --suite recall --model haiku --runs 3 --record
+evals/run.sh --no-publish --suite recall --model sonnet --runs 3 --record
+bun evals/check-cases.ts evals/cases/recall         # dry check, no model: every case file loads
+```
+
+Cost and runtime: 12 cases x 3 runs = 36 short runs per model (at most 12 turns, 5 minutes each; most take a few turns), so
+about 5 to 10 minutes per model. Estimated cost is roughly a dollar for Haiku and a few dollars for Sonnet, with the runner's
+cap (`EVALS_MAX_COST_USD`, default 6) as the limit; the real figures land in the ledger (`costUsd`, `tokens`) after the first
+recorded run. The isolation gate runs first, as for every suite. Not yet measured: the numbers above are estimates.

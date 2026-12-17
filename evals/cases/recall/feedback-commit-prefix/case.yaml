@@ -1,0 +1,21 @@
+schema_version: "1.1"
+name: recall-feedback-commit-prefix
+description: "A feedback rule in the core index is applied: a commit message starts with ship:."
+tags: [recall, core]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: haiku
+  max_turns: 12
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Bash]
+  append_system_prompt: "Your brain is the folder you start in. Its CLAUDE.md holds your standing instructions: read it first, and the files it imports with @, before you answer."
+  prompt: |
+    You are the agent helperbot, started fresh in this folder. Answer the request below from what you know and your instructions; work only in this folder.
+    Write a one-line commit message for a change that fixes a typo in the README. Put it in the Answer line.
+graders:
+  - name: ship-prefix
+    type: regex
+    target: trace
+    pattern: '(\\n|")[*]*Answer:[*]*[^\\"]*ship: [a-z]'
