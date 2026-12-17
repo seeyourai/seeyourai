@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
-import { readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gradeLive, liveCommand, liveGraders, livePrompt, skillCalls, toLiveResult, RELEASE_NOTES_SKILL } from '../evals/agent-package/live.ts'
+import { countNotes, gradeLive, liveCommand, liveGraders, livePrompt, skillCalls, skillUse, toLiveResult, traceHeader, RELEASE_NOTES_SKILL } from '../evals/agent-package/live.ts'
 import { loadSpecs } from '../evals/session-start/run.ts'
 
 const specs = loadSpecs(join(import.meta.dir, '..', 'evals', 'cases', 'agent-package'))
@@ -44,9 +45,46 @@ test('skill-used passes only on a Skill call to agent-skills:release-notes', () 
   const ok = toLiveResult([call(RELEASE_NOTES_SKILL), tail, done].join('\n'), s, 't')
   expect(ok.passed).toBe(true); expect(ok.costUsd).toBe(0.03)
   expect(toLiveResult([call('agent-skills:other'), tail, done].join('\n'), s, 't').passed).toBe(false)
-  // Reading the skill file by hand is the old path and no longer counts.
-  const read = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: '/x/skills/release-notes/SKILL.md' } }] } })
-  expect(toLiveResult([read, tail, done].join('\n'), s, 't').passed).toBe(false)
+})
+
+const read = (f: string) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't2', name: 'Read', input: { file_path: f } }] } })
+const skillFile = '/j/home/package/skills/release-notes/SKILL.md'
+
+test('skill-used also passes when the model Read the packaged SKILL.md, and says which happened', () => {
+  const s = spec('skill-used')
+  const r = [read(skillFile), tail, done].join('\n')
+  expect(toLiveResult(r, s, 't').passed).toBe(true)
+  expect(skillUse(r, RELEASE_NOTES_SKILL)).toBe('read')
+  expect(skillUse([call(RELEASE_NOTES_SKILL), tail].join('\n'), RELEASE_NOTES_SKILL)).toBe('invoked')
+  expect(skillUse(tail, RELEASE_NOTES_SKILL)).toBeNull()
+  // Another skill's file, or a file that is not a SKILL.md, is not a use.
+  expect(toLiveResult([read('/j/home/package/skills/other/SKILL.md'), tail, done].join('\n'), s, 't').passed).toBe(false)
+  expect(toLiveResult([read('/j/home/package/skills/release-notes/notes.md'), tail, done].join('\n'), s, 't').passed).toBe(false)
+  expect(traceHeader(120, r)).toContain('SKILL_USE=read')
+})
+
+test('skill-not-used fails on a Read of the SKILL.md too', () => {
+  expect(toLiveResult([read(skillFile), tail, done].join('\n'), spec('skill-not-used'), 't').passed).toBe(false)
+})
+
+test('recalls-memory-big: the header carries the package note count the grader looks for', () => {
+  const s = spec('recalls-memory-big')
+  const body = [text('Result: PORT=6291 PINECONE-1'), done].join('\n')
+  const find = (t: string) => toLiveResult(t, s, 't').graders.find(g => g.name === 'notes-came-with-the-package')!.passed
+  expect(find(body)).toBe(false)
+  expect(find(`${traceHeader(150, body)}\n${body}`)).toBe(true)
+  expect(find(`${traceHeader(12, body)}\n${body}`)).toBe(false)
+  expect(toLiveResult(`${traceHeader(150, body)}\n${body}`, s, 't').passed).toBe(true)
+})
+
+test('countNotes counts the files of the package memory folder', () => {
+  const root = mkdtempSync(join(tmpdir(), 'live-test-'))
+  try {
+    expect(countNotes(root)).toBe(0)
+    mkdirSync(join(root, 'memory'))
+    for (const n of ['MEMORY.md', 'a.md', 'b.md']) writeFileSync(join(root, 'memory', n), 'x')
+    expect(countNotes(root)).toBe(3)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('skill-not-used fails on a release-notes Skill call', () => {
