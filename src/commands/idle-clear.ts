@@ -33,6 +33,7 @@ import { join } from 'node:path'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
+import { turnOpenNow } from '../lib/claude/turn.ts'
 import { providerProjectsRoot, providerStateDir, typeWithCare } from '../lib/bot/provider.ts'
 import { pasteMayStillCome, turnRunning, withInputLock } from './inject.ts'
 import { tmuxAvailable, hasSession, capturePane, sendKeysLiteral, sendEnter } from '../lib/system/tmux.ts'
@@ -85,10 +86,12 @@ export function decideClear(args: {
   turnSinceClear?: boolean
   /** False: another agent tool (BOT_HARNESS) runs in the pane, which draws no input box to look for. */
   claudeCode?: boolean
+  /** The turn hooks say a turn is open (turn.ts turnOpenNow). */
+  turnOpen?: boolean
 }): ClearDecision {
-  const { pane, idleMs, thresholdMs, turnSinceClear = true, claudeCode = true } = args
+  const { pane, idleMs, thresholdMs, turnSinceClear = true, claudeCode = true, turnOpen } = args
   if (thresholdMs <= 0) return { clear: false, reason: 'disabled' }
-  const free = paneTypable(pane, { claudeCode })
+  const free = paneTypable(pane, { claudeCode, turnOpen })
   if (free !== 'free') return { clear: false, reason: free }
   if (idleMs < thresholdMs) return { clear: false, reason: 'not-idle-yet' }
   if (!turnSinceClear) return { clear: false, reason: 'already-clear' }
@@ -204,7 +207,8 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
   let idleMs = now - markerMs
   let size = ''
   const claudeCode = runsClaudeCode(ctx)
-  let decision = decideClear({ pane, idleMs, thresholdMs, claudeCode })
+  const turnOpen = turnOpenNow(providerStateDir(ctx.seeyouraiHome, ctx.botName))
+  let decision = decideClear({ pane, idleMs, thresholdMs, claudeCode, turnOpen })
   // The pane and the marker say idle: only now read the transcript (a few stats and a tail).
   if (decision.clear) {
     let turn = newestTurn(ctx)
@@ -218,7 +222,7 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
     // Nothing real since a compact: its own records are not activity, and there is nothing to compact again.
     const facts = { ...idleFacts({ now, markerMs, lastTurnMs: turn.ms, clearedMs: cleared?.ms ?? null }), ...(quietSinceCompact ? { turnSinceClear: false } : {}) }
     idleMs = facts.idleMs
-    decision = decideClear({ pane, thresholdMs, claudeCode, ...facts })
+    decision = decideClear({ pane, thresholdMs, claudeCode, turnOpen, ...facts })
     if (decision.clear) {
       const compactAt = compactTokensOf(ctx.raw.IDLE_COMPACT_TOKENS)
       decision = { ...decision, action: idleAction(turn.contextTokens, compactAt) }
@@ -263,7 +267,7 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
     }
   } else {
     // Look again right before typing: reading the transcript took a moment, and a question can open at any time.
-    const again = paneTypable(await capturePane(ctx.tmuxSession, { escapes: true }), { claudeCode })
+    const again = paneTypable(await capturePane(ctx.tmuxSession, { escapes: true }), { claudeCode, turnOpen: turnOpenNow(providerStateDir(ctx.seeyouraiHome, ctx.botName)) })
     if (again !== 'free') {
       await touchMarker(path)
       return { clear: false, reason: again }

@@ -35,10 +35,12 @@ export type Typable = 'free' | 'busy' | 'draft' | 'blocked'
  * `pane` must be captured WITH escapes (`capturePane(s, { escapes: true })`). Without them the
  * dim placeholder of an empty box reads as a draft, which refuses: closed, never open.
  * `busyOk`: a turn is no reason to wait (Claude Code queues what is typed during one).
+ * `turnOpen`: true = the turn hooks say a turn is open (turn.ts turnOpenNow); it makes an otherwise free
+ * or draft box busy, never the other way. Absent = not known, the screen decides as before.
  * `claudeCode: false`: another agent tool runs in the pane (BOT_HARNESS). It draws no such box,
  * so only the known wordings are read, as before (paneFree).
  */
-export function paneTypable(pane: string | null, o: { busyOk?: boolean; claudeCode?: boolean } = {}): Typable {
+export function paneTypable(pane: string | null, o: { busyOk?: boolean; claudeCode?: boolean; turnOpen?: boolean } = {}): Typable {
   if (pane === null) return 'busy'
   const plain = pane.replace(SGR, '')
   if (o.claudeCode === false) {
@@ -48,6 +50,8 @@ export function paneTypable(pane: string | null, o: { busyOk?: boolean; claudeCo
   const box = inputBox(pane).state
   if (box === 'absent' || looksBlockedOnPrompt(plain)) return 'blocked'
   if (!o.busyOk && showsTurn(plain, { spinner: false })) return 'busy'
+  // The turn hooks say a turn is open, whatever the screen's words: busy. Asked after the prompt checks above, so a question or permission prompt still refuses as 'blocked'.
+  if (!o.busyOk && o.turnOpen === true) return 'busy'
   return box === 'draft' ? 'draft' : 'free'
 }
 

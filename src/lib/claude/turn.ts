@@ -142,6 +142,21 @@ export function readOpenTurn(dir: string): OpenTurn | null {
   return { ...(t as unknown as OpenTurn), web: Array.isArray(t.web) ? (t.web as OpenTurn['web']) : [] }
 }
 
+/** An open turn with no word for this long on an empty box is taken as stale (an interrupted turn runs no Stop hook). */
+const STALE_OPEN_MS = 15 * 60_000
+
+/**
+ * What the turn hooks say for "may I type now": true = a turn is open and fresh, undefined = not
+ * known (no turn recorded, or one so old it was probably cut short without a hook). Never false:
+ * no record also means hooks that do not run, so the screen decides.
+ */
+export function turnOpenNow(dir: string, c: Clock = clockNow()): true | undefined {
+  const t = readOpenTurn(dir)
+  if (!t) return undefined
+  const age = ago({ wall: t.at, mono: t.mono }, c)
+  return age !== null && age > STALE_OPEN_MS ? undefined : true
+}
+
 /** `typed`: the prompt in `transcript` is one an injector typed, so that is the bot's own session. */
 export function openTurn(dir: string, add: { key?: string; web?: { id: string; thread: string } | null; transcript?: string; typed?: string }): void {
   const c = clockNow()

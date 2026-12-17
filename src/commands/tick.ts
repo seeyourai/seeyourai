@@ -31,6 +31,7 @@ import { isCheckApproved } from '../lib/bot/schedule-check-approval.ts'
 import { launchWhenCheck } from './schedule-check.ts'
 import { advanceRuns, alertsSent, runInFlight } from './schedule-channel.ts'
 import { mailOwnershipCheck } from './mail-ownership-check.ts'
+import { providerStateDir } from '../lib/bot/provider.ts'
 import { idleClear, noteActive } from './idle-clear.ts'
 import { authHealthCheck } from './auth-health-check.ts'
 import { typedMailNotice } from './typed-mail-notice.ts'
@@ -210,6 +211,7 @@ export async function tickOne(
       const restart = hooks.restart
       await restartPendingStep({
         stateDir: ctx.stateDir,
+        turnDir: providerStateDir(ctx.seeyouraiHome, ctx.botName),
         now: hooks.now ?? (() => now.getTime()),
         pane: () => (hooks.pane ? hooks.pane(ctx) : capturePane(ctx.tmuxSession, { escapes: true })),
         claudeCode: runsClaudeCode(ctx),

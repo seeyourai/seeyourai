@@ -20,7 +20,7 @@ beforeEach(() => {
   mkdirSync(join(root, 'bh', '.watchdog'))
   writeFileSync(join(root, 'bh', '.watchdog', 'last_tick'), 'x')
   writeFileSync(join(root, 'unit.plist'), '')
-  claudeVersion = '2.1.400'
+  claudeVersion = '2.1.333'
   auth = '{"loggedIn":true,"email":"someone@example.com"}'
   asked = []
 })
@@ -94,6 +94,11 @@ describe('programs', () => {
     expect((await get('claude')).state).toBe('warn')
     claudeVersion = '2.1.333'
     expect((await get('claude')).state).toBe('ok')
+    claudeVersion = '2.1.400'
+    const newer = await get('claude')
+    expect(newer.state).toBe('warn')
+    expect(newer.detail).toContain('not yet tested with this version')
+    expect(newer.detail).toContain('tell the Host')
     expect([olderThan('2.1.9', '2.1.80'), olderThan('2.10.0', '2.9.9'), olderThan('3.0', '2.9.9')]).toEqual([true, false, false])
   })
 })
