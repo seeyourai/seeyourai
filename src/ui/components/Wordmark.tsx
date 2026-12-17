@@ -3,12 +3,12 @@
 // the bot list.
 
 import { Link } from './bot-parts.tsx'
-import { brand, DEFAULT_UI_BRAND } from '../brand.ts'
+import { brand, DEFAULT_UI_BRAND, isShortBrandName } from '../brand.ts'
 
 export function Wordmark({ className }: { className?: string }) {
   const b = brand()
   return (
-    <Link className={`wordmark${className ? ` ${className}` : ''}`} to="/" aria-label={`${b.name}, Home`}>
+    <Link className={`wordmark${isShortBrandName(b.name) ? ' wordmark-short' : ''}${className ? ` ${className}` : ''}`} to="/" aria-label={`${b.name}, Home`}>
       {b.id !== DEFAULT_UI_BRAND.id ? (
         // Another pack: its own icon.svg (served at /icon.svg) is the whole tile.
         <span className="mark" style={{ background: 'none' }}><img src="/icon.svg" alt="" width={22} height={22} style={{ borderRadius: 7 }} /></span>

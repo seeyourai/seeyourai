@@ -20,6 +20,16 @@ const oneListed = `${drawn} && document.querySelectorAll('[data-testid="sidebar-
   && [...document.querySelectorAll('[data-testid="sidebar-host"]')].some(e => e.textContent.includes('offline'))`
 
 export const scenes: Scene[] = [
+  shot('sidebar-brand-default-desktop', 'The sidebar header with the default name, See Your AI: the mark and name at their usual size', 'bots', {
+    path: '/', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    ready: `${drawn} && !!document.querySelector('.sidebar-wordmark')`,
+    clip: '[data-sidebar="header"]',
+  }),
+  shot('sidebar-brand-short-desktop', 'The sidebar header under a brand pack with a short name (Helperbox): a larger mark and a bolder, larger name', 'brand-short', {
+    path: '/', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    ready: `${drawn} && !!document.querySelector('.sidebar-wordmark.wordmark-short')`,
+    clip: '[data-sidebar="header"]',
+  }),
   shot('bot-list-sleeping-desktop', 'The Sleeping section of the agent list opened: a plain header like OTHER, its rows dimmed: agents nobody has talked to lately, or put to sleep. Stopped agents are in their own folded section below', 'worker-busy', {
     path: '/machines', size: [1280, 900], motion: 'reduce', init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
     ready: `!!document.querySelector('[data-testid="sidebar-sleeping-toggle"]')`,
