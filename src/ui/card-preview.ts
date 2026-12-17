@@ -5,19 +5,34 @@
 
 import { useSyncExternalStore } from 'react'
 
-interface State { paneBot: string | null; bot: string | null; id: string | null }
-let state: State = { paneBot: null, bot: null, id: null }
+/** An HTML attachment shown in the pane: the attachment's address (the frame adds the page query), and who sent it. */
+export interface PanePage { url: string; title: string; agent: string }
+interface State { paneBot: string | null; bot: string | null; id: string | null; page: PanePage | null }
+let state: State = { paneBot: null, bot: null, id: null, page: null }
 const subs = new Set<() => void>()
 const set = (s: Partial<State>) => { state = { ...state, ...s }; subs.forEach(f => f()) }
 
 /** The bot whose side pane is showing now (null: none). Set by the pane's own wrapper. */
-export const setPaneBot = (bot: string | null): void => { if (state.paneBot !== bot) set(bot === null ? { paneBot: null, bot: null, id: null } : { paneBot: bot }) }
+export const setPaneBot = (bot: string | null): void => { if (state.paneBot !== bot) set(bot === null ? { paneBot: null, bot: null, id: null, page: null } : { paneBot: bot }) }
 /** What unfolds the pane when it is folded to its rail (null: it is open, or nothing to unfold). A click on a card link calls it before opening the preview. */
 let expandPane: (() => void) | null = null
 export const setPaneExpand = (f: (() => void) | null): void => { expandPane = f }
-export const openPreview = (bot: string, id: string): void => set({ bot, id })
-export const closePreview = (): void => { if (state.id !== null) set({ bot: null, id: null }) }
-export const previewOf = (bot: string): string | null => (state.bot === bot ? state.id : null)
+export const openPreview = (bot: string, id: string): void => set({ bot, id, page: null })
+export const closePreview = (): void => { if (state.id !== null) set({ bot: null, id: null, page: null }) }
+export const previewOf = (bot: string): string | null => (state.bot === bot && state.page === null ? state.id : null)
+
+/** True when a side pane is showing for `bot` (open or folded), so a page can be put beside the chat. */
+export const paneAvailable = (bot: string | undefined): boolean => !!bot && state.paneBot === bot
+/** Shows an HTML attachment in `bot`'s pane (unfolding it). A card that was open stays underneath and comes back when the page is closed. False when there is no pane. */
+export function openPage(bot: string, page: PanePage): boolean {
+  if (!paneAvailable(bot)) return false
+  expandPane?.()
+  set({ bot, page, id: state.bot === bot ? state.id : null })
+  return true
+}
+/** Closes the page in the pane and returns to the card it replaced, if any. */
+export const closePage = (): void => { if (state.page !== null) set({ page: null, ...(state.id === null ? { bot: null } : {}) }) }
+export const pageOf = (bot: string): PanePage | null => (state.bot === bot ? state.page : null)
 
 /** A plain left click, not one meant for a new tab or window. */
 export const plainClick = (e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey?: boolean; button: number }): boolean =>
@@ -39,3 +54,7 @@ export function holdFocus(e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boo
 const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f) } }
 /** The card open in `bot`'s pane, or null. */
 export const usePreview = (bot: string): string | null => useSyncExternalStore(subscribe, () => previewOf(bot), () => null)
+/** The HTML attachment open in `bot`'s pane, or null. */
+export const usePage = (bot: string): PanePage | null => useSyncExternalStore(subscribe, () => pageOf(bot), () => null)
+/** Whether a pane is showing for `bot` (false on a phone, where "Open beside" is hidden). */
+export const usePaneAvailable = (bot: string | undefined): boolean => useSyncExternalStore(subscribe, () => paneAvailable(bot), () => false)

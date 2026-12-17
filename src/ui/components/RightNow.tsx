@@ -28,8 +28,9 @@ import { useDesk } from '../canvas/useDesk.ts'
 import { useNow } from '../canvas/useRefresh.ts'
 import { hasAnything, openJobId, readCollapsed, readRunningOpen, rightNowOf, runningOf, shortAgo, whenText, writeCollapsed, writeRunningOpen, type RightNow, type RightNowCard, type RunningItem } from '../right-now.ts'
 import { Link } from './bot-parts.tsx'
-import { holdFocus, previewCard, setPaneBot, setPaneExpand, usePreview } from '../card-preview.ts'
+import { holdFocus, previewCard, setPaneBot, setPaneExpand, usePage, usePreview } from '../card-preview.ts'
 import { CardPreviewPane } from './CardPreview.tsx'
+import { HtmlPagePane } from './HtmlPagePane.tsx'
 import { JobDetail } from './JobDetail.tsx'
 import { Badge } from '@/components/ui/badge'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx'
@@ -305,6 +306,7 @@ export function RightNowSplit({ bot, children, full = false, wide, collapsed: co
   useEffect(() => { setPaneBot(available ? bot : null); return () => setPaneBot(null) }, [available, bot])
   useEffect(() => { setPaneExpand(available && collapsed ? () => toggleRef.current() : null); return () => setPaneExpand(null) }, [available, collapsed])
   const previewId = usePreview(bot)
+  const pagePreview = usePage(bot)
   const [width, setWidth] = useState(() => readWidth(deviceKV, RIGHT_NOW_WIDTH))
   const [total, setTotal] = useState(groupGuess)
   // The group's own ref is an imperative handle, not the DOM node, so the row around it is what gets measured.
@@ -360,7 +362,9 @@ export function RightNowSplit({ bot, children, full = false, wide, collapsed: co
           onResize={size => { if (total > 0) setWidth(clampWidth({ ...RIGHT_NOW_WIDTH, max }, toPx(size, total))) }}
           className="min-w-0 overflow-visible!"
         >
-          {previewId && board.data
+          {pagePreview
+            ? <div className="relative h-full min-h-0 w-full min-w-0"><HtmlPagePane page={pagePreview} /></div>
+            : previewId && board.data
             ? <div className="relative h-full min-h-0 w-full min-w-0"><CardPreviewPane bot={bot} id={previewId} board={board.data} now={now} /></div>
             : <OpenPanel bot={bot} board={board.data ?? null} onToggle={toggle} />}
         </ResizablePanel>
