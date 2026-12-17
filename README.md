@@ -1,9 +1,19 @@
 # See Your AI
 
-Run your own AI agents that stay up on your own computer. Each agent is a coding agent (**Claude Code** today) in a
-folder with a mission, a memory it writes itself, and prompts that run on a schedule.
-Keep that folder in your own private git repo and it is backed up as it changes.
-Reach your agents from a terminal, a web dashboard or a chat app.
+**Open, portable, yours.**
+
+**It's your brain. You should own it.**
+
+See Your AI runs agents that stay on for you, on your own computer:
+
+- They are always on, and they keep a memory that you own.
+- A dashboard and a phone app let you see them and steer them.
+- They learn what you teach them, and keep it.
+- Your brain is plain files in a folder. Take it anywhere, keep it in your own git repo.
+
+Each agent is a coding agent (**Claude Code** today) in a folder with a mission, a memory it
+writes itself, and prompts that run on a schedule. You can reach it from a terminal, a web
+dashboard or a chat app.
 
 Why not just run Claude Code? seeyourai keeps many sessions alive at once and restarts
 one that ends. It types each scheduled prompt into the live session, so the agent keeps its
