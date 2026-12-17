@@ -9,7 +9,7 @@ export type Dest = 'bots' | 'unread' | 'activity' | 'schedules' | 'other'
 
 /** A row's icon, by name: nav-icons.tsx draws each with its Lucide icon (this file stays import-free). */
 export type NavIcon = 'home' | 'unread' | 'activity' | 'schedules' | 'notifications' | 'boards' | 'machines' | 'usage'
-  | 'access' | 'about-you' | 'agent-settings' | 'links' | 'terminal' | 'appearance' | 'setup' | 'settings'
+  | 'access' | 'about-you' | 'agent-settings' | 'links' | 'terminal' | 'appearance' | 'exposure' | 'setup' | 'settings'
 
 export const DESTS: readonly { id: Dest; label: string; icon: NavIcon; href: string }[] = [
   { id: 'bots', label: 'Home', icon: 'home', href: '/' },
@@ -35,6 +35,7 @@ export const PAGES = [
   { id: 'boards', path: '/boards', label: 'Boards', dest: 'other' },
   { id: 'links', path: '/links', label: 'Links', dest: 'other' },
   { id: 'terminal', path: '/terminal', label: 'Terminal', dest: 'other' },
+  { id: 'exposure', path: '/exposure', label: 'Exposure', dest: 'other' },
   { id: 'appearance', path: '/appearance', label: 'Appearance', dest: 'other' },
   { id: 'setup', path: '/setup', label: 'Set up this computer', dest: 'other' },
 ] as const satisfies readonly { id: string; path: string; label: string; dest: Dest }[]
@@ -62,6 +63,7 @@ export const OTHER_ITEMS: readonly { page: PageId; icon: NavIcon; blurb: string;
   { page: 'agent-settings', icon: 'agent-settings', blurb: 'Defaults for every agent, their messages, mail and brain folder' },
   { page: 'links', icon: 'links', blurb: 'What your agents serve, on this computer and the others' },
   { page: 'terminal', icon: 'terminal', blurb: "Type into an agent's live session" },
+  { page: 'exposure', icon: 'exposure', blurb: 'What your agents can reach, and what to back up' },
   { page: 'appearance', icon: 'appearance', blurb: 'Light or dark, on this browser' },
   { page: 'setup', icon: 'setup', blurb: 'Step by step: the checks, the Claude login, a first agent' },
 ]

@@ -25,6 +25,7 @@ import { SetupView } from './views/SetupView.tsx'
 import { NewBotView } from './views/NewBotView.tsx'
 import { NotificationsView } from './views/NotificationsView.tsx'
 import { UnreadView } from './views/UnreadView.tsx'
+import { ExposureView } from './views/ExposureView.tsx'
 import { AppearanceView } from './views/AppearanceView.tsx'
 import { BotPage } from './views/BotPage.tsx'
 import { TaskPage } from './components/TaskPage.tsx'
@@ -209,6 +210,7 @@ function TabView({ tab }: { tab: PageId }) {
     case 'unread': return <UnreadView />
     case 'notifications': return <NotificationsView />
     case 'appearance': return <AppearanceView />
+    case 'exposure': return <ExposureView />
     case 'machines': return <MachinesView />
     case 'usage': return <UsageView />
     case 'about-you': return <AboutYouView />

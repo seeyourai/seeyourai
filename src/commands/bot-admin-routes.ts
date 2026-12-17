@@ -39,6 +39,7 @@ import { modelTierRoute } from './model-tier-routes.ts'
 import { runtimeRoute } from './runtime-routes.ts'
 import { guardInheritedBypass, installDefaultsRoute, readDefaults, withKey } from './install-defaults.ts'
 import { maintainerRoute } from './maintainer-routes.ts'
+import { exposureRoute } from './exposure-routes.ts'
 import { ensureMaintainer } from './maintainer.ts'
 import type { ProbeDeps } from './channels-check.ts'
 import { OWN_RESPONSIBILITY_KEY } from '../lib/bot/own-responsibility.ts'
@@ -180,6 +181,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await channelsCheckRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, probe: o.deps?.channelsProbe })) ??
     (await installDefaultsRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, botsDir: o.botsDir, clock: o.clock })) ??
     (await maintainerRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, clock: o.clock })) ??
+    (await exposureRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await modelTierRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await runtimeRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await ownResponsibilityRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, platform: o.deps?.ownResponsibilityPlatform })) ??

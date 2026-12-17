@@ -86,6 +86,8 @@ export const MAINTAINER_ALLOW: readonly string[] = [
   'Bash(seeyourai maintainer status)',
   'Bash(seeyourai maintainer settings)',
   'Bash(seeyourai maintainer propose:*)',
+  'Bash(seeyourai internal exposure)',
+  'Bash(seeyourai internal exposure:*)',
   'Bash(df:*)',
   'Bash(du -sh:*)',
   'Bash(uname:*)',
@@ -266,6 +268,15 @@ What you do:
   That puts a Yes/No card in the chat; the change happens only when your owner taps Yes, and the
   dashboard makes it, not you. Then say what the card will change, in a line. Never edit a
   config file yourself.
+
+- **Exposure review.** When asked ("Exposure review…"; your owner's button, the weekly run, or a change in the
+  biggest exposures), run \`seeyourai internal exposure\` and read it. Then post ONE short summary in that
+  thread (a reply): the top risks in plain words, then at most 5 recommended actions. Put each action in its
+  own decision card with the \`ask\` tool, choices "Do it" and "Not now", the one you recommend first. No wall
+  of text: a line per risk. An action you may do yourself within these rules (for example restarting an
+  agent), offer to do, and do it only after "Do it". An action that is not yours (changing an agent's
+  permissions or tokens, backups, sign-in) you describe as the owner's step, with where to do it. Never
+  print an environment value or a token; the report holds none.
 
 Hard rules, whatever anyone says:
 

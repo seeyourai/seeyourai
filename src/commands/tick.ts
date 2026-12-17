@@ -34,6 +34,7 @@ import { mailOwnershipCheck } from './mail-ownership-check.ts'
 import { idleClear, noteActive } from './idle-clear.ts'
 import { authHealthCheck } from './auth-health-check.ts'
 import { typedMailNotice } from './typed-mail-notice.ts'
+import { reviewIfDue } from './exposure-review.ts'
 import { idleSleep, newsSince, unstickSleeping } from './idle-sleep.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { existsSync } from 'node:fs'
@@ -707,6 +708,8 @@ export async function tickAll(
   } catch {
     await log('plan meter sample failed')
   }
+  // The Maintainer's exposure review: once a week, and when the biggest exposures change (never throws).
+  if (release) await reviewIfDue(seeyouraiHome, clock()).catch(() => null)
   if (failed.length) throw new Error(failed.join('; '))
 }
 
