@@ -160,6 +160,19 @@ export const scenes: Scene[] = [
       await page.waitForFunction(`document.querySelector('[data-testid="clone-terminal-pane"]')?.textContent.includes('Roma')`)
     },
   })),
+  ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-terminal-worker-${kind}`, `The Terminal tab of a clone running on another computer, demo-linux (${kind}): a read-only activity view (what the clone reported, not a raw terminal) with a few tool and text lines, and a note that it refreshes`, 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-9c04be71', size: [...size],
+    ready: `!!document.querySelector('[data-testid="clone-tab-terminal"]')`,
+    answer: {
+      '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES,
+      '**/api/instances/i-9c04be71/terminal': { id: 'i-9c04be71', kind: 'activity', state: 'working', text: ['Activity of this clone on demo-linux (what it reported, not a raw terminal). Times are local.', 'Working now: a message you send is read at its next step.', '', '14:31:02 tool: Read seed-order.csv', '14:31:09 says: The order has two packets of Roma and one of cherry.', '14:31:20 tool: Read garden-calendar.md', '14:31:41 says: Roma goes in on 14 March; cherry a week later.'].join('\n') },
+      '**/api/chat/helperbot/threads/i-9c04be71*': { messages: [{ id: 'c1', direction: 'out', ts: '2026-12-02T14:30:00Z', text: 'Hi, I am a clone of helperbot, checking the seed order against the garden calendar.' }] },
+    },
+    act: async page => {
+      await page.getByTestId('clone-tab-terminal').click()
+      await page.waitForFunction(`document.querySelector('[data-testid="clone-terminal-pane"]')?.textContent.includes('Roma')`)
+    },
+  })),
   ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-continue-${kind}`, `An ended clone's chat (${kind}): its saved messages, the line "This clone has ended", and a Continue button that says it starts a new clone`, 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-7d21e0aa', size: [...size],
     ready: `!!document.querySelector('[data-testid="clone-continue"]') && document.body.innerText.includes('200-litre')`,

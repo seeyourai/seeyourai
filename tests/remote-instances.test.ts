@@ -19,6 +19,7 @@ import { jobArgs } from '../src/lib/jobs/job-command.ts'
 import { saveInboxFiles } from '../src/lib/jobs/inbox-files.ts'
 import { createInstanceService, type InstanceTmux } from '../src/commands/instances.ts'
 import { readThread } from '../src/commands/chat.ts'
+import { instanceRoutes } from '../src/commands/instance-routes.ts'
 import type { JobMail } from '../src/commands/job-mail.ts'
 
 const dirs: string[] = []
@@ -524,6 +525,53 @@ describe('events reach the instance in full, with the job card rules', () => {
     expect(board).toContain('step one done')
     expect(board).not.toContain('sk-ant-api03')
     expect(board).toContain('looked like it held a secret')
+  })
+
+  test('a clone on a worker has a read-only activity view and a Wake that says what is true', async () => {
+    const p = await primary()
+    const r = await p.svc.start({ agent: 'helperbot', task: 'sort notes', on: 'worker-box' } as never)
+    if (!r.ok) throw new Error(r.error)
+    const id = r.instance.id
+    const empty = await p.svc.pane(id)
+    expect(empty).toMatchObject({ ok: true, kind: 'activity', state: 'unknown' })
+    const c = (await p.jobs.claimNext('worker-box', 0, 1, NEW))!
+    await p.jobs.report(c.job.id, 'worker-box', c.jobKey, 1, [
+      { type: 'tool', text: 'Bash ls' },
+      { type: 'text', text: 'I sorted three notes.' },
+      { type: 'progress', text: 'my key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' },
+    ])
+    await p.svc.tick()
+    const view = await p.svc.pane(id)
+    if (!view.ok) throw new Error(view.error)
+    expect(view).toMatchObject({ kind: 'activity', state: 'working' })
+    expect(view.text).toContain('tool: Bash ls')
+    expect(view.text).toContain('says: I sorted three notes.')
+    expect(view.text).not.toContain('sk-ant-api03')
+    // Wake needs no pane: it answers true, never errors, and says whether a turn runs.
+    expect(await p.svc.wake(id)).toMatchObject({ ok: true, delivered: true, detail: expect.stringContaining('running it now') })
+    p.advance(5 * 60_000)
+    expect(await p.svc.wake(id)).toMatchObject({ ok: true, delivered: true, detail: expect.stringContaining('idle') })
+    expect((await p.svc.pane(id) as { state?: string }).state).toBe('idle')
+  })
+
+  test('the activity view is the owner\'s alone; Wake is the owner\'s or its own agent\'s', async () => {
+    const p = await primary()
+    const r = await p.svc.start({ agent: 'helperbot', task: 'sort notes', on: 'worker-box' } as never)
+    if (!r.ok) throw new Error(r.error)
+    const id = r.instance.id
+    const call = (path: string, method: string, ctx: object) => instanceRoutes(new Request(`http://x/api/instances/${id}/${path}`, { method, headers: { 'content-type': 'application/json' }, body: method === 'POST' ? '{}' : undefined }), new URL(`http://x/api/instances/${id}/${path}`), ctx as never, { instances: p.svc, log: () => {} })
+    const owner = { access: 'full', via: 'session', signIn: true }
+    const stranger = { access: 'full', via: 'perimeter' }
+    const seen = await call('terminal', 'GET', owner)
+    expect(seen?.status).toBe(200)
+    expect(await seen!.json()).toMatchObject({ id, kind: 'activity', state: 'unknown' })
+    expect((await call('terminal', 'GET', stranger))?.status).toBe(403)
+    expect((await call('terminal', 'GET', { access: 'full', via: 'loopback', signIn: true }))?.status).toBe(403)
+    expect((await call('terminal', 'POST', owner))?.status).toBe(405)
+    const woke = await call('wake', 'POST', owner)
+    expect(woke?.status).toBe(200)
+    expect(await woke!.json()).toMatchObject({ ok: true, delivered: true })
+    expect((await call('wake', 'POST', stranger))?.status).toBe(403)
   })
 
   test('progress events of a remote clone show in its thread too, secrets filtered', async () => {

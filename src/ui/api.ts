@@ -1347,7 +1347,7 @@ export const api = {
   /** The owner's Start a clone: on a worker (`on`), or on this computer (with an optional tier). */
   startInstance: (body: { agent: string; task: string; title?: string; on?: string; tier?: string; tool?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ ok: true; instance: InstanceBrief }>('/api/instances', body),
   /** A running local clone's pane as text, read only (the owner's). */
-  cloneTerminal: (id: string) => getJSON<{ id: string; text: string }>(`/api/instances/${encodeURIComponent(id)}/terminal`),
+  cloneTerminal: (id: string) => getJSON<{ id: string; text: string; kind?: 'activity'; state?: 'working' | 'idle' | 'unknown' }>(`/api/instances/${encodeURIComponent(id)}/terminal`),
   /** The owner's Stop button on a working clone: Esc in its pane. `ok: false` carries why (`not working`, `not supported`, …). */
   interruptInstance: (id: string) => postJSON<{ ok: boolean; state: string; detail?: string }>(`/api/instances/${encodeURIComponent(id)}/interrupt`, {}),
   /** The owner's Wake on a clone that hasn't seen a message: deliver what is held now (never into a busy pane). */

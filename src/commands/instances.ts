@@ -69,6 +69,7 @@ import { NOTE_EVERY_MS } from '../lib/jobs/job-card.ts'
 import { interruptAgent, type InterruptResult } from '../lib/bot/interrupt.ts'
 import { paneTypable } from '../lib/bot/pane-free.ts'
 import { inputBox } from '../lib/bot/prompt-detect.ts'
+import { appendFeed, feedState, feedView, remoteWakeWords, type FeedLine } from '../lib/jobs/clone-feed.ts'
 import { paneActivity, readEventsTail, remoteActivity, type CloneActivity, type EventsTail } from '../lib/jobs/clone-activity.ts'
 import { cloneTurn, limitState } from '../lib/jobs/clone-limit.ts'
 import { limitThreadLine, type CloneLimit } from '../lib/jobs/clone-limit-words.ts'
@@ -204,7 +205,7 @@ export interface InstanceService {
    */
   wake(id: string): Promise<{ ok: true; delivered: boolean; detail?: string } | { ok: false; status: number; error: string }>
   /** A running clone's pane, read only (the dashboard's Terminal tab). Refuses an unknown, ended or remote clone, or one whose session is gone. */
-  pane(id: string): Promise<{ ok: true; text: string; session: string } | { ok: false; status: number; error: string }>
+  pane(id: string): Promise<{ ok: true; text: string; session: string; /** A clone on a worker has no pane: the text is the feed of what it reported. */ kind?: 'activity'; state?: 'working' | 'idle' | 'unknown' } | { ok: false; status: number; error: string }>
   /** A running clone's liveness for the owner's dashboard: working, waiting for an answer, last activity. Cached ~3 s per clone; never reads an ended clone. Fields it cannot know are absent. */
   activity(i: Instance): Promise<CloneActivity>
   /** Stop a running local clone's current turn right now (Escape), only while it is working. `ok: false` carries the state (`not working`, `not supported`, `not running`, …); `status` 404 = no such clone. */
@@ -925,6 +926,13 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       if (!got || !got.events.length) break
       const take = got.events.slice(0, 50)
       const notes: string[] = []
+      {
+        const at = now()
+        const prev = feeds.get(inst.id)
+        const add = take.flatMap(ev => (ev.type === 'text' || ev.type === 'tool' || ev.type === 'progress' || ev.type === 'note' || ev.type === 'error') ? [{ at, kind: ev.type, text: ev.text }] : [])
+        feeds.set(inst.id, { lines: appendFeed(prev?.lines ?? [], add, t => secretKinds(t).length > 0), lastAt: take.length ? at : prev?.lastAt })
+        if (feeds.size > 200) for (const k of feeds.keys()) { if (feeds.size <= 200) break; if (k !== inst.id) feeds.delete(k) }
+      }
       for (const ev of take) {
         // Older workers still send the startup version as a text event.
         if (ev.type === 'text' && !isCloneDiagnostic(ev.text)) await say1(inst, secretKinds(ev.text).length ? 'A reply that looked like it held a secret was not shown.' : capThreadText(ev.text))
@@ -975,6 +983,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     }
   }
 
+  /** What each clone on a worker last reported (in memory, capped): its read-only "terminal". `lastAt` is when an event last arrived. */
+  const feeds = new Map<string, { lines: FeedLine[]; lastAt?: number | undefined }>()
   /** Ended instances whose pane has been looked at once in this run: not asked about again. */
   const reaped = new Set<string>()
   /** Ended clone jobs whose run files are gone (the job record stays in the job store). */
@@ -1350,7 +1360,11 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       const i = await read(id)
       if (!i) return { ok: false, status: 404, error: 'no such clone' }
       if (i.state !== 'running') return { ok: false, status: 409, error: 'this clone has ended; its terminal is gone' }
-      if (i.remote) return { ok: false, status: 409, error: `This clone runs on ${i.remote.worker}; its terminal isn't viewable from here yet.` }
+      if (i.remote) {
+        const feed = feeds.get(i.id) ?? { lines: [] }
+        const state = feedState(feed.lines, feed.lastAt, now())
+        return { ok: true, text: feedView(feed.lines, i.remote.worker, state), session: '', kind: 'activity', state }
+      }
       if (!tmux.pane || !(await tmux.has(i.session))) return { ok: false, status: 409, error: 'this clone has no terminal running' }
       const text = await tmux.pane(i.session)
       if (text === null) return { ok: false, status: 502, error: 'its terminal could not be read' }
@@ -1376,7 +1390,11 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       const i = await read(id)
       if (!i) return { ok: false, status: 404, error: 'no such clone' }
       if (i.state !== 'running') return { ok: false, status: 409, error: 'this clone has ended' }
-      if (i.remote) return { ok: false, status: 409, error: `This clone runs on ${i.remote.worker}; it reads your message at its next turn and cannot be woken from here.` }
+      if (i.remote) {
+        // A clone on a worker is a headless process: no pane, no held text. What is sent reaches it at once, so there is nothing to wake.
+        const feed = feeds.get(i.id) ?? { lines: [] }
+        return { ok: true, delivered: true, detail: remoteWakeWords(feedState(feed.lines, feed.lastAt, now()), i.remote.worker) }
+      }
       if (!(await tmux.has(i.session))) return { ok: false, status: 409, error: 'this clone has no terminal running' }
       await flushHeld(i)
       if (!(await readHeld(i.id)).length) { activityCache.delete(i.id); return { ok: true, delivered: true } }
