@@ -4,6 +4,7 @@
 // watchdog.ts.
 
 import { hookTelegramToken } from '../lib/harness/hook-telegram.ts'
+import { existsSync } from 'node:fs'
 import { appendFile, lstat, mkdir, readFile, readdir, readlink, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
@@ -17,7 +18,9 @@ import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../lib/bot/
 import { CONTAINER_READ_DENY } from '../lib/bot/app-guard.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { RESUME_REMINDER } from '../lib/bot/bot-templates.ts'
-import { aboutYouRuleText, learningRuleText, RULE_MARKER, safetyRuleText } from '../lib/bot/managed-rules.ts'
+import { aboutYouRuleText, actThenTellRuleText, learningRuleText, RULE_MARKER, safetyRuleText } from '../lib/bot/managed-rules.ts'
+import { instructionsFileIn } from '../lib/bot/instructions-file.ts'
+import { SOUL_FILE, withSoulImport } from '../lib/bot/soul.ts'
 import { AGENT_SESSION_ENV } from '../lib/bot/agent-session.ts'
 
 async function ensureGitignoreLine(path: string, line: string): Promise<void> {
@@ -196,6 +199,7 @@ export async function provisionTelegramInstructions(ctx: BotContext): Promise<vo
 const ABOUT_YOU_RULE = 'rules/seeyourai-about-you.md'
 const SAFETY_RULE = 'rules/seeyourai-safety.md'
 const LEARNING_RULE = 'rules/seeyourai-learning.md'
+const ACT_THEN_TELL_RULE = 'rules/seeyourai-act-then-tell.md'
 /** Write, update or remove one managed project rule. A file of that name that is not ours is never touched. */
 async function provisionManagedRule(ctx: BotContext, rulePath: string, text: string | null): Promise<void> {
   const claudeDir = join(ctx.botDir, '.claude')
@@ -221,6 +225,26 @@ export const provisionSafetyRule = (ctx: BotContext): Promise<void> => provision
 
 /** The rule that tells an agent to propose what its owner teaches it with `seeyourai learn`. */
 export const provisionLearningRule = (ctx: BotContext): Promise<void> => provisionManagedRule(ctx, LEARNING_RULE, learningRuleText(ctx))
+
+/** The rule that tells an agent to act on what is decided, tell its owner after, and ask only at one-way doors. */
+export const provisionActThenTellRule = (ctx: BotContext): Promise<void> => provisionManagedRule(ctx, ACT_THEN_TELL_RULE, actThenTellRuleText(ctx))
+
+/**
+ * Add `@SOUL.md` to the agent's instructions, only when it has a SOUL.md and the instructions do not name it yet.
+ * Never creates or changes SOUL.md. An agent without one is left alone.
+ */
+export async function provisionSoulImport(ctx: BotContext): Promise<void> {
+  if (ctx.restricted || ctx.provider) return
+  if (!existsSync(join(ctx.botDir, SOUL_FILE))) return
+  const name = instructionsFileIn(ctx.botDir)
+  if (!name) return
+  const file = join(ctx.botDir, name)
+  const st = await lstat(file)
+  if (!st.isFile()) return
+  const text = await readFile(file, 'utf8')
+  const next = withSoulImport(text)
+  if (next !== text) await writeFileAtomic(file, next)
+}
 
 /**
  * Put the owner's profile (the brain's about-you.md) into this agent's instructions at every

@@ -204,6 +204,24 @@ SEEYOURAI_VERSION=<tag>             # …and pin it to a git tag
 ```
 The CLI just dispatches: it delegates the run to whichever harness the agent selected, so version skew between the installed CLI and an agent's harness is fine. To make one agent self-contained, add seeyourai to its repo as a git submodule at `.harness/` and set `SEEYOURAI_DIR=<agent>/.harness`; update it by bumping the submodule and committing. Most agents don't need this.
 
+## Proactive agents: heartbeat, SOUL.md and act-then-tell
+
+Three things make an agent move on its own instead of waiting to be told.
+
+**Heartbeat.** Every agent gets a schedule named `heartbeat` (`schedules/heartbeat.md`, written by seeyourai). On each beat the agent looks at your recent messages, its board and its running work, finishes what is finished, picks the most valuable next thing toward its goals and does it, and messages you only when something real happened. In your quiet hours it sends nothing but still works. How often is the agent's `HEARTBEAT` setting, in its Settings page ("Heartbeat") or with `seeyourai agent config helperbot set HEARTBEAT=1h`:
+
+| Value | Runs |
+|---|---|
+| `off` | never (a heartbeat file we wrote is removed) |
+| `1h`, `2h`, `4h`, `6h` | at that interval, at a fixed minute per agent |
+| `auto` (default) | from how many messages you sent the agent in the last 7 days: 20 or more is hourly, 3 or more every 4 hours, otherwise every 6 hours. Recomputed once a day; the file is rewritten only when that changes the cadence. Settings shows what Auto picked and why. |
+
+Any other value is refused. The file starts with a "Managed by seeyourai" line: delete that line to edit the heartbeat yourself, and seeyourai will never rewrite or remove it. Local-model and locked-down agents get none. The count is of web chat messages.
+
+**SOUL.md.** A new agent gets a `SOUL.md` in its folder (who it is, how it works, how it talks, what it cares about), and its instructions import it with `@SOUL.md`. Rewrite it freely. An agent made before this is never given one; if you add a `SOUL.md` to its folder, the import line is added to its instructions at the next start.
+
+**Act, then tell.** A managed rule, `.claude/rules/seeyourai-act-then-tell.md`, tells the agent to do what is decided or clearly wanted and say what it did and how to undo it. It asks first only at one-way doors: spending money, messaging someone new, deleting what cannot come back, publishing anything private, security trade-offs, and product decisions not yet made. Like the other managed rules it is rewritten at each start unless you replace it with your own file of that name.
+
 ## Plain Claude Code in an agent's folder
 
 You can always open an agent's folder in plain Claude Code; its channels stay with the agent. That session gets the agent's instructions, memory, skills and rules, but not its mail, chat or schedules, and the "back online" notice does not fire: those start only in the session the framework launches, which carries `SEEYOURAI_AGENT_SESSION=<agent>`. The Telegram channel is not covered by this.

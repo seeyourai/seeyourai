@@ -26,6 +26,7 @@ import { createInsightsCache, measureUsage, type InsightsCache } from '../lib/in
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { aboutRoutes } from './about-routes.ts'
 import { dataFolderRoutes } from './data-folder-routes.ts'
+import { heartbeatRoutes } from './heartbeat-routes.ts'
 import { contextRoutes } from './context-routes.ts'
 import { checksRoutes } from './checks-routes.ts'
 import { androidRoutes } from './android-routes.ts'
@@ -369,6 +370,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await avatarRoutes(req, url, ctx, { ...opts, remote })) ??
       (await aboutRoutes(req, url, ctx, opts)) ??
       (await dataFolderRoutes(req, url, ctx, opts)) ??
+      (await heartbeatRoutes(req, url, ctx, opts)) ??
       (await contextRoutes(req, url, ctx, opts)) ??
       (await checksRoutes(req, url, ctx, { ...opts, harnessDir })) ??
       (await botNameRoutes(req, url, ctx, opts)) ??

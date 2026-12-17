@@ -1,3 +1,4 @@
+import { withSoulImport } from '../src/lib/bot/soul.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -253,12 +254,15 @@ describe('templates', () => {
     const dir = newDir()
     await createBot(req({ template: 'assistant' }), deps())
     const md = readFileSync(join(dir, 'AGENTS.md'), 'utf8')
-    expect(md).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.', findTemplate('assistant') as never))
+    expect(md).toBe(withSoulImport(renderAgentsMd('scout', 'Keeps the notes tidy.', findTemplate('assistant') as never)))
     expect(md).toContain('## How you help as a personal assistant')
     expect(md).toContain('Never send anything for them without a yes')
     expect(md).toContain('suggest making a specialist agent')
     expect(findTemplate('assistant')).toMatchObject({ summary: 'A personal assistant: trips, places nearby, writing, a morning brief, to-dos. The default; branch out later.', files: {} })
     expect(existsSync(join(dir, 'memory'))).toBe(false)
+    // Its personality file: new agents only, imported by the instructions.
+    expect(readFileSync(join(dir, 'SOUL.md'), 'utf8')).toContain('I am scout')
+    expect(md).toContain('\n@SOUL.md\n')
   })
 
   test('each template renders with the scope rule', () => {
@@ -329,7 +333,7 @@ describe('create', () => {
     expect(envOf().BOT_DIR).toBe(dir)
     expect(envOf().BOT_CMD).toBe('claude --permission-mode auto --no-chrome --dangerously-load-development-channels server:mail server:web')
     expect(statSync(r.envPath).mode & 0o777).toBe(0o600)
-    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(renderAgentsMd('scout', 'Keeps the notes tidy.', findTemplate('assistant') as never))
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(withSoulImport(renderAgentsMd('scout', 'Keeps the notes tidy.', findTemplate('assistant') as never)))
     expect(existsSync(join(dir, 'CLAUDE.md'))).toBe(false)
     expect(Object.keys(JSON.parse(readFileSync(join(dir, '.mcp.json'), 'utf8')).mcpServers).sort()).toEqual(['mail', 'web'])
   })

@@ -2,6 +2,7 @@
 // one implementation behind `seeyourai bot new` and the dashboard's New bot page.
 // Starting it and waiting for it are commands/bot-lifecycle.ts and bot-ready.ts.
 
+import { SOUL_FILE, soulTemplate, withSoulImport } from '../lib/bot/soul.ts'
 import { ensureAgentDataDir } from '../lib/bot/data-dir.ts'
 import { checkDisplayName } from '../lib/bot/display-name.ts'
 import { renameBot } from './bot-rename.ts'
@@ -544,8 +545,9 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const template = maintainer ? maintainerTemplate(d.seeyouraiHome, d.home ?? homedir()) : findTemplate(r.template) as BotTemplate
   const brainTop = d.cwd ? brainRepoAt(d.cwd) : null
   const sharedImport = brainTop ? sharedMemoryImport(dir, brainTop) : null
-  const agentsMd = plan.instructionsFile ? undefined : renderAgentsMd(name, purpose, template, { known: !!(await readAboutYou(d.seeyouraiHome).catch(() => '')) }, sharedImport)
-  const files = plan.instructionsFile ? undefined : template.files
+  const agentsMd = plan.instructionsFile ? undefined : withSoulImport(renderAgentsMd(name, purpose, template, { known: !!(await readAboutYou(d.seeyouraiHome).catch(() => '')) }, sharedImport))
+  // A new agent gets its personality file; a folder that already has instructions keeps what it has.
+  const files = plan.instructionsFile ? undefined : { ...template.files, [SOUL_FILE]: soulTemplate(name) }
   const botsDir = botsDirOf(d.seeyouraiHome)
   const envPath = botEnvPath(botsDir, name)
 
