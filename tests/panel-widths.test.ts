@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { ComponentType, ReactNode } from 'react'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
-import { LIST_WIDTH, RIGHT_NOW_WIDTH, clampWidth, rightNowMax, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../src/ui/panel-widths.ts'
+import { LIST_WIDTH, RIGHT_NOW_WIDTH, clampWidth, rightNowMax, foldCrossing, shouldFoldList, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../src/ui/panel-widths.ts'
 
 describe('panel widths', () => {
   test('nothing saved, or text that is not a number: the default', () => {
@@ -36,6 +36,22 @@ describe('panel widths', () => {
   })
 })
 
+describe('a wide pane folds the left list', () => {
+  test('past 60% of the window, and not at exactly 60%', () => {
+    expect(shouldFoldList(700, 1200)).toBe(false)
+    expect(shouldFoldList(720, 1200)).toBe(false)
+    expect(shouldFoldList(721, 1200)).toBe(true)
+    expect(shouldFoldList(500, 0)).toBe(false)
+  })
+  test('folds once per crossing; shrinking never unfolds; a re-cross folds again', () => {
+    let over = false
+    const run = (px: number) => { const r = foldCrossing(over, px, 1000); over = r.over; return r.fold }
+    expect([400, 550, 650, 700, 800].map(run)).toEqual([false, false, true, false, false])
+    expect(run(500)).toBe(false) // shrinks: nothing to do
+    expect(run(650)).toBe(true) // crosses again
+  })
+})
+
 describe('the desktop layout draws its handles', async () => {
   const { createElement } = await import('react')
   const { renderToStaticMarkup } = await import('react-dom/server')
@@ -63,10 +79,10 @@ describe('the desktop layout draws its handles', async () => {
 })
 
 describe('Right now can be dragged wide', () => {
-  test('the chat keeps 320px, or a quarter of the row when that is more', () => {
+  test('the chat keeps 320px, or a fifth of the row when that is more (the pane may take 80%)', () => {
     expect(rightNowMax(1000)).toBe(680)
-    expect(rightNowMax(1400)).toBe(1400 - 350)
-    expect(rightNowMax(2000)).toBe(1500)
+    expect(rightNowMax(1400)).toBe(1400 - 320)
+    expect(rightNowMax(2000)).toBe(1600)
   })
   test('a tiny row never goes under the pane minimum', () => {
     expect(rightNowMax(400)).toBe(RIGHT_NOW_WIDTH.min)
