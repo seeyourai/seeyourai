@@ -166,6 +166,34 @@ export function pendingHostMove(home: string, brain: string = brainRoot(home)): 
   return pendingHost(home, brain)?.name ?? null
 }
 
+/**
+ * A stopped move, in plain words, or null when none is. Read only (no lock, no changes), so `seeyourai migrate` can
+ * name what the watchdog's log alone said: what is at the old path, where the note points, what the owner can do.
+ */
+export function hostMoveConflict(home: string, brain: string = brainRoot(home)): string | null {
+  const p = pendingHost(home, brain)
+  if (!p) return null
+  const oldP = join(agentsDirOf(p.brain), p.id)
+  const at = `agents/${p.id}`
+  let st
+  try { st = lstatSync(oldP) } catch { return null }
+  const noted = (() => { try { return readFileSync(join(home, HOST_MOVE_NOTE), 'utf8').trim() } catch { return '' } })()
+  const point = noted && pathTaken(noted) ? `; ${HOST_MOVE_NOTE} in the seeyourai home says the Host's folder is ${basename(noted)}` : ''
+  if (st.isSymbolicLink()) {
+    const target = realSync(oldP)
+    const realTop = realSync(p.top) ?? p.top
+    let ok = false
+    try { ok = !!target && dirname(target) === realTop && basename(target).startsWith(HOST_FOLDER_PREFIX) && lstatSync(target).isDirectory() } catch { /* not ok */ }
+    return ok ? null : `${p.name}: its move is stopped: ${at} is a link that does not lead to a host- folder in the brain${point}. Nothing was changed. Point the link at the Host's real folder (or remove it), then run seeyourai migrate`
+  }
+  if (!st.isDirectory()) return `${p.name}: its move is stopped: ${at} is a file, not a folder${point}. Nothing was changed. Move it away, then run seeyourai migrate`
+  if (noted && pathTaken(noted)) return `${p.name}: its move is stopped: ${at} is a folder, but an earlier move put the Host's folder at ${basename(noted)} (${HOST_MOVE_NOTE} in the seeyourai home). Nothing was changed. See which of the two holds its memory, keep that one at ${at} (or as the host- folder), then remove the ${HOST_MOVE_NOTE} file and run seeyourai migrate`
+  return null
+}
+
+/** How long a Host's launch waits for the brain repo's lock before skipping its move (migrate waits the default 60 s). */
+export const LAUNCH_LOCK_WAIT_SEC = 3
+
 export interface HostMoveOpts {
   /** Where `hostname` is read; default the OS's. */
   hostName?: () => string
@@ -363,7 +391,8 @@ export async function moveHostAtLaunch(home: string, envPath: string | undefined
     if (!envPath) return false
     const p = pendingHost(home, o.brain ?? brainRoot(home))
     if (!p || resolve(p.envPath) !== resolve(envPath)) return false // not the Host, or nothing to move
-    const r = await moveHost(home, p, o)
+    // A short wait: a stale lock must not delay every start by a minute; the move is tried at the next start.
+    const r = await moveHost(home, p, { lockWaitSec: LAUNCH_LOCK_WAIT_SEC, ...o })
     await log(`host folder: ${r.line}`)
     return r.status === 'moved' || r.status === 'repaired'
   } catch (e) {

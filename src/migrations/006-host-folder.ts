@@ -1,4 +1,4 @@
-import { moveHostFolder, pendingHostMove } from '../lib/bot/host-folder.ts'
+import { hostMoveConflict, moveHostFolder, pendingHostMove } from '../lib/bot/host-folder.ts'
 import type { Migration } from '../lib/core/migrations.ts'
 
 /**
@@ -25,5 +25,7 @@ export const hostFolder: Migration = {
 /** What still waits to move, for `seeyourai migrate` to say each time. */
 export const hostWaitingToMove = (home: string): string[] => {
   const n = pendingHostMove(home)
+  const stopped = n ? hostMoveConflict(home) : null
+  if (stopped) return [stopped]
   return n ? [`the Host (${n}) still to move to its host- folder in your brain: it moves at its next start`] : []
 }
