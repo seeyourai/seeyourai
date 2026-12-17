@@ -28,7 +28,7 @@ import { useDesk } from '../canvas/useDesk.ts'
 import { useNow } from '../canvas/useRefresh.ts'
 import { hasAnything, openJobId, readCollapsed, readRunningOpen, rightNowOf, runningOf, shortAgo, whenText, writeCollapsed, writeRunningOpen, type RightNow, type RightNowCard, type RunningItem } from '../right-now.ts'
 import { Link } from './bot-parts.tsx'
-import { holdFocus, previewCard, setPaneBot, usePreview } from '../card-preview.ts'
+import { holdFocus, previewCard, setPaneBot, setPaneExpand, usePreview } from '../card-preview.ts'
 import { CardPreviewPane } from './CardPreview.tsx'
 import { JobDetail } from './JobDetail.tsx'
 import { Badge } from '@/components/ui/badge'
@@ -298,9 +298,12 @@ export function RightNowSplit({ bot, children, full = false, wide, collapsed: co
   // The canvas wins the right side; nothing is drawn in its place.
   const canvasBeside = !!canvas && visible && desk
   const panel = wideOn && !canvasBeside && !collapsed
-  // Card links in the chat and in the list open in this pane only while it is open: hidden, or with a phone-width screen, they go to the card's page.
-  const open = panel
-  useEffect(() => { setPaneBot(open ? bot : null); return () => setPaneBot(null) }, [open, bot])
+  // Card links in the chat and in the list open in this pane whenever it can be shown (a folded pane unfolds); with a phone-width screen or a canvas beside, they go to the card's page.
+  const available = wideOn && !canvasBeside
+  const toggleRef = useRef(toggle)
+  toggleRef.current = toggle
+  useEffect(() => { setPaneBot(available ? bot : null); return () => setPaneBot(null) }, [available, bot])
+  useEffect(() => { setPaneExpand(available && collapsed ? () => toggleRef.current() : null); return () => setPaneExpand(null) }, [available, collapsed])
   const previewId = usePreview(bot)
   const [width, setWidth] = useState(() => readWidth(deviceKV, RIGHT_NOW_WIDTH))
   const [total, setTotal] = useState(groupGuess)

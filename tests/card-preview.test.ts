@@ -9,7 +9,7 @@ import type { BoardTask } from '../src/lib/bot/board-model.ts'
 const ui = (f: string) => import(`../src/ui/${f}`)
 type Ev = { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; button: number; preventDefault: () => void }
 const cp = (await ui('card-preview.ts')) as {
-  setPaneBot(b: string | null): void; previewCard(e: Ev, bot: string | undefined, id: string): void; previewOf(bot: string): string | null; closePreview(): void
+  setPaneBot(b: string | null): void; setPaneExpand(f: (() => void) | null): void; previewCard(e: Ev, bot: string | undefined, id: string): void; previewOf(bot: string): string | null; closePreview(): void
 }
 const { CardPreview, noteWhen } = (await ui('components/CardPreview.tsx')) as {
   CardPreview: (p: { bot: string; id: string; board: unknown; now: number; onClose: () => void }) => ReactElement
@@ -72,5 +72,23 @@ describe('opening it from a link', () => {
     const other = click(); cp.previewCard(other, 'gardenbot', 'HELP-1'); expect(other.stopped).toBe(false)
     cp.closePreview(); expect(cp.previewOf('helperbot')).toBeNull()
     cp.setPaneBot(null)
+  })
+})
+
+describe('a folded pane', () => {
+  test('a plain click unfolds it and opens the card; a new-tab click leaves it folded', () => {
+    let unfolded = 0
+    cp.setPaneBot('helperbot'); cp.setPaneExpand(() => { unfolded++ })
+    const tab = click({ metaKey: true }); cp.previewCard(tab, 'helperbot', 'HELP-12')
+    expect(tab.stopped).toBe(false); expect(unfolded).toBe(0)
+    const e = click(); cp.previewCard(e, 'helperbot', 'HELP-12')
+    expect(e.stopped).toBe(true); expect(unfolded).toBe(1); expect(cp.previewOf('helperbot')).toBe('HELP-12')
+    cp.closePreview(); cp.setPaneExpand(null); cp.setPaneBot(null)
+  })
+  test('narrow (no pane): the link is left to navigate and nothing unfolds', () => {
+    let unfolded = 0
+    cp.setPaneBot(null); cp.setPaneExpand(() => { unfolded++ })
+    const e = click(); cp.previewCard(e, 'helperbot', 'HELP-12')
+    expect(e.stopped).toBe(false); expect(unfolded).toBe(0); cp.setPaneExpand(null)
   })
 })
