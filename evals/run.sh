@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run one suite of the eval slice with `claude plugin eval`. Usage:
-#   evals/run.sh --no-publish --suite <suite> [--model haiku|sonnet] [--runs N] [-- extra runner flags]
-# Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm), agent-package.
+#   evals/run.sh --no-publish --suite <suite> [--model haiku|sonnet] [--runs N] [--record] [--compare <sha|last>] [-- extra runner flags]
+# Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm), agent-package, start-load (no model: start-up size of fixture brains).
+# --record appends the run to the ledger outside the repo; --compare <sha|last> shows the change per case and fails on a drop of 1/3 or more (evals/README.md).
 #
 # The runner publishes its HTML report to claude.ai by default, and transcripts can show paths
 # and names, so this script refuses to run unless --no-publish is passed. It builds a throwaway
@@ -15,7 +16,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 
-no_publish=0 suite=triggers model="" runs="" skip_gate=0 extra=()
+no_publish=0 suite=triggers model="" runs="" skip_gate=0 extra=() sum_flags=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-publish) no_publish=1 ;;
@@ -24,6 +25,8 @@ while [ $# -gt 0 ]; do
     --model) model="$2"; shift ;;
     --runs) runs="$2"; shift ;;
     --skip-isolation-gate) skip_gate=1 ;;
+    --record) sum_flags+=(--record) ;;
+    --compare) sum_flags+=(--compare "$2"); shift ;;
     --) shift; extra+=("$@"); break ;;
     *) extra+=("$1") ;;
   esac
@@ -33,7 +36,12 @@ if [ "$no_publish" != 1 ]; then
   echo "refusing to run without --no-publish (the runner would publish transcripts to claude.ai)" >&2
   exit 2
 fi
-case "$suite" in triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package) ;; *) echo "unknown suite: $suite" >&2; exit 2 ;; esac
+case "$suite" in triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|start-load) ;; *) echo "unknown suite: $suite" >&2; exit 2 ;; esac
+
+# start-load runs no model and needs no plugin folder: it measures fixture brains with the framework's own code.
+if [ "$suite" = start-load ]; then
+  exec bun "$here/start-load/measure.ts" ${sum_flags[@]+"${sum_flags[@]}"}
+fi
 
 # EVALS_EXTRA_SKILLS: a folder with more skills to copy in (for a skill not merged yet).
 copy_skill() { # name
@@ -100,7 +108,12 @@ rc=${PIPESTATUS[0]}
 set -e
 # The runner keeps each run's folder (/private/tmp/e-XXXXXX, sealed). summarize removes them by exact path, read from the result
 # and from the runner's own "kept <path>" lines (so a run that stopped early leaves none behind either).
-bun "$here/summarize.ts" "$work/result-$suite.json" --cleanup --kept-log "$work/runner-$suite.log" | tee "$work/summary-$suite.txt" || true
+set +e
+bun "$here/summarize.ts" "$work/result-$suite.json" --cleanup --kept-log "$work/runner-$suite.log" --suite "$suite" --model "${model:-default}" ${sum_flags[@]+"${sum_flags[@]}"} | tee "$work/summary-$suite.txt"
+# A --compare that found a drop of 1/3 or more exits 1 from summarize; without --compare its exit is not the run's verdict.
+sum_rc=${PIPESTATUS[0]}
+set -e
+if [ "$sum_rc" != 0 ] && [ ${#sum_flags[@]} -gt 0 ]; then echo "summary: a case dropped by 1/3 or more against the ledger" >&2; rc=5; fi
 # After the run: a case file the runner dropped, or one that is missing from its result, fails the run.
 if grep -q "Couldn't load" "$work/runner-$suite.log"; then echo "runner could not load a case file: failing the run" >&2; rc=4; fi
 case " ${extra[*]-} " in
