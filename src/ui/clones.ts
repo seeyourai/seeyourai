@@ -15,7 +15,7 @@ export function groupClones<C extends { agent: string }>(clones: readonly C[]): 
   return out
 }
 
-/** The row's name: 'tidybot · clone i-063d' (the id shortened to its first four hex digits after `i-`). */
+/** The row's name: 'helperbot · clone i-063d' (the id shortened to its first four hex digits after `i-`). */
 export const cloneName = (c: Pick<CloneFacts, 'id' | 'agent'>): string => `${c.agent} · clone ${shortId(c.id)}`
 
 /** i-063dabcd -> i-063d: enough to tell clones of one agent apart. */
