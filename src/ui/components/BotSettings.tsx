@@ -24,6 +24,7 @@ import { ProviderPanel } from './ProviderPanel.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
 import { SdkPanel } from './SdkPanel.tsx'
 import { SleepPanel } from './SleepPanel.tsx'
+import { HeartbeatPanel } from './HeartbeatPanel.tsx'
 import { IdleClearPanel } from './IdleClearPanel.tsx'
 import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { Link } from './bot-parts.tsx'
@@ -658,6 +659,7 @@ export function BotConfigPanel({ bot, sdk, userHome }: { bot: string; sdk?: bool
             onSaved={() => void load(reveal)} />
           <SleepPanel bot={bot} minutes={entries.find(e => e.key === 'SLEEP_AFTER_MINUTES')?.value ?? ''} botCmd={entries.find(e => e.key === 'BOT_CMD')?.value ?? ''}
             onSaved={() => void load(reveal)} />
+          <HeartbeatPanel bot={bot} value={entries.find(e => e.key === 'HEARTBEAT')?.value ?? ''} onSaved={() => void load(reveal)} />
           {shownGroups(entries).map(g => {
             const cmd = g.items.filter(e => e.key === 'BOT_CMD' && !e.masked)
             const telegram = g.title === TELEGRAM_GROUP

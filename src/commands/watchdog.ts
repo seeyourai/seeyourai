@@ -57,7 +57,8 @@ import { notify, launchFastExitsPath } from './notify.ts'
 import { descendantPids, pidAlive, readProcTable, sleep, type ProcRow } from '../lib/system/proc.ts'
 import { watchdogSyncRepo } from './sync.ts'
 import { removeRulesBlocks } from '../lib/harness/assemble-instructions.ts'
-import { provisionAboutYou, provisionAgentFolder, provisionLearningRule, provisionSafetyRule, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
+import { provisionHeartbeat } from './heartbeat.ts'
+import { provisionAboutYou, provisionActThenTellRule, provisionAgentFolder, provisionLearningRule, provisionSoulImport, provisionSafetyRule, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
 import { checkLaunchDelivery, planLaunchDelivery, undeliveredSnapshot, type DeliveryDeps } from './delivery.ts'
 import { runAgyOnce } from './agy-watchdog.ts'
 import { runCodexOnce } from './codex-watchdog.ts'
@@ -197,6 +198,15 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   )
   await provisionLearningRule(ctx).catch(err =>
     log(`Could not update the learning rule in the instructions. ${err instanceof Error ? err.message : String(err)}`),
+  )
+  await provisionHeartbeat(ctx).catch(err =>
+    log(`Could not update the heartbeat schedule. ${err instanceof Error ? err.message : String(err)}`),
+  )
+  await provisionSoulImport(ctx).catch(err =>
+    log(`Could not add SOUL.md to the instructions. ${err instanceof Error ? err.message : String(err)}`),
+  )
+  await provisionActThenTellRule(ctx).catch(err =>
+    log(`Could not update the act-then-tell rule in the instructions. ${err instanceof Error ? err.message : String(err)}`),
   )
   await provisionAboutYou(ctx, log).catch(err =>
     log(`Could not update the owner profile in the instructions. ${err instanceof Error ? err.message : String(err)}`),

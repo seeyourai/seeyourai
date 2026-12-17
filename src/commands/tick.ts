@@ -49,6 +49,7 @@ import { readProcTable, type ProcRow } from '../lib/system/proc.ts'
 import { capturePane } from '../lib/system/tmux.ts'
 import { topLevel } from '../lib/system/git.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
+import { provisionHeartbeat } from './heartbeat.ts'
 import { DREAMING_NAME, DREAMING_PROMPT, dreamReadOn } from '../lib/bot/built-in-dreaming.ts'
 import { dreamingCheck, dreamingPlan, noteDreamingPass, noteDreamingSince } from './built-in-dreaming.ts'
 import { nextDreamState } from '../lib/bot/dream-log.ts'
@@ -122,6 +123,13 @@ export async function tickOne(
   // Disabled (lib/bot/disabled.ts): no schedule fires and nothing wakes it. Its folder is still saved above, so what it
   // wrote last (and the owner's edits to its board) are not lost when it is paused or moved.
   if (isDisabled(ctx.raw)) return
+
+  // The heartbeat schedule (commands/heartbeat.ts): the file follows the agent's HEARTBEAT setting; `auto` is looked at once a day.
+  try {
+    await provisionHeartbeat(ctx, now)
+  } catch (e) {
+    await log(`heartbeat failed: ${e instanceof Error ? e.message : String(e)}`)
+  }
 
   // Sleeping agents (idle-sleep.ts): a stop the watchdog never made is undone, and while the agent
   // is not awake nothing below types into its pane: what waits for it asks it to wake instead.

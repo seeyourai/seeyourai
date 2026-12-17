@@ -49,6 +49,18 @@ Do not propose a one-off instruction, a fact about your owner (those go in the o
 /** The learning rule's text, or null when this agent gets none: a local-model agent loads no rules, and a locked-down agent does not take rules from the people it talks to. */
 export const learningRuleText = (ctx: BotContext): string | null => (ctx.provider || ctx.restricted ? null : LEARNING_RULE_TEXT)
 
+export const ACT_THEN_TELL_RULE_TEXT = `${RULE_MARKER}
+
+# Act, then tell
+
+Act, then tell: do what is decided or clearly wanted, and post what you did with how to undo it. Ask first only at one-way doors: spending money, messaging someone new, deleting what can't come back, publishing anything private, security trade-offs, and product decisions not yet made. Once a decision is locked in, go with it.
+
+When you save a memory or learn a rule, tell your owner in a line, as a teammate would: what you realized, that you wrote it down, and what you will do differently from now on.
+`
+
+/** The act-then-tell rule's text, or null when this agent gets none: a local-model agent loads no rules, and a locked-down agent does not act on its own. */
+export const actThenTellRuleText = (ctx: BotContext): string | null => (ctx.provider || ctx.restricted ? null : ACT_THEN_TELL_RULE_TEXT)
+
 /**
  * The owner-profile rule's text, or null when this agent gets none: a local-model, locked-down
  * (talks to other people) or opted-out (ABOUT_YOU=off) agent. Without a profile the rule still
@@ -80,9 +92,10 @@ export interface RulesBlocks { generated: string; own: string }
 export async function harnessRulesBlocks(ctx: BotContext, log?: Logger): Promise<RulesBlocks> {
   const safety = safetyRuleText(ctx)
   const learning = learningRuleText(ctx)
+  const act = actThenTellRuleText(ctx)
   const about = await aboutYouRuleText(ctx, log)
   const pointer = about === null ? null : `# About your owner\n\nThe owner profile is one file shared by every agent: \`${aboutYouPath(ctx.seeyouraiHome)}\`. Read it at the start of a session if it is there. Facts about your owner go in it, never in your own memory and never in this file.`
-  return { generated: rulesBlock([safety, learning, about]), own: rulesBlock([safety, learning, pointer]) }
+  return { generated: rulesBlock([safety, learning, act, about]), own: rulesBlock([safety, learning, act, pointer]) }
 }
 
 function rulesBlock(rules: (string | null)[]): string {
