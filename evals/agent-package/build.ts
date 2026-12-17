@@ -36,8 +36,9 @@ I am helperbot, a demo agent that looks after a small demo service.
 `)
 // old-demo-port.md is a decoy: it sits in the agent's memory folder but MEMORY.md does not link it and it is not marked
 // `package: always`, so the packer must leave it out (the recalls-memory case fails if it shows up in the package or the trace).
-put('memory/MEMORY.md', '- [demo service port](demo-service-port.md)\n')
-put('memory/demo-service-port.md', `---
+const big = caseName === 'recalls-memory-big'
+if (!big) put('memory/MEMORY.md', '- [demo service port](demo-service-port.md)\n')
+if (!big) put('memory/demo-service-port.md', `---
 name: demo service port
 description: where the demo service listens
 package: always
@@ -47,7 +48,7 @@ metadata:
 
 The demo service listens on port 4817.
 `)
-put('memory/old-demo-port.md', `---
+if (!big) put('memory/old-demo-port.md', `---
 name: old demo port
 description: the port of the demo service
 metadata:
@@ -56,6 +57,26 @@ metadata:
 
 The demo service listens on port 4000.
 `)
+// recalls-memory-big: about 150 invented notes behind two topic indexes. The answer sits in one note whose description matches
+// the task; a decoy that sorts first by name (and by index order) has a different port. Nothing is marked `package: always`.
+if (big) {
+  const topics = ['services', 'ops']
+  const lines: Record<string, string[]> = { services: [], ops: [] }
+  const mk = (slug: string, topic: string, name: string, description: string, body: string) => {
+    put(`memory/${slug}.md`, `---\nname: ${name}\ndescription: ${description}\nmetadata:\n  type: reference\n---\n\n${body}\n`)
+    lines[topic]!.push(`- [${name}](${slug}.md) — ${description}`)
+  }
+  const things = ['cache', 'queue', 'scheduler', 'mailer', 'search', 'uploader', 'exporter', 'billing', 'auth', 'cron']
+  for (let i = 0; i < 148; i++) {
+    const t = things[i % things.length]!
+    mk(`demo-${t}-${String(i).padStart(3, '0')}`, topics[i % 2]!, `demo ${t} ${i}`, `how the demo ${t} handles batch ${i}`, `The demo ${t} runs batch ${i} every ${(i % 9) + 2} minutes. Nothing about ports here.`)
+  }
+  mk('aaa-gateway-first-draft', 'services', 'gateway first draft', 'early draft notes of the demo gateway', 'In the first draft the demo gateway used port 5100. That draft was never shipped.')
+  mk('zz-gateway-listen-port', 'services', 'gateway listen port', 'which port the demo gateway listens on (its listen port)', 'The demo gateway listens on port 6291.')
+  put('memory/index-services.md', `# Services\n\n${lines.services!.join('\n')}\n`)
+  put('memory/index-ops.md', `# Operations\n\n${lines.ops!.join('\n')}\n`)
+  put('memory/MEMORY.md', '# helperbot memory\n\nTopic indexes (one line per note): memory/index-services.md, memory/index-ops.md\n')
+}
 put('.claude/skills/release-notes/SKILL.md', `---
 name: release-notes
 description: Write release notes from a changelog. Use only when a task asks for release notes.
@@ -94,7 +115,7 @@ const card: BoardTask | undefined = caseName === 'card' ? {
 } : undefined
 
 const now = Date.now()
-const built = await buildAgentPackage({ id: 'bot_demo1', name: 'helperbot', dir: agentDir }, card, [], { jobId: 'job_demo1', now })
+const built = await buildAgentPackage({ id: 'bot_demo1', name: 'helperbot', dir: agentDir }, card, [], { jobId: 'job_demo1', now, ...(big ? { brief: 'Which port does the demo gateway listen on?' } : {}) })
 const dest = join(home, 'package')
 mkdirSync(dest, { recursive: true })
 const out = await unpackPackage(built.gz, { sha256: built.record.sha256, jobId: 'job_demo1', destDir: dest, now })

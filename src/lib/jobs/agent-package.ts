@@ -121,9 +121,14 @@ export interface BuiltPackage {
   mcpServers: string[]
   /** Memory notes on disk, reachable from MEMORY.md and its topic indexes, and carried by this package (absent with `--memory none` or no memory folder). */
   memoryReach?: MemoryReach
+  /** Paths the instructions named that the package does not carry (each rewritten to NOT_IN_PACKAGE). */
+  notCarried?: string[]
   /** The recent conversation carried: messages and threads (absent when none was gathered). */
   messages?: { count: number; threads: number }
 }
+
+/** What a pointer in the instructions is rewritten to when the package does not carry what it names. */
+export const NOT_IN_PACKAGE = '(not in this package: ask for it)'
 
 export interface MemoryReach { onDisk: number; reachable: number; carried: number }
 
@@ -620,7 +625,7 @@ function indexText(notes: readonly [string, Note][], sharedIndex: Buffer | null)
 
 /** The bytes the memory part will hold for these notes: the one measure the fit loop and the final check share. */
 function memoryBytesOf(notes: readonly [string, Note][], sharedIndex: Buffer | null): number {
-  const sorted = [...notes].sort(([a], [b]) => a.localeCompare(b))
+  const sorted = notes
   return sorted.reduce((a, [, n]) => a + Buffer.byteLength(n.text, 'utf8'), 0) + (sharedIndex?.length ?? 0) + Buffer.byteLength(indexText(sorted, sharedIndex), 'utf8')
 }
 
@@ -750,6 +755,38 @@ export async function buildAgentPackage(
     if (why) throw new PackageError(`memory note '${n}' cannot go in: ${why}`)
     picked.set(shared ? n : slug, note)
   }
+  // Pointers: a shared-tier note the instructions name (`../shared/memory/<slug>.md`) goes in as shared:<slug> (same limits and
+  // exclusions as any note) and the path is rewritten to where it now is; any other path the package does not carry is rewritten.
+  const dangling: string[] = []
+  let insText = ins.text
+  {
+    const sd = o.sharedMemoryDir && !noMemory ? await realpath(o.sharedMemoryDir).catch(() => null) : null
+    const seen = new Map<string, string>()
+    const resolveRef = async (full: string, slug: string): Promise<string> => {
+      const hit = seen.get(full)
+      if (hit !== undefined) return hit
+      let out = NOT_IN_PACKAGE
+      if (slug === 'MEMORY') { if (wantSharedIndex) out = 'memory/shared-MEMORY.md' }
+      else if (sd && SLUG_RE.test(slug) && !/^shared-/i.test(slug)) {
+        const key = `shared:${slug}`
+        if (picked.has(key)) out = `memory/shared-${slug}.md`
+        else {
+          const n = await readNote(sd, slug).catch(() => null)
+          if (n && !barred(slug, n.fm) && (n.big ?? 0) === 0 && picked.size < PACKAGE_LIMITS.memoryNotes && memoryBytesOf([...picked.entries(), [key, n]], null) <= PACKAGE_LIMITS.memoryBytes) { picked.set(key, n); out = `memory/shared-${slug}.md` }
+        }
+      }
+      if (out === NOT_IN_PACKAGE) dangling.push(full)
+      seen.set(full, out)
+      return out
+    }
+    const refs = [...insText.matchAll(/(?<![\w.~/-])[\w.~/-]*?shared\/memory\/([A-Za-z0-9._-]+)\.md\b/g)]
+    for (const m of refs) await resolveRef(m[0], m[1]!)
+    insText = insText.replace(/(?<![\w.~/-])[\w.~/-]*?shared\/memory\/([A-Za-z0-9._-]+)\.md\b/g, m => seen.get(m) ?? m)
+    // An @import made inert (it is not a file the package carries) is a pointer to nothing.
+    insText = insText.replace(/@\u200b([~/.\w-]*\.md)\b/g, (_m, p: string) => { dangling.push(`@${p}`); return NOT_IN_PACKAGE })
+    if (insText !== ins.text) files[0]!.data = Buffer.from(`${jobHeader(agent.name, o)}\n\n${insText.trimEnd()}\n`, 'utf8')
+    if (dangling.length) warnings.push(`the instructions point at ${dangling.length} path${dangling.length === 1 ? '' : 's'} the package does not carry (rewritten to '${NOT_IN_PACKAGE}'): ${[...new Set(dangling)].join(', ').slice(0, 300)}`)
+  }
   // `package: always` and card-linked notes are wanted, not required: they go in by priority up to the limit (below).
   const wantedNotes = new Map<string, Note>()
   if (own && !noMemory) {
@@ -859,7 +896,8 @@ export async function buildAgentPackage(
     if (queue.length && skipped.includes(queue[0]!)) warnings.push(`the highest-priority memory note '${queue[0]}' does not fit the memory limit even on its own (${kb(PACKAGE_LIMITS.memoryBytes)}); name what the job needs with --memory`)
     if (skipped.length) warnings.push(`${skipped.length} memory note${skipped.length === 1 ? '' : 's'} left out to fit the memory limit (${kb(PACKAGE_LIMITS.memoryBytes)}, ${PACKAGE_LIMITS.memoryNotes} notes): ${skipped.join(', ').slice(0, 200)}; the job can ask for them`)
   }
-  const notes = [...picked.entries()].sort(([a], [b]) => a.localeCompare(b))
+  // In priority order (named, then the always/card-linked notes, then the relevance queue), the order the picks were made: MEMORY.md lists them so.
+  const notes = [...picked.entries()]
   for (const [key, n] of notes) if (n.big) warnings.push(`memory note '${key}' was cut: ${kb(n.big)}, over the ${kb(PACKAGE_LIMITS.noteBytes)} a single note may be; the first ${kb(n.kept!)} went in`)
   if (notes.length > PACKAGE_LIMITS.memoryNotes) throw new PackageError(`the memory part has ${notes.length} notes, over the ${PACKAGE_LIMITS.memoryNotes} allowed (${notes.map(([s]) => s).join(', ').slice(0, 200)})`)
   if (sharedIndex) add('memory/shared-MEMORY.md', 'memory', sharedIndex)
@@ -915,6 +953,7 @@ export async function buildAgentPackage(
     gz,
     ...(memoryReach ? { memoryReach } : {}),
     ...(o.messages ? { messages: { count: o.messages.count, threads: o.messages.threads } } : {}),
+    ...(dangling.length ? { notCarried: [...new Set(dangling)] } : {}),
     manifest,
     record: { sha256: sha256(gz), files: all.length, bytes: total + manifestData.length },
     parts: [{ path: 'manifest.json', part: 'manifest', bytes: manifestData.length }, ...files.map(f => ({ path: f.path, part: f.part, bytes: f.data.length }))],

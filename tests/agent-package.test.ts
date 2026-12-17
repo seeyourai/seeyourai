@@ -1550,3 +1550,64 @@ describe('the recent-chat context file of a clone package', () => {
     await expect(tryUnpack(forge(plain, [{ path: 'context/recent-chat.md', data: Buffer.from([104, 0, 105]) }]))).rejects.toThrow(/plain text/)
   })
 })
+
+describe('memory order and pointers', () => {
+  const linesOf = async (b: BuiltPackage, p: string) => readTarGz(b.gz, { maxCompressed: 1 << 20, maxBytes: 1 << 21, maxFiles: 400 }).find(f => f.path === p)!.data.toString('utf8')
+
+  test('the packaged MEMORY.md lists notes in priority order, not by name', async () => {
+    const { agent } = await makeAgent()
+    const mem = join(agent.dir, 'memory')
+    for (const f of ['how-it-works', 'rules', 'tomato-plan', 'unrelated']) await rm(join(mem, `${f}.md`))
+    await writeFile(join(mem, 'MEMORY.md'), '- [alpha](alpha-notes.md)\n- [middle](middle-notes.md)\n- [zebra](zebra-feeding.md)\n')
+    await writeFile(join(mem, 'alpha-notes.md'), note('alpha notes', '', 'Nothing here.'))
+    await writeFile(join(mem, 'middle-notes.md'), note('middle notes', '', 'Nothing here.'))
+    await writeFile(join(mem, 'zebra-feeding.md'), note('zebra feeding', '', 'Hay at noon.'))
+    await writeFile(join(mem, 'always-last.md'), note('always last', 'package: always\n'))
+    const b = await buildAgentPackage(agent, undefined, [], { jobId: 'j-abcdef1', now: NOW, brief: 'How do we do the zebra feeding?', tools: JOB_TOOL_NAMES })
+    const index = await linesOf(b, 'memory/MEMORY.md')
+    const order = [...index.matchAll(/\(([\w-]+)\.md\)/g)].map(m => m[1])
+    // The always note first, then the relevant note, then the rest in index order; never alphabetical.
+    expect(order).toEqual(['always-last', 'zebra-feeding', 'alpha-notes', 'middle-notes'])
+    expect(paths(b).filter(p => p.startsWith('memory/') && p !== 'memory/MEMORY.md')).toEqual(order.map(s => `memory/${s}.md`))
+  })
+
+  test('a shared note the instructions name goes in as shared:<slug> and the path points at it', async () => {
+    const { agent, shared } = await makeAgent()
+    await writeFile(join(agent.dir, 'CLAUDE.md'), '# helperbot\nRead ../shared/memory/house-style.md before writing.\nAlso ../shared/memory/missing-note.md and ../shared/memory/private-one.md.\n')
+    await writeFile(join(shared, 'private-one.md'), note('private one', 'private: true\n'))
+    const b = await build(agent, undefined, [], shared)
+    expect(paths(b)).toContain('memory/shared-house-style.md')
+    expect(paths(b)).not.toContain('memory/shared-private-one.md')
+    const agents = await linesOf(b, 'AGENTS.md')
+    expect(agents).toContain('Read memory/shared-house-style.md before')
+    expect(agents).not.toContain('../shared/memory/')
+    expect(agents.match(/\(not in this package: ask for it\)/g)?.length).toBe(2)
+    expect(b.notCarried).toEqual(['../shared/memory/missing-note.md', '../shared/memory/private-one.md'])
+    expect(b.warnings.join('\n')).toContain('point at 2 paths the package does not carry')
+    expect(await linesOf(b, 'memory/MEMORY.md')).toContain('(shared-house-style.md)')
+  })
+
+  test('with no shared tier, or --memory none, a shared pointer is rewritten; an inert @import too', async () => {
+    const { agent, shared } = await makeAgent()
+    await writeFile(join(agent.dir, 'CLAUDE.md'), '# helperbot\nSee ../shared/memory/house-style.md and @docs/inline.md here. Mail me at a@example.com.\n')
+    for (const [mem, dir] of [[[], undefined], [['none'], shared]] as const) {
+      const b = await build(agent, undefined, [...mem], dir)
+      const agents = await linesOf(b, 'AGENTS.md')
+      expect(agents).not.toContain('shared/memory')
+      expect(agents).not.toContain('docs/inline.md')
+      expect(agents).toContain('a@example.com')
+      expect(b.notCarried).toEqual(['../shared/memory/house-style.md', '@docs/inline.md'])
+      expect(paths(b)).not.toContain('memory/shared-house-style.md')
+    }
+  })
+
+  test('job package --check lists the pointers that are not carried', async () => {
+    const { agent } = await makeAgent()
+    await writeFile(join(agent.dir, 'CLAUDE.md'), '# helperbot\nSee ../shared/memory/gone.md.\n')
+    const home = await temp('home')
+    const { checkAgentPackage } = await import('../src/commands/package-check.ts')
+    const r = await checkAgentPackage(home, 'helperbot', agent.dir, NOW)
+    expect(r.lines.join('\n')).toContain('Pointers not in this package')
+    expect(r.lines.join('\n')).toContain('../shared/memory/gone.md')
+  })
+})

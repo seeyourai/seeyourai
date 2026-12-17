@@ -76,6 +76,10 @@ a value) and a URL's scheme and host only. Nothing else is copied, so there is n
 `.mcp.json` is skipped with a note, and the job still starts. The job's only MCP server is still its own tool server (strict MCP):
 a server from the agent's list could run a command that is not on the worker or needs a login. The job log says which were listed.
 
+**Order of the notes.** The package's `memory/MEMORY.md` lists the notes in priority order, not by name: notes named with `--memory`, then `package: always` and card-linked notes, then the notes `MEMORY.md` links and then those of its topic indexes, each group most relevant to the job first (the same order used when a limit forces notes out).
+
+**No dangling pointers.** When the agent's instructions name a shared-tier note (`../shared/memory/<slug>.md`), that note goes in as `shared:<slug>` (the same limits and exclusions as any note: private, handoff, secret-looking and over-size notes stay out) and the path in the package's `AGENTS.md` is rewritten to `memory/shared-<slug>.md`. A pointer to anything the package does not carry (a shared note that is not there or not allowed, the shared tier with `--memory none`, a `.md` `@import` that was made inert) is rewritten to `(not in this package: ask for it)`, named in a warning, and listed by `job package --check` under "Pointers not in this package".
+
 **The shared index is opt-in.** `--memory shared:index` adds `memory/shared-MEMORY.md`, the shared index with the lines of
 private notes and restart handoffs left out; a note is in the package in full only when named with `--memory shared:slug`.
 An agent's own note whose name starts with `shared-` is left out (refused when named), so it cannot collide with a shared one.
