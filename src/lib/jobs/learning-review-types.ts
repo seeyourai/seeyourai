@@ -14,6 +14,12 @@ export interface ReviewRow {
   source: string
   outside: string | null
   createdAt: number
+  /** A rewrite of an earlier line ("Rewritten as you asked"): the line it replaces and that line's text (null when held text may not be read). `text` is the After. */
+  generalizes?: { of: string; before: string | null }
+  /** The owner may ask for it to be rewritten (Rewrite…). */
+  generalizable?: boolean
+  /** A request is out: the Maintainer's card for it. */
+  generalizing?: { card: string }
 }
 
 export interface LearnedRow {
@@ -40,6 +46,10 @@ export interface LearnedRow {
   flaggable?: boolean
   /** Flagged and still restorable: the owner may put it back with Restore. */
   restorable?: boolean
+  /** The owner may ask for it to be rewritten (Rewrite…). */
+  generalizable?: boolean
+  /** A request is out: the Maintainer's card for it. */
+  generalizing?: { card: string }
 }
 
 /** The agent's own short message to the owner about what it learned today (lib/jobs/learning-digest.ts). */

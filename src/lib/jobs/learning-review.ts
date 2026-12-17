@@ -4,6 +4,7 @@
 
 import type { ChangeRecord } from './brain-changes.ts'
 import type { GrowthEntry } from './teach.ts'
+import type { PendingGeneralize } from './generalize.ts'
 
 export const REVIEW_TEXT_CAP = 300
 export const LEARNED_CAP = 200
@@ -38,8 +39,16 @@ export function triggerOf(r: ChangeRecord): string {
   return r.source.startsWith('job:') ? 'job' : r.source.split(':')[0] || 'unknown'
 }
 
+/** Can the owner ask for this line to be made general: a rule or note, not an undo, not itself a rewrite, with no request out and no rewrite waiting. Held (outside) text cannot be: it is never sent to the Maintainer, the owner keeps it first. */
+function canGeneralize(r: ChangeRecord, all: readonly ChangeRecord[], pending: Readonly<Record<string, unknown>>): boolean {
+  if (r.kind === 'skill' || r.undoes || r.generalizes || r.flagged || r.replacedBy || r.trigger === 'undo' || pending[r.id]) return false
+  if (r.state !== 'queued') return false
+  return !all.some(x => x.generalizes?.of === r.id && (x.state === 'queued' || x.state === 'quarantined'))
+}
+
 /** Sources shown only to a caller that may read held text: a held change's text is outside input. */
-export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolean): ReviewRow[] {
+export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolean, pending: Readonly<Record<string, Pick<PendingGeneralize, 'card'>>> = {}): ReviewRow[] {
+  const byId = new Map(records.map(r => [r.id, r]))
   return records
     .filter(r => r.state === 'queued' || r.state === 'quarantined')
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -48,6 +57,9 @@ export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolea
       return {
         id: r.id, kind: r.kind, state: r.state as 'queued' | 'quarantined', name: r.name,
         text: hidden ? null : textOf(r), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, createdAt: r.createdAt,
+        ...(r.generalizes ? { generalizes: { of: r.generalizes.of, before: hidden ? null : (byId.get(r.generalizes.of) ? textOf(byId.get(r.generalizes.of)!) : null) } } : {}),
+        ...(pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
+        ...(canGeneralize(r, records, pending) ? { generalizable: true } : {}),
       }
     })
 }
@@ -61,24 +73,30 @@ function addedRule(g: Pick<GrowthEntry, 'before' | 'after' | 'change'>): string 
 }
 
 /** Accepted / promoted / undone changes and growth-log lines, newest first, one row per change, at most LEARNED_CAP. */
-export function learnedRows(records: readonly ChangeRecord[], growth: readonly GrowthEntry[]): LearnedRow[] {
+export function learnedRows(records: readonly ChangeRecord[], growth: readonly GrowthEntry[], pending: Readonly<Record<string, Pick<PendingGeneralize, 'card'>>> = {}): LearnedRow[] {
   const out = new Map<string, LearnedRow>()
   const undoneIds = new Set(records.filter(r => r.undoes && r.state === 'accepted').map(r => r.undoes!))
   const hidden = new Set<string>()
   const flaggedIds = new Set(records.filter(r => r.flagged).map(r => r.id))
   // A rule the owner restored was added again as a new change: that one is listed; the old row and its undo are not.
   const restoredIds = new Set(records.filter(r => r.restored).map(r => r.id))
+  // A line the owner had made more general was replaced: only the new one is listed (the old row and its undo are not).
+  const replacedIds = new Set(records.filter(r => r.replacedBy).map(r => r.id))
+  const proposed = new Set(records.filter(r => r.generalizes && (r.state === 'queued' || r.state === 'quarantined')).map(r => r.generalizes!.of))
+  for (const r of records) if (r.replacedBy) hidden.add(r.id)
   for (const r of records) if (r.restored) hidden.add(r.id)
   for (const g of growth) if (g.event === 'accepted' && g.undoes) undoneIds.add(g.undoes)
   for (const r of records) {
     if (r.state !== 'accepted') continue
     const undo = !!r.undoes
     // Flagging a rule undoes it: the flagged row says so, so the undo's own row is not listed too.
-    if (undo && (flaggedIds.has(r.undoes!) || restoredIds.has(r.undoes!))) { hidden.add(r.id); continue }
+    if (undo && (flaggedIds.has(r.undoes!) || restoredIds.has(r.undoes!) || replacedIds.has(r.undoes!))) { hidden.add(r.id); continue }
     if (hidden.has(r.id)) continue
     out.set(r.id, {
       ...(r.auto ? { auto: true as const } : {}), ...(r.flagged ? { flagged: true, flaggedAt: r.flagged.at, restorable: true } : {}),
       flaggable: !undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add'),
+      ...(!undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add') && !pending[r.id] && !proposed.has(r.id) ? { generalizable: true } : {}),
+      ...(pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
       id: r.id, kind: r.kind, text: undo ? `Undid ${r.undoes}: ${textOf(r)}` : textOf(r), from: triggerOf(r), source: r.source, why: whyOf(r),
       how: undo ? 'undone' : r.promotedBy ? 'promoted' : 'accepted', at: r.decidedAt ?? r.createdAt, ...(r.undoes ? { undoes: r.undoes } : {}),
     })

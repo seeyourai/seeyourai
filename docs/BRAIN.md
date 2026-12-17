@@ -114,6 +114,25 @@ dashboard (not the command line, and never the agent).
 it says so). A rule is added again the way `/learn` adds one, accepted by you. The flag is cleared and the
 growth log records `restored`.
 
+### Rewrite a learned line
+
+A learned line is sometimes too specific (one incident, one pull request, the exact commands), or just not
+quite right. Tap **Rewrite…** on it, on a card waiting for you or under a Day-by-day row, and a small box asks
+what should change. It starts as "Make it more general and keep one short example."; type anything else you
+want. **Send to Maintainer** hands it to the agent's Maintainer, so the agent itself is not interrupted. The
+request is a card on the Maintainer's own board ("Rewrite: ...") holding the line and your words, with a short
+message naming it, and the line reads "Rewriting… (card HELP-4)" until the answer comes.
+
+The answer is a proposal, never a change: a card **"Rewritten as you asked"** shows the old text
+struck through and muted, then the new text, with **Decline** and **Accept**. Accept replaces the old line (a
+note's file under the same name, or the rule's bullet under `## Taught`; a line still waiting is declined and
+the new one is saved). Decline keeps the old line. Either way the Maintainer's card is closed. A rewrite of
+outside input stays held with the same label and is never saved on its own. Only you can ask or decide, from the
+signed-in dashboard (`POST /api/brain-changes/<id>/generalize`, then `accept` or `decline` on the proposal). The
+growth log records `generalized` and `generalize-declined`. The Maintainer hands its answer back with
+`seeyourai learn generalize-result <agent> <id> --card <card> --file <path>`. With no Maintainer on the computer
+the tap says so and nothing is sent: see [the Maintainer](MAINTAINER.md).
+
 Anything that comes from **outside input** (mail, other people, a job working on outside input) is not
 saved on its own: it waits in the digest card's list of things the agent did not save on its own, or is held, as above. A rule the agent proposes itself waits for
 your **Accept** too. A line that cannot be saved on its own (its file is already there, or it looks like it

@@ -3,8 +3,10 @@
 //
 //   learn <rule> [--agent X] [--why "..."]   propose a rule for the agent's root instructions file (## Taught)
 //   learn undo <c-id> [--agent X]            propose the reverse of an accepted change, as a new card
+//   learn generalize-result <agent> <c-id> --card <card> --nonce <n> --file <path>   the Maintainer's rewrite of a line the owner asked to make general; it waits on the owner as a before/after
 //   learn history [--agent X] [--since DATE] every proposal and decision, from the agent's own growth log
 
+import { readFile } from 'node:fs/promises'
 import { boardBot } from './board-cli.ts'
 import { client, flags, Stop, type JobCliDeps } from './job-cli.ts'
 import { growthLine, type GrowthEntry } from '../lib/jobs/teach.ts'
@@ -26,10 +28,19 @@ const show = (r: { change: ChangeRecord; diff?: { file: string; before: string; 
 }
 
 async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
-  const f = flags(args, ['agent', 'why', 'since'], [])
-  const agent = f.v.agent ?? d.env.BOT_NAME ?? (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
-  const api = await client(d)
+  const f = flags(args, ['agent', 'why', 'since', 'card', 'file', 'nonce'], [])
   const [first, ...rest] = f.pos
+  // The Maintainer names the agent whose line it is, so it needs no BOT_NAME of that agent.
+  const agent = first === 'generalize-result' ? (rest[0] ?? '') : f.v.agent ?? d.env.BOT_NAME ?? (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
+  const api = await client(d)
+  if (first === 'generalize-result') {
+    const id = rest[1]
+    if (!agent || !id || !f.v.card || !f.v.nonce || !f.v.file) throw new Stop('usage: seeyourai learn generalize-result <agent> <c-id> --card <card id> --nonce <nonce on the card> --file <path to the new text>')
+    const text = await readFile(f.v.file, 'utf8').catch(() => { throw new Stop(`cannot read ${f.v.file}`) })
+    const r = await api('POST', `/api/brain-changes/${encodeURIComponent(id)}/generalize-result`, { bot: agent, card: f.v.card, nonce: f.v.nonce, text }) as { change: ChangeRecord }
+    d.write(`proposed ${r.change.id} in place of ${id}. Nothing changes until the owner accepts it on ${agent}'s Memory & learning page; the card closes then.\n`)
+    return 0
+  }
   if (first === 'history') {
     const since = f.v.since ? Date.parse(f.v.since) : undefined
     if (since !== undefined && Number.isNaN(since)) throw new Stop(`--since: say a date like 2026-12-01, not ${JSON.stringify(f.v.since)}`)
