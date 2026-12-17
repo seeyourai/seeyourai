@@ -78,6 +78,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ArrowDownIcon, ClockIcon, LoaderCircleIcon, XIcon, CopyIcon } from 'lucide-react'
 import { TaskChip } from './TaskChip.tsx'
+import { WhySources, useWhySources, whyBlockOf } from './WhySources.tsx'
 import { Link } from './bot-parts.tsx'
 import { scheduleHref } from '../links.ts'
 import { canvasStore } from '../canvas/store.ts'
@@ -997,6 +998,9 @@ function MessageRow({
   useEffect(() => { if (!isWaiting) setWaitingOpen(false) }, [isWaiting])
   // A message the person sent from a card's page starts with a line naming the card: a chip, not text.
   const about = line.direction === 'in' ? parseAbout(text) : null
+  // An agent's /why answer ends with a Sources block: with it checked, the block is drawn as chips instead of text.
+  const whyBlock = line.direction === 'out' && caps.sources ? whyBlockOf(text) : null
+  const why = useWhySources(bot, whyBlock, !!whyBlock)
   return (
     <div className={`chat-row ${line.direction}${canReact ? ' reactable' : ''}${found ? ' chat-hit' : ''}`} data-state={pending?.state} data-line-id={line.id}>
       {line.direction === 'out' && (cloneBadge
@@ -1020,8 +1024,9 @@ function MessageRow({
             } : gestures.onClick}>
             {quote && <QuoteHeader quote={quote} onTap={onQuote} />}
             {about && caps.tasks && <TaskChip bot={bot} id={about.id} title={about.title} />}
-            {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links}
+            {(!about || about.rest.trim()) && <MessageBody bot={bot} text={about ? about.rest : why && whyBlock ? whyBlock.body : text} onOpen={onOpen} onBroken={onBroken} onLoad={onLoad} links={links}
               markdown={line.direction === 'out'} fromAgent={line.direction === 'out' ? botLabel : undefined} />}
+            {why && <WhySources bot={bot} sources={why} />}
             <div className="chat-meta tiny faint">
               <ChannelTags tags={tags} />{line.direction === 'in' && <SurfaceBadge surface={line.surface} />}{line.direction === 'in' && <DeviceBadge device={line.device} via={line.via} auth={line.auth} deviceId={line.device_id} person={(line as { person?: unknown }).person} personId={(line as { person_id?: unknown }).person_id} />}{line.direction === 'in' ? youLabel : <>{cloneBadge && <span className="clone-pill" data-testid="clone-pill">clone</span>}{botLabel}</>}{line.from_host ? ` via ${line.from_host}` : ''}{isWaiting ? (
                 <> · <span className="chat-waiting-meta inline-flex items-center gap-1" data-testid="chat-waiting-meta"><ClockIcon aria-hidden="true" className="chat-clock size-3" /><span>{stateWord(pending!)}</span></span></>

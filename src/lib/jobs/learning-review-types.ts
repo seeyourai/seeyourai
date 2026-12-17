@@ -38,6 +38,8 @@ export interface LearnedRow {
   undoes?: string
   /** Saved on its own from the owner's own words (BOT_LEARN_AUTO). */
   auto?: true
+  /** A note's file in the agent's folder (`memory/<name>.md`), so a /why answer that names it can offer Rewrite and Flag. */
+  file?: string
   /** The owner took it back with Flag. */
   flagged?: boolean
   /** When the owner took it back. */
