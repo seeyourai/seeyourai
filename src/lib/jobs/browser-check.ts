@@ -85,3 +85,16 @@ export async function findJobBrowser(o: BrowserCheck): Promise<JobBrowser | null
 export async function hasUsableBrowser(o: BrowserCheck): Promise<boolean> {
   return (await findJobBrowser(o)) !== null
 }
+
+/** The browser paragraph a job gets in its instructions; undefined when the job has no browser. */
+export function browserJobNote(o: { browser: JobBrowser | null | undefined; trusted: boolean; platform: string }): string | undefined {
+  const browser = o.browser
+  if (!browser) return undefined
+  const canBind = o.trusted && o.platform === 'linux'
+  return `Use ${JSON.stringify(browser.executable)} as the headless browser executable (Playwright's executablePath).` +
+    (canBind
+      ? ' Bind test servers to 127.0.0.1.'
+      : ' This job cannot start a local server (no port binding here; trying fails with EPERM, which Bun reports as EADDRINUSE), so never start a dev or preview server; launch the browser with its debugging pipe, not a port.' +
+        ' To look at a UI build, build it to static files, then in Playwright intercept a made-up origin: page.route(\'http://preview.invalid/**\', route => route.fulfill({ path: <the file under the build folder for that URL path, index.html for /> })), then page.goto(\'http://preview.invalid/\') and take a screenshot.') +
+    (o.trusted && browser.mediaChrome ? ` For media commands, SEEYOURAI_MEDIA_CHROME can be set to ${JSON.stringify(browser.mediaChrome)}.` : '')
+}
