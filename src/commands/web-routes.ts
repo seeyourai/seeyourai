@@ -199,7 +199,7 @@ export interface DashboardOpts {
 
 /** The sign-in page and what it needs, for a router used without the daemon's gate. */
 function isLoginAsset(pathname: string): boolean {
-  return pathname === '/login' || pathname === '/icon.svg' || pathname === '/manifest.webmanifest' || pathname.startsWith('/auth/') ||
+  return pathname === '/login' || pathname === '/icon.svg' || pathname === '/icon-small.svg' || pathname === '/manifest.webmanifest' || pathname.startsWith('/auth/') ||
     // "Ask the owner for access" — the requester has, by definition, no session.
     pathname === '/api/devices/request' || pathname === '/api/devices/status'
 }

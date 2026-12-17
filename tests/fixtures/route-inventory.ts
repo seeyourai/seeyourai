@@ -8,7 +8,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** What the sign-in page itself needs: the one set of paths a caller that may only sign in is let reach. */
-export const SURFACE = ['/login', '/auth/state', '/auth/password', '/icon.svg', '/api/devices/request', '/api/devices/status']
+export const SURFACE = ['/login', '/auth/state', '/auth/password', '/icon.svg', '/icon-small.svg', '/api/devices/request', '/api/devices/status']
 
 /** Every path the daemon's route code names, an example for each pattern it matches, and the client's pages. */
 export async function everyRoute(): Promise<string[]> {
