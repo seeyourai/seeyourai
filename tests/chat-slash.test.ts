@@ -45,11 +45,24 @@ describe('slash filter', () => {
     { name: 'plan-trip', description: 'Plan a trip' },
   ]
   test('opens only for "/" as the first character, before any space', () => {
-    expect(slashQueryAt('/', 1)).toEqual({ query: '', end: 1 })
-    expect(slashQueryAt('/gar', 4)).toEqual({ query: 'gar', end: 4 })
-    expect(slashQueryAt('hi /gar', 7)).toBeNull()
+    expect(slashQueryAt('/', 1)).toEqual({ query: '', start: 0, end: 1 })
+    expect(slashQueryAt('/gar', 4)).toEqual({ query: 'gar', start: 0, end: 4 })
     expect(slashQueryAt('/garden-log now', 15)).toBeNull()
     expect(slashQueryAt('', 0)).toBeNull()
+  })
+  test('opens at the start, after a space, and on a later line', () => {
+    expect(slashQueryAt('hi /gar', 7)).toEqual({ query: 'gar', start: 3, end: 7 })
+    expect(slashQueryAt('hi\n/gar', 7)).toEqual({ query: 'gar', start: 3, end: 7 })
+    expect(slashQueryAt('a\tb /', 5)).toEqual({ query: '', start: 4, end: 5 })
+    expect(slashQueryAt('hi /gar there', 7)).toEqual({ query: 'gar', start: 3, end: 7 })
+  })
+  test('does not open in URLs, paths, //, inline code or a fence', () => {
+    for (const t of ['http://x', 'a/b', '~/x', 'see //x', 'hi /a/b', 'a `b /x', '```\nfoo /x', '~~~\n/x']) expect(slashQueryAt(t, t.length)).toBeNull()
+    expect(slashQueryAt('a `b` /x', 8)).toEqual({ query: 'x', start: 6, end: 8 })
+    expect(slashQueryAt('```\ncode\n```\n/x', 15)).toEqual({ query: 'x', start: 13, end: 15 })
+  })
+  test('picking replaces only the typed word, mid-message', () => {
+    expect(applySlash('hi /gar there', { start: 3, end: 7 }, 'garden-log')).toEqual({ text: 'hi /garden-log there', cursor: 14 })
   })
   test('prefix first, then contains, then description', () => {
     expect(filterSlashCommands('', cmds).map(c => c.name)).toEqual(['garden-log', 'weekly-plan', 'plan-trip'])

@@ -1,15 +1,32 @@
-// Slash-command autocomplete for the chat box: `/` as the first character opens a list of what the agent can run.
+// Slash-command autocomplete for the chat box: `/` at the start of a line or after a space opens a list of what the agent can run.
 // Pure helpers, like chat-mentions.ts.
 
 import type { ChatCommand } from '../lib/bot/chat-commands.ts'
 
-/** The `/query` being typed: only at the very start of the message, with the cursor still inside that first word. */
-export function slashQueryAt(text: string, cursor: number): { query: string; end: number } | null {
-  if (!text.startsWith('/')) return null
-  const end = Math.max(1, Math.min(cursor, text.length))
-  const word = text.slice(1, end)
-  if (/\s/.test(word)) return null
-  return { query: word, end }
+const SLASH_RE = /(?:^|\s)\/([^\s/`]*)$/
+
+/** True when `pos` sits inside a fenced code block (an odd number of ``` or ~~~ lines above its line). */
+function inFence(text: string, lineStart: number): boolean {
+  let open = false
+  for (const line of text.slice(0, lineStart).split('\n')) if (/^\s*(```|~~~)/.test(line)) open = !open
+  return open
+}
+
+/**
+ * The `/query` being typed, found the way the @mention list finds its `@query`: the `/` starts a line or follows
+ * whitespace, and the caret is still inside that word. Not in `//`, URLs or paths (`a/b`, `~/x`), inline code or a fenced block.
+ */
+export function slashQueryAt(text: string, cursor: number): { query: string; start: number; end: number } | null {
+  const end = Math.max(0, Math.min(cursor, text.length))
+  const lineStart = text.lastIndexOf('\n', end - 1) + 1
+  const line = text.slice(lineStart, end)
+  const m = SLASH_RE.exec(line)
+  if (!m) return null
+  const query = m[1] ?? ''
+  const start = end - query.length - 1
+  const ticks = (text.slice(lineStart, start).match(/`/g) ?? []).length
+  if (ticks % 2 === 1 || inFence(text, lineStart)) return null
+  return { query, start, end }
 }
 
 /** Names that start with the query first, then names that contain it, then descriptions that contain it. */
@@ -27,11 +44,12 @@ export function filterSlashCommands(query: string, commands: readonly ChatComman
 }
 
 /** Put `/name ` in place of the typed `/query` (the rest of the text stays). It does not send. */
-export function applySlash(text: string, range: { end: number }, name: string): { text: string; cursor: number } {
+export function applySlash(text: string, range: { start?: number; end: number }, name: string): { text: string; cursor: number } {
+  const start = range.start ?? 0
   const after = text.slice(range.end)
   const pad = after && /^\s/.test(after) ? '' : ' '
   const inserted = `/${name}${pad}`
-  return { text: inserted + after, cursor: inserted.length }
+  return { text: text.slice(0, start) + inserted + after, cursor: start + inserted.length }
 }
 
 export type SlashKey =
