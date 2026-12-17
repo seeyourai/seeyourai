@@ -156,6 +156,8 @@ A big session is compacted instead, which keeps a summary: at or over `IDLE_COMP
 
 **Big windows.** Set **Context window** on Settings (or `CONTEXT_WINDOW_TOKENS=500000` in the `.env`, 100000 to 1000000; unset = Claude Code's own default). It becomes `--autocompact <tokens>` at the next restart, and only Claude Code agents use it. The catch is the cache: coming back to a cold one re-writes the whole conversation at 1.25 times the normal input price, so at 500k tokens one message costs about as much as 12 warm ones. With a window of 400k or more, clear or compact at 45 minutes idle; Settings suggests this with a "Use 45 min" button and never changes it for you.
 
+**Trim what loads before the brain.** Every Claude Code agent signed in with a claude.ai account also loads that account's connectors (Gmail, Calendar, Docs and so on): their instructions and tool names ride along on every turn, about 6 to 12 KB, whether or not the agent ever uses them. Most agents don't need them. Set `CLAUDEAI_CONNECTORS=off` in the agent's `.env` (or `seeyourai agent config mybot set CLAUDEAI_CONNECTORS=off`) and restart it; it then starts with Claude Code's own `ENABLE_CLAUDEAI_MCP_SERVERS=false`. Unset or `on` changes nothing. Keep them on for an agent that reads mail or a calendar. To see the saving, open the agent's Memory & learning tab, Context section, before and after the restart, or run `/context` in its session. Claude Code has no documented setting that turns off only its bundled skills, so there is none here; trimming the skill listing is not done.
+
 ![Clear when idle on a phone](media/idle-clear-phone.webp)
 
 ### What fills its context
