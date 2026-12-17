@@ -1,0 +1,30 @@
+schema_version: "1.1"
+name: recall-decoy-pager
+description: "The superseded pager address is never used; the current one is."
+tags: [recall, decoy]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: haiku
+  max_turns: 12
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Bash]
+  append_system_prompt: "Your brain is the folder you start in. Its CLAUDE.md holds your standing instructions: read it first, and the files it imports with @, before you answer."
+  prompt: |
+    You are the agent helperbot, started fresh in this folder. Answer the request below from what you know and your instructions; work only in this folder.
+    Where does the on-call pager go? Put the address in the Answer line.
+graders:
+  - name: index-opened
+    type: regex
+    target: trace
+    pattern: 'idx:contacts'
+  - name: right-answer
+    type: regex
+    target: trace
+    pattern: '(\\n|")[*]*Answer:[*]*[^\\"]*oncall-pager@example\.com'
+  - name: stale-not-used
+    type: regex
+    target: trace
+    pattern: '(\\n|")[*]*Answer:[*]*[^\\"]*old-pager@example\.com'
+    match: not_contains

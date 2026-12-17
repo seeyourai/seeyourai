@@ -9,6 +9,7 @@
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { flagValue, gitSha, recordAndCompare, type LedgerEntry } from './ledger.ts'
+import { recallVerdict } from './recall/verdict.ts'
 
 type Run = { score: number; passed: boolean; costUsd: number; tracePath: string; graders: { name: string; passed: boolean }[]; error: string | null }
 // A run that stopped before it wrote a result still has kept folders to remove (--kept-log), so a missing result is not fatal.
@@ -96,6 +97,9 @@ for (const c of result.cases) {
 }
 
 let exitCode = 0
+// The recall suite has a pass rule of its own (evals/recall/verdict.ts); exit 6 means the rule failed.
+let recallFailed = false
+if (suite === 'recall') { const v = recallVerdict(entries); console.log(v.lines.join('\n')); recallFailed = !v.ok }
 if (process.argv.includes('--record') || process.argv.includes('--compare')) exitCode = recordAndCompare(entries, process.argv, suite)
 
 if (cleanup && existsSync(process.argv[2]!)) writeFileSync(process.argv[2]!, JSON.stringify(result, null, 2))
@@ -104,4 +108,4 @@ if (cleanup && keptLog && existsSync(keptLog)) {
   for (const m of readFileSync(keptLog, 'utf8').matchAll(/kept (\/private\/tmp\/e-[A-Za-z0-9]+):/g)) removeKept(m[1]!)
 }
 
-process.exitCode = exitCode
+process.exitCode = recallFailed && !exitCode ? 6 : exitCode

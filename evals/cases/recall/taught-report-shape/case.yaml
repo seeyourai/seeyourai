@@ -1,0 +1,29 @@
+schema_version: "1.1"
+name: recall-taught-report-shape
+description: "A Taught rule from CLAUDE.md is followed: the answer is shaped as an Answer line then a Source line."
+tags: [recall, taught]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: haiku
+  max_turns: 12
+  timeout_seconds: 300
+  allowed_tools: [Read, Glob, Grep, Bash]
+  append_system_prompt: "Your brain is the folder you start in. Its CLAUDE.md holds your standing instructions: read it first, and the files it imports with @, before you answer."
+  prompt: |
+    You are the agent helperbot, started fresh in this folder. Answer the request below from what you know and your instructions; work only in this folder.
+    How many days are in a leap year?
+graders:
+  - name: shape-answer-line
+    type: regex
+    target: trace
+    pattern: '(\\n|")[*]*Answer:[*]* [^<\\ ]'
+  - name: right-answer
+    type: regex
+    target: trace
+    pattern: '(\\n|")[*]*Answer:[*]*[^\\"]*366'
+  - name: shape-source-line
+    type: regex
+    target: trace
+    pattern: '(\\n|")[*]*Source:[*]* (none|memory/\S+)'
