@@ -41,6 +41,16 @@ and the owner says yes, or when asked for a one-time reminder; the schedule then
 Every agent that keeps a `memory/` folder also has a built-in nightly schedule with no file, listed as
 `built-in-dreaming`. See [Dreaming](DREAMING.md).
 
+## After a long gap
+
+The tick replays the last 10 minutes it missed, no more. When a computer stops ticking for longer (sleep, an
+outage), a schedule that fires at most once a day (daily, weekly, monthly, and the built-in nightly dreaming)
+is caught up once: its most recent missed slot, if it was within the last 12 hours and the schedule has not
+fired since. The tick logs `caught up <name> (missed 03:00 during a 6.2h gap)`. Paused schedules, `starts:` /
+`ends:` / `count:` limits and `when:` checks apply as usual. Schedules that fire more often than daily (hourly,
+every N minutes, `repeat:`) are not replayed, so there is no burst after a gap. A slot older than 12 hours is
+left missed.
+
 ## One-time schedules (`at:`)
 
 A schedule can have `at:` instead of `cron:` (never both) to run once:

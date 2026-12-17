@@ -41,6 +41,11 @@ function readFired(home: string, agent: string): Record<string, number> {
   }
 }
 
+/** When the tick last handed this schedule over (epoch ms), or null. */
+export function lastFiredAt(home: string, agent: string, name: string): number | null {
+  return readFired(home, agent)[name] ?? null
+}
+
 /** The tick calls this when it hands a schedule over: the scheduler's own record of the last fire. Never throws. */
 export function recordFired(home: string, agent: string, name: string, at: number): void {
   try {
