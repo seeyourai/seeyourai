@@ -23,7 +23,7 @@ import { serviceFiles, serviceSays } from '../lib/system/service-file.ts'
 import { DAEMON_LABEL, DAEMON_UNIT, daemonUnit, daemonUnitPath, type DaemonUnit } from '../lib/system/daemon-unit.ts'
 import { NO_USER_SYSTEMD, userServicesUp } from '../lib/system/service-manager.ts'
 import { howToInstall, toolDirs } from '../lib/system/tool-dirs.ts'
-import { lastTickAt, TICK_STALE_MS, tickIsRunning } from './ops-alert.ts'
+import { lastTickAt, tickedBy, TICK_STALE_MS, tickIsRunning } from './ops-alert.ts'
 import { readClaudeVersion } from '../lib/claude/claude-version.ts'
 import { computerSide, readDeliveryRecord } from './delivery.ts'
 import { deliveryStatus } from '../lib/channels/delivery.ts'
@@ -208,7 +208,11 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
       return { state: 'fail', detail: 'It has never run, so schedules, updates and memory sync do not run.', fix }
     }
     const age = now - at
-    if (age < TICK_STALE_MS) return { state: 'ok', detail: `Last ran ${ago(age)}.` }
+    if (age < TICK_STALE_MS) {
+      const by = tickedBy(d.seeyouraiHome, now)
+      if (by === 'daemon') return { state: 'warn', detail: `Last ran ${ago(age)}, run by the dashboard daemon. The background job (LaunchAgent or crontab line) is not running, so nothing runs schedules if the daemon stops or after a restart.`, fix }
+      return { state: 'ok', detail: `Last ran ${ago(age)}${by === 'job' ? ', run by the background job' : by === 'both' ? ', run by the dashboard daemon, with the background job as the fallback' : ''}.` }
+    }
     return { state: 'fail', detail: `Last ran ${ago(age)}; it should be every minute, so schedules and updates are paused.`, fix: { ...fix, text: `If this machine was just asleep, wait a minute. Otherwise: ${fix.text}` } }
   }
 
