@@ -348,7 +348,7 @@ export function DayByDay({ rows, now, busy, onFlag, onRestore, onGeneralize }: {
 }
 
 /** Words before the name: a note and a schedule say what they are; SOUL.md and the instructions file are named by their file. */
-const OWN_LABEL: Record<OwnEditRow['kind'], string> = { note: 'memory note ', soul: '', instructions: '', schedule: 'schedule ' }
+const OWN_LABEL: Record<OwnEditRow['kind'], string> = { note: 'memory note ', soul: '', instructions: '', schedule: 'schedule ', skill: 'skill ' }
 const OWN_OP: Record<OwnEditRow['op'], string> = { added: 'Added', changed: 'Changed', removed: 'Removed' }
 
 /** One file the agent wrote straight into its own brain: what, when, with Flag and Undo (Undo only while a copy of the old file is kept). */
@@ -365,7 +365,7 @@ export function OwnEditRowView({ r, busy, onFlag, onUndo }: { r: OwnEditRow; bus
   )
 }
 
-/** "Changed by the agent": what it wrote into its own brain directly (memory notes, SOUL.md, instructions, schedules), newest first. Nothing when there is none. */
+/** "Changed by the agent": what it wrote into its own brain directly (memory notes, SOUL.md, instructions, schedules, skills), newest first. Nothing when there is none. */
 export function OwnEdits({ rows, busy, onFlag, onUndo }: { rows: readonly OwnEditRow[]; busy?: string | null; onFlag?: (r: OwnEditRow) => void; onUndo?: (r: OwnEditRow) => void }) {
   if (rows.length === 0) return null
   return (

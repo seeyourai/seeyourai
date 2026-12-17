@@ -40,6 +40,56 @@ async function setup() {
 }
 
 describe('scanOwnEdits', () => {
+  test('the agent\'s own skill edits are listed (added, changed, removed) and can be undone; linked and managed skills are not', async () => {
+    const { home, dir, scan } = await setup()
+    const skills = join(dir, '.agents', 'skills')
+    await mkdir(join(skills, 'tips'), { recursive: true })
+    await mkdir(join(dir, '.claude'), { recursive: true })
+    await symlink('../.agents/skills', join(dir, '.claude', 'skills'))
+    await writeFile(join(skills, 'tips', 'SKILL.md'), '---\nname: tips\n---\nStep one.\n')
+    await mkdir(join(skills, 'managed'), { recursive: true })
+    await writeFile(join(skills, 'managed', 'SKILL.md'), `---\nname: managed\n---\n<!-- Managed by seeyourai -->\nText.\n`)
+    const lib = join(home, 'library', 'shared-skill')
+    await mkdir(lib, { recursive: true })
+    await writeFile(join(lib, 'SKILL.md'), 'Linked in.\n')
+    await symlink(lib, join(skills, 'linked'))
+    scan(T0)
+    await writeFile(join(skills, 'tips', 'SKILL.md'), '---\nname: tips\n---\nStep one.\nStep two.\n')
+    await writeFile(join(skills, 'managed', 'SKILL.md'), `---\nname: managed\n---\n<!-- Managed by seeyourai -->\nChanged.\n`)
+    await writeFile(join(lib, 'SKILL.md'), 'Linked in, edited.\n')
+    await mkdir(join(skills, 'fresh'), { recursive: true })
+    await writeFile(join(skills, 'fresh', 'SKILL.md'), 'New skill.\n')
+    await writeFile(join(skills, 'fresh', 'helper.sh'), 'echo hi\n')
+    const added = scan(T0 + 1000)
+    expect(added.map(e => `${e.kind}:${e.op}:${e.path}`).sort()).toEqual([
+      'skill:added:.agents/skills/fresh/SKILL.md', 'skill:added:.agents/skills/fresh/helper.sh', 'skill:changed:.agents/skills/tips/SKILL.md',
+    ])
+    const tips = added.find(e => e.name === 'tips')!
+    expect(tips.summary).toBe('Step two.')
+    expect(tips.undoable).toBe(true)
+    expect(added.find(e => e.name === 'fresh')!.summary).toBe('New skill.')
+    expect(added.some(e => e.name === 'fresh/helper.sh')).toBe(true)
+    const undone = undoOwnEdit({ home, agent: 'helperbot', agentDir: dir, id: tips.id, now: T0 + 2000 })
+    expect(undone.ok).toBe(true)
+    expect(await readFile(join(skills, 'tips', 'SKILL.md'), 'utf8')).toBe('---\nname: tips\n---\nStep one.\n')
+    expect(scan(T0 + 3000)).toEqual([])
+    await rm(join(skills, 'fresh', 'SKILL.md'))
+    const gone = scan(T0 + 4000)
+    expect(gone.map(e => `${e.op}:${e.name}`)).toEqual(['removed:fresh'])
+    expect(ownEditTexts(home, 'helperbot', localDay(T0))[0]).toContain('skill')
+  })
+
+  test('a skill file over the size cap is listed but not copied', async () => {
+    const { dir, scan } = await setup()
+    const skills = join(dir, '.claude', 'skills', 'big')
+    await mkdir(skills, { recursive: true })
+    scan(T0)
+    await writeFile(join(skills, 'SKILL.md'), 'x'.repeat(OWN_EDIT_MAX_BYTES + 10))
+    const [e] = scan(T0 + 1000)
+    expect(e!.kind).toBe('skill')
+    expect(e!.undoable).toBe(false)
+  })
+
   test('a baseline taken at start (before any page open) lets a day-one edit show; the tick rescans at most every 10 minutes', async () => {
     const { home, dir, scan } = await setup()
     expect(ownEditScanDue(home, 'helperbot', T0)).toBe(true) // no snapshot yet: the tick takes the baseline
