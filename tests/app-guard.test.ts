@@ -184,6 +184,32 @@ describe('the read guard', () => {
     }
     for (const c of ['which rg', 'brew install fd', 'echo find ~', 'which du ncdu', 'man grep']) expect(bash(c, env.home).block, c).toBe(false)
   })
+  test('a search pattern that looks like a home path is not a walk', () => {
+    const cwd = join(env.home, 'work')
+    for (const c of ['grep -rn -e /Users/ memory/', 'grep -rn -e /Users/ -e /home/ memory/', 'rg -e /Users/ memory', 'grep -rne /Users/ memory/', 'grep -r /Users/ memory/', 'rg /Users/ memory']) {
+      expect(bash(c, cwd).block, c).toBe(false)
+    }
+    for (const c of ['grep -r x ~', 'grep -rn -e x ~', `grep -r -e x ${env.home}`, 'find ~ -name x', `rg x ${env.home}`, 'rg -e /Users/ ~', 'grep -rn -e foo -e /Users/ ~', `grep -f ${join(env.home, 'Library', 'Containers', 'com.example.app', 'Data', 'x')} memory/`]) {
+      expect(bash(c, cwd).block, c).toBe(true)
+    }
+  })
+  test('grep/rg arguments are parsed like the tools do: an option value is not an option, -- ends options', () => {
+    const cwd = join(env.home, 'work')
+    for (const c of [
+      'grep -r -e -e ~', 'grep -re -e ~', 'grep -r --regexp --regexp ~', 'grep -r -- -e ~', 'rg -- -e ~', 'xargs grep -r -e -e ~',
+      'grep -r -fe ~', 'grep -r -- -ne ~/Library', 'grep -r --regexp=x ~', 'grep -d recurse x ~', 'grep --directories=recurse x ~',
+      'grep --recur x ~', 'grep -rn x memory -e y ~', 'rg -fpats ~', 'grep -r -A 3 x ~', 'egrep -R -e x -- ~', 'fgrep -rf pats ~',
+      `grep -f${join(env.home, 'Library', 'Containers', 'com.example.app', 'x')} memory/`, 'rg -r x y ~', 'grep -r x memory ~',
+    ]) {
+      expect(bash(c, cwd).block, c).toBe(true)
+    }
+    for (const c of [
+      'grep -rn --regexp=/Users/ memory/', 'grep -rn --regexp /Users/ memory/', 'grep -rn -e/Users/ memory/', 'grep -A 3 -rn -e /Users/ memory/',
+      'grep -r -- /Users/ memory/', 'grep -er ~ memory/', 'grep -d skip x ~', 'grep -n x ~/notes.md', 'rg --files memory', 'rg -t md /Users/ memory',
+    ]) {
+      expect(bash(c, cwd).block, c).toBe(false)
+    }
+  })
   test('Read, Glob and Grep', () => {
     expect(tool('Read', { file_path: '~/Library/Containers/com.example.app/Data/x' }).block).toBe(true)
     expect(tool('Read', { file_path: join(env.home, 'Library', 'Group Containers', 'g.example', 'x') }).block).toBe(true)

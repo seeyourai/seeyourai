@@ -130,6 +130,90 @@ function readProblem(word: string, cwd: string, env: GuardEnv, walk: boolean): s
   return null
 }
 
+// grep/rg options that take a value. Short: one letter of a cluster; the value is the rest of the cluster, else the next word.
+const GREP_SHORT_VALUE = new Set('efABCmdD')
+const RG_SHORT_VALUE = new Set('efEmjgdtTABCMr')
+type LongKind = 'pattern' | 'pattern-file' | 'file' | 'value' | 'dirs' | 'recursive' | 'no-pattern'
+const GREP_LONG: Record<string, LongKind> = {
+  regexp: 'pattern', file: 'pattern-file', 'exclude-from': 'file', directories: 'dirs', recursive: 'recursive', 'dereference-recursive': 'recursive',
+  'after-context': 'value', 'before-context': 'value', 'max-count': 'value', devices: 'value', include: 'value', exclude: 'value',
+  'exclude-dir': 'value', 'include-dir': 'value', label: 'value', 'binary-files': 'value', 'group-separator': 'value',
+}
+const RG_LONG: Record<string, LongKind> = {
+  regexp: 'pattern', file: 'pattern-file', 'ignore-file': 'file', pre: 'file', files: 'no-pattern', 'type-list': 'no-pattern',
+  ...Object.fromEntries(['pre-glob', 'dfa-size-limit', 'encoding', 'engine', 'max-count', 'regex-size-limit', 'threads', 'glob', 'iglob',
+    'max-depth', 'maxdepth', 'max-filesize', 'type', 'type-not', 'type-add', 'type-clear', 'after-context', 'before-context', 'color', 'colors',
+    'context', 'context-separator', 'field-context-separator', 'field-match-separator', 'hostname-bin', 'hyperlink-format', 'max-columns',
+    'path-separator', 'replace', 'sort', 'sortr', 'generate'].map(k => [k, 'value' as LongKind])),
+}
+
+/** What one grep/rg reading of the arguments says: which words are search patterns, which are the paths it reads. */
+interface SearchRead { recursive: boolean; patterns: Set<number>; paths: string[]; values: string[] }
+
+/** One left-to-right parse of grep/egrep/fgrep/rg arguments (`rest` = the words after the command), like the tools' own
+ * option parser. `permute`: options may follow operands (GNU and BSD getopt_long); otherwise parsing stops at the first operand.
+ * An option's value is never itself read as an option; `--` ends options; -e values are patterns, -f values are files. */
+function readSearchArgs(rg: boolean, rest: string[], permute: boolean): SearchRead {
+  const shortValue = rg ? RG_SHORT_VALUE : GREP_SHORT_VALUE
+  const long = rg ? RG_LONG : GREP_LONG
+  const patterns = new Set<number>()
+  const values: string[] = []
+  const operands: number[] = []
+  let recursive = rg
+  let patternGiven = false
+  let noPattern = false
+  let optionsOver = false
+  // A long name: exact, or (grep only, like getopt_long) an unambiguous prefix. Unknown or ambiguous: a flag with no value,
+  // so the next word stays an operand (at worst a pattern is judged as a path, which only blocks more).
+  const longKind = (name: string): LongKind | 'flag' => {
+    if (long[name]) return long[name]!
+    if (rg || name.length < 2) return 'flag'
+    const hits = Object.keys(long).filter(k => k.startsWith(name))
+    const kinds = new Set(hits.map(k => long[k]!))
+    return kinds.size === 1 ? [...kinds][0]! : 'flag'
+  }
+  // A value: a pattern is never judged as a path; every other value (a -f file, a glob, a number) is, like any word.
+  const take = (kind: LongKind, value: string | undefined, at: number) => {
+    if (kind === 'pattern' || kind === 'pattern-file') patternGiven = true
+    if (value === undefined) return
+    if (kind === 'pattern') patterns.add(at)
+    else values.push(value)
+    if (kind === 'dirs' && value !== 'read' && value !== 'skip') recursive = true
+  }
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i]!
+    if (/^&?>>?\|?$/.test(w)) continue
+    if (optionsOver || !isFlag(w)) { operands.push(i); if (!permute) optionsOver = true; continue }
+    if (w === '--') { optionsOver = true; continue }
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=')
+      const name = w.slice(2, eq < 0 ? undefined : eq)
+      const kind = longKind(name)
+      if (kind === 'recursive') recursive = true
+      else if (kind === 'no-pattern') noPattern = true
+      else if (kind !== 'flag') {
+        if (eq >= 0) take(kind, w.slice(eq + 1), i)
+        else { i++; take(kind, rest[i], i) }
+      }
+      continue
+    }
+    for (let k = 1; k < w.length; k++) {
+      const c = w[k]!
+      if (shortValue.has(c)) {
+        const kind: LongKind = c === 'e' ? 'pattern' : c === 'f' ? 'pattern-file' : c === 'd' && !rg ? 'dirs' : 'value'
+        const attached = w.slice(k + 1)
+        if (attached) take(kind, attached, i)
+        else { i++; take(kind, rest[i], i) }
+        break
+      }
+      if (!rg && (c === 'r' || c === 'R')) recursive = true
+    }
+  }
+  let paths = operands
+  if (!patternGiven && !noPattern && operands.length) { patterns.add(operands[0]!); paths = operands.slice(1) }
+  return { recursive, patterns, paths: paths.map(i => rest[i]!), values }
+}
+
 /** The read guard for one simple command: containers, mdfind, and recursive walks from a broad root. */
 function readGuard(words: string[], cwd: string, env: GuardEnv): string | null {
   const ci = commandIndex(words)
@@ -138,30 +222,45 @@ function readGuard(words: string[], cwd: string, env: GuardEnv): string | null {
   const walker = cmd !== null && WALKERS.has(cmd) ? cmd : null
   const at = ci
   let roots: string[] = []
+  // grep/rg: words that are only a search pattern (never judged as a path), and option values glued to their flag
+  // (`-fFILE`, `--file=FILE`), which are judged on their own.
+  let patternWords = new Set<number>()
+  let values: string[] = []
   if (walker) {
     const rest = words.slice(at + 1)
-    const plain = rest.filter(x => !isFlag(x) && !/^&?>>?\|?$/.test(x))
-    const flags = rest.filter(isFlag)
-    const recursive = walker === 'find' ? !shallowFind(rest) : walker !== 'ls' && walker !== 'grep' && walker !== 'egrep' && walker !== 'fgrep'
-      || (walker === 'ls' && flags.some(f => /^-[a-zA-Z]*R/.test(f) || f === '--recursive'))
-      || (walker.endsWith('grep') && flags.some(f => /^-[a-zA-Z]*[rR]/.test(f) || f === '--recursive' || f === '--dereference-recursive'))
-    if (recursive) {
-      if (walker === 'find') {
-        const i = rest.findIndex(x => isFlag(x) || x === '!' || x === '(')
-        roots = rest.slice(0, i < 0 ? rest.length : i).filter(x => !isFlag(x))
-      } else {
-        // `rg --files ~` and `rg -e x ~` have no pattern word, so every plain word is a folder.
-        const noPattern = flags.some(f => f === '--files' || f === '-e' || f.startsWith('--regexp'))
-        roots = PATTERN_FIRST.has(walker) && !noPattern ? plain.slice(1) : plain
+    if (walker.endsWith('grep') || walker === 'rg') {
+      // Read the arguments both ways a real parser might (options after operands, or not) and keep the stricter answer:
+      // a word is a pattern only if both say so; a path either reads is a root.
+      const both = [readSearchArgs(walker === 'rg', rest, true), readSearchArgs(walker === 'rg', rest, false)]
+      patternWords = new Set([...both[0]!.patterns].filter(i => both[1]!.patterns.has(i)).map(i => i + at + 1))
+      values = both.flatMap(r => r.values)
+      if (both.some(r => r.recursive)) {
+        roots = [...new Set(both.flatMap(r => r.paths))]
+        if (both.some(r => !r.paths.length)) roots.push(cwd)
       }
-      if (!roots.length) roots = [cwd]
+    } else {
+      const plain = rest.filter(x => !isFlag(x) && !/^&?>>?\|?$/.test(x))
+      const flags = rest.filter(isFlag)
+      const recursive = walker === 'find' ? !shallowFind(rest) : walker !== 'ls' || flags.some(f => /^-[a-zA-Z]*R/.test(f) || f === '--recursive')
+      if (recursive) {
+        if (walker === 'find') {
+          const i = rest.findIndex(x => isFlag(x) || x === '!' || x === '(')
+          roots = rest.slice(0, i < 0 ? rest.length : i).filter(x => !isFlag(x))
+        } else {
+          // `fd x ~`: the first plain word is the pattern.
+          roots = PATTERN_FIRST.has(walker) ? plain.slice(1) : plain
+        }
+        if (!roots.length) roots = [cwd]
+      }
     }
   }
-  for (const w of words.slice(1)) {
+  for (const [i, w] of words.entries()) {
+    if (i === 0 || patternWords.has(i)) continue
     if (/^&?>>?\|?$/.test(w)) continue
     const p = readProblem(w, cwd, env, roots.includes(w))
     if (p) return p
   }
+  for (const v of values) { const p = readProblem(v, cwd, env, false); if (p) return p }
   for (const r of roots) if (r === cwd) { const p = readProblem(cwd, cwd, env, true); if (p) return `a walk with no folder named starts in the current folder: ${p}` }
   return null
 }

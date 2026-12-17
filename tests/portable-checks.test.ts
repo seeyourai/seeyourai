@@ -43,6 +43,10 @@ describe('portable checks', () => {
     expect(found.every(f => f.fix.includes('~'))).toBe(true)
   })
 
+  test('homePathLines ignores tool prefixes that are not a person\'s home', () => {
+    expect(homePathLines('PATH=/home/linuxbrew/.linuxbrew/bin:$PATH\nsee /Users/Shared/tools/x')).toEqual([])
+    expect(homePathLines('/home/linuxbrew/bin/ and /home/demo/notes/')).toEqual([1])
+  })
   test('homePathLines skips fences', () => {
     expect(homePathLines('a\n```\n/Users/x/y/\n```\n/home/x/z/')).toEqual([5])
   })
