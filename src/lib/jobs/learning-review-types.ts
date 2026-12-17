@@ -54,5 +54,24 @@ export interface LearnedRow {
   generalizing?: { card: string }
 }
 
+/** A file the agent changed in its own brain directly (lib/jobs/own-edits.ts): listed so the owner can steer; Flag marks it, Undo puts the old file back. */
+export interface OwnEditRow {
+  id: string
+  /** Path inside the agent's folder: `memory/<name>.md`, `SOUL.md`, `CLAUDE.md`, `schedules/<name>.md`. */
+  path: string
+  kind: 'note' | 'soul' | 'instructions' | 'schedule'
+  op: 'added' | 'changed' | 'removed'
+  at: number
+  name: string
+  /** A short line of what changed (a note's name and description, or its first new lines). */
+  summary: string
+  /** The owner may Undo it (a copy of the old file was kept, and it is not undone). */
+  undoable: boolean
+  flagged?: boolean
+  flaggedAt?: number
+  undone?: boolean
+  undoneAt?: number
+}
+
 /** The agent's own short message to the owner about what it learned today (lib/jobs/learning-digest.ts). */
 export interface LearningDigest { day: string; text: string; at: number }

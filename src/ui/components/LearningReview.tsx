@@ -7,7 +7,7 @@
 
 import { Fragment, useState } from 'react'
 import { showHidden } from '../../lib/jobs/held-text.ts'
-import type { LearnedRow, LearningDigest, ReviewRow } from '../../lib/jobs/learning-review-types.ts'
+import type { LearnedRow, LearningDigest, OwnEditRow, ReviewRow } from '../../lib/jobs/learning-review-types.ts'
 import { api } from '../api.ts'
 import { fromLabel, learnedFrom, sourceWords } from '../learning-words.ts'
 export { fromLabel, sourceWords }
@@ -344,6 +344,37 @@ export function DayByDay({ rows, now, busy, onFlag, onRestore, onGeneralize }: {
   )
 }
 
+/** Words before the name: a note and a schedule say what they are; SOUL.md and the instructions file are named by their file. */
+const OWN_LABEL: Record<OwnEditRow['kind'], string> = { note: 'memory note ', soul: '', instructions: '', schedule: 'schedule ' }
+const OWN_OP: Record<OwnEditRow['op'], string> = { added: 'Added', changed: 'Changed', removed: 'Removed' }
+
+/** One file the agent wrote straight into its own brain: what, when, with Flag and Undo (Undo only while a copy of the old file is kept). */
+export function OwnEditRowView({ r, busy, onFlag, onUndo }: { r: OwnEditRow; busy?: boolean; onFlag?: (r: OwnEditRow) => void; onUndo?: (r: OwnEditRow) => void }) {
+  return (
+    <li className="flex min-w-0 items-start gap-2.5 px-3 py-2" data-testid="own-edit-row">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className={`min-w-0 text-sm break-words${r.undone ? ' line-through text-dim' : ''}`} data-testid="own-edit-text">{OWN_OP[r.op]} {OWN_LABEL[r.kind]}<span className="font-medium">{r.kind === 'schedule' ? r.name.replace(/^schedules\//, '').replace(/\.md$/, '') : r.name}</span>{r.summary ? `: ${r.summary}` : ''}</span>
+        <span className="text-xs break-words text-dim" data-testid="own-edit-meta">{r.undone ? `You undid this${r.undoneAt ? ` at ${timeOf(r.undoneAt)}` : ''}` : `${dayOf(r.at)} · ${timeOf(r.at)}${r.flagged ? ' · flagged' : ''}${!r.undoable ? ' · no copy kept, cannot undo' : ''}`}</span>
+      </div>
+      {!r.undone && !r.flagged && <Button variant="outline" size="sm" className="shrink-0" disabled={busy} onClick={() => onFlag?.(r)} data-testid="own-edit-flag">Flag</Button>}
+      {!r.undone && r.undoable && <Button variant="outline" size="sm" className="shrink-0 font-semibold text-primary" disabled={busy} onClick={() => onUndo?.(r)} data-testid="own-edit-undo">Undo</Button>}
+    </li>
+  )
+}
+
+/** "Changed by the agent": what it wrote into its own brain directly (memory notes, SOUL.md, instructions, schedules), newest first. Nothing when there is none. */
+export function OwnEdits({ rows, busy, onFlag, onUndo }: { rows: readonly OwnEditRow[]; busy?: string | null; onFlag?: (r: OwnEditRow) => void; onUndo?: (r: OwnEditRow) => void }) {
+  if (rows.length === 0) return null
+  return (
+    <section className="flex min-w-0 flex-col gap-2" aria-label="Changed by the agent" data-testid="own-edits">
+      <h2 className="m-0 text-xs font-semibold text-muted-foreground">Changed by the agent</h2>
+      <ul className="m-0 flex list-none flex-col divide-y overflow-hidden rounded-xl border bg-card p-0" data-testid="own-edit-list">
+        {rows.slice(0, 20).map(r => <OwnEditRowView key={r.id} r={r} busy={busy === r.id} onFlag={onFlag} onUndo={onUndo} />)}
+      </ul>
+    </section>
+  )
+}
+
 export function LearningReview({ bot }: { bot: string }) {
   const data = usePoll(() => api.learningReview(bot), 15_000, [bot])
   const [busy, setBusy] = useState<string | null>(null)
@@ -381,6 +412,7 @@ export function LearningReview({ bot }: { bot: string }) {
           ))}
         </ul>
       </DigestCard>
+      <OwnEdits rows={data.data.ownEdits ?? []} busy={busy} onFlag={r => void act(r.id, () => api.flagOwnEdit(bot, r.id))} onUndo={r => void act(r.id, () => api.undoOwnEdit(bot, r.id))} />
       <DayByDay rows={learned} now={now} busy={busy} onFlag={r => void act(r.id, () => api.flagLearned(bot, r.id))} onRestore={r => void act(r.id, () => api.restoreLearned(bot, r.id))} onGeneralize={(r, ask) => void act(r.id, () => api.generalizeLearned(bot, r.id, ask))} />
     </div>
   )

@@ -1643,11 +1643,13 @@ export const api = {
   acceptTaught: (bot: string, id: string, hashes: { contentHash: string; fileHash: string }) => postJSON<{ check?: { loads: boolean; text: string } }>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot, contentHash: hashes.contentHash, fileHash: hashes.fileHash }),
   declineTaught: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/decline`, { bot, reason: 'the owner said no' }),
   /** Everything waiting on the owner, and what the agent has learned (lib/jobs/learning-review.ts). */
-  learningReview: (bot: string) => getJSON<{ agent: string; canReadHeld: boolean; auto?: boolean; review: import('../lib/jobs/learning-review-types.ts').ReviewRow[]; learned: import('../lib/jobs/learning-review-types.ts').LearnedRow[]; digest?: import('../lib/jobs/learning-review-types.ts').LearningDigest | null; digests?: import('../lib/jobs/learning-review-types.ts').LearningDigest[] }>(`/api/brain-changes/review?bot=${encodeURIComponent(bot)}`),
+  learningReview: (bot: string) => getJSON<{ agent: string; canReadHeld: boolean; auto?: boolean; review: import('../lib/jobs/learning-review-types.ts').ReviewRow[]; ownEdits?: import('../lib/jobs/learning-review-types.ts').OwnEditRow[]; learned: import('../lib/jobs/learning-review-types.ts').LearnedRow[]; digest?: import('../lib/jobs/learning-review-types.ts').LearningDigest | null; digests?: import('../lib/jobs/learning-review-types.ts').LearningDigest[] }>(`/api/brain-changes/review?bot=${encodeURIComponent(bot)}`),
   /** One change with its content and hashes (for a rule's accept). */
   changeOf: (bot: string, id: string) => getJSON<{ change: { id: string; content: string; fileHash?: string } }>(`/api/brain-changes/${encodeURIComponent(id)}?bot=${encodeURIComponent(bot)}`),
   acceptNote: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot }),
   flagLearned: (bot: string, id: string, reason?: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/flag`, { bot, ...(reason ? { reason } : {}) }),
+  flagOwnEdit: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/flag`, { bot }),
+  undoOwnEdit: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/undo`, { bot }),
   restoreLearned: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/restore`, { bot }),
   /** Rewrite: ask the Host to rewrite a learned line the way the owner says (a card on its board). */
   reviseRewrite: (bot: string, id: string, ask: string) => postJSON<{ card: string }>(`/api/brain-changes/${encodeURIComponent(id)}/generalize-revise`, { bot, ask }),

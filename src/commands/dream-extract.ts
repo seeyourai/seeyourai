@@ -18,6 +18,7 @@ import { acceptChange, brainHead, CHANGE_LIMITS, DREAM_LIMITS, listChanges, make
 import { learnAutoOf } from '../lib/jobs/learn-auto.ts'
 import { cleanDigest, digestSystemPrompt, digestUser, mergeDigestTexts, readDigestTexts, writeDigest } from '../lib/jobs/learning-digest.ts'
 import { localDay } from '../lib/jobs/learning-review.ts'
+import { frameworkWrites, ownEditTexts, scanOwnEdits } from '../lib/jobs/own-edits.ts'
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { quarantineChange } from '../lib/jobs/quarantine.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
@@ -200,10 +201,13 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
     // The day's message to the owner: one more call, only when a line was saved or queued. A failure only logs.
     // A second run the same day merges its lines with the day's earlier ones, so the message covers the whole day.
     const writeDayDigest = async (): Promise<void> => {
-      if (savedTexts.length === 0) return
       try {
         const day = localDay(startedAt)
-        const texts = mergeDigestTexts(readDigestTexts(home, agent, day), savedTexts)
+        // What the agent wrote straight into its own brain today is part of what it learned (lib/jobs/own-edits.ts).
+        scanOwnEdits({ home, agent, agentDir: ctx.botDir, now: now(), framework: frameworkWrites(await listChanges(home, agent)) })
+        const own = ownEditTexts(home, agent, day)
+        if (savedTexts.length === 0 && own.length === 0) return
+        const texts = mergeDigestTexts(readDigestTexts(home, agent, day), [...savedTexts, ...own])
         const ans = await askModel(run, digestSystemPrompt, digestUser(texts), cfg.model)
         if (ans.ok) {
           result.costUsd += ans.costUsd ?? 0
