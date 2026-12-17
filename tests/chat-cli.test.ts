@@ -82,3 +82,28 @@ test('the command refuses what nobody would read', async () => {
   expect(read.code).toBe(0)
   expect(read.out).toContain('nothing said')
 })
+
+const fakeClones = (state: 'running' | 'ended', alive = true) => {
+  const said: [string, string, string][] = []
+  return { said, instances: { get: async (id: string) => (id === 'i-0a1b2c3d' ? ({ id, agent: 'scout', state } as never) : null), say: async (id: string, from: string, text: string) => { said.push([id, from, text]); return alive } } }
+}
+
+test('a clone thread: the message is typed to the clone and shown as from the CLI', async () => {
+  const c = fakeClones('running')
+  expect(await chatSend({ ...d(), instances: c.instances }, 'scout', 'i-0a1b2c3d', 'hello clone', 100)).toBe(false)
+  expect(c.said.length).toBe(1)
+  expect(c.said[0]![0]).toBe('i-0a1b2c3d')
+  expect(c.said[0]![2]).toBe('hello clone')
+  const [m] = await readThread(home, 'scout', 'i-0a1b2c3d')
+  expect([m!.direction, m!.text, m!.device]).toEqual(['in', 'hello clone', c.said[0]![1]])
+})
+
+test('a clone that has ended, is not running, or is not this agent’s is refused', async () => {
+  const ended = fakeClones('ended')
+  await expect(chatSend({ ...d(), instances: ended.instances }, 'scout', 'i-0a1b2c3d', 'hi', 100)).rejects.toThrow(/ended/)
+  expect(ended.said).toEqual([])
+  expect(await readThread(home, 'scout', 'i-0a1b2c3d')).toEqual([])
+  await expect(chatSend({ ...d(), instances: fakeClones('running', false).instances }, 'scout', 'i-0a1b2c3d', 'hi', 100)).rejects.toThrow(/could not be reached/)
+  await expect(chatSend({ ...d(), instances: fakeClones('running').instances }, 'other', 'i-0a1b2c3d', 'hi', 100)).rejects.toThrow(/no such clone/)
+  await expect(chatSend(d(), 'scout', 'i-0a1b2c3d', 'hi', 100)).rejects.toThrow(/cannot be reached/)
+})
