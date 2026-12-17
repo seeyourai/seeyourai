@@ -45,7 +45,7 @@ import { redactSecrets } from '../lib/harness/sdk.ts'
 import { withToolReminder, type ToolResult } from '../lib/jobs/job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness, type JobNeed, type JobPackage } from '../lib/jobs/job-store.ts'
 import { PackageError, PACKAGE_LIMITS, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../lib/jobs/agent-package.ts'
-import { findJobBrowser, hasUsableBrowser } from '../lib/jobs/browser-check.ts'
+import { browserJobNote, findJobBrowser, hasUsableBrowser } from '../lib/jobs/browser-check.ts'
 import { browserPreflight } from '../lib/jobs/browser-preflight.ts'
 import { clearSelfCheck, ensureSelfCheck, readSelfCheck, type SelfCheckRun } from '../lib/jobs/worker-self-check.ts'
 import { commandProof, COMMAND_NONCE_RE, describeCommand, OFFICIAL_RELEASE_SOURCE, parseCommandClaim, WORKER_BUSY, WORKER_EXTRA_COMMANDS, type WorkerCommandClaim, type WorkerInfo } from '../lib/jobs/worker-commands.ts'
@@ -1350,10 +1350,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await failBrowser('the headless browser reported by this computer is no longer available')
     return 'ok'
   }
-  const browserNote = browser
-    ? `Use ${JSON.stringify(browser.executable)} as the headless browser executable (Playwright's executablePath).` + (job.trustedComputer === true && platform() === 'linux' ? ' Bind test servers to 127.0.0.1.' : ' This job cannot start a local server (no port binding here); launch the browser with its debugging pipe, not a port.') +
-      (job.trustedComputer === true && browser.mediaChrome ? ` For media commands, SEEYOURAI_MEDIA_CHROME can be set to ${JSON.stringify(browser.mediaChrome)}.` : '')
-    : undefined
+  const browserNote = browserJobNote({ browser, trusted: job.trustedComputer === true, platform: platform() })
   const resolved = await resolveJobHarness(harness, d, job.model)
   if (!resolved.ok) {
     await failEarly(resolved.error)
