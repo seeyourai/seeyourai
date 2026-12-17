@@ -52,7 +52,7 @@ export async function learningEvents(home: string, bot: string): Promise<Activit
   return out
 }
 
-const OWN_WHAT: Record<OwnEditRow['kind'], string> = { note: 'the note ', soul: '', instructions: '', schedule: 'the schedule ' }
+const OWN_WHAT: Record<OwnEditRow['kind'], string> = { note: 'the note ', soul: '', instructions: '', schedule: 'the schedule ', skill: 'the skill ' }
 const OWN_OP: Record<OwnEditRow['op'], string> = { added: 'Added', changed: 'Changed', removed: 'Removed' }
 
 /** "Changed SOUL.md on its own: Keep replies short." (an undone one says so). */
