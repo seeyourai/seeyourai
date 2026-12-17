@@ -37,7 +37,7 @@ import { workerBehind, workerUnfit } from '../lib/jobs/worker-fit.ts'
 import { authDir, loadAuth, terminalOn } from '../lib/access/auth-store.ts'
 import { localTailnet, type NodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
-import { approvalFor, approveWorker, declineRequest, loadApprovals, openRequests, otherAccountWords, requestApproval, revokeApproval, type WorkerIdentity } from '../lib/jobs/worker-approvals.ts'
+import { approvalFor, approveWorker, declineRequest, isOtherAccountWorker, loadApprovals, openRequests, otherAccountWords, requestApproval, revokeApproval, type WorkerIdentity } from '../lib/jobs/worker-approvals.ts'
 import { botEnvPath, botRefs, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { LEAD_KEY } from '../lib/bot/lead-bot.ts'
 import { open, readFile } from 'node:fs/promises'
@@ -1197,9 +1197,21 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed,
     }
     placed = pk
   }
+  // A computer on another person's Tailscale account gets no brain (memory notes, recent conversation, state) unless the owner
+  // asked for it with withBrain: only the owner's own call may ask. The answer says what was sent.
+  const chosen = placed?.computer ?? worker
+  const otherAccount = !!chosen && isOtherAccountWorker(await loadApprovals(authDir(o.seeyouraiHome)), chosen)
+  // Only the owner's own call places work there (an agent, a schedule or a clone never does, even by naming it).
+  if (otherAccount && ownerSessionRefusal(ctx) !== null) return no(`${chosen} is on another person's Tailscale account: only the owner may put a job there. Nothing was started`, 403, { reason: 'owner-only' })
+  const brainOk = b.withBrain === true && ownerSessionRefusal(ctx) === null
+  if (otherAccount && b.withBrain === true && !brainOk) return no(`${chosen} is on another person's Tailscale account: only the owner's own session may send it the agent's brain (--with-brain). Nothing was started`, 403, { reason: 'owner-only' })
+  const withoutBrain = otherAccount && !brainOk
+  const brainNote = otherAccount ? (withoutBrain
+    ? `${chosen} is on another person's Tailscale account: the agent's brain (memory notes, recent conversation, state) was NOT sent, only its instructions, skills and this task. Add --with-brain to send it.`
+    : `${chosen} is on another person's Tailscale account: the agent's brain (memory notes, recent conversation, state) WAS sent, because you asked for it (--with-brain).`) : undefined
   const finish = async (result: Awaited<ReturnType<JobService['create']>>) =>
     result.ok
-      ? Response.json({ job: (await withWorkerAway([jobView(result.job)], o))[0] }, { status: 201, ...nostore })
+      ? Response.json({ job: (await withWorkerAway([jobView(result.job)], o))[0], ...(brainNote ? { brainNote } : {}) }, { status: 201, ...nostore })
       : no(result.error, result.status)
 
   // A placement that keeps moving while it is prepared is retried a few times, never forever.
@@ -1207,7 +1219,7 @@ async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { parsed,
     if (attempt >= 4) return no('the placement kept changing while the job was prepared: try again', 409, { reason: 'no-placement' })
     const start = await prepareJobStart(req, ctx, o, {
       b, parsed, grant, clone, worker: placed?.computer ?? worker, placed, needs, askedBy, startedBy,
-      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, agentDecl,
+      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, agentDecl, withoutBrain,
     })
     if (start instanceof Response) return start
     if (!auto) return finish(await o.jobs.create(start))
@@ -1265,9 +1277,11 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   memory: string[]
   cardTierOnly: boolean
   agentDecl: Record<string, string> | undefined
+  /** The worker is on another person's account and the owner did not ask for the brain to go: leave it out of the package. */
+  withoutBrain: boolean
 }): Promise<JobStart | Response> {
   const { b, parsed, grant, clone, placed, needs, askedBy, startedBy, startedByOwner, label, outside, prompt,
-    timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, agentDecl } = p
+    timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, agentDecl, withoutBrain } = p
   let { worker } = p
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
   if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}, or leave it out and the dashboard picks one', 400)
@@ -1419,7 +1433,7 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   const agentRef = askedBy && packable ? await resolveBotRef(askedBy, knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })) : null
   if (!agentRef && memory.length) return no('--memory needs the asking agent: send {bot}', 400)
   const buildPackage = agentRef
-    ? async (jobId: string) => (o.buildPackage ?? buildAgentPackage)({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, ...(await relatedCardsOf(agentRef.dir, agentRef.name, prompt, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, primary: primaryName(), tools: JOB_TOOL_NAMES, ...(repo ? { repo: true } : {}), ...(web ? { web: true } : {}), ...(typeof b.state === 'string' && b.state.trim() ? { state: b.state } : {}), messages: await gatherRecentMessages(homeOf(o), agentRef.name, { now: (o.now ?? Date.now)() }) })
+    ? async (jobId: string) => (o.buildPackage ?? buildAgentPackage)({ id: agentRef.name, name: agentRef.name, dir: agentRef.dir }, cardTask, memory, { jobId, brief: prompt, ...(await relatedCardsOf(agentRef.dir, agentRef.name, prompt, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(agentRef.dir), 'shared', 'memory'), worker, primary: primaryName(), tools: JOB_TOOL_NAMES, ...(withoutBrain ? { withoutBrain: true } : {}), ...(repo ? { repo: true } : {}), ...(web ? { web: true } : {}), ...(typeof b.state === 'string' && b.state.trim() ? { state: b.state } : {}), messages: await gatherRecentMessages(homeOf(o), agentRef.name, { now: (o.now ?? Date.now)() }) })
     : undefined
   // An API-key job the owner pressed Run now on: refused if its caps are now higher than the ones the page showed.
   const limits = pick.runner === 'agent-sdk' ? jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(agentDecl ? { decl: agentDecl } : {}), owner: await readOwnerLimits(homeOf(o)) }) : undefined
@@ -1589,6 +1603,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   }
   report(out[0]!, localSetup)
   const aDir = authDir(o.seeyouraiHome)
+  const approvedOther = await loadApprovals(aDir)
   for (const w of (await loadWorkers(aDir)).workers) {
     if (o.hidden?.({ name: w.name })) continue // a hidden computer takes no work from here, so it is never a candidate
     const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
@@ -1611,6 +1626,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
     out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy, slots,
+      ...(isOtherAccountWorker(approvedOther, w.name, w.nodeId) ? { otherAccount: true as const } : {}),
       ...(cached.info?.browser === true ? { browser: true } : {}),
       available: cached.connected && !unfit,
       ...(onlyBehind ? { behind: true as const } : {}),
@@ -1780,7 +1796,9 @@ async function previewPackage(b: Record<string, unknown> | null | undefined, o: 
   let built: BuiltPackage
   try {
     const text = typeof b?.prompt === 'string' ? b.prompt : ''
-    built = await buildAgentPackage({ id: ref.name, name: ref.name, dir: ref.dir }, cardTask, memoryOf(b?.memory), { jobId: 'j-preview', ...(await relatedCardsOf(ref.dir, ref.name, text, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(ref.dir), 'shared', 'memory'), ...(typeof b?.on === 'string' && b.on.trim() ? { worker: b.on.trim().toLowerCase() } : {}), primary: primaryName(), tools: JOB_TOOL_NAMES, messages: await gatherRecentMessages(homeOf(o), ref.name, { now: (o.now ?? Date.now)() }) })
+    const previewOn = typeof b?.on === 'string' ? b.on.trim().toLowerCase() : ''
+    const noBrain = !!previewOn && b?.withBrain !== true && isOtherAccountWorker(await loadApprovals(authDir(o.seeyouraiHome)), previewOn)
+    built = await buildAgentPackage({ id: ref.name, name: ref.name, dir: ref.dir }, cardTask, memoryOf(b?.memory), { jobId: 'j-preview', ...(noBrain ? { withoutBrain: true } : {}), ...(await relatedCardsOf(ref.dir, ref.name, text, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(ref.dir), 'shared', 'memory'), ...(typeof b?.on === 'string' && b.on.trim() ? { worker: b.on.trim().toLowerCase() } : {}), primary: primaryName(), tools: JOB_TOOL_NAMES, messages: await gatherRecentMessages(homeOf(o), ref.name, { now: (o.now ?? Date.now)() }) })
   } catch (e) {
     return no(e instanceof Error ? e.message : String(e), e instanceof PackageError ? 422 : 500)
   }

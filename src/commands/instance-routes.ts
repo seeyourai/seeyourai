@@ -115,10 +115,11 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (str('tier') && !isOwner) return no('a tier is the owner\'s to choose', 403)
     // A clone on the Agent SDK is billed to an API key: only the owner starts one (docs/WORKERS.md), never an agent for itself.
     if (str('runner') && str('runner') !== 'claude-code' && !isOwner) return no('a clone billed to an API key (Agent SDK) is the owner\'s to start', 403, { reason: 'owner-only' })
-    const r = await o.instances.start({ agent: str('agent'), task: str('task'), ...(context ? { context } : {}), ...(str('title') ? { title: str('title') } : {}), ...(str('on') ? { on: str('on') } : {}), ...(str('state') ? { state: str('state') } : {}), ...(str('repo') ? { repo: str('repo') } : {}), ...(str('ref') ? { ref: str('ref') } : {}), ...(str('tier') ? { tier: str('tier') } : {}), ...(str('tool') ? { tool: str('tool') } : {}), ...(str('runner') ? { runner: str('runner') } : {}), ...(str('kind') ? { kind: str('kind') } : {}), ...(ownerSessionRefusal(ctx) === null ? {} : { outside: 'agent' }) })
+    if (b?.withBrain === true && !isOwner) return no('only the owner may send the agent\'s brain to a computer on another person\'s Tailscale account (--with-brain)', 403, { reason: 'owner-only' })
+    const r = await o.instances.start({ agent: str('agent'), ...(b?.withBrain === true ? { withBrain: true } : {}), task: str('task'), ...(context ? { context } : {}), ...(str('title') ? { title: str('title') } : {}), ...(str('on') ? { on: str('on') } : {}), ...(str('state') ? { state: str('state') } : {}), ...(str('repo') ? { repo: str('repo') } : {}), ...(str('ref') ? { ref: str('ref') } : {}), ...(str('tier') ? { tier: str('tier') } : {}), ...(str('tool') ? { tool: str('tool') } : {}), ...(str('runner') ? { runner: str('runner') } : {}), ...(str('kind') ? { kind: str('kind') } : {}), ...(ownerSessionRefusal(ctx) === null ? {} : { outside: 'agent' }) })
     if (!r.ok) return no(r.error, 409)
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: INSTANCE ${r.instance.id} of ${r.instance.agent} started ${str('on') ? `on ${str('on')}` : 'on this computer'} by ${ownerSessionRefusal(ctx) === null ? 'the owner' : `the agent ${r.instance.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
-    return Response.json({ ok: true, instance: r.instance }, { status: 201, ...nostore })
+    return Response.json({ ok: true, instance: r.instance, ...('brainNote' in r && r.brainNote ? { brainNote: r.brainNote } : {}) }, { status: 201, ...nostore })
   }
   if (p === '/api/instances') {
     if (req.method !== 'GET') return no('GET only', 405)

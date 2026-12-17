@@ -188,6 +188,14 @@ export function revokeApproval(authDirPath: string, name: string): Promise<boole
   })
 }
 
+/**
+ * Is this worker a computer on ANOTHER person's Tailscale account? The durable mark is the owner's approval of it (kept
+ * until the worker is revoked): a worker with an approval is "another account"; a worker with none is the owner's own.
+ * Placement asks this for every worker; if the file cannot be read it names nobody, so the approvals file must stay readable.
+ */
+export const isOtherAccountWorker = (f: ApprovalFile, name: string, nodeId?: string): boolean =>
+  f.approved.some(a => a.name === name || (nodeId !== undefined && a.identity.nodeId === nodeId))
+
 /** The words the owner sees for a request or an approval. */
 export const otherAccountWords = (r: { machine: string; login: string }): string =>
   `${r.machine || 'a computer'} (signed in to ${r.login || 'another Tailscale account'}, another person's Tailscale account)`

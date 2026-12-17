@@ -2051,6 +2051,8 @@ export interface WorkerInstance {
   name: string
   /** The machine's Tailscale node id (owner sessions only). */
   nodeId?: string
+  /** A computer on another person's Tailscale account, approved by the owner (owner sessions only): never picked automatically. */
+  otherAccount?: { login: string }
   createdAt: number
   job: string | null
   /** How many jobs it runs at once, and how many it has open now (absent from an older computer: one at a time). */

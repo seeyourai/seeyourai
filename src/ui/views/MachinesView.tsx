@@ -317,6 +317,12 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
             <Badge variant="outline">worker</Badge>
           )}
         </div>
+        {worker.otherAccount && (
+          <div className="small mt-1.5 flex flex-wrap items-center gap-2" data-testid="worker-other-account">
+            <Badge variant="outline">another person's account</Badge>
+            <span className="text-faint">Never picked automatically for jobs or clones. It gets work only when you name it, and the agent's brain (memory notes, recent chats) is not sent unless you ask.</span>
+          </div>
+        )}
         {(() => {
           const offer = workerUpdateLine(worker, newest, isOwner)
           return offer && (

@@ -705,9 +705,12 @@ function cardText(card: BoardTask, maxNotes: number = PACKAGE_LIMITS.cardNotes):
 export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
-  memorySlugs: readonly string[],
-  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (lib/jobs/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string; /** The agent's recent conversation (commands/recent-messages.ts): goes in as messages/<thread>.md. */ messages?: { files: readonly { path: string; text: string }[]; count: number; threads: number }; /** 5-15 lines of what is going on (what we are doing, decisions, what is open): goes in as state.md. */ state?: string },
+  memorySlugsAsked: readonly string[],
+  o0: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (lib/jobs/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string; /** The agent's recent conversation (commands/recent-messages.ts): goes in as messages/<thread>.md. */ messages?: { files: readonly { path: string; text: string }[]; count: number; threads: number }; /** 5-15 lines of what is going on (what we are doing, decisions, what is open): goes in as state.md. */ state?: string; /** Leave the agent's brain out (its memory notes, its recent conversation, the state text, other cards): a job on another person's computer, unless the owner asked for it. Instructions, skills, the task card and the brief still go. */ withoutBrain?: boolean },
 ): Promise<BuiltPackage> {
+  // Without the brain: no memory notes (named or automatic), no recent conversation, no state text, no other cards.
+  const memorySlugs = o0.withoutBrain ? [NO_MEMORY] : memorySlugsAsked
+  const o = o0.withoutBrain ? { ...o0, context: undefined, messages: undefined, state: undefined, related: [], relatedMore: 0 } : o0
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
   const add = (path: string, part: PackagePart, text: string | Buffer) => files.push({ path, part, data: Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8') })
