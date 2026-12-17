@@ -11,7 +11,7 @@ import { retiredIdError } from '../lib/bot/retired-bots.ts'
 import { leadNamed, setLeadBot } from '../lib/bot/lead-bot.ts'
 import { declaredBots } from './fleet-change.ts'
 import { accessSync, constants, existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, hostname as osHostname } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
 import { declaredBotDir } from '../lib/bot/config.ts'
@@ -28,6 +28,8 @@ import { approveOwnMcpServers } from './bot-folder.ts'
 import { buzzForNewAgent } from '../lib/buzz/apply.ts'
 import { addOllamaBot, assertWritable, mcpWith, placeBot } from './bot-create.ts'
 import { INSTRUCTIONS_FILE, instructionsFileIn } from '../lib/bot/instructions-file.ts'
+import { HOST_GITIGNORE, hostBrainTop, hostFolderFor, hostFolderTaken } from '../lib/bot/host-folder.ts'
+import { computerIdOf } from '../lib/system/computer-id.ts'
 import { REPLIES, webServerSpec } from './bot-provider.ts'
 import { renderBotEnvScaffold } from './bots.ts'
 import { makeShortcut, noteShortcut } from './bot-shortcut.ts'
@@ -90,6 +92,8 @@ export interface NewBotDeps {
   home?: string
   /** Where the command was typed (the CLI sets it; the dashboard never does). Inside a brain repo, a new agent's folder defaults to `<brain>/<name>`. */
   cwd?: string
+  /** This computer's hostname, for the Host's folder in a one-repo brain (lib/bot/host-folder.ts). Default: the OS's. */
+  hostName?: () => string
   /** Where shortcuts go, and what they run; null = make none. */
   shortcut: { bindir: string; runner: string[] } | null
   hasSession?: (session: string) => Promise<boolean>
@@ -137,6 +141,8 @@ export interface NewBotPlan {
   /** The instructions file the folder already has (AGENTS.md or CLAUDE.md), so what it is
    *  for is already written; null when it has none. */
   instructionsFile: string | null
+  /** The Host only: the one-repo brain it joins (`<top>/host-<computer>`), or null in a plain brain (agents/<id>). */
+  hostBrain?: string | null
   /** Claude is not signed in, so it is made but not started. */
   notSignedIn?: NotSignedIn
 }
@@ -258,7 +264,11 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   // --- folder
   const typed = oneLine(r.dir ?? '')
   const inBrain = !typed && d.cwd && r.where === 'new' && !badName ? brainRepoAt(d.cwd) : null
-  const asked = expandTilde(typed || (inBrain ? join(inBrain, name) : join(agentsDirOf(brainRoot(d.seeyouraiHome)), id)), home)
+  // The Host joins a one-repo brain as any agent there does, in a folder named after this computer, so computers sharing the brain each keep their own.
+  const hostBrain = d.role === MAINTAINER_ROLE && !typed && r.where === 'new' ? hostBrainTop(d.seeyouraiHome) : null
+  const takenInBrain = hostBrain ? await hostFolderTaken(hostBrain) : null
+  const hostDir = hostBrain && takenInBrain ? hostFolderFor(hostBrain, (d.hostName ?? osHostname)(), p => takenInBrain(p) || others.some(o => sameFile(realish(o.dir), realish(p))), computerIdOf(d.seeyouraiHome)) : null
+  const asked = expandTilde(typed || hostDir || (inBrain ? join(inBrain, name) : join(agentsDirOf(brainRoot(d.seeyouraiHome)), id)), home)
   const dir = isAbsolute(asked) ? resolve(asked) : asked
   let instructionsFile: string | null = null
   const folder = (): string | null => {
@@ -354,7 +364,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   if (service) will.push(`Write ${shown(service)}, so it starts at login`)
   const notSignedIn = runsOn === 'claude-code' ? await signedOut(d) : null
   will.push(notSignedIn ? 'Not start it yet: Claude is not signed in on this machine. Start it once you have signed in' : 'Start it, and wait until it can be reached')
-  return { name, id, dir, errors, warnings, will, instructionsFile, ...(notSignedIn ? { notSignedIn } : {}) }
+  return { name, id, dir, errors, warnings, will, instructionsFile, ...(d.role === MAINTAINER_ROLE ? { hostBrain } : {}), ...(notSignedIn ? { notSignedIn } : {}) }
 }
 
 /** Only a plain "not signed in" holds a bot back; not knowing does not. */
@@ -543,18 +553,20 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   if (maintainer && (runsOn !== 'claude-code' || r.where !== 'new')) throw new NewBotError('the Host runs on Claude Code, in a new folder', 400)
   const purpose = maintainer ? MAINTAINER_PURPOSE : cleanPurpose(r.purpose ?? '')
   const template = maintainer ? maintainerTemplate(d.seeyouraiHome, d.home ?? homedir()) : findTemplate(r.template) as BotTemplate
-  const brainTop = d.cwd ? brainRepoAt(d.cwd) : null
+  // The Host imports the shared memory of the one-repo brain it joined; any other agent, of the brain repo it was made from.
+  const brainTop = maintainer ? plan.hostBrain ?? null : d.cwd ? brainRepoAt(d.cwd) : null
   const sharedImport = brainTop ? sharedMemoryImport(dir, brainTop) : null
   const agentsMd = plan.instructionsFile ? undefined : withSoulImport(renderAgentsMd(name, purpose, template, { known: !!(await readAboutYou(d.seeyouraiHome).catch(() => '')) }, sharedImport))
   // A new agent gets its personality file; a folder that already has instructions keeps what it has.
-  const files = plan.instructionsFile ? undefined : { ...template.files, [SOUL_FILE]: soulTemplate(name) }
+  // A Host in a brain repo (GIT_SYNC on) keeps its own state out of git (lib/bot/host-folder.ts).
+  const files = plan.instructionsFile ? undefined : { ...template.files, [SOUL_FILE]: soulTemplate(name), ...(maintainer && plan.hostBrain ? { '.gitignore': HOST_GITIGNORE } : {}) }
   const botsDir = botsDirOf(d.seeyouraiHome)
   const envPath = botEnvPath(botsDir, name)
 
   const bin = runsOn === 'antigravity' ? 'agy' : runsOn === 'grok' ? 'grok' : runsOn === 'codex' ? 'codex' : 'claude'
   const missing = await missingProgram(bin, undefined, d.ready, { service: r.service })
   if (missing) throw new NewBotError(bin === 'claude' ? missingProgramSays(missing) : `'${missing}' is not installed, or not where agents look for it, so an agent could not run.`, 400)
-  // The Host has the web chat only: no mail server, so no peer's mail reaches it.
+  // The Host has the web chat only: no mail server, so no peer's mail reaches it (in a one-repo brain too).
   for (const channel of ollama || maintainer ? (['web'] as const) : (['mail', 'web'] as const)) {
     const why = missingChannelServer(channel, d.harnessDir)
     if (why) throw new NewBotError(`the ${channel} channel cannot start: ${why}`, 500)
@@ -567,7 +579,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
       throw e instanceof NewBotError ? e : new NewBotError(e instanceof Error ? e.message : String(e), 400)
     })
   } else {
-    let env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: maintainer ? 'off' : gitSyncFor(r), remoteControl: r.remoteControl === true, channels: maintainer ? ['web'] : ['mail', 'web'] })
+    let env = renderBotEnvScaffold(name, { id, repo, dir, gitSync: maintainer ? (plan.hostBrain ? 'auto' : 'off') : gitSyncFor(r), remoteControl: r.remoteControl === true, channels: maintainer ? ['web'] : ['mail', 'web'] })
     if (maintainer) {
       env = setLiveEnvLine(env, ROLE_KEY, MAINTAINER_ROLE)
       // Its own explicit auto mode. The computer's default is never added, and bypass is never kept.

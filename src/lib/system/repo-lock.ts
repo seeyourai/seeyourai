@@ -49,3 +49,28 @@ export async function withRepoLock<T>(botDir: string, fn: () => Promise<T>, log?
     await repoUnlock(botDir)
   }
 }
+
+/**
+ * Like withRepoLock, but never runs `fn` without the lock: when it is still held after `waitSec` seconds (a sync,
+ * or a stale lock from a crashed process), it gives up and returns `{ locked: false }`, and `fn` is not run. For
+ * work that must not overlap a sync, such as moving a folder in the repo. Not a repo: `fn` runs (nothing to lock).
+ */
+export async function tryWithRepoLock<T>(botDir: string, fn: () => Promise<T>, o: { waitSec?: number } = {}): Promise<{ locked: true; value: T } | { locked: false; lock: string }> {
+  const dir = await lockDir(botDir)
+  if (!dir) return { locked: true, value: await fn() }
+  const waitSec = o.waitSec ?? 60
+  for (let tried = 0; ; tried++) {
+    try {
+      await mkdir(dir)
+      break
+    } catch {
+      if (tried >= waitSec) return { locked: false, lock: dir }
+      await sleep(1000)
+    }
+  }
+  try {
+    return { locked: true, value: await fn() }
+  } finally {
+    await rmdir(dir).catch(() => {})
+  }
+}

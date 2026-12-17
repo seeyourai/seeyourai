@@ -290,6 +290,24 @@ describe('the watchdog', () => {
     expect(decl('pip')).toContain(`BOT_DIR=${join(brain, 'agents', OLD)}`)
     expect(existsSync(join(brain, 'agents', OLD, 'fake-env.json'))).toBe(true)
   })
+
+  test('with a reload (the watchdog loop\'s), the launch right after the move already uses the new folder', async () => {
+    const dir = declare('pip', OLD)
+    writeFileSync(join(dir, 'fake-mode'), 'quiet')
+    const fake = join(home, 'claude')
+    writeFileSync(fake, `#!/bin/sh\nexec '${process.execPath}' '${join(import.meta.dir, 'fixtures', 'fake-claude-bot.ts')}' "$@"\n`, { mode: 0o755 })
+    const envPath = join(home, 'bots', 'pip.env')
+    writeFileSync(envPath, [`BOT_DIR=${dir}`, 'GIT_SYNC=off', `BOT_CMD='${fake}'`, ''].join('\n'))
+    const at = { selfHarnessDir: '/opt/harness', botEnvPath: envPath, botNameOverride: 'pip', env: { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: home, FAKE_CLAUDE_CACHE: join(home, 'cache') } }
+    const ctx = await resolveBotContext(at)
+    writeFileSync(join(dir, 'fake-exit-on'), [ctx.logFile, 0, ''].join('\n'))
+    let reloaded = 0
+    const reload = async () => { reloaded++; return resolveBotContext(at) }
+    await runWatchdogOnce(ctx, async () => {}, 0, { staggerMs: 0, reload, delivery: { cacheRoot: join(home, 'cache'), claudeVersion: async () => '2.1.335', waitMs: SAFETY_MS, pollMs: 50 }, tell: async () => {} })
+    expect(reloaded).toBe(1)
+    const env = JSON.parse(readFileSync(join(brain, 'agents', OLD, 'fake-env.json'), 'utf8'))
+    expect(env.BOT_DIR).toBe(join(brain, 'agents', OLD))
+  })
 })
 
 describe('a brain that is one git repo', () => {

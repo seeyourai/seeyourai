@@ -43,6 +43,7 @@ import { declaredChannels } from '../lib/channels/channel-status.ts'
 import { awaitLaunchSlot } from '../lib/channels/launch-gate.ts'
 import { capturePane, hasSession, tmuxAvailable } from '../lib/system/tmux.ts'
 import { moveAtLaunch } from '../lib/bot/agent-folder.ts'
+import { moveHostAtLaunch } from '../lib/bot/host-folder.ts'
 import { writeStartedFrom } from '../lib/bot/started-from-file.ts'
 import { permissionModeOf } from '../lib/bot/permission-mode.ts'
 import type { StartedFrom } from '../lib/bot/started-from.ts'
@@ -151,6 +152,8 @@ export interface WatchdogOnceOpts {
   sdk?: SdkOnceOpts
   /** How this seeyourai runs itself, for the agents-answer-for-themselves wrapper. Default: the real one. */
   selfRun?: readonly string[]
+  /** Reads its .env again, after its folder moved here (the watchdog loop's reload). */
+  reload?: () => Promise<BotContext>
 }
 
 /** Its own tmux pane, when it has one. */
@@ -162,7 +165,15 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   if (ctx.harnessError) throw new Error(`${ctx.botName} is not launched: ${ctx.harnessError}`)
   if (ctx.harnessWarning) await log(`WARNING: ${ctx.harnessWarning}`)
   // Its agent is down here: the moment to move a folder at <brain>/bots/<id> to agents/<id> (lib/bot/agent-folder.ts).
-  await moveAtLaunch(ctx.seeyouraiHome, ctx.botEnvPath, ctx.botDir, log)
+  const movedAgent = await moveAtLaunch(ctx.seeyouraiHome, ctx.botEnvPath, ctx.botDir, log)
+  // The Host, in a one-repo brain: from agents/<id> to host-<computer> (lib/bot/host-folder.ts).
+  const movedHost = await moveHostAtLaunch(ctx.seeyouraiHome, ctx.botEnvPath, log)
+  // Moved: this launch already uses the new folder (BOT_DIR) and GIT_SYNC, read again from its .env, not the old
+  // ones through the link. With no way to read it again (a caller that passes no reload), the link still leads there.
+  if (movedAgent || movedHost) {
+    if (o.reload) ctx = await refreshContext(ctx, o.reload, log)
+    else await log('its folder moved; this launch reaches it through the link at the old path, the next one uses the new path')
+  }
   await maybeAutoUpdate(ctx, log)
   await watchdogSyncRepo(ctx, log)
   // Another agent tool: none of the Claude Code steps below apply (agy-watchdog.ts).
@@ -564,6 +575,7 @@ export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: St
   for (;;) {
     // Its agent is down here. A folder at <brain>/bots/<id> moves to agents/<id> now, so the declaration read next names the new one.
     if (reload) await moveAtLaunch(ctx.seeyouraiHome, ctx.botEnvPath, ctx.botDir, log)
+    if (reload) await moveHostAtLaunch(ctx.seeyouraiHome, ctx.botEnvPath, log)
     ctx = await refreshContext(ctx, reload, log)
     // Disabled while it ran or slept: end the session instead of launching again.
     if (isDisabled(ctx.raw)) {
@@ -572,7 +584,7 @@ export async function runWatchdogLoop(ctx: BotContext, log: Logger, started?: St
     }
     const startedAt = Date.now()
     let switched = false
-    const ran = await launchOrWait(ctx, log, fastExits, told, undefined, { onSwitched: () => (switched = true) })
+    const ran = await launchOrWait(ctx, log, fastExits, told, undefined, { onSwitched: () => (switched = true), reload })
     // Switched to typed delivery (delivery.ts): ended on purpose, so no backoff.
     const ranForMs = switched ? HEALTHY_UPTIME_MS : Date.now() - startedAt
 

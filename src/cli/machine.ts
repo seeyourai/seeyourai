@@ -15,6 +15,7 @@ import { launchedHow } from '../commands/update-job.ts'
 import { daemonControl } from '../commands/update-daemon.ts'
 import { MIGRATIONS } from '../migrations/index.ts'
 import { waitingToMove } from '../migrations/003-agents-folder.ts'
+import { hostWaitingToMove } from '../migrations/006-host-folder.ts'
 import { describeResults, runMigrations } from '../lib/core/migrations.ts'
 import { spawnSession } from '../commands/spawn-session.ts'
 import { spawnWorktree } from '../commands/spawn-worktree.ts'
@@ -197,7 +198,7 @@ const migrate: Command = {
     if (positionals.length) die('usage: seeyourai migrate [--dry-run]')
     const dry = !!bools['dry-run']
     const { lines, code } = describeResults(await runMigrations(MIGRATIONS, { home: SEEYOURAI_HOME, version: harnessVersion() }, { dry }).catch(e => { die(e instanceof Error ? e.message : String(e)) }), dry)
-    for (const l of [...lines, ...(dry ? [] : waitingToMove(SEEYOURAI_HOME))]) process.stdout.write(l + '\n')
+    for (const l of [...lines, ...(dry ? [] : [...waitingToMove(SEEYOURAI_HOME), ...hostWaitingToMove(SEEYOURAI_HOME)])]) process.stdout.write(l + '\n')
     process.exitCode = code
     // This computer's Host, on the new code (`update` runs this command after the swap, whichever
     // version started the update): an install that has none gets it now (docs/HOST.md). Never fails.

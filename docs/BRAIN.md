@@ -20,6 +20,7 @@ its own repo (see [Sync](SYNC.md)).
 |---|---|---|---|
 | `about-you.md` | One profile of you (who you are, your work, goals), shared by every agent. Capped at 32 KB because it is loaded into every agent. | You, or an agent after the first conversation | Yes |
 | `agents/<id>/` | One folder per agent (below). New agents are made here. | seeyourai, then the agent | Yes |
+| `host-<computer>/` | Only in a one-repo brain (a git repo with `shared/memory/MEMORY.md`): the Host's folder, named after its computer so each computer sharing the brain has its own ([Host](HOST.md#its-folder)). In a plain brain the Host is in `agents/<id>/`. | seeyourai, then the Host | Yes |
 | `bots/<id>` | The old place for agent folders. After `seeyourai migrate` (`003-agents-folder`) it is only a link to `agents/<id>`, kept for anything outside that still names the old path. | seeyourai | The link is kept out of git (`.git/info/exclude`) in a one-repo brain |
 | `boards/<space>/` | Task boards, one Backlog.md project per space (`config.yml`, `tasks/`, `drafts/`). Each new agent gets a space of its own; `default` is the shared one. | The `seeyourai board` commands, the dashboard, agents | Yes |
 | `boards/bot-spaces.json` | Which space each agent works in. | `seeyourai boards use` | Yes |
