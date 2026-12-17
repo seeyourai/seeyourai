@@ -10,6 +10,7 @@ outside the repo, so a private brand is never committed.
 my-brand/
   brand.json
   icon.svg                          the square app mark (a full tile, 512 x 512 view box)
+  icon-small.svg                    optional: a simpler mark for 48 px or less (tab, sidebar logo); without it the full icon is used
 ```
 
 ```json
