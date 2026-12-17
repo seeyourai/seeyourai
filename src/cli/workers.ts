@@ -309,7 +309,7 @@ const instance: Command = {
       },
       home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), service: createInstanceService({ home: SEEYOURAI_HOME }),
       startRemoteAsOwner: async body => { const r = await viaDaemon('start an instance on a worker', '/api/instances', body, b => b.instance as Instance); return r.ok ? (r.value.ok ? { ok: true as const, instance: r.value.value } : r.value) : r },
-      endRemoteAsOwner: async id => { const r = await viaDaemon('end an instance', `/api/instances/${encodeURIComponent(id)}/end`, {}, () => true); return r.ok ? (r.value.ok ? { ok: true as const } : r.value) : r },
+      endRemoteAsOwner: async id => { const r = await viaDaemon('end an instance', `/api/instances/${encodeURIComponent(id)}/end`, { via: 'cli' }, () => true); return r.ok ? (r.value.ok ? { ok: true as const } : r.value) : r },
     })
     if (code) process.exitCode = code
   },

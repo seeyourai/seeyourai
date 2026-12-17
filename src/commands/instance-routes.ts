@@ -210,7 +210,8 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (!sent) return no(`instance ${id} is not running, or could not take the message now`, 409)
     return Response.json({ ok: true, id, delivered: true }, nostore)
   }
-  const r = await o.instances.end(id, { by: owner ? 'the owner' : inst!.agent, ...(owner ? { owner: true } : {}), reason: owner ? 'ended from the dashboard' : 'ended by its agent' })
+  const cli = b?.via === 'cli'
+  const r = await o.instances.end(id, { by: owner ? 'the owner' : inst!.agent, ...(owner ? { owner: true } : {}), reason: owner ? (cli ? 'ended from the command line' : 'ended from the dashboard') : 'ended by its agent' })
   if (!r.ok) return no(r.error, r.status)
   log(`daemon: INSTANCE ${id} ended by ${owner ? 'the owner' : `its agent ${inst!.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
   return Response.json({ ok: true, id }, nostore)
