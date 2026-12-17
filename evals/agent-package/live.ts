@@ -6,6 +6,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { unlockForRemoval } from '../../src/lib/jobs/agent-package.ts'
 import { jobArgs, jobEnv, jobSettings, SKILLS_PLUGIN_NAME } from '../../src/lib/jobs/job-command.ts'
 import { flagValue } from '../ledger.ts'
 import { costOf, loadSpecs, type CaseSpec, type Grader, type RunResult } from '../session-start/run.ts'
@@ -81,7 +82,11 @@ async function runOnce(spec: CaseSpec, model: string, claudeBin: string, tracePa
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
     writeFileSync(tracePath, out)
     return toLiveResult(out, spec, tracePath, p.exitCode === 0 || out.includes('"type":"result"') ? null : `claude exited ${p.exitCode}: ${err.trim().slice(0, 200)}`)
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally {
+    // The unpacked package is read-only, as on a worker: unlock it first, as the worker does.
+    await unlockForRemoval(root).catch(() => {})
+    rmSync(root, { recursive: true, force: true })
+  }
 }
 
 if (import.meta.main) {
