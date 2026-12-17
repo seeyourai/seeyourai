@@ -36,7 +36,7 @@ export async function learningEvents(home: string, bot: string): Promise<Activit
     const growth = await readGrowth(home, bot).catch(() => [])
     for (const r of records) {
       if (r.state === 'quarantined') out.push(ev(bot, r.createdAt, 'held', 'A change is held for your review'))
-      else if (r.state === 'queued') out.push(ev(bot, r.createdAt, 'proposed', `Proposed ${what(r)} for review: ${title(r)}`))
+      else if (r.state === 'queued') out.push(ev(bot, r.createdAt, 'proposed', r.kind === 'skill' && triggerOf(r) === 'dream-skill' ? `New skill proposed: ${title(r)}` : `Proposed ${what(r)} for review: ${title(r)}`, r.kind === 'skill' ? textOf(r) : undefined))
       else if (r.state === 'declined') out.push(ev(bot, r.decidedAt ?? r.createdAt, 'declined', `Declined ${what(r)}: ${title(r)}`))
       if (r.flagged) out.push(ev(bot, r.flagged.at, 'flagged', `Taken back with Flag: ${title(r)}`))
     }

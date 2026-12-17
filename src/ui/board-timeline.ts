@@ -89,7 +89,7 @@ const LEARNING_LEADS: Record<LearningChange, string> = {
 /** What an agent learned, in the same shape as a card line: green when it was saved; its Why in the Memory tab's words. */
 function learningSentence(e: FeedEvent): Sentence {
   const change = e.change ?? 'learned'
-  const lead = LEARNING_LEADS[change] ?? 'Learned: '
+  const lead = change === 'proposed' && e.from === 'dream-skill' ? 'New skill proposed: ' : LEARNING_LEADS[change] ?? 'Learned: '
   const saved = change === 'learned' || change === 'auto' || change === 'kept'
   const base = { lead, tail: '', strong: saved, ...(saved ? { tone: 'done' as const } : {}) }
   if (change === 'held') return { ...base, linkText: 'Open Memory & learning' }
