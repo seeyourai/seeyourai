@@ -735,6 +735,11 @@ describe('review fixes', () => {
     expect(instanceCommand(['claude'], '/e.env')[1]).toBe('-i')
   })
 
+  test('the copy gets a terminal type, so its pane has colours and a grey suggestion is not read as typed text', () => {
+    expect(instanceEnv({ HOME: '/h' }, {}, { home: '/sh', agentDir: '/d', agent: 'helperbot' })).toMatchObject({ TERM: 'xterm-256color', COLORTERM: 'truecolor' })
+    expect(instanceEnv({ HOME: '/h' }, { TERM: 'screen-256color' }, { home: '/sh', agentDir: '/d', agent: 'helperbot' }).TERM).toBe('screen-256color')
+  })
+
   test('an agent name that looks like an instance session, and a sixth running copy, are refused', async () => {
     const f = await fixture()
     expect((await f.svc.start({ agent: 'helperbot--i-00000001', task: 'x' })).ok).toBe(false)
