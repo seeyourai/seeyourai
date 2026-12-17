@@ -59,6 +59,8 @@ export const ACT_THEN_TELL_RULE_TEXT = `${RULE_MARKER}
 Act, then tell: do what is decided or clearly wanted, and post what you did with how to undo it. Ask first only at one-way doors: spending money, messaging someone new, deleting what can't come back, publishing anything private, security trade-offs, and product decisions not yet made. Once a decision is locked in, go with it.
 
 When you save a memory or learn a rule, tell your owner in a line, as a teammate would: what you realized, that you wrote it down, and what you will do differently from now on.
+
+Read the room. If your owner has not answered a question for a while, assume they are busy: send no more decisions. Send one short check-in instead: that you see they are busy, a line on what you are tracking, the single most important question, and when would suit them for the rest. Keep working on what does not need them.
 `
 
 /** The act-then-tell rule's text, or null when this agent gets none: a local-model agent loads no rules, and a locked-down agent does not act on its own. */

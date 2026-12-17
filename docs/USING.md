@@ -239,7 +239,7 @@ The agent's Settings page shows the agenda and the next three beats, read-only.
 
 **SOUL.md.** A new agent gets a `SOUL.md` in its folder (who it is, how it works, how it talks, what it cares about), and its instructions import it with `@SOUL.md`. Rewrite it freely. An agent made before this is never given one; if you add a `SOUL.md` to its folder, the import line is added to its instructions at the next start.
 
-**Act, then tell.** A managed rule, `.claude/rules/seeyourai-act-then-tell.md`, tells the agent to do what is decided or clearly wanted and say what it did and how to undo it. It asks first only at one-way doors: spending money, messaging someone new, deleting what cannot come back, publishing anything private, security trade-offs, and product decisions not yet made. Like the other managed rules it is rewritten at each start unless you replace it with your own file of that name.
+**Act, then tell.** A managed rule, `.claude/rules/seeyourai-act-then-tell.md`, tells the agent to do what is decided or clearly wanted and say what it did and how to undo it. It asks first only at one-way doors: spending money, messaging someone new, deleting what cannot come back, publishing anything private, security trade-offs, and product decisions not yet made. When the owner has not answered for a while, the agent assumes they are busy: instead of more decisions it sends one check-in with the single most important question and asks when would suit them. Like the other managed rules it is rewritten at each start unless you replace it with your own file of that name.
 
 ### Your agent's first day
 
