@@ -59,6 +59,11 @@ function useSidebar() {
   return context
 }
 
+/** Like useSidebar, but null outside a provider (a panel that may be drawn on its own). */
+function useOptionalSidebar() {
+  return React.useContext(SidebarContext)
+}
+
 function SidebarProvider({
   defaultOpen = true,
   open: openProp,
@@ -711,4 +716,5 @@ export {
   SidebarSeparator,
   SidebarTrigger,
   useSidebar,
+  useOptionalSidebar,
 }

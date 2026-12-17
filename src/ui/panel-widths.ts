@@ -13,15 +13,31 @@ export const LIST_ICON_PX = 68
 /** "Right now" beside the chat: today's 18.75rem (w-75) to start. `max` is only the outer bound of what is remembered;
  *  what fits is `rightNowMax(row)`: the pane may take nearly the row, leaving the chat a readable column. */
 export const RIGHT_NOW_WIDTH: WidthSpec = { key: 'sya:panel-right-now', def: 300, min: 240, max: 4000 }
-/** The chat column always keeps at least this much of the row (or a quarter of it, whichever is more). */
+/** The chat column always keeps at least this much of the row (or a fifth of it, whichever is more): the pane may take 80%. */
+export const CHAT_MIN_SHARE = 0.2
 export const CHAT_MIN_PX = 320
 /** The pane folded to its rail (w-11): not draggable. */
 export const RIGHT_NOW_RAIL = 44
 
 /** The widest "Right now" can be in a row `total` px wide: all but the chat's share, never under its own minimum. */
 export function rightNowMax(total: number): number {
-  const chat = Math.max(CHAT_MIN_PX, total * 0.25)
+  const chat = Math.max(CHAT_MIN_PX, total * CHAT_MIN_SHARE)
   return Math.max(RIGHT_NOW_WIDTH.min, Math.min(RIGHT_NOW_WIDTH.max, Math.floor(total - chat)))
+}
+
+/** Past this share of the window, the pane is wide enough that the left list folds to its icons to make room. */
+export const LIST_FOLD_SHARE = 0.6
+
+/** Is the pane past the fold threshold in a window `windowWidth` px wide? */
+export function shouldFoldList(paneWidth: number, windowWidth: number): boolean {
+  return windowWidth > 0 && paneWidth > windowWidth * LIST_FOLD_SHARE
+}
+
+/** One step of the crossing: `fold` is true only on the move from under the threshold to over it, so a list
+ *  the owner unfolds while the pane stays wide is left alone, and nothing unfolds by itself. */
+export function foldCrossing(wasOver: boolean, paneWidth: number, windowWidth: number): { over: boolean; fold: boolean } {
+  const over = shouldFoldList(paneWidth, windowWidth)
+  return { over, fold: over && !wasOver }
 }
 
 export function clampWidth(spec: WidthSpec, px: number): number {

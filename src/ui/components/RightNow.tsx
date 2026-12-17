@@ -15,7 +15,7 @@ import { botLabel } from '../bot-identity.ts'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { ImperativePanelHandle } from 'react-resizable-panels'
 import { deviceKV } from '../chat-seen.ts'
-import { RIGHT_NOW_RAIL, RIGHT_NOW_WIDTH, clampWidth, rightNowMax, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../panel-widths.ts'
+import { RIGHT_NOW_RAIL, RIGHT_NOW_WIDTH, clampWidth, foldCrossing, rightNowMax, readWidth, resetWidth, saveWidth, toPercent, toPx } from '../panel-widths.ts'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resizable.tsx'
 import { CheckIcon, ChevronRightIcon, LoaderCircleIcon, PanelRightCloseIcon, PanelRightOpenIcon } from 'lucide-react'
 import { api } from '../api.ts'
@@ -28,6 +28,7 @@ import { useDesk } from '../canvas/useDesk.ts'
 import { useNow } from '../canvas/useRefresh.ts'
 import { hasAnything, openJobId, readCollapsed, readRunningOpen, rightNowOf, runningOf, shortAgo, whenText, writeCollapsed, writeRunningOpen, type RightNow, type RightNowCard, type RunningItem } from '../right-now.ts'
 import { Link } from './bot-parts.tsx'
+import { useOptionalSidebar } from './ui/sidebar.tsx'
 import { holdFocus, previewCard, setPaneBot, setPaneExpand, usePage, usePreview } from '../card-preview.ts'
 import { CardPreviewPane } from './CardPreview.tsx'
 import { HtmlPagePane } from './HtmlPagePane.tsx'
@@ -312,6 +313,12 @@ export function RightNowSplit({ bot, children, full = false, wide, collapsed: co
   // The group's own ref is an imperative handle, not the DOM node, so the row around it is what gets measured.
   const row = useRef<HTMLDivElement | null>(null)
   const pane = useRef<ImperativePanelHandle | null>(null)
+  // A wide pane folds the left list once per drag crossing (the owner unfolds it with the list's own toggle).
+  const sidebar = useOptionalSidebar()
+  const sidebarRef = useRef(sidebar)
+  sidebarRef.current = sidebar
+  const dragging = useRef(false)
+  const wasOver = useRef(false)
   // The handle is w-0, so the row's width is the width the panels share (panel-widths speaks in px).
   useLayoutEffect(() => {
     const el = row.current
@@ -352,14 +359,23 @@ export function RightNowSplit({ bot, children, full = false, wide, collapsed: co
             setWidth(next)
             pane.current?.resize(toPercent(Math.min(next, max), total))
           }}
-          onDragging={dragging => { if (!dragging) setWidth(w => saveWidth(deviceKV, RIGHT_NOW_WIDTH, w)) }}
+          onDragging={d => { dragging.current = d; if (!d) setWidth(w => saveWidth(deviceKV, RIGHT_NOW_WIDTH, w)) }}
         />
         <ResizablePanel
           ref={pane} id="now" order={2}
           defaultSize={toPercent(shown, total)}
           minSize={toPercent(Math.min(RIGHT_NOW_WIDTH.min, max), total)}
           maxSize={toPercent(max, total)}
-          onResize={size => { if (total > 0) setWidth(clampWidth({ ...RIGHT_NOW_WIDTH, max }, toPx(size, total))) }}
+          onResize={size => {
+            if (total <= 0) return
+            const px = clampWidth({ ...RIGHT_NOW_WIDTH, max }, toPx(size, total))
+            setWidth(px)
+            const win = typeof window === 'undefined' ? 0 : window.innerWidth
+            const step = foldCrossing(wasOver.current, px, win)
+            wasOver.current = step.over
+            const s = sidebarRef.current
+            if (step.fold && dragging.current && s && !s.isMobile && s.open) s.setOpen(false)
+          }}
           className="min-w-0 overflow-visible!"
         >
           {pagePreview
