@@ -53,14 +53,14 @@ async function cmdChat(args: string[]): Promise<void> {
 
 const message: Command = {
   name: 'message',
-  help: ['  seeyourai message <agent>[@host] "<body>"   [this agent\'s config] send mail to an agent [--subject S]; @host or --host HOST delivers to a peer daemon [whole computer] [--from REGISTERED] [--conversation ID] [--port N]'],
+  help: ['  seeyourai message <agent>[@computer] "<body>"   [this agent\'s config] send mail to an agent [--subject S]; @computer or --host NAME delivers to a peer daemon [whole computer] [--from REGISTERED] [--conversation ID] [--port N]'],
   run: cmdMessage,
 }
 
 async function cmdMessage(args: string[]): Promise<void> {
   const { positionals, values } = parseArgs(args, { valueFlags: ['from', 'conversation', 'host', 'port', 'subject'] })
   if (positionals.length < 2) {
-    die('usage: seeyourai message <agent>[@host] "<body>" [--subject S] [--host HOST] [--from NAME] [--conversation ID] [--port N]')
+    die('usage: seeyourai message <agent>[@computer] "<body>" [--subject S] [--host HOST] [--from NAME] [--conversation ID] [--port N]')
   }
   const [to, text] = positionals as [string, string]
 

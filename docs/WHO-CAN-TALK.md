@@ -77,7 +77,7 @@ turn on notifications for their own messages. The menu has only Notifications an
 settings, no boards, no Terminal, no other agent and nobody else's chats, yours included. The server refuses a member
 every route that is not on their short list, including any route added later, until someone allows it on purpose.
 
-**Which agents.** Only agents on this computer, never the Maintainer, at most 20 for each person (and 50 people). An
+**Which agents.** Only agents on this computer, never the Host, at most 20 for each person (and 50 people). An
 agent is held by its permanent id, so an agent removed and made again under the same name is not reached until you add it
 again. A change to a person's agents applies from their next request.
 

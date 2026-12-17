@@ -38,7 +38,7 @@ Other pieces this design reuses:
 - **The change queue** (`src/lib/jobs/brain-changes.ts`, `seeyourai brain changes`): typed
   records (`c-<hex>`, kind `note | skill`, op `add | replace | archive`) that a job proposes and its
   agent accepts. Accept writes one file at a path built from kind and slug, never from the content.
-- **Propose, then tap** (`docs/MAINTAINER.md`): a proposal saved by the daemon, a Yes/No
+- **Propose, then tap** (`docs/HOST.md`): a proposal saved by the daemon, a Yes/No
   decision card in the thread, and a tap that needs a signed-in Full or Owner session, so the agent
   cannot approve its own change.
 - **`send-command`** (`src/lib/bot/send-command.ts`, `POST /api/bot/<id>/send-command`, scope
@@ -62,8 +62,8 @@ command the agent has, runs that skill. Anything else is sent as a normal messag
   the line says "runs after the current turn".
 - **Owner only.** Same scope as `send-command`: a signed-in Full or Owner session on this computer.
   A member, another computer (`via host`), the app talk API, mail, outside chat apps and Telegram never run a
-  `/command`; their `/` text is delivered as words, as today. A Maintainer's thread follows the
-  Maintainer's own owner-only gate.
+  `/command`; their `/` text is delivered as words, as today. A Host's thread follows the
+  Host's own owner-only gate.
 - **Names only from the inventory.** Unknown names are sent as text, never typed. Built-ins that
   change the session (`/clear`, `/compact`, `/model`, `/exit`) stay in the Terminal view, where the
   owner sees the pane; chat refuses them with a pointer there.
@@ -251,7 +251,7 @@ change, with these limits:
   creates the section once.
 - `skill-trigger`: rewrites only the frontmatter `description`; refuses a skill outside the agent's
   own folder, a built-in skill link, a missing skill; keeps the body byte for byte.
-- Tap: an agent-side or unsigned caller cannot accept (as the Maintainer's tests); a member cannot;
+- Tap: an agent-side or unsigned caller cannot accept (as the Host's tests); a member cannot;
   a card whose text differs from the saved record is refused.
 - Load check: a rule written to an unimported note is reported as not loading; one in `CLAUDE.md`
   or an imported index is reported as loading; a stale generated `AGENTS.md` is reported.
@@ -287,4 +287,4 @@ change, with these limits:
 7. **Personality (tone, name, how it talks)?** The `soul` target: `SOUL.md`, imported from
    `CLAUDE.md`, so personality changes have a known home. brain-check checks the import.
 
-See also: [Brain](../BRAIN.md), [Maintainer](../MAINTAINER.md), [Workers quarantine](../WORKERS.md#quarantine-memory-from-outside-input-is-kept-not-loaded).
+See also: [Brain](../BRAIN.md), [Host](../MAINTAINER.md), [Workers quarantine](../WORKERS.md#quarantine-memory-from-outside-input-is-kept-not-loaded).

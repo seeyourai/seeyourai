@@ -117,7 +117,7 @@ function withBareFlag(botCmd: string, flag: string): string {
 export function installDefaultsLaunchCmd(botCmd: string, raw: Readonly<Record<string, string | undefined>>, d: InstallDefaults): string {
   // A locked-down agent (provisioned or --restricted) follows none of the computer's defaults.
   if (isRestrictedBot(raw, botCmd)) return botCmd
-  // The Maintainer is its own: its launch command already pins auto mode, with no Remote Control, whatever the computer's defaults say.
+  // The Host is its own: its launch command already pins auto mode, with no Remote Control, whatever the computer's defaults say.
   const maintainer = isMaintainerEnv(raw)
   let cmd = botCmd
   // An agent with its own --settings file keeps the model and effort that file sets: a flag would override it.

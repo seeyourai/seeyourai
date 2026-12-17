@@ -1,8 +1,8 @@
-// `seeyourai maintainer ensure`: make this computer's Maintainer once (docs/MAINTAINER.md). Run at the
+// `seeyourai internal host ensure`: make this computer's Host once (docs/HOST.md). Run at the
 // end of `seeyourai setup`, after an agent is made on the dashboard, and after `seeyourai update` on
 // the new code. Running it again does nothing new; a lock file keeps two runs from both making one.
 
-import { closeSync, openSync, rmSync, statSync, writeSync } from 'node:fs'
+import { closeSync, lstatSync, openSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
@@ -12,10 +12,12 @@ import { renameUsername } from './bot-username.ts'
 import { displayNameOf } from '../lib/bot/display-name.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
+import { instructionsFileIn } from '../lib/bot/instructions-file.ts'
 import { retiredIdError } from '../lib/bot/retired-bots.ts'
 import { permissionModeOf } from '../lib/bot/permission-mode.ts'
 import { PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
-import { maintainerNameFor, MAINTAINER_USERNAME, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, isMaintainerEnv, maintainerLaunchCmd, maintainerCmdProblem, maintainerModeFor, BYPASS_BY_KEY, BYPASS_BY_DASHBOARD } from '../lib/bot/maintainer-role.ts'
+import { OLD_MAINTAINER_USERNAME } from '../lib/bot/maintainer-name.ts'
+import { maintainerNameFor, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, MAINTAINER_HOST_SWITCH_DENY, isMaintainerEnv, maintainerLaunchCmd, maintainerCmdProblem, maintainerModeFor, BYPASS_BY_KEY, BYPASS_BY_DASHBOARD } from '../lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord, writeMaintainerRecord } from '../lib/bot/maintainer-store.ts'
 import { readDefaults } from './install-defaults.ts'
 import { createBot, nameError, NewBotError, type CreatedBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
@@ -45,13 +47,13 @@ export interface EnsureDeps {
 
 /** Why nothing was made, in words. */
 export function ensureSays(r: EnsureResult): string {
-  if (r.made) return `Made ${r.name}, this computer's Maintainer${r.clash ? ` (an agent called ${r.clash} already exists, so it is ${r.name})` : ''}.`
+  if (r.made) return `Made ${r.name}, this computer's Host${r.clash ? ` (an agent called ${r.clash} already exists, so it is ${r.name})` : ''}.`
   switch (r.why) {
-    case 'exists': return `This computer's Maintainer is ${r.name}.`
-    case 'off': return `The Maintainer is off on this computer (${MAINTAINER_SETTING}=off); turn it on with: seeyourai maintainer on`
-    case 'removed': return `The Maintainer was removed on this computer, so it is not made again. To have it back: seeyourai maintainer on`
-    case 'no-agents': return 'No agents yet: the Maintainer is made after the first one.'
-    case 'busy': return 'Another run is making the Maintainer right now.'
+    case 'exists': return `This computer's Host is ${r.name}.`
+    case 'off': return `The Host is off on this computer (${MAINTAINER_SETTING}=off); turn it on with: seeyourai internal host on`
+    case 'removed': return `The Host was removed on this computer, so it is not made again. To have it back: seeyourai internal host on`
+    case 'no-agents': return 'No agents yet: the Host is made after the first one.'
+    case 'busy': return 'Another run is making the Host right now.'
   }
 }
 
@@ -87,7 +89,7 @@ function lock(home: string, now: number): (() => void) | null {
   return null
 }
 
-/** Makes the Maintainer when this install should have one and has none. */
+/** Makes the Host when this install should have one and has none. */
 export async function ensureMaintainer(d: EnsureDeps): Promise<EnsureResult> {
   const home = d.seeyouraiHome
   const skip = notNow(home)
@@ -139,9 +141,10 @@ export interface UsernameMigrationDeps {
 }
 
 /**
- * `migrate` gives an install's Maintainer the username `maintainer` once, when it still has the
- * automatic name it was made with (its ID and name match maintainer.json, no username and no display
- * name of the owner's). Only the username changes (the same step as `agent rename-id`): its ID, folder,
+ * `migrate` gives an install's Host the username `maintainer` (the name every Host had before the
+ * rename to Host) once, when it still has the automatic name it was made with (its ID and name match
+ * maintainer.json, no username and no display name of the owner's). It never renames an existing agent
+ * to `host`: only a new install's Host is made with that name. Only the username changes (the same step as `agent rename-id`): its ID, folder,
  * memory, chat, board, schedules, mail box, picture and login entry stay, and nothing restarts, so the
  * old name keeps reaching it as its ID. Skipped, with one line, when it is busy or the rename is refused;
  * tried again next time. Never throws. Returns what to tell the owner, or null.
@@ -155,39 +158,39 @@ export async function migrateMaintainerUsername(d: UsernameMigrationDeps): Promi
     // Gone, or not the one made here: not ours to touch.
     if (!bot || !bot.maintainer || bot.name !== rec.name) return null
     const record = () => writeMaintainerRecord(home, { ...rec, usernamed: new Date((d.now ?? Date.now)()).toISOString() })
-    if (bot.username.toLowerCase() === MAINTAINER_USERNAME) { await record(); return null }
+    if (bot.username.toLowerCase() === OLD_MAINTAINER_USERNAME) { await record(); return null }
     // The owner chose a username, or a name to show: theirs.
     if (bot.username !== bot.name) return null
     if (displayNameOf(parseEnvFile(readFileSync(botEnvPath(botsDirOf(home), bot.name), 'utf8')))) return null
-    if (await d.isBusy?.(bot.name)) return `The Maintainer is on a turn, so its username was not changed to ${MAINTAINER_USERNAME} this time; the next \`seeyourai migrate\` tries again.`
-    let to = MAINTAINER_USERNAME
+    if (await d.isBusy?.(bot.name)) return `The Host is on a turn, so its username was not changed to ${OLD_MAINTAINER_USERNAME} this time; the next \`seeyourai migrate\` tries again.`
+    let to = OLD_MAINTAINER_USERNAME
     for (let i = 2; usernameError(home, bot, to) !== null; i++) {
-      if (i > 20) return `The Maintainer's username was not changed to ${MAINTAINER_USERNAME} (no free name); the next \`seeyourai migrate\` tries again.`
-      to = `${MAINTAINER_USERNAME}-${i}`
+      if (i > 20) return `The Host's username was not changed to ${OLD_MAINTAINER_USERNAME} (no free name); the next \`seeyourai migrate\` tries again.`
+      to = `${OLD_MAINTAINER_USERNAME}-${i}`
     }
     try {
       await renameUsername(home, bot.name, to)
     } catch (e) {
-      return `The Maintainer's username was not changed to ${to} (${e instanceof Error ? e.message : String(e)}); the next \`seeyourai migrate\` tries again.`
+      return `The Host's username was not changed to ${to} (${e instanceof Error ? e.message : String(e)}); the next \`seeyourai migrate\` tries again.`
     }
     await record()
-    return `The Maintainer's username is now ${to}${to === MAINTAINER_USERNAME ? '' : ` (an agent already has ${MAINTAINER_USERNAME})`}. ${bot.name} still reaches it.`
+    return `The Host's username is now ${to}${to === OLD_MAINTAINER_USERNAME ? '' : ` (an agent already has ${OLD_MAINTAINER_USERNAME})`}. ${bot.name} still reaches it.`
   } catch (e) {
-    return `The Maintainer's username was not changed (${e instanceof Error ? e.message : String(e)}); the next \`seeyourai migrate\` tries again.`
+    return `The Host's username was not changed (${e instanceof Error ? e.message : String(e)}); the next \`seeyourai migrate\` tries again.`
   }
 }
 
 /** Allow entries added after Maintainers were first made: the only ones a refresh adds back. */
-export const MAINTAINER_ALLOW_ADDED: readonly string[] = ['mcp__web', ...MAINTAINER_READ_ALLOW, 'Bash(seeyourai maintainer propose:*)', 'Bash(seeyourai maintainer do:*)', 'Bash(seeyourai maintainer history)', 'Bash(seeyourai maintainer history:*)', 'Bash(seeyourai internal exposure)', 'Bash(seeyourai internal exposure:*)']
+export const MAINTAINER_ALLOW_ADDED: readonly string[] = ['mcp__web', ...MAINTAINER_READ_ALLOW, 'Bash(seeyourai internal host status)', 'Bash(seeyourai internal host settings)', 'Bash(seeyourai internal host settings:*)', 'Bash(seeyourai internal host propose:*)', 'Bash(seeyourai internal host do:*)', 'Bash(seeyourai internal host history)', 'Bash(seeyourai internal host history:*)', 'Bash(seeyourai internal exposure)', 'Bash(seeyourai internal exposure:*)']
 
 /** Deny entries added after Maintainers were first made. A deny the owner took out of the original list stays out. */
-export const MAINTAINER_DENY_ADDED: readonly string[] = [...MAINTAINER_FIND_DENY]
+export const MAINTAINER_DENY_ADDED: readonly string[] = [...MAINTAINER_FIND_DENY, ...MAINTAINER_HOST_SWITCH_DENY]
 
 const gained = (kind: 'allowed' | 'denied', items: readonly string[]): string =>
   `${items.length} ${kind} ${items.length === 1 ? 'entry' : 'entries'} (${items.join(', ')})`
 
 /**
- * Adds the MAINTAINER_ALLOW_ADDED entries an existing Maintainer's `.claude/settings.json` lacks (made before
+ * Adds the MAINTAINER_ALLOW_ADDED entries an existing Host's `.claude/settings.json` lacks (made before
  * they existed), and the newer find deny rules. Only those: an entry the owner took out of the original list
  * stays out. Owner additions stay. Run by `migrate`. Never throws; returns what to tell the owner, or null
  * when nothing changed.
@@ -211,18 +214,18 @@ export function refreshMaintainerSettings(home: string): string | null {
     if (denyAdded.length && Array.isArray(deny)) json.permissions.deny = [...deny, ...denyAdded]
     writeFileSync(file, JSON.stringify(json, null, 2) + '\n')
     const parts = [...(missing.length ? [gained('allowed', missing)] : []), ...(denyAdded.length ? [gained('denied', denyAdded)] : [])]
-    return `The Maintainer's permissions gained ${parts.join(' and ')}.`
+    return `The Host's permissions gained ${parts.join(' and ')}.`
   } catch {
     return null
   }
 }
 
 /**
- * Rewrites a Maintainer's stored launch command to the mode it should run in (maintainerModeFor:
+ * Rewrites a Host's stored launch command to the mode it should run in (maintainerModeFor:
  * auto, or default on a model without auto mode). Already in that mode: left as the owner wrote it.
  * bypass, acceptEdits, the skip flag, and a mode its model does not match are repaired when the
- * result is a launch command the Maintainer may run; otherwise the file is left alone. Not a
- * Maintainer: nothing. Never throws. Returns what to tell the owner, or null.
+ * result is a launch command the Host may run; otherwise the file is left alone. Not a
+ * Host: nothing. Never throws. Returns what to tell the owner, or null.
  */
 export function repairMaintainerLaunchFile(envPath: string): string | null {
   try {
@@ -241,19 +244,47 @@ export function repairMaintainerLaunchFile(envPath: string): string | null {
     if (next === cmd || maintainerCmdProblem(next)) return null
     writeFileSync(envPath, setLiveEnvLine(text, 'BOT_CMD', next))
     return want === 'auto'
-      ? 'The Maintainer now launches with --permission-mode auto.'
-      : 'The Maintainer now launches with --permission-mode default: its model has no auto mode, so its actions ask first.'
+      ? 'The Host now launches with --permission-mode auto.'
+      : 'The Host now launches with --permission-mode default: its model has no auto mode, so its actions ask first.'
   } catch {
     return null
   }
 }
 
-/** The same for this install's Maintainer. Run by `migrate`, and by its watchdog before each launch. */
+/** The same for this install's Host. Run by `migrate`, and by its watchdog before each launch. */
 export function repairMaintainerLaunch(home: string): string | null {
   try {
     const bot = maintainerOf(home)
     if (!bot) return null
     return repairMaintainerLaunchFile(botEnvPath(botsDirOf(home), bot.name))
+  } catch {
+    return null
+  }
+}
+
+const OLD_VERB_PREFIX = 'seeyourai maintainer '
+const NEW_VERB_PREFIX = 'seeyourai internal host '
+
+/**
+ * A Host made before the rename has its own instructions file telling it to run `seeyourai maintainer <verb>`,
+ * which now only points to the dashboard. Rewrites exactly that command prefix to `seeyourai internal host `,
+ * in place and atomically; running it again finds nothing. Only for the Host's own env file; a link is left
+ * alone. Never throws. Returns one line to log when it changed the file, else null.
+ */
+export function migrateHostInstructions(envPath: string): string | null {
+  try {
+    const raw = parseEnvFile(readFileSync(envPath, 'utf8'))
+    if (!isMaintainerEnv(raw) || !raw.BOT_DIR) return null
+    const name = instructionsFileIn(raw.BOT_DIR)
+    if (!name) return null
+    const file = join(raw.BOT_DIR, name)
+    if (lstatSync(file).isSymbolicLink()) return null
+    const text = readFileSync(file, 'utf8')
+    if (!text.includes(OLD_VERB_PREFIX)) return null
+    const tmp = `${file}.tmp-${process.pid}`
+    writeFileSync(tmp, text.split(OLD_VERB_PREFIX).join(NEW_VERB_PREFIX), { mode: statSync(file).mode & 0o777 })
+    renameSync(tmp, file)
+    return `instructions: ${name} now says \`${NEW_VERB_PREFIX.trim()}\` where it said \`${OLD_VERB_PREFIX.trim()}\``
   } catch {
     return null
   }

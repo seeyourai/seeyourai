@@ -75,7 +75,7 @@ export const LOG_TAIL_BYTES = 256 * 1024
 export const MAIL_STALE_MS = 30 * 60_000
 
 // Mail from or to these bots, from gatherMail's snapshot (BOT_MAIL_DIR, else <home>/mail;
-// deduped by id). Only mail to a bot on this host can be "not picked up": an operator's inbox
+// deduped by id). Only mail to a bot on this computer can be "not picked up": an operator's inbox
 // waits for a person.
 async function mailEvents(home: string, now: number, local: Set<string>, only?: string): Promise<ActivityEvent[]> {
   const { messages } = await gatherMail(home, { limit: 0, windowMs: MAIL_WINDOW_MS })

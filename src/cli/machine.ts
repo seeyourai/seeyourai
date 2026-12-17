@@ -190,7 +190,7 @@ const migrate: Command = {
     '                                       place). Each is recorded in ~/.seeyourai/brain.json once done;',
     '                                       one that fails stops the run and is tried again next time.',
     '                                       Never deletes your data. --dry-run: say what each would do.',
-    "                                       Then makes this computer's Maintainer if it should have one (docs/MAINTAINER.md).",
+    "                                       Then makes this computer's Host if it should have one (docs/HOST.md).",
   ],
   run: async args => {
     const { positionals, bools } = parseArgs(args, { boolFlags: ['dry-run'] })
@@ -199,14 +199,14 @@ const migrate: Command = {
     const { lines, code } = describeResults(await runMigrations(MIGRATIONS, { home: SEEYOURAI_HOME, version: harnessVersion() }, { dry }).catch(e => { die(e instanceof Error ? e.message : String(e)) }), dry)
     for (const l of [...lines, ...(dry ? [] : waitingToMove(SEEYOURAI_HOME))]) process.stdout.write(l + '\n')
     process.exitCode = code
-    // This computer's Maintainer, on the new code (`update` runs this command after the swap, whichever
-    // version started the update): an install that has none gets it now (docs/MAINTAINER.md). Never fails.
+    // This computer's Host, on the new code (`update` runs this command after the swap, whichever
+    // version started the update): an install that has none gets it now (docs/HOST.md). Never fails.
     if (!dry && code === 0 && process.env.SEEYOURAI_TEST_SANDBOX !== '1') await maintainerAfterMigrate()
   },
 }
 
 async function maintainerAfterMigrate(): Promise<void> {
-  // An install made before the username `maintainer`: its Maintainer takes it, once (docs/MAINTAINER.md).
+  // An install made before the username `maintainer`: its Host takes it, once (docs/HOST.md).
   const said = await migrateMaintainerUsername({
     seeyouraiHome: SEEYOURAI_HOME,
     isBusy: async name => screenWorking(await capturePane(sessionOf(name, {})).catch(() => null)) === true,
@@ -214,14 +214,14 @@ async function maintainerAfterMigrate(): Promise<void> {
   if (said) process.stdout.write(`${said}\n`)
   const refreshed = refreshMaintainerSettings(SEEYOURAI_HOME)
   if (refreshed) process.stdout.write(`${refreshed}\n`)
-  // An existing Maintainer pinned to default (or bypass / acceptEdits) launches in auto from here on.
+  // An existing Host pinned to default (or bypass / acceptEdits) launches in auto from here on.
   const repaired = repairMaintainerLaunch(SEEYOURAI_HOME)
   if (repaired) process.stdout.write(`${repaired}\n`)
   try {
     const r = await ensureMaintainer({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, bringUp: (n, service, o) => bringUp(n, service, lifecycle(undefined), o) })
     if (r.made || r.why === 'busy') process.stdout.write(`${ensureSays(r)}\n`)
   } catch (e) {
-    process.stdout.write(`The Maintainer was not made this time (${e instanceof Error ? e.message : String(e)}); \`seeyourai maintainer ensure\` tries again.\n`)
+    process.stdout.write(`The Host was not made this time (${e instanceof Error ? e.message : String(e)}); the dashboard tries again on its own.\n`)
   }
 }
 

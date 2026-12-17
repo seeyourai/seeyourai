@@ -1,7 +1,7 @@
 // Exposure (`/exposure`): what each agent on this computer can reach and what you would lose if the computer
 // died, from /api/exposure (commands/exposure-routes.ts). The biggest exposures come first, in plain words;
 // each agent folds open for its details; then this computer's browsers, files and backups. It only shows:
-// no value of any setting is ever on this page. One button asks the Maintainer for a review in its chat.
+// no value of any setting is ever on this page. One button asks the Host for a review in its chat.
 
 import { useState } from 'react'
 import { api, type ExposureReport } from '../api.ts'
@@ -31,7 +31,7 @@ function AgentCard({ a }: { a: Agent }) {
       <details className="group" open={off}>
         <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-2.5">
           <span className="font-medium">{a.name}</span>
-          {a.maintainer && <Badge variant="outline">Maintainer</Badge>}
+          {a.maintainer && <Badge variant="outline">Host</Badge>}
           {a.stopped && <Badge variant="outline">stopped</Badge>}
           <Badge variant={off ? 'destructive' : a.permission.kind === 'auto' ? 'ok' : 'warn'}>{off ? 'checks off' : a.permission.kind === 'auto' ? 'auto mode' : a.permission.label}</Badge>
           {secrets.length > 0 && <Badge variant="warn">{plural(secrets.length, 'secret')}</Badge>}
@@ -81,7 +81,7 @@ export function ExposureView() {
       <h1 className="page m-0">Exposure</h1>
       <p className="m-0 text-sm text-dim">What your agents can reach, and what you would lose if this computer died. This page only looks; it changes nothing.</p>
       <div className="flex flex-col gap-1.5">
-        <Button type="button" size="lg" className="min-h-11 w-full sm:w-fit" disabled={busy} onClick={ask} data-testid="exposure-ask">Ask the Maintainer to review</Button>
+        <Button type="button" size="lg" className="min-h-11 w-full sm:w-fit" disabled={busy} onClick={ask} data-testid="exposure-ask">Ask the Host to review</Button>
         {asked && <p role="status" className={`m-0 text-xs ${asked.ok ? 'text-faint' : 'text-err'}`}>{asked.text}</p>}
       </div>
 

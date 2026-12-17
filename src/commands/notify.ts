@@ -56,7 +56,7 @@ export function notifyTarget(ctx: BotContext): NotifyTarget {
 }
 
 // notifyTarget plus the relay: a bot with no token of its own sends through a token-holding
-// bot on this host. Nobody can reach the admin: a loud 'drop'.
+// bot on this computer. Nobody can reach the admin: a loud 'drop'.
 export type NotifyPlan =
   | { kind: 'external'; cmd: string }
   | { kind: 'telegram'; token: string; chatId: string; via: string; relayed: boolean }

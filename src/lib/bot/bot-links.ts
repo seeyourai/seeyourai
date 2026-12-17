@@ -9,7 +9,7 @@
 //   { "label": "demo app", "port": 5173, "path": "/app/demo" }
 //   "5173"  ·  ":5173"  ·  ":5173/app/demo"
 //
-// Those resolve to this host's tailnet name and are marked `hostRelative`, so the dashboard
+// Those resolve to this computer's tailnet name and are marked `hostRelative`, so the dashboard
 // shows them on whatever hostname the viewer used. They are probed over loopback.
 //
 // Optional preview:
@@ -53,7 +53,7 @@ export interface BotLink {
   embedBlocked: string | null
   /** Iframe height in px (clamped). Meaningless without `embed`. */
   height: number | null
-  /** This came from the port shorthand: `url` is this host's best-known name,
+  /** This came from the port shorthand: `url` is this computer's best-known name,
    *  but the viewer's own hostname is a better one — see the header note. */
   hostRelative: boolean
   /** What reachability was actually checked against (loopback for local ports).
@@ -298,7 +298,7 @@ export function framingRefusal(headers: Headers, sameOrigin = false): string | n
   return null
 }
 
-/** Is this URL served by the dashboard itself: a loopback or this host's name, on its port? */
+/** Is this URL served by the dashboard itself: a loopback or this computer's name, on its port? */
 export function isOwnOrigin(rawUrl: string, ownPort: number | undefined, host?: string): boolean {
   if (!ownPort) return false
   let u: URL

@@ -1,4 +1,4 @@
-// Where the Maintainer is on this install: which declared agent has the role, and the record of the
+// Where the Host is on this install: which declared agent has the role, and the record of the
 // one seeyourai made (`<home>/maintainer.json`), so one the owner removed is not made again.
 
 import { readFileSync } from 'node:fs'
@@ -12,7 +12,7 @@ import { isMaintainerEnv } from './maintainer-role.ts'
 
 export const MAINTAINER_RECORD = 'maintainer.json'
 
-/** The Maintainer seeyourai made here: its permanent ID and the name it was given. */
+/** The Host seeyourai made here: its permanent ID and the name it was given. */
 export interface MaintainerRecord {
   id: string
   name: string
@@ -38,13 +38,13 @@ export async function writeMaintainerRecord(home: string, rec: MaintainerRecord)
   await writeFileAtomic(maintainerRecordPath(home), JSON.stringify(rec, null, 2) + '\n')
 }
 
-/** The declared Maintainer of this install (the first, by name, when there were ever two), or null. */
+/** The declared Host of this install (the first, by name, when there were ever two), or null. */
 export function maintainerOf(home: string): { name: string; id?: string } | null {
   const b = readBotNames(home).find(x => x.maintainer)
   return b ? { name: b.name, ...(b.id ? { id: b.id } : {}) } : null
 }
 
-/** Is the agent declared under this name this computer's Maintainer? Read from its .env every time. */
+/** Is the agent declared under this name this computer's Host? Read from its .env every time. */
 export function isMaintainerBot(home: string, name: string): boolean {
   if (!BOT_NAME_RE.test(name)) return false
   try {

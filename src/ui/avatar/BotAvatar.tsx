@@ -31,7 +31,7 @@ export function loadRenderer(): Promise<Renderer> {
 /** What an avatar shows: the bot's own model, the default (Eye-bot), or neither (the fallback). */
 export type AvatarShown = 'own' | 'default' | 'none'
 
-/** Whether the bot has a model of its own that may be shown. A bot on another host always wears the default. */
+/** Whether the bot has a model of its own that may be shown. A bot on another computer always wears the default. */
 export async function hasOwn(bot: string): Promise<boolean> {
   if (bot.includes('@')) return false
   try { return (await fetch(ownAvatarUrl(bot), { method: 'HEAD', cache: 'no-cache' })).status === 200 } catch { return false }

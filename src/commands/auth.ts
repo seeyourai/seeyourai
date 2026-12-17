@@ -299,7 +299,7 @@ export async function authEnroll(deps: AuthCliDeps = {}): Promise<string> {
   } else {
     // Being concrete about WHY there is no URL: passkeys are impossible without
     // a real domain, so this is the actionable next step, not a warning.
-    lines.push('  ⚠ No HTTPS address is configured on this host, so a passkey cannot be')
+    lines.push('  ⚠ No HTTPS address is configured on this computer, so a passkey cannot be')
     lines.push('    registered yet — WebAuthn requires a real domain name and refuses to')
     lines.push('    run against an IP address.')
     lines.push('      seeyourai tls setup')
@@ -420,7 +420,7 @@ function whyNotRequire(s: AuthState): string {
     return [
       'Refusing: your only way in would be a passkey on a single device, with no',
       'PIN, recovery code or password. Lose or wipe that device and the dashboard is',
-      'unreachable except from this host.',
+      'unreachable except from this computer.',
       '',
       '  seeyourai auth pin           (recommended)',
       '  seeyourai auth recovery',

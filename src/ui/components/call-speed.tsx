@@ -1,7 +1,7 @@
 // How fast a Live turn was answered (packages/talk-sdk call-speed.ts), shown small: "2.9 s", from when
 // the person went quiet to the first sound of the answer, under the
 // bot's line (the chat, the call screen's caption); a tap opens where that time went, stage by stage,
-// and the recent turns' median and p90, per version. The numbers are this host's own
+// and the recent turns' median and p90, per version. The numbers are this computer's own
 // (/api/voice/speed) plus the turns timed on this page since it opened.
 
 import { useEffect, useState } from 'react'

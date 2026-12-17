@@ -201,7 +201,7 @@ const CHAT: [methods: string[], re: RegExp][] = [
 ]
 
 /**
- * Reads of the whole computer that another host may make for ONE bot (`?bot=<name>`, a plain
+ * Reads of the whole computer that another computer may make for ONE bot (`?bot=<name>`, a plain
  * name), for its read-only Schedules and Activity tabs: the days ahead, did they run, and the
  * activity log. Without `?bot=` they stay the person's.
  */
@@ -211,7 +211,7 @@ const BOT_PARAM = /^[A-Za-z0-9._-]{1,64}$/
 const STILL = new RegExp(`^/api/bot/${SEG}/avatar-still$`)
 
 /**
- * The machine routes: exactly what another host's daemon calls (commands/mail,
+ * The machine routes: exactly what another computer's daemon calls (commands/mail,
  * discover, lib/channels/remote-bots). A bot name with an `@` is not one of them, so a
  * listed host cannot use this one to reach a third. 'describe' routes are what a listed host's
  * pages show of this one (its bots and their pictures). 'chat' routes need a host listed

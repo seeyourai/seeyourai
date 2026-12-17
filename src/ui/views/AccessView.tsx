@@ -546,7 +546,7 @@ function SignInPanel({ info, tls, reload, keys = [], sessions = [] }: { info: Si
   return (
     <Section title="Sign-in">
       <Card className="gap-2 px-4">
-        {info.damaged && <p className="small access-err">The sign-in file on this host is damaged, so nobody is signed in. Run seeyourai auth status on the machine.</p>}
+        {info.damaged && <p className="small access-err">The sign-in file on this computer is damaged, so nobody is signed in. Run seeyourai auth status on the machine.</p>}
         <p className="small"><strong>{MODES[info.mode] ?? String(info.mode)}</strong></p>
         <p className="small muted">
           PIN {info.pin ? 'set' : 'not set'} · password {info.password ? 'set' : 'not set'} · {Number(info.passkeys) || 0} passkey(s) · {hosts.length ? `${hosts.length} other computer${hosts.length === 1 ? '' : 's'} let in` : 'no other computers let in'}
@@ -653,7 +653,7 @@ export function ShortSignInPanel({ list, reload }: { list: ShortSignInInfo; relo
       <Card className="gap-2 px-4">
         {list.state !== 'ok' && (
           <p className="small access-err">
-            The list is {list.state === 'missing' ? 'missing' : 'damaged'}, so every sign-in on this host lasts 2 hours.
+            The list is {list.state === 'missing' ? 'missing' : 'damaged'}, so every sign-in on this computer lasts 2 hours.
             {list.state === 'missing' && <> <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(api.shortSignInInit(), 'Started an empty list')}>Start an empty list</Button></>}
           </p>
         )}

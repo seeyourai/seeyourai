@@ -95,7 +95,7 @@ export interface ChangeRecord {
   flagged?: { at: number; reason?: string }
   /** The owner took a flagged rule back with Restore: the rule was added again as the change `as` (lib/jobs/flag.ts). */
   restored?: { at: number; as?: string }
-  /** A rewrite of an earlier line, asked for with Rewrite (lib/jobs/generalize.ts): the line it replaces, the Maintainer's card, and the Maintainer who has it. */
+  /** A rewrite of an earlier line, asked for with Rewrite (lib/jobs/generalize.ts): the line it replaces, the Host's card, and the Host who has it. */
   generalizes?: { of: string; card: string; by: string; rev?: number; asks?: string[]; earlier?: string[] }
   /** The owner accepted a rewrite of this line: the change that replaced it. The history lists that one instead. */
   replacedBy?: string
@@ -140,7 +140,7 @@ export async function deleteChange(home: string, agent: string, id: string): Pro
   if (CHANGE_ID_RE.test(id)) await unlink(file(home, agent, id)).catch(() => {})
 }
 
-/** A rewrite (Rewrite…) was purged unanswered: remember its Maintainer card so the dashboard closes it (lib/jobs/generalize.ts). */
+/** A rewrite (Rewrite…) was purged unanswered: remember its Host card so the dashboard closes it (lib/jobs/generalize.ts). */
 async function noteOrphanCard(home: string, agent: string, g: { card: string; by: string }): Promise<void> {
   try {
     const f = join(agentDataDir(home, agent), 'generalize', 'close-cards.json')

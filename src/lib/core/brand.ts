@@ -21,15 +21,13 @@ export interface Brand {
   primary: { dark: string; light: string }
   /** icon.svg's text: the square app mark. */
   iconSvg: string
-  /** icon-small.svg's text, a simpler mark for sizes of 48 px or less; '' when the pack has none. */
-  iconSmallSvg: string
 }
 
 export const DEFAULT_BRAND_ID = 'seeyourai'
 const COLOR = /^#[0-9a-fA-F]{3,8}$/
 
 /** The parts of a pack the page itself needs (what the shell hands to the browser). */
-export type BrandPublic = Omit<Brand, 'iconSvg' | 'iconSmallSvg'>
+export type BrandPublic = Omit<Brand, 'iconSvg'>
 
 const str = (v: unknown, d: string): string => (typeof v === 'string' && v.trim() ? v.trim() : d)
 const color = (v: unknown, d: string): string => (typeof v === 'string' && COLOR.test(v) ? v : d)
@@ -37,7 +35,7 @@ const color = (v: unknown, d: string): string => (typeof v === 'string' && COLOR
 const command = (v: unknown): string => (typeof v === 'string' && /^[a-z][a-z0-9-]{0,31}$/.test(v) ? v : 'seeyourai')
 
 /** A pack's brand.json text (+ icon) as a Brand; fields that are missing or wrong take the base's. */
-export function parseBrand(json: string, iconSvg: string, base: Brand | null = null, iconSmallSvg = ''): Brand {
+export function parseBrand(json: string, iconSvg: string, base: Brand | null = null): Brand {
   let o: Record<string, any> = {}
   try { const p = JSON.parse(json); if (p && typeof p === 'object') o = p } catch { /* use the base */ }
   const b = base ?? FALLBACK
@@ -51,7 +49,6 @@ export function parseBrand(json: string, iconSvg: string, base: Brand | null = n
     primary: { dark: color(o.primary?.dark, b.primary.dark), light: color(o.primary?.light, b.primary.light) },
     command: command(o.command),
     iconSvg: iconSvg.includes('<svg') ? iconSvg : b.iconSvg,
-    iconSmallSvg: iconSmallSvg.includes('<svg') ? iconSmallSvg : '',
   }
 }
 
@@ -60,7 +57,6 @@ const FALLBACK: Brand = {
   id: DEFAULT_BRAND_ID, name: 'See Your AI', shortName: 'See Your AI', tagline: 'your agents', command: 'seeyourai',
   accent: { from: '#f97316', to: '#ec4899' }, primary: { dark: '#f97316', light: '#c2410c' },
   iconSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#f97316"/></svg>',
-  iconSmallSvg: '',
 }
 
 /** The pack folder SEEYOURAI_BRAND names, or null for the built-in one. */
@@ -101,14 +97,13 @@ export async function getBrand(env: Record<string, string | undefined> = process
       readFileSync(join(dir, 'brand.json'), 'utf8'),
       existsSync(join(dir, 'icon.svg')) ? readFileSync(join(dir, 'icon.svg'), 'utf8') : '',
       base,
-      existsSync(join(dir, 'icon-small.svg')) ? readFileSync(join(dir, 'icon-small.svg'), 'utf8') : '',
     )
   } catch { /* the built-in pack */ }
   cache.set(dir, b)
   return b
 }
 
-export const publicBrand = ({ iconSvg: _icon, iconSmallSvg: _small, ...rest }: Brand): BrandPublic => rest
+export const publicBrand = ({ iconSvg: _icon, ...rest }: Brand): BrandPublic => rest
 
 /** CSS that puts a pack's colours over the built-in ones; '' when they are the same (no visual change). */
 export function brandCss(b: Brand, base: Brand): string {
@@ -127,7 +122,7 @@ export function brandSync(env: Record<string, string | undefined> = process.env)
   const dir = brandDir(env)
   if (!dir || !existsSync(join(dir, 'brand.json'))) return FALLBACK
   try {
-    return parseBrand(readFileSync(join(dir, 'brand.json'), 'utf8'), existsSync(join(dir, 'icon.svg')) ? readFileSync(join(dir, 'icon.svg'), 'utf8') : '', FALLBACK, existsSync(join(dir, 'icon-small.svg')) ? readFileSync(join(dir, 'icon-small.svg'), 'utf8') : '')
+    return parseBrand(readFileSync(join(dir, 'brand.json'), 'utf8'), existsSync(join(dir, 'icon.svg')) ? readFileSync(join(dir, 'icon.svg'), 'utf8') : '', FALLBACK)
   } catch {
     return FALLBACK
   }

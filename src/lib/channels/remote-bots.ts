@@ -1,10 +1,10 @@
-// Talking to a bot on another seeyourai host (found by commands/discover.ts): its address
+// Talking to a bot on another seeyourai computer (found by commands/discover.ts): its address
 // `<bot>@<host>` (the mail address syntax), and the peer that address names. Built on it:
 //
 // FLEET (remote-fleet.ts): a reachable peer's bots are listed beside the local ones as
 // `<bot>@<host>` and marked `remote`.
 // PROXY (remote-chat-proxy.ts): `/api/chat/<bot>@<host>/…` is forwarded to that peer's
-// `/api/chat/<bot>/…`. Only text and deliberately attached files cross; speech stays on this host.
+// `/api/chat/<bot>/…`. Only text and deliberately attached files cross; speech stays on this computer.
 //
 // SSRF: the request never chooses where we connect. `<host>` must be one DNS label,
 // looked up only in the discovered peer list, and the address dialled is that peer's

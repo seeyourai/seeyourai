@@ -19,7 +19,7 @@ export async function appCreate(name: string, bots: string[], deps: AppCliDeps):
   const warn: string[] = []
   if (deps.gather) {
     for (const b of r.app.bots) {
-      if (!(await resolveBotRef(b, deps.gather).catch(() => null))) warn.push(`  warning: no agent '${b}' on this host yet — calls for it answer 404 until it exists`)
+      if (!(await resolveBotRef(b, deps.gather).catch(() => null))) warn.push(`  warning: no agent '${b}' on this computer yet — calls for it answer 404 until it exists`)
     }
   }
   const port = appApiPortFromEnv()
@@ -34,7 +34,7 @@ export async function appCreate(name: string, bots: string[], deps: AppCliDeps):
       `  ${r.token}`,
       '',
       port === null
-        ? 'note: the app API is OFF on this host (SEEYOURAI_APP_PORT=off).'
+        ? 'note: the app API is OFF on this computer (SEEYOURAI_APP_PORT=off).'
         : `use: curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:${port}${APP_API_BASE}/health`,
       '',
     ].join('\n'),
@@ -61,7 +61,7 @@ export async function appAddBot(name: string, bot: string, deps: AppCliDeps): Pr
   const r = await addBotToApp(authDir(deps.seeyouraiHome), name, bot)
   if (!r.ok) return { ok: false, text: `app: ${r.error}\n` }
   const warn = deps.gather && !(await resolveBotRef(bot, deps.gather).catch(() => null))
-    ? `  warning: no agent '${bot}' on this host yet — calls for it answer 404 until it exists\n`
+    ? `  warning: no agent '${bot}' on this computer yet — calls for it answer 404 until it exists\n`
     : ''
   return {
     ok: true,

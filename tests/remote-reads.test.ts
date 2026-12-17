@@ -183,7 +183,7 @@ describe('reading a remote bot through the proxy', () => {
     expect(declared.status).toBe(502)
     const streamed = await ask(proxyWith(peer(() => new Response(new Blob(['x'.repeat(cap + 1)]).stream())).fetch), 'board')
     expect(streamed.status).toBe(502)
-    expect((await json(streamed)).detail).toContain('larger board than this host relays')
+    expect((await json(streamed)).detail).toContain('larger board than this computer relays')
     const feed = await ask(proxyWith(peer(() => new Response(new Blob(['x'.repeat(REMOTE_READ_BYTES.feed + 1)]).stream())).fetch), 'boardFeed')
     expect(feed.status).toBe(502)
     const longError = await ask(proxyWith(peer(() => new Response(new Blob(['y'.repeat(5 * 1024 * 1024)]).stream(), { status: 500 })).fetch), 'events')

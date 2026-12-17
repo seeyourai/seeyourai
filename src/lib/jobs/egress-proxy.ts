@@ -46,7 +46,7 @@ export interface EgressProxy {
 export const MAX_LOG = 200
 const MAX_HEAD = 8 * 1024
 /** The most connections held at once, both sides counted (a tunnel is two). An install keeps dozens open to its registry
- *  while it fetches from another host, so this is well above that; it only bounds a job that loops. */
+ *  while it fetches from another computer, so this is well above that; it only bounds a job that loops. */
 export const MAX_OPEN = 512
 const IDLE_MS = 5 * 60_000
 const CONNECT_MS = 10_000
@@ -281,7 +281,7 @@ export async function startEgressProxy(o: {
         sock.on('close', () => up.destroy())
         up.setTimeout(IDLE_MS, () => up.destroy())
         sock.write('HTTP/1.1 200 Connection established\r\n\r\n')
-        // Nothing goes on until the ClientHello is read and names this host.
+        // Nothing goes on until the ClientHello is read and names this computer.
         let hello = Buffer.from(rest)
         const shut = (why: string) => {
           sock.removeListener('data', onHello)

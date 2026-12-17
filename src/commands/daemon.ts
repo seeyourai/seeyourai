@@ -352,7 +352,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     }),
     ...(opts.switchWatch ?? {}),
   })
-  // The Maintainer's proposals that restart an agent use the same restart as the Restart button; its trash is emptied daily.
+  // The Host's proposals that restart an agent use the same restart as the Restart button; its trash is emptied daily.
   setAgentRestarter(restartAgentDefault({ seeyouraiHome: switchHome, harnessDir: opts.harnessDir ?? assets().root(), givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession }, switchHome))
   const jobTimer = setInterval(() => {
     void sweepTrashDaily(switchHome).catch(e => console.error('daemon: trash sweep failed:', e))
@@ -541,7 +541,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     const ignored = ignoredWideningNote(auth, peerAccess)
     if (ignored) console.error(ignored)
     console.error(`daemon: ACCESS: profile ${auth.profile === 'locked' ? 'LOCKED' : 'HOME'}, Terminal ${terminalOn(auth) ? 'on' : 'off'}`)
-    if (mode !== 'off') console.error(`daemon: sign-in is ${mode === 'on' ? 'REQUIRED' : 'being WATCHED (nobody is refused)'}; other hosts let in: ${auth.hosts.map(h => h.name).join(', ') || 'none'}`)
+    if (mode !== 'off') console.error(`daemon: sign-in is ${mode === 'on' ? 'REQUIRED' : 'being WATCHED (nobody is refused)'}; other computers let in: ${auth.hosts.map(h => h.name).join(', ') || 'none'}`)
   }
 
   // Live chat WebSocket /ws/chat/<bot>/<thread>, for requests past `guard` and
@@ -550,7 +550,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const chatUpgrade = async (req: Request, url: URL, s: Upgrader, admitted: () => Promise<boolean>): Promise<Response | undefined | false> => {
     const chat = matchChatWs(url.pathname)
     if (!chat) return false
-    // `<bot>@<host>`: a bot on another host, polled through the chat proxy.
+    // `<bot>@<host>`: a bot on another computer, polled through the chat proxy.
     let addr: ReturnType<typeof parseRemoteBot> = null
     try { addr = parseRemoteBot(chat.bot) } catch { return new Response('bad agent address', { status: 400 }) }
     const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), handle: await sessionHandleOf(authDir(opts.seeyouraiHome), req), admitted }

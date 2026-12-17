@@ -15,7 +15,7 @@
     - { title: "Your brain: what goes where", url: /BRAIN.html }
     - { title: Sync, url: /SYNC.html }
     - { title: Dreaming, url: /DREAMING.html }
-    - { title: The Maintainer, url: /MAINTAINER.html }
+    - { title: The Host, url: /HOST.html }
     - { title: Agent browser, url: /BROWSER.html }
 - title: Agent tools
   pages:

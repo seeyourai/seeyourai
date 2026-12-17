@@ -1,7 +1,7 @@
 // Local speech for the dashboard's /talk page: audio in -> text (whisper.cpp), and text ->
 // audio (Kokoro, else Piper, else the page's browser speech).
 //
-// A person's voice goes to this host and nowhere else. The browser's Web Speech API
+// A person's voice goes to this computer and nowhere else. The browser's Web Speech API
 // uploads every utterance, so it is not used, not even as a fallback.
 //
 // Whisper runs are SERIALIZED (one at a time, a short queue, then 429) and have hard
@@ -340,7 +340,7 @@ export function audioExt(contentType: string | null | undefined): string {
 // ---------------------------------------------------------------- availability
 
 export interface VoiceAvailability {
-  /** early = this host knows TranscribeOpts.early; one that does not would take it for an ordinary clip. */
+  /** early = this computer knows TranscribeOpts.early; one that does not would take it for an ordinary clip. */
   transcribe: { ok: boolean; missing: string[]; early: true }
   /** What the page picks from. voice = the default (Kokoro's, else Piper's); voices = Kokoro
    *  ids as "kokoro:<id>", then Piper names. ok = either engine works. */
@@ -650,7 +650,7 @@ export function createVoiceService(cfg: VoiceConfig = voiceConfigFromEnv(), deps
     const say = String(text ?? '').trim().slice(0, MAX_SPEAK_CHARS)
     if (!say) throw new VoiceError('text required', 400)
     const avail = voiceAvailability(cfg, exists)
-    if (!avail.speak.ok) throw new VoiceError('local speech is not set up on this host', 503, { missing: avail.speak.missing })
+    if (!avail.speak.ok) throw new VoiceError('local speech is not set up on this computer', 503, { missing: avail.speak.missing })
     if (opts.voice && !avail.speak.voices.includes(opts.voice)) {
       throw new VoiceError(`unknown voice '${opts.voice}'`, 400, { voices: avail.speak.voices })
     }
@@ -659,7 +659,7 @@ export function createVoiceService(cfg: VoiceConfig = voiceConfigFromEnv(), deps
     const rate = clampRate(opts.rate ?? 1)
     if (!isKokoroVoice(voice)) return { wav: await piperSpeak(say, voice, pitch, rate), engine: 'piper' }
     if (opts.engine === 'piper') {
-      if (!avail.speak.engines.piper.ok) throw new VoiceError('piper is not set up on this host', 503, { missing: avail.speak.engines.piper.missing })
+      if (!avail.speak.engines.piper.ok) throw new VoiceError('piper is not set up on this computer', 503, { missing: avail.speak.engines.piper.missing })
       return { wav: await piperSpeak(say, cfg.piperVoice, pitch, rate), engine: 'piper' }
     }
     let why: string
@@ -770,7 +770,7 @@ export function createVoiceService(cfg: VoiceConfig = voiceConfigFromEnv(), deps
       if (audio.byteLength < MIN_AUDIO_BYTES) throw new VoiceError('no audio (the recording was empty)', 400)
       const avail = voiceAvailability(cfg, exists)
       if (!avail.transcribe.ok) {
-        throw new VoiceError('local transcription is not set up on this host', 503, { missing: avail.transcribe.missing })
+        throw new VoiceError('local transcription is not set up on this computer', 503, { missing: avail.transcribe.missing })
       }
       if (opts.early) {
         if (whisperQueue.pending > 0 || early || kokoro?.onlyWarming) throw new VoiceError('transcriber is busy', 429)

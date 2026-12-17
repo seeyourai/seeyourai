@@ -39,13 +39,13 @@ const timeOf = (t: number): string => new Date(t).toLocaleTimeString([], { hour:
 export const generalizingText = (g: { card: string }): string => `Rewriting… (card ${g.card})`
 
 /** The pending revision, in words. */
-export const revisingText = (g: { card: string }): string => `The Maintainer is revising it… (card ${g.card})`
+export const revisingText = (g: { card: string }): string => `The Host is revising it… (card ${g.card})`
 
 /** "Revision 2 · your requests: shorter; add an example" (only from the second revision on). */
 export const revisionLine = (g: { rev?: number; asks?: readonly string[] }): string | null =>
   g.rev && g.rev > 1 ? `Revision ${g.rev}${g.asks?.length ? ` · your requests: ${g.asks.join('; ')}` : ''}` : null
 
-/** Decline · Change it… · Accept for a rewrite waiting on the owner. "Change it…" opens a box; sending it asks the Maintainer for another revision on the same card. */
+/** Decline · Change it… · Accept for a rewrite waiting on the owner. "Change it…" opens a box; sending it asks the Host for another revision on the same card. */
 export function RewriteDecision({ busy, working, onDecline, onAccept, onChange, defaultOpen = false, defaultAsk = '' }: {
   busy?: boolean; working?: boolean; onDecline?: () => void; onAccept?: () => void; onChange?: (ask: string) => void; defaultOpen?: boolean; defaultAsk?: string
 }) {
@@ -61,11 +61,11 @@ export function RewriteDecision({ busy, working, onDecline, onAccept, onChange, 
       </div>
       {open && (
         <div className="flex flex-col gap-2" data-testid="review-change-box">
-          <label className="text-xs text-muted-foreground" htmlFor="review-change-ask">What should change? The Maintainer writes a new version from the original, and you see it here.</label>
+          <label className="text-xs text-muted-foreground" htmlFor="review-change-ask">What should change? The Host writes a new version from the original, and you see it here.</label>
           <Textarea id="review-change-ask" value={ask} maxLength={500} rows={2} onChange={e => setAsk(e.target.value)} className="text-sm" data-testid="review-change-ask" />
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => { setOpen(false); setAsk('') }} data-testid="review-change-cancel">Cancel</Button>
-            <Button size="sm" disabled={off || !ask.trim()} onClick={() => { onChange?.(ask.trim()); setOpen(false); setAsk('') }} data-testid="review-change-send">Send to Maintainer</Button>
+            <Button size="sm" disabled={off || !ask.trim()} onClick={() => { onChange?.(ask.trim()); setOpen(false); setAsk('') }} data-testid="review-change-send">Send to Host</Button>
           </div>
         </div>
       )}
@@ -76,18 +76,18 @@ export function RewriteDecision({ busy, working, onDecline, onAccept, onChange, 
 /** What the box says before the owner types: the usual ask. */
 export const DEFAULT_REWRITE_ASK = 'Make it more general and keep one short example.'
 
-/** "Rewrite…": opens a small box where the owner says what to change, then sends it to the Maintainer. */
+/** "Rewrite…": opens a small box where the owner says what to change, then sends it to the Host. */
 export function RewriteAsk({ busy, onSend, testid, className = '' }: { busy?: boolean; onSend?: (ask: string) => void; testid: string; className?: string }) {
   const [open, setOpen] = useState(false)
   const [ask, setAsk] = useState(DEFAULT_REWRITE_ASK)
   if (!open) return <Button variant="outline" size="sm" className={`self-start ${className}`} disabled={busy} onClick={() => setOpen(true)} data-testid={testid}>Rewrite…</Button>
   return (
     <div className="flex flex-col gap-2 pt-1" data-testid={`${testid}-box`}>
-      <label className="text-xs text-muted-foreground" htmlFor={`${testid}-ask`}>What should change? Your Maintainer rewrites it, and you see the before and after.</label>
+      <label className="text-xs text-muted-foreground" htmlFor={`${testid}-ask`}>What should change? Your Host rewrites it, and you see the before and after.</label>
       <Textarea id={`${testid}-ask`} value={ask} maxLength={500} rows={2} onChange={e => setAsk(e.target.value)} className="text-sm" data-testid={`${testid}-ask`} />
       <div className="flex gap-2">
         <Button variant="outline" size="sm" onClick={() => { setOpen(false); setAsk(DEFAULT_REWRITE_ASK) }} data-testid={`${testid}-cancel`}>Cancel</Button>
-        <Button size="sm" disabled={busy || !ask.trim()} onClick={() => { onSend?.(ask.trim()); setOpen(false) }} data-testid={`${testid}-send`}>Send to Maintainer</Button>
+        <Button size="sm" disabled={busy || !ask.trim()} onClick={() => { onSend?.(ask.trim()); setOpen(false) }} data-testid={`${testid}-send`}>Send to Host</Button>
       </div>
     </div>
   )

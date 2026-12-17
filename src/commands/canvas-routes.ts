@@ -4,7 +4,7 @@
 // The page also gets the canvas pushed on its chat socket (commands/chat-ws.ts).
 //
 // ACCESS is the chat routes': any signed-in request but one from a device that may only sign in
-// (route-kit requireFull); another host's daemon never reaches it (not a machine route: lib/access/host-credential's list has chat, mail and describe).
+// (route-kit requireFull); another computer's daemon never reaches it (not a machine route: lib/access/host-credential's list has chat, mail and describe).
 // A tap is taken only for a surface and a component that are showing right now.
 
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
@@ -37,7 +37,7 @@ export async function canvasRoutes(req: Request, url: URL, ctx: RouteCtx, o: Can
     if (!ref) return no(`unknown agent: ${m[1]} (unknown bot)`, 404)
     const canvas = await loadCanvas(home, ref.name)
     if (!isAction) return Response.json({ bot: ref.name, canvas }, nostore)
-    // A tap writes an inbound line into the thread: the Maintainer's door applies.
+    // A tap writes an inbound line into the thread: the Host's door applies.
     const closed = maintainerWriteGate(home, ref.name, ctx)
     if (closed) return closed
 

@@ -199,13 +199,13 @@ export async function configGet(botsDir: string, name: string, key: string): Pro
   return declared[key] ?? ''
 }
 
-/** The keys a session below Full may write, and the Maintainer may propose: display and tuning only, none of which runs anything or points at a file. */
+/** The keys a session below Full may write, and the Host may propose: display and tuning only, none of which runs anything or points at a file. */
 export const AGENT_TUNING_KEYS: ReadonlySet<string> = new Set(['BOT_DISPLAY_NAME', 'BOT_DESCRIPTION', 'BOT_EMOJI', 'IDLE_CLEAR_MINUTES', 'IDLE_COMPACT_TOKENS', 'BOT_TURN_LOOKS_RUNNING_MS', 'BOT_WEB_REPLIES', 'CONTEXT_WINDOW_TOKENS'])
 
-/** Raised when a write would set or drop BOT_ROLE, or loosen the Maintainer's permissions. Only ensureMaintainer makes the role. */
+/** Raised when a write would set or drop BOT_ROLE, or loosen the Host's permissions. Only ensureMaintainer makes the role. */
 export class RoleProtectedError extends Error {}
 
-/** What may not be written to this agent's declaration; null when it may. The role is never written here, and the Maintainer's launch command stays pinned to auto. */
+/** What may not be written to this agent's declaration; null when it may. The role is never written here, and the Host's launch command stays pinned to auto. */
 export function protectedWrite(before: Record<string, string>, key: string, value: string | null, byOwner = false): string | null {
   if (key === ROLE_KEY) return 'an agent\'s role is set when it is made, and cannot be changed here'
   if (isMaintainerEnv(before)) return maintainerWriteRefusal(key, value, byOwner)
@@ -233,7 +233,7 @@ export async function configSet(botsDir: string, name: string, key: string, valu
   const why = protectedWrite(parseEnvFile(text) as Record<string, string>, key, value, byOwner)
   if (why) throw new RoleProtectedError(why)
   let out = setLiveEnvLine(text, key, value)
-  // Who chose bypass for the Maintainer is recorded only when the dashboard's owner session set it.
+  // Who chose bypass for the Host is recorded only when the dashboard's owner session set it.
   if (key === 'PERMISSIONS' && isMaintainerEnv(parseEnvFile(text))) out = setLiveEnvLine(out, BYPASS_BY_KEY, byOwner && value.trim().toLowerCase() === 'bypass' ? BYPASS_BY_DASHBOARD : null)
   await writeFile(f, out)
   await chmod(f, 0o600).catch(() => {})

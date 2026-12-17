@@ -119,8 +119,8 @@ growth log records `restored`.
 A learned line is sometimes too specific (one incident, one pull request, the exact commands), or just not
 quite right. Tap **Rewrite…** on it, on a card waiting for you or under a Day-by-day row, and a small box asks
 what should change. It starts as "Make it more general and keep one short example."; type anything else you
-want. **Send to Maintainer** hands it to the agent's Maintainer, so the agent itself is not interrupted. The
-request is a card on the Maintainer's own board ("Rewrite: ...") holding the line and your words, with a short
+want. **Send to Host** hands it to the agent's Host, so the agent itself is not interrupted. The
+request is a card on the Host's own board ("Rewrite: ...") holding the line and your words, with a short
 message naming it, and the line reads "Rewriting… (card HELP-4)" until the answer comes.
 
 The answer is a proposal, never a change: a card **"Rewritten as you asked"** shows the old text
@@ -129,20 +129,20 @@ note's file under the same name, or the rule's bullet under `## Taught`; a line 
 the new one is saved). Decline keeps the old line.
 
 Not right yet? Tap **Change it…**, beside Decline and Accept, say what should change, and **Send to
-Maintainer**. The Maintainer gets the ORIGINAL text (never the last proposal as the new "before"), the current
+Host**. The Host gets the ORIGINAL text (never the last proposal as the new "before"), the current
 proposal and every request so far, in order, and its answer replaces the proposal on the same card (one card per
 line, never two). The card keeps the original struck through, shows the latest text under After, and a line
-"Revision 2 · your requests: ..."; **Earlier revisions** lists the older texts. While the Maintainer works the card
+"Revision 2 · your requests: ..."; **Earlier revisions** lists the older texts. While the Host works the card
 says so and Accept is off; if its card is closed without an answer, the card stays as it was. Accept applies the
 latest revision; Decline drops the whole thread and keeps the original (`POST /api/brain-changes/<proposal id>/generalize-revise`,
-`{bot, ask}`; the Maintainer answers with the same `learn generalize-result` command).
+`{bot, ask}`; the Host answers with the same `learn generalize-result` command).
 
-Either way the Maintainer's card is closed. A rewrite of
+Either way the Host's card is closed. A rewrite of
 outside input stays held with the same label and is never saved on its own. Only you can ask or decide, from the
 signed-in dashboard (`POST /api/brain-changes/<id>/generalize`, then `accept` or `decline` on the proposal). The
-growth log records `generalized` and `generalize-declined`. The Maintainer hands its answer back with
-`seeyourai learn generalize-result <agent> <id> --card <card> --file <path>`. With no Maintainer on the computer
-the tap says so and nothing is sent: see [the Maintainer](MAINTAINER.md).
+growth log records `generalized` and `generalize-declined`. The Host hands its answer back with
+`seeyourai learn generalize-result <agent> <id> --card <card> --file <path>`. With no Host on the computer
+the tap says so and nothing is sent: see [the Host](MAINTAINER.md).
 
 Anything that comes from **outside input** (mail, other people, a job working on outside input) is not
 saved on its own: it waits in the digest card's list of things the agent did not save on its own, or is held, as above. A rule the agent proposes itself waits for

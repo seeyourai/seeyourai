@@ -723,7 +723,7 @@ export async function tickAll(
   } catch {
     await log('plan meter sample failed')
   }
-  // The Maintainer's exposure review: once a week, and when the biggest exposures change (never throws).
+  // The Host's exposure review: once a week, and when the biggest exposures change (never throws).
   if (release) await reviewIfDue(seeyouraiHome, clock()).catch(() => null)
   if (failed.length) throw new Error(failed.join('; '))
 }

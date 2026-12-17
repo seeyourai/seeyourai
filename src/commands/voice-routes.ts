@@ -17,7 +17,7 @@ export interface VoiceOpts {
   voice: VoiceService
   /** The bots' names, for whisper's vocabulary hint (botNames()). */
   roster: () => Promise<string[]>
-  /** This host's version, kept with each call-speed turn. */
+  /** This computer's version, kept with each call-speed turn. */
   version?: string
   now?: () => Date
 }
@@ -95,7 +95,7 @@ export async function voiceRoutes(req: Request, url: URL, ctx: RouteCtx, o: Voic
         return new Response(r.wav, { headers: { 'content-type': 'audio/wav', ...engineHeaders, ...NO_STORE } })
       }
       if (url.pathname === '/api/voice/speed') {
-        // Timed on this host's page, so kept on this host, for a bot here or one elsewhere (<bot>@<host>).
+        // Timed on this computer's page, so kept on this computer, for a bot here or one elsewhere (<bot>@<host>).
         const bot = url.searchParams.get('bot') ?? ''
         if (!SPEED_BOT.test(bot)) return no('an agent name is needed (?bot=)', 400)
         if (!bot.includes('@') && !(await o.roster()).includes(bot)) return no(`unknown agent '${bot}' (unknown bot)`, 404)

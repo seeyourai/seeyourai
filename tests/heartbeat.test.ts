@@ -202,7 +202,7 @@ describe('first chat and weekly insight', () => {
   })
 })
 
-describe('the Maintainer welcomes a new owner', () => {
+describe('the Host welcomes a new owner', () => {
   test('its instructions guide onboarding once, never ask for access up front, and do not split into many agents', async () => {
     const { maintainerTemplate } = await import('../src/lib/bot/maintainer-role.ts')
     const t = maintainerTemplate('/h', '/u').section

@@ -37,7 +37,7 @@ export function MicNote() {
             Browsers only allow the microphone on <b>https</b> pages (or <code>localhost</code>), and this page is{' '}
             <code>{origin}</code>.
           </p>
-          <p><b>Option 1 —</b> open the dashboard over https, if this host has an https address (for example its tailnet name).</p>
+          <p><b>Option 1 —</b> open the dashboard over https, if this computer has an https address (for example its tailnet name).</p>
           <p><b>Option 2 —</b> tell Chrome to treat this address as secure:</p>
           <ol>
             <li>Open <code>chrome://flags/#unsafely-treat-insecure-origin-as-secure</code></li>
@@ -294,7 +294,7 @@ export function Captions({ lines, bot, onOpen }: { lines: ChatLine[]; bot: strin
 export function PrivacyNote({ state }: { state: SdkState }) {
   return (
     <p className="tiny faint talk-privacy">
-      Audio is transcribed on this host (whisper.cpp) and never sent to a cloud service. Replies are spoken by{' '}
+      Audio is transcribed on this computer (whisper.cpp) and never sent to a cloud service. Replies are spoken by{' '}
       {speechEngineSentence(state.voice)}.
     </p>
   )

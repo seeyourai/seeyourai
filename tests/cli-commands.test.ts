@@ -2,6 +2,9 @@
 // lists every command that has help once, and the bot verbs are the ones help lists under `bot`.
 
 import { describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { usageOf } from '../src/lib/core/args.ts'
 import { BOT_VERBS, COMMANDS, commandFor, healsDaemon, HELP_SECTIONS } from '../src/cli.ts'
 
@@ -64,5 +67,38 @@ describe('job and worker help', () => {
   test('worker groups its verbs, and no help line is wider than 80 columns', () => {
     for (const h of ['Enrol', 'Manage', 'This computer']) expect(text('worker')).toContain(`   ${h}`)
     for (const n of ['job', 'worker']) for (const l of text(n).split('\n')) expect([l, l.length <= 80]).toEqual([l, true])
+  })
+})
+
+describe('the Host has no top-level command', () => {
+  const run = (...args: string[]) => Bun.spawnSync(['bun', 'src/cli.ts', ...args], { env: { ...process.env, SEEYOURAI_HOME: mkdtempSync(join(tmpdir(), 'syai-host-')), SEEYOURAI_TEST_SANDBOX: '1' }, stdout: 'pipe', stderr: 'pipe' })
+  test('neither host nor maintainer is listed in the help', () => {
+    expect(commandFor('host')).toBeUndefined()
+    const lines = COMMANDS.flatMap(c => c.help ?? []).join('\n')
+    expect(lines).not.toMatch(/seeyourai (host|maintainer)\b/)
+  })
+  test('the old word prints one line pointing to the dashboard', () => {
+    const r = run('maintainer', 'status')
+    expect(r.exitCode).not.toBe(0)
+    expect(r.stderr.toString() + r.stdout.toString()).toContain('now the Host')
+  })
+  test('inside the Host\'s own session the old word forwards to the Host verb; elsewhere it still points to the dashboard', () => {
+    const home = mkdtempSync(join(tmpdir(), 'syai-host-'))
+    mkdirSync(join(home, 'bots'), { recursive: true })
+    writeFileSync(join(home, 'bots', 'host.env'), `BOT_ID=bot_${'ab12'.repeat(8)}\nBOT_DIR=${home}\nBOT_ROLE=maintainer\n`)
+    const go = (env: Record<string, string | undefined>) => Bun.spawnSync(['bun', 'src/cli.ts', 'maintainer', 'status'], { env: { ...process.env, SEEYOURAI_HOME: home, SEEYOURAI_TEST_SANDBOX: '1', SEEYOURAI_AGENT_SESSION: '', BOT_NAME: '', ...env }, stdout: 'pipe', stderr: 'pipe' })
+    const inside = go({ SEEYOURAI_AGENT_SESSION: 'host', BOT_NAME: 'host' })
+    expect(inside.exitCode).toBe(0)
+    expect(inside.stdout.toString()).toContain('Host:')
+    for (const env of [{}, { SEEYOURAI_AGENT_SESSION: 'helperbot', BOT_NAME: 'helperbot' }, { SEEYOURAI_AGENT_SESSION: 'host' }]) {
+      const out = go(env)
+      expect(out.exitCode).not.toBe(0)
+      expect(out.stderr.toString() + out.stdout.toString()).toContain('now the Host')
+    }
+  })
+  test('`internal host status` runs', () => {
+    const r = run('internal', 'host', 'status')
+    expect(r.exitCode).toBe(0)
+    expect(r.stdout.toString()).toContain('Host:')
   })
 })

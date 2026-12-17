@@ -79,7 +79,7 @@ function validateBots(bots: string[]): { ok: true; bots: string[] } | { ok: fals
   for (const raw of bots) {
     const b = raw.trim()
     if (!b) continue
-    if (b.includes('@')) return { ok: false, error: `'${b}': remote agents (bot@host) are not allowed for app tokens` }
+    if (b.includes('@')) return { ok: false, error: `'${b}': remote agents (bot@computer) are not allowed for app tokens` }
     if (!BOT_NAME_RE.test(b)) return { ok: false, error: `'${b}': not a valid agent name (letters, digits, '-' and '_')` }
     if (!out.includes(b)) out.push(b)
   }

@@ -115,7 +115,7 @@ const HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
 
 /**
  * The serving URL for `path` if it is in the bot's attachments dir, else null. For a remote
- * address `<bot>@<host>` the path is on THAT host, and the URL goes through this host's proxy.
+ * address `<bot>@<host>` the path is on THAT host, and the URL goes through this computer's proxy.
  */
 export function attachmentUrl(address: string, path: string): string | null {
   const at = address.indexOf('@')

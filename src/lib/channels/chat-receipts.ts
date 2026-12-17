@@ -8,7 +8,7 @@
 //   { thread, id, stage: "reached", ts }           the message went into the bot's session
 //   { thread, id, stage: "started", ts }           the message entered the bot's conversation (its transcript)
 // Folding them into the thread's messages gives each message of yours a `receipt`:
-//   absent                  this host does not know (a message from before the server wrote receipts, or an older host)
+//   absent                  this computer does not know (a message from before the server wrote receipts, or an older host)
 //   {}                      queued: it is saved, and not in the bot's session yet (the bot is down or starting)
 //   { reached }             one tick: the web channel delivered it into the session
 //   { reached, started }    two ticks: the bot picked it up

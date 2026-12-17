@@ -31,7 +31,7 @@ export function AboutYouView() {
 function MailParty({ name, hostOf }: { name: string; hostOf: (b: string) => string | null }) {
   const at = name.indexOf('@')
   // The harness sets this: it could not tell which machine the message came from.
-  if (name.endsWith('@unverified')) return <><span>{name.slice(0, at)}</span><Badge variant="warn" title="Came from a machine this host does not recognise. The name is only a claim.">unverified sender</Badge></>
+  if (name.endsWith('@unverified')) return <><span>{name.slice(0, at)}</span><Badge variant="warn" title="Came from a machine this computer does not recognise. The name is only a claim.">unverified sender</Badge></>
   if (at > 0) return <BotName bot={name.slice(0, at)} host={name.slice(at + 1)} picture />
   return <BotName bot={name} host={hostOf(name)} picture />
 }

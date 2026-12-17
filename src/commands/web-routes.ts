@@ -133,7 +133,7 @@ export interface DashboardOpts {
   resolveHostname?: (ip: string) => Promise<string | null>
   /** Shown on the login page ("Ask <name> for access"); default SEEYOURAI_OWNER_NAME. */
   ownerName?: string | null
-  /** Port other hosts' daemons are probed on; default SEEYOURAI_PEER_PORT, else `port`. */
+  /** Port other computers' daemons are probed on; default SEEYOURAI_PEER_PORT, else `port`. */
   peerPort?: number
   /** Remote bots, prebuilt (the daemon shares one with its chat socket); default built from the options below. */
   remote?: RemoteServices
@@ -199,7 +199,7 @@ export interface DashboardOpts {
 
 /** The sign-in page and what it needs, for a router used without the daemon's gate. */
 function isLoginAsset(pathname: string): boolean {
-  return pathname === '/login' || pathname === '/icon.svg' || pathname === '/icon-small.svg' || pathname === '/manifest.webmanifest' || pathname.startsWith('/auth/') ||
+  return pathname === '/login' || pathname === '/icon.svg' || pathname === '/manifest.webmanifest' || pathname.startsWith('/auth/') ||
     // "Ask the owner for access" — the requester has, by definition, no session.
     pathname === '/api/devices/request' || pathname === '/api/devices/status'
 }

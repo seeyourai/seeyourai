@@ -1,4 +1,4 @@
-// /api/maintainer: this computer's Maintainer (docs/MAINTAINER.md).
+// /api/maintainer: this computer's Host (docs/HOST.md).
 //   GET  /api/maintainer           who it is, whether it is off, the proposals still open
 //   POST /api/maintainer/propose   { thread, why, kind?: settings | delete | agent-config, set | paths | agent+set+unset+restart } → a Yes/No card in that thread
 //   POST /api/maintainer/do        the same body, plus ask?: applied at once when every rule passes (a receipt card with Undo), else the Yes/No card
@@ -34,7 +34,7 @@ export async function maintainerRoute(req: Request, url: URL, ctx: RouteCtx, o: 
     }
     if (req.method !== 'POST') return no('POST only', 405)
     const bot = maintainerOf(home)?.name
-    if (!bot) return no('this computer has no Maintainer', 404)
+    if (!bot) return no('this computer has no Host', 404)
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body) return no('send { thread, set, why }', 400)
     const input = { bot, thread: body.thread, why: body.why, kind: body.kind, set: body.set, paths: body.paths, agent: body.agent, unset: body.unset, restart: body.restart, ask: body.ask, env: { restartAgent: o.restartAgent } }

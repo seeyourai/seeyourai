@@ -82,7 +82,7 @@ export async function inspectCert(certPath: string, now = new Date()): Promise<C
   return { daysLeft: (notAfter.getTime() - now.getTime()) / 86_400_000, notAfter, missing: false }
 }
 
-/** The tailnet name this host can get a certificate for, or null. Read, not configured, so
+/** The tailnet name this computer can get a certificate for, or null. Read, not configured, so
  *  a rename or a move follows. */
 export async function tailnetCertDomain(): Promise<string | null> {
   const r = await execCapture(['tailscale', 'status', '--json']).catch(() => null)
@@ -95,7 +95,7 @@ export async function tailnetCertDomain(): Promise<string | null> {
   }
 }
 
-/** Why this host can or cannot get a certificate. HTTPS is a per-tailnet toggle in the admin
+/** Why this computer can or cannot get a certificate. HTTPS is a per-tailnet toggle in the admin
  *  console that nothing on the machine can set, so the reason has to name it. */
 export type TlsDiagnosis =
   | { ok: true; domain: string }

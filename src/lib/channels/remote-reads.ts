@@ -1,4 +1,4 @@
-// What another host answers for a bot's Board, Schedules and Activity tabs, checked before this
+// What another computer answers for a bot's Board, Schedules and Activity tabs, checked before this
 // host passes it to the page (remote-chat-proxy.ts reads). Each answer is cut down to the shape
 // and fields the local tabs draw, with every string and list size-capped: the page renders a
 // remote answer with the same components as a local one, so a malformed or oversized one must
@@ -261,7 +261,7 @@ export type ReachProblem = 'update' | 'refused' | 'down' | 'gone' | 'other'
 
 /**
  * The one plain line a page shows when a remote tab cannot be read, from what the proxy saw:
- * this host's own status for the call, the other host's status (when it answered), and its
+ * this computer's own status for the call, the other host's status (when it answered), and its
  * error text. An older host does not know the route: it answers 404, sends its page instead of
  * JSON, or, with sign-in on, refuses it as a route no host may call ("sign-in is required",
  * its gate's words for a path that is not a host route).

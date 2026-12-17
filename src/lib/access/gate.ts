@@ -105,7 +105,7 @@ export type GateDeps = {
 const RISK_TTL_MS = 60_000
 
 /** What an unauthenticated caller from OUTSIDE the network may reach, when there is a PIN or password to give. */
-const LOGIN_SURFACE = new Set(['/login', '/auth/state', '/auth/password', '/icon.svg', '/icon-small.svg', '/api/devices/request', '/api/devices/status'])
+const LOGIN_SURFACE = new Set(['/login', '/auth/state', '/auth/password', '/icon.svg', '/api/devices/request', '/api/devices/status'])
 /** More, for a caller the network trusts: passkeys, and the (empty) app manifest. */
 const INSIDE_SURFACE = new Set([
   ...LOGIN_SURFACE, '/auth/logout', '/auth/login/begin', '/auth/login/finish', '/auth/register/begin', '/auth/register/finish', '/manifest.webmanifest',
@@ -212,16 +212,16 @@ export function createGate(d: GateDeps): (req: Request, url: URL, peer: string |
     if (onSurface(INSIDE_SURFACE, url.pathname, auth) || (url.pathname.startsWith('/auth/local/') && isDirectLocal(req, peer))) return { access: 'login', via: 'login', signIn: true }
     // A page loaded in the address bar always lands on the sign-in page (which says what to set up when nothing is), never on JSON.
     if (isNavigation(req)) return { response: toLogin(url), why: 'no sign-in' }
-    const error = auth.damaged ? 'sign-in is required, and the sign-in file on this host is damaged: see `seeyourai auth status` there'
-      : verdict.kind === 'unlisted' ? `sign-in is required here, and this host does not know '${verdict.name}' yet. On this host run: seeyourai auth hosts add ${verdict.name}`
-      : verdict.kind === 'listed' && !grant ? `host '${verdict.name}' is listed here for mail, not for chat. On this host run: seeyourai auth hosts add ${verdict.name} --chat`
-      : verdict.kind === 'listed' ? 'sign-in is required here. This host is listed, but the call does not say it comes from seeyourai: update seeyourai there'
-      : route ? 'sign-in is required here. If you are another seeyourai host, it has to be listed on this one: seeyourai auth hosts add <name>'
+    const error = auth.damaged ? 'sign-in is required, and the sign-in file on this computer is damaged: see `seeyourai auth status` there'
+      : verdict.kind === 'unlisted' ? `sign-in is required here, and this computer does not know '${verdict.name}' yet. On this computer run: seeyourai auth hosts add ${verdict.name}`
+      : verdict.kind === 'listed' && !grant ? `computer '${verdict.name}' is listed here for mail, not for chat. On this computer run: seeyourai auth hosts add ${verdict.name} --chat`
+      : verdict.kind === 'listed' ? 'sign-in is required here. This computer is listed, but the call does not say it comes from seeyourai: update seeyourai there'
+      : route ? 'sign-in is required here. If you are another seeyourai computer, it has to be listed on this one: seeyourai auth hosts add <name>'
       : 'sign-in is required'
     return {
       response: Response.json({ error, login: '/login' }, { status: 401, headers: { 'cache-control': 'no-store' } }),
-      why: verdict.kind === 'listed' ? (grant ? `host '${verdict.name}' is listed, but this call is not from a seeyourai host that says so (update it there)` : `host '${verdict.name}' is listed for mail, not chat (seeyourai auth hosts add ${verdict.name} --chat)`)
-        : verdict.kind === 'unlisted' ? `host '${verdict.name}' is not listed (seeyourai auth hosts add ${verdict.name})` : route ? 'not a host we know, and no sign-in' : 'no sign-in',
+      why: verdict.kind === 'listed' ? (grant ? `computer '${verdict.name}' is listed, but this call is not from a seeyourai computer that says so (update it there)` : `computer '${verdict.name}' is listed for mail, not chat (seeyourai auth hosts add ${verdict.name} --chat)`)
+        : verdict.kind === 'unlisted' ? `computer '${verdict.name}' is not listed (seeyourai auth hosts add ${verdict.name})` : route ? 'not a computer we know, and no sign-in' : 'no sign-in',
     }
   }
 

@@ -1,9 +1,9 @@
 // MAKE IT GENERAL: the owner sees a learned line that is too specific (one incident, exact commands) and asks for it to be
-// said as a general rule or note that keeps one short example. The rewrite is done by the install's Maintainer agent, never
+// said as a general rule or note that keeps one short example. The rewrite is done by the install's Host agent, never
 // by the agent the line belongs to (it is not interrupted). This file holds the parts the route and the CLI share:
 //
 //   pending marker   <home>/data/<agent>/generalize/pending.json   { <change id>: { card, by, at, nonce } }  (a request is out)
-//   the request      the card on the Maintainer's own board, and the short message that names it
+//   the request      the card on the Host's own board, and the short message that names it
 //   the proposal     a before/after change record on the agent's review list (`generalizes: { of, card, by }`)
 //   accept / decline swap the original for the rewrite (note file, rule bullet, or a still-waiting original), or keep it
 //
@@ -20,12 +20,12 @@ import { ChangeError, CHANGE_LIMITS, checkAgent, declineChange, deleteChange, fi
 import { dropChange } from './quarantine.ts'
 import { acceptTaught, appendGrowth, checkRule, proposeRule, proposeUndo, rootInstructions, sha256 } from './teach.ts'
 
-/** `nonce` is a secret that only the Maintainer's card holds: the answer must carry it. It is never returned by any GET. */
+/** `nonce` is a secret that only the Host's card holds: the answer must carry it. It is never returned by any GET. */
 export interface PendingGeneralize {
   card: string; by: string; at: number; nonce: string
   /** What the owner asked for the first rewrite (kept so the card can list every request in order). */
   ask?: string
-  /** A revision: the id of the waiting rewrite the Maintainer's answer replaces (the same card on the review list). */
+  /** A revision: the id of the waiting rewrite the Host's answer replaces (the same card on the review list). */
   revise?: string
 }
 
@@ -82,12 +82,12 @@ export async function clearPending(home: string, agent: string, id: string): Pro
 const askable = (orig: ChangeRecord | null): boolean => !!orig && !orig.flagged && !orig.replacedBy && (orig.state === 'accepted' || orig.state === 'queued')
 
 /**
- * The requests that are still out. A marker is dropped when the Maintainer's card is done or gone, or when the line it was for
+ * The requests that are still out. A marker is dropped when the Host's card is done or gone, or when the line it was for
  * was flagged, dropped, declined or replaced; the card of the latter is closed through `close`. Cards of rewrites that were
  * purged are closed the same way (they were noted by lib/jobs/brain-changes.ts).
  */
 export async function livePending(home: string, agent: string, o: {
-  /** 'open' | 'done' | 'missing' for the Maintainer's card. */
+  /** 'open' | 'done' | 'missing' for the Host's card. */
   cardState: (by: string, card: string) => Promise<'open' | 'done' | 'missing'>
   close: (g: { card: string; by: string }, why: string) => Promise<void>
 }): Promise<Record<string, PendingGeneralize>> {
@@ -128,7 +128,7 @@ export async function currentText(rec: ChangeRecord, agentDir: string): Promise<
   return rec.content
 }
 
-/** The words of the card on the Maintainer's board. `command` is how the Maintainer hands the rewrite back. */
+/** The words of the card on the Host's board. `command` is how the Host hands the rewrite back. */
 /** The ask when the owner sends the box as it was filled in. */
 export const DEFAULT_ASK = 'Make it more general and keep one short example.'
 

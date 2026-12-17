@@ -1,6 +1,6 @@
 // PROVISIONED BOTS: the pure half of `seeyourai provision` (commands/provision.ts).
 //
-// An app on this host can have the operator create one locked-down bot per app user. The
+// An app on this computer can have the operator create one locked-down bot per app user. The
 // app supplies the CLAUDE.md template; the harness names the bot, fills placeholders, locks
 // it down and registers it.
 //

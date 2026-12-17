@@ -1,4 +1,4 @@
-// Bots on other hosts: the seeyourai computers this daemon knows of (the ones that answer,
+// Bots on other computers: the seeyourai computers this daemon knows of (the ones that answer,
 // probed in the background and cached, and the ones seen before that do not), and the
 // fleet list and chat proxy built over them.
 
@@ -23,7 +23,7 @@ import { no, type RouteCtx } from './route-kit.ts'
 export interface RemoteServicesOpts {
   /** This daemon's port. */
   port: number
-  /** Port other hosts' daemons are probed on; default SEEYOURAI_PEER_PORT, else `port`. */
+  /** Port other computers' daemons are probed on; default SEEYOURAI_PEER_PORT, else `port`. */
   peerPort?: number
   /** Where the list of computers seen before is kept; default the seeyourai home. */
   seeyouraiHome?: string

@@ -10,7 +10,7 @@
 //       someone at this machine itself (the gate's `loopback`): yes, they have tmux anyway;
 //       a localhost session: only while its sign-in is under 5 minutes old, or inside the gate's window at the computer;
 //       a signed-in session: its `terminal` capability (lib/access/capabilities), set on the devices page;
-//       anything else (another host's daemon, the sign-in pages): no.
+//       anything else (another computer's daemon, the sign-in pages): no.
 //
 // Reading a pane (GET /api/terminal/<bot>) is not asked: it shows, it does not act.
 // Only a signed-in session can change it (device-routes, POST /api/devices/capability), so

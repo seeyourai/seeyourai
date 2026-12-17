@@ -13,7 +13,7 @@ import { isEmbed } from '../embed.ts'
 export function useCanvas(bot: string | null): { canvas: CanvasState | undefined; visible: boolean; closed: boolean; held: boolean; reopen: () => void; layer: Layer; snap: Snap; isNew: boolean; setSnap: (s: Snap) => void; close: () => void; showChat: () => void; showCanvas: () => void } {
   useSyncExternalStore(canvasStore.subscribe, canvasStore.version, canvasStore.version)
   useEffect(() => {
-    // A bot on another host has no canvas here (its pane would need that host's daemon).
+    // A bot on another computer has no canvas here (its pane would need that host's daemon).
     if (!bot || bot.includes('@') || canvasStore.get(bot)) return
     let gone = false
     api.canvas(bot).then(r => { if (!gone) canvasStore.publish(bot, r.canvas) }).catch(() => { /* the socket's first frame is the other way in */ })
