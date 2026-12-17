@@ -10,7 +10,7 @@ import { Link } from '../components/bot-parts.tsx'
 import { computerHref, computerStatus } from '../computer-page.ts'
 import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
 import { workerAlias } from '../computer-merge.ts'
-import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerCapacitySetting, type WorkerInspectResult, type WorkerInstance } from '../api.ts'
+import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerCapacitySetting, type WorkerInspectResult, type WorkerInstance, type WorkerJoinRequest } from '../api.ts'
 import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
 import { SelfUpdate, useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
@@ -682,6 +682,36 @@ function InviteRow({ invite, onChanged }: { invite: { name: string; expiresAt: n
   )
 }
 
+/**
+ * A computer on another person's Tailscale account that presented a valid code and waits for the owner (lib/jobs/worker-approvals.ts):
+ * its name, the account it is signed in to, and Approve (that one machine only) or Decline.
+ */
+export function JoinRequestRow({ request, onChanged }: { request: WorkerJoinRequest; onChanged: () => void }) {
+  const { busy, error, run } = useComputerAction(onChanged)
+  const who = request.machine || 'A computer'
+  return (
+    <Item size="sm" className="flex-wrap rounded-none" data-testid={`worker-request-${request.name}`}>
+      <ItemContent className="min-w-0 basis-60">
+        <div className="row flex-wrap items-center gap-x-2 gap-y-0.5">
+          <b className="small">{who}</b>
+          <Badge variant="outline">another person's account</Badge>
+        </div>
+        <span className="tiny muted">
+          Signed in to {request.login || 'another Tailscale account'}. Wants to join as the worker <b>{request.name}</b>: it could then run jobs for this computer. Approving lets this one machine in, not the rest of that account.
+        </span>
+        <span className="tiny faint">asked {relative(new Date(request.requestedAt).toISOString())}</span>
+      </ItemContent>
+      {error && <span className="tiny text-err">{error}</span>}
+      <div className="row gap-2">
+        <Button variant="outline" size="sm" disabled={busy}
+          onClick={() => void run(`Decline ${who}? It does not join, and its code no longer works.`, () => api.workerDecline(request.name, request.nodeId))}>Decline</Button>
+        <Button size="sm" disabled={busy} data-testid={`worker-approve-${request.name}`}
+          onClick={() => void run(`Let ${who} (${request.login || 'another person\'s Tailscale account'}) join as the worker ${request.name}? It can run jobs for this computer until you revoke it.`, () => api.workerApprove(request.name, request.nodeId))}>Approve</Button>
+      </div>
+    </Item>
+  )
+}
+
 export function DashboardService() {
   const service = usePoll(api.daemonService, 30_000)
   const [busy, setBusy] = useState(false)
@@ -794,6 +824,7 @@ export function MachinesView() {
   const peerList = peers.data || workers.data ? withThisComputer(peers.data?.peers ?? [], selfUpdate.info?.version?.split('+')[0]) : []
   const newest = newestKnown([...peerList, ...workerList.map(w => ({ version: w.info?.version }))], selfUpdate.info?.binary ? selfUpdate.info.latest : undefined)
   const invites = workers.data?.invites ?? []
+  const requests = workers.data?.requests ?? []
   const isOwner = workers.data?.isOwner === true
   const [adding, setAdding] = useState(false)
   const rows = summarize(peerList, workerList, runsOf(jobs.data?.jobs ?? []), clones.data?.instances ?? [], Date.now())
@@ -859,6 +890,13 @@ export function MachinesView() {
           {(workers.data?.legacyWorkers ?? 0) > 0 && <div className="small text-warn" data-testid="legacy-workers">Some workers joined before join links and are no longer accepted: revoke each and add it again.</div>}
           {workerList.length === 0 && (
             <Empty>No workers yet: a worker is another of your computers that runs jobs for this one.</Empty>
+          )}
+          {requests.length > 0 && (
+            <Card className="gap-0 py-0" data-testid="worker-requests">
+              <ItemGroup role={undefined} className="gap-0 divide-y divide-border">
+                {requests.map(r => <JoinRequestRow key={r.name} request={r} onChanged={workers.reload} />)}
+              </ItemGroup>
+            </Card>
           )}
           {invites.length > 0 && (
             <Card className="gap-0 py-0" data-testid="worker-invites">

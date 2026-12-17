@@ -174,6 +174,8 @@ export interface DashboardOpts {
   background?: BackgroundWatch
   /** Which machine a tailnet address is (lib/access/host-credential); injectable so tests never ask Tailscale. */
   identifyNode?: NodeIdentifier
+  /** Enrolment from a machine on another person's Tailscale account (job-routes.ts); absent = refused. */
+  identifyOtherAccount?: NodeIdentifier
   /** The daemon's open full terminals (commands/terminal-ws), so a switch turned off ends them at once. */
   terminals?: { closeHandle(handle: string, why: string): number }
   /** The Owner-grant notices waiting to be told (lib/access/owner-notice): the daemon's sender, so a grant is told at once. */
@@ -287,7 +289,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
     // goes no further than this.
     {
-      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) })
+      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) })
       if (r) return r
     }
     {

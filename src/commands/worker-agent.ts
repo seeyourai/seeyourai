@@ -17,7 +17,7 @@ import { constants, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { bucketsToSend, samplesToSend } from '../lib/claude/plan-meter.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { appendFile, copyFile, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
-import { arch, cpus, freemem, hostname, platform, release, totalmem, uptime } from 'node:os'
+import { arch, cpus, freemem, hostname, platform, release, totalmem, uptime, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { digest, timingSafeEqual } from '../lib/access/auth-store.ts'
@@ -96,6 +96,11 @@ export interface PrimaryFile {
   /** This worker's name there. */
   name: string
   joinedAt: number
+  /**
+   * Set when the primary is signed in to ANOTHER person's Tailscale account (docs/WORKERS.md): the person here said yes to it
+   * at join, and every later check accepts that one node (primaryNodeId) and nothing else of that account.
+   */
+  otherAccount?: { login: string }
 }
 
 export const primaryPath = (home: string): string => join(home, 'worker', 'primary.json')
@@ -169,7 +174,10 @@ export async function loadPrimary(home: string): Promise<PrimaryFile | null> {
     // An older file (plain http, no pin, no key) is not a primary this worker may talk to: join again.
     return typeof p.url === 'string' && p.url.startsWith('https://') && typeof p.pin === 'string' && typeof p.cert === 'string' &&
       typeof p.privateKey === 'string' && typeof p.token === 'string' && typeof p.primaryNodeId === 'string' && typeof p.name === 'string'
-      ? { url: p.url, pin: p.pin, cert: p.cert, token: p.token, privateKey: p.privateKey, primaryNodeId: p.primaryNodeId, name: p.name, joinedAt: typeof p.joinedAt === 'number' ? p.joinedAt : 0 } : null
+      ? {
+          url: p.url, pin: p.pin, cert: p.cert, token: p.token, privateKey: p.privateKey, primaryNodeId: p.primaryNodeId, name: p.name, joinedAt: typeof p.joinedAt === 'number' ? p.joinedAt : 0,
+          ...(p.otherAccount && typeof p.otherAccount === 'object' && typeof p.otherAccount.login === 'string' ? { otherAccount: { login: p.otherAccount.login } } : {}),
+        } : null
   } catch {
     return null
   }
@@ -215,7 +223,7 @@ async function checkPrimaryIdentity(primary: PrimaryFile, d: Pick<JoinDeps, 'tai
  */
 async function primaryIdentity(primary: PrimaryFile, d: Pick<JoinDeps, 'tailnet' | 'resolve'>): Promise<'ok' | 'unknown' | 'mismatch'> {
   const url = new URL(primary.url)
-  const pin = await pinPrimary(url, d).catch(() => ({ error: 'lookup failed' }))
+  const pin = await pinPrimary(url, d, primary.otherAccount ? { otherAccount: { nodeId: primary.primaryNodeId } } : {}).catch(() => ({ error: 'lookup failed' }))
   if ('error' in pin) return 'answered' in pin ? 'mismatch' : 'unknown'
   return pin.nodeId === primary.primaryNodeId && pin.ip === bareHost(url) ? 'ok' : 'mismatch'
 }
@@ -362,27 +370,70 @@ export interface JoinDeps {
   /** Fetch the primary's certificate and check it against the pin (default: a TLS connection). */
   probe?: typeof probeCert
   now?: () => number
+  /**
+   * The primary is signed in to another person's Tailscale account: ask the person at this computer (docs/WORKERS.md).
+   * true joins, false refuses, null: there is nobody to ask (no terminal). Absent = refused, as on the setup page.
+   */
+  confirmOtherAccount?: (p: { primary: string; login: string; localUser: string }) => Promise<boolean | null>
+  /** Said while the join waits for the owner's approval on the primary. */
+  say?: (line: string) => void
+  /** Wait between asking the primary again while its owner has not approved yet (tests: no wait). */
+  pause?: (ms: number) => Promise<void>
+  /** How long a join waits for the owner's approval before it gives up (default 15 minutes). */
+  approvalWaitMs?: number
+  /** This computer's user, named in the question (default: the user running this). */
+  localUser?: string
 }
+
+/** How often a join waiting for the owner's approval asks again, and for how long by default. */
+export const APPROVAL_POLL_MS = 5_000
+export const APPROVAL_WAIT_MS = 15 * 60_000
 
 const bareHost = (u: URL) => u.hostname.replace(/^\[|\]$/g, '')
 
-/** Which tailnet machine the address is: it must be the owner's own (same as this one), untagged, and not this one. */
-async function pinPrimary(u: URL, d: Pick<JoinDeps, 'tailnet' | 'resolve'>): Promise<{ ip: string; nodeId: string } | { error: string; answered?: true }> {
+/**
+ * Which tailnet machine the address is: it must be the owner's own (same as this one), untagged, and not this one.
+ * `otherAccount`: a machine on ANOTHER person's Tailscale account in this same tailnet (host-credential.ts otherAccountPeer:
+ * untagged, not shared in) is accepted too: 'join' any such machine (the caller then asks the person here), `{ nodeId }`
+ * exactly that one machine (every check after a join that said yes to it), and no other machine of that account.
+ */
+export async function pinPrimary(u: URL, d: Pick<JoinDeps, 'tailnet' | 'resolve'>, o: { otherAccount?: 'join' | { nodeId: string } } = {}): Promise<{ ip: string; nodeId: string; otherAccount?: { login: string; name: string } } | { error: string; answered?: true }> {
   const host = bareHost(u)
   const ip = isIP(host) ? host : await (d.resolve ?? (async (h: string) => (await lookup(h)).address))(host).catch(() => '')
   if (!ip) return { error: `cannot find the address of ${host}` }
-  const who = await createNodeIdentifier(d.tailnet)(ip)
+  const want = o.otherAccount
+  const who = await createNodeIdentifier(d.tailnet, want ? { otherAccounts: n => want === 'join' || n.nodeId === want.nodeId } : {})(ip)
   if (!who) {
     // `answered`: Tailscale did name a machine at this address, and it fails the owner checks (someone else's, or tagged), as against a
     // lookup that failed. Two lookups stand behind `who` (that machine, and this one): one that was slow says nothing about the other
     // machine, so without both answers it is only unknown, and the worker asks again instead of ending its jobs.
     const [named, me] = await Promise.all([d.tailnet.whois(ip).catch(() => null), d.tailnet.status().then(s => s?.self ?? null, () => null)])
     const another = !!named?.ips.includes(ip) && (named.tagged || (!!me && !sameOwner(named, me)))
-    return { error: `${host} (${ip}) is not one of your own untagged computers on this tailnet (or Tailscale is not running here)`, ...(another ? { answered: true as const } : {}) }
+    const theirs = another && !!me && !named!.tagged && !me.tagged && !named!.shared
+    const why = theirs
+      ? want === undefined
+        ? `${host} (${ip}) is signed in to another person's Tailscale account${named!.login ? ` (${named!.login})` : ''}: join it from this computer's terminal (seeyourai worker join), which asks you first`
+        : `${host} (${ip}) is signed in to another person's Tailscale account, and is not the machine this computer agreed to work for`
+      : `${host} (${ip}) is not one of your own untagged computers on this tailnet (or Tailscale is not running here)`
+    return { error: why, ...(another ? { answered: true as const } : {}) }
   }
   if (who.node.nodeId === who.me.nodeId) return { error: `${host} is this computer: a worker joins another one`, answered: true }
-  return { ip, nodeId: who.node.nodeId }
+  return { ip, nodeId: who.node.nodeId, ...(who.otherAccount ? { otherAccount: { login: who.node.login ?? '', name: who.node.name || host } } : {}) }
 }
+
+/**
+ * The primary is on another person's Tailscale account: the person at this computer must say yes, knowing what it means.
+ * Null when that is a yes; the refusal otherwise.
+ */
+async function otherAccountConsent(at: { otherAccount?: { login: string; name: string } }, d: JoinDeps): Promise<string | null> {
+  if (!at.otherAccount) return null
+  if (!d.confirmOtherAccount) return `${at.otherAccount.name} is signed in to another person's Tailscale account${at.otherAccount.login ? ` (${at.otherAccount.login})` : ''}: join it at this computer's own terminal (seeyourai worker join), which asks you first`
+  const yes = await d.confirmOtherAccount({ primary: at.otherAccount.name, login: at.otherAccount.login, localUser: d.localUser ?? localUserName() })
+  if (yes === null) return `${at.otherAccount.name} is signed in to another person's Tailscale account, and there is no terminal here to ask you: run seeyourai worker join in a terminal on this computer. Nothing was sent`
+  return yes ? null : 'you said no: nothing was sent'
+}
+
+const localUserName = (): string => { try { return userInfo().username } catch { return 'this user' } }
 
 const urlWith = (u: URL, ip: string) => {
   const v = new URL(u.toString())
@@ -405,37 +456,53 @@ async function joinPrimaryLocked(link: string, d: JoinDeps): Promise<{ ok: true;
   const l = parseJoinLink(link)
   if ('error' in l) return refuse(l.error)
   const u = new URL(l.url)
-  const pin = await pinPrimary(u, d)
+  const pin = await pinPrimary(u, d, { otherAccount: 'join' })
   if ('error' in pin) return refuse(pin.error)
   const base = urlWith(u, pin.ip)
   // The pin first: nothing (not even the token) goes to a server whose key is not the one in the link.
   const probed = await (d.probe ?? probeCert)(base, l.pin)
   if ('error' in probed) return refuse(probed.error)
-  return enrollAt(d, { base, pin: l.pin, cert: probed.cert, nodeId: pin.nodeId, credential: { token: l.token }, refuse })
+  const consent = await otherAccountConsent(pin, d)
+  if (consent) return refuse(consent)
+  return enrollAt(d, { base, pin: l.pin, cert: probed.cert, nodeId: pin.nodeId, ...(pin.otherAccount ? { otherAccount: { login: pin.otherAccount.login } } : {}), credential: { token: l.token }, refuse })
 }
 
 type Refuse = (error: string) => Promise<{ ok: false; error: string }>
 
-/** Send the credential (a join token or a short code) over the pinned connection and keep what the primary gives back. */
-async function enrollAt(d: JoinDeps, o: { base: string; pin: string; cert: string; nodeId: string; credential: { token: string } | { code: string }; refuse: Refuse }): Promise<{ ok: true; text: string; name: string; url: string } | { ok: false; error: string }> {
+/**
+ * Send the credential (a join token or a short code) over the pinned connection and keep what the primary gives back.
+ * A primary on another person's account answers `pending` until its owner approves this computer there: the join says so
+ * and asks again (the invite is not spent meanwhile) until approved, refused, or `approvalWaitMs` passes.
+ */
+async function enrollAt(d: JoinDeps, o: { base: string; pin: string; cert: string; nodeId: string; otherAccount?: { login: string }; credential: { token: string } | { code: string }; refuse: Refuse }): Promise<{ ok: true; text: string; name: string; url: string } | { ok: false; error: string }> {
   const now = d.now ?? Date.now
   const keys = newWorkerKeys()
+  const until = now() + (d.approvalWaitMs ?? APPROVAL_WAIT_MS)
+  let said = false
   let res: Response
-  try {
-    res = await (d.fetch ?? fetch)(`${o.base}/api/worker/enroll`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...o.credential, publicKey: keys.publicKey }),
-      redirect: 'error', signal: AbortSignal.timeout(20_000), tls: pinnedTls(o.cert, o.pin),
-    } as RequestInit)
-  } catch (e) {
-    return o.refuse(`could not reach ${o.base}: ${e instanceof Error ? e.message : String(e)}`)
+  let b: { token?: unknown; name?: unknown; error?: unknown; pending?: unknown } | null
+  for (;;) {
+    try {
+      res = await (d.fetch ?? fetch)(`${o.base}/api/worker/enroll`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...o.credential, publicKey: keys.publicKey }),
+        redirect: 'error', signal: AbortSignal.timeout(20_000), tls: pinnedTls(o.cert, o.pin),
+      } as RequestInit)
+    } catch (e) {
+      return o.refuse(`could not reach ${o.base}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    b = (await res.json().catch(() => null)) as typeof b
+    // Only a primary this computer said yes to as another person's can hold a join: from the owner's own, `pending` means nothing.
+    if (res.status !== 403 || b?.pending !== true || !o.otherAccount) break
+    if (!said) { d.say?.(`${String(b.error ?? 'waiting for the owner to approve this computer on the primary')}\nWaiting (up to ${Math.round((until - now()) / 60_000)} minutes; Ctrl-C stops, nothing is kept)...\n`); said = true }
+    if (now() >= until) return o.refuse('the owner did not approve this computer in time: nothing was kept. Run the same join again once they have (the code works until it expires)')
+    await (d.pause ?? (ms => new Promise<void>(r => setTimeout(r, ms))))(APPROVAL_POLL_MS)
   }
-  const b = (await res.json().catch(() => null)) as { token?: unknown; name?: unknown; error?: unknown } | null
   if (!res.ok || typeof b?.token !== 'string' || typeof b.name !== 'string') return o.refuse(`the primary said no: ${String(b?.error ?? res.status)}`)
-  const file: PrimaryFile = { url: o.base, pin: o.pin, cert: o.cert, token: b.token, privateKey: keys.privateKey, primaryNodeId: o.nodeId, name: b.name, joinedAt: now() }
+  const file: PrimaryFile = { url: o.base, pin: o.pin, cert: o.cert, token: b.token, privateKey: keys.privateKey, primaryNodeId: o.nodeId, name: b.name, joinedAt: now(), ...(o.otherAccount ? { otherAccount: o.otherAccount } : {}) }
   await mkdir(join(d.home, 'worker'), { recursive: true, mode: 0o700 })
   await writeFileAtomic(primaryPath(d.home), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
   await setWorkerPaused(d.home, false)
-  await appendManageLog(d.home, `joined ${o.base} as '${b.name}' (certificate ${o.pin})`, now()).catch(() => {})
+  await appendManageLog(d.home, `joined ${o.base} as '${b.name}' (certificate ${o.pin})${o.otherAccount ? `, a primary on another person's Tailscale account${o.otherAccount.login ? ` (${o.otherAccount.login})` : ''}, agreed to here` : ''}`, now()).catch(() => {})
   return { ok: true, text: `Joined ${o.base} as worker '${b.name}' (certificate pinned, calls signed).\n`, name: b.name, url: o.base }
 }
 
@@ -463,7 +530,7 @@ export function joinPrimaryWithCode(o: { primary: string; code: string; confirm:
       const port = hp ? Number(hp[2]) : (o.port ?? DEFAULT_WORKER_PORT)
       u = new URL(workerUrl(host, port))
     } catch { return { ok: false, error: `'${o.primary}' is not an address: use the name or address the Add worker dialog shows` } }
-    const at = await pinPrimary(u, d)
+    const at = await pinPrimary(u, d, { otherAccount: 'join' })
     if ('error' in at) return refuse(at.error)
     const base = urlWith(u, at.ip)
     const seen = await (d.peek ?? peekCert)(base)
@@ -473,7 +540,10 @@ export function joinPrimaryWithCode(o: { primary: string; code: string; confirm:
     // null: there was nobody to ask (the caller already said so); not an accusation.
     if (same === null) return { ok: false, error: 'nothing was sent' }
     if (!same) return refuse(`the fingerprint ${fingerprint} is not the one the primary shows: nothing was sent. If it is not a typo, something is answering for the primary: do not continue`)
-    return enrollAt(d, { base, pin: seen.pin, cert: seen.cert, nodeId: at.nodeId, credential: { code: o.code }, refuse })
+    // Asked only after the fingerprint matched: the certificate pin is what makes the other account's machine the one meant.
+    const consent = await otherAccountConsent(at, d)
+    if (consent) return refuse(consent)
+    return enrollAt(d, { base, pin: seen.pin, cert: seen.cert, nodeId: at.nodeId, ...(at.otherAccount ? { otherAccount: { login: at.otherAccount.login } } : {}), credential: { code: o.code }, refuse })
   })
 }
 

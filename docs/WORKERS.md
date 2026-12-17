@@ -213,7 +213,7 @@ seeyourai worker run                                   # foreground loop, for de
   is refused (the replay memory is kept in the dashboard's memory, so after a restart calls
   stamped before it started are refused too). Tailscale must still say the call comes from the machine that joined.
 - Both sides log: the primary's dashboard log (`WORKER INVITE`, `WORKER JOINED`, `WORKER JOIN
-  REFUSED`, `WORKER REFUSED … signature`), the worker's `<home>/worker/manage.log` (joined, join refused).
+  REFUSED`, `WORKER JOIN WAITING`, `WORKER APPROVED`, `WORKER REFUSED … signature`), the worker's `<home>/worker/manage.log` (joined, join refused).
 
 `join` saves the primary's address, pin, certificate, token and the worker's private key in
 `<home>/worker/primary.json` (readable only by you) and hands the worker loop to this computer's
@@ -225,6 +225,51 @@ could not vouch for the worker just then, a stale signature) is waited out the s
 worker's signature, and only from that computer.
 
 A worker enrolled before join links (plain http, no key) is no longer accepted: revoke it and add it again.
+
+### A computer on another person's Tailscale account
+
+A worker is normally one of **your own** computers: Tailscale says both machines belong to the same
+account. A computer on the same tailnet but signed in to **another person's** Tailscale account (a
+family member's laptop, say) can join too, with your approval of that one machine on the primary.
+Tagged machines, and machines shared in from another tailnet, are still refused.
+
+1. Make the invite as usual (**Add worker**, or `seeyourai worker invite <name>`).
+2. On that computer, at its own terminal, run `seeyourai worker join` with the code (and the
+   fingerprint, as always). It names the primary's account and asks first:
+
+   ```text
+     The primary computer (demo-host) is signed in to another Tailscale account (owner@example.com).
+     It will be able to run jobs on this computer as member.
+
+   Join it as a worker? [y/N]
+   ```
+
+   With no terminal to ask on (the setup page, a script) the join is refused. Then it waits:
+   `waiting for the owner to approve this computer on demo-host`. The code is not used up while it waits.
+3. On the primary, the request shows under **Computers → Workers** with the machine's name and the
+   account it is signed in to, marked *another person's account*. The dashboard log says
+   `WORKER JOIN WAITING: … wants to join as the worker '<name>': approve it on Computers`. Press
+   **Approve** (the owner's full session only) or run `seeyourai worker approve <name>`
+   (`seeyourai worker list` shows open requests). The worker's join then completes by itself.
+   **Decline**, or `seeyourai worker revoke <name>`, turns it away.
+
+![A computer on another person's account waits for Approve](media/machines-worker-request-phone.webp)
+
+The approval names **one machine** (its Tailscale node id), never the person: another computer of
+that account still cannot join. From then on every call is checked as for any worker (its token, its
+signature, and Tailscale saying the call comes from that machine), plus the approval. The worker
+in turn accepts work from that one primary machine only. `seeyourai worker revoke <name>` removes
+the worker and its approval. A request lasts an hour, as a code does.
+
+Approve and Decline act on the machine you were shown, and nothing else. While one computer's
+request for a name is open (or approved), a second computer presenting the same code is refused,
+not put in its place: if that happens the code has reached someone else, so decline and make a
+new invite. An approval is for one enrolment only: revoking the worker, withdrawing its invite or
+making a new invite for the name all clear it, and the next join asks you again.
+
+Jobs run on that computer as the user that joined, inside the job sandbox (see
+[What a job can and cannot do](#what-a-job-can-and-cannot-do)). To keep that person's own files
+further out of reach, run the worker under a user account of its own there.
 
 ## Hand it a job
 

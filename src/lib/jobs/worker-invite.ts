@@ -10,6 +10,7 @@
 import { isIP } from 'node:net'
 import { loadAuth, signInMode } from '../access/auth-store.ts'
 import type { Tailnet } from '../access/host-credential.ts'
+import { revokeApproval } from './worker-approvals.ts'
 import { createInvite, INVITE_TTL_MS } from './worker-tokens.ts'
 import { ensureWorkerCert, formatJoinLink, pinFingerprint, workerUrl } from './worker-trust.ts'
 
@@ -63,6 +64,8 @@ export async function inviteWorker(o: { authDirPath: string; name: string; endpo
   const r = await createInvite(o.authDirPath, o.name, o.now)
   if (!r.ok) return r
   const name = o.name.trim().toLowerCase()
+  // An approval is for one enrolment: a new invite for the name needs a fresh one (lib/jobs/worker-approvals.ts).
+  await revokeApproval(o.authDirPath, name)
   const warnings: string[] = []
   if (auth.hosts.some(h => h.name === name)) {
     warnings.push(`'${name}' is also listed here as a mail host, so it can send mail to this computer's agents. A worker should not: seeyourai auth hosts remove ${name}`)

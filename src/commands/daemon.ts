@@ -70,6 +70,7 @@ import { authDir, loadAuth, markEnforced, syncProfileMarker, signInMode, termina
 import { checkHttpsOnly } from '../lib/access/https-only.ts'
 import { createGate, type Admitted } from '../lib/access/gate.ts'
 import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
+import { loadApprovals } from '../lib/jobs/worker-approvals.ts'
 import { mailTrustedComputers, mailTrustedComputersWith, runMailTrustMigration } from '../migrations/004-mail-trusted-computers.ts'
 import { createWorkerVerifier, isWorkerPath } from '../lib/jobs/worker-auth.ts'
 import { loadWorkers } from '../lib/jobs/worker-tokens.ts'
@@ -323,6 +324,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   }, opts.telegramSleepWatchMs ?? 3000) : undefined
   telegramWatchTimer?.unref?.()
   const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
+  // Worker traffic only (never mail or listed hosts): also a machine on another person's Tailscale account in this tailnet,
+  // for enrolment (it then waits for the owner) and, once the owner approved that machine, for its calls (lib/jobs/worker-approvals.ts).
+  const identifyOtherAccount = opts.identifyNode ? undefined : createNodeIdentifier(opts.tailnet ?? localTailnet, { otherAccounts: () => true })
+  const identifyWorker = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet, {
+    otherAccounts: async n => (await loadApprovals(authDir(opts.seeyouraiHome))).approved.some(a => a.identity.kind === 'tailscale-node' && a.identity.nodeId === n.nodeId),
+  })
   // One answer to "which computer is this?" for the gate and for mail (lib/access/mail-trust).
   const verifyHost = opts.verifyHost ?? createHostVerifier(opts.tailnet ?? localTailnet)
   // Mail from other computers is taken only from trusted ones: the one-time migration that keeps an existing
@@ -462,7 +469,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
   const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
   const insights = localComputerInsights(opts)
-  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, identifyNode, terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
+  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, identifyNode, ...(identifyOtherAccount ? { identifyOtherAccount } : {}), terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -488,7 +495,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     peerAccess,
     loginOnly,
     verifyHost,
-    verifyWorker: createWorkerVerifier(authDir(opts.seeyouraiHome), identifyNode, { log: opts.log ?? (l => console.error(l)) }),
+    verifyWorker: createWorkerVerifier(authDir(opts.seeyouraiHome), identifyWorker, { log: opts.log ?? (l => console.error(l)) }),
     ...(opts.log ? { log: opts.log } : {}),
     tokenOf: req => parseCookies(req.headers.get('cookie'))[SESSION_COOKIE],
     touched: token => deviceSeen.touch(token),

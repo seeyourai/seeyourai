@@ -1880,6 +1880,12 @@ export const api = {
   workerInvite: (name: string) => postJSON<WorkerInviteResult>('/api/workers/invite', { name }),
   /** Withdraw a join link that has not been used. */
   workerCancelInvite: (name: string) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/cancel-invite`, {}),
+  /** Let the computer on another person's Tailscale account that asked to join as `name` do so (that one machine only). */
+  workerApprove: (name: string, nodeId: string) => postJSON<{ ok: true; name: string; machine: string; login: string }>(`/api/workers/${encodeURIComponent(name)}/approve`, { nodeId }),
+  /** Turn away the computer that asked to join as `name` (the one shown, `nodeId`): its request and the invite go. */
+  workerDecline: (name: string, nodeId: string) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/decline`, { nodeId }),
+  /** Revoke a worker, or decline a computer waiting to join as it. */
+  workerRevoke: (name: string) => postJSON<{ ok: true }>(`/api/workers/${encodeURIComponent(name)}/revoke`, {}),
   /** On a computer becoming a worker: is it one, and of what. */
   /** Jobs on this computer itself (no worker needed): the setting, and what runs now. Changing it is the owner's. */
   buzz: () => getJSON<BuzzState>('/api/buzz'),
@@ -2048,4 +2054,18 @@ export interface WorkersResponse {
   autoUpdate?: boolean
   workers: WorkerInstance[]
   invites: { name: string; expiresAt: number }[]
+  /** Owner only: computers on another person's Tailscale account waiting for the owner's approval to join (lib/jobs/worker-approvals.ts). */
+  requests?: WorkerJoinRequest[]
+}
+
+/** A computer on another person's Tailscale account that presented a valid code and waits for the owner. */
+export interface WorkerJoinRequest {
+  /** The worker name of the invite it presented. */
+  name: string
+  /** Which machine asked (its stable tailnet id): sent back with Approve or Decline, so only the machine shown is decided on. */
+  nodeId: string
+  /** Its tailnet name, and the Tailscale login it is signed in to. */
+  machine: string
+  login: string
+  requestedAt: number
 }
