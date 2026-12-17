@@ -22,7 +22,7 @@ describe('a bot that answers by its final text', () => {
     await idleClear(ctx, async () => {}) // starts its clock
     at('1', 'a1', 1)
     await until(() => turns().length === 1, 'the turn')
-    expect(await idleClear(ctx, async () => {}, Date.now() + 120_000)).toEqual({ clear: false, reason: 'blocked' })
+    expect(await idleClear(ctx, async () => {}, Date.now() + 120_000)).toEqual({ clear: false, reason: 'busy' }) // the turn hooks say a turn is open
     await until(() => answers().length === 1 && !existsSync(join(home, 'providers/pip/turn.json')), 'the answer')
     const notes = join(home, 'providers/pip/inject.json')
     const before = read(notes)

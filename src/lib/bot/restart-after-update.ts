@@ -16,6 +16,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isRestrictedBot } from './restricted.ts'
+import { turnOpenNow } from '../claude/turn.ts'
 import { paneShowsBackground, paneTypable, whyNotTypable } from './pane-free.ts'
 import { firstHold, holdOver } from './type-held.ts'
 
@@ -120,10 +121,10 @@ export type RestartDecision = 'none' | 'wait-not-ready' | 'in-use' | 'busy' | 'b
  * Claude Code's empty input box is on screen (paneTypable): a question, also one in words
  * nobody here knows, or someone's unsent draft holds the restart, which would lose either.
  */
-export function decideRestart(p: RestartPending | null, pane: string | null, now: number, inUse = false, claudeCode = true): RestartDecision {
+export function decideRestart(p: RestartPending | null, pane: string | null, now: number, inUse = false, claudeCode = true, turnOpen?: boolean): RestartDecision {
   if (!p) return 'none'
   const age = now - p.askedAt
-  const t = paneTypable(pane, { claudeCode })
+  const t = paneTypable(pane, { claudeCode, turnOpen })
   const idle = t === 'free' && !paneShowsBackground(pane)
   if (!idle) return age >= RESTART_GIVE_UP_MS ? 'give-up' : t === 'blocked' ? 'blocked' : 'busy'
   if (p.noShell) return inUse && age < RESTART_GRACE_MS ? 'in-use' : 'restart'
@@ -142,6 +143,8 @@ export interface RestartStepDeps {
   log: (m: string) => Promise<void> | void
   /** False: another agent tool (BOT_HARNESS) runs in the pane, which draws no input box. Absent = Claude Code. */
   claudeCode?: boolean
+  /** The agent's provider state dir, where the turn hooks note an open turn (turn.ts). Absent = the screen decides alone. */
+  turnDir?: string
 }
 
 /** One tick's step for one agent. Returns what was decided. */
@@ -151,7 +154,7 @@ export async function restartPendingStep(d: RestartStepDeps): Promise<RestartDec
   const now = d.now()
   let inUse = false
   if (p.noShell) { try { inUse = d.inUseSince ? await d.inUseSince(now - RESTART_QUIET_MS) : true } catch { inUse = true } }
-  const decision = decideRestart(p, await d.pane(), now, inUse, d.claudeCode ?? true)
+  const decision = decideRestart(p, await d.pane(), now, inUse, d.claudeCode ?? true, d.turnDir ? turnOpenNow(d.turnDir) : undefined)
   const held = join(d.stateDir, RESTART_HELD_FILE)
   if (decision === 'blocked') {
     if (firstHold(held, 'blocked')) await d.log(`restart onto ${p.version} held: ${whyNotTypable('blocked')}`)

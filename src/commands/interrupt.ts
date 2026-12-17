@@ -7,6 +7,8 @@ import { harnessOf } from '../lib/harness/harness.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { interruptAgent, type InterruptResult } from '../lib/bot/interrupt.ts'
 import { capturePane, hasSession, sendEscape } from '../lib/system/tmux.ts'
+import { providerStateDir } from '../lib/bot/provider.ts'
+import { readOpenTurn } from '../lib/claude/turn.ts'
 import { declaredBot } from './bot-lifecycle.ts'
 import type { InstanceService } from './instances.ts'
 
@@ -29,7 +31,7 @@ async function note(home: string, agent: string, line: string): Promise<void> {
 export async function interruptBot(home: string, name: string, tmux: InterruptTmux = realTmux): Promise<(InterruptResult & { status: number }) | { ok: false; state: 'unknown'; detail: string; status: 404 }> {
   const bot = await declaredBot(home, name)
   if (!bot) return { ok: false, state: 'unknown', detail: `unknown agent: ${name}`, status: 404 }
-  const r = await interruptAgent({ session: bot.session, claudeCode: harnessOf(bot.raw).harness.kind === 'claude-code', ...tmux })
+  const r = await interruptAgent({ session: bot.session, claudeCode: harnessOf(bot.raw).harness.kind === 'claude-code', turnOpen: () => (readOpenTurn(providerStateDir(home, name)) ? true : undefined), ...tmux })
   await note(home, name, r.ok ? `the owner interrupted ${name}'s turn (Escape sent)` : `the owner asked to interrupt ${name}: ${r.state}`)
   return { ...r, status: 200 }
 }

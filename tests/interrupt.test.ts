@@ -57,6 +57,33 @@ describe('interruptAgent', () => {
   })
 })
 
+describe('interruptAgent: read again, and hooks first', () => {
+  test('busy at the first read, idle at the second: no Escape', async () => {
+    const panes = [WORKING, IDLE]
+    const keys: string[] = []
+    const r = await interruptAgent({ session: 'helperbot', claudeCode: true, has: async () => true, capture: async () => panes.shift() ?? IDLE, escape: async s => { keys.push(s); return true } })
+    expect(r.state).toBe('not working')
+    expect(keys).toEqual([])
+  })
+  test('the hooks say a turn is open: Escape even if the screen words changed', async () => {
+    const reworded = screen('✻ Pondering (12s · esc to stop)')
+    const f = fake(reworded)
+    expect(await interruptAgent({ ...f.d, turnOpen: () => true })).toMatchObject({ ok: true, state: 'interrupted' })
+    expect(f.keys).toEqual(['helperbot'])
+    const g = fake(reworded)
+    expect((await interruptAgent(g.d)).state).toBe('not working')
+  })
+  test('a prompt is never pressed, whatever the hooks say', async () => {
+    const f = fake(PROMPT)
+    expect((await interruptAgent({ ...f.d, turnOpen: () => true })).state).toBe('on a prompt')
+    expect(f.keys).toEqual([])
+  })
+  test('hooks say no turn but the screen says busy: the screen is the fallback only when hooks are unknown; here it is trusted off', async () => {
+    const f = fake(WORKING)
+    expect((await interruptAgent({ ...f.d, turnOpen: () => false })).state).toBe('interrupted')
+  })
+})
+
 let root: string
 beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'syai-interrupt-'))) })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
