@@ -132,12 +132,16 @@ export function loginPage(opts: { ownerName?: string | null; brandName?: string;
           <a id="pinToPassword" class="hide" role="button" tabindex="0">Use the password</a>
           <a id="pinForgot" role="button" tabindex="0">Forgot the PIN?</a>
         </div>
+        <p id="passkeyNote" class="sub hide" style="margin:14px 0 0;font-size:13px"></p>
         <p id="forgot" class="sub hide" style="margin:14px 0 0;font-size:13px">On the machine that runs See Your AI, open a terminal and run <code>seeyourai auth pin</code> to choose a new one.</p>
       </div>
 
       <div id="signin" class="hide">
         <button id="passkeyBtn">Unlock with passkey</button>
-        <div class="alt"><a id="showPassword">Use password instead</a></div>
+        <div class="alt">
+          <a id="signinToPin" class="hide" role="button" tabindex="0">Use the PIN</a>
+          <a id="showPassword">Use the password</a>
+        </div>
       </div>
 
       <div id="enroll" class="hide">
@@ -243,9 +247,36 @@ async function init() {
 
   const canPin = state.hasPin && state.pinAllowed !== false;
   const canPw = state.hasPassword && state.passwordAllowed !== false;
+  const hasPasskeys = state.passkeys > 0;
+  // At localhost only this Mac's own passkeys work; the name-based ones do not.
+  const onLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  const passkeyHere = onLoopback ? !!state.localPasskey : hasPasskeys;
+  // A passkey (fingerprint) that can be used here comes first; the PIN stays one tap away.
+  if (passkeyHere && state.passkeyCapable && (canPin || canPw)) {
+    $('sub').textContent = 'Unlock to continue';
+    $('signinToPin').classList.toggle('hide', !canPin);
+    $('showPassword').classList.toggle('hide', !canPw);
+    show('signin');
+    return;
+  }
   if (canPin) {
     $('sub').textContent = 'Enter the PIN once on this device';
-    $('pinToPasskey').classList.toggle('hide', !(state.passkeyCapable && state.passkeys > 0));
+    $('pinToPasskey').classList.toggle('hide', !(state.passkeyCapable && hasPasskeys));
+    if (hasPasskeys && !state.passkeyCapable) {
+      // Never hide a saved passkey silently: say why it is not offered here, and where it works.
+      const note = $('passkeyNote');
+      note.textContent = "Your passkey works at this computer's name, not at this address. ";
+      if (typeof state.passkeyUrl === 'string' && state.passkeyUrl.startsWith('https://')) {
+        const a = document.createElement('a');
+        a.href = state.passkeyUrl + location.pathname + location.search;
+        a.textContent = 'Open it by its name';
+        a.style.color = '#aaa';
+        note.appendChild(a);
+      } else {
+        note.textContent = 'Open the dashboard by its name to use your passkey.';
+      }
+      note.classList.remove('hide');
+    }
     $('pinToPassword').classList.toggle('hide', !canPw);
     show('pinbox');
     $('pin').focus();
@@ -352,6 +383,7 @@ $('pinForm').onsubmit = async (ev) => {
   try { await post('/auth/pin', { pin: $('pin').value.replace(/[\\s-]/g, '') }); stopPolling(); saveAsk(null); location.href = nextPath(); }
   catch (e) { msg(e.message, 'err'); btn.disabled = false; $('pin').select(); }
 };
+onTap('signinToPin', () => { msg('', ''); $('sub').textContent = 'Enter the PIN once on this device'; show('pinbox'); $('pin').focus(); });
 onTap('pinToPasskey', () => { msg('', ''); $('sub').textContent = 'Unlock to continue'; show('signin'); });
 onTap('pinToPassword', () => { msg('', ''); $('sub').textContent = 'Sign in with your password'; show('pwbox'); $('pw').focus(); });
 onTap('pinForgot', () => $('forgot').classList.toggle('hide'));
