@@ -15,9 +15,9 @@ describe('clones in the sidebar', () => {
     expect(groupClones([]).size).toBe(0)
   })
   test('names a clone as a clone, never as the agent', () => {
-    expect(cloneName({ agent: 'tidybot', id: 'i-063dabcd' })).toBe('tidybot · clone i-063d')
+    expect(cloneName({ agent: 'helperbot', id: 'i-063dabcd' })).toBe('helperbot · clone i-063d')
     expect(shortId('odd')).toBe('odd')
-    expect(cloneSpeaker({ agent: 'tidybot', id: 'i-063dabcd' })).toBe('clone i-063d of tidybot')
+    expect(cloneSpeaker({ agent: 'helperbot', id: 'i-063dabcd' })).toBe('clone i-063d of helperbot')
   })
   test('the line is the card, then the task', () => {
     expect(cloneLine({ task: ' fix  the\nlinks ', card: 'HELP-1' })).toBe('HELP-1 · fix the links')
@@ -61,8 +61,8 @@ describe('clones in the sidebar', () => {
     expect(clonesRunning(0)).toBe('')
     expect(clonesRunning(1)).toBe('1 clone running')
     expect(clonesRunning(2)).toBe('2 clones running')
-    expect(cloneFormTitle('tidybot')).toBe('Start a clone of tidybot')
-    expect(cloneFormText('tidybot')).toContain('living brain')
+    expect(cloneFormTitle('helperbot')).toBe('Start a clone of helperbot')
+    expect(cloneFormText('helperbot')).toContain('living brain')
   })
 })
 
