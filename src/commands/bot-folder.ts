@@ -18,7 +18,7 @@ import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../lib/bot/
 import { CONTAINER_READ_DENY } from '../lib/bot/app-guard.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { RESUME_REMINDER } from '../lib/bot/bot-templates.ts'
-import { aboutYouRuleText, actThenTellRuleText, learningRuleText, RULE_MARKER, safetyRuleText } from '../lib/bot/managed-rules.ts'
+import { aboutYouRuleText, actThenTellRuleText, learningRuleText, RULE_MARKER, safetyRuleText, shapeSoulRuleText } from '../lib/bot/managed-rules.ts'
 import { instructionsFileIn } from '../lib/bot/instructions-file.ts'
 import { SOUL_FILE, withSoulImport } from '../lib/bot/soul.ts'
 import { AGENT_SESSION_ENV } from '../lib/bot/agent-session.ts'
@@ -200,6 +200,7 @@ const ABOUT_YOU_RULE = 'rules/seeyourai-about-you.md'
 const SAFETY_RULE = 'rules/seeyourai-safety.md'
 const LEARNING_RULE = 'rules/seeyourai-learning.md'
 const ACT_THEN_TELL_RULE = 'rules/seeyourai-act-then-tell.md'
+const SHAPE_SOUL_RULE = 'rules/seeyourai-shape-soul.md'
 /** Write, update or remove one managed project rule. A file of that name that is not ours is never touched. */
 async function provisionManagedRule(ctx: BotContext, rulePath: string, text: string | null): Promise<void> {
   const claudeDir = join(ctx.botDir, '.claude')
@@ -228,6 +229,12 @@ export const provisionLearningRule = (ctx: BotContext): Promise<void> => provisi
 
 /** The rule that tells an agent to act on what is decided, tell its owner after, and ask only at one-way doors. */
 export const provisionActThenTellRule = (ctx: BotContext): Promise<void> => provisionManagedRule(ctx, ACT_THEN_TELL_RULE, actThenTellRuleText(ctx))
+
+/** The first-chat rule: present while SOUL.md still carries the "not yet shaped" marker, gone once it is removed. */
+export async function provisionShapeSoulRule(ctx: BotContext): Promise<void> {
+  const soul = await readFile(join(ctx.botDir, SOUL_FILE), 'utf8').catch(() => null)
+  await provisionManagedRule(ctx, SHAPE_SOUL_RULE, shapeSoulRuleText(ctx, soul))
+}
 
 /**
  * Add `@SOUL.md` to the agent's instructions, only when it has a SOUL.md and the instructions do not name it yet.

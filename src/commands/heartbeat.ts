@@ -10,6 +10,7 @@ import { listSegmentsSync } from '../lib/core/segments.ts'
 import { HEARTBEAT_KEY, HEARTBEAT_NAME, heartbeatAction, heartbeatMinute, heartbeatText, isManagedHeartbeat, parseHeartbeat, planHeartbeat, type HeartbeatPlan } from '../lib/bot/heartbeat.ts'
 import { nextRuns } from '../lib/bot/cron.ts'
 import { AGENDA_NAME, agendaFor, agendaPromptBlock, describeEntry, heartbeatCrons, parseAgenda } from '../lib/bot/heartbeat-agenda.ts'
+import { WEEKLY_INSIGHT_NAME, weeklyInsightAction, weeklyInsightCron, weeklyInsightText } from '../lib/bot/weekly-insight.ts'
 import { threadsDir } from './chat.ts'
 
 const WEEK_MS = 7 * 24 * 3600_000
@@ -164,4 +165,23 @@ export function heartbeatView(home: string, bot: string, botDir: string, raw: Re
     next = [...new Set(all.sort((a, b) => a.getTime() - b.getTime()).map(stamp))].slice(0, nextCount)
   }
   return { setting: plan.setting, cadence: plan.cadence, ...(plan.count === undefined ? {} : { count: plan.count }), why: plan.why, ownFile, agenda: entries.map(describeEntry), warnings, next }
+}
+
+/**
+ * Write or remove `schedules/weekly-insight.md`: Sunday evening, owner's local time. It follows the heartbeat: an agent whose
+ * heartbeat is off gets none. Only a file we wrote (it has our marker) is ever changed. A locked-down or local-model agent gets none.
+ */
+export async function provisionWeeklyInsight(ctx: BotContext): Promise<'write' | 'remove' | 'keep'> {
+  if (ctx.restricted || ctx.provider) return 'keep'
+  const file = join(ctx.schedulesDir, `${WEEKLY_INSIGHT_NAME}.md`)
+  const existing = existsSync(file) ? await readFile(file, 'utf8') : null
+  const cron = planHeartbeat(ctx.raw[HEARTBEAT_KEY], 0).cadence ? weeklyInsightCron(ctx.botName) : null
+  const action = weeklyInsightAction(existing, cron)
+  if (action === 'write' && cron) {
+    await mkdir(ctx.schedulesDir, { recursive: true })
+    await writeFileAtomic(file, weeklyInsightText(cron))
+  } else if (action === 'remove') {
+    await unlink(file).catch(() => {})
+  }
+  return action
 }

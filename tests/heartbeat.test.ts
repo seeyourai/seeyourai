@@ -5,10 +5,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { autoCadence, heartbeatAction, heartbeatCron, heartbeatError, heartbeatText, HEARTBEAT_MARKER, parseHeartbeat, planHeartbeat } from '../src/lib/bot/heartbeat.ts'
-import { SOUL_IMPORT, soulTemplate, withSoulImport } from '../src/lib/bot/soul.ts'
-import { ACT_THEN_TELL_RULE_TEXT, harnessRulesBlocks } from '../src/lib/bot/managed-rules.ts'
-import { provisionActThenTellRule, provisionSoulImport } from '../src/commands/bot-folder.ts'
-import { provisionHeartbeat } from '../src/commands/heartbeat.ts'
+import { SOUL_IMPORT, SOUL_UNSHAPED_MARKER, soulIsUnshaped, soulTemplate, withSoulImport } from '../src/lib/bot/soul.ts'
+import { ACT_THEN_TELL_RULE_TEXT, harnessRulesBlocks, SHAPE_SOUL_RULE_TEXT, shapeSoulRuleText } from '../src/lib/bot/managed-rules.ts'
+import { provisionActThenTellRule, provisionShapeSoulRule, provisionSoulImport } from '../src/commands/bot-folder.ts'
+import { WEEKLY_INSIGHT_MARKER } from '../src/lib/bot/weekly-insight.ts'
+import { provisionHeartbeat, provisionWeeklyInsight } from '../src/commands/heartbeat.ts'
 import { configSet } from '../src/commands/bots.ts'
 import { parseCronFrontmatter } from '../src/lib/bot/schedule-file.ts'
 import { cronMatches } from '../src/lib/bot/cron.ts'
@@ -155,5 +156,58 @@ describe('on disk', () => {
     writeFileSync(f, 'owner wrote this\n')
     await provisionActThenTellRule(ctx())
     expect(readFileSync(f, 'utf8')).toBe('owner wrote this\n')
+  })
+})
+
+describe('first chat and weekly insight', () => {
+  let d: string
+  beforeEach(() => { d = mkdtempSync(join(tmpdir(), 'syai-soul-')) })
+  afterEach(() => { rmSync(d, { recursive: true, force: true }) })
+  const mk = (over: Record<string, unknown> = {}) => makeTestCtx('helperbot', { botDir: d, schedulesDir: join(d, 'schedules'), seeyouraiHome: join(d, 'home'), ...over } as never)
+
+  test('the template carries the marker and a goals section; the rule follows the marker', async () => {
+    expect(soulIsUnshaped(soulTemplate('helperbot'))).toBe(true)
+    expect(soulTemplate('helperbot')).toContain("What I'm working toward")
+    const f = join(d, '.claude/rules/seeyourai-shape-soul.md')
+    writeFileSync(join(d, 'SOUL.md'), soulTemplate('helperbot'))
+    await provisionShapeSoulRule(mk())
+    expect(readFileSync(f, 'utf8')).toBe(SHAPE_SOUL_RULE_TEXT)
+    expect((await harnessRulesBlocks(mk())).generated).toContain('Shape your SOUL.md')
+    writeFileSync(join(d, 'SOUL.md'), soulTemplate('helperbot').replace(SOUL_UNSHAPED_MARKER, ''))
+    await provisionShapeSoulRule(mk())
+    expect(existsSync(f)).toBe(false)
+    expect((await harnessRulesBlocks(mk())).generated).not.toContain('Shape your SOUL.md')
+  })
+  test('no SOUL.md, a locked-down or a local-model agent: no rule', () => {
+    expect(shapeSoulRuleText(mk(), null)).toBeNull()
+    expect(shapeSoulRuleText(mk({ restricted: true }), soulTemplate('x'))).toBeNull()
+    expect(shapeSoulRuleText(mk({ provider: {} }), soulTemplate('x'))).toBeNull()
+  })
+  test('the weekly insight is written, kept, removed with the heartbeat, and never overwritten once edited', async () => {
+    const file = join(d, 'schedules/weekly-insight.md')
+    expect(await provisionWeeklyInsight(mk())).toBe('write')
+    expect(readFileSync(file, 'utf8')).toContain(WEEKLY_INSIGHT_MARKER)
+    expect(readFileSync(file, 'utf8')).toMatch(/cron: \d+ 18 \* \* 0/)
+    expect(await provisionWeeklyInsight(mk())).toBe('keep')
+    expect(await provisionWeeklyInsight(mk({ raw: { HEARTBEAT: 'off' } }))).toBe('remove')
+    expect(existsSync(file)).toBe(false)
+    writeFileSync(file, '---\ncron: 0 9 * * 1\n---\nmine\n')
+    expect(await provisionWeeklyInsight(mk())).toBe('keep')
+    expect(readFileSync(file, 'utf8')).toContain('mine')
+  })
+  test('locked-down and local-model agents get no weekly insight', async () => {
+    expect(await provisionWeeklyInsight(mk({ restricted: true }))).toBe('keep')
+    expect(await provisionWeeklyInsight(mk({ provider: {} }))).toBe('keep')
+    expect(existsSync(join(d, 'schedules/weekly-insight.md'))).toBe(false)
+  })
+})
+
+describe('the Maintainer welcomes a new owner', () => {
+  test('its instructions guide onboarding once, never ask for access up front, and do not split into many agents', async () => {
+    const { maintainerTemplate } = await import('../src/lib/bot/maintainer-role.ts')
+    const t = maintainerTemplate('/h', '/u').section
+    expect(t).toContain('onboarding-done.md')
+    expect(t).toContain('Never ask for calendar, email or any other access up front')
+    expect(t).toContain('Do NOT split into many agents early')
   })
 })
