@@ -1,13 +1,12 @@
 // The registry check-in's once-a-minute pass, run by the daemon (see lib/system/registry-checkin.ts
 // for the rule: outbound only, nothing in a reply is acted on). Built from what the daemon already
-// has: the bot list, whether each session is up, and each board's task files. No transcripts.
+// knows about this computer: its name, tailnet name and dashboard address. No agents, boards or transcripts.
 
-import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
-import { loadBoard } from '../lib/bot/board.ts'
+import type { RosterOpts } from '../lib/bot/bot-roster.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { shortHostName, tailnetHostName } from '../lib/system/system-info.ts'
 import {
-  backoffMs, buildCheckin, dashboardUrl, readRecord, readRegistryConfig, readShare, sendCheckin, writeRecord,
+  backoffMs, buildCheckin, dashboardUrl, readRecord, readRegistryConfig, sendCheckin, writeRecord,
   type CheckinComputer, type FetchLike,
 } from '../lib/system/registry-checkin.ts'
 
@@ -16,8 +15,6 @@ export interface CheckinDeps {
   botsDir?: string
   hasSession: RosterOpts['hasSession']
   version: string
-  /** The board reader; a test passes its own to see it is not called. */
-  board?: typeof loadBoard
   /** The dashboard's port, for the default dashboard address. */
   port: number
   /** The clock (ms); a test passes its own. */
@@ -42,17 +39,10 @@ export async function registryCheckin(d: CheckinDeps): Promise<boolean> {
     const rec = await readRecord(d.seeyouraiHome)
     if (rec.nextAt !== undefined && now < rec.nextAt) return false
 
-    // Bots and boards are not even looked at unless the operator opted in.
-    let bots: Parameters<typeof buildCheckin>[1] = null
-    if (readShare(cfg).queue) {
-      const read = d.board ?? loadBoard
-      const roster = await botRoster({ botsDir: d.botsDir, seeyouraiHome: d.seeyouraiHome, includeDeclared: true, hasSession: d.hasSession })
-      bots = await Promise.all(roster.map(async b => ({ name: b.name, up: b.running, board: await read(b.dir) })))
-    }
     const who = await (d.computer ?? (async () => ({ name: await shortHostName(), address: await tailnetHostName() })))()
     const dash = dashboardUrl(cfg, who.address, d.port)
     if (dash.problem && !warned.has(dash.problem)) { warned.add(dash.problem); report(`daemon: registry check-in: ${dash.problem}`) }
-    const sent = await sendCheckin(read.config, buildCheckin({ ...who, url: dash.url, version: d.version }, bots), d.fetch)
+    const sent = await sendCheckin(read.config, buildCheckin({ ...who, url: dash.url, version: d.version }), d.fetch)
 
     if (sent.received) {
       if (rec.failures > 0) report('daemon: registry check-in is working again')

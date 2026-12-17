@@ -50,4 +50,5 @@
     - { title: Channel status, url: /status-api.html }
     - { title: links.json, url: /LINKS.html }
     - { title: Registry check-in, url: /registry-checkin.html }
+    - { title: Portal check-in, url: /portal-checkin.html }
     - { title: Every agent setting, url: "https://github.com/seeyourai/seeyourai/blob/main/examples/config/bot.env.example" }

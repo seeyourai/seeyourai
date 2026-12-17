@@ -64,60 +64,28 @@ async function addTasks() {
 }
 
 describe('what is sent', () => {
-  test('by default only the computer is sent, and no board is read', async () => {
+  test('only the computer is sent: no agents, no task titles', async () => {
     await addTasks()
     await configure()
-    let reads = 0
-    expect(await pass({ board: async () => { reads++; throw new Error('must not be read') } })).toBe(true)
-    expect(reads).toBe(0)
-    expect(JSON.parse(seen[0]!.body)).toEqual({
-      v: 1,
-      computer: { name: 'examplebox', address: 'examplebox.tail1234.ts.net', url: 'http://examplebox.tail1234.ts.net:4300', version: '2026.12.1' },
-    })
-    expect('bots' in JSON.parse(seen[0]!.body)).toBe(false)
-    expect(seen[0]!.body).not.toContain('Water the ferns')
-  })
-  test('an unknown REGISTRY_SHARE value is treated as unset, and doctor says so', async () => {
-    await addTasks()
-    await configure('REGISTRY_SHARE=everything\n')
-    await pass()
-    expect('bots' in JSON.parse(seen[0]!.body)).toBe(false)
-    const checks = await machineChecks({ seeyouraiHome: home, port: 1, home, env: { PATH: '/x' }, now: () => clock, only: ['registry'], exec: async () => ({ code: 0, stdout: '', stderr: '' }) })
-    expect(checks[0]!.detail).toContain('this computer only')
-    expect(checks[0]!.detail).toContain('REGISTRY_SHARE is not a value we know')
-  })
-  test('doctor says what is shared', async () => {
-    const say = async () => (await machineChecks({ seeyouraiHome: home, port: 1, home, env: { PATH: '/x' }, now: () => clock, only: ['registry'], exec: async () => ({ code: 0, stdout: '', stderr: '' }) }))[0]!.detail
-    await configure()
-    expect(await say()).toContain('sharing this computer only')
-    await configure('REGISTRY_SHARE=queue\n')
-    expect(await say()).toContain("sharing this computer and its agents' queues")
-  })
-  test('with REGISTRY_SHARE=queue: the exact body, from a fixture home with two agents', async () => {
-    await addTasks()
-    await configure('REGISTRY_SHARE=queue\n')
     expect(await pass()).toBe(true)
-    expect(seen).toHaveLength(1)
     expect(seen[0]!.path).toBe('/api/checkin')
     expect(seen[0]!.auth).toBe(`Bearer ${KEY}`)
     expect(JSON.parse(seen[0]!.body)).toEqual({
       v: 1,
       computer: { name: 'examplebox', address: 'examplebox.tail1234.ts.net', url: 'http://examplebox.tail1234.ts.net:4300', version: '2026.12.1' },
-      bots: [
-        { name: 'gardenbot', up: false, queue: { now: [], queued: ['Water the ferns'], waiting: [], counts: { now: 0, queued: 1, waiting: 0 } } },
-        { name: 'helperbot', up: true, queue: { now: ['Write the weekly summary'], queued: ['Tidy the notes', 'Pick a paint colour'], waiting: ['Pick a paint colour'], counts: { now: 1, queued: 2, waiting: 1 } } },
-      ],
     })
+    for (const t of ['Water the ferns', 'Write the weekly summary', 'SECRET DESCRIPTION', 'helperbot']) expect(seen[0]!.body).not.toContain(t)
   })
-  test('nothing else leaves: no description, no path, and the key only in the header', async () => {
+  test('REGISTRY_SHARE=queue is retired: titles are still never sent, and doctor says it is ignored', async () => {
     await addTasks()
     await configure('REGISTRY_SHARE=queue\n')
     await pass()
     const body = seen[0]!.body
-    expect(body).not.toContain('SECRET DESCRIPTION')
-    expect(body).not.toContain('/Users')
-    expect(body).not.toContain(home)
-    expect(body).not.toContain(KEY)
+    expect('bots' in JSON.parse(body)).toBe(false)
+    for (const t of ['Water the ferns', 'Write the weekly summary', 'Tidy the notes', 'SECRET DESCRIPTION', '/Users', home, KEY]) expect(body).not.toContain(t)
+    const checks = await machineChecks({ seeyouraiHome: home, port: 1, home, env: { PATH: '/x' }, now: () => clock, only: ['registry'], exec: async () => ({ code: 0, stdout: '', stderr: '' }) })
+    expect(checks[0]!.detail).toContain('sharing this computer only')
+    expect(checks[0]!.detail).toContain('REGISTRY_SHARE is retired and ignored')
   })
   test('the address is null off a tailnet', async () => {
     await configure()
@@ -140,17 +108,6 @@ describe('what is sent', () => {
     expect(said.filter(l => l.includes('REGISTRY_DASHBOARD_URL')).length).toBeGreaterThan(0)
     expect(said.join('\n')).not.toContain('pw@')
     expect(dashboardUrl({}, null, 4300)).toEqual({ url: null })
-  })
-  test('titles are cut to 120 characters, lists to 20, counts stay true', () => {
-    const task = (i: number, status: string, title: string) => ({ id: `TASK-${i}`, title, status, assignee: [], labels: [], dependencies: [], created: '', updated: '', description: 'x', notes: '', comments: [] })
-    const tasks = Array.from({ length: 25 }, (_, i) => task(i, 'To Do', i === 0 ? 'x'.repeat(300) : `Task ${i}`))
-    const board = { exists: true, statuses: ['To Do', 'In Progress', 'Done'], defaultStatus: 'To Do', doneStatus: 'Done', tasks }
-    const body = buildCheckin({ name: 'examplebox', address: null, url: null, version: '1' }, [{ name: 'helperbot', up: true, board }])
-    const q = body.bots![0]!.queue
-    expect(q.queued).toHaveLength(20)
-    expect(q.queued[0]).toBe('x'.repeat(120))
-    expect(q.queued[1]).toBe('Task 1')
-    expect(q.counts).toEqual({ now: 0, queued: 25, waiting: 0 })
   })
 })
 
@@ -212,7 +169,7 @@ describe('the reply rule', () => {
   }
   test('plain http to a host that is not local is refused before anything is sent', async () => {
     let called = false
-    const r = await sendCheckin({ url: 'http://registry.example.com', key: KEY }, buildCheckin({ name: 'a', address: null, url: null, version: '1' }, []), async () => { called = true; return Response.json({ ok: true }) })
+    const r = await sendCheckin({ url: 'http://registry.example.com', key: KEY }, buildCheckin({ name: 'a', address: null, url: null, version: '1' }), async () => { called = true; return Response.json({ ok: true }) })
     expect(r.received).toBe(false)
     expect(called).toBe(false)
     expect(readRegistryConfig({ REGISTRY_URL: 'http://registry.example.com', REGISTRY_KEY: KEY }).state).toBe('bad')

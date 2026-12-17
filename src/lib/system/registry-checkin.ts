@@ -7,25 +7,22 @@
 // passed anywhere. There is no reply field that runs, opens, fetches or changes anything. Adding
 // one is a deliberate design decision (and a security review), not a convenience: do not do it here.
 //
-// What leaves is in `buildCheckin`. By default only the computer (name, tailnet name, dashboard
-// address, version). With REGISTRY_SHARE=queue also each bot's name, up/down and task TITLES (cut
-// short) with counts; boards are not even read otherwise. No descriptions, chat, paths, tokens or usage. The key is sent as a bearer header and appears nowhere else.
+// What leaves is in `buildCheckin`: only the computer (name, tailnet name, dashboard address,
+// version). No agents, boards, task titles, descriptions, chat, paths, tokens or usage. The key is
+// sent as a bearer header and appears nowhere else. (REGISTRY_SHARE=queue, which once added task
+// titles, is retired: it is ignored, and doctor says so.)
 
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { writeFileAtomic } from '../core/atomic-write.ts'
-import type { Board } from '../bot/board-model.ts'
-import { waitingOnHuman } from '../bot/board.ts'
 
 export const REGISTRY_URL_KEY = 'REGISTRY_URL'
 export const REGISTRY_KEY_KEY = 'REGISTRY_KEY'
-/** Optional: `queue` also shares each bot's name, up/down and queue titles. Anything else = the computer only. */
+/** Retired: any value is ignored (it once shared task titles); doctor says so when it is set. */
 export const REGISTRY_SHARE_KEY = 'REGISTRY_SHARE'
 /** Optional: the address people open for this computer's dashboard, when it is not http://<tailnet name>:<port>. */
 export const REGISTRY_DASHBOARD_URL_KEY = 'REGISTRY_DASHBOARD_URL'
 
-export const MAX_TITLES = 20
-export const MAX_TITLE_CHARS = 120
 export const MAX_REPLY_BYTES = 4096
 export const TIMEOUT_MS = 10_000
 /** Back-off after repeated failures: 1, 2, 4, 8, 16 minutes, then every 30. */
@@ -49,12 +46,11 @@ export function readRegistryConfig(cfg: Readonly<Record<string, string | undefin
   return { state: 'on', config: { url: `${u.origin}${u.pathname.replace(/\/+$/, '')}`, key } }
 }
 
-export interface Share { queue: boolean; unknown: boolean }
+/** REGISTRY_SHARE is retired: `set` = it is still in the config file (doctor says it is ignored). */
+export interface Share { set: boolean }
 
-/** What is shared: only REGISTRY_SHARE=queue opts in. A value we do not know is treated as unset (and doctor says so). */
 export function readShare(cfg: Readonly<Record<string, string | undefined>>): Share {
-  const v = (cfg[REGISTRY_SHARE_KEY] ?? '').trim().toLowerCase()
-  return { queue: v === 'queue', unknown: v !== '' && v !== 'queue' }
+  return { set: (cfg[REGISTRY_SHARE_KEY] ?? '').trim() !== '' }
 }
 
 /**
@@ -76,40 +72,16 @@ export function dashboardUrl(cfg: Readonly<Record<string, string | undefined>>, 
 
 // ------------------------------------------------------------------ what is sent
 
-export interface CheckinBot { name: string; up: boolean; board: Board }
 export interface CheckinComputer { name: string; address: string | null; url: string | null; version: string }
 
-export interface QueueList { now: string[]; queued: string[]; waiting: string[] }
 export interface CheckinBody {
   v: 1
   computer: CheckinComputer
-  /** Only when the operator opted in (REGISTRY_SHARE=queue). */
-  bots?: { name: string; up: boolean; queue: QueueList & { counts: { now: number; queued: number; waiting: number } } }[]
 }
 
-const cut = (title: string): string => {
-  const chars = Array.from(title.replace(/\s+/g, ' ').trim())
-  return chars.length > MAX_TITLE_CHARS ? chars.slice(0, MAX_TITLE_CHARS).join('') : chars.join('')
-}
-const titles = (all: string[]): string[] => all.slice(0, MAX_TITLES).map(cut)
-
-/** The whole body. Only these fields are ever read off a task: its title, status and assignee. */
-export function buildCheckin(computer: CheckinComputer, bots: readonly CheckinBot[] | null): CheckinBody {
-  const head = { v: 1 as const, computer: { name: computer.name, address: computer.address, url: computer.url, version: computer.version } }
-  if (bots === null) return head
-  return {
-    ...head,
-    bots: bots.map(({ name, up, board }) => {
-      const status = (t: { status: string }) => t.status.trim().toLowerCase()
-      const now = board.tasks.filter(t => status(t) === 'in progress').map(t => t.title)
-      const queued = board.tasks.filter(t => status(t) === 'to do').map(t => t.title)
-      const waiting = waitingOnHuman([{ bot: name, board }]).map(w => w.task.title)
-      return {
-        name, up,
-        queue: { now: titles(now), queued: titles(queued), waiting: titles(waiting), counts: { now: now.length, queued: queued.length, waiting: waiting.length } },
-      }
-    }),
-  }
+/** The whole body: the computer, field by field. */
+export function buildCheckin(computer: CheckinComputer): CheckinBody {
+  return { v: 1, computer: { name: computer.name, address: computer.address, url: computer.url, version: computer.version } }
 }
 
 // ------------------------------------------------------------------ sending
@@ -203,10 +175,10 @@ const ago = (ms: number): string => {
 export interface RegistryStatus { state: 'ok' | 'warn'; detail: string }
 
 /** One plain line for doctor: on or off, the last received check-in, the last error. Never the key or the address. */
-export function describeRegistry(read: ConfigRead, rec: CheckinRecord, now: number, share: Share = { queue: false, unknown: false }): RegistryStatus {
+export function describeRegistry(read: ConfigRead, rec: CheckinRecord, now: number, share: Share = { set: false }): RegistryStatus {
   if (read.state === 'off') return { state: 'ok', detail: `Off. Set ${REGISTRY_URL_KEY} and ${REGISTRY_KEY_KEY} in the config file to turn it on.` }
   if (read.state === 'bad') return { state: 'warn', detail: `Off: ${read.error}.` }
-  const what = `sharing ${share.queue ? 'this computer and its agents\' queues' : 'this computer only'}${share.unknown ? ` (${REGISTRY_SHARE_KEY} is not a value we know, so it is ignored; the only one is "queue")` : ''}`
+  const what = `sharing this computer only${share.set ? ` (${REGISTRY_SHARE_KEY} is retired and ignored: task titles are never sent)` : ''}`
   const last = rec.lastOk !== undefined ? `last check-in received ${ago(now - rec.lastOk)}` : 'no check-in received yet'
   return rec.lastError
     ? { state: 'warn', detail: `On, ${what}, ${last}. Last problem: ${rec.lastError}.` }

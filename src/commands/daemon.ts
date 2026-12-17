@@ -160,6 +160,10 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   registryCheck?: () => Promise<unknown>
   registryEveryMs?: number
   registryClock?: IntervalClock
+  /** The portal check-in's pass, every 20 seconds (commands/portal); it decides itself when to send. Unset = none. */
+  portalCheck?: () => Promise<unknown>
+  portalEveryMs?: number
+  portalClock?: IntervalClock
   /** Agent browser manager overrides (tests). */
   browserIdleMs?: number
   spawnBrowser?: AgentBrowserManagerOpts['spawn']
@@ -948,6 +952,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   }, 60_000)
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
   const stopRegistry = opts.registryCheck ? startPeriodic(opts.registryCheck, opts.registryEveryMs ?? 60_000, undefined, opts.registryClock) : null
+  const stopPortal = opts.portalCheck ? startPeriodic(opts.portalCheck, opts.portalEveryMs ?? 20_000, undefined, opts.portalClock) : null
   const stopSkillUsage = opts.skillUsageCheck ? startPeriodic(opts.skillUsageCheck, opts.skillUsageEveryMs ?? 10 * 60_000, undefined, opts.skillUsageClock) : null
   const stopMemoryInbox = opts.memoryInboxCheck ? startPeriodic(opts.memoryInboxCheck, opts.memoryInboxEveryMs ?? 60_000, undefined, opts.memoryInboxClock) : null
 
@@ -994,6 +999,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       push.stop()
       chatFeed.stop()
       stopRegistry?.()
+      stopPortal?.()
       stopMemoryInbox?.()
       stopSkillUsage?.()
       void workerService?.stop()

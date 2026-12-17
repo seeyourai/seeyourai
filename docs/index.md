@@ -78,4 +78,5 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 - [Channel status](status-api.md): is each channel actually connected right now
 - [links.json](LINKS.md): what an agent is serving
 - [Registry check-in](registry-checkin.md): the optional, outbound-only summary sent to a registry (off by default)
+- [Portal check-in](portal-checkin.md): pair this computer with a portal; signed, outbound-only check-ins with agent counts
 - [Every agent setting](https://github.com/seeyourai/seeyourai/blob/main/examples/config/bot.env.example) (`examples/config/bot.env.example`)
