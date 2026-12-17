@@ -128,11 +128,30 @@ Two things come from the agent's own Claude Code session transcripts. When the a
 
 ## Experience becomes skills
 
-A memory note is loaded by the agent, but a helper it hands work to (a job, a sub-agent) often never sees it. When the
-same kind of work keeps coming up in the notes (drawing logos, writing release notes, testing a page), those notes are
-really a how-to, and a how-to belongs in a **skill**: a `SKILL.md` that says when to use it, which any helper can load.
+A memory note is loaded by the agent, but a helper it hands work to (a job, a sub-agent) often never sees it. And
+when an agent keeps doing the same kind of task (building levels for a game, writing release notes, testing a page),
+the way it does it is worth writing down once. A how-to like that belongs in a **skill**: a `SKILL.md` that says when
+to use it, which any helper can load.
 
-So at the end of each night's read, the dream looks for that, and proposes at most **one** skill:
+So at the end of each night's read, the dream looks for that, and proposes at most **one** skill. It has two signals.
+
+**Repeated work comes first.** The dream looks at what the agent actually did lately:
+
+- **its jobs**: every job it sent, or that carries its brain, still kept in the jobs folder (about the last 30 days).
+  From each it takes the title (the brief's first line, without a card id), the start of the brief, the folders its
+  commits touched (from the change summary, never the contents), and the start of what the job reported back;
+- **its own session work**: the windows of work the dream already reads each night (see above: one short line per
+  tool call). As it reads them, the dream keeps one line per window in its data folder
+  (`dream/work-log.jsonl`, about the last 45 days): the files the window worked on and the steps. Transcripts are
+  never read again for this.
+
+A job's topic words come from its title; a session window's from the names of the files it worked on. Two pieces
+of work are the same kind of task when they share a topic word and are also tied: another topic word, a word from the
+start of their briefs, or a folder they both touched. Words every brief repeats do not count. It is **repeated** work
+only when it happened on **three or more separate days**: three jobs sent the same afternoon are one piece of work,
+and a one-off task never counts.
+
+**Notes are the second signal.** When there is no repeated work to learn from, the dream looks at the notes:
 
 1. **It finds a craft topic without a model.** It reads each note's file name, title and description (not the body).
    A word that three or more notes share is a candidate topic, if each of those notes is tied to at least two of the
@@ -142,16 +161,25 @@ So at the end of each night's read, the dream looks for that, and proposes at mo
    notes are enough when both keep turning up in job briefs. Only notes about how to work are read: not notes about you
    (type `user`) or the state of a project (type `project`, or a name that starts with `decision-`, `direction-`,
    `vision-`, `plan-`, `project-` or `research-`).
-2. **It skips what is already handled.** A topic one of the agent's own skills already covers (by its name or its
+
+When both signals point at work to turn into a skill, the repeated work wins, and the notes on the same work go with
+it. Then, whichever it found:
+
+1. **It skips what is already handled.** A topic one of the agent's own skills already covers (by its name or its
    description) is skipped, and so is one the dream proposed before, whether you accepted it, it still waits, or you
    declined it. A restart handoff and notes marked `private: true` are never used.
-3. **It asks the model once** to write the skill from those notes only: a name, a "Use when..." line, then the steps,
-   each citing the note it came from as `[[slug]]`. The words only find candidates; the model makes the last call, and
-   if it says the notes are facts about a subject rather than one kind of work, that topic is not asked about again.
-4. **It proposes; you decide.** The skill waits in **Memory & learning** labelled **New skill proposed**, with its name,
-   when to use it, and the notes it came from. Read all of it, then **Accept** (it is written to the agent's
-   `.agents/skills/<name>/SKILL.md`) or **Decline**. A proposed skill is never saved on its own, even with
-   `BOT_LEARN_AUTO` on. The Activity feed and the Tasks timeline show the same "New skill proposed" line.
+2. **It asks the model once** to write the skill: a name, a "Use when..." line, then the steps. For repeated work, the
+   model is shown each time the task was done (its day, the brief and what came back, or the session's steps) and the
+   related notes, and each step cites the day it comes from or the note as `[[slug]]`; the skill ends with the days it
+   was made from. The words only find candidates; the model makes the last call, and if it says the examples are
+   different tasks that only share a word, or the notes are facts about a subject rather than one kind of work, that
+   topic is not asked about again.
+3. **It proposes; you decide.** The skill waits in **Memory & learning** labelled **New skill proposed**, with its name
+   and when to use it. Its reason says where it came from: for repeated work, "you did this 4 times: 12-03, 12-06,
+   12-09 and 12-12" with the topic and any notes; for notes, the notes it came from. Read all of it, then **Accept**
+   (it is written to the agent's `.agents/skills/<name>/SKILL.md`) or **Decline**. A proposed skill is never saved on
+   its own, even with `BOT_LEARN_AUTO` on. The Activity feed and the Tasks timeline show the same "New skill proposed"
+   line.
 
 Only one skill can wait at a time: while one waits, the dream proposes no other. `seeyourai dream <agent> --read`
 prints `skill proposed: <name>` when it made one. The dream keeps the list of topics it has proposed in its own data

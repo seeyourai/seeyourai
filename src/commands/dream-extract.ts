@@ -26,6 +26,7 @@ import { parseJournalConfig } from '../lib/talk/talk-journal.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { askModel, type JournalRunDeps, type Run } from './journal-run.ts'
 import { proposeSkillStep } from './dream-skills.ts'
+import { recordSessionWork } from '../lib/bot/work-clusters.ts'
 import { gatherDreamPlan, soloOwnerOf } from './dream.ts'
 
 const lockPath = (home: string, agent: string): string => join(dreamDir(home, agent), '.lock')
@@ -59,7 +60,7 @@ export interface DreamReadResult {
   chars: number
   costUsd: number
   note?: string
-  /** The skill proposed tonight from memory notes on one craft (commands/dream-skills.ts), waiting for the owner. */
+  /** The skill proposed tonight from repeated work or memory notes on one craft (commands/dream-skills.ts), waiting for the owner. */
   skill?: string
 }
 
@@ -172,6 +173,9 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
     const soloOwner = await soloOwnerOf(home)
     const plan: DreamReadPlan = await gatherDreamPlan(ctx, startedAt, { backfill: opts.backfill, soloOwner })
     const result: DreamReadResult = { ...empty, since: plan.since ?? undefined, behind: plan.behind }
+    // The session windows of work tonight, kept as short lines so the skill step can see work repeat across days
+    // (lib/bot/work-clusters.ts). A window seen before is not added twice; a failure only logs.
+    try { recordSessionWork(home, agent, plan.fresh, startedAt) } catch (e) { await log(`dream work log for ${agent}: ${e instanceof Error ? e.message : String(e)}`) }
     const finish = (outcome: DreamReadResult['outcome'], note?: string): DreamReadResult => {
       const r = { ...result, outcome, ...(note ? { note } : {}) }
       const line: DreamLogLine = {
