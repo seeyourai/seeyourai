@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { titleOf, jobListOf, jobsRunningText, jobWhereLine, runningJobsByAgent } from '../src/ui/agent-jobs.ts'
+import { jobsByAgent, jobsSummaryText, titleOf, jobListOf, jobsRunningText, jobWhereLine, runningJobsByAgent } from '../src/ui/agent-jobs.ts'
 import type { RunRecordJob } from '../src/lib/jobs/run-record.ts'
 
 const job = (o: Partial<RunRecordJob>): RunRecordJob => ({ id: 'j-1', worker: 'demo-host', status: 'running', createdAt: 1000, agent: 'helperbot', ...o })
@@ -73,5 +73,45 @@ describe('clones are left out', () => {
       { ...base, id: 'c', interactive: false } as never,
     ])
     expect(jobsRunningText(m.get('helperbot')!.length)).toBe('2 jobs running')
+  })
+})
+
+describe('queued jobs', () => {
+  const q = (o: Partial<RunRecordJob>) => job({ status: 'queued', worker: 'demo-mac', ...o })
+  const jobs = [
+    job({ id: 'r1', agent: 'gardenbot', worker: 'demo-mac', startedAt: 10 }),
+    job({ id: 'r2', agent: 'gardenbot', worker: 'demo-mac', startedAt: 11 }),
+    job({ id: 'r3', agent: 'helperbot', worker: 'demo-linux', startedAt: 12 }),
+    job({ id: 'x', agent: 'gardenbot', worker: 'demo-mac', status: 'done' }),
+    q({ id: 'q2', createdAt: 200 }),
+    q({ id: 'q1', createdAt: 100, card: { bot: 'helperbot', id: 'HELP-4' } }),
+  ]
+  test('queued jobs follow the running ones, in the order asked, each counting what is ahead on its computer', () => {
+    const l = jobsByAgent(jobs).get('helperbot')!
+    expect(l.map(j => j.id)).toEqual(['r3', 'q1', 'q2'])
+    expect(l[0]!.queued).toBeUndefined()
+    expect(l[1]).toMatchObject({ queued: true, behind: 2, where: 'demo-mac', label: 'HELP-4', since: 100 })
+    expect(l[2]).toMatchObject({ queued: true, behind: 3 })
+  })
+  test('an agent with only queued jobs is listed; a finished job and a clone are not', () => {
+    const m = jobsByAgent([q({ id: 'a', agent: 'solo' }), q({ id: 'b', agent: 'solo', status: 'done' }), q({ id: 'c', agent: 'solo', instance: 'i-1' } as never)])
+    expect(m.get('solo')!.map(j => j.id)).toEqual(['a'])
+    expect(jobsByAgent(null).size).toBe(0)
+  })
+  test('a long queue shows its first three lines and counts the rest', () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({ id: `q${i}`, cardId: null, label: 'Job', title: null, where: 'demo-mac', worker: 'demo-mac', since: i, queued: true as const, behind: i }))
+    const run = { id: 'r', cardId: null, label: 'Job', title: null, where: 'demo-host', worker: 'demo-host', since: 0 }
+    const l = jobListOf('helperbot', [run, ...many])
+    expect(l.shown.map(j => j.id)).toEqual(['r', 'q0', 'q1', 'q2'])
+    expect(l.more).toBe(6)
+  })
+  test('the summary and the queued line say what they wait behind', () => {
+    const l = jobsByAgent(jobs).get('helperbot')!
+    expect(jobsSummaryText(l)).toBe('1 running · 2 queued')
+    expect(jobsSummaryText(l.filter(j => j.queued))).toBe('2 queued')
+    expect(jobsSummaryText(l.filter(j => !j.queued))).toBe('1 job running')
+    expect(jobWhereLine(l[1]!, 0)).toBe('queued on demo-mac, behind 2 jobs')
+    expect(jobWhereLine({ ...l[1]!, behind: 1 }, 0)).toBe('queued on demo-mac, behind 1 job')
+    expect(jobWhereLine({ ...l[1]!, behind: 0 }, 0)).toBe('queued on demo-mac, next up')
   })
 })
