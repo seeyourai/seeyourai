@@ -21,6 +21,8 @@
 //
 // Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
 
+import { localTime } from '../lib/jobs/local-time.ts'
+export { localTime }
 import { chmod, copyFile, mkdir, realpath, rm, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -434,13 +436,6 @@ export function givenLines(j: Job): string[] {
 }
 
 const GENERIC_REASONS = new Set(['the job failed', 'cancelled'])
-
-/** The time with its zone, e.g. "2026-12-12 14:05 EST". */
-export function localTime(ms: number, tz?: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', { ...(tz ? { timeZone: tz } : {}), year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short' }).formatToParts(new Date(ms))
-  const g = (t: string) => parts.find(p => p.type === t)?.value ?? ''
-  return `${g('year')}-${g('month')}-${g('day')} ${g('hour')}:${g('minute')} ${g('timeZoneName')}`
-}
 
 /** `45s`, `3m 12s`, `1h 05m`. */
 export function durationWords(ms: number): string {

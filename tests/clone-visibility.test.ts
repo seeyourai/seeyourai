@@ -26,6 +26,7 @@ const service = (list: Instance[]): InstanceService => ({
 }) as unknown as InstanceService
 
 describe('clone-log formatting', () => {
+  const NY = 'America/New_York' // the same local-time formatter `job status` uses
   const msgs = [
     { direction: 'in' as const, text: 'please sort\nthe notes', ts: '2026-12-14T09:05:00Z' },
     { direction: 'out' as const, text: 'On it. I will have it by noon.', ts: '2026-12-14T09:06:00Z' },
@@ -33,11 +34,11 @@ describe('clone-log formatting', () => {
     { direction: 'out' as const, text: '   ', ts: '2026-12-14T09:08:00Z' },
   ]
   test('who, time and one plain line each', () => {
-    expect(cloneLogLine(msgs[0]!, 'i-1', 'helperbot')).toBe('2026-12-14 09:05  owner: please sort the notes')
-    expect(cloneLog(msgs, 'i-1', 'helperbot', 10)).toEqual([
-      '2026-12-14 09:05  owner: please sort the notes',
-      '2026-12-14 09:06  i-1: On it. I will have it by noon.',
-      '2026-12-14 09:07  i-1 to helperbot (question): Which folder?',
+    expect(cloneLogLine(msgs[0]!, 'i-1', 'helperbot', undefined, NY)).toBe('2026-12-14 04:05 EST  owner: please sort the notes')
+    expect(cloneLog(msgs, 'i-1', 'helperbot', 10, NY)).toEqual([
+      '2026-12-14 04:05 EST  owner: please sort the notes',
+      '2026-12-14 04:06 EST  i-1: On it. I will have it by noon.',
+      '2026-12-14 04:07 EST  i-1 to helperbot (question): Which folder?',
     ])
     expect(cloneLog(msgs, 'i-1', 'helperbot', 1)).toHaveLength(1)
   })
