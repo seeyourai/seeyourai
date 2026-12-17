@@ -8,12 +8,12 @@ const err = (o: unknown) => { const r = typeof o === 'string' ? parseJobSetup(o)
 describe('parseJobSetup', () => {
   test('the smallest file: a command, default timeout of 15 minutes, no hosts', () => {
     const r = ok({ setup: { run: 'bun install' } })
-    expect(r).toEqual({ ok: true, setup: { run: 'bun install', hosts: [], timeoutSec: DEFAULT_SETUP_TIMEOUT_S } })
+    expect(r).toEqual({ ok: true, setup: { run: 'bun install', hosts: [], timeoutSec: DEFAULT_SETUP_TIMEOUT_S }, preview: null })
     expect(DEFAULT_SETUP_TIMEOUT_S).toBe(900)
   })
   test('everything given', () => {
     const r = ok({ setup: { run: 'bun install', cache: { key: ['bun.lock'], paths: ['node_modules', 'packages/a/node_modules'] }, hosts: ['Registry.Example.org'], timeout: '30m' } })
-    expect(r).toEqual({ ok: true, setup: { run: 'bun install', cache: { key: ['bun.lock'], paths: ['node_modules', 'packages/a/node_modules'] }, hosts: ['registry.example.org'], timeoutSec: 1800 } })
+    expect(r).toEqual({ ok: true, setup: { run: 'bun install', cache: { key: ['bun.lock'], paths: ['node_modules', 'packages/a/node_modules'] }, hosts: ['registry.example.org'], timeoutSec: 1800 }, preview: null })
   })
   test('timeouts: seconds, minutes, hours, bare numbers; over 30 minutes and nonsense refused', () => {
     const t = (timeout: unknown) => ok({ setup: { run: 'x', timeout } })
@@ -68,5 +68,23 @@ describe('parseJobSetup', () => {
     expect(err({ setup: { run: 'x', hosts: ['10.0.0.1'] } })).toContain('not a host name')
     expect(err({ setup: { run: 'x', hosts: 'github.com' } })).toContain('setup.hosts')
     expect(ok({ setup: { run: 'x', hosts: ['github.com', 'github.com'] } })).toMatchObject({ setup: { hosts: ['github.com'] } })
+  })
+
+  test('a preview alone, or with setup; it serves on a Unix socket only', () => {
+    expect(ok({ preview: { run: 'node serve.js' } })).toEqual({ ok: true, setup: null, preview: { run: 'node serve.js' } })
+    expect(ok({ preview: { run: 'node serve.js', listen: 'socket' } })).toEqual({ ok: true, setup: null, preview: { run: 'node serve.js' } })
+    expect(ok({ setup: { run: 'bun install' }, preview: { run: 'x' } })).toMatchObject({ setup: { run: 'bun install' }, preview: { run: 'x' } })
+  })
+
+  test('no TCP form: listen "port" is refused, saying why', () => {
+    expect(err({ preview: { run: 'bun run dev --port $PORT', listen: 'port' } })).toContain('cannot pin a TCP listener to loopback')
+  })
+
+  test('a bad preview is refused like a bad setup', () => {
+    expect(err({ preview: 'bun run dev' })).toContain('"preview" must be an object')
+    expect(err({ preview: {} })).toContain('preview.run is required')
+    expect(err({ preview: { run: 'a\nb' } })).toContain('single line')
+    expect(err({ preview: { run: 'x', listen: 'lan' } })).toContain('preview.listen')
+    expect(err({ preview: { run: 'x', host: '0.0.0.0' } })).toContain('unknown key "host"')
   })
 })

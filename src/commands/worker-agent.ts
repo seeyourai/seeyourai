@@ -32,7 +32,9 @@ import { buildJobCommand, findHarnessBin, withJobTmp, homeDenyEntries, validateA
 import { refusedHosts, type HostResolver } from '../lib/jobs/allow-hosts.ts'
 import { trustedComputerOf } from '../lib/jobs/trusted-computers.ts'
 import { startEgressProxy, type EgressProxy } from '../lib/jobs/egress-proxy.ts'
-import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras, setupGrantOf, type SetupGrant } from '../lib/jobs/setup-phase.ts'
+import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras, setupGrantOf, type JobJsonRead, type SetupGrant } from '../lib/jobs/setup-phase.ts'
+import { planPreview, previewTaskLine, startPreviewSidecar, sweepPreviewLeftovers, type Hunt, type PreviewSidecar } from '../lib/jobs/preview-sidecar.ts'
+import { PREVIEW_HOST } from '../lib/jobs/preview-route.ts'
 import type { Dial } from '../lib/jobs/egress-proxy.ts'
 import { bridgeRunner } from '../lib/jobs/tool-bridge.ts'
 import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
@@ -597,6 +599,10 @@ export interface RunDeps {
   resolveHost?: HostResolver
   /** How the setup step's proxy connects to an address it checked (tests point it at a local stand-in). */
   setupDial?: Dial
+  /** Starts a repo job's preview server (default: startPreviewSidecar). Tests give a stand-in. */
+  startPreview?: typeof startPreviewSidecar
+  /** Kills what is left in a preview's sandbox, by its mark (default: killSandboxedByMark). Tests give a stand-in. */
+  previewHunt?: Hunt
   /** The shared places setup may not read beyond the job's own list (default: setupDenyExtras). A test whose folders live in the shared temp folder leaves those out, to see the rest of the list at work. */
   setupDenyExtras?: (userHome: string) => Promise<string[]>
   /** The setup step's time limit: call `fn` once after `ms`; returns how to cancel. Tests fire it by hand. */
@@ -1187,8 +1193,12 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
       else if (r.why !== 'not there') log(`could not remove ${join(base, name)}: ${r.why}`)
     }
   }
+  // A preview server a stopped worker left running (preview-sidecar.ts): every process still in its sandbox is killed first, by
+  // its mark; a folder whose sidecar could not be made sure of is kept, so the next start tries again.
+  const keepPreview = await sweepPreviewLeftovers(runDir(d.home), log, d.previewHunt)
   for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
-    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
+    if (keepPreview.has(name)) continue
+    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle|preview)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -1425,6 +1435,21 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   }
   /** A trusted computer's agent network: the worker's own any-host proxy, for the job's life. */
   let openProxy: EgressProxy | null = null
+  /** A repo job's preview server (preview-sidecar.ts), for the job's life; reached by the job through openProxy only. */
+  let preview: PreviewSidecar | null = null
+  let jobJson: JobJsonRead = { kind: 'none' }
+  /**
+   * What a command the worker runs from the repo (setup, the preview) may not read: the job's own list, the whole home but
+   * toolchains, shared temp folders and volumes, and every agent package. The job list drops any place that holds the checkout
+   * (Claude Code's deny would win over the job's own folder). These sandboxes re-open the checkout itself after their deny list,
+   * so they get those whole: the seeyourai home and the jobs root, which also covers every other job's checkout, including one
+   * made after this list is.
+   */
+  const setupReadDeny = async (): Promise<string[]> => {
+    const { privateDirs: jobDeny } = await jobOffLimits(d, dir, job.id, pkgRoot, true)
+    const holders = await Promise.all([d.home, d.jobsRoot ?? workerJobsRoot(d.home), join(d.userHome, '.seeyourai')].map(p => realpath(p).catch(() => p)))
+    return [...new Set([...jobDeny, ...holders, ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
+  }
   try {
     if (job.repo) {
       try {
@@ -1440,7 +1465,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (setup.stopped) return await stoppedInSetup()
       // The repo's setup step (lib/jobs/setup-phase.ts): only for a repo the computer that queued the job trusts, before
       // anything else is given to the job. A failed setup ends the job here: the agent never starts on a half-installed tree.
-      const plan = planSetup({ grant: job.setup, jobJson: await readJobJson(dir), allowHosts: allowHostsOf(job.allowHosts) })
+      // The repo's job.json as it is at the job's ref, before setup could change it: setup's and the preview's command.
+      jobJson = await readJobJson(dir)
+      const plan = planSetup({ grant: job.setup, jobJson, allowHosts: allowHostsOf(job.allowHosts) })
       if (plan.kind === 'skip') setup.step(plan.note)
       else if (plan.kind === 'fail') {
         await failEarly(plan.reason, plan.reason)
@@ -1451,12 +1478,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         setup.step(`Setup: ${plan.from === 'owner' ? 'the owner\'s command (--setup)' : `${plan.run.slice(0, 300)} (${JOB_JSON_PATH})`}; network: ${plan.open ? 'any public host over HTTPS (trusted computer)' : plan.hosts.length ? plan.hosts.join(', ') : 'none'}; limit ${Math.round(plan.timeoutSec / 60) || 1} min`)
         // Its read limits: the job's, the whole home but toolchains, shared temp folders and volumes, and every agent package
         // (this job's is unpacked only after setup and its leftovers are gone).
-        const { privateDirs: jobDeny } = await jobOffLimits(d, dir, job.id, pkgRoot, true)
-        // The job list drops any place that holds the checkout (Claude Code's deny would win over the job's own folder). The setup
-        // sandbox re-opens the checkout itself after its deny list, so it gets those whole: the seeyourai home and the jobs root,
-        // which also covers every other job's checkout, including one made after this list is.
-        const holders = await Promise.all([d.home, d.jobsRoot ?? workerJobsRoot(d.home), join(d.userHome, '.seeyourai')].map(p => realpath(p).catch(() => p)))
-        const setupDeny = [...new Set([...jobDeny, ...holders, ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
+        const setupDeny = await setupReadDeny()
         let shown = 0
         const out = await runSetupStep({
           jobId: job.id, jobDir: dir, run: plan.run, hosts: plan.hosts, ...(plan.open ? { open: true } : {}), timeoutSec: plan.timeoutSec, readDeny: setupDeny,
@@ -1530,14 +1552,37 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     }
 
     const real = async (p: string) => realpath(p).catch(() => p)
+    // A repo's preview server (preview-sidecar.ts): only a repo job on a trusted Mac, never on outside input (the primary then
+    // sends neither mark). A repo that asks for one and does not get it hears why.
+    const pp = planPreview({ repo: !!job.repo, trustedComputer: job.trustedComputer === true, setupOpen: job.setup?.open === true, jobJson, platform: d.platform ?? platform(), harness })
+    if (pp.kind === 'skip') setup.step(pp.note)
     // A trusted computer (the primary's word, sent with the job): normal network for the agent, through the worker's own proxy
     // (any public host over HTTPS, never this computer or its network). Only Claude Code's sandbox (Claude Code, Ollama) is
     // pointed at it; other tools keep their own closed network.
     if (job.trustedComputer === true && (harness === 'claude' || harness === 'ollama')) {
+      // Started before the proxy, so the proxy sends preview.invalid to it from the start.
+      if (pp.kind === 'run') {
+        const started = await (d.startPreview ?? startPreviewSidecar)({
+          jobId: job.id, jobDir: dir, run: pp.run, runDir: runDir(d.home), readDeny: await setupReadDeny(),
+          path: d.env.PATH ?? '/usr/bin:/bin', cpuSec: job.timeoutSec > 0 ? job.timeoutSec : 24 * 3600, log,
+          ...(d.previewHunt ? { deps: { hunt: d.previewHunt } } : {}),
+        }).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }))
+        if ('error' in started) setup.step(`Preview not started: ${started.error}`)
+        else {
+          preview = started
+          setup.step(`Preview: ${pp.run.slice(0, 300)} (${JOB_JSON_PATH}), on a Unix socket (PREVIEW_SOCKET; no TCP port), in its own sandbox with no network; the job reaches it as http://${PREVIEW_HOST}/ through its proxy only`)
+        }
+      }
       // No proxy, no network: never a looser run than asked for.
-      openProxy = await startEgressProxy({ hosts: [], anyHost: true, ...(d.resolveHost ? { resolve: d.resolveHost } : {}), ...(d.setupDial ? { dial: d.setupDial } : {}) })
+      openProxy = await startEgressProxy({ hosts: [], anyHost: true, ...(d.resolveHost ? { resolve: d.resolveHost } : {}), ...(d.setupDial ? { dial: d.setupDial } : {}), ...(preview ? { preview: preview.route } : {}) })
         .catch((e: unknown) => { setup.step(`Trusted computer, but its network proxy could not start (${e instanceof Error ? e.message : String(e)}): this job has no network`); return null })
       if (openProxy) setup.step('Network: normal for this job (trusted computer): any public host over HTTPS, nothing on this computer or its network')
+      // No proxy, no way in: the preview goes too.
+      else if (preview) {
+        if (!await preview.stop().catch(() => false)) log(`job ${job.id}: its preview server could not be made sure to be stopped; the worker's next start tries again`)
+        preview = null
+        setup.step('Preview stopped: the job has no proxy to reach it through')
+      }
     } else if (job.trustedComputer === true) setup.step(`Trusted computer, but ${harness} jobs keep a closed network (only Claude Code's sandbox can be opened)`)
     // A job that may reach the network gets the rest of the user's home closed too (homeDenyEntries).
     // So does a job with web search: what it reads could go out in a search, so it reads as little of the home as one with network.
@@ -1618,7 +1663,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
     // A web job with no agent package (whose instructions say it) is told in its task that what the web returns is data.
     // So is a clone that has web search from its computer's trust: its package was built without --web, so it does not say it.
-    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, outputs ? outputsTaskLine() : undefined, job.prompt]
+    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, preview && openProxy ? previewTaskLine(openProxy.port) : undefined, outputs ? outputsTaskLine() : undefined, job.prompt]
       .filter((part): part is string => part !== undefined).join('\n\n')
     const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
     if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
@@ -1966,6 +2011,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }
   } finally {
+    // Its process group, what left it, and every process still in its sandbox (the hunt setup ends with). Not sure: said.
+    if (preview && !await preview.stop().catch(() => false)) log(`job ${job.id}: its preview server could not be made sure to be stopped; the worker's next start tries again`)
     await openProxy?.close().catch(() => {})
     await rm(settingsFile, { force: true }).catch(() => {})
     if (sdk) await rm(keyFile, { force: true }).catch(() => {})

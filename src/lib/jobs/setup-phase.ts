@@ -148,7 +148,7 @@ export const SETUP_TAIL_LINES = 40
 export const SETUP_MAX_PROCS = 512
 
 /** The system's per-user process cap (kern.maxprocperuid on macOS), or null when it cannot be read. */
-async function perUserProcCap(): Promise<number | null> {
+export async function perUserProcCap(): Promise<number | null> {
   try {
     const p = Bun.spawn(['/usr/sbin/sysctl', '-n', 'kern.maxprocperuid'], { stdout: 'pipe', stderr: 'ignore' })
     const out = (await new Response(p.stdout).text()).trim()
@@ -157,7 +157,7 @@ async function perUserProcCap(): Promise<number | null> {
   } catch { return null }
 }
 /** Sets the process and CPU limits (never above the hard limits already in place), then runs the command: `$1` procs, `$2` CPU seconds, `$3` the command. */
-const SETUP_LIMITS = 'n=$1; h=$(ulimit -H -u); if [ "$h" != unlimited ] && [ "$n" -gt "$h" ]; then n=$h; fi; ulimit -u "$n" || exit 125; t=$2; h=$(ulimit -H -t); if [ "$h" != unlimited ] && [ "$t" -gt "$h" ]; then t=$h; fi; ulimit -t "$t" || exit 125; exec /bin/sh -c "$3"'
+export const SETUP_LIMITS = 'n=$1; h=$(ulimit -H -u); if [ "$h" != unlimited ] && [ "$n" -gt "$h" ]; then n=$h; fi; ulimit -u "$n" || exit 125; t=$2; h=$(ulimit -H -t); if [ "$h" != unlimited ] && [ "$t" -gt "$h" ]; then t=$h; fi; ulimit -t "$t" || exit 125; exec /bin/sh -c "$3"'
 
 export type SetupOutcome =
   | { ok: true; seconds: number; /** When it began (wall clock): the agent's own sweep counts from here. */ startedAt: number }

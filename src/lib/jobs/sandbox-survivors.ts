@@ -15,8 +15,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { MACH_MARK_RE } from './job-sandbox.ts'
 
-type Sweeper = (dir: string, cap: number, sinceSec: number) => number
+type Sweeper = (dir: string, cap: number, sinceSec: number, byMark: boolean) => number
 let loading: Promise<Sweeper | null> | null = null
 
 // sandbox_check is variadic: the call is made from C, so the platform's calling convention for the path is kept.
@@ -41,8 +42,14 @@ static int candidate(int pid) {
   unsigned long long start = (unsigned long long)b[30] | ((unsigned long long)b[31] << 32);
   return b[1] != 5 && b[5] == me && start + 1 >= since;
 }
+/* mark: 0 = dir is a folder the process's sandbox may write (setup); 1 = dir is a made-up service name only its sandbox may look
+   up, and it may not look up Launch Services (a preview sidecar: every other sandbox that allows a name it has never heard of
+   allows Launch Services too). 2 = the global-name filter of sandbox_check. */
+static int mark;
 static int ours(int pid, const char *dir) {
-  return candidate(pid) && sandbox_check(pid, 0, 0) == 1 && sandbox_check(pid, "file-write-data", 1, dir) == 0;
+  if (!candidate(pid) || sandbox_check(pid, 0, 0) != 1) return 0;
+  if (!mark) return sandbox_check(pid, "file-write-data", 1, dir) == 0;
+  return sandbox_check(pid, "mach-lookup", 2, dir) == 0 && sandbox_check(pid, "mach-lookup", 2, "com.apple.coreservices.launchservicesd") != 0;
 }
 /* One pass: list, check, kill at once. all = also the pids a pass already found not to be ours. Returns how many it found, -1 if it could not list. */
 static int pass(const char *dir, int all, int *killed) {
@@ -61,7 +68,8 @@ static int pass(const char *dir, int all, int *killed) {
   }
   return found;
 }
-int sya_sweep(const char *dir, int cap, double sinceSec) {
+int sya_sweep(const char *dir, int cap, double sinceSec, int byMark) {
+  mark = byMark;
   self = getpid();
   me = getuid();
   since = (unsigned long long)sinceSec;
@@ -88,8 +96,8 @@ async function load(): Promise<Sweeper | null> {
     const src = join(dir, 'sweep.c')
     await writeFile(src, SOURCE)
     const { cc, FFIType, ptr } = await import('bun:ffi')
-    const { symbols } = cc({ source: src, symbols: { sya_sweep: { args: [FFIType.ptr, FFIType.i32, FFIType.f64], returns: FFIType.i32 } } })
-    return (path, cap, sinceSec) => { const b = Buffer.from(`${path}\0`); return symbols.sya_sweep(ptr(b), cap, sinceSec) }
+    const { symbols } = cc({ source: src, symbols: { sya_sweep: { args: [FFIType.ptr, FFIType.i32, FFIType.f64, FFIType.i32], returns: FFIType.i32 } } })
+    return (path, cap, sinceSec, byMark) => { const b = Buffer.from(`${path}\0`); return symbols.sya_sweep(ptr(b), cap, sinceSec, byMark ? 1 : 0) }
   } catch { return null } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}) }
 }
 
@@ -110,7 +118,22 @@ export const SWEEP_CAP = 200_000
 export async function killSandboxedWriters(dir: string, sinceMs: number, o: { cap?: number } = {}): Promise<number | null> {
   const s = await sweeper()
   if (!s) return null
-  const n = s(dir, o.cap ?? SWEEP_CAP, Math.floor(sinceMs / 1000))
+  const n = s(dir, o.cap ?? SWEEP_CAP, Math.floor(sinceMs / 1000), false)
+  return n < 0 ? null : n
+}
+
+/**
+ * The same hunt for a sandbox marked with a made-up service name (job-sandbox.ts, `machMark`: a job's preview sidecar): kill
+ * every process of this user's, started since `sinceMs`, whose own sandbox may look up `mark` and may not look up Launch
+ * Services, read from the kernel for each pid at the moment it is killed. No other sandbox allows that name, and nothing the
+ * marked sandbox runs can change it, move away from it or hide behind a link. How many were killed; null when this cannot be
+ * done here, the mark is not one, or it did not settle within the cap.
+ */
+export async function killSandboxedByMark(mark: string, sinceMs: number, o: { cap?: number } = {}): Promise<number | null> {
+  if (!MACH_MARK_RE.test(mark)) return null
+  const s = await sweeper()
+  if (!s) return null
+  const n = s(mark, o.cap ?? SWEEP_CAP, Math.floor(sinceMs / 1000), true)
   return n < 0 ? null : n
 }
 

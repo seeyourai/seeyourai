@@ -17,6 +17,12 @@
 // at it (sandbox.network.httpProxyPort) and sends no credentials, so for the agent it asks for none: the port is on loopback
 // only and lives as long as the job. The setup step's any-host proxy does ask for its job's credentials (`auth`).
 //
+// `preview` (a repo job on a trusted Mac with a preview server, preview-sidecar.ts): the made-up name `preview.invalid` is sent to
+// that job's own preview sidecar and nowhere else, as plain HTTP forwarded one request per connection or a CONNECT to port 80
+// (preview-route.ts), over the sidecar's one Unix socket (never a TCP port). Before every such connection, and again once it is
+// connected, the proxy checks that the socket is there and is the same file both times; if not, the connection is refused. Every
+// other request is decided as before: the preview opens no other name, port or address, on loopback or anywhere.
+//
 // The record of refusals and of hosts reached keeps the first MAX_LOG entries of each (a job that loops cannot grow it without
 // bound); `refusedCount` still counts them all.
 
@@ -25,6 +31,7 @@ import { isInternalAddress, type HostResolver } from './allow-hosts.ts'
 import { isOwnAddress } from './job-caller.ts'
 import { lookup } from 'node:dns/promises'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { PREVIEW_HOST, previewRequest, type PreviewRoute } from './preview-route.ts'
 
 /** How the proxy opens a connection to an address it has checked (tests give their own). */
 export type Dial = (address: string, port: number) => Socket
@@ -186,6 +193,10 @@ export async function startEgressProxy(o: {
   ownAddress?: (address: string) => boolean
   /** Connections held at once (default MAX_OPEN). Tests give a small one. */
   maxOpen?: number
+  /** This job's preview sidecar: `preview.invalid` goes there and nowhere else (preview-route.ts). */
+  preview?: PreviewRoute
+  /** How the proxy connects to the preview (tests give their own). Default: the socket path. */
+  dialPreview?: (target: { socket: string }) => Socket
   onEvent?: (line: string) => void
 }): Promise<EgressProxy> {
   if (o.anyHost && o.hosts.length) throw new Error('an any-host proxy takes no host list')
@@ -209,7 +220,7 @@ export async function startEgressProxy(o: {
   const refuse = (sock: Socket, host: string, why: string, status = '403 Forbidden') => {
     noteRefused(host, why)
     if (refusedCount <= MAX_LOG) o.onEvent?.(`refused ${host.slice(0, 120)}: ${why}`)
-    sock.end(`HTTP/1.1 ${status}\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nrefused by the job's setup proxy: ${why}\n`)
+    sock.end(`HTTP/1.1 ${status}\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nrefused by the job's proxy: ${why}\n`)
   }
 
   let toldFull = false
@@ -241,11 +252,63 @@ export async function startEgressProxy(o: {
         sock.end('HTTP/1.1 407 Proxy Authentication Required\r\nproxy-authenticate: Basic realm="seeyourai setup"\r\nconnection: close\r\n\r\n')
         return
       }
+      if (o.preview) {
+        const p = previewRequest(lines[0] ?? '', lines.slice(1), true)
+        if (p.kind === 'refuse') { refuse(sock, PREVIEW_HOST, p.why, p.status); return }
+        if (p.kind !== 'other') { void toPreview(sock, p, rest); return }
+      }
       void tunnel(sock, lines[0] ?? '', rest)
     }
     sock.on('data', onData)
   }
   const server: Server = createServer(handle)
+
+  const dialPreview = o.dialPreview ?? ((t: { socket: string }) => connect({ path: t.socket }))
+  const checkPreview = () => o.preview!.check().catch((e: unknown) => ({ ok: false as const, why: `could not check the preview's socket (${e instanceof Error ? e.message : String(e)})` }))
+  /**
+   * A request for the job's own preview: its socket checked to be the sidecar's now, connected, and checked AGAIN to be that same
+   * socket (the same file, never replaced in between) before any byte goes either way; then passed on to it and nowhere else.
+   */
+  const toPreview = async (sock: Socket, p: { kind: 'tunnel' } | { kind: 'forward'; head: Buffer }, rest: Buffer) => {
+    const before = await checkPreview()
+    if (sock.destroyed) return
+    if (!before.ok) { refuse(sock, PREVIEW_HOST, before.why, '502 Bad Gateway'); return }
+    const up = dialPreview(o.preview!.target())
+    open.add(up)
+    let connected = false
+    const slow = setTimeout(() => up.destroy(new Error('connect timed out')), CONNECT_MS)
+    up.on('error', () => {
+      clearTimeout(slow)
+      open.delete(up)
+      if (connected) sock.destroy()
+      else sock.end('HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nthe preview server is not answering (see .seeyourai-preview/preview.log)\n')
+    })
+    up.once('connect', () => {
+      clearTimeout(slow)
+      void (async () => {
+        // What was connected to must be the socket that was checked: had it been swapped (for a link to another program's
+        // socket) and back, it would be another file now. Nothing is read from or written to it until then.
+        const after = await checkPreview()
+        if (sock.destroyed || up.destroyed) { up.destroy(); open.delete(up); return }
+        if (!after.ok || after.id !== before.id) {
+          up.destroy()
+          open.delete(up)
+          refuse(sock, PREVIEW_HOST, after.ok ? 'the preview\'s socket changed while it was being reached' : after.why, '502 Bad Gateway')
+          return
+        }
+        connected = true
+        up.on('close', () => { open.delete(up); sock.destroy() })
+        sock.on('close', () => up.destroy())
+        up.setTimeout(IDLE_MS, () => up.destroy())
+        if (p.kind === 'tunnel') sock.write('HTTP/1.1 200 Connection established\r\n\r\n')
+        else up.write(p.head)
+        if (rest.length) up.write(rest)
+        sock.pipe(up)
+        up.pipe(sock)
+        sock.resume()
+      })()
+    })
+  }
 
   const tunnel = async (sock: Socket, line: string, rest: Buffer) => {
     const m = /^CONNECT ([^\s:]+|\[[0-9a-fA-F:.]+\]):(\d{1,5}) HTTP\/1\.[01]$/.exec(line)
