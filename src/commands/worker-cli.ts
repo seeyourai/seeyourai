@@ -1,6 +1,6 @@
 // `seeyourai worker <verb>` (docs/WORKERS.md). Two sides:
 //
-//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | slots <name> [N] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
+//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | slots <name> [N] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | approve <name> | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
 //   on the worker computer:        join [<primary> <code> | '<link>'] | status | start | stop | run | leave
 //
 // Management uses a signed-in dashboard session obtained at the local terminal.
@@ -22,6 +22,7 @@ import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
 import { SESSION_COOKIE } from './auth-routes.ts'
 import { ago, workerLines } from '../lib/jobs/worker-list.ts'
 import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
+import { approveWorker, loadApprovals, openRequests, otherAccountWords, revokeApproval } from '../lib/jobs/worker-approvals.ts'
 import type { WorkerServiceStatus } from './job-routes.ts'
 import { runSandboxCli } from './worker-sandbox-cli.ts'
 import { sandboxStateLine, UNINSTALL_COMMAND, SANDBOX_PROFILE, type SandboxState } from '../lib/jobs/job-sandbox-apparmor.ts'
@@ -55,6 +56,10 @@ export interface WorkerCliDeps {
   /** Owner check for creating an invite. */
   /** `action` is the sheet's phrase: it names the worker. */
   ownerCheck?: (action: string) => Promise<string | null>
+  /** Join: the wait between asking a primary on another person's account again while its owner has not approved (tests: none). */
+  joinPause?: (ms: number) => Promise<void>
+  /** Join: this computer's user, as the question names it (default: the user running this). */
+  localUser?: string
   /** The primary's worker port, for the join link (default SEEYOURAI_WORKER_PORT, else 4303). */
   workerPort?: number
   /** Join: check the primary's certificate against the pin (tests: a fake network). */
@@ -165,7 +170,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
   const aDir = authDir(d.home)
   const now = d.now ?? Date.now
   const env = d.env ?? process.env
-  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'slots' && rest.length > 1) || (verb === 'sandbox' && (rest[0] === 'install' || rest[0] === 'uninstall')) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
+  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'approve', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'slots' && rest.length > 1) || (verb === 'sandbox' && (rest[0] === 'install' || rest[0] === 'uninstall')) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
     d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
     return 1
   }
@@ -235,6 +240,8 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
           ? 'Auto-update: on. A worker behind this computer\'s release is updated to it once no job is running (turn off: seeyourai worker auto-update off).'
           : 'Auto-update: off. Update a worker by hand: seeyourai worker update <name> (turn on: seeyourai worker auto-update on).')
       }
+      const requests = openRequests(await loadApprovals(aDir), now())
+      if (requests.length) lines.push('Waiting for your approval (a computer on another person\'s Tailscale account):', ...requests.map(r => `  ${r.name}  ${otherAccountWords(r)}  · approve: seeyourai worker approve ${r.name}  · decline: seeyourai worker revoke ${r.name}`))
       const open = f.invites.filter(i => i.expiresAt > now())
       if (open.length) lines.push('Open invites (revoke with: seeyourai worker revoke <name>):', ...open.map(i => `  ${i.name}  until ${new Date(i.expiresAt).toISOString().slice(11, 16)} UTC`))
       d.write((lines.length ? lines.join('\n') : 'No workers. Add one: seeyourai worker invite <name>') + '\n')
@@ -310,10 +317,27 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       d.write(`${name} takes jobs: ${capacityWords(kept)}. It takes effect on the worker's next poll.\n`)
       return 0
     }
+    case 'approve': {
+      // A computer on another person's Tailscale account asked to join as <name> (docs/WORKERS.md): the owner's yes, for that one machine.
+      const name = rest[0]?.trim().toLowerCase()
+      if (!name || rest.length > 1 || !WORKER_NAME_RE.test(name)) { d.write('usage: seeyourai worker approve <name>   (a computer waiting to join: seeyourai worker list)\n'); return 1 }
+      const req = openRequests(await loadApprovals(aDir), now()).find(p => p.name === name)
+      if (!req) { d.write(`seeyourai: no computer is waiting to join as '${name}' (seeyourai worker list)\n`); return 1 }
+      const why = d.ownerCheck ? await d.ownerCheck(`let ${req.machine.slice(0, 40) || 'a computer'} (signed in to ${req.login.slice(0, 60) || 'another Tailscale account'}) on another person's Tailscale account join as the worker "${name.slice(0, 60)}"`) : 'the owner must run this at a terminal'
+      if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
+      // Exactly the machine shown above: if another one is waiting by now, nothing is approved.
+      const r = await approveWorker(aDir, name, req.identity.nodeId, now())
+      if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      d.write(`Approved: ${otherAccountWords(r.approval)} may join as the worker '${name}'. Only this machine: another computer of that account still cannot. Its join completes on its next try. Take it back with: seeyourai worker revoke ${name}\n`)
+      return 0
+    }
     case 'revoke': case 'remove': case 'rm': {
       const name = rest[0]
       if (!name || rest.length > 1) { d.write(USAGE); return 1 }
-      if (!(await revokeWorker(aDir, name.trim().toLowerCase()))) { d.write(`seeyourai: no worker or invite called '${name}' (seeyourai worker list)\n`); return 1 }
+      const enrolled = await revokeWorker(aDir, name.trim().toLowerCase())
+      // An approval for a computer on another person's account goes too, and an open request is declined.
+      const approval = await revokeApproval(aDir, name)
+      if (!enrolled && !approval) { d.write(`seeyourai: no worker or invite called '${name}' (seeyourai worker list)\n`); return 1 }
       // Its trusted mark goes with it: enrolled again under this name, it is strict until the owner marks it again.
       forgetRemoteBuckets(d.home, name.trim().toLowerCase())
       if (await forgetTrustedComputer(d.home, name)) d.write(`'${name.trim().toLowerCase()}' is no longer marked trusted.\n`)
@@ -447,8 +471,15 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const JOIN_USAGE = "usage: seeyourai worker join              (asks for the primary and the code its Add worker dialog shows)\n       seeyourai worker join <primary>      (asks for the code)\n       seeyourai worker join <primary> <code> [--fingerprint <12345-ABCDE>]   (the one-line command Add worker shows)\n       seeyourai worker join '<link>'   (the link from Add worker; quote it)\n"
       if (pos.length > 2 || (fi >= 0 && !given) || pos.some(a => a.startsWith('--'))) { d.write(JOIN_USAGE); return 1 }
       let r: Awaited<ReturnType<typeof joinPrimary>>
+      // The primary is on another person's Tailscale account: the person here says yes, at this terminal, knowing what it means. No terminal: no.
+      const confirmOtherAccount = async (p: { primary: string; login: string; localUser: string }): Promise<boolean | null> => {
+        if (!d.terminal?.isTTY) return null
+        d.write(`\n  The primary computer (${p.primary}) is signed in to another Tailscale account${p.login ? ` (${p.login})` : ''}.\n  It will be able to run jobs on this computer as ${p.localUser}.\n\n`)
+        return /^y(es)?$/i.test((await d.terminal.ask('Join it as a worker? [y/N] ')).trim())
+      }
+      const otherAccount = { confirmOtherAccount, say: (l: string) => d.write(l), ...(d.joinPause ? { pause: d.joinPause } : {}), ...(d.localUser ? { localUser: d.localUser } : {}) }
       if (pos.length === 1 && pos[0]!.includes('://')) {
-        r = await joinPrimary(pos[0]!, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, probe: d.probe, now })
+        r = await joinPrimary(pos[0]!, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, probe: d.probe, now, ...otherAccount })
       } else {
         let primary = pos[0], code = pos[1]
         if (!primary || !code) {
@@ -467,7 +498,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
           ].join('\n') + '\n')
           return /^y(es)?$/i.test((await d.terminal.ask('Do they match? [y/N] ')).trim())
         }
-        r = await joinPrimaryWithCode({ primary, code, confirm, port: d.workerPort }, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, now, ...(d.peek ? { peek: d.peek } : {}) })
+        r = await joinPrimaryWithCode({ primary, code, confirm, port: d.workerPort }, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, now, ...(d.peek ? { peek: d.peek } : {}), ...otherAccount })
       }
       if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
       d.write(r.text)

@@ -24,6 +24,8 @@
 //   POST /api/workers/invite {name} → {link, command, expiresAt}
 //   POST /api/workers/<name>/slots {slots}                  how many jobs a worker runs at once (owner only, 1-10)
 //   POST /api/workers/<name>/cancel-invite                 POST /api/workers/<name>/revoke
+//   POST /api/workers/<name>/approve {nodeId}              a computer on another person's Tailscale account may join as <name> (lib/jobs/worker-approvals.ts)
+//   POST /api/workers/<name>/decline {nodeId}              ...or may not: its request and the invite go
 //   GET|POST /api/workers/auto-update {enabled}           do enrolled workers follow this computer's release (lib/jobs/worker-auto-update.ts)
 // On a computer that is (or becomes) a worker, the owner's session only:
 //   POST /api/worker-service/join {link}                   (the link from the primary's Add worker)
@@ -35,6 +37,7 @@ import { workerBehind, workerUnfit } from '../lib/jobs/worker-fit.ts'
 import { authDir, loadAuth, terminalOn } from '../lib/access/auth-store.ts'
 import { localTailnet, type NodeIdentifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { suggestWorkerNames } from '../lib/jobs/worker-name.ts'
+import { approvalFor, approveWorker, declineRequest, loadApprovals, openRequests, otherAccountWords, requestApproval, revokeApproval, type WorkerIdentity } from '../lib/jobs/worker-approvals.ts'
 import { botEnvPath, botRefs, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { LEAD_KEY } from '../lib/bot/lead-bot.ts'
 import { open, readFile } from 'node:fs/promises'
@@ -127,6 +130,12 @@ export interface JobRouteOpts {
   jobs: JobService
   /** Which machine a tailnet address is (lib/access/host-credential), for enrolment. */
   identify: NodeIdentifier
+  /**
+   * The same, but also answering a machine on ANOTHER person's Tailscale account in this tailnet (host-credential.ts
+   * otherAccountPeer), for enrolment only: such a join waits for the owner's approval (lib/jobs/worker-approvals.ts).
+   * Absent: such a computer is refused as before.
+   */
+  identifyOtherAccount?: NodeIdentifier
   /** Is that computer hidden here (remote-services.ts)? Then its calls are refused. */
   hidden?: (ref: { name?: string; ip?: string }) => { name: string } | undefined
   workerService?: WorkerServiceControl
@@ -244,19 +253,55 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const publicKey = typeof b?.publicKey === 'string' ? b.publicKey : ''
     if ((!token && !code) || !publicKey) return no('send {token, publicKey} or {code, publicKey}', 400)
     const log = o.log ?? ((l: string) => console.error(l))
-    const who = await o.identify(ctx.peerIp)
+    let who = await o.identify(ctx.peerIp)
+    // Not one of the owner's own: a machine on another person's account in this tailnet may still ask, and wait for the owner.
+    if (!who && o.identifyOtherAccount) {
+      const other = await o.identifyOtherAccount(ctx.peerIp)
+      if (other?.otherAccount) who = other
+    }
     const from = who ? `'${who.node.name}' (${ctx.peerIp})` : (ctx.peerIp ?? '<unknown>')
     if (!who || who.node.nodeId === who.me.nodeId) {
       log(`daemon: WORKER JOIN REFUSED from ${from}: not one of the owner's own untagged computers`)
       return no("Tailscale does not say this is one of the owner's own untagged computers", 403)
     }
     if (o.hidden?.({ name: who.node.name }) || o.hidden?.({ ip: ctx.peerIp ?? '' })) return no('this computer is hidden here, so it cannot join', 403)
-    const r = token ? await consumeInvite(aDir, token, { nodeId: who.node.nodeId, publicKey }, (o.now ?? Date.now)()) : await consumeInviteByCode(aDir, code, { nodeId: who.node.nodeId, publicKey }, (o.now ?? Date.now)())
+    const now = (o.now ?? Date.now)()
+    const node = who.node
+    const identity: WorkerIdentity = { kind: 'tailscale-node', nodeId: node.nodeId }
+    const machine = { machine: node.name || node.hostname, login: node.login ?? '' }
+    // Only asked once the invite is found valid: no code, no request, so nobody on the tailnet can fill the owner's list.
+    const hold = who.otherAccount ? async (name: string): Promise<boolean | string> => {
+      if (approvalFor(await loadApprovals(aDir), identity, name)) return false
+      const asked = await requestApproval(aDir, { name, identity, ...machine }, now)
+      // Another machine already asked under this name: this one is refused, never put in its place (the owner saw that one).
+      if (!asked.ok) {
+        log(`daemon: WORKER JOIN REFUSED from ${from}, ${otherAccountWords(machine)}: another computer already asked to join as '${name}'`)
+        return asked.error
+      }
+      const { isNew } = asked
+      const line = `${otherAccountWords(machine)} wants to join as the worker '${name}': approve it on Computers (or: seeyourai worker approve ${name})`
+      if (isNew) {
+        log(`daemon: WORKER JOIN WAITING: ${line}`)
+        void (o.ownerAlert ?? (async message => {
+          const alertCtx = await resolveAlertContext(homeOf(o), assets().root())
+          if (!alertCtx) return false
+          await notify(alertCtx, message)
+          return true
+        }))(line).catch(() => {})
+      }
+      return true
+    } : undefined
+    const caller = { nodeId: node.nodeId, publicKey, ...(hold ? { hold } : {}) }
+    const r = token ? await consumeInvite(aDir, token, caller, now) : await consumeInviteByCode(aDir, code, caller, now)
+    if (!r.ok && r.held) {
+      const here = who.me.name || 'the primary'
+      return no(`waiting for the owner to approve this computer on ${here}: there, open Computers and choose Approve for '${r.name}' (or run: seeyourai worker approve ${r.name})`, 403, { pending: true })
+    }
     if (!r.ok) {
       log(`daemon: WORKER JOIN REFUSED from ${from}: ${r.error}`)
       return no(r.error, 403)
     }
-    log(`daemon: WORKER JOINED: '${r.worker.name}' from ${from}`)
+    log(`daemon: WORKER JOINED: '${r.worker.name}' from ${from}${who.otherAccount ? `, ${otherAccountWords(machine)}, approved by the owner` : ''}`)
     return Response.json({ token: r.token, name: r.worker.name }, nostore)
   }
   const worker = ctx.worker?.name
@@ -444,6 +489,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     const f = await loadWorkers(aDir)
     const open = await o.jobs.list()
     const auto = await readAutoUpdateState(homeOf(o))
+    const approvals = await loadApprovals(aDir)
     const workers = await Promise.all(f.workers.map(async w => {
       const a = auto[w.name]?.enrollment === w.tokenHash ? auto[w.name] : undefined
       const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
@@ -451,6 +497,9 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
         name: w.name,
         // Owner only: the machine's stable tailnet id, how the Computers page knows a worker is a computer it already lists.
         ...(isOwnerSession(ctx) ? { nodeId: w.nodeId } : {}),
+        // Owner only: a worker on another person's Tailscale account, approved by the owner (lib/jobs/worker-approvals.ts).
+        ...(isOwnerSession(ctx) && approvalFor(approvals, { kind: 'tailscale-node', nodeId: w.nodeId }, w.name)
+          ? { otherAccount: { login: approvalFor(approvals, { kind: 'tailscale-node', nodeId: w.nodeId }, w.name)!.login } } : {}),
         createdAt: w.createdAt,
         job: open.find(j => j.worker === w.name && (j.status === 'claimed' || j.status === 'running'))?.id ?? null,
         slots: workerSlots(w),
@@ -471,6 +520,8 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       legacyWorkers: await countLegacyWorkers(aDir),
       workers,
       invites: f.invites.filter(i => i.expiresAt > (o.now ?? Date.now)()).map(i => ({ name: i.name, expiresAt: i.expiresAt })),
+      // Owner only: computers on another person's Tailscale account waiting for the owner's approval to join.
+      ...(isOwnerSession(ctx) ? { requests: openRequests(approvals, (o.now ?? Date.now)()).map(r => ({ name: r.name, nodeId: r.identity.nodeId, machine: r.machine, login: r.login, requestedAt: r.requestedAt })) } : {}),
     }, nostore)
   }
   if (p === '/api/workers/candidates') {
@@ -536,7 +587,42 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     const name = decodeURIComponent(ci[1]!)
     if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
     if (!(await cancelInvite(aDir, name, (o.now ?? Date.now)()))) return no(`no open invite for '${name}'`, 404)
+    // An approval or request under that invite goes with it: a later invite for the name needs a fresh approval.
+    await revokeApproval(aDir, name)
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER INVITE for '${name}' revoked by the owner`)
+    return Response.json({ ok: true }, nostore)
+  }
+  const ap = /^\/api\/workers\/([^/]+)\/approve$/.exec(p)
+  if (ap) {
+    // A computer on another person's Tailscale account may join as this worker: the owner's full session only.
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const name = decodeURIComponent(ap[1]!)
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    // The machine the owner was shown: approved only if it is still the one waiting, exactly.
+    const nodeId = (await body(req))?.nodeId
+    if (typeof nodeId !== 'string' || !nodeId) return no('send {nodeId}: the node id of the request you are approving', 400)
+    const r = await approveWorker(aDir, name, nodeId, (o.now ?? Date.now)())
+    if (!r.ok) return no(r.error, r.status)
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER APPROVED by the owner from ${ctx.peerIp ?? 'this computer'}: '${name}', ${otherAccountWords(r.approval)}`)
+    return Response.json({ ok: true, name: r.approval.name, machine: r.approval.machine, login: r.approval.login }, nostore)
+  }
+  const dc = /^\/api\/workers\/([^/]+)\/decline$/.exec(p)
+  if (dc) {
+    // The owner says no to the computer they were shown waiting to join as <name>: its request goes, and so does the invite.
+    if (req.method !== 'POST') return no('POST only', 405)
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    const name = decodeURIComponent(dc[1]!)
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    const nodeId = (await body(req))?.nodeId
+    if (typeof nodeId !== 'string' || !nodeId) return no('send {nodeId}: the node id of the request you are declining', 400)
+    const now = (o.now ?? Date.now)()
+    const r = await declineRequest(aDir, name, nodeId, now)
+    if (!r.ok) return no(r.error, r.status)
+    await cancelInvite(aDir, r.request.name, now)
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: WORKER DECLINED by the owner: '${r.request.name}', ${otherAccountWords(r.request)}; its invite is withdrawn`)
     return Response.json({ ok: true }, nostore)
   }
   const rv = /^\/api\/workers\/([^/]+)\/revoke$/.exec(p)
@@ -546,7 +632,9 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (owner) return owner
     const name = decodeURIComponent(rv[1]!)
     if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
-    const gone = await revokeWorker(aDir, name)
+    const enrolled = await revokeWorker(aDir, name)
+    // An approval for a computer on another person's account goes with it (and an open request is declined).
+    const gone = (await revokeApproval(aDir, name)) || enrolled
     // Its trusted mark goes with it: a computer enrolled again under this name is a new one, strict until the owner marks it.
     const unmarked = await forgetTrustedComputer(homeOf(o), name)
     // So are its cost buckets: they would keep counting in the plan meter, and a worker enrolled again under this name would inherit them.

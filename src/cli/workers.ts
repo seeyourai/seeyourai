@@ -83,6 +83,8 @@ const worker: Command = {
     "  seeyourai worker join 'LINK'   the same from a link (pinned https; quote it)",
     '  seeyourai worker slots NAME [N]   (owner) how many jobs a worker runs at once,',
     '     1-10 (default: Auto, by memory, CPU and free disk, up to 10)',
+    '  seeyourai worker approve NAME   (owner) let in the computer on another',
+    "     person's Tailscale account that asked to join as NAME (that one machine)",
     '  seeyourai worker revoke NAME   (owner) stop a worker, or an unused invite',
     '   Manage (run on this computer)',
     '  seeyourai worker list   each worker: connected or last seen, its job,',

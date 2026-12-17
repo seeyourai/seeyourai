@@ -17,7 +17,13 @@ import { updateAuth, type ListedHost } from './auth-store.ts'
 
 export { UNVERIFIED }
 
-export type TailnetNode = { nodeId: string; userId: string; tagged: boolean; name: string; hostname: string; ips: string[] }
+export type TailnetNode = {
+  nodeId: string; userId: string; tagged: boolean; name: string; hostname: string; ips: string[]
+  /** The Tailscale account's login name, when Tailscale gives it (shown to the owner, never trusted for anything). */
+  login?: string
+  /** True when the node is in this tailnet only by sharing (shared in from another tailnet, or a sharee's node): never a worker. */
+  shared?: true
+}
 
 export type HostVerdict =
   | { kind: 'listed'; name: string; aliases: string[]; chat: boolean; nodeId?: string }
@@ -39,23 +45,35 @@ const bare = (a: unknown): string => str(a).split('/')[0]!
 
 /** `tailscale whois --json <ip>`. */
 export function nodeFromWhois(raw: unknown): TailnetNode | null {
-  const n = (raw as { Node?: Record<string, unknown> } | null)?.Node
+  const r = raw as { Node?: Record<string, unknown>; UserProfile?: { LoginName?: unknown } } | null
+  const n = r?.Node
   if (!n || !str(n.StableID) || typeof n.User !== 'number') return null
+  const login = loginOf(r?.UserProfile?.LoginName)
   return {
     nodeId: str(n.StableID), userId: String(n.User), tagged: Array.isArray(n.Tags) && n.Tags.length > 0,
     name: label(n.Name) || label(n.ComputedName), hostname: label((n.Hostinfo as { Hostname?: unknown } | undefined)?.Hostname),
     ips: Array.isArray(n.Addresses) ? n.Addresses.map(bare) : [],
+    ...(login ? { login } : {}),
+    // Sharer: the user who shared this node in, when that is not its owner (a node from another tailnet).
+    ...(typeof n.Sharer === 'number' && n.Sharer !== 0 ? { shared: true as const } : {}),
   }
 }
 
+/** A login name as shown to the owner: printable, one line, at most 120 characters; '' when there is none. */
+const loginOf = (v: unknown): string => str(v).replace(/[^\x20-\x7e]/g, '').trim().slice(0, 120)
+
 /** One entry of `tailscale status --json` (Self, or a Peer). */
-export function nodeFromStatus(raw: unknown): TailnetNode | null {
+export function nodeFromStatus(raw: unknown, users?: Record<string, unknown>): TailnetNode | null {
   const n = raw as Record<string, unknown> | null
   if (!n || typeof n !== 'object' || !str(n.ID) || typeof n.UserID !== 'number') return null
+  const login = loginOf((users?.[String(n.UserID)] as { LoginName?: unknown } | undefined)?.LoginName)
   return {
     nodeId: str(n.ID), userId: String(n.UserID), tagged: Array.isArray(n.Tags) && n.Tags.length > 0,
     name: label(n.DNSName) || label(n.HostName), hostname: label(n.HostName),
     ips: Array.isArray(n.TailscaleIPs) ? n.TailscaleIPs.map(bare) : [],
+    ...(login ? { login } : {}),
+    // ShareeNode: a node of someone this tailnet shared a machine with; it is not a member of this tailnet.
+    ...(n.ShareeNode === true ? { shared: true as const } : {}),
   }
 }
 
@@ -70,9 +88,10 @@ export const localTailnet: Tailnet = {
     return nodeFromWhois(await tailscaleJson(['whois', '--json', ip]))
   },
   async status() {
-    const raw = (await tailscaleJson(['status', '--json'])) as { Self?: unknown; Peer?: Record<string, unknown> } | null
-    const self = nodeFromStatus(raw?.Self)
-    return self ? { self, peers: Object.values(raw?.Peer ?? {}).map(nodeFromStatus).filter((n): n is TailnetNode => !!n) } : null
+    const raw = (await tailscaleJson(['status', '--json'])) as { Self?: unknown; Peer?: Record<string, unknown>; User?: Record<string, unknown> } | null
+    const users = raw?.User && typeof raw.User === 'object' ? raw.User : undefined
+    const self = nodeFromStatus(raw?.Self, users)
+    return self ? { self, peers: Object.values(raw?.Peer ?? {}).map(p => nodeFromStatus(p, users)).filter((n): n is TailnetNode => !!n) } : null
   },
 }
 
@@ -93,15 +112,30 @@ export const sameOwner = (a: TailnetNode, b: TailnetNode): boolean => !a.tagged 
 
 export type HostVerifier = (ip: string | null | undefined, listed: readonly ListedHost[]) => Promise<HostVerdict>
 
-/** Who holds a tailnet address, beside this machine's own node; null when not the same owner's, or Tailscale cannot say. */
-export type NodeIdentifier = (ip: string | null | undefined) => Promise<{ node: TailnetNode; me: TailnetNode } | null>
+/**
+ * Who holds a tailnet address, beside this machine's own node; null when not the same owner's, or Tailscale cannot say.
+ * `otherAccount` is set only on an identifier made with `otherAccounts` (worker traffic, lib/jobs/worker-approvals.ts):
+ * then a machine on ANOTHER person's Tailscale account in this same tailnet may be answered too, when that predicate says so.
+ */
+export type NodeIdentifier = (ip: string | null | undefined) => Promise<{ node: TailnetNode; me: TailnetNode; otherAccount?: true } | null>
+
+/**
+ * Another person's machine on this same tailnet, as far as Tailscale can say: neither machine tagged, a different user,
+ * and the machine a full member of this tailnet (not shared in from another one, nor a sharee's node). Both what `whois`
+ * says and its entry in `status` are checked, as either alone can miss a shared node.
+ */
+export function otherAccountPeer(node: TailnetNode, st: { self: TailnetNode; peers: TailnetNode[] } | null): boolean {
+  if (!st || node.tagged || st.self.tagged || node.shared || node.userId === st.self.userId || node.nodeId === st.self.nodeId) return false
+  const peer = st.peers.find(p => p.nodeId === node.nodeId)
+  return !!peer && !peer.tagged && !peer.shared && peer.userId === node.userId
+}
 
 /** Answers are kept for a minute: an address can move to another machine, but not that often. */
-export function createNodeIdentifier(net: Tailnet = localTailnet, o: { ttlMs?: number; now?: () => number } = {}): NodeIdentifier {
+export function createNodeIdentifier(net: Tailnet = localTailnet, o: { ttlMs?: number; now?: () => number; otherAccounts?: (node: TailnetNode) => boolean | Promise<boolean> } = {}): NodeIdentifier {
   const ttl = o.ttlMs ?? 60_000
   const now = o.now ?? Date.now
   const nodes = new Map<string, { at: number; node: Promise<TailnetNode | null> }>()
-  let self: { at: number; node: Promise<TailnetNode | null> } | null = null
+  let status: { at: number; st: Promise<{ self: TailnetNode; peers: TailnetNode[] } | null> } | null = null
   return async rawIp => {
     const ip = normalizeIp(rawIp)
     if (!ip || !isIP(ip)) return null
@@ -111,11 +145,15 @@ export function createNodeIdentifier(net: Tailnet = localTailnet, o: { ttlMs?: n
       if (nodes.size > 500) nodes.clear()
       nodes.set(ip, (hit = { at: t, node: net.whois(ip).catch(() => null) }))
     }
-    if (!self || t - self.at > ttl) self = { at: t, node: net.status().then(s => s?.self ?? null, () => null) }
-    const [node, me] = await Promise.all([hit.node, self.node])
+    if (!status || t - status.at > ttl) status = { at: t, st: net.status().catch(() => null) }
+    const [node, st] = await Promise.all([hit.node, status.st])
+    const me = st?.self ?? null
     // The address must be one that node holds, not one it merely routes for.
-    if (!node || !me || !node.ips.includes(ip) || !sameOwner(node, me)) return null
-    return { node, me }
+    if (!node || !me || !node.ips.includes(ip)) return null
+    if (sameOwner(node, me)) return { node, me }
+    // Asked on every call, never cached: an approval taken back counts at once.
+    if (o.otherAccounts && otherAccountPeer(node, st) && await o.otherAccounts(node)) return { node, me, otherAccount: true }
+    return null
   }
 }
 

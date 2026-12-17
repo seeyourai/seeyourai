@@ -157,6 +157,22 @@ const ownName: Omit<Shot, 'size'> = {
   clip: undefined,
 }
 
+// A computer on another person's Tailscale account presented a valid code: it waits for the owner's Approve (lib/jobs/worker-approvals.ts).
+const joinRequest: Omit<Shot, 'size'> = {
+  ...still,
+  path: '/machines',
+  init: OWNER,
+  answer: {
+    '**/api/workers': {
+      isOwner: true, autoUpdate: true, workers: [], invites: [{ name: 'demo-laptop', expiresAt: NOW + 50 * 60_000 }],
+      requests: [{ name: 'demo-laptop', nodeId: 'nDemoLaptop', machine: 'demo-laptop', login: 'member@example.com', requestedAt: NOW - 2 * 60_000 }],
+    },
+  },
+  ready: `!!document.querySelector('[data-testid="worker-request-demo-laptop"] [data-testid="worker-approve-demo-laptop"]')`,
+  act: async page => { await page.getByTestId('worker-requests').scrollIntoViewIfNeeded() },
+  clip: '[data-testid="worker-instances"]',
+}
+
 // One computer's own page (/machines/<name>): what runs there now, its card, its recent runs.
 const computerPage: Omit<Shot, 'size'> = {
   ...still, path: '/machines/demo-linux', init: OWNER,
@@ -231,6 +247,8 @@ export const scenes: Scene[] = [
   shot('machines-worker-desktop', 'A worker\'s own page on desktop', 'worker-management', { ...workers, size: [1280, 880] }),
   shot('machines-worker-inspect-phone', 'A worker card with Inspect open on a phone: version, self-check, disk, uptime, agents and its log tail', 'worker-management', { ...inspect, size: [390, 844] }),
   shot('machines-worker-inspect-desktop', 'A worker card with Inspect open on desktop', 'worker-management', { ...inspect, size: [1280, 880] }),
+  shot('machines-worker-request-phone', 'Workers on a phone: a computer on another person\'s Tailscale account (its login shown) waits to join, with Approve and Decline', 'worker-management', { ...joinRequest, size: [390, 844] }),
+  shot('machines-worker-request-desktop', 'Workers on desktop: a computer on another person\'s Tailscale account waits for the owner\'s Approve', 'worker-management', { ...joinRequest, size: [1280, 880] }),
   shot('machines-add-worker-phone', 'Add worker on a phone: one join link to copy to the new worker', 'worker-management', { ...addWorker, size: [390, 844] }),
   shot('machines-add-worker-desktop', 'Add worker on desktop: one join link to copy to the new worker', 'worker-management', { ...addWorker, size: [1280, 880] }),
   shot('machines-add-worker-require-phone', 'Add worker while sign-in is off, on a phone: why it must be on, and Require sign-in', 'worker-signin-off', { ...signInStep('require', OWNER), size: [390, 844] }),

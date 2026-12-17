@@ -231,16 +231,25 @@ export async function cancelInvite(authDirPath: string, name: string, now = Date
 }
 
 /**
+ * Who presents an invite. `hold`, asked only once the invite is found valid: true keeps the invite unspent and answers
+ * `held` (a computer on another person's account that the owner has not approved yet, lib/jobs/worker-approvals.ts);
+ * a string refuses the join with that reason, the invite also unspent (another machine already asked under that name).
+ * A held or refused right code is not a wrong one: it does not count toward SHORT_CODE_TRIES.
+ */
+export interface JoinCaller { nodeId: string; publicKey: string; hold?: (inviteName: string) => Promise<boolean | string> }
+export type ConsumeResult = { ok: true; token: string; worker: Worker } | { ok: false; error: string; held?: true; name?: string }
+
+/**
  * Spend an invite: the token must be right, unexpired, unused and not withdrawn, and the caller
  * an owner's machine (`caller`, from Tailscale, never from the request) not already a worker
  * here. Records the worker's public key and mints its bearer token, returned ONCE.
  */
 export async function consumeInvite(
-  authDirPath: string, token: string, caller: { nodeId: string; publicKey: string }, now = Date.now(),
-): Promise<{ ok: true; token: string; worker: Worker } | { ok: false; error: string }> {
+  authDirPath: string, token: string, caller: JoinCaller, now = Date.now(),
+): Promise<ConsumeResult> {
   const given = isJoinToken(token) ? await digest(token) : ''
   const publicKey = parseWorkerPublicKey(caller.publicKey)
-  type Out = { ok: true; token: string; worker: Worker } | { ok: false; error: string }
+  type Out = ConsumeResult
   if (!publicKey) return { ok: false, error: 'the worker sent no valid public key' }
   return change<Out>(authDirPath, async f => {
     const live = f.invites.filter(i => i.expiresAt > now)
@@ -249,9 +258,14 @@ export async function consumeInvite(
     if (!hit) {
       return { file: live.length === f.invites.length ? null : { ...f, invites: live }, out: { ok: false as const, error: 'that join link is wrong, used, expired or revoked: make a new one (Computers page, Add worker)' } }
     }
+    const held = caller.hold ? await caller.hold(hit.name) : false
+    if (held) return { file: null, out: heldOut(held, hit.name) }
     return spend(f, live, hit, caller.nodeId, publicKey, now)
   })
 }
+
+const heldOut = (held: true | string, name: string): ConsumeResult =>
+  held === true ? { ok: false, held: true, name, error: 'waiting for the owner' } : { ok: false, name, error: held }
 
 /** Spent whatever happens next: one use. Enrols the worker under the invite's name. */
 async function spend(f: WorkerFile, live: WorkerInvite[], hit: WorkerInvite, nodeId: string, publicKey: string, now: number) {
@@ -270,17 +284,19 @@ async function spend(f: WorkerFile, live: WorkerInvite[], hit: WorkerInvite, nod
  * a code, so it cannot be guessed (make a new one). The code is never written to a log.
  */
 export async function consumeInviteByCode(
-  authDirPath: string, code: string, caller: { nodeId: string; publicKey: string }, now = Date.now(),
-): Promise<{ ok: true; token: string; worker: Worker } | { ok: false; error: string }> {
+  authDirPath: string, code: string, caller: JoinCaller, now = Date.now(),
+): Promise<ConsumeResult> {
   const norm = normalizeShortCode(code)
   const publicKey = parseWorkerPublicKey(caller.publicKey)
-  type Out = { ok: true; token: string; worker: Worker } | { ok: false; error: string }
+  type Out = ConsumeResult
   if (!publicKey) return { ok: false, error: 'the worker sent no valid public key' }
   const given = norm ? await digest(norm) : ''
   return change<Out>(authDirPath, async f => {
     const live = f.invites.filter(i => i.expiresAt > now)
     let hit: WorkerInvite | undefined
     for (const i of live) if (given && i.shortHash && timingSafeEqual(given, i.shortHash) && !hit) hit = i
+    const held = hit && caller.hold ? await caller.hold(hit.name) : false
+    if (hit && held) return { file: null, out: heldOut(held, hit.name) }
     if (hit) return spend(f, live, hit, caller.nodeId, publicKey, now)
     const withCode = live.filter(i => i.shortHash)
     if (!withCode.length) return { file: live.length === f.invites.length ? null : { ...f, invites: live }, out: { ok: false as const, error: 'that code is wrong, used, expired or revoked: make a new one (Computers page, Add worker)' } }

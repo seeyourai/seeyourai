@@ -3,11 +3,14 @@
 // All three, every call: the bearer token must be a worker's, the call must be signed by that
 // worker's own key (lib/jobs/worker-trust.ts: fresh, never seen before), AND Tailscale must say
 // the caller is the machine that worker enrolled from (same owner, untagged, holding the
-// address, the same stable node id). A copied token is useless from anywhere else.
+// address, the same stable node id). A copied token is useless from anywhere else. A machine on
+// another person's account in the tailnet passes only with the owner's approval of that one
+// machine (lib/jobs/worker-approvals.ts), when the identifier given was made to answer for one.
 
 import { parseBearer } from '../access/app-tokens.ts'
 import type { NodeIdentifier } from '../access/host-credential.ts'
 import { loadWorkers, verifyWorkerToken, type Worker } from './worker-tokens.ts'
+import { approvalFor, loadApprovals } from './worker-approvals.ts'
 import { BUNDLE_MAX_BYTES } from './job-bundle.ts'
 import { OUTPUT_LIMITS } from './job-outputs.ts'
 import { createNonceCache, verifyWorkerSignature } from './worker-trust.ts'
@@ -46,6 +49,8 @@ export function createWorkerVerifier(authDirPath: string, identify: NodeIdentifi
     if (!who) return { refused: 'unverified' }
     // Tailscale named a machine, and it is not this worker's (another node, or the primary itself): not a worker's call at all.
     if (who.node.nodeId !== worker.nodeId || who.node.nodeId === who.me.nodeId) return null
+    // A machine on another person's Tailscale account: only with the owner's approval of exactly this machine for exactly this worker.
+    if (who.otherAccount && !approvalFor(await loadApprovals(authDirPath), { kind: 'tailscale-node', nodeId: who.node.nodeId }, worker.name)) return null
     const url = new URL(req.url)
     const len = req.headers.get('content-length')
     if (len !== null && Number(len) > workerBodyLimit(url.pathname)) {
