@@ -4,18 +4,20 @@
 //   - the brain-change queue (lib/jobs/brain-changes.ts): proposed, declined, held, flagged
 //   - learnedRows (lib/jobs/learning-review.ts): accepted, kept after review, undone
 //   - the nightly dream's log (lib/bot/dream-log-file.ts)
+//   - what the agent wrote straight into its own brain (lib/jobs/own-edits.ts): notes, SOUL.md, instructions, schedules
 
 import { readFileSync } from 'node:fs'
 import { oneLine } from '../lib/core/one-line.ts'
 import { listChanges, type ChangeRecord } from '../lib/jobs/brain-changes.ts'
 import { learnedRows, textOf, triggerOf, whyOf } from '../lib/jobs/learning-review.ts'
 import { readGrowth } from '../lib/jobs/teach.ts'
+import { ownEditRows, type OwnEditRow } from '../lib/jobs/own-edits.ts'
 import { dreamLogPath } from '../lib/bot/dream-log-file.ts'
 import type { ActivityEvent } from './activity.ts'
 import type { FeedEvent, LearningChange } from '../lib/bot/board-feed-event.ts'
 
 /** What became of a change, for the row's badge. */
-export type LearningState = 'proposed' | 'learned' | 'declined' | 'flagged' | 'held' | 'dream'
+export type LearningState = 'proposed' | 'learned' | 'declined' | 'flagged' | 'held' | 'dream' | 'edited'
 
 /** Dream-log lines read per agent (the newest). */
 const DREAM_LINES = 30
@@ -46,7 +48,17 @@ export async function learningEvents(home: string, bot: string): Promise<Activit
     }
   } catch { /* a bad name or an unreadable queue: no rows from it */ }
   out.push(...dreamEvents(home, bot))
+  for (const e of ownEditRows(home, bot)) out.push(ev(bot, e.at, 'edited', oneLine(ownEditText(e), TITLE)))
   return out
+}
+
+const OWN_WHAT: Record<OwnEditRow['kind'], string> = { note: 'the note ', soul: '', instructions: '', schedule: 'the schedule ' }
+const OWN_OP: Record<OwnEditRow['op'], string> = { added: 'Added', changed: 'Changed', removed: 'Removed' }
+
+/** "Changed SOUL.md on its own: Keep replies short." (an undone one says so). */
+export function ownEditText(e: Pick<OwnEditRow, 'kind' | 'op' | 'name' | 'summary' | 'undone'>): string {
+  const name = e.kind === 'schedule' ? e.name.replace(/^schedules\//, '').replace(/\.md$/, '') : e.name
+  return `${OWN_OP[e.op]} ${OWN_WHAT[e.kind]}${name} on its own${e.summary ? `: ${e.summary}` : ''}${e.undone ? ' (you undid it)' : ''}`
 }
 
 /** The nightly dream's own runs (log.jsonl), newest DREAM_LINES. */

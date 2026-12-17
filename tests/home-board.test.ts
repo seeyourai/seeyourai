@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
-import { botKey, botsOnBoard, cardsOf, homeLanes, hostNotes, LANE_SHOWN, laneTotals, orderLane, readHomeView, writeHomeView } from '../src/ui/home-board.ts'
+import { botKey, botsOnBoard, cardsOf, homeLanes, homeViewFor, hostNotes, LANE_SHOWN, laneTotals, orderLane, readHomeView, storedHomeView, writeHomeView } from '../src/ui/home-board.ts'
 
 // Imported by a computed name: browser files, outside the test tsconfig's libs.
 const ui = (f: string) => import(`../src/ui/${f}`)
@@ -76,13 +76,19 @@ describe('caps, counts and the filter', () => {
       .toEqual(['demo-linux did not answer, so its cards are not shown.', 'old-box is on an older version, so its cards are not shown.'])
     expect(hostNotes(undefined)).toEqual([])
   })
-  test('the view is remembered; anything else reads back as the list', () => {
+  test('the view is remembered; with nothing chosen, the Feed only when it has something recent, else the Agents list', () => {
     const kv = memoryKV()
+    expect(storedHomeView(kv)).toBeNull()
     expect(readHomeView(kv)).toBe('list')
+    expect(homeViewFor(null, null)).toBe('list')
+    expect(homeViewFor(null, false)).toBe('list')
+    expect(homeViewFor(null, true)).toBe('feed')
     writeHomeView(kv, 'board')
     expect(readHomeView(kv)).toBe('board')
+    writeHomeView(kv, 'feed')
+    expect(homeViewFor(storedHomeView(kv), false)).toBe('feed')
     kv.set('sya:home-view', 'nonsense')
-    expect(readHomeView(kv)).toBe('list')
+    expect(storedHomeView(kv)).toBeNull()
   })
 })
 

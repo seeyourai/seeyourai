@@ -68,7 +68,8 @@ export interface View {
 const STILL_CSS = '*,*::before,*::after{transition:none!important;animation-duration:0s!important;animation-delay:0s!important;animation-iteration-count:1!important;caret-color:transparent!important;scroll-behavior:auto!important}'
 // The Home profile's "lock it down" banner is hidden unless a scene asks for it (its own scenes do):
 // a new install is Locked and never shows it, so every other picture is of that.
-const DEFAULT_STORAGE: Record<string, string> = { 'sya:access-banner-dismissed': '1' }
+// Home opens on its Agents list (not the Feed, the default) unless a scene asks: most Home pictures are about the agents.
+const DEFAULT_STORAGE: Record<string, string> = { 'sya:access-banner-dismissed': '1', 'sya:home-view': 'list' }
 const INIT = (own: Record<string, string>, css: boolean, storage = { ...DEFAULT_STORAGE, ...own }) => `(() => {
   let s = 20261202; Math.random = () => (s = (s * 16807) % 2147483647) / 2147483647;
   try { for (const [k, v] of Object.entries(${JSON.stringify(storage)})) localStorage.setItem(k, v) } catch {}

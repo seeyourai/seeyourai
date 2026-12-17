@@ -1,4 +1,6 @@
-// Home (`/`): your bots, as a list of conversations, like a chat app. Each row is a bot (its
+// Home (`/`): three views, remembered on the device (home-board.ts). Feed, the first: what every agent learned and
+// which cards it started and finished, day by day (components/HomeFeed.tsx), with "Working on now" folded below it.
+// Agents: your bots, as a list of conversations, like a chat app. Each row is a bot (its
 // picture with its status mark, its name, ONE line: the card it is on, else its last message, and when)
 // and opens Talk with that bot; Talk's ⓘ menu leads on to the bot's page and its tabs. Bots are grouped
 // by the computer they run on, and inside a computer a bot that needs you comes first, then one that is
@@ -13,7 +15,7 @@
 
 import { FleetRequestCards } from '../components/FleetRequests.tsx'
 import { PlusIcon } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
 import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer } from '../api.ts'
@@ -33,8 +35,10 @@ import { HomePushOffer } from '../components/PushRow.tsx'
 import { Disclosure } from '../components/Disclosure.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { FleetBoard } from '../components/HomeBoard.tsx'
+import { HomeFeed } from '../components/HomeFeed.tsx'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs.tsx'
-import { readHomeView, writeHomeView, type HomeViewMode } from '../home-board.ts'
+import { homeViewFor, storedHomeView, writeHomeView, type HomeViewMode } from '../home-board.ts'
+import { feedHasRecent, feedIsEmpty } from '../home-feed.ts'
 import { PeerUpdate, SelfUpdate, useSelfUpdate, WorkerUpdate } from '../components/HomeUpdate.tsx'
 import { newestKnown } from '../update-home.ts'
 import { BotPicture } from '../components/BotPicture.tsx'
@@ -223,8 +227,19 @@ export function HomeView() {
   // Enrolled workers of this computer (the owner may update them from here); a poll that fails is no workers.
   const workers = usePoll(api.workers, 30_000)
   const { access, setAccess } = useAccess()
-  // Which of the two Home draws: remembered on this device.
-  const [view, setView] = useState<HomeViewMode>(() => readHomeView(deviceKV))
+  // Which view Home draws: the owner's choice, remembered on this device. With none, the first read of the feed decides
+  // once (Feed when it has something recent, else Agents), so a new install opens on its agents and the page never jumps later.
+  const [chosen, setChosen] = useState<HomeViewMode | null>(() => storedHomeView(deviceKV))
+  const feed = usePoll(() => api.homeFeed(), 20_000)
+  const [auto, setAuto] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (auto !== null) return
+    if (feed.data) setAuto(feedHasRecent(feed.data, Date.now()))
+    else if (feed.error) setAuto(false)
+  }, [auto, feed.data, feed.error])
+  const view = homeViewFor(chosen, auto)
+  // An empty (or unreadable) Feed keeps the agents in sight below it.
+  const feedBare = !feed.data ? !!feed.error : feedIsEmpty(feed.data)
 
   // The first read of the list: loading, or (it failed, or the dashboard never answered) can't reach, with Retry.
   const [retryAt, setRetryAt] = useState<number | null>(null)
@@ -273,20 +288,27 @@ export function HomeView() {
       <StaleBots bots={list.data.bots} onDone={list.reload} />
       <FleetRequestCards />
       <NeedsYou items={items} />
-      <Tabs value={view} onValueChange={v => { setView(v as HomeViewMode); writeHomeView(deviceKV, v as HomeViewMode) }} className="mb-3">
+      <Tabs value={view} onValueChange={v => { setChosen(v as HomeViewMode); writeHomeView(deviceKV, v as HomeViewMode) }} className="mb-3">
         <TabsList aria-label="Show Home as" className="h-10 max-desk:h-11 pointer-coarse:h-11">
-          <TabsTrigger value="list" className="px-4">List</TabsTrigger>
+          <TabsTrigger value="feed" className="px-4">Feed</TabsTrigger>
+          <TabsTrigger value="list" className="px-4">Agents</TabsTrigger>
           <TabsTrigger value="board" className="px-4">Board</TabsTrigger>
         </TabsList>
       </Tabs>
       {/* The board holds what Waiting on you and Working on now say, so only one of them is drawn. */}
-      {view === 'board' ? <FleetBoard peers={peers.data?.peers} /> : (
+      {view === 'board' ? <FleetBoard peers={peers.data?.peers} /> : view === 'feed' ? (
+        <>
+          <WaitingOnYou peers={peers.data?.peers} />
+          <HomeFeed data={feed} />
+          <FleetWork peers={peers.data?.peers} folded />
+        </>
+      ) : (
         <>
           <WaitingOnYou peers={peers.data?.peers} />
           <FleetWork peers={peers.data?.peers} />
         </>
       )}
-      {groups.map(g => (
+      {(view !== 'feed' || feedBare) && groups.map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
           <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
           {g.self ? <SelfUpdate u={selfUpdate} /> : workerOf.has(g.host) ? <WorkerUpdate worker={workerOf.get(g.host)!} newest={newest} isOwner={workers.data?.isOwner === true} onChanged={workers.reload} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} />}
@@ -301,7 +323,7 @@ export function HomeView() {
       <HomeNotifyRow />
       <HomePushOffer />
       <HomeAppNotice />
-      <p className="hint">Tap an agent to chat with it. An agent that needs you is at the top, then those working. Its status dot: green online, red needs you, amber starting, grey stopped or offline; a pulsing ring and “Working” while it is on a task.</p>
+      {(view !== 'feed' || feedBare) && <p className="hint">Tap an agent to chat with it. An agent that needs you is at the top, then those working. Its status dot: green online, red needs you, amber starting, grey stopped or offline; a pulsing ring and “Working” while it is on a task.</p>}
     </div>
   )
 }

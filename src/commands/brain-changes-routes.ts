@@ -14,6 +14,8 @@
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
 //   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
 //   GET  /api/brain-changes/review?bot=<agent>           everything waiting on the owner (queued + held) with why and from, and what was learned (lib/jobs/learning-review.ts)
+//   GET  /api/brain-changes/feed[?days=7]                Home's feed: every agent's learning and started / finished cards, day by day (lib/jobs/home-feed.ts).
+//                                                         The owner (or this computer) reads every agent; a member, only the agents they may reach.
 //   (list with ?state=quarantined; drop is the agent's or the owner's, like decline)
 //
 // Who may: the owner's signed-in session, or the agent itself at this computer (`bot`, self-declared like `job answer`: it
@@ -26,7 +28,8 @@
 // or type into the agent's own pane with `tmux send-keys`, and then it is the agent as far as this route can tell.
 // `force` (accept a stale change) is the owner's session only.
 
-import { botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { botRefs, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { readHomeFeed } from '../lib/jobs/home-feed.ts'
 import { partOf, queueNotice, whoOf } from '../lib/jobs/brain-notice.ts'
 import { dropChange, promoteChange } from '../lib/jobs/quarantine.ts'
 import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth } from '../lib/jobs/teach.ts'
@@ -88,6 +91,23 @@ export const GENERALIZE_OWNER_ONLY = 'only the owner, signed in, can ask for a l
 /** Why flag and undo of the agent's own direct edits are refused to anyone but the owner's signed-in dashboard session. */
 export const OWN_EDIT_OWNER_ONLY = 'only the owner, signed in, can flag or undo what the agent wrote into its own brain, and only from the dashboard (Memory & learning, Changed by the agent)'
 
+/** Why the feed is refused: it is the owner's (or this computer's), or a member's own agents. */
+export const FEED_REFUSED = 'only the owner signed in, this computer, or a person for their own agents can read the feed'
+
+/** Home's feed. Who sees which agents is decided here, from the gate's facts, never from the request. */
+async function homeFeedRoute(url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
+  const owner = ownerSessionRefusal(ctx) === null
+  const member = ctx.person
+  if (!owner && !member && !fromThisComputer(ctx)) return no(FEED_REFUSED, 403)
+  const home = homeOf(o)
+  const refs = await botRefs(knownBots({ botsDir: o.botsDir, seeyouraiHome: home }))
+  // A member sees only the agents the owner chose for them (ctx.person.agents, from the gate), whoever else asks.
+  const agents = member ? refs.filter(r => member.agents.includes(r.name)) : refs
+  const days = Number(url.searchParams.get('days'))
+  const feed = await readHomeFeed({ home, agents, now: (o.now ?? Date.now)(), ...(Number.isFinite(days) && days > 0 ? { days } : {}), canReadHeld: owner && !member })
+  return Response.json(feed, nostore)
+}
+
 export const NO_MAINTAINER = 'no Host on this computer: set one up (docs/HOST.md)'
 
 export const isBrainChangePath = (p: string): boolean => p === '/api/brain-changes' || p.startsWith('/api/brain-changes/')
@@ -103,6 +123,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   const post = req.method === 'POST'
   if (id === 'learn' && !verb) { if (!post) return no('POST only', 405) } else if (id === 'growth' && !verb) { if (req.method !== 'GET') return no('GET only', 405) } else
   if (verb ? !post : req.method !== 'GET') return no(verb ? 'POST only' : 'GET only', 405)
+  if (id === 'feed' && !verb) return homeFeedRoute(url, ctx, o)
   const b = post ? ((await req.json().catch(() => null)) as Record<string, unknown> | null) ?? {} : {}
   const named = String(post ? (b.bot ?? '') : (url.searchParams.get('bot') ?? ''))
   if (!AGENT.test(named)) return no('which agent? send bot', 400)
