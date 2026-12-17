@@ -62,6 +62,8 @@ import { findUnsavedWork, unsavedWorkWords } from '../lib/jobs/unsaved-work.ts'
 import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
 import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTaskLine, type OutputLeftOut } from '../lib/jobs/job-outputs.ts'
 import { trackJob, JOB_TAG_ENV } from '../lib/jobs/job-sweep.ts'
+import { killHelperReady, killSandboxedWriters } from '../lib/jobs/sandbox-survivors.ts'
+import { dropJobMark, huntLeftoverMarks, huntMark, makeJobMark, marksRoot, type JobMark } from '../lib/jobs/job-mark.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { withMachineLock } from '../lib/system/machine-lock.ts'
 import { hasSession } from '../lib/system/tmux.ts'
@@ -586,6 +588,10 @@ export interface RunDeps {
   /** Tests: look up a program on PATH, and the platform it is on (the Linux sandbox tools check). */
   which?: (name: string, o?: { PATH?: string }) => string | null
   platform?: NodeJS.Platform
+  /** Tests: whether the helper that finds and kills what a job left in its sandbox can be built here (default: the real build). */
+  killHelperReady?: () => Promise<boolean>
+  /** Tests: the Grok job-end kill of what still writes the job's folder (default: killSandboxedWriters). */
+  killWriters?: typeof killSandboxedWriters
   /** Tests: which bwrap Claude Code gets on Linux (default: the real check, docs/WORKERS.md#linux-ubuntus-user-namespace-restriction). */
   jobSandbox?: () => Promise<JobSandboxChoice>
   browserPreflight?: typeof browserPreflight
@@ -1161,6 +1167,8 @@ async function removePackageDir(d: RunDeps, id: string, log: (l: string) => void
  */
 export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Promise<void> {
   const root = d.jobsRoot ?? workerJobsRoot(d.home)
+  // First what a job left RUNNING: every mark still here is a job that did not finish cleaning up (job-mark.ts).
+  await huntLeftoverMarks(marksRoot(root), log, { before: (d.now ?? Date.now)(), ...(d.platform ? { platform: d.platform } : {}) }).catch(e => log(`could not look for processes earlier jobs left: ${e instanceof Error ? e.message : String(e)}`))
   for (const id of await pruneKept(d.home, d.botDirs, { rootDir: root }).catch(() => [] as string[])) log(`removed a kept checkout that was past its time: ${id}`)
   for (const [base, isPkg] of [[root, false], [join(root, '.package'), true]] as const) {
     for (const name of await readdir(base).catch(() => [] as string[])) {
@@ -1392,6 +1400,26 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     return 'ok'
   }
 
+  // The job's mark (job-mark.ts): every sandbox of the job carries it, so a process that hid is still found at the end. macOS
+  // only (elsewhere the sandbox has its own pid namespace). No mark, no job: never a run whose processes could not be found.
+  let mark: JobMark | null = null
+  if ((d.platform ?? platform()) === 'darwin') {
+    try { mark = await makeJobMark(marksRoot(d.jobsRoot ?? workerJobsRoot(d.home)), job.id) } catch (e) {
+      await failEarly(`the worker could not mark the job's sandbox: ${e instanceof Error ? e.message : String(e)}`)
+      await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot).catch(() => {})
+      return 'ok'
+    }
+    // The helper that finds and kills what hid is built before the agent starts: a job whose leftovers could not be killed
+    // must never report a clean finish (never fail open).
+    if (!(await (d.killHelperReady ?? killHelperReady)().catch(() => false))) {
+      await failEarly(`the worker could not build the helper that makes sure no process of the job outlives it, so the job was not started`)
+      await dropJobMark(mark, log, job.id, { platform: 'linux' }).catch(() => {})
+      await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot).catch(() => {})
+      mark = null
+      return 'ok'
+    }
+  }
+
   let cloneDir: string | null = null
   /** When a setup step began (wall clock): the agent's own sweep counts the job's processes from there. */
   let setupStartedAt: number | undefined
@@ -1459,7 +1487,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         const setupDeny = [...new Set([...jobDeny, ...holders, ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
         let shown = 0
         const out = await runSetupStep({
-          jobId: job.id, jobDir: dir, run: plan.run, hosts: plan.hosts, ...(plan.open ? { open: true } : {}), timeoutSec: plan.timeoutSec, readDeny: setupDeny,
+          jobId: job.id, jobDir: dir, run: plan.run, hosts: plan.hosts, ...(plan.open ? { open: true } : {}), timeoutSec: plan.timeoutSec, readDeny: setupDeny, ...(mark ? { mark } : {}),
           path: d.env.PATH ?? '/usr/bin:/bin', signal: setup.signal, now, log,
           // Its process group is recorded as a job's, as the agent's is (local jobs: the daemon refuses a call from inside a job).
           onStarted: pid => d.onState?.({ job: job.id, state: 'setup-started', pid }),
@@ -1548,7 +1576,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     scanDeny = privateDirs
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
     if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
-    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined })
+    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined, ...(mark ? { mark } : {}) })
     // The job's own temp folder lives in the checkout. The probe uses the job sandbox settings,
     // before adding the SDK's API-key helper.
     const tmpDir = await makeJobTmpDir(dir)
@@ -1667,6 +1695,16 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { /* none left */ }
         const left = await sweeper?.sweep().catch(() => 0) ?? 0
         if (left) log(`job ${job.id}: ${left} process${left === 1 ? '' : 'es'} had left the job's process group and ${left === 1 ? 'was' : 'were'} killed`)
+        // And whatever still runs in the job's sandbox however it hid (a new session, another folder, no tag): found by its mark.
+        // Hunted again, and the mark removed, when the job is cleaned up (dropJobMark below).
+        const marked = mark ? await huntMark(mark, d.platform ? { platform: d.platform } : {}).catch(() => null) : 0
+        if (marked) log(`job ${job.id}: ${marked} process${marked === 1 ? '' : 'es'} still in its sandbox ${marked === 1 ? 'was' : 'were'} killed`)
+        // Grok's profile cannot carry the mark: its sandbox is found by what it may write (the job's folder) instead.
+        if (harness === 'grok' && mark && (d.platform ?? platform()) === 'darwin') {
+          const gone = await (d.killWriters ?? killSandboxedWriters)(await real(dir), mark.since).catch(() => null)
+          if (gone === null) log(`job ${job.id}: could not make sure none of the Grok processes of the job is still running`)
+          else if (gone) log(`job ${job.id}: ${gone} Grok process${gone === 1 ? '' : 'es'} still writing the job's folder ${gone === 1 ? 'was' : 'were'} killed`)
+        }
         await closed
         return code
       })
@@ -1966,6 +2004,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }
   } finally {
+    // Nothing of the job may outlive it (before its folder goes): its mark is hunted once more and removed (kept when that did not settle).
+    if (mark) await dropJobMark(mark, log, job.id, d.platform ? { platform: d.platform } : {})
     await openProxy?.close().catch(() => {})
     await rm(settingsFile, { force: true }).catch(() => {})
     if (sdk) await rm(keyFile, { force: true }).catch(() => {})

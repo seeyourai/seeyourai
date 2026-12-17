@@ -582,6 +582,19 @@ A repo job's setup step (above, "Setup before the agent") has network to its lis
 install scripts as the worker user. Its known limits are listed there: it runs as the worker user, files it opened for
 writing before it ended, and setup on Mac workers only.
 
+When a job ends, nothing it started keeps running: the worker kills its process group, then anything that left the group
+(a new session, a double fork, another working folder, a cleared environment). On macOS each job's sandbox carries a
+mark that a process cannot drop: an empty folder with a random name in `<jobs folder>/.marks/`, which every job's
+sandbox closes and only this job's sandbox opens again (Claude Code's `filesystem.denyRead` and `allowRead`, and the
+setup step's profile). The worker asks the system which processes run in a sandbox with this job's mark and kills
+them: only processes of the worker user that started after the job, never one with another job's mark or none. A
+mark it could not finish with stays, and is hunted again when the worker starts and while it is idle. The worker
+builds the small helper that does this before the agent starts: if it cannot be built, the job fails early with a clear
+error rather than finishing without a way to kill what it left. Grok jobs do not carry the mark (their profile cannot
+open one name inside a closed folder): at the end, on macOS, the worker kills every process of the worker user, started
+after the job, whose sandbox may write the job's folder. Codex and Antigravity jobs run with no sandbox at all, so none
+of this applies to them.
+
 When a job ends, its folder is deleted, and only that exact folder. The worker refuses to delete
 a symlink, anything outside `<home>/jobs`, or anything that is or holds an agent's folder.
 

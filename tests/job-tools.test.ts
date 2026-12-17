@@ -737,7 +737,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"should nev
     await chmod(claude, 0o755)
     const runner = createLocalJobRunner({ machine: async () => null,
       home: t.home, jobs: t.jobs, waitS: 0, pause: nap, log: () => {}, botDirs: async () => [t.botDir],
-      deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'], ...extraDeps },
+      deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'], killHelperReady: async () => true, ...extraDeps },
     })
     const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt: 'work', askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId } })
     if (!made.ok) throw new Error(made.error)

@@ -311,7 +311,7 @@ const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
  * allow rule names it (the job's folder and package), and in `dontAsk` mode everything else is refused. So Glob and Grep are
  * never allowed bare: a bare allow let Grep read a later job's checkout.
  */
-export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string }): Record<string, unknown> {
+export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRoots?: string[]; /** Patterns (claudeSharedTmp's globs) closed like privateDirs. */ denyGlobs?: string[]; packageDir?: string; withTools?: boolean; allowHosts?: readonly string[]; /** A computer the owner marked trusted: the worker's any-host proxy on this loopback port carries the network (allowHosts is then not needed). */ openProxyPort?: number; /** The agent's skills are loaded as a plugin: the Skill tool may use them, and only them. */ skills?: boolean; /** `job run --web`: WebSearch is allowed (WEB_TOOLS). */ web?: boolean; trustedComputer?: boolean; /** The discovered browser, supplied only for a job with needs: browser. */ browser?: JobBrowser; platform?: string; /** The job's mark (job-mark.ts): the marks folder closed to the job's commands and this one name in it opened again, so a process that hid can still be found by its sandbox. */ mark?: { root: string; path: string } }): Record<string, unknown> {
   const browser = o.trustedComputer === true ? o.browser : undefined
   const browserRead = browser ? [browser.readPath, ...(browser.mediaChrome ? [browser.mediaChrome] : [])] : []
   // On macOS this flag also permits non-loopback listeners and connections to host-local services.
@@ -350,9 +350,9 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
       filesystem: {
         allowWrite: [o.jobDir],
         denyWrite: [...(o.packageDir ? [o.packageDir] : []), ...gitDeny, ...globs],
-        denyRead: [...new Set([...o.privateDirs, ...closed, ...globs])],
-        ...(closed.length || browserRead.length ? { allowRead: [...new Set([
-          ...(closed.length ? [o.jobDir, ...(o.packageDir ? [o.packageDir] : [])] : []), ...browserRead,
+        denyRead: [...new Set([...o.privateDirs, ...closed, ...globs, ...(o.mark ? [o.mark.root] : [])])],
+        ...(closed.length || browserRead.length || o.mark ? { allowRead: [...new Set([
+          ...(closed.length ? [o.jobDir, ...(o.packageDir ? [o.packageDir] : [])] : []), ...browserRead, ...(o.mark ? [o.mark.path] : []),
         ])] } : {}),
       },
     },

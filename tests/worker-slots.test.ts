@@ -326,7 +326,7 @@ describe('a two-slot worker', () => {
       const ac = new AbortController()
       const done = runWorker({
         home, tailnet: net, claudeBin, userHome: scratch, botDirs: [], fetch: fetchWithFinish as never,
-        env: { PATH: process.env.PATH, HOME: scratch }, pause: tick, log: () => {}, maxJobs: 2, waitS: 0, signal: ac.signal, platform: 'darwin',
+        env: { PATH: process.env.PATH, HOME: scratch }, pause: tick, log: () => {}, maxJobs: 2, waitS: 0, signal: ac.signal, platform: 'darwin', killHelperReady: async () => true,
       })
       const started = (n: string) => existsSync(join(scratch, `started-${n}`))
       const until = async (cond: () => boolean) => { for (let i = 0; i < 400 && !cond(); i++) await new Promise(r => setTimeout(r, 25)) }
@@ -383,7 +383,7 @@ describe('one job failing unexpectedly', () => {
     const lines: string[] = []
     const outcome = await runWorker({
       home, tailnet: net, claudeBin: claude, userHome: scratch, botDirs: [], fetch: f as never,
-      env: { PATH: process.env.PATH, HOME: scratch }, pause: tick, log: l => lines.push(l), maxJobs: 2, waitS: 0, platform: 'darwin',
+      env: { PATH: process.env.PATH, HOME: scratch }, pause: tick, log: l => lines.push(l), maxJobs: 2, waitS: 0, platform: 'darwin', killHelperReady: async () => true,
       // The first job's bookkeeping blows up the moment it starts.
       onState: s => { if (s.job === 'j-alphajob' && s.state === 'started') throw new Error('boom') },
     })

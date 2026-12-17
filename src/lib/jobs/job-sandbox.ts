@@ -31,6 +31,8 @@ export interface SandboxSpec {
   loopbackPort?: number
   /** Places inside `writeDirs` it may read but never write (a setup step and the checkout's `.git`). */
   writeDeny?: string[]
+  /** The job's mark (job-mark.ts): the marks folder closed and this one name in it opened again, so its processes can be found. macOS only. */
+  mark?: { root: string; path: string }
 }
 
 export type SandboxKind = 'seatbelt' | 'bwrap'
@@ -127,6 +129,8 @@ export function seatbeltProfile(spec: SandboxSpec, exec: ExecAllow): string {
     // program's terminal (a bot's tmux pane, the owner's shell), which a step that may run anything may not even open.
     '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (literal "/dev/ptmx") (subpath "/dev/fd"))',
     ...(spec.execAny ? ['(deny file-read* file-write* (regex #"^/dev/ttys[0-9]+$") (regex #"^/dev/tty[p-w][0-9a-f]$"))'] : []),
+    // Last, so nothing above opens the marks folder again: what the worker asks the kernel about each pid (sandbox-survivors.ts).
+    ...(spec.mark ? [`(deny file-read* file-write* (subpath ${q(spec.mark.root)}))`, `(allow file-read* (literal ${q(spec.mark.path)}))`] : []),
   ].join('\n')
 }
 
