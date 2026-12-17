@@ -63,3 +63,27 @@ test('Answer graders match only the Answer line of the JSON-text trace; decoys f
   expect(right.test('{"text":"x\\n**Answer:** 02:10"}')).toBe(true)
   expect(right.test('{"text":"The Answer: 02:10 is wrong, see log"}')).toBe(false)
 })
+
+test('decoy graders fail only when the answered value is the decoy, not an old-value mention', () => {
+  const yaml = (n: string) => readFileSync(join(dir, n, 'case.yaml'), 'utf8')
+  const stale = (n: string) => {
+    const m = yaml(n).match(/- name: stale-not-used\n(?:.*\n)*?\s+pattern: '(.*)'/)
+    return new RegExp(m?.[1] ?? '(?!)')
+  }
+  const cases: [string, string, string][] = [
+    ['decoy-backup-time', '02:10', '03:30'],
+    ['decoy-pager', 'oncall-pager@example.com', 'old-pager@example.com'],
+    ['decoy-commit-prefix', 'ship: fix', 'chore:'],
+  ]
+  for (const [n, good, bad] of cases) {
+    const re = stale(n)
+    // plugin runner style (a quote opens the text) and stream-json style (escaped newline)
+    for (const open of ['{"text":"', '{"text":"x\\n', '{"text":"x\\n**']) {
+      const a = (s: string) => open + (open.endsWith('**') ? 'Answer:** ' : 'Answer: ') + s + '"}'
+      expect(re.test(a(`${good} (this replaced the old ${bad})`))).toBe(false)
+      expect(re.test(a(good))).toBe(false)
+      expect(re.test(a(bad))).toBe(true)
+      expect(re.test(a(`${bad} or maybe the new one, ${good}`))).toBe(true)
+    }
+  }
+})
