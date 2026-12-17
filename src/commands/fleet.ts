@@ -105,7 +105,7 @@ export interface BotBrief {
   provider?: { name: string; error?: string }
   /** Runs another agent tool than Claude Code (BOT_HARNESS, lib/harness/harness.ts). Absent = Claude Code,
    *  and an older host never sends it. Its model and busy state come from that tool's hooks, not a transcript. */
-  harness?: 'antigravity' | 'grok' | 'codex' | 'claude-agent-sdk'
+  harness?: 'antigravity' | 'grok' | 'codex' | 'pi' | 'claude-agent-sdk'
   /** How messages reach it: pushed over channels or typed in, and why (lib/channels/delivery.ts).
    *  `error`: they are being lost, or the launch command is wrong. */
   delivery?: DeliveryStatus
@@ -310,7 +310,7 @@ async function readBrief(
       model: providerModel || (tool === 'claude-agent-sdk' ? raw[SDK_MODEL_KEY] : tool === 'grok' ? grokModelOf(botCmd) : tool === 'codex' ? codexModelOf(botCmd) : modelOf(botCmd)) || 'system-default',
       effort: effortOf(botCmd) ?? 'session-default',
       ...(agy ? agy.model : provider ? {} : cachedModel(s, projects, botCmd, raw)),
-      ...(agy && (tool === 'antigravity' || tool === 'grok' || tool === 'codex' || tool === 'claude-agent-sdk') ? { harness: tool } : {}),
+      ...(agy && (tool === 'antigravity' || tool === 'grok' || tool === 'codex' || tool === 'claude-agent-sdk') ? { harness: tool } : tool === 'pi' ? { harness: tool } : {}),
       channels: typedWeb && !channels.includes('web') ? [...channels, 'web'] : channels,
       ...(typedWeb ? { typedWeb: true } : {}),
       webServer,

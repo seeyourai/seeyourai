@@ -4,7 +4,8 @@
 // runs xAI's Grok Build (`grok`, docs/AGENT-TOOLS.md#grok-build), and BOT_HARNESS=codex runs OpenAI's Codex CLI
 // (`codex`, docs/AGENT-TOOLS.md#codex), all experimental. BOT_HARNESS=claude-agent-sdk runs the Claude Agent
 // SDK with an Anthropic API key (lib/harness/sdk.ts, docs/design/agent-sdk-harness.md), also
-// experimental: its runner is fixed and BOT_CMD is never evaluated for it.
+// experimental: its runner is fixed and BOT_CMD is never evaluated for it. BOT_HARNESS=pi runs the
+// open-source Pi coding agent (`pi`, docs/AGENT-TOOLS.md#pi), also experimental.
 //
 // One answer per question, so a caller never tests the tool by name for these: its name for
 // people and what to launch when BOT_CMD is empty. The rest of what differs (launch, delivery,
@@ -15,7 +16,7 @@ import type { EnvRecord } from '../bot/env-file.ts'
 
 export const HARNESS_KEY = 'BOT_HARNESS'
 
-export const HARNESS_KINDS = ['claude-code', 'antigravity', 'grok', 'codex', 'claude-agent-sdk'] as const
+export const HARNESS_KINDS = ['claude-code', 'antigravity', 'grok', 'codex', 'pi', 'claude-agent-sdk'] as const
 export type HarnessKind = (typeof HARNESS_KINDS)[number]
 
 export interface Harness {
@@ -54,6 +55,17 @@ export const CODEX: Harness = {
 }
 
 /**
+ * Pi, the minimal open-source coding agent (@earendil-works/pi-coding-agent). It has no permission prompts, so
+ * the flag only keeps it from waiting on a project-trust question at startup. The model is not named here: a
+ * local one is declared with BOT_PROVIDER_MODEL (lib/harness/pi.ts), else Pi uses its own default.
+ */
+export const PI: Harness = {
+  kind: 'pi',
+  label: 'Pi',
+  defaultCmd: 'pi --no-approve',
+}
+
+/**
  * The Claude Agent SDK with the agent's own API key. Its runner is `seeyourai internal sdk-runner`,
  * started by the watchdog; defaultCmd only names it, BOT_CMD stays the Claude Code profile.
  */
@@ -79,6 +91,8 @@ const NAMES: Record<string, Harness> = {
   'grok-build': GROK,
   codex: CODEX,
   'openai-codex': CODEX,
+  pi: PI,
+  'pi-coding-agent': PI,
   'claude-agent-sdk': CLAUDE_AGENT_SDK,
   'agent-sdk': CLAUDE_AGENT_SDK,
 }

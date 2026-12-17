@@ -44,6 +44,7 @@ const RUNS_ON_HINT: Record<Exclude<RunsOnId, 'claude-agent-sdk'>, string> = {
   grok: 'grok',
   codex: 'codex',
   ollama: 'a local model',
+  pi: 'set by hand',
 }
 
 /** What was settled before the form (setup); the form then asks only for the rest. */
@@ -195,7 +196,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
             {availableHarnesses.map(h => (
               <Pick key={h.id} name="nb-on" hint={h.id === 'claude-agent-sdk' ? AGENT_SDK_HINT : undefined} checked={runsOn === h.id} onChange={() => set({
                 provider: h.id === 'ollama' ? 'ollama' : 'claude',
-                harness: h.id === 'claude-code' || h.id === 'ollama' || h.id === 'claude-agent-sdk' ? undefined : h.id,
+                harness: h.id === 'claude-code' || h.id === 'ollama' || h.id === 'claude-agent-sdk' || h.id === 'pi' ? undefined : h.id,
                 consent: false,
                 ...(h.id !== runsOn && (h.id === 'codex' || codex) ? { model: '', effort: '' } : {}),
               })}>

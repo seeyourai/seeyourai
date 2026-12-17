@@ -7,7 +7,7 @@ redirect_from:
 
 # Other agent tools: Codex, Grok Build and Antigravity (experimental)
 
-One agent can run OpenAI's [Codex CLI](https://github.com/openai/codex) (`codex`), xAI's [Grok Build](https://x.ai/cli) (`grok`) or Google's [Antigravity CLI](https://antigravity.google) (`agy`) in its session instead of Claude Code. It is one line in that agent's `.env` (`BOT_HARNESS=codex`, `grok` or `antigravity`); every other agent is unaffected. All three are **experimental**: web chat and mail reach them and they can answer, but much of what the dashboard shows for a Claude Code agent is not there (see each tool's "what works"). Try one on a test agent first.
+One agent can run OpenAI's [Codex CLI](https://github.com/openai/codex) (`codex`), xAI's [Grok Build](https://x.ai/cli) (`grok`) or Google's [Antigravity CLI](https://antigravity.google) (`agy`) in its session instead of Claude Code. It is one line in that agent's `.env` (`BOT_HARNESS=codex`, `grok` or `antigravity`); every other agent is unaffected. All three are **experimental**: web chat and mail reach them and they can answer, but much of what the dashboard shows for a Claude Code agent is not there (see each tool's "what works"). Try one on a test agent first. [Pi](#pi), a minimal open-source agent that suits small local models, is a fourth, set up differently (below).
 
 What is the same for all three: they get no pushed channel messages. Mail, web chat and Telegram reach them through the agent inbox and the tool's own hooks ([How a message reaches it](#how-a-message-reaches-it)). Claude Code's auto mode does not apply, and Settings → Permissions leaves their `BOT_CMD` as it is. `BOT_PROVIDER` (a local model for Claude Code, [OLLAMA.md](OLLAMA.md)) cannot be combined with any of them. seeyourai never signs in, accepts terms or trusts a folder for you.
 
@@ -214,6 +214,29 @@ Its own conversation is in agy's folder, `~/.gemini/antigravity-cli/brain/<conve
 ### Antigravity: local models
 
 agy can talk to any server that speaks the Gemini API, without a Google sign-in: in agy's `settings.json` set `"modelProvider": "gemini"`, and start it with `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL`. Ollama does not speak the Gemini API, so a translator would have to sit in between; seeyourai does not ship one. agy's prompt is about 10,000 tokens before your first word, so a local model needs a large context. On such a server, the model name agy reports is still its own (`gemini-...`), not the local model's.
+
+## Pi
+
+[Pi](https://github.com/earendil-works/pi) (`pi`) is a minimal open-source coding agent: a very short system prompt, four tools (read, bash, edit, write) and no permission prompts, which suits small models served by Ollama. It is the lightest way to run an agent on a local model. **Experimental, and less wired in than the three above:** written from Pi's documentation, not yet run end to end.
+
+Install it on the computer that runs the agent: `npm install -g --ignore-scripts @earendil-works/pi-coding-agent` (Node.js 22.19 or newer; Pi's own installer is `curl -fsSL https://pi.dev/install.sh | sh`). If `pi` is not on the agent's PATH the agent is not started and the log gives this command.
+
+```sh
+BOT_HARNESS=pi                      # default BOT_CMD: pi --no-approve
+BOT_PROVIDER_MODEL=qwen2.5-coder:7b # an Ollama model; leave out to use Pi's own default
+BOT_PROVIDER_URL=http://127.0.0.1:11434   # optional, this is the default
+BOT_PROVIDER_CONTEXT=32768                # optional: the model's context window, in tokens
+```
+
+Restart the agent (`seeyourai agent restart <name>`). `BOT_PROVIDER` itself is for Claude Code and cannot be set on a Pi agent; the three keys above are the only ones read, with the same meaning as in [OLLAMA.md](OLLAMA.md).
+
+**What seeyourai sets up.**
+
+- A private config folder for the agent, `.watchdog/pi-agent/` (`PI_CODING_AGENT_DIR`), so your own `~/.pi` is never read or changed. With a model declared it gets a `models.json` that points Pi at Ollama's OpenAI-compatible endpoint (`<url>/v1`, dummy key `ollama`), and Pi starts with `--provider ollama --model <id>` (a `--model` already in `BOT_CMD` wins).
+- `AGENTS.override.md` in the agent's folder, rewritten at each launch: its `CLAUDE.md` with the `@` imports filled in (Pi does not follow them) plus the managed rules. Pi reads it instead of `CLAUDE.md` in the same folder. It is git-ignored; edit `CLAUDE.md`.
+- `PI_OFFLINE=1` and `PI_SKIP_VERSION_CHECK=1`, so a running agent makes no update or catalog calls, and `--no-approve`, so it never waits on a project-trust question. Telegram is removed from its environment.
+
+**What works.** The agent starts in its tmux session with its instructions, and you talk to it in the terminal (`seeyourai agent attach <name>`). **What does not (yet).** No mail, web chat or Telegram reaches it, and the dashboard cannot tell when it is busy or idle. Settings → Runs on cannot switch an agent to Pi, so it is turned on by hand in the `.env`; an agent that is on Pi shows there as "Pi (experimental)", and saving that page does not change its harness. **Pi has no permission prompts and no sandbox of its own:** it does what the model says with your account's rights, so run it on a test agent in a folder you can lose. For that reason **jobs do not run on Pi**: a job request for `pi` is refused with a message and nothing is started.
 
 ## Troubleshooting
 

@@ -28,6 +28,7 @@ import { contextWindowLaunchCmd } from './context-window.ts'
 import { installDefaultsLaunchCmd, readInstallDefaults } from './install-defaults.ts'
 import { loadGlobalConfig } from '../channels/operator.ts'
 import { applyGrokEnv } from '../harness/grok.ts'
+import { applyPiEnv } from '../harness/pi.ts'
 import { applySdkEnv } from '../harness/sdk.ts'
 
 export const NOTIFY_CMD_INTERNAL_TELEGRAM = 'internal:telegram'
@@ -277,6 +278,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   if (harness === 'antigravity') applyAgyEnv(childEnv, stateDir)
   if (harness === 'grok') applyGrokEnv(childEnv, stateDir)
   if (harness === 'codex') applyCodexEnv(childEnv, stateDir)
+  if (harness === 'pi') applyPiEnv(childEnv, stateDir)
   if (harness === 'claude-agent-sdk') applySdkEnv(childEnv, stateDir)
 
   return {

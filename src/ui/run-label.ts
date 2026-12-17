@@ -34,6 +34,7 @@ export function runParts(b: RunInput): RunParts | null {
   // Its effort is part of the id and is left out: "Antigravity · Gemini 4 Hydrogen" already fills a phone's line.
   if (b.harness === 'antigravity') return { provider: 'Antigravity', model: agyModel(raw).model, effort: '' }
   if (b.harness === 'grok') return { provider: 'Grok Build', model: raw ? friendlyModel(raw) : '', effort: '' }
+  if (b.harness === 'pi') return { provider: 'Pi (experimental)', model: raw ? friendlyModel(raw) : '', effort: '' }
   if (b.harness === 'codex') return { provider: 'Codex', model: raw ? friendlyModel(raw) : '', effort: '' }
   if (b.harness === 'claude-agent-sdk') return { provider: 'Agent SDK', model: raw ? friendlyModel(raw) : '', effort: '' }
   if (b.remote && !raw) return null

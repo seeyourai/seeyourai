@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { parseEnvFile, setLiveEnvLine, type EnvRecord } from '../lib/bot/env-file.ts'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { withFlagValue } from '../lib/bot/bot-cmd.ts'
-import { ANTIGRAVITY, CLAUDE_CODE, CODEX, GROK, HARNESS_KEY, harnessOf } from '../lib/harness/harness.ts'
+import { ANTIGRAVITY, CLAUDE_CODE, CODEX, GROK, HARNESS_KEY, PI, harnessOf } from '../lib/harness/harness.ts'
 import { codexEffortOf, isCodexEffort, withCodexEffort, withCodexModel } from '../lib/harness/codex-models.ts'
 import { withGrokModel } from '../lib/harness/grok-models.ts'
 import { isModelId, withModelFlag } from '../lib/harness/model-choices.ts'
@@ -30,10 +30,10 @@ import { listModels, ProviderSaveError, readProviderState, saveProvider, type Pr
 export const RUNS_ON = ['claude-code', 'antigravity', 'grok', 'codex', 'ollama'] as const
 export type RunsOn = (typeof RUNS_ON)[number]
 /** The choices in an existing agent's Runs on list: the above and the Agent SDK (an agent is not made on it: it needs a key first). */
-export const PICKS = ['claude-code', 'claude-agent-sdk', 'antigravity', 'grok', 'codex', 'ollama'] as const
+export const PICKS = ['claude-code', 'claude-agent-sdk', 'antigravity', 'grok', 'codex', 'ollama', 'pi'] as const
 export type Picked = (typeof PICKS)[number]
 
-const LABEL: Record<Picked, string> = { 'claude-code': CLAUDE_CODE.label, 'claude-agent-sdk': 'Agent SDK', antigravity: ANTIGRAVITY.label, grok: GROK.label, codex: CODEX.label, ollama: 'Ollama' }
+const LABEL: Record<Picked, string> = { 'claude-code': CLAUDE_CODE.label, 'claude-agent-sdk': 'Agent SDK', antigravity: ANTIGRAVITY.label, grok: GROK.label, codex: CODEX.label, ollama: 'Ollama', pi: `${PI.label} (experimental)` }
 const BINARY: Partial<Record<Picked, string>> = { 'claude-code': 'claude', antigravity: 'agy', grok: 'grok', codex: 'codex' }
 
 /** What a tool does not do for a bot, from docs/AGENT-TOOLS.md and docs/OLLAMA.md ("what works"). */
@@ -47,6 +47,8 @@ const LACKS: Record<Picked, Lack[]> = {
   antigravity: [USAGE, PROMPTS],
   grok: [USAGE, PROMPTS],
   codex: [{ ...USAGE, text: 'Per-agent cost, token use and the signed-out alert are not shown.' }, PROMPTS],
+  // Pi is set by hand (BOT_HARNESS=pi); it is shown, never switched to from here.
+  pi: [TELEGRAM, USAGE, PROMPTS],
   ollama: [
     TELEGRAM,
     { key: 'remote-control', text: 'Remote Control stops working.' },
@@ -101,6 +103,7 @@ export function currentOf(raw: EnvRecord): Exclude<Picked, 'claude-agent-sdk'> {
   const kind = harnessOf(raw).harness.kind
   // The Claude Agent SDK is the other half of the Claude Code pair (same BOT_CMD profile kept);
   // callers that only care about the tool's family use this; the picker uses pickedOf.
+  // Pi is declared by hand (BOT_HARNESS=pi, docs/AGENT-TOOLS.md#pi): the Runs on list shows it as "Pi (experimental)" but never switches to it.
   return kind === 'claude-agent-sdk' ? 'claude-code' : kind
 }
 
@@ -155,7 +158,8 @@ export async function readHarnessState(text: string, probe: HarnessProbe, import
   const current = pickedOf(raw)
   const url = providerUrl(raw)
   const ollamaUp = raw.BOT_PROVIDER?.trim() ? true : url.error ? false : await probe.ollama(url.url)
-  const harnesses: HarnessInfo[] = PICKS.filter(id => id !== 'claude-agent-sdk' || sdkKey !== undefined || current === id).map(id => {
+  const harnesses: HarnessInfo[] = PICKS.filter(id => (id !== 'claude-agent-sdk' || sdkKey !== undefined || current === id) && (id !== 'pi' || current === id)).map(id => {
+    if (id === 'pi') return { id, label: LABEL[id], available: true, lacks: [] } // listed only for an agent already on it; set by hand, so a switch to it is refused
     if (id === 'claude-agent-sdk') {
       const ok = sdkKey === true || current === id
       return { id, label: LABEL[id], available: ok, lacks: LACKS[id], ...(ok ? {} : { reason: 'Save an Anthropic API key for this agent first.' }) }
@@ -252,6 +256,11 @@ export function applyHarnessToEnv(
 
   const set = (key: string, value: string | null) => { text = setLiveEnvLine(text, key, value) }
   let cmd: string | null = rememberPrev && cmdOwner(to) === cmdOwner(from) ? savedCmd : was.BOT_CMD ?? null
+  if (to === 'pi') {
+    // Not a switch target (switchHarness refuses it): applying "pi" to a Pi agent leaves it as it is.
+    if (from !== 'pi') throw new HarnessError('Pi (experimental) is set by hand: BOT_HARNESS=pi')
+    return { text, notes, wasProvider }
+  }
   if (to === 'antigravity' || to === 'grok' || to === 'codex') {
     set(HARNESS_KEY, to)
     for (const k of ['BOT_PROVIDER', ...PROVIDER_KEYS]) set(k, null)
@@ -306,6 +315,7 @@ export async function switchHarness(p: ProviderPaths, c: HarnessChoice, probe: H
   if (isMaintainerEnv(raw)) throw new HarnessError(MAINTAINER_FIXED, 403)
   const from = pickedOf(raw)
   const state = await readHarnessState(before, probe, [], await sdkKeyConfigured(sdkAuthFileOf(p.seeyouraiHome, p.bot, raw)))
+  if (to === 'pi' && from !== 'pi') throw new HarnessError('Pi (experimental) is set by hand: add BOT_HARNESS=pi to the agent\'s .env. Install it with: npm install -g --ignore-scripts @earendil-works/pi-coding-agent', 409)
   const info = state.harnesses.find(h => h.id === to)!
   if (to === 'claude-agent-sdk' && asked) throw new HarnessError('The Agent SDK takes its model in its own setting, not here')
   if (!info.available) throw new HarnessError(info.reason ?? `${LABEL[to]} is not available on this computer`, 409)
@@ -356,7 +366,7 @@ export const realPreflightDeps = (to: Picked, userHome = homedir()): PreflightDe
   repoRoot: dir => { for (let d = dir; ; d = dirname(d)) { if (existsSync(join(d, '.git'))) return d; if (dirname(d) === d) return null } },
 })
 
-export const TOOL_OF: Record<Picked, AiToolId> = { 'claude-code': 'claude-code', 'claude-agent-sdk': 'claude-code', antigravity: 'antigravity', grok: 'grok', codex: 'codex', ollama: 'ollama' }
+export const TOOL_OF: Record<Picked, AiToolId> = { 'claude-code': 'claude-code', 'claude-agent-sdk': 'claude-code', antigravity: 'antigravity', grok: 'grok', codex: 'codex', ollama: 'ollama', pi: 'ollama' }
 
 /** What switching to `to` costs that the agent has today, as the Settings panel always said it. Telegram only counts for an agent that uses it. */
 export function switchGaps(state: HarnessState, to: Picked): Lack[] {
