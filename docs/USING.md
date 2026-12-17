@@ -218,6 +218,25 @@ Three things make an agent move on its own instead of waiting to be told.
 
 Any other value is refused. The file starts with a "Managed by seeyourai" line: delete that line to edit the heartbeat yourself, and seeyourai will never rewrite or remove it. Local-model and locked-down agents get none. The count is of web chat messages.
 
+**The agenda: the agent's calendar.** The agent keeps its own file, `schedules/heartbeat-agenda.md`, one line per entry: `- HH:MM [days] text`, or `- HH:MM-HH:MM [days] text` for a stretch of the day (it may run past midnight). Days are `weekdays`, `weekends`, `daily` or a list like `mon,wed`; times are the computer's local time. For example:
+
+```
+- 07:00 Morning kickoff: look at the board and pick the day's first thing
+- 12:00 weekdays Ship check: anything merged but not released?
+- 22:00-06:00 Night: deep work only, no messages
+```
+
+The file is the agent's: seeyourai reads it and never rewrites it, and a line it cannot read is ignored (`heartbeat show` says which). A beat fires at every time on the agenda as well as at the setting's cadence (a time that does not fit the cadence's minute or days gets a small schedule of its own, `heartbeat-m30.md` and so on, kept up to date at each tick; delete the "Managed by seeyourai" line to stop that). At a beat, the entries for that time, and any range that covers it, are put in front of the usual instructions as a guide: "On your calendar around now, as a guide". It is a recipe, not a checklist: the agent does what matters most right now, skips what does not fit today, and changes its agenda when it stops serving it. The agent edits it with:
+
+| Command | Does |
+|---|---|
+| `seeyourai heartbeat show` | the setting, why, the agenda (numbered) and the next beats (`--bot NAME` to look at another agent) |
+| `seeyourai heartbeat agenda add "07:00" "Morning kickoff"` | add a line; `"22:00-06:00"` for a range, `--days weekdays` (or `weekends`, `mon,tue`) for some days |
+| `seeyourai heartbeat agenda remove 2` | take entry 2 off |
+| `seeyourai heartbeat every 4h` | its own `HEARTBEAT` setting (`off`, `1h`, `2h`, `4h`, `6h`, `auto`); never another agent's |
+
+The agent's Settings page shows the agenda and the next three beats, read-only.
+
 **SOUL.md.** A new agent gets a `SOUL.md` in its folder (who it is, how it works, how it talks, what it cares about), and its instructions import it with `@SOUL.md`. Rewrite it freely. An agent made before this is never given one; if you add a `SOUL.md` to its folder, the import line is added to its instructions at the next start.
 
 **Act, then tell.** A managed rule, `.claude/rules/seeyourai-act-then-tell.md`, tells the agent to do what is decided or clearly wanted and say what it did and how to undo it. It asks first only at one-way doors: spending money, messaging someone new, deleting what cannot come back, publishing anything private, security trade-offs, and product decisions not yet made. Like the other managed rules it is rewritten at each start unless you replace it with your own file of that name.

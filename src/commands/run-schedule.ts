@@ -28,6 +28,7 @@ import { noBoxOver, noteNoBox, schedulesHeldForBox } from '../lib/bot/no-input-b
 import { opsAlert } from './ops-alert.ts'
 import { providerStateDir, sessionConfigDir, typeWithCare } from '../lib/bot/provider.ts'
 import { injectText } from './inject.ts'
+import { agendaPrefix } from './heartbeat.ts'
 import { advanceRuns, followsRuns, queueRun } from './schedule-channel.ts'
 import { parseAtFrontmatter, parseUntilFrontmatter, scheduleBody, tickStamp } from '../lib/bot/schedule-file.ts'
 import { parseAtDate } from '../lib/bot/schedule-when.ts'
@@ -236,7 +237,8 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
   const atDate = parseAtDate(parseAtFrontmatter(text) ?? '')
   const start = atDate ?? due ?? new Date()
   const note = prepared ? undefined : windowNote(parseUntilFrontmatter(text), start)
-  const prompt = prepared?.prompt ?? buildSchedulePrompt(name, body, tickStamp(due), prepared?.id, note)
+  const calendar = prepared?.prompt ? '' : agendaPrefix(ctx, name, text, due ?? new Date())
+  const prompt = prepared?.prompt ?? buildSchedulePrompt(name, `${calendar}${body}`, tickStamp(due), prepared?.id, note)
   // A wrap-up waits apart from the start, or the start's wait file would drop it.
   const waitKey = prepared?.kind === 'window-end' ? `${name}${WINDOW_WAIT}` : name
 

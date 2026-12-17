@@ -20,6 +20,7 @@ import { fleetCommands } from './cli/fleet.ts'
 import { talkCommands } from './cli/talk.ts'
 import { scheduleCommands } from './cli/schedules.ts'
 import { boardCommands } from './cli/board-cli.ts'
+import { heartbeatCommands } from './cli/heartbeat-cli.ts'
 import { skillsCommands } from './cli/skills-cli.ts'
 import { boardsCommands } from './cli/boards-cli.ts'
 import { dashboardCommands } from './cli/dashboard.ts'
@@ -59,6 +60,7 @@ export const COMMANDS: readonly Command[] = [
   ...talkCommands,
   ...scheduleCommands,
   ...boardCommands,
+  ...heartbeatCommands,
   ...skillsCommands,
   ...boardsCommands,
   ...dashboardCommands,
@@ -94,7 +96,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Agents: seeyourai agent <verb>', ['list', 'new', 'add', 'remove', 'start', 'wake', 'sleep', 'stop', 'disable', 'enable', 'service', 'restart', 'run', 'launch', 'attach', 'peek', 'answer', 'interrupt', 'logs', 'status', 'brain-check', 'info', 'config', 'rename', 'rename-id', 'lead', 'provider', 'permissions', 'billing', 'access', 'alias']],
   ['The lead agent: seeyourai fleet <verb>', ['fleet']],
   ['Talking to agents', ['chat', 'message', 'picture']],
-  ['Schedules and journal', ['schedule', 'schedules', 'journal', 'dream']],
+  ['Schedules and journal', ['schedule', 'schedules', 'heartbeat', 'journal', 'dream']],
   ['The board: seeyourai board <verb>', ['board', 'boards']],
   ['Skills library: seeyourai skills <verb>', ['skills']],
   ['Claude Code notes: seeyourai memory-inbox <verb>', ['memory-inbox']],

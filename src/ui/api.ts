@@ -1512,7 +1512,7 @@ export const api = {
     getJSON<BotConfig>(`/api/bot/${encodeURIComponent(bot)}/config${reveal ? '?reveal=1' : ''}`),
   /** The heartbeat setting and what Auto picked (commands/heartbeat-routes.ts). */
   botHeartbeat: (bot: string) =>
-    getJSON<{ bot: string; setting: string; cadence: string | null; count?: number; why: string; ownFile: boolean }>(`/api/bot/${encodeURIComponent(bot)}/heartbeat`),
+    getJSON<{ bot: string; setting: string; cadence: string | null; count?: number; why: string; ownFile: boolean; agenda?: string[]; warnings?: string[]; next?: string[] }>(`/api/bot/${encodeURIComponent(bot)}/heartbeat`),
   /** The size of an agent's working-files folder (commands/data-folder-routes.ts); partial = "at least". */
   botDataFolder: (bot: string) =>
     getJSON<{ bot: string; path: string; exists: boolean; bytes: number; partial: boolean }>(`/api/bot/${encodeURIComponent(bot)}/data-folder`),
