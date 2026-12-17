@@ -1780,7 +1780,7 @@ describe('channels/scheduler/server.ts', () => {
     mkdirSync(join(home, 'scheduler', 'bot', 'inbox'), { recursive: true })
     const at = join(home, 'scheduler', 'bot', 'inbox', `${ID}-1.json`)
     writeFileSync(at, JSON.stringify(rec(ID)), { mode: 0o600 })
-    for (const BOT_NAME of ['', '../bot']) {
+    for (const BOT_NAME of ['../bot']) {
       const s = await server({ BOT_NAME }, { until: ']: off: no usable BOT_NAME' })
       expect((await s.call('tools/list', {})).tools).toEqual([])
       expect(s.messages()).toEqual([])

@@ -29,7 +29,10 @@ import { pushToAgent } from '../agent-inbox.ts'
 import { channelEnvelope, inject as injectText, type InjectResult } from '../web/inject.ts'
 import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
 import { BOT_NAME_RE } from '../../src/lib/bot/bot-name.ts'
+import { exitIfNotAgentSession } from '../../src/lib/bot/agent-session.ts'
 import { buzzAgentDir, cleanInbound, deliverable, envelope, listenerLive, presenceFile, queueReply, ReplyMemory, type Inbound } from './buzz.ts'
+
+exitIfNotAgentSession('buzz')
 
 const SELF = process.env.BOT_NAME || ''
 const HOME = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')

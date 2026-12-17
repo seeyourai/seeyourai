@@ -19,6 +19,9 @@ import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { exitWhenOrphaned, followDir } from '../follow.ts'
 import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
 import { writeFileAtomicSync } from '../../src/lib/core/atomic-write.ts'
+import { exitIfNotAgentSession } from '../../src/lib/bot/agent-session.ts'
+
+exitIfNotAgentSession('scheduler')
 
 const SELF = process.env.BOT_NAME ?? ''
 const ROOT = join(process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai'), 'scheduler')

@@ -23,6 +23,7 @@ import { runDaemon } from './dashboard.ts'
 import { assets, compiledBinary } from '../lib/core/assets.ts'
 import { CHANNEL_SERVERS } from '../lib/channels/channel-setup.ts'
 import { daemonUnit } from '../lib/system/daemon-unit.ts'
+import { isAgentSession } from '../lib/bot/agent-session.ts'
 
 const internal: Command = {
   name: 'internal',
@@ -242,6 +243,9 @@ async function cmdInternal(args: string[]): Promise<void> {
     await runWhenWorker(SEEYOURAI_HOME, SELF_HARNESS, bot, runId)
     return
   }
+
+  // Session-start hooks that announce or steer: only in the agent's own session, never in plain Claude Code in its folder.
+  if ((sub === 'notify-restart' || sub === 'schedules-context') && !isAgentSession(process.env)) return
 
   const botEnvPath = process.env.BOT_ENV
   // Before its launch command is read: bypass by default becomes auto mode, once (bot-permissions.ts).

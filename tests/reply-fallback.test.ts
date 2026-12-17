@@ -1017,7 +1017,7 @@ describe('a failure is logged and lets the bot stop', () => {
 
 test('the real web channel\'s reply is recognised', async () => {
   const p = Bun.spawn(['bun', join(ROOT, 'channels/web/server.ts')], {
-    env: { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: home, BOT_NAME: 'pip' }, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore',
+    env: { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: home, BOT_NAME: 'pip', SEEYOURAI_AGENT_SESSION: 'pip' }, stdin: 'pipe', stdout: 'pipe', stderr: 'ignore',
   })
   try {
     const send = (o: object) => { p.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n'); p.stdin.flush() }

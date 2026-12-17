@@ -123,7 +123,7 @@ describe("the MCP SDK's client against a real channel server", () => {
     const transport = new StdioClientTransport({
       command: 'bun',
       args: [join(import.meta.dir, '..', 'channels', 'web', 'server.ts')],
-      env: { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: home, BOT_NAME: 'pip', CHANNEL_READY_SETTLE_MS: '1' },
+      env: { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: home, BOT_NAME: 'pip', SEEYOURAI_AGENT_SESSION: 'pip', CHANNEL_READY_SETTLE_MS: '1' },
       stderr: 'ignore',
     })
     client = new Client({ name: 'test', version: '0' })

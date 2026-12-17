@@ -25,6 +25,7 @@ export { instanceAge } from './instance-age.ts'
 import { JOB_TOOLS_SERVER_NAME, type JobToolServer } from './job-command.ts'
 import { shellCallLines, type InstanceTool } from './instance-tool.ts'
 import { NO_TASK_PROMPT } from './recent-chat.ts'
+import { AGENT_SESSION_ENV } from '../bot/agent-session.ts'
 
 export const INSTANCE_ID_RE = /^i-[a-f0-9]{8}$/
 export const INSTANCE_STATES = ['running', 'ended'] as const
@@ -377,7 +378,7 @@ export function instanceEnv(ambient: Record<string, string | undefined>, declare
   // A terminal type, or Claude Code draws no colours: its grey suggested reply then looks like typed text, and nothing held is ever typed to the clone.
   if (!env.TERM) env.TERM = 'xterm-256color'
   if (!env.COLORTERM) env.COLORTERM = 'truecolor'
-  return { ...env, SEEYOURAI_HOME: own.home, ...(own.port ? { SEEYOURAI_PORT: own.port } : {}), BOT_NAME: own.agent, BOT_DIR: own.agentDir, SEEYOURAI_INSTANCE: '1', DISABLE_AUTOUPDATER: '1' }
+  return { ...env, SEEYOURAI_HOME: own.home, ...(own.port ? { SEEYOURAI_PORT: own.port } : {}), BOT_NAME: own.agent, [AGENT_SESSION_ENV]: own.agent, BOT_DIR: own.agentDir, SEEYOURAI_INSTANCE: '1', DISABLE_AUTOUPDATER: '1' }
 }
 
 const shq = (v: string): string => `'${v.replace(/'/g, `'\\''`)}'`

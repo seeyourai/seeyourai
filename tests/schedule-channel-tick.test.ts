@@ -36,7 +36,7 @@ test('due → queued → delivered to the real channel server of that session, w
   writeFileSync(
     server,
     // What the server says, on stdout and stderr, is written down line by line, each one signalled.
-    `printf '%s\\n' 'hello' '${rule}' '❯ ' '${rule}' '  bypass permissions on'\n(echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'; sleep 300) | CHANNEL_READY_SETTLE_MS=1 CHANNEL_SWEEP_MS=200 BOT_NAME=pip SEEYOURAI_HOME='${home}' bun '${join(ROOT, 'channels/scheduler/server.ts')}' 2>&1 | ${writeDownLines(said, 'said')}\n`,
+    `printf '%s\\n' 'hello' '${rule}' '❯ ' '${rule}' '  bypass permissions on'\n(echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'; sleep 300) | CHANNEL_READY_SETTLE_MS=1 CHANNEL_SWEEP_MS=200 BOT_NAME=pip SEEYOURAI_AGENT_SESSION=pip SEEYOURAI_HOME='${home}' bun '${join(ROOT, 'channels/scheduler/server.ts')}' 2>&1 | ${writeDownLines(said, 'said')}\n`,
   )
   const logs: string[] = []
   const deps = { autosync: async () => {}, log: async (m: string) => void logs.push(m) }

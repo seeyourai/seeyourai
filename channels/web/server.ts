@@ -78,6 +78,10 @@ import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from
 import { PERMISSIONS_FILE } from '../../src/lib/channels/permission-log.ts'
 import { RECEIPTS_FILE, receiptIdsOf, receiptLine, sinceLine, type ReceiptStage } from '../../src/lib/channels/chat-receipts.ts'
 import { readPickedUp } from '../../src/lib/claude/web-picked-up.ts'
+import { exitIfNotAgentSession } from '../../src/lib/bot/agent-session.ts'
+
+// Plain Claude Code in the agent's folder reads the same .mcp.json: it must not run the agent's chat.
+exitIfNotAgentSession('web')
 
 const SELF = process.env.BOT_NAME || 'bot'
 const HOME_DIR = process.env.SEEYOURAI_HOME || join(homedir(), '.seeyourai')
