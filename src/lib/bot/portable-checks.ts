@@ -88,6 +88,8 @@ export const BIG_FILE_BYTES = 1024 * 1024
 const DATA_EXT = /\.(?:png|jpe?g|gif|webp|heic|bmp|tiff?|csv|tsv|sqlite3?|db|log|zip|gz|tgz|mp[34]|mov|wav|pdf)$/i
 const STATE_DIRS = new Set(['schedules/state', 'schedules/logs', 'state', 'logs'])
 const SKIP_DIRS = new Set(['.git', 'node_modules', 'backlog'])
+/** Folders in the agent folder that the framework itself writes (logs, queues, status, keys): never the owner's to move. Matched at the top of the agent folder. */
+const FRAMEWORK_OWNED = new Set(['.watchdog'])
 const MAX_WALK = 5000
 /** More data files than this in one folder are reported as the folder. */
 const GROUP_AT = 3
@@ -95,6 +97,7 @@ const GROUP_AT = 3
 /** Working data in the brain: big or binary files, and state/log folders. They belong in ~/.seeyourai/data/<agent>/. */
 async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
   const out: Finding[] = []
+  const inGit = await isInsideWorkTree(o.botDir)
   const files: { rel: string; what: string }[] = []
   let seen = 0
   const walk = async (dir: string): Promise<void> => {
@@ -103,9 +106,9 @@ async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
       const p = join(dir, e.name)
       const rel = relative(o.botDir, p)
       if (e.isDirectory()) {
-        if (SKIP_DIRS.has(e.name)) continue
+        if (SKIP_DIRS.has(e.name) || FRAMEWORK_OWNED.has(rel)) continue
         if (STATE_DIRS.has(rel)) {
-          out.push({ check: 'portable', where: rel, text: 'is a state or log folder inside the brain, so it is synced and grows with every run.', fix: `Move ${rel}/ to ~/.seeyourai/data/<agent>/ and point the schedule or skill that writes it there.` })
+          out.push({ check: 'portable', where: rel, text: `is a state or log folder inside the brain, so it ${inGit ? 'is synced and ' : ''}grows with every run.`, fix: `Move ${rel}/ to ~/.seeyourai/data/<agent>/ and point the schedule or skill that writes it there.` })
           continue
         }
         await walk(p)
@@ -123,7 +126,7 @@ async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
   await walk(o.botDir)
   // What git ignores is not synced, so it is not the brain's weight (the harness's own .watchdog/ logs, for example).
   const candidates = [...files.map(f => f.rel), ...out.map(f => f.where)]
-  const ignored = candidates.length && await isInsideWorkTree(o.botDir) ? await ignoredPaths(o.botDir, candidates) : new Set<string>()
+  const ignored = candidates.length && inGit ? await ignoredPaths(o.botDir, candidates) : new Set<string>()
   if (ignored.size) {
     for (let i = files.length - 1; i >= 0; i--) if (ignored.has(files[i]!.rel)) files.splice(i, 1)
     for (let i = out.length - 1; i >= 0; i--) if (ignored.has(out[i]!.where)) out.splice(i, 1)
@@ -133,10 +136,10 @@ async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
   for (const f of files) byDir.set(dirname(f.rel), [...(byDir.get(dirname(f.rel)) ?? []), f])
   for (const [dir, list] of byDir) {
     if (list.length > GROUP_AT && dir !== '.') {
-      out.push({ check: 'portable', where: `${dir}/`, text: `holds ${list.length} data or binary files (${list.slice(0, 3).map(f => basename(f.rel)).join(', ')}, ...): working data the brain syncs and keeps in its history forever.`, fix: `Move ${dir}/ to ~/.seeyourai/data/<agent>/ and keep only notes in the brain.` })
+      out.push({ check: 'portable', where: `${dir}/`, text: `holds ${list.length} data or binary files (${list.slice(0, 3).map(f => basename(f.rel)).join(', ')}, ...): working data${inGit ? ' the brain syncs and keeps in its history forever' : ' that makes the brain heavy to copy or back up'}.`, fix: `Move ${dir}/ to ~/.seeyourai/data/<agent>/ and keep only notes in the brain.` })
       continue
     }
-    for (const f of list) out.push({ check: 'portable', where: f.rel, text: `is working data in the brain (${f.what}): the brain syncs it and keeps it in its history forever.`, fix: `Move ${f.rel} to ~/.seeyourai/data/<agent>/ and keep only notes in the brain.` })
+    for (const f of list) out.push({ check: 'portable', where: f.rel, text: `is working data in the brain (${f.what}): ${inGit ? 'the brain syncs it and keeps it in its history forever' : 'it makes the brain heavy to copy or back up'}.`, fix: `Move ${f.rel} to ~/.seeyourai/data/<agent>/ and keep only notes in the brain.` })
   }
   return out
 }

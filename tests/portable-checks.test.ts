@@ -106,6 +106,23 @@ describe('working data and board folder checks', () => {
     expect(found.map(f => f.where)).toEqual(['design/'])
   })
 
+  test("the framework's own .watchdog/ files are never working data, git or not", async () => {
+    const { o } = await setup({ '.watchdog/harness.log': 'x', '.watchdog/q/a.log': 'x', 'memory/photo.webp': 'x' })
+    const found = (await portableChecks(o)).filter(f => f.fix.includes('data/<agent>'))
+    expect(found.map(f => f.where)).toEqual(['memory/photo.webp'])
+  })
+
+  test('a plain (non-git) brain gets the honest wording, a git brain keeps the sync wording', async () => {
+    const plain = await setup({ 'memory/photo.webp': 'x' })
+    const p = (await portableChecks(plain.o)).find(f => f.where === 'memory/photo.webp')!
+    expect(p.text).toContain('heavy to copy or back up')
+    expect(p.text).not.toContain('syncs')
+    const git = await setup({ 'memory/photo.webp': 'x' })
+    await Bun.$`git init -q`.cwd(git.botDir)
+    const g = (await portableChecks(git.o)).find(f => f.where === 'memory/photo.webp')!
+    expect(g.text).toContain('syncs it and keeps it in its history forever')
+  })
+
   test('home paths in skills/ and .agents/skills are found', async () => {
     const { o } = await setup({ 'skills/a/SKILL.md': 'see /home/demo-user/x/\n', '.agents/skills/b/SKILL.md': 'see /Users/demo-user/y/\n' })
     const found = (await portableChecks(o)).filter(f => f.text.includes('absolute home path'))
