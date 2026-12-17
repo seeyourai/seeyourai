@@ -44,8 +44,10 @@ export function Head({ b, peers }: { b: Pick<BotWork, 'bot' | 'host'>; peers?: r
  * each bot's block ends with a "Queued" line and its count, closed until opened (and remembered for the session),
  * and a bot with only queued work still has its block; `queueOpen` starts them open (tests).
  */
-export function WorkSections({ bots, loaded = true, peers, named = true, quiet = false, timeline = true, fold = false, queueOpen }: {
+export function WorkSections({ bots, loaded = true, peers, named = true, quiet = false, timeline = true, fold = false, queueOpen, heading = true }: {
   bots: BotWork[]; loaded?: boolean; peers?: readonly PeerAddr[]; named?: boolean; quiet?: boolean; timeline?: boolean; fold?: boolean; queueOpen?: boolean
+  /** Its own "Working on now" heading; off when a Disclosure around it says it (Home's feed). */
+  heading?: boolean
 }) {
   if (!loaded) return null
   const nowBots = bots.filter(b => b.counts.now > 0)
@@ -58,7 +60,7 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
   return (
     <div className="wq" data-testid="work-summary">
       <section data-testid="work-now">
-        <div className="hosthead"><h2 className="m-0 text-base font-semibold text-fg">Working on now</h2><span className="sp" />{timeline && <Link className="inline-flex items-center min-h-11 px-1 text-sm text-dim hover:text-fg" to={activityHref('tasks')}>Timeline ›</Link>}</div>
+        {heading && <div className="hosthead"><h2 className="m-0 text-base font-semibold text-fg">Working on now</h2><span className="sp" />{timeline && <Link className="inline-flex items-center min-h-11 px-1 text-sm text-dim hover:text-fg" to={activityHref('tasks')}>Timeline ›</Link>}</div>}
         {shown.length === 0 ? <p className="my-0 mx-0.5 text-sm text-faint">Nothing in progress.</p> : (
           <div className="botlist">
             {shown.map(b => (
@@ -95,8 +97,15 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
 }
 
 /** The summary for the whole fleet, read as it is (Home). */
-export function FleetWork({ peers }: { peers?: readonly Peer[] }) {
+export function FleetWork({ peers, folded = false }: { peers?: readonly Peer[]; /** One closed "Working on now" line with its count, opened on a tap (Home's feed, where the feed comes first). */ folded?: boolean }) {
   // The same read as the bot list down the left (useBotList.ts): asked for once for both.
   const w = useBoardWork()
-  return <WorkSections bots={[...(w.data?.bots ?? []), ...(w.data?.remote ?? [])]} loaded={!!w.data} peers={peers} fold />
+  const bots = [...(w.data?.bots ?? []), ...(w.data?.remote ?? [])]
+  if (!folded) return <WorkSections bots={bots} loaded={!!w.data} peers={peers} fold />
+  if (!w.data) return null
+  return (
+    <Disclosure id="home-feed-working" title="Working on now" count={bots.reduce((n, b) => n + b.counts.now, 0)} testid="feed-working">
+      <WorkSections bots={bots} peers={peers} fold heading={false} />
+    </Disclosure>
+  )
 }

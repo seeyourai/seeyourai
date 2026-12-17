@@ -1643,6 +1643,8 @@ export const api = {
   acceptTaught: (bot: string, id: string, hashes: { contentHash: string; fileHash: string }) => postJSON<{ check?: { loads: boolean; text: string } }>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot, contentHash: hashes.contentHash, fileHash: hashes.fileHash }),
   declineTaught: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/decline`, { bot, reason: 'the owner said no' }),
   /** Everything waiting on the owner, and what the agent has learned (lib/jobs/learning-review.ts). */
+  /** Home's feed: every agent's learning and started / finished cards (GET /api/brain-changes/feed). */
+  homeFeed: (days?: number) => getJSON<import('../lib/jobs/home-feed-types.ts').HomeFeed>(`/api/brain-changes/feed${days ? `?days=${days}` : ''}`),
   learningReview: (bot: string) => getJSON<{ agent: string; canReadHeld: boolean; auto?: boolean; review: import('../lib/jobs/learning-review-types.ts').ReviewRow[]; ownEdits?: import('../lib/jobs/learning-review-types.ts').OwnEditRow[]; learned: import('../lib/jobs/learning-review-types.ts').LearnedRow[]; digest?: import('../lib/jobs/learning-review-types.ts').LearningDigest | null; digests?: import('../lib/jobs/learning-review-types.ts').LearningDigest[] }>(`/api/brain-changes/review?bot=${encodeURIComponent(bot)}`),
   /** One change with its content and hashes (for a rule's accept). */
   changeOf: (bot: string, id: string) => getJSON<{ change: { id: string; content: string; fileHash?: string } }>(`/api/brain-changes/${encodeURIComponent(id)}?bot=${encodeURIComponent(bot)}`),

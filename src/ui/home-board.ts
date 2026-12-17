@@ -2,7 +2,8 @@
 // and Done. Pure, with no React and no clock: the page passes what GET /api/board/work read
 // (this computer's bots, and the other computers' beside them) and the tests compile it as it is.
 //
-// THE KEY IS A CONTRACT: sya:home-view = 'list' | 'board' (what Home shows; anything else reads back as the list).
+// THE KEY IS A CONTRACT: sya:home-view = 'feed' | 'list' | 'board' (what Home shows: the feed, the agents, or the board;
+// nothing chosen opens on the Feed when it has something recent, else on the Agents list: homeViewFor).
 //
 // Order: a card that waits on the person is first in its lane (high priority first among them); then
 // Now by priority, Queue by place in its bot's queue (every bot's next card before any bot's second,
@@ -21,12 +22,24 @@ export interface BotWork {
 }
 
 export const VIEW_KEY = 'sya:home-view'
-export const HOME_VIEWS = ['list', 'board'] as const
+export const HOME_VIEWS = ['feed', 'list', 'board'] as const
 export type HomeViewMode = (typeof HOME_VIEWS)[number]
 
 interface KVLike { get(key: string): string | null; set(key: string, value: string): void }
 
-export const readHomeView = (kv: KVLike): HomeViewMode => (kv.get(VIEW_KEY) === 'board' ? 'board' : 'list')
+/** What the owner chose on this device, or null when nothing (or anything unknown) is stored. */
+export const storedHomeView = (kv: KVLike): HomeViewMode | null => { const v = kv.get(VIEW_KEY); return v === 'feed' || v === 'board' || v === 'list' ? v : null }
+
+/**
+ * What Home shows: the owner's own choice when there is one. With none, the Feed only once it is known to have something
+ * recent; until then (still reading, could not read, or a new install with nothing yet) the Agents list, so a first run
+ * never lands on an empty page with no agent in sight.
+ */
+export const homeViewFor = (stored: HomeViewMode | null, feedRecent: boolean | null): HomeViewMode => stored ?? (feedRecent ? 'feed' : 'list')
+
+/** The stored choice, else the Agents list (homeViewFor with no feed read yet). */
+export const readHomeView = (kv: KVLike): HomeViewMode => homeViewFor(storedHomeView(kv), null)
+
 export const writeHomeView = (kv: KVLike, v: HomeViewMode): void => kv.set(VIEW_KEY, v)
 
 export const LANES = ['now', 'queue', 'done'] as const

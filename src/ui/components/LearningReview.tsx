@@ -96,8 +96,10 @@ export function RewriteAsk({ busy, onSend, testid, className = '' }: { busy?: bo
   )
 }
 
-export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll, onAccept, onDecline, onKeep, onDrop, onGeneralize, onRevise, reviseOpen }: {
+export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll, onAccept, onDecline, onKeep, onDrop, onGeneralize, onRevise, reviseOpen, agent }: {
   row: ReviewRow; now?: number; canRead?: boolean; busy?: boolean
+  /** Whose it is, drawn before the tag (Home's feed lists every agent's). */
+  agent?: React.ReactNode
   /** The whole text, once the owner opened it (a note or held change shows its first line until then). */
   full?: string
   onReadAll?: () => void
@@ -114,8 +116,9 @@ export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll,
   const shown = full ?? row.text
   const tag = rewrite ? "Rewritten as you asked" : held ? `⚠ ${fromOutside(row)} · held` : row.kind === 'instructions' && row.trigger === 'agent' ? "I'd like a new rule" : kindLabel(row)
   return (
-    <li className={`flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-2.5 ${held ? 'border-warn/40' : ''}`} data-testid="review-row">
+    <li className={`flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-2.5 ${held ? 'border-warn/40' : 'border-line'}`} data-testid="review-row">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+        {agent}
         <span className={`rounded-md px-1.5 py-px font-semibold ${held || outsideText ? 'bg-warn/10 text-warn' : 'bg-primary/10 text-primary'}`} data-testid="review-kind">{tag}</span>
         <span className="text-muted-foreground" data-testid="review-when">{heldAge(row.createdAt, now)}</span>
       </div>
@@ -378,6 +381,25 @@ export function OwnEdits({ rows, busy, onFlag, onUndo }: { rows: readonly OwnEdi
   )
 }
 
+type Act = (id: string, run: () => Promise<unknown>) => Promise<void>
+
+/** The buttons of one waiting row, on the same owner-only routes as the Memory tab. `act` runs one and reloads; `onFull` keeps the whole text once read. */
+export function reviewHandlers(bot: string, r: ReviewRow, act: Act, onFull: (id: string, content: string) => void) {
+  return {
+    onAccept: () => void (r.generalizes ? act(r.id, () => api.acceptRewrite(bot, r.id)) : r.kind === 'instructions'
+      ? act(r.id, async () => { const c = (await api.changeOf(bot, r.id)).change; return api.acceptTaught(bot, r.id, { contentHash: await sha256Hex(c.content), fileHash: c.fileHash ?? '' }) })
+      : act(r.id, () => api.acceptNote(bot, r.id))),
+    onDecline: () => void act(r.id, () => (r.generalizes ? api.declineRewrite(bot, r.id) : api.declineTaught(bot, r.id))),
+    onGeneralize: (ask: string) => void act(r.id, () => api.generalizeLearned(bot, r.id, ask)),
+    onRevise: (ask: string) => void act(r.id, () => api.reviseRewrite(bot, r.id, ask)),
+    onKeep: () => void act(r.id, () => api.keepHeld(bot, r.id)),
+    onDrop: () => void act(r.id, () => api.dropHeld(bot, r.id)),
+    onReadAll: () => void act(r.id, async () => {
+      onFull(r.id, r.state === 'quarantined' ? (await api.heldText(bot, r.id)).content : (await api.changeOf(bot, r.id)).change.content)
+    }),
+  }
+}
+
 export function LearningReview({ bot }: { bot: string }) {
   const data = usePoll(() => api.learningReview(bot), 15_000, [bot])
   const [busy, setBusy] = useState<string | null>(null)
@@ -391,13 +413,6 @@ export function LearningReview({ bot }: { bot: string }) {
     setBusy(id); setError(null)
     try { await run(); data.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(null) }
   }
-  const acceptRow = (r: ReviewRow) => r.generalizes ? act(r.id, () => api.acceptRewrite(bot, r.id)) : r.kind === 'instructions'
-    ? act(r.id, async () => { const c = (await api.changeOf(bot, r.id)).change; return api.acceptTaught(bot, r.id, { contentHash: await sha256Hex(c.content), fileHash: c.fileHash ?? '' }) })
-    : act(r.id, () => api.acceptNote(bot, r.id))
-  const readAll = (r: ReviewRow) => act(r.id, async () => {
-    const content = r.state === 'quarantined' ? (await api.heldText(bot, r.id)).content : (await api.changeOf(bot, r.id)).change.content
-    setFull(f => ({ ...f, [r.id]: content }))
-  })
   const now = Date.now()
   return (
     <div className="flex flex-col gap-4 pb-2" data-testid="learning">
@@ -405,13 +420,8 @@ export function LearningReview({ bot }: { bot: string }) {
       <DigestCard agent={bot} digest={digests.find(d => d.day === dayOf(now)) ?? null} learned={learned} review={review} now={now}>
         <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0" data-testid="review-list">
           {review.map(r => (
-            <ReviewRowView key={r.id} row={r} canRead={canReadHeld} busy={busy === r.id} full={full[r.id]} onReadAll={() => void readAll(r)}
-              onAccept={() => void acceptRow(r)}
-              onDecline={() => void act(r.id, () => (r.generalizes ? api.declineRewrite(bot, r.id) : api.declineTaught(bot, r.id)))}
-              onGeneralize={ask => void act(r.id, () => api.generalizeLearned(bot, r.id, ask))}
-              onRevise={ask => void act(r.id, () => api.reviseRewrite(bot, r.id, ask))}
-              onKeep={() => void act(r.id, () => api.keepHeld(bot, r.id))}
-              onDrop={() => void act(r.id, () => api.dropHeld(bot, r.id))} />
+            <ReviewRowView key={r.id} row={r} canRead={canReadHeld} busy={busy === r.id} full={full[r.id]}
+              {...reviewHandlers(bot, r, act, (id, content) => setFull(f => ({ ...f, [id]: content })))} />
           ))}
         </ul>
       </DigestCard>
