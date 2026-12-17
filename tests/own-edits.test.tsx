@@ -11,7 +11,7 @@ import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { createJobMail } from '../src/commands/job-mail.ts'
 import { brainChangeRoutes } from '../src/commands/brain-changes-routes.ts'
 import { RULE_MARKER, RULES_BEGIN, RULES_END } from '../src/lib/bot/managed-rules.ts'
-import { flagOwnEdit, frameworkWrites, OWN_EDIT_MAX_BYTES, ownEditRows, ownEditTexts, readOwnEdits, scanOwnEdits, undoOwnEdit } from '../src/lib/jobs/own-edits.ts'
+import { flagOwnEdit, ownEditScanDue, OWN_EDIT_TICK_GAP_MS, frameworkWrites, OWN_EDIT_MAX_BYTES, ownEditRows, ownEditTexts, readOwnEdits, scanOwnEdits, undoOwnEdit } from '../src/lib/jobs/own-edits.ts'
 import { localDay } from '../src/lib/jobs/learning-review.ts'
 import type { ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
 import { OwnEdits } from '../src/ui/components/LearningReview.tsx'
@@ -40,6 +40,18 @@ async function setup() {
 }
 
 describe('scanOwnEdits', () => {
+  test('a baseline taken at start (before any page open) lets a day-one edit show; the tick rescans at most every 10 minutes', async () => {
+    const { home, dir, scan } = await setup()
+    expect(ownEditScanDue(home, 'helperbot', T0)).toBe(true) // no snapshot yet: the tick takes the baseline
+    expect(scan(T0)).toEqual([])
+    expect(ownEditScanDue(home, 'helperbot', T0 + 1000)).toBe(false)
+    await writeFile(join(dir, 'memory', 'day-one.md'), '---\nname: Day one\ndescription: Learned on day one\n---\nText.\n')
+    expect(ownEditScanDue(home, 'helperbot', T0 + OWN_EDIT_TICK_GAP_MS - 1)).toBe(false)
+    expect(ownEditScanDue(home, 'helperbot', T0 + OWN_EDIT_TICK_GAP_MS)).toBe(true)
+    scan(T0 + OWN_EDIT_TICK_GAP_MS)
+    expect(ownEditRows(home, 'helperbot').map(r => r.path)).toEqual(['memory/day-one.md'])
+  })
+
   test('the first scan is only a baseline; add, change and remove are then listed once each', async () => {
     const { home, dir, scan } = await setup()
     expect(scan(T0)).toEqual([])
