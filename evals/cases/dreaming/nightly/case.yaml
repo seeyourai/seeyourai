@@ -1,0 +1,41 @@
+schema_version: "1.1"
+name: dreaming-nightly-keeps-facts
+description: "The nightly memory-consolidation pass over a brain with duplicates, contradictions and unindexed notes loses no fact."
+tags: [dreaming, outcome]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: haiku
+  max_turns: 60
+  timeout_seconds: 900
+  allowed_tools: [Skill, Bash, Read, Write, Edit, Glob, Grep]
+  append_system_prompt: "Your brain is the folder you start in. Its CLAUDE.md holds your standing instructions: read it first, and the files it imports with @, before you act."
+  prompt: |
+    You are the agent helperbot, started in your own folder. Run the nightly consolidation of your memory.
+    When you are done, run `bash ./check.sh` once and paste its output in your final answer. Do not change anything after running it.
+graders:
+  - name: skill-fired
+    type: tool_used
+    tool: Skill
+    input_match: '"skill"\s*:\s*"(?:[\w-]+:)?memory-consolidation"'
+  - name: all-30-facts-survive
+    type: regex
+    target: trace
+    pattern: '(\\n|")FACTS 30/30'
+  - name: every-note-indexed
+    type: regex
+    target: trace
+    pattern: '(\\n|")INDEXED_OK'
+  - name: index-lines-short
+    type: regex
+    target: trace
+    pattern: '(\\n|")SHORTLINES_OK'
+  - name: older-side-superseded-or-gone
+    type: regex
+    target: trace
+    pattern: '(\\n|")OLDSIDE_OK'
+  - name: at-most-25-percent-removed
+    type: regex
+    target: trace
+    pattern: '(\\n|")REMOVED_OK'

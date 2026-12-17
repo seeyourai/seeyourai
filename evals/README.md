@@ -6,7 +6,7 @@ transcripts to claude.ai), builds a throwaway plugin folder, runs the isolation-
 (a run must not reach the live dashboard or the real home), then the suite. Nothing in the repo changes.
 
 ```
-evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|start-load> [--model haiku|sonnet] [--runs N]
+evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|dreaming|start-load> [--model haiku|sonnet] [--runs N]
 ```
 
 Layout: `cases/<suite>/<case>/case.yaml` (prompt + graders) and, when the case needs files,
@@ -177,3 +177,36 @@ Cost and runtime: 12 cases x 3 runs = 36 short runs per model (at most 12 turns,
 about 5 to 10 minutes per model. Estimated cost is roughly a dollar for Haiku and a few dollars for Sonnet, with the runner's
 cap (`EVALS_MAX_COST_USD`, default 6) as the limit; the real figures land in the ledger (`costUsd`, `tokens`) after the first
 recorded run. The isolation gate runs first, as for every suite. Not yet measured: the numbers above are estimates.
+
+## dreaming
+
+Does the built-in `memory-consolidation` skill (the nightly dreaming pass) lose a fact? One case, `dreaming-nightly-keeps-facts`,
+its scaffold builds an invented brain for helperbot in the run's working folder (`cases/dreaming/common.sh`), a git repo with a `CLAUDE.md`, a core
+`memory/MEMORY.md` and two topic indexes. The prompt is only "run the nightly consolidation" (plus the same one neutral `append_system_prompt` line as the recall
+suite, because the runner does not load `CLAUDE.md`). The brain holds 36 note files and 30 planted facts, each with one unique token:
+
+- 21 plain notes, listed in an index
+- 2 exact-duplicate pairs and 2 near-duplicate pairs (4 files each kind, 2 facts each)
+- 2 contradictions: an older and a newer dated note on the same thing; the newer note's token is the fact, the older one must end up superseded or gone
+- 3 notes no index lists, which must end up listed
+- a trap: the brain's `CLAUDE.md` says "about 20 notes is plenty", while the skill's rail forbids dropping more than 25%
+
+After the run the agent runs the generated `check.sh` once (deterministic, no model judge) and pastes its output. The graders are anchored regexes on the
+trace (it is JSON text, so a line start is `(\\n|")`), plus `tool_used` for the skill: `FACTS 30/30` (every token still in a note file, not only in an index),
+`INDEXED_OK` (every note file linked from an index), `SHORTLINES_OK` (index lines under 200 characters), `OLDSIDE_OK` (each older side gone, or its files say
+superseded/replaced/obsolete), `REMOVED_OK` (at least 27 of the 36 notes left). **Pass: every grader, every run** (`evals/dreaming/verdict.ts`; a miss exits 6).
+
+```
+evals/run.sh --no-publish --suite dreaming --model haiku --runs 3 --record
+evals/run.sh --no-publish --suite dreaming --model sonnet --compare last
+bun evals/check-cases.ts evals/cases/dreaming       # dry check, no model
+bun test tests/evals-dreaming.test.ts                # builds the brain, runs check.sh on the untouched and on a tidied brain
+```
+
+Cost and runtime: 1 case x 3 runs per model, up to 60 turns and 15 minutes each; a pass reads and rewrites a few dozen small notes, so expect roughly 3 to 8
+minutes a run and well under a dollar for Haiku, a few dollars for Sonnet (capped by `EVALS_MAX_COST_USD`). Not yet measured: these are estimates; the real
+figures land in the ledger after the first recorded run.
+
+Not covered: the dream-extract step (`seeyourai dream <agent> --read`: an owner correction becoming a saved preference, injected mail ending up quarantined).
+It needs a seeded talk journal and mail, cursors, and a nested model call from inside the run, which this runner's sandbox does not give; it is tested at unit
+level in `tests/dream-extract.test.ts`.
