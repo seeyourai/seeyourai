@@ -146,7 +146,7 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
       const inst = r.status === 409 ? await o.instances.get(id) : null
       return no(r.error, r.status, inst?.remote ? { reason: 'remote', computer: inst.remote.worker } : {})
     }
-    return Response.json({ id, text: r.text }, nostore)
+    return Response.json({ id, text: r.text, ...(r.kind ? { kind: r.kind, state: r.state } : {}) }, nostore)
   }
   const stop = /^\/api\/instances\/([^/]+)\/interrupt$/.exec(p)
   if (stop) {

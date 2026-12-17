@@ -32,7 +32,7 @@ const spanWords = (ms: number): string => {
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`
 }
 
-/** The quiet line for a message to an idle clone on a worker, which cannot be woken from here. */
+/** The quiet line for a message to an idle clone on a worker, which has no pane to wake (its messages reach it at once). */
 export const REMOTE_NEXT_TURN = 'will see this at its next turn'
 
 /** The line under the thread, or null for none. An ended clone has none here: the page already shows its ended note. */
