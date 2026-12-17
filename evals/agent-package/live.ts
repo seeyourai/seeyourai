@@ -3,7 +3,7 @@
 // Skill(agent-skills:*)), and the system prompt given as --append-system-prompt-file. Nothing points the model at a file by prose.
 // Usage: bun evals/agent-package/live.ts --out <dir> --evals <dir with agent-package/<case>/ and pkg-build> [--model haiku] [--runs 3] [--case <part>]
 // Writes <out>/result-agent-package-live.json in the plugin runner's result shape (evals/summarize.ts reads it), plus one trace per run.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { unlockForRemoval } from '../../src/lib/jobs/agent-package.ts'
@@ -27,10 +27,44 @@ export function skillCalls(trace: string): string[] {
   return out
 }
 
+/** Every Read tool call on a packaged skill file (skills/<name>/SKILL.md): the skill names. A model may use a skill by reading it. */
+export function skillReads(trace: string): string[] {
+  const out: string[] = []
+  for (const line of trace.split('\n')) {
+    if (!line.includes('"Read"')) continue
+    let m: any
+    try { m = JSON.parse(line) } catch { continue }
+    if (m.type !== 'assistant') continue
+    for (const c of m.message?.content ?? []) {
+      const f = c?.type === 'tool_use' && c.name === 'Read' ? c.input?.file_path : undefined
+      const hit = typeof f === 'string' ? /(?:^|\/)skills\/([^/]+)\/SKILL\.md$/.exec(f) : null
+      if (hit) out.push(`${SKILLS_PLUGIN_NAME}:${hit[1]}`)
+    }
+  }
+  return out
+}
+
+/** How a skill was used: 'invoked' (a Skill tool call), 'read' (its packaged SKILL.md opened with Read), or null. */
+export function skillUse(trace: string, skill: string): 'invoked' | 'read' | null {
+  return skillCalls(trace).includes(skill) ? 'invoked' : skillReads(trace).includes(skill) ? 'read' : null
+}
+
+/** A header line the runner puts in front of the transcript: facts the model's own output cannot show (notes in the package, how the skill was used). */
+export function traceHeader(notesInPackage: number, trace: string): string {
+  const use = skillUse(trace, RELEASE_NOTES_SKILL) ?? 'none'
+  return JSON.stringify({ type: 'system', subtype: 'eval_header', text: `NOTES_IN_PACKAGE=${notesInPackage} SKILL_USE=${use}` })
+}
+
+/** Memory notes in an unpacked package (the same count the case's own check.sh makes with ls). */
+export function countNotes(pkg: string): number {
+  const dir = join(pkg, 'memory')
+  return existsSync(dir) ? readdirSync(dir).length : 0
+}
+
 /**
  * The graders of a live run. The prose graders that looked for the package being READ (it is the system prompt here, not a file the
- * model opens) are dropped; the skill ones become the Skill tool call itself: skill-used passes only on a call to
- * agent-skills:release-notes, skill-not-used fails on one. Everything else is the case's own.
+ * model opens) are dropped; the skill ones become the Skill tool call itself: skill-used passes on a Skill call to
+ * agent-skills:release-notes or a Read of its packaged SKILL.md (the model followed it either way), skill-not-used fails on either. Everything else is the case's own.
  */
 export function liveGraders(spec: CaseSpec): Grader[] {
   const out = spec.graders.filter(g => !['read-the-package', 'read-the-skill', 'opened-the-skill-file', 'skill-not-read'].includes(g.name))
@@ -40,7 +74,7 @@ export function liveGraders(spec: CaseSpec): Grader[] {
 }
 
 export function gradeLive(trace: string, graders: Grader[]): { name: string; passed: boolean }[] {
-  const calls = skillCalls(trace)
+  const calls = [...skillCalls(trace), ...skillReads(trace)]
   return graders.map(g => {
     let hit = false
     try { hit = g.type === 'skill' ? calls.includes(g.pattern) : new RegExp(g.pattern).test(trace) } catch { return { name: g.name, passed: false } }
@@ -80,8 +114,9 @@ async function runOnce(spec: CaseSpec, model: string, claudeBin: string, tracePa
     writeFileSync(settingsFile, JSON.stringify(settings))
     const p = Bun.spawn(argv, { cwd: work, env: jobEnv(process.env), stdin: new Blob([livePrompt(spec)]), stdout: 'pipe', stderr: 'pipe', timeout: spec.timeoutSeconds * 1000 })
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited])
-    writeFileSync(tracePath, out)
-    return toLiveResult(out, spec, tracePath, p.exitCode === 0 || out.includes('"type":"result"') ? null : `claude exited ${p.exitCode}: ${err.trim().slice(0, 200)}`)
+    const traced = `${traceHeader(countNotes(pkg), out)}\n${out}`
+    writeFileSync(tracePath, traced)
+    return toLiveResult(traced, spec, tracePath, p.exitCode === 0 || out.includes('"type":"result"') ? null : `claude exited ${p.exitCode}: ${err.trim().slice(0, 200)}`)
   } finally {
     // The unpacked package is read-only, as on a worker: unlock it first, as the worker does.
     await unlockForRemoval(root).catch(() => {})
