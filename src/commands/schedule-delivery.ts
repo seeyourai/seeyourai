@@ -104,7 +104,10 @@ export async function setScheduleDelivery(botsDir: string, bot: string, to: Deli
   const flag = (on ? ensureChannelFlag : removeChannelFlag)(env.BOT_CMD || 'claude', 'scheduler')
   let next = flag.changed ? setLiveEnvLine(text, 'BOT_CMD', flag.cmd) : text
   const cmdChanged = next !== text
-  if (to !== deliveryOf(env)) next = setLiveEnvLine(next, 'SCHEDULE_DELIVERY', to === 'type' ? null : to)
+  // Leaving `tracked` is the owner's word, so it is written down: unset, an agent with a heartbeat is tracked.
+  // Leaving `channel` returns to the default.
+  const stay = to === 'type' && deliveryOf({ ...env, SCHEDULE_DELIVERY: undefined }) !== 'type'
+  if (to !== deliveryOf(env) || (to === 'tracked' && env.SCHEDULE_DELIVERY !== 'tracked')) next = setLiveEnvLine(next, 'SCHEDULE_DELIVERY', stay ? 'type' : to === 'type' ? null : to)
   if (mcp !== null && mcp !== mcpText) await writeFile(mcpPath, mcp)
   if (next !== text) {
     await writeFile(envPath, next)
@@ -114,7 +117,7 @@ export async function setScheduleDelivery(botsDir: string, bot: string, to: Deli
   const out = [`schedules of ${bot}: ${{ type: 'typed', tracked: 'typed, and followed', channel: 'by channel' }[to]}`]
   out.push(`  .mcp.json  ${mcpBroken ? `left alone: ${mcpBroken}. Take its "scheduler" server out by hand` : mcp === mcpText ? 'as it was' : on ? 'server added' : 'server removed'}${mcp === mcpText ? '' : ' (the rest is the same; its formatting may have changed)'}`)
   out.push(`  BOT_CMD    ${cmdChanged ? `→ ${parseEnvFile(next).BOT_CMD ?? 'claude'}` : 'as it was'}`)
-  out.push(`  SCHEDULE_DELIVERY ${to}${to === 'type' ? ' (the default)' : ''}`)
+  out.push(`  SCHEDULE_DELIVERY ${to}${to === 'type' ? (stay ? ' (set by you)' : '') : ''}`)
   if (mcp !== mcpText || cmdChanged) {
     out.push(`  The channel itself ${on ? 'loads' : 'goes'} at the next start: seeyourai agent restart ${bot}`)
     out.push(on ? '  Until then its schedules are still typed.' : '  Its schedules are typed from now on.')

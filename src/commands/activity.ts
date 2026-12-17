@@ -173,7 +173,7 @@ export function parseHarnessLog(text: string, bot: string, cut = false): Activit
 //   schedule NAME → channel (run ID, …)             delivered, as a channel message
 //   schedule NAME is due (run ID)                   the run's id, so later lines find their fire
 //   schedule NAME is in the session | processed | delivered after a wait    delivered
-//   schedule NAME is waiting already | waits again (…) | waits: WHY          skipped, for now
+//   schedule NAME is waiting already | skipped: the last one was still pending | waits again (…) | waits: WHY          skipped, for now
 //   tmux session 'BOT' not running — skipping NAME                           skipped
 //   schedule NAME NOT delivered[ (run ID)]: WHY | FAILED: WHY | (run ID): WHY    failed
 //   tmux not on PATH — cannot inject NAME | waiting schedule NAME failed: …     failed
@@ -190,7 +190,7 @@ const TICK_OUTCOMES: { re: RegExp; name: number; outcome: Outcome | null; bot?: 
   { re: /^waiting schedule (\S+) failed\b/, name: 1, outcome: 'failed' },
   { re: /^tmux not on PATH — cannot inject (\S+)/, name: 1, outcome: 'failed' },
   { re: /^tmux session '([^']*)' not running — skipping (\S+)/, name: 2, bot: 1, outcome: 'skipped' },
-  { re: /^schedule (\S+) (?:is waiting already|waits again|waits:)/, name: 1, outcome: 'skipped' },
+  { re: /^schedule (\S+) (?:is waiting already|skipped: the last one was still pending|waits again|waits:)/, name: 1, outcome: 'skipped' },
   // The run's own alerts (lost, unknown, waited an hour…): `schedule NAME (run ID): WHAT HAPPENED`.
   { re: /^schedule (\S+) \(run [^)]+\): /, name: 1, outcome: 'failed' },
   { re: /^schedule (\S+) is due \(run /, name: 1, outcome: null },

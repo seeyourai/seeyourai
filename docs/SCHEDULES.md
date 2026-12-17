@@ -258,7 +258,7 @@ An agent whose runs are followed (below) does not have this problem.
 
 ## Following the runs
 
-Typing has weak spots: two schedules in the same second can lose one, a body of more than about 16 KB may never run, and nothing shows whether the session read it. Two settings per agent help; both are off unless you turn them on:
+Typing has weak spots: two schedules in the same second can lose one, a body of more than about 16 KB may never run, and nothing shows whether the session read it. Two settings per agent help. `tracked` is already on for an agent with a heartbeat (below); `channel` is off unless you turn it on:
 
 ```sh
 seeyourai schedules tracked mybot on     # typed as before, and followed
@@ -268,15 +268,17 @@ seeyourai agent restart mybot              # only for channel: it loads at the n
 
 | `SCHEDULE_DELIVERY` | |
 | --- | --- |
-| `type` (default) | typed at once; nothing is known about it |
-| `tracked` | typed when the agent is idle, with a run id in the header line; followed |
+| `type` | typed at once; nothing is known about it. The default only for an agent whose `HEARTBEAT` is `off` |
+| `tracked` (default for an agent with a heartbeat) | typed when the agent is idle, with a run id in the header line; followed |
 | `channel` | a channel message when the agent is idle; followed. Typed, as with `tracked`, what cannot go that way |
+
+Unset, `SCHEDULE_DELIVERY` follows the heartbeat: an agent whose `HEARTBEAT` is anything but `off` (blank is `auto`) gets `tracked`, so a tick waits until the agent is idle instead of landing in the middle of a turn. Set `SCHEDULE_DELIVERY=type` (`seeyourai schedules tracked <agent> off`) to keep typing at once; what you set is never overridden.
 
 `tracked` is one line in the agent's declaration. `channel` also adds the `scheduler` server to its `.mcp.json` and BOT_CMD; `off` takes exactly that out again.
 
 What happens to a schedule that is due:
 
-1. It is **queued** until the agent is idle (at its input box, on no turn, no prompt open). If the same schedule is due again by then, it is still one run. If it waits for an hour you get an alert, and again every 12 hours; 12 hours after it was last due it is dropped, and you get another.
+1. It is **queued** until the agent is idle (at its input box, on no turn, no prompt open). If the same schedule is due again by then, it is still one run: no second copy is queued, and the log says `skipped: the last one was still pending`. If it waits for an hour you get an alert, and again every 12 hours; 12 hours after it was last due it is dropped, and you get another.
 2. It is **delivered**: typed (with the same care as [a web message to an agent on Ollama](OLLAMA.md#how-a-web-message-arrives)), or a file in `~/.seeyourai/scheduler/<agent>/inbox/` which the channel hands to the session. One at a time per agent.
 3. It is **in the session** when Claude Code's transcript shows it, by its run id.
 4. It is **processed** when the transcript shows that its turn finished, without an error. This says the turn ended, not that the task went well.
@@ -331,3 +333,7 @@ For heavy schedules (browser scrapes, multi-file scans), have the schedule body
 tell the agent to **delegate to a sub-agent** (the `Agent` tool) and return only
 a short summary. That keeps the long-running session's context from bloating with
 every fire. Each fire is logged to the agent's log: `seeyourai agent logs <agent>`.
+
+## Two schedules for one job
+
+`seeyourai agent brain-check` warns when two enabled schedules of an agent fire within the same hour and their prompts are mostly the same words, such as a "work the queue" nudge next to the heartbeat. It only warns (it is a word-overlap guess). The fix is to pause one: put `enabled: false` in its front matter.

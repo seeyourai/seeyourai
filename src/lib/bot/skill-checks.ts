@@ -12,6 +12,7 @@ import { boardReadReport } from './board.ts'
 import { memoryChecks } from './memory-checks.ts'
 import { portableChecks } from './portable-checks.ts'
 import { scheduleGlance } from './schedule-glance.ts'
+import { overlappingSchedules } from './schedule-overlap.ts'
 import { packageChecks } from './package-checks.ts'
 import { madeFromTemplate, TEMPLATE_MEMORY_FILES } from './bot-templates.ts'
 import { parseCronFrontmatter, parseAtFrontmatter, parseFrontmatterKey } from './schedule-file.ts'
@@ -52,6 +53,16 @@ export interface CheckOpts {
   now?: number
   /** The agent's name, when it is not the folder's name. */
   agent?: string
+}
+
+/** Two enabled schedules that fire within the same hour and ask for mostly the same job. Warn-only. */
+export function overlapScheduleChecks(o: CheckOpts): Finding[] {
+  return overlappingSchedules(o.botDir, o.now ?? Date.now()).map(f => ({
+    check: 'schedule' as const,
+    where: `schedules/${f.a}.md`,
+    text: `fires within the same hour as schedules/${f.b}.md, and the two ask for mostly the same job (shared words: ${f.shared.join(', ')}), so the agent gets it twice`,
+    fix: `Pause one of them: put enabled: false in the front matter of schedules/${f.a}.md or schedules/${f.b}.md.`,
+  }))
 }
 
 /** A schedule whose next slot after its last fire has long passed: it did not run (a move, a stopped scheduler). */
@@ -286,7 +297,7 @@ async function boardChecks(o: CheckOpts): Promise<Finding[]> {
 export async function agentChecks(o: CheckOpts): Promise<Finding[]> {
   const allSkills = await brainSkills(o.botDir, o.home)
   const skills = allSkills.filter(s => !s.managed)
-  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o, allSkills)), ...(await boardChecks(o)), ...(await packageChecks(o.botDir, basename(o.botDir))), ...(await portableChecks(o)), ...missedScheduleChecks(o)]
+  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o, allSkills)), ...(await boardChecks(o)), ...(await packageChecks(o.botDir, basename(o.botDir))), ...(await portableChecks(o)), ...missedScheduleChecks(o), ...overlapScheduleChecks(o)]
 }
 
 export function formatFindings(list: readonly Finding[]): string {

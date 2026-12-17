@@ -207,7 +207,8 @@ const BUSY: Screen = { idle: false, empty: false, why: 'it is on a turn' }
 const CMD = 'claude --dangerously-load-development-channels server:web server:scheduler'
 
 /** Alerts at any time of day. */
-const AWAKE = { ALERT_QUIET_HOURS: 'off' }
+// No heartbeat, so the default delivery is typed (with one it is tracked).
+const AWAKE = { ALERT_QUIET_HOURS: 'off', HEARTBEAT: 'off' }
 
 /** Another one, in a home of its own. */
 function bot2() {
@@ -1862,7 +1863,7 @@ describe('schedules channel on|off', () => {
     mkdirSync(join(home, 'bots'), { recursive: true })
     mkdirSync(dir, { recursive: true })
     const envPath = join(home, 'bots', 'pip.env')
-    writeFileSync(envPath, `# mine\nBOT_DIR=${dir}\n${env}`)
+    writeFileSync(envPath, `# mine\nBOT_DIR=${dir}\nHEARTBEAT=off\n${env}`)
     if (mcp !== undefined) writeFileSync(join(dir, '.mcp.json'), mcp)
     return {
       env: () => readFileSync(envPath, 'utf8'),
@@ -1870,6 +1871,15 @@ describe('schedules channel on|off', () => {
       set: (on: boolean | Delivery) => setScheduleDelivery(join(home, 'bots'), 'pip', on === true ? 'channel' : on || 'type', ROOT),
     }
   }
+
+  test('with a heartbeat, typing at once is written down; tracked is the default without it', async () => {
+    const d = declared("BOT_CMD='claude'\n")
+    writeFileSync(join(home, 'bots', 'pip.env'), d.env().replace('HEARTBEAT=off\n', ''))
+    await d.set('type')
+    expect(parseEnvFile(d.env()).SCHEDULE_DELIVERY).toBe('type')
+    await d.set('tracked')
+    expect(parseEnvFile(d.env()).SCHEDULE_DELIVERY).toBe('tracked')
+  })
 
   test('on, again, and off: only its own part comes and goes', async () => {
     const env = "BOT_CMD='claude --x --dangerously-load-development-channels server:web --y'\nTELEGRAM_BOT_TOKEN=1:a\n"

@@ -95,8 +95,8 @@ describe('every bot: declared and in a folder of brains', () => {
     mkdirSync(join(home, 'bots'))
     // Declared at the same folder as the scanned 'shared' brain: one bot.
     writeFileSync(join(home, 'bots', 'declared-shared.env'), `BOT_DIR=${brains}/shared\nSCHEDULE_DELIVERY=channel\n`)
-    writeFileSync(join(home, 'bots', 'beta.env'), `BOT_DIR=${home}/beta-dir\nTMUX_SESSION=beta-s\n`)
-    writeFileSync(join(home, 'bots', 'noted.env'), '') // no BOT_DIR: its clone under checkouts/
+    writeFileSync(join(home, 'bots', 'beta.env'), `BOT_DIR=${home}/beta-dir\nTMUX_SESSION=beta-s\nHEARTBEAT=off\n`)
+    writeFileSync(join(home, 'bots', 'noted.env'), 'HEARTBEAT=off\n') // no BOT_DIR: its clone under checkouts/
   })
   afterAll(() => rmSync(home, { recursive: true, force: true }))
 

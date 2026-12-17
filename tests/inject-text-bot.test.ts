@@ -40,7 +40,7 @@ describe('a bot that answers by its final text', () => {
     await runSchedule(ctx, 'ping', log)
     await runSchedule(ctx, 'ping', log) // due again meanwhile: still one
     await runWaitingSchedules(ctx, log)
-    expect([turns().length, logged.filter(l => l.includes('waits: it is still working')).length, logged.filter(l => l.includes('waiting already')).length]).toEqual([1, 1, 1])
+    expect([turns().length, logged.filter(l => l.includes('waits: it is still working')).length, logged.filter(l => l.includes('skipped: the last one was still pending')).length]).toEqual([1, 1, 1])
     await until(() => answers().length === 1 && !existsSync(join(home, 'providers/pip/turn.json')), 'the first answer')
     await runWaitingSchedules(ctx, log)
     expect(logged.at(-1)).toBe('schedule ping delivered after a wait')
