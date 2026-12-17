@@ -35,12 +35,13 @@ import { assets } from '../lib/core/assets.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { checkText } from '../lib/channels/channels-check.ts'
 import { readChannelsCheck, readComputerDelivery } from './channels-check.ts'
+import { describePortal, readPortalState, readPrivateKey } from '../lib/system/portal.ts'
 import { describeRegistry, readRecord, readRegistryConfig, readShare } from '../lib/system/registry-checkin.ts'
 import { sandboxStateLine, type SandboxState } from '../lib/jobs/job-sandbox-apparmor.ts'
 import { parseTelegramBase, telegramUpstreamNote, type TelegramBase } from './telegram-upstream-check.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'job-sandbox' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'cli' | 'memory-inbox'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'job-sandbox' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'portal' | 'cli' | 'memory-inbox'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -365,6 +366,8 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     const cfg = loadGlobalConfig(d.seeyouraiHome)
     return describeRegistry(readRegistryConfig(cfg), await readRecord(d.seeyouraiHome), now, readShare(cfg))
   })
+  add('portal', 'Portal check-in', false, async () =>
+    describePortal(await readPortalState(d.seeyouraiHome), (await readPrivateKey(d.seeyouraiHome)) !== null, now))
   add('ollama', 'Ollama', false, ollama)
   add('speech', 'Speech to text', false, speech)
   if (d.shell) {

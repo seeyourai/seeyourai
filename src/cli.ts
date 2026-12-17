@@ -40,6 +40,7 @@ import { indexCommands } from './cli/index-cli.ts'
 import { runtimeCommands } from './cli/runtime-cli.ts'
 import { internalCommands } from './cli/internal.ts'
 import { maintainerCommands } from './cli/maintainer-cli.ts'
+import { portalCommands } from './cli/portal.ts'
 
 const help: Command = {
   name: 'help',
@@ -78,6 +79,7 @@ export const COMMANDS: readonly Command[] = [
   ...runtimeCommands,
   ...internalCommands,
   ...maintainerCommands,
+  ...portalCommands,
   help,
 ]
 
@@ -97,7 +99,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Skills library: seeyourai skills <verb>', ['skills']],
   ['Claude Code notes: seeyourai memory-inbox <verb>', ['memory-inbox']],
   ['Mail', ['mail', 'inbox', 'discover']],
-  ['Dashboard and daemon', ['dashboard', 'daemon', 'tls', 'browser']],
+  ['Dashboard and daemon', ['dashboard', 'daemon', 'tls', 'browser', 'portal']],
   ['Sign-in and operator', ['auth', 'admin', 'people']],
   ['Apps', ['app', 'provision', 'buzz']],
   ['Worker computers and jobs', ['worker', 'job', 'brain', 'learn', 'queue', 'tier', 'instance']],

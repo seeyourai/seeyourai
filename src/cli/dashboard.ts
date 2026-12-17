@@ -4,6 +4,7 @@ import { parseArgs } from '../lib/core/args.ts'
 import { hasSession, leaveTmux } from '../lib/system/tmux.ts'
 import { daemonOwner } from '../lib/access/daemon-proof.ts'
 import { registryCheckin } from '../commands/registry-checkin.ts'
+import { portalCheckinPass } from '../commands/portal.ts'
 import { skillUsageCheck } from '../commands/skill-usage-check.ts'
 import { memoryInboxCheck } from '../commands/memory-inbox-check.ts'
 import { journalTickAll } from '../commands/journal-timer.ts'
@@ -173,6 +174,7 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
       freshInstallProfile: 'locked',
       journalCheck: () => journalTickAll({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, deps: { spawn: spawnJournalWorker } }),
       registryCheck: () => registryCheckin({ seeyouraiHome: SEEYOURAI_HOME, botsDir, hasSession, version: harnessVersion(), port }),
+      portalCheck: portalCheckinPass({ seeyouraiHome: SEEYOURAI_HOME, botsDir, version: harnessVersion(), port }),
       memoryInboxCheck: () => memoryInboxCheck({ home: SEEYOURAI_HOME, botsDir }),
       skillUsageCheck: () => skillUsageCheck({ home: SEEYOURAI_HOME, botsDir }),
     })
