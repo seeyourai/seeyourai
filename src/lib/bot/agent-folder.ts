@@ -155,14 +155,22 @@ async function moveSessions(brain: string, id: string, root: string, dry: boolea
 const git = (root: string, args: string[], stdin?: string) => execCapture(['git', '-C', root, '-c', 'core.fsmonitor=false', ...args], stdin === undefined ? undefined : { stdin })
 
 async function moveInGit(brain: string, id: string, dry: boolean): Promise<string | null> {
-  const newReal = await real(join(agentsDirOf(brain), id))
+  const rb = (await real(brain)) ?? brain
+  return recordMoveInGit(join(rb, 'bots', id), join(rb, 'agents', id), dry, { old: `bots/${id}`, commit: `Move ${id} to agents/` })
+}
+
+/**
+ * Records in git that the folder at `oldPath` (by now a link) moved to `newPath`, as moveInGit says. Both are
+ * paths under the real brain (its links resolved), so they are named relative to the repository's real top. Shared by the Host's move (lib/bot/host-folder.ts). `what.old` names the old folder in messages.
+ */
+export async function recordMoveInGit(oldPath: string, newPath: string, dry: boolean, what: { old: string; commit: string }): Promise<string | null> {
+  const newReal = await real(newPath)
   if (!newReal) return null
   const top = await git(newReal, ['rev-parse', '--show-toplevel'])
   const root = top.code === 0 ? await real(top.stdout) : null
   if (!root || root === newReal) return null // not a repo, or the agent's own repo (it moved with its folder)
-  const rb = (await real(brain)) ?? brain
-  const oldRel = relative(root, join(rb, 'bots', id))
-  const newRel = relative(root, join(rb, 'agents', id))
+  const oldRel = relative(root, oldPath)
+  const newRel = relative(root, newPath)
   if (oldRel.startsWith('..') || newRel.startsWith('..')) return null
   const excludeFile = resolve(root, (await git(root, ['rev-parse', '--git-path', 'info/exclude'])).stdout)
   const inIndex = async (rel: string) => (await git(root, ['ls-files', '-s', '-z', '--', `:(top,literal)${rel}`])).stdout.split('\0').filter(Boolean)
@@ -176,7 +184,7 @@ async function moveInGit(brain: string, id: string, dry: boolean): Promise<strin
     entries = t.code === 0 ? t.stdout.split('\0').filter(Boolean).map(l => { const m = /^(\d+) \w+ (\w+)\t([\s\S]*)$/.exec(l); return m ? { mode: m[1]!, sha: m[2]!, stage: '0', path: m[3]! } : null }).filter(e => !!e) : []
     fromHead = entries.length > 0
   }
-  if (entries.some(e => e && e.stage !== '0')) throw new Error(`git has an unresolved conflict under bots/${id}; resolve it first, nothing was changed in git`)
+  if (entries.some(e => e && e.stage !== '0')) throw new Error(`git has an unresolved conflict under ${what.old}; resolve it first, nothing was changed in git`)
   const excluded = (await readFile(excludeFile, 'utf8').catch(() => '')).split('\n').includes(`/${oldRel}`)
   if (!entries.length && excluded) return null
   if (dry) return 'would record the move in git'
@@ -213,7 +221,7 @@ async function moveInGit(brain: string, id: string, dry: boolean): Promise<strin
   if (lt.code === 0) for (const l of lt.stdout.split('\0').filter(Boolean)) { const m = /^(\d+) \w+ (\w+)\t([\s\S]*)$/.exec(l); if (m) head.set(m[3]!, { mode: m[1]!, sha: m[2]! }) }
   const inHead = (e: Ent) => head.has(e.path)
   await write(ents.flatMap(e => inHead(e) ? [out(e), put({ ...e, ...head.get(e.path)! })] : [out(e)]))
-  const c = await git(root, ['commit', '-q', '-m', `Move ${id} to agents/`])
+  const c = await git(root, ['commit', '-q', '-m', what.commit])
   if (c.code !== 0) throw new Error(`git could not commit the move: ${c.stderr}`)
   await write(ents.filter(e => !inHead(e) || head.get(e.path)!.sha !== e.sha || head.get(e.path)!.mode !== e.mode).map(put))
   return fromHead ? 'committed the move in git (from the last commit)' : 'committed the move in git'

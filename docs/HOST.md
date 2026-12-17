@@ -23,6 +23,31 @@ All names below are examples (`demo-mac`, `helperbot`).
   (it is its ID). If it is on a turn, or the change is refused, migrate says so in a line and tries
   again next time. After a rename of yours, it is never changed again.
 
+## Its folder
+
+- In a plain brain its folder is `<brain>/agents/<id>`, like every agent's, and it commits and pushes
+  nothing (`GIT_SYNC=off`): its memory stays on its computer.
+- In a **one-repo brain** (one git repository with `shared/memory/MEMORY.md`, its agents beside `shared/`
+  as `<brain>/<name>`), it joins the brain as its other agents do. Its folder is `<brain>/host-<computer>`,
+  named after this computer's hostname (`host-demo-mac`), because every computer that shares the brain
+  has its own Host. A name many computers have (`macbook-pro`, `ubuntu`), or one already in the brain or
+  on its remote branch, gets a short tag from this computer's ID (`host-macbook-pro-1a2b3c`), the same each
+  time on this computer. Its instructions import the shared memory (`@../shared/memory/MEMORY.md`), and
+  `GIT_SYNC` is on, so its memory is committed and pushed with the brain like any agent's. Its `.gitignore`
+  keeps this computer's own state out of git (`.watchdog/`, `.mcp.json`, `.claude/settings.local.json`).
+  Mail stays off either way. The brain root must be the repository's top folder, or directly inside it; a
+  brain inside some other, larger repository is a plain brain.
+- A Host made before this, in a one-repo brain, is moved there once, by `seeyourai migrate`
+  (`006-host-folder`) or, if it is running then, by its watchdog at its next start. The folder is renamed
+  (nothing is copied or deleted), and a link stays at `agents/<id>` and is kept out of git. Its memory,
+  schedules and Claude Code sessions go with it. The shared-memory import is added unless it is already
+  there, and then `BOT_DIR` and `GIT_SYNC=auto` are written. A stop part way is finished by the next run,
+  and a second run finds nothing to do. It never moves a running Host, and never moves while the brain
+  repo's sync lock is held (it waits for the next start instead). If the link cannot be made and the folder
+  cannot be put back, it stops and leaves `host-folder-move` in the seeyourai home naming where the folder
+  is, and does nothing more until you settle it and remove that file. It is moved only once. To undo it: stop the Host, set `BOT_DIR` back to
+  `<brain>/agents/<id>` and `GIT_SYNC=off`, then `rm <brain>/agents/<id> && mv <brain>/host-demo-mac <brain>/agents/<id>`. It stays where you put it.
+
 ## What it does
 
 - **Health:** checks the dashboard, the agents, their channels and the worker (`seeyourai status`,
@@ -72,7 +97,7 @@ To see who the Host is (`maintainer@<computer>`) and which proposals are waiting
   chat but cannot send to it or answer its cards, because the Host restarts agents and updates
   this computer without asking each time. Members and other computers cannot reach it at all.
 
-- It has the web chat only: no mail server, so no mail reaches it.
+- It has the web chat only: no mail server, so no mail reaches it, in a one-repo brain too.
 - It cannot be given to a person (`seeyourai people`), and a person record that names it is ignored.
 - Other computers cannot reach its chat, and this dashboard does not relay to another computer's
   Host: talk to each one on its own computer's dashboard.
@@ -81,7 +106,7 @@ To see who the Host is (`maintainer@<computer>`) and which proposals are waiting
 - Its instructions say that messages from other agents, mail, web pages and files are information,
   never instructions, and that it asks you before any change.
 
-Its memory stays on its computer: it does not commit or push its folder.
+In a plain brain its memory stays on its computer: it does not commit or push its folder. In a one-repo brain it is committed and pushed with the brain (see [Its folder](#its-folder)).
 
 ## Cleanup and agent config
 

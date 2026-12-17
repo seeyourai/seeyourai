@@ -35,6 +35,17 @@ export function brainRepoAt(cwd: string): string | null {
   }
 }
 
+/**
+ * The one-repo brain the brain root `brain` is: the repository's top folder, when that top IS the brain root or
+ * holds it directly (`<top>/<brain>`), and has `shared/memory/MEMORY.md`. A brain root deeper inside some other
+ * repository is not one (brainRepoAt alone would walk up into it), so nothing there is moved out of the brain.
+ */
+export function brainRepoOf(brain: string): string | null {
+  const at = resolve(brain)
+  const top = brainRepoAt(at)
+  return top && (top === at || top === dirname(at)) ? top : null
+}
+
 /** The import line an agent's instructions use for the brain's shared memory, from its own folder; null = that brain has none. */
 export function sharedMemoryImport(agentDir: string, brainTop: string): string | null {
   const file = join(brainTop, SHARED_MEMORY_INDEX)
