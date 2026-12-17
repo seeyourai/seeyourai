@@ -6,7 +6,7 @@
 // this module, not in crontab.
 
 import { createHash } from 'node:crypto'
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, statSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { devCliRun } from '../lib/core/dev-run.ts'
@@ -15,7 +15,7 @@ import { harnessOf } from '../lib/harness/harness.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { isDisabled } from '../lib/bot/disabled.ts'
 import { resolveBotContext, type BotContext } from '../lib/bot/config.ts'
-import { recordFired } from '../lib/bot/schedule-glance.ts'
+import { lastFiredAt, recordFired } from '../lib/bot/schedule-glance.ts'
 import { botsDirOf, declaredFiles, readDeclared } from '../lib/bot/bot-roster.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { cronMatches } from '../lib/bot/cron.ts'
@@ -54,7 +54,7 @@ import { topLevel } from '../lib/system/git.ts'
 import { tryMachineLock } from '../lib/system/machine-lock.ts'
 import { provisionHeartbeat, provisionWeeklyInsight } from './heartbeat.ts'
 import { DREAMING_NAME, DREAMING_PROMPT, dreamReadOn } from '../lib/bot/built-in-dreaming.ts'
-import { dreamingCheck, dreamingPlan, noteDreamingPass, noteDreamingSince } from './built-in-dreaming.ts'
+import { dreamingCheck, dreamingPlan, dreamingSince, lastDreamingPass, noteDreamingPass, noteDreamingSince } from './built-in-dreaming.ts'
 import { nextDreamState } from '../lib/bot/dream-log.ts'
 import { appendDreamLog, readDreamState, writeDreamState } from '../lib/bot/dream-log-file.ts'
 import { buildSchedulePrompt } from './run-schedule.ts'
@@ -111,6 +111,11 @@ export async function tickOne(
      * Empty = this minute was fired already: only the rest of the tick runs.
      */
     minutes?: readonly Date[]
+    /**
+     * Epoch ms of the last minute a tick fired, set only when this tick follows a gap longer than CATCH_UP_MINUTES
+     * (sleep, an outage). Daily-or-slower schedules due inside the gap are caught up once (catchUpSlot).
+     */
+    gapFrom?: number | null
   },
   now = new Date(),
   hooks?: TickHooks,
@@ -211,7 +216,7 @@ export async function tickOne(
   // The built-in nightly dreaming run: no file, so it is decided here from the agent's folder and settings.
   let dreamed = false
   try {
-    dreamed = await fireDreaming(ctx, deps, now, deps.minutes ?? [now])
+    dreamed = await fireDreaming(ctx, deps, now, deps.minutes ?? [now], deps.gapFrom ?? null)
   } catch (e) {
     await log(`built-in dreaming failed: ${e instanceof Error ? e.message : String(e)}`)
   }
@@ -380,7 +385,15 @@ export async function tickOne(
         else due.push(item)
       }
     } else if (boundsOk && withinBounds && cron) {
-      const m = minutes.find(d => cronMatches(cron, d))
+      let m = minutes.find(d => cronMatches(cron, d))
+      if (!m && deps.gapFrom != null) {
+        // A long gap: the most recent slot of a daily-or-slower schedule, once, unless it fired since or did not exist yet.
+        const slot = catchUpSlot(cron, now, deps.gapFrom, minutes[0])
+        if (slot && (lastFiredAt(ctx.seeyouraiHome, ctx.botName, name) ?? 0) < slot.getTime() && fileMtime(join(ctx.schedulesDir, f)) <= slot.getTime()) {
+          m = slot
+          await log(catchUpLine(name, slot, deps.gapFrom, now))
+        }
+      }
       if (m) {
         await log(`firing: ${name} (${cron}${late(m)}) for ${ctx.botName}`)
         const item = { name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined, windowed: !!untilRaw, at: minuteOf(m) }
@@ -516,7 +529,7 @@ function spawnDreamRead(ctx: BotContext): void {
 }
 
 /** Types the nightly memory pass when this agent's minute has come. True = it was handed over (or tried). */
-async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>; roster?: readonly string[]; startDreamRead?: (ctx: BotContext) => void }, now: Date, minutes: readonly Date[]): Promise<boolean> {
+async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>; roster?: readonly string[]; startDreamRead?: (ctx: BotContext) => void }, now: Date, minutes: readonly Date[], gapFrom: number | null = null): Promise<boolean> {
   if (!ctx.botEnvPath) return false // a folder with no declaration is not an agent of this install
   const plan = dreamingPlan({ seeyouraiHome: ctx.seeyouraiHome, bot: ctx.botName, botDir: ctx.botDir, raw: ctx.raw, botCmd: ctx.botCmd, roster: deps.roster ?? [] })
   if (!plan.enabled) {
@@ -533,7 +546,15 @@ async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: Bo
     return false
   }
   noteDreamingSince(ctx.seeyouraiHome, ctx.botName, now.getTime())
-  if (!minutes.some(m => cronMatches(plan.cron, m))) return false
+  if (!minutes.some(m => cronMatches(plan.cron, m))) {
+    // After a long gap the night's pass may have been slept through: run it once, unless it ran since that slot.
+    const slot = gapFrom === null ? null : catchUpSlot(plan.cron, now, gapFrom, minutes[0])
+    if (!slot) return false
+    const since = dreamingSince(ctx.seeyouraiHome, ctx.botName)
+    const passed = lastDreamingPass(ctx.seeyouraiHome, ctx.botName)
+    if ((since !== null && since > slot.getTime()) || (passed !== null && passed >= slot.getTime())) return false
+    await deps.log(catchUpLine(DREAMING_NAME, slot, gapFrom!, now))
+  }
   // Read the day first (detached: a read can take minutes). Chats happen even when no memory file changed, so this comes before the skip.
   let readStarted = false
   if (dreamReadOn(ctx.raw)) {
@@ -573,6 +594,42 @@ async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: Bo
 
 /** How far back a tick fires the minutes no tick reached (the one before ran long, or was not started). */
 export const CATCH_UP_MINUTES = 10
+/** A schedule missed in a gap is caught up only when its slot is this recent. */
+export const CATCH_UP_WINDOW_MS = 12 * 60 * 60_000
+
+function fileMtime(path: string): number {
+  try {
+    return statSync(path).mtimeMs
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * After a gap with no tick (from `gapFrom`, the last minute fired), the one slot of `cron` to catch up: its most recent
+ * one in the gap, within CATCH_UP_WINDOW_MS of `now`, and before `oldest` (the first minute this tick fires anyway).
+ * Null for a schedule that fires more than once a day (hourly, every N minutes): those are not replayed. Pure.
+ */
+export function catchUpSlot(cron: string, now: Date, gapFrom: number, oldest?: Date): Date | null {
+  const MIN = 60_000
+  const end = oldest ? minuteOf(oldest).getTime() : minuteOf(now).getTime()
+  const floor = Math.max(minuteOf(now).getTime() - CATCH_UP_WINDOW_MS, gapFrom + MIN)
+  for (let t = end - MIN; t >= floor; t -= MIN) {
+    if (!cronMatches(cron, new Date(t))) continue
+    // Daily or slower: nothing in the 22 hours before it (22, not 24, so a clock change does not matter).
+    for (let p = t - MIN; p > t - 22 * 60 * MIN; p -= MIN) if (cronMatches(cron, new Date(p))) return null
+    return new Date(t)
+  }
+  return null
+}
+
+function catchUpLine(name: string, slot: Date, gapFrom: number, now: Date): string {
+  const hh = String(slot.getHours()).padStart(2, '0')
+  const mm = String(slot.getMinutes()).padStart(2, '0')
+  const hours = Math.round(((now.getTime() - gapFrom) / 3_600_000) * 10) / 10
+  return `caught up ${name} (missed ${hh}:${mm} during a ${hours}h gap)`
+}
+
 /** How many repos are saved (commit and push) at once; agents that share a repo go one after another. */
 export const SYNC_LANES = 3
 /** No save starts later than this into the saving; the agents left are saved by the next tick. */
@@ -699,7 +756,10 @@ export async function tickAll(
     }
   } else {
     try {
-      let minutes = minutesToFire(lastFiredMinute(seeyouraiHome), now)
+      const lastMinute = lastFiredMinute(seeyouraiHome)
+      let minutes = minutesToFire(lastMinute, now)
+      // A gap longer than the catch-up cap: the minutes in it are not replayed, but daily-or-slower schedules are caught up once.
+      const gapFrom = lastMinute !== null && minuteOf(now).getTime() - lastMinute > CATCH_UP_MINUTES * 60_000 ? lastMinute : null
       // Before the firing: a tick that dies halfway does not fire the same minute again. When it cannot be
       // written, only this minute fires: the older ones would fire again on every tick.
       try {
@@ -715,7 +775,7 @@ export async function tickAll(
       for (const ctx of agents) {
         try {
           // The save is done below, after every agent's schedules.
-          await tickOne(ctx, { autosync: async () => {}, log, roster, minutes }, now, hooks)
+          await tickOne(ctx, { autosync: async () => {}, log, roster, minutes, gapFrom: unlocked ? null : gapFrom }, now, hooks)
         } catch (err) {
           const msg = `${ctx.botName}: ${err instanceof Error ? err.message : String(err)}`
           failed.push(msg)
