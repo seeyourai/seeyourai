@@ -70,6 +70,21 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "seeyourai $VERSION" --generate-notes $prerelease
           gh release upload "$GITHUB_REF_NAME" out/* --clobber
 
+  # The chat app's plugin install link names the branch `buzz-plugin` (src/lib/buzz/install-link.ts), not a
+  # tag, so its "Check for updates" can find newer plugin code. Each real release (vYYYY.M.N, not a beta)
+  # moves that branch to the tag's commit, after the binaries are attached. Force: it only ever moves forward
+  # to a release, and nothing else commits to it.
+  buzz-plugin-ref:
+    needs: binaries
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Move buzz-plugin to this release
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]{4}\.[0-9]{1,2}\.[0-9]+$ ]] || { echo "$GITHUB_REF_NAME is not a plain release tag: buzz-plugin stays"; exit 0; }
+          git push --force origin "$GITHUB_SHA:refs/heads/buzz-plugin"
+
   # The Android app: the release build (R8 shrinks it from ~33 MB to ~2 MB, not debuggable), signed
   # with the checked-in public test key like every debug build (apps/android/README.md "Signing"),
   # versioned from the tag (src/lib/core/android-version.ts).

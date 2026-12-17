@@ -34,8 +34,14 @@ The same from a terminal: `seeyourai buzz on <agent>` (or `--all`), `seeyourai b
   organization, the message is typed into the session instead, the way the web chat's is.
 - The plugin is generic: no path of this install is written into it. The same files are in the
   repository (`channels/buzz/plugin`, what **Add Buzz Plugin** installs) and in `$SEEYOURAI_HOME/buzz/plugin` (the
-  by-hand folder, refreshed when seeyourai updates). Buzz's link carries only the repository, the
-  release tag and that folder (`buzz://plugin-install?repository=…&ref=…&path=…`); it cannot carry a local path.
+  by-hand folder, refreshed when seeyourai updates). Buzz's link carries only the repository, a ref and that
+  folder (`buzz://plugin-install?repository=…&ref=buzz-plugin&path=…`); it cannot carry a local path.
+- **The plugin follows the latest release.** The ref is the `buzz-plugin` branch, which the release workflow
+  moves to each release's commit (real `vYYYY.M.N` tags only, not betas), so the chat app's "Check for updates" can
+  find newer plugin code instead of staying pinned to the tag you installed at. (Whether the chat app re-resolves a
+  branch ref when it checks is not documented anywhere in this repository; an install made before this change is
+  pinned to a tag and will not move.) To move an existing install: remove the plugin in the chat app, then **Add
+  Buzz Plugin** again from the dashboard. The plugin's id stays `seeyourai.buzz`, so its agents are kept.
 - **The install pointer** is how the plugin finds this install. When the daemon starts (an update restarts it)
   it records its home folder, its command, the dashboard address and the version in one small file per
   user, at a fixed place that does not depend on any home folder:
