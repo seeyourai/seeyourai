@@ -40,7 +40,7 @@ its own repo (see [Sync](SYNC.md)).
 | `.agents/skills/<name>/SKILL.md` | The agent's own skills. | The agent, you | Yes |
 | `.claude/skills` | A link to `.agents/skills` (Claude Code reads skills only from here). In an older agent it is a real folder instead, and keeps working. | seeyourai | The link, yes |
 | `.claude/skills/<built-in>` | Links to seeyourai's built-in skills (such as `seeyourai`) and to library skills the agent switched on. The agent's own skill of the same name wins. | seeyourai, at each launch | No (git-ignored) |
-| `.claude/rules/seeyourai-*.md` | Managed rules (the safety rule, a copy of `about-you.md`). Rewritten at each launch. | seeyourai | No (git-ignored) |
+| `.claude/rules/seeyourai-*.md` | Managed rules (the safety rule, the learning rule that tells the agent to propose what its owner teaches it with `seeyourai learn`, a copy of `about-you.md`). Rewritten at each launch. | seeyourai | No (git-ignored) |
 | `.claude/settings.local.json`, `.mcp.json` | Per-agent Claude Code settings and MCP entries that seeyourai merges in (hooks, channels). | seeyourai, you | `settings.local.json` is git-ignored |
 | `backlog/` | An old per-agent board in Backlog.md format. Still used by an agent that has no entry in `boards/`; otherwise the board lives in `boards/<space>/`. | `seeyourai board` | Yes |
 | `history/` | Conversations, only when `HISTORY_TO_REPO=on`. Off by default. | seeyourai channels | Yes, when on |

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LOAD_WARN_BYTES, startLoad } from '../../src/lib/bot/memory-checks.ts'
 import { brainSkills } from '../../src/lib/bot/skills-dir.ts'
-import { aboutYouRuleText, SAFETY_RULE_TEXT } from '../../src/lib/bot/managed-rules.ts'
+import { aboutYouRuleText, LEARNING_RULE_TEXT, SAFETY_RULE_TEXT } from '../../src/lib/bot/managed-rules.ts'
 import type { BotContext } from '../../src/lib/bot/config.ts'
 
 /** How far a load may drift from the stored baseline before the suite fails. */
@@ -26,6 +26,7 @@ export async function measureFixture(fixtureDir: string, name: string, repoRoot:
     mkdirSync(join(botDir, '.claude', 'rules'), { recursive: true })
     const ctx = { provider: undefined, restricted: false, raw: {}, seeyouraiHome: home } as unknown as BotContext
     writeFileSync(join(botDir, '.claude', 'rules', 'safety.md'), SAFETY_RULE_TEXT)
+    writeFileSync(join(botDir, '.claude', 'rules', 'learning.md'), LEARNING_RULE_TEXT)
     const about = await aboutYouRuleText(ctx)
     if (about) writeFileSync(join(botDir, '.claude', 'rules', 'about-you.md'), about)
     // The framework's built-in skills: their descriptions load in every session.
