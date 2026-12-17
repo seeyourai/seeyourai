@@ -44,8 +44,13 @@ export type OwnEdit = OwnEditRow & {
 interface Snap { size: number; hash: string; raw?: string; big?: true }
 interface SnapFile { at: number; files: Record<string, Snap> }
 
+/** The agent's own skills: `<.claude|.agents>/skills/<name>/<file...>`, text files only (a skill folder may hold scripts). */
+const SKILL_PATH_RE = /^\.(?:claude|agents)\/skills\/[^/]+\/(?:[^/]+\/){0,3}[^/]+\.(?:md|txt|json|ya?ml|toml|sh|py|js|ts)$/
+const SKILL_ROOTS = ['.agents/skills', '.claude/skills']
+
 /** The kind of a watched path, or null when it is not watched. */
 export function watchedKind(rel: string): OwnEditKind | null {
+  if (SKILL_PATH_RE.test(rel) && !rel.split('/').some(p => p === '..' || p === '.' || p === '')) return 'skill'
   if (rel === 'SOUL.md') return 'soul'
   if (rel === 'CLAUDE.md' || rel === 'AGENTS.md') return 'instructions'
   const parts = rel.split('/')
@@ -85,6 +90,32 @@ function listWatched(agentDir: string): string[] {
   }
   walk('memory', 1)
   walk('schedules', 1)
+  // Skills: `.claude/skills` is usually a link to `.agents/skills` (one folder, read once, under its real name). A skill that
+  // is itself a link (the library, the framework) is skipped by the walk; only real folders are the agent's own.
+  const seen = new Set<string>()
+  for (const root of SKILL_ROOTS) {
+    let real: string
+    try { real = realpathSync(join(agentDir, root)) } catch { continue }
+    if (seen.has(real)) continue
+    seen.add(real)
+    const walkSkill = (rel: string, depth: number): void => {
+      if (out.length >= MAX_FILES || depth > 5) return
+      let names: string[]
+      try { names = readdirSync(join(agentDir, rel)) } catch { return }
+      for (const n of names.sort()) {
+        if (n.startsWith('.')) continue
+        const r = `${rel}/${n}`
+        let st
+        try { st = lstatSync(join(agentDir, r)) } catch { continue }
+        if (st.isSymbolicLink()) continue
+        if (st.isDirectory()) walkSkill(r, depth + 1)
+        else if (st.isFile() && watchedKind(r)) out.push(r)
+      }
+    }
+    // A link as the root itself (to another folder inside the agent) is read through; a link to elsewhere is not the agent's.
+    try { if (lstatSync(join(agentDir, root)).isSymbolicLink() && !real.startsWith(realpathSync(agentDir) + sep)) continue } catch { continue }
+    walkSkill(root, 1)
+  }
   return out
 }
 
@@ -100,7 +131,7 @@ function readNow(agentDir: string): Map<string, Seen> {
     if (st.size > OWN_EDIT_MAX_BYTES) { m.set(rel, { snap: { size: st.size, hash: `big:${st.size}:${Math.floor(st.mtimeMs)}`, big: true }, mtime: st.mtimeMs }); continue }
     let text: string
     try { text = readFileSync(abs, 'utf8') } catch { continue }
-    if (isManagedFile(text)) continue
+    if (isManagedFile(text) || (SKILL_PATH_RE.test(rel) && text.slice(0, 600).includes('Managed by seeyourai'))) continue
     const norm = withoutManaged(text)
     m.set(rel, { snap: { size: st.size, hash: sha(norm), raw: sha(text) }, text, mtime: st.mtimeMs })
   }
@@ -156,6 +187,9 @@ function newLines(a: string, b: string): string {
 
 const nameOf = (rel: string): string => rel.replace(/^memory\//, '').replace(/\.md$/, '')
 
+/** `.agents/skills/helper-tips/SKILL.md` -> `helper-tips`; another file in the skill -> `helper-tips/notes.md`. */
+const skillName = (rel: string): string => { const p = rel.split('/').slice(2); return p.length === 2 && p[1] === 'SKILL.md' ? p[0]! : p.join('/') }
+
 function summarize(kind: OwnEditKind, op: OwnEdit['op'], oldText: string | null, newText: string | null, big: boolean): string {
   if (big) return `A file over ${OWN_EDIT_MAX_BYTES / 1024} KB was ${op}: not kept, so it cannot be undone.`
   const body = op === 'removed' ? oldText ?? '' : newText ?? ''
@@ -209,7 +243,7 @@ export function scanOwnEdits(o: ScanOpts): OwnEdit[] {
         const id = `e-${sha(`${rel}:${o.now}:${seq++}:${now?.snap.hash ?? ''}`).slice(0, 8)}`
         const oldRaw = op !== 'added' && before?.raw && oldText !== null ? before.raw : undefined
         added.push({
-          id, path: rel, kind, op, at: Math.min(o.now, now ? Math.floor(now.mtime) : o.now), name: kind === 'note' ? nameOf(rel) : rel,
+          id, path: rel, kind, op, at: Math.min(o.now, now ? Math.floor(now.mtime) : o.now), name: kind === 'note' ? nameOf(rel) : kind === 'skill' ? skillName(rel) : rel,
           summary: summarize(kind, op, oldText, now?.text ?? null, big),
           undoable: !big && (op === 'added' || oldRaw !== undefined), newHash: now?.snap.hash ?? '', ...(oldRaw ? { oldRaw } : {}),
         })
@@ -258,7 +292,7 @@ const OP_WORDS: Record<OwnEdit['op'], string> = { added: 'added', changed: 'chan
 /** The day's own edits as lines for the daily digest ("I changed SOUL.md: …"); undone ones are left out. */
 export function ownEditTexts(home: string, agent: string, day: string): string[] {
   return readOwnEdits(home, agent).filter(e => !e.undone && localDay(e.at) === day).slice(-10).map(e => {
-    const what = e.kind === 'note' ? `the note ${e.name}` : e.kind === 'soul' ? 'SOUL.md' : e.kind === 'instructions' ? e.path : `the schedule ${e.path.replace(/^schedules\//, '')}`
+    const what = e.kind === 'note' ? `the note ${e.name}` : e.kind === 'soul' ? 'SOUL.md' : e.kind === 'skill' ? `the skill ${e.name}` : e.kind === 'instructions' ? e.path : `the schedule ${e.path.replace(/^schedules\//, '')}`
     return `I ${OP_WORDS[e.op]} ${what} in my own brain directly: ${e.summary}`
   })
 }

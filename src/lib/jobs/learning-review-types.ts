@@ -57,9 +57,9 @@ export interface LearnedRow {
 /** A file the agent changed in its own brain directly (lib/jobs/own-edits.ts): listed so the owner can steer; Flag marks it, Undo puts the old file back. */
 export interface OwnEditRow {
   id: string
-  /** Path inside the agent's folder: `memory/<name>.md`, `SOUL.md`, `CLAUDE.md`, `schedules/<name>.md`. */
+  /** Path inside the agent's folder: `memory/<name>.md`, `SOUL.md`, `CLAUDE.md`, `schedules/<name>.md`, `.agents/skills/<name>/SKILL.md` (or `.claude/skills/...`). */
   path: string
-  kind: 'note' | 'soul' | 'instructions' | 'schedule'
+  kind: 'note' | 'soul' | 'instructions' | 'schedule' | 'skill'
   op: 'added' | 'changed' | 'removed'
   at: number
   name: string
