@@ -92,3 +92,63 @@ describe('a folded pane', () => {
     expect(e.stopped).toBe(false); expect(unfolded).toBe(0); cp.setPaneExpand(null)
   })
 })
+
+const page = { url: '/api/chat/helperbot/attachments/seedlings.html', title: 'Seedlings.html', agent: 'helperbot' }
+const p = (await ui('card-preview.ts')) as {
+  openPreview(b: string, id: string): void; openPage(b: string, pg: typeof page): boolean; closePage(): void; pageOf(b: string): typeof page | null
+  previewOf(b: string): string | null; paneAvailable(b: string | undefined): boolean; closePreview(): void
+}
+
+describe('an HTML attachment beside the chat', () => {
+  test('no pane: nothing opens and the button would be hidden', () => {
+    cp.setPaneBot(null)
+    expect(p.paneAvailable('helperbot')).toBe(false)
+    expect(p.openPage('helperbot', page)).toBe(false)
+    expect(p.pageOf('helperbot')).toBeNull()
+  })
+
+  test('a page opens in the pane, unfolding it, and closing returns to the card it replaced', () => {
+    cp.setPaneBot('helperbot')
+    let unfolded = 0
+    cp.setPaneExpand(() => { unfolded++ })
+    p.openPreview('helperbot', 'HELP-12')
+    expect(p.openPage('helperbot', page)).toBe(true)
+    expect(unfolded).toBe(1)
+    expect(p.pageOf('helperbot')).toEqual(page)
+    expect(p.previewOf('helperbot')).toBeNull()
+    p.closePage()
+    expect(p.pageOf('helperbot')).toBeNull()
+    expect(p.previewOf('helperbot')).toBe('HELP-12')
+    cp.setPaneExpand(null)
+  })
+
+  test('a page with no card behind it closes to the plain pane; a card link replaces the page', () => {
+    cp.setPaneBot(null); cp.setPaneBot('helperbot')
+    p.openPage('helperbot', page)
+    p.closePage()
+    expect(p.pageOf('helperbot')).toBeNull()
+    expect(p.previewOf('helperbot')).toBeNull()
+    p.openPage('helperbot', page)
+    p.openPreview('helperbot', 'HELP-3')
+    expect(p.pageOf('helperbot')).toBeNull()
+    expect(p.previewOf('helperbot')).toBe('HELP-3')
+    cp.setPaneBot(null)
+  })
+
+  test('the pane and the overlay use the same sandbox, and the window page repeats it', async () => {
+    const { HtmlPage } = (await ui('components/HtmlPagePane.tsx')) as { HtmlPage: (x: { page: typeof page; onClose: () => void }) => ReactElement }
+    const { HtmlAttachmentFrame } = (await ui('components/chat-media-parts.tsx')) as { HtmlAttachmentFrame: (x: { part: unknown }) => ReactElement }
+    const { HTML_ATTACHMENT_SANDBOX, htmlAttachmentWarning, htmlAttachmentWindowDoc } = await import('../src/lib/channels/html-attachment.ts')
+    const pane = renderToStaticMarkup(createElement(HtmlPage, { page, onClose: () => {} }))
+    const overlay = renderToStaticMarkup(createElement(HtmlAttachmentFrame, { part: { kind: 'file', path: '', name: page.title, url: page.url, label: page.title } }))
+    const attrs = (h: string, a: string) => h.match(new RegExp(`<iframe[^>]*? ${a}="([^"]*)"`))?.[1]
+    for (const a of ['sandbox', 'src', 'referrerPolicy']) expect(attrs(pane, a)).toBe(attrs(overlay, a))
+    expect(attrs(pane, 'sandbox')).toBe(HTML_ATTACHMENT_SANDBOX)
+    expect(pane).toContain(htmlAttachmentWarning('helperbot').replace(/'/g, '&#x27;'))
+    const doc = htmlAttachmentWindowDoc('https://demo-host.example/x.html?view=page', 'a "b".html', 'helperbot')
+    expect(doc).toContain(`sandbox="${HTML_ATTACHMENT_SANDBOX}"`)
+    expect(doc).toContain(htmlAttachmentWarning('helperbot'))
+    expect(doc).not.toContain('<script')
+    expect(doc).toContain('a &quot;b&quot;.html')
+  })
+})

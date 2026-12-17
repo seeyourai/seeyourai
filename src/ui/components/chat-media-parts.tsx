@@ -5,9 +5,9 @@
 // a `download` attribute (safeDownloadName), never HTML.
 
 import { useEffect, useRef, useState } from 'react'
-import { FileCodeIcon, XIcon } from 'lucide-react'
+import { ExternalLinkIcon, FileCodeIcon, PanelRightIcon, XIcon } from 'lucide-react'
 import type { Attachment } from '../../lib/channels/chat-markers.ts'
-import { HTML_ATTACHMENT_QUERY, isHtmlAttachment } from '../../lib/channels/html-attachment.ts'
+import { HTML_ATTACHMENT_QUERY, HTML_ATTACHMENT_SANDBOX, htmlAttachmentWarning, htmlAttachmentWindowDoc, isHtmlAttachment } from '../../lib/channels/html-attachment.ts'
 import { albumLayout, type ImagePart } from '../chat-media.ts'
 import { attachmentDownloadUrl, capText, codeLang, collapsedText, extLabel, fileIcon, looksBinary, PREVIEW_MAX_BYTES, previewKind, safeDownloadName, type PreviewKind } from '../chat-files.ts'
 import { Button } from '@/components/ui/button'
@@ -15,6 +15,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, Dia
 import { CodeBlock } from './CodeBlock.tsx'
 import { Markdown } from './Markdown.tsx'
 import { bytes } from '../format.ts'
+import { openPage, usePaneAvailable } from '../card-preview.ts'
 
 type FilePart = Attachment<'image' | 'file' | 'audio' | 'video'>
 
@@ -157,6 +158,19 @@ export function FileOrPreview({ part, fromAgent }: { part: FilePart; fromAgent?:
   return <TextPreview part={part} kind={kind} />
 }
 
+/** Where an attachment's sandboxed page is served (the overlay, the side pane and the page's own window all use it). */
+export const htmlPageUrl = (url: string): string => `${url}?${HTML_ATTACHMENT_QUERY}`
+
+/** Opens the page in its own window, with no link back to the dashboard. False when the browser blocked it. */
+export function openHtmlWindow(part: FilePart, agentName: string): boolean {
+  const src = new URL(htmlPageUrl(part.url), window.location.href).href
+  const doc = htmlAttachmentWindowDoc(src, labelOf(part), agentName)
+  const blob = URL.createObjectURL(new Blob([doc], { type: 'text/html' }))
+  const w = window.open(blob, '_blank', 'noopener')
+  setTimeout(() => URL.revokeObjectURL(blob), 60_000)
+  return w !== null
+}
+
 export function HtmlAttachmentFrame({ part }: { part: FilePart }) {
   const loads = useRef(0)
   const [mode, setMode] = useState<'page' | 'closed' | 'source'>('page')
@@ -173,13 +187,16 @@ export function HtmlAttachmentFrame({ part }: { part: FilePart }) {
     )
   }
   return <iframe className="block size-full min-h-0 border-0 bg-[#fff]" title={labelOf(part)}
-    src={`${part.url}?${HTML_ATTACHMENT_QUERY}`} sandbox="allow-scripts" referrerPolicy="no-referrer"
+    src={htmlPageUrl(part.url)} sandbox={HTML_ATTACHMENT_SANDBOX} referrerPolicy="no-referrer"
     onLoad={() => { if (++loads.current > 1) setMode('closed') }} />
 }
 
 function HtmlAttachmentCard({ part, agentName }: { part: FilePart; agentName: string }) {
   const [showSource, setShowSource] = useState(false)
+  const [open, setOpen] = useState(false)
   const label = labelOf(part)
+  const bot = botOfAttachmentUrl(part.url)
+  const beside = usePaneAvailable(bot)
   return (
     <div className="min-w-0 max-w-full" onClick={e => e.stopPropagation()}>
       <div className="my-1 grid w-fit max-w-full gap-2 rounded-card border border-solid border-line bg-surface p-3">
@@ -191,7 +208,7 @@ function HtmlAttachmentCard({ part, agentName }: { part: FilePart; agentName: st
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Dialog>
+          <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
               <Button type="button" variant="outline">Open page</Button>
             </DialogTrigger>
@@ -200,13 +217,23 @@ function HtmlAttachmentCard({ part, agentName }: { part: FilePart; agentName: st
               <div className="flex min-w-0 items-center justify-between gap-2 border-b border-solid border-line pt-[max(4px,var(--safe-top))] pr-[max(8px,var(--safe-right))] pb-1 pl-[max(12px,var(--safe-left))]">
                 <div className="min-w-0">
                   <DialogTitle className="truncate" title={label}>{label}</DialogTitle>
-                  <DialogDescription className="mt-1 text-xs">Page from {agentName}. It can't use your dashboard; don't type passwords here.</DialogDescription>
+                  <DialogDescription className="mt-1 text-xs">{htmlAttachmentWarning(agentName)}</DialogDescription>
                 </div>
+                <div className="flex shrink-0 items-center gap-1">
+                {beside && bot !== undefined && (
+                  <Button type="button" variant="outline" onClick={() => { if (openPage(bot, { url: part.url, title: label, agent: agentName })) setOpen(false) }}>
+                    <PanelRightIcon aria-hidden="true" /> Open beside
+                  </Button>
+                )}
+                <Button type="button" variant="outline" onClick={() => { if (openHtmlWindow(part, agentName)) setOpen(false) }}>
+                  <ExternalLinkIcon aria-hidden="true" /> New window
+                </Button>
                 <DialogClose asChild>
                   <Button type="button" variant="ghost" size="icon-lg" aria-label="Close page">
                     <XIcon aria-hidden="true" />
                   </Button>
                 </DialogClose>
+                </div>
               </div>
               <HtmlAttachmentFrame part={part} />
             </DialogContent>
