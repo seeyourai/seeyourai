@@ -164,12 +164,13 @@ describe('the plugin launcher (the real manifest command, run with sh)', () => {
 })
 
 describe('the Add Buzz Plugin link', () => {
-  test('names the repository, the release tag this computer runs and the plugin folder', () => {
-    expect(buzzInstallLink('2026.12.99')).toBe('buzz://plugin-install?repository=seeyourai%2Fseeyourai&ref=v2026.12.99&path=channels%2Fbuzz%2Fplugin')
-    expect(buzzInstallLink('2026.12.99-beta.2')).toContain('ref=v2026.12.99-beta.2')
+  test('names the repository, the moving buzz-plugin ref (not a version tag) and the plugin folder', () => {
+    expect(buzzInstallLink('2026.12.99')).toBe('buzz://plugin-install?repository=seeyourai%2Fseeyourai&ref=buzz-plugin&path=channels%2Fbuzz%2Fplugin')
+    expect(buzzInstallLink('2026.12.99-beta.2')).toContain('ref=buzz-plugin&')
+    expect(buzzInstallLink('2026.12.99')).not.toContain('2026.12.99&')
   })
   test('takes its repository from the constants', () => {
-    expect(buzzInstallLink('2026.12.1', { repository: 'demo/agents', buzzPluginPath: 'p' })).toBe('buzz://plugin-install?repository=demo%2Fagents&ref=v2026.12.1&path=p')
+    expect(buzzInstallLink('2026.12.1', { repository: 'demo/agents', buzzPluginPath: 'p' })).toBe('buzz://plugin-install?repository=demo%2Fagents&ref=buzz-plugin&path=p')
   })
   test('there is none for a test build, a dev build or no version', () => {
     for (const v of ['2026.12.99+pr829', '0.0.0-dev', '2026.12.98-dev+abc1234', '', undefined]) expect(buzzInstallLink(v)).toBeNull()
