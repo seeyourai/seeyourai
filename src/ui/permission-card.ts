@@ -61,6 +61,19 @@ export function shownMain(main: string, open: boolean): { text: string; cut: boo
   return { text: `${main.slice(0, SHOWN_CHARS)}…`, cut: true }
 }
 
+/** The card shows at most this many lines of the input, and this many characters, before Show all: a long command (a heredoc) must not push Allow and Deny off a phone's screen. */
+export const COLLAPSED_LINES = 4
+export const COLLAPSED_CHARS = 240
+
+/** The main input as the collapsed card shows it: its first lines, cut with a plain "…" (never by CSS), and how many lines it has. */
+export function collapsedMain(main: string): { text: string; cut: boolean; lines: number } {
+  const all = main.split('\n')
+  let text = all.slice(0, COLLAPSED_LINES).join('\n')
+  if (text.length > COLLAPSED_CHARS) text = text.slice(0, COLLAPSED_CHARS)
+  const cut = text.length < main.length
+  return { text: cut ? `${text.trimEnd()}…` : text, cut, lines: all.length }
+}
+
 /** How much of the bot's description the card shows before See more. */
 export const SHOWN_DESCRIPTION = 280
 
@@ -76,14 +89,14 @@ export function shownDescription(description: string, open: boolean): { text: st
 const PLAIN_FIELDS = new Set(['description', 'timeout'])
 
 /**
- * Part of what Allow would approve is not on the card until See more is open: the main input is
- * cut, or the input has a field beyond the one shown (a Write's content, an Edit's new text, a
+ * Part of what Allow would approve is not on the card until Show all is open: the main input is
+ * cut (past its first lines, or long), or the input has a field beyond the one shown (a Write's content, an Edit's new text, a
  * Bash flag) other than the plain ones.
  */
 export function needsSeeMore(p: PromptView): boolean {
   const input = parseInput(p.input_preview)
   const parts = inputParts(p.input_preview)
-  if (parts.main.length > SHOWN_CHARS) return true
+  if (parts.main.length > SHOWN_CHARS || collapsedMain(parts.main).cut) return true
   if (!input) return false
   const mainKey = TARGETS.find(([key]) => typeof input[key] === 'string' && input[key])?.[0]
   return Object.keys(input).some(k => k !== mainKey && !PLAIN_FIELDS.has(k))
@@ -92,7 +105,7 @@ export function needsSeeMore(p: PromptView): boolean {
 /** Whether the card offers See more: a long input or description, other fields, or a part Claude Code left out. */
 export function hasMore(p: PromptView): boolean {
   const parts = inputParts(p.input_preview)
-  return p.elided || parts.more || parts.main.length > SHOWN_CHARS || shownDescription(p.description, false).cut
+  return p.elided || parts.more || parts.main.length > SHOWN_CHARS || collapsedMain(parts.main).cut || shownDescription(p.description, false).cut
 }
 
 /**
