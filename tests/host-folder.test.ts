@@ -3,7 +3,7 @@
 // <brain>/agents/<id> is moved there once. Real files and real git in temp homes; nothing is started.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync } from './tmp'
@@ -12,9 +12,9 @@ import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { escapeCwd } from '../src/lib/claude/transcript.ts'
 import { ensureMaintainer, type EnsureDeps } from '../src/commands/maintainer.ts'
 import type { NewBotDeps } from '../src/commands/bot-new.ts'
-import { HOST_MOVE_NOTE, HOST_MOVED_MARK, hostFolderFor, hostFolderSlug, moveHostAtLaunch, moveHostFolder, pendingHostMove } from '../src/lib/bot/host-folder.ts'
+import { HOST_MOVE_NOTE, HOST_MOVED_MARK, LAUNCH_LOCK_WAIT_SEC, hostMoveConflict, hostFolderFor, hostFolderSlug, moveHostAtLaunch, moveHostFolder, pendingHostMove } from '../src/lib/bot/host-folder.ts'
 import { computerIdOf } from '../src/lib/system/computer-id.ts'
-import { hostFolder } from '../src/migrations/006-host-folder.ts'
+import { hostFolder, hostWaitingToMove } from '../src/migrations/006-host-folder.ts'
 import { MIGRATIONS } from '../src/migrations/index.ts'
 
 const ID = 'agent_' + 'd'.repeat(32)
@@ -387,6 +387,45 @@ describe('an older Host moves once', () => {
     expect(logs[0]).toContain('locked')
     expect(existsSync(join(top, '.git', 'seeyourai-sync.lock'))).toBe(true) // someone else's: left alone
   })
+
+  test('a stopped move is named by the migrate reminder; a plain pending one still says next start', async () => {
+    await oneRepoBrain()
+    const old = oldHost()
+    expect(hostMoveConflict(bh)).toBeNull()
+    expect(hostWaitingToMove(bh)[0]).toContain('moves at its next start')
+    const to = join(top, 'host-demo-mac')
+    const afterRename = async () => { mkdirSync(join(old, '.watchdog'), { recursive: true }); writeFileSync(join(old, '.watchdog', 'harness.log'), 'x\n') }
+    expect((await moveHostFolder(bh, { ...downOpts(), afterRename }))?.status).toBe('conflict')
+    const line = hostWaitingToMove(bh)
+    expect(line).toHaveLength(1)
+    expect(line[0]).toContain('stopped')
+    expect(line[0]).toContain('host-demo-mac')
+    expect(line[0]).toContain(HOST_MOVE_NOTE)
+    expect(line[0]).not.toContain('moves at its next start')
+    expect(existsSync(to)).toBe(true)
+  })
+
+  test('a link that leads nowhere useful is a named conflict', async () => {
+    await oneRepoBrain()
+    const old = oldHost()
+    mkdirSync(join(root, 'elsewhere'))
+    rmSync(old, { recursive: true })
+    symlinkSync(join(root, 'elsewhere'), old)
+    expect(hostWaitingToMove(bh)[0]).toContain('link that does not lead to a host- folder')
+  })
+
+  test('at launch the lock is waited for only a few seconds', async () => {
+    expect(LAUNCH_LOCK_WAIT_SEC).toBeLessThanOrEqual(5)
+    await oneRepoBrain()
+    const old = oldHost()
+    mkdirSync(join(top, '.git', 'seeyourai-sync.lock'))
+    const logs: string[] = []
+    const t = Date.now()
+    expect(await moveHostAtLaunch(bh, join(bh, 'bots', 'host.env'), async s => { logs.push(s) }, downOpts())).toBe(false)
+    expect(Date.now() - t).toBeLessThan(15_000)
+    expect(logs[0]).toContain('locked')
+    expect(lstatSync(old).isDirectory()).toBe(true)
+  }, 20_000)
 
   test('a half-done move while the Host runs: left for its next start', async () => {
     await oneRepoBrain()
