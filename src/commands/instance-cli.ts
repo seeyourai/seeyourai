@@ -34,6 +34,8 @@ export interface InstanceCliDeps {
   home: string
   env: Record<string, string | undefined>
   cwd: string
+  /** The time zone times are shown in (default: this computer's). */
+  tz?: string
   write: (s: string) => void
   service: InstanceService
   instanceCaller?: InstanceCallerDeps
@@ -192,7 +194,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       const lim = i.state === 'running' ? (await d.service.activity(i).catch(() => ({}) as CloneActivity)).planLimit : undefined
       out(`${i.id}  ${i.agent}  ${i.state}${lim ? ` (${limitWords(lim, now())})` : ''}  ${instanceAge(i, now())}  ${i.card?.id ?? '-'}  ${i.task}`)
       if (p.b.has('last') && canReadThread(d.env, i)) {
-        const last = cloneLastLine(await readThread(d.home, i.agent, i.thread, 20).catch(() => []), i.id, i.agent)
+        const last = cloneLastLine(await readThread(d.home, i.agent, i.thread, 20).catch(() => []), i.id, i.agent, d.tz)
         out(`    last: ${last || '(no messages yet)'}`)
       }
     }
@@ -209,7 +211,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     if (!inst) { out(`no instance ${id}`); return 1 }
     if (!canReadThread(d.env, inst)) { out(`refused: instance ${id} is a clone of ${inst.agent}; only ${inst.agent} and the owner may read its thread`); return 1 }
     // The thread is on this computer even for a clone that runs on a worker (its words come back to the primary).
-    const lines = cloneLog(await readThread(d.home, inst.agent, inst.thread, n).catch(() => []), inst.id, inst.agent, n)
+    const lines = cloneLog(await readThread(d.home, inst.agent, inst.thread, n).catch(() => []), inst.id, inst.agent, n, d.tz)
     out(`Instance ${inst.id} of ${inst.agent} (${inst.state}${inst.remote ? `, on ${inst.remote.worker}` : ''}): ${inst.task || '(no task)'}`)
     out(lines.length ? `Its thread with the owner, last ${lines.length}:` : 'Its thread is empty so far.')
     for (const l of lines) out(`  ${l}`)
