@@ -428,7 +428,13 @@ third-party plugin of the same shape could replace any of them.
 delivery mode (channel push, typed into the terminal, or a hook), so every harness and
 local model gets every source with no new code. A gateway mail is an ordinary
 `MailRecord` (`channels/mail/mail.ts`) with one optional `source` block:
-`{ plugin, connection, conversation, sender, key, files }`. Mail without it is peer mail, as today.
+`{ plugin, connection, conversation, sender, key, files, attrs? }` (`attrs` are the Message's tag attributes).
+Mail without it is peer mail, as today. A reader honours the block only when the record also
+carries the marker `gateway: true`, which one writer (`writeGatewayMail`) sets; a hand-written
+file with a `source` block but no marker renders as plain peer mail. Remote ingest strips both,
+so mail from another computer can never claim to be a local source. Processes running as the same
+user are inside the trust boundary (they could already write any inbox file), so the marker guards
+against remote mail and accidents, not local malice.
 A gateway mail sets mail's existing `conversation_id` to a hash of
 `<connection>:<Conversation.key>`, so for gateway mail both mean the same Telegram chat or
 web thread. Peer mail keeps its own random `conversation_id`, unchanged.
@@ -439,7 +445,11 @@ It renders with the tag and attributes agents see now:
 ```
 
 `source` is the plugin name; the other attributes are the Conversation and Message `attrs`,
-passed through. Prompts and skills that read them keep working.
+passed through. Prompts and skills that read them keep working. Attribute names must be plain
+identifiers (`[A-Za-z_][A-Za-z0-9_]*`), and `source` and `ts` are reserved (the renderer sets them).
+Only the typed/inject form matches today's tags byte for byte, and no delivery path uses it yet. On
+the channel push and hook paths the tag is named after the mail server (`source="mail"`), and the
+fields a reply threads on are not carried yet. The step that first writes gateway mail handles both.
 
 **Generic reply tools** in `server:mail`. Each call writes one Outbox item:
 
