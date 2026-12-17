@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { checksRoutes } from '../src/commands/checks-routes.ts'
 import { cliKnows } from '../src/cli.ts'
-import { agentChecks, builtInSkills, triggerWords, type Finding } from '../src/lib/bot/skill-checks.ts'
+import { agentChecks, builtInSkills, machineFacts, triggerWords, type Finding } from '../src/lib/bot/skill-checks.ts'
 import type { HarnessKind } from '../src/lib/harness/harness.ts'
 import { folderNotSaved } from '../src/lib/system/git.ts'
 import { mkdtemp } from './tmp'
@@ -438,5 +438,19 @@ describe('skill and instruction checks', () => {
         expect(await r.run()).toEqual([])
       })
     })
+  })
+})
+
+describe('machine facts: host names', () => {
+  test("a common-word host 'mac' does not flag ordinary words or longer names", () => {
+    for (const t of ['Mac, then the Mini', 'works on macOS', 'the demo-mac box', 'run on mac only']) expect(machineFacts(t, 'mac')).toEqual([])
+  })
+  test("a common-word host 'mac' flags host-like uses", () => {
+    for (const t of ['ssh demo@mac', 'open mac.local', 'curl http://mac:8080/x']) expect(machineFacts(t, 'mac')).toEqual(["this computer's name 'mac'"])
+  })
+  test('a distinctive host is flagged anywhere, case-sensitively, as a whole token', () => {
+    expect(machineFacts('Run it on demo-workstation-7 today', 'demo-workstation-7')).toEqual(["this computer's name 'demo-workstation-7'"])
+    expect(machineFacts('not demo-workstation-77 or my-demo-workstation-7', 'demo-workstation-7')).toEqual([])
+    expect(machineFacts('Demo-Workstation-7', 'demo-workstation-7')).toEqual([])
   })
 })
