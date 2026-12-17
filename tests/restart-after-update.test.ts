@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { mkdtempSync } from './tmp.ts'
 import { join } from 'node:path'
 import {
-  askToRestart, decideRestart, launchHasNoShell, markReady, readPending, restartAfterUpdateOn, restartPendingStep,
+  askToRestart, decideRestart, launchCannotMarkReady, launchHasNoShell, markReady, readPending, restartAfterUpdateOn, restartPendingStep,
   RESTART_GIVE_UP_MS, RESTART_GRACE_MS, RESTART_PENDING_FILE, RESTART_QUIET_MS,
 } from '../src/lib/bot/restart-after-update.ts'
 import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
@@ -179,5 +179,34 @@ describe('tick wiring', () => {
     await askToRestart(d, 'v1', 0, async m => { sent.push(m); return true }, { noShell: launchHasNoShell('claude --foo') })
     expect(sent[0]).toContain('ready-to-restart')
     expect(decideRestart((await readPending(d))!, IDLE, 60_000)).toBe('wait-not-ready')
+  })
+
+  test('a second ask keeps the first askedAt and readyAt, and moves the version', async () => {
+    const d = dir()
+    await askToRestart(d, 'v1', 1000, async () => true)
+    await markReady(d, 2000)
+    await askToRestart(d, 'v2', 900_000, async () => true)
+    expect(await readPending(d)).toEqual({ version: 'v2', askedAt: 1000, readyAt: 2000 })
+    const e = dir()
+    await askToRestart(e, 'v1', 1000, async () => true)
+    await askToRestart(e, 'v2', 5000, async () => true, { noShell: true })
+    expect(await readPending(e)).toEqual({ version: 'v2', askedAt: 1000, noShell: true })
+  })
+
+  test('an agent without the mail channel cannot mark ready', () => {
+    expect(launchCannotMarkReady('claude --channels server:telegram')).toBe(true)
+    expect(launchCannotMarkReady('claude')).toBe(true)
+    expect(launchCannotMarkReady('claude --channels server:telegram,server:mail')).toBe(false)
+    expect(launchCannotMarkReady('claude --channels server:mail')).toBe(false)
+    expect(launchCannotMarkReady('claude --tools Read')).toBe(true) // no shell
+    expect(launchCannotMarkReady('')).toBe(false)
+    expect(launchCannotMarkReady('other-tool')).toBe(false)
+  })
+
+  test('leading env assignments do not hide the claude command', () => {
+    expect(launchHasNoShell('FOO={"a":1} BAR=false claude --tools Read,Write')).toBe(true)
+    expect(launchHasNoShell('FOO=1 claude --tools Read,Bash')).toBe(false)
+    expect(launchHasNoShell('FOO=1 other-tool --tools Read')).toBe(false)
+    expect(launchCannotMarkReady('FOO=1 claude --channels server:mail')).toBe(false)
   })
 })
