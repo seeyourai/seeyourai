@@ -4,7 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { createHash, createPublicKey, verify } from 'node:crypto'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +12,7 @@ import { ownerAtTerminal } from '../src/commands/auth.ts'
 import { machineChecks } from '../src/commands/machine-check.ts'
 import { defaultDashboardUrl, portalCheckin, portalLeave, portalPair, portalStatus, normalCode, type CheckinPassDeps } from '../src/commands/portal.ts'
 import {
-  keyFile, keyIdOf, withPortalLock, newKeyPair, portalDir, portalName, readPortalState, signedString, signString, stateFile, strictDashboardUrl,
+  keyFile, keyIdOf, lockFile, withPortalLock, newKeyPair, portalDir, portalName, readPortalState, signedString, signString, stateFile, strictDashboardUrl,
   type AgentSeen,
 } from '../src/lib/system/portal.ts'
 import { mkdtemp } from './tmp'
@@ -430,5 +430,13 @@ describe('leaving', () => {
     await mkdir(portalDir(home), { recursive: true })
     await writeFile(join(portalDir(home), 'portal.lock'), '2147483646')
     expect(await withPortalLock(home, async () => 'ok', { waitMs: 500 })).toBe('ok')
+  })
+  test('the lock appears with its pid in it; a fresh empty lock is waited on, not taken', async () => {
+    // A waiter that read the lock between its creation and the pid being written took the holder for dead.
+    expect(await withPortalLock(home, async () => readFile(lockFile(home), 'utf8'))).toBe(String(process.pid))
+    expect(readdirSync(portalDir(home)).filter(f => f.startsWith('portal.lock'))).toEqual([])
+    await writeFile(lockFile(home), '')
+    await expect(withPortalLock(home, async () => 'taken', { waitMs: 120 })).rejects.toThrow('another portal run holds the lock')
+    expect(existsSync(lockFile(home))).toBe(true)
   })
 })

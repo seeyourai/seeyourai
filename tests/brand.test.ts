@@ -51,6 +51,35 @@ describe('default pack', () => {
   })
 })
 
+describe('icon-small.svg', () => {
+  const SMALL = join(import.meta.dir, 'fixtures', 'brand', 'smallbrand')
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>'
+  test('parse: kept when it holds an <svg, empty when missing or not an svg', () => {
+    expect(parseBrand('{}', svg, null, '<svg></svg>').iconSmallSvg).toBe('<svg></svg>')
+    expect(parseBrand('{}', svg).iconSmallSvg).toBe('')
+    expect(parseBrand('{}', svg, null, 'not an image').iconSmallSvg).toBe('')
+  })
+  test('a pack with one: the tab icon and /icon-small.svg use it, the full icon stays at /icon.svg', async () => {
+    process.env.SEEYOURAI_BRAND = SMALL
+    const { html } = await page('/')
+    expect(html).toContain('<link rel="icon" href="/icon-small.svg">')
+    expect(html).toContain('<link rel="apple-touch-icon" href="/icon.svg">')
+    const small = await page('/icon-small.svg')
+    expect(small.res.headers.get('content-type')).toBe('image/svg+xml; charset=utf-8')
+    expect(small.html).toContain('#0d9488')
+    expect((await page('/icon.svg')).html).not.toContain('#0d9488')
+    const m = JSON.parse(buildManifest([], 'demo-host', await getBrand()))
+    expect(m.icons.map((i: { src: string }) => i.src)).toEqual(['/icon.svg', '/icon-small.svg'])
+  })
+  test('a pack without one: /icon-small.svg is the full icon, the tab icon and manifest are as before', async () => {
+    process.env.SEEYOURAI_BRAND = PACK
+    const { html } = await page('/')
+    expect(html).toContain('<link rel="icon" href="/icon.svg">')
+    expect((await page('/icon-small.svg')).html).toBe((await page('/icon.svg')).html)
+    expect(JSON.parse(buildManifest([], 'demo-host', await getBrand())).icons).toHaveLength(1)
+  })
+})
+
 describe('examplebrand pack', () => {
   test('title, favicon, icon, manifest, colours and the browser meta come from it', async () => {
     process.env.SEEYOURAI_BRAND = PACK

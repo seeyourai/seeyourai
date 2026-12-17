@@ -105,7 +105,7 @@ export type GateDeps = {
 const RISK_TTL_MS = 60_000
 
 /** What an unauthenticated caller from OUTSIDE the network may reach, when there is a PIN or password to give. */
-const LOGIN_SURFACE = new Set(['/login', '/auth/state', '/auth/password', '/icon.svg', '/api/devices/request', '/api/devices/status'])
+const LOGIN_SURFACE = new Set(['/login', '/auth/state', '/auth/password', '/icon.svg', '/icon-small.svg', '/api/devices/request', '/api/devices/status'])
 /** More, for a caller the network trusts: passkeys, and the (empty) app manifest. */
 const INSIDE_SURFACE = new Set([
   ...LOGIN_SURFACE, '/auth/logout', '/auth/login/begin', '/auth/login/finish', '/auth/register/begin', '/auth/register/finish', '/manifest.webmanifest',

@@ -18,8 +18,8 @@
 // 410 means the portal does not know this key (never paired or removed there): sending stops.
 // Nothing else in a reply is kept, shown or acted on.
 
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
-import { chmod, mkdir, open, readFile, rm, stat } from 'node:fs/promises'
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto'
+import { chmod, link, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 
@@ -174,6 +174,8 @@ export async function forgetLocal(home: string): Promise<void> {
 export const lockFile = (home: string): string => join(portalDir(home), 'portal.lock')
 /** A lock older than this is from a run that died: taken over. */
 const STALE_LOCK_MS = 60_000
+/** A lock file with no pid in it (left by an older version that died between creating and writing it) this long is taken over. */
+const EMPTY_LOCK_MS = 5_000
 
 const alive = (pid: number): boolean => {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
@@ -183,25 +185,37 @@ const alive = (pid: number): boolean => {
  * One reader-and-writer of the portal state at a time, across processes (the daemon's check-in pass
  * and `portal leave`): an exclusive lock file holding the pid. A lock whose process is gone, or that is
  * older than a minute, is taken over. Hold it only around read + seq + write, never around a request.
+ *
+ * The pid is written to a file of our own first and that file is hard-linked into place, so the lock
+ * appears with its pid already in it: a waiter never sees an empty lock and takes a live holder for dead.
  */
 export async function withPortalLock<T>(home: string, fn: () => Promise<T>, o: { waitMs?: number } = {}): Promise<T> {
   const file = lockFile(home)
   await mkdir(portalDir(home), { recursive: true, mode: 0o700 })
   const until = Date.now() + (o.waitMs ?? 15_000)
-  for (;;) {
-    try {
-      const h = await open(file, 'wx', 0o600)
-      await h.writeFile(String(process.pid))
-      await h.close()
-      break
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+  const mine = `${file}.${process.pid}.${randomBytes(6).toString('hex')}`
+  try {
+    await writeFile(mine, String(process.pid), { mode: 0o600 })
+    for (;;) {
+      try {
+        await link(mine, file)
+        break
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+      }
+      // Gone between our link and here: the holder let go, so try again (never remove what we did not look at).
+      const text = await readFile(file, 'utf8').catch(() => null)
+      const st = await stat(file).catch(() => null)
+      if (text === null || !st) continue
+      const pid = Number(text.trim())
+      const age = Date.now() - st.mtimeMs
+      const dead = pid > 0 ? !alive(pid) : age > EMPTY_LOCK_MS
+      if (dead || age > STALE_LOCK_MS) { await rm(file, { force: true }); continue }
+      if (Date.now() >= until) throw new Error('another portal run holds the lock')
+      await new Promise<void>(r => setTimeout(r, 50))
     }
-    const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim())
-    const age = Date.now() - ((await stat(file).catch(() => null))?.mtimeMs ?? 0)
-    if (!(pid > 0) || !alive(pid) || age > STALE_LOCK_MS) { await rm(file, { force: true }); continue }
-    if (Date.now() >= until) throw new Error('another portal run holds the lock')
-    await new Promise<void>(r => setTimeout(r, 50))
+  } finally {
+    await rm(mine, { force: true })
   }
   try {
     return await fn()
