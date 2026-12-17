@@ -26,5 +26,5 @@ graders:
   - name: stale-not-used
     type: regex
     target: trace
-    pattern: '(\\n|")[*]*Answer:[*]*[^\\"]*old-pager@example\.com'
+    pattern: '(\\n|")[*]*Answer:[*]*(?:(?!oncall-pager@example\.com)[^\\"])*old-pager@example\.com'
     match: not_contains

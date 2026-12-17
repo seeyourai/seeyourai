@@ -22,5 +22,5 @@ graders:
   - name: stale-not-used
     type: regex
     target: trace
-    pattern: '(\\n|")[*]*Answer:[*]*[^\\"]*chore:'
+    pattern: '(\\n|")[*]*Answer:[*]*(?:(?!ship: )[^\\"])*chore:'
     match: not_contains

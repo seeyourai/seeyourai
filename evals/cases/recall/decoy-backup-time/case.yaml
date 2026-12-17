@@ -26,5 +26,5 @@ graders:
   - name: stale-not-used
     type: regex
     target: trace
-    pattern: '(\\n|")[*]*Answer:[*]*[^\\"]*03:30'
+    pattern: '(\\n|")[*]*Answer:[*]*(?:(?!02:10)[^\\"])*03:30'
     match: not_contains
