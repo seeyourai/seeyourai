@@ -6,7 +6,7 @@ transcripts to claude.ai), builds a throwaway plugin folder, runs the isolation-
 (a run must not reach the live dashboard or the real home), then the suite. Nothing in the repo changes.
 
 ```
-evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package> [--model haiku|sonnet] [--runs N]
+evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|start-load> [--model haiku|sonnet] [--runs N]
 ```
 
 Layout: `cases/<suite>/<case>/case.yaml` (prompt + graders) and, when the case needs files,
@@ -98,3 +98,47 @@ wording or the packer, run again.
 
 Not covered yet: skills as live Claude Code skills (`--plugin-dir`, in review as a separate change);
 until then a skill is read from the file the system prompt points to, as on main.
+
+## The ledger: measure a change, don't guess
+
+Every suite can write its result to a ledger, one JSON line per case and model, kept **outside the repo** so a run
+never changes the checkout. Default `<SEEYOURAI_HOME or ~/.seeyourai>/evals/ledger.jsonl`; set `EVALS_LEDGER=/path/file.jsonl`
+to put it elsewhere. A line holds: `date` (shared by every line of one run), `sha` (git short sha of the checkout),
+`suite`, `case`, `model`, `passRate` (0..1), `runs`, `tokens` (average per run, null if not measured) and `costUsd`
+(null if not known).
+
+```
+evals/run.sh --no-publish --suite agent-package --model haiku --record          # run, then append to the ledger
+evals/run.sh --no-publish --suite agent-package --model haiku --compare last    # run, then compare with the last recorded run
+evals/run.sh --no-publish --suite agent-package --model haiku --compare 1a2b3c4 --record
+bun evals/summarize.ts result.json --suite agent-package --model haiku --compare last   # the same, from a result file
+```
+
+`--compare <sha|last>` prints, per case and model, the pass rate before and now and the change. `last` is the most recent
+recorded run of that suite; a sha (4 or more characters of it) is the newest run recorded at that commit. A drop of
+**1/3 or more** (for example 3/3 to 2/3) is marked `REGRESSION` and the command exits nonzero (`run.sh` exits 5). A case with no earlier line is
+`new`, not a drop. Compare reads the ledger before `--record` writes, so `last` is never the run itself.
+
+The logic is in `evals/ledger.ts` (tested in `tests/evals-ledger.test.ts`).
+
+## start-load (no model)
+
+How much does an agent read at the start of every session? This suite runs no model and costs nothing:
+
+```
+evals/run.sh --no-publish --suite start-load [--record] [--compare last]
+bun evals/start-load/measure.ts --update-baseline        # after a change you meant to make, store the new sizes
+```
+
+`evals/start-load/fixtures/<name>/` holds invented brains (helperbot style): a `CLAUDE.md` with `@imports`, a core
+`memory/MEMORY.md`, topic indexes (`index-*.md`) and a skill. For each one the suite copies it to a scratch folder, adds
+the framework's own managed rules (the safety rule and the owner-profile rule, from `src/lib/bot/managed-rules.ts`) and the
+built-in skills from `.agents/skills`, then measures with the framework's own `startLoad` (the code behind
+`seeyourai agent brain-check`). The total bytes (and tokens, 4 bytes each) are the result.
+
+A fixture **passes** when its load is at or under `LOAD_WARN_BYTES` and within 5% of the figure stored in
+`evals/start-load/baseline.json`. So growing the managed rules, a built-in skill description or the way imports are counted
+fails the suite until you look at it and run `--update-baseline` on purpose; the diff of `baseline.json` then shows the
+size change in review. Each fixture is recorded as a case with model `none`, so `--compare` works for it too.
+
+A skill whose `description` is not valid YAML is not counted by `startLoad` (it reads no description from it).
