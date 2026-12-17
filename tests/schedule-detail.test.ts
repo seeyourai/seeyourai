@@ -159,7 +159,7 @@ describe('gatherScheduleDetail', () => {
     const r = await gatherScheduleDetail({ botsDir, hasSession: async () => true, now: new Date(NOW.getTime() + 0), claudeProjectsDir: projects, bot: 'alpha', name: 'plant-check' })
     if (!r.ok) throw new Error(r.error)
     const d = r.detail
-    expect(d).toMatchObject({ bot: 'alpha', running: true, name: 'plant-check', file: 'schedules/plant-check.md', cron: '0 9 * * *', delivery: 'type', lead: 'Plant check' })
+    expect(d).toMatchObject({ bot: 'alpha', running: true, name: 'plant-check', file: 'schedules/plant-check.md', cron: '0 9 * * *', delivery: 'tracked', lead: 'Plant check' })
     expect(d.prompt).toContain('Look at each plant')
     expect(d.prompt).not.toContain('cron:') // the body, not the frontmatter
     const newest = d.runs[0]!

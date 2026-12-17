@@ -243,7 +243,7 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
   const waitKey = prepared?.kind === 'window-end' ? `${name}${WINDOW_WAIT}` : name
 
   if (!due && existsSync(join(waitingDir(ctx), waitKey))) {
-    await log(`schedule ${name} is waiting already`)
+    await log(`schedule ${name} skipped: the last one was still pending`)
     return true
   }
   if (!due) await log(`injecting schedule: ${name} (${body.length}b body inline) → tmux(${ctx.tmuxSession})`)

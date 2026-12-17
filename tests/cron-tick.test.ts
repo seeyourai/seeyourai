@@ -97,7 +97,7 @@ describe('tickAll', () => {
     await mkdir(join(home, 'bots'))
     for (const n of names) {
       await mkdir(join(home, n, 'schedules'), { recursive: true })
-      await writeFile(join(home, 'bots', `${n}.env`), `BOT_DIR=${home}/${n}\nBOT_CMD=claude\nTMUX_SESSION=syai-no-such-${n}\n`)
+      await writeFile(join(home, 'bots', `${n}.env`), `BOT_DIR=${home}/${n}\nBOT_CMD=claude\nTMUX_SESSION=syai-no-such-${n}\nHEARTBEAT=off\n`)
       for (const m of [0, 1, 2]) await writeFile(join(home, n, 'schedules', `${n}-${m}.md`), `---\ncron: "${m} 12 * * *"\n---\nx\n`)
     }
     return home

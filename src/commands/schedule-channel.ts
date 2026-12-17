@@ -225,7 +225,8 @@ async function takeDue(dir: string, store: Store, now: number, log: Logger): Pro
       if (!open) store.runs.push({ id, schedule, queuedAt: at, state: 'queued', attempts: 0, ...(prompt ? { prompt, prepared: true } : {}) })
       else {
         if (open.state === 'queued') open.dueAt = at
-        await log(`schedule ${schedule} is waiting already (run ${open.id})`)
+        open.skipped = (open.skipped ?? 0) + 1
+        await log(`schedule ${schedule} skipped: the last one was still pending (run ${open.id})`)
       }
     } catch (e) {
       store.alerts.push({ schedule: '', id: '', text: `a due schedule could not be read (${f}): ${says(e)}` })

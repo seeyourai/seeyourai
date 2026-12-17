@@ -9,7 +9,22 @@ import { writeFileAtomicSync } from '../core/atomic-write.ts'
 
 /** How a bot's due schedules reach it (SCHEDULE_DELIVERY). */
 export type Delivery = 'type' | 'tracked' | 'channel'
-export const deliveryOf = (raw: Readonly<Record<string, string | undefined>>): Delivery => (raw.SCHEDULE_DELIVERY === 'channel' || raw.SCHEDULE_DELIVERY === 'tracked' ? raw.SCHEDULE_DELIVERY : 'type')
+/** What the owner wrote: `type`, `tracked` or `channel`; null when unset or unknown. */
+const chosenDelivery = (raw: Readonly<Record<string, string | undefined>>): Delivery | null => {
+  const v = (raw.SCHEDULE_DELIVERY ?? '').trim().toLowerCase()
+  return v === 'type' || v === 'tracked' || v === 'channel' ? v : null
+}
+
+/**
+ * How due schedules reach the agent. The owner's SCHEDULE_DELIVERY wins, `type` included. Unset: an agent with a
+ * heartbeat (HEARTBEAT is anything but `off`; blank is `auto`) gets `tracked`, so a tick waits until it is idle and
+ * is followed; an agent without one is typed at once, as before.
+ */
+export const deliveryOf = (raw: Readonly<Record<string, string | undefined>>): Delivery => {
+  const chosen = chosenDelivery(raw)
+  if (chosen) return chosen
+  return (raw.HEARTBEAT ?? '').trim().toLowerCase() === 'off' ? 'type' : 'tracked'
+}
 
 /**
  *   queued      waits until the bot is idle
@@ -51,6 +66,8 @@ export interface ScheduleRun {
   session?: string
   /** Due again while it waited, last at. */
   dueAt?: number
+  /** Due again while it was still pending: no second copy was queued, this many times. */
+  skipped?: number
   /** The operator was told that it waits, last at. */
   told?: number
   /** The text that was typed, or refused, until it is seen in the session. */

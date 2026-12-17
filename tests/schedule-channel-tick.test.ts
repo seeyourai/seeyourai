@@ -54,7 +54,7 @@ test('due → queued → delivered to the real channel server of that session, w
   expect(Date.now() - t).toBeLessThan(5000)
   expect(run()).toMatchObject({ state: 'delivered', way: 'channel', attempts: 1 })
   expect(readRuns(dir)).toHaveLength(1) // the fire of this minute found it waiting
-  expect(logs).toContainEqual(expect.stringContaining('waiting already'))
+  expect(logs).toContainEqual(expect.stringContaining('skipped: the last one was still pending'))
   await untilWritten(said, 'said', text => text.includes('notifications/claude/channel')) // claimed, then sent
   expect(readdirSync(join(dir, 'seen'))).toEqual([`${run().id}-1.json`])
 

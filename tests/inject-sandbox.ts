@@ -91,7 +91,7 @@ export const OLLAMA = () => ['BOT_PROVIDER=ollama', 'BOT_PROVIDER_MODEL=tiny', `
 export const TOOL = () => [...OLLAMA(), 'BOT_PROVIDER_REPLY_FALLBACK=0']
 export function declare(lines: string[] = TOOL()) {
   writeFileSync(join(home, 'claude'), `#!/bin/sh\nexec bun ${ROOT}/tests/fixtures/fake-claude.ts "$@"\n`, { mode: 0o755 })
-  writeFileSync(join(home, 'bots', 'pip.env'), [`BOT_DIR=${home}/bot`, 'GIT_SYNC=off', ...(lines.some(l => l.startsWith('BOT_CMD=')) ? [] : [`BOT_CMD='${home}/claude'`]), ...lines, ''].join('\n'))
+  writeFileSync(join(home, 'bots', 'pip.env'), [`BOT_DIR=${home}/bot`, 'GIT_SYNC=off', 'HEARTBEAT=off', ...(lines.some(l => l.startsWith('BOT_CMD=')) ? [] : [`BOT_CMD='${home}/claude'`]), ...lines, ''].join('\n'))
 }
 /** `seeyourai launch pip`, ended after the test. */
 export function launchPip(env: Record<string, string>): void {

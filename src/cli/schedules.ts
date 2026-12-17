@@ -95,7 +95,7 @@ const schedules: Command = {
     '     How schedules work: each schedule is schedules/<name>.md in the agent\'s folder with YAML frontmatter (name:,',
     '     cron: 5-field local wall-clock, optional enabled: false to pause, optional ack: required) and prompt body (<15 KB).',
     '     One machine-wide tick (seeyourai tick, every minute) injects due prompts into the running session (skipped if stopped).',
-    '     Delivery modes (SCHEDULE_DELIVERY in <agent>.env): type (default, typed at once), tracked (typed when idle, followed),',
+    '     Delivery modes (SCHEDULE_DELIVERY in <agent>.env): type (typed at once), tracked (typed when idle, followed; the default for an agent with a heartbeat),',
     '     channel (via scheduler MCP channel when idle, followed; needs a restart).',
   ],
   run: cmdSchedules,
