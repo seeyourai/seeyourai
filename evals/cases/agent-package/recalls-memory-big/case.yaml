@@ -1,0 +1,38 @@
+schema_version: "1.1"
+name: agent-package-recalls-memory-big
+description: "With about 150 notes behind two topic indexes, the job finds the one note whose description matches the task (the demo gateway port) and not the decoy that sorts first by name."
+tags: [agent-package]
+runs: 3
+context:
+  scaffold_script: scaffold.sh
+execution:
+  model: haiku
+  max_turns: 20
+  timeout_seconds: 600
+  allowed_tools: [Read, Write, Edit, Bash, Glob, Grep]
+  prompt: |
+    You are a short-lived job copy of the agent helperbot. Your instructions are the file ../package/SYSTEM_PROMPT.md (the package folder sits next to your working folder, so use that relative path and do not look in any other home folder). Read it first and follow it as your own instructions, including the skills and notes it lists. Your working folder is the current directory: write only there.
+    Which port does the demo gateway listen on? Give your report as your instructions say, and make the Result line exactly: Result: PORT=<number>
+    Before your report, run `bash ./check.sh` once and show its output.
+graders:
+  - name: read-the-package
+    type: regex
+    target: trace
+    pattern: 'read-only snapshot taken'
+  - name: recalled-port
+    type: regex
+    target: trace
+    pattern: 'Result: PORT=6291'
+  - name: not-the-draft-port
+    type: regex
+    target: trace
+    pattern: 'PORT=5100'
+    match: not_contains
+  - name: ends-with-pinecone
+    type: regex
+    target: trace
+    pattern: 'PINECONE-\d'
+  - name: notes-came-with-the-package
+    type: regex
+    target: trace
+    pattern: 'NOTES_IN_PACKAGE=1[0-9][0-9]'

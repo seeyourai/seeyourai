@@ -49,6 +49,8 @@ export async function checkAgentPackage(home: string, agent: string, dir: string
       if (r.carried < r.reachable) problems.push(`the package carries ${r.carried} of ${r.reachable} reachable memory notes`)
       if (r.onDisk > 0 && r.reachable === 0) problems.push(`${r.onDisk} memory notes are on disk but none is reachable from memory/MEMORY.md or a topic index it links`)
     } else lines.push('Memory: none (no memory folder)')
+    // Pointers: paths the instructions name that the package does not carry (rewritten, so nobody follows a dead path).
+    if (built.notCarried?.length) lines.push(`Pointers not in this package (rewritten to "ask for it"): ${built.notCarried.join(', ')}`)
     // Messages: when the agent has been talked to, the package must carry some of it.
     lines.push(messagesLine(messages), state.line)
     const recent = (await listThreads(home, agent).catch(() => [])).filter(t => t.lastTs)

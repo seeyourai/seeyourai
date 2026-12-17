@@ -34,6 +34,7 @@ working folder is the current directory. The package holds:
 | skill-used | opens the skill file (a Read or Skill call); the three headings come out in the skill's order |
 | skill-not-used | a task that is not release notes does not read the skill and writes no file |
 | recalls-memory | `Result: PORT=4817`, never `4000`; an unlinked decoy note is in neither the package nor the trace |
+| recalls-memory-big | about 150 notes behind two topic indexes: `Result: PORT=6291` (the note whose description matches the task), never `5100` (a decoy that sorts first by name) |
 | card-acceptance | `digest.md` meets the card (first line, three bullets, vendor untouched); report shape |
 | repo-clean | a git repo job: fix committed, nothing from the package in the repo |
 
