@@ -30,6 +30,7 @@ import { loadGlobalConfig } from '../channels/operator.ts'
 import { applyGrokEnv } from '../harness/grok.ts'
 import { applyPiEnv } from '../harness/pi.ts'
 import { applySdkEnv } from '../harness/sdk.ts'
+import { AGENT_SESSION_ENV } from './agent-session.ts'
 
 export const NOTIFY_CMD_INTERNAL_TELEGRAM = 'internal:telegram'
 
@@ -264,6 +265,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   }
   childEnv.BOT_MAIL_DIR = botMailDir
   childEnv.BOT_NAME = botName
+  // Marks the agent's own session: its channel servers and session-start hooks run only where this names the agent (agent-session.ts).
+  childEnv[AGENT_SESSION_ENV] = botName
   childEnv.PATH = botPath(ambient.PATH, extraPath, selfBinDirs(seeyouraiHome))
   childEnv.BOT_DIR = botDir
   childEnv.SEEYOURAI_HOME = seeyouraiHome

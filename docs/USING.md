@@ -204,6 +204,10 @@ SEEYOURAI_VERSION=<tag>             # …and pin it to a git tag
 ```
 The CLI just dispatches: it delegates the run to whichever harness the agent selected, so version skew between the installed CLI and an agent's harness is fine. To make one agent self-contained, add seeyourai to its repo as a git submodule at `.harness/` and set `SEEYOURAI_DIR=<agent>/.harness`; update it by bumping the submodule and committing. Most agents don't need this.
 
+## Plain Claude Code in an agent's folder
+
+You can always open an agent's folder in plain Claude Code; its channels stay with the agent. That session gets the agent's instructions, memory, skills and rules, but not its mail, chat or schedules, and the "back online" notice does not fire: those start only in the session the framework launches, which carries `SEEYOURAI_AGENT_SESSION=<agent>`. The Telegram channel is not covered by this.
+
 ## Working files: the data folder
 
 Each agent has a data folder, `<seeyourai home>/data/<agent>/` (mode 700), made when the agent is made and again on every launch for agents that already exist. Its session gets the path as `SEEYOURAI_DATA_DIR`, and the built-in `seeyourai` skill tells the agent to keep screenshots, videos, downloads and probe output there, not in its brain. The brain is synced with git and stays small: instructions, memory and boards. The agent's **Settings** shows one read-only line, for example "Working files: 1.2 GB in data/helperbot" (a very large folder reads "at least"). Removing an agent leaves its folder alone, like its brain; delete `data/<agent>` yourself if you want the space back.

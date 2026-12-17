@@ -221,7 +221,7 @@ describe('copyOutboundFiles for a restricted bot', () => {
 describe('channels/web/server.ts', () => {
   async function talk(env: NodeJS.ProcessEnv, files: string[]) {
     const proc = Bun.spawn(['bun', join(import.meta.dir, '..', 'channels', 'web', 'server.ts')], {
-      env: { PATH: process.env.PATH, HOME: root, ...env } as Record<string, string>,
+      env: { PATH: process.env.PATH, HOME: root, ...(env.BOT_NAME ? { SEEYOURAI_AGENT_SESSION: env.BOT_NAME } : {}), ...env } as Record<string, string>,
       stdin: 'pipe', stdout: 'pipe', stderr: 'ignore',
     })
     const send = (m: unknown) => void proc.stdin.write(JSON.stringify(m) + '\n')

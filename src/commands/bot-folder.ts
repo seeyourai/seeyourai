@@ -18,6 +18,7 @@ import { CONTAINER_READ_DENY } from '../lib/bot/app-guard.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { RESUME_REMINDER } from '../lib/bot/bot-templates.ts'
 import { aboutYouRuleText, learningRuleText, RULE_MARKER, safetyRuleText } from '../lib/bot/managed-rules.ts'
+import { AGENT_SESSION_ENV } from '../lib/bot/agent-session.ts'
 
 async function ensureGitignoreLine(path: string, line: string): Promise<void> {
   let content = ''
@@ -366,6 +367,9 @@ interface SessionStartBlock {
   hooks?: HookEntry[]
 }
 
+// The resume reminder says nothing in plain Claude Code in the agent's folder: only where the launcher's marker is set.
+export const resumeReminderCommand = (): string => `if [ -n "$${AGENT_SESSION_ENV}" ]; then printf '%s\\n' '${RESUME_REMINDER}'; fi`
+
 // The "back online" ping, as a SessionStart(startup) hook merged into a gitignored
 // .claude/settings.local.json. Idempotent, and keeps any keys/hooks the bot set itself.
 export async function provisionHooks(ctx: BotContext): Promise<void> {
@@ -435,7 +439,7 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
   // rule from their instructions file (AGENTS.md) and the skill.
   sessionStart.push({
     matcher: 'startup|resume|clear|compact',
-    hooks: [{ type: 'command', command: `printf '%s\\n' '${RESUME_REMINDER}'` }],
+    hooks: [{ type: 'command', command: resumeReminderCommand() }],
   })
   // Its own schedules, and which missed a run (lib/bot/schedule-glance.ts). Silent when it has none.
   sessionStart.push({

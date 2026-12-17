@@ -38,6 +38,10 @@ import { pastUsernameHint, resolveBot } from '../../src/lib/bot/bot-username.ts'
 import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
 import { sourceMailMeta } from '../../src/lib/gateway/render.ts'
 import { findSeen } from '../../src/lib/channels/mail-seen.ts'
+import { exitIfNotAgentSession } from '../../src/lib/bot/agent-session.ts'
+
+// Plain Claude Code in the agent's folder reads the same .mcp.json: it must not claim this agent's mail.
+exitIfNotAgentSession('mail')
 
 const SELF = process.env.BOT_NAME || 'bot'
 // Only stamps presence.host; the receiving daemon qualifies `from` from the tailnet peer.

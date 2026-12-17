@@ -15,7 +15,8 @@ export type ChannelServer = ReturnType<typeof startChannelServer>
 /** `server` is relative to the repo, e.g. 'channels/mail/server.ts'. `env` goes over this process's. */
 export function startChannelServer(server: string, env: Record<string, string>, opts: { cwd?: string } = {}) {
   const proc = Bun.spawn(['bun', join(ROOT, server)], {
-    env: { ...process.env, CHANNEL_READY_SETTLE_MS: '1', CHANNEL_SWEEP_MS: '200', ...env },
+    // The launcher marks the agent's own session (SEEYOURAI_AGENT_SESSION); a test's server is that session unless it says otherwise.
+    env: { ...process.env, CHANNEL_READY_SETTLE_MS: '1', CHANNEL_SWEEP_MS: '200', ...(env.BOT_NAME ? { SEEYOURAI_AGENT_SESSION: env.BOT_NAME } : {}), ...env },
     stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', cwd: opts.cwd,
   })
   const changes = new Changes()
@@ -112,7 +113,7 @@ export async function startOrphanable(server: string, stdin: 'pipe' | 'held', en
     await p.exited
   `)
   // The server checks for its parent every 20ms here, not every 5s.
-  const proc = Bun.spawn(['bun', parent], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: { CHANNEL_ORPHAN_CHECK_MS: '20', ...env } })
+  const proc = Bun.spawn(['bun', parent], { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: { CHANNEL_ORPHAN_CHECK_MS: '20', ...(env.BOT_NAME ? { SEEYOURAI_AGENT_SESSION: env.BOT_NAME } : {}), ...env } })
   const changes = new Changes()
   let out = ''
   let err = ''
