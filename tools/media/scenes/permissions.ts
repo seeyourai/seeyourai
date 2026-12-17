@@ -43,6 +43,28 @@ const inTerminal = {
 /** Home's list read with helperbot asking: the real fleet answer, plus the count it sends when a prompt waits. */
 const ASKING = `(() => { const f = window.fetch; window.fetch = async (u, o) => { const r = await f(u, o); if (String(u).split('?')[0] !== '/api/bots') return r; const j = await r.json(); for (const b of j.bots || []) if (b.bot === 'helperbot') b.permissionsWaiting = 1; return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } }) } })()`
 
+/** A long heredoc (invented), the kind that used to push Allow and Deny off a phone's screen, and a second prompt behind it. */
+const HEREDOC = ['cd garden && python3 - <<\'EOF\'', 'import csv', "rows = list(csv.reader(open('garden/sensor-log.csv')))", ...Array.from({ length: 18 }, (_, i) => `print(rows[${i}][0], rows[${i}][2])  # moisture at hour ${i}`), 'EOF'].join('\n')
+const two = {
+  available: true,
+  bot: 'helperbot',
+  pending: [
+    { ...prompts.pending[0]!, pid: '7a1e4c0b9d2f4e6a8c3b5d7f9e1a2c4b', description: 'Summarise the soil moisture by hour', input_preview: JSON.stringify({ command: HEREDOC, description: 'Summarise the soil moisture by hour' }) },
+    { ...prompts.pending[0]!, askedAt: '2026-12-02T14:53:02.000Z' },
+  ],
+  recent: [],
+}
+/** Stuck on that question: the state as the daemon reports it when its screen shows the dialog. */
+const stuckOnPrompt = {
+  bot: 'helperbot', state: 'stuck', stuck: 'prompt', detail: 'It is waiting for an answer to a question on its screen.', fix: { text: 'Open its terminal and answer it.' },
+  channels: [{ name: 'web', health: 'connected' }],
+  trouble: { kind: 'stuck', detail: 'It is waiting for an answer to a question on its screen.', fix: { text: 'Open its terminal and answer it.' }, down: [], deadMail: 0, waitingMail: 0, action: 'restart' },
+}
+/** The card fits in the window, above the composer, with Deny and Allow in view. */
+const inView = `(() => { const c = document.querySelector('[data-testid="permission-card"]').getBoundingClientRect(); const k = document.querySelector('.chat-composer').getBoundingClientRect();
+  const btns = [...document.querySelectorAll('[data-testid="permission-card"] [data-slot="card-footer"] button')].map(b => b.getBoundingClientRect());
+  return c.top >= 0 && c.bottom <= k.top + 1 && btns.length === 2 && btns.every(b => b.top >= c.top && b.bottom <= Math.min(c.bottom, innerHeight) + 1) })()`
+
 /** The chat is drawn and the card is above its composer. */
 const ready = `!!document.querySelector('[data-testid="permission-card"]') && !!document.querySelector('.chat-composer')`
 
@@ -54,6 +76,25 @@ export const scenes: Scene[] = [
     // Deny then Allow, and the whole card on screen, not under the composer.
     final: `[...document.querySelectorAll('[data-testid="permission-card"] button')].map(b => b.textContent).join(',') === 'Deny,Allow'
       && (() => { const c = document.querySelector('[data-testid="permission-card"]').getBoundingClientRect(); const k = document.querySelector('.chat-composer').getBoundingClientRect(); return c.top >= 0 && c.bottom <= k.top + 1 })()`,
+  }),
+  // Two prompts, the first a long heredoc: one card ("1 of 2"), the command cut to its first lines, Deny and Allow in view.
+  ...pair('chat-permission-long', 'Two permission prompts, the first a long script: one card at a time ("1 of 2"), its first four lines with Show all, Deny and Allow in view', 'talk-open', {
+    path: '/bot/helperbot', motion: 'reduce', maxChanged: COMPOSER_NOISE,
+    answer: { '**/api/bot/helperbot/permissions': two },
+    ready,
+    final: `document.querySelectorAll('[data-testid="permission-card"]').length === 1
+      && document.querySelector('[data-testid="permission-position"]').textContent.includes('1 of 2')
+      && document.querySelector('[data-testid="permission-input"]').textContent.split('\\n').length === 4
+      && document.body.innerText.includes('Show all') && ${inView}`,
+  }),
+  // Stuck on that question: the banner says it is an Allow or Deny and its button goes to the card, not Restart.
+  ...pair('chat-permission-banner', 'An agent stuck on a permission prompt the chat shows: the needs-you banner says so and its button goes to the card; Restart is not offered', 'talk-open', {
+    path: '/bot/helperbot', motion: 'reduce', maxChanged: COMPOSER_NOISE,
+    answer: { '**/api/bot/helperbot/permissions': two, '**/api/bot/helperbot/state': stuckOnPrompt },
+    ready: `${ready} && !!document.querySelector('[data-testid="go-to-prompt"]')`,
+    final: `document.querySelector('[data-testid="bot-help"]').textContent.includes('It is waiting for your Allow or Deny')
+      && document.querySelector('[data-testid="go-to-prompt"]').textContent === 'Answer 2 prompts'
+      && !document.querySelector('[data-testid="bot-help"]').textContent.includes('Restart')`,
   }),
   // Answered in the terminal: the card has no buttons any more, one line says what happened.
   ...pair('chat-permission-answered-elsewhere', 'A permission prompt that was answered in the terminal: the card is gone and one line in the chat says it was allowed there', 'talk-open', {

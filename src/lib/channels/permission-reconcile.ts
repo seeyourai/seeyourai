@@ -18,12 +18,17 @@
 //     `allow` unless the result says the user refused; or
 //   - a "[Request interrupted by user" record after T and no result for a matched call: gone.
 // A result older than T is a past call of the same command, never the answer.
+//
+// A sub-agent's (Agent tool) prompts are relayed too, but its calls are written to its own
+// transcript, `<session>/subagents/agent-*.jsonl` beside the main one, every record marked
+// `isSidechain`. Each of those files that changed since the oldest open prompt is read as well,
+// on its own: one file's later turn says nothing of another's call.
 
-import { activeTranscript, projectsRoot, readTailBytes } from '../claude/transcript.ts'
+import { activeTranscript, projectsRoot } from '../claude/transcript.ts'
 import {
   appendPermissionLine, foldedFile, PERMISSIONS_FILE, type Behavior, type PermissionRecord,
 } from './permission-log.ts'
-import { statSync } from 'fs'
+import { closeSync, openSync, readdirSync, readSync, statSync } from 'fs'
 import { join } from 'path'
 
 /** How much of the end of the transcript one look reads. */
@@ -82,7 +87,7 @@ interface Seen {
   interrupts: number[]
 }
 
-function scan(chunk: Buffer | string, cut: boolean): Seen {
+function scan(chunk: Buffer | string, cut: boolean, sidechain: boolean): Seen {
   const seen: Seen = { calls: [], results: new Map(), progress: new Map(), assistant: [], interrupts: [] }
   const lines = (typeof chunk === 'string' ? chunk : chunk.toString('utf8')).split('\n')
   if (cut) lines.shift()
@@ -90,7 +95,8 @@ function scan(chunk: Buffer | string, cut: boolean): Seen {
     if (!line) continue
     let r: Rec
     try { r = JSON.parse(line) } catch { continue }
-    if (!r || r.isSidechain) continue
+    // In the main transcript a sidechain record is some sub-agent's (older Claude Code wrote them there): not this session's own turn.
+    if (!r || (r.isSidechain && !sidechain)) continue
     const at = Date.parse(String(r.timestamp ?? ''))
     if (!Number.isFinite(at)) continue
     if (r.type === 'progress') {
@@ -122,9 +128,9 @@ function scan(chunk: Buffer | string, cut: boolean): Seen {
  * prompt, and a call serves one prompt only, so two prompts for one command (parallel calls, or the
  * same command asked twice) are each closed by their own call.
  */
-export function resolutions(recs: (Asked & { pid: string })[], chunk: Buffer | string, cut = false): Map<string, Resolution> {
+export function resolutions(recs: (Asked & { pid: string })[], chunk: Buffer | string, cut = false, sidechain = false): Map<string, Resolution> {
   const out = new Map<string, Resolution>()
-  const seen = scan(chunk, cut)
+  const seen = scan(chunk, cut, sidechain)
   const taken = new Set<string>()
   const ordered = [...recs].sort((x, y) => Date.parse(x.askedAt) - Date.parse(y.askedAt))
   for (const rec of ordered) {
@@ -154,9 +160,28 @@ export function resolutions(recs: (Asked & { pid: string })[], chunk: Buffer | s
 }
 
 /** The answer to one prompt, from lines of the session's transcript; null when it is not (visibly) answered. */
-export function resolutionIn(rec: Asked, chunk: Buffer | string, cut = false): Resolution | null {
-  return resolutions([{ ...rec, pid: 'one' }], chunk, cut).get('one') ?? null
+export function resolutionIn(rec: Asked, chunk: Buffer | string, cut = false, sidechain = false): Resolution | null {
+  return resolutions([{ ...rec, pid: 'one' }], chunk, cut, sidechain).get('one') ?? null
 }
+
+/** The sub-agent transcripts of the session `main`, written to at or after `since` (ms), newest first. */
+export function subagentTranscripts(main: string, since: number): string[] {
+  const dir = join(main.replace(/\.jsonl$/, ''), 'subagents')
+  const found: { f: string; m: number }[] = []
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith('.jsonl')) continue
+      try {
+        const st = statSync(join(dir, name))
+        if (st.isFile() && st.mtimeMs >= since) found.push({ f: join(dir, name), m: st.mtimeMs })
+      } catch { /* gone between the list and the look */ }
+    }
+  } catch { /* no sub-agents */ }
+  return found.sort((a, b) => b.m - a.m).slice(0, MAX_SUBAGENT_FILES).map(x => x.f)
+}
+
+/** At most this many sub-agent transcripts are read in one look (the newest). */
+export const MAX_SUBAGENT_FILES = 16
 
 export interface ReconcileOpts {
   /** Where Claude Code keeps transcripts (tests point it at a temp folder). */
@@ -175,17 +200,26 @@ export function reconcilePermissions(chatDir: string, botDir: string, o: Reconci
   try {
     records = foldedFile(file)
     const open = records.filter(r => r.state === 'pending' || r.state === 'answered')
-    if (!open.length) return records
+    if (!open.length) { anchors.delete(file); return records }
     const t = activeTranscript(botDir, o.projects ?? projectsRoot())
     if (!t) return records
-    // The same transcript, unchanged since the last look, says the same thing.
-    let sig = ''
-    try { const st = statSync(t); sig = `${t}:${st.size}:${st.mtimeMs}:${open.map(r => r.pid).join(',')}` } catch { return records }
+    const oldest = Math.min(...open.map(r => Date.parse(r.askedAt)).filter(Number.isFinite))
+    const files = [{ f: t, side: false }, ...subagentTranscripts(t, Number.isFinite(oldest) ? oldest - CALL_BEFORE_MS : 0).map(f => ({ f, side: true }))]
+    // The same transcripts, unchanged since the last look, say the same thing.
+    let sig = open.map(r => r.pid).join(',')
+    try { for (const { f } of files) { const st = statSync(f); sig += `|${f}:${st.size}:${st.mtimeMs}` } } catch { return records }
     if (looked.get(file) === sig) return records
-    const tail = readTailBytes(t, RECONCILE_TAIL_BYTES)
-    if (!tail) return records
     looked.set(file, sig)
-    const found = resolutions(open, tail.bytes, tail.truncated)
+    const from = anchors.get(file) ?? new Map<string, number>()
+    anchors.set(file, from)
+    const found = new Map<string, Resolution>()
+    for (const { f, side } of files) {
+      const left = open.filter(r => !found.has(r.pid))
+      if (!left.length) break
+      const part = readSince(f, from)
+      if (!part) continue
+      for (const [pid, res] of resolutions(left, part.text, part.cut, side)) found.set(pid, res)
+    }
     if (!found.size) return records
     const at = (o.now ?? (() => new Date()))().toISOString()
     for (const [pid, res] of found) {
@@ -198,3 +232,44 @@ export function reconcilePermissions(chatDir: string, botDir: string, o: Reconci
 
 /** The last transcript state looked at, per permissions file. */
 const looked = new Map<string, string>()
+/** Per permissions file, while prompts are open: where each transcript was first read from (forgotten when none is open). */
+const anchors = new Map<string, Map<string, number>>()
+
+/** Read no more than this of one transcript in one look; past it, the part read first and the end. */
+export const RECONCILE_MAX_BYTES = 8 * 1024 * 1024
+
+function readBytes(file: string, start: number, len: number): Buffer | null {
+  const buf = Buffer.allocUnsafe(len)
+  let fd: number
+  try { fd = openSync(file, 'r') } catch { return null }
+  try {
+    let got = 0
+    while (got < len) { const n = readSync(fd, buf, got, len - got, start + got); if (n <= 0) break; got += n }
+    return buf.subarray(0, got)
+  } catch { return null } finally { closeSync(fd) }
+}
+
+/**
+ * The transcript from where it was first read while these prompts wait, to its end. The call a prompt
+ * asks about was written just before it, so the first look's tail holds it; a later answer comes after.
+ * Reading only the last part at every look loses the call once the session writes a lot meanwhile (a
+ * sub-agent's screenshots run to megabytes). Past RECONCILE_MAX_BYTES: that first part, and the end.
+ */
+function readSince(f: string, from: Map<string, number>): { text: string; cut: boolean } | null {
+  let size: number
+  try { size = statSync(f).size } catch { return null }
+  if (!size) return null
+  let start = from.get(f)
+  if (start === undefined || start > size) { start = Math.max(0, size - RECONCILE_TAIL_BYTES); from.set(f, start) }
+  if (size - start <= RECONCILE_MAX_BYTES) {
+    const b = readBytes(f, start, size - start)
+    return b ? { text: b.toString('utf8'), cut: start > 0 } : null
+  }
+  const head = readBytes(f, start, RECONCILE_TAIL_BYTES)
+  const tail = readBytes(f, size - RECONCILE_TAIL_BYTES, RECONCILE_TAIL_BYTES)
+  if (!head || !tail) return null
+  // Each window loses its cut lines: the head's last, the tail's first.
+  const h = head.toString('utf8').split('\n').slice(0, -1).join('\n')
+  const t = tail.toString('utf8').split('\n').slice(1).join('\n')
+  return { text: `${h}\n${t}`, cut: start > 0 }
+}

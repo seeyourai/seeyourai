@@ -1,10 +1,16 @@
 // The help banner above a broken bot's tabs: what is wrong, in plain words (lib/bot/bot-trouble.ts
 // writes them), and one button that helps: Restart, or Start for a stopped bot. A bot that is
-// fine has none.
+// fine has none. Stuck on a permission prompt the chat shows as a card, the button goes to that
+// card instead (a restart would only throw the question away), and the terminal is the other way.
 
 import { useState } from 'react'
 import { api, type BotState } from '../api.ts'
-import { troubleWords, type BotTrouble } from '../../lib/bot/bot-trouble.ts'
+import { promptWords, troubleWords, type BotTrouble } from '../../lib/bot/bot-trouble.ts'
+import { navigate, usePoll } from '../hooks.ts'
+import { botTabHref } from '../bot-tabs.ts'
+import { displayText } from '../permission-card.ts'
+import { PROMPTS_ID } from './PermissionPrompts.tsx'
+import type { BotPermissions } from '../api.ts'
 import { ErrorBox } from './basics.tsx'
 import { useBotLabel } from '../useBotLabel.ts'
 import { Command, Link } from './bot-parts.tsx'
@@ -23,11 +29,35 @@ export function readerTime(iso: string, now = new Date()): string {
 /** A person has to do something on its screen first. */
 const ON_SCREEN = new Set<BotTrouble['kind']>(['login', 'stuck', 'input-box'])
 
-export function BotHelp({ s, trouble: t, reload }: { s: BotState; trouble: BotTrouble; reload: () => Promise<unknown> }) {
+/** Bring the prompt card into view: on the chat when it is there, else open the chat first and look again as it draws. */
+export function goToPromptCard(bot: string): void {
+  const find = () => document.getElementById(PROMPTS_ID)
+  const show = (el: HTMLElement) => { el.scrollIntoView({ block: 'end', behavior: 'smooth' }); el.querySelector<HTMLElement>('[data-testid="permission-card"]')?.focus({ preventScroll: true }) }
+  const here = find()
+  if (here) return show(here)
+  navigate(botTabHref(bot, 'chat'))
+  let tries = 0
+  const again = () => { const el = find(); if (el) show(el); else if (++tries < 20) setTimeout(again, 150) }
+  setTimeout(again, 50)
+}
+
+export function BotHelp({ s, trouble: t, reload, prompts: given }: {
+  s: BotState
+  trouble: BotTrouble
+  reload: () => Promise<unknown>
+  /** The prompts waiting as cards (tests and the media scene); default: read while it is stuck. */
+  prompts?: BotPermissions | null
+}) {
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const w = troubleWords(useBotLabel(s.bot), t, iso => readerTime(iso))
+  const label = useBotLabel(s.bot)
+  // Stuck on a question: is it a prompt the chat shows as a card? Only then, and only while stuck, is it asked.
+  const read = usePoll<BotPermissions>(() => api.permissions(s.bot), 10_000, [s.bot], t.kind === 'stuck' && given === undefined)
+  const perms = given !== undefined ? given : read.data
+  const cards = perms?.available && perms.pending.length ? { tool: displayText(perms.pending[0]!.tool), count: perms.pending.length } : null
+  const asks = promptWords(t, cards)
+  const w = asks ?? troubleWords(label, t, iso => readerTime(iso))
 
   const help = async () => {
     setBusy(true); setErr(null); setSaid(null)
@@ -41,6 +71,25 @@ export function BotHelp({ s, trouble: t, reload }: { s: BotState; trouble: BotTr
       }
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false); void reload() }
+  }
+
+  // A prompt the chat shows as a card: one compact strip, so the chat and the card keep their room.
+  if (asks) {
+    return (
+      <Card className="gap-0 border border-destructive/45 bg-destructive/7 px-4 py-3" role="status" data-testid="bot-help" data-kind={t.kind}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex min-w-0 flex-1 basis-64 flex-wrap items-baseline gap-x-2">
+            <Badge variant="destructive" className="bot-tag">needs you</Badge>
+            <b>{w.title}</b>
+            <span className="small text-dim">{w.lines.join(' ')}</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => goToPromptCard(s.bot)} data-testid="go-to-prompt">{w.button}</Button>
+            <Button asChild variant="outline"><Link to={`/terminal?bot=${encodeURIComponent(s.bot)}`}>Open its terminal</Link></Button>
+          </div>
+        </div>
+      </Card>
+    )
   }
 
   return (

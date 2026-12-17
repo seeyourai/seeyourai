@@ -221,6 +221,22 @@ export interface TroubleWords {
   button: string
 }
 
+/** Prompts the dashboard holds as cards for it (the oldest's tool, and how many), while it is stuck. */
+export interface CardPrompts { tool: string; count: number }
+
+/**
+ * Stuck on a question that is a permission prompt the chat already shows as a card: say so, and the
+ * button goes to the card (Restart would only throw the question away). Null when it is not that.
+ */
+export function promptWords(t: BotTrouble, p: CardPrompts | null | undefined): TroubleWords | null {
+  if (t.kind !== 'stuck' || !p || p.count < 1) return null
+  return {
+    title: 'It is waiting for your Allow or Deny',
+    lines: [`It asks to use ${p.tool}${p.count > 1 ? `, and ${p.count - 1} more` : ''}: answer on its card in the chat, or in its terminal.`],
+    button: p.count > 1 ? `Answer ${p.count} prompts` : 'Answer it',
+  }
+}
+
 /** The banner, in plain words. `at` writes a time the way the reader reads it ("3:14 AM", "Tue 3:14 AM"). */
 export function troubleWords(bot: string, t: BotTrouble, at: (iso: string) => string): TroubleWords {
   const lost = t.down.filter(c => !WAITS.has(c)).map(channelWord)

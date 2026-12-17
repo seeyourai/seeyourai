@@ -178,6 +178,24 @@ describe('closing prompts in the file, and refusing a late Allow', () => {
     expect(reconcilePermissions(dir, botDir, { projects, now })[0]!.state).toBe('closed')
   })
 
+  test('a sub-agent\'s prompt: its call and answer are in the session\'s subagents/ transcript, every record a sidechain', () => {
+    writeTranscript(JSON.stringify({ type: 'user', timestamp: at(-30), message: { content: [{ type: 'text', text: 'go' }] } }))
+    const sub = join(projects, escapeCwd(botDir), 'sess', 'subagents')
+    mkdirSync(sub, { recursive: true })
+    const side = (l: string) => JSON.stringify({ ...JSON.parse(l), isSidechain: true })
+    writeFileSync(join(sub, 'agent-a1.jsonl'), [side(call(at(-1))), side(result(at(8), 'total 0'))].join('\n') + '\n')
+    const [r] = reconcilePermissions(dir, botDir, { projects, now })
+    expect(r).toMatchObject({ state: 'closed', closed: { reason: 'elsewhere', behavior: 'allow' } })
+  })
+
+  test('the call stays found after the session writes more than one tail between the prompt and its answer', () => {
+    writeTranscript(call(at(-1)))
+    expect(reconcilePermissions(dir, botDir, { projects, now })[0]!.state).toBe('pending')
+    const filler = JSON.stringify({ type: 'user', timestamp: at(3), message: { content: [{ type: 'text', text: 'x'.repeat(200_000) }] } })
+    writeTranscript(call(at(-1)), ...Array.from({ length: 8 }, () => filler), result(at(8), 'total 0'))
+    expect(reconcilePermissions(dir, botDir, { projects, now })[0]).toMatchObject({ state: 'closed', closed: { reason: 'elsewhere', behavior: 'allow' } })
+  })
+
   test('no transcript, or no answer in it: nothing changes', () => {
     expect(reconcilePermissions(dir, botDir, { projects, now })[0]!.state).toBe('pending')
     writeTranscript(call(at(-1)))

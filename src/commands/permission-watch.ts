@@ -13,6 +13,9 @@
 //     detects) twice in a row and no relayed prompt waits, a READ-ONLY "needs input in the terminal"
 //     notice is made, linking to its Terminal view. Nothing is ever typed into a pane from here.
 //
+//   - a relayed prompt still `pending` whose agent's screen positively shows no question open (its
+//     input box is back) on two looks in a row is closed as `gone` (lib/channels/permission-screen.ts).
+//
 // Prompts that were already waiting when the watch first looked at an agent are taken as already
 // told (a daemon restart must not tell again), and told no more but closed when they end.
 //
@@ -24,6 +27,7 @@
 
 import { join } from 'node:path'
 import { foldedFile, PERMISSIONS_FILE, type PermissionRecord } from '../lib/channels/permission-log.ts'
+import { closeIfScreenClear } from '../lib/channels/permission-screen.ts'
 import { reconcilePermissions } from '../lib/channels/permission-reconcile.ts'
 import { terminalPrompt, type TerminalPrompt } from '../lib/bot/pane-prompt.ts'
 import { chatDir } from './chat.ts'
@@ -65,6 +69,8 @@ export interface PermissionWatchDeps {
   /** How often a transcript is checked while prompts wait, and a screen looked at. */
   reconcileMs?: number
   paneMs?: number
+  /** How often the screen is looked at while a relayed prompt waits (default permission-screen.ts CLEAR_PANE_MS). */
+  clearMs?: number
 }
 
 export interface PermissionWatch {
@@ -87,6 +93,7 @@ export const PANE_MS = 10_000
 /** Looks in a row that must show a terminal question before it is told (the relayed prompt's record may not be written yet). */
 export const TERMINAL_LOOKS = 2
 
+
 export function createPermissionWatch(d: PermissionWatchDeps): PermissionWatch {
   const now = d.now ?? Date.now
   const states = new Map<string, BotState>()
@@ -107,6 +114,7 @@ export function createPermissionWatch(d: PermissionWatchDeps): PermissionWatch {
       const botDir = await d.botDir(bot)
       if (botDir) records = reconcilePermissions(dir, botDir, { projects: d.projects, now: () => new Date(now()) })
     }
+    if (d.pane) { const pane = d.pane; records = await closeIfScreenClear(dir, records, () => pane(bot), { now, everyMs: d.clearMs }) }
     if (!s.baselined) {
       s.baselined = true
       for (const r of records) s.seen.set(r.pid, r.state === 'pending' ? 'open' : 'closed')

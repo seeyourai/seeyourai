@@ -3,17 +3,19 @@
 // A prompt card is drawn ONLY from GET /api/bot/<bot>/permissions (commands/permission-routes.ts),
 // above the composer and outside the message list, so nothing a message, a bot's reply or its
 // markdown says can make one. Every field is the session's text and is shown as plain text
-// (permission-card.ts displayText): the input comes first, in a monospace block that wraps; the
-// description after it, labelled as the bot's own words and kept short until See more. When part of
-// the input was left out, Allow is off (only the terminal can allow it; the daemon refuses it too);
-// when something Allow would approve is behind See more, Allow waits until it was opened. Deny and
-// Allow look the same, Deny first, and nothing has the focus.
+// (permission-card.ts displayText): the input comes first, in a monospace block that wraps, its first
+// lines only until Show all; the description after it, labelled as the bot's own words and kept
+// short until Show all. When part of the input was left out, Allow is off (only the terminal can
+// allow it; the daemon refuses it too); when something Allow would approve is behind Show all, Allow
+// waits until it was opened. Deny and Allow look the same, Deny first, nothing has the focus, and
+// they stay in view below the card's scrolling body. One prompt shows at a time ("1 of 2"); the
+// next one comes up when it is answered.
 
-import { LockKeyholeIcon } from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon, LockKeyholeIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, type BotPermissions, type PromptView } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { allowDisabled, clock, displayText, firstLine, hasMore, inputParts, needsSeeMore, outcomeLine, shownDescription, shownMain, verdictWord } from '../permission-card.ts'
+import { allowDisabled, clock, collapsedMain, displayText, firstLine, hasMore, inputParts, needsSeeMore, outcomeLine, shownDescription, shownMain, verdictWord } from '../permission-card.ts'
 import { Button } from './ui/button.tsx'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from './ui/card.tsx'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from './ui/item.tsx'
@@ -28,7 +30,11 @@ import { outcomeStore } from '../permission-outcomes.ts'
 export const POLL_MS = 15_000
 /** During a live call (the big card) a prompt must show quickly: the voice is waiting on it. */
 export const CALL_POLL_MS = 3000
-export const permissionPollMs = (big: boolean): number => (big ? CALL_POLL_MS : POLL_MS)
+export const permissionPollMs = (big: boolean, waiting = false): number => (big ? CALL_POLL_MS : waiting ? WAITING_POLL_MS : POLL_MS)
+/** The prompts' box, for a link that jumps to it (the needs-you banner). */
+export const PROMPTS_ID = 'permission-prompts'
+/** How often the chat asks while a prompt is on show: answered in the terminal, it goes within seconds. */
+export const WAITING_POLL_MS = 4000
 /** How many one-line outcomes the first read seeds. */
 const KEEP_OUTCOMES = 3
 /** A prompt that ended this recently is shown as a line when the page opens. */
@@ -37,30 +43,82 @@ const SEED_WITHIN_MS = 15 * 60_000
 export interface PermissionCardProps {
   bot: string
   prompt: PromptView
-  /** See more is open (and so has been opened). */
+  /** Show all is open now. */
   seeMore: boolean
+  /** Show all was opened at least once (Allow may wait for it). Default: `seeMore`. */
+  seen?: boolean
   busy?: boolean
   error?: string | null
+  /** Open or close Show all. */
   onSeeMore?: () => void
   onAnswer?: (behavior: 'allow' | 'deny') => void
   /** On the call page: larger buttons and text, and a line saying a spoken word answers nothing. */
   big?: boolean
+  /** Which of how many waiting prompts this is ("1 of 2"), and the way to the others; absent when it is the only one. */
+  position?: { index: number; count: number; onPrev?: () => void; onNext?: () => void }
 }
 
-/** One waiting prompt. Controlled, so a test can draw each state. */
-export function PermissionCard({ bot, prompt, seeMore, busy = false, error, onSeeMore, onAnswer, big = false }: PermissionCardProps) {
+/**
+ * One waiting prompt. Controlled, so a test can draw each state. The card never grows past the
+ * screen: its body scrolls inside it and Deny / Allow sit below the body, always in view. The input
+ * shows its first lines (a heredoc can run to a hundred) until Show all.
+ */
+export function PermissionCard({ bot, prompt, seeMore, seen = seeMore, busy = false, error, onSeeMore, onAnswer, big = false, position }: PermissionCardProps) {
   const parts = inputParts(prompt.input_preview)
-  const shown = shownMain(parts.main, seeMore)
+  const collapsed = collapsedMain(parts.main)
+  const shown = seeMore ? shownMain(parts.main, true) : collapsed
   const more = hasMore(prompt)
   const description = shownDescription(prompt.description, seeMore).text
+  const multi = position && position.count > 1
+  // More of the body below the fold: its bottom edge fades, so a cut line reads as "scroll for more", not as broken.
+  const body = useRef<HTMLDivElement>(null)
+  const [below, setBelow] = useState(false)
+  useEffect(() => {
+    const el = body.current
+    if (!el) return
+    const look = () => setBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 2)
+    look()
+    el.addEventListener('scroll', look, { passive: true })
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(look)
+    ro?.observe(el)
+    for (const c of el.children) ro?.observe(c)
+    return () => { el.removeEventListener('scroll', look); ro?.disconnect() }
+  }, [seeMore, prompt.pid])
   return (
-    <Card size="sm" data-testid="permission-card" role="group" aria-label={`${bot} asks to use ${prompt.tool}`} className={`ring-warn/60${big ? ' text-base' : ''}`}>
+    <Card
+      size="sm"
+      data-testid="permission-card"
+      tabIndex={-1}
+      role="group"
+      aria-label={`${bot} asks to use ${prompt.tool}`}
+      className={`ring-warn/60 ${big ? 'max-h-[72vh] text-base' : 'max-h-[min(55dvh,26rem)] desk:max-h-[min(48dvh,24rem)]'}`}
+    >
       <CardHeader>
-        <CardTitle className="wrap-anywhere">{displayText(`${bot} wants to use ${prompt.tool}`)}</CardTitle>
+        <div className="flex items-center gap-2">
+          <CardTitle className="min-w-0 flex-1 wrap-anywhere">{displayText(`${bot} wants to use ${prompt.tool}`)}</CardTitle>
+          {multi && (
+            <div className="-my-2 flex flex-none items-center gap-0.5" data-testid="permission-position">
+              <Button variant="ghost" size="icon-xs" aria-label="Previous prompt" disabled={position.index === 0} onClick={position.onPrev}><ChevronLeftIcon /></Button>
+              <span className="text-xs tabular-nums text-dim">{position.index + 1} of {position.count}</span>
+              <Button variant="ghost" size="icon-xs" aria-label="Next prompt" disabled={position.index >= position.count - 1} onClick={position.onNext}><ChevronRightIcon /></Button>
+            </div>
+          )}
+        </div>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2">
+      <CardContent
+        ref={body}
+        className={`flex min-h-0 flex-col gap-2 overflow-y-auto overscroll-contain${below ? ' [mask-image:linear-gradient(to_bottom,black_calc(100%-2.5rem),transparent)]' : ''}`}
+        data-testid="permission-body"
+        data-more-below={below || undefined}
+      >
         <div className="flex flex-col gap-1">
-          <span className="text-xs text-faint">{parts.label}</span>
+          {/* Show all sits on the input's own line, so it is in view however long the card is. */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-faint">{parts.label}{!seeMore && collapsed.cut && collapsed.lines > 1 ? ` · ${collapsed.lines} lines` : ''}</span>
+            {more && (
+              <Button variant="outline" size={big ? 'default' : 'xs'} className={big ? 'h-11' : ''} aria-expanded={seeMore} onClick={onSeeMore}>{seeMore ? 'Show less' : 'Show all'}</Button>
+            )}
+          </div>
           <pre data-testid="permission-input" className="m-0 rounded-ctl bg-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{displayText(shown.text)}</pre>
         </div>
         {description && (
@@ -75,22 +133,20 @@ export function PermissionCard({ bot, prompt, seeMore, busy = false, error, onSe
             <pre data-testid="permission-full" className="m-0 rounded-ctl bg-muted p-2 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{displayText(parts.full)}</pre>
           </div>
         )}
+      </CardContent>
+      {/* The same plain button twice: neither answer is the one the page leans towards. Outside the scrolling body, so always in view. */}
+      {/* Why Allow is off, beside it. */}
+      <CardFooter className="flex-none flex-col items-stretch gap-2">
         {prompt.elided ? (
           <p role="note" className="text-sm text-warn">Part of this was left out because it is long, so it cannot be allowed from here. Allow it in the terminal, or Deny.</p>
-        ) : needsSeeMore(prompt) && !seeMore ? (
-          <p role="note" className="text-sm text-dim">Open See more before allowing: not all of it is shown.</p>
+        ) : needsSeeMore(prompt) && !seen ? (
+          <p role="note" className="text-xs text-dim">Open Show all before allowing: not all of it is shown.</p>
         ) : null}
-        {more && !seeMore && (
-          <Button variant="outline" size={big ? 'default' : 'sm'} className={big ? 'self-start h-11' : 'self-start'} onClick={onSeeMore}>See more</Button>
-        )}
         {error && <p role="alert" className="text-sm text-err">{error}</p>}
-      </CardContent>
-      {/* The same plain button twice: neither answer is the one the page leans towards. */}
-      <CardFooter className={big ? 'flex-col items-stretch gap-2' : 'gap-2'}>
         {big && <p role="note" data-testid="permission-no-voice" className="text-sm text-dim">Tap to answer. Saying yes out loud does not allow it.</p>}
         <div className="flex w-full gap-2">
           <Button variant="outline" className={`flex-1 desk:flex-none desk:min-w-24${big ? ' h-14 text-lg' : ''}`} disabled={busy} onClick={() => onAnswer?.('deny')}>Deny</Button>
-          <Button variant="outline" className={`flex-1 desk:flex-none desk:min-w-24${big ? ' h-14 text-lg' : ''}`} disabled={busy || allowDisabled(prompt, seeMore)} onClick={() => onAnswer?.('allow')}>Allow</Button>
+          <Button variant="outline" className={`flex-1 desk:flex-none desk:min-w-24${big ? ' h-14 text-lg' : ''}`} disabled={busy || allowDisabled(prompt, seen)} onClick={() => onAnswer?.('allow')}>Allow</Button>
         </div>
       </CardFooter>
     </Card>
@@ -126,7 +182,10 @@ export function PermissionOutcome({ text }: { text: string }) {
 
 /** Pending prompts for a bot, above its chat's composer. Nothing at all when there are none. */
 export function PermissionPrompts({ bot, big = false }: { bot: string; big?: boolean }) {
-  const state = usePoll<BotPermissions>(() => api.permissions(bot), permissionPollMs(big), [bot, big])
+  const [waits, setWaits] = useState(false)
+  const state = usePoll<BotPermissions>(() => api.permissions(bot), permissionPollMs(big, waits), [bot, big])
+  const now = !!state.data?.available && state.data.pending.length > 0
+  useEffect(() => { setWaits(now) }, [now])
   return <PermissionStack bot={bot} big={big} data={state.data} reload={state.reload} answer={(pid, b) => api.answerPermission(bot, pid, b)} />
 }
 
@@ -140,7 +199,11 @@ export function PermissionStack({ bot, data, reload, answer, big = false, nowMs 
   reload: () => void
   answer: (pid: string, behavior: 'allow' | 'deny') => Promise<{ answeredBy: { surface: 'chat'; label?: string; at: string } }>
 }) {
+  /** Prompts whose Show all was opened (Allow may wait for it), and the one open now. */
   const [opened, setOpened] = useState<Set<string>>(() => new Set())
+  const [open, setOpen] = useState<string | null>(null)
+  /** The prompt on show; the first waiting one when it is not set or no longer waits. */
+  const [current, setCurrent] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const seeded = useRef(false)
@@ -178,7 +241,7 @@ export function PermissionStack({ bot, data, reload, answer, big = false, nowMs 
     const t = data.terminal
     // Only a link of this dashboard's own: the field comes from the daemon, but a card is not the place to trust it blindly.
     return t && t.href.startsWith('/terminal') ? (
-      <div data-testid="permission-prompts" className="flex w-full flex-col gap-2 px-px pt-2 pb-1 text-left" aria-live="polite">
+      <div data-testid="permission-prompts" id={PROMPTS_ID} className="flex w-full flex-col gap-2 px-px pt-2 pb-1 text-left" aria-live="polite">
         <TerminalNeeds bot={bot} summary={t.summary} href={t.href} big={big} />
       </div>
     ) : null
@@ -199,26 +262,32 @@ export function PermissionStack({ bot, data, reload, answer, big = false, nowMs 
       } else setErrors(x => ({ ...x, [p.pid]: e instanceof Error ? e.message : String(e) }))
     } finally {
       setBusy(null)
+      // Answered: the next one waiting (the first, oldest asked) is shown.
+      if (mine.current.has(p.pid)) setCurrent(null)
       reload()
     }
   }
 
+  // One card at a time: a phone has room for one, with its buttons in view. "1 of 2" says more wait.
+  const at = Math.max(0, waiting.findIndex(p => p.pid === current))
+  const p = waiting[at]!
+  const go = (i: number) => { const next = waiting[i]; if (next) setCurrent(next.pid) }
   return (
-    // The padding keeps each card's ring and corners inside this scrolling box, which clips at its edge.
-    <div data-testid="permission-prompts" className={`flex ${big ? 'max-h-[72vh]' : 'max-h-[56vh]'} w-full flex-col gap-2 overflow-y-auto px-px pt-2 pb-1 text-left`} aria-live="polite">
-      {waiting.map(p => (
-        <PermissionCard
-          key={p.pid}
-          bot={bot}
-          prompt={p}
-          seeMore={opened.has(p.pid)}
-          big={big}
-          busy={busy === p.pid}
-          error={errors[p.pid] || null}
-          onSeeMore={() => setOpened(s => new Set(s).add(p.pid))}
-          onAnswer={b => void onAnswer(p, b)}
-        />
-      ))}
+    // The padding keeps the card's ring and corners inside this box.
+    <div data-testid="permission-prompts" id={PROMPTS_ID} className="flex w-full flex-col gap-2 px-px pt-2 pb-1 text-left" aria-live="polite">
+      <PermissionCard
+        key={p.pid}
+        bot={bot}
+        prompt={p}
+        seeMore={open === p.pid}
+        seen={opened.has(p.pid)}
+        big={big}
+        busy={busy === p.pid}
+        error={errors[p.pid] || null}
+        onSeeMore={() => { setOpen(o => (o === p.pid ? null : p.pid)); setOpened(s => new Set(s).add(p.pid)) }}
+        onAnswer={b => void onAnswer(p, b)}
+        position={{ index: at, count: waiting.length, onPrev: () => go(at - 1), onNext: () => go(at + 1) }}
+      />
     </div>
   )
 }

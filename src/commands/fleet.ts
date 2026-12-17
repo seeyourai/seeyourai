@@ -39,6 +39,7 @@ import { readPermissionSummary, type PermissionSummary } from './bot-permissions
 import { gatherUsage } from './usage.ts'
 import { chatDir, lastChat, type LastChat } from './chat.ts'
 import { reconcilePermissions } from '../lib/channels/permission-reconcile.ts'
+import { closeIfScreenClear } from '../lib/channels/permission-screen.ts'
 import { formatPicture, parsePicture } from '../lib/bot/picture.ts'
 import { ownStill } from '../lib/bot/avatar.ts'
 import { pictureImage } from '../lib/bot/picture-image.ts'
@@ -299,7 +300,10 @@ async function readBrief(
   const working = s.running && (agy ? agy.working : workingCache.peek(wkey) === true)
   // Put to sleep when idle (idle-sleep.ts): running, with no agent in its session.
   const sleep = s.running ? sleepStateOf(s.dir) : 'awake'
-  const permissionsWaiting = s.running ? reconcilePermissions(chatDir(home, s.bot), s.dir, { projects }).filter(r => r.state === 'pending').length : 0
+  // Answered in the terminal: the transcript says so, else its screen showing no question (its pane is read only while one waits).
+  let perms = s.running ? reconcilePermissions(chatDir(home, s.bot), s.dir, { projects }) : []
+  if (perms.some(r => r.state === 'pending')) perms = await closeIfScreenClear(chatDir(home, s.bot), perms, () => capturePane(session, { escapes: true }))
+  const permissionsWaiting = perms.filter(r => r.state === 'pending').length
   return {
     projects,
     brief: {

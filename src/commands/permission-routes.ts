@@ -2,7 +2,9 @@
 // asks, src/lib/channels/permission-log.ts is the file both sides share).
 //
 //   GET  /api/bot/<bot>/permissions                 the prompts waiting, and the newest 20 of all; `terminal` when its
-//                                                   screen shows a question the channel does not carry (read only: a link)
+//                                                   screen shows a question the channel does not carry (read only: a link).
+//                                                   A prompt the transcript, or the screen, shows is no longer asked is
+//                                                   closed first (permission-reconcile.ts, permission-screen.ts).
 //   POST /api/bot/<bot>/permissions/<pid>/answer    { behavior: 'allow' | 'deny' }
 //
 // An answer runs a command on this computer, so both need the owner's own hand: a real signed-in
@@ -28,6 +30,7 @@ import { terminalHref } from '../lib/channels/permission-notice.ts'
 import { capturePane } from '../lib/system/tmux.ts'
 import { declaredBot } from './bot-lifecycle.ts'
 import { reconcilePermissions } from '../lib/channels/permission-reconcile.ts'
+import { closeIfScreenClear } from '../lib/channels/permission-screen.ts'
 import { authDir, digest, loadAuth } from '../lib/access/auth-store.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
@@ -117,7 +120,9 @@ export function createPermissionRoutes(o: PermissionRouteOpts = {}) {
         if (req.method !== 'GET') return no('GET only', 405)
         // A prompt answered in the terminal (or another channel) is closed here before it is shown as waiting.
         const waiting = recordsOf(file).some(r => r.state === 'pending' || r.state === 'answered')
-        const records = waiting ? settle(chatDir(home, ref.name), ref.dir) : recordsOf(file)
+        let records = waiting ? settle(chatDir(home, ref.name), ref.dir) : recordsOf(file)
+        // Still waiting, but its screen shows no question any more (answered in the terminal in a way the transcript did not show).
+        if (records.some(r => r.state === 'pending')) records = await closeIfScreenClear(chatDir(home, ref.name), records, () => look(ref.name), { now: () => now().getTime() })
         // A question in its terminal that no card here can carry (its harness does not relay prompts): said, with a link, never answerable here.
         const terminal = records.some(r => r.state === 'pending' || r.state === 'answered') ? null : await terminalOf(ref.name)
         return Response.json({ available: true, bot: ref.name, ...pendingAndRecent(records), ...(terminal ? { terminal } : {}) }, nostore)

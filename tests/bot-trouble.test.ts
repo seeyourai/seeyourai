@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { lastErrorIn, restartsIn, shortQuote, troubleOf, troubleWords, type BotTrouble, type TroubleInput } from '../src/lib/bot/bot-trouble.ts'
+import { lastErrorIn, promptWords, restartsIn, shortQuote, troubleOf, troubleWords, type BotTrouble, type TroubleInput } from '../src/lib/bot/bot-trouble.ts'
 import { botTrouble, deadLetterTimes } from '../src/commands/bot-trouble.ts'
 import { botAdminRoutes } from '../src/commands/bot-admin-routes.ts'
 import { timestamp } from '../src/lib/core/log.ts'
@@ -331,5 +331,21 @@ describe('on the page', async () => {
     expect(h).not.toContain('bot-help')
     expect(h).not.toContain('data-slot="card"')
     expect(h).not.toContain('It is running and can be reached.')
+  })
+})
+
+describe('stuck on a permission prompt the chat shows as a card', () => {
+  const stuck: BotTrouble = { kind: 'stuck', down: [], deadMail: 0, waitingMail: 0, action: 'restart', fix: { text: 'Open its terminal and answer it.' } }
+  test('says it waits for Allow or Deny, and the button goes to the card, not Restart', () => {
+    const w = promptWords(stuck, { tool: 'Bash', count: 2 })!
+    expect(w.title).toBe('It is waiting for your Allow or Deny')
+    expect(w.lines.join(' ')).toContain('It asks to use Bash, and 1 more')
+    expect(w.button).toBe('Answer 2 prompts')
+    expect(promptWords(stuck, { tool: 'Bash', count: 1 })!.button).toBe('Answer it')
+  })
+  test('nothing changes with no card, or for any other trouble', () => {
+    expect(promptWords(stuck, null)).toBeNull()
+    expect(promptWords(stuck, { tool: 'Bash', count: 0 })).toBeNull()
+    expect(promptWords({ ...stuck, kind: 'crash-loop' }, { tool: 'Bash', count: 1 })).toBeNull()
   })
 })

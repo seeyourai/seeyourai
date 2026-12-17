@@ -62,3 +62,14 @@ export function terminalPrompt(pane: string | null): TerminalPrompt | null {
   const key = createHash('sha256').update(`${p.kind}\n${p.quote.replace(/❯/g, ' ').replace(/\s+/g, ' ')}`).digest('hex').slice(0, 16)
   return { kind: p.kind, summary: SUMMARY[p.kind], key }
 }
+
+/**
+ * Does the screen POSITIVELY show that no question is open: Claude Code's own input box is on it (a
+ * dialog takes its place while it waits) and the bottom has no dialog's shape? Null, an unrecognised
+ * screen, or one with any dialog on it is false: never a guess that a question went away.
+ */
+export function noQuestionOpen(pane: string | null): boolean {
+  if (!pane) return false
+  if (inputBox(pane).state === 'absent') return false
+  return !dialogShape(pane.replace(ESC, '').split('\n'))
+}
