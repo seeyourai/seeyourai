@@ -6,6 +6,7 @@
 //   POST /api/instances/<id>/interrupt       stop its current turn now (Esc), only while it works: the owner's signed-in session only
 //   POST /api/instances/<id>/end             stop one: the owner's signed-in session only
 //   POST /api/instances/<id>/continue       an ENDED clone's Continue: a new clone on the same computer seeded with its chat, card, kind and repo (not its session, which is gone): who may start a clone
+//   POST /api/instances/<id>/rename {title}  a running clone's new display title (one line, at most 80 characters; id, session and card stay): the owner, or the agent it is a copy of
 //   POST /api/instances/<id>/restart         end a clone and start a new one with its task and card, forked from its session: the owner's signed-in session only
 // The list is read-only for any admitted caller of the dashboard; ending is a shell-level action
 // (it stops a process), so it is the owner's hand and no one else's.
@@ -159,7 +160,7 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if ('status' in r) return no(r.detail, r.status)
     return Response.json({ ok: r.ok, state: r.state, detail: r.detail }, nostore)
   }
-  const m = /^\/api\/instances\/([^/]+)\/(end|say|restart|continue|wake)$/.exec(p)
+  const m = /^\/api\/instances\/([^/]+)\/(end|say|restart|continue|wake|rename)$/.exec(p)
   if (!m) return no('not found', 404)
   if (req.method !== 'POST') return no('POST only', 405)
   const id = decodeURIComponent(m[1]!)
@@ -188,6 +189,12 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
     if (!r.ok) return no(r.error, r.status)
     log(`daemon: INSTANCE ${id} continued as ${r.instance.id} by ${owner ? 'the owner' : `its agent ${inst!.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
     return Response.json({ ok: true, id, instance: r.instance.id }, { status: 201, ...nostore })
+  }
+  if (m[2] === 'rename') {
+    const r = await o.instances.rename(id, b?.title, { by: owner ? 'the owner' : inst!.agent })
+    if (!r.ok) return no(r.error, r.status)
+    log(`daemon: INSTANCE ${id} renamed by ${owner ? 'the owner' : `its agent ${inst!.agent}`} from ${ctx.peerIp ?? 'this computer'}`)
+    return Response.json({ ok: true, id, title: cloneTitle(r.instance) }, nostore)
   }
   if (m[2] === 'wake') {
     // Same hands as steering: the owner, or the agent this is a copy of. Types only when the pane is free; never into a busy one.

@@ -1192,3 +1192,87 @@ describe('waking a clone that has not seen a message', () => {
     expect(line).toBe(REMOTE_NEXT_TURN)
   })
 })
+
+describe('renaming a clone', () => {
+  const owner = { access: 'full' as const, via: 'session' as const, signIn: true }
+  const loopback = { access: 'full' as const, via: 'loopback' as const, signIn: true }
+  const rename = (f: Awaited<ReturnType<typeof fixture>>, id: string, body: unknown, ctx: object) =>
+    instanceRoutes(new Request(`http://x/api/instances/${id}/rename`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), new URL(`http://x/api/instances/${id}/rename`), ctx as never, { instances: f.svc, log: () => {} })
+  const started = async (f: Awaited<ReturnType<typeof fixture>>, o: { title?: string } = {}) => {
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes', ...o })
+    if (!r.ok) throw new Error('start failed')
+    return r.instance
+  }
+
+  test('the owner renames it: the title changes, the id, session, address, thread and card stay', async () => {
+    const f = await fixture()
+    const before = await started(f)
+    const res = await rename(f, before.id, { title: '  Bed   plan  ' }, owner)
+    expect(res?.status).toBe(200)
+    expect(((await res!.json()) as { title: string }).title).toBe('Bed plan')
+    const after = (await f.svc.get(before.id))!
+    expect(after.title).toBe('Bed   plan')
+    expect({ id: after.id, session: after.session, address: after.address, thread: after.thread, card: after.card, task: after.task }).toEqual({ id: before.id, session: before.session, address: before.address, thread: before.thread, card: before.card, task: before.task })
+    // The card keeps its own title.
+    const card = (await loadBoard(f.agentDir, 'helperbot')).tasks.find(t => t.id === before.card?.id)
+    expect(card?.title).toBe('Instance i-00000001: sort the tomato notes')
+    const list = await instanceRoutes(new Request('http://x/api/instances?agent=helperbot'), new URL('http://x/api/instances?agent=helperbot'), owner as never, { instances: f.svc })
+    expect(((await list!.json()) as { instances: { title: string }[] }).instances.map(i => i.title)).toEqual(['Bed plan'])
+  })
+
+  test('someone who is not the owner is refused, and bad titles are refused', async () => {
+    const f = await fixture()
+    const i = await started(f, { title: 'First name' })
+    expect((await rename(f, i.id, { title: 'Hijack' }, loopback))?.status).toBe(403)
+    expect((await rename(f, i.id, { title: 'Hijack' }, { access: 'full', via: 'session', signIn: true, scope: 'member' }))?.status).toBe(403)
+    for (const bad of [{}, { title: '' }, { title: '   ' }, { title: 'two\nlines' }, { title: 'x'.repeat(81) }, { title: 7 }]) {
+      expect((await rename(f, i.id, bad, owner))?.status).toBe(400)
+    }
+    expect((await rename(f, 'i-00000000', { title: 'Nope' }, owner))?.status).toBe(404)
+    expect((await f.svc.get(i.id))?.title).toBe('First name')
+    expect((await rename(f, i.id, { title: 'x'.repeat(80) }, owner))?.status).toBe(200)
+  })
+
+  test('an ended clone keeps its title', async () => {
+    const f = await fixture()
+    const i = await started(f, { title: 'Old name' })
+    await f.svc.end(i.id)
+    expect((await rename(f, i.id, { title: 'New name' }, owner))?.status).toBe(409)
+    expect((await f.svc.get(i.id))?.title).toBe('Old name')
+  })
+
+  test('the CLI renames it for the owner or its agent; a clone and another agent are refused', async () => {
+    const f = await fixture()
+    const i = await started(f)
+    const lines: string[] = []
+    const d = (env: Record<string, string>) => ({ home: f.home, env, cwd: f.agentDir, write: (s: string) => lines.push(s), service: f.svc, now: () => Date.now() })
+    expect(await runInstanceCli(['rename', i.id, 'Garden plan'], d({}))).toBe(0)
+    expect((await f.svc.get(i.id))?.title).toBe('Garden plan')
+    expect(await runInstanceCli(['rename', i.id, 'By its agent'], d({ BOT_NAME: 'helperbot' }))).toBe(0)
+    expect(await runInstanceCli(['rename', i.id, 'By a stranger'], d({ BOT_NAME: 'otherbot' }))).toBe(1)
+    expect(await runInstanceCli(['rename', i.id, 'By a clone'], d({ BOT_NAME: 'helperbot', SEEYOURAI_INSTANCE: '1' }))).toBe(1)
+    expect(await runInstanceCli(['rename', i.id, 'a\nb'], d({}))).toBe(1)
+    expect(await runInstanceCli(['rename', i.id], d({}))).toBe(2)
+    expect(await runInstanceCli(['rename', 'i-00000000', 'x'], d({}))).toBe(1)
+    expect((await f.svc.get(i.id))?.title).toBe('By its agent')
+  })
+
+  test('the clone renames ITSELF with its rename tool; a bad title is refused and the header tells it it may', async () => {
+    const f = await fixture()
+    const i = await started(f)
+    const via = async (call: unknown) => {
+      const bridge = join(f.home, 'instances', `${i.id}.bridge`)
+      const p = callBridge(bridge, call, { timeoutMs: 5000, pollMs: 10 })
+      for (let k = 0; k < 200; k++) { await f.svc.tick(); await new Promise(r => setTimeout(r, 10)); if ((await readdir(bridge)).some(n => n.startsWith('res-'))) break }
+      return p
+    }
+    expect(await via({ tool: 'rename', title: ' Seed order ' })).toMatchObject({ ok: true, title: 'Seed order' })
+    expect((await f.svc.get(i.id))?.title).toBe('Seed order')
+    expect((await via({ tool: 'rename', title: '' })).ok).toBe(false)
+    expect(parseToolCall({ tool: 'rename', title: 'a\nb' }).ok).toBe(false)
+    expect(parseToolCall({ tool: 'rename', title: 'y'.repeat(81) }).ok).toBe(false)
+    expect((await f.svc.get(i.id))?.title).toBe('Seed order')
+    expect(instanceHeader(i)).toContain('mcp__job__rename')
+    expect(instanceHeader(i, { selfRun: ['seeyourai'], bridgeDir: '/tmp/b' })).toContain('"tool":"rename"')
+  })
+})

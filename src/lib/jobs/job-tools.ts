@@ -17,6 +17,7 @@
 import { checkDecision } from '../channels/chat-decision.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { onOutsideInput } from './trusted-computers.ts'
+import { checkRename } from './instance-title.ts'
 import { capReply } from './clone-reply.ts'
 import { SLUG_RE } from './brain-changes.ts'
 import { isFinal, JOB_ID_RE, type Job } from './job-store.ts'
@@ -55,6 +56,7 @@ export type ToolCall =
   | { tool: 'reply'; text: string; session?: string }
   | { tool: 'link'; url: string; label?: string }
   | { tool: 'mail'; to: string; subject: string; body: string }
+  | { tool: 'rename'; title: string }
   | { tool: 'done'; summary: string; blocked?: boolean }
 
 export type ToolResult = { ok: true; [k: string]: unknown } | { ok: false; error: string; status: number }
@@ -135,13 +137,18 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
       if (bytes(body) > TOOL_LIMITS.mailBytes) return { ok: false, error: `the body is over ${TOOL_LIMITS.mailBytes / 1024} KB: shorten it` }
       return { ok: true, call: { tool: 'mail', to, subject, body } }
     }
+    case 'rename': {
+      const t = checkRename(r.title)
+      if (!t.ok) return { ok: false, error: `rename: ${t.error}` }
+      return { ok: true, call: { tool: 'rename', title: t.title } }
+    }
     case 'done': {
       const summary = str('summary').trim()
       if (!summary) return { ok: false, error: 'done needs a summary of what was done (or what is missing)' }
       return { ok: true, call: { tool: 'done', summary: summary.slice(0, TOOL_LIMITS.summaryBytes), ...(r.blocked === true ? { blocked: true } : {}) } }
     }
   }
-  return { ok: false, error: `unknown tool '${String(r.tool)}' (ask, propose, note, link, mail, done)` }
+  return { ok: false, error: `unknown tool '${String(r.tool)}' (ask, propose, note, link, mail, rename, done)` }
 }
 
 /** Does this question ask for a secret (a password, token, key, login)? Then it is an alarm and is never answered by itself. */
