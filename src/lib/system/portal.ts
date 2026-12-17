@@ -174,6 +174,8 @@ export async function forgetLocal(home: string): Promise<void> {
 export const lockFile = (home: string): string => join(portalDir(home), 'portal.lock')
 /** A lock older than this is from a run that died: taken over. */
 const STALE_LOCK_MS = 60_000
+/** A lock file with no pid in it this long is from a run that died between creating and writing it. */
+const EMPTY_LOCK_MS = 5_000
 
 const alive = (pid: number): boolean => {
   try { process.kill(pid, 0); return true } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM' }
@@ -199,7 +201,9 @@ export async function withPortalLock<T>(home: string, fn: () => Promise<T>, o: {
     }
     const pid = Number((await readFile(file, 'utf8').catch(() => '')).trim())
     const age = Date.now() - ((await stat(file).catch(() => null))?.mtimeMs ?? 0)
-    if (!(pid > 0) || !alive(pid) || age > STALE_LOCK_MS) { await rm(file, { force: true }); continue }
+    // An empty file is a holder between creating it and writing its pid: not dead until it has sat a while.
+    const dead = pid > 0 ? !alive(pid) : age > EMPTY_LOCK_MS
+    if (dead || age > STALE_LOCK_MS) { await rm(file, { force: true }); continue }
     if (Date.now() >= until) throw new Error('another portal run holds the lock')
     await new Promise<void>(r => setTimeout(r, 50))
   }
