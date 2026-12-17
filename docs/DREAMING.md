@@ -126,6 +126,37 @@ Two things come from the agent's own Claude Code session transcripts. When the a
 
 ![The built-in nightly memory pass on the Schedules page, on, failed, skipped and off](media/schedule-builtin-phone.webp)
 
+## Experience becomes skills
+
+A memory note is loaded by the agent, but a helper it hands work to (a job, a sub-agent) often never sees it. When the
+same kind of work keeps coming up in the notes (drawing logos, writing release notes, testing a page), those notes are
+really a how-to, and a how-to belongs in a **skill**: a `SKILL.md` that says when to use it, which any helper can load.
+
+So at the end of each night's read, the dream looks for that, and proposes at most **one** skill:
+
+1. **It finds a craft topic without a model.** It reads each note's file name, title and description (not the body).
+   A word that three or more notes share is a candidate topic, if each of those notes is tied to at least two of the
+   others: they share a second word, one links another with `[[slug]]`, they are listed in the same `index-<topic>.md`,
+   or they keep being pasted into the agent's job briefs. Small, general words ("always", "agent", "the") do not count,
+   and neither does a word in more than one note in ten (once there are 30 notes), such as the project's own name. Two
+   notes are enough when both keep turning up in job briefs. Only notes about how to work are read: not notes about you
+   (type `user`) or the state of a project (type `project`, or a name that starts with `decision-`, `direction-`,
+   `vision-`, `plan-`, `project-` or `research-`).
+2. **It skips what is already handled.** A topic one of the agent's own skills already covers (by its name or its
+   description) is skipped, and so is one the dream proposed before, whether you accepted it, it still waits, or you
+   declined it. A restart handoff and notes marked `private: true` are never used.
+3. **It asks the model once** to write the skill from those notes only: a name, a "Use when..." line, then the steps,
+   each citing the note it came from as `[[slug]]`. The words only find candidates; the model makes the last call, and
+   if it says the notes are facts about a subject rather than one kind of work, that topic is not asked about again.
+4. **It proposes; you decide.** The skill waits in **Memory & learning** labelled **New skill proposed**, with its name,
+   when to use it, and the notes it came from. Read all of it, then **Accept** (it is written to the agent's
+   `.agents/skills/<name>/SKILL.md`) or **Decline**. A proposed skill is never saved on its own, even with
+   `BOT_LEARN_AUTO` on. The Activity feed and the Tasks timeline show the same "New skill proposed" line.
+
+Only one skill can wait at a time: while one waits, the dream proposes no other. `seeyourai dream <agent> --read`
+prints `skill proposed: <name>` when it made one. The dream keeps the list of topics it has proposed in its own data
+folder (`dream/skill-proposals.json`), so a declined one stays declined after the change queue forgets it.
+
 ## brain-tidy and brain-check
 
 Dreaming keeps the memory tidy from the inside. Two related tools check and fix the size of what an

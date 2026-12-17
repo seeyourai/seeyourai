@@ -99,6 +99,8 @@ export interface ChangeRecord {
   generalizes?: { of: string; card: string; by: string; rev?: number; asks?: string[]; earlier?: string[] }
   /** The owner accepted a rewrite of this line: the change that replaced it. The history lists that one instead. */
   replacedBy?: string
+  /** A skill the nightly dream proposed from memory notes (commands/dream-skills.ts): the topic word and the notes it came from. */
+  cluster?: { term: string; slugs: string[]; label?: string[] }
   /** After accept: did the rule load at the start of a session. */
   check?: { loads: boolean; file: string; bytes: number; warn: boolean; text: string }
 }

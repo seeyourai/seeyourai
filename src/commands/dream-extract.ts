@@ -25,6 +25,7 @@ import { tryMachineLock } from '../lib/system/machine-lock.ts'
 import { parseJournalConfig } from '../lib/talk/talk-journal.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { askModel, type JournalRunDeps, type Run } from './journal-run.ts'
+import { proposeSkillStep } from './dream-skills.ts'
 import { gatherDreamPlan, soloOwnerOf } from './dream.ts'
 
 const lockPath = (home: string, agent: string): string => join(dreamDir(home, agent), '.lock')
@@ -58,6 +59,8 @@ export interface DreamReadResult {
   chars: number
   costUsd: number
   note?: string
+  /** The skill proposed tonight from memory notes on one craft (commands/dream-skills.ts), waiting for the owner. */
+  skill?: string
 }
 
 /** The titles of what the agent already remembers: its index files, `memory/MEMORY.md` and `memory/index-*.md`. */
@@ -174,17 +177,25 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
       const line: DreamLogLine = {
         startedAt: new Date(startedAt).toISOString(), finishedAt: new Date(now()).toISOString(), outcome: outcome === 'failed' ? 'failed' : outcome === 'deferred' ? 'deferred' : 'ok',
         counts: plan.counts, ...(plan.gaps.length ? { gaps: plan.gaps } : {}),
-        read: { chunks: r.chunks, chars: r.chars, kept: r.kept, queued: r.queued, ...(r.accepted ? { accepted: r.accepted } : {}), ...(r.leftForReview ? { leftForReview: r.leftForReview } : {}), quarantined: r.quarantined, ...(r.dropped ? { dropped: r.dropped } : {}), behind: r.behind, ...(r.costUsd ? { costUsd: Number(r.costUsd.toFixed(4)) } : {}), ms: now() - startedAt, ...(note ? { note } : {}) },
+        read: { chunks: r.chunks, chars: r.chars, kept: r.kept, queued: r.queued, ...(r.accepted ? { accepted: r.accepted } : {}), ...(r.leftForReview ? { leftForReview: r.leftForReview } : {}), quarantined: r.quarantined, ...(r.dropped ? { dropped: r.dropped } : {}), behind: r.behind, ...(r.costUsd ? { costUsd: Number(r.costUsd.toFixed(4)) } : {}), ms: now() - startedAt, ...(note ? { note } : {}), ...(r.skill ? { skill: r.skill } : {}) },
       }
       appendDreamLog(home, agent, line)
       return r
     }
-    if (plan.skip) return finish('skipped', 'nothing new')
+    const cfg = parseJournalConfig(ctx.raw)
+    const run: Run = { ctx, cfg, log, deps: { ask: deps.ask, freeMemory: deps.freeMemory }, store: new FsMemoryStore(b => (b === agent ? ctx.botDir : undefined)), now, state: { v: 1, threads: {}, wrote: false } }
+    // Experience becomes skills (commands/dream-skills.ts): at most one skill proposal a night, from the memory as it is, so it runs on a quiet day too. A failure only logs.
+    const skillStep = async (): Promise<void> => {
+      try {
+        const s = await proposeSkillStep(ctx, run, { now: now(), model: cfg.model, ...(deps.git ? { git: deps.git } : {}), ...(deps.rand ? { rand: deps.rand } : {}) })
+        result.costUsd += s.costUsd
+        if (s.proposed) result.skill = s.proposed
+      } catch (e) { await log(`dream skill step for ${agent}: ${e instanceof Error ? e.message : String(e)}`) }
+    }
+    if (plan.skip) { await skillStep(); return finish('skipped', 'nothing new') }
 
     const authors: Authors = authorsOf(ctx.raw, ctx.telegramChatId, soloOwner)
     const titles = memoryTitles(ctx.botDir)
-    const cfg = parseJournalConfig(ctx.raw)
-    const run: Run = { ctx, cfg, log, deps: { ask: deps.ask, freeMemory: deps.freeMemory }, store: new FsMemoryStore(b => (b === agent ? ctx.botDir : undefined)), now, state: { v: 1, threads: {}, wrote: false } }
     const rand = deps.rand ?? (() => randomBytes(12).toString('hex'))
     // The marker stays where it was until every chunk is read: a source with no cursor yet must not be skipped by a half-done run.
     const marker = prev?.readUpTo ?? new Date(0).toISOString()
@@ -268,6 +279,7 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
     if (plan.behind === 0) save({}, true, 'ok')
     else save({}, false, 'deferred')
     await writeDayDigest()
+    await skillStep()
     return finish('ok')
   } finally {
     rmSync(runningPath(home, agent), { force: true })
@@ -278,7 +290,7 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
 /** The counts, as the lines the command prints. */
 export function formatDreamRead(agent: string, r: DreamReadResult): string {
   if (r.outcome === 'busy') return `${agent}: ${r.note}\n`
-  if (r.outcome === 'skipped') return `${agent}: nothing new to read\n`
+  if (r.outcome === 'skipped') return `${agent}: nothing new to read${r.skill ? `; skill proposed: ${r.skill} (waits for review)` : ''}\n`
   const lines = [
     `Dream read for ${agent}: ${r.outcome === 'ok' ? 'done' : r.outcome === 'deferred' ? `DEFERRED (${r.note})` : `FAILED (${r.note})`}`,
     `  chunks read:   ${r.chunks}`,
@@ -290,6 +302,7 @@ export function formatDreamRead(agent: string, r: DreamReadResult): string {
     ...(r.duplicates ? [`  already there: ${r.duplicates}`] : []),
     ...(r.dropped ? [`  dropped:       ${r.dropped}`] : []),
     `  behind:        ${r.behind} items`,
+    ...(r.skill ? [`  skill proposed: ${r.skill} (waits for review)`] : []),
   ]
   return `${lines.join('\n')}\n`
 }

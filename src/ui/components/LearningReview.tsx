@@ -20,8 +20,11 @@ import { Avatar, AvatarFallback } from './ui/avatar.tsx'
 import { Button } from './ui/button.tsx'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx'
 
-export const kindLabel = (r: Pick<ReviewRow, 'kind' | 'state'>): string =>
-  r.state === 'quarantined' ? 'Held: from outside' : r.kind === 'instructions' ? 'Rule' : r.kind === 'skill' ? 'Skill' : 'Memory note'
+/** The trigger on a skill the nightly dream proposed from the agent's notes (commands/dream-skills.ts). */
+const DREAM_SKILL = 'dream-skill'
+
+export const kindLabel = (r: Pick<ReviewRow, 'kind' | 'state'> & { trigger?: string }): string =>
+  r.state === 'quarantined' ? 'Held: from outside' : r.kind === 'instructions' ? 'Rule' : r.kind === 'skill' ? (r.trigger === DREAM_SKILL ? 'New skill proposed' : 'Skill') : 'Memory note'
 
 /** A note's whole text without its header: the header's `name:` as a title, then the body. */
 export function noteParts(text: string): { title: string | null; body: string } {

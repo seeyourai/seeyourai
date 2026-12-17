@@ -46,6 +46,7 @@ const CASES: [string, FeedEvent, string, string][] = [
   ['learned on its own', ev('learning', { change: 'auto' }), 'Learned on its own: ', ''],
   ['kept after review', ev('learning', { change: 'kept' }), 'Kept after review: ', ''],
   ['proposed', ev('learning', { change: 'proposed' }), 'Proposed (to review): ', ''],
+  ['a skill the dream proposed', ev('learning', { change: 'proposed', from: 'dream-skill', title: 'drawing-logos' }), 'New skill proposed: ', ''],
   ['declined', ev('learning', { change: 'declined' }), 'Declined: ', ''],
   ['taken back', ev('learning', { change: 'flagged' }), 'Taken back: ', ''],
   ['restored', ev('learning', { change: 'restored' }), 'Restored: ', ''],

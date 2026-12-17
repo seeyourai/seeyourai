@@ -23,8 +23,17 @@ export function firstLine(content: string): string {
   return cap(clean(line))
 }
 
+/** A skill's preview: its name and when to use it, from its header ("drawing-logos: Use when ..."), else its first line. */
+function skillLine(content: string): string {
+  const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content)?.[1] ?? ''
+  const get = (k: string) => new RegExp(`^${k}:[ \\t]*(.*)$`, 'm').exec(head)?.[1]?.trim().replace(/^(["'])(.*)\1$/, '$2') ?? ''
+  const name = get('name')
+  const description = get('description')
+  return name && description ? cap(clean(`${name}: ${description}`)) : firstLine(content)
+}
+
 /** The line a change would add, as one short string. */
-export const textOf = (r: Pick<ChangeRecord, 'kind' | 'content'>): string => (r.kind === 'instructions' ? cap(clean(r.content.trim())) : firstLine(r.content))
+export const textOf = (r: Pick<ChangeRecord, 'kind' | 'content'>): string => (r.kind === 'instructions' ? cap(clean(r.content.trim())) : r.kind === 'skill' ? skillLine(r.content) : firstLine(r.content))
 
 const isDream = (r: Pick<ChangeRecord, 'name'>): boolean => r.name.startsWith('dream-')
 
