@@ -50,6 +50,7 @@ import { NO_STORE, no, requireFreshProof, type RouteCtx } from './route-kit.ts'
 import { WINDOW_FIELD } from '../lib/access/window-key.ts'
 import { lastProofAt, sessionScope } from '../lib/access/scope-policy.ts'
 import { getBrand } from '../lib/core/brand.ts'
+import { tailnetHostName } from '../lib/system/system-info.ts'
 
 export const SESSION_COOKIE = 'sya_session'
 const CHALLENGE_TTL_MS = 5 * 60 * 1000
@@ -144,6 +145,8 @@ export type AuthRouteDeps = {
   placeIp?: string | null
   /** The PIN's own limits (lib/access/pin-guard). Absent = no PIN sign-in here. */
   pinGuard?: PinGuard
+  /** This computer's name-based host (no port), for the sign-in page's link to where a passkey works. Default: the tailnet name. */
+  passkeyHost?: () => Promise<string | null>
 }
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -307,7 +310,19 @@ export async function authRoutes(req: Request, url: URL, _ctx: RouteCtx, deps: A
   if (url.pathname === '/auth/state' && req.method === 'GET') {
     const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
     const session = await sessionRecord(state, token)
+    const capable = rpIdFromOrigin(deps.origin).ok
+    // Passkeys are saved but this address cannot use them: where the name-based address is, if we know one.
+    let passkeyUrl: string | null = null
+    if (!capable && remotePasskeys(state).length > 0) {
+      const host = await (deps.passkeyHost ?? tailnetHostName)().catch(() => null)
+      if (host && /^[A-Za-z0-9.-]+$/.test(host) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+        let port = ''
+        try { const o = new URL(deps.origin); port = o.protocol === 'https:' ? o.port : '4301' } catch { port = '4301' }
+        passkeyUrl = `https://${host}${port ? ':' + port : ''}`
+      }
+    }
     return json({
+      passkeyUrl,
       configured: isConfigured(state),
       passkeys: remotePasskeys(state).length,
       // This Mac's own browser has a passkey for localhost: the sign-in sheet offers "Sign in here with Touch ID".
