@@ -15,6 +15,8 @@ import { hasWebServer } from '../lib/channels/channel-status.ts'
 import { sanitizeId } from '../commands/chat.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SAY_IN, say, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
 import type { Command } from './command.ts'
+import { createInstanceService } from '../commands/instances.ts'
+import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
 import { chatSend, chatShow, chatThreads } from './chat-cli.ts'
 
 const chat: Command = {
@@ -39,9 +41,12 @@ async function cmdChat(args: string[]): Promise<void> {
   const wait = count(values.wait, 'wait', 300)
   if (bools.threads) return chatThreads(d, name)
   if (!text && values.file === undefined) return chatShow(d, name, thread, limit)
-  if (!hasWebServer(bot.dir)) die(`${name} has no web chat channel (.mcp.json in ${bot.dir}), so it would not get this`)
-  if (!(await hasSession(bot.session))) die(`${name} is not running: seeyourai agent start ${name}`)
-  if (await chatSend(d, name, thread, text, wait * 1000, values.file === undefined ? undefined : expandTilde(values.file))) return
+  const clone = INSTANCE_ID_RE.test(sanitizeId(thread))
+  if (!clone && !hasWebServer(bot.dir)) die(`${name} has no web chat channel (.mcp.json in ${bot.dir}), so it would not get this`)
+  if (!clone && !(await hasSession(bot.session))) die(`${name} is not running: seeyourai agent start ${name}`)
+  let answered: boolean
+  try { answered = await chatSend(clone ? { ...d, instances: createInstanceService({ home: SEEYOURAI_HOME }) } : d, name, thread, text, wait * 1000, values.file === undefined ? undefined : expandTilde(values.file)) } catch (e) { return die(e instanceof Error ? e.message : String(e)) }
+  if (answered) return
   say([`Sent. No answer ${wait ? `in ${wait} seconds` : 'waited for'}; it may still come: seeyourai chat ${name}${values.thread ? ` --thread ${sanitizeId(thread)}` : ''}`])
   if (wait) process.exitCode = 2
 }
