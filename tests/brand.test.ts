@@ -3,11 +3,12 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 
 
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { staticRoutes, buildManifest } from '../src/commands/static-routes.ts'
 import { loginPage } from '../src/commands/login-page.ts'
 import { brandCss, brandSync, defaultBrand, getBrand, parseBrand } from '../src/lib/core/brand.ts'
-import { DEFAULT_UI_BRAND, parseBrandMeta } from '../src/ui/brand.ts'
+import { DEFAULT_UI_BRAND, isShortBrandName, parseBrandMeta } from '../src/ui/brand.ts'
 import { BRAND_META } from '../src/lib/core/brand-meta.ts'
 
 const PACK = join(import.meta.dir, 'fixtures', 'brand', 'examplebrand')
@@ -88,3 +89,22 @@ describe('examplebrand pack', () => {
   })
 })
 
+
+describe('sidebar brand size', () => {
+  test('a short name (10 characters or fewer) is sized up; the default name is not', () => {
+    expect(isShortBrandName('Helperbox')).toBe(true)
+    expect(isShortBrandName('Helperbox1')).toBe(true)
+    expect(isShortBrandName('Helperbox12')).toBe(false)
+    expect(isShortBrandName(DEFAULT_UI_BRAND.name)).toBe(false)
+  })
+  test('the wordmark marks a short name, and its larger sizes are for the sidebar only', () => {
+    const tsx = readFileSync(join(import.meta.dir, '..', 'src', 'ui', 'components', 'Wordmark.tsx'), 'utf8')
+    expect(tsx).toContain("isShortBrandName(b.name) ? ' wordmark-short' : ''")
+    const css = readFileSync(join(import.meta.dir, '..', 'src', 'ui', 'styles.css'), 'utf8')
+    expect(css).toContain('.sidebar-wordmark.wordmark-short { gap: 11px; font-size: 21px; }')
+    expect(css).toContain('.sidebar-wordmark.wordmark-short .name { font-weight: 700;')
+    expect(css).toContain('.sidebar-wordmark.wordmark-short .mark { width: 30px; height: 30px;')
+    expect(css).toContain('text-overflow: ellipsis')
+    expect(css).not.toMatch(/(^|\n)\.wordmark-short/)
+  })
+})

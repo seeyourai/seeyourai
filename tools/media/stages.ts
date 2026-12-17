@@ -7,6 +7,7 @@
 // stages may share a port. The port is fixed because some pages show it, and it is never a
 // real dashboard's (4300-4302) nor the demo kit's (4390).
 
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { findHeadlessShell } from '../../src/lib/browser/agent-browser.ts'
 
 /**
@@ -117,6 +118,14 @@ export const STAGES = {
   'chat-wide-content': { module: 'chat-markdown', arg: 'wide', host: 'demo-host', port: 4388, about: 'one agent with wide messages and a long mail subject' },
   'call-speed': { host: 'demo-host', port: 4388, about: 'one agent with a short spoken chat, and how fast this computer heard each answer: its last turns on two versions' },
   'talk-caption': { module: 'home', arg: 'long-caption', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's last reply is a long summary of a sample run, so a call on the chat can show the whole of it" },
+  // A brand pack with a short name: the pack's folder is written into the stage's own folder.
+  'brand-short': { module: 'home', host: 'demo-host', port: 4396, env: root => {
+    const pack = `${root}/brand-pack`
+    mkdirSync(pack, { recursive: true })
+    writeFileSync(`${pack}/brand.json`, JSON.stringify({ id: 'helperbox', name: 'Helperbox', tagline: 'your helpers', accent: { from: '#2563eb', to: '#06b6d4' } }))
+    writeFileSync(`${pack}/icon.svg`, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2563eb"/><circle cx="256" cy="256" r="110" fill="#fff"/></svg>')
+    return { SEEYOURAI_DASHBOARD_HOSTS: 'demo-host', SEEYOURAI_BRAND: pack }
+  }, about: 'the same three agents under a brand pack named Helperbox (a short name)' },
   package: { host: 'demo-host', port: 4388, about: 'one agent with instructions, two skills of its own (one loses front matter keys, one is left out), a memory note, an MCP server with a token in its settings, and a shared tier; the owner signed in' },
   skills: { host: 'demo-host', port: 4388, about: "one agent with a skills library in the brain: one skill on for it, two off, and a skill of its own" },
   history: { host: 'demo-host', port: 4388, about: "one agent's History tab: web chat, Telegram, mail, a schedule and a work session in one timeline" },

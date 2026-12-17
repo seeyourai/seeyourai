@@ -195,6 +195,13 @@ code, pre, .mono { font-family: var(--mono); }
    The wordmark at its top loses its descriptor, and its name too when the list is folded to pictures. */
 .sidebar-wordmark { padding: 6px 4px; }
 .sidebar-wordmark .sub { display: none; }
+/* A short brand name (a pack's, 10 characters or fewer) would leave the header looking empty: a larger mark and a bolder, larger name.
+   The default name is longer, so it is unchanged. The name can still shrink and is cut with "…" so a narrow sidebar never overflows. */
+.sidebar-wordmark.wordmark-short { gap: 11px; font-size: 21px; }
+.sidebar-wordmark.wordmark-short .name { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-wordmark.wordmark-short .mark { width: 30px; height: 30px; border-radius: 9px; }
+.sidebar-wordmark.wordmark-short .mark svg { width: 18px; height: 18px; }
+.sidebar-wordmark.wordmark-short .mark img { width: 30px; height: 30px; border-radius: 9px !important; }
 [data-collapsible="icon"] .sidebar-wordmark .name { display: none; }
 [data-collapsible="icon"] .sidebar-wordmark { flex: none; padding: 6px 0; }
 [data-slot="sidebar"] .nav-signout { align-self: flex-start; margin: 4px 8px; }

@@ -12,6 +12,12 @@ export interface UiBrand {
 
 export const DEFAULT_UI_BRAND: UiBrand = { id: 'seeyourai', name: 'See Your AI', shortName: 'See Your AI', tagline: 'your agents' }
 
+/** A name this short leaves the sidebar header looking empty at the usual size, so its mark and name are drawn larger. */
+export const SHORT_BRAND_NAME_MAX = 10
+export function isShortBrandName(name: string): boolean {
+  return name.trim().length <= SHORT_BRAND_NAME_MAX
+}
+
 /** The meta's content as a brand; anything unreadable is the default. */
 export function parseBrandMeta(content: string | null | undefined): UiBrand {
   if (!content) return DEFAULT_UI_BRAND
