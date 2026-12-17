@@ -36,9 +36,14 @@ const learned = [
   row('c-0e000001', NOW - 4 * D - 3 * H, { text: 'Deliveries come on Tuesdays.' }),
 ].sort((a, b) => b.at - a.at)
 
+const ownEdits = [
+  { id: 'e-5a6b7c8d', path: 'memory/saturday-hours.md', kind: 'note', op: 'changed', at: NOW - 90 * 60_000, name: 'saturday-hours', summary: 'Open 7am-2pm, last pickup 1:45pm', undoable: true },
+  { id: 'e-6b7c8d9e', path: 'SOUL.md', kind: 'soul', op: 'changed', at: NOW - 3 * H, name: 'SOUL.md', summary: 'Keep replies to customers short and warm.', undoable: true },
+]
+
 const digest = { day: '2026-12-02', at: NOW - 30 * 60_000, text: "Saturdays now close at **2pm**, so I'll stop offering 2:30 pickups. Rye flour is **out until 12-22**, and I'll ask for a **20% deposit** on wedding cakes from now on." }
 
-const body = (canRead: boolean) => ({ agent: 'helperbot', canReadHeld: canRead, auto: true, review: review(canRead), learned, digest })
+const body = (canRead: boolean) => ({ agent: 'helperbot', canReadHeld: canRead, auto: true, review: review(canRead), ownEdits, learned, digest })
 
 const common = {
   motion: 'reduce' as const, clock: 'fixed' as const, path: '/bot/helperbot/memory', clip: '[data-testid="learning"]', pad: [8, 12, 0] as [number, number, number],

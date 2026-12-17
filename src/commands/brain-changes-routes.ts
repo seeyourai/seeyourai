@@ -41,6 +41,7 @@ import { BoardError, changeBoard, HUMAN, loadBoard } from '../lib/bot/board.ts'
 import { isDone } from '../lib/bot/board-model.ts'
 import { maintainerOf } from '../lib/bot/maintainer-store.ts'
 import { appendMessage } from './chat.ts'
+import { flagOwnEdit, OWN_EDIT_ID_RE, ownEditRows, frameworkWrites, scanOwnEdits, undoOwnEdit } from '../lib/jobs/own-edits.ts'
 import { readDigest } from '../lib/jobs/learning-digest.ts'
 import { learnedRows, localDay, reviewRows } from '../lib/jobs/learning-review.ts'
 import { heldStats } from '../lib/jobs/held-text.ts'
@@ -83,6 +84,9 @@ export const RESTORE_OWNER_ONLY = 'only the owner, signed in, can restore what t
 
 /** Why generalize is refused to anyone but the owner's signed-in dashboard session. */
 export const GENERALIZE_OWNER_ONLY = 'only the owner, signed in, can ask for a learned line to be made general, and only from the dashboard (Memory & learning)'
+
+/** Why flag and undo of the agent's own direct edits are refused to anyone but the owner's signed-in dashboard session. */
+export const OWN_EDIT_OWNER_ONLY = 'only the owner, signed in, can flag or undo what the agent wrote into its own brain, and only from the dashboard (Memory & learning, Changed by the agent)'
 
 export const NO_MAINTAINER = 'no Host on this computer: set one up (docs/HOST.md)'
 
@@ -150,7 +154,8 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     // Held text is outside input: it is shown only to the signed-in owner session, like the held route.
     const all = await listChanges(home, ref.name, now)
     const pendingNow = await prunePending(ref.name)
-    return Response.json({ agent: ref.name, canReadHeld: owner, auto: await learnAutoFor(o.botsDir ?? botsDirOf(home), ref.name), review: reviewRows(all, owner, pendingNow), learned: learnedRows(all, await readGrowth(home, ref.name), pendingNow), digest: readDigest(home, ref.name, localDay(now)), digests: [localDay(now), localDay(new Date(new Date(now).setDate(new Date(now).getDate() - 1)).getTime())].map(d => readDigest(home, ref.name, d)).filter((d): d is NonNullable<typeof d> => !!d) }, nostore)
+    scanOwnEdits({ home, agent: ref.name, agentDir: ref.dir, now, framework: frameworkWrites(all) })
+    return Response.json({ agent: ref.name, canReadHeld: owner, ownEdits: ownEditRows(home, ref.name), auto: await learnAutoFor(o.botsDir ?? botsDirOf(home), ref.name), review: reviewRows(all, owner, pendingNow), learned: learnedRows(all, await readGrowth(home, ref.name), pendingNow), digest: readDigest(home, ref.name, localDay(now)), digests: [localDay(now), localDay(new Date(new Date(now).setDate(new Date(now).getDate() - 1)).getTime())].map(d => readDigest(home, ref.name, d)).filter((d): d is NonNullable<typeof d> => !!d) }, nostore)
   }
   if (id === 'growth') return Response.json({ agent: ref.name, growth: await readGrowth(home, ref.name) }, nostore)
   if (id === 'learn') {
@@ -181,6 +186,17 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     const state = url.searchParams.get('state')
     const all = (await listChanges(home, ref.name, now)).filter(r => !state || r.state === state)
     return Response.json({ agent: ref.name, changes: all.map(r => view(r, false)) }, nostore)
+  }
+  if (OWN_EDIT_ID_RE.test(id) && (verb === 'flag' || verb === 'undo')) {
+    // The agent's own direct edits: only the owner's tap from this dashboard, never the agent or the command line.
+    if (req.headers.get('origin') === null) return no(OWN_EDIT_OWNER_ONLY, 403, { reason: 'owner-only' })
+    const site = req.headers.get('sec-fetch-site')
+    if (!isOwnOrigin(req, ctx.peerIp, declaredHosts()) || (site !== null && site !== 'same-origin')) return no('not from this dashboard', 403)
+    if (!owner) return no(OWN_EDIT_OWNER_ONLY, 403, { reason: 'owner-only' })
+    const r = await o.jobs.exclusive(async () => verb === 'flag' ? flagOwnEdit({ home, agent: ref.name, id, now }) : undoOwnEdit({ home, agent: ref.name, agentDir: ref.dir, id, now }))
+    if (!r.ok) return no(r.error, r.status)
+    ;(o.log ?? (() => {}))(`daemon: own edit ${id} ${verb === 'flag' ? 'flagged' : 'undone'} for ${ref.name}`)
+    return Response.json({ edit: r.entry }, nostore)
   }
   if (!CHANGE_ID_RE.test(id)) return no('not a change id (c-xxxxxxxx)', 400)
   if (!verb) {
