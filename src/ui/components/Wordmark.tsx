@@ -10,8 +10,8 @@ export function Wordmark({ className }: { className?: string }) {
   return (
     <Link className={`wordmark${className ? ` ${className}` : ''}`} to="/" aria-label={`${b.name}, Home`}>
       {b.id !== DEFAULT_UI_BRAND.id ? (
-        // Another pack: its own icon.svg (served at /icon.svg) is the whole tile.
-        <span className="mark" style={{ background: 'none' }}><img src="/icon.svg" alt="" width={22} height={22} style={{ borderRadius: 7 }} /></span>
+        // Another pack: its own mark is the whole tile (/icon-small.svg: the pack's small icon, or its full icon).
+        <span className="mark" style={{ background: 'none' }}><img src="/icon-small.svg" alt="" width={22} height={22} style={{ borderRadius: 7 }} /></span>
       ) : (
       <span className="mark">
         <svg viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
