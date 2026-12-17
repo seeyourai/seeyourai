@@ -71,8 +71,53 @@ queue holds 20 jobs" to `printer.md`, then leave
 - [Printer setup](printer.md) - wifi only; known quirks and limits are in the note
 ```
 
+## Measure with a script
+
+`python3 scripts/measure.py <agent-folder> [...]` (in this skill's folder) prints one row per agent:
+start-up KB (instructions, `@`-imports, rules, skill descriptions), core index bytes, index lines,
+fact lines over 200 characters, and green, yellow or red. It reads only; use it for the before and after.
+
+## Who may change what
+
+- Your own folder: fix it yourself.
+- Another agent's folder: audit, then send its owner the exact fixes. The owner applies them after
+  their human said yes. Quote the human's words; never stretch an approval.
+- A memory folder shared by several agents: any of them may edit it, with the human's yes for a big rewrite.
+- A locked-down or child's agent: report only.
+- Never touch `.env`, `.mcp.json`, settings, launch commands or hooks, and never edit a generated
+  file (a generated `AGENTS.md`; `brain-check` says which).
+
+## Before you delete or shorten anything
+
+Check that the content is in a **pushed** commit, not only on this disk:
+
+```bash
+git fetch origin && git merge-base --is-ancestor <commit-with-the-file> origin/main && echo pushed
+```
+
+An untracked file, or one only in a local commit, needs the owner's yes first. Git history is the
+backup, so do not make archive copies.
+
+## More checks while you are in there
+
+- **Old and renamed names.** Keep a note of names the framework or the owner renamed (an old command,
+  folder or product name). Grep instructions, skills and schedules for each. One line of history
+  is fine; an instruction that still uses an old name is not.
+- **No absolute home paths.** Notes, skills, schedules and instructions use paths relative to the
+  agent's folder, or `~` / `$HOME`, so the agent works on any computer. Flag any absolute path into a
+  user's home folder; a note marked as history may keep one.
+- **The memory index is loaded.** A Claude agent's instructions `@`-import `memory/MEMORY.md` (and
+  any shared index). Other agents cannot `@`-import: their file must say to read the index first.
+  One memory folder per agent; no second memory-like folder.
+- **MCP config:** list server names only (`jq -r '.mcpServers|keys' .mcp.json`), never print the
+  file, since it may hold keys. Report a server the agent does not use or one it needs; never change it.
+- **Held-back files.** Files the brain's `.gitignore` or sync rules keep out of git are not backed up
+  and do not reach other computers. `brain-check` lists them. Make sure memory, `index-*.md` and
+  skills are not among them by accident; report any the owner should decide on.
+- **Skills:** no own skill that shadows a built-in one, no overlapping triggers, every path a skill
+  names exists, and a skill several agents share lives once, not copied.
+
 ## Rules
 
 - Tidy your own agent. For another agent's brain, report the fixes to its owner instead.
-- Never touch `.env`, MCP config, settings or launch commands, and never edit a generated file.
 - Do not delete anything git does not already hold.
