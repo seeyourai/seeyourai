@@ -25,6 +25,7 @@ import { applyAgyEnv } from '../harness/antigravity.ts'
 import { applyCodexEnv } from '../harness/codex.ts'
 import { noTerminalQuestionLaunchCmd } from './no-terminal-question.ts'
 import { contextWindowLaunchCmd } from './context-window.ts'
+import { applyConnectorsEnv } from './claudeai-connectors.ts'
 import { installDefaultsLaunchCmd, readInstallDefaults } from './install-defaults.ts'
 import { loadGlobalConfig } from '../channels/operator.ts'
 import { applyGrokEnv } from '../harness/grok.ts'
@@ -278,6 +279,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   childEnv.BOT_RESTRICTED = restricted ? '1' : '0'
   // The channels write the bot's conversations into its repo (docs/SYNC.md). Both ways, like the above.
   childEnv.HISTORY_TO_REPO = historyEnabled(raw) ? 'on' : 'off'
+  // claude.ai connectors off (lib/bot/claudeai-connectors.ts): Claude Code only.
+  if (harness === 'claude-code') applyConnectorsEnv(childEnv, raw)
   if (harness === 'antigravity') applyAgyEnv(childEnv, stateDir)
   if (harness === 'grok') applyGrokEnv(childEnv, stateDir)
   if (harness === 'codex') applyCodexEnv(childEnv, stateDir)
