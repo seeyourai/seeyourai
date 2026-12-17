@@ -374,6 +374,9 @@ export function instanceEnv(ambient: Record<string, string | undefined>, declare
   const ownProvider = !!declared.BOT_PROVIDER
   for (const [k, v] of Object.entries(declared)) if (v !== undefined && /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && !DECLARED_DENY.test(k) && (ownProvider || !KEY_LIKE.test(k) || k === 'CLAUDE_CODE_OAUTH_TOKEN')) env[k] = v
   for (const k of COPY_ENV) if (ambient[k]) env[k] = ambient[k]!
+  // A terminal type, or Claude Code draws no colours: its grey suggested reply then looks like typed text, and nothing held is ever typed to the clone.
+  if (!env.TERM) env.TERM = 'xterm-256color'
+  if (!env.COLORTERM) env.COLORTERM = 'truecolor'
   return { ...env, SEEYOURAI_HOME: own.home, ...(own.port ? { SEEYOURAI_PORT: own.port } : {}), BOT_NAME: own.agent, BOT_DIR: own.agentDir, SEEYOURAI_INSTANCE: '1', DISABLE_AUTOUPDATER: '1' }
 }
 
