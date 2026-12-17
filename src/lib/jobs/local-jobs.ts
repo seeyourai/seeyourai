@@ -7,8 +7,11 @@
 // until the owner turns it off.
 //
 // How many at once is not a count: a share of the machine (Auto). A new job starts only while the
-// memory in use and the load average, with one more job's estimated cost added, stay under the
+// memory in use and the CPU in use, with one more job's estimated cost added, stay under the
 // owner's shares (80% of each by default). autoRoom() decides, from numbers read at that moment.
+// CPU is measured over a short sample (macOS: `top`'s idle share; Linux: /proc/stat); the load
+// average is only the fallback, since it counts threads waiting on disk or the network and reads
+// far above the real use on a Mac running agents.
 //
 //   <home>/local-jobs.json   { "enabled": true, "memoryPct": 80, "cpuPct": 80 }   (0600)
 //   A file from an older release may hold "max": it is ignored (Auto at the shares above).
@@ -83,8 +86,10 @@ export interface MachineSample {
   /** Memory the system could hand out now without swapping (macOS: free + inactive + speculative pages; Linux: MemAvailable). */
   availableMemBytes: number
   cores: number
-  /** The 1-minute load average. */
+  /** The 1-minute load average: the fallback when `cpuBusy` could not be measured. */
   load1: number
+  /** The share of all cores in use over a short sample just now (0 to 1); absent when it could not be measured. */
+  cpuBusy?: number
 }
 
 /** What one more job is expected to take. */
@@ -98,9 +103,9 @@ const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)} GB`
  * `starting`: jobs started so recently that the sample does not show them yet; each counts at its estimated cost.
  * `running`: the local jobs running now (the ones starting included). With none running, one job may always start: a small
  * machine (one core at 80% is less than one job's cost) or one busy with other work would otherwise never run a job at all.
- * Never more than MAX_LOCAL_AT_ONCE at once.
+ * Never more than MAX_LOCAL_AT_ONCE at once. `where` names the computer in the reason (default "this computer").
  */
-export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: number }, o: { starting?: number; running?: number; cost?: JobCost } = {}): { room: number; why: string | null } {
+export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: number }, o: { starting?: number; running?: number; cost?: JobCost; where?: string } = {}): { room: number; why: string | null } {
   const cost = o.cost ?? DEFAULT_JOB_COST
   const starting = Math.max(0, o.starting ?? 0)
   const running = Math.max(starting, o.running ?? starting)
@@ -109,14 +114,19 @@ export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: n
   const used = Math.max(0, m.totalMemBytes - m.availableMemBytes) + starting * cost.memBytes
   const memLimit = m.totalMemBytes * share.memoryPct / 100
   const cpuLimit = m.cores * share.cpuPct / 100
-  const load = m.load1 + starting * cost.cores
+  // Cores in use: measured when it could be, else the load average (which overstates it, so it only ever holds back more).
+  const measured = typeof m.cpuBusy === 'number' && Number.isFinite(m.cpuBusy)
+  const inUse = measured ? Math.min(1, Math.max(0, m.cpuBusy!)) * m.cores : m.load1
+  const load = inUse + starting * cost.cores
   const byMem = Math.floor((memLimit - used) / cost.memBytes)
   const byCpu = Math.floor((cpuLimit - load) / cost.cores)
   const room = Math.min(ceiling, Math.max(running === 0 ? 1 : 0, Math.min(byMem, byCpu)))
   if (room > 0) return { room, why: null }
   const memWhy = byMem < 1 ? `memory: ${gb(used)} of ${gb(m.totalMemBytes)} in use, and one more job (about ${gb(cost.memBytes)}) would pass ${share.memoryPct}%` : null
-  const cpuWhy = byCpu < 1 ? `CPU: load ${load.toFixed(1)} on ${m.cores} cores, and one more job would pass ${share.cpuPct}%` : null
-  return { room: 0, why: `waiting for room on this computer (${[memWhy, cpuWhy].filter(Boolean).join('; ')})` }
+  const cpuWhy = byCpu < 1 ? (measured
+    ? `CPU: ${Math.round(m.cpuBusy! * 100)}% in use on ${m.cores} cores${starting ? `, plus ${starting} job${starting > 1 ? 's' : ''} just started` : ''}, and one more job would pass ${share.cpuPct}%`
+    : `CPU: load ${load.toFixed(1)} on ${m.cores} cores, and one more job would pass ${share.cpuPct}%`) : null
+  return { room: 0, why: `waiting for room on ${o.where ?? 'this computer'} (${[memWhy, cpuWhy].filter(Boolean).join('; ')})` }
 }
 
 /** macOS `vm_stat`: memory that can be handed out now (free, inactive and speculative pages), or null. */
@@ -128,6 +138,55 @@ export function availableFromVmStat(text: string): number | null {
   const inactive = pages('inactive')
   if (free === null || inactive === null) return null
   return (free + inactive + (pages('speculative') ?? 0)) * page
+}
+
+/** macOS `top -l 2 -n 0`: the share of CPU in use (0 to 1) from the LAST "CPU usage" line (the first covers no interval), or null. */
+export function cpuBusyFromTop(text: string): number | null {
+  const all = [...text.matchAll(/^CPU usage:.*?([\d.]+)% idle/gm)]
+  const idle = Number(all.at(-1)?.[1])
+  return all.length && Number.isFinite(idle) && idle >= 0 && idle <= 100 ? (100 - idle) / 100 : null
+}
+
+/** Linux `/proc/stat`: the all-CPU line's idle time (idle + iowait) and total, in ticks, or null. */
+export function cpuTimesFromProcStat(text: string): { idle: number; total: number } | null {
+  const line = /^cpu\s+(.+)$/m.exec(text)?.[1]
+  if (!line) return null
+  // user nice system idle iowait irq softirq steal (guest time is already inside user and nice).
+  const v = line.trim().split(/\s+/).slice(0, 8).map(Number)
+  if (v.length < 4 || v.some(x => !Number.isFinite(x) || x < 0)) return null
+  return { idle: v[3]! + (v[4] ?? 0), total: v.reduce((a, b) => a + b, 0) }
+}
+
+/** The share of CPU in use between two /proc/stat readings (0 to 1), or null when no time passed. */
+export function cpuBusyBetween(a: { idle: number; total: number }, b: { idle: number; total: number }): number | null {
+  const total = b.total - a.total
+  if (!(total > 0)) return null
+  return Math.min(1, Math.max(0, 1 - (b.idle - a.idle) / total))
+}
+
+/** How long one CPU sample lasts. */
+export const CPU_SAMPLE_S = 2
+/** A sample is reused this long: the room check and the info report may both ask within a few seconds. */
+const CPU_REUSE_MS = 5_000
+let lastCpu: { at: number; busy: number | null } | null = null
+let cpuNow: Promise<number | null> | null = null
+
+/** The share of CPU in use over CPU_SAMPLE_S seconds just now (0 to 1), or null when it cannot be measured here. */
+export async function readCpuBusy(): Promise<number | null> {
+  if (lastCpu && Date.now() - lastCpu.at < CPU_REUSE_MS) return lastCpu.busy
+  cpuNow ??= (async () => {
+    let busy: number | null = null
+    if (process.platform === 'darwin') busy = cpuBusyFromTop(await run('/usr/bin/top', ['-l', '2', '-n', '0', '-s', String(CPU_SAMPLE_S)]))
+    else if (process.platform === 'linux') {
+      const a = cpuTimesFromProcStat(await readFile('/proc/stat', 'utf8').catch(() => ''))
+      await new Promise(r => setTimeout(r, CPU_SAMPLE_S * 1000))
+      const b = cpuTimesFromProcStat(await readFile('/proc/stat', 'utf8').catch(() => ''))
+      busy = a && b ? cpuBusyBetween(a, b) : null
+    }
+    lastCpu = { at: Date.now(), busy }
+    return busy
+  })().finally(() => { cpuNow = null })
+  return cpuNow
 }
 
 /** Linux `/proc/meminfo`: MemAvailable in bytes, or null. */
@@ -145,13 +204,14 @@ export const localRunRoot = (home: string, slot: number): string => join(home, '
 /** Names no enrolled worker may take: the runner's own, and the words the CLI takes for it. */
 export const RESERVED_WORKER_NAMES: readonly string[] = [LOCAL_WORKER, 'local', 'this']
 
-/** This computer's memory and load now: vm_stat on macOS, /proc/meminfo on Linux; null when neither answers. */
+/** This computer's memory, CPU in use (sampled over CPU_SAMPLE_S) and load now: vm_stat and top on macOS, /proc on Linux; null when memory cannot be read. */
 export async function readMachine(): Promise<MachineSample | null> {
   const available = process.platform === 'darwin'
     ? availableFromVmStat(await run('/usr/bin/vm_stat', []))
     : process.platform === 'linux' ? availableFromMeminfo(await readFile('/proc/meminfo', 'utf8').catch(() => '')) : null
   if (available === null) return null
-  return { totalMemBytes: totalmem(), availableMemBytes: available, cores: Math.max(1, cpus().length), load1: loadavg()[0] ?? 0 }
+  const busy = await readCpuBusy().catch(() => null)
+  return { totalMemBytes: totalmem(), availableMemBytes: available, cores: Math.max(1, cpus().length), load1: loadavg()[0] ?? 0, ...(busy !== null ? { cpuBusy: busy } : {}) }
 }
 
 const run = (cmd: string, args: string[]): Promise<string> => new Promise(res => {

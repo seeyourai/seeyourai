@@ -51,14 +51,18 @@ export interface WorkerInfo {
   memoryAvailableBytes?: number
   /** The 1-minute load average; absent from an older worker. */
   load1?: number
+  /** The share of CPU in use over a short sample (0 to 1), as Auto now decides by; absent from an older worker or when not measured. */
+  cpuBusy?: number
 }
 
 /** "memory 41% · CPU 12%" from a worker's report, or null when it did not give the numbers. */
-export function usageWords(i: Pick<WorkerInfo, 'memory' | 'cpuCores' | 'memoryAvailableBytes' | 'load1'> | null | undefined): string | null {
+export function usageWords(i: Pick<WorkerInfo, 'memory' | 'cpuCores' | 'memoryAvailableBytes' | 'load1' | 'cpuBusy'> | null | undefined): string | null {
   if (!i || i.memory.totalBytes <= 0) return null
   const free = i.memoryAvailableBytes ?? i.memory.freeBytes
   const mem = Math.round(Math.max(0, 1 - free / i.memory.totalBytes) * 100)
-  return `memory ${mem}%${typeof i.load1 === 'number' && i.cpuCores > 0 ? ` · CPU ${Math.round(i.load1 / i.cpuCores * 100)}%` : ''}`
+  // Measured CPU when the worker sent it; an older worker's load average (which overstates it) otherwise.
+  const cpu = typeof i.cpuBusy === 'number' ? ` · CPU ${Math.round(i.cpuBusy * 100)}%` : typeof i.load1 === 'number' && i.cpuCores > 0 ? ` · CPU ${Math.round(i.load1 / i.cpuCores * 100)}%` : ''
+  return `memory ${mem}%${cpu}`
 }
 
 /** The wire report comes from another machine. Validate it before rendering or caching it. */
@@ -70,7 +74,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands, browser, jobsApiKey, memoryAvailableBytes, load1 } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands, browser, jobsApiKey, memoryAvailableBytes, load1, cpuBusy } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -99,7 +103,8 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
     ...(known ? { commands: known } : {}), ...(typeof browser === 'boolean' ? { browser } : {}),
     ...(jobsApiKey === true ? { jobsApiKey } : {}),
-    ...(number(memoryAvailableBytes) ? { memoryAvailableBytes } : {}), ...(number(load1) ? { load1 } : {}) }
+    ...(number(memoryAvailableBytes) ? { memoryAvailableBytes } : {}), ...(number(load1) ? { load1 } : {}),
+    ...(number(cpuBusy) && cpuBusy <= 1 ? { cpuBusy } : {}) }
 }
 
 export type WorkerCommandSpec =

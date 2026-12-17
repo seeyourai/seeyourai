@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { authDir, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
 import { createJobService, type JobService } from '../src/lib/jobs/job-files.ts'
-import { autoRoom, availableFromMeminfo, availableFromVmStat, clampShare, computerLabel, DEFAULT_JOB_COST, loadLocalJobs, LOCAL_WORKER, MAX_LOCAL_AT_ONCE, saveLocalJobs, type MachineSample } from '../src/lib/jobs/local-jobs.ts'
+import { autoRoom, availableFromMeminfo, cpuBusyBetween, cpuBusyFromTop, cpuTimesFromProcStat, availableFromVmStat, clampShare, computerLabel, DEFAULT_JOB_COST, loadLocalJobs, LOCAL_WORKER, MAX_LOCAL_AT_ONCE, saveLocalJobs, type MachineSample } from '../src/lib/jobs/local-jobs.ts'
 import { saveTrustedComputers } from '../src/lib/jobs/trusted-computers.ts'
 import { withRunRecord } from '../src/lib/jobs/job-store.ts'
 import { createInvite } from '../src/lib/jobs/worker-tokens.ts'
@@ -766,5 +766,59 @@ describe('Auto: the decision, from fake numbers', () => {
     expect(autoWords({ memoryPct: 80, cpuPct: 70, room: null })).toContain('one at a time')
     expect(shareOf('75')).toBe(75)
     for (const bad of ['', '5', '96', '7.5', 'x']) expect(shareOf(bad)).toBeNull()
+  })
+})
+
+describe('Auto: CPU measured, not the load average', () => {
+  const share = { memoryPct: 80, cpuPct: 80 }
+  // Two samples, as `top -l 2 -n 0` prints them: the first covers no interval, the second is the real one.
+  const TOP = [
+    'Processes: 812 total, 4 running, 808 sleeping, 4120 threads',
+    '2026/12/17 16:40:01',
+    'Load Avg: 18.90, 20.10, 17.50',
+    'CPU usage: 12.50% user, 8.25% sys, 79.25% idle',
+    'SharedLibs: 700M resident, 120M data, 80M linkedit.',
+    '',
+    'Processes: 812 total, 3 running, 809 sleeping, 4118 threads',
+    '2026/12/17 16:40:03',
+    'Load Avg: 18.90, 20.10, 17.50',
+    'CPU usage: 21.10% user, 10.40% sys, 68.50% idle',
+    'SharedLibs: 700M resident, 120M data, 80M linkedit.',
+  ].join('\n')
+
+  test('macOS top: the last sample\'s idle share', () => {
+    expect(cpuBusyFromTop(TOP)).toBeCloseTo(0.315, 5)
+    expect(cpuBusyFromTop('CPU usage: 0.0% user, 0.0% sys, 100.0% idle')).toBe(0)
+    expect(cpuBusyFromTop('')).toBeNull()
+    expect(cpuBusyFromTop('Load Avg: 3.1, 2.0, 1.0')).toBeNull()
+  })
+
+  test('Linux /proc/stat: busy share between two readings (idle and iowait count as idle)', () => {
+    const a = cpuTimesFromProcStat('cpu  1000 0 500 8000 500 0 0 0 0 0\ncpu0 500 0 250 4000 250 0 0 0 0 0\nintr 1')
+    const b = cpuTimesFromProcStat('cpu  1600 0 800 8300 600 0 0 0 0 0\ncpu0 800 0 400 4150 300 0 0 0 0 0\nintr 2')
+    expect(a).toEqual({ idle: 8500, total: 10000 })
+    expect(b).toEqual({ idle: 8900, total: 11300 })
+    // 1300 ticks passed, 400 of them idle: 69% busy.
+    expect(cpuBusyBetween(a!, b!)).toBeCloseTo(900 / 1300, 5)
+    expect(cpuBusyBetween(a!, a!)).toBeNull()
+    expect(cpuTimesFromProcStat('intr 1')).toBeNull()
+    expect(cpuTimesFromProcStat('cpu  x y z')).toBeNull()
+  })
+
+  test('a Mac with load 18.9 on 10 cores but 31% CPU in use has room; the load average is only the fallback', () => {
+    const mac: MachineSample = { totalMemBytes: 64 * GB, availableMemBytes: 40 * GB, cores: 10, load1: 18.9, cpuBusy: 0.315 }
+    // 80% of 10 cores is 8; 3.15 in use: room for 4 more by CPU.
+    expect(autoRoom(mac, share, { running: 3 })).toEqual({ room: 4, why: null })
+    // Without a measurement the load decides, as before: no room.
+    const { cpuBusy: _c, ...unmeasured } = mac
+    expect(autoRoom(unmeasured, share, { running: 3 }).why).toContain('CPU: load 18.9 on 10 cores')
+  })
+
+  test('measured CPU over the share still holds, and says so in per cent', () => {
+    const busy: MachineSample = { totalMemBytes: 64 * GB, availableMemBytes: 40 * GB, cores: 10, load1: 4, cpuBusy: 0.75 }
+    const r = autoRoom(busy, share, { running: 2 })
+    expect(r.room).toBe(0)
+    expect(r.why).toBe('waiting for room on this computer (CPU: 75% in use on 10 cores, and one more job would pass 80%)')
+    expect(autoRoom(busy, share, { running: 2, where: 'demo-host' }).why).toContain('waiting for room on demo-host (')
   })
 })

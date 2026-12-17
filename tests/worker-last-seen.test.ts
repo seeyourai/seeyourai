@@ -1,17 +1,18 @@
 // "Last seen" of a worker follows its polling: `worker list`, the asleep warning at `job run` and the API all read
-// the same time, which every authenticated poll refreshes (disk writes throttled). Invented names, injected clock, no sleeps.
+// the same time, which every authenticated poll refreshes (disk writes throttled). A queued job on a connected worker with free
+// slots says why it waits (Auto: memory, load or disk), not "behind" a job. Invented names, injected clock, no sleeps.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { createWorkerCommandService, SEEN_WRITE_MS } from '../src/lib/jobs/worker-commands.ts'
-import { CONNECTED_MS, workerLines } from '../src/lib/jobs/worker-list.ts'
-import { consumeInvite, createInvite } from '../src/lib/jobs/worker-tokens.ts'
+import { createWorkerCommandService, SEEN_WRITE_MS, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
+import { CONNECTED_MS, workerHoldWords, workerLines } from '../src/lib/jobs/worker-list.ts'
+import { consumeInvite, createInvite, DEFAULT_CAPACITY } from '../src/lib/jobs/worker-tokens.ts'
 import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
-import { awayWarning } from '../src/commands/job-cli.ts'
+import { aheadOf, awayWarning, statusLine } from '../src/commands/job-cli.ts'
 import type { Job } from '../src/lib/jobs/job-store.ts'
 
 const temps: string[] = []
@@ -114,5 +115,60 @@ describe('the asleep warning', () => {
       expect((job as Job & { workerAway?: unknown }).workerAway).toBeUndefined()
       expect(awayWarning(job, r.clock.t)).toBeNull()
     } finally { r.workerCommands.close() }
+  })
+})
+
+describe('a queued job on a worker with free slots says why it waits', () => {
+  const GB = 1024 ** 3
+  const info = (o: { load1: number; at: number }): WorkerInfo => ({
+    version: '1.0.0', os: { platform: 'Linux', release: '1', arch: 'x64' }, cpuCores: 8, memory: { totalBytes: 32 * GB, freeBytes: 20 * GB },
+    memoryAvailableBytes: 20 * GB, load1: o.load1, disk: { totalBytes: 500 * GB, freeBytes: 200 * GB },
+    harnesses: { claude: true, antigravity: false, grok: false, codex: false, ollama: false }, agents: [], uptimeSec: 1, collectedAt: o.at,
+  })
+  const placed = async (r: Awaited<ReturnType<typeof rig>>, prompt: string): Promise<string> => {
+    const made = await r.jobs.create({ worker: 'demo-worker', prompt })
+    if (!made.ok) throw new Error(made.error)
+    return made.job.id
+  }
+  const read = async (r: Awaited<ReturnType<typeof rig>>, id: string): Promise<Job> => ((await (await r.owner(`/api/jobs/${id}`))!.json()) as { job: Job }).job
+
+  test('Auto, load over the share: it names the load, never a job it is "behind"', async () => {
+    const r = await rig()
+    try {
+      const first = await placed(r, 'example task one')
+      await r.poll() // takes the first job: 1 of up to 10 running
+      r.clock.t += 1000
+      const second = await placed(r, 'example task two')
+      await r.workerCommands.reportInfo('demo-worker', info({ load1: 15, at: r.clock.t - 120_000 }), r.worker.tokenHash)
+      const all = ((await (await r.owner('/api/jobs?worker=demo-worker'))!.json()) as { jobs: Job[] }).jobs
+      const job = all.find(j => j.id === second)!
+      expect(job.status).toBe('queued')
+      const waiting = (job as Job & { waiting?: string }).waiting
+      expect(waiting).toBe('waiting for room on demo-worker (CPU: load 15.0 on 8 cores, and one more job would pass 80%; 1 of up to 10 running; its report 2m ago)')
+      const line = statusLine(job, { ahead: aheadOf(job, all)! })
+      expect(line).toContain(`queued (${waiting})`)
+      expect(line).not.toContain(`behind ${first}`)
+      expect((await read(r, second)) as Job & { waiting?: string }).toMatchObject({ waiting })
+    } finally { r.workerCommands.close() }
+  })
+
+  test('Auto, room by the last report: it says what Auto waits for, with the numbers and their age', () => {
+    const now = 1_800_000_000_000
+    const w = workerHoldWords({ worker: 'demo-worker', busy: 3, capacity: DEFAULT_CAPACITY, info: info({ load1: 1, at: now - 4 * 60_000 }), now })
+    expect(w).toBe('waiting for room on demo-worker (3 of up to 10 running; in Auto it takes another job only while memory stays under 80% and CPU under 80%; its report 4m ago: memory 38% · CPU 13%)')
+  })
+
+  test('every slot taken, or nothing running: no reason added, the job waits behind the ones there', () => {
+    const now = 1_800_000_000_000
+    expect(workerHoldWords({ worker: 'demo-worker', busy: 10, capacity: DEFAULT_CAPACITY, info: info({ load1: 15, at: now }), now })).toBeNull()
+    expect(workerHoldWords({ worker: 'demo-worker', busy: 0, capacity: DEFAULT_CAPACITY, info: info({ load1: 15, at: now }), now })).toBeNull()
+    expect(workerHoldWords({ worker: 'demo-worker', busy: 2, capacity: { ...DEFAULT_CAPACITY, auto: false, cap: 2 }, info: null, now })).toBeNull()
+    expect(workerHoldWords({ worker: 'demo-worker', busy: 1, capacity: { ...DEFAULT_CAPACITY, auto: false, cap: 2 }, info: null, now })).toBe('demo-worker has a free slot (1 of up to 2 running) but has not asked for this job yet')
+  })
+
+  test('low disk is named before load', () => {
+    const now = 1_800_000_000_000
+    const i = { ...info({ load1: 1, at: now }), disk: { totalBytes: 500 * GB, freeBytes: 4 * GB } }
+    expect(workerHoldWords({ worker: 'demo-worker', busy: 1, capacity: DEFAULT_CAPACITY, info: i, now })).toBe('waiting for room on demo-worker (disk: 4.0 GB free, under the 10 GB kept free; 1 of up to 10 running; its report 0s ago)')
   })
 })

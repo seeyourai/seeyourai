@@ -110,9 +110,12 @@ export const primaryPath = (home: string): string => join(home, 'worker', 'prima
  * the owner's shares, and the free-disk floor holds for ADDITIONAL jobs. With nothing running, one job is always allowed (a small
  * or busy machine, or one low on disk, would otherwise never take any; the primary still places jobs here). When the machine
  * cannot be read, one job at a time. `starts` (mutated) holds when recent jobs began, counted for 60 s at their estimated cost.
+ * `blocked`: running jobs waiting on a question (idle): they still take a slot, but not the CPU decision's count, so a worker
+ * whose every running job waits on a question takes the next one as an idle worker would.
  */
 export async function roomForAnotherJob(o: {
   running: number
+  blocked?: number
   slots: number
   capacity: WorkerCapacity | null
   starts: number[]
@@ -137,13 +140,37 @@ export async function roomForAnotherJob(o: {
     }
   }
   o.state.diskSaid = false
-  // Nothing running: the first job is always allowed, however recent starts or this machine's memory and load read.
-  if (o.running === 0) return true
+  // Nothing running (jobs blocked on a question left out: they are idle): the next job is always allowed, however recent starts or
+  // this machine's memory and load read.
+  const working = Math.max(0, o.running - Math.min(o.running, o.blocked ?? 0))
+  if (working === 0) return true
   const m = await o.machine()
   // The machine cannot be read: one job at a time, never a guess.
   if (!m) return false
-  return autoRoom(m, cap, { starting: recent.length, running: o.running }).room > 0
+  return autoRoom(m, cap, { starting: recent.length, running: working }).room > 0
 }
+/**
+ * The job's link, telling `onAsking` when the job waits on a question: from an `ask` the primary took until a `wait` comes back
+ * answered (or the job ended), or the job makes any other tool call (it is working again). A job waiting on a question is
+ * idle, so the room check leaves it out of the CPU decision.
+ */
+export function trackAsking(link: JobLink, onAsking: (asking: boolean) => void): JobLink {
+  if (!link.tool) return link
+  const tool = link.tool.bind(link)
+  return {
+    ...link,
+    tool: async call => {
+      const name = call && typeof call === 'object' ? (call as { tool?: unknown }).tool : undefined
+      if (name !== 'ask' && name !== 'wait') onAsking(false)
+      const r = await tool(call)
+      const res = r as ToolResult & { question?: unknown; answered?: unknown; ended?: unknown }
+      if (name === 'ask' && r.ok && typeof res.question === 'string') onAsking(true)
+      if (name === 'wait' && (!r.ok || res.answered === true || res.ended === true)) onAsking(false)
+      return r
+    },
+  }
+}
+
 export const workerPausedPath = (home: string): string => join(home, 'worker', 'paused')
 export const workerManageLogPath = (home: string): string => join(home, 'worker', 'manage.log')
 const INIT_WAIT_MS = 45_000
@@ -816,6 +843,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const instances = new Set<Promise<void>>()
   /** Jobs running here now (each holds one slot lock); `slots` is how many the owner allows, as the primary last said. */
   const running = new Set<Promise<void>>()
+  /** Jobs running here that wait on a question now (trackAsking): idle, so left out of the CPU decision. */
+  const asking = new Set<string>()
   let slots = 1
   /** How the owner has this worker take jobs, as the primary last said (null: a fixed `slots`). */
   let capacity: WorkerCapacity | null = null
@@ -824,7 +853,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const room = { diskSaid: false }
   /** May another job be asked for now? See `roomForAnotherJob`. */
   const roomForAnother = (): Promise<boolean> => roomForAnotherJob({
-    running: running.size, slots, capacity, starts, now: d.now ?? Date.now, log, state: room,
+    running: running.size, blocked: asking.size, slots, capacity, starts, now: d.now ?? Date.now, log, state: room,
     freeDiskBytes: () => statfs(d.home).then(s => Number(s.bsize) * Number(s.bavail)).catch(() => null),
     machine: () => readMachine().catch(() => null),
   })
@@ -965,8 +994,9 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         let out: Awaited<ReturnType<typeof runJob>>
         try {
           d.onJobLoop?.('job-start')
-          out = await runJob(payload, primaryLink(primary, payload, d), { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal }, log)
-        } finally { slotRelease(); d.onJobLoop?.('job-end') }
+          const link = trackAsking(primaryLink(primary, payload, d), on => { if (on) asking.add(payload.id); else asking.delete(payload.id) })
+          out = await runJob(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal }, log)
+        } finally { asking.delete(payload.id); slotRelease(); d.onJobLoop?.('job-end') }
         if (out === 'revoked') setOutcome({ stopped: 'revoked' })
       })().catch(async err => {
         // An unexpected failure in one job fails only that job: its siblings keep running and the loop keeps asking for work.
@@ -2065,7 +2095,7 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
     os,
     cpuCores: cpus().length,
     memory: { totalBytes: totalmem(), freeBytes: freemem() },
-    ...await readMachine().then(m => m ? { memoryAvailableBytes: m.availableMemBytes, load1: m.load1 } : {}).catch(() => ({})),
+    ...await readMachine().then(m => m ? { memoryAvailableBytes: m.availableMemBytes, load1: m.load1, ...(m.cpuBusy !== undefined ? { cpuBusy: m.cpuBusy } : {}) } : {}).catch(() => ({})),
     disk,
     harnesses: {
       claude: Boolean(workerToolBin(d, 'claude-code')),
