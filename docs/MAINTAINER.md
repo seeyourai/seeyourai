@@ -39,8 +39,32 @@ All names below are examples (`demo-mac`, `helperbot`).
 - **Rewrite:** when you tap **Rewrite…** on something an agent learned and say what should change, the card
   arrives on its board; it rewrites the line that way and hands it back for you to accept
   (see [BRAIN.md](BRAIN.md#rewrite-a-learned-line)).
+- **Ask about an agent:** see [below](#ask-it-about-an-agent).
 - **Settings:** you say what you want in plain words ("use high effort for every agent"), and it
   proposes the exact change for you to approve. See below.
+
+## Ask it about an agent
+
+Ask the Maintainer what another agent knows: "how does helperbot get the analytics data, and how does it
+know?" It reads that agent's brain, read-only, and the agent is not interrupted (no mail, no message). It
+reads the instructions file (with its `## Taught` rules), the `memory/` notes, the skills, and the recent
+learning (`seeyourai learn history --agent helperbot`). Nothing else in the agent's folder is readable, a
+path that leaves the brain is refused, and a link is never followed. The reading command is
+`seeyourai maintainer brain <agent> [--file memory/<note>.md]`.
+
+The answer ends with three blocks:
+
+- `Sources:` one line per file used (`- instruction: AGENTS.md (quote)`, `- memory: memory/<file>.md`,
+  `- skill: <name>`, `- learned: <change id>`), or `- guess` for what no file says.
+- `Gaps:` what the agent would need and has written nowhere.
+- `Contradictions:` two places that disagree, both cited.
+
+For a gap or contradiction it may offer a fix as a rule, with `seeyourai learn "<one line>" --agent helperbot --why "…"`.
+That is the same proposal an agent makes for itself: a before/after on that agent's review list, and nothing
+changes until you accept it. The Maintainer never edits the other agent's files. To reword a line the agent
+already learned, tap **Rewrite…** on it ([BRAIN.md](BRAIN.md#rewrite-a-learned-line)). To ask the agent itself,
+from what it has loaded now, ask it in its own chat. An existing Maintainer reads the new instructions only
+once its instructions are refreshed; its permissions gain the reading command on the next `seeyourai migrate`.
 
 ## Settings by conversation
 

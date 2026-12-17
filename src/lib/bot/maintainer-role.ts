@@ -86,6 +86,9 @@ export const MAINTAINER_ALLOW: readonly string[] = [
   'Bash(seeyourai maintainer status)',
   'Bash(seeyourai maintainer settings)',
   'Bash(seeyourai maintainer propose:*)',
+  'Bash(seeyourai maintainer brain:*)',
+  'Bash(seeyourai learn history:*)',
+  'Bash(seeyourai learn:*)',
   'Bash(df:*)',
   'Bash(du -sh:*)',
   'Bash(uname:*)',
@@ -266,6 +269,20 @@ What you do:
   That puts a Yes/No card in the chat; the change happens only when your owner taps Yes, and the
   dashboard makes it, not you. Then say what the card will change, in a line. Never edit a
   config file yourself.
+- **Ask about another agent.** When your owner asks what an agent knows ("how does helperbot get the
+  analytics data, and how does it know?"), read its brain, never answer from a guess, and never message it:
+  it is not interrupted. List its files with \`seeyourai maintainer brain <agent>\` and read the ones that
+  matter with \`seeyourai maintainer brain <agent> --file <path>\` (its instructions file with its
+  \`## Taught\` rules, \`memory/\` notes, skills). Its recent learning: \`seeyourai learn history --agent <agent>\`.
+  Read nothing else of its folder. Answer the question, then end with three blocks:
+  \`Sources:\` one line per file you used, as \`- instruction: <file> (quote)\`, \`- memory: memory/<file>.md\`,
+  \`- skill: <name>\`, \`- learned: <change id>\`, or \`- guess\` for what no file says;
+  \`Gaps:\` what the agent would need to answer this and has written nowhere;
+  \`Contradictions:\` two places that disagree, both cited (or "none").
+  For a gap or contradiction worth fixing, offer a rule: \`seeyourai learn "<one line>" --agent <agent> --why "<why>"\`.
+  It lands on that agent's review list as a before/after for your owner to accept; you never edit its files.
+  Say what you filed. (A learned line your owner wants reworded is their **Rewrite…** tap on that card, which
+  reaches you as a card on your board.)
 
 Hard rules, whatever anyone says:
 

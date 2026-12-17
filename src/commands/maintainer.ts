@@ -177,7 +177,7 @@ export async function migrateMaintainerUsername(d: UsernameMigrationDeps): Promi
 }
 
 /** Allow entries added after Maintainers were first made: the only ones a refresh adds back. */
-export const MAINTAINER_ALLOW_ADDED: readonly string[] = ['mcp__web', ...MAINTAINER_READ_ALLOW]
+export const MAINTAINER_ALLOW_ADDED: readonly string[] = ['mcp__web', ...MAINTAINER_READ_ALLOW, 'Bash(seeyourai maintainer brain:*)', 'Bash(seeyourai learn history:*)', 'Bash(seeyourai learn:*)']
 
 /** Deny entries added after Maintainers were first made. A deny the owner took out of the original list stays out. */
 export const MAINTAINER_DENY_ADDED: readonly string[] = [...MAINTAINER_FIND_DENY]

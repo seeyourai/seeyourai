@@ -12,7 +12,9 @@ import { globalConfigPath, loadGlobalConfig } from '../lib/channels/operator.ts'
 import { cliOwnerRefusal } from '../lib/bot/lead-bot.ts'
 import { maintainerLabel, maintainerOff, MAINTAINER_SETTING } from '../lib/bot/maintainer-role.ts'
 import { maintainerOf, maintainerRecordPath, readMaintainerRecord } from '../lib/bot/maintainer-store.ts'
-import { readBotNames } from '../lib/bot/bot-username.ts'
+import { readBotNames, resolveBot } from '../lib/bot/bot-username.ts'
+import { botRefs } from '../lib/bot/bot-roster.ts'
+import { BrainReadError, listBrainFiles, readBrainFile } from '../lib/bot/agent-brain-read.ts'
 import { DEFAULT_KEYS } from '../lib/bot/install-defaults.ts'
 import { readDefaults } from '../commands/install-defaults.ts'
 import { ensureMaintainer, ensureSays } from '../commands/maintainer.ts'
@@ -24,7 +26,7 @@ import { DAEMON_PORT, die, lifecycle, say, SEEYOURAI_HOME, SELF_HARNESS } from '
 import { atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
 
-const USAGE = 'usage: seeyourai maintainer [status | settings | propose --thread T --set KEY=VALUE [--set …] [--why TEXT] | ensure | on | off]'
+const USAGE = 'usage: seeyourai maintainer [status | settings | brain AGENT [--file PATH] | propose --thread T --set KEY=VALUE [--set …] [--why TEXT] | ensure | on | off]'
 
 /** `--set` names, as typed, to the defaults' own names. */
 const KEYS: Record<string, keyof typeof DEFAULT_KEYS> = {
@@ -93,12 +95,36 @@ function settings(): void {
   ])
 }
 
+/** `maintainer brain <agent> [--file path]`: the agent's brain files, read-only: the list, or one file. */
+async function brain(args: string[]): Promise<void> {
+  const { positionals, values } = parseArgs(args, { valueFlags: ['file'] })
+  if (positionals.length !== 1) die('usage: seeyourai maintainer brain <agent> [--file memory/<note>.md]')
+  const named = positionals[0]!
+  const who = resolveBot(SEEYOURAI_HOME, named)
+  const ref = (await botRefs({ seeyouraiHome: SEEYOURAI_HOME, includeDeclared: true })).find(r => r.name === (who?.name ?? named))
+  if (!who || !ref) die(`no agent named ${named} (seeyourai agent list)`)
+  try {
+    if (values.file) {
+      const f = await readBrainFile(ref.dir, values.file)
+      say([`# ${who.name}: ${f.path}${f.cut ? ' (cut: longer than it shows)' : ''}`, f.text])
+    } else {
+      const files = await listBrainFiles(ref.dir)
+      say([`${who.name}: ${files.length} brain files (read one with: seeyourai maintainer brain ${who.name} --file <path>)`, ...files.map(f => `  ${f}`), 'Its recent learning: seeyourai learn history --agent ' + who.name])
+    }
+  } catch (e) {
+    if (e instanceof BrainReadError) die(e.message)
+    throw e
+  }
+}
+
 const maintainer: Command = {
   name: 'maintainer',
   startsDaemon: args => args[0] === 'propose' || args[0] === 'ensure' || args[0] === 'on',
   help: [
     "  seeyourai maintainer [status]        [whole computer] this computer's Maintainer: who it is, and the changes waiting for your answer",
     "  seeyourai maintainer settings        [whole computer] this computer's defaults, as the Maintainer reads them",
+    "  seeyourai maintainer brain AGENT [--file PATH]",
+    "                                       [whole computer] read-only: the files that make up what AGENT knows (instructions, memory, skills), or one of them",
     '  seeyourai maintainer propose --thread T --set KEY=VALUE [--set …] [--why TEXT]',
     '                                       [whole computer] put a Yes/No card for a change to the defaults in chat thread T;',
     '                                       the dashboard makes the change when the owner taps Yes (keys: model, effort,',
@@ -110,6 +136,7 @@ const maintainer: Command = {
     const sub = args[0] ?? 'status'
     if (sub === 'status' && args.length <= 1) return status()
     if (sub === 'settings' && args.length === 1) return settings()
+    if (sub === 'brain') return brain(args.slice(1))
     if (sub === 'propose') {
       const sets: string[] = []
       const rest: string[] = []
