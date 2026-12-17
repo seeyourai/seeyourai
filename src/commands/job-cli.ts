@@ -31,7 +31,7 @@ import { isWorkspaceId } from '../lib/harness/sdk.ts'
 import { computerWorkspaceFile } from '../lib/jobs/job-key.ts'
 import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { cleanText, exitCodeFor, isFinal, MIN_QUEUE_TIMEOUT_S, QUEUE_TTL_MS, seenWords, spanWords, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
-import { displayStatus, placedWords, statusWords } from '../lib/jobs/run-record.ts'
+import { displayStatus, placedWords, statusWords, supersededBy, waitingQuestions } from '../lib/jobs/run-record.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { parseTier, unknownTierText } from '../lib/jobs/model-tiers.ts'
 import { sentLine, type Placement } from '../lib/jobs/placement.ts'
@@ -490,7 +490,7 @@ export async function copyJobFiles(o: { home: string; job: Pick<Job, 'id' | 'sta
 
 /** Who was told a job is blocked, and the exact command that answers it (nothing when no question is open). */
 export function blockedLines(j: Job): string[] {
-  if (isFinal(j.status) || !(j.questions ?? []).some(q => q.answer === undefined)) return []
+  if (isFinal(j.status) || !waitingQuestions(j).length) return []
   const agent = j.startedBy ?? (j.startedByOwner ? undefined : j.agent)
   const cmd = `seeyourai job answer ${j.id} "…"`
   return [agent
@@ -519,7 +519,7 @@ const squash = (t: string) => t.replace(/\s+/g, ' ').trim()
 
 export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: string; lastError?: string } = {}): string {
   const card = j.card ? ` card ${j.card.id}` : ''
-  const open = (j.questions ?? []).filter(q => q.answer === undefined).length
+  const open = waitingQuestions(j).length
   const shown = displayStatus(j)
   const reason = j.reason && !GENERIC_REASONS.has(j.reason) ? j.reason : shown === 'failed' && j.reason ? (o.lastError ? squash(o.lastError).slice(0, 200) : undefined) : undefined
   // The worker's state now (the daemon reads it on every list/status), never an age frozen when the job was placed.
@@ -563,7 +563,8 @@ export function questionLines(job: Pick<Job, 'status' | 'questions'>): string[] 
   const out: string[] = []
   for (const q of job.questions ?? []) {
     out.push(`  ${q.id}${q.alarm ? ' ALARM (asked for a secret)' : ''}: ${q.text.replace(/\s+/g, ' ').slice(0, 200)}`)
-    out.push(q.answer !== undefined ? `    answered by ${q.answeredBy ?? '?'}: ${q.answer.replace(/\s+/g, ' ').slice(0, 200)}` : isFinal(job.status) ? '    (unanswered, job ended)' : '    (open)')
+    const later = supersededBy(job.questions, q)
+    out.push(q.answer !== undefined ? `    answered by ${q.answeredBy ?? '?'}: ${q.answer.replace(/\s+/g, ' ').slice(0, 200)}` : isFinal(job.status) ? '    (unanswered, job ended)' : later ? `    (superseded: the job asked it again as ${later.id}, which is answered)` : '    (open)')
   }
   return out
 }
@@ -597,7 +598,7 @@ async function follow(api: Api, id: string, d: JobCliDeps, attached = false): Pr
       if (!started) { d.write(`${frameStart(job)}\n`); started = true }
       for (const e of withoutResultEcho(r.events as JobEvent[], job)) d.write(`${eventLine(e)}\n`)
       after = Number(r.next) || after
-      const asking = (job.questions ?? []).filter(q => q.answer === undefined).map(q => q.id).join(',')
+      const asking = waitingQuestions(job).map(q => q.id).join(',')
       if (asking !== blockedShown) { blockedShown = asking; for (const l of blockedLines(job)) d.write(`${l}\n`) }
       if (isFinal(job.status)) {
         d.write(`${frameEnd(job)}\n`)

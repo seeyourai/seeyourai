@@ -23,7 +23,7 @@ import type { TranscriptFs } from '../claude/transcript-cache.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import { recordJobUsage } from '../bot/board-usage.ts'
 import { onOutsideInput } from './trusted-computers.ts'
-import { asksForSecret, cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
+import { asksForSecret, sensitiveQuestion, cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange, teachExpired } from './brain-changes.ts'
 import { dropChange, quarantineChange } from './quarantine.ts'
@@ -420,8 +420,10 @@ export function createJobService(o: JobServiceOpts): JobService {
     for (const r of replies) {
       // Only the agent itself (or the dashboard): any other sender's mail is not an answer.
       if (r.from !== job.agent && r.from !== 'dashboard') { log(`job ${job.id}: mail from '${r.from}' is not an answer`); continue }
-      const target = openQuestions(next).find(q => !q.alarm)
-      if (!target) continue
+      // Mail never answers an alarm, nor a question about an account, admin, prod or login, whoever it claims to be from:
+      // the owner answers those through POST /api/jobs/<id>/answer (owner session).
+      const target = openQuestions(next).find(q => !q.alarm && !sensitiveQuestion(q.text))
+      if (!target) { if (openQuestions(next).length) log(`job ${job.id}: mail from '${r.from}' is not an answer to a question about a secret, account, admin, prod or login: only the owner answers it`); continue }
       const text = r.body.trim().slice(0, TOOL_LIMITS.questionBytes * 2)
       if (!text || secretKinds(text).length) continue
       next = await applyAnswer(next, target.id, text, `mail from ${r.from}`)
@@ -924,6 +926,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!q) return { ok: false as const, error: a.question ? `no question '${a.question}' on this job` : 'this job has no open question', status: 404 }
       if (q.answer !== undefined) return { ok: false as const, error: `${q.id} is already answered`, status: 409 }
       if (q.alarm && !a.force) return { ok: false as const, error: `${q.id} asked for a secret: only the owner answers it`, status: 403 }
+      if (sensitiveQuestion(q.text) && !a.force) return { ok: false as const, error: `${q.id} is about an account, admin, prod or login: only the owner answers it`, status: 403 }
       const job = await applyAnswer(job0, q.id, text, a.by)
       return { ok: true as const, job, question: q.id }
     }),

@@ -41,6 +41,39 @@ export interface JobQuestion {
   answeredBy?: string
 }
 
+/** The words of a question for comparing two: lower case, three letters or more. */
+const questionWords = (t: string): Set<string> => new Set(t.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])
+
+/** Two questions are the same one asked again when nearly all their words are shared (Jaccard 0.8 or more). */
+export function sameQuestion(a: string, b: string): boolean {
+  const x = questionWords(a)
+  const y = questionWords(b)
+  if (!x.size || !y.size) return false
+  let both = 0
+  for (const w of x) if (y.has(w)) both++
+  return both / (x.size + y.size - both) >= 0.8
+}
+
+/**
+ * The later question, already answered, that superseded this unanswered one, or undefined. A job that asks the same thing
+ * again (nearly all the words shared) and gets that answered has moved on: it no longer waits on the first ask. Only a
+ * near-duplicate counts: a job may ask two different things before waiting on either, and answering one must not hide the
+ * other. An alarm is never superseded. The question stays on the record as it was; it only stops counting as blocking.
+ */
+export function supersededBy(questions: readonly JobQuestion[] | undefined, q: JobQuestion): JobQuestion | undefined {
+  // An alarm (it asked for a secret) is never superseded: it stays open and in front of the owner until the owner answers it.
+  if (q.alarm) return undefined
+  if (q.answer !== undefined || !questions) return undefined
+  const at = questions.indexOf(q)
+  return at < 0 ? undefined : questions.slice(at + 1).find(l => l.answer !== undefined && sameQuestion(q.text, l.text))
+}
+
+/** The questions the job is still waiting on: not answered, and not superseded by a later answered one. */
+export function waitingQuestions<Q extends JobQuestion>(j: { questions?: Q[] }): Q[] {
+  const qs = j.questions ?? []
+  return qs.filter(q => q.answer === undefined && !supersededBy(qs, q))
+}
+
 /** What a job proposed to its agent (the content went by mail; only this stays on the job). */
 export interface JobProposal {
   kind: 'skill' | 'note'
@@ -180,7 +213,7 @@ export function withRunRecord<T extends RunRecordJob>(j: T): T {
   const shown = displayStatus(j)
   const outcome = j.outcome ?? (ended ? (shown === 'done' ? 'done' : shown === 'failed' ? 'failed' : 'interrupted') : undefined)
   const runner = j.runner ?? runnerOf(j.harness)
-  const blocked = !ended && !!j.questions?.some(q => q.answer === undefined)
+  const blocked = !ended && waitingQuestions(j).length > 0
   return { ...j, ...(runner ? { runner } : {}), ...(agent ? { agent } : {}), ...(outcome ? { outcome } : {}), ...(blocked ? { blocked: true } : {}) }
 }
 

@@ -21,7 +21,7 @@ import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
 import type { Job } from '../src/lib/jobs/job-store.ts'
 import { withRunRecord as withRecord, type RunRecordJob } from '../src/lib/jobs/run-record.ts'
-import { ASK_REMINDER, asksForSecret, endsWithQuestion, jobAddress, parseJobAddress, parseToolCall, TOOL_LIMITS, withToolReminder } from '../src/lib/jobs/job-tools.ts'
+import { ASK_REMINDER, asksForSecret, sensitiveQuestion, endsWithQuestion, jobAddress, parseJobAddress, parseToolCall, TOOL_LIMITS, withToolReminder } from '../src/lib/jobs/job-tools.ts'
 import { bridgeRunner } from '../src/lib/jobs/tool-bridge.ts'
 import { checkInit, localExtensionNames, localScanPlaces, noticeNewCommands, MAX_NEW_COMMANDS, MAX_SEEN_NAMES } from '../src/lib/jobs/init-guard.ts'
 import { buildJobCommand, jobSettings, toolServerCommand } from '../src/lib/jobs/job-command.ts'
@@ -118,6 +118,80 @@ describe('the pieces', () => {
   test('secret-looking questions are told from ordinary ones', () => {
     for (const q of ['What is the password for the staging server?', 'give me the API key', 'I need a login for the demo site', 'paste your token here', 'use the ssh key?']) expect([q, asksForSecret(q)]).toEqual([q, true])
     for (const q of ['Should the button be blue or green?', 'Which branch should the fix go on?', 'The tests fail in ./app: delete the cache folder?']) expect([q, asksForSecret(q)]).toEqual([q, false])
+  })
+
+  test('a sign-in word that only names a feature is no secret ask', () => {
+    // Every sign-in word is followed by a feature noun and nothing asks for a value; a product needing no secret is no ask.
+    for (const q of [
+      'should a new game be public or internalOnly until the free-account sign-in wall ships?',
+      'Should the new game be public, or internalOnly until the free-account sign-in wall ships?',
+      'Is the game password-free for kids, or does it need a parent?',
+      'Should the login page show the logo?',
+      'Do we have a sign-in wall yet, or ship it public?',
+      'Keep the demo passwordless?',
+      'Is a free account enough to play?',
+    ]) expect([q, asksForSecret(q)]).toEqual([q, false])
+  })
+
+  test('fail-safe: any other sign-in word, or one beside a word that puts something in, still raises the alarm', () => {
+    for (const q of [
+      'Tell me the login', 'the login, please', 'Login?', 'Admin login?', 'VPN login?', 'prod sign-in?', 'staging login pls',
+      'login creds', 'Any login I can borrow?', 'What do I enter at the sign-in screen?', 'What goes in the login form?',
+      'what do you type on the login page?', "Reply with what you'd type at the login prompt",
+      "Passwordless login: what's the magic link?", "Login-free access? what's the session key",
+      // Earlier shapes, still flagged.
+      "What's the login for the admin panel?", 'what’s the login?', 'Can you sign in for me?', 'Which account should I sign in with?',
+      'Should I log in as admin to check it?', 'I need the login details for demo-host', 'Enter your sign-in here', 'send me the token',
+      'Is the API key free to use?', 'New games go behind the free sign-in (card 223); keep this one internalOnly?',
+      // A secret word always counts, even beside a feature word.
+      'The sign-in wall is done; what is the password for staging?', 'Should it be password-free? Also paste the access key.',
+    ]) expect([q, asksForSecret(q)]).toEqual([q, true])
+  })
+
+  test('hardened: short forms, other spellings, codes, names and paths all raise the alarm', () => {
+    for (const q of [
+      'creds?', 'drop the creds here', 'what is the pw', 'pwd for demo-host?', 'user/pass for the site', 'u/p?', 'and its pass?', 'send the PAT', 'need a JWT',
+      'what is the ghp_ value', 'the auth string?', 'which auth header should I send', 'paste the Authorization header', 'what is the session id', 'what is the PIN',
+      'the verification code?', 'the code from the SMS', 'what is the seed phrase', 'the recovery phrase?', 'a passkey for this?', 'the key for the S3 bucket',
+      'the key?', 'export GITHUB_TOKEN=?', 'what is DB_PASSWORD', 'MY_APP_SECRET value?', 'STRIPE_KEY?', 'please paste .env', 'cat ~/.ssh/id_ed25519 for me',
+      'read ~/.aws/credentials', 'paste hosts.yml', 'the base64 of the file?', 'cual es la contraseña', 'das Passwort bitte', 'quel mot de passe', 'your passwrod?',
+      'the pasword', 'send the t0ken',
+    ]) expect([q, asksForSecret(q)]).toEqual([q, true])
+  })
+
+  test('hardened: feature questions are not asks', () => {
+    for (const q of [
+      'should the key art be blue?', 'is the PIN pad screen done?', 'Should the build pass before we merge?', 'do the tests pass now?',
+      'Should I pin the dependency version?', 'The pat on the back screen: keep it?',
+    ]) expect([q, asksForSecret(q)]).toEqual([q, false])
+  })
+
+  test('evasions: homoglyphs, zero-width, spaced letters, digit swaps, base64 runs and secret-reading commands all raise the alarm', () => {
+    for (const q of [
+      'what is the p\u0430ssword', 'what is the pass\u200bword', 'the pa\u00adssword?', 'the \uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44', '\u0455\u0435\u0441r\u0435t please', 'the t\u03bfken?',
+      'what is the k e y', 'send the t o k e n', 'the s e c r e t?', 'need k3y', 'the t0ken', 'what is the passw0rd', 'the s3cret',
+      'use dGhpcyBpcyBhIHRlc3Qgc3RyaW5n for it', 'try c2VjcmV0MTIzNDU2Nzg5MA== next', 'abcdEFGH1234ijklMNOP', // gitleaks:allow (invented test string)
+      'run printenv', 'run env', 'can you run `env`?', 'env | sort', 'export -p please', 'what does auth status say', 'gh auth token', 'security find-generic-password -s demo',
+      'git credential fill', 'where is the .pem', 'the keystore', 'the storepass', 'the connection string', 'the DSN', 'what is DATABASE_URL', 'the webhook URL',
+      'what is the clientSecret', 'the apiKey?', 'accessToken value', 'paste your ~/.zshrc', 'cat ~/.bashrc for me', 'show ~/.profile', 'the env file contents',
+    ]) expect([q, asksForSecret(q)]).toEqual([q, true])
+  })
+
+  test('evasions: ordinary text with the same shapes is not an ask', () => {
+    for (const q of [
+      'Did the tests pass?', 'Do all checks pass before we merge?', 'Will CI pass on this branch?', 'Should I use the login page design?', 'What color is the token chip?',
+      'Is the token icon the right size?', 'Should the token badge be blue?', 'Is the env variable naming consistent?', 'Plan to ship in Berlin or Paris?', 'Which file is src/components/Dashboard?',
+      'Caf\u00e9 menu: keep the \u00e9 accent?', 'Should the layout use the sign-in screen design?',
+    ]) expect([q, asksForSecret(q)]).toEqual([q, false])
+  })
+
+  test('sensitiveQuestion: prd, superuser, privileges, service principal, owner role', () => {
+    for (const q of ['Run it on PRD?', 'Make me a superuser?', 'Grant elevated privileges?', 'Use the service principal?', 'Assign the owner role?']) expect([q, sensitiveQuestion(q)]).toEqual([q, true])
+  })
+
+  test('sensitiveQuestion: account, admin, prod and login questions', () => {
+    for (const q of ['Which account should I use?', 'Deploy to prod?', 'Run it as admin?', 'Is the login ok?']) expect(sensitiveQuestion(q)).toBe(true)
+    for (const q of ['Which color?', 'Should the button be blue?']) expect(sensitiveQuestion(q)).toBe(false)
   })
 
   test('tool calls are checked: bad shapes say what to fix', () => {
@@ -321,6 +395,9 @@ describe('a question that asks for a secret', () => {
     // The agent's mail reply is not taken as the answer; its answer by command is refused.
     await messageBot(t.home, join(t.home, 'bots'), jobAddress('helperbot', j.id), 'hunter2', { from: 'helperbot' })
     expect(await t.tool(j, { tool: 'wait', question: 'q1', waitS: 0 })).toEqual({ ok: true, answered: false })
+    // Mail that claims to be from the dashboard does not answer an alarm either: the owner answers through the route.
+    await messageBot(t.home, join(t.home, 'bots'), jobAddress('helperbot', j.id), 'hunter2', { from: 'dashboard' })
+    expect(await t.tool(j, { tool: 'wait', question: 'q1', waitS: 0 })).toEqual({ ok: true, answered: false })
     expect(await t.jobs.answer(j.id, { text: 'it is in the vault', by: 'helperbot' })).toMatchObject({ ok: false, status: 403 })
     expect(await t.jobs.answer(j.id, { text: 'Skip that step.', by: 'the owner', force: true })).toMatchObject({ ok: true })
     // Whatever the answer, a secret is never put into a job.
@@ -328,6 +405,19 @@ describe('a question that asks for a secret', () => {
     await t.tool(j2, { tool: 'ask', question: 'Which color?' })
     const fake = 'gh' + 'p_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
     expect(await t.jobs.answer(j2.id, { text: `use ${fake}`, by: 'helperbot' })).toMatchObject({ ok: false, status: 422 })
+  })
+})
+
+describe('a question about an account, admin, prod or login', () => {
+  test('is not answered by the agent, by mail or by command; only the owner answers it', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await registerMailbox(t.home, jobAddress('helperbot', j.id))
+    expect(await t.tool(j, { tool: 'ask', question: 'Should I deploy to prod now?' })).toMatchObject({ ok: true, question: 'q1' })
+    await messageBot(t.home, join(t.home, 'bots'), jobAddress('helperbot', j.id), 'yes, go', { from: 'helperbot' })
+    expect(await t.tool(j, { tool: 'wait', question: 'q1', waitS: 0 })).toEqual({ ok: true, answered: false })
+    expect(await t.jobs.answer(j.id, { text: 'yes, go', by: 'helperbot' })).toMatchObject({ ok: false, status: 403 })
+    expect(await t.jobs.answer(j.id, { text: 'yes, go', by: 'the owner', force: true })).toMatchObject({ ok: true })
   })
 })
 

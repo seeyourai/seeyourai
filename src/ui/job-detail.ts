@@ -1,12 +1,12 @@
 // What the job detail view says, from the record only (components/JobDetail.tsx draws it). Pure, so the tests compile it.
 
-import type { JobEventView, JobFull } from '../lib/jobs/run-record.ts'
+import { waitingQuestions, type JobEventView, type JobFull } from '../lib/jobs/run-record.ts'
 
 const FINAL = ['done', 'failed', 'cancelled']
 export const jobEnded = (j: Pick<JobFull, 'status'>): boolean => FINAL.includes(j.status)
 
-/** The questions still waiting for an answer. */
-export const openQuestions = (j: Pick<JobFull, 'questions'>) => (j.questions ?? []).filter(q => q.answer === undefined)
+/** The questions still waiting for an answer (one the job superseded by asking again, answered, is not). */
+export const openQuestions = (j: Pick<JobFull, 'questions'>) => waitingQuestions(j)
 
 /** Can a message be sent to it now: a job that reads its inbox, still open, with its turn not over. */
 export const canSay = (j: Pick<JobFull, 'status' | 'steerable' | 'instance' | 'turnDone' | 'cancelRequested'>): boolean =>

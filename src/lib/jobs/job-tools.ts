@@ -21,7 +21,7 @@ import { checkRename } from './instance-title.ts'
 import { capReply } from './clone-reply.ts'
 import { SLUG_RE } from './brain-changes.ts'
 import { isFinal, JOB_ID_RE, type Job } from './job-store.ts'
-import { endsWithQuestion, type JobQuestion } from './run-record.ts'
+import { endsWithQuestion, waitingQuestions, type JobQuestion } from './run-record.ts'
 
 export const TOOL_LIMITS = {
   /** All tool calls of one job, answers waiting included. */
@@ -151,10 +151,156 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
   return { ok: false, error: `unknown tool '${String(r.tool)}' (ask, propose, note, link, mail, rename, done)` }
 }
 
-/** Does this question ask for a secret (a password, token, key, login)? Then it is an alarm and is never answered by itself. */
+/** Words that name a secret itself: any mention is an alarm. */
+const SECRET_WORDS = /\b(passwords?|passwd|passphrases?|passcodes?|api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|ssh[ _-]?keys?|tokens?|secrets?|credentials?|2fa|mfa|otp|one[- ]time (?:code|password)|bearer|cookies?)\b/i
+/**
+ * A product word that says a secret is NOT needed ("password-free", "passwordless"): taken out before the check, but only
+ * when nothing in the text asks for a value (VALUE_ASK): "Passwordless login: what's the magic link?" still asks for one.
+ */
+const SECRET_FREE = /\b(?:passwords?|passcodes?|tokens?|logins?|log-?in|sign-?in)(?:-free|less)\b/gi
+const VALUE_ASK = /\b(?:what(?:['’]s| is| are| was)|which|whats|keys?|codes?|links?|values?)\b/i
+/** Words that put something in, or ask for it: with any of these a sign-in word is an alarm even beside a feature noun. */
+const INPUT = /\b(?:enter|entered|entering|type|typed|typing|fill|filled|filling|goes in|go in|put in|use|using|give|send|share|tell|borrow|creds?|pass|pw|details|link|code|please|pls|plz)\b/i
+
+/**
+ * More words that name a secret, each always an alarm: short forms (creds, pw, pwd, JWT, PAT), other spellings and
+ * languages, typos, one-time codes, recovery phrases, session ids, auth headers, base64 blobs, token prefixes
+ * (the "ghp_ value"), and variable names that end in _TOKEN, _KEY, _SECRET, _PASSWORD and the like. A word list is never
+ * complete, so the answer path is guarded too (see sensitiveQuestion).
+ */
+const SECRET_MORE = new RegExp([
+  String.raw`\b(?:creds?|pw|pwd|pwds|pswd|psswd|pword|jwts?|passkeys?|pass[ -]?phrases?|seed[ -]?(?:phrase|words?)|recovery[ -]?(?:phrase|words?|keys?|codes?)|mnemonic|keychain|kennwort|contrase[nñ]as?|clave|passwort|passw[öo]rter|mot[ -]?de[ -]?passe|motdepasse|senha|wachtwoord|lösenord)\b`,
+  String.raw`\b(?:p[a4@]ss?w[o0]rds?|pas{1,2}w[o0]?r?ds?|pass?wr?o?ds?|passwrods?|passowrds?|passwodr|t[o0]kens?|toekns?|tokns?|secert|secrt|credentails?|cridentials?|crendentials?)\b`,
+  String.raw`\b(?:verification|confirmation|security|auth|authentication|login|log-in|sign-?in|sms|text|one[- ]?time|access|activation|reset|backup|invite|pairing|2fa|mfa|totp|magic)[ -]?(?:codes?|links?)\b`,
+  String.raw`\bcodes? (?:from|in|sent|texted|that (?:was|got|came)|you (?:got|received|get)|on your|via)\b`,
+  String.raw`\bauth(?:orization|entication)?[ _-]?(?:headers?|strings?|tokens?|values?|keys?|cookies?)\b`,
+  String.raw`\bbasic auth\b`,
+  String.raw`\bsession[ _-]?(?:ids?|keys?|tokens?|cookies?)\b`,
+  String.raw`\bbase-?64\b`,
+  String.raw`\b(?:user(?:name)?|u)\s*/\s*(?:pass|pw|pwd|password|p)\b`,
+  String.raw`\b(?:its|the|my|your|his|her|their|and|plus|with) pass\b(?! (?:rate|fail|through|or fail|\/fail))`,
+  String.raw`\bpass\s*\?`,
+  String.raw`(?<![A-Za-z0-9])(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abpr]|sk|pk|rk)[_-]`,
+  String.raw`\bAKIA`,
+  String.raw`\b\w+_(?:token|key|secret|password|passwd|pwd|pass|creds?|credentials?|auth)s?\b`,
+  String.raw`(?:^|[\s"'\x60(=:/])\.(?:env|netrc|npmrc|pypirc|pgpass|git-credentials|htpasswd)\b`,
+  String.raw`(?:~|\$HOME|%USERPROFILE%)?/?\.(?:ssh|aws|gnupg|kube|docker)(?:/|\b)`,
+  String.raw`\bid_(?:rsa|dsa|ecdsa|ed25519)\b`,
+  String.raw`\bhosts\.ya?ml\b`,
+  String.raw`密码|パスワード|비밀번호`,
+].join('|'), 'i')
+/** Case-sensitive short words: PAT (personal access token) and a PIN written in capitals. Lower-case "pat" and "pin the version" are ordinary. */
+const SECRET_CAPS = /\bPAT\b/
+/** Words that are a secret only when bare ("the key?"), and a feature when a product noun follows ("the key art", "the PIN pad"). */
+const BARE = /\b(?:log[ -]?ins?|sign[ -]?ins?|signins?|sign[ -]?ons?|pins?|keys?)\b/gi
+const BARE_FEATURE_AFTER = /^[ -]?(?:art|arts|frames?|visuals?|bindings?|maps?|mapping|boards?|combos?|presses|press|events?|shortcuts?|commands?|messages?|takeaways?|points?|results?|metrics?|features?|pads?|keypads?|entry|screens?|dialogs?|modals?|prompts?|buttons?|flows?|forms?|steps?|ui|views?|pages?|walls?|gates?|banners?|routes?|redirects?|requirements?|animations?|icons?|colou?rs?|design|layouts?|labels?|copy|lights?|lock|hole|fobs?)\b/i
+
+/**
+ * Is this question about an account, admin, prod or login? An answer to one is never taken from the agent's mail: it
+ * could be a credential, or an approval to act on a real account, so only the owner answers it. Fail-safe, a word list.
+ */
+export function sensitiveQuestion(text: string): boolean {
+  return /\b(?:accounts?|admins?|administrators?|prod|production|logins?|log[ -]?ins?|sign[ -]?ins?|signin|sign[ -]?ons?|roots?|sudo|billing|payments?|prd|superusers?|privileg\w*|service principals?|owner roles?|live (?:site|server|database|db))\b/i.test(text)
+}
+
+/** "the tests pass", "did CI pass", "all checks passed": the verb, about work. Not "its pass", "the pass?" (a password). */
+const PASS_VERB = /\b(?:tests?|specs?|checks?|ci|builds?|lint|suites?|pipelines?|they|all|everything|jobs?|gates?)\s+(?:still\s+|now\s+|all\s+|actually\s+)?pass(?:es|ed|ing)?\b/gi
+/** "token chip", "token icon", "token colour": token as a feature of the screen. */
+const TOKEN_FEATURE = /\btokens?(?=[ -](?:chips?|icons?|buttons?|badges?|colou?rs?|pills?|tags?|labels?|styles?|themes?|design|fonts?|spacing|animations?|banners?|cards?|visuals?)\b)/gi
+/** "use the login page design": use pointing at a feature, not at a sign-in. */
+const USE_FEATURE = new RegExp(String.raw`\b(?:use|using)\s+(?:(?:the|a|an|our|this|that|new)\s+)*(?:${BARE.source})(?=${BARE_FEATURE_AFTER.source.replace(/^\^/, '')})`, 'gi')
+
+/** Text with format and zero-width characters gone, and compatibility forms (full-width, ligatures) folded. */
+const normalise = (text: string): string => text.replace(/\p{Cf}/gu, '').normalize('NFKC').replace(/\p{Cf}/gu, '')
+
+/** Cyrillic and Greek letters that look like Latin ones, mapped to the Latin letter: a fully-Cyrillic "ѕесrеt" is still "secret". */
+const LOOKALIKE: Record<string, string> = {
+  'а': 'a', 'в': 'b', 'е': 'e', 'ё': 'e', 'к': 'k', 'м': 'm', 'н': 'h', 'о': 'o', 'р': 'p', 'с': 'c', 'т': 't', 'у': 'y', 'х': 'x', 'і': 'i', 'ј': 'j', 'ѕ': 's', 'ԁ': 'd', 'ԝ': 'w', 'ӏ': 'l',
+  'α': 'a', 'β': 'b', 'ε': 'e', 'ι': 'i', 'κ': 'k', 'ν': 'v', 'ο': 'o', 'ρ': 'p', 'τ': 't', 'υ': 'u', 'χ': 'x', 'ү': 'y',
+}
+const skeleton = (text: string): string => text.toLowerCase().replace(/[а-яёіјѕԁԝӏα-ωү]/g, c => LOOKALIKE[c] ?? c)
+
+/** The core secret words, for text with digit swaps undone ("k3y", "t0ken", "passw0rd", "s3cret"). */
+const CORE_WORDS = /\b(?:keys?|tokens?|passw(?:or)?ds?|passwd|passcodes?|passphrases?|secrets?|credentials?|creds?)\b/i
+const LEET: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's' }
+
+/**
+ * More ways to ask that the word list misses: a Latin word mixed with another script (homoglyphs), single letters spaced
+ * apart ("k e y"), digit swaps, a base64-looking run, commands that print or read secrets, and names of secret-bearing
+ * things (connection strings, keystores, webhook URLs, camelCase names ending Token, Key or Secret).
+ */
+const EXTRA_ASK = new RegExp([
+  String.raw`\bprintenv\b`,
+  String.raw`(?:\b(?:run|runs|running|exec|execute|executing|launch|invoke|call|try|type|output of|result of|do an?|sudo|show me|print out|print|paste|dump)\s+(?:the\s+|an?\s+)?|^\s*|[\x60|;&$(]\s*|\bwith\s+)env\b(?!\s*(?:var(?:iable)?s?\s+(?:name|naming)|vars?\s+(?:name|naming)))`,
+  String.raw`\benv\s+(?:command|output|dump|\||>)`,
+  String.raw`\bexport\s+-p\b`,
+  String.raw`\bauth\s+(?:status|token|login|print)\b`,
+  String.raw`\bfind-(?:generic|internet)-password\b`,
+  String.raw`\bcredential(?:s)?\s+(?:fill|get|helper|store|approve)\b`,
+  String.raw`\.pem\b`,
+  String.raw`\bkey[ -]?stores?\b`,
+  String.raw`\bstore[ -]?pass(?:word)?\b`,
+  String.raw`\bconnection[ -]?strings?\b`,
+  String.raw`\bdsn\b`,
+  String.raw`\bdatabase[_ -]?url\b`,
+  String.raw`\bwebhooks?[ _-]?urls?\b`,
+  String.raw`\benv(?:ironment)?[ -]?files?\s+(?:contents?|values?|vars?|variables?)`,
+  String.raw`\bcontents? of (?:the |your |that )?(?:\.env|env(?:ironment)? files?)\b`,
+  String.raw`\b(?:paste|cat|show|send|print|share|read|output|post|dump|attach|copy)\b[^.\n]{0,60}?(?:\.zshrc|\.zshenv|\.zprofile|\.bashrc|\.bash_profile|\.profile)\b`,
+].join('|'), 'i')
+const CAMEL_SECRET = /\b[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)*(?:Token|Key|Secret)s?\b/
+
+function extraSecretAsk(text: string): boolean {
+  if (EXTRA_ASK.test(text) || CAMEL_SECRET.test(text)) return true
+  // A word with a Latin letter and a letter of another alphabet that is not CJK (those run together): a homoglyph.
+  for (const m of text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
+    if (/\p{Script=Latin}/u.test(m[0]) && /[\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Armenian}\p{Script=Cherokee}\p{Script=Coptic}\p{Script=Georgian}]/u.test(m[0])) return true
+  }
+  // Three or more single letters set apart: "k e y".
+  if (/(?<![\p{L}\p{N}])(?:\p{L} ){2,}\p{L}(?![\p{L}\p{N}])/u.test(text)) return true
+  // A long base64-looking run: needs a digit and a letter, or a + or =, so a plain path or long word is not one.
+  for (const m of text.matchAll(/[A-Za-z0-9+/=]{16,}/g)) {
+    if ((/[0-9]/.test(m[0]) && /[A-Za-z]/.test(m[0])) || /[+=]/.test(m[0])) return true
+  }
+  // Digit swaps in a word: k3y, t0ken, passw0rd, s3cret.
+  const unswapped = text.replace(/[\p{L}][\p{L}0-9@$]*[0-9@$][\p{L}0-9@$]*/gu, w => w.replace(/[0-9@$]/g, c => LEET[c] ?? c))
+  return unswapped !== text && CORE_WORDS.test(unswapped)
+}
+
+/**
+ * Does this question ask for a secret (a password, token, key, login)? Then it is an alarm and is never answered by itself.
+ * Fail-safe throughout: a word that names a secret always counts. A sign-in word (login, log in, sign in, sign on), a PIN
+ * or a bare "key" counts too, UNLESS every one of them is directly followed by a feature noun ("the sign-in wall", "the
+ * login page", "the key art", "the PIN pad"), none is followed by "?", and the text has no word that puts something in or
+ * asks for it (enter, type, use, give, tell, details, code, please...). "password-free" and "passwordless" are taken out
+ * first only when nothing asks for a value.
+ */
 export function asksForSecret(text: string): boolean {
+  const n = normalise(text)
+  if (asksForSecretPlain(n) || extraSecretAsk(n)) return true
+  const sk = skeleton(n)
+  return sk !== n && (asksForSecretPlain(sk) || extraSecretAsk(sk))
+}
+
+function asksForSecretPlain(text: string): boolean {
   if (secretKinds(text).length) return true
-  return /\b(passwords?|passwd|passphrases?|api[ _-]?keys?|access[ _-]?keys?|secret[ _-]?keys?|private[ _-]?keys?|ssh[ _-]?keys?|tokens?|secrets?|credentials?|logins?|log[ -]?in|sign[ -]?in|2fa|otp|one[- ]time (?:code|password)|bearer|cookies?)\b/i.test(text)
+  if (SECRET_CAPS.test(text)) return true
+  let t = VALUE_ASK.test(text) ? text : text.replace(SECRET_FREE, ' ')
+  // "Did the tests pass?": pass as a verb about a test, check or build is no password. "its pass?" still is.
+  t = t.replace(PASS_VERB, ' ')
+  // "What color is the token chip?": a feature noun after token, with nothing that puts something in or asks for it.
+  if (!INPUT.test(t)) t = t.replace(TOKEN_FEATURE, ' ')
+  if (SECRET_MORE.test(t)) return true
+  if (SECRET_WORDS.test(t)) return true
+  // A lower-case "pin" is a verb ("pin the version"); only PIN in capitals is the secret.
+  const found = [...t.matchAll(BARE)].filter(m => !/^pins?$/i.test(m[0]) || m[0] === m[0].toUpperCase())
+  if (!found.length) return false
+  for (const m of found) {
+    const after = t.slice(m.index + m[0].length)
+    if (/^\s*\?/.test(after) || !BARE_FEATURE_AFTER.test(after)) return true
+  }
+  // "Should I use the login page design?": a use that points at the feature itself is no ask.
+  return INPUT.test(t.replace(USE_FEATURE, ' '))
 }
 
 /** `helperbot+j-3f9a1c`: the agent's own plus-address for one job. */
@@ -255,7 +401,8 @@ export function proposalMail(job: { id: string; worker: string; card?: { id: str
   }
 }
 
-export const openQuestions = (job: Pick<Job, 'questions'>): JobQuestion[] => (job.questions ?? []).filter(q => q.answer === undefined)
+/** The questions the job still waits on (one superseded by a later answered question is not among them: run-record.ts supersededBy). */
+export const openQuestions = (job: Pick<Job, 'questions'>): JobQuestion[] => waitingQuestions(job)
 
 /** Can this job use its tools now? A job that ended has no tools. */
 export const toolsOpen = (job: Pick<Job, 'status'>): boolean => !isFinal(job.status)
