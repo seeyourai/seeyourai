@@ -492,7 +492,19 @@ function spawnDreamRead(ctx: BotContext): void {
 async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>; roster?: readonly string[]; startDreamRead?: (ctx: BotContext) => void }, now: Date, minutes: readonly Date[]): Promise<boolean> {
   if (!ctx.botEnvPath) return false // a folder with no declaration is not an agent of this install
   const plan = dreamingPlan({ seeyouraiHome: ctx.seeyouraiHome, bot: ctx.botName, botDir: ctx.botDir, raw: ctx.raw, botCmd: ctx.botCmd, roster: deps.roster ?? [] })
-  if (!plan.enabled) return false
+  if (!plan.enabled) {
+    // An agent with its own dreaming schedule gets no built-in consolidation, but still gets the nightly read of the day.
+    if (plan.why !== 'own-schedule' || !dreamReadOn(ctx.raw)) return false
+    const cron = plan.ownCron ?? plan.cron
+    if (!minutes.some(m => cronMatches(cron, m))) return false
+    try {
+      ;(deps.startDreamRead ?? spawnDreamRead)(ctx)
+      await deps.log(`dream read started for ${ctx.botName}`)
+    } catch (e) {
+      await deps.log(`dream read FAILED to start: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    return false
+  }
   noteDreamingSince(ctx.seeyouraiHome, ctx.botName, now.getTime())
   if (!minutes.some(m => cronMatches(plan.cron, m))) return false
   // Read the day first (detached: a read can take minutes). Chats happen even when no memory file changed, so this comes before the skip.

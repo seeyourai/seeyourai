@@ -6,12 +6,15 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { join } from 'node:path'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { readInstallDefaults } from '../lib/bot/install-defaults.ts'
+import { parseFrontmatterKey } from '../lib/bot/schedule-file.ts'
 import { memoryInboxDir } from '../lib/bot/memory-inbox.ts'
 import { dreamingNeeded, dreamingSlots, dreamingState, ownDreamingSchedule, type DreamingState } from '../lib/bot/built-in-dreaming.ts'
 
 export interface DreamingPlan extends DreamingState {
   /** `M H * * *`, in the 03:00-04:59 window. */
   cron: string
+  /** The cron of the agent's own dreaming schedule, when it has one that says so. */
+  ownCron?: string
 }
 
 export function dreamingPlan(i: {
@@ -41,7 +44,12 @@ export function dreamingPlan(i: {
     ownSchedule: ownDreamingSchedule(files),
   })
   const slot = dreamingSlots([...i.roster, i.bot]).get(i.bot)!
-  return { ...state, cron: slot.cron }
+  const plan: DreamingPlan = { ...state, cron: slot.cron }
+  // An agent with its own dreaming schedule keeps its own minute for the nightly read of the day.
+  const own = files.find(f => f.name === state.ownSchedule)
+  const ownCron = own ? parseFrontmatterKey(own.text, 'cron')?.trim() : undefined
+  if (ownCron) plan.ownCron = ownCron
+  return plan
 }
 
 const sincePath = (home: string, bot: string) => join(home, 'scheduler', bot, 'dreaming-since')
