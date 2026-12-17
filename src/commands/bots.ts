@@ -14,7 +14,7 @@ import { ensureChannelFlag } from '../lib/channels/channel-setup.ts'
 import { hideCredentials } from '../lib/access/hide-credentials.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
-import { isMaintainerEnv, maintainerWriteRefusal, reservedUsernameError, ROLE_KEY } from '../lib/bot/maintainer-role.ts'
+import { BYPASS_BY_DASHBOARD, BYPASS_BY_KEY, isMaintainerEnv, maintainerWriteRefusal, reservedUsernameError, ROLE_KEY } from '../lib/bot/maintainer-role.ts'
 import { DEFAULT_PERMISSION_ARGS } from '../lib/bot/permission-mode.ts'
 import { botEnvPath, readDeclared, sessionOf } from '../lib/bot/bot-roster.ts'
 import { isDisabled } from '../lib/bot/disabled.ts'
@@ -198,17 +198,20 @@ export async function configGet(botsDir: string, name: string, key: string): Pro
   return declared[key] ?? ''
 }
 
+/** The keys a session below Full may write, and the Maintainer may propose: display and tuning only, none of which runs anything or points at a file. */
+export const AGENT_TUNING_KEYS: ReadonlySet<string> = new Set(['BOT_DISPLAY_NAME', 'BOT_DESCRIPTION', 'BOT_EMOJI', 'IDLE_CLEAR_MINUTES', 'IDLE_COMPACT_TOKENS', 'BOT_TURN_LOOKS_RUNNING_MS', 'BOT_WEB_REPLIES', 'CONTEXT_WINDOW_TOKENS'])
+
 /** Raised when a write would set or drop BOT_ROLE, or loosen the Maintainer's permissions. Only ensureMaintainer makes the role. */
 export class RoleProtectedError extends Error {}
 
 /** What may not be written to this agent's declaration; null when it may. The role is never written here, and the Maintainer's launch command stays pinned to auto. */
-export function protectedWrite(before: Record<string, string>, key: string, value: string | null): string | null {
+export function protectedWrite(before: Record<string, string>, key: string, value: string | null, byOwner = false): string | null {
   if (key === ROLE_KEY) return 'an agent\'s role is set when it is made, and cannot be changed here'
-  if (isMaintainerEnv(before)) return maintainerWriteRefusal(key, value)
+  if (isMaintainerEnv(before)) return maintainerWriteRefusal(key, value, byOwner)
   return null
 }
 
-export async function configSet(botsDir: string, name: string, key: string, value: string): Promise<string> {
+export async function configSet(botsDir: string, name: string, key: string, value: string, byOwner = false): Promise<string> {
   if (key === CONTEXT_WINDOW_KEY) parseContextWindow(value) // throws on a value out of range: nothing is written
   const f = botEnvPath(botsDir, name)
   let text = ''
@@ -225,19 +228,24 @@ export async function configSet(botsDir: string, name: string, key: string, valu
     const refusal = sleepRefusal(launchCmdOf(raw, harnessOf(raw).harness).cmd, harnessOf(raw).harness.kind)
     if (refusal) throw new SleepRefusedError(refusal)
   }
-  const why = protectedWrite(parseEnvFile(text) as Record<string, string>, key, value)
+  const why = protectedWrite(parseEnvFile(text) as Record<string, string>, key, value, byOwner)
   if (why) throw new RoleProtectedError(why)
-  await writeFile(f, setLiveEnvLine(text, key, value))
+  let out = setLiveEnvLine(text, key, value)
+  // Who chose bypass for the Maintainer is recorded only when the dashboard's owner session set it.
+  if (key === 'PERMISSIONS' && isMaintainerEnv(parseEnvFile(text))) out = setLiveEnvLine(out, BYPASS_BY_KEY, byOwner && value.trim().toLowerCase() === 'bypass' ? BYPASS_BY_DASHBOARD : null)
+  await writeFile(f, out)
   await chmod(f, 0o600).catch(() => {})
   return f
 }
 
-export async function configUnset(botsDir: string, name: string, key: string): Promise<string> {
+export async function configUnset(botsDir: string, name: string, key: string, byOwner = false): Promise<string> {
   const f = botEnvPath(botsDir, name)
   if (!(await Bun.file(f).exists())) throw new Error(`no such agent: ${name}`)
   const text = await readFile(f, 'utf8')
-  const why = protectedWrite(parseEnvFile(text) as Record<string, string>, key, null)
+  const why = protectedWrite(parseEnvFile(text) as Record<string, string>, key, null, byOwner)
   if (why) throw new RoleProtectedError(why)
-  await writeFile(f, setLiveEnvLine(text, key, null))
+  let out = setLiveEnvLine(text, key, null)
+  if (key === 'PERMISSIONS' && isMaintainerEnv(parseEnvFile(text))) out = setLiveEnvLine(out, BYPASS_BY_KEY, null)
+  await writeFile(f, out)
   return f
 }

@@ -9,6 +9,7 @@ import { sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { createSwitchWatch, realSwitchWatchDeps, type SwitchWatch, type SwitchWatchDeps } from './harness-switch-watch.ts'
 import { restartAgentDefault } from './bot-admin-routes.ts'
+import { setAgentRestarter, sweepTrashDaily } from './maintainer-actions.ts'
 import { localAiSetupReader } from './ai-setup.ts'
 import { assets } from '../lib/core/assets.ts'
 import { join } from 'node:path'
@@ -351,7 +352,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     }),
     ...(opts.switchWatch ?? {}),
   })
+  // The Maintainer's proposals that restart an agent use the same restart as the Restart button; its trash is emptied daily.
+  setAgentRestarter(restartAgentDefault({ seeyouraiHome: switchHome, harnessDir: opts.harnessDir ?? assets().root(), givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession }, switchHome))
   const jobTimer = setInterval(() => {
+    void sweepTrashDaily(switchHome).catch(e => console.error('daemon: trash sweep failed:', e))
     void switchWatch?.tick().catch(e => console.error('daemon: harness switch check failed:', e))
     void jobs.sweepAll().catch(e => console.error('daemon: jobs: sweep failed:', e))
     void workerCommands.sweep().catch(e => console.error('daemon: worker management: sweep failed:', e))

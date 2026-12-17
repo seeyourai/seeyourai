@@ -14,7 +14,8 @@ import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { retiredIdError } from '../lib/bot/retired-bots.ts'
 import { permissionModeOf } from '../lib/bot/permission-mode.ts'
-import { maintainerNameFor, MAINTAINER_USERNAME, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, isMaintainerEnv, maintainerLaunchCmd, maintainerCmdProblem, maintainerModeFor } from '../lib/bot/maintainer-role.ts'
+import { PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
+import { maintainerNameFor, MAINTAINER_USERNAME, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, isMaintainerEnv, maintainerLaunchCmd, maintainerCmdProblem, maintainerModeFor, BYPASS_BY_KEY, BYPASS_BY_DASHBOARD } from '../lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord, writeMaintainerRecord } from '../lib/bot/maintainer-store.ts'
 import { readDefaults } from './install-defaults.ts'
 import { createBot, nameError, NewBotError, type CreatedBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
@@ -177,7 +178,7 @@ export async function migrateMaintainerUsername(d: UsernameMigrationDeps): Promi
 }
 
 /** Allow entries added after Maintainers were first made: the only ones a refresh adds back. */
-export const MAINTAINER_ALLOW_ADDED: readonly string[] = ['mcp__web', ...MAINTAINER_READ_ALLOW, 'Bash(seeyourai internal exposure)', 'Bash(seeyourai internal exposure:*)']
+export const MAINTAINER_ALLOW_ADDED: readonly string[] = ['mcp__web', ...MAINTAINER_READ_ALLOW, 'Bash(seeyourai maintainer propose:*)', 'Bash(seeyourai maintainer do:*)', 'Bash(seeyourai maintainer history)', 'Bash(seeyourai maintainer history:*)', 'Bash(seeyourai internal exposure)', 'Bash(seeyourai internal exposure:*)']
 
 /** Deny entries added after Maintainers were first made. A deny the owner took out of the original list stays out. */
 export const MAINTAINER_DENY_ADDED: readonly string[] = [...MAINTAINER_FIND_DENY]
@@ -230,6 +231,8 @@ export function repairMaintainerLaunchFile(envPath: string): string | null {
     if (!isMaintainerEnv(raw)) return null
     const cmd = raw.BOT_CMD
     if (!cmd) return null
+    // The owner switched every check off themselves, on the dashboard (it records PERMISSIONS=bypass and who chose it): their choice stands. Bypass written any other way is repaired.
+    if ((raw[PERMISSIONS_KEY] ?? '').trim() === 'bypass' && raw[BYPASS_BY_KEY] === BYPASS_BY_DASHBOARD && permissionModeOf(cmd).mode === 'bypass' && !maintainerCmdProblem(cmd, true)) return null
     const want = maintainerModeFor(cmd)
     const m = permissionModeOf(cmd)
     const now = m.mode === 'auto' ? 'auto' : m.mode === 'other' ? m.value : null

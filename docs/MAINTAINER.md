@@ -34,13 +34,15 @@ All names below are examples (`demo-mac`, `helperbot`).
 - **Brain tidy check:** runs `seeyourai agent brain-check` and reports what it finds.
 - **This computer:** keeps a description of the machine in its `memory/this-computer.md`: memory
   and disk, the operating system, the agent tools and models installed, the repositories cloned here.
-- **Disk space:** finds what is big and lists what could go, with sizes. It never deletes anything;
-  you decide and do it.
+- **Cleanup and agent config:** finds what is big, then cleans up old worktrees, caches and logs, and
+  sets one agent's variables, through the dashboard. See [Cleanup and agent config](#cleanup-and-agent-config).
+  It never runs `rm` or edits a config file itself, and it does not hand you terminal commands.
 - **Rewrite:** when you tap **Rewrite…** on something an agent learned and say what should change, the card
   arrives on its board; it rewrites the line that way and hands it back for you to accept
   (see [BRAIN.md](BRAIN.md#rewrite-a-learned-line)).
 - **Settings:** you say what you want in plain words ("use high effort for every agent"), and it
-  proposes the exact change for you to approve. See below.
+  proposes the exact change for you to approve, or makes a routine one and shows you a receipt with Undo.
+  See below.
 
 ## Settings by conversation
 
@@ -83,13 +85,74 @@ To see who the Maintainer is (`maintainer@<computer>`) and which proposals are w
 
 Its memory stays on its computer: it does not commit or push its folder.
 
+## Cleanup and agent config
+
+Two more kinds of change go through the same cards, and the dashboard (the daemon) makes them, never the
+Maintainer. It names the change; the dashboard checks the rules below.
+
+- **Cleanup:** `seeyourai maintainer propose delete <absolute path>… --why "…"`
+- **Agent config:** `seeyourai maintainer propose agent-config <agent> KEY=VALUE… [--unset KEY] [--restart] --why "…"`
+
+**It acts on its own by default.** The owner setting **Act on its own** is on, so `seeyourai maintainer do …`
+applies at once when every rule passes, with a receipt and Undo. It still asks (a Yes/No card) when unsure, or
+when history shows you undid or declined something like it. You can turn **Act on its own** off in the
+Maintainer's Settings (Launch command section) on the signed-in dashboard; while it is off, `do` behaves
+exactly like `propose` and changes nothing until you tap Yes. Turning it back on needs an owner session with a
+fresh sign-in, like skipping checks. `seeyourai maintainer status` says which it is. The Maintainer itself, the
+command line, `do` and proposals can turn it off but never back on. Everything below about `do` applying at once is for when it is on.
+
+`propose` always asks: a Yes/No card (Yes only from the owner, the same guards as settings: the card
+must match the saved proposal, 24 hours, stale check, answered once). `do` takes the same words and,
+when every rule passes, applies the change **at once** and posts a receipt in the chat with an **Undo**
+button (and **Fine**). Anything `do` is not sure about becomes the Yes/No card, and says why: `--ask`,
+more than 20 items or 1 GB, a restart, or something like what you undid or
+declined before.
+
+**Cleanup rules.** Paths are absolute, with no globs and no `..`; a symbolic link is refused, and the real
+path is checked when proposed and again when applied. Allowed only under the temp folder, the builder worktree folders (`$WORKTREES_DIR`, default
+`$PROJECTS_DIR/.worktrees`) and, inside the seeyourai folder, an **allow list**: `logs/`, `cache/` and
+`runtime/<build>` (not the current build) (the folders' contents, never the folder itself), `jobs/<id>/output`, files of ended `instances/`, and
+`data/<agent>/<working files>`. Everything else there is refused (credentials, providers, billing, `bin/`,
+`auth/`, `bots/`, `channels/`, `mail/`, `tls/`, `trash/`, the config and the top-level files). Also refused:
+`/Applications`, `/System`, `/Library`, `~/Library`, your home folder, an agent's own folder (its brain,
+`memory/`, `.claude/`) and a `.git` folder outside a worktree. Each path is checked again right before
+its own move: no symbolic link in any component, and the real path unchanged. At most 50 paths. The card lists the paths and their total size; when applied,
+a path that grew by more than 10% or changed from file to folder is refused. **Nothing is destroyed:** each
+path is moved into `<seeyourai folder>/trash/<date>/<id>/` (with a manifest of where it came from),
+**Undo** moves each item back on its own: one that cannot go back (its place is taken again) stays in the
+trash with the manifest naming only it, is held from the 7-day emptying, and a later Undo retries it.
+The receipt says "moved to the trash (kept 7 days, frees N when emptied)", not that space was freed.
+The dashboard empties trash older than 7 days once a day.
+
+**Agent-config rules.** Only keys the dashboard lets a lower-scope session set (display name,
+description, emoji, idle clear and compact limits, context window, reply settings). Never `BOT_CMD`
+(a launch command can run anything: the owner changes it in Settings), anything that looks like a secret
+(`TOKEN`, `KEY`, `SECRET`, `PASSWORD`), `TELEGRAM_*` or access, billing; never the Maintainer's own
+config. The card shows every value in full; a change too long for it is refused, not cut. The values before are saved: a Yes after the value changed is stale. It is
+applied the way `seeyourai agent config` does it, then the agent is restarted if asked. Undo puts the old
+values back.
+
+**History.** Every applied, undone, kept and declined action is a line in
+`<seeyourai folder>/maintainer-decisions.jsonl`. The Maintainer reads it with
+`seeyourai maintainer history [--kind K]` before it acts, and asks instead of acting on anything like
+what you undid or declined.
+
+## The Maintainer's own permission mode
+
+You choose it, like any agent's: Auto (the default), or skip all checks, **only from its Settings page**
+on the signed-in dashboard (an owner session, with a fresh sign-in for skipping checks). The command line
+never loosens it, for anyone: who is typing cannot be told from the environment, so `seeyourai agent
+permissions` and `agent config` refuse it. The dashboard records that the owner chose it; a launch that
+finds bypass without that record puts it back to auto. The Maintainer itself, its proposals and its `do`
+actions can never loosen its own permissions.
+
 ## What it may run
 
 Its `.claude/settings.json` lets it run, without asking, commands that read the computer and
 the upkeep it is for: `Read`, `Glob`, `Grep`, `ls`, `cat`, `head`, `tail`, `grep` and `wc`,
 plus `seeyourai status`, `doctor`, `version`,
 `daemon status`, `agent list|status|info|brain-check|restart`, `update --check`, `update`,
-`worker status|start|stop`, `maintainer status|settings|propose`, `df`, `du -sh`, `uname` and
+`worker status|start|stop`, `maintainer status|settings|history|propose|do`, `df`, `du -sh`, `uname` and
 `sw_vers`.
 
 Other commands, `find` among them, go through auto mode's check. It may never run `rm`, `sudo`, or
@@ -104,8 +167,8 @@ The Maintainer runs in Claude Code's auto permission mode. Routine reads go ahea
 looks risky still asks you or is blocked, and the commands above never ask. If you give it a model
 that has no auto mode (such as `haiku`), it runs in default mode instead, where each action outside
 the list above asks you first. It does not take
-bypass, never runs with Remote Control, and its role cannot be changed from the dashboard or the
-command line. An install that already has a Maintainer moves it to auto the next time that
+bypass on its own, never runs with Remote Control, and its role cannot be changed from the dashboard or the
+command line. (You can switch its checks off yourself in Settings; it cannot.) An install that already has a Maintainer moves it to auto the next time that
 Maintainer launches. These limits are for the Maintainer. A program already running as you on this
 computer can change settings directly, as you can.
 

@@ -16,7 +16,8 @@ import { readBotNames } from '../lib/bot/bot-username.ts'
 import { DEFAULT_KEYS } from '../lib/bot/install-defaults.ts'
 import { readDefaults } from '../commands/install-defaults.ts'
 import { ensureMaintainer, ensureSays } from '../commands/maintainer.ts'
-import { readProposals, PROPOSAL_TTL_MS } from '../commands/maintainer-proposals.ts'
+import { actsEnabled, readProposals, PROPOSAL_TTL_MS } from '../commands/maintainer-proposals.ts'
+import { decisionLine, readDecisions } from '../commands/maintainer-actions.ts'
 import { bringUp } from '../commands/bot-lifecycle.ts'
 import { daemonMachine, daemonPropose } from '../commands/ask-daemon.ts'
 import { loginCheck } from '../commands/machine-check.ts'
@@ -24,7 +25,49 @@ import { DAEMON_PORT, die, lifecycle, say, SEEYOURAI_HOME, SELF_HARNESS } from '
 import { atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
 
-const USAGE = 'usage: seeyourai maintainer [status | settings | propose --thread T --set KEY=VALUE [--set …] [--why TEXT] | ensure | on | off]'
+const USAGE = 'usage: seeyourai maintainer [status | settings | history [--kind K] | propose|do (settings --set KEY=VALUE… | delete PATH… | agent-config AGENT KEY=VALUE… [--unset KEY] [--restart]) [--thread T] [--why TEXT] [--ask] | ensure | on | off]'
+const ACTION_USAGE = 'usage: seeyourai maintainer propose|do delete <absolute path>… --why "…"   |   … agent-config <agent> KEY=VALUE… [--unset KEY] [--restart] --why "…"   |   … settings --set KEY=VALUE… [--why …]   (do: also --ask; all take --thread T, default main)'
+
+/** The body of POST /api/maintainer/propose|do for `delete`, `agent-config` and `settings`, from the words after the verb. Throws what is wrong. */
+export function parseAction(args: readonly string[], verb: 'propose' | 'do'): Record<string, unknown> {
+  const flags: Record<string, string[]> = { set: [], unset: [], thread: [], why: [] }
+  const bools = new Set<string>()
+  const words: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--ask' || a === '--restart') {
+      if (a === '--ask' && verb !== 'do') throw new Error('--ask is for `do` (propose always asks)')
+      bools.add(a.slice(2))
+    } else if (a === '--set' || a === '--unset' || a === '--thread' || a === '--why') {
+      const v = args[++i]
+      if (v === undefined) throw new Error(`${a} needs a value`)
+      flags[a.slice(2)]!.push(v)
+    } else if (a.startsWith('--')) throw new Error(`unknown flag ${a}`)
+    else words.push(a)
+  }
+  const kind = words[0] && ['settings', 'delete', 'agent-config'].includes(words[0]) ? words.shift()! : (flags.set!.length && !words.length ? 'settings' : '')
+  if (!kind) throw new Error(ACTION_USAGE)
+  const body: Record<string, unknown> = { kind, thread: flags.thread!.at(-1) ?? 'main', why: flags.why!.at(-1) ?? '', ...(bools.has('ask') ? { ask: true } : {}) }
+  if (kind === 'settings') {
+    if (words.length) throw new Error(ACTION_USAGE)
+    body.set = parseSets(flags.set!)
+  } else if (kind === 'delete') {
+    if (!words.length || flags.set!.length || flags.unset!.length || bools.has('restart')) throw new Error(ACTION_USAGE)
+    body.paths = words
+  } else {
+    const agent = words.shift()
+    if (!agent || flags.set!.length) throw new Error(ACTION_USAGE)
+    const set: Record<string, string> = {}
+    for (const w of words) {
+      const at = w.indexOf('=')
+      if (at < 1) throw new Error(`${w}: KEY=VALUE`)
+      set[w.slice(0, at)] = w.slice(at + 1)
+    }
+    Object.assign(body, { agent, set, unset: flags.unset, restart: bools.has('restart') })
+  }
+  return body
+}
+
 
 /** `--set` names, as typed, to the defaults' own names. */
 const KEYS: Record<string, keyof typeof DEFAULT_KEYS> = {
@@ -79,6 +122,7 @@ function status(): void {
   say([
     there ? `Maintainer: ${maintainerShown(SEEYOURAI_HOME, hostname().split('.')[0] || hostname())}` : rec && !readBotNames(SEEYOURAI_HOME).some(b => b.id === rec.id) ? `Maintainer: none (${rec.name} was removed; it is not made again until: seeyourai maintainer on)` : 'Maintainer: none yet',
     `Made by seeyourai: ${off ? 'off' : 'on'}`,
+    ...(there ? [actsEnabled(SEEYOURAI_HOME, there.name) ? 'Act on its own: on, the default (do applies at once within the rules; the owner can turn it off in Settings)' : 'Act on its own: off (do asks first, like propose; the owner turned it off and can turn it on in its Settings)'] : []),
     ...(open.length ? ['Waiting for your answer in the chat:', ...open.map(p => `  ${p.question}${p.why ? ` (${p.why})` : ''}`)] : []),
   ])
 }
@@ -95,7 +139,7 @@ function settings(): void {
 
 const maintainer: Command = {
   name: 'maintainer',
-  startsDaemon: args => args[0] === 'propose' || args[0] === 'ensure' || args[0] === 'on',
+  startsDaemon: args => args[0] === 'propose' || args[0] === 'do' || args[0] === 'ensure' || args[0] === 'on',
   help: [
     "  seeyourai maintainer [status]        [whole computer] this computer's Maintainer: who it is, and the changes waiting for your answer",
     "  seeyourai maintainer settings        [whole computer] this computer's defaults, as the Maintainer reads them",
@@ -103,6 +147,12 @@ const maintainer: Command = {
     '                                       [whole computer] put a Yes/No card for a change to the defaults in chat thread T;',
     '                                       the dashboard makes the change when the owner taps Yes (keys: model, effort,',
     '                                       permission-mode auto, remote-control, start-at-login, stop-account-sync, dreaming)',
+    '  seeyourai maintainer propose delete PATH… [--why TEXT]   |   propose agent-config AGENT KEY=VALUE… [--unset KEY] [--restart] [--why TEXT]',
+    '                                       [whole computer] the same for cleanup (moved to the trash, kept 7 days) and one agent\'s config',
+    '  seeyourai maintainer do <the same words> [--ask]',
+    '                                       [whole computer] with "Act on its own" on (owner setting, on by default) and every rule passing, the dashboard does it AT ONCE',
+    '                                       and posts a receipt with Undo; otherwise it asks as propose does',
+    '  seeyourai maintainer history [--kind K]  [whole computer] what was done, undone or declined here: check it before acting',
     '  seeyourai maintainer ensure          [whole computer] make the Maintainer if this computer should have one and has none',
     '  seeyourai maintainer on|off          [whole computer] let seeyourai make the Maintainer, or never (off keeps one that is there)',
   ],
@@ -110,24 +160,21 @@ const maintainer: Command = {
     const sub = args[0] ?? 'status'
     if (sub === 'status' && args.length <= 1) return status()
     if (sub === 'settings' && args.length === 1) return settings()
-    if (sub === 'propose') {
-      const sets: string[] = []
-      const rest: string[] = []
-      for (let i = 1; i < args.length; i++) {
-        if (args[i] === '--set') {
-          const v = args[++i]
-          if (v === undefined) die('--set needs KEY=VALUE')
-          sets.push(v)
-        } else rest.push(args[i]!)
-      }
-      const { positionals, values } = parseArgs(rest, { valueFlags: ['thread', 'why'] })
-      if (positionals.length || !values.thread) die('usage: seeyourai maintainer propose --thread T --set KEY=VALUE [--set …] [--why TEXT]')
-      let set: Record<string, unknown>
-      try { set = parseSets(sets) } catch (e) { die(e instanceof Error ? e.message : String(e)) }
-      const r = await daemonPropose(DAEMON_PORT, SEEYOURAI_HOME, { thread: values.thread, set, why: values.why ?? '' })
+    if (sub === 'history') {
+      const { positionals, values } = parseArgs(args.slice(1), { valueFlags: ['kind'] })
+      if (positionals.length) die('usage: seeyourai maintainer history [--kind settings|delete|agent-config]')
+      const all = readDecisions(SEEYOURAI_HOME, values.kind || undefined)
+      say(all.length ? ['What was done, undone or declined here (newest last). Ask instead of acting when the owner undid or declined something like it:', ...all.slice(-50).map(decisionLine)] : ['Nothing has been proposed or done yet.'])
+      return
+    }
+    if (sub === 'propose' || sub === 'do') {
+      let body: Record<string, unknown>
+      try { body = parseAction(args.slice(1), sub) } catch (e) { die(e instanceof Error ? e.message : String(e)) }
+      const r = await daemonPropose(DAEMON_PORT, SEEYOURAI_HOME, body, {}, sub)
       if (!r) die('the dashboard could not be asked (is it running? seeyourai daemon status)')
       if (r.status !== 200) die(String(r.body.error ?? `the dashboard said ${r.status}`))
-      say([`Asked in the chat: ${String(r.body.change)}`, 'It changes only when your owner taps Yes there.'])
+      if (sub === 'do' && r.body.done === true) say([`Done: ${String(r.body.change)}`, 'A receipt with an Undo button is in the chat.'])
+      else say([`Asked in the chat: ${String(r.body.change)}`, ...(r.body.asked ? [`(It asks first because ${String(r.body.asked)}.)`] : []), 'It changes only when your owner taps Yes there.'])
       return
     }
     if (sub === 'ensure' && args.length === 1) {

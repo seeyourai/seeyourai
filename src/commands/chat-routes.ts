@@ -295,7 +295,9 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
             const settled = await settleProposal(home, botName, thread, proposed, body.choice, async () => {
               id = (await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface), sender })).id
             })
-            return Response.json({ ok: true, id, thread, applied: settled.applied, proposal: settled.proposal.id }, nostore)
+            // What the daemon did (the cleanup's size, the restart, an undo) is said in the thread, as the Maintainer's own line.
+            if (settled.report) await appendThreadLine(home, botName, thread, { direction: 'out', text: settled.report, ts: new Date().toISOString(), id: randomBytes(4).toString('hex') } satisfies ChatMessage)
+            return Response.json({ ok: true, id, thread, applied: settled.applied, proposal: settled.proposal.id, ...(settled.undone ? { undone: true } : {}) }, nostore)
           }
           // A tap in a clone's thread is typed into it like a message, under the same rules (a Full or Owner device on this computer, its own agent's clone).
           if (INSTANCE_ID_RE.test(thread) && o.instances) {
