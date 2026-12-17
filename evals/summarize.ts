@@ -100,7 +100,7 @@ for (const c of result.cases) {
 let exitCode = 0
 // The recall and dreaming suites have a pass rule of their own (evals/recall/verdict.ts, evals/dreaming/verdict.ts); exit 6 means the rule failed.
 let recallFailed = false
-if (suite === 'recall' || suite === 'dreaming') { const v = (suite === 'recall' ? recallVerdict : dreamingVerdict)(entries); console.log(v.lines.join('\n')); recallFailed = !v.ok }
+if (suite === 'recall' || suite === 'recall-session-start' || suite === 'dreaming') { const v = (suite === 'dreaming' ? dreamingVerdict : recallVerdict)(entries); console.log(v.lines.join('\n')); recallFailed = !v.ok }
 if (process.argv.includes('--record') || process.argv.includes('--compare')) exitCode = recordAndCompare(entries, process.argv, suite)
 
 if (cleanup && existsSync(process.argv[2]!)) writeFileSync(process.argv[2]!, JSON.stringify(result, null, 2))
