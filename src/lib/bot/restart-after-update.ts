@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { isRestrictedBot } from './restricted.ts'
 import { turnOpenNow } from '../claude/turn.ts'
 import { paneShowsBackground, paneTypable, whyNotTypable } from './pane-free.ts'
+import { hasChannel } from './channel-flags.ts'
 import { firstHold, holdOver } from './type-held.ts'
 
 export const RESTART_PENDING_FILE = 'restart-pending.json'
@@ -47,6 +48,14 @@ export function restartAfterUpdateOn(config: Readonly<Record<string, string | un
 
 const shellListed = (list: string) => list.split(',').some(t => t.trim() === 'Bash')
 
+/** BOT_CMD's words, quotes dropped, without leading NAME=value env assignments (`FOO=1 claude ...`). */
+function claudeWords(botCmd: string): string[] {
+  const t = botCmd.split(/\s+/).map(x => x.replace(/^(['"])(.*)\1$/, '$2')).filter(Boolean)
+  let i = 0
+  while (i < t.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(t[i]!)) i++
+  return t.slice(i)
+}
+
 /**
  * True only when the launch command certainly leaves the agent no shell: `--tools` names a list without Bash
  * (or an empty one), or `--disallowedTools` names Bash outright, or the agent is locked down (`--restricted`,
@@ -55,7 +64,7 @@ const shellListed = (list: string) => list.split(',').some(t => t.trim() === 'Ba
  */
 export function launchHasNoShell(botCmd: string, declared: Readonly<Record<string, string | undefined>> = {}): boolean {
   const lockedDown = isRestrictedBot(declared, botCmd)
-  const t = botCmd.split(/\s+/).map(x => x.replace(/^(['"])(.*)\1$/, '$2')).filter(Boolean)
+  const t = claudeWords(botCmd)
   if (!lockedDown && t[0] !== 'claude' && !/\/claude$/.test(t[0] ?? '')) return false
   const values = (flag: string, alt = flag): string[] => {
     const out: string[] = []
@@ -71,6 +80,18 @@ export function launchHasNoShell(botCmd: string, declared: Readonly<Record<strin
   if (values('--disallowedTools', '--disallowed-tools').some(v => shellListed(v))) return true
   // Locked down and no --tools list that names Bash (a list without it returned above): no shell.
   return lockedDown && !(last !== undefined && shellListed(last))
+}
+
+/**
+ * True when the agent cannot answer the ask: it has no shell (launchHasNoShell), or it is a Claude Code launch
+ * that does not load the `mail` channel, so the ask mail is never read and it could never mark itself ready.
+ * Such an agent is restarted at its first quiet moment (recorded as `noShell`, which the tick already reads).
+ */
+export function launchCannotMarkReady(botCmd: string, declared: Readonly<Record<string, string | undefined>> = {}): boolean {
+  if (launchHasNoShell(botCmd, declared)) return true
+  const w = claudeWords(botCmd)
+  const isClaude = w[0] === 'claude' || /\/claude$/.test(w[0] ?? '')
+  return isClaude && !hasChannel(botCmd, 'server:mail')
 }
 
 /** For an agent with no shell: no command to run; it is restarted when idle. */
@@ -102,7 +123,14 @@ async function writePending(stateDir: string, p: RestartPending): Promise<void> 
 
 /** Record the ask and mail the agent. Returns true when the agent was asked. */
 export async function askToRestart(stateDir: string, version: string, now: number, send: (text: string) => Promise<boolean>, opts: { noShell?: boolean } = {}): Promise<boolean> {
-  await writePending(stateDir, { version, askedAt: now, ...(opts.noShell ? { noShell: true } : {}) })
+  // An ask already pending keeps its earlier clock (releases less than 2 hours apart must not push the fallback
+  // out forever) and its ready mark; only the version moves on.
+  const before = await readPending(stateDir)
+  await writePending(stateDir, {
+    version, askedAt: before ? Math.min(before.askedAt, now) : now,
+    ...(before?.readyAt !== undefined ? { readyAt: before.readyAt } : {}),
+    ...(opts.noShell ? { noShell: true } : {}),
+  })
   return send(opts.noShell ? restartAskTextNoShell(version) : restartAskText(version)).catch(() => false)
 }
 
