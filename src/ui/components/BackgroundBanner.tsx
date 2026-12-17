@@ -21,7 +21,8 @@ export function BackgroundBanner() {
     const t = setInterval(() => void look(), 60_000)
     return () => { live = false; clearInterval(t) }
   }, [])
-  if (!status || status.running || !status.message) return null
+  // Also shown while it runs when only the daemon ticks: the background job is the fallback and it is gone.
+  if (!status || !status.message) return null
   const fix = async () => {
     setBusy(true); setError(null)
     try {

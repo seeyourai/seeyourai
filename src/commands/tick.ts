@@ -557,12 +557,15 @@ function minuteOf(d: Date): Date {
 
 /**
  * The minutes this tick fires, oldest first, the last one at the real time: those after `last` (the
- * minute the last tick fired), at most `cap` of them. None when this minute was fired already; only
- * this one on the first tick, or when the clock went back. Pure.
+ * minute the last tick fired), at most `cap` of them. None when this minute was fired already or a
+ * newer one was (a late tick); only this one on the first tick, or when the clock went back by more than `cap` minutes. Pure.
  */
 export function minutesToFire(last: number | null, now: Date, cap = CATCH_UP_MINUTES): Date[] {
   const current = minuteOf(now).getTime()
-  if (last === null || last > current) return [now]
+  if (last === null) return [now]
+  // A little ahead is a tick that read its clock late and got the lock after a newer one fired: fire nothing.
+  // Only a bigger jump back is the clock changing.
+  if (last > current) return last - current < cap * 60_000 ? [] : [now]
   if (last === current) return []
   const out: Date[] = []
   for (let m = Math.max(last + 60_000, current - (cap - 1) * 60_000); m < current; m += 60_000) out.push(new Date(m))

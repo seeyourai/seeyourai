@@ -213,6 +213,12 @@ const tick: Command = {
 async function cmdTick(): Promise<void> {
   if (!(await pathIsDir(BOTS_DIR))) return
   const log = makeLogger(join(SEEYOURAI_HOME, '.watchdog', 'tick.log'), false)
+  // The background job is the fallback: while the daemon ticked in the last 90 s, only say it ran. That keeps
+  // the two from firing the same minute twice and from running autosync, the plan meter and checks twice a minute.
+  if (process.env.SEEYOURAI_TICK_SOURCE !== 'daemon') {
+    const { daemonTickedWithin, stampTick } = await import('../commands/ops-alert.ts')
+    if (daemonTickedWithin(SEEYOURAI_HOME, 90_000)) { await stampTick(SEEYOURAI_HOME, 'job').catch(() => {}); return }
+  }
   // Alert if cron went silent since the last tick, so an outage is reported once ticks resume.
   await checkTickLiveness(SEEYOURAI_HOME, SELF_HARNESS, { log })
   try {
@@ -239,7 +245,7 @@ async function cmdTick(): Promise<void> {
     throw err
   } finally {
     // Stamp even on failure: the gap check is about the runtime being alive.
-    await stampTick(SEEYOURAI_HOME).catch(() => {})
+    await stampTick(SEEYOURAI_HOME, process.env.SEEYOURAI_TICK_SOURCE === 'daemon' ? 'daemon' : 'job').catch(() => {})
   }
 }
 
@@ -248,12 +254,24 @@ const installCron: Command = {
   aliases: ['install-cron'],
   // Writing a crontab line or a LaunchAgent needs no dashboard; the first tick starts it.
   startsDaemon: false,
-  help: ['  seeyourai background on              [whole computer] turn background running on: schedules and updates (macOS: a LaunchAgent; Linux: a crontab line); install-cron is the old name'],
+  help: ['  seeyourai background on|status       [whole computer] turn background running on: schedules and updates (macOS: a LaunchAgent; Linux: a crontab line), or say what is ticking now; install-cron is the old name'],
   run: cmdInstallCron,
 }
 
 async function cmdInstallCron(args: string[]): Promise<void> {
-  if (args[0] && args[0] !== 'on') die('usage: seeyourai background on')
+  if (args[0] && args[0] !== 'on' && args[0] !== 'status') die('usage: seeyourai background on | status')
+  if (args[0] === 'status') {
+    const { tickedBy, lastTickAt, TICK_STALE_MS } = await import('../commands/ops-alert.ts')
+    const by = tickedBy(SEEYOURAI_HOME)
+    const legacy = by === null && lastTickAt(SEEYOURAI_HOME) !== null && Date.now() - lastTickAt(SEEYOURAI_HOME)! < TICK_STALE_MS
+    const says = legacy ? 'ticking (which one is not recorded yet)'
+      : by === 'both' ? 'ticking now: the dashboard daemon, with the background job as the fallback'
+      : by === 'daemon' ? 'ticking now: the dashboard daemon only; the background job is not running (seeyourai background on)'
+      : by === 'job' ? 'ticking now: the background job (the dashboard daemon is not running or not ticking)'
+      : lastTickAt(SEEYOURAI_HOME) === null ? 'not ticking: it has never run, so schedules do not fire (seeyourai background on)' : 'not ticking: schedules are paused (seeyourai background on)'
+    process.stdout.write(`Schedules need the dashboard daemon or the background job. ${says}\n`)
+    return
+  }
   // Use the stable launcher so the tick survives a dev-to-compiled swap.
   const tickBin = isCompiledPath(SELF_SCRIPT) ? SELF_SHELL : join(SELF_HARNESS, 'bin', 'seeyourai')
   process.stdout.write((await registerTick(tickBin).catch(e => die(e instanceof Error ? e.message : String(e)))) + '\n')

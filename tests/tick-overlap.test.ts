@@ -63,8 +63,12 @@ describe('minutesToFire', () => {
   test('no further back than the catch-up limit', () => {
     expect(minutesToFire(t(0), at(30), 3).map(d => d.getMinutes())).toEqual([28, 29, 30])
   })
-  test('a clock that went back starts over at the current minute', () => {
-    expect(minutesToFire(t(10), at(2)).map(d => d.getMinutes())).toEqual([2])
+  test('a clock that went back a long way starts over at the current minute', () => {
+    expect(minutesToFire(t(30), at(2)).map(d => d.getMinutes())).toEqual([2])
+  })
+  test('a late tick, a minute or two behind the minute already fired, fires nothing', () => {
+    expect(minutesToFire(t(5), at(4, 59))).toEqual([])
+    expect(minutesToFire(t(10), at(2))).toEqual([])
   })
 })
 
@@ -79,6 +83,16 @@ describe('tickAll when ticks run long or overlap', () => {
       await tickAll(h, process.cwd(), f.log)
     })
     expect(f.take()).toEqual(['a-0'])
+  })
+
+  test('the daemon and the background job tick the same minute at once: each schedule fires once', async () => {
+    const h = await home(['a', 'b'])
+    const f = firings()
+    await withHome(h, async () => {
+      setSystemTime(at(0, 1))
+      await Promise.all([tickAll(h, process.cwd(), f.log), tickAll(h, process.cwd(), f.log)])
+    })
+    expect(f.take()).toEqual(['a-0', 'b-0'])
   })
 
   test('a minute launchd skipped (the tick before ran long) is fired late, not lost', async () => {

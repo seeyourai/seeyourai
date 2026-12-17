@@ -27,6 +27,7 @@ import { createRemoteServices } from './remote-services.ts'
 import { dashboardSpeech } from './voice-routes.ts'
 import { parseRemoteBot } from '../lib/channels/remote-bots.ts'
 import { startPeriodic, type IntervalClock } from './journal-timer.ts'
+import { createDaemonTick, everyMinute, spawnTick, type DaemonTick } from './daemon-tick.ts'
 import { createVoiceService } from '../lib/voice/voice.ts'
 import { createMcpHandler } from './mcp.ts'
 import { APP_API_BASE, appApiPortFromEnv, apiError, startAppApiListener, type AppApiListener } from './app-api.ts'
@@ -150,6 +151,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   memoryInboxCheck?: () => Promise<unknown>
   /** Background running's watch; default one on this home. false = none (tests). */
   backgroundWatch?: BackgroundWatch | false
+  /** The every-minute tick the daemon runs itself (commands/daemon-tick); default: spawns `seeyourai tick` when this is the installed launcher's daemon. false = none (tests). */
+  daemonTick?: DaemonTick | false
   memoryInboxEveryMs?: number
   memoryInboxClock?: IntervalClock
   /** Skill-use counting from Claude Code transcripts (commands/skill-usage-check): unset = none. */
@@ -950,6 +953,14 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     browserHub.sweepControl()
     await agentBrowsers.sweepIdle()
   }, 60_000)
+  // The every-minute tick, run here while the daemon is up; the LaunchAgent / crontab line is the fallback.
+  // Only for the installed launcher's own daemon: a source checkout or a daemon beside a proven one does not tick.
+  const tickLauncher = join(opts.harnessDir ?? assets().root(), 'bin', 'seeyourai')
+  const daemonTick: DaemonTick | undefined = opts.daemonTick === false || beside ? undefined
+    : (opts.daemonTick ?? (opts.seeyouraiHome && !existsSync(join(opts.harnessDir ?? assets().root(), '.git')) && existsSync(tickLauncher)
+      ? createDaemonTick({ run: spawnTick([tickLauncher, 'tick'], process.env, opts.seeyouraiHome), log: line => console.error(line) })
+      : undefined))
+  const stopDaemonTick = daemonTick ? everyMinute(() => { void daemonTick.tick().catch(() => {}) }) : undefined
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
   const stopRegistry = opts.registryCheck ? startPeriodic(opts.registryCheck, opts.registryEveryMs ?? 60_000, undefined, opts.registryClock) : null
   const stopPortal = opts.portalCheck ? startPeriodic(opts.portalCheck, opts.portalEveryMs ?? 20_000, undefined, opts.portalClock) : null
@@ -992,6 +1003,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       if (telegramWatchTimer) clearInterval(telegramWatchTimer)
       telegramWatch?.stop()
       stopMinuteSweep()
+      stopDaemonTick?.()
       browserHub.shutdown()
       void agentBrowsers.stopAll()
       stopJournal?.()
