@@ -284,11 +284,34 @@ export class WorkerPausedError extends Error {
   constructor() { super('worker is paused') }
 }
 
+/**
+ * How many times authorization asks again when the answer was only "cannot say right now" (Tailscale's lookup failed or
+ * timed out, here or at the primary), and how long it waits between. A real no (another machine, a primary that no longer
+ * has the command, a proof that does not match) is never asked again. Without this, one slow `tailscale` call (3 s timeout)
+ * failed an update for good as authorization_failed, and the primary waited an hour to ask again.
+ */
+export const AUTHORIZE_TRIES = 3
+export const AUTHORIZE_RETRY_MS = 2_000
+
 /** A claim may have changed in transit or been revoked while the worker was preparing it. */
 export async function authorizeWorkerCommand(
   home: string, primary: PrimaryFile, claim: WorkerCommandClaim, deliveryNonce: string,
-  d: Pick<JoinDeps, 'tailnet' | 'resolve' | 'fetch' | 'now'> & { signal?: AbortSignal },
+  d: Pick<JoinDeps, 'tailnet' | 'resolve' | 'fetch' | 'now'> & { signal?: AbortSignal; pause?: (ms: number) => Promise<void> },
 ): Promise<void> {
+  const again = async () => {
+    await retry(AUTHORIZE_RETRY_MS, d.signal, d.pause)
+    d.signal?.throwIfAborted()
+  }
+  // Only 'ok' goes on; 'mismatch' (Tailscale names another machine) stops at once; 'unknown' is asked again a few times.
+  const confirmPrimary = async () => {
+    for (let attempt = 1; ; attempt++) {
+      const id = await primaryIdentity(primary, d)
+      if (id === 'ok') return
+      if (id === 'mismatch') throw new Error('the primary no longer matches the enrolled Tailscale node')
+      if (attempt >= AUTHORIZE_TRIES) throw new Error(`Tailscale could not confirm the primary (${AUTHORIZE_TRIES} tries)`)
+      await again()
+    }
+  }
   const checkLocal = async () => {
     const current = await loadPrimary(home)
     if (!current || current.token !== primary.token || current.url !== primary.url || current.primaryNodeId !== primary.primaryNodeId || current.pin !== primary.pin) {
@@ -303,21 +326,30 @@ export async function authorizeWorkerCommand(
     d.signal?.throwIfAborted()
   }
   await checkLocal()
-  await checkPrimaryIdentity(primary, d)
-  const nonce = randomBytes(16).toString('hex')
+  await confirmPrimary()
+  // A 401 'refused' ("could not be verified just now", e.g. the primary's Tailscale lookup of this worker failed) comes from
+  // the primary's gate before its handler runs, so it changed nothing there. Each new ask is signed afresh with a new nonce
+  // and must pass the whole gate and the same check again: asking again grants nothing a first ask would not.
+  let allowed: Response
+  let nonce: string
+  for (let attempt = 1; ; attempt++) {
+    nonce = randomBytes(16).toString('hex')
+    const timeout = AbortSignal.timeout(10_000)
+    allowed = await primaryFetch(primary, d.fetch)(`${primary.url}/api/worker/commands/${claim.id}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nonce, command: claim, deliveryNonce }),
+      signal: d.signal ? AbortSignal.any([d.signal, timeout]) : timeout,
+    })
+    if (allowed.status !== 401 || await refusalOf(allowed) !== 'refused' || attempt >= AUTHORIZE_TRIES) break
+    await again()
+  }
   const proof = commandProof(await digest(primary.token), nonce, claim, deliveryNonce)
-  const timeout = AbortSignal.timeout(10_000)
-  const allowed = await primaryFetch(primary, d.fetch)(`${primary.url}/api/worker/commands/${claim.id}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ nonce, command: claim, deliveryNonce }),
-    signal: d.signal ? AbortSignal.any([d.signal, timeout]) : timeout,
-  })
   const response = (allowed.ok ? await allowed.json().catch(() => null) : null) as { proof?: unknown } | null
   if (typeof response?.proof !== 'string' || !timingSafeEqual(proof, response.proof)) {
-    throw new Error('the primary no longer authorizes this command')
+    throw new Error(`the primary no longer authorizes this command (HTTP ${allowed.status})`)
   }
-  await checkPrimaryIdentity(primary, d)
+  await confirmPrimary()
   await checkLocal()
 }
 
@@ -2138,6 +2170,8 @@ async function runManagementCommand(
   const finish = (result: ManagementResult) => finishManagement(d.home, primary, cmd, nonce, result, d, log, !audited)
   try { await authorizeWorkerCommand(d.home, primary, cmd, nonce, d) }
   catch (e) {
+    // Why, in this worker's own log: "could not confirm" on the card is several different things.
+    if (!(e instanceof WorkerPausedError)) log(`id=${cmd.id} authorization failed: ${oneLine(e instanceof Error ? e.message : String(e), 200)}`)
     const outcome = await finish({ ok: false, error: e instanceof WorkerPausedError ? 'worker_paused' : 'authorization_failed' })
     // After leaving, or when talking to an older primary, the refusal may not be recorded.
     if (outcome !== 'revoked') await retry(WORKER_RETRY_MS, d.signal, d.pause)
