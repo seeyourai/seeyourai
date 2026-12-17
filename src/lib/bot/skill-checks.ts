@@ -196,6 +196,16 @@ export async function deadReferences(text: string, o: CheckOpts, ignore: Readonl
   return [...gone]
 }
 
+/** Host names that are also ordinary words or OS names: they only count in a host-like place (user@name, name.local, //name, name:80). */
+const COMMON_HOST_WORDS = new Set(['mac', 'macbook', 'linux', 'ubuntu', 'debian', 'raspberrypi', 'localhost', 'desktop', 'laptop', 'pc', 'server'])
+
+/** Does the line name this computer? Case-sensitive, as hostname writes it, as a whole token (not inside demo-mac or a longer dotted name). */
+function namesHost(line: string, name: string): boolean {
+  const e = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (!COMMON_HOST_WORDS.has(name.toLowerCase())) return new RegExp(`(?<![\\w-])${e}(?![\\w-])`).test(line)
+  return [`@${e}(?![\\w-])`, `(?<![\\w.-])${e}\\.(?:local|lan|home|internal|localdomain)(?![\\w-])`, `//${e}(?![\\w-])`, `(?<![\\w.-])${e}:\\d`].some(r => new RegExp(r).test(line))
+}
+
 /** Machine facts in a skill: this computer's host name, or an absolute home path, goes stale when the agent moves computers. */
 export function machineFacts(text: string, host: string): string[] {
   const out = new Set<string>()
@@ -206,7 +216,7 @@ export function machineFacts(text: string, host: string): string[] {
       if (/^\/(?:Users|home)\/(?:user|you|name|username|<)/i.test(m[0])) continue
       out.add(`the absolute path '${m[0].replace(/[.,;:)]+$/, '')}'`)
     }
-    for (const n of names) if (new RegExp(`(?<![\\w-])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`, 'i').test(line)) out.add(`this computer's name '${n}'`)
+    for (const n of names) if (namesHost(line, n)) out.add(`this computer's name '${n}'`)
   }
   return [...out]
 }
