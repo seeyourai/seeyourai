@@ -1638,6 +1638,7 @@ export const api = {
   flagLearned: (bot: string, id: string, reason?: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/flag`, { bot, ...(reason ? { reason } : {}) }),
   restoreLearned: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/restore`, { bot }),
   /** Rewrite: ask the Maintainer to rewrite a learned line the way the owner says (a card on its board). */
+  reviseRewrite: (bot: string, id: string, ask: string) => postJSON<{ card: string }>(`/api/brain-changes/${encodeURIComponent(id)}/generalize-revise`, { bot, ask }),
   generalizeLearned: (bot: string, id: string, ask?: string) => postJSON<{ card: string }>(`/api/brain-changes/${encodeURIComponent(id)}/generalize`, { bot, ...(ask ? { ask } : {}) }),
   /** The owner's answer to a rewrite waiting on the review list. */
   acceptRewrite: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot }),

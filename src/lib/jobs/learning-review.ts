@@ -57,8 +57,8 @@ export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolea
       return {
         id: r.id, kind: r.kind, state: r.state as 'queued' | 'quarantined', name: r.name,
         text: hidden ? null : textOf(r), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, createdAt: r.createdAt,
-        ...(r.generalizes ? { generalizes: { of: r.generalizes.of, before: hidden ? null : (byId.get(r.generalizes.of) ? textOf(byId.get(r.generalizes.of)!) : null) } } : {}),
-        ...(pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
+        ...(r.generalizes ? { generalizes: { of: r.generalizes.of, before: hidden ? null : (byId.get(r.generalizes.of) ? textOf(byId.get(r.generalizes.of)!) : null), ...(r.generalizes.rev ? { rev: r.generalizes.rev } : {}), ...(r.generalizes.asks?.length ? { asks: r.generalizes.asks } : {}), ...(r.generalizes.earlier?.length && !hidden ? { earlier: r.generalizes.earlier.map(t => (r.kind === 'instructions' ? cap(clean(t.trim())) : firstLine(t))) } : {}) } } : {}),
+        ...(r.generalizes ? (pending[r.generalizes.of] ? { generalizing: { card: pending[r.generalizes.of]!.card } } : {}) : pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
         ...(canGeneralize(r, records, pending) ? { generalizable: true } : {}),
       }
     })

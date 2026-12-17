@@ -38,6 +38,41 @@ const timeOf = (t: number): string => new Date(t).toLocaleTimeString([], { hour:
 /** The pending request, in words: "Rewriting… (card HELP-4)". */
 export const generalizingText = (g: { card: string }): string => `Rewriting… (card ${g.card})`
 
+/** The pending revision, in words. */
+export const revisingText = (g: { card: string }): string => `The Maintainer is revising it… (card ${g.card})`
+
+/** "Revision 2 · your requests: shorter; add an example" (only from the second revision on). */
+export const revisionLine = (g: { rev?: number; asks?: readonly string[] }): string | null =>
+  g.rev && g.rev > 1 ? `Revision ${g.rev}${g.asks?.length ? ` · your requests: ${g.asks.join('; ')}` : ''}` : null
+
+/** Decline · Change it… · Accept for a rewrite waiting on the owner. "Change it…" opens a box; sending it asks the Maintainer for another revision on the same card. */
+export function RewriteDecision({ busy, working, onDecline, onAccept, onChange, defaultOpen = false, defaultAsk = '' }: {
+  busy?: boolean; working?: boolean; onDecline?: () => void; onAccept?: () => void; onChange?: (ask: string) => void; defaultOpen?: boolean; defaultAsk?: string
+}) {
+  const [open, setOpen] = useState(defaultOpen)
+  const [ask, setAsk] = useState(defaultAsk)
+  const off = busy || working
+  return (
+    <div className="flex flex-col gap-2 pt-1">
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" className="min-h-11 flex-1" disabled={busy} onClick={onDecline} data-testid="review-decline">Decline</Button>
+        <Button variant="outline" className="min-h-11 flex-1" disabled={off || open} onClick={() => setOpen(true)} data-testid="review-change">Change it…</Button>
+        <Button className="min-h-11 flex-1" disabled={off} onClick={onAccept} data-testid="review-accept">Accept</Button>
+      </div>
+      {open && (
+        <div className="flex flex-col gap-2" data-testid="review-change-box">
+          <label className="text-xs text-muted-foreground" htmlFor="review-change-ask">What should change? The Maintainer writes a new version from the original, and you see it here.</label>
+          <Textarea id="review-change-ask" value={ask} maxLength={500} rows={2} onChange={e => setAsk(e.target.value)} className="text-sm" data-testid="review-change-ask" />
+          <div className="flex gap-2">
+            <Button variant="outline" size="sm" onClick={() => { setOpen(false); setAsk('') }} data-testid="review-change-cancel">Cancel</Button>
+            <Button size="sm" disabled={off || !ask.trim()} onClick={() => { onChange?.(ask.trim()); setOpen(false); setAsk('') }} data-testid="review-change-send">Send to Maintainer</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** What the box says before the owner types: the usual ask. */
 export const DEFAULT_REWRITE_ASK = 'Make it more general and keep one short example.'
 
@@ -45,7 +80,7 @@ export const DEFAULT_REWRITE_ASK = 'Make it more general and keep one short exam
 export function RewriteAsk({ busy, onSend, testid, className = '' }: { busy?: boolean; onSend?: (ask: string) => void; testid: string; className?: string }) {
   const [open, setOpen] = useState(false)
   const [ask, setAsk] = useState(DEFAULT_REWRITE_ASK)
-  if (!open) return <Button variant="link" size="sm" className={`h-auto self-start p-0 text-xs text-muted-foreground ${className}`} disabled={busy} onClick={() => setOpen(true)} data-testid={testid}>Rewrite…</Button>
+  if (!open) return <Button variant="outline" size="sm" className={`self-start ${className}`} disabled={busy} onClick={() => setOpen(true)} data-testid={testid}>Rewrite…</Button>
   return (
     <div className="flex flex-col gap-2 pt-1" data-testid={`${testid}-box`}>
       <label className="text-xs text-muted-foreground" htmlFor={`${testid}-ask`}>What should change? Your Maintainer rewrites it, and you see the before and after.</label>
@@ -58,12 +93,14 @@ export function RewriteAsk({ busy, onSend, testid, className = '' }: { busy?: bo
   )
 }
 
-export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll, onAccept, onDecline, onKeep, onDrop, onGeneralize }: {
+export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll, onAccept, onDecline, onKeep, onDrop, onGeneralize, onRevise, reviseOpen }: {
   row: ReviewRow; now?: number; canRead?: boolean; busy?: boolean
   /** The whole text, once the owner opened it (a note or held change shows its first line until then). */
   full?: string
   onReadAll?: () => void
   onAccept?: () => void; onDecline?: () => void; onKeep?: () => void; onDrop?: () => void; onGeneralize?: (ask: string) => void
+  /** Change it…: ask for another revision of a waiting rewrite. */
+  onRevise?: (ask: string) => void; reviseOpen?: boolean
 }) {
   // A rewrite waiting for the owner has its own Decline / Accept, even when it is outside text (it is shown in full, Before and After).
   const rewrite = row.generalizes !== undefined
@@ -91,13 +128,23 @@ export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll,
             </>
           })()
         : <div className="text-sm text-muted-foreground" data-testid="review-text">Turn on Require sign-in to read this.</div>}
-      {row.generalizing && <div className="text-xs text-muted-foreground" data-testid="review-generalizing">{generalizingText(row.generalizing)}</div>}
+      {rewrite && revisionLine(row.generalizes!) && <div className="min-w-0 text-xs break-words text-muted-foreground" data-testid="review-revision">{outsideText ? showHidden(revisionLine(row.generalizes!)!) : revisionLine(row.generalizes!)}</div>}
+      {rewrite && !!row.generalizes!.earlier?.length && (
+        <Collapsible data-testid="review-earlier">
+          <CollapsibleTrigger className="text-xs text-muted-foreground underline" data-testid="review-earlier-toggle">Earlier revisions ({row.generalizes!.earlier.length})</CollapsibleTrigger>
+          <CollapsibleContent>
+            <ol className="m-0 mt-1 flex list-decimal flex-col gap-1 pl-5 text-xs text-muted-foreground">{row.generalizes!.earlier.map((t, i) => <li key={i} className="break-words whitespace-pre-wrap" data-testid="review-earlier-item">{outsideText ? showHidden(t) : t}</li>)}</ol>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+      {row.generalizing && <div className="text-xs text-muted-foreground" data-testid="review-generalizing">{rewrite ? revisingText(row.generalizing) : generalizingText(row.generalizing)}</div>}
       {!held && !whole && shown !== null && onReadAll && <Button variant="link" size="sm" className="h-auto min-h-0 self-start p-0" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read all of it</Button>}
       {row.why && <div className="text-xs text-muted-foreground" data-testid="review-why">Why: {held ? showHidden(row.why) : row.why}</div>}
       <div className="text-xs text-muted-foreground" data-testid="review-from">From: {fromLabel(row)}</div>
       {held && !whole && shown !== null && <div className="text-xs text-muted-foreground" data-testid="review-keep-hint">Outside text. Read all of it before you keep it: it came from outside.</div>}
       {row.generalizable && !row.generalizing && !rewrite && <RewriteAsk busy={busy} onSend={onGeneralize} testid="review-generalize" />}
-      {((held || (rewrite && outsideText)) ? canRead : true) && (
+      {rewrite && !outsideText && canRead && <RewriteDecision busy={busy} working={!!row.generalizing} onDecline={onDecline} onAccept={onAccept} onChange={onRevise} defaultOpen={reviseOpen} />}
+      {!(rewrite && !outsideText) && ((held || (rewrite && outsideText)) ? canRead : true) && (
         <div className="flex gap-2 pt-1">
           {held && !whole && shown !== null && onReadAll && <Button variant="outline" className="min-h-11 flex-1" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read it</Button>}
           <Button variant={held ? 'destructive' : 'outline'} className="min-h-11 flex-1" disabled={busy} onClick={held ? onDrop : onDecline} data-testid={held ? 'review-drop' : 'review-decline'}>{held ? 'Drop' : 'Decline'}</Button>
@@ -249,8 +296,8 @@ export function LearnedRowView({ r, busy, onFlag, onRestore, onGeneralize }: { r
         {r.generalizing && !back && <span className="text-xs text-muted-foreground" data-testid="learned-generalizing">{generalizingText(r.generalizing)}</span>}
         {r.generalizable && !r.generalizing && !back && <RewriteAsk busy={busy} onSend={ask => onGeneralize?.(r, ask)} testid="learned-generalize" />}
       </div>
-      {r.flaggable && !back && <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" disabled={busy} onClick={() => onFlag?.(r)} data-testid="learned-flag">Flag</Button>}
-      {back && r.restorable && <Button variant="ghost" size="sm" className="shrink-0 font-semibold text-primary" disabled={busy} onClick={() => onRestore?.(r)} data-testid="learned-restore">Restore</Button>}
+      {r.flaggable && !back && <Button variant="outline" size="sm" className="shrink-0" disabled={busy} onClick={() => onFlag?.(r)} data-testid="learned-flag">Flag</Button>}
+      {back && r.restorable && <Button variant="outline" size="sm" className="shrink-0 font-semibold text-primary" disabled={busy} onClick={() => onRestore?.(r)} data-testid="learned-restore">Restore</Button>}
     </li>
   )
 }
@@ -328,6 +375,7 @@ export function LearningReview({ bot }: { bot: string }) {
               onAccept={() => void acceptRow(r)}
               onDecline={() => void act(r.id, () => (r.generalizes ? api.declineRewrite(bot, r.id) : api.declineTaught(bot, r.id)))}
               onGeneralize={ask => void act(r.id, () => api.generalizeLearned(bot, r.id, ask))}
+              onRevise={ask => void act(r.id, () => api.reviseRewrite(bot, r.id, ask))}
               onKeep={() => void act(r.id, () => api.keepHeld(bot, r.id))}
               onDrop={() => void act(r.id, () => api.dropHeld(bot, r.id))} />
           ))}

@@ -126,7 +126,18 @@ message naming it, and the line reads "Rewriting… (card HELP-4)" until the ans
 The answer is a proposal, never a change: a card **"Rewritten as you asked"** shows the old text
 struck through and muted, then the new text, with **Decline** and **Accept**. Accept replaces the old line (a
 note's file under the same name, or the rule's bullet under `## Taught`; a line still waiting is declined and
-the new one is saved). Decline keeps the old line. Either way the Maintainer's card is closed. A rewrite of
+the new one is saved). Decline keeps the old line.
+
+Not right yet? Tap **Change it…**, beside Decline and Accept, say what should change, and **Send to
+Maintainer**. The Maintainer gets the ORIGINAL text (never the last proposal as the new "before"), the current
+proposal and every request so far, in order, and its answer replaces the proposal on the same card (one card per
+line, never two). The card keeps the original struck through, shows the latest text under After, and a line
+"Revision 2 · your requests: ..."; **Earlier revisions** lists the older texts. While the Maintainer works the card
+says so and Accept is off; if its card is closed without an answer, the card stays as it was. Accept applies the
+latest revision; Decline drops the whole thread and keeps the original (`POST /api/brain-changes/<proposal id>/generalize-revise`,
+`{bot, ask}`; the Maintainer answers with the same `learn generalize-result` command).
+
+Either way the Maintainer's card is closed. A rewrite of
 outside input stays held with the same label and is never saved on its own. Only you can ask or decide, from the
 signed-in dashboard (`POST /api/brain-changes/<id>/generalize`, then `accept` or `decline` on the proposal). The
 growth log records `generalized` and `generalize-declined`. The Maintainer hands its answer back with

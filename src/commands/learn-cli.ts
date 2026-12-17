@@ -3,7 +3,7 @@
 //
 //   learn <rule> [--agent X] [--why "..."]   propose a rule for the agent's root instructions file (## Taught)
 //   learn undo <c-id> [--agent X]            propose the reverse of an accepted change, as a new card
-//   learn generalize-result <agent> <c-id> --card <card> --nonce <n> --file <path>   the Maintainer's rewrite of a line the owner asked to make general; it waits on the owner as a before/after
+//   learn generalize-result <agent> <c-id> --card <card> --nonce <n> --file <path>   the Maintainer's rewrite of a line the owner asked to make general; it waits on the owner as a before/after; for a revision the owner asked for (Change it…) it replaces the waiting rewrite on the same card
 //   learn history [--agent X] [--since DATE] every proposal and decision, from the agent's own growth log
 
 import { readFile } from 'node:fs/promises'
@@ -37,8 +37,8 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     const id = rest[1]
     if (!agent || !id || !f.v.card || !f.v.nonce || !f.v.file) throw new Stop('usage: seeyourai learn generalize-result <agent> <c-id> --card <card id> --nonce <nonce on the card> --file <path to the new text>')
     const text = await readFile(f.v.file, 'utf8').catch(() => { throw new Stop(`cannot read ${f.v.file}`) })
-    const r = await api('POST', `/api/brain-changes/${encodeURIComponent(id)}/generalize-result`, { bot: agent, card: f.v.card, nonce: f.v.nonce, text }) as { change: ChangeRecord }
-    d.write(`proposed ${r.change.id} in place of ${id}. Nothing changes until the owner accepts it on ${agent}'s Memory & learning page; the card closes then.\n`)
+    const r = await api('POST', `/api/brain-changes/${encodeURIComponent(id)}/generalize-result`, { bot: agent, card: f.v.card, nonce: f.v.nonce, text }) as { change: ChangeRecord; revised?: true }
+    d.write(r.revised ? `revised ${r.change.id} (revision ${r.change.generalizes?.rev ?? '?'}) in place of its last text. Nothing changes until the owner accepts it on ${agent}'s Memory & learning page; the card closes then.\n` : `proposed ${r.change.id} in place of ${id}. Nothing changes until the owner accepts it on ${agent}'s Memory & learning page; the card closes then.\n`)
     return 0
   }
   if (first === 'history') {
