@@ -26,6 +26,9 @@
 import { sendingLabel } from '../chat-composer-state.ts'
 import { useBotLabel } from '../useBotLabel.ts'
 import { namesVersion, registeredBotNames, subscribeNames } from '../bot-identity.ts'
+import { applySlash, filterSlashCommands, resolveSlashKey, slashQueryAt } from '../chat-slash.ts'
+import { chatCommandsOf } from '../../lib/bot/chat-commands.ts'
+import { usePoll } from '../hooks.ts'
 import { applyMention, filterMentionCandidates, mentionQueryAt, resolveMentionKey } from '../chat-mentions.ts'
 import { visibleViewportBox } from '../visible-viewport.ts'
 import { BotPicture } from './BotPicture.tsx'
@@ -350,6 +353,9 @@ export function ChatComposerAction({ text, staged, mic, busy, stop }: {
   )
 }
 
+// A row of the @mention and / lists. The dashboard has no preflight for a plain <button>, so the border and font are reset here.
+const MENU_OPTION = 'flex w-full gap-2 rounded-md border-0 px-2.5 py-1.5 text-left font-[inherit] text-sm'
+
 export function ChatComposer({
   bot, thread, composer = false, attach = false, noFiles, singleLine = false, placeholder, onBeforeSend, onSent, mic, label, className, sender, dropRef, onDragging, outbox, replyTo, editing, onSaveEdit, onCancelEdit, focusKey, stop,
 }: ChatComposerProps) {
@@ -571,7 +577,43 @@ export function ChatComposer({
       try { el.setSelectionRange(next.cursor, next.cursor) } catch { /* */ }
     })
   }
+  // Slash commands: `/` as the first character lists the agent's skills (asked for once, the first time).
+  const [slashIdx, setSlashIdx] = useState(0)
+  const [slashDismissed, setSlashDismissed] = useState<string | null>(null)
+  const slashMatch = composer && caps.slash && !busy ? slashQueryAt(draft, Math.min(cursor, draft.length)) : null
+  const skills = usePoll(() => api.skillSources(bot), 0, [bot], !!slashMatch)
+  const slashAll = chatCommandsOf(skills.data)
+  const slashList = slashMatch && slashMatch.query !== slashDismissed ? filterSlashCommands(slashMatch.query, slashAll) : []
+  const slashEmpty = !!slashMatch && slashMatch.query !== slashDismissed && !skills.loading && slashAll.length === 0
+  const activeSlashIdx = slashList.length > 0 ? Math.min(slashIdx, slashList.length - 1) : 0
+  const pickSlash = (name: string) => {
+    const match = slashQueryAt(draft, liveCursor())
+    if (!match) return
+    const next = applySlash(draft, match, name)
+    setDraft(next.text)
+    setCursor(next.cursor)
+    setSlashIdx(0)
+    setSlashDismissed(null)
+    queueMicrotask(() => {
+      const el = boxRef.current
+      if (!el) return
+      el.focus({ preventScroll: true })
+      try { el.setSelectionRange(next.cursor, next.cursor) } catch { /* */ }
+    })
+  }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement | HTMLInputElement>) => {
+    const sm = composer && caps.slash && !busy ? slashQueryAt(draft, e.currentTarget.selectionStart ?? draft.length) : null
+    if (sm) {
+      const sl = sm.query !== slashDismissed ? filterSlashCommands(sm.query, slashAll) : []
+      const act = resolveSlashKey(e.key, { shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, open: sm.query !== slashDismissed, query: sm.query, candidates: sl, activeIdx: sl.length > 0 ? Math.min(slashIdx, sl.length - 1) : 0 })
+      if (act) {
+        e.preventDefault()
+        if (act.action === 'move') setSlashIdx(act.nextIdx)
+        else if (act.action === 'pick') pickSlash(act.name)
+        else setSlashDismissed(sm.query)
+        return
+      }
+    }
     const match = composer && !busy ? mentionQueryAt(draft, e.currentTarget.selectionStart ?? draft.length) : null
     const key = match ? `${match.start}:${match.query}` : null
     const list = match && key !== mentionDismissed ? filterMentionCandidates(match.query, caps.mentions ? registeredBotNames() : []) : []
@@ -673,7 +715,7 @@ export function ChatComposer({
                 role="option"
                 aria-selected={selected}
                 data-testid="mention-option"
-                className={`flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${selected ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60'}`}
+                className={`${MENU_OPTION} items-center ${selected ? 'bg-accent text-accent-foreground' : 'bg-transparent text-popover-foreground hover:bg-accent/60'}`}
                 onMouseDown={e => { e.preventDefault(); pickMention(m.username) }}
               >
                 <BotPicture bot={m.bot ?? m.name} size="sm" />
@@ -682,6 +724,29 @@ export function ChatComposer({
               </button>
             )
           })}
+        </div>
+      )}
+      {composer && (slashList.length > 0 || slashEmpty) && (
+        <div className="mb-1.5 flex max-h-52 flex-col overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md" role="listbox" aria-label="Commands and skills" data-testid="slash-menu">
+          {slashList.length === 0
+            ? <div className="px-2.5 py-1.5 text-sm text-muted-foreground" data-testid="slash-empty">No commands for this agent</div>
+            : slashList.map((c, i) => {
+              const selected = i === activeSlashIdx
+              return (
+                <button
+                  key={c.name}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  data-testid="slash-option"
+                  className={`${MENU_OPTION} min-h-11 items-baseline ${selected ? 'bg-accent text-accent-foreground' : 'bg-transparent text-popover-foreground hover:bg-accent/60'}`}
+                  onMouseDown={e => { e.preventDefault(); pickSlash(c.name) }}
+                >
+                  <span className="shrink-0 font-mono font-medium">/{c.name}</span>
+                  <span className="min-w-0 truncate text-xs text-muted-foreground">{c.description}</span>
+                </button>
+              )
+            })}
         </div>
       )}
       <form className={`chat-composer${singleLine ? ' single' : ''}${className ? ` ${className}` : ''}`} onSubmit={send}>
@@ -697,13 +762,13 @@ export function ChatComposer({
         )}
         {composer && (singleLine
           ? <Input ref={boxRef as RefObject<HTMLInputElement | null>} type="text" className={`chat-input ${FIELD}`} value={draft} placeholder={ph} enterKeyHint="send" autoComplete="off"
-              onChange={e => { setDraft(e.target.value); setCursor(e.target.selectionStart ?? e.target.value.length); setMentionIdx(0); setMentionDismissed(null) }}
+              onChange={e => { setDraft(e.target.value); setCursor(e.target.selectionStart ?? e.target.value.length); setMentionIdx(0); setMentionDismissed(null); setSlashIdx(0); setSlashDismissed(null) }}
               onSelect={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
               onClick={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
               onKeyUp={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
               onKeyDown={onKey} onPaste={onPaste} readOnly={busy} aria-busy={busy} aria-label={name} />
           : <Textarea ref={boxRef as RefObject<HTMLTextAreaElement | null>} className={`chat-input ${FIELD} field-sizing-fixed`} rows={1} value={draft} placeholder={ph}
-              onChange={e => { setDraft(e.target.value); setCursor(e.target.selectionStart ?? e.target.value.length); setMentionIdx(0); setMentionDismissed(null) }}
+              onChange={e => { setDraft(e.target.value); setCursor(e.target.selectionStart ?? e.target.value.length); setMentionIdx(0); setMentionDismissed(null); setSlashIdx(0); setSlashDismissed(null) }}
               onSelect={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
               onClick={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
               onKeyUp={e => setCursor(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
