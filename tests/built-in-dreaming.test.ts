@@ -160,6 +160,32 @@ describe('the tick', () => {
     expect((await tickAt(home, at(cron))).fired).toEqual([])
   })
 
+  test("an agent with its own dreaming schedule still gets the nightly read, at its schedule's minute, and no consolidation", async () => {
+    const own = { 'nightly-brain': '---\ncron: "17 3 * * *"\n---\nRun memory consolidation in nightly mode.\n' }
+    const { home } = setup({ schedules: own })
+    const r = await tickAt(home, new Date(2026, 11, 12, 3, 17))
+    expect(r.started).toEqual(['helperbot'])
+    expect(r.fired.map(f => f.name)).not.toContain(DREAMING_NAME)
+    expect((await tickAt(home, new Date(2026, 11, 12, 3, 18))).started).toEqual([])
+    // no cron of its own to read: the plan's minute
+    const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
+    const plain = setup({ schedules: { 'nightly-brain': '---\nenabled: true\n---\nRun memory consolidation.\n' } })
+    const p = await tickAt(plain.home, at(cron))
+    expect(p.started).toEqual(['helperbot'])
+    expect(p.fired.map(f => f.name)).not.toContain(DREAMING_NAME)
+    // the read switched off: nothing
+    const off = setup({ env: 'BOT_DREAM_READ=off\n', schedules: own })
+    expect((await tickAt(off.home, new Date(2026, 11, 12, 3, 17))).started).toEqual([])
+  })
+
+  test('an agent switched off by config gets no read either', async () => {
+    const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
+    const { home } = setup({ env: 'BOT_DREAMING=off\n' })
+    const r = await tickAt(home, at(cron))
+    expect(r.started).toEqual([])
+    expect(r.fired).toEqual([])
+  })
+
   test('writes the dream log when it hands the pass over: readUpTo is the start of the dream', async () => {
     const { home } = setup({ env: 'BOT_DREAM_READ=off\n' })
     const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
