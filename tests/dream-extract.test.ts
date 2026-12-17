@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { cursorsAfter, dreamRead, formatDreamRead } from '../src/commands/dream-extract.ts'
+import { cursorsAfter, dreamRead, formatDreamRead, memoryTitles } from '../src/commands/dream-extract.ts'
 import { chunkPrompt, citation, indexTitles, isOwnerItem, isTrusted, MAX_EXTRACT_LINES, noteName, ownerOnlyFor, parseExtract, sourceOf } from '../src/lib/bot/dream-extract.ts'
 import { dreamLogPath, readDreamState } from '../src/lib/bot/dream-log-file.ts'
 import type { DreamItem } from '../src/lib/bot/dream-read.ts'
@@ -542,5 +542,16 @@ describe('the daily digest', () => {
     const ask: Ask = async () => ({ ok: false, error: 'overloaded', ms: 1 })
     expect((await dreamRead(t.ctx, log, deps(ask))).outcome).toBe('failed')
     expect(existsSync(file(t.home))).toBe(false)
+  })
+})
+
+describe('what the agent already knows', () => {
+  test('a note file no index links is known too, and a linked one is listed once', () => {
+    const dir = mkdtempSync('known-')
+    mkdirSync(join(dir, 'memory'))
+    writeFileSync(join(dir, 'memory', 'MEMORY.md'), '- [Deploy port](deploy-port.md) — where it listens\n')
+    writeFileSync(join(dir, 'memory', 'deploy-port.md'), 'x\n')
+    writeFileSync(join(dir, 'memory', 'lonely-note.md'), 'x\n')
+    expect(memoryTitles(dir)).toEqual(['Deploy port', 'lonely-note'])
   })
 })

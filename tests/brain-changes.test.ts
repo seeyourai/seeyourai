@@ -91,6 +91,31 @@ describe('a proposal becomes a change record', () => {
   })
 })
 
+describe('accept lists a note in the memory index', () => {
+  const accept = async (t: Awaited<ReturnType<typeof setup>>, id: string) => acceptChange((await readChange(t.home, 'helperbot', id))!, { home: t.home, agentDir: t.botDir, force: true })
+  test('note + one index line; a second accept of the same slug adds none', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await writeFile(join(t.botDir, 'memory', 'MEMORY.md'), '# Memory\n- [Old](old-note.md) — old\n')
+    const id = await t.propose(j, { kind: 'note', name: 'deploy-port', content: '---\nname: Deploy port\ndescription: Where it listens\n---\nThe port is 4300.\n' })
+    expect(await accept(t, id)).toMatchObject({ ok: true })
+    const idx = () => readFile(join(t.botDir, 'memory', 'MEMORY.md'), 'utf8')
+    expect(await idx()).toContain('- [deploy-port](deploy-port.md) — Where it listens\n')
+    const j2 = await t.start()
+    const id2 = await t.propose(j2, { kind: 'note', name: 'deploy-port', op: 'replace', content: '---\ndescription: Where it listens now\n---\nPort 4400.\n' })
+    expect(await accept(t, id2)).toMatchObject({ ok: true })
+    expect((await idx()).split('deploy-port.md').length - 1).toBe(1)
+  })
+  test('a topic index named by the note gets the line', async () => {
+    const t = await setup()
+    const j = await t.start()
+    await writeFile(join(t.botDir, 'memory', 'index-rules.md'), '# Rules\n')
+    const id = await t.propose(j, { kind: 'note', name: 'no-friday-deploys', content: '---\ndescription: Never ship on Friday\nindex: rules\n---\nBody.\n' })
+    expect(await accept(t, id)).toMatchObject({ ok: true })
+    expect(await readFile(join(t.botDir, 'memory', 'index-rules.md'), 'utf8')).toContain('(no-friday-deploys.md)')
+  })
+})
+
 describe('accept writes exactly one path', () => {
   test('a note: one file, source stamped from the record; what the content claims is ignored', async () => {
     const t = await setup()
@@ -99,7 +124,7 @@ describe('accept writes exactly one path', () => {
     const before = await t.tree()
     const r = await acceptChange((await readChange(t.home, 'helperbot', id))!, { home: t.home, agentDir: t.botDir })
     expect(r).toMatchObject({ ok: true, path: join(await realpath(t.botDir), 'memory', 'deploy-port.md') })
-    expect((await t.tree()).filter(f => !before.includes(f))).toEqual(['memory/deploy-port.md'])
+    expect((await t.tree()).filter(f => !before.includes(f))).toEqual(['memory/MEMORY.md', 'memory/deploy-port.md'])
     const text = await readFile(join(t.botDir, 'memory', 'deploy-port.md'), 'utf8')
     expect(text).toContain(`source: "job:${j.id}"`)
     expect(text).not.toContain('j-evil')
