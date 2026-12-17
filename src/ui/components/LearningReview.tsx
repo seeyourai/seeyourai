@@ -14,6 +14,7 @@ export { fromLabel, sourceWords }
 import { usePoll } from '../hooks.ts'
 import { heldAge } from '../held-memory.ts'
 import { ErrorBox } from './basics.tsx'
+import { Textarea } from './ui/textarea.tsx'
 import { sha256Hex } from './TaughtCards.tsx'
 import { Avatar, AvatarFallback } from './ui/avatar.tsx'
 import { Button } from './ui/button.tsx'
@@ -34,39 +35,69 @@ export function noteParts(text: string): { title: string | null; body: string } 
 export const dayOf = (t: number): string => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const timeOf = (t: number): string => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll, onAccept, onDecline, onKeep, onDrop }: {
+/** The pending request, in words: "Rewriting… (card HELP-4)". */
+export const generalizingText = (g: { card: string }): string => `Rewriting… (card ${g.card})`
+
+/** What the box says before the owner types: the usual ask. */
+export const DEFAULT_REWRITE_ASK = 'Make it more general and keep one short example.'
+
+/** "Rewrite…": opens a small box where the owner says what to change, then sends it to the Maintainer. */
+export function RewriteAsk({ busy, onSend, testid, className = '' }: { busy?: boolean; onSend?: (ask: string) => void; testid: string; className?: string }) {
+  const [open, setOpen] = useState(false)
+  const [ask, setAsk] = useState(DEFAULT_REWRITE_ASK)
+  if (!open) return <Button variant="link" size="sm" className={`h-auto self-start p-0 text-xs text-muted-foreground ${className}`} disabled={busy} onClick={() => setOpen(true)} data-testid={testid}>Rewrite…</Button>
+  return (
+    <div className="flex flex-col gap-2 pt-1" data-testid={`${testid}-box`}>
+      <label className="text-xs text-muted-foreground" htmlFor={`${testid}-ask`}>What should change? Your Maintainer rewrites it, and you see the before and after.</label>
+      <Textarea id={`${testid}-ask`} value={ask} maxLength={500} rows={2} onChange={e => setAsk(e.target.value)} className="text-sm" data-testid={`${testid}-ask`} />
+      <div className="flex gap-2">
+        <Button variant="outline" size="sm" onClick={() => { setOpen(false); setAsk(DEFAULT_REWRITE_ASK) }} data-testid={`${testid}-cancel`}>Cancel</Button>
+        <Button size="sm" disabled={busy || !ask.trim()} onClick={() => { onSend?.(ask.trim()); setOpen(false) }} data-testid={`${testid}-send`}>Send to Maintainer</Button>
+      </div>
+    </div>
+  )
+}
+
+export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll, onAccept, onDecline, onKeep, onDrop, onGeneralize }: {
   row: ReviewRow; now?: number; canRead?: boolean; busy?: boolean
   /** The whole text, once the owner opened it (a note or held change shows its first line until then). */
   full?: string
   onReadAll?: () => void
-  onAccept?: () => void; onDecline?: () => void; onKeep?: () => void; onDrop?: () => void
+  onAccept?: () => void; onDecline?: () => void; onKeep?: () => void; onDrop?: () => void; onGeneralize?: (ask: string) => void
 }) {
-  const held = row.state === 'quarantined'
+  // A rewrite waiting for the owner has its own Decline / Accept, even when it is outside text (it is shown in full, Before and After).
+  const rewrite = row.generalizes !== undefined
+  const held = row.state === 'quarantined' && !rewrite
+  const outsideText = row.state === 'quarantined'
   // A note is accepted whole: its first line is a preview. Held outside input is kept only after the owner has read all of it.
-  const whole = row.kind === 'instructions' || full !== undefined
+  const whole = row.kind === 'instructions' || full !== undefined || rewrite
   const shown = full ?? row.text
-  const tag = held ? `⚠ ${fromOutside(row)} · held` : row.kind === 'instructions' && row.trigger === 'agent' ? "I'd like a new rule" : kindLabel(row)
+  const tag = rewrite ? "Rewritten as you asked" : held ? `⚠ ${fromOutside(row)} · held` : row.kind === 'instructions' && row.trigger === 'agent' ? "I'd like a new rule" : kindLabel(row)
   return (
     <li className={`flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-2.5 ${held ? 'border-warn/40' : ''}`} data-testid="review-row">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
-        <span className={`rounded-md px-1.5 py-px font-semibold ${held ? 'bg-warn/10 text-warn' : 'bg-primary/10 text-primary'}`} data-testid="review-kind">{tag}</span>
+        <span className={`rounded-md px-1.5 py-px font-semibold ${held || outsideText ? 'bg-warn/10 text-warn' : 'bg-primary/10 text-primary'}`} data-testid="review-kind">{tag}</span>
         <span className="text-muted-foreground" data-testid="review-when">{heldAge(row.createdAt, now)}</span>
       </div>
       {shown !== null
         ? (() => {
             const { title, body } = noteParts(shown)
-            const show = (t: string) => (held ? showHidden(t) : t)
+            const show = (t: string) => (outsideText ? showHidden(t) : t)
             return <>
+              {rewrite && row.generalizes!.before !== null && <div className="min-w-0 text-sm break-words whitespace-pre-wrap text-muted-foreground line-through" data-testid="review-before"><span className="sr-only">Before: </span>{show(noteParts(row.generalizes!.before).body)}</div>}
+              {rewrite && <div className="text-xs font-semibold text-muted-foreground">After</div>}
               {title && <div className="min-w-0 text-sm font-semibold break-words" data-testid="review-title">{show(title)}</div>}
               <div className="min-w-0 text-sm break-words whitespace-pre-wrap" data-testid="review-text">{show(body)}</div>
             </>
           })()
         : <div className="text-sm text-muted-foreground" data-testid="review-text">Turn on Require sign-in to read this.</div>}
+      {row.generalizing && <div className="text-xs text-muted-foreground" data-testid="review-generalizing">{generalizingText(row.generalizing)}</div>}
       {!held && !whole && shown !== null && onReadAll && <Button variant="link" size="sm" className="h-auto min-h-0 self-start p-0" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read all of it</Button>}
       {row.why && <div className="text-xs text-muted-foreground" data-testid="review-why">Why: {held ? showHidden(row.why) : row.why}</div>}
       <div className="text-xs text-muted-foreground" data-testid="review-from">From: {fromLabel(row)}</div>
       {held && !whole && shown !== null && <div className="text-xs text-muted-foreground" data-testid="review-keep-hint">Outside text. Read all of it before you keep it: it came from outside.</div>}
-      {(held ? canRead : true) && (
+      {row.generalizable && !row.generalizing && !rewrite && <RewriteAsk busy={busy} onSend={onGeneralize} testid="review-generalize" />}
+      {((held || (rewrite && outsideText)) ? canRead : true) && (
         <div className="flex gap-2 pt-1">
           {held && !whole && shown !== null && onReadAll && <Button variant="outline" className="min-h-11 flex-1" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read it</Button>}
           <Button variant={held ? 'destructive' : 'outline'} className="min-h-11 flex-1" disabled={busy} onClick={held ? onDrop : onDecline} data-testid={held ? 'review-drop' : 'review-decline'}>{held ? 'Drop' : 'Decline'}</Button>
@@ -207,7 +238,7 @@ export function dayGist(rows: readonly LearnedRow[]): string {
   return list.slice(0, 3).map(r => shorten(r.text)).join(', ') + (list.length > 3 ? ` +${list.length - 3} more` : '')
 }
 
-export function LearnedRowView({ r, busy, onFlag, onRestore }: { r: LearnedRow; busy?: boolean; onFlag?: (r: LearnedRow) => void; onRestore?: (r: LearnedRow) => void }) {
+export function LearnedRowView({ r, busy, onFlag, onRestore, onGeneralize }: { r: LearnedRow; busy?: boolean; onFlag?: (r: LearnedRow) => void; onRestore?: (r: LearnedRow) => void; onGeneralize?: (r: LearnedRow, ask: string) => void }) {
   const back = !!r.flagged
   return (
     <li className="flex min-w-0 items-start gap-2.5 px-3 py-2" data-testid="learned-row">
@@ -215,6 +246,8 @@ export function LearnedRowView({ r, busy, onFlag, onRestore }: { r: LearnedRow; 
       <div className="flex min-w-0 flex-1 flex-col">
         <span className={`min-w-0 text-sm break-words${back ? ' line-through text-dim' : ''}`} data-testid="learned-text">{r.how === 'promoted' ? showHidden(r.text) : r.text}</span>
         <span className="text-xs break-words text-dim" data-testid="learned-source">{back ? `You took this back${r.flaggedAt ? ` at ${timeOf(r.flaggedAt)}` : ''}` : learnedSource(r)}</span>
+        {r.generalizing && !back && <span className="text-xs text-muted-foreground" data-testid="learned-generalizing">{generalizingText(r.generalizing)}</span>}
+        {r.generalizable && !r.generalizing && !back && <RewriteAsk busy={busy} onSend={ask => onGeneralize?.(r, ask)} testid="learned-generalize" />}
       </div>
       {r.flaggable && !back && <Button variant="ghost" size="sm" className="shrink-0 text-muted-foreground" disabled={busy} onClick={() => onFlag?.(r)} data-testid="learned-flag">Flag</Button>}
       {back && r.restorable && <Button variant="ghost" size="sm" className="shrink-0 font-semibold text-primary" disabled={busy} onClick={() => onRestore?.(r)} data-testid="learned-restore">Restore</Button>}
@@ -222,13 +255,13 @@ export function LearnedRowView({ r, busy, onFlag, onRestore }: { r: LearnedRow; 
   )
 }
 
-function DayCard({ g, today, open, busy, onFlag, onRestore }: { g: DayGroup; today: string; open: boolean; busy?: string | null; onFlag?: (r: LearnedRow) => void; onRestore?: (r: LearnedRow) => void }) {
+function DayCard({ g, today, open, busy, onFlag, onRestore, onGeneralize }: { g: DayGroup; today: string; open: boolean; busy?: string | null; onFlag?: (r: LearnedRow) => void; onRestore?: (r: LearnedRow) => void; onGeneralize?: (r: LearnedRow, ask: string) => void }) {
   const rules = g.rows.filter(r => r.kind === 'instructions')
   const notes = g.rows.filter(r => r.kind !== 'instructions')
   const group = (title: string, rows: LearnedRow[]) => rows.length > 0 && (
     <div>
       <h4 className="m-0 px-3 pt-2.5 pb-0.5 text-xs font-semibold text-dim" data-testid="learned-group">{title}</h4>
-      <ul className="m-0 flex list-none flex-col p-0">{rows.map(r => <LearnedRowView key={r.id} r={r} busy={busy === r.id} onFlag={onFlag} onRestore={onRestore} />)}</ul>
+      <ul className="m-0 flex list-none flex-col p-0">{rows.map(r => <LearnedRowView key={r.id} r={r} busy={busy === r.id} onFlag={onFlag} onRestore={onRestore} onGeneralize={onGeneralize} />)}</ul>
     </div>
   )
   return (
@@ -247,7 +280,7 @@ function DayCard({ g, today, open, busy, onFlag, onRestore }: { g: DayGroup; tod
 
 export const RECENT_DAYS = 3
 
-export function DayByDay({ rows, now, busy, onFlag, onRestore }: { rows: LearnedRow[]; now: number; busy?: string | null; onFlag?: (r: LearnedRow) => void; onRestore?: (r: LearnedRow) => void }) {
+export function DayByDay({ rows, now, busy, onFlag, onRestore, onGeneralize }: { rows: LearnedRow[]; now: number; busy?: string | null; onFlag?: (r: LearnedRow) => void; onRestore?: (r: LearnedRow) => void; onGeneralize?: (r: LearnedRow, ask: string) => void }) {
   const [all, setAll] = useState(false)
   const today = dayOf(now)
   const days = groupDays(rows)
@@ -257,7 +290,7 @@ export function DayByDay({ rows, now, busy, onFlag, onRestore }: { rows: Learned
       <h2 className="m-0 text-xs font-semibold text-muted-foreground">Day by day</h2>
       {days.length === 0 && <div className="text-sm text-muted-foreground" data-testid="learned-empty">Nothing learned yet.</div>}
       <div className="flex flex-col gap-2" data-testid="learned-list">
-        {shown.map(g => <DayCard key={g.day} g={g} today={today} open={g.day === today} busy={busy} onFlag={onFlag} onRestore={onRestore} />)}
+        {shown.map(g => <DayCard key={g.day} g={g} today={today} open={g.day === today} busy={busy} onFlag={onFlag} onRestore={onRestore} onGeneralize={onGeneralize} />)}
       </div>
       {!all && days.length > RECENT_DAYS && <Button variant="ghost" size="sm" className="self-center text-muted-foreground" onClick={() => setAll(true)} data-testid="learned-earlier">Earlier days</Button>}
     </section>
@@ -277,7 +310,7 @@ export function LearningReview({ bot }: { bot: string }) {
     setBusy(id); setError(null)
     try { await run(); data.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(null) }
   }
-  const acceptRow = (r: ReviewRow) => r.kind === 'instructions'
+  const acceptRow = (r: ReviewRow) => r.generalizes ? act(r.id, () => api.acceptRewrite(bot, r.id)) : r.kind === 'instructions'
     ? act(r.id, async () => { const c = (await api.changeOf(bot, r.id)).change; return api.acceptTaught(bot, r.id, { contentHash: await sha256Hex(c.content), fileHash: c.fileHash ?? '' }) })
     : act(r.id, () => api.acceptNote(bot, r.id))
   const readAll = (r: ReviewRow) => act(r.id, async () => {
@@ -293,13 +326,14 @@ export function LearningReview({ bot }: { bot: string }) {
           {review.map(r => (
             <ReviewRowView key={r.id} row={r} canRead={canReadHeld} busy={busy === r.id} full={full[r.id]} onReadAll={() => void readAll(r)}
               onAccept={() => void acceptRow(r)}
-              onDecline={() => void act(r.id, () => api.declineTaught(bot, r.id))}
+              onDecline={() => void act(r.id, () => (r.generalizes ? api.declineRewrite(bot, r.id) : api.declineTaught(bot, r.id)))}
+              onGeneralize={ask => void act(r.id, () => api.generalizeLearned(bot, r.id, ask))}
               onKeep={() => void act(r.id, () => api.keepHeld(bot, r.id))}
               onDrop={() => void act(r.id, () => api.dropHeld(bot, r.id))} />
           ))}
         </ul>
       </DigestCard>
-      <DayByDay rows={learned} now={now} busy={busy} onFlag={r => void act(r.id, () => api.flagLearned(bot, r.id))} onRestore={r => void act(r.id, () => api.restoreLearned(bot, r.id))} />
+      <DayByDay rows={learned} now={now} busy={busy} onFlag={r => void act(r.id, () => api.flagLearned(bot, r.id))} onRestore={r => void act(r.id, () => api.restoreLearned(bot, r.id))} onGeneralize={(r, ask) => void act(r.id, () => api.generalizeLearned(bot, r.id, ask))} />
     </div>
   )
 }

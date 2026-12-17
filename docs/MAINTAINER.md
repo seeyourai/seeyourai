@@ -36,6 +36,9 @@ All names below are examples (`demo-mac`, `helperbot`).
   and disk, the operating system, the agent tools and models installed, the repositories cloned here.
 - **Disk space:** finds what is big and lists what could go, with sizes. It never deletes anything;
   you decide and do it.
+- **Rewrite:** when you tap **Rewrite…** on something an agent learned and say what should change, the card
+  arrives on its board; it rewrites the line that way and hands it back for you to accept
+  (see [BRAIN.md](BRAIN.md#rewrite-a-learned-line)).
 - **Settings:** you say what you want in plain words ("use high effort for every agent"), and it
   proposes the exact change for you to approve. See below.
 

@@ -7,6 +7,8 @@
 //   POST /api/brain-changes/<c-id>/promote {bot}          OWNER'S signed-in session only: a QUARANTINED change (outside input) into the brain, stamped
 //   POST /api/brain-changes/<c-id>/flag {bot, reason?}    OWNER'S signed-in session only, from this dashboard: take back an accepted rule or note (a rule is undone; a note's file moves to memory/.flagged)
 //   POST /api/brain-changes/<c-id>/restore {bot}          OWNER'S signed-in session only, from this dashboard: put a flagged rule or note back (a note's file moves back from memory/.flagged unless the name is taken)
+//   POST /api/brain-changes/<c-id>/generalize {bot}       OWNER'S signed-in session only, from this dashboard: {bot, ask?}: ask the Maintainer to rewrite a learned line the way the owner says (a card on its board); the line shows "Rewriting…"
+//   POST /api/brain-changes/<c-id>/generalize-result {bot, card, nonce, text}   the Maintainer's answer (the nonce is on its card only), from this computer: a before/after rewrite waiting on the owner (accept / decline as for any change)
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
 //   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
@@ -33,6 +35,11 @@ import type { JobService } from '../lib/jobs/job-files.ts'
 import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { autoAcceptRule, learnAutoFor } from '../lib/jobs/learn-auto.ts'
 import { flagChange, restoreChange } from '../lib/jobs/flag.ts'
+import { acceptGeneralized, DEFAULT_ASK, cardBody, cardTitle, currentText, declineGeneralized, livePending, makeProposal, newNonce, nonceOk, readPending, setPending, threadMessage } from '../lib/jobs/generalize.ts'
+import { BoardError, changeBoard, HUMAN, loadBoard } from '../lib/bot/board.ts'
+import { isDone } from '../lib/bot/board-model.ts'
+import { maintainerOf } from '../lib/bot/maintainer-store.ts'
+import { appendMessage } from './chat.ts'
 import { readDigest } from '../lib/jobs/learning-digest.ts'
 import { learnedRows, localDay, reviewRows } from '../lib/jobs/learning-review.ts'
 import { heldStats } from '../lib/jobs/held-text.ts'
@@ -73,6 +80,11 @@ export const FLAG_OWNER_ONLY = 'only the owner, signed in, can flag what the age
 /** Why restore is refused to anyone but the owner's signed-in dashboard session. */
 export const RESTORE_OWNER_ONLY = 'only the owner, signed in, can restore what the agent learned, and only from the dashboard (Memory & learning, Day by day)'
 
+/** Why generalize is refused to anyone but the owner's signed-in dashboard session. */
+export const GENERALIZE_OWNER_ONLY = 'only the owner, signed in, can ask for a learned line to be made general, and only from the dashboard (Memory & learning)'
+
+export const NO_MAINTAINER = 'no Maintainer on this computer: set one up (docs/MAINTAINER.md)'
+
 export const isBrainChangePath = (p: string): boolean => p === '/api/brain-changes' || p.startsWith('/api/brain-changes/')
 
 const AGENT = /^[A-Za-z0-9._-]{1,64}$/
@@ -80,7 +92,7 @@ const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
 
 export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
-  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop|undo|flag|restore))?)?$/.exec(url.pathname)
+  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop|undo|flag|restore|generalize|generalize-result))?)?$/.exec(url.pathname)
   if (!m) return no('not found', 404)
   const [, id, verb] = m
   const post = req.method === 'POST'
@@ -115,10 +127,29 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (!owner && !fromThisComputer(ctx)) return no('only the agent on this computer or the owner signed in may do this', 403)
   const home = homeOf(o)
   const now = (o.now ?? Date.now)()
+  const botRefs = () => knownBots({ botsDir: o.botsDir, seeyouraiHome: home })
+  const closeCard = async (g: { card: string; by: string }, why: string): Promise<void> => {
+    try {
+      const m = await resolveBotRef(g.by, botRefs())
+      if (m) await changeBoard(m.dir, { action: 'done', id: g.card, why }, new Date(now), HUMAN, { bot: m.name, by: 'person' })
+    } catch (e) { (o.log ?? (() => {}))(`daemon: generalize: could not close card ${g.card}: ${e instanceof Error ? e.message : String(e)}`) }
+  }
+  /** The requests still out: a marker whose card is done or gone, or whose line was taken back, is dropped here. */
+  const prunePending = (agent: string) => livePending(home, agent, {
+    close: closeCard,
+    cardState: async (by, card) => {
+      const m = await resolveBotRef(by, botRefs())
+      if (!m) return 'missing'
+      const b = await loadBoard(m.dir, m.name)
+      const t = b.tasks.find(x => x.id === card)
+      return !t ? 'missing' : isDone(t.status, b.statuses) ? 'done' : 'open'
+    },
+  })
   if (id === 'review') {
     // Held text is outside input: it is shown only to the signed-in owner session, like the held route.
     const all = await listChanges(home, ref.name, now)
-    return Response.json({ agent: ref.name, canReadHeld: owner, auto: await learnAutoFor(o.botsDir ?? botsDirOf(home), ref.name), review: reviewRows(all, owner), learned: learnedRows(all, await readGrowth(home, ref.name)), digest: readDigest(home, ref.name, localDay(now)), digests: [localDay(now), localDay(new Date(new Date(now).setDate(new Date(now).getDate() - 1)).getTime())].map(d => readDigest(home, ref.name, d)).filter((d): d is NonNullable<typeof d> => !!d) }, nostore)
+    const pendingNow = await prunePending(ref.name)
+    return Response.json({ agent: ref.name, canReadHeld: owner, auto: await learnAutoFor(o.botsDir ?? botsDirOf(home), ref.name), review: reviewRows(all, owner, pendingNow), learned: learnedRows(all, await readGrowth(home, ref.name), pendingNow), digest: readDigest(home, ref.name, localDay(now)), digests: [localDay(now), localDay(new Date(new Date(now).setDate(new Date(now).getDate() - 1)).getTime())].map(d => readDigest(home, ref.name, d)).filter((d): d is NonNullable<typeof d> => !!d) }, nostore)
   }
   if (id === 'growth') return Response.json({ agent: ref.name, growth: await readGrowth(home, ref.name) }, nostore)
   if (id === 'learn') {
@@ -162,14 +193,99 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     log(`daemon: brain change ${id} ${verb} refused: from inside an instance (or a caller that could not be traced while one runs)`)
     return no('an instance cannot accept or decline the agent\'s brain changes: the agent does', 403, { reason: 'from-instance' })
   }
-  if (verb === 'flag' || verb === 'restore') {
-    // Flag takes a learned line back; Restore puts it back. Like promote: the owner's signed-in session, from this dashboard, never the agent or the command line.
-    const only = verb === 'flag' ? FLAG_OWNER_ONLY : RESTORE_OWNER_ONLY
+  // The owner's tap from this dashboard: a browser sends Origin, it is one of our own pages, and the session is the owner's. The command line sends no Origin.
+  const dashboardOwner = (only: string): Response | null => {
     if (req.headers.get('origin') === null) return no(only, 403, { reason: 'owner-only' })
     if (!isOwnOrigin(req, ctx.peerIp, declaredHosts())) return no('not from this dashboard', 403)
     const site = req.headers.get('sec-fetch-site')
     if (site !== null && site !== 'same-origin') return no('not from this dashboard', 403)
     if (!owner) return no(only, 403, { reason: 'owner-only' })
+    return null
+  }
+  if (verb === 'generalize') {
+    const refused = dashboardOwner(GENERALIZE_OWNER_ONLY)
+    if (refused) return refused
+    const r = await o.jobs.exclusive(async (): Promise<Response> => {
+      const orig = await readChange(home, ref.name, id)
+      if (!orig) return no(`no change ${id} for ${ref.name}`, 404)
+      if (orig.kind === 'skill' || orig.undoes || orig.generalizes || orig.flagged || orig.replacedBy || (orig.state !== 'accepted' && orig.state !== 'queued' && orig.state !== 'quarantined')) return no(`${id} cannot be made general`, 409)
+      // Held text is outside input: it is never sent to the Maintainer. The owner keeps it first.
+      if (orig.state === 'quarantined') return no(`${id} is held outside text: keep it first, then rewrite it`, 409)
+      const all = await listChanges(home, ref.name)
+      if ((await prunePending(ref.name))[id] || all.some(x => x.generalizes?.of === id && (x.state === 'queued' || x.state === 'quarantined'))) return no(`a request to make ${id} general is already out`, 409)
+      const mt = maintainerOf(home)
+      if (!mt) return no(NO_MAINTAINER, 409)
+      const mref = await resolveBotRef(mt.name, knownBots({ botsDir: o.botsDir, seeyouraiHome: home }))
+      if (!mref) return no(NO_MAINTAINER, 409)
+      const text = (await currentText(orig, ref.dir)).trim()
+      if (!text) return no(`${id} has no text to rewrite`, 409)
+      // What the owner asked for, in their words (their own signed-in session, so it is an instruction, not data). The usual ask when none.
+      const ask = (typeof b.ask === 'string' ? b.ask : '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, 500) || DEFAULT_ASK
+      const nonce = newNonce()
+      let card = ''
+      try {
+        const done = await changeBoard(mref.dir, {
+          action: 'add', title: cardTitle(text), assignee: [mref.name], why: 'The owner asked to rewrite a learned line',
+          description: cardBody({ agent: ref.name, id, kind: orig.kind, text, nonce, ask, outside: orig.outside }),
+        }, new Date(now), HUMAN, { bot: mref.name, by: 'person' })
+        card = /^added (\S+) /.exec(done.summary)?.[1] ?? ''
+      } catch (e) { return no(e instanceof Error ? e.message : String(e), e instanceof BoardError ? e.status : 500) }
+      if (!card) return no('the Maintainer\'s board did not give the card an id', 500)
+      await appendMessage(home, mref.name, 'main', 'in', threadMessage(ref.name, card)).catch(() => {})
+      await setPending(home, ref.name, id, { card, by: mref.name, at: now, nonce })
+      log(`daemon: rewrite asked for ${id} of ${ref.name}: card ${card} on ${mref.name}`)
+      return Response.json({ ok: true, card, maintainer: mref.name }, nostore)
+    })
+    return r
+  }
+  if (verb === 'generalize-result') {
+    // The Maintainer's answer. Only for a request that is out, named by its card; it becomes a proposal the owner decides.
+    const card = typeof b.card === 'string' ? b.card : ''
+    const out = await o.jobs.exclusive(async (): Promise<Response> => {
+      const p = (await readPending(home, ref.name))[id]
+      if (!p || p.card !== card) return no(`no request to make ${id} general is out for card ${card || '(none given)'}`, 409)
+      // Only the Maintainer's card holds the nonce: a caller that merely knows the card id cannot answer for it.
+      if (!nonceOk(p, b.nonce)) return no('the nonce on the Maintainer\'s card is missing or wrong: run the command the card gives', 403, { reason: 'bad-nonce' })
+      const orig = await readChange(home, ref.name, id)
+      if (!orig) return no(`no change ${id} for ${ref.name}`, 404)
+      const made = await makeProposal({ home, agent: ref.name, orig, card, by: p.by, text: typeof b.text === 'string' ? b.text : '', now })
+      if (!made.ok) return no(made.error, made.status)
+      log(`daemon: rewrite: proposal ${made.rec.id} for ${id} of ${ref.name}`)
+      return Response.json({ change: view(made.rec, false) }, nostore)
+    })
+    return out
+  }
+  if (verb === 'accept' || verb === 'decline' || verb === 'promote' || verb === 'drop') {
+    const cur = await readChange(home, ref.name, id)
+    if (cur?.generalizes) {
+      // A rewrite of a learned line: the owner's tap from this dashboard decides, whatever the line's kind.
+      const deciding = verb === 'accept' || verb === 'promote'
+      const refused = dashboardOwner(deciding ? 'only the owner, signed in, can accept a rewrite of what the agent learned, and only from the dashboard' : 'only the owner, signed in, can decline a rewrite of what the agent learned, and only from the dashboard')
+      if (refused) return refused
+      const g = cur.generalizes
+      if (deciding) {
+        const r = await o.jobs.exclusive(async () => { const live = await readChange(home, ref.name, id); return live?.generalizes ? acceptGeneralized(live, { home, agent: ref.name, agentDir: ref.dir, now }) : null })
+        if (!r) return no(`no change ${id} for ${ref.name}`, 404)
+        if (!r.ok) return no(r.error, r.status)
+        await closeCard(g, 'owner accepted')
+        // The running agent learns its note changed, like any accepted change.
+        const pp = partOf(targetOf(r.rec).rel)
+        if (pp) await queueNotice(home, ref.name, { part: pp.part, path: pp.path, source: 'owner, made more general', commit: '', at: now })
+        const was = await readChange(home, ref.name, g.of)
+        if (was) await tellInstance(home, o.botsDir, ref.name, was, `${ref.name} made your ${was.kind} '${was.name}' (${was.id}) more general: ${r.rec.id} replaces it.`)
+        log(`daemon: rewrite ${id} accepted for ${ref.name}`)
+        return Response.json({ change: view(r.rec, false), path: r.path }, nostore)
+      }
+      await o.jobs.exclusive(async () => { const live = await readChange(home, ref.name, id); if (live?.generalizes && (live.state === 'queued' || live.state === 'quarantined')) await declineGeneralized(live, { home, agent: ref.name, now }) })
+      await closeCard(g, 'owner declined')
+      return Response.json({ ok: true }, nostore)
+    }
+  }
+  if (verb === 'flag' || verb === 'restore') {
+    // Flag takes a learned line back; Restore puts it back. Like promote: the owner's signed-in session, from this dashboard, never the agent or the command line.
+    const only = verb === 'flag' ? FLAG_OWNER_ONLY : RESTORE_OWNER_ONLY
+    const refused = dashboardOwner(only)
+    if (refused) return refused
     if (verb === 'restore') {
       const back = await o.jobs.exclusive(() => restoreChange({ home, agent: ref.name, agentDir: ref.dir, id, now }))
       if (!back.ok) return no(back.error, back.status)
@@ -178,6 +294,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     }
     const r = await o.jobs.exclusive(() => flagChange({ home, agent: ref.name, agentDir: ref.dir, id, now, ...(typeof b.reason === 'string' ? { reason: b.reason } : {}) }))
     if (!r.ok) return no(r.error, r.status)
+    await prunePending(ref.name)
     log(`daemon: brain change ${id} flagged for ${ref.name}`)
     return Response.json({ change: view(r.rec, false) }, nostore)
   }
@@ -240,6 +357,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     })
     if (!r) return no(`no change ${id} for ${ref.name}`, 404)
     if (!r.ok) return no(r.error, r.status)
+    if (verb === 'drop') await prunePending(ref.name)
     if (verb === 'promote' && r.rec.state === 'accepted') { const pp = partOf(targetOf(r.rec).rel); if (pp) await queueNotice(home, ref.name, { part: pp.part, path: pp.path, source: whoOf(r.rec.source).label, ...(whoOf(r.rec.source).author ? { author: whoOf(r.rec.source).author! } : {}), commit: '', at: now }) }
     log(`daemon: quarantined brain change ${r.rec.id} ${verb === 'promote' ? 'promoted' : 'dropped'} for ${ref.name} (${r.rec.source})`)
     return Response.json({ change: view(r.rec, false), ...(r.path ? { path: r.path } : {}) }, nostore)
@@ -258,6 +376,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   }
   if (!d.result.ok) return no(d.result.error, d.result.status)
   const rec = d.result.rec
+  await prunePending(ref.name)
   if (rec.kind === 'instructions') await logDeclined(home, rec, owner ? 'owner' : 'agent', now)
   await tellInstance(home, o.botsDir, ref.name, rec, `${ref.name} declined your proposed ${rec.kind} '${rec.name}' (${rec.id}). Reason: ${rec.reason ?? ''}`)
   const jobId = rec.source.startsWith('job:') ? rec.source.slice(4) : ''

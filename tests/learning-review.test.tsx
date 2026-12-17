@@ -15,7 +15,7 @@ import { saveChange, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
 import { growthFile, type GrowthEntry } from '../src/lib/jobs/teach.ts'
 import { firstLine, learnedRows, reviewRows } from '../src/lib/jobs/learning-review.ts'
 import { writeDigest } from '../src/lib/jobs/learning-digest.ts'
-import { boldParts, DayByDay, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, summaryItem, groupDays, kindLabel, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
+import { boldParts, DayByDay, DEFAULT_REWRITE_ASK, RewriteAsk, generalizingText, LearnedRowView, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, summaryItem, groupDays, kindLabel, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -294,5 +294,66 @@ describe('day by day', () => {
   test('few days: no Earlier days button; none at all says so', () => {
     expect(renderToStaticMarkup(createElement(DayByDay, { rows: rows.slice(0, 2), now: NOW_PAGE }))).not.toContain('learned-earlier')
     expect(renderToStaticMarkup(createElement(DayByDay, { rows: [], now: NOW_PAGE }))).toContain('Nothing learned yet.')
+  })
+})
+
+describe('Rewrite (page parts)', () => {
+  const rr = (o: object) => ({ id: 'c-00000001', kind: 'note', state: 'queued', name: 'n', text: 'Use tabs.', why: '', trigger: 'job', source: 'job:j-1', outside: null, createdAt: NOW, ...o }) as never
+  const view = (o: object, extra: object = {}) => renderToStaticMarkup(createElement(ReviewRowView, { row: rr(o), now: NOW, ...extra }))
+
+  test('a waiting line has a small Rewrite… button; a pending one shows the card and no button', () => {
+    expect(view({ generalizable: true })).toContain('data-testid="review-generalize"')
+    expect(view({})).not.toContain('review-generalize')
+    const pending = view({ generalizing: { card: 'HELP-4' } })
+    expect(view({ generalizable: true })).toContain('Rewrite…')
+    expect(pending).toContain('Rewriting… (card HELP-4)')
+    expect(pending).not.toContain('data-testid="review-generalize"')
+    expect(generalizingText({ card: 'HELP-4' })).toBe('Rewriting… (card HELP-4)')
+  })
+
+  test('the Rewrite box sends what the owner typed to the handler', () => {
+    const calls: string[] = []
+    const tree = (ReviewRowView as any)({ row: rr({ generalizable: true }), onGeneralize: (ask: string) => calls.push(ask) })
+    const found: any[] = []
+    const walk = (n: any): void => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.type === RewriteAsk) found.push(n); walk(n.props?.children) }
+    walk(tree)
+    expect(found[0].props.testid).toBe('review-generalize')
+    found[0].props.onSend('Make it about any custom order')
+    expect(calls).toEqual(['Make it about any custom order'])
+    expect(DEFAULT_REWRITE_ASK).toBe('Make it more general and keep one short example.')
+  })
+
+  test('the rewrite card: "Rewritten as you asked", Before struck and muted, After, Decline and Accept (also for held text)', () => {
+    const out = view({ trigger: 'generalize', source: 'generalize:HELP-4', text: 'Check the tree before pushing.', generalizes: { of: 'c-00000009', before: 'The pre-push check for PR 42 found notes.tmp.' } })
+    expect(out).toContain('Rewritten as you asked')
+    expect(out).toMatch(/line-through[^>]*data-testid="review-before"[^>]*>.*The pre-push check for PR 42 found notes\.tmp\./)
+    expect(out).toContain('After')
+    expect(out).toContain('Check the tree before pushing.')
+    expect(out).toContain('data-testid="review-accept"')
+    expect(out).toContain('data-testid="review-decline"')
+    expect(out).not.toContain('review-generalize')
+    const held = view({ state: 'quarantined', trigger: 'generalize', outside: 'mail', text: 'Call at 5pm\u202e2pm.', generalizes: { of: 'c-00000009', before: 'Old.' } })
+    expect(held).toContain('data-testid="review-accept"')
+    expect(held).not.toContain('review-keep')
+    expect(held).not.toContain('\u202e')
+    expect(view({ generalizes: { of: 'c-00000009', before: null } })).not.toContain('review-before')
+    // Outside text the owner cannot read (sign-in off): no Accept or Decline, like a held card.
+    const blind = renderToStaticMarkup(createElement(ReviewRowView, { row: { id: 'c-00000009', kind: 'note', state: 'quarantined', name: 'n', text: null, why: '', trigger: 'generalize', source: 'generalize:HELP-4', outside: 'mail', createdAt: NOW_PAGE, generalizes: { of: 'c-00000008', before: null } } as never, now: NOW_PAGE, canRead: false }))
+    expect(blind).not.toContain('review-accept')
+    expect(blind).not.toContain('review-decline')
+  })
+
+  test('a Day-by-day row has Rewrite… under its text, not on a taken-back row; pending shows the card', () => {
+    const l = (o: object) => ({ id: 'c-00000001', kind: 'note', text: 'Shop opens at 7.', from: 'dream-owner', source: '', how: 'accepted', why: '', at: NOW_PAGE, flaggable: true, ...o }) as never
+    const live = renderToStaticMarkup(createElement(LearnedRowView, { r: l({ generalizable: true }) }))
+    expect(live).toContain('data-testid="learned-generalize"')
+    expect(live.indexOf('learned-generalize')).toBeLessThan(live.indexOf('learned-flag'))
+    expect(renderToStaticMarkup(createElement(LearnedRowView, { r: l({}) }))).not.toContain('learned-generalize')
+    const back = renderToStaticMarkup(createElement(LearnedRowView, { r: l({ generalizable: true, flagged: true, flaggable: false, restorable: true }) }))
+    expect(back).not.toContain('learned-generalize')
+    const pending = renderToStaticMarkup(createElement(LearnedRowView, { r: l({ generalizing: { card: 'HELP-4' } }) }))
+    expect(pending).toContain('Rewriting… (card HELP-4)')
+    expect(pending).not.toContain('data-testid="learned-generalize"')
+    expect(fromLabel({ trigger: 'generalize', source: '' })).toBe('a rewrite you asked for')
   })
 })

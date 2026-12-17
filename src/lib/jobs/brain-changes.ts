@@ -95,6 +95,10 @@ export interface ChangeRecord {
   flagged?: { at: number; reason?: string }
   /** The owner took a flagged rule back with Restore: the rule was added again as the change `as` (lib/jobs/flag.ts). */
   restored?: { at: number; as?: string }
+  /** A rewrite of an earlier line, asked for with Rewrite (lib/jobs/generalize.ts): the line it replaces, the Maintainer's card, and the Maintainer who has it. */
+  generalizes?: { of: string; card: string; by: string }
+  /** The owner accepted a rewrite of this line: the change that replaced it. The history lists that one instead. */
+  replacedBy?: string
   /** After accept: did the rule load at the start of a session. */
   check?: { loads: boolean; file: string; bytes: number; warn: boolean; text: string }
 }
@@ -136,6 +140,17 @@ export async function deleteChange(home: string, agent: string, id: string): Pro
   if (CHANGE_ID_RE.test(id)) await unlink(file(home, agent, id)).catch(() => {})
 }
 
+/** A rewrite (Rewrite…) was purged unanswered: remember its Maintainer card so the dashboard closes it (lib/jobs/generalize.ts). */
+async function noteOrphanCard(home: string, agent: string, g: { card: string; by: string }): Promise<void> {
+  try {
+    const f = join(agentDataDir(home, agent), 'generalize', 'close-cards.json')
+    let have: unknown[] = []
+    try { have = JSON.parse(await readFile(f, 'utf8')) as unknown[] } catch { /* none yet */ }
+    await mkdir(join(agentDataDir(home, agent), 'generalize'), { recursive: true, mode: 0o700 })
+    await writeFile(f, JSON.stringify([...have, { card: g.card, by: g.by }]) + '\n', { mode: 0o600 })
+  } catch { /* the card stays open: the owner can close it */ }
+}
+
 /** Every record of an agent, oldest first. With `now`, decided records older than 30 days are deleted first. */
 export async function listChanges(home: string, agent: string, now?: number): Promise<ChangeRecord[]> {
   checkAgent(agent)
@@ -147,7 +162,7 @@ export async function listChanges(home: string, agent: string, now?: number): Pr
     if (!n.endsWith('.json') || !CHANGE_ID_RE.test(id)) continue
     const r = await readChange(home, agent, id)
     if (!r) continue
-    if (now !== undefined && r.state === 'quarantined' && now - r.createdAt > CHANGE_LIMITS.keepQuarantinedMs) { await unlink(heldFile(home, agent, id)).catch(() => {}); await deleteChange(home, agent, id); continue }
+    if (now !== undefined && r.state === 'quarantined' && now - r.createdAt > CHANGE_LIMITS.keepQuarantinedMs) { await unlink(heldFile(home, agent, id)).catch(() => {}); if (r.generalizes) await noteOrphanCard(home, agent, r.generalizes); await deleteChange(home, agent, id); continue }
     if (now !== undefined && (r.state === 'accepted' || r.state === 'declined') && r.decidedAt !== undefined && now - r.decidedAt > CHANGE_LIMITS.keepDecidedMs) { await deleteChange(home, agent, id); continue }
     out.push(r)
   }

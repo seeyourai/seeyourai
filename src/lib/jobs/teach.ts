@@ -131,7 +131,7 @@ export interface GrowthEntry {
   kind: string
   file: string
   change: string
-  event: 'proposed' | 'accepted' | 'declined' | 'refused' | 'stale' | 'flagged' | 'restored'
+  event: 'proposed' | 'accepted' | 'declined' | 'refused' | 'stale' | 'flagged' | 'restored' | 'generalized' | 'generalize-declined'
   /** The `## Taught` section before and after (what the card showed). */
   before: string
   after: string

@@ -1637,6 +1637,11 @@ export const api = {
   acceptNote: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot }),
   flagLearned: (bot: string, id: string, reason?: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/flag`, { bot, ...(reason ? { reason } : {}) }),
   restoreLearned: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/restore`, { bot }),
+  /** Rewrite: ask the Maintainer to rewrite a learned line the way the owner says (a card on its board). */
+  generalizeLearned: (bot: string, id: string, ask?: string) => postJSON<{ card: string }>(`/api/brain-changes/${encodeURIComponent(id)}/generalize`, { bot, ...(ask ? { ask } : {}) }),
+  /** The owner's answer to a rewrite waiting on the review list. */
+  acceptRewrite: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot }),
+  declineRewrite: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/decline`, { bot, reason: 'the owner kept the original' }),
   undoTaught: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/undo`, { bot }),
   aboutYou: () => getJSON<AboutYouInfo>('/api/about-you'),
   setAboutYou: (text: string) => requestJSON<AboutYouInfo>('/api/about-you', { method: 'PUT', json: { text } }),

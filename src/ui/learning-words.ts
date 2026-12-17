@@ -19,6 +19,7 @@ export function fromLabel(r: { trigger: string; source: string; outside?: string
     case 'owner:/learn': return 'you, with /learn'
     case 'agent': return 'the agent'
     case 'undo': return 'an undo'
+    case 'generalize': return 'a rewrite you asked for'
     case 'dream-owner': return `dreaming, from ${sourceWords(r.source) || 'your chat'}`
     case 'dream-outside': { const w = sourceWords(r.source); return w ? `dreaming, from ${w} (outside input)` : 'dreaming, from outside input' }
     case 'job': return `job ${r.source.slice(4)}${r.outside ? `, working on outside input (${r.outside})` : ''}`
@@ -32,6 +33,7 @@ export function learnedFrom(r: { how?: string; from: string; source?: string }):
   return r.how === 'undone' ? 'An undo'
     : r.from === 'owner:/learn' ? 'You taught me with /learn'
     : r.from === 'agent' ? 'My idea, you accepted it'
+    : r.from === 'generalize' ? 'Rewritten as you asked, you accepted it'
     : r.from === 'dream-owner' ? `From ${w || 'your chat'}`
     : r.from === 'dream-outside' ? `From ${w || 'outside input'}, you kept it`
     : r.from === 'job' ? (r.how === 'promoted' ? 'From a job working on outside input, you kept it' : 'From a job')
