@@ -47,6 +47,8 @@ its own repo (see [Sync](SYNC.md)).
 | `.brain-allow` | Files you want committed although the sync guard would hold them (images, big files). One pattern per line. | You | Yes |
 | `.watchdog/` | seeyourai's own state for the agent: logs, status, markers such as `HAD_REMOTE`, the message inbox of agents that run without a terminal. | seeyourai | No: the sync guard always holds it, but see the note below |
 
+When a proposed note is accepted, the harness also adds one line for it (`- [name](name.md) — description`, under 200 characters) to the topic index the note names with an `index: <topic>` front-matter key, else to `memory/MEMORY.md`; a note an index already links gets no second line.
+
 A **skill the agent wrote itself** has `origin: agent` in its frontmatter (with `written` and
 `patched` dates). `seeyourai skills` and the dashboard show it with an "agent-written" badge.
 

@@ -276,6 +276,41 @@ export function fileText(rec: ChangeRecord): string {
   return `${head.join('\n')}\n\n${body.replace(/\s+$/, '')}\n`
 }
 
+/** The topic a note asks to be listed under: a top-level `index: <topic>` front-matter key (a slug), or undefined. */
+function topicOf(content: string): string | undefined {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content.replace(/^\s+/, ''))
+  const r = m ? /^index:[ \t]*(.*)$/m.exec(m[1]!) : null
+  const t = r ? r[1]!.trim().replace(/^(["'])(.*)\1$/, '$2').replace(/^index-/, '').replace(/\.md$/, '') : ''
+  return SLUG_RE.test(t) ? t : undefined
+}
+
+/**
+ * List an accepted note in the agent's memory index so it loads at session start: one line
+ * `- [name](name.md) — description` (under 200 chars) in the topic index the note names (when that file exists),
+ * else the core memory/MEMORY.md. Nothing is added when any index already links the note.
+ */
+async function indexNote(root: string, rec: ChangeRecord): Promise<void> {
+  const memDir = join(root, 'memory')
+  const names = (await readdir(memDir).catch(() => [] as string[])).filter(n => n === 'MEMORY.md' || /^index-[\w-]+\.md$/.test(n))
+  const link = new RegExp(`\\]\\(\\s*(?:\\./)?${rec.name}\\.md\\s*\\)`)
+  for (const n of names) {
+    const st = await lst(join(memDir, n))
+    if (st?.isFile() && link.test(await readFile(join(memDir, n), 'utf8').catch(() => ''))) return
+  }
+  const topic = topicOf(rec.content)
+  const indexName = topic && names.includes(`index-${topic}.md`) ? `index-${topic}.md` : 'MEMORY.md'
+  const idx = join(memDir, indexName)
+  const st = await lst(idx)
+  if (st && !st.isFile()) throw new ChangeError(`memory/${indexName} is a link or not a regular file: refused`, 409)
+  const old = st ? await readFile(idx, 'utf8') : ''
+  const f = readFront(rec.content)
+  const body = f.body.replace(/^\s*\n/, '')
+  const description = oneLine(f.description ?? body.split(/\r?\n/).find(l => l.trim()) ?? rec.name)
+  const head = `- [${rec.name}](${rec.name}.md) — `
+  const line = head + description.slice(0, Math.max(0, 199 - head.length))
+  await writeFileAtomic(idx, `${old}${old && !old.endsWith('\n') ? '\n' : ''}${line}\n`, { mode: 0o644 })
+}
+
 // ---------------------------------------------------------------- accept
 
 export interface AcceptOpts {
@@ -347,6 +382,12 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
       if (rec.op === 'add') await writeFile(target, fileText(rec), { flag: 'wx', mode: 0o644 })
       else await writeFileAtomic(target, fileText(rec), { mode: 0o644 })
       written = target
+      if (rec.kind === 'note') {
+        try { await indexNote(root, rec) } catch (e) {
+          if (rec.op === 'add') await unlink(target).catch(() => {})
+          throw e
+        }
+      }
     }
     const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: now, path: written }
     delete done.reason

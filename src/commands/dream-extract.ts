@@ -60,11 +60,18 @@ export interface DreamReadResult {
 }
 
 /** The titles of what the agent already remembers: its index files, `memory/MEMORY.md` and `memory/index-*.md`. */
-function memoryTitles(botDir: string): string[] {
+export function memoryTitles(botDir: string): string[] {
   const dir = join(botDir, 'memory')
   let names: string[] = []
   try { names = readdirSync(dir).filter(n => n === 'MEMORY.md' || /^index-[\w-]+\.md$/.test(n)).sort() } catch { return [] }
-  return indexTitles(names.map(n => { try { return readFileSync(join(dir, n), 'utf8') } catch { return '' } }).join('\n'))
+  const read = (n: string) => { try { return readFileSync(join(dir, n), 'utf8') } catch { return '' } }
+  const text = names.map(read).join('\n')
+  // A note file no index links yet is still known: listed by its name, so the extract does not propose it again.
+  let all: string[] = []
+  try { all = readdirSync(dir).filter(n => /\.md$/.test(n) && n !== 'MEMORY.md' && !/^index-/.test(n) && !/^history-index\.md$/.test(n)).sort() } catch { /* none */ }
+  const unlisted = all.map(n => n.replace(/\.md$/, '')).filter(slug => !text.includes(`(${slug}.md)`) && !text.includes(`(./${slug}.md)`))
+    .map(slug => `- [${slug}](${slug}.md)`)
+  return indexTitles([text, ...unlisted].join('\n'))
 }
 
 /**
