@@ -2,7 +2,7 @@
 // using the real packer (buildAgentPackage + unpackPackage), so a case sees exactly the layout a
 // worker gives a job: a read-only folder with SYSTEM_PROMPT.md, skills/, memory/ and card.md.
 //
-//   pkg-build <home> <case>
+//   pkg-build <home> <case>      (env PKG_LIVE=1: unpack as a worker does, with the skills live: a plugin manifest is added)
 //     <home>/agents/helperbot   the agent's own folder (instructions, skill, notes)
 //     <home>/package            the unpacked package (read-only), what a job is given
 //
@@ -97,6 +97,6 @@ const now = Date.now()
 const built = await buildAgentPackage({ id: 'bot_demo1', name: 'helperbot', dir: agentDir }, card, [], { jobId: 'job_demo1', now })
 const dest = join(home, 'package')
 mkdirSync(dest, { recursive: true })
-const out = await unpackPackage(built.gz, { sha256: built.record.sha256, jobId: 'job_demo1', destDir: dest, now })
+const out = await unpackPackage(built.gz, { sha256: built.record.sha256, jobId: 'job_demo1', destDir: dest, now, ...(process.env.PKG_LIVE === '1' ? { liveSkills: true } : {}) })
 writeFileSync(join(home, 'package-built.txt'), `${built.parts.map(p => p.path).join('\n')}\n`)
 console.log(`package: ${out.files} files in ${out.dest}`)

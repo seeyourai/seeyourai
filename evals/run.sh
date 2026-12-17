@@ -2,6 +2,7 @@
 # Run one suite of the eval slice with `claude plugin eval`. Usage:
 #   evals/run.sh --no-publish --suite <suite> [--model haiku|sonnet] [--runs N] [--record] [--compare <sha|last>] [-- extra runner flags]
 # Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm), agent-package, recall (does a saved memory change a fresh session), dreaming (does the nightly consolidation lose a fact), recall-session-start (recall, but `claude -p` run directly with no pointer: does CLAUDE.md load by itself), start-load (no model: start-up size of fixture brains).
+# --live (agent-package only): run `claude -p` the way a worker starts a job (the worker's own argv and settings, skills live via --plugin-dir, the Skill tool) instead of the plugin runner with a prompt pointer.
 # --record appends the run to the ledger outside the repo; --compare <sha|last> shows the change per case and fails on a drop of 1/3 or more (evals/README.md).
 #
 # The runner publishes its HTML report to claude.ai by default, and transcripts can show paths
@@ -16,7 +17,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 
-no_publish=0 suite=triggers model="" runs="" skip_gate=0 extra=() sum_flags=()
+no_publish=0 suite=triggers model="" runs="" skip_gate=0 live=0 extra=() sum_flags=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-publish) no_publish=1 ;;
@@ -25,6 +26,7 @@ while [ $# -gt 0 ]; do
     --model) model="$2"; shift ;;
     --runs) runs="$2"; shift ;;
     --skip-isolation-gate) skip_gate=1 ;;
+    --live) live=1 ;;
     --record) sum_flags+=(--record) ;;
     --compare) sum_flags+=(--compare "$2"); shift ;;
     --) shift; extra+=("$@"); break ;;
@@ -52,6 +54,24 @@ if [ "$suite" = recall-session-start ]; then
   bun "$here/summarize.ts" "$out/result-$suite.json" --suite "$suite" --model "${model:-haiku}" ${sum_flags[@]+"${sum_flags[@]}"} || rc=$?
   [ "$rc" = 6 ] && echo "$suite: the pass rule failed (see the PASS/FAIL lines above)" >&2
   echo "result: $out/result-$suite.json"
+  exit "$rc"
+fi
+
+# agent-package --live: the worker's own flags (agent-package/live.ts reuses jobArgs + jobSettings); the package is unpacked with live skills.
+if [ "$live" = 1 ]; then
+  [ "$suite" = agent-package ] || { echo "--live is only for --suite agent-package" >&2; exit 2; }
+  if ! command -v claude >/dev/null 2>&1; then echo "skipped: the claude CLI is not on PATH"; exit 0; fi
+  out="${EVALS_WORK:-$(mktemp -d "${TMPDIR:-/tmp}/sya-evals.XXXXXX")}"
+  mkdir -p "$out/evals"
+  bun "$here/check-cases.ts" "$here/cases/agent-package" >&2 || { echo "stopping: a case file of the agent-package suite does not load" >&2; exit 4; }
+  cp -R "$here/cases/agent-package" "$out/evals/agent-package"
+  cp "$here/cases/seed.sh" "$out/evals/seed.sh"
+  bun build --compile "$here/agent-package/build.ts" --outfile "$out/evals/pkg-build" >/dev/null
+  bun "$here/agent-package/live.ts" --out "$out" --evals "$out/evals" --model "${model:-haiku}" --runs "${runs:-3}" ${extra[@]+"${extra[@]}"}
+  rc=0
+  bun "$here/summarize.ts" "$out/result-agent-package-live.json" --suite agent-package-live --model "${model:-haiku}" ${sum_flags[@]+"${sum_flags[@]}"} || rc=$?
+  [ "$rc" = 6 ] && echo "agent-package live: the pass rule failed (see the PASS/FAIL lines above)" >&2
+  echo "result: $out/result-agent-package-live.json"
   exit "$rc"
 fi
 
