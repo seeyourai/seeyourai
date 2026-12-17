@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run one suite of the eval slice with `claude plugin eval`. Usage:
 #   evals/run.sh --no-publish --suite <suite> [--model haiku|sonnet] [--runs N] [--record] [--compare <sha|last>] [-- extra runner flags]
-# Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm), agent-package, recall (does a saved memory change a fresh session), start-load (no model: start-up size of fixture brains).
+# Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm), agent-package, recall (does a saved memory change a fresh session), dreaming (does the nightly consolidation lose a fact), start-load (no model: start-up size of fixture brains).
 # --record appends the run to the ledger outside the repo; --compare <sha|last> shows the change per case and fails on a drop of 1/3 or more (evals/README.md).
 #
 # The runner publishes its HTML report to claude.ai by default, and transcripts can show paths
@@ -36,7 +36,7 @@ if [ "$no_publish" != 1 ]; then
   echo "refusing to run without --no-publish (the runner would publish transcripts to claude.ai)" >&2
   exit 2
 fi
-case "$suite" in triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|start-load) ;; *) echo "unknown suite: $suite" >&2; exit 2 ;; esac
+case "$suite" in triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|dreaming|start-load) ;; *) echo "unknown suite: $suite" >&2; exit 2 ;; esac
 
 # start-load runs no model and needs no plugin folder: it measures fixture brains with the framework's own code.
 if [ "$suite" = start-load ]; then
@@ -63,6 +63,7 @@ case "$suite" in
   brain-tidy)
     if ! copy_skill brain-tidy; then echo "skipped: .agents/skills/brain-tidy is not in this checkout yet"; exit 0; fi ;;
   svm-cli) copy_skill seeyourai ;;
+  dreaming) copy_skill memory-consolidation || { echo "skipped: .agents/skills/memory-consolidation is not in this checkout"; exit 0; } ;;
 esac
 
 # A case file the runner cannot load is skipped by it with only a note, which would quietly shrink the suite: stop instead.
@@ -74,7 +75,7 @@ flags=(--ablation none --trust-plugin --no-publish --output-dir "$work/results/$
 
 if [ "$suite" != triggers ] && [ "$suite" != isolation ]; then
   cp "$here/cases/seed.sh" "$plugin/evals/seed.sh"
-  if [ "$suite" = recall ]; then
+  if [ "$suite" = recall ] || [ "$suite" = dreaming ]; then
     : # the fixture brain is copied by each scaffold: no binary needed
   elif [ "$suite" = agent-package ]; then
     # The packer itself builds each case's package, so a case sees the layout a worker gives a job.
@@ -86,7 +87,7 @@ if [ "$suite" != triggers ] && [ "$suite" != isolation ]; then
 fi
 case "$suite" in
   isolation|svm-cli) flags+=(--allow-tools Bash) ;;
-  brain-tidy|agent-package) flags+=(--allow-tools Bash Write Edit) ;;
+  brain-tidy|agent-package|dreaming) flags+=(--allow-tools Bash Write Edit) ;;
   recall) flags+=(--allow-tools Bash Read Glob Grep) ;;
   svm-mcp)
     bun build --compile "$here/mcp/server.ts" --outfile "$work/mcp-server" >/dev/null
@@ -116,7 +117,7 @@ bun "$here/summarize.ts" "$work/result-$suite.json" --cleanup --kept-log "$work/
 # A --compare that found a drop of 1/3 or more exits 1 from summarize; without --compare its exit is not the run's verdict.
 sum_rc=${PIPESTATUS[0]}
 set -e
-if [ "$sum_rc" = 6 ]; then echo "recall: the pass rule failed (Taught rules every run, decoys never, facts 80%)" >&2; rc=6
+if [ "$sum_rc" = 6 ]; then echo "$suite: the pass rule failed (see the PASS/FAIL lines above)" >&2; rc=6
 elif [ "$sum_rc" != 0 ] && [ ${#sum_flags[@]} -gt 0 ]; then echo "summary: a case dropped by 1/3 or more against the ledger" >&2; rc=5; fi
 # After the run: a case file the runner dropped, or one that is missing from its result, fails the run.
 if grep -q "Couldn't load" "$work/runner-$suite.log"; then echo "runner could not load a case file: failing the run" >&2; rc=4; fi

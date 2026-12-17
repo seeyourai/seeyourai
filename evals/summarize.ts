@@ -9,6 +9,7 @@
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { flagValue, gitSha, recordAndCompare, type LedgerEntry } from './ledger.ts'
+import { dreamingVerdict } from './dreaming/verdict.ts'
 import { recallVerdict } from './recall/verdict.ts'
 
 type Run = { score: number; passed: boolean; costUsd: number; tracePath: string; graders: { name: string; passed: boolean }[]; error: string | null }
@@ -97,9 +98,9 @@ for (const c of result.cases) {
 }
 
 let exitCode = 0
-// The recall suite has a pass rule of its own (evals/recall/verdict.ts); exit 6 means the rule failed.
+// The recall and dreaming suites have a pass rule of their own (evals/recall/verdict.ts, evals/dreaming/verdict.ts); exit 6 means the rule failed.
 let recallFailed = false
-if (suite === 'recall') { const v = recallVerdict(entries); console.log(v.lines.join('\n')); recallFailed = !v.ok }
+if (suite === 'recall' || suite === 'dreaming') { const v = (suite === 'recall' ? recallVerdict : dreamingVerdict)(entries); console.log(v.lines.join('\n')); recallFailed = !v.ok }
 if (process.argv.includes('--record') || process.argv.includes('--compare')) exitCode = recordAndCompare(entries, process.argv, suite)
 
 if (cleanup && existsSync(process.argv[2]!)) writeFileSync(process.argv[2]!, JSON.stringify(result, null, 2))
