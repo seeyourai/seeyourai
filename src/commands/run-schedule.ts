@@ -33,6 +33,7 @@ import { parseAtFrontmatter, parseUntilFrontmatter, scheduleBody, tickStamp } fr
 import { parseAtDate } from '../lib/bot/schedule-when.ts'
 import { windowNote } from '../lib/bot/schedule-repeat.ts'
 import { runTag } from '../lib/bot/schedule-runs.ts'
+import { recordFired } from '../lib/bot/schedule-glance.ts'
 import { mapImagePaths } from '../../channels/web/inject.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { DREAMING_NAME } from '../lib/bot/built-in-dreaming.ts'
@@ -249,6 +250,7 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
   // answers it. So it gets the prompt only at its input box, or not this time.
   if (typeWithCare(ctx)) {
     const r = await injectText(ctx.tmuxSession, keepImagePaths(prompt), providerStateDir(ctx.seeyouraiHome, ctx.botName), sessionConfigDir(ctx))
+    if (r.ok) recordFired(ctx.seeyouraiHome, ctx.botName, name, Date.now())
     if (r.ok && due) await log(`schedule ${name} delivered after a wait`)
     if (!r.ok && !due && r.wait && name === basename(name)) {
       parkSchedule(ctx, name, prepared)
@@ -290,5 +292,8 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     await sendKeysLiteral(ctx.tmuxSession, prompt)
   }
   await sendEnter(ctx.tmuxSession)
+  // Handed over by hand too: it counts as the last run, so a missed-run warning clears. A run that
+  // was parked, refused or not delivered returned above and records nothing.
+  recordFired(ctx.seeyouraiHome, ctx.botName, name, Date.now())
   return true
 }

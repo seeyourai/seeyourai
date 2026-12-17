@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { formatGlance, glanceText, MAX_GLANCE_LINES, recordFired, scheduleGlance } from '../src/lib/bot/schedule-glance.ts'
+import { schedulerDir, writeStore, type RunState } from '../src/lib/bot/schedule-runs.ts'
 import { missedScheduleChecks } from '../src/lib/bot/skill-checks.ts'
 
 const temps: string[] = []
@@ -84,5 +85,35 @@ describe('schedule glance', () => {
     expect(found).toHaveLength(1)
     expect(found[0]!.where).toBe('schedules/flights.md')
     expect(found[0]!.text).toContain('missed a run')
+  })
+
+  const manual = (o: { home: string; agent: string }, state: RunState, queuedAt: string) =>
+    writeStore(schedulerDir(o.home, o.agent), { runs: [{ id: 'r1', schedule: 'flights', queuedAt: at(queuedAt), state, attempts: 1 }], alerts: [] })
+
+  test('a manual run that finished after a missed slot clears the warning', async () => {
+    const o = await setup({ 'flights.md': monthly })
+    recordFired(o.home, o.agent, 'flights', at('2026-10-07T14:00:00Z'))
+    const now = at('2026-12-12T12:00:00Z')
+    expect(scheduleGlance({ ...o, now })[0]!.missedSlot).not.toBeNull()
+    manual(o, 'processed', '2026-12-10T10:00:00Z')
+    const e = scheduleGlance({ ...o, now })[0]!
+    expect(e.missedSlot).toBeNull()
+    expect(missedScheduleChecks({ home: o.home, botDir: o.botDir, builtIn: [], knows: () => true, now })).toHaveLength(0)
+  })
+
+  test('a manual run that failed, was lost or never arrived does not clear it', async () => {
+    const o = await setup({ 'flights.md': monthly })
+    recordFired(o.home, o.agent, 'flights', at('2026-10-07T14:00:00Z'))
+    for (const state of ['failed', 'lost', 'missed'] as const) {
+      manual(o, state, '2026-12-10T10:00:00Z')
+      expect(scheduleGlance({ ...o, now: at('2026-12-12T12:00:00Z') })[0]!.missedSlot).not.toBeNull()
+    }
+  })
+
+  test('a slot missed after the manual run still shows', async () => {
+    const o = await setup({ 'flights.md': monthly })
+    manual(o, 'processed', '2026-11-10T10:00:00Z')
+    // the Dec 7 slot came after the manual run and never fired
+    expect(scheduleGlance({ ...o, now: at('2026-12-12T12:00:00Z') })[0]!.missedSlot).not.toBeNull()
   })
 })
