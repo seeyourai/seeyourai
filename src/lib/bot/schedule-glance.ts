@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { describeCron, nextRuns } from './cron.ts'
 import { isPaused, parseCronFrontmatter, scheduleBody } from './schedule-file.ts'
+import { readChecks } from './schedule-check.ts'
 import { lastRuns, schedulerDir, type RunState } from './schedule-runs.ts'
 
 /** A slot passed this long ago without a fire counts as missed (a tick that is a little late is not). */
@@ -74,6 +75,13 @@ export function scheduleGlance(o: { home: string; agent: string; botDir: string;
   const fired = readFired(o.home, o.agent)
   let runs = new Map<string, { queuedAt: number; state: RunState }>()
   try { runs = lastRuns(schedulerDir(o.home, o.agent)) } catch { /* shown as none */ }
+  // A `when:` check that ran and found nothing is a slot that was served: no run follows it, so only the check record shows it.
+  const served = new Map<string, number>()
+  try {
+    for (const c of readChecks(o.home, o.agent)) {
+      if (c.state === 'nothing' || c.state === 'fired') served.set(c.schedule, Math.max(served.get(c.schedule) ?? 0, c.due))
+    }
+  } catch { /* shown as none */ }
   const out: GlanceEntry[] = []
   for (const f of files) {
     let text: string
@@ -83,7 +91,7 @@ export function scheduleGlance(o: { home: string; agent: string; botDir: string;
     const name = f.slice(0, -3)
     // A followed run that never arrived or failed (a manual one too) covers nothing; the scheduler's own fire record still does.
     const run = runs.get(name)
-    const times = [fired[name], run && !NOT_A_RUN.has(run.state) ? run.queuedAt : undefined].filter((t): t is number => typeof t === 'number')
+    const times = [fired[name], served.get(name), run && !NOT_A_RUN.has(run.state) ? run.queuedAt : undefined].filter((t): t is number => typeof t === 'number')
     const lastFired = times.length ? Math.max(...times) : null
     let missedSlot: number | null = null
     if (lastFired !== null && !isPaused(text)) {

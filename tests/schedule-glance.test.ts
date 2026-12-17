@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { formatGlance, glanceText, MAX_GLANCE_LINES, recordFired, scheduleGlance } from '../src/lib/bot/schedule-glance.ts'
+import { upsertCheck } from '../src/lib/bot/schedule-check.ts'
 import { schedulerDir, writeStore, type RunState } from '../src/lib/bot/schedule-runs.ts'
 import { missedScheduleChecks } from '../src/lib/bot/skill-checks.ts'
 
@@ -71,6 +72,22 @@ describe('schedule glance', () => {
     expect(text.split('\n').length).toBeLessThanOrEqual(MAX_GLANCE_LINES)
     expect(text).toMatch(/and \d+ more/)
     expect(text.split('\n')[1]).toContain('s19')
+  })
+
+  test('a when: check that ran and found nothing covers its slot (no MISSED)', async () => {
+    const o = await setup({ 'nightly.md': '---\ncron: 0 6 * * *\nwhen: test -f x\n---\nTidy up.\n' })
+    recordFired(o.home, o.agent, 'nightly', at('2026-12-16T11:00:00Z'))
+    const now = at('2026-12-17T15:00:00Z')
+    const before = scheduleGlance({ ...o, now })[0]!
+    expect(before.missedSlot).not.toBeNull()
+    const due = at('2026-12-17T11:00:00Z')
+    upsertCheck(o.home, o.agent, { id: 'c1', schedule: 'nightly', due, startedAt: due, state: 'nothing', finishedAt: due + 1000 }, now)
+    const after = scheduleGlance({ ...o, now })[0]!
+    expect(after.lastFired).toBe(due)
+    expect(after.missedSlot).toBeNull()
+    // a check that errored covers nothing
+    upsertCheck(o.home, o.agent, { id: 'c1', schedule: 'nightly', due, startedAt: due, state: 'error', finishedAt: due + 1000 }, now)
+    expect(scheduleGlance({ ...o, now })[0]!.missedSlot).not.toBeNull()
   })
 
   test('no schedules gives nothing; glanceText never throws', async () => {
