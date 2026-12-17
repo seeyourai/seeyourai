@@ -15,6 +15,7 @@ import { setPermissions } from '../src/commands/bot-permissions.ts'
 import { applyChange } from '../src/commands/fleet-change.ts'
 import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
 import { maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal, actsOnItsOwn } from '../src/lib/bot/maintainer-role.ts'
+import { maintainerTemplate } from '../src/lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord } from '../src/lib/bot/maintainer-store.ts'
 import { createBot, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
 import { ensureMaintainer, migrateHostInstructions, MAINTAINER_ALLOW_ADDED, MAINTAINER_DENY_ADDED, refreshMaintainerSettings, repairMaintainerLaunch, repairMaintainerLaunchFile, type EnsureDeps } from '../src/commands/maintainer.ts'
@@ -1328,5 +1329,18 @@ describe('an existing Host after the rename', () => {
       expect(deny).toContain(d)
       expect(MAINTAINER_DENY_ADDED).toContain(d)
     }
+  })
+})
+
+describe('the Host\'s default instructions carry the act-on-your-own rule', () => {
+  test('trash with undo, receipt, ask only when unsure or undone before, learn from keep/undo/decline', () => {
+    const t = maintainerTemplate('/h/.seeyourai', '/h').section
+    expect(t).toContain('Act on your own for cleanup and config within safe limits')
+    expect(t).toContain('never delete outright')
+    expect(t).toContain('receipt')
+    expect(t).toContain('Ask only when')
+    expect(t).toContain('undid something similar before')
+    expect(t).toContain('Learn from what your owner kept, undid or')
+    expect(t).not.toMatch(/always ask before/i)
   })
 })

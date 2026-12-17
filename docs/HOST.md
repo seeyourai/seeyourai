@@ -158,7 +158,7 @@ values back.
 **History.** Every applied, undone, kept and declined action is a line in
 `<seeyourai folder>/maintainer-decisions.jsonl`. The Host reads it with
 `seeyourai internal host history [--kind K]` before it acts, and asks instead of acting on anything like
-what you undid or declined.
+what you undid or declined. It learns from what you kept, undid or declined.
 
 ## The Host's own permission mode
 
