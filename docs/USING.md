@@ -241,6 +241,12 @@ The agent's Settings page shows the agenda and the next three beats, read-only.
 
 **Act, then tell.** A managed rule, `.claude/rules/seeyourai-act-then-tell.md`, tells the agent to do what is decided or clearly wanted and say what it did and how to undo it. It asks first only at one-way doors: spending money, messaging someone new, deleting what cannot come back, publishing anything private, security trade-offs, and product decisions not yet made. Like the other managed rules it is rewritten at each start unless you replace it with your own file of that name.
 
+### Your agent's first day
+
+A new agent's `SOUL.md` starts as a template with the line `<!-- not yet shaped with my owner -->`. While that line is there, a managed rule (`.claude/rules/seeyourai-shape-soul.md`) tells the agent what to do in your first real conversation: ask a few natural questions (what to call you, how it should talk, what you care about, what it must never do), propose two or three goals and how often it will check in, then rewrite `SOUL.md` in its own words, write the accepted goals under "What I'm working toward", remove the line, and tell you what it wrote. Once the line is gone the rule is gone too. You can edit `SOUL.md` any time; the agent's Settings page shows it read-only.
+
+Every Sunday evening (your local time) a second managed schedule, `weekly-insight` (`schedules/weekly-insight.md`), has the agent look back at the week and send one short message: what it noticed about how the two of you work, and what it is changing because of it. It follows the heartbeat (`HEARTBEAT=off` removes it), is not given to local-model or locked-down agents, and, like the heartbeat file, is yours once you delete its "Managed by seeyourai" line.
+
 ## Plain Claude Code in an agent's folder
 
 You can always open an agent's folder in plain Claude Code; its channels stay with the agent. That session gets the agent's instructions, memory, skills and rules, but not its mail, chat or schedules, and the "back online" notice does not fire: those start only in the session the framework launches, which carries `SEEYOURAI_AGENT_SESSION=<agent>`. The Telegram channel is not covered by this.

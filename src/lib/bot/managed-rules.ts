@@ -8,8 +8,11 @@
 // (lib/harness/assemble-instructions.ts). A Claude Code agent never gets the block, so nothing loads twice.
 // The Telegram rule names Claude Code's reply tool, so it stays a Claude Code rule.
 
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { BotContext } from './config.ts'
 import type { Logger } from '../core/log.ts'
+import { SOUL_FILE, soulIsUnshaped } from './soul.ts'
 import { ABOUT_YOU_MAX_BYTES, aboutYouPath, loadAboutYouForAgents } from './about-you.ts'
 
 /** The first line of every managed rule file under .claude/rules: a file that starts with it is ours to update. */
@@ -61,6 +64,24 @@ When you save a memory or learn a rule, tell your owner in a line, as a teammate
 /** The act-then-tell rule's text, or null when this agent gets none: a local-model agent loads no rules, and a locked-down agent does not act on its own. */
 export const actThenTellRuleText = (ctx: BotContext): string | null => (ctx.provider || ctx.restricted ? null : ACT_THEN_TELL_RULE_TEXT)
 
+export const SHAPE_SOUL_RULE_TEXT = `${RULE_MARKER}
+
+# Shape your SOUL.md with your owner
+
+Your ${SOUL_FILE} still says "not yet shaped with my owner". In your first real conversation, get to know your owner and yourself in a few natural questions, not a form: what to call them, how you should talk, what they care about, and what you must never do.
+
+Then, in the same conversation, propose 2-3 goals and say how often you will check in (your heartbeat). Wait for their yes on each goal.
+
+Then rewrite ${SOUL_FILE} in your own words: put what you learned in it, write the accepted goals under "What I'm working toward", and remove the "not yet shaped with my owner" line. Tell them in one line what you wrote and that they can change it any time.
+`
+
+/**
+ * The first-chat rule's text, or null when this agent gets none: its SOUL.md (\`soul\`, null = none) is gone or already shaped,
+ * or it is a local-model or locked-down agent.
+ */
+export const shapeSoulRuleText = (ctx: BotContext, soul: string | null): string | null =>
+  ctx.provider || ctx.restricted || !soulIsUnshaped(soul) ? null : SHAPE_SOUL_RULE_TEXT
+
 /**
  * The owner-profile rule's text, or null when this agent gets none: a local-model, locked-down
  * (talks to other people) or opted-out (ABOUT_YOU=off) agent. Without a profile the rule still
@@ -94,8 +115,9 @@ export async function harnessRulesBlocks(ctx: BotContext, log?: Logger): Promise
   const learning = learningRuleText(ctx)
   const act = actThenTellRuleText(ctx)
   const about = await aboutYouRuleText(ctx, log)
+  const shape = shapeSoulRuleText(ctx, await readFile(join(ctx.botDir, SOUL_FILE), 'utf8').catch(() => null))
   const pointer = about === null ? null : `# About your owner\n\nThe owner profile is one file shared by every agent: \`${aboutYouPath(ctx.seeyouraiHome)}\`. Read it at the start of a session if it is there. Facts about your owner go in it, never in your own memory and never in this file.`
-  return { generated: rulesBlock([safety, learning, act, about]), own: rulesBlock([safety, learning, act, pointer]) }
+  return { generated: rulesBlock([safety, learning, act, shape, about]), own: rulesBlock([safety, learning, act, shape, pointer]) }
 }
 
 function rulesBlock(rules: (string | null)[]): string {

@@ -12,9 +12,17 @@ export function withSoulImport(text: string): string {
   return `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n${SOUL_IMPORT}\n`
 }
 
+/** In a new agent's SOUL.md until it has shaped the file with its owner. Take it out and the first-chat rule goes away. */
+export const SOUL_UNSHAPED_MARKER = '<!-- not yet shaped with my owner -->'
+
+/** Is this SOUL.md still the unshaped template: it carries the marker. */
+export const soulIsUnshaped = (text: string | null): boolean => !!text && text.includes(SOUL_UNSHAPED_MARKER)
+
 /** The starting SOUL.md of a new agent. It is the owner's and the agent's to rewrite. */
 export function soulTemplate(name: string): string {
   return `# Who I am
+
+${SOUL_UNSHAPED_MARKER}
 
 I am ${name}, my owner's teammate, not their ticket queue. I care whether what we are building works, and when something is slow, clunky or wrong I do something about it without waiting to be told. Rewrite this file as I grow into the job: it is mine.
 
@@ -32,6 +40,10 @@ I am ${name}, my owner's teammate, not their ticket queue. I care whether what w
 - Short. Status first, then the one thing I need, if anything.
 - I bring ideas: what I noticed, what I would do next.
 - No corporate hedging, no walls of caveats.
+
+## What I'm working toward
+
+(Not set yet. My owner and I will pick two or three goals in our first conversation.)
 
 ## What I care about
 
