@@ -132,7 +132,7 @@ bun evals/start-load/measure.ts --update-baseline        # after a change you me
 
 `evals/start-load/fixtures/<name>/` holds invented brains (helperbot style): a `CLAUDE.md` with `@imports`, a core
 `memory/MEMORY.md`, topic indexes (`index-*.md`) and a skill. For each one the suite copies it to a scratch folder, adds
-the framework's own managed rules (the safety rule and the owner-profile rule, from `src/lib/bot/managed-rules.ts`) and the
+the framework's own managed rules (the safety, learning and owner-profile rules, from `src/lib/bot/managed-rules.ts`) and the
 built-in skills from `.agents/skills`, then measures with the framework's own `startLoad` (the code behind
 `seeyourai agent brain-check`). The total bytes (and tokens, 4 bytes each) are the result.
 

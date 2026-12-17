@@ -17,7 +17,7 @@ import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../lib/bot/
 import { CONTAINER_READ_DENY } from '../lib/bot/app-guard.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { RESUME_REMINDER } from '../lib/bot/bot-templates.ts'
-import { aboutYouRuleText, RULE_MARKER, safetyRuleText } from '../lib/bot/managed-rules.ts'
+import { aboutYouRuleText, learningRuleText, RULE_MARKER, safetyRuleText } from '../lib/bot/managed-rules.ts'
 
 async function ensureGitignoreLine(path: string, line: string): Promise<void> {
   let content = ''
@@ -194,10 +194,11 @@ export async function provisionTelegramInstructions(ctx: BotContext): Promise<vo
 
 const ABOUT_YOU_RULE = 'rules/seeyourai-about-you.md'
 const SAFETY_RULE = 'rules/seeyourai-safety.md'
-/** The always-on safety rule, a managed project rule like the others. Not for local-model agents, which load no rules. */
-export async function provisionSafetyRule(ctx: BotContext): Promise<void> {
+const LEARNING_RULE = 'rules/seeyourai-learning.md'
+/** Write, update or remove one managed project rule. A file of that name that is not ours is never touched. */
+async function provisionManagedRule(ctx: BotContext, rulePath: string, text: string | null): Promise<void> {
   const claudeDir = join(ctx.botDir, '.claude')
-  const file = join(claudeDir, SAFETY_RULE)
+  const file = join(claudeDir, rulePath)
   const st = await lstat(file).catch(e => {
     if (e.code !== 'ENOENT') throw e
     return null
@@ -205,15 +206,20 @@ export async function provisionSafetyRule(ctx: BotContext): Promise<void> {
   if (st && !st.isFile()) return
   const before = st ? await readFile(file, 'utf8') : null
   if (before !== null && !before.startsWith(TELEGRAM_RULE_MARKER)) return
-  const text = safetyRuleText(ctx)
   if (text === null) {
     if (before !== null) await unlink(file)
     return
   }
   await mkdir(join(claudeDir, 'rules'), { recursive: true })
-  await ensureGitignoreLine(join(claudeDir, '.gitignore'), `/${SAFETY_RULE}`)
+  await ensureGitignoreLine(join(claudeDir, '.gitignore'), `/${rulePath}`)
   if (before !== text) await writeFileAtomic(file, text)
 }
+
+/** The always-on safety rule, a managed project rule like the others. Not for local-model agents, which load no rules. */
+export const provisionSafetyRule = (ctx: BotContext): Promise<void> => provisionManagedRule(ctx, SAFETY_RULE, safetyRuleText(ctx))
+
+/** The rule that tells an agent to propose what its owner teaches it with `seeyourai learn`. */
+export const provisionLearningRule = (ctx: BotContext): Promise<void> => provisionManagedRule(ctx, LEARNING_RULE, learningRuleText(ctx))
 
 /**
  * Put the owner's profile (the brain's about-you.md) into this agent's instructions at every
