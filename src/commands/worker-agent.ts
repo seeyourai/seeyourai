@@ -13,12 +13,12 @@ import { randomBytes } from 'node:crypto'
 import { processLauncher } from '../lib/jobs/launcher.ts'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
-import { constants, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { constants, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { bucketsToSend, samplesToSend } from '../lib/claude/plan-meter.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
 import { appendFile, copyFile, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
 import { arch, cpus, freemem, hostname, platform, release, totalmem, uptime, userInfo } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { digest, timingSafeEqual } from '../lib/access/auth-store.ts'
 import { assets, compiledBinary } from '../lib/core/assets.ts'
@@ -28,7 +28,7 @@ import { newWorkerKeys, parseJoinLink, peekCert, pinFingerprint, pinnedTls, prob
 import { normalizeShortCode } from '../lib/jobs/worker-tokens.ts'
 import { providerUrl } from '../lib/bot/provider.ts'
 import { parseOllamaTags, runOllamaTags, sameOllamaModel } from '../lib/harness/ollama-models.ts'
-import { buildJobCommand, findHarnessBin, withJobTmp, homeDenyEntries, validateAllowHosts, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, claudeSharedTmp, jobSettings, REPO_HARNESSES, repoHarnessRefusal, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
+import { buildJobCommand, findHarnessBin, withJobTmp, homeDenyEntries, validateAllowHosts, inside, normalizeJobHarness, privatePlaces, tmuxSocketDirs, claudeSharedTmp, claudeProjectDir, openOwnDirs, jobSettings, REPO_HARNESSES, repoHarnessRefusal, toolServerCommand, type JobToolServer } from '../lib/jobs/job-command.ts'
 import { refusedHosts, type HostResolver } from '../lib/jobs/allow-hosts.ts'
 import { trustedComputerOf } from '../lib/jobs/trusted-computers.ts'
 import { startEgressProxy, type EgressProxy } from '../lib/jobs/egress-proxy.ts'
@@ -1275,7 +1275,7 @@ function startSetup(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: s
  * The places a job (or its setup step) may not read: the worker's private places, other jobs' folders and packages, and with
  * `net` the rest of the user's home but toolchains (homeDenyEntries). Real paths, as the sandboxes match them.
  */
-async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: string, net: boolean): Promise<{ privateDirs: string[]; otherJobSet: Set<string>; closedRoots: string[]; denyGlobs: string[] }> {
+async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: string, net: boolean, /** The Claude Code config folder the job's Claude Code runs with: its own session folder in it stays readable (claudeProjectDir). */ claudeConfigDir?: string): Promise<{ privateDirs: string[]; otherJobSet: Set<string>; closedRoots: string[]; denyGlobs: string[]; ownReadDirs: string[] }> {
   // The run folder exists before the places a job may not read are listed from the home, so it is always among them.
   await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
   const real = async (p: string) => realpath(p).catch(() => p)
@@ -1292,13 +1292,24 @@ async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: str
   const homeKids: Record<string, string[]> = {}
   if (net) for (const k of ['.local', '.cargo']) if (homeLs.includes(k)) homeKids[k] = await readdir(join(userReal, k)).catch(() => [] as string[])
   const claudeTmp = claudeSharedTmp({ uid: process.getuid?.() ?? 0, platform: process.platform, user: d.env.USER ?? d.env.LOGNAME })
-  const privateDirs = privatePlaces({ jobDir: dir, otherJobDirs: otherJobPaths, claudeDirs: await Promise.all(claudeTmp.dirs.map(real)), ...(net ? { extraDirs: homeDenyEntries({ userHome: userReal, entries: homeLs, children: homeKids }) } : {}), userHome: userReal, seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')], tmuxDirs: await Promise.all(tmuxSocketDirs({ uid: process.getuid?.() ?? 0, platform: process.platform, tmuxTmpdir: d.env.TMUX_TMPDIR }).map(real)) })
+  const listed = privatePlaces({ jobDir: dir, otherJobDirs: otherJobPaths, claudeDirs: await Promise.all(claudeTmp.dirs.map(real)), ...(net ? { extraDirs: homeDenyEntries({ userHome: userReal, entries: homeLs, children: homeKids }) } : {}), userHome: userReal, seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')], tmuxDirs: await Promise.all(tmuxSocketDirs({ uid: process.getuid?.() ?? 0, platform: process.platform, tmuxTmpdir: d.env.TMUX_TMPDIR }).map(real)) })
   await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
   // The seeyourai home and the jobs folder hold this job's own folder, so the list above cannot name them, and a job started
   // later is not on it. Claude Code jobs get them closed whole, with the job's own folder and package opened again (jobSettings).
   // Never the user's home or a folder above it (a seeyourai home set to the user's home would close the toolchains too).
-  const closedRoots = [...new Set([await real(d.home), jobsRootReal, pkgRootReal, await real(join(d.userHome, '.seeyourai'))])].filter(r => !inside(userReal, r))
-  return { privateDirs, otherJobSet: new Set(otherJobPaths), closedRoots, denyGlobs: claudeTmp.globs }
+  // The job's own Claude Code session folder (where a large command output is saved for it to read back) is inside the worker's
+  // ~/.claude, which is private: that place leaves the list for everything beside the way down to the folder, and is closed whole.
+  // A real path, as the sandbox matches: an Ollama job's config folder is made only after this, so its parent is resolved.
+  const realConfig = claudeConfigDir ? await realpath(claudeConfigDir).catch(async () => join(await real(dirname(claudeConfigDir)), basename(claudeConfigDir))) : null
+  let own = realConfig ? claudeProjectDir(realConfig, dir) : null
+  // Fail closed: a folder that already holds files is not the job's alone (another working folder whose name Claude Code writes the
+  // same way would share it), and the sandbox's allowRead wins over denyRead, so those files could not be kept closed. Leave it
+  // closed with the rest of ~/.claude: that job just cannot read back large output.
+  if (own) { try { if (readdirSync(own).length) own = null } catch { /* absent: nothing in it */ } }
+  const opened = openOwnDirs({ privateDirs: listed, own: own ? [own] : [], list: p => { try { return readdirSync(p) } catch { return [] } } })
+  const privateDirs = opened.privateDirs
+  const closedRoots = [...new Set([await real(d.home), jobsRootReal, pkgRootReal, await real(join(d.userHome, '.seeyourai')), ...opened.closed])].filter(r => !inside(userReal, r))
+  return { privateDirs, otherJobSet: new Set(otherJobPaths), closedRoots, denyGlobs: claudeTmp.globs, ownReadDirs: own ? [own] : [] }
 }
 
 export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
@@ -1574,11 +1585,13 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // A clone (instance) on a trusted computer gets web search too, by default (it is a Claude Code run; an untrusted computer's clone stays without).
     const web = job.web === true || (persistent && job.trustedComputer === true && harness === 'claude' && !sdk)
     const allowHosts = allowHostsOf(job.allowHosts)
-    const { privateDirs, otherJobSet, closedRoots, denyGlobs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null || web)
+    // The config folder the job's Claude Code runs with (Claude Code, Ollama's Claude Code and the Agent SDK's): as jobEnv passes it.
+    const claudeConfigDir = harness === 'ollama' ? ollamaConfigDir : harness === 'claude' ? (d.env.CLAUDE_CONFIG_DIR || join(d.env.HOME || d.userHome, '.claude')) : undefined
+    const { privateDirs, otherJobSet, closedRoots, denyGlobs, ownReadDirs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null || web, claudeConfigDir)
     scanDeny = privateDirs
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
     if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
-    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined })
+    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined, ownReadDirs })
     // The job's own temp folder lives in the checkout. The probe uses the job sandbox settings,
     // before adding the SDK's API-key helper.
     const tmpDir = await makeJobTmpDir(dir)
