@@ -667,6 +667,37 @@ POST /api/chat/<bot>/send
 
 Each conversation gets its own thread: send to `/send` (the shortcut for the "main" thread) and the same `app` and `conversation` always land in the same thread. Sent to `/threads/<thread>/send` instead, the named thread is used and the `source` is just stored. A bad `source` is refused with a 400. The agent sees `source_app`, `source_place`, `source_conversation` and `source_label` on the message. These are **claimed by the app that posted it**: nothing checks them, so they tell the agent where its reply will land and never decide who may do what (`device`, `via` and `auth` are worked out by the server). For an agent on another computer, both computers must be up to date.
 
+## Ask an agent where an answer came from: `/why`
+
+Type `/why` and a question (for example `/why how do we read the web analytics numbers?`). The agent answers, then
+ends its reply with a **Sources** block. The dashboard reads that block, checks each source against the agent's own
+folder, and shows the sources as chips under the answer instead of the raw text. The agent gets the `why` skill from
+seeyourai; it appears when you type `/`.
+
+The block the agent writes, one line per source:
+
+```
+Sources:
+- memory: memory/<file>.md
+- skill: <skill-name>
+- instruction: CLAUDE.md ('<short quote of the line>')
+- chat: <date> '<short quote>'
+- guess: (no source; my own reasoning)
+```
+
+- **Found** notes, skills and instruction lines show as a chip. A note's chip opens the `memory` folder in **Memory &
+  learning**. An instruction chip is found only when the quote is in `CLAUDE.md` or `AGENTS.md`.
+- **Not found** shows as a muted, struck-through chip with "not found": the agent named something that is not there.
+  Treat the claim as unsupported.
+- **own guess** means the agent says it had no source.
+- A chat source is shown as written; it is not checked.
+- **Fix** on a note's chip shows the learned line with **Rewrite…** and **Flag**, the same as Day by day in Memory &
+  learning, so a stale note is fixed from the answer. A note the agent did not learn in chat has no Flag.
+- If the block is missing, or the check cannot run, the answer shows as plain text.
+
+Only the owner's signed-in dashboard sees the chips and the check (`POST /api/bot-why-sources`, read-only). A member's
+chat shows the text as the agent wrote it.
+
 ## When you send a message, and while the agent works
 
 - **Your message shows at once**, a little dimmed with "Sending...", and turns plain when the dashboard has it. If it does not go, it stays as "Not sent" with your text kept: **Retry** or **Delete**.

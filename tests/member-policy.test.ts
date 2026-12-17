@@ -214,7 +214,7 @@ describe("the 'member' level in scope-policy", () => {
     ['read-only agent files', '/api/bot-files'], ['read-only schedules', '/api/schedules'], ['read-only boards', '/api/boards'], ['read-only mail and peers', '/api/mail'],
     ['read-only notifications', '/api/notify/feed'], ['avatar assets', '/api/avatar-stills'], ['read-only agent activity and board', '/api/bot/helperbot/activity'],
     ['agent image picture', '/api/bot/helperbot/picture-image'], ['read-only agent states, many at once', '/api/bot-states'], ['read-only agent details', '/api/bot/helperbot/state'],
-    ['computer specs, disk and what seeyourai takes', '/api/computer/insights'], ['measure sizes again', '/api/computer/insights/refresh'], ['devices list', '/api/devices'],
+    ['computer specs, disk and what seeyourai takes', '/api/computer/insights'], ['measure sizes again', '/api/computer/insights/refresh'], ['check the sources under a /why answer', '/api/bot-why-sources'], ['devices list', '/api/devices'],
     ['agent config read', '/api/bot/helperbot/config'], ['helpers list and steps', '/api/bot/helperbot/helpers'], ['setup and fleet reads', '/api/brain-folder'],
     ['agent login service', '/api/bot/helperbot/service'], ['dashboard login service', '/api/daemon-service'], ['channels check and delivery default', '/api/channels-check'],
     ['what an agent follows from the computer', '/api/bot/helperbot/inheritance'], ['settings every agent follows', '/api/install-defaults'], ["this computer's Maintainer", '/api/maintainer'], ['a settings change for the owner to answer', '/api/maintainer/propose'], ['what each model tier is good at', '/api/model-tiers'],

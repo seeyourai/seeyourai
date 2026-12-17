@@ -14,6 +14,8 @@ import { browseBotDir, fileBrowserPolicy, readBotAsset, readBotFile } from '../l
 import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
 import { gatherLinks, LINKS_FILE } from '../lib/bot/bot-links.ts'
 import { inventoryBot } from '../lib/bot/inspect.ts'
+import { parseWhySources } from '../lib/bot/why-parse.ts'
+import { verifyWhySources } from '../lib/bot/why-verify.ts'
 import { mergeRemoteFleet } from '../lib/channels/remote-fleet.ts'
 import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.ts'
 import { gatherTelemetry } from '../lib/claude/telemetry.ts'
@@ -213,6 +215,28 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const r = await skillSourcesForBot(name, { seeyouraiHome: homeOf(o), userHome: homedir(), botsDir: bots.botsDir })
       if (!r) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
       return Response.json(r, nostore)
+    } catch (err) {
+      return failed(err)
+    }
+  }
+  // The sources an agent named under a /why answer, checked against its own folder: POST {bot, text} -> {sources}, each with
+  // verified true / false / null (lib/bot/why-verify.ts). Reads only the named note, skill and instructions file. Owner's dashboard only.
+  if (url.pathname === '/api/bot-why-sources') {
+    if (req.method !== 'POST') return no('POST only', 405)
+    const denied = requireFull(ctx.access)
+    if (denied) return denied
+    try {
+      const body = (await req.json().catch(() => null)) as { bot?: unknown; text?: unknown } | null
+      const name = typeof body?.bot === 'string' ? body.bot : ''
+      if (!name) return no('missing bot', 400)
+      if (typeof body?.text !== 'string') return no('missing text', 400)
+      const ref = await resolveBotRef(name, bots)
+      if (!ref) return no(`unknown agent: ${name} (unknown bot)`, 404)
+      const block = parseWhySources(body.text.slice(0, 20_000))
+      if (!block) return Response.json({ sources: [] }, nostore)
+      const report = await skillSourcesForBot(ref.name, { seeyouraiHome: homeOf(o), userHome: homedir(), botsDir: bots.botsDir })
+      const skills = new Set((report?.skills ?? []).map(k => k.name))
+      return Response.json({ sources: await verifyWhySources(block.sources, { dir: ref.dir, skills }) }, nostore)
     } catch (err) {
       return failed(err)
     }

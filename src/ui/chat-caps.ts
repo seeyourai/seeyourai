@@ -19,13 +19,15 @@ export interface ChatCaps {
   slash: boolean
   /** Cards (board tasks) a message is about link to the board. */
   tasks: boolean
+  /** Sources under a /why answer, each checked against the agent's folder (reads POST /api/bot-why-sources). */
+  sources: boolean
   /** The agent canvas. */
   canvas: boolean
 }
 
-export const FULL_CAPS: ChatCaps = { botStatus: true, deviceNames: true, schedules: true, mentions: true, slash: true, tasks: true, canvas: true }
+export const FULL_CAPS: ChatCaps = { botStatus: true, deviceNames: true, schedules: true, mentions: true, slash: true, tasks: true, sources: true, canvas: true }
 /** A member's chat: one thread with one agent, and nothing that reaches the rest of the computer. */
-export const MEMBER_CAPS: ChatCaps = { botStatus: false, deviceNames: false, schedules: false, mentions: false, slash: false, tasks: false, canvas: false }
+export const MEMBER_CAPS: ChatCaps = { botStatus: false, deviceNames: false, schedules: false, mentions: false, slash: false, tasks: false, sources: false, canvas: false }
 
 export const withCaps = (c?: Partial<ChatCaps>): ChatCaps => ({ ...FULL_CAPS, ...c })
 

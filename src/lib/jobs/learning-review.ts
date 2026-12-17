@@ -97,6 +97,7 @@ export function learnedRows(records: readonly ChangeRecord[], growth: readonly G
       flaggable: !undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add'),
       ...(!undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add') && !pending[r.id] && !proposed.has(r.id) ? { generalizable: true } : {}),
       ...(pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
+      ...(r.kind === 'note' && !undo ? { file: `memory/${r.name}.md` } : {}),
       id: r.id, kind: r.kind, text: undo ? `Undid ${r.undoes}: ${textOf(r)}` : textOf(r), from: triggerOf(r), source: r.source, why: whyOf(r),
       how: undo ? 'undone' : r.promotedBy ? 'promoted' : 'accepted', at: r.decidedAt ?? r.createdAt, ...(r.undoes ? { undoes: r.undoes } : {}),
     })

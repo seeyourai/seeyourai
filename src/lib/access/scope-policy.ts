@@ -228,6 +228,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
 
   // ---- Config / restarts / mutations / admin: 'no-terminal' ----
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/computer\/insights$/, label: 'computer specs, disk and what seeyourai takes' },
+  { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/bot-why-sources$/, label: 'check the sources under a /why answer' },
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/computer\/insights\/refresh$/, label: 'measure sizes again' },
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/devices(?:\/names|\/requests\/.+)?$/, label: 'devices list' },
   { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/(?:config|data-folder)$`), label: 'agent config read' },

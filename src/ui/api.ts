@@ -1481,6 +1481,7 @@ export const api = {
     if (when.until) q.set('until', when.until)
     return getJSON<SchedulePreview>(`/api/schedules/preview?${q.toString()}`)
   },
+  whySources: (bot: string, text: string) => postJSON<{ sources: import('../lib/bot/why-parse.ts').CheckedSource[] }>('/api/bot-why-sources', { bot, text }),
   skillSources: (bot: string) => getJSON<SkillSourcesReport>(`/api/bot-skill-sources?bot=${encodeURIComponent(bot)}`),
   inventory: (bot: string) => getJSON<Inventory>(`/api/bot-inventory?bot=${encodeURIComponent(bot)}`),
   /** Owner only: what this agent would take to a worker, from the real packer, with each file's text. */
