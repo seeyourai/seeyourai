@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run one suite of the eval slice with `claude plugin eval`. Usage:
 #   evals/run.sh --no-publish --suite <suite> [--model haiku|sonnet] [--runs N] [--record] [--compare <sha|last>] [-- extra runner flags]
-# Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm), agent-package, recall (does a saved memory change a fresh session), dreaming (does the nightly consolidation lose a fact), start-load (no model: start-up size of fixture brains).
+# Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm), agent-package, recall (does a saved memory change a fresh session), dreaming (does the nightly consolidation lose a fact), recall-session-start (recall, but `claude -p` run directly with no pointer: does CLAUDE.md load by itself), start-load (no model: start-up size of fixture brains).
 # --record appends the run to the ledger outside the repo; --compare <sha|last> shows the change per case and fails on a drop of 1/3 or more (evals/README.md).
 #
 # The runner publishes its HTML report to claude.ai by default, and transcripts can show paths
@@ -36,11 +36,23 @@ if [ "$no_publish" != 1 ]; then
   echo "refusing to run without --no-publish (the runner would publish transcripts to claude.ai)" >&2
   exit 2
 fi
-case "$suite" in triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|dreaming|start-load) ;; *) echo "unknown suite: $suite" >&2; exit 2 ;; esac
+case "$suite" in triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|dreaming|start-load|recall-session-start) ;; *) echo "unknown suite: $suite" >&2; exit 2 ;; esac
 
 # start-load runs no model and needs no plugin folder: it measures fixture brains with the framework's own code.
 if [ "$suite" = start-load ]; then
   exec bun "$here/start-load/measure.ts" ${sum_flags[@]+"${sum_flags[@]}"}
+fi
+
+# recall-session-start runs `claude -p` directly in a fresh copy of the fixture brain (no plugin runner, no system-prompt pointer).
+if [ "$suite" = recall-session-start ]; then
+  if ! command -v claude >/dev/null 2>&1; then echo "skipped: the claude CLI is not on PATH"; exit 0; fi
+  out="${EVALS_WORK:-$(mktemp -d "${TMPDIR:-/tmp}/sya-evals.XXXXXX")}"
+  bun "$here/session-start/run.ts" --out "$out" --model "${model:-haiku}" --runs "${runs:-3}" ${extra[@]+"${extra[@]}"}
+  rc=0
+  bun "$here/summarize.ts" "$out/result-$suite.json" --suite "$suite" --model "${model:-haiku}" ${sum_flags[@]+"${sum_flags[@]}"} || rc=$?
+  [ "$rc" = 6 ] && echo "$suite: the pass rule failed (see the PASS/FAIL lines above)" >&2
+  echo "result: $out/result-$suite.json"
+  exit "$rc"
 fi
 
 # EVALS_EXTRA_SKILLS: a folder with more skills to copy in (for a skill not merged yet).

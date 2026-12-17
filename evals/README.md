@@ -6,7 +6,7 @@ transcripts to claude.ai), builds a throwaway plugin folder, runs the isolation-
 (a run must not reach the live dashboard or the real home), then the suite. Nothing in the repo changes.
 
 ```
-evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|dreaming|start-load> [--model haiku|sonnet] [--runs N]
+evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|dreaming|recall-session-start|start-load> [--model haiku|sonnet] [--runs N]
 ```
 
 Layout: `cases/<suite>/<case>/case.yaml` (prompt + graders) and, when the case needs files,
@@ -177,6 +177,26 @@ Cost and runtime: 12 cases x 3 runs = 36 short runs per model (at most 12 turns,
 about 5 to 10 minutes per model. Estimated cost is roughly a dollar for Haiku and a few dollars for Sonnet, with the runner's
 cap (`EVALS_MAX_COST_USD`, default 6) as the limit; the real figures land in the ledger (`costUsd`, `tokens`) after the first
 recorded run. The isolation gate runs first, as for every suite. Not yet measured: the numbers above are estimates.
+
+## recall-session-start
+
+The recall suite above has to point the agent at its brain, because `claude plugin eval` never loads project instructions. This
+suite measures the real thing: for each of the 12 recall cases it runs `claude -p` directly, with the working folder set to a
+fresh copy of the fixture brain (made by the case's own `scaffold.sh`, in its own temp folder per run, removed afterwards) and
+**no** system-prompt pointer, so `CLAUDE.md` and its `@memory/MEMORY.md` import load the way a real session does. The prompt, tool list,
+turn limit and graders are read from the recall `case.yaml` files, so the verdict is the same `evals/recall/verdict.ts` rule; results go
+to the ledger as suite `recall-session-start`, to compare with the `recall` (pointer) run.
+
+```
+evals/run.sh --no-publish --suite recall-session-start --model haiku --runs 3 --record
+evals/run.sh --no-publish --suite recall-session-start --compare last        # against an earlier session-start run
+bun evals/session-start/run.ts --out <dir> --case core-fact --runs 1         # one case, no summary
+```
+
+Model comes from `--model` (or `EVALS_MODEL`), default `haiku`; runs per case from `--runs` (or `EVALS_RUNS`), default 3. It skips
+with a message when `claude` is not on PATH. Runs use `--setting-sources project,local`, but your own user-level `~/.claude/CLAUDE.md`
+still loads: run it on a machine or account without one if you want a clean reading. It does not use the isolation gate or the cost cap
+of the plugin runner; it makes 36 short model runs per model.
 
 ## dreaming
 
