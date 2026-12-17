@@ -3,7 +3,9 @@
 // address; only a name, a time, a job id, a version and which tools are installed.
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { commandsDir, parseWorkerInfo, readSeen, usageWords } from './worker-commands.ts'
+import { commandsDir, parseWorkerInfo, readSeen, usageWords, type WorkerInfo } from './worker-commands.ts'
+import { autoRoom } from './local-jobs.ts'
+import type { WorkerCapacity } from './worker-tokens.ts'
 import { selfCheckWords } from './worker-self-check.ts'
 import { jobsDir } from './job-files.ts'
 import { WORKER_NAME_RE } from './worker-tokens.ts'
@@ -57,6 +59,32 @@ export async function workerLines(home: string, workers: ReadonlyArray<{ name: s
     out.set(w.name, { connected: seen > 0 && now - seen < CONNECTED_MS, lastSeen: seen || null, jobId: active?.id ?? null, busy: jobs.filter(j => j.worker === w.name && ACTIVE.has(j.status) && !j.instance).length, usage, version, harnesses, selfCheck })
   }
   return out
+}
+
+/**
+ * Why a job queued on a connected worker has not started while that worker still has free job slots (null when every slot is
+ * taken: then it truly waits behind the jobs there). In Auto the worker itself asks for another job only while its memory,
+ * load and free disk stay inside the owner's shares (worker-agent.ts roomForAnotherJob), so the primary hands nothing out
+ * and the queue looks stuck behind whatever runs there, a job blocked on a question included. Said from the worker's last
+ * report, with its age; a fixed setting with a free slot says only that the worker has not asked yet.
+ */
+export function workerHoldWords(o: { worker: string; busy: number; capacity: WorkerCapacity; info: WorkerInfo | null; now: number }): string | null {
+  const { worker, busy, capacity: c, info } = o
+  // Every slot taken, or nothing running (with none running the worker always asks for one): nothing to explain here.
+  if (busy >= c.cap || busy === 0) return null
+  const slots = `${busy} of up to ${c.cap} running`
+  if (!c.auto) return `${worker} has a free slot (${slots}) but has not asked for this job yet`
+  const age = info ? `its report ${ago(o.now - info.collectedAt)}` : 'no report from it yet'
+  const disk = info?.disk ? info.disk.freeBytes : null
+  if (disk !== null && disk < c.minFreeDiskGb * 1024 ** 3) {
+    return `waiting for room on ${worker} (disk: ${(disk / 1024 ** 3).toFixed(1)} GB free, under the ${c.minFreeDiskGb} GB kept free; ${slots}; ${age})`
+  }
+  if (info && (typeof info.load1 === 'number' || typeof info.cpuBusy === 'number') && info.cpuCores > 0 && info.memory.totalBytes > 0) {
+    const m = { totalMemBytes: info.memory.totalBytes, availableMemBytes: info.memoryAvailableBytes ?? info.memory.freeBytes, cores: info.cpuCores, load1: info.load1 ?? 0, ...(typeof info.cpuBusy === 'number' ? { cpuBusy: info.cpuBusy } : {}) }
+    const r = autoRoom(m, c, { running: busy, where: worker })
+    if (r.why) return `${r.why.replace(/\)$/, '')}; ${slots}; ${age})`
+  }
+  return `waiting for room on ${worker} (${slots}; in Auto it takes another job only while memory stays under ${c.memoryPct}% and CPU under ${c.cpuPct}%${info ? `; ${age}${usageWords(info) ? `: ${usageWords(info)}` : ''}` : ''})`
 }
 
 export function ago(ms: number): string {

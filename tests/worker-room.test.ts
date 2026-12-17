@@ -1,19 +1,22 @@
 // The worker's room check: may it ask the primary for another job now? Pure, with injected disk, machine and clock.
 import { describe, expect, test } from 'bun:test'
-import { roomForAnotherJob } from '../src/commands/worker-agent.ts'
+import { roomForAnotherJob, trackAsking, type JobLink } from '../src/commands/worker-agent.ts'
+import type { ToolResult } from '../src/lib/jobs/job-tools.ts'
 import type { WorkerCapacity } from '../src/lib/jobs/worker-tokens.ts'
 
 const GB = 1024 ** 3
 const auto: WorkerCapacity = { auto: true, cap: 10, memoryPct: 70, cpuPct: 80, minFreeDiskGb: 10 }
 const roomy = { totalMemBytes: 32 * GB, availableMemBytes: 28 * GB, cores: 8, load1: 0.5 }
 const full = { totalMemBytes: 32 * GB, availableMemBytes: 2 * GB, cores: 8, load1: 0.5 }
+const cpuFull = { totalMemBytes: 32 * GB, availableMemBytes: 28 * GB, cores: 8, load1: 2, cpuBusy: 0.9 }
+const highLoadIdleCpu = { totalMemBytes: 32 * GB, availableMemBytes: 28 * GB, cores: 8, load1: 15, cpuBusy: 0.3 }
 
-function check(o: { running?: number; slots?: number; capacity?: WorkerCapacity | null; starts?: number[]; now?: number; disk?: number | null; machine?: typeof roomy | null }) {
+function check(o: { running?: number; blocked?: number; slots?: number; capacity?: WorkerCapacity | null; starts?: number[]; now?: number; disk?: number | null; machine?: (typeof roomy & { cpuBusy?: number }) | null }) {
   const lines: string[] = []
   const starts = o.starts ?? []
   const state = { diskSaid: false }
   const go = () => roomForAnotherJob({
-    running: o.running ?? 0, slots: o.slots ?? 10, capacity: o.capacity === undefined ? auto : o.capacity, starts, now: () => o.now ?? 1_000_000,
+    running: o.running ?? 0, blocked: o.blocked, slots: o.slots ?? 10, capacity: o.capacity === undefined ? auto : o.capacity, starts, now: () => o.now ?? 1_000_000,
     log: l => lines.push(l), state,
     freeDiskBytes: async () => o.disk === undefined ? 500 * GB : o.disk,
     machine: async () => o.machine === undefined ? roomy : o.machine,
@@ -69,4 +72,43 @@ describe('roomForAnotherJob', () => {
     expect(await old.go()).toBe(true)
     expect(old.starts).toEqual([]) // forgotten after 60 s
   }, 10_000)
+})
+
+describe('the CPU decision', () => {
+  test('measured CPU decides, not a high load average', async () => {
+    expect(await check({ running: 3, machine: highLoadIdleCpu }).go()).toBe(true)
+    expect(await check({ running: 3, machine: cpuFull }).go()).toBe(false)
+  }, 10_000)
+
+  test('jobs blocked on a question are idle: left out of the CPU decision, never out of the slots', async () => {
+    // Every running job waits on a question: the next is taken as on an idle worker, however busy the machine reads.
+    expect(await check({ running: 3, blocked: 3, machine: cpuFull }).go()).toBe(true)
+    // One of three is working: the numbers decide again.
+    expect(await check({ running: 3, blocked: 2, machine: cpuFull }).go()).toBe(false)
+    // The slot cap still counts them.
+    expect(await check({ running: 2, blocked: 2, slots: 2, machine: roomy }).go()).toBe(false)
+  }, 10_000)
+
+  test('trackAsking: an ask the primary took marks the job asking until its answer comes back or it works again', async () => {
+    const seen: boolean[] = []
+    const answers: ToolResult[] = [
+      { ok: true, question: 'q1' }, { ok: true, answered: false }, { ok: true, answered: true, answer: 'blue' },
+      { ok: true, question: 'q2' }, { ok: true },
+      { ok: false, error: 'this job has used its 5 ask calls', status: 429 },
+    ]
+    const link = trackAsking({ tool: async () => answers.shift()! } as unknown as JobLink, a => seen.push(a))
+    await link.tool!({ tool: 'ask', question: 'blue or green?' })
+    expect(seen.at(-1)).toBe(true)
+    await link.tool!({ tool: 'wait', question: 'q1' })
+    expect(seen.at(-1)).toBe(true) // still waiting
+    await link.tool!({ tool: 'wait', question: 'q1' })
+    expect(seen.at(-1)).toBe(false) // answered
+    await link.tool!({ tool: 'ask', question: 'which branch?' })
+    expect(seen.at(-1)).toBe(true)
+    await link.tool!({ tool: 'note', text: 'working on it' })
+    expect(seen.at(-1)).toBe(false) // it went on working
+    const before = seen.length
+    await link.tool!({ tool: 'ask', question: 'again?' })
+    expect(seen.length).toBe(before) // a refused ask asks nothing
+  })
 })
