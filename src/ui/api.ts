@@ -1,3 +1,5 @@
+import type { ExposureReport } from '../lib/system/exposure-types.ts'
+export type { ExposureReport }
 import type { PackageView } from '../lib/jobs/package-view-types.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import type { PreflightResult } from '../lib/harness/preflight-types.ts'
@@ -1500,6 +1502,10 @@ export const api = {
     const q = [probe ? 'probe=1' : '', fleet ? 'fleet=1' : ''].filter(Boolean).join('&')
     return getJSON<FleetLinks>(`/api/links${q ? `?${q}` : ''}`)
   },
+  /** What each agent can reach and what to back up (commands/exposure-routes.ts). */
+  exposure: () => getJSON<ExposureReport>('/api/exposure'),
+  /** Asks the Maintainer to review the exposure report in its thread. */
+  askExposureReview: () => postJSON<{ ok: true; maintainer: string }>('/api/exposure/review', {}),
   botConfig: (bot: string, reveal = false) =>
     getJSON<BotConfig>(`/api/bot/${encodeURIComponent(bot)}/config${reveal ? '?reveal=1' : ''}`),
   /** The size of an agent's working-files folder (commands/data-folder-routes.ts); partial = "at least". */

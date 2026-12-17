@@ -40,6 +40,7 @@ const OLD: [string, { tab?: string; kind?: string; to?: string }][] = [
   ['/more', { to: '/notifications' }],
   ['/notifications', { tab: 'notifications' }],
   ['/appearance', { tab: 'appearance' }],
+  ['/exposure', { tab: 'exposure' }],
   ['/insights', { to: '/activity' }],
   ['/boards', { tab: 'boards' }],
   ['/agenda', { to: '/schedules' }],
@@ -444,7 +445,7 @@ describe('Other', () => {
   test('lists every other page, each once, in a fixed order: Boards and Computers as places, then Settings with Notifications first', () => {
     expect(OTHER_ITEMS.filter(i => i.place).map(i => i.page)).toEqual(['boards', 'machines'])
     expect(OTHER_ITEMS.map(i => pageOf(i.page).label)).toEqual([
-      'Boards', 'Computers', 'Notifications', 'Usage', 'Sign-in & devices', 'About you', 'Agent settings', 'Links', 'Terminal', 'Appearance', 'Set up this computer',
+      'Boards', 'Computers', 'Notifications', 'Usage', 'Sign-in & devices', 'About you', 'Agent settings', 'Links', 'Terminal', 'Exposure', 'Appearance', 'Set up this computer',
     ])
     const under = PAGES.filter(p => p.dest === 'other').map(p => p.id).sort()
     expect(OTHER_ITEMS.map(i => i.page).sort()).toEqual(under)

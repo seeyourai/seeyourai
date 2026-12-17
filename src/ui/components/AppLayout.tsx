@@ -42,7 +42,7 @@ function currentLabel(route: Route): string {
   return pageOf(route.tab).label
 }
 /** Pages that draw their own big title (h1): on a phone the top bar does not repeat it as "· Page". */
-const TITLED_TABS: readonly string[] = ['home', 'unread', 'notifications', 'links', 'appearance', 'agent-settings', 'about-you', 'boards']
+const TITLED_TABS: readonly string[] = ['home', 'unread', 'notifications', 'links', 'appearance', 'exposure', 'agent-settings', 'about-you', 'boards']
 export function hasOwnTitle(route: Route): boolean {
   if (route.unknown) return false
   if (route.kind === 'new' || route.kind === 'task' || route.kind === 'schedule' || route.kind === 'computer') return true

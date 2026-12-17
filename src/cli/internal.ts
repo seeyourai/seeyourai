@@ -26,7 +26,7 @@ import { daemonUnit } from '../lib/system/daemon-unit.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge'].includes(args[0] ?? ''),
+  startsDaemon: args => !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure'].includes(args[0] ?? ''),
   unattended: true,
   run: cmdInternal,
 }
@@ -46,6 +46,14 @@ async function cmdInternal(args: string[]): Promise<void> {
     return
   }
   // What the bundled Buzz plugin starts: text between Buzz and the agents (commands/buzz-bridge.ts).
+  // The exposure report, for the Maintainer and other agents to read (not in the help): `internal exposure [--agent NAME] [--json] [--verbose]`.
+  if (sub === 'exposure') {
+    const { collectExposure, exposureText } = await import('../lib/system/exposure.ts')
+    const { values, bools } = parseArgs(args.slice(1), { valueFlags: ['agent'], boolFlags: ['json', 'verbose'] })
+    const report = await collectExposure({ home: SEEYOURAI_HOME, agent: values.agent, names: !!bools.verbose })
+    process.stdout.write((bools.json ? JSON.stringify(report, null, 2) : exposureText(report)) + '\n')
+    return
+  }
   if (sub === 'buzz-bridge') {
     const { cmdBuzzBridge } = await import('../commands/buzz-bridge.ts')
     await cmdBuzzBridge(args.slice(1), SEEYOURAI_HOME)

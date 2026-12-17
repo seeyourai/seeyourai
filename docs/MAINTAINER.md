@@ -125,6 +125,16 @@ It is made only when the install has at least one agent and no Maintainer. If an
 the name `maintainer`, the Maintainer is `maintainer-2`, and seeyourai says so. It starts like any
 agent, and starts at login when this computer's default says so.
 
+## Exposure review
+
+Settings has an **Exposure** page: what each agent can reach (the names of its settings, never their
+values; its permission mode; its tools, browser and folders; who can message it) and what you would lose
+if this computer died. Its **Ask the Maintainer to review** button puts a request in the Maintainer's
+chat. The Maintainer reads the report and answers with one short summary: the top risks, and up to five
+recommended actions, each a Do it / Not now card with the recommended one first. It asks by itself once a
+week, and whenever the list of biggest exposures changes. It changes nothing without your Do it, and
+what is not its to change (permissions, tokens, backups, sign-in) it leaves to you.
+
 ## Turning it off
 
 - `seeyourai maintainer off`: seeyourai never makes one here. One that is already there stays; remove

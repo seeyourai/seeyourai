@@ -3,7 +3,7 @@
 
 import {
   BellIcon, BellRingIcon, BotIcon, CalendarClockIcon, ChartColumnIcon, HistoryIcon, HouseIcon, KeyRoundIcon,
-  LinkIcon, MonitorIcon, SettingsIcon, SquareKanbanIcon, SquareTerminalIcon, SunMoonIcon, UserRoundIcon, WrenchIcon,
+  LinkIcon, MonitorIcon, SettingsIcon, ShieldAlertIcon, SquareKanbanIcon, SquareTerminalIcon, SunMoonIcon, UserRoundIcon, WrenchIcon,
   type LucideIcon,
 } from 'lucide-react'
 import type { NavIcon as NavIconName } from './nav.ts'
@@ -23,6 +23,7 @@ const ICONS: Record<NavIconName, LucideIcon> = {
   links: LinkIcon,
   terminal: SquareTerminalIcon,
   appearance: SunMoonIcon,
+  exposure: ShieldAlertIcon,
   setup: WrenchIcon,
   settings: SettingsIcon,
 }
