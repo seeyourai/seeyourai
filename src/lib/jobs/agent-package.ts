@@ -391,8 +391,22 @@ export function sanitizeSkillMd(text: string): { text: string; removed: string[]
     head = `---\n${kept.join('\n')}${kept.length ? '\n' : ''}---\n`
   }
   const plain = body.replace(/!`/g, '! `').replace(/(`{3,}|~{3,})[ \t]*!/g, '$1 (!)')
-  if (plain !== body) removed.push('inline shell (!`cmd` or a ```! block) in the text made plain')
+  if (plain !== body && (/(`{3,}|~{3,})[ \t]*!/.test(body) || body.split('\n').some(opensInlineShell))) removed.push('inline shell (!`cmd` or a ```! block) in the text made plain')
   return { text: head + plain, removed }
+}
+
+/**
+ * True when a line has a '!`' that OPENS a code span: at the line start or after whitespace, and not the closing backtick of an
+ * earlier span on the line (a skill that documents escaping `!` is only text). The text is made plain either way.
+ */
+export function opensInlineShell(line: string): boolean {
+  let inSpan = false
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] !== '`') continue
+    if (!inSpan && line[i - 1] === '!' && (i === 1 || /\s/.test(line[i - 2] ?? ''))) return true
+    inSpan = !inSpan
+  }
+  return false
 }
 
 /**
