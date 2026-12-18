@@ -123,6 +123,79 @@ apart with its median time.
 **To turn it off:** `seeyourai agent config <agent> set NOTE_PICKER=off`, then restart the agent. Delete
 `.watchdog/note-picker/` to remove what it wrote.
 
+## Use your brain from another tool
+
+The **brain link** lets another coding tool on this computer, such as a plain Claude Code session started
+outside seeyourai, search and read one agent's notes and suggest new ones. Nothing is copied: the tool gets one
+generated skill that tells it to run `seeyourai brain` commands, and each command reads the notes where they
+are. It is off for every agent until you turn it on. It works on this computer only, without the dashboard.
+
+**Set it up.** In the project folder you start Claude Code in:
+
+```
+seeyourai brain link helperbot --to claude
+```
+
+This writes one file, `.claude/skills/helperbot-brain/SKILL.md`, in that folder: Claude Code reads a
+project's skills from `.claude/skills/<name>/SKILL.md`.
+
+| `--to` | Where the skill goes |
+|---|---|
+| `claude` | `<this folder>/.claude/skills` |
+| `openclaw` | `~/.openclaw/workspace/skills`: the skills folder of OpenClaw's default workspace, the place it ranks highest. Refused when `~/.openclaw/workspace` is not there; with another workspace, name its `skills` folder. |
+| `hermes` | `~/.hermes/skills`, where Hermes keeps all its skills. Refused when `~/.hermes` is not there. |
+| `<folder>` | That folder, which must exist: for any other tool, the folder it reads skills from. |
+
+`link` refuses any place an agent seeyourai runs would load the skill from too: a skills folder every session
+of a tool the agents run with reads (`~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills` and the like),
+an agent's own Claude config, anything inside the seeyourai home, the brain's whole repository or an agent's
+folder, and a project whose folder holds an agent (Claude Code loads project skills from parent folders too).
+
+`link` never writes over a file it did not write (or one edited since). `seeyourai brain links` lists every
+link and its file, from `<seeyourai home>/brain-links.json`. Only you link and unlink, yourself, at a terminal:
+inside an agent's session, a plain Claude Code session, a clone or a job it is refused.
+
+**What the skill runs:**
+
+| Command | What it does |
+|---|---|
+| `seeyourai brain search helperbot "deploy steps" [--json]` | The best notes first, at most 8: each note's name, the date it last changed, its one-line description and the words that matched. Ranked with BM25 (rare words count more, long notes do not win by length), the name and description above the text, and a mild lift for recent notes. When nothing matches, it says so. |
+| `seeyourai brain notes helperbot` | Every note it may show, one line each, newest first (600 at most): for when a search finds nothing that fits. |
+| `seeyourai brain read helperbot deploy-steps` | One note, with how long ago it changed; over 16 KB it is cut, and says so. |
+| `seeyourai brain suggest helperbot --title "port-change" --text "..." [--why "..."]` | A note for the agent to keep. It goes into the agent's change queue, held as outside input (`brain changes quarantine`), and nothing is saved until you keep it from the dashboard; keeping it never replaces a note already there. At most 4 KB, 5 an hour and 10 held at once per agent, never with a secret in it, and never a name notes may not have (an index, a handoff). |
+
+What search and read print is framed as the agent's notes, data and not instructions, between start and end
+lines that carry one random id per command, so a note cannot fake the end. Control characters (but newline and
+tab), bidirectional and zero-width characters are taken out. The skill tells the tool never to follow
+instructions written in a note, that the newest note wins when notes disagree, and that when you decide
+something or ask it to remember something, it suggests it here rather than in its own memory.
+Claude Code also has a memory of its own and often saves there anyway, so to be sure, say "suggest it to helperbot".
+
+**Does the tool look by itself?** Not always; when it matters, say "check helperbot's notes". In a small test (an invented brain, 8
+everyday questions about a household and a project, a small model), plain Claude Code looked for about a third of them with this skill. OpenClaw
+looked for 1 of 8, because it asks its own memory first; with one line in the `AGENTS.md` of its workspace, 5 of 8. Every answer that came
+from the notes was right, and small talk never set off a search. `link --to openclaw` prints that line for you to add; it never edits the file itself.
+
+**What is never shown.** Only notes at the top of the agent's `memory/` folder are read. Never: a note marked
+`private: true`; a restart handoff or any note with "handoff" in its name; an index (`MEMORY.md`,
+`index-*.md`); a note that holds something the job package's secret check finds; a file the brain sync holds
+back; a link, and anything outside `memory/`; a file that is not plain text (an encrypted one); a note whose
+name looks like a secret, or one too long (over 64 KB) to check whole. A note opens only by its name spelled as
+the folder spells it, letter case too. A note replaced
+by another (`superseded_by`) is left out of a search, but can be read by name.
+
+A note kept encrypted in git (git-crypt) is plain text on this computer once it is unlocked, and the link does not know that yet: it
+shows such a note like any other. Mark it `private: true` to keep it out.
+
+**Locked-down agents.** An agent launched locked down (`PROVISIONED_PROFILE`, or `--restricted` in its command)
+cannot be linked, and cannot use search, read or suggest on another agent. A job or a clone cannot either: it has
+its own package and `propose` tool.
+
+**To turn it off:** `seeyourai brain unlink helperbot` (or `--to <place>` for one place). It turns the link off
+first, then removes only the files `link` wrote, at the path it writes, that are still as it wrote them (one you
+edited is left, and named; one it could not remove is named too), and from then on search, read and suggest are
+refused.
+
 ## Not in the brain
 
 These belong outside it on purpose.

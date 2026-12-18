@@ -12,7 +12,7 @@ import { INSTRUCTIONS_FILES } from './instructions-file.ts'
 import { SOUL_FILE } from './soul.ts'
 import { frontmatter } from './inspect.ts'
 import { noteBarred } from '../jobs/agent-package.ts'
-import { maskSecrets } from '../core/mask-secrets.ts'
+import { maskSecrets, secretKinds } from '../core/mask-secrets.ts'
 
 /** The most of one file that is returned; a longer one is cut and says so. */
 export const MAX_BRAIN_FILE_BYTES = 64 * 1024
@@ -99,6 +99,8 @@ export interface BrainFile {
   cut: boolean
   /** Something in it looked like a secret and was masked. */
   masked: boolean
+  /** The kinds of secret the job package's check finds in the raw text (secretKinds), never the values: a caller that must not show such a file at all refuses on these. */
+  secrets: string[]
 }
 
 /** One file of the brain, read-only. Throws BrainReadError for anything it may not read. */
@@ -111,7 +113,7 @@ export async function readBrainFile(brainDir: string, rel: string): Promise<Brai
   const barred = barredNote(parts, raw)
   if (barred) throw new BrainReadError(`${shown}: not read, ${barred}`)
   const text = maskSecrets(raw)
-  return { path: shown, text, cut, masked: text !== raw }
+  return { path: shown, text, cut, masked: text !== raw, secrets: secretKinds(raw) }
 }
 
 /** Whether a listed memory note is one readBrainFile would refuse (private, a handoff). Reads only its start. */
