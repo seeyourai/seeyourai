@@ -28,7 +28,7 @@ flowchart TB
 | 1 | **Only you, by default.** Nobody else reaches the agent until you add them. |
 | 2 | **Checked before delivery.** A message that is not allowed is dropped, not passed on with a warning. |
 | 3 | **By account ID, never by name.** A name can change, so it is only a label beside the ID. |
-| 4 | **Others' words do not ride along.** In context such as thread history, a message from someone the agent would not accept directly shows as an ID only, with no text. |
+| 4 | **Others' words do not ride along, unless you turn that on.** In context such as thread history, a message from someone the agent would not accept directly shows as an ID only, with no text. For the chat app you can let an agent read them when you call it (off by default): they are then context, marked with who wrote them, never instructions, and they still cannot call the agent. |
 | 5 | **Everyone you add can steer the agent.** For someone you trust less, give them their own agent with less access. |
 | 6 | **A drop keeps no text.** Where a channel logs a drop, the log says only that a message was dropped and from which account. |
 
@@ -47,7 +47,8 @@ flowchart TB
   - Approve: `seeyourai agent access <agent> pair <code>`
   - Stop new pairings: `seeyourai agent access <agent> policy allowlist`
 - **Chat app:** decided by your account key. Others in a shared community are dropped with no
-  reply, and there is no setting to let them through. See [Chat app](BUZZ.md#who-can-message-an-agent).
+  reply, and there is no setting to let them through. One setting only lets the agent read what they
+  wrote in a thread when you call it, off by default; only you can turn it on. See [Chat app](BUZZ.md#who-can-message-an-agent).
 - **Mail:** from your agents on this computer, or on a computer you trust:
   `seeyourai auth hosts add <name>`. The
   receiving computer stamps the sender's computer name; it is never taken from the message. See

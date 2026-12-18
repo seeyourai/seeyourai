@@ -5,8 +5,10 @@ import { readFile } from 'node:fs/promises'
 import { capturePane, hasSession } from '../lib/system/tmux.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botEnvPath, sessionOf } from '../lib/bot/bot-roster.ts'
+import { cliOwnerRefusal } from '../lib/bot/lead-bot.ts'
+import { atTerminal } from './prompt.ts'
 import { restartOneBot } from './bot-manage.ts'
-import { buzzStatus, setBuzz, type ApplyResult, type BuzzDeps, type BuzzStatus, type RestartMode } from '../lib/buzz/apply.ts'
+import { buzzStatus, setBuzz, setReadOthers, type ApplyResult, type BuzzDeps, type BuzzStatus, type RestartMode } from '../lib/buzz/apply.ts'
 import { BOTS_DIR, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
 import type { Command } from './command.ts'
 
@@ -16,6 +18,7 @@ const buzz: Command = {
   help: [
     '  seeyourai buzz status                [whole computer] which agents Buzz may reach, and whether each has the channel running',
     '  seeyourai buzz on [--all | AGENT…] [--no-restart]  [whole computer] let Buzz reach all agents (also ones made later) or just these; a running one is restarted (once between turns) to load it',
+    '  seeyourai buzz read-others on|off AGENT  [whole computer] let this agent read what other people wrote in a thread when you call it (off by default; they can then influence what it does); who can call it does not change; turning it on needs you at your own terminal, or the dashboard',
     '  seeyourai buzz off AGENT… [--no-restart]           [whole computer] take Buzz off these agents (a running one is restarted to unload it)',
   ],
   run: cmdBuzz,
@@ -88,6 +91,16 @@ async function cmdBuzz(args: string[]): Promise<void> {
         process.stdout.write(formatResults(all))
         return
       }
+      case 'read-others': {
+        const [onOff, agent, ...extra] = agents
+        if ((onOff !== 'on' && onOff !== 'off') || !agent || extra.length) die('usage: seeyourai buzz read-others on|off <agent>')
+        // Only the owner widens what reaches an agent, never an agent for itself; anyone may turn it off.
+        const refused = onOff === 'on' ? cliOwnerRefusal(process.env, atTerminal(), 'let an agent read what others wrote') : null
+        if (refused) die(refused)
+        const st = await setReadOthers(buzzDeps(), agent, onOff === 'on')
+        process.stdout.write(`${agent}: reading what others wrote is ${onOff}${onOff === 'on' ? '. Their words can now influence what it does when you call it.' : '.'} (${st.agents.find(a => a.agent === agent)?.readOthers ? 'on' : 'off'} in the setting)\n`)
+        return
+      }
       case 'off': {
         if (!agents.length) die('usage: seeyourai buzz off <agent>…')
         const all: ApplyResult[] = []
@@ -102,7 +115,7 @@ async function cmdBuzz(args: string[]): Promise<void> {
   } catch (e) {
     die(e instanceof Error ? e.message : String(e))
   }
-  die(`buzz: unknown subcommand '${sub}' (status|on|off)`)
+  die(`buzz: unknown subcommand '${sub}' (status|on|off|read-others)`)
 }
 
 export const buzzCommands: Command[] = [buzz]

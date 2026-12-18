@@ -67,7 +67,7 @@ import { fitThreshold } from '../lib/bot/idle-fit.ts'
 import { BillingError, readBilling, setBilling, type BillingChange } from './bot-billing.ts'
 import { changeTelegramAccess, readTelegramState, setTelegramEnabled, useBuiltInTelegram, TelegramError, testTelegram } from './bot-telegram.ts'
 import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
-import { BuzzError, buzzStatus, retryRestart, setBuzz, type BuzzChange, type BuzzDeps } from '../lib/buzz/apply.ts'
+import { BuzzError, buzzStatus, retryRestart, setBuzz, setReadOthers, type BuzzChange, type BuzzDeps } from '../lib/buzz/apply.ts'
 import { assets } from '../lib/core/assets.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
 import { shortcutTarget } from './bot-shortcut.ts'
@@ -903,7 +903,7 @@ async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
 
 // Buzz, the chat app, for the whole computer (lib/buzz): GET who it may reach and where each
 // agent stands (channel running, or a restart under way); POST one change: {mode:'all'},
-// {mode:'pick', agents?} or {agent, on}, or {retry: agent} to restart one again. It writes agents'
+// {mode:'pick', agents?}, {agent, on} or {agent, readOthers} (may it read what others wrote), or {retry: agent} to restart one again. It writes agents'
 // launch commands and the `buzz` app token's agent list, so reading is full access and changing
 // is the owner's. A running agent it changes is restarted in the background, once it is between
 // turns (lib/buzz/restart.ts); the answer lists them and GET says where each stands.
@@ -929,6 +929,10 @@ async function buzzRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts
     if (typeof b?.retry === 'string') {
       const r = await retryRestart(deps, [b.retry], 'background')
       return Response.json({ ok: true, results: r.results, ...r.status }, nostore)
+    }
+    if (typeof b?.agent === 'string' && typeof b.readOthers === 'boolean') {
+      const st = await setReadOthers(deps, b.agent, b.readOthers)
+      return Response.json({ ok: true, results: [], ...st }, nostore)
     }
     let change: BuzzChange
     if (b?.mode === 'all') change = { mode: 'all' }

@@ -82,7 +82,9 @@ const MAX_HISTORY_TEXT = 1000;
 const HISTORY_KINDS = [9, 40002, 40008, 45003];
 const ROOT_KINDS = [...HISTORY_KINDS, 45001];
 const HEX64 = /^[0-9a-f]{64}$/;
-const UNSAFE_NAME = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+const UNSAFE_NAME = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+/** The first `max` characters, never ending in half an emoji. */
+const cutTo = (s, max) => s.slice(0, max).replace(/[\ud800-\udbff]$/, "");
 
 const tagOf = (event, name) => (event.tags ?? []).find((t) => t[0] === name)?.[1];
 const hostOf = (relay) => { try { return new URL(relay).host; } catch { return ""; } };
@@ -96,7 +98,7 @@ export function cleanName(...candidates) {
   for (const c of candidates) {
     if (typeof c !== "string") continue;
     const t = c.trim();
-    if (t && !UNSAFE_NAME.test(t)) return t.slice(0, 80);
+    if (t && !UNSAFE_NAME.test(t)) return cutTo(t, 80);
   }
   return "";
 }
@@ -125,12 +127,12 @@ function trim(map, max) {
  * sent of a thread is remembered here only (after a restart it is sent again, which is fine).
  *
  * @param {{ now?: () => number, after?: (fn: () => void, ms: number) => any, limitMs?: number }} [opts]
- * @returns {{ read: (delivery: any, event: any, root: string) => Promise<any> }}
+ * @returns {{ read: (delivery: any, event: any, root: string, mayReadOthers?: () => Promise<boolean>) => Promise<any> }}
  */
 export function createContextReader({ now = Date.now, after = (fn, ms) => setTimeout(fn, ms), limitMs = CONTEXT_MS } = {}) {
   const facts = new Map(); // community|channel -> {at, meta, members}
   const names = new Map(); // community|pubkey -> {at, name}
-  const sent = new Map(); // community|channel|root -> Set of event ids
+  const sent = new Map(); // community|channel|root -> {ids: sent, hidden: those of them sent without their text}
 
   const fresh = (e) => e && now() - e.at < FACT_TTL_MS;
 
@@ -152,6 +154,13 @@ export function createContextReader({ now = Date.now, after = (fn, ms) => setTim
     facts.set(key, f);
     trim(facts, 500);
     st.facts = f;
+  }
+
+  /** How many pictures an event holds: imeta tags plus image links in the part of its text that is sent. Counted only; nothing is fetched. */
+  function imagesIn(e) {
+    const tags = (e.tags ?? []).filter((t) => Array.isArray(t) && t[0] === "imeta").length;
+    const links = (String(e.content ?? "").slice(0, MAX_HISTORY_TEXT).match(/https?:\/\/\S+\.(?:png|jpe?g|gif|webp)\b/gi) ?? []).length;
+    return Math.min(tags + links, 20);
   }
 
   async function readHistory(agent, channel, root, event, st) {
@@ -185,15 +194,20 @@ export function createContextReader({ now = Date.now, after = (fn, ms) => setTim
     for (const k of want) st.names.set(k, names.get(`${relay}|${k}`)?.name || "");
   }
 
-  /** The fields to add to the message for `event`. Never throws, and never waits longer than limitMs. */
-  async function read(delivery, event, root) {
+  /**
+   * The fields to add to the message for `event`. Never throws, and never waits longer than limitMs.
+   * `mayReadOthers` asks the installed bridge whether what others wrote may be sent; anything but a
+   * `true` in time means their text, names and picture counts stay here.
+   */
+  async function read(delivery, event, root, mayReadOthers = async () => false) {
     const agent = delivery.agent;
     const relay = originOf(agent?.relay);
     const channel = delivery.place?.channel ?? tagOf(event, "h") ?? "";
     const inThread = Boolean(root) && root !== event.id;
     const who = senderOf(event, agent?.owner);
-    const st = { facts: undefined, history: undefined, historyFailed: false, names: new Map() };
+    const st = { facts: undefined, history: undefined, historyFailed: false, others: false, names: new Map() };
     const out = { ...(relay ? { community: relay } : {}), ...(hostOf(relay) ? { community_name: hostOf(relay) } : {}), pubkey: event.pubkey, ...(who.relayedFrom ? { relayed_from: who.relayedFrom } : {}) };
+    const asked = inThread ? mayReadOthers().then((yes) => { st.others = yes === true; }).catch(() => {}) : undefined;
     const work = (async () => {
       const reads = [readFacts(agent, relay, channel, st).catch(() => {})];
       if (inThread) {
@@ -203,14 +217,14 @@ export function createContextReader({ now = Date.now, after = (fn, ms) => setTim
       const f = st.facts;
       const people = [event.pubkey, who.relayedFrom, ...((f?.members?.length ?? 99) <= MAX_MEMBERS ? (f?.members ?? []) : []), ...(st.history ?? []).slice(-MAX_HISTORY * 2).map((e) => e.pubkey)];
       await readNames(agent, relay, people, st).catch(() => {});
+      await asked;
     })().catch(() => {});
     let timer;
     await Promise.race([work, new Promise((done) => { timer = after(done, limitMs); })]);
     if (timer && typeof timer === "object" && typeof timer.unref === "function") timer.unref();
     // From here on, only what was read before the limit: a read that finishes later only fills the caches.
     const f = st.facts;
-    // Only the owner's and the agent's own text and names leave the plugin; everyone else is a key.
-    const trusted = (k) => k === agent?.owner || k === agent?.pubkey;
+    // Outside the earlier messages, only the owner's name leaves the plugin; everyone else is a key.
     const name = (k) => (k === agent?.owner ? st.names.get(k) || "" : "");
     out.place = !f?.meta ? "unknown" : f.meta.type === "dm" ? "dm" : inThread ? "thread" : "channel";
     out.visibility = !f?.meta ? "unknown" : f.meta.private || f.meta.type === "dm" ? "private" : "public";
@@ -220,25 +234,44 @@ export function createContextReader({ now = Date.now, after = (fn, ms) => setTim
     if (name(event.pubkey)) out.name = name(event.pubkey);
     if (inThread) {
       const key = `${relay}|${channel}|${root}`;
-      const done = sent.get(key) ?? new Set();
+      const { ids: done, hidden } = sent.get(key) ?? { ids: new Set(), hidden: new Set() };
+      const others = st.others;
       if (!st.history) out.history_status = "unread";
       else {
         // The agent's own replies are shown once, for a session that starts in the middle of a thread.
         const first = !sent.has(key);
-        const fresh2 = st.history.filter((e) => !done.has(e.id) && (first || e.pubkey !== agent.pubkey));
+        // One sent without its text is sent once more when reading others is turned on in the middle of a thread.
+        const fresh2 = st.history.filter((e) => (others && hidden.has(e.id)) || (!done.has(e.id) && (first || e.pubkey !== agent.pubkey)));
         const shown = fresh2.slice(-MAX_HISTORY);
+        const mine = (e) => e.pubkey === agent.pubkey || senderOf(e, agent.owner).owner;
         if (shown.length) {
-          // An earlier event the owner's account relayed for another agent is that agent's text: by key
-          // only, with no owner name, like any member (senderOf decides, as for the new message).
-          const said = (e) => e.pubkey === agent.pubkey || senderOf(e, agent.owner).owner;
-          out.history = shown.map((e) => ({ id: e.id, pubkey: e.pubkey, ...(e.pubkey === agent.pubkey ? { you: true } : {}), ...(!said(e) && e.pubkey === agent.owner ? { relayed: true } : {}), ...(said(e) && name(e.pubkey) ? { name: name(e.pubkey) } : {}), created_at: e.created_at, text: said(e) ? String(e.content ?? "").slice(0, MAX_HISTORY_TEXT + 1) : "" }));
+          // An earlier event the owner's account relayed for another agent is that agent's text, with no
+          // owner name (senderOf decides, as for the new message). `relayed` and `you` come from keys,
+          // never from a name. Others' text, names and picture counts go only when the bridge said yes; the
+          // bridge checks the setting again, and so does the channel server.
+          out.history = shown.map((e) => {
+            const name = e.pubkey !== agent.pubkey && (mine(e) || (others && e.pubkey !== agent.owner)) ? st.names.get(e.pubkey) : "";
+            return {
+              id: e.id, pubkey: e.pubkey,
+              ...(e.pubkey === agent.pubkey ? { you: true } : {}),
+              ...(!mine(e) && e.pubkey === agent.owner ? { relayed: true } : {}),
+              ...(name ? { name } : {}),
+              created_at: e.created_at,
+              text: mine(e) || others ? cutTo(String(e.content ?? ""), MAX_HISTORY_TEXT + 1) : "",
+              ...(others ? { images: imagesIn(e) } : {}),
+            };
+          });
           if (fresh2.length > shown.length) out.history_total = fresh2.length;
         }
-        for (const e of shown) done.add(e.id);
+        for (const e of shown) {
+          done.add(e.id);
+          if (others) hidden.delete(e.id);
+          else if (!mine(e)) hidden.add(e.id);
+        }
         done.add(event.id);
-        sent.set(key, done);
+        sent.set(key, { ids: done, hidden });
         trim(sent, 300);
-        if (done.size > 1000) for (const k of [...done].slice(0, done.size - 1000)) done.delete(k);
+        if (done.size > 1000) for (const k of [...done].slice(0, done.size - 1000)) { done.delete(k); hidden.delete(k); }
       }
     }
     return out;
@@ -305,8 +338,8 @@ export function apply(ctx) {
   // Says which copy of the plugin Buzz runs: Buzz keeps its own, refreshed only by Update.
   warn("started (syncs names and pictures)");
 
-  /** Runs the bridge once with `args` and parses what it prints. */
-  async function bridgeJson(args) {
+  /** Runs the bridge once with `args` and parses what it prints. With `limitMs`, one that hangs is stopped. */
+  async function bridgeJson(args, limitMs = 0) {
     let out = "";
     let err = "";
     const bridge = await ctx.host.spawn("bridge", {
@@ -314,8 +347,12 @@ export function apply(ctx) {
       onStdout: (data) => (out += data),
       onStderr: (data) => (err += data),
     });
-    await bridge.end();
-    const code = await bridge.exited;
+    const timer = limitMs ? setTimeout(() => { void Promise.resolve(bridge.kill?.()).catch(() => {}); }, limitMs) : undefined;
+    let code;
+    try {
+      await bridge.end();
+      code = await bridge.exited;
+    } finally { clearTimeout(timer); }
     if (code !== 0) throw new Error(err.trim() || `the bridge stopped (${code})`);
     return JSON.parse(out.trim() || "null");
   }
@@ -460,6 +497,8 @@ export function apply(ctx) {
   void listen();
 
   const reader = createContextReader();
+  /** Asked for each thread message, so an update, a downgrade or a changed setting counts at once. An older bridge fails. */
+  const mayReadOthers = async (target) => (await bridgeJson(["reads-others", target], CONTEXT_MS))?.readOthers === true;
 
   /** A typed message goes to the seeyourai agent; its reply is posted back where the message was. */
   async function run(delivery) {
@@ -480,7 +519,7 @@ export function apply(ctx) {
     // Buzz's own placement decides; the tags are read only when it gave none.
     const root = delivery.place ? (delivery.place.root ?? "") : (event.tags.find((t) => t[0] === "e" && t[3] === "root")?.[1] ?? "");
     const thread = root && root !== event.id ? root : "";
-    const context = await reader.read(delivery, event, root);
+    const context = await reader.read(delivery, event, root, () => mayReadOthers(targetOf(delivery.config, delivery.agent?.name)));
     const message = { text, channel, thread, message_id: event.id, from, owner: who.owner, ts: new Date().toISOString(), ...context };
     // With the agent's Buzz channel live, the bridge hands the message there and prints nothing:
     // the agent answers through the channel. Else it prints the web chat's reply, posted below.

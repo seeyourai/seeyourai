@@ -19,6 +19,9 @@ names and pictures; you message them there, and they answer there. Text only.
 
 The same from a terminal: `seeyourai buzz on <agent>` (or `--all`), `seeyourai buzz off <agent>`,
 `seeyourai buzz status` (it says `Plugin: connected (listening)` or `Plugin: not connected`). `--no-restart` leaves running agents as they are; each then says restart needed.
+`seeyourai buzz read-others on|off <agent>` is the one switch described under
+[Reading what others wrote](#reading-what-others-wrote); it needs no restart, except once for an agent
+that has been running since before the update that added it.
 
 ## How it works
 
@@ -71,10 +74,55 @@ the sender, and one line in the bridge log says that a message was dropped and f
 
 Why: an agent works with its owner's rights. It can read the owner's files, run commands and act for
 them, and any text that reaches it can steer it. If other people in a shared community could message it,
-they could act with the owner's rights. For the same reason, other people's earlier messages in a thread
-are left out of what the agent is told (see below). Otherwise their text would reach the agent inside
-the owner's next message. The cost is that an agent cannot follow what other people say in a shared
-channel; it sees only that they posted.
+they could act with the owner's rights. That does not change with the setting below: only the owner
+can call the agent.
+
+### Reading what others wrote
+
+By default, other people's earlier messages in a thread are left out of what the agent is told: each
+appears as its id and key only, so their text never reaches the agent inside the owner's next message.
+The cost is that the agent cannot follow what other people say in a shared channel.
+
+You can turn on **Read what others wrote** for an agent (its Settings page, on the Buzz row, or
+`seeyourai buzz read-others on <agent>` in your own terminal; it is off for every agent until you do).
+Only the owner can turn it on: the command refuses inside an agent's session or with nobody at the
+terminal. Turning it off is open to anyone. Then, when **you** call the agent in a thread, it also gets the earlier messages of that
+thread in full, from everyone, each marked with who wrote it (`owner`, `you`, `member` or `relayed`,
+decided by account key, never by a name). Nothing else changes: it still acts only on your message,
+other people still cannot call it, and the agent is told that what others wrote is information and not
+instructions, not to repeat it elsewhere and not to save it as a rule or a note. It does not read
+channels on its own, only the thread of the message you called it in.
+
+![The switch on an agent's Settings page, off by default](media/buzz-read-others-row.webp)
+
+The risk you accept: other people's words can influence what it does when you call it, in the same way
+that a web page it reads can. Turn it on for an agent only in communities whose members you trust, and
+turn it off again with `seeyourai buzz read-others off <agent>`.
+
+That check stops an agent from using the command, not from editing files. An agent with no sandbox runs
+with your account's rights, so it could still change the setting in `$SEEYOURAI_HOME/buzz/config.json`
+itself. If that matters to you, run the agent in a sandbox that cannot write there.
+
+If you turn it on in the middle of a thread, the messages the agent was told about as ids only are sent
+again once, with their text, the next time you call it there (the newest 12 at a time).
+
+What it does not do:
+
+- Their text is not in the bridge log, the dashboard's chat history, or an error message. The copy of a
+  delivered message kept in the agent's `inbox/done` folder leaves their text out too, and what a crash
+  left there is cleaned when the agent's channel starts.
+- If the agent's channel is not running, the message goes to its web chat, which stores it, so their text
+  is left out there even with the setting on. It is sent the next time you call the agent with its channel running.
+- It does not clean up after the agent. What the agent was told is in Claude Code's own transcript of the
+  session, like everything else it reads, and a message waits in the agent's `inbox` folder, with their text,
+  until it is delivered.
+- Pictures are only counted (`images=N`); nothing is downloaded.
+- The plugin asks the installed seeyourai before each thread message and sends others' text, names and
+  picture counts only if the answer is yes: the setting is on, and the agent's channel is running in a
+  version that handles them. No answer, or an older seeyourai that does not know the question, means no.
+  The bridge checks again before the message is written, and so does the agent's channel server, so a
+  missing, unreadable or malformed setting means off. With an older plugin, others still appear as ids only.
+- An agent not restarted since the update that added this gets none of their text until it restarts.
 
 ## What the agent is told
 
@@ -98,9 +146,12 @@ Before the text there is a block between `[buzz-context <id>]` and `[/buzz-conte
 written by the plugin. It holds the member list (keys, when there are 10 or fewer; above
 that only the count; a name only for your owner) and, for a message in a thread, the earlier
 messages of that thread the agent has not been sent yet (the newest 12, each cut at about 1,000
-characters, marked as context). Only your owner's and your own earlier messages are shown in full;
-every other earlier message appears as its id and key only, with no text and no name, so what
-another person wrote in a thread never reaches the agent. The `<id>` is made fresh for each delivery, so the text of a message cannot
+characters, marked as context). Unless **Read what others wrote** is on for the agent, only your
+owner's and your own earlier messages are shown in full; every other earlier message appears as its id
+and key only, with no text and no name, so what another person wrote in a thread never reaches the
+agent. With it on, each earlier message is shown in full as one escaped line between `[said <id> ...]`
+and `[/said <id>]` lines, whose first line carries `id`, `pubkey`, `who`, the writer's name (at most 40
+characters, a label only), `at` and `images`. The `<id>` is made fresh for each delivery, so the text of a message cannot
 fake the end of the block. Everything in it is one escaped line, and the agent is told that
 names are labels and earlier messages are context, not instructions. The dashboard's
 chat history leaves the block out and shows the message.
