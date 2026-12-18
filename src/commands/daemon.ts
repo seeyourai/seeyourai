@@ -20,7 +20,7 @@ import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-pro
 import { isLoopback } from '../lib/access/request-guard.ts'
 import { cloneGraceMs, cloneMaxWaitMs, createWorkerAutoUpdater, isUpdateNotice, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
-import { readThreadTail } from './chat.ts'
+import { appendMessage, readThreadTail, sanitizeId } from './chat.ts'
 import { OFFICIAL_RELEASE_SOURCE } from '../lib/jobs/worker-commands.ts'
 import { localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
 import { FEED_IDLE_S, NOTIFY_FEED_PATH } from './notify-routes.ts'
@@ -43,6 +43,8 @@ import {
 } from './chat-ws.ts'
 import { createTerminalHub, matchTerminalWs, termSize, type TerminalSocketData } from './terminal-ws.ts'
 import { dropNote, loadPins, recordNote } from './page-notes.ts'
+import { agentLockedDown } from './browser-routes.ts'
+import { LOCKED_DOWN_NO_SIGN_IN, signedInMessage } from '../lib/browser/signed-in.ts'
 import { senderOf } from '../lib/channels/sender-request.ts'
 import { createBrowserHub, matchBrowserWs, type BrowserSocketData } from './browser-ws.ts'
 import { createAgentBrowserManager, type AgentBrowserManagerOpts } from '../lib/browser/agent-browser.ts'
@@ -407,11 +409,17 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     ...(opts.connectCdp ? { connectCdp: opts.connectCdp } : {}),
     onStart: (bot, wsEndpoint) => browserHub.onBrowserStart(bot, wsEndpoint),
     onStop: bot => browserHub.onBrowserStop(bot),
+    onSignInEnd: (bot, site, how) => browserHub.onSignInEnd(bot, site, how),
   })
   browserHub = createBrowserHub({
     manager: agentBrowsers,
     ...(opts.browserAdmitCacheMs !== undefined ? { admitCacheMs: opts.browserAdmitCacheMs } : {}),
     ...(opts.connectCdp ? { connectCdp: opts.connectCdp } : {}),
+    // Sign-in mode: never for an agent launched locked down. Done tells the agent the site's name, and nothing else.
+    canSignIn: async bot => (await agentLockedDown({ seeyouraiHome: opts.seeyouraiHome }, bot)) ? LOCKED_DOWN_NO_SIGN_IN : null,
+    signedIn: async (bot, site, thread, sender) => {
+      await appendMessage(opts.seeyouraiHome ?? defaultHarnessHome(), bot, sanitizeId(thread), 'in', signedInMessage(site), undefined, undefined, undefined, sender)
+    },
     // Notes on the live view: stored and told to the agent in the daemon's own home (commands/page-notes.ts).
     notes: {
       pins: bot => loadPins(opts.seeyouraiHome ?? defaultHarnessHome(), bot),

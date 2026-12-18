@@ -57,4 +57,25 @@ describe('seeyourai browser CLI', () => {
       'http://127.0.0.1:4300/api/bot/helperbot/browser/stop',
     ])
   })
+
+  test('sites prints the names only, and how to ask the owner for another', async () => {
+    const home = makeTemp()
+    mkdirSync(join(home, 'bots'), { recursive: true })
+    writeFileSync(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${join(home, 'repos', 'helperbot')}\nBOT_CMD=echo\n`)
+    const calls: { url: string; method?: string }[] = []
+    let answer: unknown = { bot: 'helperbot', sites: ['example.com', 'other.test'], signingIn: false }
+    const deps = {
+      home, env: { BOT_NAME: 'helperbot' }, cwd: home, port: 4300, owner: async () => 'ours' as const,
+      fetch: async (url: string, init?: RequestInit) => { calls.push({ url, method: init?.method }); return Response.json(answer) },
+    }
+    const r = await runBrowserCli(['sites'], deps)
+    expect(r.code).toBe(0)
+    expect(r.text).toContain('  example.com\n  other.test')
+    expect(r.text).toContain('Sign in to a site')
+    expect(calls).toEqual([{ url: 'http://127.0.0.1:4300/api/bot/helperbot/browser/sites', method: 'POST' }])
+    answer = { bot: 'helperbot', sites: [], signingIn: true }
+    const none = await runBrowserCli(['sites'], deps)
+    expect(none.text).toStartWith("The owner has not signed helperbot's browser in to any site.")
+    expect(none.text).toContain('The owner is signing in to a site right now')
+  })
 })

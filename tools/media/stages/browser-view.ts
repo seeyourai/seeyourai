@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { chromium } from 'playwright-core'
 import { authDir, digest, loadAuth, saveAuth } from '../../../src/lib/access/auth-store.ts'
 import { NOTE_FILE } from '../../../src/lib/browser/page-notes.ts'
+import { browserProfileDir } from '../../../src/lib/browser/agent-browser.ts'
+import { recordSignIn, saveSites } from '../../../src/lib/browser/signed-in.ts'
 import { applyShow, CANVAS_FILE, emptyCanvas } from '../../../src/lib/channels/canvas.ts'
 import { startExample, type StageCtx } from '../lib/serve-kit.ts'
 
@@ -46,6 +48,34 @@ const EXAMPLE_HTML = `<!doctype html>
 </body>
 </html>`
 
+/** An example sign-in page (a made-up shop), for the sign-in mode pictures. */
+const SIGNIN_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Garden Supply Co. — Sign in</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 0; padding: 32px 20px; background: #f7f8f6; color: #1a241b; }
+    .card { max-width: 380px; margin: 0 auto; background: #fff; border: 1px solid #dce2dc; border-radius: 12px; padding: 24px; }
+    .brand { font-size: 13px; font-weight: 600; color: #4a6b4e; letter-spacing: 0.04em; text-transform: uppercase; }
+    h1 { font-size: 22px; margin: 10px 0 18px; }
+    label { display: block; font-size: 13px; color: #5b675d; margin: 12px 0 4px; }
+    .field { border: 1px solid #c9d2c9; border-radius: 8px; height: 40px; }
+    .button { margin-top: 20px; background: #2f6b3c; color: #fff; border-radius: 8px; height: 42px; display: grid; place-items: center; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <span class="brand">Garden Supply Co.</span>
+    <h1>Sign in</h1>
+    <label>Email</label><div class="field"></div>
+    <label>Password</label><div class="field"></div>
+    <div class="button">Sign in</div>
+  </div>
+</body>
+</html>`
+
 const SLIDE_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -81,6 +111,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const threads = join(web, 'threads')
   const slides = ctx.arg === 'slides'
   const notes = ctx.arg === 'notes'
+  const signIns = ctx.arg === 'signins'
   mkdirSync(join(home, 'bots'), { recursive: true })
   mkdirSync(dir, { recursive: true })
   mkdirSync(threads, { recursive: true })
@@ -118,6 +149,13 @@ export async function serve(ctx: StageCtx): Promise<void> {
     }))
   }
 
+  // Two sites the owner signed the agent in to (made-up names); the agent last opened the first an hour ago.
+  if (signIns) {
+    const at = (ms: number) => new Date(ctx.now - ms)
+    const sites = recordSignIn(recordSignIn([], 'example.com', at(3 * 86_400_000)), 'example.org', at(9 * 86_400_000))
+    saveSites(browserProfileDir(home, 'helperbot'), sites.map(s => (s.site === 'example.com' ? { ...s, lastUsedAt: at(3_600_000).toISOString(), also: ['login.example'] } : s)))
+  }
+
   const aDir = authDir(home)
   const state = await loadAuth(aDir)
   const key = await digest(MEDIA_OWNER_TOKEN)
@@ -142,7 +180,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
     exampleServer = Bun.serve({
       port: EXAMPLE_PORT,
       hostname: '127.0.0.1',
-      fetch: () => new Response(slides ? SLIDE_HTML : EXAMPLE_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } }),
+      fetch: req => new Response(new URL(req.url).pathname === '/signin' ? SIGNIN_HTML : slides ? SLIDE_HTML : EXAMPLE_HTML, { headers: { 'content-type': 'text/html; charset=utf-8' } }),
     })
   } catch (err) {
     throw new Error(`browser-view needs 127.0.0.1:${EXAMPLE_PORT} for its example page and it is in use; stop what is using it and run again (${err instanceof Error ? err.message : String(err)})`)
@@ -157,5 +195,13 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const browser = await chromium.connectOverCDP(wsEndpoint)
   const context = browser.contexts()[0] ?? (await browser.newContext())
   const page = context.pages()[0] ?? (await context.newPage())
+  // The first site keeps two lasting cookies (made-up values); the second has none left, as after the site ended it.
+  if (signIns) {
+    const expires = Math.floor(ctx.now / 1000) + 30 * 86_400
+    await context.addCookies([
+      { name: 'session', value: 'example', domain: '.example.com', path: '/', expires, secure: true, httpOnly: true, sameSite: 'Lax' },
+      { name: 'remember', value: 'example', domain: 'example.com', path: '/', expires, secure: true, httpOnly: true, sameSite: 'Lax' },
+    ])
+  }
   await page.goto(`http://127.0.0.1:${exampleServer.port}/${slides ? 'slides.html' : 'order.html'}`, { waitUntil: 'load' })
 }

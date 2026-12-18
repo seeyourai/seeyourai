@@ -1343,7 +1343,36 @@ export interface MemberFeed { cursor: string; items: { seq: number; bot: string;
 
 export interface InstanceBrief { id: string; agent: string; task: string; /** Its short name (always sent by the server). */ title?: string; state: 'running' | 'ended'; created: number; /** The version it started on (absent: unknown). */ startedOn?: string; /** The clone that replaced it after a restart. */ restartedAs?: string; /** Set once an ended clone was continued: the new clone's id. */ continuedAs?: string; /** The ended clone this one continues. */ continuedFrom?: string; ended?: number; endReason?: string; address: string; thread: string; card?: string; /** The worker computer it runs on; absent = this one. */ on?: string; /** Its clone job, for a clone started on this computer (absent: an older record of its own). */ job?: string; /** Liveness, the owner's view of a running clone; each absent = not known (an older server sends none). */ working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; /** Its newest turn failed with the plan-limit error (an older server sends none); resetsAt in ms when known. */ planLimit?: { resetsAt?: number }; /** Your message waits for its terminal (owner's view, a clone on this computer): since when, in ms. */ undelivered?: { since: number }; /** Its newest chat line (no words; the owner's view of a running clone on this computer only). */ lastChat?: { direction: 'in' | 'out'; ts: string; replies: number } }
 
+/** One site in an agent's signed-in list (commands/browser-routes.ts GET …/browser/sites). Never a cookie value. */
+export interface BrowserSiteRow {
+  site: string
+  addedAt: string
+  lastUsedAt?: string
+  /** Other sites that set cookies during the sign-in (a provider it went through, or a tracker). */
+  also?: string[]
+  alsoUnknown?: true
+  cookies: number | null
+  checked: 'live' | 'disk' | 'unknown'
+  /** The daemon's plain words: what is known, never "signed in" as a fact. */
+  state: string
+}
+
+export interface BrowserSitesReply {
+  bot: string
+  lockedDown: boolean
+  sites: BrowserSiteRow[]
+  signingIn: string | null
+  /** The profile is still held by an earlier browser (after a crash): said instead of starting empty. */
+  problem: string | null
+}
+
 export const api = {
+  /** The owner's list of where an agent's browser is signed in. */
+  browserSites: (bot: string) => getJSON<BrowserSitesReply>(`/api/bot/${encodeURIComponent(bot)}/browser/sites`),
+  /** Sign the agent's browser out of one site: its cookies and storage go, then it is checked. */
+  browserSignOut: (bot: string, site: string) => postJSON<{ site: string; removed: number; left: number; checked: true }>(`/api/bot/${encodeURIComponent(bot)}/browser/signout`, { site }),
+  /** Forget everything: the agent's whole browser profile is removed, then checked to be gone. */
+  browserForget: (bot: string) => postJSON<{ forgotten: true }>(`/api/bot/${encodeURIComponent(bot)}/browser/forget`, {}),
   /** The running instances (copies you can talk to) of an agent. */
   instances: (bot: string) => getJSON<{ isOwner: boolean; now: number; version?: string; instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}`),
   archivedClones: (bot: string) => getJSON<{ instances: InstanceBrief[] }>(`/api/instances?agent=${encodeURIComponent(bot)}&recent=1`),

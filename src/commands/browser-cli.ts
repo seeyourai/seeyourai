@@ -56,12 +56,13 @@ export async function runBrowserCli(args: readonly string[], deps: BrowserCliDep
           '  seeyourai browser viewport WxH [--scale N] [--bot NAME]   pin the page size (the live view letterboxes it)',
           '  seeyourai browser viewport --fit [--bot NAME]             follow the viewer\'s window again',
           '  seeyourai browser status [--bot NAME]     what the live view shows: the viewer\'s size and any pinned size',
+          '  seeyourai browser sites [--bot NAME]      the sites the owner signed this agent in to (names only)',
         ].join('\n'),
         code: sub ? 0 : 1,
       }
     }
-    if (sub !== 'endpoint' && sub !== 'stop' && sub !== 'viewport' && sub !== 'status') {
-      return { text: `browser: unknown subcommand '${sub}' (expected endpoint, stop, viewport or status)`, code: 1 }
+    if (sub !== 'endpoint' && sub !== 'stop' && sub !== 'viewport' && sub !== 'status' && sub !== 'sites') {
+      return { text: `browser: unknown subcommand '${sub}' (expected endpoint, stop, viewport, status or sites)`, code: 1 }
     }
     let viewportBody: Record<string, unknown> | null = null
     if (sub === 'viewport') {
@@ -87,7 +88,7 @@ export async function runBrowserCli(args: readonly string[], deps: BrowserCliDep
       redirect: 'manual',
       signal: AbortSignal.timeout(20_000),
     })
-    const body = (await res.json().catch(() => ({}))) as { wsEndpoint?: string; stopped?: boolean; error?: string; pinned?: PageSize | null } & Partial<ViewStatus>
+    const body = (await res.json().catch(() => ({}))) as { wsEndpoint?: string; stopped?: boolean; error?: string; pinned?: PageSize | null; sites?: unknown; signingIn?: boolean } & Partial<ViewStatus>
     if (!res.ok) {
       return { text: `browser: ${body.error ?? `HTTP ${res.status}`}`, code: 1 }
     }
@@ -95,6 +96,7 @@ export async function runBrowserCli(args: readonly string[], deps: BrowserCliDep
       return { text: body.pinned ? `pinned ${bot}'s page to ${body.pinned.width}×${body.pinned.height}${body.pinned.scale > 1 ? ` at ${body.pinned.scale}x` : ''}` : `${bot}'s page follows the viewer's window again`, code: 0 }
     }
     if (sub === 'status') return { text: statusText(bot, body), code: 0 }
+    if (sub === 'sites') return { text: sitesText(bot, Array.isArray(body.sites) ? body.sites.filter((s): s is string => typeof s === 'string') : [], body.signingIn === true), code: 0 }
     if (sub === 'endpoint') {
       if (!body.wsEndpoint) return { text: 'browser: daemon did not return a wsEndpoint', code: 1 }
       return { text: body.wsEndpoint, code: 0 }
@@ -130,6 +132,14 @@ export function parseViewportArgs(size: string | undefined, scale: string | unde
     body.scale = n
   }
   return body
+}
+
+/** What `seeyourai browser sites` prints: the names, and how to ask for another. */
+export function sitesText(bot: string, sites: readonly string[], signingIn: boolean): string {
+  const ask = 'To be signed in somewhere else, ask the owner in chat to sign you in (Browser pane, "Sign in to a site"), and show it with the canvas tool: {"action":"show","view":"browser"}.'
+  const now = signingIn ? '\nThe owner is signing in to a site right now: the browser is theirs until they press Done.' : ''
+  if (!sites.length) return `The owner has not signed ${bot}'s browser in to any site.${now}\n${ask}`
+  return [`${bot}'s browser has sign-ins the owner made for:`, ...sites.map(s => `  ${s}`), 'A site can end a sign-in at any time: if a page asks you to sign in, ask the owner.' + now, ask].join('\n')
 }
 
 /** What `seeyourai browser status` prints: plain lines an agent can read. */

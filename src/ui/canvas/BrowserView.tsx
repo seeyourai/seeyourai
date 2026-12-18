@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeftIcon, KeyboardIcon, ArrowRightIcon, ExternalLinkIcon, GlobeIcon, RotateCwIcon, StickyNoteIcon } from 'lucide-react'
+import { ArrowLeftIcon, KeyboardIcon, KeyRoundIcon, ArrowRightIcon, ExternalLinkIcon, GlobeIcon, LockIcon, RotateCwIcon, StickyNoteIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { browserSocketUrl, reconnectAfterSignIn, terminalSocketProtocols } from '../api.ts'
 import { Button } from '@/components/ui/button'
@@ -15,6 +15,8 @@ import { browserPlayerEnv, createVideoPlayer, videoSupported } from './browser-v
 import { isPhoneLike, keyboardWanted, takeoverFullScreen, takeoverPageSize, typeBarWanted } from './browser-keyboard.ts'
 import { MAX_NOTE_CHARS, type PinView } from '../../lib/browser/page-notes.ts'
 import { createSizeReporter, pageRect, requestedSize, RESIZE_DEBOUNCE_MS } from './browser-size.ts'
+import { SIGN_IN_FORM_NOTE, signInAddress, signInEndedText, SIGNING_IN_NOTE } from './browser-sign-in.ts'
+import { BrowserSignIns } from './BrowserSignIns.tsx'
 
 interface BrowserStateMsg {
   t: 'state'
@@ -28,6 +30,14 @@ interface BrowserStateMsg {
   page?: { width: number; height: number }
   /** Set while the agent holds the page at a size. */
   pinned?: { width: number; height: number; scale: number }
+  /** Set in sign-in mode: the site the owner is signing the agent in to. The agent is kept out. */
+  signingIn?: string
+}
+
+interface BrowserSignInEndedMsg {
+  t: 'signin-ended'
+  site?: string
+  how?: string
 }
 
 interface BrowserVideoMsg {
@@ -130,6 +140,13 @@ function BrowserLive({ bot, popout, thread }: { bot: string; popout: boolean; th
   const [draftAt, setDraftAt] = useState<{ fx: number; fy: number } | null>(null)
   const [noteText, setNoteText] = useState('')
   const [keepQuery, setKeepQuery] = useState(false)
+  // Sign-in mode: the site being signed in to (from the server), the form that starts it, and the Signed in list.
+  const [signingIn, setSigningIn] = useState<string | null>(null)
+  const [signInForm, setSignInForm] = useState(false)
+  const [signInDraft, setSignInDraft] = useState('')
+  const [showSites, setShowSites] = useState(false)
+  const [sitesKey, setSitesKey] = useState(0)
+  const [info, setInfo] = useState<string | null>(null)
   const notingRef = useRef(false)
   const dragScrollRef = useRef(false)
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -258,10 +275,15 @@ function BrowserLive({ bot, popout, thread }: { bot: string; popout: boolean; th
       ws.addEventListener('message', ev => {
         if (gone) return
         if (typeof ev.data === 'string') {
-          let msg: BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg | BrowserFocusMsg | BrowserNotesMsg | BrowserNotedMsg
+          let msg: BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg | BrowserFocusMsg | BrowserNotesMsg | BrowserNotedMsg | BrowserSignInEndedMsg
           try {
-            msg = JSON.parse(ev.data) as BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg | BrowserFocusMsg | BrowserNotesMsg | BrowserNotedMsg
+            msg = JSON.parse(ev.data) as BrowserStateMsg | BrowserErrorMsg | BrowserVideoMsg | BrowserFocusMsg | BrowserNotesMsg | BrowserNotedMsg | BrowserSignInEndedMsg
           } catch {
+            return
+          }
+          if (msg.t === 'signin-ended') {
+            setInfo(signInEndedText(msg.site ?? 'the site', msg.how ?? 'cancel'))
+            setSitesKey(k => k + 1)
             return
           }
           if (msg.t === 'video') {
@@ -297,6 +319,8 @@ function BrowserLive({ bot, popout, thread }: { bot: string; popout: boolean; th
             setControlledBy(msg.controlling ? null : msg.controlledBy ?? null)
             setPage(msg.page && msg.page.width > 0 && msg.page.height > 0 ? msg.page : null)
             setPinned(msg.pinned ?? null)
+            setSigningIn(typeof msg.signingIn === 'string' ? msg.signingIn : null)
+            if (msg.signingIn) { setShowSites(false); setSignInForm(false); setNoting(false) }
             if (!editingUrl.current) setDraft(nextUrl)
             if (!msg.running) {
               setControlling(false)
@@ -461,6 +485,19 @@ function BrowserLive({ bot, popout, thread }: { bot: string; popout: boolean; th
     send(body)
   }
 
+  /** Start sign-in mode: the server closes the agent's browser and opens this address, clean, for this window. */
+  const startSignIn = (e: React.FormEvent) => {
+    e.preventDefault()
+    const address = signInAddress(signInDraft)
+    if (!address) return
+    setInfo(null)
+    const { t: _t, ...size } = takeOverBody()
+    go({ t: 'signin', url: address, ...size })
+    setSignInForm(false)
+    setShowSites(false)
+    setSignInDraft('')
+  }
+
   /**
    * On a phone, taking over fills the screen, so the takeover carries that size: the page is resized once, to
    * fit the full screen, instead of first to the small pane it is leaving.
@@ -623,7 +660,7 @@ function BrowserLive({ bot, popout, thread }: { bot: string; popout: boolean; th
               <KeyboardIcon />
             </Button>
           )}
-          {controlling && thread && (
+          {controlling && thread && !signingIn && (
             <Button
               type="button"
               size="sm"
@@ -649,17 +686,40 @@ function BrowserLive({ bot, popout, thread }: { bot: string; popout: boolean; th
               Drag to scroll
             </Button>
           )}
-          <Button
-            type="button"
-            size="sm"
-            variant={controlling ? 'outline' : 'default'}
-            className={cn('shrink-0', !(wide && !popout) && 'ml-auto')}
-            aria-pressed={controlling}
-            disabled={!running || Boolean(denied)}
-            onClick={() => go(controlling ? { t: 'handback' } : takeOverBody())}
-          >
-            {controlling ? 'Hand back' : 'Take over'}
-          </Button>
+          {!signingIn && !controlling && (
+            <Button
+              type="button"
+              size="sm"
+              variant={showSites ? 'secondary' : 'outline'}
+              className={cn('shrink-0', !(wide && !popout) && 'ml-auto')}
+              aria-pressed={showSites}
+              disabled={Boolean(denied)}
+              title="Where this agent's browser is signed in, and signing in to a new site"
+              onClick={() => { setShowSites(v => !v); setSignInForm(false) }}
+            >
+              <KeyRoundIcon /> Sign-ins
+            </Button>
+          )}
+          {signingIn ? (
+            <>
+              <Button type="button" size="sm" variant="outline" className={cn('shrink-0', !(wide && !popout) && 'ml-auto')} onClick={() => go({ t: 'signin-cancel' })}>Cancel</Button>
+              {/* The connection dropped and came back (a phone that went to fetch a code), or another window is asking: take the page again. */}
+              {!controlling && <Button type="button" size="sm" variant="secondary" className="shrink-0" disabled={!running} onClick={() => go(takeOverBody())}>Continue</Button>}
+              <Button type="button" size="sm" className="shrink-0" onClick={() => go({ t: 'signin-done', ...(thread ? { thread } : {}) })}>Done</Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant={controlling ? 'outline' : 'default'}
+              className={cn('shrink-0', !(wide && !popout) && controlling && 'ml-auto')}
+              aria-pressed={controlling}
+              disabled={!running || Boolean(denied)}
+              onClick={() => go(controlling ? { t: 'handback' } : takeOverBody())}
+            >
+              {controlling ? 'Hand back' : 'Take over'}
+            </Button>
+          )}
         </div>
         <form className="flex items-center gap-1" onSubmit={onAddress}>
           <Button type="button" size="icon-sm" variant="outline" aria-label="Back" title="Back" disabled={!canDrive} onClick={() => go({ t: 'back' })}>
@@ -682,11 +742,44 @@ function BrowserLive({ bot, popout, thread }: { bot: string; popout: boolean; th
             onChange={e => setDraft(e.target.value)}
           />
         </form>
+        {signingIn && (
+          <div className="flex items-start gap-2 rounded-md border border-ok/40 bg-ok/10 px-2 py-1.5 text-xs" role="status" data-testid="browser-signing-in">
+            <LockIcon className="mt-0.5 size-3.5 shrink-0 text-foreground" aria-hidden="true" />
+            <p className="m-0 min-w-0 flex-1 text-foreground"><span className="font-medium">Signing in to {signingIn}.</span> {SIGNING_IN_NOTE}</p>
+          </div>
+        )}
+        {signInForm && !signingIn && (
+          <form className="flex flex-col gap-1.5 rounded-md border border-border p-2" onSubmit={startSignIn} aria-label="Sign in to a site">
+            <div className="flex items-center gap-1.5">
+              <Input
+                autoFocus
+                aria-label="Site to sign in to"
+                value={signInDraft}
+                placeholder="example.com/login"
+                inputMode="url"
+                autoCapitalize="none"
+                autoCorrect="off"
+                className="min-w-0 flex-1 font-mono"
+                onChange={e => setSignInDraft(e.target.value)}
+                onKeyDown={e => e.stopPropagation()}
+              />
+              <Button type="submit" size="sm" className="shrink-0" disabled={!signInAddress(signInDraft)}>Open</Button>
+              <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={() => setSignInForm(false)}>Cancel</Button>
+            </div>
+            <p className="m-0 text-xs text-muted-foreground">{SIGN_IN_FORM_NOTE}</p>
+          </form>
+        )}
+        {info && <p className="m-0 px-1 text-xs text-foreground" role="status">{info}</p>}
         {notice && <p className="px-1 text-xs text-destructive" role="status">{notice}</p>}
       </div>
 
       {/* In full screen the open keyboard leaves little room: the picture gives way so the Type bar stays above it. */}
       <div ref={stageRef} data-vaul-no-drag className={cn('relative flex flex-1 items-center justify-center overflow-hidden bg-muted/30', fullScreen ? 'min-h-0' : 'min-h-60')}>
+        {showSites && !signingIn && !denied && (
+          <div className="absolute inset-0 z-30 flex flex-col bg-background">
+            <BrowserSignIns bot={bot} refreshKey={sitesKey} onSignIn={() => { setSignInForm(true); setShowSites(false) }} />
+          </div>
+        )}
         {denied ? (
           <p className="px-4 text-center text-sm text-muted-foreground" role="status">{denied}</p>
         ) : !running ? (

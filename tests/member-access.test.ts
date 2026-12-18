@@ -398,7 +398,7 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'passkey enrolment': 'refused: owner',
   'MCP endpoint': 'refused: Full and above',
   'agent browser live view websocket': 'refused: Full and above',
-  'agent browser routes': 'refused: Full and above',
+  'agent browser routes': 'refused: Full and above (sign-ins too: the sites list, sign out, forget)',
   'agent context breakdown': 'refused: reads an agent\'s inside',
   'agent full history (chat, channels and work sessions)': 'refused: reads an agent\'s inside',
   healthz: 'refused: answered before the gate, to everyone, with no data (not a member route)',
