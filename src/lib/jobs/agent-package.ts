@@ -160,6 +160,9 @@ function barred(slug: string, fm: Record<string, string>): string | null {
   return null
 }
 
+/** The same rule, for other code that must leave out the notes a package would (the note picker). */
+export const noteBarred = barred
+
 async function readPlain(path: string, max: number, what: string): Promise<Buffer | null> {
   const st = await lstat(path).catch(() => null)
   if (!st) return null

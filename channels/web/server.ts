@@ -54,7 +54,7 @@
  * exception handlers keep a bad delivery from silently killing the server.
  */
 import { StdioMcpServer } from '../stdio-mcp.ts'
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, renameSync, rmSync } from 'fs'
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync, openSync, readSync, closeSync } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
@@ -118,6 +118,37 @@ if (existsSync(LEGACY) && !existsSync(MAIN) && !existsSync(join(OLD_THREADS_DIR,
   } catch (e) {
     process.stderr.write(`web channel: legacy migrate failed: ${e}\n`)
   }
+}
+
+// ---- the note picker (log only; NOTE_PICKER=log, off by default) ---------------------------------
+// After a message from the owner is delivered, one small model call writes down which saved notes
+// would fit it (lib/bot/note-picker.ts). Never awaited, never throws: delivery does not wait for it.
+const PICKER_ASKED = (process.env.NOTE_PICKER ?? '').trim().toLowerCase()
+// Loaded only when the setting is there: off (the default) costs nothing.
+const PICKER = PICKER_ASKED && PICKER_ASKED !== 'off' ? await import('../../src/lib/bot/note-picker.ts') : null
+const PICKER_SETTINGS = PICKER?.parseSettings(process.env)
+const pickerWarn = PICKER ? PICKER.onceEach(s => process.stderr.write(`web channel: ${s}\n`)) : () => {}
+for (const w of PICKER_SETTINGS?.warnings ?? []) pickerWarn(w)
+const pickerSession = new Set<string>()
+function threadTail(thread: string): string {
+  try {
+    const p = threadFile(thread)
+    const size = statSync(p).size
+    const len = Math.min(size, 256 * 1024)
+    const fd = openSync(p, 'r')
+    try {
+      const b = Buffer.alloc(len)
+      readSync(fd, b, 0, len, size - len)
+      return b.toString('utf8')
+    } finally { closeSync(fd) }
+  } catch { return '' }
+}
+function pickNotesFor(meta: Record<string, string>): void {
+  if (!PICKER || PICKER_SETTINGS?.mode !== 'log') return
+  const run = PICKER.runPick
+  setTimeout(() => {
+    run({ botDir: BOT_DIR_FOR_TRANSCRIPT, settings: PICKER_SETTINGS, fetch: (u, i) => fetch(u, i), threadTail, session: pickerSession, warn: pickerWarn }, meta).catch(() => {})
+  }, 0)
 }
 
 // ---- receipts: the ticks on the human's messages ------------------------------------------------
@@ -466,6 +497,7 @@ function notifyAll(): void {
         process.stderr.write(`web channel: delivered ${what}\n`)
         remember(state, tid, key)
         if (meta.kind !== 'reaction') noteReached(tid, meta.id!)
+        pickNotesFor(meta)
         continue
       }
       remember(state, tid, key)
@@ -473,6 +505,7 @@ function notifyAll(): void {
         .then(() => {
           process.stderr.write(`web channel: delivered ${what}\n`)
           if (meta.kind !== 'reaction') noteReached(tid, meta.id!)
+          pickNotesFor(meta)
         })
         .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
     }
@@ -549,6 +582,7 @@ async function injectPass(): Promise<boolean> {
     done(next.file, next.got, next.end, next.key || undefined)
     process.stderr.write(`web channel: typed ${what} into ${SELF}'s session\n`)
     if (next.meta.kind !== 'reaction') noteReached(next.tid, next.meta.id!)
+    pickNotesFor(next.meta)
   }
 }
 

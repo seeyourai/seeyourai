@@ -53,6 +53,45 @@ When a proposed note is accepted, the harness also adds one line for it (`- [nam
 A **skill the agent wrote itself** has `origin: agent` in its frontmatter (with `written` and
 `patched` dates). `seeyourai skills` and the dashboard show it with an "agent-written" badge.
 
+## Replaced notes: `superseded_by`
+
+A note that a newer one replaces can say so in its frontmatter: `superseded_by: <name of the newer note>`.
+The note picker below never offers such a note. Keep it for the history; the newer note is the one to use.
+
+## The note picker (log only, off by default)
+
+An agent forgets to open its own notes. The note picker tries to help: when **you** write to an
+agent in the web chat, one small model call picks up to 3 of the agent's saved notes that fit the
+message. In this first step it only **writes down** what it would have picked. Nothing is shown to the
+agent, so it changes nothing about how the agent answers. It is off until you turn it on.
+
+**What is sent, and to whom.** To Anthropic's API (`api.anthropic.com`), with the key in the file you name:
+the note names and one-line descriptions (cut at 220 characters), your message, and at most the two chat
+lines before it (cut at 400 characters each). Note files themselves are never sent. Left out: index files,
+`MEMORY.md`, handoff notes, notes marked `private: true`, notes replaced by another (`superseded_by`) and
+files the brain sync holds back. Only your own messages in the web chat, from a session
+that says who you are (your person record, or your own passkey, password, PIN or recovery code on this computer):
+not mail, not other people, not outside apps, not scheduled prompts, not reactions, not messages under 3 words.
+
+**Settings** (per agent, `seeyourai agent config <agent> set NAME=value`):
+
+| Setting | What it does |
+|---|---|
+| `NOTE_PICKER` | `off` (default) or `log`. Anything else is off, with a warning in the channel's log. |
+| `NOTE_PICKER_KEY_FILE` | Path of a file that holds the API key. It must be readable by you only (`chmod 600`); a file others can read is refused. The key itself is never a setting. |
+| `NOTE_PICKER_MODEL` | The model (default `claude-haiku-5-5`). A model without a known price is refused. |
+| `NOTE_PICKER_WORKSPACE` | Optional workspace id, sent as the `anthropic-workspace-id` header. |
+| `NOTE_PICKER_MONTHLY_USD` | Spending limit per month (default 2). The cost is added up from each answer's token counts (a call that timed out counts at the most it can have cost); at the limit the picker stops until next month and says so once. |
+
+**The log.** One JSON line per message in `.watchdog/note-picker/picks.jsonl` (owner-readable only, not
+committed, kept 30 days): the time, message id and thread (never the message text), the names picked, how
+many were already picked earlier in the session, milliseconds, tokens and cost. It runs after the message is
+delivered, with a 5 second limit, and never delays or fails delivery. Read it with
+`seeyourai internal note-picks <agent>`.
+
+**To turn it off:** `seeyourai agent config <agent> set NOTE_PICKER=off`, then restart the agent. Delete
+`.watchdog/note-picker/` to remove what it wrote.
+
 ## Not in the brain
 
 These belong outside it on purpose.
