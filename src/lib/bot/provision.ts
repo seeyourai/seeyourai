@@ -541,6 +541,10 @@ export function renderProvisionedPlist(o: { bot: string; harnessDir: string; hom
     <key>HOME</key>
     <string>${xmlEscape(o.home)}</string>
   </dict>
+  <!-- Interactive: without it macOS treats this as a daemon and holds back everything it starts
+       (the agent's tools and builds) at the lowest priority, even when the CPU is idle. -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>

@@ -1205,6 +1205,7 @@ describe('the dashboard restart', () => {
     await writeFile(plist, `<?xml version="1.0"?><plist version="1.0"><dict>
   <key>Label</key><string>${o.label ?? 'ai.seeyour.daemon'}</string>
   <key>ProgramArguments</key><array><string>/bin/bash</string><string>-lc</string><string>exec "${runs}" internal daemon</string></array>
+  <key>ProcessType</key><string>Interactive</string>
 </dict></plist>\n`)
     return { checkout, plist }
   }

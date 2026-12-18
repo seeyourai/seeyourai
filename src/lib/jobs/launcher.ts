@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { niceArgv } from './job-priority.ts'
 import { AGENT_NAME_OK, INSTANCE_ID_RE, instanceCommand, instanceEnvFile, instanceSession } from './instance.ts'
 
 /** What a launcher is given: the program and its arguments, where it starts, and the environment it runs with. */
@@ -15,7 +16,11 @@ export interface Launcher {
 /** The only launcher for now: a detached child process with piped stdin, stdout and stderr. */
 export const processLauncher: Launcher = {
   kind: 'process',
-  start: spec => spawn(spec.argv[0]!, spec.argv.slice(1), { cwd: spec.cwd, env: spec.env as NodeJS.ProcessEnv, detached: true, stdio: ['pipe', 'pipe', 'pipe'] }),
+  // At nice 10 (job-priority.ts): `nice` execs the program, so its pid and process group are the job's.
+  start: spec => {
+    const argv = niceArgv(spec.argv)
+    return spawn(argv[0]!, argv.slice(1), { cwd: spec.cwd, env: spec.env as NodeJS.ProcessEnv, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  },
 }
 
 // ---- The tmux launcher (clones on job rails, slice 3). Nothing uses it yet. ----

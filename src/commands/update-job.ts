@@ -79,6 +79,7 @@ export function updateJobPlist(label: string, cmd: string[], env: Record<string,
     '  </dict>',
     `  <key>StandardOutPath</key><string>${xml(logFile)}</string>`,
     `  <key>StandardErrorPath</key><string>${xml(logFile)}</string>`,
+    '  <key>ProcessType</key><string>Interactive</string>', // not held back as a daemon's child: the update runs installs and builds
     '  <key>RunAtLoad</key><true/>',
     '  <key>KeepAlive</key><false/>',
     '</dict>',

@@ -154,6 +154,20 @@ describe('with a new bot', () => {
     expect(up.did.join(' ')).toContain('does not start at login')
     expect(sessions.has('one')).toBe(true)
   })
+  test('one written before services asked for ProcessType (with its PATH) is still ours to remove', async () => {
+    const f = await addService('one', deps())
+    const now = readFileSync(f, 'utf8')
+    // As the release before wrote it: the PATH block is followed by RunAtLoad.
+    const [head, tail] = [now.slice(0, now.indexOf('\n  <!-- Interactive:')), now.slice(now.indexOf('\n  <key>RunAtLoad</key>'))]
+    const before = head + tail
+    expect(before).not.toContain('ProcessType')
+    expect(before).toContain('<key>PATH</key>')
+    writeFileSync(f, before)
+    expect(await removeOwnService('one', deps())).toBe(f)
+    // Changed by hand: kept.
+    writeFileSync(f, before.replace('<true/>', '<false/>'))
+    expect(await removeOwnService('one', deps())).toBeNull()
+  })
   test('one written before services had a PATH is still ours to remove', async () => {
     const before = (env = '') => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
