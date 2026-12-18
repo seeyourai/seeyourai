@@ -1638,6 +1638,31 @@ describe('autosync pushes commits the agent made itself', () => {
     })
   })
 
+  test('the sync at session start rebases onto the real branch when origin/main points elsewhere', async () => {
+    await rig(async ({ origin, work, ctx, log, remoteHead }) => {
+      const other = join(origin, '..', 'other')
+      await initClone(origin, other)
+      expect((await git(other, ['fetch', '--quiet', 'origin', 'main'])).code).toBe(0)
+      expect((await git(other, ['reset', '--quiet', '--hard', 'FETCH_HEAD'])).code).toBe(0)
+      await writeFile(join(other, 'stray'), 'stray\n')
+      await commitAll(other, 'stray branch')
+      expect((await git(other, ['push', '--quiet', 'origin', 'HEAD:stray'])).code).toBe(0)
+      expect((await git(other, ['reset', '--quiet', '--hard', 'HEAD~1'])).code).toBe(0)
+      await writeFile(join(other, 'up'), 'up\n')
+      await commitAll(other, 'newer main')
+      expect((await git(other, ['push', '--quiet', 'origin', 'HEAD:main'])).code).toBe(0)
+      // What two branches named main and MAIN do on a case-insensitive disk, made to happen on any disk:
+      // a plain fetch leaves origin/main on the other branch's commit.
+      expect((await git(work, ['config', 'remote.origin.fetch', '+refs/heads/stray:refs/remotes/origin/main'])).code).toBe(0)
+      await writeFile(join(work, 'g'), 'two\n')
+      await commitAll(work, 'agent commit')
+      await watchdogSyncRepo(ctx, log)
+      expect(await Bun.file(join(work, 'up')).exists()).toBe(true)
+      expect(await Bun.file(join(work, 'stray')).exists()).toBe(false)
+      expect(await remoteHead()).toBe((await git(work, ['rev-parse', 'HEAD'])).stdout)
+    })
+  })
+
   test('brain-check names unpushed commits, and clears once pushed', async () => {
     await rig(async ({ work, ctx, log }) => {
       const { memoryChecks } = await import('../src/lib/bot/memory-checks.ts')
