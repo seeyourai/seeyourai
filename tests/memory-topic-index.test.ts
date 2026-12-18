@@ -83,3 +83,33 @@ test('a fact note named foo-index.md with frontmatter and no links still gets th
   expect(found.filter(f => /looks like a fact note/.test(f.text)).map(f => f.where)).toEqual(['memory/foo-index.md'])
   expect(found.filter(f => /is an index but has frontmatter/.test(f.text))).toEqual([])
 })
+
+test('a note linked as [[slug]] from an indexed note counts as found, through a chain, and a loop ends', async () => {
+  const found = await run({
+    'MEMORY.md': '- [Topics](index-demo.md) - x\n',
+    'index-demo.md': '- [Alpha](alpha.md) - helperbot fact\n',
+    'alpha.md': FACT + 'See [[beta]] and [[alpha]].\n',
+    'beta.md': FACT + 'Also [[gamma|the third]] and [[alpha]].\n',
+    'gamma.md': FACT + 'Back to [[beta#part]].\n',
+    'orphan.md': FACT,
+  })
+  expect(unindexed(found).map(f => f.where)).toEqual(['memory/orphan.md'])
+})
+
+test('a note that only an unindexed note links to still warns, and the fix says a link from an indexed note is enough', async () => {
+  const found = await run({
+    'MEMORY.md': '- [Topics](index-demo.md) - x\n',
+    'index-demo.md': '- [Alpha](alpha.md) - fact\n',
+    'alpha.md': FACT,
+    'stray.md': FACT + 'See [[other]].\n',
+    'other.md': FACT,
+  })
+  const w = unindexed(found)
+  expect(w.map(f => f.where).sort()).toEqual(['memory/other.md', 'memory/stray.md'])
+  expect((w[0] as { fix?: string }).fix).toContain('[[slug]] link from a note that is already indexed is enough')
+})
+
+test('a [[slug]] link in the main index itself counts', async () => {
+  const found = await run({ 'MEMORY.md': '- [[alpha]] - fact\n', 'alpha.md': FACT, 'orphan.md': FACT })
+  expect(unindexed(found).map(f => f.where)).toEqual(['memory/orphan.md'])
+})

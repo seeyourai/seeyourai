@@ -1,7 +1,8 @@
 // Git operations. Every function takes an explicit `dir` and never relies on the cwd.
 
-import { realpath } from 'node:fs/promises'
-import { basename, dirname } from 'node:path'
+import { existsSync } from 'node:fs'
+import { realpath, rm } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { execCapture } from './proc.ts'
 import { releaseTags } from '../core/release-version.ts'
 
@@ -95,12 +96,50 @@ export async function commitScoped(dir: string, message: string, scope: string[]
   if (staged.code !== 0) return false
   const files = staged.stdout.split('\0').filter(Boolean)
   if (!files.length) return false
+  // Never in the middle of a merge, a cherry-pick or a rebase: the commit would finish it (or lose a parent) under our message.
+  const gitDir = (await git(dir, ['rev-parse', '--absolute-git-dir'])).stdout
+  if (!gitDir || ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'].some(f => existsSync(join(gitDir, f)))) return false
+  const base = ['git', '-C', dir, '-c', 'core.fsmonitor=false', 'commit', '-m', message, '--quiet']
+  // Nothing staged outside the scope: commit the index as it is. `--only` would read each path from the working tree,
+  // and a file staged as deleted that is still on disk (a generated file just untracked and ignored) would be committed again.
+  const all = await git(dir, ['diff', '--cached', '--name-only', '--no-renames', '-z'])
+  if (all.code === 0 && all.stdout.split('\0').filter(Boolean).length === files.length) return (await execCapture(base)).code === 0
+  // Something else is staged (a sibling's files). `--only` again reads the working tree, so a staged deletion whose file is
+  // still on disk would come back: commit those through a scratch index (HEAD plus just the staged entries in scope).
+  const root = await topLevel(dir)
+  const deleted = root ? await git(dir, ['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=D', '-z', '--', ...scope]) : null
+  if (root && deleted?.code === 0 && deleted.stdout.split('\0').filter(Boolean).some(f => existsSync(join(root, f)))) return commitViaScratchIndex(dir, gitDir, message, files)
   const input = files.map(f => `:(top,literal)${f}\0`).join('')
-  const r = await execCapture(
-    ['git', '-C', dir, '-c', 'core.fsmonitor=false', 'commit', '-m', message, '--quiet', '--only', '--pathspec-from-file=-', '--pathspec-file-nul'],
-    { stdin: input },
-  )
+  const r = await execCapture([...base, '--only', '--pathspec-from-file=-', '--pathspec-file-nul'], { stdin: input })
   return r.code === 0
+}
+
+/** Commit `files` as staged (additions, changes and deletions) on top of HEAD without touching the real index or the working tree. */
+async function commitViaScratchIndex(dir: string, gitDir: string, message: string, files: string[]): Promise<boolean> {
+  const head = await git(dir, ['rev-parse', '--verify', 'HEAD'])
+  if (head.code !== 0) return false
+  const scratch = join(gitDir, `index.seeyourai-${process.pid}`)
+  const env = { ...(process.env as Record<string, string | undefined>), GIT_INDEX_FILE: scratch }
+  const run = (args: string[], stdin?: string) => execCapture(['git', '-C', dir, '-c', 'core.fsmonitor=false', ...args], { env, ...(stdin === undefined ? {} : { stdin }) })
+  try {
+    if ((await run(['read-tree', 'HEAD'])).code !== 0) return false
+    const entries = await git(dir, ['ls-files', '-s', '-z', '--full-name', '--', ...files.map(f => `:(top,literal)${f}`)])
+    if (entries.code !== 0) return false
+    const kept = new Set<string>()
+    let info = ''
+    for (const e of entries.stdout.split('\0').filter(Boolean)) {
+      const tab = e.indexOf('\t')
+      info += `${e.slice(0, tab)}\t${e.slice(tab + 1)}\0`
+      kept.add(e.slice(tab + 1))
+    }
+    for (const f of files) if (!kept.has(f)) info += `0 ${'0'.repeat(head.stdout.length)}\t${f}\0`
+    if ((await run(['update-index', '-z', '--index-info'], info)).code !== 0) return false
+    const tree = await run(['write-tree'])
+    if (tree.code !== 0) return false
+    const commit = await git(dir, ['commit-tree', tree.stdout, '-p', head.stdout, '-m', message])
+    if (commit.code !== 0) return false
+    return (await git(dir, ['update-ref', '-m', `commit: ${message}`, 'HEAD', commit.stdout, head.stdout])).code === 0
+  } finally { await rm(scratch, { force: true }).catch(() => {}) }
 }
 
 /** `timeoutMs`: given up after that long (a failure). Absent = no limit. */
