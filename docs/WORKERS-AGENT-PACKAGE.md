@@ -65,7 +65,7 @@ package is built and again when it is unpacked: its front matter is parsed as YA
 plain value (`hooks`, `allowed-tools`, `model`, `context`, `agent` and the rest cannot survive in any spelling); a front
 matter that does not parse leaves that skill out (a package that carries one is refused). Any casing of `skill.md` is the
 skill file. An inline shell line in the text (backticks after `!`, or a fenced block opened with `!`, anywhere on a line) is made plain text. The job log says what was removed. The API-key (Agent SDK) runner keeps skills as text, and the job log says so. Another tool
-(Codex, Grok, Antigravity) gets no package at all, and the job log says so.
+(Codex, Grok, Antigravity) gets the agent's rules only, as text: see below.
 
 **A job with a `--repo` gets the package too.** It is unpacked beside the job folders, never inside the checkout, so
 nothing of it can be committed.
@@ -89,6 +89,28 @@ What the job log says about the package: its size by part ("Package size: 41210 
 change) is not handed a package job: it ends with a message to update.
 
 **A repo's own skills.** A `--repo` job runs Claude Code with `--setting-sources ''`, so the checkout's own `.claude/skills` are not loaded for the job; they are not packaged either. The agent's skills reach the job only through the package.
+
+## Codex, Grok and Antigravity jobs: the agent's rules only
+
+These are other providers, trusted less than Claude Code, so a job they run for an agent gets a **rules-only** package,
+built on the primary like the full one (same hash check, same 3-hour life, same secret scan) and put at the head of the
+job's prompt as text. Nothing of it is unpacked on the worker. It carries:
+
+- a short job header (which agent the job is for, where it runs, to say in its report what it lacked);
+- a fixed block of rules seeyourai writes for every such job, whatever the agent: nothing private in anything public
+  (names, hosts, addresses, emails, chat ids, tokens, home paths, real environment values), invented example data only,
+  work only in the job's folder, say what was missing rather than guess;
+- the agent's managed rules from its `.claude/rules`, on an allowlist: the safety rule and the act-then-tell rule
+  (the Telegram, learning and first-chat rules are about the agent's own chat; a rule the owner wrote is not sent);
+- its standing worker instructions (`jobs/WORKER.md`), cut at 16 KB as in a full package;
+- the task card without its notes history (title, status, description, acceptance, links), cut to 8 KB.
+
+Never in it: the agent's `CLAUDE.md`/`AGENTS.md` body (real instructions hold private details), the owner profile, memory
+notes, recent messages, state, other cards, skills or the MCP list. The whole text is at most 48 KB, so it always fits in
+the prompt. `--memory` for such a job is refused. The worker refuses a package for these tools unless its manifest says
+rules-only and it holds only those files, and the job log says `Rules given as text (rules only: no profile, notes or
+messages)`. A worker too old to read them (it does not say `package-rules`) is not handed the job: it ends with a message
+to update it. Claude Code and Ollama jobs are unchanged.
 
 ## Recent messages and current state
 

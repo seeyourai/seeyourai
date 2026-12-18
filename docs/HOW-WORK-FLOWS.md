@@ -206,8 +206,8 @@ own primary about its own job and nothing else.
 doing (at most one note a minute), any links, and a closing note. When the job finished, the closing note
 **proposes** the card is done ("check before moving it"). Every note is signed by the job.
 
-Codex, Grok Build and Antigravity jobs run without the agent package and without these tools: they get a brief, run,
-and send back their output.
+Codex, Grok Build and Antigravity jobs run without these tools and get the agent's rules only, as text before the
+brief (no notes, messages or owner profile: [Codex, Grok and Antigravity jobs](WORKERS-AGENT-PACKAGE.md#codex-grok-and-antigravity-jobs-the-agents-rules-only)); they run and send back their output.
 
 ### What a job can never do
 

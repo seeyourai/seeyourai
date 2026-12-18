@@ -48,6 +48,7 @@ import { expandTilde } from '../core/paths.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { frontmatter } from '../bot/inspect.ts'
 import { GENERATED_HEADER } from '../harness/assemble-instructions.ts'
+import { JOB_BASELINE_RULES_TEXT, JOB_RULE_FILES, RULE_MARKER } from '../bot/managed-rules.ts'
 import { CLAUDE_MD_POINTER } from './package-view-types.ts'
 import { findCard, type BoardTask } from '../bot/board-model.ts'
 import type { JobPackage } from './run-record.ts'
@@ -78,6 +79,9 @@ export const PACKAGE_LIMITS = {
   importBytes: 256 * 1024,
   /** jobs/WORKER.md: past this it goes in cut, with a warning. */
   workerBytes: 16 * 1024,
+  /** A rules-only package (Codex, Grok, Antigravity) goes into the prompt as text: all its files together, and one rule file. */
+  rulesOnlyBytes: 48 * 1024,
+  rulesOnlyRuleBytes: 8 * 1024,
 } as const
 
 /** How long a package may be unpacked after it was made. */
@@ -102,6 +106,8 @@ export interface PackageManifest {
   created: string
   expires: string
   files: ManifestFile[]
+  /** Built for a tool that gets the agent's rules only (Codex, Grok, Antigravity): no notes, messages, skills, MCP list or profile. */
+  rulesOnly?: true
   /** Notes that were too big and went in cut: the file, the size they were and the size that went in. The rest stays on the primary. */
   cut?: { path: string; originalBytes: number; keptBytes: number }[]
 }
@@ -235,12 +241,22 @@ export const JOB_SANDBOX_TESTS_LINE = '> Your sandbox may block tmux, ps and lso
  * `tools` is what the harness really gives this job; a tool is named only when it is there. With none
  * named (a package built for a harness that gives none), one line says to skip them if they are absent.
  */
-export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean }): string {
+export function jobHeader(agent: string, o: { worker?: string; primary?: string; now: number; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; rulesOnly?: boolean }): string {
   const local = !o.worker || computerLabel(o.worker) === 'this computer'
   const primary = o.primary?.trim()
-  const where = local ? 'on this computer' : `on ${o.worker}`
-  const home = local ? '' : primary ? ` on ${primary}` : ''
+  // Rules only (another AI provider): no computer names, as the fixed no-leak rules forbid them.
+  const where = local ? 'on this computer' : o.rulesOnly ? 'on a worker computer' : `on ${o.worker}`
+  const home = local || o.rulesOnly ? '' : primary ? ` on ${primary}` : ''
   const has = (t: JobToolName) => o.tools?.includes(t) === true
+  if (o.rulesOnly) {
+    return [
+      `> You are a job sent by ${agent}, running a one-off task ${where} for ${agent}${home}, written ${new Date(o.now).toISOString()}. You have ${agent}'s standing rules below as text, not its files, notes or conversation.`,
+      `> If you need something you were not given (a fact, a decision, more context), say so in your report rather than guessing.`,
+      ...(o.repo ? [`> Your task is in a git checkout. Commit your work there: every commit on its HEAD comes back to whoever started you automatically when you finish, even when HEAD is detached. Do not push.`] : []),
+      ...(o.web ? [WEB_UNTRUSTED_LINE] : []),
+      `> Before you report, run or test what you changed, and say in your report what you could not check.`,
+    ].join('\n')
+  }
   return [
     `> You are a short-lived copy of ${agent}, running a one-off job ${where} for ${agent}${home}. Your files here are a read-only snapshot taken ${new Date(o.now).toISOString()}.`,
     ...(has('ask') ? [
@@ -706,8 +722,9 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (lib/jobs/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string; /** The agent's recent conversation (commands/recent-messages.ts): goes in as messages/<thread>.md. */ messages?: { files: readonly { path: string; text: string }[]; count: number; threads: number }; /** 5-15 lines of what is going on (what we are doing, decisions, what is open): goes in as state.md. */ state?: string },
+  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (lib/jobs/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string; /** The agent's recent conversation (commands/recent-messages.ts): goes in as messages/<thread>.md. */ messages?: { files: readonly { path: string; text: string }[]; count: number; threads: number }; /** 5-15 lines of what is going on (what we are doing, decisions, what is open): goes in as state.md. */ state?: string; /** For a job run by another provider (Codex, Grok, Antigravity): the agent's rules only (buildRulesOnlyPackage); every part above but the card is ignored. */ rulesOnly?: boolean },
 ): Promise<BuiltPackage> {
+  if (o.rulesOnly) return buildRulesOnlyPackage(agent, card, o)
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
   const add = (path: string, part: PackagePart, text: string | Buffer) => files.push({ path, part, data: Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8') })
@@ -985,6 +1002,78 @@ export async function buildAgentPackage(
   }
 }
 
+/**
+ * The RULES-ONLY package, for a job run by another provider than Claude Code or Ollama (Codex, Grok, Antigravity). They are
+ * trusted less, so they get the agent's standing rules and the job's own instructions, nothing else of it:
+ *   AGENTS.md  the job header (rules-only form), seeyourai's fixed job rules (JOB_BASELINE_RULES_TEXT), and the agent's
+ *              managed rules from its .claude/rules on the JOB_RULE_FILES allowlist (never the owner-profile rule)
+ *   WORKER.md  the agent's standing worker instructions (jobs/WORKER.md), cut as in a full package
+ *   card.md    the task card WITHOUT its notes history, cut to the size of a named card
+ * Never the agent's CLAUDE.md/AGENTS.md body (it holds private details), the owner profile, memory notes, messages, state,
+ * other cards, skills or the MCP list. The same secret scan applies; the worker puts the text at the head of the prompt.
+ */
+async function buildRulesOnlyPackage(agent: PackageAgent, card: BoardTask | undefined, o: { jobId: string; now: number; worker?: string; primary?: string; repo?: boolean; web?: boolean }): Promise<BuiltPackage> {
+  const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
+  const files: { path: string; part: PackagePart; data: Buffer }[] = []
+  const add = (path: string, part: PackagePart, text: string) => files.push({ path, part, data: Buffer.from(text, 'utf8') })
+  const warnings: string[] = []
+  const rules: string[] = []
+  const rulesDir = await realpath(join(root, '.claude', 'rules')).catch(() => null)
+  if (rulesDir && inside(rulesDir, root)) {
+    for (const name of JOB_RULE_FILES) {
+      const body = await readPlain(join(rulesDir, name), PACKAGE_LIMITS.rulesOnlyRuleBytes, `.claude/rules/${name}`).catch(e => { warnings.push(`the rule ${name} was skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
+      if (!body) continue
+      const text = body.toString('utf8')
+      // Only a rule seeyourai wrote (its marker on the first line); never one that carries the owner profile.
+      if (!text.startsWith(RULE_MARKER) || text.includes('<owner-profile>')) { warnings.push(`the rule ${name} was skipped: it is not one seeyourai manages`); continue }
+      rules.push(text.replace(RULE_MARKER, '').trim())
+    }
+  }
+  add('AGENTS.md', 'instructions', `${[jobHeader(agent.name, { ...o, rulesOnly: true }), JOB_BASELINE_RULES_TEXT.trim(), ...rules].join('\n\n')}\n`)
+  const standing = await readPlain(join(root, WORKER_FILE), PACKAGE_LIMITS.importBytes, WORKER_FILE).catch(e => { warnings.push(`the standing worker instructions were skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
+  if (standing) {
+    let text = standing.toString('utf8')
+    if (Buffer.byteLength(text) > PACKAGE_LIMITS.workerBytes) {
+      const cut = Buffer.from(text).subarray(0, PACKAGE_LIMITS.workerBytes).toString('utf8').replace(/\uFFFD$/, '')
+      const at = cut.lastIndexOf('\n')
+      warnings.push(`the standing worker instructions (${WORKER_FILE}) are ${kb(Buffer.byteLength(text))}, over the ${kb(PACKAGE_LIMITS.workerBytes)} allowed; the first part went in`)
+      text = at > 0 ? cut.slice(0, at) : cut
+    }
+    if (text.trim()) add(WORKER_PATH, 'worker', `${neutraliseImports(text).trimEnd()}\n`)
+  }
+  if (card) {
+    const r = cappedCardText({ ...card, comments: [] }, PACKAGE_LIMITS.relatedCardBytes)
+    if (r.cut) warnings.push(r.cut)
+    add('card.md', 'card', r.text)
+  }
+  const total = files.reduce((a, f) => a + f.data.length, 0)
+  if (total > PACKAGE_LIMITS.rulesOnlyBytes) throw new PackageError(`the rules-only package is ${kb(total)}, over the ${kb(PACKAGE_LIMITS.rulesOnlyBytes)} a prompt may carry; biggest files: ${[...files].sort((a, b) => b.data.length - a.data.length).map(f => `${f.path} ${kb(f.data.length)}`).join(', ')}`)
+  for (const f of files) {
+    const kinds = secretKinds(f.data.toString('utf8'))
+    if (kinds.length) throw new PackageError(`${f.path} holds something that looks like a secret (${kinds.join(', ')}), so the job was not started. Take it out of that file; the value is not shown here.`)
+  }
+  const manifest: PackageManifest = {
+    format: 1,
+    agent: { id: agent.id, name: agent.name },
+    job: o.jobId,
+    card: card?.id ?? null,
+    created: new Date(o.now).toISOString(),
+    expires: new Date(o.now + PACKAGE_TTL_MS).toISOString(),
+    rulesOnly: true,
+    files: files.map(f => ({ path: f.path, bytes: f.data.length, sha256: sha256(f.data) })),
+  }
+  const manifestData = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`)
+  const gz = writeTarGz([{ path: 'manifest.json', data: manifestData }, ...files.map(f => ({ path: f.path, data: f.data }))])
+  return {
+    gz,
+    manifest,
+    record: { sha256: sha256(gz), files: files.length + 1, bytes: total + manifestData.length },
+    parts: [{ path: 'manifest.json', part: 'manifest', bytes: manifestData.length }, ...files.map(f => ({ path: f.path, part: f.part, bytes: f.data.length }))],
+    warnings,
+    mcpServers: [],
+  }
+}
+
 /** What would be sent, one line each, for `job package`. */
 export function describePackage(b: BuiltPackage): string {
   const rows = b.parts.map(p => `  ${p.path}  ${kb(p.bytes)}`)
@@ -1142,13 +1231,8 @@ export async function unlockForRemoval(dir: string): Promise<void> {
 /** The name of the system prompt file inside an unpacked package (not part of any package). */
 export const SYSTEM_PROMPT_FILE = 'SYSTEM_PROMPT.md'
 
-/**
- * Check a fetched package against the hash the job record carries, then write it into `destDir`, a
- * new empty folder OUTSIDE the job's own, and lock it read-only. Everything is checked before
- * anything is written; a file is created new (never over another, never through a link).
- * Returns the file to give Claude Code with --append-system-prompt-file. Throws PackageError.
- */
-export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: string; destDir: string; now: number; liveSkills?: boolean; browserNote?: string }): Promise<{ files: number; bytes: number; promptFile: string; dest: string; pluginDir?: string; skills: string[]; mcp: string[]; parts: Record<string, number>; stripped: string[] }> {
+/** A fetched package checked against the job record's hash, its manifest, its job, its expiry and its file list; nothing is written. */
+function checkedEntries(gz: Buffer, o: { sha256: string; jobId: string; now: number }): { entries: TarFile[]; manifest: PackageManifest; mf: TarFile; rest: TarFile[]; bytes: number } {
   if (sha256(gz) !== o.sha256) throw new PackageError('the package does not match the hash the primary sent; it was not unpacked')
   let entries: TarFile[]
   try {
@@ -1173,6 +1257,39 @@ export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: stri
     if (e.path.startsWith('messages/') && (e.data.includes(0) || !isUtf8(e.data))) throw new PackageError(`${e.path} must be plain text`)
     bytes += e.data.length
   }
+  return { entries, manifest, mf: mf!, rest, bytes }
+}
+
+/** The files a rules-only package may carry (besides manifest.json). */
+export const RULES_ONLY_FILES: readonly string[] = ['AGENTS.md', WORKER_PATH, 'card.md']
+
+/**
+ * A RULES-ONLY package (built for Codex, Grok or Antigravity, see buildAgentPackage `rulesOnly`) as the text that goes at
+ * the head of the job's prompt: the header and rules, the standing worker instructions, the task card. Checked exactly as
+ * unpackPackage checks a package, and then refused unless its manifest says rules-only and it carries nothing but those
+ * files: a worker never hands notes, messages or skills to another provider, whatever the primary sent. Nothing is written.
+ */
+export function rulesTextFromPackage(gz: Buffer, o: { sha256: string; jobId: string; now: number }): { text: string; files: number; bytes: number } {
+  const { manifest, rest, bytes } = checkedEntries(gz, o)
+  if (manifest.rulesOnly !== true) throw new PackageError('this job is run by a tool that gets the agent\'s rules only, and the package is a full one; it was not used')
+  const extra = rest.find(e => !RULES_ONLY_FILES.includes(e.path))
+  if (extra) throw new PackageError(`a rules-only package may not carry ${JSON.stringify(extra.path.slice(0, 80))}; it was not used`)
+  for (const e of rest) if (e.data.includes(0) || !isUtf8(e.data)) throw new PackageError(`${e.path} must be plain text`)
+  const get = (p: string) => (rest.find(e => e.path === p)?.data.toString('utf8') ?? '').trim()
+  const parts = [get('AGENTS.md')]
+  if (get(WORKER_PATH)) parts.push(`Standing instructions from your agent, for every job it sends:\n\n${get(WORKER_PATH)}`)
+  if (get('card.md')) parts.push(`The task card (its notes history is not included):\n\n${get('card.md')}`)
+  return { text: `${parts.join('\n\n')}\n\n---\nYour task:`, files: rest.length, bytes }
+}
+
+/**
+ * Check a fetched package against the hash the job record carries, then write it into `destDir`, a
+ * new empty folder OUTSIDE the job's own, and lock it read-only. Everything is checked before
+ * anything is written; a file is created new (never over another, never through a link).
+ * Returns the file to give Claude Code with --append-system-prompt-file. Throws PackageError.
+ */
+export async function unpackPackage(gz: Buffer, o: { sha256: string; jobId: string; destDir: string; now: number; liveSkills?: boolean; browserNote?: string }): Promise<{ files: number; bytes: number; promptFile: string; dest: string; pluginDir?: string; skills: string[]; mcp: string[]; parts: Record<string, number>; stripped: string[] }> {
+  const { entries, rest, bytes } = checkedEntries(gz, o)
   const dest = await realpath(o.destDir)
   const writeNew = async (rel: string, data: Buffer) => {
     const target = join(dest, rel)

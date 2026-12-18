@@ -20,6 +20,31 @@ export const RULE_MARKER = '<!-- Managed by seeyourai -->'
 export const RULES_BEGIN = '<!-- seeyourai:rules begin (managed by seeyourai, rewritten at each launch; change the rules in seeyourai, not here) -->'
 export const RULES_END = '<!-- seeyourai:rules end -->'
 
+/** File names of managed rules under .claude/rules (commands/bot-folder.ts writes them). */
+export const SAFETY_RULE_FILE = 'seeyourai-safety.md'
+export const ACT_THEN_TELL_RULE_FILE = 'seeyourai-act-then-tell.md'
+export const ABOUT_YOU_RULE_FILE = 'seeyourai-about-you.md'
+
+/**
+ * The managed rules a job run by ANOTHER provider (Codex, Grok, Antigravity) is given, from the agent's own .claude/rules
+ * (lib/jobs/agent-package.ts, rules-only): an allowlist, so a rule added later does not reach other providers unseen.
+ * Never the owner-profile rule (it holds the profile); not the Telegram, learning or first-chat rules, which are about the
+ * agent's own chat (a job has no chat, and `seeyourai learn` on a worker would reach the worker's install, not the agent).
+ */
+export const JOB_RULE_FILES: readonly string[] = [SAFETY_RULE_FILE, ACT_THEN_TELL_RULE_FILE]
+
+/**
+ * Rules seeyourai itself writes for every job run by another provider, whatever the agent: these jobs do not get the
+ * agent's instructions (they hold private details), so the protection those carry is given here, fixed, in plain words.
+ */
+export const JOB_BASELINE_RULES_TEXT = `# Rules for this job (from seeyourai)
+
+- Never put private data in anything public (a public repository, commits, pull requests, issues, docs, release notes): no real names of people, agents or computers, host names, IP addresses, emails, phone numbers, chat ids, tokens, keys or passwords, home-folder paths, or real environment variable values.
+- Example and test data is invented (for example helperbot, demo-host, someone@example.com), never real data with the names swapped.
+- Work only in the job's own folder (or its checkout). Do not read or change anything outside it.
+- Do not guess at what you were not told: say in your report what you needed and did not have.
+`
+
 export const SAFETY_RULE_TEXT = `${RULE_MARKER}
 
 # Never change applications without the owner's yes
