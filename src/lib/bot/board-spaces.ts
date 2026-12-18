@@ -10,7 +10,7 @@
 //      but only on an install that has a boards folder (boards move / a fresh daemon made it).
 // Without a boards root (an older setup, a test) only 2 applies: exactly the old behaviour.
 //
-// The brain root is core/brain-root.ts. It can be an existing git repo; committing it is a later step, not done here.
+// The brain root is core/brain-root.ts. It can be an existing git repo: every agent's sync commits it (commands/sync.ts).
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'

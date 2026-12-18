@@ -5,7 +5,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { runsBetween } from './cron.ts'
-import { isPaused, parseCronFrontmatter, scheduleBody } from './schedule-file.ts'
+import { isPaused, parseCronFrontmatter, parseWhen, scheduleBody } from './schedule-file.ts'
 
 /** Looked at: the next day of fires. */
 const LOOK_MS = 24 * 3600_000
@@ -49,7 +49,7 @@ export function overlappingSchedules(botDir: string, now: number): OverlapFindin
   }
   const from = new Date(now)
   const until = new Date(now + LOOK_MS)
-  const live: { name: string; words: Set<string>; fires: Date[] }[] = []
+  const live: { name: string; words: Set<string>; fires: Date[]; checked: boolean }[] = []
   for (const f of files) {
     let text: string
     try { text = readFileSync(join(dir, f), 'utf8') } catch { continue }
@@ -59,13 +59,15 @@ export function overlappingSchedules(botDir: string, now: number): OverlapFindin
     // The next day, at most 1500 fires: an every-minute cron is as close as it gets.
     let fires: Date[] = []
     try { fires = runsBetween(cron, from, until, 1500) } catch { continue }
-    if (fires.length) live.push({ name, words: jobWords(name, scheduleBody(text)), fires })
+    if (fires.length) live.push({ name, words: jobWords(name, scheduleBody(text)), fires, checked: parseWhen(text) !== null })
   }
   const out: OverlapFinding[] = []
   for (let i = 0; i < live.length; i++) {
     for (let j = i + 1; j < live.length; j++) {
       const x = live[i]!
       const y = live[j]!
+      // Exactly one has a `when:` check: a cleanup and its alarm, not the same job twice.
+      if (x.checked !== y.checked) continue
       const { shared, share } = wordOverlap(x.words, y.words)
       if (shared.length >= MIN_SHARED && share >= SHARE && closeFires(x.fires, y.fires)) out.push({ a: x.name, b: y.name, shared: shared.slice(0, 6) })
     }

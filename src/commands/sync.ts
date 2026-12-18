@@ -34,6 +34,8 @@ import {
   unpushedCommits,
 } from '../lib/system/git.ts'
 import { isDir } from '../lib/core/paths.ts'
+import { execCapture } from '../lib/system/proc.ts'
+import { stat } from 'node:fs/promises'
 import { legacyPathOf } from '../lib/bot/agent-folder.ts'
 import { findHeld, findHeldDeletions, isHeldDeletion, readAllow, readHeld, saveHeld, type Held } from '../lib/bot/brain-guard.ts'
 import { relative } from 'node:path'
@@ -60,10 +62,15 @@ export async function computeGuard(ctx: BotContext, extraPaths: string[], now: (
   const legacy = legacyPathOf(prefix)
   const deleted = await deletedTracked(ctx.botDir, legacy ? [`:(top)${legacy}`] : [])
   const deletedBlobs = new Set(deleted.map(d => d.blob))
-  const held = await findHeld(ctx.botDir, root, pre, untracked, {
-    deletedBlobs: async () => deletedBlobs,
-    hash: p => hashObject(ctx.botDir, p),
-  })
+  const probe = { deletedBlobs: async () => deletedBlobs, hash: (p: string) => hashObject(ctx.botDir, p) }
+  const held = await findHeld(ctx.botDir, root, pre, untracked, probe)
+  // The brain-root files are judged by the same rules (name, size, .brain-allow); findHeld
+  // skips them above because they sit outside this agent's folder.
+  const rootSpecs = extraPaths.filter(p => ROOT_FILES.some(r => p === `:(top)${r}`))
+  if (rootSpecs.length) {
+    const rootFiles = untracked.filter(f => ROOT_FILES.some(r => f === r || f.startsWith(`${r}/`)))
+    held.push(...await findHeld(ctx.botDir, root, '', rootFiles, probe))
+  }
   let released: string[] = []
   if (held.length && deleted.length) {
     const heldSet = new Set(held.map(h => h.path))
@@ -114,6 +121,43 @@ export async function currentHeld(ctx: BotContext): Promise<Held[]> {
   } catch { return readHeld(ctx.stateDir) }
 }
 
+const DAY_MS = 24 * 3600_000
+
+/**
+ * For `brain-check`: brain-root files (the owner profile, the boards) that have had uncommitted edits for
+ * over a day, so the report never says "nothing is held back" while they are not backed up. Looked at from
+ * any agent. Held files are listed by currentHeld, not here. Fails to an empty list.
+ */
+export async function staleRootFiles(ctx: BotContext, now: number = Date.now()): Promise<{ path: string; days: number }[]> {
+  try {
+    const root = await topLevel(ctx.botDir)
+    if (!root || !(await botIsGit(ctx.botDir, ctx.gitSync))) return []
+    const specs = []
+    if (await Bun.file(join(root, 'about-you.md')).exists()) specs.push(':(top)about-you.md')
+    if (await isDir(join(root, 'boards'))) specs.push(':(top)boards')
+    if (!specs.length) return []
+    const r = await execCapture(['git', '-C', ctx.botDir, 'ls-files', '--others', '--modified', '--exclude-standard', '--full-name', '-z', '--', ...specs])
+    if (r.code !== 0) return []
+    const held = new Set((await readHeld(ctx.stateDir)).map(h => h.path))
+    const out: { path: string; days: number }[] = []
+    for (const f of new Set(r.stdout.split('\0').filter(Boolean))) {
+      if (held.has(f)) continue
+      const m = await stat(join(root, f)).then(s => s.mtimeMs).catch(() => null)
+      if (m !== null && now - m > DAY_MS) out.push({ path: f, days: Math.floor((now - m) / DAY_MS) })
+    }
+    return out.sort((a, b) => a.path.localeCompare(b.path))
+  } catch { return [] }
+}
+
+/** The brain-check lines for those files. Empty when there are none. */
+export function formatStaleRoot(files: { path: string; days: number }[]): string {
+  if (!files.length) return ''
+  const shown = files.slice(0, 5).map(f => `  ${f.path}  (changed ${f.days} day${f.days === 1 ? '' : 's'} ago)`)
+  const more = files.length > 5 ? [`  and ${files.length - 5} more`] : []
+  return [`${files.length} brain-root file${files.length === 1 ? ' has' : 's have'} edits that are not committed, so they are not backed up:`, ...shown, ...more,
+    'Any running agent in this brain commits these at its sync; check that one is running and syncing (GIT_SYNC).'].join('\n') + '\n'
+}
+
 // Anything to commit once the held files are set aside?
 async function hasCommittable(ctx: BotContext, g: Guard, extraPaths: string[]): Promise<boolean> {
   const heldSet = new Set(g.held.map(h => h.path))
@@ -150,10 +194,31 @@ async function flagReconcileNeeded(ctx: BotContext): Promise<void> {
 // checked, because `git add` fails on a pathspec that matches nothing.
 async function sharedTierPaths(dir: string): Promise<string[]> {
   const root = await topLevel(dir)
-  if (!root || !(await isDir(join(root, 'shared')))) return []
-  const paths = [':(top)shared']
-  if (await isDir(join(root, 'memory'))) paths.push(':(top)memory')
+  if (!root) return []
+  const paths: string[] = []
+  if (await isDir(join(root, 'shared'))) {
+    paths.push(':(top)shared')
+    if (await isDir(join(root, 'memory'))) paths.push(':(top)memory')
+  }
+  paths.push(...(await rootFilePaths(dir, root)))
   return paths
+}
+
+// What seeyourai itself writes at the brain root, which no agent's folder holds: the owner profile and the
+// boards. Exactly these two names, never the root as a whole and never any other file there. Like shared/,
+// every agent's sync covers them and the repo lock keeps two from committing at once: with one owner, a
+// stopped agent would leave them unsaved.
+const ROOT_FILES = ['about-you.md', 'boards']
+
+/** Those of the two that exist, as git paths. None when the agent's folder is the brain root itself (it covers them already). */
+export async function rootFilePaths(dir: string, root: string): Promise<string[]> {
+  const real = await realpath(dir).catch(() => dir)
+  const top = await realpath(root).catch(() => root)
+  if (relative(top, real) === '') return []
+  const out: string[] = []
+  if (await Bun.file(join(root, 'about-you.md')).exists()) out.push(':(top)about-you.md')
+  if (await isDir(join(root, 'boards'))) out.push(':(top)boards')
+  return out
 }
 
 // A push that fails AFTER a clean rebase is not transient (no upstream, auth, protected
