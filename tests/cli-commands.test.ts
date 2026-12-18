@@ -46,7 +46,7 @@ describe('the command table', () => {
 
   test('which commands leave the dashboard service alone', () => {
     const leave = COMMANDS.flatMap(c => [c.name, ...(c.aliases ?? [])]).filter(w => !healsDaemon(w, []))
-    expect(leave.sort()).toEqual(['update', 'app', 'buzz', 'provision', 'version', '-v', '--version', '-h', '--help', 'help', 'inbox', 'admin', 'attach', 'tmux', 'instance', 'peek', 'answer', 'mail', 'maintainer', 'migrate', 'limits', 'daemon', 'journal', 'board', 'heartbeat', 'boards', 'skills', 'fleet', 'stop', 'disable', 'wake', 'sleep', 'service', 'doctor', 'backup', 'index', 'runtime', 'delivery', 'setup', 'speech', 'dashboard', 'background', 'install-cron', 'uninstall', 'worker', 'job', 'brain', 'learn', 'queue', 'tier', 'memory-inbox', 'dream', 'responsibility', 'picture', 'portal'].sort())
+    expect(leave.sort()).toEqual(['update', 'app', 'buzz', 'provision', 'version', '-v', '--version', '-h', '--help', 'help', 'inbox', 'admin', 'attach', 'tmux', 'instance', 'peek', 'answer', 'mail', 'maintainer', 'migrate', 'limits', 'daemon', 'journal', 'board', 'heartbeat', 'boards', 'skills', 'fleet', 'stop', 'disable', 'wake', 'sleep', 'service', 'doctor', 'backup', 'index', 'runtime', 'delivery', 'setup', 'speech', 'dashboard', 'background', 'install-cron', 'uninstall', 'worker', 'job', 'brain', 'learn', 'queue', 'tier', 'memory-inbox', 'credit-ai', 'dream', 'responsibility', 'picture', 'portal'].sort())
     for (const sub of ['daemon', 'journal', 'inject', 'reply-fallback', 'buzz-bridge']) expect(healsDaemon('internal', [sub])).toBe(false)
     for (const sub of ['watchdog', 'notify-restart', 'limits-context']) expect(healsDaemon('internal', [sub])).toBe(true)
   })

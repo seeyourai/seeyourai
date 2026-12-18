@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { homedir, userInfo } from 'node:os'
 import { COMPAT_ENV } from '../harness/grok.ts'
 import { CONTAINER_DIRS } from '../bot/app-guard.ts'
+import { NO_CREDIT_ATTRIBUTION } from '../bot/attribution.ts'
 import { JOB_HARNESSES, type JobHarness } from './job-store.ts'
 import type { JobBrowser } from './browser-check.ts'
 
@@ -360,7 +361,7 @@ export function jobSettings(o: { jobDir: string; privateDirs: string[]; closedRo
     // No hook runs in a job, from any source: a skill's own `hooks:` would run outside the sandbox on the worker.
     disableAllHooks: true,
     // No "Co-Authored-By: Claude" trailer or PR footer: the starter reviews and pushes these commits as its own work, and some repos forbid AI trailers. (`attribution` is current; includeCoAuthoredBy is the older name.)
-    attribution: { commit: '', pr: '' },
+    attribution: { ...NO_CREDIT_ATTRIBUTION },
     includeCoAuthoredBy: false,
     // And no skill runs a shell line of its own (a fenced block opened with `!`, or `!` and a backtick command in its text).
     disableSkillShellExecution: true,

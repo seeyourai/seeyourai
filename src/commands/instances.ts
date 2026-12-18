@@ -27,6 +27,7 @@ import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFrom
 import { checkRename, cloneSandboxLine, cloneStartedLine, cloneTitle } from '../lib/jobs/instance-title.ts'
 import { TASK_MAX, AGENT_NAME_OK, FORK_ID_RE, INSTANCE_ID_RE, instanceAddress, cloneMcpConfig, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceSession, MAX_RUNNING_PER_AGENT, typedMessage, TYPED_MAX, type Instance } from '../lib/jobs/instance.ts'
 import { stopHookSettings } from '../lib/jobs/clone-reply.ts'
+import { creditsAi } from '../lib/bot/attribution.ts'
 import { findHarnessBin, toolServerCommand } from '../lib/jobs/job-command.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../lib/jobs/agent-package.ts'
 import { validateRepoRef, validateRepoUrl } from '../lib/jobs/repo.ts'
@@ -600,7 +601,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       await writeFile(mcpFile, cloneMcpConfig({ ...(info.botCmd ? { botCmd: info.botCmd } : {}), agentDir: info.dir, toolServer }), { mode: 0o600 })
     }
     const args = tool === 'claude'
-      ? instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, agentDir: info.dir, mcpFile, prompt: instanceKickoff(inst), outbox: outboxOf(id), stopHook: stopHookSettings({ selfRun: selfRun(), bridgeDir: bridge }), ...(a.forkSession ? { forkSession: a.forkSession } : {}), model })
+      ? instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, agentDir: info.dir, mcpFile, prompt: instanceKickoff(inst), outbox: outboxOf(id), stopHook: stopHookSettings({ selfRun: selfRun(), bridgeDir: bridge }), noCredit: !creditsAi(o.home), ...(a.forkSession ? { forkSession: a.forkSession } : {}), model })
       : otherToolArgs({ tool, bin: o.bins?.[tool] ?? findHarnessBin(tool === 'antigravity' ? 'agy' : tool, (o.env ?? process.env).PATH) ?? (tool === 'antigravity' ? 'agy' : tool), model, prompt: await readFile(headerFile, 'utf8') })
     const env = instanceEnv(o.env ?? process.env, info.declared ?? {}, { home: o.home, ...(process.env.SEEYOURAI_PORT ? { port: process.env.SEEYOURAI_PORT } : {}), agentDir: info.dir, agent })
     Object.assign(env, otherToolEnv(tool))

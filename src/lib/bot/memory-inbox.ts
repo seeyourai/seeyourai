@@ -21,6 +21,7 @@ import type { EnvRecord } from './env-file.ts'
 import { words } from './provider.ts'
 import { isRestrictedBot } from './restricted.ts'
 import { loadGlobalConfig } from '../channels/operator.ts'
+import { creditSettings } from './attribution.ts'
 
 /** `<home>/data/<agent>/claude-memory-inbox`: an absolute path, as Claude Code requires. */
 export const memoryInboxDir = (seeyouraiHome: string, bot: string): string => join(agentDataDir(seeyouraiHome, bot), 'claude-memory-inbox')
@@ -42,6 +43,8 @@ export function memoryInboxSettings(seeyouraiHome: string, bot: string): Record<
     autoMemoryDirectory: memoryInboxDir(seeyouraiHome, bot),
     autoDreamEnabled: false,
     ...(stopsAccountSync(seeyouraiHome) ? { syncClaudeAiSkills: false, syncClaudeAiPlugins: false } : {}),
+    // The owner's choice not to credit the AI in commits (lib/bot/attribution.ts).
+    ...creditSettings(seeyouraiHome),
   }
 }
 

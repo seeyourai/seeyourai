@@ -272,6 +272,18 @@ seeyourai memory-inbox done <file> --as fold|drop|ask [--bot NAME]
 
 **Account sync.** Claude Code can also copy skills and plugins down from your claude.ai account into `~/.claude/skills/synced` and `~/.claude/plugins/synced`. By default seeyourai leaves that alone. To stop it for every agent, turn on "Stop claude.ai skills and plugins syncing into agents" under the install defaults in the dashboard (or `DEFAULT_STOP_ACCOUNT_SYNC=on` in `<seeyourai home>/config`); seeyourai then adds `syncClaudeAiSkills: false` and `syncClaudeAiPlugins: false` to each agent's own settings file at its next start. `seeyourai doctor` has one "Memory inbox" row per Claude Code agent: it checks the inbox is the agent's own, that consolidation is off, whether account sync is on, and warns when the old shared auto-memory folder of the agent's repository still holds notes (counted, never imported).
 
+### Credit the AI in commits
+
+Claude Code asks every session to end its commits with a `Co-Authored-By` line and a session link. By default seeyourai leaves that alone. To stop it everywhere, turn the **Credit the AI in commits and pull requests** switch off under the install defaults in the dashboard (owner only), or run:
+
+```bash
+seeyourai credit-ai          # show the choice
+seeyourai credit-ai off      # no credit, from every Claude Code agent, clone and job
+seeyourai credit-ai on       # back to Claude Code's own behaviour
+```
+
+It is kept as `DEFAULT_CREDIT_AI` (`on` or `off`) in `<seeyourai home>/config`. It applies when an agent next restarts. Jobs never credit the AI. An agent whose launch command has its own `--settings` keeps them as written: `seeyourai credit-ai` names those agents, and you add `"attribution": {"commit": "", "pr": "", "sessionUrl": false}` to their settings yourself. A clone merges the setting into its agent's settings and keeps an `attribution` the agent sets itself. This is for Claude Code only; Codex, Grok and other tools are not changed.
+
 ## Backup and restore
 
 `seeyourai backup` makes one archive of this install that you can take with you, check, and restore.

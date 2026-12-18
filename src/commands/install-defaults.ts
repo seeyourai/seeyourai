@@ -50,6 +50,11 @@ export async function installDefaultsRoute(req: Request, url: URL, ctx: RouteCtx
           const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, clock(), 'turn bypass permissions on for every agent', 'bypass')
           if (notOwner) return notOwner
         }
+        // Whether commits credit the AI is the owner's own choice, as skipping permission checks is.
+        if ('creditAi' in parsed.patch) {
+          const notOwner = requireOwnerSession(ctx)
+          if (notOwner) return notOwner
+        }
         await writeDefaults(o.seeyouraiHome, parsed.patch)
       } else if (req.method !== 'GET') return no('GET or PUT only', 405)
       const defaults = readDefaults(o.seeyouraiHome)
