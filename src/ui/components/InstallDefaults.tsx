@@ -27,7 +27,7 @@ function Switch({ label, value, on, off, onChange, disabled }: { label: string; 
   )
 }
 
-export function InstallDefaultsCard({ defaults, isOwner, busy, error, onSet }: { defaults: Defaults; isOwner: boolean; busy: boolean; error?: string | null; onSet: (patch: Partial<Defaults>) => void }) {
+export function InstallDefaultsCard({ defaults, isOwner, creditFromClaude, busy, error, onSet }: { defaults: Defaults; isOwner: boolean; creditFromClaude: 'off' | 'partly' | null; busy: boolean; error?: string | null; onSet: (patch: Partial<Defaults>) => void }) {
   const locked = !isOwner && defaults.permissionMode === 'bypass'
   return (
     <Item className="flex-wrap items-start" variant="outline" data-testid="install-defaults">
@@ -54,6 +54,7 @@ export function InstallDefaultsCard({ defaults, isOwner, busy, error, onSet }: {
           <div className="flex min-w-0 flex-col gap-1.5">
             <Switch label="Credit the AI in commits and pull requests" value={defaults.creditAi} on="On" off="Off" disabled={busy || !isOwner} onChange={v => onSet({ creditAi: v })} />
             <span className="text-xs text-faint">Off: no Co-Authored-By line or session link from Claude Code agents, clones or jobs. Applies when an agent next restarts.{!isOwner && ' Only you, signed in as Owner, can change this.'}</span>
+            {defaults.creditAi !== false && creditFromClaude && <span className="text-xs text-faint" data-testid="credit-from-claude">{creditFromClaude === 'off' ? "Already off in Claude Code's own settings on this computer." : "Claude Code's own settings on this computer already turn part of it off: commits or pull requests."}</span>}
           </div>
         </div>
         {locked && <span className="text-xs text-warn">Every agent without its own setting skips all permission checks.</span>}
@@ -72,5 +73,5 @@ export function InstallDefaults() {
     setBusy(true); setError(null)
     try { await api.setInstallDefaults(patch) } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { poll.reload(); setBusy(false) }
   }
-  return <InstallDefaultsCard defaults={poll.data.defaults} isOwner={poll.data.isOwner} busy={busy} error={error} onSet={set} />
+  return <InstallDefaultsCard defaults={poll.data.defaults} isOwner={poll.data.isOwner} creditFromClaude={poll.data.creditFromClaude} busy={busy} error={error} onSet={set} />
 }

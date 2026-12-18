@@ -22,6 +22,8 @@ export interface InstallDefaultsState {
   defaults: InstallDefaults
   /** The owner's own session may turn permission checks off here. */
   isOwner: boolean
+  /** Claude Code's own settings on this computer already leave the AI out of commits and pull requests (off, or one of the two = partly). No path or contents. */
+  creditFromClaude: 'off' | 'partly' | null
 }
 
 export type InheritField = 'model' | 'effort' | 'permissionMode' | 'remoteControl' | 'delivery'

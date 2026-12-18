@@ -219,3 +219,26 @@ test('PUT bypass for everyone, inside the window at the computer with a sign-in 
   // Other changes stay inside the window.
   expect((await call(inWindow, 'PUT', '/api/install-defaults', { effort: 'high' })).status).toBe(200)
 })
+
+test('GET and PUT say when Claude Code\'s own settings already turn the credit off (no path, no contents)', async () => {
+  const { call } = await fixture()
+  const cc = join(await home(), 'claude-own')
+  mkdirSync(cc, { recursive: true })
+  const saved = process.env.CLAUDE_CONFIG_DIR
+  process.env.CLAUDE_CONFIG_DIR = cc
+  try {
+    expect((await call(ctxFull, 'GET', '/api/install-defaults')).body.creditFromClaude).toBeNull()
+    writeFileSync(join(cc, 'settings.json'), '{"attribution":{"commit":"","pr":""}}')
+    const got = await call(ctxFull, 'GET', '/api/install-defaults')
+    expect(got.body.creditFromClaude).toBe('off')
+    expect(JSON.stringify(got.body)).not.toContain(cc)
+    expect((await call(ctxOwner, 'PUT', '/api/install-defaults', { creditAi: null })).body.creditFromClaude).toBe('off')
+    writeFileSync(join(cc, 'settings.json'), '{"attribution":{"pr":""}}')
+    expect((await call(ctxFull, 'GET', '/api/install-defaults')).body.creditFromClaude).toBe('partly')
+    writeFileSync(join(cc, 'settings.json'), '{ broken')
+    expect((await call(ctxFull, 'GET', '/api/install-defaults')).body.creditFromClaude).toBeNull()
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = saved
+  }
+})

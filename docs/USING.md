@@ -282,7 +282,7 @@ seeyourai credit-ai off      # no credit, from every Claude Code agent, clone an
 seeyourai credit-ai on       # back to Claude Code's own behaviour
 ```
 
-It is kept as `DEFAULT_CREDIT_AI` (`on` or `off`) in `<seeyourai home>/config`. It applies when an agent next restarts. Jobs never credit the AI. An agent whose launch command has its own `--settings` keeps them as written: `seeyourai credit-ai` names those agents, and you add `"attribution": {"commit": "", "pr": "", "sessionUrl": false}` to their settings yourself. A clone merges the setting into its agent's settings and keeps an `attribution` the agent sets itself. This is for Claude Code only; Codex, Grok and other tools are not changed.
+It is kept as `DEFAULT_CREDIT_AI` (`on` or `off`) in `<seeyourai home>/config`. It applies when an agent next restarts. Jobs never credit the AI. An agent whose launch command has its own `--settings` keeps them as written: `seeyourai credit-ai` names those agents, and you add `"attribution": {"commit": "", "pr": "", "sessionUrl": false}` to their settings yourself. A clone merges the setting into its agent's settings and keeps an `attribution` the agent sets itself. If your own Claude Code settings file (`settings.json` in `CLAUDE_CONFIG_DIR`, else `~/.claude`) already turns `attribution` off, or empties its `commit` and `pr` (or sets the older `includeCoAuthoredBy` to false), `seeyourai credit-ai` and the dashboard switch say so: the credit is off there whatever this setting says. To bring it back, remove `attribution` (or `includeCoAuthoredBy`) from that file yourself; seeyourai only reads it, never edits it. This is for Claude Code only; Codex, Grok and other tools are not changed.
 
 ## Backup and restore
 

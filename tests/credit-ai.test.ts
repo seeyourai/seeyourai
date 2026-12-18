@@ -3,13 +3,13 @@
 import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CREDIT_AI_KEY, NO_CREDIT_ATTRIBUTION, creditsAi } from '../src/lib/bot/attribution.ts'
+import { CREDIT_AI_KEY, NO_CREDIT_ATTRIBUTION, claudeSettingsCredit, claudeSettingsPath, creditsAi } from '../src/lib/bot/attribution.ts'
 import { DEFAULT_KEYS, parseDefaultsPatch, readInstallDefaults } from '../src/lib/bot/install-defaults.ts'
 import { agentSettingsFile, syncMemoryInbox } from '../src/lib/bot/memory-inbox.ts'
 import { instanceArgs, mergedSettings } from '../src/lib/jobs/instance.ts'
 import { checkProposedPatch } from '../src/commands/maintainer-proposals.ts'
 import { writeDefaults } from '../src/commands/install-defaults.ts'
-import { agentsKeepingOwnSettings } from '../src/cli/credit-ai.ts'
+import { agentsKeepingOwnSettings, creditAiLines } from '../src/cli/credit-ai.ts'
 import { mkdtempSync } from './tmp.ts'
 
 const home = () => mkdtempSync(join(process.env.TMPDIR ?? '/tmp', 'sya-credit-'))
@@ -81,4 +81,64 @@ test('a clone keeps an attribution its agent sets itself', () => {
 
 test('a job in a repo is told in words too: a model copies the credit lines it sees in older commits', () => {
   expect(readFileSync(join(import.meta.dir, '..', 'src', 'lib', 'jobs', 'agent-package.ts'), 'utf8')).toContain('Never add a Co-Authored-By line')
+})
+
+// ---- Claude Code's own settings file already turns the credit off ----------------------------
+
+const claudeFile = (json: string | null) => {
+  const f = join(home(), 'settings.json')
+  if (json !== null) writeFileSync(f, json)
+  return f
+}
+
+test('claudeSettingsCredit: off, the older flag, partly, and nothing to say', () => {
+  expect(claudeSettingsCredit(claudeFile('{"attribution":{"commit":"","pr":""}}'))).toEqual({ state: 'off' })
+  expect(claudeSettingsCredit(claudeFile('{"attribution":{"commit":"","pr":"","sessionUrl":false}}'))).toEqual({ state: 'off' })
+  expect(claudeSettingsCredit(claudeFile('{"includeCoAuthoredBy":false}'))).toEqual({ state: 'off' })
+  expect(claudeSettingsCredit(claudeFile('{"attribution":false}'))).toEqual({ state: 'off' })
+  // the older flag counts until commit or pr is set
+  expect(claudeSettingsCredit(claudeFile('{"includeCoAuthoredBy":false,"attribution":{"sessionUrl":false}}'))).toEqual({ state: 'off' })
+  expect(claudeSettingsCredit(claudeFile('{"includeCoAuthoredBy":false,"attribution":{"commit":"Assisted"}}'))).toBeNull()
+  expect(claudeSettingsCredit(claudeFile('{"attribution":{"commit":""}}'))).toEqual({ state: 'partly', off: 'commits' })
+  expect(claudeSettingsCredit(claudeFile('{"attribution":{"pr":""}}'))).toEqual({ state: 'partly', off: 'pull requests' })
+  // a session link setting alone is not the credit
+  expect(claudeSettingsCredit(claudeFile('{"attribution":{"sessionUrl":false}}'))).toBeNull()
+  expect(claudeSettingsCredit(claudeFile('{}'))).toBeNull()
+  expect(claudeSettingsCredit(claudeFile(null))).toBeNull()
+  expect(claudeSettingsCredit(claudeFile('{ broken'))).toBeNull()
+  expect(claudeSettingsCredit(claudeFile('[]'))).toBeNull()
+})
+
+test('claudeSettingsPath follows CLAUDE_CONFIG_DIR', () => {
+  expect(claudeSettingsPath({ CLAUDE_CONFIG_DIR: '/demo/cc' })).toBe('/demo/cc/settings.json')
+})
+
+const text = (l: string[]) => l.join('\n')
+
+test('status: the install setting off wins; Claude Code\'s file off says so; otherwise on', async () => {
+  const h = home()
+  const f = claudeFile('{"attribution":{"commit":"","pr":""}}')
+  expect(text(creditAiLines(h, 'status', f, '/demo/me'))).toContain('off (set in Claude Code\'s own settings, ')
+  expect(text(creditAiLines(h, 'status', claudeFile(null), '/demo/me'))).toContain('on (Claude Code\'s own behaviour)')
+  await writeDefaults(h, { creditAi: false })
+  const off = text(creditAiLines(h, 'status', f, '/demo/me'))
+  expect(off).toContain('off. Claude Code agents')
+  expect(off).not.toContain('set in Claude Code')
+})
+
+test('status: the path shows ~ for home; partly says which part', () => {
+  const h = home()
+  expect(text(creditAiLines(h, 'status', '/demo/me/.claude/settings.json', '/demo/me', { state: 'off' }))).toContain('(set in Claude Code\'s own settings, ~/.claude/settings.json)')
+  const partly = text(creditAiLines(h, 'status', '/demo/me/.claude/settings.json', '/demo/me', { state: 'partly', off: 'commits' }))
+  expect(partly).toContain('on for pull requests, off for commits (set in')
+})
+
+test('`on` while the file says off: the install setting is written, but it says it stays off and why', async () => {
+  const h = home()
+  await writeDefaults(h, { creditAi: null })
+  const out = text(creditAiLines(h, 'on', claudeFile('{"includeCoAuthoredBy":false}'), '/demo/me'))
+  expect(out).not.toContain('on (Claude Code')
+  expect(out).toContain('stays off because of')
+  expect(out).toContain('remove "attribution" (or "includeCoAuthoredBy")')
+  expect(creditsAi(h)).toBe(true)
 })
