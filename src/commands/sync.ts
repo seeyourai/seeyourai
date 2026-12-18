@@ -32,7 +32,6 @@ import {
   shortHead,
   topLevel,
   unpushedCommits,
-  verifyRef,
 } from '../lib/system/git.ts'
 import { isDir } from '../lib/core/paths.ts'
 import { legacyPathOf } from '../lib/bot/agent-folder.ts'
@@ -314,14 +313,12 @@ export async function watchdogSyncRepo(ctx: BotContext, log: Logger, now: () => 
       if (remote === 'none') return
       if (remote === 'lost') return noteLostRemote(ctx, log)
 
-      if (!(await fetchQuiet(ctx.botDir, 'origin'))) {
-        await log('fetch failed — continuing with current checkout')
-      }
-
+      // Fetch the branch by name and rebase onto FETCH_HEAD, never `origin/<branch>`: on a case-insensitive
+      // disk a differently-cased remote branch (MAIN) shares that tracking ref and can point it elsewhere.
       const branch = await currentBranch(ctx.botDir)
-      if (!(await verifyRef(ctx.botDir, `origin/${branch}`))) {
-        await log(`no origin/${branch} ref — skipping rebase`)
-      } else if (await rebaseAutostash(ctx.botDir, `origin/${branch}`)) {
+      if (!(await fetchQuiet(ctx.botDir, 'origin', branch))) {
+        await log(`could not fetch ${branch} from origin — continuing with current checkout`)
+      } else if (await rebaseAutostash(ctx.botDir, 'FETCH_HEAD')) {
         await log(`rebased onto origin/${branch} (${await shortHead(ctx.botDir)})`)
       } else {
         await rebaseAbort(ctx.botDir)

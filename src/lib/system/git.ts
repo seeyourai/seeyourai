@@ -120,11 +120,6 @@ export async function rebaseAbort(dir: string): Promise<void> {
   await git(dir, ['rebase', '--abort'])
 }
 
-export async function verifyRef(dir: string, ref: string): Promise<boolean> {
-  const r = await git(dir, ['rev-parse', '--verify', '--quiet', ref])
-  return r.code === 0
-}
-
 /** null = git could not be asked. */
 export async function hasRemote(dir: string, remote = 'origin'): Promise<boolean | null> {
   const r = await git(dir, ['remote'])

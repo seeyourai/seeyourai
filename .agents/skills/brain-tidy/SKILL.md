@@ -92,8 +92,11 @@ fact lines over 200 characters, and green, yellow or red. It reads only; use it 
 Check that the content is in a **pushed** commit, not only on this disk:
 
 ```bash
-git fetch origin && git merge-base --is-ancestor <commit-with-the-file> origin/main && echo pushed
+git fetch origin refs/heads/main && git merge-base --is-ancestor <commit-with-the-file> FETCH_HEAD && echo pushed
 ```
+
+Use `FETCH_HEAD` as written, not `origin/main`: on a disk that ignores case, a second remote branch
+such as `MAIN` can leave `origin/main` on the wrong commit.
 
 An untracked file, or one only in a local commit, needs the owner's yes first. Git history is the
 backup, so do not make archive copies.
