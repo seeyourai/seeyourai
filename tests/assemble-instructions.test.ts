@@ -1,6 +1,6 @@
 // Filling in a CLAUDE.md's @imports for tools that do not follow them. Invented example agents only.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assembleInstructions, expandImports, GENERATED_HEADER, MAX_IMPORT_DEPTH, provisionAssembledInstructions, trackedGenerated, untrackGenerated } from '../src/lib/harness/assemble-instructions.ts'
@@ -185,6 +185,65 @@ describe('each tool is provisioned with the filled-in instructions', () => {
     put('AGENTS.md', 'my own words\n')
     expect(await provisionAssembledInstructions(dir, 'agents-imports-only', log)).toBeNull()
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe('my own words\n')
+  })
+})
+
+describe('untracking is committed, with several agents in one repo', () => {
+  const lines: string[] = []
+  const log = (l: string) => { lines.push(l) }
+  const git = (...a: string[]) => Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: dir })
+  const out = (...a: string[]) => new TextDecoder().decode(git(...a).stdout)
+  const gen = `${GENERATED_HEADER}\n\nold copy\n`
+  beforeEach(() => {
+    lines.length = 0; git('init', '-q'); git('config', 'user.name', 't'); git('config', 'user.email', 't@example.com'); git('config', 'commit.gpgsign', 'false')
+    put('alpha/CLAUDE.md', '# alpha\n'); put('alpha/AGENTS.md', gen); put('beta/CLAUDE.md', '# beta\n'); put('beta/notes.md', 'one\n')
+    git('add', '.'); git('commit', '-q', '-m', 'start')
+  })
+
+  test('the removal is in HEAD, survives the other agent staging its own files and committing them, and the file stays on disk', async () => {
+    const alpha = join(dir, 'alpha')
+    put('beta/notes.md', 'two\n')
+    git('add', 'beta/notes.md') // the other agent has a change staged
+    expect(await untrackGenerated(alpha, log)).toEqual(['AGENTS.md'])
+    expect(out('ls-tree', '-r', '--name-only', 'HEAD')).not.toContain('alpha/AGENTS.md')
+    expect(out('diff', '--cached', '--name-only').trim()).toBe('beta/notes.md') // still staged, not swept in
+    expect(out('show', '--name-only', '--format=', 'HEAD').trim()).toBe('alpha/AGENTS.md')
+    // the other agent's sync: reset the index to HEAD and commit its own folder
+    git('add', 'beta'); git('commit', '-q', '-m', 'beta sync', '--', 'beta')
+    expect(out('ls-files')).not.toContain('alpha/AGENTS.md')
+    expect(readFileSync(join(alpha, 'AGENTS.md'), 'utf8')).toBe(gen)
+    expect(lines.filter(l => l.includes('stopped git tracking'))).toHaveLength(1)
+  })
+
+  test('a rebase in progress: nothing is done and nothing is logged', async () => {
+    mkdirSync(join(dir, '.git', 'rebase-merge'))
+    expect(await untrackGenerated(join(dir, 'alpha'), log)).toEqual([])
+    expect(out('ls-tree', '-r', '--name-only', 'HEAD')).toContain('alpha/AGENTS.md')
+    expect(out('ls-files')).toContain('alpha/AGENTS.md')
+    expect(out('diff', '--cached', '--name-only').trim()).toBe('')
+    expect(lines).toEqual([])
+  })
+
+  test('another agent holds the lock: nothing is done, its lock stays, and the next launch does it', async () => {
+    const lock = join(dir, '.git', 'seeyourai-sync.lock')
+    mkdirSync(lock)
+    expect(await untrackGenerated(join(dir, 'alpha'), log, { lockWaitSec: 0 })).toEqual([])
+    expect(out('ls-files')).toContain('alpha/AGENTS.md')
+    expect(existsSync(lock)).toBe(true)
+    rmSync(lock, { recursive: true })
+    expect(await untrackGenerated(join(dir, 'alpha'), log)).toEqual(['AGENTS.md'])
+  })
+
+  test('a second launch makes no new commit; a hand-written AGENTS.md stays tracked', async () => {
+    await untrackGenerated(join(dir, 'alpha'), log)
+    const head = out('rev-parse', 'HEAD')
+    expect(await untrackGenerated(join(dir, 'alpha'), log)).toEqual([])
+    expect(out('rev-parse', 'HEAD')).toBe(head)
+    put('beta/AGENTS.md', 'my own words\n'); git('add', '.'); git('commit', '-q', '-m', 'own')
+    const head2 = out('rev-parse', 'HEAD')
+    expect(await untrackGenerated(join(dir, 'beta'), log)).toEqual([])
+    expect(out('rev-parse', 'HEAD')).toBe(head2)
+    expect(out('ls-files')).toContain('beta/AGENTS.md')
   })
 })
 
