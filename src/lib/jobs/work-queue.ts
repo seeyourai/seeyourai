@@ -86,10 +86,10 @@ export function windowAt(w: Extract<QueueWindow, { kind: 'daily' }>, now: number
 // ---------------------------------------------------------------- which card
 
 /** Why a card is not ready, in words; null = it is ready. `done`: the ids of the cards that are Done, for dependencies. */
-export function notReady(t: BoardTask, o: { statuses: readonly string[]; done: ReadonlySet<string> }): string | null {
+export function notReady(t: BoardTask, o: { statuses: readonly string[]; done: ReadonlySet<string>; /** Skip the lane and `ready` label checks (the idle check counts any open card). */ anyLane?: boolean }): string | null {
   const first = o.statuses[0]?.toLowerCase()
-  if (t.status.toLowerCase() !== first && !/^to[ -]?do$/i.test(t.status.trim())) return 'not in To Do'
-  if (!t.labels.some(l => l.trim().toLowerCase() === READY_LABEL)) return `no '${READY_LABEL}' label`
+  if (!o.anyLane && t.status.toLowerCase() !== first && !/^to[ -]?do$/i.test(t.status.trim())) return 'not in To Do'
+  if (!o.anyLane && !t.labels.some(l => l.trim().toLowerCase() === READY_LABEL)) return `no '${READY_LABEL}' label`
   if (t.assignee.some(isHuman)) return 'assigned to you'
   if (isWaitingOnYou(t)) return 'waiting on you'
   if (t.labels.some(l => l.trim().toLowerCase() === 'blocked')) return 'labelled blocked'

@@ -41,6 +41,33 @@ and the owner says yes, or when asked for a one-time reminder; the schedule then
 Every agent that keeps a `memory/` folder also has a built-in nightly schedule with no file, listed as
 `built-in-dreaming`. See [Dreaming](DREAMING.md).
 
+## The idle check
+
+An agent whose heartbeat is not `off` also gets a built-in idle check, `built-in-idle-check`, from the
+tick. When the agent has open cards on its board (To Do or In Progress, its own or nobody's, none waiting
+on the owner, blocked or on an open dependency; ideas never count) **and** no job of its own is queued,
+claimed or running, **and** it is awake with no turn open, no run waiting and no update restart pending,
+**and** its last turn ended at least 10 minutes ago, it gets one short message: how many cards are open and
+the top one. The message goes through the same delivery as a schedule, so it waits for the agent's input box
+and is never typed twice. A sleeping agent is woken instead. Each nudge shows in the runs list as
+`built-in-idle-check`, like the nightly dreaming run.
+
+The board can hold over a thousand card files, so it is read last: only when every cheap check above says
+"idle" and the wait below is over, and for one agent at most once every 5 minutes. A board that changed is
+noticed at that pace, even after the check gave up.
+
+Nothing is kept in the agent's session, so a restart loses nothing: the agent's resume turn counts as its
+last turn, and it is nudged about 10 minutes after it comes up if cards are still open. State is one file,
+`.watchdog/idle-nudge.json`. A nudge or a wake that changes nothing (no job started, the board unchanged)
+doubles the wait: 10, 20 and 40 minutes. After 3 such nudges or wakes in a row it stops until the board or
+the jobs change, so an agent is never woken forever.
+
+If the jobs folder cannot be read, the board cannot be read, or the last turn time is unknown, there is no
+nudge and the tick logs it once. It stands down when the agent has its own `schedules/idle-check.md`.
+`HEARTBEAT=off` or `IDLE_NUDGE=off` in the agent's `.env` turns it off. The default for agents that do not
+say is one constant, `IDLE_CHECK_DEFAULT_ON` in `src/lib/bot/idle-nudge.ts`; when it is off, `IDLE_NUDGE=on`
+turns it on for one agent. It is not given to locked-down agents or agents on a model provider.
+
 ## After a long gap
 
 The tick replays the last 10 minutes it missed, no more. When a computer stops ticking for longer (sleep, an

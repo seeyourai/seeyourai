@@ -38,6 +38,7 @@ import { recordFired } from '../lib/bot/schedule-glance.ts'
 import { mapImagePaths } from '../../channels/web/inject.ts'
 import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
 import { DREAMING_NAME } from '../lib/bot/built-in-dreaming.ts'
+import { IDLE_NUDGE_NAME } from '../lib/bot/idle-nudge.ts'
 
 export { tickStamp }
 
@@ -184,7 +185,7 @@ export interface PreparedRun {
   id?: string
   prompt: string
   /** A window's wrap-up, not a start: it waits under its own key. Never guessed from the text. */
-  kind?: 'window-end'
+  kind?: 'window-end' | 'idle-nudge'
 }
 
 /** False = it has been waiting since `due`, and still does. `prepared` is set when a `when:` check found work. */
@@ -195,9 +196,9 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     return true
   }
   const schedFile = join(ctx.schedulesDir, `${name}.md`)
-  // The built-in nightly dreaming run has no file: it brings its own prompt.
+  // The built-in nightly dreaming run and the idle check have no file: they bring their own prompt.
   const haveFile = await Bun.file(schedFile).exists()
-  if (!haveFile && !(name === DREAMING_NAME && prepared?.prompt)) {
+  if (!haveFile && !((name === DREAMING_NAME || name === IDLE_NUDGE_NAME) && prepared?.prompt)) {
     await log(`no schedule file: ${schedFile}`)
     return true
   }

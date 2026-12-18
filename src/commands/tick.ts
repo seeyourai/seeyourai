@@ -58,6 +58,7 @@ import { dreamingCheck, dreamingPlan, dreamingSince, lastDreamingPass, noteDream
 import { nextDreamState } from '../lib/bot/dream-log.ts'
 import { appendDreamLog, readDreamState, writeDreamState } from '../lib/bot/dream-log-file.ts'
 import { buildSchedulePrompt } from './run-schedule.ts'
+import { idleNudge } from './idle-nudge.ts'
 
 /** How late a one-time schedule may still fire (e.g. after sleep) before being marked missed. */
 export const ONE_TIME_GRACE_MS = 12 * 60 * 60_000
@@ -219,6 +220,14 @@ export async function tickOne(
     dreamed = await fireDreaming(ctx, deps, now, deps.minutes ?? [now], deps.gapFrom ?? null)
   } catch (e) {
     await log(`built-in dreaming failed: ${e instanceof Error ? e.message : String(e)}`)
+  }
+
+  // The built-in idle check (idle-nudge.ts): open cards and no job running = one nudge, with a backoff. State is in files, so a restart loses nothing.
+  let nudged = false
+  try {
+    nudged = await idleNudge(ctx, log, { now: (hooks?.now ?? (() => now.getTime()))(), run: deps.run ?? ((c, n, l, prepared) => runSchedule(c, n, l, undefined, prepared?.prompt ? prepared : undefined)) })
+  } catch (e) {
+    await log(`built-in idle check failed: ${e instanceof Error ? e.message : String(e)}`)
   }
 
   // An update asked this agent to restart onto the new code: do it when it is idle.
@@ -506,7 +515,7 @@ export async function tickOne(
   try {
     if (!awake) return
     const inFlight = runInFlight(ctx)
-    const slept = await idleSleep(ctx, log, { busyNow: inFlight || dreamed || due.length > 0 || closes.length > 0 })
+    const slept = await idleSleep(ctx, log, { busyNow: inFlight || dreamed || nudged || due.length > 0 || closes.length > 0 })
     if (slept.sleep) return
     if (inFlight) await noteActive(ctx)
     else await idleClear(ctx, log)
