@@ -38,6 +38,14 @@ export async function installedTickServes(seeyouraiHome: string, o: { platform?:
   return named(block.seeyouraiHome)
 }
 
+/**
+ * May the dashboard running from `root` run the every-minute tick and repair its job by itself? `binary`: the release binary it runs as,
+ * which has no bin/seeyourai beside its files; null = it runs from source, where only an installed copy
+ * may (never a dev checkout or worktree, which has a .git).
+ */
+export const isInstalledCopy = (root: string, binary: string | null): boolean =>
+  binary !== null || (!existsSync(join(root, '.git')) && existsSync(join(root, 'bin', 'seeyourai')))
+
 export interface BackgroundStatus {
   /** True when the background job ran in the last 5 minutes. */
   running: boolean

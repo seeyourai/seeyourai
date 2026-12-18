@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdir, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { backgroundRoutes } from '../src/commands/background-routes.ts'
-import { BACKGROUND_ALERT_EVERY_MS, createBackgroundWatch, describeBackground } from '../src/commands/background-watch.ts'
+import { BACKGROUND_ALERT_EVERY_MS, createBackgroundWatch, describeBackground, isInstalledCopy } from '../src/commands/background-watch.ts'
 import { sameTogether } from '../src/commands/memory-doctor.ts'
 import type { MachineCheck } from '../src/commands/machine-check.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
@@ -254,4 +254,16 @@ test('daemon and job both ticking, or the daemon just started: nothing is repair
   const h = await daemonOnly({ ranBefore: false })
   await h.watch.tick(); h.advance(10 * 60_000); await h.watch.tick()
   expect(h.st.repairs).toBe(0)
+})
+
+test('which copies may repair by themselves: a release binary, an installed launcher, never a checkout', async () => {
+  const root = await mkdtemp('/tmp/sya-bg-')
+  expect(isInstalledCopy(root, null)).toBe(false)
+  // A release binary's runtime folder has no bin/seeyourai.
+  expect(isInstalledCopy(root, '/opt/sya/seeyourai')).toBe(true)
+  await mkdir(join(root, 'bin'))
+  await writeFile(join(root, 'bin', 'seeyourai'), '')
+  expect(isInstalledCopy(root, null)).toBe(true)
+  await mkdir(join(root, '.git'))
+  expect(isInstalledCopy(root, null)).toBe(false)
 })

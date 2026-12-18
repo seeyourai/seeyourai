@@ -11,7 +11,7 @@ import { createSwitchWatch, realSwitchWatchDeps, type SwitchWatch, type SwitchWa
 import { restartAgentDefault } from './bot-admin-routes.ts'
 import { setAgentRestarter, sweepTrashDaily } from './maintainer-actions.ts'
 import { localAiSetupReader } from './ai-setup.ts'
-import { assets } from '../lib/core/assets.ts'
+import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { daemonUnit } from '../lib/system/daemon-unit.ts'
@@ -56,7 +56,7 @@ import { createQuietWatch } from '../lib/system/quiet-watch.ts'
 import { alertClock } from '../lib/claude/auth-health.ts'
 import { checkLowDisk } from './low-disk-notice.ts'
 import { machineWatchdogDir, resolveAlertContext } from './ops-alert.ts'
-import { createBackgroundWatch, type BackgroundWatch } from './background-watch.ts'
+import { createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from './background-watch.ts'
 import { registerTick } from './register-cron.ts'
 import { notify } from './notify.ts'
 import { drainOwnerNotices, type OwnerNoticeSend } from '../lib/access/owner-notice.ts'
@@ -444,10 +444,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const background: BackgroundWatch | undefined = opts.backgroundWatch === false ? undefined : (opts.backgroundWatch ?? (opts.seeyouraiHome ? createBackgroundWatch({
     seeyouraiHome: backgroundHome,
     // A source checkout (a dev worktree, bun src/cli.ts) never repairs the machine's job by itself.
-    launcherInstalled: !existsSync(join(opts.harnessDir ?? assets().root(), '.git')) && existsSync(join(opts.harnessDir ?? assets().root(), 'bin', 'seeyourai')),
+    launcherInstalled: isInstalledCopy(opts.harnessDir ?? assets().root(), compiledBinary()),
     repair: async () => {
-      const launcher = join(opts.harnessDir ?? assets().root(), 'bin', 'seeyourai')
-      return registerTick(existsSync(launcher) ? launcher : process.execPath)
+      const launcher = launcherOf(opts.harnessDir ?? assets().root())
+      return registerTick(existsSync(launcher) ? launcher : process.execPath, { reload: true })
     },
     alert: async message => {
       const ctx = await resolveAlertContext(backgroundHome, opts.harnessDir ?? assets().root())
@@ -976,11 +976,11 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     await agentBrowsers.sweepIdle()
   }, 60_000)
   // The every-minute tick, run here while the daemon is up; the LaunchAgent / crontab line is the fallback.
-  // Only for the installed launcher's own daemon: a source checkout or a daemon beside a proven one does not tick.
-  const tickLauncher = join(opts.harnessDir ?? assets().root(), 'bin', 'seeyourai')
+  // Only for an installed copy's own daemon (isInstalledCopy): a source checkout or a daemon beside a proven one does not tick.
+  const tickRoot = opts.harnessDir ?? assets().root()
   const daemonTick: DaemonTick | undefined = opts.daemonTick === false || beside ? undefined
-    : (opts.daemonTick ?? (opts.seeyouraiHome && !existsSync(join(opts.harnessDir ?? assets().root(), '.git')) && existsSync(tickLauncher)
-      ? createDaemonTick({ run: spawnTick([tickLauncher, 'tick'], process.env, opts.seeyouraiHome), log: line => console.error(line) })
+    : (opts.daemonTick ?? (opts.seeyouraiHome && isInstalledCopy(tickRoot, compiledBinary())
+      ? createDaemonTick({ run: spawnTick([launcherOf(tickRoot), 'tick'], process.env, opts.seeyouraiHome), log: line => console.error(line) })
       : undefined))
   const stopDaemonTick = daemonTick ? everyMinute(() => { void daemonTick.tick().catch(() => {}) }) : undefined
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null

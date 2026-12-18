@@ -125,6 +125,8 @@ has "$BH (internal )?watchdog" && ok "watchdog runs from the binary" || bad "no 
 has "fake-claude" && ok "the stand-in for Claude Code runs" || bad "no Claude Code"
 has "$BH internal daemon" && ok "dashboard runs from the binary" || bad "no dashboard from the binary"
 ours | grep -vE "fake-claude|/bin/(ba|z)?sh |tmux" | sed 's/^/      /'
+# The dashboard runs the every-minute tick itself: at the start of the next minute.
+until_true 90 test -f "$SEEYOURAI_HOME/.watchdog/last_tick_daemon" && ok "dashboard runs the every-minute tick" || bad "the dashboard does not tick"
 if ours | grep -E '(^|/)bun( |$)' | grep -q .; then bad "a bun process: $(ours | grep -E '(^|/)bun( |$)')"; else ok "no bun process"; fi
 
 step mail
