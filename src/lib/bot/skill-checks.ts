@@ -13,6 +13,7 @@ import { memoryChecks } from './memory-checks.ts'
 import { portableChecks } from './portable-checks.ts'
 import { scheduleGlance } from './schedule-glance.ts'
 import { overlappingSchedules } from './schedule-overlap.ts'
+import { longWaitingChecks, waitedWords } from './schedule-check-waiting.ts'
 import { packageChecks } from './package-checks.ts'
 import { madeFromTemplate, TEMPLATE_MEMORY_FILES } from './bot-templates.ts'
 import { everInHistory } from '../system/git.ts'
@@ -68,6 +69,18 @@ export function overlapScheduleChecks(o: CheckOpts): Finding[] {
     where: `schedules/${f.a}.md`,
     text: `fires within the same hour as schedules/${f.b}.md, and the two ask for mostly the same job (shared words: ${f.shared.join(', ')}), so the agent gets it twice`,
     fix: `Pause one of them: put enabled: false in the front matter of schedules/${f.a}.md or schedules/${f.b}.md.`,
+  }))
+}
+
+/** An enabled schedule whose when: check has waited for the owner's OK for hours: it has not run at all since. */
+export function waitingCheckChecks(o: CheckOpts): Finding[] {
+  const agent = o.agent ?? basename(o.botDir)
+  const now = o.now ?? Date.now()
+  return longWaitingChecks(o.home, agent, o.botDir, now).map(w => ({
+    check: 'schedule' as const,
+    where: `schedules/${w.schedule}.md`,
+    text: `is NOT running: its when: check has waited for the owner's OK for ${waitedWords(now - w.since)} (since ${new Date(w.since).toISOString().slice(0, 16).replace('T', ' ')} UTC), so nothing in it has run.`,
+    fix: `Tell the owner it is not set until they approve it: on Home under Waiting on you, or at their own terminal: seeyourai schedule approve ${agent} ${w.schedule}`,
   }))
 }
 
@@ -364,7 +377,7 @@ async function boardChecks(o: CheckOpts): Promise<Finding[]> {
 export async function agentChecks(o: CheckOpts): Promise<Finding[]> {
   const allSkills = await brainSkills(o.botDir, o.home)
   const skills = allSkills.filter(s => !s.managed)
-  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o, allSkills)), ...(await boardChecks(o)), ...(await packageChecks(o.botDir, basename(o.botDir))), ...(await portableChecks(o)), ...missedScheduleChecks(o), ...overlapScheduleChecks(o)]
+  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o, allSkills)), ...(await boardChecks(o)), ...(await packageChecks(o.botDir, basename(o.botDir))), ...(await portableChecks(o)), ...missedScheduleChecks(o), ...waitingCheckChecks(o), ...overlapScheduleChecks(o)]
 }
 
 export function formatFindings(list: readonly Finding[]): string {
