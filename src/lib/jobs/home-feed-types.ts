@@ -33,6 +33,8 @@ export interface HomeFeedRow {
   card?: string
   /** A file the agent edited: its name (a note's name, `SOUL.md`, a schedule's file). */
   name?: string
+  /** A held row's label (`agent` for the agent's own job, `mail`, …); never its text. */
+  outside?: string
   /** The owner took it back (Flag), or undid it. */
   taken?: boolean
 }

@@ -114,7 +114,8 @@ export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll,
   // A note is accepted whole: its first line is a preview. Held outside input is kept only after the owner has read all of it.
   const whole = row.kind === 'instructions' || full !== undefined || rewrite
   const shown = full ?? row.text
-  const tag = rewrite ? "Rewritten as you asked" : held ? `⚠ ${fromOutside(row)} · held` : row.kind === 'instructions' && row.trigger === 'agent' ? "I'd like a new rule" : kindLabel(row)
+  const own = row.outside === 'agent'
+  const tag = rewrite ? "Rewritten as you asked" : held ? (own ? 'A job wrote this for its agent · held' : `⚠ ${fromOutside(row)} · held`) : row.kind === 'instructions' && row.trigger === 'agent' ? "I'd like a new rule" : kindLabel(row)
   return (
     <li className={`flex min-w-0 flex-col gap-1 rounded-lg border bg-card p-2.5 ${held ? 'border-warn/40' : 'border-line'}`} data-testid="review-row">
       <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
@@ -147,7 +148,7 @@ export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll,
       {!held && !whole && shown !== null && onReadAll && <Button variant="link" size="sm" className="h-auto min-h-0 self-start p-0" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read all of it</Button>}
       {row.why && <div className="text-xs text-muted-foreground" data-testid="review-why">Why: {held ? showHidden(row.why) : row.why}</div>}
       <div className="text-xs text-muted-foreground" data-testid="review-from">From: {fromLabel(row)}</div>
-      {held && !whole && shown !== null && <div className="text-xs text-muted-foreground" data-testid="review-keep-hint">Outside text. Read all of it before you keep it: it came from outside.</div>}
+      {held && !whole && shown !== null && <div className="text-xs text-muted-foreground" data-testid="review-keep-hint">{own ? 'Read all of it, then keep it in its memory or drop it.' : 'Outside text. Read all of it before you keep it: it came from outside.'}</div>}
       {row.generalizable && !row.generalizing && !rewrite && <RewriteAsk busy={busy} onSend={onGeneralize} testid="review-generalize" />}
       {rewrite && !outsideText && canRead && <RewriteDecision busy={busy} working={!!row.generalizing} onDecline={onDecline} onAccept={onAccept} onChange={onRevise} defaultOpen={reviseOpen} />}
       {!(rewrite && !outsideText) && ((held || (rewrite && outsideText)) ? canRead : true) && (

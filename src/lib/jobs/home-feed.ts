@@ -65,7 +65,7 @@ export function feedRows(a: AgentInput): HomeFeedRow[] {
     out.push({ key: `${a.agent}/${r.change}/${id}`, agent: a.agent, ...rest })
   }
   for (const r of a.records) {
-    if (r.state === 'quarantined') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'held', text: '', from: triggerOf(r) })
+    if (r.state === 'quarantined') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'held', text: '', from: triggerOf(r), ...(r.outside ? { outside: r.outside } : {}) })
     else if (r.state === 'queued') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'proposed', text: line(textOf(r)), from: triggerOf(r), source: r.source, ...(whyOf(r) ? { why: line(whyOf(r)) } : {}) })
     else if (r.state === 'declined') push({ id: r.id, at: r.decidedAt ?? r.createdAt, kind: kindOf(r.kind), change: 'declined', text: line(textOf(r)) })
   }
