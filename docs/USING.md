@@ -692,6 +692,15 @@ Open the **⋯** menu at the top right of the agent's header, choose **Search**,
 ![Searching a chat on a phone](media/chat-search-phone.webp)
 ![The same on a desktop](media/chat-search-desktop.webp)
 
+**All threads.** Choose **All threads** in the search bar to search every thread of this agent at once. Each match shows the title of its thread, and a match in another thread opens that thread read only, at the message.
+
+- A very long history is searched a part at a time, most recently active threads first. The bar then says "Searched back to Nov 3." with **Search older** to go on. A thread that gets a new message while you page may be passed over: search again to include it.
+- A person you let talk with an agent searches only their own threads.
+- For an agent on another computer it says it is not available yet.
+- For scripts: `GET /api/chat/<bot>/search?q=<words>&limit=<n>&cursor=<cursor>` answers `{ hits, more, cursor, searchedBack }`. Send `cursor` back to search older.
+
+![Search in all threads](media/chat-search-all-phone.webp)
+
 ### Reply to a message
 
 Tap the small face next to a message and choose **Reply**. A strip above the box shows the start of the message (the cross cancels). Your next message is sent as a reply: its bubble starts with a quote of the original, and the agent is told which message you mean, in a line like `[replying to your earlier message: "Shall I book the 7pm table?"]`. The agent can reply to a message too (the `reply` tool takes an optional `reply_to` message id). Tap a quote to go to the original; if it cannot be found, the quote reads "Original message not available". This is in the dashboard Chat tab; the Talk pages do not have it yet. For scripts: `POST /api/chat/<bot>/threads/<thread>/send` takes an optional `replyTo` (a message id from the same thread; anything else is ignored), and so does `…/attach` as a form field.

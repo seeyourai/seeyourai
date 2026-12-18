@@ -18,6 +18,12 @@ function exampleMachine(root: string, host: string, now: number): void {
   const threads = join(home, 'channels', BOT, 'web', 'threads')
   mkdirSync(threads, { recursive: true })
   writeFileSync(join(threads, 'voice.jsonl'), lines(now).join('\n') + '\n')
+  // A second, older thread, so a search across threads has a hit that is not in the main one.
+  const early = now - 9 * 86_400_000
+  writeFileSync(join(threads, 'weekend-trip.jsonl'), [
+    { id: 'w0001', direction: 'in', text: 'Which ferry should we book for the weekend trip?', ts: new Date(early).toISOString() },
+    { id: 'w0002', direction: 'out', text: 'The 08:15 ferry has space for the car and arrives before lunch.', ts: new Date(early + 120_000).toISOString() },
+  ].map(m => JSON.stringify(m)).join('\n') + '\n')
   const { sh } = standIns(root)
   sh('tmux', 'exit 1')
   sh('ps', 'exit 0')

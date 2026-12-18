@@ -138,6 +138,7 @@ function cleanHits(raw: unknown): SearchHit[] {
  *   POST threads/<tid>/delete   delete { id }
  *   POST threads/<tid>/answer   a tap on a decision card { card, choice }
  *   GET  threads/<tid>/search   ?q=&limit= (an older peer answers 404: the page says search is not there yet)
+ *   GET  search                 every thread at once: NOT relayed yet (404), the host credential has no such route
  *   GET  attachments/<id>       a stored file (Range passes through)
  *   GET  ''  / POST send        the "main" thread aliases
  */
@@ -235,6 +236,9 @@ export function createRemoteChatProxy(opts: ProxyOpts) {
         }
         throw new ProxyError(405, 'GET or POST only')
       }
+      // Search across every thread of the agent: not relayed yet. The other computer's host credential does not
+      // list that route (lib/access/host-credential.ts), so the page is told it is not there and shows "not available yet".
+      if (segs.length === 1 && segs[0] === 'search') throw new ProxyError(404, 'searching every thread is not available for agents on other computers yet', { host: peer.name })
       // threads/<tid>[/send|/attach|/react]
       if (segs[0] === 'threads' && (segs.length === 2 || segs.length === 3)) {
         const tid = segs[1]

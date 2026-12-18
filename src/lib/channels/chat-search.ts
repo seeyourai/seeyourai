@@ -21,6 +21,9 @@ export interface SearchHit {
   ts: string
   /** A short piece of the message with the match in it. */
   snippet: string
+  /** Only in a search across threads: the thread the message is in and its title. */
+  thread?: string
+  title?: string
 }
 export interface SearchResult {
   hits: SearchHit[]

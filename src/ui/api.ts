@@ -1743,6 +1743,10 @@ export const api = {
   chatSearch: (bot: string, thread: string, q: string) =>
     getJSON<{ hits: SearchHit[]; more: boolean }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/search?${new URLSearchParams({ q })}`),
+  // The same across every thread of the agent (a hit says which thread). `cursor` searches older. An older computer, or one on another computer, answers 404.
+  chatSearchAll: (bot: string, q: string, cursor?: string) =>
+    getJSON<{ hits: SearchHit[]; more: boolean; cursor: string | null; searchedBack: string | null }>(
+      `/api/chat/${encodeURIComponent(bot)}/search?${new URLSearchParams({ q, ...(cursor ? { cursor } : {}) })}`),
   chatSend: (bot: string, thread: string, text: string, replyTo?: string) =>
     postJSON<{ ok: true; id: string; thread: string }>(
       `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text, surface: currentSurface(), ...(replyTo ? { replyTo } : {}) }),

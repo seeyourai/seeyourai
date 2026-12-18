@@ -32,7 +32,25 @@ const typeFerry: Shot['act'] = async page => {
 }
 const searching = { ...base, ready: drawn, act: typeFerry, then: `!!document.querySelector('.chat-hit') && /^2 of/.test(document.querySelector('[data-testid="chat-search-count"]').textContent)` } as const
 
+/** "All threads" chosen: the same words are searched in every thread, and the hit shows its thread's title. */
+const allThreads: Shot['act'] = async page => {
+  await page.locator('[data-testid="bot-menu-button"]:visible').first().click()
+  await page.getByTestId('menu-search').click()
+  await until(page, `!!document.querySelector('[data-testid="chat-search"] input')`, false, 'the search field')
+  await page.getByTestId('chat-search-scope-all').click()
+  await page.evaluate(`(() => {
+    const el = document.querySelector('[data-testid="chat-search"] input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, 'which ferry')
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await until(page, `document.querySelector('[data-testid="chat-search-count"]')?.textContent?.includes(' of ') && /weekend|Which ferry/i.test(document.querySelector('[data-testid="chat-search-snippet"]')?.textContent ?? '')`, false, 'the hit in the other thread')
+}
+
 export const scenes: Scene[] = [
+  ...pair('chat-search-all', 'Search in all threads: the This thread / All threads choice, and a hit that is in another thread, shown read only', 'chat-history', {
+    ...base, ready: drawn, act: allThreads,
+    then: `!!document.querySelector('[data-testid="chat-search-scope-all"][aria-pressed="true"]') && /Which ferry/.test(document.querySelector('[data-testid="chat-search-snippet"]')?.textContent ?? '')`,
+  }),
   shot('chat-search-closed-phone', 'A chat with search closed: the agent menu (⋯) open with Search in it, and no extra row above the chat (phone)', 'chat-history', {
     ...base, size: [390, 844], ready: drawn,
     act: async page => { await page.locator('[data-testid="bot-menu-button"]:visible').first().click() },

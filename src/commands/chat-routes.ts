@@ -23,6 +23,8 @@ import {
   readThreadPage,
   saveAttachment,
   searchThread,
+  searchAllThreads,
+  SearchCursorError,
   waitForReply,
   type StoredAttachment,
 } from './chat.ts'
@@ -66,6 +68,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
   //   POST /api/chat/<bot>/threads          create a thread  ({ id? })
   //   GET  /api/chat/<bot>/threads/<tid>    messages in a thread (?before=<id>&limit=<n>: one page, older first)
   //   GET  /api/chat/<bot>/threads/<tid>/search?q=&limit=  messages that contain q, newest first ({ hits, more })
+  //   GET  /api/chat/<bot>/search?q=&limit=&cursor=  the same across every thread the reader may open ({ hits (with thread and title), more, cursor, searchedBack })
   //   POST /api/chat/<bot>/threads/<tid>/send   send ({ text, source? })
   //   POST /api/chat/<bot>/threads/<tid>/attach multipart: file[] + optional text
   //   POST /api/chat/<bot>/threads/<tid>/edit   edit ({ id, text })
@@ -330,6 +333,21 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         }
         const all = await listThreads(home, botName)
         return Response.json({ bot: botName, threads: me ? all.filter(t => threadOk(me, encodeURIComponent(t.id))) : all }, nostore)
+      }
+      if (rest === 'search') {
+        if (req.method !== 'GET') return Response.json({ error: 'GET only' }, { status: 405 })
+        try {
+          // Only threads this reader could open from the list: a person's own, for a member.
+          const found = await searchAllThreads(home, botName, {
+            q: url.searchParams.get('q') ?? '', limit: Number(url.searchParams.get('limit')) || undefined,
+            cursor: url.searchParams.get('cursor') ?? undefined,
+            allow: me ? t => threadOk(me, encodeURIComponent(t)) : undefined,
+          })
+          return Response.json({ bot: botName, ...found }, nostore)
+        } catch (err) {
+          if (err instanceof SearchCursorError) return Response.json({ error: 'bad cursor' }, { status: 400 })
+          throw err
+        }
       }
       const aMatch = rest.match(/^attachments\/(.+)$/)
       if (aMatch) {
