@@ -53,6 +53,8 @@ export interface ChangeRecord {
   kind: ChangeKind
   /** The name the job gave; it becomes the slug on accept, and must already be one. */
   name: string
+  /** The proposer's own one-line title of the change, when it gave one (learning-review.ts cleanTitle); else one is made from the text. */
+  title?: string
   op: ChangeOp
   content: string
   /** The brain's git HEAD when the job started, or 'unknown'. */
@@ -89,6 +91,10 @@ export interface ChangeRecord {
   taughtAfter?: string
   /** When this change created the section: the file's old trailing whitespace, so undo can put the bytes back. Whitespace only. */
   taughtSeam?: string
+  /** Saved on the upgrade to apply, then review (migrations/007), not when it was proposed. */
+  upgrade?: true
+  /** Why it waits for the owner although it is the agent's own work (the day's share is used up: lib/jobs/auto-apply.ts). */
+  waits?: string
   /** Accepted on its own, from the owner's own words (BOT_LEARN_AUTO), not by a tap. */
   auto?: true
   /** The owner took it back with Flag (rule undone, note file moved to memory/.flagged). */
@@ -101,6 +107,8 @@ export interface ChangeRecord {
   replacedBy?: string
   /** A skill the nightly dream proposed from memory notes (commands/dream-skills.ts): the topic word and the notes it came from. */
   cluster?: { term: string; slugs: string[]; label?: string[] }
+  /** The owner's Request changes on it, oldest first: their note and what they asked for (commands/brain-changes-routes.ts). The feed shows them. */
+  asked?: { at: number; note: string; kind: 'rewrite' | 'not-needed' | 'keep-original' }[]
   /** After accept: did the rule load at the start of a session. */
   check?: { loads: boolean; file: string; bytes: number; warn: boolean; text: string }
 }
@@ -173,13 +181,13 @@ export async function listChanges(home: string, agent: string, now?: number): Pr
 
 /** A new record from a job's proposal. The source and worker come from the job record the caller passes. */
 export function makeChange(o: {
-  id: string; agent: string; kind: ChangeKind; name: string; op: ChangeOp; content: string
+  id: string; agent: string; kind: ChangeKind; name: string; op: ChangeOp; content: string; title?: string
   job: { id: string; worker: string; brainBase?: string; card?: { id: string }; outside?: string; instance?: string }
   now: number
 }): ChangeRecord {
   const untrusted = !!o.job.outside
   return {
-    id: o.id, agent: o.agent, kind: o.kind, name: o.name, op: o.op, content: o.content,
+    id: o.id, agent: o.agent, kind: o.kind, name: o.name, op: o.op, content: o.content, ...(o.title ? { title: o.title } : {}),
     base: o.job.brainBase ?? 'unknown', source: o.job.instance ? `instance:${o.job.instance}` : `job:${o.job.id}`, worker: o.job.worker,
     ...(o.job.card ? { card: o.job.card.id } : {}),
     createdAt: o.now, state: untrusted ? 'quarantined' : 'queued',

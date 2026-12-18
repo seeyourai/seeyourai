@@ -287,21 +287,22 @@ export const scenes: Scene[] = [
     },
     then: `!!document.querySelector('[data-testid="act-lines"]') && !!document.querySelector('[data-testid="hour-filter"]')`,
   }),
-  // What every agent learned, in one place: the Learning chip on. Invented events (a proposal, a rule learned on its
-  // own, a decline, a held change with no text, a nightly dream); a row opens that agent's Memory & learning tab.
+  // What every agent learned, in one place: the Learning chip on. Invented events (two rules learned on their own, a
+  // decline, a held change with no text, a nightly dream); a row opens that agent's Memory & learning tab.
   ...pair('activity-learning', 'Activity with the Learning filter on: what each agent learned and how its memory changed, one row each', 'bots', {
     ...still, path: '/activity?view=messages',
     answer: { '**/api/activity**': { generatedAt: '2026-12-02T14:53:00Z', events: [
-      { ts: '2026-12-02T14:40:00Z', bot: 'helperbot', kind: 'learning', change: 'proposed', text: 'Proposed a rule for review: Give prices with tax included.' },
-      { ts: '2026-12-02T13:55:00Z', bot: 'researchbot', kind: 'learning', change: 'held', text: 'A change is held for your review' },
-      { ts: '2026-12-02T12:30:00Z', bot: 'helperbot', kind: 'learning', change: 'learned', text: 'Learned on its own: Answer in one short paragraph.' },
-      { ts: '2026-12-02T10:05:00Z', bot: 'researchbot', kind: 'learning', change: 'declined', text: 'Declined a note: supplier-lead-times' },
+      { ts: '2026-12-02T14:40:00Z', bot: 'helperbot', kind: 'learning', change: 'learned', text: 'Learned on its own · New rule: Give prices with tax included', detail: 'Give prices with tax included, and say so in the first line.' },
+      { ts: '2026-12-02T13:55:00Z', bot: 'researchbot', kind: 'learning', change: 'held', text: 'Note, held for review' },
+      { ts: '2026-12-02T12:30:00Z', bot: 'helperbot', kind: 'learning', change: 'learned', text: 'Learned on its own · New rule: One short paragraph per answer', detail: 'Answer in one short paragraph unless asked for more.' },
+      { ts: '2026-12-02T10:05:00Z', bot: 'researchbot', kind: 'learning', change: 'declined', text: 'Declined · Note: supplier lead times' },
       { ts: '2026-12-02T07:00:00Z', bot: 'helperbot', kind: 'learning', change: 'dream', text: 'The nightly dream ran: Read 12 items, kept 2 for review.' },
       { ts: '2026-12-02T14:20:00Z', bot: 'helperbot', kind: 'chat', text: 'you → what is on the list today?', detail: 'thread voice' },
     ] } },
     ready: `${drawn} && document.querySelectorAll('.act-row').length === 6`,
-    act: async page => { await page.locator('button', { hasText: /^learning/ }).click() },
-    then: `document.querySelectorAll('.act-row').length === 5 && [...document.querySelectorAll('.act-row')].every(r => r.dataset.kind === 'learning')`,
+    // Each learning row is its title; one is opened to show what was learned in full.
+    act: async page => { await page.locator('button', { hasText: /^learning/ }).click(); await page.locator('.act-row .act-text', { hasText: 'Give prices with tax' }).click() },
+    then: `document.querySelectorAll('.act-row').length === 5 && [...document.querySelectorAll('.act-row')].every(r => r.dataset.kind === 'learning') && !!document.querySelector('[data-testid="act-detail"]')`,
   }),
   ...pair('activity-problems', 'Activity, problems only', 'bots', {
     ...still, path: '/activity?view=messages',

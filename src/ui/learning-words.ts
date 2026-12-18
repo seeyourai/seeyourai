@@ -35,15 +35,17 @@ export function fromLabel(r: { trigger: string; source: string; outside?: string
 }
 
 /** "You taught me with /learn", "My idea, you accepted it", "From your web chat, 12-15": where a learned line came from. */
-export function learnedFrom(r: { how?: string; from: string; source?: string }): string {
+export function learnedFrom(r: { how?: string; from: string; source?: string; auto?: boolean; upgrade?: boolean }): string {
   const w = sourceWords(r.source ?? '')
+  // Saved on its own (apply, then review), by the upgrade to it, or by the owner's tap.
+  const ok = r.upgrade ? 'saved by the upgrade' : r.auto ? 'saved on its own' : 'you accepted it'
   return r.how === 'undone' ? 'An undo'
     : r.from === 'owner:/learn' ? 'You taught me with /learn'
-    : r.from === 'agent' ? 'My idea, you accepted it'
-    : r.from === 'generalize' ? 'Rewritten as you asked, you accepted it'
+    : r.from === 'agent' ? `My idea, ${ok}`
+    : r.from === 'generalize' ? `Rewritten as you asked, ${ok}`
     : r.from === 'dream-owner' ? `From ${w || 'your chat'}`
     : r.from === 'dream-outside' ? `From ${w || 'outside input'}, you kept it`
-    : r.from === 'dream-skill' ? (r.source === 'dream:work' ? 'A skill made from work I kept repeating, you accepted it' : 'A skill made from my notes, you accepted it')
-    : r.from === 'job' ? (r.how === 'promoted' ? 'From a job working on outside input, you kept it' : 'From a job')
+    : r.from === 'dream-skill' ? (r.source === 'dream:work' ? `A skill made from work I kept repeating, ${ok}` : `A skill made from my notes, ${ok}`)
+    : r.from === 'job' ? (r.how === 'promoted' ? 'From a job working on outside input, you kept it' : r.auto ? `From a job, ${ok}` : 'From a job')
     : fromLabel({ trigger: r.from, source: r.source ?? '' })
 }

@@ -1648,7 +1648,9 @@ export const api = {
     return Promise.all(list.map(c => getJSON<import('./components/TaughtCards.tsx').TaughtItem>(`/api/brain-changes/${encodeURIComponent(c.id)}?bot=${encodeURIComponent(bot)}`)))
   },
   acceptTaught: (bot: string, id: string, hashes: { contentHash: string; fileHash: string }) => postJSON<{ check?: { loads: boolean; text: string } }>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot, contentHash: hashes.contentHash, fileHash: hashes.fileHash }),
-  declineTaught: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/decline`, { bot, reason: 'the owner said no' }),
+  /** Request changes: the owner's note goes back to the agent that proposed it. Waiting: revised or declined. Saved: revised or taken back. */
+  requestChanges: (bot: string, id: string, note: string, kind: 'rewrite' | 'not-needed' | 'keep-original') =>
+    postJSON<{ ok: true; outcome: 'revising' | 'declined' | 'kept-original' | 'taken-back' | 'told' | 'put-back'; told: string[]; card?: string }>(`/api/brain-changes/${encodeURIComponent(id)}/request-changes`, { bot, note, kind }),
   /** Everything waiting on the owner, and what the agent has learned (lib/jobs/learning-review.ts). */
   /** Home's feed: every agent's learning and started / finished cards (GET /api/brain-changes/feed). */
   homeFeed: (days?: number) => getJSON<import('../lib/jobs/home-feed-types.ts').HomeFeed>(`/api/brain-changes/feed${days ? `?days=${days}` : ''}`),
@@ -1656,16 +1658,11 @@ export const api = {
   /** One change with its content and hashes (for a rule's accept). */
   changeOf: (bot: string, id: string) => getJSON<{ change: { id: string; content: string; fileHash?: string } }>(`/api/brain-changes/${encodeURIComponent(id)}?bot=${encodeURIComponent(bot)}`),
   acceptNote: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot }),
-  flagLearned: (bot: string, id: string, reason?: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/flag`, { bot, ...(reason ? { reason } : {}) }),
   flagOwnEdit: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/flag`, { bot }),
   undoOwnEdit: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/undo`, { bot }),
   restoreLearned: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/restore`, { bot }),
-  /** Rewrite: ask the Host to rewrite a learned line the way the owner says (a card on its board). */
-  reviseRewrite: (bot: string, id: string, ask: string) => postJSON<{ card: string }>(`/api/brain-changes/${encodeURIComponent(id)}/generalize-revise`, { bot, ask }),
-  generalizeLearned: (bot: string, id: string, ask?: string) => postJSON<{ card: string }>(`/api/brain-changes/${encodeURIComponent(id)}/generalize`, { bot, ...(ask ? { ask } : {}) }),
   /** The owner's answer to a rewrite waiting on the review list. */
   acceptRewrite: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot }),
-  declineRewrite: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/decline`, { bot, reason: 'the owner kept the original' }),
   undoTaught: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/undo`, { bot }),
   aboutYou: () => getJSON<AboutYouInfo>('/api/about-you'),
   setAboutYou: (text: string) => requestJSON<AboutYouInfo>('/api/about-you', { method: 'PUT', json: { text } }),

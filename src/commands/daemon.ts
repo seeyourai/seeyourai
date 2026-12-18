@@ -76,6 +76,7 @@ import { createGate, type Admitted } from '../lib/access/gate.ts'
 import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
 import { loadApprovals } from '../lib/jobs/worker-approvals.ts'
 import { mailTrustedComputers, mailTrustedComputersWith, runMailTrustMigration } from '../migrations/004-mail-trusted-computers.ts'
+import { runApplyWaitingOnce } from '../migrations/007-apply-waiting-learning.ts'
 import { createWorkerVerifier, isWorkerPath } from '../lib/jobs/worker-auth.ts'
 import { loadWorkers } from '../lib/jobs/worker-tokens.ts'
 import { probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
@@ -345,6 +346,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       console.error(`daemon: migration ${r.id} ${r.status}${r.error ? `: ${r.error}` : ''}${r.lines.map(l => `\n  ${l}`).join('')}`)
     }
   })().catch(e => console.error(`daemon: mail-trust migration: ${e instanceof Error ? e.message : String(e)}`))
+  // Apply, then review: what agents had waiting from their own work before this release is saved once (migrations/007).
+  void (async () => {
+    for (const r of await runApplyWaitingOnce(opts.seeyouraiHome ?? defaultHarnessHome(), opts.version ?? 'unknown')) {
+      console.error(`daemon: migration ${r.id} ${r.status}${r.error ? `: ${r.error}` : ''}${r.lines.map(l => `\n  ${l}`).join('')}`)
+    }
+  })().catch(e => console.error(`daemon: apply-waiting migration: ${e instanceof Error ? e.message : String(e)}`))
   let workQueue: WorkQueue | undefined
   const switchHome = opts.seeyouraiHome ?? defaultHarnessHome()
   const switchWatch: SwitchWatch | null = opts.switchWatch === false ? null : createSwitchWatch({

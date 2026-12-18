@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { areaOf, briefTitle, dayList, findWorkClusters, jobUnits, pathWords, pickWorkCluster, readWorkLog, recordSessionWork, relatedNotes, sessionPaths, sessionUnits, workLogPath, type WorkUnit } from '../src/lib/bot/work-clusters.ts'
 import { DREAM_SKILL_TRIGGER, NOT_A_SKILL, parseSkillAnswer, proposeSkillStep, readSkillLedger } from '../src/commands/dream-skills.ts'
 import { declineChange, listChanges } from '../src/lib/jobs/brain-changes.ts'
+import { dropChange } from '../src/lib/jobs/quarantine.ts'
 import { reviewRows } from '../src/lib/jobs/learning-review.ts'
 import { learningEvents } from '../src/commands/activity-learning.ts'
 import { fromLabel, learnedFrom } from '../src/ui/learning-words.ts'
@@ -26,7 +27,7 @@ const NOW = at(12, 15)
 
 let seq = 0
 const job = (o: { prompt: string; at: number; agent?: string; startedBy?: string; paths?: string[]; result?: string }) => ({
-  id: `j-${(++seq).toString(16).padStart(10, '0')}`, worker: 'local', prompt: o.prompt, status: 'done', createdAt: o.at, endedAt: o.at + 3600_000,
+  id: `j-${(++seq).toString(16).padStart(10, '0')}`, worker: 'this-computer', prompt: o.prompt, status: 'done', createdAt: o.at, endedAt: o.at + 3600_000,
   agent: o.agent ?? 'helperbot', ...(o.startedBy ? { startedBy: o.startedBy } : {}), result: o.result ?? 'Done: built and tested.',
   ...(o.paths ? { diffStat: { files: o.paths.length, insertions: 10, deletions: 2, top: o.paths.map(path => ({ path, add: 5, del: 1 })) } } : {}),
 })
@@ -168,7 +169,7 @@ function setup(o: { jobs?: ReturnType<typeof job>[]; notes?: [string, string][];
     mkdirSync(join(botDir, '.agents', 'skills', s.name), { recursive: true })
     writeFileSync(join(botDir, '.agents', 'skills', s.name, 'SKILL.md'), `---\nname: ${s.name}\ndescription: ${s.description}\n---\n\nsteps\n`)
   }
-  const ctx = { seeyouraiHome: home, botName: 'helperbot', botDir, raw: { TELEGRAM_CHAT_ID: '1' }, botMailDir: join(home, 'mail') } as any
+  const ctx = { seeyouraiHome: home, botName: 'helperbot', botDir, raw: { TELEGRAM_CHAT_ID: '1', BOT_LEARN_AUTO: 'off', LEARN_OWN_WORK_AUTO: 'off' }, botMailDir: join(home, 'mail') } as any
   return { home, botDir, ctx }
 }
 const fake = (answer: string) => {
@@ -195,7 +196,8 @@ describe('the dream proposes a skill from repeated work', () => {
     expect(user).not.toContain('DEMO-11')
     expect(f.calls[0]!.system).toContain('the same kind of task')
     const [rec] = await listChanges(home, 'helperbot')
-    expect(rec).toMatchObject({ kind: 'skill', name: 'building-game-levels', state: 'queued', trigger: DREAM_SKILL_TRIGGER, source: 'dream:work' })
+    // Its notes went into the prompt beside the work: their origin cannot be told, so it is held.
+    expect(rec).toMatchObject({ kind: 'skill', name: 'building-game-levels', state: 'quarantined', trigger: DREAM_SKILL_TRIGGER, source: 'dream:work' })
     expect(rec!.why).toStartWith('you did this 4 times: 12-03, 12-06, 12-09 and 12-12')
     expect(rec!.why).toContain('[[level-test-first]]')
     expect(rec!.content).toContain('Distilled from my work on 2026-12-03, 2026-12-06, 2026-12-09, 2026-12-12, and my notes [[level-test-first]].')
@@ -206,8 +208,8 @@ describe('the dream proposes a skill from repeated work', () => {
     const { home, ctx } = setup()
     await step(ctx, fake(WORK_ANSWER).ask)
     const [rec] = await listChanges(home, 'helperbot')
-    expect((await declineChange(home, rec!, 'not now', NOW + 1000)).ok).toBe(true)
-    // Declined: the work is not proposed again, and the notes cluster comes next.
+    expect((await dropChange(rec!, { home, now: NOW + 1000 })).ok).toBe(true)
+    // Dropped: the work is not proposed again, and the notes cluster comes next.
     const later = fake(NOTES_ANSWER)
     expect(await step(ctx, later.ask, NOW + DAY)).toMatchObject({ proposed: 'drawing-logos', from: 'notes' })
     expect(later.calls[0]!.user).toContain('<notes-f3nce>')
@@ -254,7 +256,7 @@ describe('the dream proposes a skill from repeated work', () => {
     expect(a.ok && a.body.endsWith('Distilled from my work on 2026-12-03, 2026-12-06.')).toBe(true)
   })
 
-  test('the feed still says "New skill proposed"; where it came from says repeated work', async () => {
+  test('the feed says it waits, with its title; where it came from says repeated work', async () => {
     const { home, ctx } = setup({ notes: [] })
     await step(ctx, fake(WORK_ANSWER).ask)
     const recs = await listChanges(home, 'helperbot')
@@ -262,6 +264,6 @@ describe('the dream proposes a skill from repeated work', () => {
     expect(fromLabel(row!)).toBe('dreaming, from work your agent kept repeating')
     expect(learnedFrom({ from: 'dream-skill', source: 'dream:work' })).toBe('A skill made from work I kept repeating, you accepted it')
     const ev = (await learningEvents(home, 'helperbot')).find(e => e.change === 'proposed')
-    expect(ev?.text).toBe('New skill proposed: building-game-levels')
+    expect(ev?.text).toBe('Waiting on you · New skill: building game levels')
   })
 })

@@ -11,6 +11,7 @@
 // lives in the agent's data folder, not its brain: `seeyourai backup` carries that folder whole (brains are left to their git
 // remote), and it does not depend on git, so a rewritten or lost brain history does not lose the record of how the agent changed.
 
+import { cleanTitle } from './learning-review.ts'
 import { appendFile, lstat, mkdir, readFile, realpath } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -179,7 +180,7 @@ export const growthLine = (e: GrowthEntry): string => visible(
 
 // ---------------------------------------------------------------- propose
 
-export interface ProposeOpts { home: string; agent: string; agentDir: string; now: number; why?: string; trigger?: string; source?: string }
+export interface ProposeOpts { home: string; agent: string; agentDir: string; now: number; why?: string; trigger?: string; source?: string; title?: string }
 
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 
@@ -250,7 +251,7 @@ async function make(o: ProposeOpts, rule: string, op: 'add' | 'archive', extra: 
   const rec: ChangeRecord = {
     id: newChangeId(), agent: o.agent, kind: 'instructions', name: 'taught', op, content: rule,
     base: 'unknown', worker: 'local', createdAt: o.now, state: 'queued', trust: 'trusted',
-    file: f.rel, fileHash: sha256(f.text), ...(o.why ? { why: oneLine(o.why).slice(0, 500) } : {}), ...rest,
+    file: f.rel, fileHash: sha256(f.text), ...(o.why ? { why: oneLine(o.why).slice(0, 500) } : {}), ...(cleanTitle(o.title) ? { title: cleanTitle(o.title)! } : {}), ...rest,
     source: o.source ?? `agent:${o.agent}`, trigger: o.trigger ?? 'agent',
     taughtBefore, taughtAfter, ...(taughtSeam !== undefined ? { taughtSeam } : {}),
   }

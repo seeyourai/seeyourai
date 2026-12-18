@@ -25,6 +25,10 @@ import { recordJobUsage } from '../bot/board-usage.ts'
 import { onOutsideInput } from './trusted-computers.ts'
 import { asksForSecret, cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
+import { applyWaiting } from './auto-apply.ts'
+import { ownWorkAutoFor } from './learn-auto.ts'
+import { jobReadsOutside } from './trusted-computers.ts'
+import { botsDirOf } from '../bot/bot-roster.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange, teachExpired } from './brain-changes.ts'
 import { dropChange, quarantineChange } from './quarantine.ts'
 import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.ts'
@@ -550,20 +554,26 @@ export function createJobService(o: JobServiceOpts): JobService {
         const change = newChangeId()
         // The record first, then the mail that names it: a mail never points at nothing. A mail that fails takes the record back.
         // Its source and worker come from this job's record, never from what the job wrote.
-        const made = makeChange({ id: change, agent: job.agent, kind: call.kind, name: call.name, op: call.op, content: call.content, job, now: now() })
+        const made = makeChange({ id: change, agent: job.agent, kind: call.kind, name: call.name, op: call.op, content: call.content, ...(call.title ? { title: call.title } : {}), job, now: now() })
         if (made.trust === 'untrusted') {
           // Outside input: kept in the agent's quarantine folder, never queued for accept, never loaded.
           if (all.filter(r => r.state === 'quarantined').length >= CHANGE_LIMITS.quarantined) return refuse(`the agent already has ${CHANGE_LIMITS.quarantined} held changes from outside input: the owner must keep or drop some first`, 429)
           const q = await quarantineChange(made, { home: o.home })
           if (!q.ok) return refuse(q.error, q.status)
         } else await saveChange(o.home, made)
-        try { await o.mail.send({ agent: job.agent, jobId: job.id, ...proposalMail(job, { ...call, change }, made.trust === 'untrusted') }) }
+        // Apply, then review (lib/jobs/auto-apply.ts): a trusted proposal from the agent's own job is saved now, unless the owner reviews first.
+        const agentDir = made.trust === 'untrusted' ? null : await o.botDir(job.agent).catch(() => null)
+        // Only a job on this computer that could not have read outside text (no web, hosts, repo, browser or open network).
+        const auto = !!agentDir && job.worker === LOCAL_WORKER && !await jobReadsOutside(o.home, job) && await ownWorkAutoFor(o.home, job.agent)
+        try { await o.mail.send({ agent: job.agent, jobId: job.id, ...proposalMail(job, { ...call, change }, made.trust === 'untrusted', 'job', auto) }) }
         catch (e) {
           if (made.trust === 'untrusted') await dropChange({ ...made, state: 'quarantined' }, { home: o.home, now: now() }).catch(() => {})
           await deleteChange(o.home, job.agent, change); return refuse(`the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, 502) }
         job = { ...job, proposals: [...(job.proposals ?? []), { kind: call.kind, name: call.name, bytes: Buffer.byteLength(call.content), at: now(), change }] }
         const held = made.trust === 'untrusted'
-        job = await addEvent(job, { type: 'note', text: `Proposed ${call.op === 'add' ? '' : `${call.op} of `}${call.kind} '${call.name}' as change ${change}. ${held ? 'It came from outside input, so it is held in quarantine: nothing is loaded unless the owner keeps it.' : 'It waits for the agent to accept or decline; nothing is saved until it accepts.'}` })
+        // Already inside this service's serial lock (the tool call runs in serial()), and applyWaiting takes the agent's own lock too.
+        const saved = auto && agentDir ? (await applyWaiting({ home: o.home, botsDir: botsDirOf(o.home), agent: job.agent!, agentDir, now: now(), only: change, log })).length > 0 : false
+        job = await addEvent(job, { type: 'note', text: `Proposed ${call.op === 'add' ? '' : `${call.op} of `}${call.kind} '${call.name}' as change ${change}. ${held ? 'It came from outside input, so it is held in quarantine: nothing is loaded unless the owner keeps it.' : saved ? 'It was saved on its own; the owner can request changes in the feed.' : 'It waits for the agent to accept or decline; nothing is saved until it accepts.'}` })
         await save(job)
         await toCard(job)
         return { ok: true, change }

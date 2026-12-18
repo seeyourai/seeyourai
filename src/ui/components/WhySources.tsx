@@ -1,6 +1,6 @@
 // The sources under a /why answer, as chips (lib/bot/why-parse.ts reads the block, the server checks each one:
-// POST /api/bot-why-sources). A found note links to its folder in Memory & learning and has "Fix": Rewrite… and Flag, the
-// same actions as Day by day, when the note was learned. A source that is not found is muted ("not found"), so a made-up
+// POST /api/bot-why-sources). A found note links to its folder in Memory & learning and has "Fix": Request changes, the
+// same action as Day by day, when the note was learned. A source that is not found is muted ("not found"), so a made-up
 // one shows; a guess is a plain "own guess" chip.
 
 import { useState } from 'react'
@@ -12,7 +12,7 @@ import { usePoll } from '../hooks.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from './ui/button.tsx'
 import { Link } from './bot-parts.tsx'
-import { RewriteAsk } from './LearningReview.tsx'
+import { changeable, ReviewDecision } from './LearningReview.tsx'
 
 /** The block of an agent message, parsed once (null: none, or the message is not from an agent). */
 export const whyBlockOf = (text: string): WhyBlock | null => parseWhySources(text)
@@ -45,14 +45,11 @@ function Fix({ bot, path }: { bot: string; path: string }) {
     try { await run(); setNote(done); rows.reload() } catch (e) { setNote(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
   if (!rows.data) return <div className="text-xs text-muted-foreground">{rows.error ? 'Could not load what the agent learned.' : 'Loading…'}</div>
-  if (!row) return <div className="text-xs text-muted-foreground" data-testid="why-fix-none">This note was not learned in chat, so it has no Flag. Open it in Memory & learning to change it.</div>
+  if (!row) return <div className="text-xs text-muted-foreground" data-testid="why-fix-none">This note was not learned in chat, so it has no Request changes. Open it in Memory & learning to change it.</div>
   return (
     <div className="flex flex-col gap-1 rounded-md border border-border p-2" data-testid="why-fix">
       <div className="text-sm break-words">{row.text}</div>
-      <div className="flex items-start gap-3">
-        {row.generalizable && !row.generalizing && <RewriteAsk busy={busy} onSend={ask => void act(() => api.generalizeLearned(bot, row.id, ask), 'Sent to your Host. The before and after wait in Memory & learning.')} testid="why-rewrite" />}
-        {row.flaggable && <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void act(() => api.flagLearned(bot, row.id), 'Flagged: the agent no longer uses this note.')} data-testid="why-flag">Flag</Button>}
-      </div>
+      {changeable(row) && !row.generalizing && <ReviewDecision busy={busy} acceptable={false} compact onRequest={(n, kind) => void act(() => api.requestChanges(bot, row.id, n, kind), kind === 'rewrite' ? 'Sent. A new version replaces it, and the agent is told why.' : 'Taken back, and the agent is told why.')} />}
       {note && <div className="text-xs text-muted-foreground" role="status">{note}</div>}
     </div>
   )

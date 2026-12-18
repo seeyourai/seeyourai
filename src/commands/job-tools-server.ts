@@ -19,8 +19,8 @@ export const TOOLS = [
   },
   {
     name: 'propose',
-    description: 'Suggest a reusable skill or a memory note to the agent you work for. It joins the agent\'s queue of changes and is never saved for you: the agent accepts it, or declines it with a reason you are told. op is add (default), replace (a thing that already exists) or archive (a skill, no content). Never include secrets.',
-    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['skill', 'note'] }, name: { type: 'string', description: 'A slug: lowercase letters, digits and dashes, at most 64 (for example fix-login)' }, content: { type: 'string' }, op: { type: 'string', enum: ['add', 'replace', 'archive'] } }, required: ['kind', 'name'] },
+    description: 'Suggest a reusable skill or a memory note to the agent you work for. A new one may be saved at once for the owner to review; otherwise the agent accepts it, or declines it with a reason you are told. op is add (default), replace (a thing that already exists) or archive (a skill, no content). Never include secrets.',
+    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['skill', 'note'] }, name: { type: 'string', description: 'A slug: lowercase letters, digits and dashes, at most 64 (for example fix-login)' }, title: { type: 'string', description: 'Optional: one short line of what this is, for the owner\'s feed (for example "Supplier lead times")' }, content: { type: 'string' }, op: { type: 'string', enum: ['add', 'replace', 'archive'] } }, required: ['kind', 'name'] },
   },
   {
     name: 'note',

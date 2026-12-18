@@ -70,7 +70,12 @@ const KIND_WORD: Record<string, string> = { rule: 'a rule', note: 'a note', skil
 export interface RowWords {
   /** A short bold word before the text ("Finished", "Waiting on you"); empty for a plain learned line. */
   lead: string
+  /** The row's one line: for a learning row, its title ("New rule: ask before paid bookings"). */
   text: string
+  /** A learning row's full text, shown when the row is opened; empty when the line says it all. */
+  detail: string
+  /** The proposer gave the title: the first clause of what the change really says, shown with the title. */
+  says?: string
   /** Where it came from, or why: the muted line under it. */
   meta: string
   /** The small square before the row: its letter and tone. */
@@ -79,6 +84,15 @@ export interface RowWords {
 
 /** What one row says. Held text is never shown: it is outside input, and the digest card is where the owner reads it. */
 export function rowWords(r: HomeFeedRow): RowWords {
+  const w = rowWordsOf(r)
+  // A learning row with a title: the title is the line, its text the detail (unless they say the same).
+  if (!r.title || !LEARNING.has(r.change)) return { ...w, detail: '' }
+  return { ...w, text: r.title, detail: r.text && r.text !== r.title ? r.text : '', ...(r.says ? { says: r.says } : {}) }
+}
+
+const LEARNING = new Set<HomeFeedRow['change']>(['proposed', 'held', 'learned', 'auto', 'kept', 'undone', 'declined', 'asked'])
+
+function rowWordsOf(r: HomeFeedRow): Omit<RowWords, 'detail'> {
   const how = r.change === 'undone' ? 'undone' : r.change === 'kept' ? 'promoted' : 'accepted'
   const learnedChip = r.kind === 'rule' ? { mark: 'R', tone: 'rule' as const } : { mark: r.kind === 'skill' ? 'S' : 'N', tone: 'note' as const }
   switch (r.change) {
@@ -87,9 +101,10 @@ export function rowWords(r: HomeFeedRow): RowWords {
     case 'held': return { lead: 'Waiting for your yes', text: `${heldWho(r.outside, KIND_WORD[r.kind] ?? 'a note')}. Keep it or drop it?`, meta: 'Read it in What we learned today first', chip: { mark: '!', tone: 'warn' } }
     case 'proposed': return {
       lead: r.kind === 'skill' && r.from === 'dream-skill' ? 'New skill proposed' : 'Waiting on you',
-      text: r.text, meta: [r.from ? `From ${fromLabel({ trigger: r.from, source: r.source ?? '' })}` : '', r.why ? `Why: ${r.why}` : ''].filter(Boolean).join(' · '), chip: learnedChip,
+      text: r.text, meta: [r.from ? `From ${fromLabel({ trigger: r.from, source: r.source ?? '' })}` : '', r.why ? `Why: ${r.why}` : '', r.waits ? `Waiting: ${r.waits}` : ''].filter(Boolean).join(' · '), chip: learnedChip,
     }
-    case 'declined': return { lead: 'Declined', text: r.text, meta: '', chip: learnedChip }
+    case 'declined': return { lead: 'Declined', text: r.text, meta: r.why ? `You said: ${r.why}` : '', chip: learnedChip }
+    case 'asked': return { lead: 'Changes requested', text: r.text, meta: r.why ? `You said: ${r.why}` : '', chip: learnedChip }
     case 'added': case 'changed': case 'removed':
       return { lead: '', text: `${OP[r.change]} ${WHAT[r.kind] ?? ''}${r.name ?? ''}${r.text ? `: ${r.text}` : ''}`, meta: r.taken ? 'You undid this' : 'On its own, in its own brain', chip: { mark: '✎', tone: 'edit' } }
     case 'dream': return { lead: 'Nightly dream', text: r.text || 'It tidied its memory.', meta: '', chip: { mark: '☾', tone: 'dream' } }
@@ -97,7 +112,7 @@ export function rowWords(r: HomeFeedRow): RowWords {
     case 'dream-deferred': return { lead: 'Nightly dream', text: 'It was put off.', meta: '', chip: { mark: '☾', tone: 'dream' } }
     default: return {
       lead: '', text: r.text,
-      meta: r.taken ? 'You took this back' : [learnedFrom({ how, from: r.from ?? '', source: r.source }), r.why].filter(Boolean).join(' · '),
+      meta: r.taken ? 'You took this back' : [learnedFrom({ how, from: r.from ?? '', source: r.source, auto: r.change === 'auto', upgrade: !!r.upgrade }), r.why].filter(Boolean).join(' · '),
       chip: learnedChip,
     }
   }

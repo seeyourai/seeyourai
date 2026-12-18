@@ -10,6 +10,7 @@
 // Trust is unchanged: a rewrite of text that came from outside input is held (quarantined) with the same `outside` label, and
 // a rewrite is never accepted on its own. The route checks the owner's signed-in dashboard session; nothing here does.
 
+import { cleanTitle } from './learning-review.ts'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -161,7 +162,8 @@ export const threadMessage = (agent: string, card: string): string => `New: rewr
 export type Made = { ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }
 
 /** The rewrite as a proposal that replaces `orig`. Kind and trust come from the original, never from the text. */
-export async function makeProposal(o: { home: string; agent: string; orig: ChangeRecord; card: string; by: string; text: string; now: number; ask?: string; revising?: ChangeRecord }): Promise<Made> {
+export async function makeProposal(o: { home: string; agent: string; orig: ChangeRecord; card: string; by: string; text: string; title?: string; now: number; ask?: string; revising?: ChangeRecord }): Promise<Made> {
+  const title = cleanTitle(o.title)
   const text = o.text.replace(/\r\n/g, '\n').trim()
   if (!text) return { ok: false, error: 'the new text is empty', status: 400 }
   if (Buffer.byteLength(text) > CHANGE_LIMITS.contentBytes) return { ok: false, error: 'the new text is over 32 KB', status: 400 }
@@ -184,13 +186,15 @@ export async function makeProposal(o: { home: string; agent: string; orig: Chang
   if (prev) {
     // A revision replaces the waiting rewrite on its own card: same id, the original stays the Before, the old text moves to history.
     const pg = prev.generalizes!
-    const rec: ChangeRecord = { ...prev, content, source: `generalize:${o.card}`, generalizes: { of: pg.of, card: o.card, by: o.by, rev: (pg.rev ?? 1) + 1, asks: [...(pg.asks ?? []), ...(o.ask ? [o.ask] : [])], earlier: [...(pg.earlier ?? []), prev.content] } }
+    // A revision's title is its own: the last one is dropped unless a new one is given.
+    const { title: _lastTitle, ...prevRest } = prev
+    const rec: ChangeRecord = { ...prevRest, content, ...(title ? { title } : {}), source: `generalize:${o.card}`, generalizes: { of: pg.of, card: o.card, by: o.by, rev: (pg.rev ?? 1) + 1, asks: [...(pg.asks ?? []), ...(o.ask ? [o.ask] : [])], earlier: [...(pg.earlier ?? []), prev.content] } }
     await saveChange(o.home, rec)
     await clearPending(o.home, o.agent, o.orig.id)
     return { ok: true, rec }
   }
   const rec: ChangeRecord = {
-    id: newChangeId(), agent: o.agent, kind: o.orig.kind, name: o.orig.name, op: 'add', content,
+    id: newChangeId(), agent: o.agent, kind: o.orig.kind, name: o.orig.name, op: 'add', content, ...(title ? { title } : {}),
     base: 'unknown', source: `generalize:${o.card}`, worker: o.orig.worker, createdAt: o.now,
     state: outside ? 'quarantined' : 'queued', trust: outside ? 'untrusted' : 'trusted', ...(outside ? { outside } : {}),
     trigger: 'generalize', generalizes: { of: o.orig.id, card: o.card, by: o.by, rev: 1, ...(o.ask ? { asks: [o.ask] } : {}) },
@@ -205,16 +209,17 @@ export async function makeProposal(o: { home: string; agent: string; orig: Chang
 
 export type Swapped = { ok: true; rec: ChangeRecord; path: string } | { ok: false; error: string; status: number }
 
-const growth = (o: { home: string; agent: string; now: number }, rec: ChangeRecord, event: 'generalized' | 'generalize-declined', decision: string): Promise<void> =>
+const growth = (o: { home: string; agent: string; now: number; by?: 'owner' | 'auto' }, rec: ChangeRecord, event: 'generalized' | 'generalize-declined', decision: string): Promise<void> =>
   appendGrowth(o.home, {
     t: o.now, agent: o.agent, kind: rec.kind, file: rec.kind === 'instructions' ? (rec.file ?? 'CLAUDE.md') : `memory/${rec.name}.md`, change: rec.id, event,
-    before: '', after: '', source: rec.source, trigger: 'generalize', decision, by: 'owner',
+    before: '', after: '', source: rec.source, trigger: 'generalize', decision, by: o.by ?? 'owner', ...(o.by === 'auto' ? { auto: true as const } : {}),
   }).catch(() => {})
 
 /** Does an accepted original still stand (not taken back, not already replaced, not undone)? */
 const live = (orig: ChangeRecord | null): orig is ChangeRecord => !!orig && orig.state === 'accepted' && !orig.flagged && !orig.replacedBy && !orig.undoes
 
-export async function acceptGeneralized(rec: ChangeRecord, o: { home: string; agent: string; agentDir: string; now: number }): Promise<Swapped> {
+/** `by` 'auto': saved on its own (lib/jobs/auto-apply.ts), never in the owner's name: the rule's undo and add carry the rewrite's own source. */
+export async function acceptGeneralized(rec: ChangeRecord, o: { home: string; agent: string; agentDir: string; now: number; by?: 'owner' | 'auto' }): Promise<Swapped> {
   const g = rec.generalizes
   if (!g) return { ok: false, error: `${rec.id} is not a rewrite`, status: 400 }
   if (rec.state !== 'queued' && rec.state !== 'quarantined') return { ok: false, error: `${rec.id} is already ${rec.state}`, status: 409 }
@@ -227,7 +232,7 @@ export async function acceptGeneralized(rec: ChangeRecord, o: { home: string; ag
   }
 }
 
-async function swapNote(rec: ChangeRecord, orig: ChangeRecord | null, o: { home: string; agent: string; agentDir: string; now: number }): Promise<Swapped> {
+async function swapNote(rec: ChangeRecord, orig: ChangeRecord | null, o: { home: string; agent: string; agentDir: string; now: number; by?: 'owner' | 'auto' }): Promise<Swapped> {
   const root = await realpath(o.agentDir).catch(() => null)
   if (!root) return { ok: false, error: 'the agent has no folder here', status: 404 }
   const parent = await realDirs(root, ['memory'], true)
@@ -238,7 +243,7 @@ async function swapNote(rec: ChangeRecord, orig: ChangeRecord | null, o: { home:
   if (replacing && (!st || !st.isFile())) return { ok: false, error: `memory/${rec.name}.md is not there any more: nothing to replace`, status: 409 }
   if (!replacing && st) return { ok: false, error: `a note named ${rec.name} is there now: decline this and ask again`, status: 409 }
   // Text from outside input was read in full by the owner on this card; accepting it is the owner keeping it, stamped like a promote.
-  const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: o.now, path: abs, ...(rec.outside ? { promotedBy: 'owner' } : {}) }
+  const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: o.now, path: abs, ...(rec.outside && o.by !== 'auto' ? { promotedBy: 'owner' } : {}) }
   if (replacing) await writeFileAtomic(abs, fileText(done), { mode: 0o644 })
   else await writeFile(abs, fileText(done), { flag: 'wx', mode: 0o644 })
   await saveChange(o.home, done)
@@ -247,21 +252,21 @@ async function swapNote(rec: ChangeRecord, orig: ChangeRecord | null, o: { home:
   return { ok: true, rec: done, path: abs }
 }
 
-async function swapRule(rec: ChangeRecord, orig: ChangeRecord | null, o: { home: string; agent: string; agentDir: string; now: number }): Promise<Swapped> {
+async function swapRule(rec: ChangeRecord, orig: ChangeRecord | null, o: { home: string; agent: string; agentDir: string; now: number; by?: 'owner' | 'auto' }): Promise<Swapped> {
   const base = { home: o.home, agent: o.agent, agentDir: o.agentDir, now: o.now }
   const take = async (r: ChangeRecord): Promise<{ ok: true } | { ok: false; error: string; status: number }> => {
     const f = await rootInstructions(o.agentDir)
-    const a = await acceptTaught(r, { home: o.home, agentDir: o.agentDir, now: o.now, by: 'owner', contentHash: sha256(r.content), fileHash: sha256(f.text) })
+    const a = await acceptTaught(r, { home: o.home, agentDir: o.agentDir, now: o.now, by: o.by ?? 'owner', ...(o.by === 'auto' ? { auto: true } : {}), contentHash: sha256(r.content), fileHash: sha256(f.text) })
     return a.ok ? { ok: true } : { ok: false, error: a.error, status: a.status }
   }
   let undone = false
   if (live(orig)) {
-    const undo = await proposeUndo({ ...base, id: orig.id, source: 'owner' })
+    const undo = await proposeUndo({ ...base, id: orig.id, source: o.by === 'auto' ? rec.source : 'owner' })
     const r = await take(undo)
     if (!r.ok) { await deleteChange(o.home, o.agent, undo.id).catch(() => {}); return r }
     undone = true
   }
-  const added = await proposeRule({ ...base, rule: rec.content, trigger: 'generalize', source: 'owner' }).catch(async (e: unknown) => { await putBack(orig, undone, base); throw e })
+  const added = await proposeRule({ ...base, rule: rec.content, trigger: 'generalize', source: o.by === 'auto' ? rec.source : 'owner', ...(rec.title ? { title: rec.title } : {}) }).catch(async (e: unknown) => { await putBack(orig, undone, base); throw e })
   const r = await take(added)
   if (!r.ok) {
     await deleteChange(o.home, o.agent, added.id).catch(() => {})

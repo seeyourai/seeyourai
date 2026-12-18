@@ -7,11 +7,11 @@ export type HomeFeedKind = 'rule' | 'note' | 'skill' | 'soul' | 'instructions' |
 
 /**
  * What happened. Learning: proposed, held (outside text, never shown here), learned, auto (saved on its own from the owner's
- * words), kept (held text the owner kept), undone, declined. The agent's own edits: added, changed, removed. The dream: dream,
+ * words), kept (held text the owner kept), undone, declined, asked (the owner's Request changes, its note in `why`). The agent's own edits: added, changed, removed. The dream: dream,
  * dream-failed, dream-deferred. The board: started, finished.
  */
 export type HomeFeedChange =
-  | 'proposed' | 'held' | 'learned' | 'auto' | 'kept' | 'undone' | 'declined'
+  | 'proposed' | 'held' | 'learned' | 'auto' | 'kept' | 'undone' | 'declined' | 'asked'
   | 'added' | 'changed' | 'removed'
   | 'dream' | 'dream-failed' | 'dream-deferred'
   | 'started' | 'finished'
@@ -23,6 +23,10 @@ export interface HomeFeedRow {
   at: number
   kind: HomeFeedKind
   change: HomeFeedChange
+  /** One line of what changed, for a learning row ("New rule: ask before paid bookings"); the text is then its detail. */
+  title?: string
+  /** When the title is the proposer's own: the first clause of what the change really says, shown with the title. */
+  says?: string
   /** The one line (empty for a held change: its text is outside input). */
   text: string
   /** A learned line's trigger and source, for the page to word "From …" as the Memory tab does. */
@@ -35,6 +39,12 @@ export interface HomeFeedRow {
   name?: string
   /** A held row's label (`agent` for the agent's own job, `mail`, …); never its text. */
   outside?: string
+  /** Why the agent's own work waits for the owner (the day's share of saving on its own is used up). */
+  waits?: string
+  /** Saved by the upgrade to apply, then review, not when it was proposed. */
+  upgrade?: true
+  /** A saved line the owner may Request changes on: its change id. */
+  changeId?: string
   /** The owner took it back (Flag), or undid it. */
   taken?: boolean
 }

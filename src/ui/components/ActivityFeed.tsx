@@ -5,6 +5,7 @@
 // filter keeps, is decided in ../activity-rows.ts.
 
 import { useMemo, useState, type CSSProperties } from 'react'
+import { ChevronRightIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import {
@@ -183,6 +184,8 @@ export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null
           const r = activityRow(e, i, { now, scopedTo })
           const who = <BotName bot={r.bot} host={hostOf(r.bot)} picture />
           const isOpen = open.has(r.key)
+          // Something learned: the line is its title, and opening it shows the full text.
+          const learnDetail = e.kind === 'learning' && e.detail ? e.detail : ''
           return (
             <Item key={r.key} role="listitem" size="xs" data-kind={e.kind}
               className={cn(
@@ -205,12 +208,16 @@ export function ActivityRows({ events, now, scopedTo = null, hostOf = () => null
                 isOpen && 'block whitespace-pre-wrap [overflow-wrap:anywhere] max-desk:line-clamp-none',
               )}
                 onClick={() => toggle(r.key)}
-                {...(e.lines ? { role: 'button', 'aria-expanded': isOpen } : {})}>
+                {...(e.lines || learnDetail ? { role: 'button', 'aria-expanded': isOpen } : {})}>
                 {r.subject && <b>{r.subject} · </b>}{r.text}
                 {e.lines && <span className="whitespace-nowrap text-xs text-faint"> · {isOpen ? 'hide' : e.lines.length === 1 ? '1 line' : `${e.lines.length} lines`}</span>}
+                {learnDetail && <ChevronRightIcon aria-hidden className={cn('ml-1 inline size-3.5 align-[-2px] text-faint transition-transform', isOpen && 'rotate-90')} />}
                 {r.open && r.href && <> <Link className="whitespace-nowrap text-info" to={r.href}>{r.open}</Link></>}
               </div>
               <span className="whitespace-nowrap text-xs text-faint max-desk:hidden" title={r.full}>{r.ago}</span>
+              {learnDetail && isOpen && (
+                <div className="col-span-full mt-1.5 mb-0.5 basis-full rounded-lg bg-raised px-2.5 py-2 text-sm break-words whitespace-pre-wrap text-dim" data-testid="act-detail">{learnDetail}</div>
+              )}
               {e.lines && isOpen && (
                 <div className="col-span-full mt-1.5 mb-0.5 basis-full rounded-lg bg-raised px-2.5 py-2 font-mono text-xs leading-normal break-words whitespace-pre-wrap text-dim" data-testid="act-lines">
                   {e.lines.map((l, j) => (

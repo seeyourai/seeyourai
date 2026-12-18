@@ -1,8 +1,9 @@
 // Home's feed: one stream of what every agent learned and which cards it started and finished, day by day, read from
 // GET /api/brain-changes/feed. At the top, "What we learned today": each agent's own short message (or what it saved),
-// three counts, and every change still waiting on the owner with its Accept / Decline (the Memory tab's own rows and
+// three counts, and every change still waiting on the owner with its Accept / Request changes (the Memory tab's own rows and
 // owner-only routes). Then a filter (one agent, learned or tasks) and the days: Today and Yesterday open, older ones one
-// folded line. A row opens the agent's Memory & learning, or the card. What words a row has is ../home-feed.ts.
+// folded line. A row opens the agent's Memory & learning, or the card; a saved line also has Request changes (revise or take it
+// back; the agent is told). What words a row has is ../home-feed.ts.
 // Agents' text is drawn as React text nodes, never as markup; a digest's **bold** pairs are the only exception (boldParts).
 
 import { useState, type ReactNode } from 'react'
@@ -18,7 +19,8 @@ import { ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { BotName } from './bot-badges.tsx'
 import { BotPicture } from './BotPicture.tsx'
-import { boldParts, reviewHandlers, ReviewRowView } from './LearningReview.tsx'
+import { boldParts, FoldedReviewRow, ReviewDecision, reviewHandlers, type ChangeKind } from './LearningReview.tsx'
+import { api } from '../api.ts'
 import { Button } from './ui/button.tsx'
 import { cn } from '@/lib/utils'
 import { useBotLabel } from '../useBotLabel.ts'
@@ -39,30 +41,50 @@ function AgentWord({ agent }: { agent: string }) { return <>{useBotLabel(agent, 
 const Bold = ({ text }: { text: string }) => <>{boldParts(text).map((p, i) => p.bold ? <strong key={i} className="font-semibold text-foreground">{p.text}</strong> : <span key={i}>{p.text}</span>)}</>
 
 /** One row of the stream: the whole row opens what it is about. */
-export function FeedRowView({ r }: { r: HomeFeedRow }) {
+export function FeedRowView({ r, busy, onRequestChanges, defaultOpen = false }: { r: HomeFeedRow; busy?: boolean; onRequestChanges?: (r: HomeFeedRow, note: string, kind: ChangeKind) => void; defaultOpen?: boolean }) {
   const w = rowWords(r)
+  const [open, setOpen] = useState(defaultOpen)
+  // A learning row with more to it: the title is the line, the chevron opens the full text. Anything else leads to its page.
+  const opens = !!w.detail
+  const inner = (
+    <>
+      <span className={cn('mt-px grid size-[22px] shrink-0 place-items-center rounded-md text-xs font-bold', TONE[w.chip.tone])} aria-hidden>{w.chip.mark}</span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className={cn('min-w-0 text-sm break-words', r.taken && 'text-faint line-through')} data-testid="feed-text">
+          {w.lead && <b className={cn('font-semibold', LEAD[w.chip.tone])}>{w.lead} </b>}{w.text}
+        </span>
+        {w.says && <span className="min-w-0 text-xs break-words text-dim" data-testid="feed-says">It says: {w.says}</span>}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-faint">
+          <span className="text-dim [&_.botname]:inline-flex [&_.botname]:items-center [&_.botname]:gap-1"><BotName bot={r.agent} picture /></span>
+          {r.card && <span className="rounded border border-line px-1 font-mono text-xs text-dim">{r.card}</span>}
+          <span className="tabular-nums">{timeOf(r.at)}</span>
+        </span>
+        {w.meta && <span className="min-w-0 text-xs break-words text-faint" data-testid="feed-meta">{w.meta}</span>}
+      </span>
+      <ChevronRightIcon aria-hidden className={cn('mt-0.5 size-4 shrink-0 self-center text-faint transition-transform', opens && open && 'rotate-90')} />
+    </>
+  )
+  const rowClass = 'flex w-full min-w-0 items-start gap-2.5 border-0 bg-transparent px-3 py-2.5 text-left text-inherit outline-none hover:bg-raised focus-visible:ring-2 focus-visible:ring-ring max-desk:min-h-11'
   return (
     <li className="border-t border-line-soft first:border-t-0" data-testid="feed-row" data-change={r.change}>
-      <Link to={rowHref(r)} className="flex min-w-0 items-start gap-2.5 px-3 py-2.5 text-inherit hover:bg-raised max-desk:min-h-11">
-        <span className={cn('mt-px grid size-[22px] shrink-0 place-items-center rounded-md text-xs font-bold', TONE[w.chip.tone])} aria-hidden>{w.chip.mark}</span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className={cn('min-w-0 text-sm break-words', r.taken && 'text-faint line-through')} data-testid="feed-text">
-            {w.lead && <b className={cn('font-semibold', LEAD[w.chip.tone])}>{w.lead} </b>}{w.text}
-          </span>
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-faint">
-            <span className="text-dim [&_.botname]:inline-flex [&_.botname]:items-center [&_.botname]:gap-1"><BotName bot={r.agent} picture /></span>
-            {r.card && <span className="rounded border border-line px-1 font-mono text-xs text-dim">{r.card}</span>}
-            <span className="tabular-nums">{timeOf(r.at)}</span>
-          </span>
-          {w.meta && <span className="min-w-0 text-xs break-words text-faint" data-testid="feed-meta">{w.meta}</span>}
-        </span>
-        <ChevronRightIcon aria-hidden className="mt-0.5 size-4 shrink-0 self-center text-faint" />
-      </Link>
+      {opens ? (
+        <button type="button" className={rowClass} aria-expanded={open} onClick={() => setOpen(v => !v)} data-testid="feed-open">{inner}</button>
+      ) : (
+        <Link to={rowHref(r)} className={rowClass}>{inner}</Link>
+      )}
+      {opens && open && (
+        <div className="-mt-1 flex flex-col gap-1.5 pr-3 pb-2.5 pl-[42px]" data-testid="feed-detail">
+          <p className={cn('m-0 rounded-lg border border-line-soft bg-muted/40 px-2.5 py-2 text-sm break-words whitespace-pre-wrap', r.taken && 'text-faint line-through')}>{w.detail}</p>
+          <Link to={rowHref(r)} className="self-start text-xs text-dim underline-offset-2 hover:underline">Open in Memory & learning</Link>
+        </div>
+      )}
+      {r.changeId && onRequestChanges && <div className="-mt-1.5 pr-3 pb-2.5 pl-[42px]" data-testid="feed-request"><ReviewDecision busy={busy} acceptable={false} compact removal={r.change === 'undone'} onRequest={(note, kind) => onRequestChanges(r, note, kind)} /></div>}
     </li>
   )
 }
+type OnRowRequest = (r: HomeFeedRow, note: string, kind: ChangeKind) => void
 
-function FeedDaySection({ d, today, agents, open: startOpen, filtered }: { d: FeedDay; today: string; agents: readonly string[]; open: boolean; filtered: boolean }) {
+function FeedDaySection({ d, today, agents, open: startOpen, filtered, busy, onRequestChanges }: { d: FeedDay; today: string; agents: readonly string[]; open: boolean; filtered: boolean; busy?: string | null; onRequestChanges?: OnRowRequest }) {
   const [open, setOpen] = useState(startOpen)
   const [all, setAll] = useState(false)
   const quiet = filtered ? [] : quietAgents(d.rows, agents)
@@ -82,7 +104,7 @@ function FeedDaySection({ d, today, agents, open: startOpen, filtered }: { d: Fe
       )}
       {d.rows.length > 0 && (open ? (
         <ul className="m-0 list-none overflow-hidden rounded-xl border border-line bg-card p-0" data-testid="feed-rows">
-          {shown.map(r => <FeedRowView key={r.key} r={r} />)}
+          {shown.map(r => <FeedRowView key={r.key} r={r} busy={busy === r.key} onRequestChanges={onRequestChanges} />)}
           {!all && d.rows.length > shown.length && (
             <li className="border-t border-line-soft">
               <Button variant="ghost" className="h-11 w-full rounded-none text-sm text-dim" onClick={() => setAll(true)} data-testid="feed-more">Show {d.rows.length - shown.length} more from {label === 'Today' || label === 'Yesterday' ? label.toLowerCase() : label}</Button>
@@ -185,7 +207,7 @@ export function HeldGroup({ agent, rows, defaultOpen = false, children }: { agen
   )
 }
 
-/** The feed itself, from what was read. `act` runs an Accept / Decline and reloads. */
+/** The feed itself, from what was read. `act` runs an Accept / Request changes and reloads. */
 export function HomeFeedView({ feed, now, busy = null, full = {}, act, onFull, defaultOpen = false }: {
   feed: Feed; now: number; busy?: string | null; full?: Record<string, string>
   act?: (key: string, run: () => Promise<unknown>) => Promise<void>
@@ -202,7 +224,7 @@ export function HomeFeedView({ feed, now, busy = null, full = {}, act, onFull, d
   const owners = feed.waiting.filter(w => w.state !== 'quarantined' && needsOwner(w))
   const sorting = feed.waiting.filter(w => !needsOwner(w))
   const row = (w: ReviewRow & { agent: string }) => (
-    <ReviewRowView key={keyOf(w)} row={w} now={now} canRead={feed.canReadHeld} busy={busy === keyOf(w)} full={full[keyOf(w)]}
+    <FoldedReviewRow key={keyOf(w)} row={w} now={now} canRead={feed.canReadHeld} busy={busy === keyOf(w)} full={full[keyOf(w)]}
       agent={<span className="inline-flex items-center gap-1 font-medium text-dim [&_.botname]:inline-flex [&_.botname]:items-center [&_.botname]:gap-1"><BotName bot={w.agent} picture /></span>}
       {...(act ? reviewHandlers(w.agent, w, (_id, run) => act(keyOf(w), run), (_id, content) => onFull?.(keyOf(w), content)) : {})} />
   )
@@ -225,12 +247,13 @@ export function HomeFeedView({ feed, now, busy = null, full = {}, act, onFull, d
           {filter.agent || filter.kind !== 'all' ? 'Nothing for this filter in the last week.' : 'Nothing yet. What your agents learn and the cards they start and finish show up here.'}
         </p>
       )}
-      {days.map((d, i) => <FeedDaySection key={d.day} d={d} today={today} agents={feed.agents} open={i < OPEN_DAYS} filtered={!!filter.agent || filter.kind !== 'all'} />)}
+      {days.map((d, i) => <FeedDaySection key={d.day} d={d} today={today} agents={feed.agents} open={i < OPEN_DAYS} filtered={!!filter.agent || filter.kind !== 'all'} busy={busy}
+        {...(act ? { onRequestChanges: (r: HomeFeedRow, note: string, kind: ChangeKind) => void act(r.key, () => api.requestChanges(r.agent, r.changeId!, note, kind)) } : {})} />)}
     </div>
   )
 }
 
-/** Home's Feed tab, drawn from the read Home makes (HomeView polls it every 20 seconds: it also decides which tab opens). Keeps the Accept / Decline state. */
+/** Home's Feed tab, drawn from the read Home makes (HomeView polls it every 20 seconds: it also decides which tab opens). Keeps the Accept / Request changes state. */
 export function HomeFeed({ data }: { data: Async<Feed> }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)

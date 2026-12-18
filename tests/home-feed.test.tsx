@@ -22,7 +22,7 @@ import { dreamMisses, feedDays as libDays, feedRows, taskChange, type DreamRun }
 import type { HomeFeed, HomeFeedRow } from '../src/lib/jobs/home-feed-types.ts'
 import { learningEvents, ownEditText } from '../src/commands/activity-learning.ts'
 import { dayCounts, dayGist, dayLabel, digestLines, feedDays, filterFeed, missLine, quietAgents, rowHref, heldGroups, heldGroupWords, needsOwner, rowWords, todayStats } from '../src/ui/home-feed.ts'
-import { HomeFeedView } from '../src/ui/components/HomeFeed.tsx'
+import { FeedRowView, HomeFeedView } from '../src/ui/components/HomeFeed.tsx'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -190,7 +190,7 @@ describe('Activity learning rows', () => {
     await writeFile(join(dirs.helperbot!, 'SOUL.md'), 'Keep replies short.\n')
     scanOwnEdits({ home, agent: 'helperbot', agentDir: dirs.helperbot!, now: NOW - H })
     const ev = await learningEvents(home, 'helperbot')
-    expect(ev.some(e => e.change === 'proposed' && e.text.startsWith('New skill proposed: drawing-logos'))).toBe(true)
+    expect(ev.some(e => e.change === 'proposed' && e.text === 'Waiting on you · New skill: drawing logos')).toBe(true)
     expect(ev.find(e => e.change === 'edited')!.text).toBe('Added SOUL.md on its own: Keep replies short.')
     expect(ownEditText({ kind: 'schedule', op: 'changed', name: 'schedules/daily.md', summary: 'At 9', undone: true })).toBe('Changed the schedule daily on its own: At 9 (you undid it)')
   })
@@ -228,6 +228,17 @@ describe('the page', () => {
     expect(dayGist(days[0]!.rows)).toContain('Finished Order flour')
   })
 
+  test('a saved line in the stream has Request changes (and nothing to accept); a card, a taken-back line or no handler has none', () => {
+    const on = (r: HomeFeedRow) => renderToStaticMarkup(createElement(FeedRowView, { r, onRequestChanges: () => {} }))
+    const saved = on(row({ change: 'auto', changeId: 'c-00000001', text: 'Check the oven calendar.', from: 'agent' }))
+    expect(saved).toContain('data-testid="review-request"')
+    expect(saved).not.toContain('review-accept')
+    expect(saved).toContain('My idea, saved on its own')
+    expect(on(row({ kind: 'task', change: 'finished', card: 'HELP-4' }))).not.toContain('review-request')
+    expect(on(row({ change: 'learned', taken: true }))).not.toContain('review-request')
+    expect(renderToStaticMarkup(createElement(FeedRowView, { r: row({ change: 'auto', changeId: 'c-00000001' }) }))).not.toContain('review-request')
+  })
+
   test('what a row says and where it leads', () => {
     expect(rowWords(rows[0]!)).toMatchObject({ lead: 'Finished', text: 'Order flour', chip: { tone: 'done' } })
     expect(rowWords(rows[1]!)).toMatchObject({ lead: '', meta: 'You taught me with /learn', chip: { mark: 'R' } })
@@ -238,6 +249,10 @@ describe('the page', () => {
     expect(rowWords(row({ change: 'held', text: '', outside: 'mail' })).text).toBe('A job that read a mail first wrote a note. Keep it or drop it?')
     expect(rowWords(row({ change: 'proposed', kind: 'skill', from: 'dream-skill', source: 'dream:work' })).lead).toBe('New skill proposed')
     expect(rowWords(row({ change: 'dream-failed', kind: 'dream', text: '' })).text).toBe('It did not finish.')
+    // The owner's Request changes: its own row while a new version is written, or the note on the declined row.
+    expect(rowWords(row({ change: 'asked', text: 'Use tabs.', why: 'Make it simpler and more general.' }))).toMatchObject({ lead: 'Changes requested', text: 'Use tabs.', meta: 'You said: Make it simpler and more general.' })
+    expect(rowWords(row({ change: 'declined', text: 'Use tabs.', why: "We don't need this." })).meta).toBe("You said: We don't need this.")
+    expect(rowWords(row({ change: 'declined', text: 'Use tabs.' })).meta).toBe('')
     expect(rowHref(rows[0]!)).toBe('/bot/helperbot/task/HELP-4')
     expect(rowHref(rows[1]!)).toBe('/bot/helperbot/memory')
   })
@@ -261,7 +276,8 @@ describe('the page', () => {
     expect(h).toContain('What we learned today')
     expect(h).toContain('Ask before booking.')
     expect(h).toContain('data-testid="review-accept"')
-    expect(h).toContain('data-testid="review-decline"')
+    expect(h).toContain('data-testid="review-request"')
+    expect(h).not.toContain('review-decline')
     expect(h).toContain('All agents')
     expect((h.match(/data-testid="feed-day"/g) ?? []).length).toBe(3)
     expect((h.match(/data-testid="feed-row"/g) ?? []).length).toBe(5)

@@ -225,12 +225,12 @@ export const scenes: Scene[] = [
   }),
   // What agents learned, among the cards: Activity's Tasks view with invented lines, card changes and learning lines in one
   // time order. Fed by an answer to the feed, so it does not depend on the example machine's own memory.
-  ...(['phone', 'desktop'] as const).map(kind => shot(`tasks-learning-${kind}`, `Activity's Tasks view with what agents learned among the card changes: green "Learned:" and "Finished:" lines, a rule proposed for review, one taken back, a held change with no text, and the nightly dream, each with its Why (${kind})`, 'board', {
+  ...(['phone', 'desktop'] as const).map(kind => shot(`tasks-learning-${kind}`, `Activity's Tasks view with what agents learned among the card changes: green "Learned:" and "Finished:" lines, a rule the agent saved on its own with its Why, one taken back, a held change with no text, and the nightly dream, each with its Why (${kind})`, 'board', {
     path: '/activity', size: kind === 'phone' ? [390, 844] : [1280, 800], motion: 'reduce',
     answer: { '**/api/board/feed*': { events: [
       { ts: '2026-12-02T14:40:00Z', bot: 'helperbot', id: 'learning-learned-1', title: 'Quote wedding cakes with a 20% deposit.', kind: 'learning', change: 'learned', from: 'owner:/learn', to: 'accepted', text: 'owner', by: 'unknown' },
       { ts: '2026-12-02T14:10:00Z', bot: 'helperbot', id: 'task-7', title: 'Order flour for the week', kind: 'status', from: 'In Progress', to: 'Done', why: 'The supplier confirmed Thursday delivery.', by: 'bot' },
-      { ts: '2026-12-02T13:30:00Z', bot: 'researchbot', id: 'learning-proposed-1', title: 'Check the oven calendar before confirming a custom cake.', kind: 'learning', change: 'proposed', why: 'Two cakes landed in the same oven slot this week.', by: 'unknown' },
+      { ts: '2026-12-02T13:30:00Z', bot: 'researchbot', id: 'learning-auto-2', title: 'Check the oven calendar before confirming a custom cake.', kind: 'learning', change: 'auto', from: 'agent', to: 'accepted', text: 'agent:researchbot', why: 'Two cakes landed in the same oven slot this week.', by: 'unknown' },
       { ts: '2026-12-02T12:45:00Z', bot: 'researchbot', id: 'learning-held-1', title: '', kind: 'learning', change: 'held', by: 'unknown' },
       { ts: '2026-12-02T12:00:00Z', bot: 'helperbot', id: 'learning-auto-1', title: 'Saturday hours are now 7am-2pm.', kind: 'learning', change: 'auto', from: 'dream-owner', to: 'accepted', text: 'web:main#m-1 2026-12-02', by: 'unknown' },
       { ts: '2026-12-02T11:20:00Z', bot: 'helperbot', id: 'task-9', title: 'Print the holiday menu', kind: 'status', from: 'To Do', to: 'In Progress', by: 'bot' },

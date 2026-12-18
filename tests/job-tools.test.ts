@@ -63,7 +63,7 @@ async function setup() {
   await mkdir(join(botDir, 'memory'), { recursive: true })
   await writeFile(join(botDir, 'CLAUDE.md'), '# helperbot\n')
   await writeFile(join(botDir, 'memory', 'MEMORY.md'), '- a note\n')
-  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\n`)
+  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\nBOT_LEARN_AUTO=off\nLEARN_OWN_WORK_AUTO=off\n`)
   await changeBoard(botDir, { action: 'add', title: 'Fix the login page', description: 'It fails on a phone.' }, new Date())
   const cardId = (await loadBoard(botDir, 'helperbot')).tasks[0]!.id
   let now = 1_800_000_000_000

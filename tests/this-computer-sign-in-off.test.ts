@@ -39,7 +39,7 @@ async function setup(signIn: 'off' | 'on', o: { risks?: string[] } = {}) {
   await mkdir(join(botDir, 'memory'), { recursive: true })
   await mkdir(join(home, 'bots'), { recursive: true })
   await writeFile(join(botDir, 'CLAUDE.md'), '# helperbot\n')
-  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\n`)
+  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\nBOT_LEARN_AUTO=off\nLEARN_OWN_WORK_AUTO=off\n`)
   await git(botDir, 'init', '-q')
   await git(botDir, 'add', '-A')
   await git(botDir, 'commit', '-q', '-m', 'start')

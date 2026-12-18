@@ -1,4 +1,5 @@
-// The Taught card: an expired proposal has no Accept, and Undo is hidden once an undo of that rule was accepted.
+// The Taught card: Accept and Request changes (no Decline); an expired proposal has no Accept, and Undo is hidden once an
+// undo of that rule was accepted.
 // Rendered to static markup (the same way as the other dashboard component tests). Not a browser.
 
 import { describe, expect, test } from 'bun:test'
@@ -18,10 +19,12 @@ describe('TaughtCard', () => {
     const expired = html(queued(true))
     expect(expired).toContain('data-testid="taught-expired"')
     expect(expired).toContain('Expired')
-    expect(expired).not.toContain('data-testid="taught-accept"')
-    expect(expired).toContain('data-testid="taught-no"')
+    expect(expired).not.toContain('data-testid="review-accept"')
+    expect(expired).toContain('data-testid="review-request"')
     const live = html(queued(false))
-    expect(live).toContain('data-testid="taught-accept"')
+    expect(live).toContain('data-testid="review-accept"')
+    expect(live).toContain('>Request changes<')
+    expect(live).not.toMatch(/>(Decline|No)</)
     expect(live).not.toContain('data-testid="taught-expired"')
   })
 

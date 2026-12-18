@@ -1,6 +1,7 @@
 // FLAG: the owner takes back a line the agent learned (lib/jobs/learn-auto.ts saves lines from the owner's own words on their
 // own). A rule is undone through the usual undo proposal, accepted at once. A memory note's file is moved, not deleted, to
-// `memory/.flagged/<name>-<id>.md`, and only while it still holds exactly what was written. The record stays accepted, with `flagged` set.
+// `memory/.flagged/<name>-<id>.md`, and only while it still holds exactly what was written. A skill's folder is moved, not deleted, to
+// `.agents/skills-archived/<name>-<id>`, only while its SKILL.md is exactly what was written. The record stays accepted, with `flagged` set.
 // The route checks it is the owner's signed-in session from this dashboard; nothing here does.
 
 import { link, readFile, realpath, rename, unlink } from 'node:fs/promises'
@@ -18,7 +19,6 @@ export async function flagChange(o: { home: string; agent: string; agentDir: str
   if (prev.flagged) return { ok: false, error: `${o.id} is already flagged`, status: 409 }
   if (prev.state !== 'accepted') return { ok: false, error: `${o.id} is ${prev.state}: only an accepted line can be flagged`, status: 409 }
   if (prev.undoes) return { ok: false, error: `${o.id} is an undo: nothing to flag`, status: 409 }
-  if (prev.kind === 'skill') return { ok: false, error: 'only rules and memory notes can be flagged', status: 409 }
   const reason = o.reason ? oneLine(o.reason).slice(0, 500) : ''
   const flagged = { at: o.now, ...(reason ? { reason } : {}) }
   try {
@@ -27,6 +27,20 @@ export async function flagChange(o: { home: string; agent: string; agentDir: str
       const f = await rootInstructions(o.agentDir)
       const r = await acceptTaught(undo, { home: o.home, agentDir: o.agentDir, now: o.now, by: 'owner', contentHash: sha256(undo.content), fileHash: sha256(f.text) })
       if (!r.ok) return { ok: false, error: r.error, status: r.status }
+    } else if (prev.kind === 'skill') {
+      if (prev.op !== 'add') return { ok: false, error: `${prev.name} was a ${prev.op} of a skill: change it by hand`, status: 409 }
+      const root = await realpath(o.agentDir).catch(() => null)
+      if (!root) return { ok: false, error: 'the agent has no folder here', status: 404 }
+      const skills = await realDirs(root, ['.agents', 'skills'], false)
+      const dir = skills ? join(skills, prev.name) : null
+      const st = dir ? await lst(dir) : null
+      if (!dir || !st) return { ok: false, error: `the skill ${prev.name} is not there any more: nothing to take back`, status: 409 }
+      if (st.isSymbolicLink() || !st.isDirectory()) return { ok: false, error: `the skill ${prev.name} is a link or not a folder: change it by hand`, status: 409 }
+      if ((await readFile(join(dir, 'SKILL.md'), 'utf8').catch(() => null)) !== fileText(prev)) return { ok: false, error: `the skill ${prev.name} changed since: change it by hand`, status: 409 }
+      const archived = await realDirs(root, ['.agents', 'skills-archived'], true)
+      const to = join(archived!, `${prev.name}-${prev.id}`)
+      if (await lst(to)) return { ok: false, error: `${prev.name} is already archived under that name`, status: 409 }
+      await rename(dir, to)
     } else {
       if (prev.op !== 'add') return { ok: false, error: `${prev.name} replaced a note: edit it by hand`, status: 409 }
       const t = targetOf(prev)
@@ -94,7 +108,18 @@ export async function restoreChange(o: { home: string; agent: string; agentDir: 
         throw e
       }
       await unlink(src)
-    } else return { ok: false, error: 'only rules and memory notes can be restored', status: 409 }
+    } else if (prev.kind === 'skill') {
+      const root = await realpath(o.agentDir).catch(() => null)
+      if (!root) return { ok: false, error: 'the agent has no folder here', status: 404 }
+      const archived = await realDirs(root, ['.agents', 'skills-archived'], false)
+      const src = archived ? join(archived, `${prev.name}-${prev.id}`) : null
+      const st = src ? await lst(src) : null
+      if (!src || !st || st.isSymbolicLink() || !st.isDirectory()) return { ok: false, error: 'the archived skill is not in .agents/skills-archived any more: nothing to put back', status: 409 }
+      const skills = await realDirs(root, ['.agents', 'skills'], true)
+      const dest = join(skills!, prev.name)
+      if (await lst(dest)) return { ok: false, error: 'a skill with that name is there now', status: 409 }
+      await rename(src, dest)
+    } else return { ok: false, error: 'only rules, memory notes and skills can be restored', status: 409 }
   } catch (e) {
     if (e instanceof ChangeError) return { ok: false, error: e.message, status: e.status }
     throw e

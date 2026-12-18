@@ -9,6 +9,7 @@ import { ErrorBox } from './basics.tsx'
 import { Section } from './Section.tsx'
 import { Button } from './ui/button.tsx'
 import { Card } from './ui/card.tsx'
+import { ReviewDecision, type ChangeKind } from './LearningReview.tsx'
 
 export interface TaughtItem {
   change: { id: string; op: 'add' | 'archive'; content: string; state: string; why?: string; trigger?: string; fileHash?: string; undoes?: string; check?: { loads: boolean; text: string } }
@@ -26,7 +27,7 @@ export function acceptedUndoOf(changes: { state: string; undoes?: string }[], id
   return changes.some(c => c.state === 'accepted' && c.undoes === id)
 }
 
-export function TaughtCard({ item, busy, canUndo = true, onAccept, onDecline, onUndo }: { item: TaughtItem; busy?: boolean; canUndo?: boolean; onAccept?: () => void; onDecline?: () => void; onUndo?: () => void }) {
+export function TaughtCard({ item, busy, canUndo = true, onAccept, onRequestChanges, onUndo }: { item: TaughtItem; busy?: boolean; canUndo?: boolean; onAccept?: () => void; onRequestChanges?: (note: string, kind: ChangeKind) => void; onUndo?: () => void }) {
   const c = item.change
   const queued = c.state === 'queued'
   const expired = !!item.diff?.expired
@@ -41,12 +42,7 @@ export function TaughtCard({ item, busy, canUndo = true, onAccept, onDecline, on
       )}
       {queued && item.diff?.stale && <div role="alert" className="text-xs text-warn">The file changed since this was proposed; accepting will be refused. Ask again.</div>}
       {queued && expired && <div className="text-xs text-warn" data-testid="taught-expired">Expired. Ask again.</div>}
-      {queued && (
-        <div className="flex gap-2">
-          {!expired && <Button className="min-h-11 flex-1" disabled={busy} onClick={onAccept} data-testid="taught-accept">Accept</Button>}
-          <Button variant="outline" className="min-h-11 flex-1" disabled={busy} onClick={onDecline} data-testid="taught-no">No</Button>
-        </div>
-      )}
+      {queued && <ReviewDecision busy={busy} acceptable={!expired} onAccept={onAccept} onRequest={onRequestChanges} />}
       {c.state === 'accepted' && (
         <>
           <div className="text-xs" data-testid="taught-check" role={c.check?.loads === false ? 'alert' : undefined}>{c.check ? `${c.check.loads ? 'Loads at start: yes. ' : 'Loads at start: NO. '}${c.check.text}` : 'Accepted.'} Applies from the next session.</div>
@@ -76,7 +72,7 @@ export function TaughtCards({ bot }: { bot: string }) {
         {items.map(i => (
           <TaughtCard key={i.change.id} item={i} busy={busy === i.change.id} canUndo={!acceptedUndoOf(changes.map(c => c.change), i.change.id)}
             onAccept={() => void act(i.change.id, async () => api.acceptTaught(bot, i.change.id, { contentHash: await sha256Hex(i.change.content), fileHash: i.change.fileHash ?? '' }))}
-            onDecline={() => void act(i.change.id, () => api.declineTaught(bot, i.change.id))}
+            onRequestChanges={(note, kind) => void act(i.change.id, () => api.requestChanges(bot, i.change.id, note, kind))}
             onUndo={() => void act(i.change.id, () => api.undoTaught(bot, i.change.id))} />
         ))}
       </div>

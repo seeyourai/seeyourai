@@ -3,12 +3,14 @@
 // a forged source get nothing. Temp home, a fake tmux, an injected clock, no sleeping. `bun test` from the root only.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cloneJobFile } from '../src/lib/jobs/clone-jobs.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'
 import { callBridge } from '../src/lib/jobs/tool-bridge.ts'
-import { listChanges, makeChange, realGit, saveChange } from '../src/lib/jobs/brain-changes.ts'
+import { listChanges, makeChange, readChange, realGit, saveChange } from '../src/lib/jobs/brain-changes.ts'
+import { existsSync } from 'node:fs'
 import { NOTICE_CAP, NOTICE_QUEUE_MAX, noticeFor, partOf, queueNotice, takeDueNotices, whoOf, type NoticeEvent } from '../src/lib/jobs/brain-notice.ts'
 import { createJobService } from '../src/lib/jobs/job-files.ts'
 import { LOCAL_WORKER } from '../src/lib/jobs/local-jobs.ts'
@@ -21,7 +23,8 @@ const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
 const git = (cwd: string, ...a: string[]) => realGit(cwd, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...a])
 
-async function setup() {
+/** Review first (BOT_LEARN_AUTO off) unless `auto`: most of this file is the waiting queue. */
+async function setup(o: { auto?: boolean } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'syai-notice-'))
   temps.push(home)
   const botDir = join(home, 'brains', 'helperbot')
@@ -48,7 +51,7 @@ async function setup() {
     home, tmux, now: () => clock, claudeBin: 'claude', selfRun: ['seeyourai'], waitS: 0, log: () => {},
     mail: { send: async () => {}, replies: async () => [] },
     newId: () => `i-${(++n).toString(16).padStart(8, '0')}`,
-    botInfo: async () => ({ dir: botDir, botCmd: 'claude' }), brainHead: async () => (await git(botDir, 'rev-parse', 'HEAD')).out,
+    botInfo: async () => ({ dir: botDir, botCmd: 'claude', declared: { BOT_LEARN_AUTO: o.auto ? 'on' : 'off', LEARN_OWN_WORK_AUTO: o.auto ? 'on' : 'off' } }), brainHead: async () => (await git(botDir, 'rev-parse', 'HEAD')).out,
   })
   const accept = async (rec: ReturnType<typeof makeChange>) => {
     await saveChange(home, rec)
@@ -69,7 +72,7 @@ async function setup() {
     home, tmux, now: () => clock, claudeBin: 'claude', selfRun: ['seeyourai'], waitS: 0, log: () => {},
     mail: { send: async () => {}, replies: async () => [] },
     newId: () => `i-${(++n).toString(16).padStart(8, '0')}`,
-    botInfo: async () => ({ dir: botDir, botCmd: 'claude' }), brainHead: async () => (await git(botDir, 'rev-parse', 'HEAD')).out,
+    botInfo: async () => ({ dir: botDir, botCmd: 'claude', declared: { BOT_LEARN_AUTO: o.auto ? 'on' : 'off', LEARN_OWN_WORK_AUTO: o.auto ? 'on' : 'off' } }), brainHead: async () => (await git(botDir, 'rev-parse', 'HEAD')).out,
   })
   return { home, botDir, svc, typed, setBusy, callAsInstance, reply, restart: mk, now: () => clock, sessions, accept, rec, advance: (ms: number) => { clock += ms } }
 }
@@ -194,6 +197,50 @@ describe('an instance\'s proposals use the change queue', () => {
     expect((await t.reply(r2.change!, 'accept'))?.status).toBe(200)
     for (let i = 0; i < 3; i++) await t.svc.tick()
     expect(t.typed.some(x => x.text.includes('accepted your proposed note'))).toBe(true)
+  })
+
+  test('apply, then review: a copy\'s proposal is saved at once (marked auto), and its note says so', async () => {
+    const t = await setup({ auto: true })
+    const a = (await t.svc.start({ agent: 'helperbot', task: 'a' }) as { instance: { id: string } }).instance.id
+    const r = await propose(t, a, 'body\n') as { ok: boolean; change?: string }
+    expect(r.ok).toBe(true)
+    expect(await readChange(t.home, 'helperbot', r.change!)).toMatchObject({ state: 'accepted', auto: true, source: `instance:${a}` })
+    expect(existsSync(join(t.botDir, 'memory', 'from-copy.md'))).toBe(true)
+  })
+})
+
+describe('a copy on outside input', () => {
+  test('its proposal carries the copy\'s outside label and computer, and is held, never saved on its own', async () => {
+    const t = await setup({ auto: true })
+    const started = await t.svc.start({ agent: 'helperbot', task: 'a' }) as { instance: { id: string; job?: string } }
+    const a = started.instance.id
+    const jobId = started.instance.job!
+    const jf = cloneJobFile(t.home, jobId)
+    await writeFile(jf, JSON.stringify({ ...JSON.parse(await readFile(jf, 'utf8')), outside: 'mail' }))
+    const p = callBridge(join(t.home, 'instances', `${a}.bridge`), { tool: 'propose', kind: 'note', name: 'from-mail', content: 'from a mail\n', op: 'add' }, { timeoutMs: 5000, pollMs: 10 })
+    let answered = false
+    void p.then(() => { answered = true }, () => { answered = true })
+    for (let k = 0; k < 200 && !answered; k++) { await t.svc.tick(); await new Promise(r => setTimeout(r, 10)) }
+    const r = await p as { ok: boolean; change?: string }
+    expect(r.ok).toBe(true)
+    expect(await readChange(t.home, 'helperbot', r.change!)).toMatchObject({ state: 'quarantined', trust: 'untrusted', outside: 'mail', worker: LOCAL_WORKER, source: `instance:${a}` })
+    expect(existsSync(join(t.botDir, 'memory', 'from-mail.md'))).toBe(false)
+  })
+})
+
+describe('a copy started on outside input', () => {
+  test('its start records the label on its clone job, so its proposals are held', async () => {
+    const t = await setup({ auto: true })
+    const started = await t.svc.start({ agent: 'helperbot', task: 'a', outside: 'mail' }) as { ok: boolean; instance: { id: string; job?: string } }
+    expect(started.ok).toBe(true)
+    expect(JSON.parse(await readFile(cloneJobFile(t.home, started.instance.job!), 'utf8'))).toMatchObject({ outside: 'mail' })
+    const a = started.instance.id
+    const p = callBridge(join(t.home, 'instances', `${a}.bridge`), { tool: 'propose', kind: 'note', name: 'from-mail', content: 'from a mail\n', op: 'add' }, { timeoutMs: 5000, pollMs: 10 })
+    let answered = false
+    void p.then(() => { answered = true }, () => { answered = true })
+    for (let k = 0; k < 200 && !answered; k++) { await t.svc.tick(); await new Promise(r => setTimeout(r, 10)) }
+    const r = await p as { ok: boolean; change?: string }
+    expect(await readChange(t.home, 'helperbot', r.change!)).toMatchObject({ state: 'quarantined', outside: 'mail' })
   })
 })
 

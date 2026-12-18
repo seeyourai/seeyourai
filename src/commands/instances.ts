@@ -17,6 +17,9 @@ import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/pro
 import { dirname, join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { botEnvPath, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { applyWaiting } from '../lib/jobs/auto-apply.ts'
+import { ownWorkAutoFor } from '../lib/jobs/learn-auto.ts'
+import { computerTrustedFor, onOutsideInput } from '../lib/jobs/trusted-computers.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { changeBoard, loadBoard } from '../lib/bot/board.ts'
@@ -60,7 +63,8 @@ import { cloneNoteWithFiles } from '../lib/jobs/clone-files.ts'
 import { resolveFilePolicy } from '../../channels/web/file-policy.ts'
 import { isDisabled } from '../lib/bot/disabled.ts'
 import { noticeFor, partOf, takeDueNotices, queueNotice, wasAnnounced } from '../lib/jobs/brain-notice.ts'
-import { CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, readChange, realGit, saveChange, type Git } from '../lib/jobs/brain-changes.ts'
+import { CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, readChange, realGit, saveChange, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
+import { quarantineChange } from '../lib/jobs/quarantine.ts'
 import { LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
 import { isRunnerChoice, jobLimits, RUNNER_CHOICES } from '../lib/jobs/job-runner.ts'
 import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
@@ -344,7 +348,12 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     return out.sort((a, b) => (b.created || 0) - (a.created || 0))
   }
   /** The clone job of a clone (for its cancel mark), or null for an old record. */
-  const jobOf = async (i: Instance): Promise<Job | null> => (i.job ? readJob(i.job) : null)
+  // A local copy's record is its clone job; a copy on a worker is carried by its job there (remote.job).
+  const jobOf = async (i: Instance): Promise<Job | null> => {
+    if (i.job) return readJob(i.job)
+    if (!i.remote?.job) return null
+    try { return JSON.parse(await readFile(cloneJobFile(o.home, i.remote.job), 'utf8')) as Job } catch { return null }
+  }
 
   const author = (i: Instance) => `instance ${i.id}`
   const cardAct = async (i: Instance, act: Parameters<typeof changeBoard>[1]) => {
@@ -595,7 +604,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           let jobId = newJobId()
           while (await readFile(cloneJobFile(o.home, jobId)).then(() => true, () => false)) jobId = newJobId()
           inst.job = jobId
-          await writeJob(newCloneJob({ jobId, inst, prompt: await readFile(headerFile, 'utf8') }, now()))
+          await writeJob(newCloneJob({ jobId, inst, prompt: await readFile(headerFile, 'utf8'), ...(a.outside ? { outside: a.outside } : {}) }, now()))
         })
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e)
@@ -719,21 +728,38 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       case 'propose': {
         if (secretKinds(c.content).length) return { ok: false, error: 'the content looks like it holds a secret (a token, key or password); it was not sent. Take it out and propose again.', status: 422 }
         const change = newChangeId()
+        // The record says what is true of this copy: the computer it runs on, and its outside-input label when it works on
+        // outside input (then the proposal is held, like a job's).
+        const outsideLabel = (await jobOf(cur))?.outside
+        const held = onOutsideInput(outsideLabel)
+        const worker = cur.remote?.worker ?? LOCAL_WORKER
         // The cap check and the record are one step, so two proposals at once cannot both pass it.
         const full = await (o.exclusive ?? (<T,>(fn: () => Promise<T>) => fn()))(async () => {
-          const waiting = (await listChanges(o.home, cur.agent, now())).filter(r => r.state === 'queued' || r.state === 'stale')
+          const all = await listChanges(o.home, cur.agent, now())
+          const waiting = all.filter(r => r.state === 'queued' || r.state === 'stale')
           if (waiting.length >= CHANGE_LIMITS.queued) return `the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`
           if (waiting.filter(r => r.source === `instance:${cur.id}`).length >= CHANGE_LIMITS.perJob) return `this instance already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`
           // The record first (source from THIS instance's record, never from the text), then the mail that names it.
-          await saveChange(o.home, { ...makeChange({ id: change, agent: cur.agent, kind: c.kind, name: c.name, op: c.op, content: c.content, job: { id: cur.id, worker: LOCAL_WORKER, brainBase: cur.base, ...(cur.card ? { card: cur.card } : {}) }, now: now() }), source: `instance:${cur.id}` })
+          const made: ChangeRecord = { ...makeChange({ id: change, agent: cur.agent, kind: c.kind, name: c.name, op: c.op, content: c.content, ...(c.title ? { title: c.title } : {}), job: { id: cur.id, worker, brainBase: cur.base, ...(cur.card ? { card: cur.card } : {}), ...(held ? { outside: outsideLabel! } : {}) }, now: now() }), source: `instance:${cur.id}` }
+          if (held) {
+            if (all.filter(r => r.state === 'quarantined').length >= CHANGE_LIMITS.quarantined) return `the agent already has ${CHANGE_LIMITS.quarantined} held changes from outside input: the owner must keep or drop some first`
+            const q = await quarantineChange(made, { home: o.home })
+            if (!q.ok) return q.error
+          } else await saveChange(o.home, made)
           return null
         })
         if (full) return { ok: false, error: full, status: 429 }
-        const pm = proposalMail({ id: cur.id, worker: LOCAL_WORKER, ...(cur.card ? { card: cur.card } : {}) }, { kind: c.kind, name: c.name, content: c.content, op: c.op, change }, false, 'instance')
+        // Apply, then review (lib/jobs/auto-apply.ts): a copy's proposal is saved now, unless the owner reviews first or the
+        // copy worked on outside input (then it is held for the owner).
+        // A copy on another computer: only one the owner trusts.
+        const info = held || (cur.remote && !await computerTrustedFor(o.home, cur.remote.worker)) ? null : await botInfo(cur.agent)
+        const auto = !!info && await ownWorkAutoFor(o.home, cur.agent, info.declared)
+        const pm = proposalMail({ id: cur.id, worker: LOCAL_WORKER, ...(cur.card ? { card: cur.card } : {}) }, { kind: c.kind, name: c.name, content: c.content, op: c.op, change }, false, 'instance', auto)
         try { await mail.send({ agent: cur.agent, jobId: cur.id, subject: pm.subject, body: pm.body }) }
         catch (e) { await deleteChange(o.home, cur.agent, change); return { ok: false, error: `the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, status: 502 } }
-        await side1(cur, 'to-original', `Proposed a ${c.kind} '${c.name}' (${change}). Nothing is saved until ${cur.agent} accepts.`)
-        await cardNote(cur, `Instance ${cur.id} proposed a ${c.kind} '${c.name}' as change ${change}. It waits for ${cur.agent} to accept or decline; nothing is saved until it accepts.`)
+        const saved = auto && info ? (await (o.exclusive ?? (<T,>(fn: () => Promise<T>) => fn()))(() => applyWaiting({ home: o.home, botsDir, agent: cur.agent, agentDir: info.dir, now: now(), only: change }))).length > 0 : false
+        await side1(cur, 'to-original', saved ? `Saved a ${c.kind} '${c.name}' (${change}) on its own; the owner can request changes in the feed.` : `Proposed a ${c.kind} '${c.name}' (${change}). Nothing is saved until ${cur.agent} accepts.`)
+        await cardNote(cur, saved ? `Instance ${cur.id} saved a ${c.kind} '${c.name}' as change ${change}, on its own; the owner can request changes in the feed.` : `Instance ${cur.id} proposed a ${c.kind} '${c.name}' as change ${change}. It waits for ${cur.agent} to accept or decline; nothing is saved until it accepts.`)
         return { ok: true, change }
       }
       case 'mail': {

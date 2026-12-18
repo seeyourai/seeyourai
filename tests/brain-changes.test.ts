@@ -17,13 +17,15 @@ import { createJobMail } from '../src/commands/job-mail.ts'
 import { readInbox } from '../src/commands/mail.ts'
 import { jobRoutes } from '../src/commands/job-routes.ts'
 import { runBrainCli } from '../src/commands/brain-changes-cli.ts'
+import { brainChangeRoutes } from '../src/commands/brain-changes-routes.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
 
 const git = (cwd: string, ...a: string[]) => realGit(cwd, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...a])
 
-async function setup() {
+/** Most of this file is the review-first queue (BOT_LEARN_AUTO=off); `auto` is apply, then review (the default). */
+async function setup(o: { auto?: boolean } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'syai-brainchg-'))
   temps.push(home)
   const botDir = join(home, 'brains', 'helperbot')
@@ -31,7 +33,7 @@ async function setup() {
   await mkdir(join(home, 'bots'), { recursive: true })
   await writeFile(join(botDir, 'CLAUDE.md'), '# helperbot\n')
   await writeFile(join(botDir, 'memory', 'old-note.md'), 'old\n')
-  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\n`)
+  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\n${o.auto ? '' : 'BOT_LEARN_AUTO=off\nLEARN_OWN_WORK_AUTO=off\n'}`)
   await git(botDir, 'init', '-q')
   await git(botDir, 'add', '-A')
   await git(botDir, 'commit', '-q', '-m', 'start')
@@ -290,6 +292,21 @@ describe('decline, and who may', () => {
     const res2 = await t.route('POST', `/api/brain-changes/${id2}/decline`, { bot: 'helperbot', reason: 'no' })
     expect(await res2!.json()).toMatchObject({ told: 'card' })
     expect((await t.jobs.get(j.id))!.events).toBeGreaterThan(0)
+  })
+
+  test('Request changes on a job\'s proposal: "we don\'t need this" reaches the running job as its decline reason, and the agent is mailed the lesson', async () => {
+    const t = await setup()
+    const j = await t.start()
+    const id = await t.propose(j, { kind: 'note', name: 'a-note', content: 'hello\n' })
+    const url = new URL(`http://127.0.0.1:4300/api/brain-changes/${id}/request-changes`)
+    const owner = { access: 'full', via: 'session', signIn: true, scope: 'owner' } as never
+    const note = "We don't need this. The deploy note covers it."
+    const res = await brainChangeRoutes(new Request(url.href, { method: 'POST', headers: { 'content-type': 'application/json', host: '127.0.0.1:4300', origin: 'http://127.0.0.1:4300', 'sec-fetch-site': 'same-origin' }, body: JSON.stringify({ bot: 'helperbot', note, kind: 'not-needed' }) }), url, owner, { botsDir: join(t.home, 'bots'), seeyouraiHome: t.home, jobs: t.jobs, now: t.now, log: () => {}, fromInstance: async () => false })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ outcome: 'declined', told: ['agent', 'job'] })
+    expect(await t.tool(j, { tool: 'note', text: 'carrying on' })).toMatchObject({ ok: true, declined: [{ change: id, reason: note }] })
+    const lesson = (await readInbox(t.home, 'helperbot')).find((m: any) => m.from === 'dashboard')
+    expect(JSON.stringify(lesson)).toContain('Take this as guidance on what you should and should not learn or do.')
   })
 
   test('a job cannot accept or decline (the calling process is a job); a reason is required; a different agent name sees no such change', async () => {

@@ -15,7 +15,7 @@ import { saveChange, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
 import { growthFile, type GrowthEntry } from '../src/lib/jobs/teach.ts'
 import { firstLine, learnedRows, reviewRows } from '../src/lib/jobs/learning-review.ts'
 import { writeDigest } from '../src/lib/jobs/learning-digest.ts'
-import { boldParts, RewriteDecision, revisionLine, DayByDay, DEFAULT_REWRITE_ASK, RewriteAsk, generalizingText, LearnedRowView, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, summaryItem, groupDays, kindLabel, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
+import { boldParts, CHANGE_CHIPS, changeNote, ReviewDecision, revisionLine, DayByDay, generalizingText, LearnedRowView, dayCounts, DigestCard, dayGist, dayLabel, fallbackSummary, fromLabel, summaryItem, groupDays, kindLabel, noteParts, ReviewRowView, sourceWords } from '../src/ui/components/LearningReview.tsx'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -36,7 +36,7 @@ async function setup() {
   await mkdir(botDir, { recursive: true })
   await mkdir(join(home, 'bots'), { recursive: true })
   await writeFile(join(botDir, 'CLAUDE.md'), '# helperbot\n')
-  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\nBOT_LEARN_AUTO=off\n`)
+  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\nBOT_LEARN_AUTO=off\nLEARN_OWN_WORK_AUTO=off\n`)
   const jobs = createJobService({ home, authDirPath: authDir(home), now: () => NOW, botDir: async b => (b === 'helperbot' ? botDir : null), localEnabled: async () => true, mail: createJobMail({ home, botsDir: join(home, 'bots') }), log: () => {} })
   const get = async (ctx: unknown, path = '/api/brain-changes/review?bot=helperbot') => {
     const url = new URL(`http://127.0.0.1:4300${path}`)
@@ -130,7 +130,8 @@ describe('LearningReview page parts', () => {
     expect(note).toContain('From: job j-1')
     expect(note).toContain('1h ago')
     expect(note).toContain('data-testid="review-accept"')
-    expect(note).toContain('data-testid="review-decline"')
+    expect(note).toContain('data-testid="review-request"')
+    expect(note).not.toMatch(/>(Decline|Change it…)</)
     const held = html({ state: 'quarantined', trigger: 'dream-outside', source: '' })
     expect(held).toContain('data-testid="review-keep"')
     expect(held).toContain('data-testid="review-drop"')
@@ -143,14 +144,19 @@ describe('LearningReview page parts', () => {
 
   test('buttons call the handlers given for that kind', () => {
     const calls: string[] = []
-    const el = createElement(ReviewRowView, { row: row({}), onAccept: () => calls.push('accept'), onDecline: () => calls.push('decline') })
-    const tree = (ReviewRowView as any)({ row: row({}), onAccept: () => calls.push('accept'), onDecline: () => calls.push('decline'), onKeep: () => calls.push('keep'), onDrop: () => calls.push('drop') })
-    expect(el).toBeTruthy()
+    const tree = (ReviewRowView as any)({ row: row({}), onAccept: () => calls.push('accept'), onRequestChanges: (n: string) => calls.push(`request: ${n}`), onKeep: () => calls.push('keep'), onDrop: () => calls.push('drop') })
     const buttons: any[] = []
     const walk = (n: any): void => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.props?.['data-testid']?.startsWith?.('review-') && n.props.onClick) buttons.push(n); walk(n.props?.children) }
     walk(tree)
-    buttons.forEach(b => b.props.onClick())
-    expect(calls).toEqual(['decline', 'accept'])
+    // A waiting change: one ReviewDecision, with the row's own Accept and Request changes handlers, and no Keep or Drop.
+    expect(buttons).toHaveLength(0)
+    const decision: any[] = []
+    const find = (n: any): void => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(find); if (n.type === ReviewDecision) decision.push(n); find(n.props?.children) }
+    find(tree)
+    expect(decision).toHaveLength(1)
+    decision[0].props.onAccept()
+    decision[0].props.onRequest('Too specific', 'rewrite')
+    expect(calls).toEqual(['accept', 'request: Too specific'])
     const heldCalls: string[] = []
     const heldTree = (ReviewRowView as any)({ row: row({ state: 'quarantined' }), onAccept: () => heldCalls.push('accept'), onKeep: () => heldCalls.push('keep'), onDrop: () => heldCalls.push('drop') })
     buttons.length = 0; walk(heldTree); buttons.forEach(b => b.props.onClick())
@@ -260,7 +266,7 @@ describe('day by day', () => {
     lr({ id: 'c-00000006', text: 'New card reader.', at: at(13, 9, 0) }),
     lr({ id: 'c-00000007', text: 'Staff schedule changed.', at: at(12, 9, 0) }),
   ]
-  const out = renderToStaticMarkup(createElement(DayByDay, { rows, now: NOW_PAGE }))
+  const out = renderToStaticMarkup(createElement(DayByDay, { rows, now: NOW_PAGE, onRequestChanges: () => {} }))
 
   test('one card per day, newest first, the first three days; Earlier days shows the rest', () => {
     expect(out.match(/data-testid="learned-day-card"/g)?.length).toBe(3)
@@ -286,13 +292,15 @@ describe('day by day', () => {
     expect(dayGist(rows.slice(0, 2))).toBe('Saturdays close at 2pm, Quote cakes with a deposit')
   })
 
-  test('Flag on a live row, Restore on a taken-back one (struck through, with when)', () => {
-    expect(out.match(/data-testid="learned-flag"/g)?.length).toBe(2)
-    const all = renderToStaticMarkup(createElement(DayByDay, { rows: rows.slice(2, 4), now: at(15, 12) }))
+  test('Request changes on a live row (no Flag, no Rewrite…), Restore on a taken-back one (struck through, with when)', () => {
+    expect(out.match(/data-testid="review-request"/g)?.length).toBe(2)
+    expect(out).not.toContain('learned-flag')
+    expect(out).not.toContain('review-accept')
+    const all = renderToStaticMarkup(createElement(DayByDay, { rows: rows.slice(2, 4), now: at(15, 12), onRequestChanges: () => {} }))
     expect(all).toContain('data-testid="learned-restore"')
     expect(all).toMatch(/line-through[^>]*data-testid="learned-text">Closed Mondays in January\./)
     expect(all).toContain('You took this back at')
-    expect(all.match(/data-testid="learned-flag"/g)?.length).toBe(1)
+    expect(all.match(/data-testid="review-request"/g)?.length).toBe(1)
     expect(all).not.toContain('↶')
     expect(all).toMatch(/bg-muted text-dim[^>]*data-testid="learned-chip">[RN]</)
   })
@@ -307,113 +315,134 @@ describe('Rewrite (page parts)', () => {
   const rr = (o: object) => ({ id: 'c-00000001', kind: 'note', state: 'queued', name: 'n', text: 'Use tabs.', why: '', trigger: 'job', source: 'job:j-1', outside: null, createdAt: NOW, ...o }) as never
   const view = (o: object, extra: object = {}) => renderToStaticMarkup(createElement(ReviewRowView, { row: rr(o), now: NOW, ...extra }))
 
-  test('a waiting line has a small Rewrite… button; a pending one shows the card and no button', () => {
-    expect(view({ generalizable: true })).toContain('data-testid="review-generalize"')
-    expect(view({})).not.toContain('review-generalize')
+  test('a waiting line has no Rewrite… of its own (Request changes does it); a pending one shows the card', () => {
+    expect(view({ generalizable: true })).not.toContain('review-generalize')
     const pending = view({ generalizing: { card: 'HELP-4' } })
-    expect(view({ generalizable: true })).toContain('Rewrite…')
     expect(pending).toContain('Rewriting… (card HELP-4)')
-    expect(pending).not.toContain('data-testid="review-generalize"')
     expect(generalizingText({ card: 'HELP-4' })).toBe('Rewriting… (card HELP-4)')
   })
 
-  test('the Rewrite box sends what the owner typed to the handler', () => {
-    const calls: string[] = []
-    const tree = (ReviewRowView as any)({ row: rr({ generalizable: true }), onGeneralize: (ask: string) => calls.push(ask) })
-    const found: any[] = []
-    const walk = (n: any): void => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.type === RewriteAsk) found.push(n); walk(n.props?.children) }
-    walk(tree)
-    expect(found[0].props.testid).toBe('review-generalize')
-    found[0].props.onSend('Make it about any custom order')
-    expect(calls).toEqual(['Make it about any custom order'])
-    expect(DEFAULT_REWRITE_ASK).toBe('Make it more general and keep one short example.')
-  })
-
-  test('the rewrite card: "Rewritten as you asked", Before struck and muted, After, Decline and Accept (also for held text)', () => {
+  test('the rewrite card: "Rewritten as you asked", Before struck and muted, After, Accept and Request changes (also for held text)', () => {
     const out = view({ trigger: 'generalize', source: 'generalize:HELP-4', text: 'Check the tree before pushing.', generalizes: { of: 'c-00000009', before: 'The pre-push check for PR 42 found notes.tmp.' } })
     expect(out).toContain('Rewritten as you asked')
     expect(out).toMatch(/line-through[^>]*data-testid="review-before"[^>]*>.*The pre-push check for PR 42 found notes\.tmp\./)
     expect(out).toContain('After')
     expect(out).toContain('Check the tree before pushing.')
     expect(out).toContain('data-testid="review-accept"')
-    expect(out).toContain('data-testid="review-decline"')
+    expect(out).toContain('data-testid="review-request"')
+    expect(out).not.toContain('review-decline')
     expect(out).not.toContain('review-generalize')
     const held = view({ state: 'quarantined', trigger: 'generalize', outside: 'mail', text: 'Call at 5pm\u202e2pm.', generalizes: { of: 'c-00000009', before: 'Old.' } })
     expect(held).toContain('data-testid="review-accept"')
     expect(held).not.toContain('review-keep')
     expect(held).not.toContain('\u202e')
     expect(view({ generalizes: { of: 'c-00000009', before: null } })).not.toContain('review-before')
-    // Outside text the owner cannot read (sign-in off): no Accept or Decline, like a held card.
+    // Outside text the owner cannot read (sign-in off): no Accept or Request changes, like a held card.
     const blind = renderToStaticMarkup(createElement(ReviewRowView, { row: { id: 'c-00000009', kind: 'note', state: 'quarantined', name: 'n', text: null, why: '', trigger: 'generalize', source: 'generalize:HELP-4', outside: 'mail', createdAt: NOW_PAGE, generalizes: { of: 'c-00000008', before: null } } as never, now: NOW_PAGE, canRead: false }))
     expect(blind).not.toContain('review-accept')
-    expect(blind).not.toContain('review-decline')
+    expect(blind).not.toContain('review-request')
   })
 
-  test('a Day-by-day row has Rewrite… under its text, not on a taken-back row; pending shows the card', () => {
-    const l = (o: object) => ({ id: 'c-00000001', kind: 'note', text: 'Shop opens at 7.', from: 'dream-owner', source: '', how: 'accepted', why: '', at: NOW_PAGE, flaggable: true, ...o }) as never
-    const live = renderToStaticMarkup(createElement(LearnedRowView, { r: l({ generalizable: true }) }))
-    expect(live).toContain('data-testid="learned-generalize"')
-    expect(live.indexOf('learned-generalize')).toBeLessThan(live.indexOf('learned-flag'))
-    expect(renderToStaticMarkup(createElement(LearnedRowView, { r: l({}) }))).not.toContain('learned-generalize')
-    const back = renderToStaticMarkup(createElement(LearnedRowView, { r: l({ generalizable: true, flagged: true, flaggable: false, restorable: true }) }))
-    expect(back).not.toContain('learned-generalize')
-    const pending = renderToStaticMarkup(createElement(LearnedRowView, { r: l({ generalizing: { card: 'HELP-4' } }) }))
+  test('a Day-by-day row: Request changes under its text, not on a taken-back row or an undo; pending shows the card', () => {
+    const l = (o: object) => ({ id: 'c-00000001', kind: 'note', text: 'Shop opens at 7.', from: 'agent', source: '', how: 'accepted', why: '', at: NOW_PAGE, flaggable: true, ...o }) as never
+    const view = (o: object) => renderToStaticMarkup(createElement(LearnedRowView, { r: l(o), onRequestChanges: () => {} }))
+    expect(view({})).toContain('data-testid="review-request"')
+    expect(view({ auto: true })).toContain('My idea, saved on its own')
+    expect(view({})).toContain('My idea, you accepted it')
+    expect(view({ flagged: true, flaggable: false, restorable: true })).not.toContain('review-request')
+    expect(view({ undoes: 'c-00000002' })).not.toContain('review-request')
+    const pending = view({ generalizing: { card: 'HELP-4' } })
     expect(pending).toContain('Rewriting… (card HELP-4)')
-    expect(pending).not.toContain('data-testid="learned-generalize"')
+    expect(pending).not.toContain('data-testid="review-request"')
     expect(fromLabel({ trigger: 'generalize', source: '' })).toBe('a rewrite you asked for')
+  })
+
+  test('Request changes on a saved row hands the row, the note and its kind to the handler', () => {
+    const calls: unknown[] = []
+    const tree = (LearnedRowView as any)({ r: { id: 'c-00000001', kind: 'note', text: 't', from: 'agent', how: 'accepted', why: '', at: NOW_PAGE }, onRequestChanges: (r: any, n: string, k: string) => calls.push([r.id, n, k]) })
+    const found: any[] = []
+    const walk = (n: any): void => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.type === ReviewDecision) found.push(n); walk(n.props?.children) }
+    walk(tree)
+    expect(found[0].props.acceptable).toBe(false)
+    found[0].props.onRequest("We don't need this.", 'not-needed')
+    expect(calls).toEqual([['c-00000001', "We don't need this.", 'not-needed']])
   })
 })
 
-describe('Change it… (page parts)', () => {
+describe('Request changes (page parts)', () => {
   const rw = (g: object = {}, o: object = {}) => ({ id: 'c-00000001', kind: 'note', state: 'queued', name: 'n', text: 'Latest text.', why: '', trigger: 'generalize', source: 'generalize:HELP-4', outside: null, createdAt: NOW, generalizes: { of: 'c-00000009', before: 'The original.', rev: 2, asks: ['Shorter.', 'Add an example.'], earlier: ['First try.'], ...g }, ...o }) as never
+  const plain = (o: object = {}) => ({ id: 'c-00000002', kind: 'note', state: 'queued', name: 'n', text: 'Use tabs.', why: '', trigger: 'agent', source: 'agent:helperbot', outside: null, createdAt: NOW, ...o }) as never
   const view = (row: never, extra: object = {}) => renderToStaticMarkup(createElement(ReviewRowView, { row, now: NOW, ...extra }))
+  const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>([^<]*)</g)].map(m => m[1]!)
 
-  test('revision 2: original struck, latest After, the requests line, earlier revisions, and three buttons', () => {
+  test('exactly two answers, Request changes then Accept, on a rewrite and on a plain change', () => {
     const out = view(rw())
     expect(out).toMatch(/line-through[^>]*data-testid="review-before"[^>]*>.*The original\./)
     expect(out).toContain('Latest text.')
     expect(out).toContain('Revision 2 · your requests: Shorter.; Add an example.')
     expect(out).toContain('Earlier revisions (1)')
-    for (const id of ['review-decline', 'review-change', 'review-accept']) expect(out).toContain(`data-testid="${id}"`)
-    expect(out.indexOf('review-decline')).toBeLessThan(out.indexOf('review-change'))
-    expect(out.indexOf('review-change')).toBeLessThan(out.indexOf('review-accept'))
-    expect(out).not.toContain('review-change-box')
+    expect(buttons(out).filter(b => b !== 'Earlier revisions (1)')).toEqual(['Request changes', 'Accept'])
+    expect(buttons(view(plain()))).toEqual(['Request changes', 'Accept'])
+    expect(buttons(view(plain({ kind: 'instructions', text: 'Ask first.' })))).toEqual(['Request changes', 'Accept'])
+    expect(out).not.toContain('review-request-box')
   })
 
-  test('revision 1 has no revision line; the box is closed until Change it… is tapped, and opens with a send button', () => {
+  test('the box: quick picks, a why box, Cancel and Send; Keep the original only on a rewrite', () => {
     expect(view(rw({ rev: 1, asks: undefined, earlier: undefined }))).not.toContain('review-revision')
-    const open = view(rw(), { reviseOpen: true })
-    expect(open).toContain('What should change?')
-    expect(open).toContain('data-testid="review-change-send"')
-    expect(open).toContain('data-testid="review-change-cancel"')
+    const open = view(rw(), { requestOpen: true })
+    for (const id of ['review-request-box', 'review-chip-simpler', 'review-chip-drop-part', 'review-chip-not-needed', 'review-chip-keep-original', 'review-request-why', 'review-request-cancel', 'review-request-send']) expect(open).toContain(`data-testid="${id}"`)
+    expect(open).toContain('Your note goes back to the agent so it learns.')
+    const plainOpen = view(plain(), { requestOpen: true })
+    expect(plainOpen).toContain('data-testid="review-chip-not-needed"')
+    expect(plainOpen).not.toContain('review-chip-keep-original')
+    // Nothing picked, nothing typed: Send is off.
+    expect(plainOpen).toMatch(/<button[^>]*disabled=""[^>]*data-testid="review-request-send"/)
+    // Outside text cannot be sent to the Host: only the picks that decline.
+    const outside = view(rw({}, { state: 'quarantined', outside: 'mail' }), { requestOpen: true })
+    expect(outside).not.toContain('review-chip-simpler')
+    expect(outside).toContain('review-chip-keep-original')
   })
 
-  test('while the Host works: it says so, and Accept and Change it… are off', () => {
+  test('a chip alone is a note; Drop one part needs the why; the chip starts the note', () => {
+    const chip = (id: string) => CHANGE_CHIPS.find(c => c.id === id)!
+    expect(changeNote(undefined, '  ')).toBe('')
+    expect(changeNote(undefined, ' Too long. ')).toBe('Too long.')
+    expect(changeNote(chip('simpler'), '')).toBe('Make it simpler and more general.')
+    expect(changeNote(chip('drop-part'), '')).toBe('')
+    expect(changeNote(chip('drop-part'), 'the second sentence')).toBe('Drop this part: the second sentence')
+    expect(changeNote(chip('not-needed'), 'we have a skill for it')).toBe("We don't need this. we have a skill for it")
+    expect(chip('not-needed').kind).toBe('not-needed')
+    expect(chip('keep-original').kind).toBe('keep-original')
+    expect(chip('simpler').kind).toBe('rewrite')
+    // A picked chip with a typed why: Send is on.
+    const ready = renderToStaticMarkup(createElement(ReviewDecision, { defaultOpen: true, defaultChip: 'not-needed', defaultWhy: 'covered by a rule' }))
+    expect(ready).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="review-request-send"/)
+    expect(ready).toMatch(/aria-pressed="true"[^>]*data-testid="review-chip-not-needed"/)
+  })
+
+  test('while the Host works: it says so, and Accept and Request changes are off', () => {
     const out = view(rw({}, { generalizing: { card: 'HELP-9' } }))
     expect(out).toContain('The Host is revising it… (card HELP-9)')
-    expect(out).toMatch(/<button[^>]*disabled[^>]*data-testid="review-change"/)
-    expect(out).toMatch(/<button[^>]*disabled[^>]*data-testid="review-accept"/)
-    expect(out.slice(out.indexOf('<button', out.indexOf('review-generalizing')), out.indexOf('data-testid="review-decline"'))).not.toContain('disabled=""')
+    expect(out).toMatch(/<button[^>]*disabled=""[^>]*data-testid="review-request"/)
+    expect(out).toMatch(/<button[^>]*disabled=""[^>]*data-testid="review-accept"/)
   })
 
-  test('Change it… hands the typed request to the handler', () => {
-    const calls: string[] = []
-    const tree = (RewriteDecision as any)
-    // Render the pieces' wiring through the row: the handler is passed down untouched.
-    const row = (ReviewRowView as any)({ row: rw(), onRevise: (a: string) => calls.push(a) })
+  test('Request changes hands the note and its kind to the handler', () => {
+    const calls: unknown[] = []
+    const row = (ReviewRowView as any)({ row: rw(), onRequestChanges: (n: string, k: string) => calls.push([n, k]) })
     const found: any[] = []
-    const walk = (n: any): void => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.type === tree) found.push(n); walk(n.props?.children) }
+    const walk = (n: any): void => { if (!n || typeof n !== 'object') return; if (Array.isArray(n)) return n.forEach(walk); if (n.type === ReviewDecision) found.push(n); walk(n.props?.children) }
     walk(row)
-    found[0].props.onChange('Shorter please')
-    expect(calls).toEqual(['Shorter please'])
+    expect(found).toHaveLength(1)
+    expect(found[0].props.rewrite).toBe(true)
+    found[0].props.onRequest('Shorter please', 'rewrite')
+    expect(calls).toEqual([['Shorter please', 'rewrite']])
     expect(revisionLine({ rev: 1 })).toBeNull()
   })
 
-  test('Rewrite… and Flag are real (outline) buttons, not link-looking text', () => {
-    const rewrite = renderToStaticMarkup(createElement(RewriteAsk, { testid: 'x' }))
-    expect(rewrite).toContain('data-testid="x"')
-    expect(rewrite).not.toMatch(/underline|p-0 /)
-    const flag = renderToStaticMarkup(createElement(LearnedRowView, { r: { id: 'c-1', kind: 'note', text: 't', from: 'agent', how: 'accepted', why: '', at: NOW, flaggable: true } as never }))
-    expect(flag).toMatch(/border[^"]*"[^>]*data-testid="learned-flag"|data-testid="learned-flag"[^>]*border/)
+  test('Request changes under a saved line is a real (outline) button, small, with no Accept beside it', () => {
+    const one = renderToStaticMarkup(createElement(ReviewDecision, { acceptable: false, compact: true }))
+    expect(one).toMatch(/data-variant="outline"[^>]*data-size="sm"[^>]*data-testid="review-request"/)
+    expect(one).not.toContain('review-accept')
   })
 })

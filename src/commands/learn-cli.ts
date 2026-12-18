@@ -1,9 +1,9 @@
 // `seeyourai learn <rule>`: teach an agent (docs/design/teach-an-agent.md). The agent (or the owner) proposes one rule; the
 // owner sees the before/after on a card in the dashboard and taps Accept. Nothing here can accept: an agent never accepts its own change.
 //
-//   learn <rule> [--agent X] [--why "..."]   propose a rule for the agent's root instructions file (## Taught)
+//   learn <rule> [--agent X] [--why "..."] [--title "..."]   propose a rule (--title: a one-line title for the feed) for the agent's root instructions file (## Taught)
 //   learn undo <c-id> [--agent X]            propose the reverse of an accepted change, as a new card
-//   learn generalize-result <agent> <c-id> --card <card> --nonce <n> --file <path>   the Host's rewrite of a line the owner asked to make general; it waits on the owner as a before/after; for a revision the owner asked for (Change it…) it replaces the waiting rewrite on the same card
+//   learn generalize-result <agent> <c-id> --card <card> --nonce <n> --file <path>   the Host's rewrite of a line the owner asked to make general; it waits on the owner as a before/after; for a revision the owner asked for (Request changes) it replaces the waiting rewrite on the same card
 //   learn history [--agent X] [--since DATE] every proposal and decision, from the agent's own growth log
 
 import { readFile } from 'node:fs/promises'
@@ -28,7 +28,7 @@ const show = (r: { change: ChangeRecord; diff?: { file: string; before: string; 
 }
 
 async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
-  const f = flags(args, ['agent', 'why', 'since', 'card', 'file', 'nonce'], [])
+  const f = flags(args, ['agent', 'why', 'title', 'since', 'card', 'file', 'nonce'], [])
   const [first, ...rest] = f.pos
   // The Host names the agent whose line it is, so it needs no BOT_NAME of that agent.
   const agent = first === 'generalize-result' ? (rest[0] ?? '') : f.v.agent ?? d.env.BOT_NAME ?? (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
@@ -37,7 +37,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     const id = rest[1]
     if (!agent || !id || !f.v.card || !f.v.nonce || !f.v.file) throw new Stop('usage: seeyourai learn generalize-result <agent> <c-id> --card <card id> --nonce <nonce on the card> --file <path to the new text>')
     const text = await readFile(f.v.file, 'utf8').catch(() => { throw new Stop(`cannot read ${f.v.file}`) })
-    const r = await api('POST', `/api/brain-changes/${encodeURIComponent(id)}/generalize-result`, { bot: agent, card: f.v.card, nonce: f.v.nonce, text }) as { change: ChangeRecord; revised?: true }
+    const r = await api('POST', `/api/brain-changes/${encodeURIComponent(id)}/generalize-result`, { bot: agent, card: f.v.card, nonce: f.v.nonce, text, ...(f.v.title ? { title: f.v.title } : {}) }) as { change: ChangeRecord; revised?: true }
     d.write(r.revised ? `revised ${r.change.id} (revision ${r.change.generalizes?.rev ?? '?'}) in place of its last text. Nothing changes until the owner accepts it on ${agent}'s Memory & learning page; the card closes then.\n` : `proposed ${r.change.id} in place of ${id}. Nothing changes until the owner accepts it on ${agent}'s Memory & learning page; the card closes then.\n`)
     return 0
   }
@@ -56,7 +56,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     return 0
   }
   const rule = f.pos.join(' ').trim()
-  if (!rule) throw new Stop('usage: seeyourai learn <rule> [--why "..."] | learn undo <c-id> | learn history [--since DATE]  [--agent NAME]')
-  show(await api('POST', '/api/brain-changes/learn', { bot: agent, rule, ...(f.v.why ? { why: f.v.why } : {}) }) as never, d)
+  if (!rule) throw new Stop('usage: seeyourai learn <rule> [--why "..."] [--title "..."] | learn undo <c-id> | learn history [--since DATE]  [--agent NAME]')
+  show(await api('POST', '/api/brain-changes/learn', { bot: agent, rule, ...(f.v.why ? { why: f.v.why } : {}), ...(f.v.title ? { title: f.v.title } : {}) }) as never, d)
   return 0
 }

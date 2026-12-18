@@ -77,7 +77,7 @@ The top of an agent's **Memory & learning** tab is a daily digest.
 
 **What I learned today** is a card with the agent's own short message to you (first person, key facts in
 bold), the day's counts (**saved**, **rules**, **need you**), and, inside the card, **the things it did not
-save on its own**. Those are the changes waiting on you, newest first: a rule the agent proposes (**Decline** /
+save on its own**. Those are the changes waiting on you, newest first: a rule the agent proposes (**Request changes** /
 **Accept**), a memory note from a job or from the nightly [dreaming](DREAMING.md) pass, and lines held back
 because they came from outside input such as mail (**Read it** / **Drop** / **Keep**). Each shows the line,
 **Why** (for a dreamed line, the chats, mail or jobs it cites), **From**, and how long ago. A held line is
@@ -85,6 +85,34 @@ kept only after you have read all of it, hidden characters are spelled out, and 
 your signed-in session. A note shows its first line; **Read all of it** shows the whole note. These are the
 same accept, decline, keep and drop actions as `seeyourai brain changes`; nothing is stored separately. With
 nothing waiting, that part of the card is not shown.
+
+### Request changes
+
+Something already saved has one answer, **Request changes**: "We don't need this" takes it back (a rule is undone, a
+note's file moves to `memory/.flagged/`, a skill's folder moves to `.agents/skills-archived/<name>-<id>`; nothing is
+deleted, and Restore brings it back); any other note asks the Host for a new version, which is saved on its own in turn.
+For a skill, or with no Host on the computer, the agent is asked to make the new version itself. Either way the agent gets your note as a lesson, as below.
+
+Anything still waiting on you (held text, or everything when you review first) has two answers: **Accept** and **Request changes**.
+Request changes opens a box with a few quick picks (**Simpler, more general**, **Drop one part**, **We don't need
+this**, and on a rewrite **Keep the original**) and a **why** box; a pick alone is enough, except Drop one part,
+which asks which part. **Send** does one of these:
+
+- **Asks for a new version** (anything but "we don't need this"): the agent's Host rewrites it from your note, as
+  [Rewrite a learned line](#rewrite-a-learned-line) describes, and the new version comes back on the same card for
+  Accept or Request changes again. A skill, an undo, or a computer with no Host cannot be rewritten that way: it is
+  declined with your note, and the agent proposes it again if it still wants it.
+- **We don't need this** declines it, with your note as the reason. On a rewrite, the line it rewrites is taken back
+  too (a saved line is flagged, so **Restore** brings it back).
+- **Keep the original** (a rewrite only) declines the rewrite and keeps the line as it was.
+
+Either way your note goes back to the agent that proposed it, as a lesson: the agent gets a mail from the
+dashboard ("Your owner asked for changes on your memory note '...': <your note>. ... Take this as guidance on what
+you should and should not learn or do."), a copy that proposed it gets the same mail, and a job that proposed it
+gets the decline with its next tool call (or on its card once it has ended). The note is kept on the change, and
+Home's Feed shows it: "Changes requested" with what you said, or on the Declined row. Only you, signed in, from
+the dashboard (`POST /api/brain-changes/<id>/request-changes`, `{bot, note, kind}` with kind `rewrite`,
+`not-needed` or `keep-original`). `seeyourai brain changes decline` still works from the command line.
 
 The message is written once a night, at the end of the dream that read your day and saved or queued at least
 one line: one more model call with the agent's usual model, given only the text of those lines (never the chats
@@ -100,17 +128,69 @@ from in words, why if there was a reason, and when. It reads the agent's change 
 page asks for everything at `GET /api/brain-changes/review?bot=<agent>`, which also returns today's message
 as `digest`.
 
-### Automatic by default, with a log and Flag
+### Apply, then review (the default)
 
-You do not have to approve everything. What an agent learns from your **own words** is saved on its own:
-a line the nightly dream takes from your own chat, and a rule you give with `/learn`. Each shows in
-**Day by day** with a **Flag** button. **Flag** takes it back: a rule is undone, and a
-memory note's file is moved to `memory/.flagged/` (nothing is deleted). A note you have edited since is
-not touched: Flag says so and you edit it by hand. A flagged line stays in the history, struck through, with when you
-took it back, and a **Restore** button. Flag and Restore are yours only: your signed-in session, from the
-dashboard (not the command line, and never the agent).
+You do not have to approve what your agents learn. With apply, then review on, what an agent learns is saved when it is
+proposed, and you review it afterwards:
 
-**Restore** (`POST /api/brain-changes/<id>/restore`) undoes a Flag. A note's file moves back from
+- what it learns from your **own words**: a line the nightly dream takes from your own chat, and a rule you give with `/learn`;
+- its **own trusted work**: a rule it proposes with `seeyourai learn` **from its own session** (traced to its tmux pane;
+  the same command from any other program on the computer waits, and a job may not propose rules at all), a new note or
+  skill from one of its own jobs on this computer that could not read outside text (or from its own copies on this
+  computer or one you trust), a skill its nightly dream made only from such jobs, the Host's rewrite of a line the agent learned, and the agent's
+  removal of a rule it had itself saved on its own.
+
+Each is marked "saved on its own" and shows in Home's **Feed** and in **Day by day** with what changed, why, and where
+it came from, and one action: **Request changes** (see below). Agents are told to say, at most once a day, what they
+changed and that you can review it.
+
+**It still waits for you:**
+
+- anything from **outside input** (mail, other people's messages, web pages, a job or copy that worked on outside input,
+  and a skill the dream made from session work or memory notes, whose origin cannot be told). It is held as before
+  (**Read it**, then **Keep** or **Drop**), and nothing loads it until you keep it;
+- anything made on a computer you have not marked trusted;
+- a note or skill from a job that could have read outside text although it has no outside label: one with web search
+  (`--web`), allowed hosts (`--allow-host`), a repository checkout (`--repo`), a browser (`--needs browser`), or one on a
+  computer you trust (its agent has the open network). It waits for a tap; it is not held as outside input;
+- a replace or archive of a note or skill (it overwrites what is there);
+- the agent's removal of any rule it did not save on its own (one you gave or accepted), and the Host's rewrite of a line you gave;
+- more than a day's share: at most 20 notes, 5 rules and 3 skills a day per agent, and 10 from one source. Past it the
+  change waits and says why ("Waiting: today's 20 notes saved on their own are used up").
+
+Two settings in the agent's `.env` decide it:
+
+- `BOT_LEARN_AUTO` (on by default): your own words, a `/learn` or a line from your chat, are saved on their own. `off`
+  reviews them first.
+- `LEARN_OWN_WORK_AUTO`: the agent's own work, as above. `on` applies, then reviews; `off` reviews first: it waits on the
+  agent's card for **Accept** or **Request changes** (and its jobs' notes wait for the agent to accept them). **Unset**, it
+  is on only for an agent that only you reach: one a person you approved, an outside app, a Telegram group or more than one
+  Telegram sender can reach reviews its own learning first unless you set it to `on`. A locked-down agent (such as a
+  child's) always reviews first, even set to `on`.
+
+When you upgrade, what was already waiting from an agent's own work is saved once and marked "saved by the upgrade"
+(migration `007-apply-waiting-learning`, which logs each one). It is narrower than the everyday rule: it never touches held
+changes, records older than the trust stamp, rewrites, the dream's skills, the agent's own rules, or anything from a
+copy, and the day's share applies.
+
+Each item shows as a one-line title ("New rule: Ask before paid bookings", "Note: supplier lead times", "Skill changed:
+tips") with its why under it; the chevron opens the full text. The proposer may give the title (`seeyourai learn
+"<rule>" --title "<title>"`, a job's `propose` `title`, the Host's `--title` on a rewrite); else it is made from the kind
+and the name or first clause. When the proposer gave the title, the first clause of what the change really says is shown
+with it ("It says: …"), so a title cannot hide what a change does. A held item's title says only its kind; anything from
+outside input, even once kept, has a title made from its text, never one it was given.
+
+**Accepted risk.** A rule the agent proposes from its own session is saved on its own, so the agent can act on its own.
+That rule can carry text the session read: mail from other agents, web pages, files. It is capped at 5 a day, shown in
+the feed with where it came from, and undone with one tap (Request changes). `LEARN_OWN_WORK_AUTO=off` makes those rules
+wait for you instead.
+
+A rule the agent removed shows in the feed with **Request changes**; its pick **Put the rule back** adds it again.
+
+A line taken back shows in the history, struck through, with when you took it back, and a **Restore** button. Request
+changes and Restore are yours only: your signed-in session, from the dashboard (not the command line, and never the agent).
+
+**Restore** (`POST /api/brain-changes/<id>/restore`) undoes a take-back (Request changes, "We don't need this"; the API route is still `flag`). A note's file moves back from
 `memory/.flagged/` to `memory/<name>.md`, unless a note with that name is there now (then nothing moves and
 it says so). A rule is added again the way `/learn` adds one, accepted by you. The flag is cleared and the
 growth log records `restored`.
@@ -118,24 +198,23 @@ growth log records `restored`.
 ### Rewrite a learned line
 
 A learned line is sometimes too specific (one incident, one pull request, the exact commands), or just not
-quite right. Tap **Rewrite…** on it, on a card waiting for you or under a Day-by-day row, and a small box asks
+quite right. Tap **Rewrite…** under a Day-by-day row (on a card waiting for you, **Request changes** does the same), and a small box asks
 what should change. It starts as "Make it more general and keep one short example."; type anything else you
 want. **Send to Host** hands it to the agent's Host, so the agent itself is not interrupted. The
 request is a card on the Host's own board ("Rewrite: ...") holding the line and your words, with a short
 message naming it, and the line reads "Rewriting… (card HELP-4)" until the answer comes.
 
 The answer is a proposal, never a change: a card **"Rewritten as you asked"** shows the old text
-struck through and muted, then the new text, with **Decline** and **Accept**. Accept replaces the old line (a
+struck through and muted, then the new text, with **Request changes** and **Accept**. Accept replaces the old line (a
 note's file under the same name, or the rule's bullet under `## Taught`; a line still waiting is declined and
-the new one is saved). Decline keeps the old line.
+the new one is saved). **Keep the original** under Request changes keeps the old line.
 
-Not right yet? Tap **Change it…**, beside Decline and Accept, say what should change, and **Send to
-Host**. The Host gets the ORIGINAL text (never the last proposal as the new "before"), the current
+Not right yet? Tap **Request changes**, say what should change, and **Send**. The Host gets the ORIGINAL text (never the last proposal as the new "before"), the current
 proposal and every request so far, in order, and its answer replaces the proposal on the same card (one card per
 line, never two). The card keeps the original struck through, shows the latest text under After, and a line
 "Revision 2 · your requests: ..."; **Earlier revisions** lists the older texts. While the Host works the card
 says so and Accept is off; if its card is closed without an answer, the card stays as it was. Accept applies the
-latest revision; Decline drops the whole thread and keeps the original (`POST /api/brain-changes/<proposal id>/generalize-revise`,
+latest revision; Keep the original drops the whole thread and keeps the original (`POST /api/brain-changes/<proposal id>/generalize-revise`,
 `{bot, ask}`; the Host answers with the same `learn generalize-result` command).
 
 Either way the Host's card is closed. A rewrite of
