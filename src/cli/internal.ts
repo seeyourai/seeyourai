@@ -183,6 +183,7 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   }
 
   // A PreToolUse hook: blocks an agent's writes into applications (lib/bot/app-guard.ts). Never needs a bot context.
+  // It answers within a few seconds whatever the disk does; a lookup left stuck is dropped by process.exit.
   if (sub === 'app-guard') {
     const { runAppGuard } = await import('../lib/bot/app-guard.ts')
     const i = args.indexOf('--log')
@@ -190,21 +191,24 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     const bi = args.indexOf('--bot')
     const bot = bi >= 0 ? (args[bi + 1] ?? '') : ''
     const stdin = await new Response(Bun.stdin.stream()).text().catch(() => '')
-    const r = await runAppGuard(stdin, async m => { if (logFile) await makeLogger(logFile)(m) }, undefined, bot, async target => {
-      // Tell the agent (once per day) what was blocked; the owner too only when GUARD_OWNER_NOTICES is on. Any failure here must never change the block.
-      const { noticeGuardBlock, guardOwnerNoticesOn } = await import('../lib/bot/app-guard-notice.ts')
+    // Tell the agent (once per day) what happened; the owner too only when GUARD_OWNER_NOTICES is on. Any failure here must never change the answer.
+    const notice = async (send: (name: string, n: typeof import('../lib/bot/app-guard-notice.ts'), d: import('../lib/bot/app-guard-notice.ts').GuardNoticeDeps) => Promise<boolean>, subject: string) => {
+      const n = await import('../lib/bot/app-guard-notice.ts')
       const { notify } = await import('../commands/notify.ts')
       const { messageBot, registerMailbox } = await import('../commands/mail.ts')
       const { botsDirOf } = await import('../lib/bot/bot-roster.ts')
       const nctx = await resolveBotContext({ selfHarnessDir: SELF_HARNESS, botEnvPath: process.env.BOT_ENV, botDirArg: process.env.BOT_ENV ? undefined : process.cwd(), botNameOverride: bot || process.env.BOT_NAME })
       const name = bot || nctx.botName
-      await noticeGuardBlock(name, target, {
+      await send(name, n, {
         stateDir: nctx.stateDir, now: Date.now,
-        sendAgent: async m => { await registerMailbox(nctx.seeyouraiHome, 'seeyourai'); await messageBot(nctx.seeyouraiHome, botsDirOf(nctx.seeyouraiHome), name, m, { from: 'seeyourai', subject: 'Read guard blocked a command' }); return true },
+        sendAgent: async m => { await registerMailbox(nctx.seeyouraiHome, 'seeyourai'); await messageBot(nctx.seeyouraiHome, botsDirOf(nctx.seeyouraiHome), name, m, { from: 'seeyourai', subject }); return true },
         sendOwner: m => notify(nctx, m),
-        ownerNotices: guardOwnerNoticesOn(nctx.raw),
+        ownerNotices: n.guardOwnerNoticesOn(nctx.raw),
       })
-    })
+    }
+    const r = await runAppGuard(stdin, async m => { if (logFile) await makeLogger(logFile)(m) }, undefined, bot,
+      target => notice((name, n, d) => n.noticeGuardBlock(name, target, d), 'Read guard blocked a command'),
+      (path, target) => notice((name, n, d) => n.noticeSlowDisk(name, path, target, d), 'The disk did not answer'))
     if (r.stderr) process.stderr.write(r.stderr + '\n')
     process.exit(r.code)
   }
