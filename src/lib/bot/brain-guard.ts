@@ -9,6 +9,7 @@
 
 import { readFile, stat, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { AVATAR_FILE } from './avatar.ts'
 
 export const MAX_BRAIN_FILE_BYTES = 5 * 1024 * 1024
 export const BRAIN_ALLOW_FILE = '.brain-allow'
@@ -24,7 +25,7 @@ const ANY_DEPTH_FOLDERS = new Set(['node_modules'])
 const HISTORY_FOLDER = 'history'
 
 /** A deletion pin also records the held file it is paired with and when it began (ms), so it ends with the pair or after a day. */
-export interface Held { path: string; reason: string; partner?: string; since?: number }
+export interface Held { path: string; reason: string; partner?: string; since?: number; /** The agent's own avatar (avatar.vrm in its folder): held for its size, but not a working file to move. */ own?: 'avatar' }
 export const MAX_PIN_MS = 24 * 60 * 60 * 1000
 
 export function parseAllow(text: string): string[] {
@@ -94,7 +95,7 @@ export async function findHeld(botDir: string, root: string, prefix: string, fil
       deleted ??= await move.deletedBlobs()
       if (deleted.size && deleted.has(await move.hash(abs))) continue
     }
-    held.push({ path: f, reason })
+    held.push(rel === AVATAR_FILE ? { path: f, reason, own: 'avatar' } : { path: f, reason })
   }
   return held
 }
@@ -179,7 +180,10 @@ export function formatHeld(held: Held[]): string {
   if (!held.length) return 'Nothing is held back: every new file in the brain is being committed.\n'
   const lines = [`${held.length} file${held.length === 1 ? ' is' : 's are'} held back from the brain sync (left untouched on disk):`]
   for (const h of held) lines.push(`  ${h.path}  (${h.reason})`)
-  lines.push('', 'Working files belong in the agent\'s data folder ($SEEYOURAI_DATA_DIR), not in git. Move them there,',
+  const avatars = held.filter(h => h.own === 'avatar')
+  // The avatar must stay in the agent's folder (that is where it is read from), so it is never told to move.
+  if (held.length > avatars.length) lines.push('', 'Working files belong in the agent\'s data folder ($SEEYOURAI_DATA_DIR), not in git. Move them there,',
     `or add a line to ${BRAIN_ALLOW_FILE} in the agent's folder to let one in (see docs/SYNC.md).`)
+  if (avatars.length) lines.push('', `${avatars.map(h => h.path).join(', ')} ${avatars.length === 1 ? 'is' : 'are'} the agent's own avatar: ${avatars.length === 1 ? 'it is' : 'they are'} not in git because of ${avatars.length === 1 ? 'its' : 'their'} size. Leave ${avatars.length === 1 ? 'it' : 'them'} where ${avatars.length === 1 ? 'it is' : 'they are'} (the agent reads ${avatars.length === 1 ? 'it' : 'them'} from its folder) and keep a copy elsewhere, since the brain does not back ${avatars.length === 1 ? 'it' : 'them'} up.`)
   return lines.join('\n') + '\n'
 }

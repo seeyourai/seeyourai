@@ -6,5 +6,6 @@ import { agentsFolder } from './003-agents-folder.ts'
 import { mailTrustedComputers } from './004-mail-trusted-computers.ts'
 import { cardUsageBackfill } from './005-card-usage-backfill.ts'
 import { hostFolder } from './006-host-folder.ts'
+import { firstConversation } from './007-first-conversation.ts'
 
-export const MIGRATIONS: readonly Migration[] = [recordBrainVersion, botIds, agentsFolder, mailTrustedComputers, cardUsageBackfill, hostFolder]
+export const MIGRATIONS: readonly Migration[] = [recordBrainVersion, botIds, agentsFolder, mailTrustedComputers, cardUsageBackfill, hostFolder, firstConversation]
