@@ -9,6 +9,9 @@ import type { CheckOpts, Finding } from './skill-checks.ts'
 import { brainSkills, type BrainSkill } from './skills-dir.ts'
 import { indexLinks } from './memory-index-links.ts'
 import { GENERATED_HEADER } from '../harness/assemble-instructions.ts'
+import { isJournalFile } from '../talk/talk-journal.ts'
+import { isToldFile } from '../talk/talk-told.ts'
+import { isTopicsFile } from '../talk/talk-topics.ts'
 import { isInsideWorkTree, unpushedCommits } from '../system/git.ts'
 
 /** Start-of-session load above this many bytes is a warning. */
@@ -82,8 +85,9 @@ function skillDescription(text: string): string | null {
 }
 
 /** Count each startup file once, and keep imported indexes for the index checks. */
-export async function startLoad(o: CheckOpts, skills: BrainSkill[]): Promise<{ instruction: string; parts: Part[]; imported: Map<string, Document>; stale: boolean }> {
+export async function startLoad(o: CheckOpts, skills: BrainSkill[]): Promise<{ instruction: string; parts: Part[]; imported: Map<string, Document>; loaded: Set<string>; stale: boolean }> {
   const parts: Part[] = []
+  const loaded = new Set<string>()
   const visited = new Set<string>()
   const imported = new Map<string, Document>()
   const claude = !o.harness || o.harness === 'claude-code' || o.harness === 'claude-agent-sdk'
@@ -100,6 +104,7 @@ export async function startLoad(o: CheckOpts, skills: BrainSkill[]): Promise<{ i
   let sourceNewest = 0
   const add = async (doc: Document, isImport = false, count = true): Promise<void> => {
     if (!count) sourceNewest = Math.max(sourceNewest, (await stat(doc.real).catch(() => null))?.mtimeMs ?? 0)
+    if (isImport) { loaded.add(doc.file); loaded.add(doc.real) }
     if (isImport && (INDEX_NAME.test(basename(doc.file)) || INDEX_NAME.test(basename(doc.real)) || INDEX_HEADING.test(doc.text))) {
       if (!imported.has(doc.real)) imported.set(doc.real, doc)
     }
@@ -133,7 +138,7 @@ export async function startLoad(o: CheckOpts, skills: BrainSkill[]): Promise<{ i
     const description = skillDescription(skill.text)
     if (description) parts.push({ rel: join(skill.rel, 'SKILL.md') + ' description', bytes: Buffer.byteLength(description) })
   }
-  return { instruction: root ? basename(root.file) : preferred, parts, imported, stale }
+  return { instruction: root ? basename(root.file) : preferred, parts, imported, loaded, stale }
 }
 
 function loadFinding(instruction: string, parts: Part[]): Finding[] {
@@ -252,7 +257,7 @@ function indexSizeFindings(o: CheckOpts, root: string, doc: Document, imported: 
   return out
 }
 
-async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Promise<Finding[]> {
+async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>, loaded: Set<string>): Promise<Finding[]> {
   const out: Finding[] = []
   const dir = resolve(o.botDir, 'memory')
   const main = await readDocument(join(o.botDir, MAIN_INDEX))
@@ -313,6 +318,10 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
         targets.add(target)
       }
     }
+    // An @file.md line loads that file at every start, so it is indexed (importsOf skips code and e-mail addresses).
+    for (const imp of importsOf(doc.text)) {
+      if (imp.toLowerCase().endsWith('.md')) targets.add(imp.startsWith('~/') ? join(o.userHome ?? homedir(), imp.slice(2)) : resolve(dirname(doc.file), imp))
+    }
     for (const target of targets) {
       linked.add(target)
       if (!isTopic(target)) { if (target.toLowerCase().endsWith('.md')) await followNote(target); continue }
@@ -322,6 +331,8 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
     for (const target of wiki) await followNote(target)
   }
   if (main) await follow(main, true)
+  // Notes the instruction file loads through its @imports are loaded too, whatever the index says.
+  for (const path of loaded) if (path.toLowerCase().endsWith('.md')) await followNote(path)
   // An index with frontmatter counts as an index only when the main index reaches it; otherwise it is a misnamed fact.
   const fm = [...misnamed].sort()
   const asIndex = new Set(fm.filter(n => indexLike.has(n) && linked.has(join(dir, n))))
@@ -354,9 +365,14 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
     const text = await readFile(join(dir, f), 'utf8').catch(() => null)
     if (text === null || text.includes(MARKER)) continue
     if (!linked.has(join(dir, f))) out.push({ check: 'fact', where: `memory/${f}`, text: 'is not in the memory index, so it is never found.', fix: `Link to the fact from the appropriate topic index and link that index from ${where}. A [[slug]] link from a note that is already indexed is enough.` })
-    if (!/^---\r?\n[\s\S]*?\r?\n---/.test(text)) out.push({ check: 'fact', where: `memory/${f}`, text: 'has no frontmatter (name, description, metadata.type).', fix: `Put a --- block at the top of memory/${f} with name, description and metadata.type (user, feedback, project or reference).` })
+    if (!/^---\r?\n[\s\S]*?\r?\n---/.test(text) && !harnessWritten(f, text)) out.push({ check: 'fact', where: `memory/${f}`, text: 'has no frontmatter (name, description, metadata.type).', fix: `Put a --- block at the top of memory/${f} with name, description and metadata.type (user, feedback, project or reference).` })
   }
   return out
+}
+
+/** A talk file the harness writes itself (lib/talk): judged by the marker it carries, so a hand-written file of that name is not spared. */
+function harnessWritten(name: string, text: string): boolean {
+  return (name === 'talk-journal.md' && isJournalFile(text)) || (name === 'talk-told.md' && isToldFile(text)) || (name === 'talk-topics.md' && isTopicsFile(text))
 }
 
 const BOARD_FOLDER = /\bbacklog\/(?:tasks|drafts)\b/
@@ -388,9 +404,9 @@ async function boardFolderFindings(o: CheckOpts): Promise<Finding[]> {
 
 /** The memory findings for one agent: start-of-session load, index shape, index links, fact files. */
 export async function memoryChecks(o: CheckOpts, skills?: BrainSkill[]): Promise<Finding[]> {
-  const { instruction, parts, imported, stale } = await startLoad(o, skills ?? await brainSkills(o.botDir, o.home))
+  const { instruction, parts, imported, loaded, stale } = await startLoad(o, skills ?? await brainSkills(o.botDir, o.home))
   const staleFinding: Finding[] = stale ? [{ check: 'load', where: instruction, text: `${instruction} is stale; it is rebuilt at the next launch.`, fix: 'Nothing to do: it is generated from CLAUDE.md and its imports, and the next launch rewrites it.' }] : []
-  return [...loadFinding(instruction, parts), ...staleFinding, ...(await indexAndFacts(o, imported)), ...(await boardFolderFindings(o)), ...(await unpushedFinding(o))]
+  return [...loadFinding(instruction, parts), ...staleFinding, ...(await indexAndFacts(o, imported, loaded)), ...(await boardFolderFindings(o)), ...(await unpushedFinding(o))]
 }
 
 /** Commits made here that the remote does not have. Quiet when sync is off, there is no remote, or the remote cannot be reached. */
