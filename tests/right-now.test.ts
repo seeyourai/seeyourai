@@ -281,6 +281,7 @@ describe('the Chat tab fills the window', () => {
     expect(isChatShell({ kind: 'bot', bot: 'helperbot' })).toBe(true)
     expect(isChatShell({ kind: 'bot', bot: 'helperbot', botTab: 'chat' })).toBe(true)
     expect(isChatShell({ kind: 'bot', bot: 'helperbot', botTab: 'board' })).toBe(false)
+    expect(isChatShell({ kind: 'clone', bot: 'helperbot', clone: 'i-0a1b2c3d' })).toBe(true)
     expect(isChatShell({ kind: 'home' })).toBe(false)
   })
 })

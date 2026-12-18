@@ -193,7 +193,6 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
         clone={{ original: bot, originalLabel: bot }}
         // One block per turn, from the clone's own liveness (an older server sends none: the chat as before).
         {...(composerState === 'ended' ? { turns: { working: false } } : clone && owner && clone.working !== undefined ? { turns: { working: clone.working } } : { turns: {} })}
-        fit
         emptyText={composerState === 'show' ? 'Nothing from this clone yet. Say hello.' : 'No saved messages from this clone.'}
       />
       </div>

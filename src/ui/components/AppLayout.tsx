@@ -90,8 +90,8 @@ function ReplyAlert({ route }: { route: Route }) {
   return null
 }
 
-/** A bot's Chat tab is the window's height, not a page: header and tabs on top, the composer at the foot, only the list scrolls (.chat-shell). */
-export const isChatShell = (route: Route): boolean => route.kind === 'bot' && !!route.bot && (route.botTab ?? 'chat') === 'chat'
+/** A bot's Chat tab, or a clone's chat, is the window's height, not a page: header and tabs on top, the composer at the foot, only the list scrolls (.chat-shell). */
+export const isChatShell = (route: Route): boolean => (route.kind === 'bot' && !!route.bot && (route.botTab ?? 'chat') === 'chat') || (route.kind === 'clone' && !!route.bot && !!route.clone)
 
 /** Keeps `--vvh`, `--vv-top`, and `html.vv-keyboard` synced with the visual viewport for every screen,
  *  and locks document scroll when a fixed-viewport shell (`chat-shell` or mobile `talk-shell`) is active. */

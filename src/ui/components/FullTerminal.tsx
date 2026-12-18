@@ -26,11 +26,12 @@ import { Maximize2, X } from 'lucide-react'
 type Mode = 'lines' | 'full'
 
 /** `name`: an agent, an ad-hoc session, or a clone's id (i-0123abcd): the server finds its session. `linesLabel`: the first tab's name. */
-export function TerminalModes({ name, children, linesLabel = 'Watch & type' }: { name: string; children: ReactNode; linesLabel?: string }) {
+/** `fill`: take the height the page has left and scroll inside it (a page that does not scroll itself). */
+export function TerminalModes({ name, children, linesLabel = 'Watch & type', fill = false }: { name: string; children: ReactNode; linesLabel?: string; fill?: boolean }) {
   const [mode, setMode] = useState<Mode>(() => (typeof location === 'undefined' ? 'lines' : initialTerminalMode(location.search)))
   return (
-    <div className="flex-1 min-w-0">
-      <Tabs value={mode} onValueChange={v => setMode(v as Mode)} className="mb-2.5">
+    <div className={fill ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto' : 'flex-1 min-w-0'}>
+      <Tabs value={mode} onValueChange={v => setMode(v as Mode)} className="mb-2.5 flex-none">
         <TabsList aria-label="Terminal view">
           <TabsTrigger value="lines" className="px-3">{linesLabel}</TabsTrigger>
           <TabsTrigger value="full" className="px-3">Full terminal</TabsTrigger>

@@ -13,7 +13,7 @@ export function CloneTerminal({ id, computer }: { id: string; computer?: string 
   if (computer) return <CloneActivity id={id} computer={computer} />
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="clone-terminal-modes">
-      <TerminalModes name={id} linesLabel="Watch">
+      <TerminalModes name={id} linesLabel="Watch" fill>
         <ClonePane id={id} />
       </TerminalModes>
     </div>
@@ -46,7 +46,7 @@ function ClonePane({ id, label = 'Clone terminal (read only)', note }: { id: str
       <pre
         ref={box}
         onScroll={e => { const el = e.currentTarget; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24 }}
-        className="m-0 min-h-[60vh] flex-1 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border border-line bg-[#0d1017] p-2 font-mono text-xs leading-snug text-[#e6e6e6]"
+        className="m-0 min-h-40 flex-1 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border border-line bg-[#0d1017] p-2 font-mono text-xs leading-snug text-[#e6e6e6]"
         tabIndex={0}
         aria-label={label}
         data-testid="clone-terminal-pane"
