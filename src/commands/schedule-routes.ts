@@ -17,7 +17,7 @@ import { botEnvPath, botsDirOf, resolveBotRef, type BotRef, type RosterOpts } fr
 import { createSchedule, readSource, ScheduleError, setPaused, trashSchedule, updateSchedule } from '../lib/bot/schedule-edit.ts'
 import { parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import { checkCommandHash, isCheckApproved, recordCheckDecision } from '../lib/bot/schedule-check-approval.ts'
-import { atProblem, boundedNextRuns, boundsProblem, boundsWords, cronProblem, cronWords, normalizeAt, onceWords, parseAtDate, parseCountValue, parseRunsValue } from '../lib/bot/schedule-when.ts'
+import { atProblem, boundedNextRuns, boundsProblem, boundsWords, cronProblem, cronWords, endsPastProblem, normalizeAt, normalizeEnds, onceWords, parseAtDate, parseCountValue, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { boundedRepeatNextRuns, normalizeRepeat, normalizeUntil, parseRepeat, repeatProblem, repeatWords, singleStartClock, untilClockWords, untilProblem, windowEnd, windowOverlapProblem } from '../lib/bot/schedule-repeat.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { messageBot } from './mail.ts'
@@ -132,7 +132,8 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         }, nostore)
       }
       const starts = url.searchParams.get('starts')?.trim() || null
-      const ends = url.searchParams.get('ends')?.trim() || null
+      const endsParam = url.searchParams.get('ends')?.trim() || null
+      const ends = endsParam ? normalizeEnds(endsParam) ?? endsParam : null
       const countParam = url.searchParams.get('count')
       let count: number | null = null
       if (countParam !== null && countParam.trim() !== '') {
@@ -280,7 +281,8 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
     const hasEnds = 'ends' in body
     const hasCount = 'count' in body
     const startsIn = hasStarts ? (body.starts === null ? null : str(body.starts)?.trim() || null) : undefined
-    const endsIn = hasEnds ? (body.ends === null ? null : str(body.ends)?.trim() || null) : undefined
+    const endsRaw = hasEnds ? (body.ends === null ? null : str(body.ends)?.trim() || null) : undefined
+    const endsIn = endsRaw ? normalizeEnds(endsRaw) ?? endsRaw : endsRaw
     let countIn: number | null | undefined
     if (hasCount) {
       if (body.count === null) countIn = null
@@ -299,6 +301,8 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         }
         const badBounds = boundsProblem({ starts: startsIn, ends: endsIn, count: countIn })
         if (badBounds) return no(badBounds, 400)
+        const pastEnd = endsPastProblem(endsIn, now)
+        if (pastEnd) return no(pastEnd, 400)
         if (repeat !== undefined) {
           const bad = repeatProblem(repeat, { starts: startsIn ?? null })
           if (bad) return no(bad, 400)
@@ -336,6 +340,8 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         const mergedCount = at !== undefined ? null : (countIn !== undefined ? countIn : parseCountValue(parseCountFrontmatter(existingSrc)))
         const badBounds = boundsProblem({ starts: mergedStarts, ends: mergedEnds, count: mergedCount })
         if (badBounds) return no(badBounds, 400)
+        const pastEnd = endsIn ? endsPastProblem(endsIn, now) : null
+        if (pastEnd) return no(pastEnd, 400)
         const mergedRepeat = repeat !== undefined ? repeat : (cron !== undefined || at !== undefined ? null : parseRepeatFrontmatter(existingSrc))
         if (mergedRepeat && at === undefined) {
           const bad = repeatProblem(mergedRepeat, { starts: mergedStarts })

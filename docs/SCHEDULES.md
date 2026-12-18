@@ -127,11 +127,28 @@ Remind Alex to water the tomatoes.
 ```
 
 - `starts:` (`YYYY-MM-DD`, optional): does not fire before this local date.
-- `ends:` (`YYYY-MM-DD`, optional): does not fire after this local date (inclusive).
+- `ends:` (optional): a local date (`YYYY-MM-DD`), which runs through the whole of that day, or a local date and time (`2026-12-11T07:00` or `2026-12-11 07:00`, written as `at:` is), which stops the schedule at that moment: nothing starts at or after it, not even a run that was due earlier and is late.
 - `count:` (integer `>= 1`, optional): stops after N runs. Each time it fires, `runs: <n>` is stamped in the file before the agent is handed the prompt. A `when:` check that finds nothing does not count.
 - Both `ends:` and `count:` may be set together; whichever comes first ends the schedule.
 - Once the end date has passed or `runs` reaches `count`, the schedule never fires again and shows as **Ended** (the file is kept for history).
-- In the CLI: `seeyourai schedules add <agent> --title "..." --cron "..." --starts D --ends D --count N --prompt "..."`.
+- In the CLI: `seeyourai schedules add <agent> --title "..." --cron "..." --starts D --ends D --count N --prompt "..."`. `--ends "2026-12-11 07:00"` takes a time. An end in the past, or at or before `--starts`, is refused.
+- In the form, "End date" has an optional "Stop at" time under it. Leave it empty for the whole day.
+
+  ![An end date with a time](media/schedule-ends-time-phone.webp)
+
+- An older seeyourai does not know the time form: it skips such a schedule and logs `invalid ends`, so it never runs past the end, but it does not run before it either. Update every computer the agent runs on first.
+
+### Example: work through a list until 7:00 AM
+
+An agent told "keep going through this list until 7 tomorrow morning" makes one schedule that wakes it every 25 minutes and stops by itself. The prompt holds the goal, the end time, and a notes file to read first, so each wake-up picks up where the last stopped:
+
+```sh
+seeyourai schedules add helperbot --title "Overnight list" --cron "*/25 * * * *" --ends "2026-12-11 07:00" --prompt "Goal: work through the list in notes/overnight.md. Read that file first, do one checked improvement, write what you did and what is next at the end of it, then stop. This schedule ends at 7:00 AM; do not start anything that will not finish by then."
+```
+
+The built-in `work-session` skill has the whole method, so you can also just tell an agent "work on this until 7 tomorrow morning".
+
+It shows as **Ended** after 7:00 AM. Add `--count 20` to stop sooner: whichever comes first wins.
 
 ## Only when there is work
 

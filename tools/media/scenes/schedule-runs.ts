@@ -22,6 +22,20 @@ async function fillNewSchedule(page: Page): Promise<void> {
   await page.fill('#sf-time', '07:30')
   await page.fill('#sf-prompt', 'Remind me to water the plants on the balcony, and say if the forecast is dry for the week.')
 }
+/** The New schedule form with an end date and a time on it. */
+async function fillEndsAtTime(page: Page): Promise<void> {
+  await fillNewSchedule(page)
+  await page.fill('#sf-title', 'Cake menu session')
+  await page.fill('#sf-prompt', 'Read work/cake-menu.md first, then do one pass as the work-session skill says.')
+  await page.click('[data-testid=sf-ends-mode]')
+  await page.getByRole('option', { name: 'On date', exact: true }).click()
+  await page.waitForSelector('#sf-ends')
+  const d = new Date(`${await page.inputValue('#sf-starts')}T12:00:00`)
+  d.setDate(d.getDate() + 7)
+  await page.fill('#sf-ends', d.toISOString().slice(0, 10))
+  await page.fill('#sf-ends-time', '07:00')
+  await page.locator('#sf-ends-time').scrollIntoViewIfNeeded()
+}
 /** The New schedule form switched to Does not repeat, with a date and time. */
 async function fillOnceSchedule(page: Page): Promise<void> {
   await page.click('[data-testid=new-schedule]')
@@ -84,6 +98,11 @@ export const scenes: Scene[] = [
   shot('schedule-once-phone', 'New schedule: Does not repeat with date and time picker (phone)', 'schedule-runs', {
     motion: 'reduce', path: '/schedules?view=list', size: [390, 844], ready: READY, act: fillOnceSchedule, then: ONCE_READY,
     final: `!!document.querySelector('[data-testid=sf-save]')`,
+  }),
+  shot('schedule-ends-time-phone', 'New schedule: an end date with an end time, so work stops at that clock (phone)', 'schedule-runs', {
+    motion: 'reduce', path: '/schedules?view=list', size: [390, 1100], ready: READY, act: fillEndsAtTime,
+    then: `!!document.querySelector('[data-testid=sf-preview]') && document.querySelector('[data-testid=sf-preview]').innerText.includes('7:00 AM')`,
+    final: `!!document.querySelector('[data-testid=sf-ends-time]')`,
   }),
   {
     name: 'schedule-repeat-open-phone',

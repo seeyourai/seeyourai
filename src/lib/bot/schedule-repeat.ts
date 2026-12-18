@@ -11,7 +11,7 @@
 // written; the file keeps one key.
 
 import { runsBetween } from './cron.ts'
-import { DAY_NAMES, localDateKey, parseAtDate, parseLocalDate } from './schedule-when.ts'
+import { DAY_NAMES, endsAllows, endsPassed, localDateKey, parseAtDate, parseLocalDate } from './schedule-when.ts'
 
 const DOW_CODE = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'] as const
 const CODE_INDEX: Record<string, number> = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 }
@@ -327,7 +327,7 @@ export function repeatRunsBetween(
     const t = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate(), rule.hour, rule.minute, 0, 0)
     // A spring-forward gap: 2:30 does not exist, and the Date rolled forward. Skip it.
     if (t.getHours() === rule.hour && t.getMinutes() === rule.minute && repeatMatches(rule, t, o.starts)) {
-      if (t.getTime() >= from.getTime() && t.getTime() < until.getTime() && (!o.ends || localDateKey(t) <= o.ends)) out.push(t)
+      if (t.getTime() >= from.getTime() && t.getTime() < until.getTime() && endsAllows(o.ends, t)) out.push(t)
     }
     cursor.setDate(cursor.getDate() + 1)
   }
@@ -357,7 +357,7 @@ export function boundedRepeatNextRuns(
   o: { starts?: string | null; ends?: string | null; limit?: number | null; runs?: number | null } = {},
 ): Date[] {
   if (count <= 0) return []
-  if (o.ends && localDateKey(now) > o.ends) return []
+  if (endsPassed(o.ends, now)) return []
   if (o.limit !== null && o.limit !== undefined && (o.runs ?? 0) >= o.limit) return []
   const remaining = o.limit !== null && o.limit !== undefined ? Math.max(0, o.limit - (o.runs ?? 0)) : count
   const want = Math.min(count, remaining)

@@ -207,9 +207,14 @@ export function ScheduleFields({ value, onChange, mode, bots, preview }: {
             </Field>
 
             {(value.endsMode === 'on' || value.endsMode === 'both') && (
-              <Field label="End date" htmlFor="sf-ends">
-                <Input id="sf-ends" type="date" value={value.ends} onChange={e => set({ ends: e.target.value })} data-testid="sf-ends" />
-              </Field>
+              <>
+                <Field label="End date" htmlFor="sf-ends">
+                  <Input id="sf-ends" type="date" value={value.ends} onChange={e => set({ ends: e.target.value })} data-testid="sf-ends" />
+                </Field>
+                <Field label="Stop at (optional)" htmlFor="sf-ends-time" hint="On that date, nothing starts at or after this time. Empty: the whole day.">
+                  <Input id="sf-ends-time" type="time" value={value.endsTime} onChange={e => set({ endsTime: e.target.value })} data-testid="sf-ends-time" />
+                </Field>
+              </>
             )}
 
             {(value.endsMode === 'after' || value.endsMode === 'both') && (

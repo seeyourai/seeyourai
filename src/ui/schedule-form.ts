@@ -29,6 +29,7 @@ import {
   normalizeAt,
   onceWords,
   parseAtDate,
+  parseEnds,
   parseLocalDate,
   whenProblem,
   whenToCron,
@@ -78,6 +79,8 @@ export interface FormState {
   endsMode: EndsMode
   /** "YYYY-MM-DD" when endsMode is 'on' or 'both'. */
   ends: string
+  /** "HH:MM" the schedule stops at on that date, or empty for the whole day. */
+  endsTime: string
   /** Run count limit when endsMode is 'after' or 'both'. */
   count: number
   prompt: string
@@ -131,6 +134,7 @@ export function blankForm(bot: string, now: Date = new Date()): FormState {
     cron: '0 9 * * *',
     endsMode: 'never',
     ends: '',
+    endsTime: '',
     count: 10,
     prompt: '',
   }
@@ -143,7 +147,10 @@ export function formFromCron(
   bounds: { starts?: string | null; ends?: string | null; count?: number | null } = {},
 ): FormState {
   const starts = bounds.starts ?? ''
-  const ends = bounds.ends ?? ''
+  // A saved end with a time is shown as its date and its time, so saving the form keeps the time.
+  const endsBound = parseEnds(bounds.ends)
+  const ends = endsBound?.kind === 'moment' ? localDateKey(endsBound.at) : bounds.ends ?? ''
+  const endsTime = endsBound?.kind === 'moment' ? clock(endsBound.at.getHours(), endsBound.at.getMinutes()) : ''
   const count = bounds.count ?? base.count
   const endsMode: EndsMode =
     bounds.ends && bounds.count !== undefined && bounds.count !== null
@@ -154,7 +161,7 @@ export function formFromCron(
           ? 'after'
           : 'never'
 
-  const common = { ...base, starts, endsMode, ends, count }
+  const common = { ...base, starts, endsMode, ends, endsTime, count }
   if (!cron) return { ...common, repeat: 'custom', customKind: 'cron', cron: '' }
   const w = cronToWhen(cron)
   if (!w) return { ...common, repeat: 'custom', customKind: 'cron', cron }
@@ -264,7 +271,7 @@ export function setCustomKind(f: FormState, customKind: CustomKind, now: Date = 
   if (f.customKind === 'cron') {
     const back = cronToWhen(f.cron)
     if (back && (back.kind === 'weekly' || back.kind === 'everyDays' || back.kind === 'minutes' || back.kind === 'hourly')) {
-      return formFromCron({ ...f, customKind }, f.cron, { starts: f.starts, ends: f.endsMode === 'on' || f.endsMode === 'both' ? f.ends : null, count: f.endsMode === 'after' || f.endsMode === 'both' ? f.count : null })
+      return formFromCron({ ...f, customKind }, f.cron, { starts: f.starts, ends: f.endsMode === 'on' || f.endsMode === 'both' ? (f.endsTime ? `${f.ends}T${f.endsTime}` : f.ends) : null, count: f.endsMode === 'after' || f.endsMode === 'both' ? f.count : null })
     }
   }
   return { ...f, customKind }
@@ -336,7 +343,8 @@ export function formBounds(f: FormState): { starts?: string; ends?: string; coun
   const wantEnds = f.endsMode === 'on' || f.endsMode === 'both'
   const wantCount = f.endsMode === 'after' || f.endsMode === 'both'
   if (wantEnds && !f.ends.trim()) return { problem: 'Pick an end date.' }
-  const ends = wantEnds ? f.ends.trim() : undefined
+  const endsTime = wantEnds ? f.endsTime.trim() : ''
+  const ends = wantEnds ? (endsTime ? `${f.ends.trim()}T${endsTime}` : f.ends.trim()) : undefined
   const count = wantCount ? f.count : undefined
   const bad = boundsProblem({ starts, ends, count })
   if (bad) return { problem: bad }
