@@ -23,12 +23,12 @@ export function TrustedComputerSwitch({ name, label, isOwner, onChanged }: { nam
   }
   return (
     <div className="mt-3" data-testid={`trusted-computer-${name}`}>
-      <div className="row between gap-3">
+      <div className="row between gap-3 max-sm:flex-col max-sm:items-stretch" data-testid={`trusted-computer-row-${name}`}>
         <div className="small muted">
           <b>Trusted</b>: {label}'s jobs get normal network (setup with no allow lists, the agent any public host over HTTPS). Their files stay limited as before. Mark only a computer you own: an agent with network can be steered by what it reads into sending code out.
           {!isOwner && ' Only the owner can change this.'}
         </div>
-        <Switch checked={on} disabled={busy || !isOwner} aria-label={`Trust ${label}`} data-testid={`trusted-computer-switch-${name}`}
+        <Switch className="max-sm:self-start max-sm:my-2.5 max-sm:after:-inset-y-3.5" checked={on} disabled={busy || !isOwner} aria-label={`Trust ${label}`} data-testid={`trusted-computer-switch-${name}`}
           onCheckedChange={v => void change(v)} />
       </div>
       {error && <div role="status" className="tiny mt-2 text-err">{error}</div>}
