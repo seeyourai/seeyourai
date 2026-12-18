@@ -207,6 +207,9 @@ agent reads at the start of every session:
   on another computer this install knows (or says is "on the other computer"), which this disk cannot see; and a path
   inside the seeyourai home that the same sentence says a command makes later ("the default ledger for `--record`",
   "is made by the first run"), which is shown as a note on the command line and left out of the dashboard's warnings.
+  A path is also called gone only with evidence: if the agent's folder is in git and its history never had that path
+  (it may belong to another repo or computer), it is shown as that same kind of note. With no git repo, a shallow
+  history or a git error, the warning stays.
 - The built-in **brain-tidy** skill acts on those findings. Ask an agent to "tidy your brain", or run it
   when `brain-check` warns. It shortens index lines by moving each detail into the note first, marks
   stale notes as stale, adds missing index lines and frontmatter, and makes one commit.

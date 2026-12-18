@@ -2,7 +2,7 @@
 
 import { existsSync } from 'node:fs'
 import { realpath, rm } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { execCapture } from './proc.ts'
 import { releaseTags } from '../core/release-version.ts'
 
@@ -360,4 +360,32 @@ export async function addAllExcluding(dir: string, paths: string[], exclude: str
     if ((await run([...base, 'add', '-A', '--', ...batch])).code !== 0) return false
   }
   return true
+}
+
+/**
+ * Which of `places` (absolute paths under `dir`'s repo) the repo's history ever had, as a file or as anything under a folder.
+ * A path outside the repo counts as one it had: this history cannot say it was never there.
+ * Null when nothing can be told: no repo, a shallow history, git failing or timing out. Paths are taken literally (no patterns), after `--`.
+ */
+export async function everInHistory(dir: string, places: readonly string[], timeoutMs = 5_000): Promise<Set<string> | null> {
+  const info = await git(dir, ['rev-parse', '--show-toplevel', '--is-shallow-repository'], timeoutMs)
+  if (info.code !== 0) return null
+  const [top, shallow] = info.stdout.split('\n')
+  if (!top || shallow !== 'false') return null
+  let realTop: string, realDir: string
+  try { realTop = await realpath(top); realDir = await realpath(dir) } catch { return null }
+  const had = new Set<string>()
+  const rels = new Map<string, string>()   // place -> path relative to the repo's top
+  for (const p of places) {
+    const abs = join(realDir, relative(dir, p))
+    const rel = relative(realTop, abs)
+    if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) { had.add(p); continue }
+    rels.set(p, rel.split(sep).join('/'))
+  }
+  if (!rels.size) return had
+  const r = await execCapture(['git', '-C', realTop, '--literal-pathspecs', '-c', 'core.fsmonitor=false', '-c', 'core.quotepath=off', 'log', '--format=', '--name-only', '--no-renames', '-z', '--', ...rels.values()], { timeoutMs, killSignal: 'SIGTERM' })
+  if (r.code !== 0) return null
+  const seen = r.stdout.split('\0').filter(Boolean)
+  for (const [p, rel] of rels) if (seen.some(f => f === rel || f.startsWith(rel + '/'))) had.add(p)
+  return had
 }

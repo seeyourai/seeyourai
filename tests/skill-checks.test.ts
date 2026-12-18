@@ -495,3 +495,79 @@ describe('machine facts: host names', () => {
     expect(machineFacts('Demo-Workstation-7', 'demo-workstation-7')).toEqual([])
   })
 })
+
+describe('a path is called gone only when git shows it was once there', () => {
+  const G = (dir: string, ...a: string[]) => Bun.spawnSync(['git', '-C', dir, '-c', 'user.name=a', '-c', 'user.email=a@example.com', ...a], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
+  const commit = (dir: string, msg: string) => { G(dir, 'add', '-A'); G(dir, 'commit', '-qm', msg) }
+  const textOf = (f: Finding[], note: boolean) => f.filter(x => x.where === 'AGENTS.md' && !!x.note === note).map(x => x.text).join('\n')
+
+  test('deleted file and a folder that once had files warn; a path never there is a note', async () => {
+    await rig(async r => {
+      G(r.botDir, 'init', '-q')
+      await r.put('memory/was-here.md', 'x\n')
+      await r.put('memory/old-dir/inner/a.txt', 'x\n')
+      commit(r.botDir, 'one')
+      await rm(join(r.botDir, 'memory', 'was-here.md'))
+      await rm(join(r.botDir, 'memory', 'old-dir'), { recursive: true })
+      commit(r.botDir, 'two')
+      await r.put('AGENTS.md', 'Read `memory/was-here.md`, `memory/old-dir/inner` and `.agents/skills/other-product/SKILL.md`.\n')
+      const f = await r.run()
+      const warn = textOf(f, false), note = textOf(f, true)
+      expect(warn).toContain("'memory/was-here.md' (no such file or folder)")
+      expect(warn).toContain("'memory/old-dir/inner' (no such file or folder)")
+      expect(warn).not.toContain('other-product')
+      expect(note).toContain('.agents/skills/other-product/SKILL.md')
+      expect(note).toContain("not found here, and never in this folder's history")
+      expect(note).toContain('another repo or computer')
+      expect(note).not.toContain('was-here')
+    })
+  })
+
+  test('a missing path outside the repo stays a warning, and does not stop the others being looked up', async () => {
+    await rig(async r => {
+      G(r.botDir, 'init', '-q')
+      await r.put('memory/kept.md', 'x\n')
+      commit(r.botDir, 'one')
+      const { everInHistory } = await import('../src/lib/system/git.ts')
+      const outside = join(r.botDir, '..', 'elsewhere', 'gone.md'), never = join(r.botDir, 'never.md')
+      expect([...(await everInHistory(r.botDir, [outside, never]))!]).toEqual([outside])
+    })
+  })
+
+  test('no repo: still a warning', async () => {
+    await rig(async r => {
+      await r.put('AGENTS.md', 'Read `.agents/skills/other-product/SKILL.md`.\n')
+      const f = await r.run()
+      expect(textOf(f, false)).toContain('other-product')
+      expect(textOf(f, true)).toBe('')
+    })
+  })
+
+  test('a move stays a warning even when git never had the path', async () => {
+    await rig(async r => {
+      G(r.botDir, 'init', '-q')
+      commit(r.botDir, 'one')
+      await mkdir(join(r.botDir, '..', 'otherbot', 'memory'), { recursive: true })
+      await writeFile(join(r.botDir, '..', 'otherbot', 'memory', 'split.md'), 'x\n')
+      await r.put('AGENTS.md', 'Read `memory/split.md`.\n')
+      const f = await r.run()
+      expect(textOf(f, false)).toContain('moved: it is now at')
+    })
+  })
+
+  test('a path with * or [ is not a pattern: a file with that name is found in history, others are not', async () => {
+    await rig(async r => {
+      G(r.botDir, 'init', '-q')
+      await r.put('memory/a[1].md', 'x\n')
+      await r.put('memory/plain.md', 'x\n')
+      commit(r.botDir, 'one')
+      await rm(join(r.botDir, 'memory', 'a[1].md'))
+      await rm(join(r.botDir, 'memory', 'plain.md'))
+      commit(r.botDir, 'two')
+      // Direct: a pattern that would match plain.md must not.
+      const { everInHistory } = await import('../src/lib/system/git.ts')
+      const had = await everInHistory(r.botDir, [join(r.botDir, 'memory', 'a[1].md'), join(r.botDir, 'memory', '*.md'), join(r.botDir, 'memory', 'a[0-9].md'), join(r.botDir, 'memory', 'plain.md')])
+      expect([...had!].map(p => p.split('/').pop()).sort()).toEqual(['a[1].md', 'plain.md'])
+    })
+  })
+})
