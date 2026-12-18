@@ -266,3 +266,14 @@ Every agent's `.claude/settings.local.json` allows `git worktree remove` and `gi
 ## The app guard also stops reads of other apps' data
 
 On macOS, a recursive `du` or `find` over `~/Library` can reach other apps' data containers, and macOS then asks the owner about "seeyourai" even though the agent did it. So the app guard (a PreToolUse hook on Bash, Read, Glob and Grep) refuses a path in `~/Library/Containers` or `~/Library/Group Containers`, a recursive walk rooted at the home folder, `~/Library` or `/`, and any use of `mdfind`. The agent is told to size named folders instead (`du -sh ~/Library/Developer/CoreSimulator`). Matching `Read(...)` deny rules and a line in the safety rule back it up, jobs get both folders in their private places, and on macOS a schedule's `when:` check runs under `sandbox-exec` with reads of those two folders denied. Each block is logged, and the owner gets one operator notification per agent per day, with the agent's name, the tool and a shortened target. This is a heuristic over shell text, not a sandbox: an interpreter such as `python -c` is not inspected.
+
+## The app guard answers within a few seconds, even when a disk does not
+
+The guard looks up the real form of the paths a tool call names, so a symlink cannot hide an application or a container. A drive can stop answering (a sleeping external disk, or macOS holding the open for a permission question nobody sees on a locked screen), and such a lookup never returns. So the guard does its lookups off the hook's own thread, each distinct path once, and waits at most 2.5 seconds. Then it decides with what it has:
+
+- A path whose written form already decides (`/Applications/...`, `~/Library/Containers/...`, a walk over `~`) is refused as before, with no lookup at all.
+- A path that was resolved in time is judged as before.
+- A path the guard needed but could not resolve is never allowed: any part of it could be a symlink into an application or a container. The call is refused with one sentence, "could not check <path>: the disk did not answer; try again, or tell the owner macOS may be showing a permission question". Paths on other disks in the same command are judged normally, and a command that names no stalled path is not slowed down.
+- A name no file system accepts (a part longer than 255 bytes) is judged by its written form, since no command can open it either.
+
+The agent's log gets one line, and the agent gets one mail a day at most asking it to tell the owner. The hook's limit in the agent's settings is 10 seconds, above the guard's own; without it Claude Code waits ten minutes before giving up on a hook, and a hook that runs out of time does not stop the tool call, so the guard's own answer always comes first.
