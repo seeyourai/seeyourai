@@ -654,7 +654,10 @@ describe('watched from a page', () => {
     expect(s.status().running).toBe(false)
   })
   test('stopping: said, and nobody else may start, until Homebrew is gone', async () => {
-    put('brew', "#!/bin/sh\ntrap '' INT\necho up\nsleep 2\n")
+    // Homebrew stays alive until the test lets it go (a file), not for a stretch of time a slow
+    // runner could outlast; the loop is capped at 30 s so a lost release cannot hang it.
+    const release = join(root, 'release-brew')
+    put('brew', `#!/bin/sh\ntrap '' INT\necho up\ni=0\nwhile [ ! -e '${release}' ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done\n`)
     const s = createSpeechSetup(deps({ run: spawnLines, env: { PATH: '/usr/bin:/bin' } }))
     s.start()
     for (let i = 0; i < 100 && s.status().progress?.text !== 'up'; i++) await Bun.sleep(20)
@@ -666,6 +669,7 @@ describe('watched from a page', () => {
     expect(s.status()).toMatchObject({ running: true, stopping: true, progress: { text: expect.stringContaining('Stopping') } })
     expect(s.cancel()).toBe(true)
     expect((await fails(deps())).why).toBe('busy')
+    writeFileSync(release, '')
     await s.settled()
     expect(s.status()).toMatchObject({ running: false, result: { ok: false, why: 'cancelled' } })
     expect(asked).toEqual([])
