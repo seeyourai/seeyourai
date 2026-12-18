@@ -51,6 +51,26 @@ fired since. The tick logs `caught up <name> (missed 03:00 during a 6.2h gap)`. 
 every N minutes, `repeat:`) are not replayed, so there is no burst after a gap. A slot older than 12 hours is
 left missed.
 
+### One note about the gap
+
+When a gap lasts 30 minutes or more, the first tick after it keeps one record for the whole computer: when it
+began and ended, which runs were due in it and were not run, and how many were caught up. Home shows it as one
+quiet line above the agents, and Activity has one line:
+
+> This computer was off from 12:32 AM to 6:39 AM (6 h). 4 runs were skipped: helperbot morning-brief (3:00 AM), helperbot hourly-check (5 times) and 2 more. 1 was run late.
+
+- A schedule that fires more than once a day is one entry with a count. Paused and ended schedules, and a
+  built-in one that is off, are left out, and so is any run before the schedule existed.
+- "Was off" is said only when the computer's boot time falls inside the gap. Otherwise the line says
+  "Schedules were not running on this computer": asleep and stopped are not told apart, and nothing is guessed.
+- After a restart the line shows when anything was skipped or run late. After sleep, or when seeyourai was stopped, it
+  shows only when a daily-or-slower or one-time run was missed, so a laptop that sleeps every night does not say it
+  every morning about an hourly schedule.
+- The Home line has a ×; it also goes by itself 24 hours after the gap ended. Only the newest gap is shown.
+  It is never sent to Telegram, as a push or to an agent.
+- The line is for this computer's owner (full access). Members and other computers do not get it.
+- The last 20 gaps are kept in `.watchdog/gaps.json` in the home folder; the list names 5 schedules, then "and N more".
+
 ## One-time schedules (`at:`)
 
 A schedule can have `at:` instead of `cron:` (never both) to run once:

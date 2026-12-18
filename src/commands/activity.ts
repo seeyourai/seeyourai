@@ -24,6 +24,8 @@ import { bodyOf, gatherMail, MAIL_WINDOW_MS, subjectOf } from './mail.ts'
 import { fleetChangeEvents } from './fleet-change.ts'
 import { learningEvents } from './activity-learning.ts'
 import { gatherTelemetry } from '../lib/claude/telemetry.ts'
+import { skippedGaps } from '../lib/system/gap-notice.ts'
+import { gapText } from '../lib/system/gap-text.ts'
 
 /** Where an event came from. A new source adds its kind here, and its look in the dashboard's
  *  src/ui/activity-rows.ts (an unknown kind still shows, under its own name). */
@@ -336,6 +338,8 @@ export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
     scheduleEvents(home, all.map(b => ({ name: b.name, dir: b.dir })), opts.bot),
     fleetChangeEvents(home, opts.bot).filter(e => local.has(e.bot)),
     ...bots.map(b => learningEvents(home, b.name)),
+    // The computer's own long gaps (lib/system/gap-notice.ts): not any one agent's, so not in an agent's own list.
+    opts.bot ? [] : skippedGaps(home).map((g): ActivityEvent => ({ ts: new Date(g.to).toISOString(), bot: '', kind: 'system', text: gapText(g) })),
     toolFailureEvents(bots.map(b => ({ name: b.name, dir: b.dir })), now, opts.sinceHours ?? 24, opts.claudeProjectsDir),
   ])
   let events = parts.flat().filter(e => e.ts)
