@@ -175,6 +175,27 @@ export function fitViewer(v: ViewerSize): ViewerFit | null {
   }
 }
 
+/** Read-only: the page's layout width (CSS pixels) and how far it is zoomed now. */
+export const PAGE_LAYOUT_JS = `(() => ({
+  layoutWidth: document.documentElement ? document.documentElement.clientWidth : 0,
+  scale: window.visualViewport ? window.visualViewport.scale : 1,
+}))()`
+
+/** Chrome's smallest zoom in phone emulation. */
+export const MIN_PAGE_SCALE = 0.25
+
+/**
+ * The zoom that fits a page laid out wider than the viewer (a page with no phone layout is laid out
+ * 980 pixels wide) to the viewer's width, as a phone opens it. Null when the page already fits, or is
+ * already zoomed out at least that far.
+ */
+export function fitPageScale(viewerCssWidth: number, layoutWidth: number, currentScale: number): number | null {
+  if (!(viewerCssWidth > 0) || !(layoutWidth > viewerCssWidth)) return null
+  const target = Math.max(MIN_PAGE_SCALE, viewerCssWidth / layoutWidth)
+  if (!(currentScale > 0) || currentScale - target <= 0.01) return null
+  return target
+}
+
 export interface ScreencastSession {
   /** Change the pause between frame acks (see frameIntervalFor). */
   setMinFrameInterval?: (ms: number) => void
@@ -265,6 +286,8 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   if (fit) { maxWidth = fit.maxWidth; maxHeight = fit.maxHeight }
   /** The session that currently carries our viewport override, so it is the one we clear. */
   let emulatedSessionId: string | null = null
+  /** That override asked for the phone layout, so the page may have been zoomed out to fit. */
+  let emulatedMobile = false
 
   const transport = await connect(opts.wsEndpoint)
   let closed = false
@@ -352,15 +375,39 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
       deviceScaleFactor: fit.deviceScaleFactor,
       mobile: fit.mobile,
     }, sid).catch(() => {})
+    const wasMobile = emulatedMobile && emulatedSessionId === sid
     deviceScaleFactor = fit.deviceScaleFactor
     emulatedSessionId = sid
+    emulatedMobile = fit.mobile
+    if (fit.mobile) await zoomToFit(sid, fit.cssWidth)
+    else if (wasMobile) await call('Emulation.setPageScaleFactor', { pageScaleFactor: 1 }, sid).catch(() => {})
+  }
+
+  // A page with no phone layout is laid out 980 wide and zoomed out to fit. When the phone size is applied twice in
+  // quick succession (a page opened for a window that takes it over at once), Chrome can end on twice that zoom, so
+  // only the left part shows. Put it back to the viewer's width. A page with a phone layout already fits.
+  const zoomToFit = async (sid: string, viewerCssWidth: number) => {
+    const res = await call<{ result?: { value?: { layoutWidth?: unknown; scale?: unknown } } }>(
+      'Runtime.evaluate',
+      { expression: PAGE_LAYOUT_JS, returnByValue: true },
+      sid,
+    ).catch(() => null)
+    const v = res?.result?.value
+    const scale = fitPageScale(viewerCssWidth, Number(v?.layoutWidth), Number(v?.scale))
+    if (scale === null || closed || closing || activeSessionId !== sid) return
+    await call('Emulation.setPageScaleFactor', { pageScaleFactor: scale }, sid).catch(() => {})
   }
 
   /** Give the page back its own size, so the agent's screenshots and layout are as they were. */
   const clearViewport = async (sid: string | null) => {
     if (!sid || emulatedSessionId !== sid) return
     emulatedSessionId = null
-    await call('Emulation.setDeviceMetricsOverride', PAGE_DEFAULT_METRICS, sid).catch(() => {})
+    const cleared = call('Emulation.setDeviceMetricsOverride', PAGE_DEFAULT_METRICS, sid).catch(() => {})
+    // Sent straight after, not after the answer: on close the detach follows these on the same socket.
+    const unzoomed = emulatedMobile ? call('Emulation.setPageScaleFactor', { pageScaleFactor: 1 }, sid).catch(() => {}) : null
+    emulatedMobile = false
+    await cleared
+    await unzoomed
   }
 
   const emitMeta = (url: string, title: string) => {

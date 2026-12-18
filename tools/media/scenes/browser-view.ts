@@ -123,6 +123,8 @@ export const scenes: Scene[] = [
       await page.getByRole('button', { name: 'Take over' }).waitFor()
       await page.getByRole('button', { name: 'Take over' }).click()
       await page.getByRole('button', { name: 'Keyboard' }).waitFor()
+      // The first pictures after a takeover still have the old shape: wait for the page at its new size.
+      await page.waitForTimeout(2000)
     },
     then: `(() => {
       const root = document.querySelector('.canvas-browser')
