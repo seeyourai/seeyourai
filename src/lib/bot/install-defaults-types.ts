@@ -13,6 +13,8 @@ export interface InstallDefaults {
   stopAccountSync: boolean | null
   /** The nightly memory pass (lib/bot/built-in-dreaming.ts). Not set = on for agents with a memory folder, off for locked-down ones. */
   dreaming: boolean | null
+  /** Off: Claude Code agents, clones and jobs leave the AI out of commits and pull requests (no Co-Authored-By line, no session link). Not set = on, Claude Code's own. */
+  creditAi: boolean | null
 }
 
 /** What GET /api/install-defaults answers. */

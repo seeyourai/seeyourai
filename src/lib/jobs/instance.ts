@@ -26,6 +26,7 @@ import { JOB_TOOLS_SERVER_NAME, type JobToolServer } from './job-command.ts'
 import { shellCallLines, type InstanceTool } from './instance-tool.ts'
 import { NO_TASK_PROMPT } from './recent-chat.ts'
 import { AGENT_SESSION_ENV } from '../bot/agent-session.ts'
+import { NO_CREDIT_ATTRIBUTION } from '../bot/attribution.ts'
 
 export const INSTANCE_ID_RE = /^i-[a-f0-9]{8}$/
 export const INSTANCE_STATES = ['running', 'ended'] as const
@@ -295,7 +296,7 @@ const isChannelTool = (t: string, channels: Set<string>): boolean => { const m =
 export const INSTANCE_TOOLS = ['ask', 'propose', 'note', 'link', 'mail', 'rename', 'done'].map(t => `mcp__${JOB_TOOLS_SERVER_NAME}__${t}`)
 
 /** The Claude Code command line of an instance: the agent's launch flags, its MCP servers (never its channels) and the job tool server, the header, and the fork when asked. */
-export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: string; toolServer: JobToolServer; stopHook?: string; forkSession?: string; model?: string | null; /** The first user message, passed as the launch prompt so the first turn starts by itself (nothing is typed into the pane). */ prompt?: string; /** The clone's outbox folder: added as a working folder so it can write there. */ outbox?: string; /** The agent's folder (its .mcp.json). */ agentDir?: string; /** Where the user's Claude Code settings live (tests); default ~/.claude. */ claudeHome?: string; /** A file holding the clone's MCP config (cloneMcpConfig), so no server value is in argv; without it the config is inline. */ mcpFile?: string }): string[] {
+export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: string; toolServer: JobToolServer; stopHook?: string; forkSession?: string; model?: string | null; /** The first user message, passed as the launch prompt so the first turn starts by itself (nothing is typed into the pane). */ prompt?: string; /** The clone's outbox folder: added as a working folder so it can write there. */ outbox?: string; /** The agent's folder (its .mcp.json). */ agentDir?: string; /** Where the user's Claude Code settings live (tests); default ~/.claude. */ claudeHome?: string; /** A file holding the clone's MCP config (cloneMcpConfig), so no server value is in argv; without it the config is inline. */ mcpFile?: string; /** The owner chose not to credit the AI in commits: the clone launches with the attribution settings off (lib/bot/attribution.ts). The agent's own `attribution`, if it sets one, stays. */ noCredit?: boolean }): string[] {
   const kept = keptLaunch(o.botCmd)
   let droppedNames: Set<string>
   try { droppedNames = cloneServers({ ...(o.botCmd ? { botCmd: o.botCmd } : {}), ...(o.agentDir ? { agentDir: o.agentDir } : {}), ...(o.claudeHome ? { claudeHome: o.claudeHome } : {}) }).dropped } catch { droppedNames = new Set([...channelServerNames(o.botCmd), ...ALWAYS_DROPPED]) }
@@ -304,7 +305,7 @@ export function instanceArgs(o: { bin: string; botCmd?: string; headerFile: stri
   // Claude Code takes ONE --settings: a second would replace the agent's own (a kid's locked-down rules, say). So the
   // Stop hook is merged into the agent's settings, and the agent's own --settings flags are dropped for the merged one.
   // The outbox goes in as a settings folder (permissions.additionalDirectories), NOT as `--add-dir`: Claude Code asks "Adding a new directory… do you trust it?" for a flag folder, and nothing answers it in a clone.
-  const settings = o.stopHook || o.outbox ? mergedSettings(flags, o.stopHook, o.outbox) : null
+  const settings = o.stopHook || o.outbox || o.noCredit ? mergedSettings(flags, o.stopHook, o.outbox, o.noCredit) : null
   if (settings) flags = flags.filter((f, i, all) => f !== '--settings' && all[i - 1] !== '--settings')
   // A clone talks in its thread: Claude Code's terminal question would wait where nobody looks (lib/bot/no-terminal-question.ts).
   if (!deniesTerminalQuestion(flags.join(' '))) flags = [...flags, '--disallowedTools', TERMINAL_QUESTION_TOOL]
@@ -341,7 +342,7 @@ function settingsObject(v: string): Record<string, unknown> | null {
  * The agent's own --settings (every one, later winning, as Claude Code would) with the clone's hook settings merged in:
  * hook lists are added to, never replaced. Throws when an agent setting can't be read, so a clone never starts without it.
  */
-export function mergedSettings(flags: readonly string[], hook?: string, outbox?: string): string {
+export function mergedSettings(flags: readonly string[], hook?: string, outbox?: string, noCredit?: boolean): string {
   const own: Record<string, unknown>[] = []
   flags.forEach((f, i) => {
     if (f !== '--settings' || flags[i + 1] === undefined) return
@@ -357,6 +358,8 @@ export function mergedSettings(flags: readonly string[], hook?: string, outbox?:
     const dirs = Array.isArray(perms.additionalDirectories) ? perms.additionalDirectories as unknown[] : []
     out.permissions = { ...perms, additionalDirectories: [...dirs.filter(d => d !== outbox), outbox] }
   }
+  // No credit for the AI in commits: added only where the agent's own settings say nothing about attribution.
+  if (noCredit && out.attribution === undefined) out.attribution = { ...NO_CREDIT_ATTRIBUTION }
   const hooks: Record<string, unknown[]> = { ...((out.hooks as Record<string, unknown[]> | undefined) ?? {}) }
   for (const [event, list] of Object.entries(add.hooks ?? {})) hooks[event] = [...(Array.isArray(hooks[event]) ? hooks[event]! : []), ...list]
   if (Object.keys(hooks).length || out.hooks !== undefined) out.hooks = hooks

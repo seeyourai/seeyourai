@@ -250,7 +250,7 @@ export function jobHeader(agent: string, o: { worker?: string; primary?: string;
     ] : [`> This package holds only the notes chosen for this job. If you need something else, say so in your report.`]),
     ...(has('propose') || has('done') ? [`> ${[has('propose') ? `Use \`propose\` to suggest memory changes; ${agent} decides what to keep.` : '', has('done') ? 'Finish with `done`.' : ''].filter(Boolean).join(' ')}`] : []),
     ...(JOB_TOOL_NAMES.every(has) ? [] : [`> The tools ask, propose and done may not exist here: if they are absent, skip them without mentioning it.`]),
-    ...(o.repo ? [`> Your task is in a git checkout. Commit your work there: every commit on its HEAD comes back to whoever started you automatically when you finish, even when HEAD is detached. Do not worry that your commits could be lost, and do not push.`, JOB_SANDBOX_TESTS_LINE] : []),
+    ...(o.repo ? [`> Your task is in a git checkout. Never add a Co-Authored-By line, a session link or a "Generated with" line to a commit, even if older commits there have one. Commit your work there: every commit on its HEAD comes back to whoever started you automatically when you finish, even when HEAD is detached. Do not worry that your commits could be lost, and do not push.`, JOB_SANDBOX_TESTS_LINE] : []),
     ...(o.web ? [WEB_UNTRUSTED_LINE] : []),
     `> Before you report, run or test what you changed, and say in your report what you could not check.`,
   ].join('\n')

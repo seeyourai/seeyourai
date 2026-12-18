@@ -34,6 +34,7 @@ import { ownResponsibilityCommands } from './cli/own-responsibility-cli.ts'
 import { pictureCommands } from './cli/picture-cli.ts'
 import { workerCommands } from './cli/workers.ts'
 import { memoryInboxCommands } from './cli/memory-inbox.ts'
+import { creditAiCommands } from './cli/credit-ai.ts'
 import { dreamCommands } from './cli/dream.ts'
 import { browserCommands } from './cli/browser.ts'
 import { backupCommands } from './cli/backup-cli.ts'
@@ -74,6 +75,7 @@ export const COMMANDS: readonly Command[] = [
   ...pictureCommands,
   ...workerCommands,
   ...memoryInboxCommands,
+  ...creditAiCommands,
   ...dreamCommands,
   ...browserCommands,
   ...backupCommands,
@@ -106,7 +108,7 @@ export const HELP_SECTIONS: readonly (readonly [title: string, commands: readonl
   ['Apps', ['app', 'provision', 'buzz']],
   ['Worker computers and jobs', ['worker', 'job', 'brain', 'learn', 'queue', 'tier', 'instance']],
   ['Usage and plan', ['usage', 'limits']],
-  ['This machine', ['spawn-session', 'spawn-worktree', 'backup', 'index', 'runtime', 'responsibility', 'tick', 'background', 'update', 'migrate', 'uninstall', 'version']],
+  ['This machine', ['spawn-session', 'spawn-worktree', 'backup', 'index', 'runtime', 'responsibility', 'credit-ai', 'tick', 'background', 'update', 'migrate', 'uninstall', 'version']],
 ]
 
 /** What the short help (`seeyourai --help`) lists: the first things a newcomer runs. The rest is in `--help all`. */

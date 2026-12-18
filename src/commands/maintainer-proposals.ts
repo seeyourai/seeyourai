@@ -77,7 +77,7 @@ export const FINE = 'Fine'
 
 const LABEL: Record<keyof InstallDefaults, string> = {
   model: 'model', effort: 'effort', permissionMode: 'permission mode', remoteControl: 'Remote Control',
-  startAtLogin: 'start at login', stopAccountSync: 'stop account sync', dreaming: 'dreaming',
+  startAtLogin: 'start at login', stopAccountSync: 'stop account sync', dreaming: 'dreaming', creditAi: 'credit the AI in commits',
 }
 
 const valueWords = (v: string | boolean | null | undefined): string => (v === null || v === undefined ? 'not set' : v === true ? 'on' : v === false ? 'off' : v)
@@ -92,6 +92,7 @@ export function changeText(patch: DefaultsPatch): string {
 export function checkProposedPatch(body: unknown): { patch: DefaultsPatch } | { error: string } {
   const parsed = parseDefaultsPatch(body)
   if ('error' in parsed) return parsed
+  if ('creditAi' in parsed.patch) return { error: 'whether commits credit the AI is the owner\'s own choice: it is changed in Settings, or with `seeyourai credit-ai`' }
   if ('permissionMode' in parsed.patch && parsed.patch.permissionMode !== 'auto') {
     return { error: 'the Host may only propose the permission mode auto; skipping permission checks is turned on by the owner in Settings' }
   }
