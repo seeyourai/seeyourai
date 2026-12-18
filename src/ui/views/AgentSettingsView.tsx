@@ -14,6 +14,7 @@ import { BotName, useHostMap } from '../components/bot-badges.tsx'
 import { AboutYouPanel } from '../components/AboutYouPanel.tsx'
 import { BrainFolderPanel } from '../components/BrainFolderPanel.tsx'
 import { ChannelsCheck } from '../components/ChannelsCheck.tsx'
+import { HostSwitchRow } from '../components/HostSwitchRow.tsx'
 import { InstallDefaults } from '../components/InstallDefaults.tsx'
 
 export function AboutYouView() {
@@ -89,6 +90,7 @@ export function AgentSettingsView() {
       <h1 className="page m-0">Agent settings</h1>
       <BrainFolderPanel />
       <Section title="Defaults for every agent"><InstallDefaults /></Section>
+      <Section title="Host"><HostSwitchRow /></Section>
       <Section title="Agent messages"><ChannelsCheck /></Section>
       <AgentMail />
     </SectionStack>

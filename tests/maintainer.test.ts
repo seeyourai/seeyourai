@@ -16,9 +16,10 @@ import { applyChange } from '../src/commands/fleet-change.ts'
 import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
 import { maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal, actsOnItsOwn } from '../src/lib/bot/maintainer-role.ts'
 import { maintainerTemplate } from '../src/lib/bot/maintainer-role.ts'
+import { sessionOf } from '../src/lib/bot/bot-roster.ts'
 import { maintainerOf, readMaintainerRecord } from '../src/lib/bot/maintainer-store.ts'
 import { createBot, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
-import { ensureMaintainer, migrateHostInstructions, MAINTAINER_ALLOW_ADDED, MAINTAINER_DENY_ADDED, refreshMaintainerSettings, repairMaintainerLaunch, repairMaintainerLaunchFile, type EnsureDeps } from '../src/commands/maintainer.ts'
+import { ensureMaintainer, hostSwitchState, setHostSwitch, migrateHostInstructions, MAINTAINER_ALLOW_ADDED, MAINTAINER_DENY_ADDED, refreshMaintainerSettings, repairMaintainerLaunch, repairMaintainerLaunchFile, type EnsureDeps } from '../src/commands/maintainer.ts'
 import { actsEnabled, doNow, changeText, propose, PROPOSAL_TTL_MS, PROPOSALS_FILE, proposalCard, readProposals, settleProposal } from '../src/commands/maintainer-proposals.ts'
 import { readDefaults, writeDefaults } from '../src/commands/install-defaults.ts'
 import { readThread } from '../src/commands/chat.ts'
@@ -34,6 +35,7 @@ import { classifyRoute } from '../src/lib/access/scope-policy.ts'
 import { parseAction, parseSets } from '../src/cli/maintainer-cli.ts'
 import { readDecisions, sweepTrash } from '../src/commands/maintainer-actions.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
+import type { LifecycleDeps } from '../src/commands/bot-lifecycle.ts'
 
 let root: string
 let home: string
@@ -301,8 +303,8 @@ const ctxChat = { access: 'full', via: 'session', scope: 'chat', profile: 'locke
 /** A program on this computer, the Host included, with sign-in on. */
 const ctxLocal = { access: 'full', via: 'loopback', signIn: true } satisfies RouteCtx
 
-function routes() {
-  const route = webRoute({ seeyouraiHome: bh, port: 45124, hasSession: async () => false, deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) }, botAdmin: { timeUp: () => new Promise(() => {}) } })
+function routes(lifecycle?: LifecycleDeps) {
+  const route = webRoute({ seeyouraiHome: bh, port: 45124, hasSession: async () => false, deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) }, botAdmin: { timeUp: () => new Promise(() => {}), ...(lifecycle ? { lifecycle } : {}) } })
   const call = async (ctx: RouteCtx, method: string, path: string, body?: object) => {
     const res = await route(new Request(`http://demo-host:45124${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }), ctx)
     return { status: res?.status, body: (await res?.json()) as any }
@@ -1342,5 +1344,175 @@ describe('the Host\'s default instructions carry the act-on-your-own rule', () =
     expect(t).toContain('undid something similar before')
     expect(t).toContain('Learn from what your owner kept, undid or')
     expect(t).not.toMatch(/always ask before/i)
+  })
+})
+
+describe('the Host switch in Settings', () => {
+  const swtch = (call: ReturnType<typeof routes>['call'], ctx: RouteCtx, on: unknown) => call(ctx, 'POST', '/api/maintainer/switch', { on })
+  const stateOf = async (call: ReturnType<typeof routes>['call'], ctx: RouteCtx = ctxOwner) => (await call(ctx, 'GET', '/api/maintainer')).body
+
+  test('it reads the real state: on, off, and removed on this computer', async () => {
+    agent()
+    const { call } = routes()
+    expect(await stateOf(call)).toMatchObject({ state: 'on', isOwner: true })
+    await ensure()
+    expect(await stateOf(call)).toMatchObject({ state: 'on', maintainer: 'host' })
+    // A Full (not Owner) session sees it, and sees that it may not change it.
+    expect(await stateOf(call, ctxFull)).toMatchObject({ state: 'on', isOwner: false })
+    // The owner removed it: remembered, not made again.
+    rmSync(join(bh, 'bots', 'host.env'))
+    expect(await stateOf(call)).toMatchObject({ state: 'removed', maintainer: null })
+  })
+
+  test('the owner turns it off and on; a removed one comes back (the record is forgotten)', async () => {
+    agent()
+    await ensure()
+    const { call } = routes()
+    expect(await swtch(call, ctxOwner, false)).toMatchObject({ status: 200, body: { ok: true, state: 'off' } })
+    expect(await stateOf(call)).toMatchObject({ state: 'off', maintainer: 'host' })
+    expect(readFileSync(join(bh, 'config'), 'utf8')).toContain('MAINTAINER=off')
+    // Off while one runs leaves it alone.
+    expect(existsSync(join(bh, 'bots', 'host.env'))).toBe(true)
+    rmSync(join(bh, 'bots', 'host.env'))
+    rmSync(join(bh, 'bots', 'helperbot.env'))
+    expect(await swtch(call, ctxOwner, true)).toMatchObject({ status: 200, body: { ok: true, state: 'on' } })
+    expect(readMaintainerRecord(bh)).toBeNull()
+    expect(readFileSync(join(bh, 'config'), 'utf8')).not.toContain('MAINTAINER=off')
+  })
+
+  test('only the owner\'s own, freshly signed-in session changes it', async () => {
+    agent()
+    const { call } = routes()
+    const stale = { ...ctxOwner, proofAt: Date.now() - 10 * 60_000 }
+    const refusals: [string, RouteCtx][] = [
+      ['a program on this computer (an agent, a job)', ctxLocal],
+      ['another computer', { access: 'host', via: 'host', signIn: true } as RouteCtx],
+      ['a Full session that is not Owner', ctxFull],
+      ['a Chat-only session', ctxChat],
+      ['a member', { access: 'full', via: 'session', scope: 'member', person: { id: 'p1', name: 'Friend', agents: [] }, signIn: true, proofAt: Date.now() } as RouteCtx],
+      ['an owner who signed in long ago', stale],
+      ['the network alone', { access: 'full', via: 'perimeter', signIn: false } as RouteCtx],
+    ]
+    for (const [who, ctx] of refusals) expect([who, (await swtch(call, ctx, false)).status]).toEqual([who, 403])
+    expect(existsSync(join(bh, 'config')) ? readFileSync(join(bh, 'config'), 'utf8') : '').not.toContain('MAINTAINER=off')
+  })
+
+  test('a bad body is refused, and the route is Full\'s by scope', async () => {
+    const { call } = routes()
+    expect((await swtch(call, ctxOwner, 'yes')).status).toBe(400)
+    expect(classifyRoute('POST', '/api/maintainer/switch')).toBe('full')
+    expect((await call(ctxOwner, 'GET', '/api/maintainer/switch')).status).toBe(405)
+  })
+})
+
+describe('the Host switch turns the real Host off and on', () => {
+  let sessions: Set<string>
+  let ownSession: string | null
+  let calls: string[]
+  const life = (): LifecycleDeps => ({
+    seeyouraiHome: bh, harnessDir: harness, platform: 'linux', serviceDir: join(root, 'services'), home,
+    exec: async cmd => { calls.push(cmd.join(' ')); return { code: 3, stdout: 'inactive', stderr: '' } },
+    hasSession: async s => sessions.has(s),
+    killSession: async s => { calls.push(`kill ${s}`); sessions.delete(s); return true },
+    newSession: async s => { calls.push(`new ${s}`); sessions.add(s); return true },
+    currentSession: async () => ownSession, sessionHome: async () => null, tmuxAvailable: () => true, sleep: async () => {}, env: {},
+    ready: { which: () => '/usr/bin/claude', path: async () => null },
+  })
+  const deps = (over: Partial<EnsureDeps> = {}): EnsureDeps => ({ seeyouraiHome: bh, harnessDir: harness, home, newBotDeps, lifecycle: life(), bringUp: async name => ({ did: [`started ${name}`] }), ...over })
+  const hostEnvText = () => readFileSync(join(bh, 'bots', 'host.env'), 'utf8')
+  const settingOff = () => existsSync(join(bh, 'config')) && readFileSync(join(bh, 'config'), 'utf8').includes('MAINTAINER=off')
+  const swtch = (call: ReturnType<typeof routes>['call'], on: boolean) => call(ctxOwner, 'POST', '/api/maintainer/switch', { on })
+
+  beforeEach(async () => {
+    sessions = new Set(); ownSession = null; calls = []
+    mkdirSync(join(root, 'services'), { recursive: true })
+    agent()
+    await ensure()
+  })
+
+  test('off ends the running Host and keeps it; on brings it back and starts it; twice is harmless', async () => {
+    const { call } = routes(life())
+    sessions.add(sessionOf('host', {}))
+    expect(await swtch(call, false)).toMatchObject({ status: 200, body: { ok: true, state: 'off', maintainer: 'host' } })
+    expect(sessions.size).toBe(0)
+    expect(calls).toContain(`kill ${sessionOf('host', {})}`)
+    expect(settingOff()).toBe(true)
+    expect(hostEnvText()).toContain('AGENT_DISABLED=1')
+    expect(existsSync(join(home, 'agents', 'host')) || existsSync(join(bh, 'bots', 'host.env'))).toBe(true)
+    expect(readMaintainerRecord(bh)?.name).toBe('host')
+    // Again: nothing new happens, nothing breaks.
+    expect(await swtch(call, false)).toMatchObject({ status: 200, body: { state: 'off' } })
+    expect(hostEnvText().match(/AGENT_DISABLED/g)?.length).toBe(1)
+    // On: enabled and started, setting cleared, same Host (not a new one).
+    expect(await swtch(call, true)).toMatchObject({ status: 200, body: { ok: true, state: 'on', maintainer: 'host' } })
+    expect(settingOff()).toBe(false)
+    expect(hostEnvText()).not.toContain('AGENT_DISABLED')
+    expect(calls.some(c => c.startsWith('new '))).toBe(true)
+    expect(readBotNames(bh).map(b => b.name).sort()).toEqual(['helperbot', 'host'])
+    expect(await swtch(call, true)).toMatchObject({ status: 200, body: { state: 'on' } })
+  })
+
+  test('off that cannot stop the Host (it is this very session) says why and leaves the setting alone', async () => {
+    const { call } = routes(life())
+    sessions.add(sessionOf('host', {}))
+    ownSession = sessionOf('host', {})
+    const r = await swtch(call, false)
+    expect(r.status).toBe(409)
+    expect(r.body.error ?? JSON.stringify(r.body)).toMatch(/not turned off.*own session/)
+    expect(settingOff()).toBe(false)
+    expect(hostEnvText()).not.toContain('AGENT_DISABLED')
+    expect(hostSwitchState(bh)).toBe('on')
+  })
+
+  test('on that cannot enable the Host says why and the setting stays off', async () => {
+    const { call } = routes(life())
+    expect((await swtch(call, false)).status).toBe(200)
+    // An app now manages it, so it cannot be enabled from here.
+    writeFileSync(join(bh, 'bots', 'host.env'), `${hostEnvText()}PROVISIONED=1\n`)
+    const r = await swtch(call, true)
+    expect(r.status).toBe(409)
+    expect(JSON.stringify(r.body)).toMatch(/not turned on/)
+    expect(settingOff()).toBe(true)
+    expect(hostSwitchState(bh)).toBe('off')
+  })
+
+  test('on that cannot start the Host is On and says it did not start', async () => {
+    const { call } = routes({ ...life(), newSession: async () => { throw new Error('no terminal here') } })
+    expect((await swtch(call, false)).status).toBe(200)
+    const r = await swtch(call, true)
+    expect(r).toMatchObject({ status: 200, body: { state: 'on' } })
+    expect(String(r.body.notStarted)).toMatch(/host is on but did not start/)
+  })
+
+  test('a Host disabled from its own page reads Off, and turning the switch on enables it', async () => {
+    const { call } = routes(life())
+    await configSet(join(bh, 'bots'), 'host', 'AGENT_DISABLED', '1')
+    expect(hostSwitchState(bh)).toBe('off')
+    expect((await call(ctxOwner, 'GET', '/api/maintainer')).body).toMatchObject({ state: 'off', maintainer: 'host' })
+    expect((await swtch(call, true)).body.state).toBe('on')
+    expect(hostEnvText()).not.toContain('AGENT_DISABLED')
+  })
+
+  test('with the switch off, ensureMaintainer neither remakes nor starts the Host', async () => {
+    await setHostSwitch(false, deps())
+    started.length = 0
+    // The Host is there and disabled: nothing is made or started.
+    expect(await ensure()).toMatchObject({ made: false })
+    expect(started).toEqual([])
+    // Removed while off: still not made again.
+    rmSync(join(bh, 'bots', 'host.env'))
+    expect(await ensure()).toEqual({ made: false, why: 'off' })
+    expect(started).toEqual([])
+    expect(maintainerOf(bh)).toBeNull()
+    // The same when only the setting is off and no Host was ever made.
+    rmSync(join(bh, 'maintainer.json'), { force: true })
+    expect(await ensure()).toEqual({ made: false, why: 'off' })
+  })
+
+  test('a disabled Host is never started by the framework\'s own start', async () => {
+    await setHostSwitch(false, deps())
+    const { startBot } = await import('../src/commands/bot-lifecycle.ts')
+    await expect(startBot('host', life())).rejects.toThrow(/disabled/)
+    expect(calls.some(c => c.startsWith('new '))).toBe(false)
   })
 })

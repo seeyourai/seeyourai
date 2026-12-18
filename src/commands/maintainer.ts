@@ -2,10 +2,12 @@
 // end of `seeyourai setup`, after an agent is made on the dashboard, and after `seeyourai update` on
 // the new code. Running it again does nothing new; a lock file keeps two runs from both making one.
 
-import { closeSync, lstatSync, openSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, lstatSync, openSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
+import { mkdir, writeFile as writeFileAsync } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { loadGlobalConfig } from '../lib/channels/operator.ts'
+import { globalConfigPath, loadGlobalConfig } from '../lib/channels/operator.ts'
 import { readBotNames, usernameError } from '../lib/bot/bot-username.ts'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { renameUsername } from './bot-username.ts'
@@ -18,8 +20,10 @@ import { permissionModeOf } from '../lib/bot/permission-mode.ts'
 import { PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
 import { OLD_MAINTAINER_USERNAME } from '../lib/bot/maintainer-name.ts'
 import { maintainerNameFor, maintainerOff, MAINTAINER_PURPOSE, MAINTAINER_ROLE, MAINTAINER_SETTING, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, MAINTAINER_HOST_SWITCH_DENY, isMaintainerEnv, maintainerLaunchCmd, maintainerCmdProblem, maintainerModeFor, BYPASS_BY_KEY, BYPASS_BY_DASHBOARD } from '../lib/bot/maintainer-role.ts'
-import { maintainerOf, readMaintainerRecord, writeMaintainerRecord } from '../lib/bot/maintainer-store.ts'
+import { maintainerOf, maintainerRecordPath, readMaintainerRecord, writeMaintainerRecord } from '../lib/bot/maintainer-store.ts'
 import { readDefaults } from './install-defaults.ts'
+import { enableBot, disableBot, startBot, type LifecycleDeps } from './bot-lifecycle.ts'
+import { isDisabled } from '../lib/bot/disabled.ts'
 import { createBot, nameError, NewBotError, type CreatedBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
 
 export const MAINTAINER_LOCK = 'maintainer.lock'
@@ -41,6 +45,8 @@ export interface EnsureDeps {
   newBotDeps?: Omit<Partial<NewBotDeps>, 'role' | 'seeyouraiHome' | 'harnessDir'>
   /** Starts it like any agent, with start at login as this computer's default says. Absent: not started. */
   bringUp?: (name: string, service: boolean, o: { notNow?: string }) => Promise<{ did: string[]; notStarted?: string }>
+  /** What turning an existing Host off or on needs (stop, disable, enable, start). Absent: the switch cannot do that. */
+  lifecycle?: LifecycleDeps
   say?: (line: string) => void
   now?: () => number
 }
@@ -50,8 +56,8 @@ export function ensureSays(r: EnsureResult): string {
   if (r.made) return `Made ${r.name}, this computer's Host${r.clash ? ` (an agent called ${r.clash} already exists, so it is ${r.name})` : ''}.`
   switch (r.why) {
     case 'exists': return `This computer's Host is ${r.name}.`
-    case 'off': return `The Host is off on this computer (${MAINTAINER_SETTING}=off); turn it on with: seeyourai internal host on`
-    case 'removed': return `The Host was removed on this computer, so it is not made again. To have it back: seeyourai internal host on`
+    case 'off': return 'The Host is off on this computer; turn it on in Settings (Agent settings, Host)'
+    case 'removed': return `The Host was removed on this computer, so it is not made again. To have it back, turn the Host on in Settings (Agent settings, Host)`
     case 'no-agents': return 'No agents yet: the Host is made after the first one.'
     case 'busy': return 'Another run is making the Host right now.'
   }
@@ -87,6 +93,81 @@ function lock(home: string, now: number): (() => void) | null {
     }
   }
   return null
+}
+
+/** What Settings shows for the Host's switch: `on` (it runs, or is made after the first agent), `off` (the setting says so, or the Host itself was disabled from its own page), `removed` (made here once, then removed: not made again until it is turned on). */
+export type HostSwitch = 'on' | 'off' | 'removed'
+
+/** Is the Host that is here disabled (AGENT_DISABLED in its declaration)? */
+function hostDisabled(home: string, name: string): boolean {
+  try { return isDisabled(parseEnvFile(readFileSync(botEnvPath(botsDirOf(home), name), 'utf8'))) } catch { return false }
+}
+
+export function hostSwitchState(home: string): HostSwitch {
+  if (maintainerOff(loadGlobalConfig(home))) return 'off'
+  const there = maintainerOf(home)
+  if (there && hostDisabled(home, there.name)) return 'off'
+  const rec = readMaintainerRecord(home)
+  if (rec && !there && !readBotNames(home).some(b => b.id === rec.id)) return 'removed'
+  return 'on'
+}
+
+async function setConfigLine(home: string, key: string, value: string | null): Promise<void> {
+  const p = globalConfigPath(home)
+  const text = existsSync(p) ? readFileSync(p, 'utf8') : ''
+  await mkdir(dirname(p), { recursive: true })
+  await writeFileAsync(p, setLiveEnvLine(text, key, value), { mode: 0o600 })
+}
+
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/**
+ * The Host's switch (`seeyourai internal host on|off`, and Settings). Off: none is made here from now on, and
+ * the one that is there is turned off like any agent (`disableBot`: its session ends, nothing starts it, its
+ * memory, folder and settings stay). On: the setting is cleared, a disabled Host is enabled and started, a
+ * removed one is forgotten and made again when there is an agent. When a step fails it throws with the reason
+ * and the setting is put back, so the setting and the agent never disagree. Doing it twice is harmless.
+ * The caller checks who is asking.
+ */
+export async function setHostSwitch(on: boolean, d: EnsureDeps): Promise<{ lines: string[]; result?: EnsureResult; notStarted?: string }> {
+  const home = d.seeyouraiHome
+  const before = maintainerOff(loadGlobalConfig(home)) ? 'off' : null
+  const there = maintainerOf(home)
+  if (!on) {
+    // The setting first, so nothing makes another while this one is being stopped; put back when it cannot be stopped.
+    await setConfigLine(home, MAINTAINER_SETTING, 'off')
+    if (!there) return { lines: ['Off: no Host will be made on this computer.'] }
+    if (!d.lifecycle) { await setConfigLine(home, MAINTAINER_SETTING, before); throw new Error('this computer cannot turn the Host off from here') }
+    try {
+      const r = await disableBot(there.name, d.lifecycle)
+      return { lines: [`Off: no Host will be made on this computer, and ${there.name} is turned off. Its memory, folder and settings stay.`, ...r.did] }
+    } catch (e) {
+      await setConfigLine(home, MAINTAINER_SETTING, before)
+      throw new Error(`The Host was not turned off: ${why(e)}`)
+    }
+  }
+  await setConfigLine(home, MAINTAINER_SETTING, null)
+  const lines: string[] = []
+  if (there && hostDisabled(home, there.name)) {
+    if (!d.lifecycle) { await setConfigLine(home, MAINTAINER_SETTING, before); throw new Error('this computer cannot turn the Host on from here') }
+    try {
+      lines.push(...(await enableBot(there.name, d.lifecycle)).did)
+    } catch (e) {
+      await setConfigLine(home, MAINTAINER_SETTING, before)
+      throw new Error(`The Host was not turned on: ${why(e)}`)
+    }
+    // Enabled and on: the setting and the agent agree even when it does not start; say so.
+    try { lines.push(...(await startBot(there.name, d.lifecycle)).did) } catch (e) {
+      const notStarted = `${there.name} is on but did not start: ${why(e)}`
+      return { lines: [...lines, notStarted], notStarted }
+    }
+    return { lines }
+  }
+  // A removed one is forgotten, so it is made again.
+  const rec = readMaintainerRecord(home)
+  if (rec && !readBotNames(home).some(b => b.id === rec.id)) rmSync(maintainerRecordPath(home), { force: true })
+  const result = await ensureMaintainer(d)
+  return { lines: [ensureSays(result), ...(result.made ? result.started : [])], result }
 }
 
 /** Makes the Host when this install should have one and has none. */

@@ -40,7 +40,7 @@ import { runtimeRoute } from './runtime-routes.ts'
 import { guardInheritedBypass, installDefaultsRoute, readDefaults, withKey } from './install-defaults.ts'
 import { maintainerRoute } from './maintainer-routes.ts'
 import { exposureRoute } from './exposure-routes.ts'
-import { ensureMaintainer } from './maintainer.ts'
+import { ensureMaintainer, type EnsureDeps } from './maintainer.ts'
 import type { ProbeDeps } from './channels-check.ts'
 import { OWN_RESPONSIBILITY_KEY } from '../lib/bot/own-responsibility.ts'
 import { ownResponsibilityRoute } from './own-responsibility-route.ts'
@@ -158,6 +158,12 @@ async function run(key: string, name: string, what: What, fn: () => Promise<obje
   return first ? Response.json(first.body, { status: first.status, ...nostore }) : Response.json({ pending: true }, { status: 202, ...nostore })
 }
 
+/** What the Host's switch needs to make one now: started like any agent, as the command does. */
+function hostEnsureDeps(o: BotAdminOpts): Omit<EnsureDeps, 'seeyouraiHome'> {
+  const life = { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession, currentSession: async () => null, ...o.deps?.lifecycle }
+  return { harnessDir: o.harnessDir, lifecycle: life, newBotDeps: { hasSession: o.hasSession }, bringUp: (n, service, x) => bringUp(n, service, life, x) }
+}
+
 const jobState = (key: string) => {
   const j = jobs.get(key)
   if (!j) return {}
@@ -179,7 +185,7 @@ export async function botAdminRoutes(req: Request, url: URL, ctx: RouteCtx, o: B
     (await dashboardServiceRoute(req, url, ctx, o)) ??
     (await channelsCheckRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, probe: o.deps?.channelsProbe })) ??
     (await installDefaultsRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, botsDir: o.botsDir, clock: o.clock })) ??
-    (await maintainerRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, clock: o.clock, restartAgent: o.deps?.restartAgent ?? (o.givenHarnessDir ? restartAgentDefault(o, homeOf(o)) : undefined) })) ??
+    (await maintainerRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome, clock: o.clock, ensure: () => hostEnsureDeps(o), restartAgent: o.deps?.restartAgent ?? (o.givenHarnessDir ? restartAgentDefault(o, homeOf(o)) : undefined) })) ??
     (await exposureRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await modelTierRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
     (await runtimeRoute(req, url, ctx, { seeyouraiHome: o.seeyouraiHome })) ??
