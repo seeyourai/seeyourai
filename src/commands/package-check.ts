@@ -5,6 +5,7 @@
 import { lstat, readdir, realpath, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { buildAgentPackage, JOB_TOOL_NAMES, PackageError } from '../lib/jobs/agent-package.ts'
+import { ENCRYPTED_WHY } from '../lib/jobs/git-crypt.ts'
 import { botsDirOf, declaredFiles } from '../lib/bot/bot-roster.ts'
 import { declaredBot } from './bot-lifecycle.ts'
 import { listThreads } from './chat.ts'
@@ -30,7 +31,7 @@ export async function checkAgentPackage(home: string, agent: string, dir: string
   try {
     const messages = await gatherRecentMessages(home, agent, { now })
     const state = await stateFor(dir)
-    const built = await buildAgentPackage({ id: agent, name: agent, dir }, undefined, [], { jobId: 'j-check', now, sharedMemoryDir: join(dirname(dir), 'shared', 'memory'), tools: JOB_TOOL_NAMES, messages, ...(state.text ? { state: state.text } : {}) })
+    const built = await buildAgentPackage({ id: agent, name: agent, dir }, undefined, [], { jobId: 'j-check', now, sharedMemoryDir: join(dirname(dir), 'shared', 'memory'), tools: JOB_TOOL_NAMES, messages, ...(state.text ? { state: state.text } : {}), ...(state.leftOut ? { leftOut: state.leftOut } : {}) })
     const paths = built.parts.map(p => p.path)
     // Instructions: a real text, not the empty stand-in.
     const agents = built.parts.find(p => p.path === 'AGENTS.md')
@@ -41,7 +42,10 @@ export async function checkAgentPackage(home: string, agent: string, dir: string
     const onDisk = await skillsOnDisk(dir)
     const carried = new Set(paths.filter(p => p.startsWith('skills/') && p.endsWith('/SKILL.md')).map(p => p.split('/')[1]!))
     lines.push(`Skills: ${carried.size} of ${onDisk.length} on disk`)
-    for (const s of onDisk) if (!carried.has(s)) problems.push(`skill '${s}' is on disk but not in the package`)
+    // A skill git-crypt keeps is left out on purpose (named in the warnings): not a problem.
+    const encrypted = new Set(built.warnings.flatMap(w => { const m = /^skill '([^']+)' was left out: (.*)$/.exec(w); return m && m[2]!.startsWith(ENCRYPTED_WHY) ? [m[1]!] : [] }))
+    for (const s of onDisk) if (!carried.has(s) && !encrypted.has(s)) problems.push(`skill '${s}' is on disk but not in the package`)
+    if (encrypted.size) lines.push(`(${encrypted.size} skill${encrypted.size === 1 ? '' : 's'} ${ENCRYPTED_WHY} left out on purpose: ${[...encrypted].join(', ')})`)
     // Memory: every note the indexes reach must be carried.
     const r = built.memoryReach
     if (r) {

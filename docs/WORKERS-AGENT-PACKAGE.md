@@ -22,6 +22,32 @@ links, in its order, as many as fit the limits below; the ones left out are name
 memory out. A `skills/<name>/SKILL.md` at the top of the agent folder is not a place skills are loaded from: it is
 not sent, and the package warns (and `agent brain-check` says) to move it to `.claude/skills/<name>`. A skill that is a link (for example to a shared skills folder) is followed only when it resolves to a skill folder (one with SKILL.md) inside the brain folder the install records and not inside another agent's folder (the folders the install knows as agents); with no brain known, only the agent's own folder counts. A link inside a skill must stay inside that skill. Links into the install's own skills are skipped quietly; any other link, and any pipe or device file, is left out and named in a warning. Skills share the file and size limits, checked while they are read. Setting the brain folder higher widens what links may reach. Never a restart handoff, never a note marked `private: true`, never a link outside a skill (`CLAUDE.md` may be a link
 to `AGENTS.md` beside it) or a file outside the agent's folder.
+
+Files the agent keeps encrypted in git with git-crypt never go in. On disk such a file is plain, so the package asks git
+which of the files it would send have a `git-crypt` filter (`git check-attr filter`, once for all of them, by each file's
+real path as the disk spells it, and in its NFC form too) and leaves those out, naming each in a warning ("left out:
+encrypted in this agent's git"): a memory note, a topic index (its notes are then not followed), a shared note, a skill
+file (a skill whose SKILL.md is encrypted is left out whole), an imported file, `jobs/WORKER.md`, `.mcp.json`, the newest
+state or handoff note (an older one is not sent in its place) and a card the task names. `package: always`, a card's link
+or a name given with `--memory` does not change that, and an encrypted `package: always` note is named even when nothing
+links it. If `CLAUDE.md` or `AGENTS.md` itself is encrypted, no package is made. A job's own card that is encrypted is
+not sent to another computer: the job is refused before its prompt is made (the card is the prompt), and the package
+preview for another computer says the same; on this computer nothing leaves, so it runs. A skill's own `.git` (folder or
+file, any letter case) is never packed.
+
+Which attributes count: the repository's (`.gitattributes` files and `info/attributes`) and the owner's own attributes
+file (`core.attributesFile` in their global or system git config, else `~/.config/git/attributes`). git runs with no
+hooks, no prompts and no global config; the owner's file is found with `git config --get` alone, which reads config and
+runs nothing, and handed to `check-attr` by its path. Every repository around a file is asked, and one that keeps it
+encrypted is enough: a repository made inside another does not hide what the outer one says. A card counts as encrypted
+when any file with its id is, and a card whose file is not found is not sent. When git cannot answer in any of them (an
+empty `.git` folder, a broken `.git` file, no git, or an answer that is short or about other paths), a file counts as encrypted if any attributes file that could apply mentions
+git-crypt (every `.gitattributes` from its folder up to `/`, `info/attributes` of each repository above it, a linked
+worktree's shared one, and the owner's file). A folder in no repository is not affected.
+
+What this does not cover: the recent chat and the text the agent writes itself (a `--state`, the task, a note body it
+copies) are not files, so they can still quote an encrypted file; keep encrypted text out of what you write for a job.
+
 Memory is sent whole. Notes are files in the job's folder, not prompt text: the job reads `memory/MEMORY.md` and opens what it needs, so size costs disk and transfer, not context. The default is every note `MEMORY.md` links, plus every note its linked topic indexes link. A topic index is a linked `index-*.md` file, or one `MEMORY.md` names as a plain path in its text (the core `MEMORY.md` pointing at `index-<topic>.md` lists of one-line links); its links are followed one more hop, and an index linked from an index is not followed. The index files themselves are not sent unless named, and a note's line in its topic index is its index line. The same exclusions apply to all of them: `private: true`, restart handoffs, anything that looks like a secret, links outside the memory folder, and notes the index marks retired.
 
 Limits: 10 MB in all (5000 files), and 8 MB (counted in bytes, notes and their index together) or 4000 notes of memory; one note may be 1 MB (a default note over that is left out and named; one named with `--memory` goes in cut). Normally everything fits. Over a limit, notes go in by priority and the rest are named in a warning: `package: always` and card-linked notes first (each in `MEMORY.md` order, then user, feedback, project, reference), then the notes `MEMORY.md` links, then the notes of its topic indexes. Within each group, and in the package's memory list, the most relevant to the job come first: one point for each distinct word (lower case, 3 or more letters, not a stop word) that a note's name, description and index line share with the job's brief and the card's title and description, a small boost for a `feedback` note (a standing rule), and +1 when the name or title of the topic index the note comes from shares a word with the job; equal scores keep index order.

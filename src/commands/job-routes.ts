@@ -51,7 +51,7 @@ import { HUMAN, isDone, isHuman } from '../lib/bot/board-model.ts'
 import { kindOfLabels, normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts'
 import { cardBrief } from '../lib/jobs/job-card.ts'
 import { cardTier, cardWorker, inProgressLane } from '../lib/jobs/card-where.ts'
-import { relatedCardsOf } from '../lib/jobs/package-cards.ts'
+import { encryptedCardRefusal, encryptedCards, relatedCardsOf } from '../lib/jobs/package-cards.ts'
 import { gatherRecentMessages } from './recent-messages.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES, packageView, PackageError, parseMemoryList, type BuiltPackage } from '../lib/jobs/agent-package.ts'
 import type { BoardTask } from '../lib/bot/board-model.ts'
@@ -1271,6 +1271,9 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   let { worker } = p
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
   if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}, or leave it out and the dashboard picks one', 400)
+  // A card git-crypt keeps never goes to another computer: its text is the job's prompt (cardBrief) and its card.md. Refused here,
+  // before any prompt is made or sent; on this computer nothing leaves.
+  if (cardTask && cardBot && worker !== LOCAL_WORKER && (await encryptedCards(cardBot.dir, [cardTask.id])).size) return no(encryptedCardRefusal(cardTask.id), 409, { reason: 'card-encrypted' })
   // A computer named outright must still have what the job needs (the placement only ever picks one that has it).
   if (needs.length && !placed) {
     const c = (await placementCandidates(o)).find(x => x.computer === worker)
@@ -1780,7 +1783,8 @@ async function previewPackage(b: Record<string, unknown> | null | undefined, o: 
   let built: BuiltPackage
   try {
     const text = typeof b?.prompt === 'string' ? b.prompt : ''
-    built = await buildAgentPackage({ id: ref.name, name: ref.name, dir: ref.dir }, cardTask, memoryOf(b?.memory), { jobId: 'j-preview', ...(await relatedCardsOf(ref.dir, ref.name, text, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(ref.dir), 'shared', 'memory'), ...(typeof b?.on === 'string' && b.on.trim() ? { worker: b.on.trim().toLowerCase() } : {}), primary: primaryName(), tools: JOB_TOOL_NAMES, messages: await gatherRecentMessages(homeOf(o), ref.name, { now: (o.now ?? Date.now)() }) })
+    const on = typeof b?.on === 'string' ? b.on.trim().toLowerCase() : ''
+    built = await buildAgentPackage({ id: ref.name, name: ref.name, dir: ref.dir }, cardTask, memoryOf(b?.memory), { jobId: 'j-preview', ...(await relatedCardsOf(ref.dir, ref.name, text, cardTask ? [cardTask.id] : [])), now: (o.now ?? Date.now)(), sharedMemoryDir: join(dirname(ref.dir), 'shared', 'memory'), ...(on ? { worker: on === 'local' || on === 'this' ? LOCAL_WORKER : on } : {}), primary: primaryName(), tools: JOB_TOOL_NAMES, messages: await gatherRecentMessages(homeOf(o), ref.name, { now: (o.now ?? Date.now)() }) })
   } catch (e) {
     return no(e instanceof Error ? e.message : String(e), e instanceof PackageError ? 422 : 500)
   }

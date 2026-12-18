@@ -15,7 +15,7 @@
 // the pure parts (assigneeKind, isDone).
 
 import { readFileSync } from 'node:fs'
-import { mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { boardDir, inDefaultSpace, prefixClash, spacesActive } from './board-spaces.ts'
@@ -490,6 +490,23 @@ async function readTasks(botDir: string, dir = tasksDir(botDir), report?: ReadRe
       cardCacheBytes += raw.length
     }
     out.push({ file, raw, task, mtimeMs: st.mtimeMs })
+  }
+  return out
+}
+
+/**
+ * The files of the cards `ids` (any case) on the board in `botDir`, tasks and drafts, by lower-case id: the real paths, as the disk spells them.
+ * EVERY file that holds the id (two computers can each add a card with the same one); an id with no file is not in the map.
+ */
+export async function cardFilesOf(botDir: string, ids: readonly string[]): Promise<Map<string, string[]>> {
+  const want = new Set(ids.map(i => i.toLowerCase()))
+  const out = new Map<string, string[]>()
+  if (!want.size) return out
+  for (const dir of [tasksDir(botDir), draftsDir(botDir)]) {
+    for (const l of await readTasks(botDir, dir)) {
+      const id = l.task.id.toLowerCase()
+      if (want.has(id)) out.set(id, [...(out.get(id) ?? []), await realpath(join(dir, l.file)).catch(() => join(dir, l.file))])
+    }
   }
   return out
 }

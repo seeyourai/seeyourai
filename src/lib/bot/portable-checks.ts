@@ -1,11 +1,13 @@
 // `agent brain-check`, the portable-brain checks: a brain that moves to another computer must not carry paths of
 // this one. Three findings: an absolute home path in a brain file, a missing @memory/MEMORY.md import in the
-// instruction file, and a second memory-like folder next to it.
+// instruction file, and a second memory-like folder next to it. Also working data in the brain (a file git-crypt keeps is
+// not: git is its encrypted backup), and a tracked file git-crypt should keep that git holds unencrypted.
 
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
 import type { CheckOpts, Finding } from './skill-checks.ts'
 import { ignoredPaths, isInsideWorkTree } from '../system/git.ts'
+import { cryptFilteredIn, MAX_CRYPT_BLOBS, plainCryptBlobs } from '../jobs/git-crypt.ts'
 
 /** /Users/<name>/ or /home/<name>/ */
 const HOME_PATH = /\/(?:Users|home)\/[A-Za-z0-9._-]+\//
@@ -108,7 +110,9 @@ async function trackedPaths(dir: string, paths: string[]): Promise<Set<string>> 
 }
 
 /** Working data in the brain: big or binary files, and state/log folders. They belong in ~/.seeyourai/data/<agent>/. */
-async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
+async function workingDataFindings(o0: CheckOpts): Promise<Finding[]> {
+  // The agent folder's real path first: git and the paths it answers about are the disk's own.
+  const o = { ...o0, botDir: await realpath(o0.botDir).catch(() => o0.botDir) }
   const out: Finding[] = []
   const inGit = await isInsideWorkTree(o.botDir)
   const files: { rel: string; what: string }[] = []
@@ -121,6 +125,8 @@ async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
       if (e.isDirectory()) {
         if (SKIP_DIRS.has(e.name) || FRAMEWORK_OWNED.has(rel)) continue
         if (STATE_DIRS.has(rel)) {
+          // A state or log folder git-crypt keeps is stored encrypted: git is its encrypted backup, not the brain's weight.
+          if (inGit && await encryptedFolder(o.botDir, rel)) continue
           out.push({ check: 'portable', where: rel, text: `is a state or log folder inside the brain, so it ${inGit ? 'is synced and ' : ''}grows with every run.`, fix: `Move ${rel}/ to ~/.seeyourai/data/<agent>/ and point the schedule or skill that writes it there.` })
           continue
         }
@@ -144,6 +150,9 @@ async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
     for (let i = files.length - 1; i >= 0; i--) if (ignored.has(files[i]!.rel)) files.splice(i, 1)
     for (let i = out.length - 1; i >= 0; i--) if (ignored.has(out[i]!.where)) out.splice(i, 1)
   }
+  // A file git-crypt keeps is stored encrypted, so git is its encrypted backup, not working data in the brain.
+  const crypt = files.length && inGit ? await cryptFilteredIn(o.botDir, files.map(f => f.rel)) : new Set<string>()
+  for (let i = files.length - 1; i >= 0; i--) if (crypt.has(files[i]!.rel)) files.splice(i, 1)
   // A file the sync holds back is not in git and brain-check lists it already, so it is not also called synced.
   // One that git already tracks stays: the sync does keep that one.
   if (o.held?.length && inGit) {
@@ -161,6 +170,36 @@ async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
     }
     for (const f of list) out.push({ check: 'portable', where: f.rel, text: `is working data in the brain (${f.what}): ${inGit ? 'the brain syncs it and keeps it in its history forever' : 'it makes the brain heavy to copy or back up'}.`, fix: `Move ${f.rel} to ~/.seeyourai/data/<agent>/ and keep only notes in the brain.` })
   }
+  if (inGit) out.push(...await plainCryptFindings(o.botDir))
+  return out
+}
+
+/** True when every file in the folder `rel` (at most 200 looked at; none: a name inside it) is one git-crypt keeps. */
+async function encryptedFolder(botDir: string, rel: string): Promise<boolean> {
+  const files: string[] = []
+  const walk = async (d: string): Promise<void> => {
+    for (const e of await readdir(join(botDir, d), { withFileTypes: true }).catch(() => [])) {
+      if (files.length >= 200) return
+      if (e.isDirectory()) await walk(join(d, e.name))
+      else if (e.isFile()) files.push(join(d, e.name))
+    }
+  }
+  await walk(rel)
+  if (!files.length) files.push(join(rel, 'any-file'))
+  const crypt = await cryptFilteredIn(botDir, files)
+  return files.every(f => crypt.has(f))
+}
+
+/** A tracked file git-crypt should keep that git holds UNENCRYPTED (added before git-crypt was set up, or with it off). */
+async function plainCryptFindings(botDir: string): Promise<Finding[]> {
+  const { plain, unchecked, failed } = await plainCryptBlobs(botDir)
+  if (failed) return [{ check: 'portable', where: '.', text: 'could not be checked for files git-crypt should keep that git holds unencrypted: git did not answer.', fix: 'Run `git status` in the brain repository to see what git says, then run brain-check again.' }]
+  const out: Finding[] = plain.map(rel => ({
+    check: 'portable', where: rel,
+    text: 'is marked for git-crypt but git holds it unencrypted, so anyone with a copy of the repository can read it.',
+    fix: `Run \`git-crypt status -f\` in the brain repository, then re-add ${rel} (git add) and commit; the unencrypted copy stays in earlier commits until the history is rewritten.`,
+  }))
+  if (unchecked) out.push({ check: 'portable', where: '.', text: `has ${unchecked} more file${unchecked === 1 ? '' : 's'} git-crypt keeps that ${unchecked === 1 ? 'was' : 'were'} not checked for being held unencrypted (brain-check looks at ${MAX_CRYPT_BLOBS} at most).`, fix: 'Run `git-crypt status` in the brain repository: it checks every file.' })
   return out
 }
 

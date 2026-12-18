@@ -37,6 +37,9 @@ describe('what the package carries', () => {
     const dir = join(root, 'helperbot')
     await mkdir(join(dir, 'memory'), { recursive: true })
     await writeFile(join(dir, 'CLAUDE.md'), '# helperbot\n')
+    // Each card has its file on the board: a card with none is not sent.
+    await mkdir(join(dir, 'backlog', 'tasks'), { recursive: true })
+    for (const t of board.tasks) await writeFile(join(dir, 'backlog', 'tasks', `${t.id.toLowerCase()} - Work.md`), `---\nid: ${t.id}\ntitle: ${t.title}\nstatus: ${t.status}\n---\n`)
     return dir
   }
   const files = (gz: Buffer) => Object.fromEntries(readTarGz(gz, { maxCompressed: 1 << 21, maxBytes: 1 << 22, maxFiles: 400 }).map(f => [f.path, f.data.toString('utf8')]))

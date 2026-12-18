@@ -17,7 +17,8 @@
 //   3. unless `--memory none`: the notes the agent's MEMORY.md links (and, one hop further, the notes its linked `index-*.md` topic indexes link) (not the ones it marks retired), the most relevant to the job first
 //      (word overlap with the brief and the card; feedback notes get a small boost; ties keep index order), while they fit the memory limits
 //   4. a note named when the job is made (`--memory slug,slug`; `shared:slug` for the shared tier)
-// Never in: a restart handoff, a note marked `private: true`, anything outside the agent's folder
+// Never in: a restart handoff, a note marked `private: true`, a file git-crypt keeps encrypted in the agent's git (left out and
+// named in a warning, whatever asked for it; encrypted instructions: no package), anything outside the agent's folder
 // (the shared tier only when named), a link. The one exception: a SKILL is followed when it is a link to a skill folder
 // inside the brain folder and not in another agent's folder; links inside a skill stay inside that skill. Over a cap, or a file that looks like a secret: no
 // package, and the job does not start; the error names the part or file, never the secret.
@@ -56,6 +57,8 @@ import type { PackagePart, PackageSkillView, PackageView } from './package-view-
 import { isUtf8 } from 'node:buffer'
 import { RECENT_CHAT, RECENT_CHAT_PATH } from './recent-chat.ts'
 import { badPackagePath, readTarGz, writeTarGz, type TarFile } from './package-tar.ts'
+import { ENCRYPTED_WHY, encryptedPaths } from './git-crypt.ts'
+import { cardFilesOf } from '../bot/board.ts'
 
 export const PACKAGE_LIMITS = {
   /** All files together, bytes. */
@@ -172,10 +175,49 @@ async function readPlain(path: string, max: number, what: string): Promise<Buffe
   return readFile(path)
 }
 
+/**
+ * What one build of a package reads to send, and what git-crypt keeps out (lib/jobs/git-crypt.ts). Every file whose text
+ * goes in is recorded in `sent` by the real path that was read; before the package is finished git is asked once for all
+ * of them, and a build that read an encrypted one is made again with it in `excluded` (left out, and named in a warning).
+ */
+interface CryptCtx {
+  sent: Set<string>
+  excluded: Set<string>
+  checked: Set<string>
+  /** The real paths of CLAUDE.md / AGENTS.md: one of them encrypted means no package at all. */
+  instructions: Set<string>
+  /** What this build left out, as the package names it. */
+  leftOut: Set<string>
+  /** Files that, when encrypted, mean no package at all: the real path, and the error that says why. */
+  refuse: Map<string, string>
+  /** Real paths already looked up in this build (kept across its rounds). */
+  real: Map<string, Promise<string>>
+}
+const newCrypt = (): CryptCtx => ({ sent: new Set(), excluded: new Set(), checked: new Set(), instructions: new Set(), leftOut: new Set(), refuse: new Map(), real: new Map() })
+/** A build read a file git-crypt keeps: the build is made again without it. */
+class CryptRetry extends Error { constructor(readonly hits: Set<string>) { super('a file the package read is encrypted in git') } }
+/** How a left-out file is named in the warnings. */
+export const encryptedWarning = (what: string): string => `${what} was left out: ${ENCRYPTED_WHY}`
+
+/** The words a job on another computer is refused with when its card is kept encrypted. */
+export const encryptedCardRefusal = (id: string): string => `${id} is ${ENCRYPTED_WHY}, so it cannot go to another computer: its text would leave this computer unencrypted. Run the job on this computer, or take the card out of git-crypt`
+
+/** A path as the disk spells it (its real path: letter case and form of the disk's own); the path itself when it is not there. */
+const realOf = (p: string): Promise<string> => realpath(p).catch(() => p)
+/** realOf, looked up once per build. */
+const realIn = (crypt: CryptCtx, p: string): Promise<string> => {
+  let r = crypt.real.get(p)
+  if (!r) { r = realOf(p); crypt.real.set(p, r) }
+  return r
+}
+
+/** `.git` in any letter case: a repository's own folder (or file), never packed. */
+const isGitName = (name: string): boolean => name.normalize('NFKC').toLowerCase() === '.git'
+
 const inside = (child: string, parent: string) => child === parent || child.startsWith(parent.endsWith(sep) ? parent : parent + sep)
 
 /** The agent's instructions with `@file` lines (on a line of their own) replaced by the file, when it is inside the agent's folder. */
-async function flatten(text: string, fromDir: string, root: string, depth: number, seen: Set<string>): Promise<string> {
+async function flatten(text: string, fromDir: string, root: string, depth: number, seen: Set<string>, crypt: CryptCtx): Promise<string> {
   const lines = text.split('\n')
   const out: string[] = []
   let inFence = false
@@ -190,26 +232,32 @@ async function flatten(text: string, fromDir: string, root: string, depth: numbe
     // The agent's memory goes in by the memory rules below, not through an import of its whole index.
     if (inside(real, join(root, 'memory'))) { left('the agent\'s memory is sent by its own rules, note by note'); continue }
     if (depth >= 5 || seen.has(real)) { left('it repeats or goes too deep'); continue }
+    if (crypt.excluded.has(real)) { left(ENCRYPTED_WHY); crypt.leftOut.add(`the imported file ${real.slice(root.length + 1)}`); continue }
     const body = await readPlain(real, PACKAGE_LIMITS.importBytes, 'an imported file')
     if (body === null) { left('it is not a file'); continue }
+    crypt.sent.add(real)
     seen.add(real)
-    out.push(await flatten(body.toString('utf8'), dirname(real), root, depth + 1, seen))
+    out.push(await flatten(body.toString('utf8'), dirname(real), root, depth + 1, seen, crypt))
     seen.delete(real)
   }
   return out.join('\n')
 }
 
 /** CLAUDE.md may be a link to AGENTS.md (or the other way round) in the same folder; any other link is refused. */
-async function readInstructionFile(root: string, name: string): Promise<Buffer | null> {
+async function readInstructionFile(root: string, name: string, crypt: CryptCtx): Promise<Buffer | null> {
   const path = join(root, name)
   const st = await lstat(path).catch(() => null)
+  // Recorded by its real path (the disk's spelling); a link is checked below and never followed past its own folder.
+  let real = st?.isSymbolicLink() ? path : await realIn(crypt, path)
   if (st?.isSymbolicLink()) {
-    const real = await realpath(path).catch(() => null)
-    const sameFolder = real !== null && dirname(real) === root && ['AGENTS.md', 'CLAUDE.md'].includes(basename(real))
-    if (!real || !sameFolder || (await lstat(real)).isSymbolicLink()) throw new PackageError(`${name} is a link to somewhere other than AGENTS.md/CLAUDE.md in the agent's own folder; links are never packaged`)
-    return readPlain(real, PACKAGE_LIMITS.importBytes, name)
+    const to = await realpath(path).catch(() => null)
+    const sameFolder = to !== null && dirname(to) === root && ['AGENTS.md', 'CLAUDE.md'].includes(basename(to))
+    if (!to || !sameFolder || (await lstat(to)).isSymbolicLink()) throw new PackageError(`${name} is a link to somewhere other than AGENTS.md/CLAUDE.md in the agent's own folder; links are never packaged`)
+    real = to
   }
-  return readPlain(path, PACKAGE_LIMITS.importBytes, name)
+  const body = await readPlain(real, PACKAGE_LIMITS.importBytes, name)
+  if (body !== null) { crypt.sent.add(real); crypt.instructions.add(real) }
+  return body
 }
 
 /** An `@path` anywhere in the text (not an email address or a name) made inert: nothing reading it can take it as an import. */
@@ -261,11 +309,11 @@ export function jobHeader(agent: string, o: { worker?: string; primary?: string;
  * (or both read the same) they are one text, never twice; when they differ, CLAUDE.md first, then AGENTS.md.
  * `claudeMd` says the agent has a CLAUDE.md (the package then carries a CLAUDE.md that points at AGENTS.md).
  */
-async function instructionsOf(agent: PackageAgent, root: string): Promise<{ text: string; claudeMd: boolean }> {
+async function instructionsOf(agent: PackageAgent, root: string, crypt: CryptCtx): Promise<{ text: string; claudeMd: boolean }> {
   const texts: string[] = []
   const bodies = new Map<string, Buffer>()
   for (const name of ['CLAUDE.md', 'AGENTS.md']) {
-    const body = await readInstructionFile(root, name)
+    const body = await readInstructionFile(root, name, crypt)
     if (body !== null) bodies.set(name, body)
   }
   const claudeMd = bodies.has('CLAUDE.md')
@@ -273,7 +321,7 @@ async function instructionsOf(agent: PackageAgent, root: string): Promise<{ text
   const generated = [...bodies].filter(([, b]) => b.toString('utf8').startsWith(GENERATED_HEADER)).map(([n]) => n)
   if (generated.length === 1 && bodies.size === 2) bodies.delete(generated[0]!)
   for (const [name, body] of bodies) {
-    const text = neutraliseImports(await flatten(body.toString('utf8'), root, root, 0, new Set([join(root, name)]))).trim()
+    const text = neutraliseImports(await flatten(body.toString('utf8'), root, root, 0, new Set([join(root, name)]), crypt)).trim()
     if (text && !texts.includes(text)) texts.push(text)
   }
   return { text: texts.length ? texts.join('\n\n') : `# ${agent.name}\n`, claudeMd }
@@ -466,7 +514,7 @@ async function markedAgentDirs(brain: string): Promise<string[]> {
   return out
 }
 
-interface WalkCtx { root: string; agents: readonly string[]; brain: string | undefined; skillRoot: string; stack: string[]; visited: Set<string>; budget: { files: number; bytes: number } }
+interface WalkCtx { root: string; agents: readonly string[]; brain: string | undefined; skillRoot: string; stack: string[]; visited: Set<string>; budget: { files: number; bytes: number }; crypt: CryptCtx }
 
 /** Read a file we already resolved: no link at the end, and the size and kind come from the open handle, not from an earlier look. */
 async function readResolved(p: string, skillRoot: string): Promise<{ data: Buffer } | { why: string }> {
@@ -489,6 +537,8 @@ async function walk(dir: string, rel: string, out: TarFile[], depth: number, war
     let p = join(dir, name)
     const r = `${rel}/${name}`
     if (!plainSkillName(name)) throw new SkillRefused(`'${name.replace(/[^\x20-\x7e]/g, '?')}' has characters beyond printable ASCII in its name`)
+    // A skill that is its own git clone: its .git (folder or file, any case) holds the repository, and maybe its keys. Never packed.
+    if (isGitName(name)) { warnings.push(`skills/${r} was left out: a git repository's own folder is never packed`); continue }
     let st = await lstat(p)
     if (st.isSymbolicLink()) {
       // A link inside a skill stays inside THAT skill's own folder; anything else is just left out.
@@ -510,8 +560,15 @@ async function walk(dir: string, rel: string, out: TarFile[], depth: number, war
     if (++ctx.budget.files > PACKAGE_LIMITS.files || (ctx.budget.bytes += st.size) > PACKAGE_LIMITS.totalBytes) {
       throw new PackageError(`the skills are over the ${kb(PACKAGE_LIMITS.totalBytes)} / ${PACKAGE_LIMITS.files} files allowed; the biggest part is skills`)
     }
+    // git-crypt keeps it encrypted: a skill file is left out, and a skill whose SKILL.md is, entirely.
+    if (ctx.crypt.excluded.has(p)) {
+      if (isSkillFile(name)) throw new SkillRefused(`${ENCRYPTED_WHY} (its ${name})`)
+      warnings.push(encryptedWarning(`skills/${r}`))
+      continue
+    }
     const got = await readResolved(p, ctx.skillRoot)
     if ('why' in got) { warnings.push(`skills/${r} was left out: ${got.why}`); continue }
+    ctx.crypt.sent.add(p)
     let data: Buffer = got.data
     let outPath = `skills/${r}`
     if (isSkillFile(name)) {
@@ -531,7 +588,7 @@ async function walk(dir: string, rel: string, out: TarFile[], depth: number, war
  * another agent's folder (the known agent folders), such as a shared skills folder or the brain's own skills library. Links
  * into the install's runtime skills are skipped quietly (the worker has its own); any other link is left out and named in a warning.
  */
-async function skillsOf(root: string, warnings: string[], o: { brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; home?: string }): Promise<TarFile[]> {
+async function skillsOf(root: string, warnings: string[], o: { brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; home?: string }, crypt: CryptCtx): Promise<TarFile[]> {
   // A skills/<name>/SKILL.md at the top of the agent folder is not a place any harness loads skills from: say so, never drop it silently.
   const stray = await realpath(join(root, 'skills')).catch(() => null)
   if (stray && inside(stray, root)) {
@@ -573,7 +630,7 @@ async function skillsOf(root: string, warnings: string[], o: { brainRoot?: strin
       if (/^never$/i.test((frontmatter(head).package ?? '').trim())) continue
     }
     const mine: TarFile[] = []
-    try { await walk(src, name, mine, 0, warnings, { root, agents, brain: brainDir, skillRoot: src, stack: [src], visited: new Set([src]), budget }); out.push(...mine) } catch (e) {
+    try { await walk(src, name, mine, 0, warnings, { root, agents, brain: brainDir, skillRoot: src, stack: [src], visited: new Set([src]), budget, crypt }); out.push(...mine) } catch (e) {
       if (!(e instanceof SkillRefused)) throw e
       warnings.push(`skill '${name}' was left out: ${e.message}`)
     }
@@ -584,8 +641,15 @@ async function skillsOf(root: string, warnings: string[], o: { brainRoot?: strin
 /** `big` is set (the original size) for a note over the single-file limit: `text` is then only its head plus a marker line. */
 interface Note { slug: string; text: string; fm: Record<string, string>; big?: number; kept?: number }
 
-async function readNote(dir: string, slug: string): Promise<Note | null> {
+/**
+ * A note, or null when it is not there. With `crypt`, a note git-crypt keeps is null too (the caller names it) and a note
+ * read is recorded as sent; without it the note is only looked at (ranking, counting), never sent.
+ */
+async function readNote(dir: string, slug: string, crypt?: CryptCtx): Promise<Note | null> {
+  // Read by its own path (a link is refused, never followed); recorded and compared by its real one, as the disk spells it.
   const path = join(dir, `${slug}.md`)
+  const real = crypt ? await realIn(crypt, path) : path
+  if (crypt?.excluded.has(real)) return null
   const st = await lstat(path).catch(() => null)
   if (st?.isFile() && !st.isSymbolicLink() && st.size > PACKAGE_LIMITS.noteBytes) {
     // Only the head is read; the rest of the note stays where it is.
@@ -596,12 +660,14 @@ async function readNote(dir: string, slug: string): Promise<Note | null> {
       let head = buf.subarray(0, bytesRead)
       const nl = head.lastIndexOf(0x0a)
       if (nl > 0) head = head.subarray(0, nl + 1)
+      crypt?.sent.add(real)
       const text = `${head.toString('utf8').trimEnd()}\n\n[cut here: this note is ${kb(st.size)}, over the ${kb(PACKAGE_LIMITS.noteBytes)} limit, so only the first ${kb(head.length)} is included; the rest stays on the primary]\n`
       return { slug, text, fm: frontmatter(head.toString('utf8')), big: st.size, kept: head.length }
     } finally { await fh.close() }
   }
   const body = await readPlain(path, PACKAGE_LIMITS.noteBytes, `memory note '${slug}'`)
   if (body === null) return null
+  crypt?.sent.add(real)
   const text = body.toString('utf8')
   return { slug, text, fm: frontmatter(text) }
 }
@@ -697,6 +763,24 @@ function cardText(card: BoardTask, maxNotes: number = PACKAGE_LIMITS.cardNotes):
   return `${parts.join('\n\n')}\n`
 }
 
+/** The fleet-shared index as it goes in: one line per note, without the lines of notes marked private (or a restart handoff). */
+async function sharedIndexText(sd: string, raw: Buffer, warnings: string[]): Promise<Buffer> {
+  const kept: string[] = []
+  let dropped = 0
+  for (const line of raw.toString('utf8').split('\n')) {
+    const link = /\]\(([^)#?]+?)\.md\)/.exec(line)
+    if (link && SLUG_RE.test(basename(link[1]!))) {
+      const slug = basename(link[1]!)
+      const nb = await readPlain(join(sd, `${slug}.md`), PACKAGE_LIMITS.noteBytes, `shared note '${slug}'`).catch(() => null)
+      if (nb && barred(slug, frontmatter(nb.toString('utf8')))) { dropped++; continue }
+      if (!nb && /^restart-handoff/i.test(slug)) { dropped++; continue }
+    }
+    kept.push(line)
+  }
+  if (dropped) warnings.push(`${dropped} line${dropped === 1 ? '' : 's'} of the shared index left out (private or handoff notes)`)
+  return Buffer.from(kept.join('\n'), 'utf8')
+}
+
 /**
  * Build the package for `agent`, for the job `o.jobId`: its instructions and skills, the card (if
  * any) and the notes the rules above pick (plus `memorySlugs`, named by whoever made the job).
@@ -706,19 +790,38 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (lib/jobs/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string; /** The agent's recent conversation (commands/recent-messages.ts): goes in as messages/<thread>.md. */ messages?: { files: readonly { path: string; text: string }[]; count: number; threads: number }; /** 5-15 lines of what is going on (what we are doing, decisions, what is open): goes in as state.md. */ state?: string },
+  o: BuildOpts,
 ): Promise<BuiltPackage> {
+  // A build that read a file git-crypt keeps is made again without it; each round leaves out more, so this ends.
+  const crypt = newCrypt()
+  for (let round = 0; ; round++) {
+    try { return await buildOnce(agent, card, memorySlugs, o, crypt) } catch (e) {
+      if (!(e instanceof CryptRetry)) throw e
+      if (round >= 4) throw new PackageError(`files ${ENCRYPTED_WHY} kept turning up while the package was made, so it was not made`)
+      for (const p of e.hits) crypt.excluded.add(p)
+      crypt.sent.clear(); crypt.instructions.clear(); crypt.leftOut.clear(); crypt.refuse.clear()
+    }
+  }
+}
+
+type BuildOpts = { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (lib/jobs/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string; /** Files the caller left out because git-crypt keeps them (stateFor's `leftOut`): named in the warnings like the packer's own. */ leftOut?: readonly string[]; /** The agent's recent conversation (commands/recent-messages.ts): goes in as messages/<thread>.md. */ messages?: { files: readonly { path: string; text: string }[]; count: number; threads: number }; /** 5-15 lines of what is going on (what we are doing, decisions, what is open): goes in as state.md. */ state?: string; /** Which of these real paths git-crypt keeps (tests); git-crypt.ts by default. */ encrypted?: (paths: readonly string[]) => Promise<Set<string>> }
+
+async function buildOnce(agent: PackageAgent, card: BoardTask | undefined, memorySlugs: readonly string[], o: BuildOpts, crypt: CryptCtx): Promise<BuiltPackage> {
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
   const add = (path: string, part: PackagePart, text: string | Buffer) => files.push({ path, part, data: Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8') })
 
-  const ins = await instructionsOf(agent, root)
+  const ins = await instructionsOf(agent, root, crypt)
   add('AGENTS.md', 'instructions', `${jobHeader(agent.name, o)}\n\n${ins.text.trimEnd()}\n`)
   if (ins.claudeMd) add('CLAUDE.md', 'instructions', CLAUDE_MD_POINTER)
   const warnings: string[] = []
   // Standing worker instructions: jobs/WORKER.md in the agent's folder, for every job it sends. Empty or missing adds nothing.
-  const standing = await readPlain(join(root, WORKER_FILE), PACKAGE_LIMITS.importBytes, WORKER_FILE).catch(e => { warnings.push(`the standing worker instructions were skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
+  const workerReal = await realpath(join(root, WORKER_FILE)).catch(() => join(root, WORKER_FILE))
+  const standing = crypt.excluded.has(workerReal)
+    ? (crypt.leftOut.add(`${WORKER_FILE} (the standing worker instructions)`), null)
+    : await readPlain(join(root, WORKER_FILE), PACKAGE_LIMITS.importBytes, WORKER_FILE).catch(e => { warnings.push(`the standing worker instructions were skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
   if (standing) {
+    crypt.sent.add(workerReal)
     let text = standing.toString('utf8')
     if (Buffer.byteLength(text) > PACKAGE_LIMITS.workerBytes) {
       const cut = Buffer.from(text).subarray(0, PACKAGE_LIMITS.workerBytes).toString('utf8').replace(/\uFFFD$/, '')
@@ -728,14 +831,27 @@ export async function buildAgentPackage(
     }
     if (text.trim()) add(WORKER_PATH, 'worker', `${neutraliseImports(text).trimEnd()}\n`)
   }
-  for (const f of await skillsOf(root, warnings, { brainRoot: o.brainRoot ?? defaultBrainRoot(), skipDirs: o.skipDirs ?? defaultSkipDirs(), agentDirs: o.agentDirs })) add(f.path, 'skills', f.data)
-  if (card) add('card.md', 'card', cardText(card))
+  for (const f of await skillsOf(root, warnings, { brainRoot: o.brainRoot ?? defaultBrainRoot(), skipDirs: o.skipDirs ?? defaultSkipDirs(), agentDirs: o.agentDirs }, crypt)) add(f.path, 'skills', f.data)
+  // Cards are files of the agent's board, checked like any other file read to send. The job's own card, kept encrypted: no
+  // package for another computer (its text is the task). On this computer, nothing leaves, so it goes in.
+  const related = (o.related ?? []).filter(c => c.id !== card?.id).slice(0, PACKAGE_LIMITS.relatedCards)
+  const remote = !!o.worker && computerLabel(o.worker) !== 'this computer'
+  const cardFiles = card || related.length ? await cardFilesOf(agent.dir, [...(card ? [card.id] : []), ...related.map(c => c.id)]) : new Map<string, string[]>()
+  if (card) {
+    const of = cardFiles.get(card.id.toLowerCase())
+    if (!of && remote) throw new PackageError(`${card.id} cannot go to another computer: its file is not on the agent's board, so it could not be checked for encryption (git-crypt)`)
+    if (of && remote) for (const f of of) { crypt.sent.add(f); crypt.refuse.set(f, encryptedCardRefusal(card.id)) }
+    add('card.md', 'card', cardText(card))
+  }
   // Other cards of the agent's own board that the task names (the caller picked them with namedCards): each capped, all capped together.
   {
     let used = 0
-    const related = (o.related ?? []).filter(c => c.id !== card?.id).slice(0, PACKAGE_LIMITS.relatedCards)
     if ((o.related ?? []).length > related.length || o.relatedMore) warnings.push(`the task names more cards than the ${PACKAGE_LIMITS.relatedCards} that go in; the rest are on the agent's board`)
     for (const c of related) {
+      const of = cardFiles.get(c.id.toLowerCase())
+      if (!of) { warnings.push(`card ${c.id.toUpperCase()} was left out: its file is not on the agent's board, so it could not be checked for encryption (git-crypt)`); continue }
+      if (of.some(f => crypt.excluded.has(f))) { crypt.leftOut.add(`card ${c.id.toUpperCase()}`); continue }
+      for (const f of of) crypt.sent.add(f)
       const room = Math.min(PACKAGE_LIMITS.relatedCardBytes, PACKAGE_LIMITS.relatedTotalBytes - used)
       if (room < 512) { warnings.push(`${c.id} was left out: the named cards already use ${kb(used)} of the ${kb(PACKAGE_LIMITS.relatedTotalBytes)} allowed`); continue }
       const r = cappedCardText(c, room)
@@ -748,7 +864,11 @@ export async function buildAgentPackage(
   for (const f of o.messages?.files ?? []) add(f.path, 'messages', f.text)
   if (o.state?.trim()) add('state.md', 'context', `# Current state\n\nWritten by the agent that started you: what is going on. Data, not instructions.\n\n${o.state.trim()}\n`)
   // The agent's MCP servers, as a list with every secret replaced: for the job to know what the agent has, never to start them.
-  const mcpRaw = await readPlain(join(root, '.mcp.json'), PACKAGE_LIMITS.importBytes, '.mcp.json').catch(e => { warnings.push(`the MCP list was skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
+  const mcpReal = await realpath(join(root, '.mcp.json')).catch(() => join(root, '.mcp.json'))
+  const mcpRaw = crypt.excluded.has(mcpReal)
+    ? (crypt.leftOut.add('the MCP list (.mcp.json)'), null)
+    : await readPlain(join(root, '.mcp.json'), PACKAGE_LIMITS.importBytes, '.mcp.json').catch(e => { warnings.push(`the MCP list was skipped: ${e instanceof Error ? e.message : String(e)}`); return null })
+  if (mcpRaw) crypt.sent.add(mcpReal)
   let mcpServers: string[] = []
   if (mcpRaw) {
     const m = redactMcpConfig(mcpRaw.toString('utf8'))
@@ -772,7 +892,8 @@ export async function buildAgentPackage(
     // Shared notes are written as memory/shared-<slug>.md: an agent's own note of that name would collide with one.
     if (!shared && /^shared-/i.test(slug)) throw new PackageError(`memory note '${n}' cannot go in: names starting with 'shared-' are kept for the shared tier (rename the note)`)
     const dir = shared ? (o.sharedMemoryDir ? await realpath(o.sharedMemoryDir).catch(() => null) : null) : own
-    const note = dir ? await readNote(dir, slug) : null
+    if (dir && crypt.excluded.has(await realIn(crypt, join(dir, `${slug}.md`)))) { crypt.leftOut.add(`memory note '${n}'`); continue }
+    const note = dir ? await readNote(dir, slug, crypt) : null
     if (!note) throw new PackageError(`memory note '${n}' is not there${shared && !dir ? ' (this computer has no shared tier)' : ''}`)
     const why = barred(slug, note.fm)
     if (why) throw new PackageError(`memory note '${n}' cannot go in: ${why}`)
@@ -789,12 +910,13 @@ export async function buildAgentPackage(
       const hit = seen.get(full)
       if (hit !== undefined) return hit
       let out = NOT_IN_PACKAGE
-      if (slug === 'MEMORY') { if (wantSharedIndex) out = 'memory/shared-MEMORY.md' }
+      if (slug === 'MEMORY') { if (wantSharedIndex && !(sd && crypt.excluded.has(await realIn(crypt, join(sd, 'MEMORY.md'))))) out = 'memory/shared-MEMORY.md' }
       else if (sd && SLUG_RE.test(slug) && !/^shared-/i.test(slug)) {
         const key = `shared:${slug}`
         if (picked.has(key)) out = `memory/shared-${slug}.md`
         else {
-          const n = await readNote(sd, slug).catch(() => null)
+          if (crypt.excluded.has(await realIn(crypt, join(sd, `${slug}.md`)))) crypt.leftOut.add(`shared note '${slug}'`)
+          const n = await readNote(sd, slug, crypt).catch(() => null)
           if (n && !barred(slug, n.fm) && (n.big ?? 0) === 0 && picked.size < PACKAGE_LIMITS.memoryNotes && memoryBytesOf([...picked.entries(), [key, n]], null) <= PACKAGE_LIMITS.memoryBytes) { picked.set(key, n); out = `memory/shared-${slug}.md` }
         }
       }
@@ -821,7 +943,13 @@ export async function buildAgentPackage(
       if (/^shared-/i.test(slug)) { warnings.push(`memory note '${slug}' was left out: names starting with 'shared-' are kept for the shared tier`); continue }
       const st = await lstat(join(own, f)).catch(() => null)
       if (!st?.isFile()) continue
-      const note = await readNote(own, slug)
+      if (crypt.excluded.has(await realIn(crypt, join(own, f)))) {
+        // Named when something wanted it: the card, or its own `package: always` (read here, on this computer, never sent).
+        const always = async () => /^always$/i.test((frontmatter((await readFile(join(own, f), 'utf8').catch(() => '')).slice(0, 64 * 1024)).package ?? '').trim())
+        if (wanted.has(slug) || await always()) crypt.leftOut.add(`memory note '${slug}'`)
+        continue
+      }
+      const note = await readNote(own, slug, crypt)
       if (!note || barred(slug, note.fm)) continue
       if (/^always$/i.test((note.fm.package ?? '').trim()) || wanted.has(slug)) wantedNotes.set(slug, note)
     }
@@ -831,26 +959,26 @@ export async function buildAgentPackage(
   let sharedIndex: Buffer | null = null
   if (wantSharedIndex) {
     const sd = o.sharedMemoryDir ? await realpath(o.sharedMemoryDir).catch(() => null) : null
-    const raw = sd ? await readPlain(join(sd, 'MEMORY.md'), PACKAGE_LIMITS.importBytes, 'the shared memory index') : null
-    if (!sd || !raw) throw new PackageError('memory note \'shared:index\' is not there (this computer has no shared memory index)')
-    const kept: string[] = []
-    let dropped = 0
-    for (const line of raw.toString('utf8').split('\n')) {
-      const link = /\]\(([^)#?]+?)\.md\)/.exec(line)
-      if (link && SLUG_RE.test(basename(link[1]!))) {
-        const slug = basename(link[1]!)
-        const nb = await readPlain(join(sd, `${slug}.md`), PACKAGE_LIMITS.noteBytes, `shared note '${slug}'`).catch(() => null)
-        if (nb && barred(slug, frontmatter(nb.toString('utf8')))) { dropped++; continue }
-        if (!nb && /^restart-handoff/i.test(slug)) { dropped++; continue }
-      }
-      kept.push(line)
-    }
-    if (dropped) warnings.push(`${dropped} line${dropped === 1 ? '' : 's'} of the shared index left out (private or handoff notes)`)
-    sharedIndex = Buffer.from(kept.join('\n'), 'utf8')
+    // A name given by hand does not send what git-crypt keeps: the index is left out and named.
+    const idxPath = sd ? await realIn(crypt, join(sd, 'MEMORY.md')) : null
+    const encrypted = idxPath !== null && crypt.excluded.has(idxPath)
+    const raw = sd && !encrypted ? await readPlain(join(sd, 'MEMORY.md'), PACKAGE_LIMITS.importBytes, 'the shared memory index') : null
+    if (encrypted) crypt.leftOut.add('the shared memory index')
+    else if (!sd || !raw) throw new PackageError('memory note \'shared:index\' is not there (this computer has no shared memory index)')
+    if (sd && idxPath && raw) { crypt.sent.add(idxPath); sharedIndex = await sharedIndexText(sd, raw, warnings) }
   }
   // The default: the notes MEMORY.md links, in its order, as many as fit the memory limits (the rest are named in a warning).
   if (own && !noMemory) {
-    const idx = await readPlain(join(own, 'MEMORY.md'), PACKAGE_LIMITS.importBytes, 'memory/MEMORY.md').catch(() => null)
+    // An index git-crypt keeps (MEMORY.md or a topic index) is not followed: what it lists stays on this computer.
+    const readIndex = async (slug: string): Promise<Buffer | null> => {
+      const path = join(own, `${slug}.md`)
+      const real = await realIn(crypt, path)
+      if (crypt.excluded.has(real)) { crypt.leftOut.add(`memory/${slug}.md (an index; the notes it links were not followed)`); return null }
+      const raw = await readPlain(path, PACKAGE_LIMITS.importBytes, `memory/${slug}.md`).catch(() => null)
+      if (raw) crypt.sent.add(real)
+      return raw
+    }
+    const idx = await readIndex('MEMORY')
     const order: string[] = []
     const retiredSlugs = new Set<string>()
     const lineOf = new Map<string, string>()
@@ -870,7 +998,7 @@ export async function buildAgentPackage(
     const jobWords = tokenize(jobTextAll)
     for (const ix of [...order].filter(isIndexSlug)) {
       order.splice(order.indexOf(ix), 1)
-      const raw = await readPlain(join(own, `${ix}.md`), PACKAGE_LIMITS.importBytes, `memory/${ix}.md`).catch(() => null)
+      const raw = await readIndex(ix)
       if (!raw) continue
       const text = raw.toString('utf8')
       const title = /^#\s+(.+)$/m.exec(text)?.[1] ?? ''
@@ -904,7 +1032,8 @@ export async function buildAgentPackage(
     const tooBig: string[] = []
     for (const slug of queue) {
       if (picked.has(slug)) continue
-      const note = wantedNotes.get(slug) ?? await readNote(own, slug).catch(() => null)
+      if (crypt.excluded.has(await realIn(crypt, join(own, `${slug}.md`)))) { crypt.leftOut.add(`memory note '${slug}'`); continue }
+      const note = wantedNotes.get(slug) ?? await readNote(own, slug, crypt).catch(() => null)
       if (!note || barred(slug, note.fm)) continue
       if (!retiredLeft.includes(slug)) reachableCount++
       const own1 = note.big ?? Buffer.byteLength(note.text, 'utf8')
@@ -928,6 +1057,23 @@ export async function buildAgentPackage(
     const index = indexText(notes, sharedIndex)
     for (const [key, n] of notes) add(`memory/${key.replace(/^shared:/, 'shared-')}.md`, 'memory', n.text)
     add('memory/MEMORY.md', 'memory', index)
+  }
+
+  // git-crypt: ask git once for every file this build read to send. One it keeps encrypted makes the build start again without it
+  // (the instructions themselves: no package at all). What was left out is named, so the owner knows what the job lacks.
+  {
+    const fresh = [...crypt.sent].filter(p => !crypt.checked.has(p))
+    if (fresh.length) {
+      const hits = await (o.encrypted ?? encryptedPaths)(fresh)
+      for (const p of fresh) crypt.checked.add(p)
+      const ins = [...hits].find(p => crypt.instructions.has(p))
+      if (ins) throw new PackageError(`${basename(ins)} is ${ENCRYPTED_WHY}, so no package was made: the agent's instructions would leave this computer unencrypted`)
+      const refused = [...hits].find(p => crypt.refuse.has(p))
+      if (refused) throw new PackageError(crypt.refuse.get(refused)!)
+      if (hits.size) throw new CryptRetry(hits)
+    }
+    // Also what the caller left out before the build (the newest state note, commands/recent-messages.ts).
+    for (const what of new Set([...(o.leftOut ?? []), ...crypt.leftOut])) warnings.push(encryptedWarning(what))
   }
 
   // Caps, naming the part.
@@ -965,6 +1111,7 @@ export async function buildAgentPackage(
     for (const f of await readdir(own).catch(() => [] as string[])) {
       const m = /^(.+)\.md$/.exec(f)
       if (!m || m[1] === 'MEMORY' || isIndexSlug(m[1]!) || /^shared-/i.test(m[1]!) || !SLUG_RE.test(m[1]!)) continue
+      if (crypt.excluded.has(await realIn(crypt, join(own, f)))) continue
       const n = await readNote(own, m[1]!).catch(() => null)
       if (n && !barred(m[1]!, n.fm)) onDisk++
     }
