@@ -59,9 +59,18 @@ export function sheetNote(r: OwnerRefusal, offered: SignInMethod[]): string {
   if (passkeyNeedsSecureAddress(r, offered)) {
     return 'Only a passkey is set up, and a passkey cannot be used on a plain http address like this one. Open this page on its secure (https) address, or on this computer itself. Or, at this computer, run: seeyourai auth pin'
   }
+  if (pinOnlyAtComputer(r, offered)) {
+    const what = r.setUp.pin && r.setUp.password ? 'PIN and password work' : r.setUp.pin ? 'PIN works' : 'password works'
+    return `Your ${what} only at the computer your agents run on, not from this device. Do this there. To be able to do it from here next time, open Settings, Sign-in & devices on that computer and tap "Allow remote PIN/password".`
+  }
   if (offered.length === 0 && r.text) return r.text
   if (offered.length === 0) return 'Nothing to sign in with is set up on this computer yet. At this computer, run: seeyourai auth pin'
   return r.text
+}
+
+/** A PIN or password exists but nothing from this device may use it (PIN sign-in from other devices is off), and no passkey applies: nothing to type here. */
+export function pinOnlyAtComputer(r: OwnerRefusal, offered: SignInMethod[]): boolean {
+  return offered.length === 0 && !r.canSetPin && (r.setUp.pin || r.setUp.password) && !passkeyNeedsSecureAddress(r, offered)
 }
 
 /** The only way in is a passkey, and this browser cannot make one (no secure address): there is no button that works. */

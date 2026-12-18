@@ -7,7 +7,7 @@ import { needs } from './helpers/capabilities.ts'
 import { requireOwner, requireOwnerSession } from '../src/commands/route-kit.ts'
 import { ownerAsk } from '../src/commands/auth.ts'
 import { signInHave } from '../src/lib/access/sign-in-have.ts'
-import { actionFor, askOwnerSignIn, finishOwnerSignIn, offeredMethods, ownerRefusalOf, pageIsLocal, refusalFromAccess, sheetNote, signInWith } from '../src/ui/owner-signin.ts'
+import { actionFor, askOwnerSignIn, finishOwnerSignIn, offeredMethods, ownerRefusalOf, pageIsLocal, pinOnlyAtComputer, refusalFromAccess, sheetNote, signInWith } from '../src/ui/owner-signin.ts'
 import { get, post, signIn, withDaemon, PIN } from './fixtures/live-daemon.ts'
 
 const state = (o: { pin?: boolean; password?: boolean; passkeys?: number; remote?: { pin?: boolean; password?: boolean } } = {}) => ({
@@ -158,4 +158,31 @@ needs('listen').describe('Terminal turn-on from the Terminal page', () => {
       expect(actionFor('/api/access/terminal')).toBe('switch Terminal on or off')
     })
   }, 30_000)
+})
+
+describe('a PIN that works only at the computer', () => {
+  const refusal = (methods: string[], setUp: { pin: boolean; password: boolean; passkeys: number }, text = 't', canSetPin = false) =>
+    ownerRefusalOf(403, { reason: 'confirm-it-is-you', signIn: { methods, setUp, text, canSetPin } })!
+  test('says so, and names the page and the button that changes it', () => {
+    const r = refusal([], { pin: true, password: false, passkeys: 0 }, 'No password or passkey is set on this computer; sign in at this computer itself.')
+    expect(pinOnlyAtComputer(r, offeredMethods(r, { passkeys: true }))).toBe(true)
+    const note = sheetNote(r, [])
+    expect(note).toContain('Your PIN works only at the computer')
+    expect(sheetNote({ ...r, setUp: { pin: true, password: true, passkeys: 0 } }, [])).toContain('PIN and password work only')
+    expect(note).toContain('Sign-in & devices')
+    expect(note).toContain('Allow remote PIN/password')
+    expect(note).not.toContain('No password or passkey is set')
+  })
+  test('nothing set at all is unchanged', () => {
+    const r = refusal([], { pin: false, password: false, passkeys: 0 }, 'Nothing to sign in with is set up on this computer yet. At this computer, run: seeyourai auth pin')
+    expect(pinOnlyAtComputer(r, [])).toBe(false)
+    expect(sheetNote(r, [])).toContain('seeyourai auth pin')
+  })
+  test('a state with a method is unchanged', () => {
+    const r = refusal(['pin'], { pin: true, password: false, passkeys: 0 }, 'Use your PIN.')
+    expect(pinOnlyAtComputer(r, ['pin'])).toBe(false)
+    expect(sheetNote(r, ['pin'])).toBe('Use your PIN.')
+    const p = refusal(['passkey'], { pin: false, password: false, passkeys: 1 })
+    expect(pinOnlyAtComputer(p, [])).toBe(false)
+  })
 })
