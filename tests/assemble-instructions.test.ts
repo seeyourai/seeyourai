@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assembleInstructions, expandImports, GENERATED_HEADER, MAX_IMPORT_DEPTH, provisionAssembledInstructions, trackedGenerated } from '../src/lib/harness/assemble-instructions.ts'
+import { assembleInstructions, expandImports, GENERATED_HEADER, MAX_IMPORT_DEPTH, provisionAssembledInstructions, trackedGenerated, untrackGenerated } from '../src/lib/harness/assemble-instructions.ts'
 import { provisionAgyFolder } from '../src/commands/agy-watchdog.ts'
 import { provisionCodexFolder } from '../src/commands/codex-watchdog.ts'
 import { provisionGrokFolder } from '../src/commands/grok-watchdog.ts'
@@ -219,5 +219,30 @@ describe('a generated AGENTS.md already committed', () => {
     expect(tracked()).toContain('AGENTS.md')
     expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe('my own words\n')
     expect(await trackedGenerated(dir)).toEqual([])
+  })
+
+  test('an agent that moved back to Claude Code: untracked at launch with no assembling, file kept', async () => {
+    put('CLAUDE.md', '# helperbot\nbe kind\n')
+    put('AGENTS.md', `${GENERATED_HEADER}\n\nold copy\n`)
+    git('add', '.'); git('commit', '-q', '-m', 'x')
+    expect(await untrackGenerated(dir, log)).toEqual(['AGENTS.md'])
+    git('commit', '-q', '-m', 'untrack')
+    expect(new TextDecoder().decode(git('ls-tree', '-r', '--name-only', 'HEAD').stdout)).not.toContain('AGENTS.md')
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toContain('old copy')
+    expect(await untrackGenerated(dir, log)).toEqual([])
+  })
+
+  test('a hand-written AGENTS.md is left alone by the every-launch step', async () => {
+    put('AGENTS.md', 'my own words\n')
+    git('add', '.'); git('commit', '-q', '-m', 'x')
+    expect(await untrackGenerated(dir, log)).toEqual([])
+    expect(tracked()).toContain('AGENTS.md')
+  })
+
+  test('a folder that is not a git repo: nothing happens, no throw', async () => {
+    const plain = join(dir, 'plain')
+    mkdirSync(plain)
+    writeFileSync(join(plain, 'AGENTS.md'), `${GENERATED_HEADER}\n\nx\n`)
+    expect(await untrackGenerated(plain, log)).toEqual([])
   })
 })

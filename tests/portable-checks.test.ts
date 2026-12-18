@@ -128,4 +128,16 @@ describe('working data and board folder checks', () => {
     const found = (await portableChecks(o)).filter(f => f.text.includes('absolute home path'))
     expect(found.map(f => f.where).sort()).toEqual(['.agents/skills/b/SKILL.md', 'skills/a/SKILL.md'])
   })
+
+  test('a held-back data file is not also called synced; a tracked one still is', async () => {
+    const { o, botDir } = await setup({ 'notes.csv': 'a,b\n', 'old.csv': 'c,d\n' })
+    const git = (...a: string[]) => Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: botDir })
+    git('init', '-q')
+    git('add', 'old.csv'); git('commit', '-q', '-m', 'x')
+    const found = await portableChecks({ ...o, held: ['notes.csv', 'old.csv'] })
+    expect(found.map(f => f.where)).toEqual(['old.csv'])
+    expect(found[0]!.text).toContain('keeps it in its history forever')
+    const before = await portableChecks(o)
+    expect(before.map(f => f.where).sort()).toEqual(['notes.csv', 'old.csv'])
+  })
 })

@@ -94,6 +94,19 @@ const MAX_WALK = 5000
 /** More data files than this in one folder are reported as the folder. */
 const GROUP_AT = 3
 
+/** Which of `paths` git tracks. */
+async function trackedPaths(dir: string, paths: string[]): Promise<Set<string>> {
+  const out = new Set<string>()
+  if (!paths.length) return out
+  try {
+    const p = Bun.spawn(['git', 'ls-files', '-z', '--', ...paths], { cwd: dir, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } })
+    const text = await new Response(p.stdout).text()
+    await p.exited
+    for (const f of text.split('\0')) if (f) out.add(f)
+  } catch {}
+  return out
+}
+
 /** Working data in the brain: big or binary files, and state/log folders. They belong in ~/.seeyourai/data/<agent>/. */
 async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
   const out: Finding[] = []
@@ -130,6 +143,13 @@ async function workingDataFindings(o: CheckOpts): Promise<Finding[]> {
   if (ignored.size) {
     for (let i = files.length - 1; i >= 0; i--) if (ignored.has(files[i]!.rel)) files.splice(i, 1)
     for (let i = out.length - 1; i >= 0; i--) if (ignored.has(out[i]!.where)) out.splice(i, 1)
+  }
+  // A file the sync holds back is not in git and brain-check lists it already, so it is not also called synced.
+  // One that git already tracks stays: the sync does keep that one.
+  if (o.held?.length && inGit) {
+    const held = new Set(o.held)
+    const tracked = await trackedPaths(o.botDir, files.filter(f => held.has(f.rel)).map(f => f.rel))
+    for (let i = files.length - 1; i >= 0; i--) if (held.has(files[i]!.rel) && !tracked.has(files[i]!.rel)) files.splice(i, 1)
   }
   // Several data files in one folder are one finding for the folder, not one per file.
   const byDir = new Map<string, typeof files>()

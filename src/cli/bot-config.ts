@@ -8,7 +8,7 @@ import { stableHarnessDir } from '../lib/core/runtime-current.ts'
 import { SleepRefusedError } from '../lib/bot/sleep-rules.ts'
 import { readFile } from 'node:fs/promises'
 import { trackedGenerated } from '../lib/harness/assemble-instructions.ts'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { parseArgs } from '../lib/core/args.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { botEnvPath } from '../lib/bot/bot-roster.ts'
@@ -24,7 +24,7 @@ import { gapsForBotDir } from '../commands/idle-fit.ts'
 import { fitThreshold, formatFit } from '../lib/bot/idle-fit.ts'
 import { enableHint, missingImports } from '../commands/talk-journal.ts'
 import { formatHeld } from '../lib/bot/brain-guard.ts'
-import { folderNotSaved } from '../lib/system/git.ts'
+import { folderNotSaved, topLevel } from '../lib/system/git.ts'
 import { botIsGit } from '../lib/bot/config.ts'
 import { currentHeld, formatStaleRoot, staleRootFiles } from '../commands/sync.ts'
 import { infoReport } from '../commands/info.ts'
@@ -104,7 +104,10 @@ const brainCheck: Command = {
       const warn = tracked.map(f => `${f} is generated at each launch but git still tracks it, so it churns every sync. It is untracked at the next launch, or run: git rm --cached ${f}\n`).join('')
       const stale = formatStaleLinks(await staleRuntimeLinks(ctx.seeyouraiHome, ctx.botDir))
       const { cliKnows } = await import('../cli.ts')
+      const heldNow = await currentHeld(ctx)
+      const top = heldNow.length ? await topLevel(ctx.botDir) : null
       const checks = formatFindings(await agentChecks({
+        held: top ? heldNow.map(h => relative(ctx.botDir, join(top, h.path))) : [],
         home: ctx.seeyouraiHome,
         botDir: ctx.botDir,
         harness: ctx.harness,
@@ -116,7 +119,7 @@ const brainCheck: Command = {
       const reach = await (await import('../lib/bot/package-checks.ts')).memoryReachLine(ctx.botDir, ctx.botName, ctx.seeyouraiHome)
       const note = await syncNote(ctx)
       const root = note ? '' : formatStaleRoot(await staleRootFiles(ctx))
-      const held = note ?? formatHeld(await currentHeld(ctx))
+      const held = note ?? formatHeld(heldNow)
       // Never "nothing is held back" next to files that are not being backed up.
       const report = root && held.startsWith('Nothing is held back') ? root : held + root
       process.stdout.write((names.length > 1 ? `${name}\n` : '') + report + warn + stale + checks + (reach ?? ''))

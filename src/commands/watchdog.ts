@@ -57,7 +57,7 @@ import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
 import { notify, launchFastExitsPath } from './notify.ts'
 import { descendantPids, pidAlive, readProcTable, sleep, type ProcRow } from '../lib/system/proc.ts'
 import { watchdogSyncRepo } from './sync.ts'
-import { removeRulesBlocks } from '../lib/harness/assemble-instructions.ts'
+import { removeRulesBlocks, untrackGenerated } from '../lib/harness/assemble-instructions.ts'
 import { provisionHeartbeat, provisionWeeklyInsight } from './heartbeat.ts'
 import { provisionAboutYou, provisionActThenTellRule, provisionAgentFolder, provisionLearningRule, provisionSoulImport, provisionShapeSoulRule, provisionSafetyRule, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
 import { checkLaunchDelivery, planLaunchDelivery, undeliveredSnapshot, type DeliveryDeps } from './delivery.ts'
@@ -230,6 +230,9 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   )
   // Another tool's AGENTS.md may still hold the managed block; Claude Code reads .claude/rules, so it would load twice.
   if (!ctx.harness || ctx.harness === 'claude-code') await removeRulesBlocks(ctx.botDir, log).catch(() => {})
+  // An AGENTS.md that an earlier tool generated and git still tracks: untrack it at every launch, whatever the tool now
+  // (the tool launchers only reach this when they write one). The file on disk is kept: it is ignored, and Claude Code does not read it.
+  await untrackGenerated(ctx.botDir, log).catch(() => {})
 
   // So the back-online ping can tell a deliberate restart (0) from a crash-loop relaunch
   // (>0) and throttle only the loop. See notify.ts readLaunchFastExits.

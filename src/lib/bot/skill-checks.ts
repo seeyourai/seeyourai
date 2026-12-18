@@ -57,6 +57,8 @@ export interface CheckOpts {
   now?: number
   /** The agent's name, when it is not the folder's name. */
   agent?: string
+  /** Files the brain sync holds back (paths from the agent's folder): brain-check already lists them, so the working-data check does not say they are synced. */
+  held?: readonly string[]
 }
 
 /** Two enabled schedules that fire within the same hour and ask for mostly the same job. Warn-only. */
