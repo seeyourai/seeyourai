@@ -79,6 +79,37 @@ describe("an agent's own dreaming schedule replaces it", () => {
     expect(s).toMatchObject({ enabled: false, why: 'own-schedule', ownSchedule: 'nightly-brain' })
     expect(s.note).toContain('nothing runs twice')
   })
+
+  const own = (name: string, body: string, fm = 'cron: "0 3 * * *"') => ownDreamingSchedule([{ name, text: text(body, fm) }])
+  test('only a recurring schedule that asks for the pass counts', () => {
+    expect(own('nightly-dreaming', 'Tidy up.')).toBe('nightly-dreaming')
+    expect(own('nightly', 'Invoke the memory-consolidation skill on memory/.')).toBe('nightly')
+    expect(own('nightly', 'Memory consolidation, nightly. Then report.')).toBe('nightly')
+    expect(own('nightly', 'Tidy up.', 'cron: "0 3 * * *"\ndreaming: own')).toBe('nightly')
+    expect(own('nightly', 'Run memory consolidation.', 'cron: "0 3 * * *"\ndreaming: none')).toBeNull()
+    expect(own('nightly-dreaming', 'Tidy up.', 'cron: "0 3 * * *"\ndreaming: none')).toBeNull()
+    expect(own('nightly', 'Tidy up.', 'repeat: "FREQ=WEEKLY;BYDAY=SU;BYHOUR=03;BYMINUTE=00"\ndreaming: own')).toBe('nightly')
+  })
+  test('leans to not matching: no cron, one-time, paused, a passing mention', () => {
+    expect(own('deep-dreaming', 'Tidy up.', 'enabled: true')).toBeNull()
+    expect(own('deep-dreaming', 'Tidy up.', 'at: "2026-12-20 03:00"')).toBeNull()
+    expect(own('deep-dreaming', 'Tidy up.', 'cron: "0 3 14 12 *"')).toBeNull()
+    expect(own('nightly-dreaming', 'Tidy up.', 'cron: "0 3 * * *"\nenabled: false')).toBeNull()
+    expect(own('nightly', 'Tidy up.', 'dreaming: own\nenabled: false')).toBeNull()
+    expect(own('heartbeat', 'Check the other schedules.\nThey are: morning-brief, nightly-dreaming, weekly-review.')).toBeNull()
+    expect(own('eval-run', 'Run the evals and report the score.\nSuites: search, dreaming, mail.', 'cron: "0 6 * * 1"')).toBeNull()
+  })
+  test('an agent whose only other schedules merely mention it still gets the built-in pass', () => {
+    const { home, dir } = setup({
+      schedules: {
+        heartbeat: '---\ncron: "*/30 * * * *"\n---\nCheck on the other schedules: morning-brief, nightly-dreaming.\n',
+        'eval-run': '---\ncron: "0 6 * * 1"\n---\nRun the eval suites and report the scores.\nSuites: search, dreaming, mail.\n',
+      },
+    })
+    const plan = dreamingPlan({ seeyouraiHome: home, bot: 'helperbot', botDir: dir, raw: {}, botCmd: 'claude', roster: ['helperbot'] } as never)
+    expect(plan.enabled).toBe(true)
+    expect(plan.ownSchedule).toBeUndefined()
+  })
 })
 
 // --- on disk ----------------------------------------------------------------------
@@ -169,7 +200,7 @@ describe('the tick', () => {
     expect((await tickAt(home, new Date(2026, 11, 12, 3, 18))).started).toEqual([])
     // no cron of its own to read: the plan's minute
     const cron = dreamingSlots(['helperbot', ...NAMES]).get('helperbot')!.cron
-    const plain = setup({ schedules: { 'nightly-brain': '---\nenabled: true\n---\nRun memory consolidation.\n' } })
+    const plain = setup({ schedules: { 'nightly-brain': '---\nrepeat: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=03;BYMINUTE=00"\n---\nRun memory consolidation.\n' } })
     const p = await tickAt(plain.home, at(cron))
     expect(p.started).toEqual(['helperbot'])
     expect(p.fired.map(f => f.name)).not.toContain(DREAMING_NAME)

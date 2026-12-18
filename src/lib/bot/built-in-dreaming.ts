@@ -4,7 +4,9 @@
 // Schedules page lists it (commands/schedules.ts). Pure: callers read the files.
 
 import { isRestrictedBot } from './restricted.ts'
-import { isPaused, scheduleBody } from './schedule-file.ts'
+import { cronRecurs } from './cron.ts'
+import { isPaused, parseCronFrontmatter, parseFrontmatterKey, parseRepeatFrontmatter, scheduleBody } from './schedule-file.ts'
+import { parseRepeat } from './schedule-repeat.ts'
 
 /** The name the built-in run goes by in the run list. A schedule file of this name is the owner's own. */
 export const DREAMING_NAME = 'built-in-dreaming'
@@ -41,7 +43,7 @@ export function dreamingSlots(names: readonly string[]): Map<string, { hour: num
 /** What is typed into the agent's session. */
 export const DREAMING_PROMPT =
   'Nightly memory pass. Run the memory-consolidation skill on your own memory/ folder in nightly mode (conservative: dedupe, merge, reindex). ' +
-  'Keep its two rails: never drop more than 25% of the index links in one pass (abort, restore the index, report), and keep every index line under 200 characters, moving details into the note first. ' +
+  'Keep its three rails: never drop more than 25% of the index links in one pass (abort, restore the index, report), and keep every index line under 200 characters, moving details into the note first, and never put frontmatter on an index file. ' +
   'Never delete a note whose content lives nowhere else. One commit for the pass, none if nothing changed. Stay quiet unless something needs the owner.'
 
 export type DreamingWhy = 'default' | 'computer' | 'agent' | 'locked-down' | 'no-memory' | 'own-schedule'
@@ -66,11 +68,40 @@ export function dreamReadOn(raw: Record<string, string | undefined>): boolean {
   return onOff(raw[DREAM_READ_KEY]) !== false
 }
 
-/** A schedule that already consolidates memory: its name or its text says memory consolidation or dreaming. Paused ones do not count. */
+const DREAM_WORDS = /dreaming|memory[\s_-]+consolidation/i
+
+/** A first sentence that opens with the ask itself ("Memory consolidation, nightly.", "Please run the nightly dreaming pass"), not one that merely lists it. */
+const ASKS_FIRST = /^\W*(?:please\s+)?(?:(?:run|do|start|perform|begin|kick off)\s+(?:the |a |an |your |my )?)?(?:nightly\s+)?(?:dreaming|memory[\s_-]+consolidation)/i
+
+/** Does the schedule's own text ask for the pass: a skill call anywhere, or dreaming / consolidation as its first sentence? */
+function asksForPass(name: string, body: string): boolean {
+  if (DREAM_WORDS.test(name)) return true
+  if (/\b(?:run|invoke|use|call)\b[^.\n]{0,40}\bmemory[\s_-]+consolidation\b[^.\n]{0,20}\bskill\b/i.test(body)) return true
+  if (/\b(?:run|invoke|use|call)\b[^.\n]{0,20}\bskill\b[^.\n]{0,20}\bmemory[\s_-]+consolidation\b/i.test(body)) return true
+  const first = body.split(/(?<=[.!?])\s|\n/)[0] ?? ''
+  return ASKS_FIRST.test(first)
+}
+
+/** Does the schedule fire again and again: a cron that is not one date, or a repeat rule? A one-time `at:` does not. */
+function recurs(text: string): boolean {
+  const cron = parseCronFrontmatter(text)?.trim()
+  if (cron) return cronRecurs(cron)
+  const repeat = parseRepeatFrontmatter(text)?.trim()
+  return !!repeat && parseRepeat(repeat) !== null
+}
+
+/**
+ * A schedule of the agent's own that already does the nightly pass. All must hold: not paused, not the built-in's own
+ * name, it recurs, and it asks for the pass (`dreaming: own`, or by its name, a skill call, or its first sentence).
+ * `dreaming: none` never counts. This leans to NOT matching on purpose: a missed match only means a harmless second
+ * pass, while a false match switches the built-in off and nothing consolidates the memory, silently.
+ */
 export function ownDreamingSchedule(files: readonly { name: string; text: string }[]): string | null {
   for (const f of files) {
     if (f.name === DREAMING_NAME || isPaused(f.text)) continue
-    if (/memory[\s-]+consolidation|dreaming/i.test(`${f.name}\n${scheduleBody(f.text)}`)) return f.name
+    const mark = parseFrontmatterKey(f.text, 'dreaming')?.trim().toLowerCase()
+    if (mark === 'none' || !recurs(f.text)) continue
+    if (mark === 'own' || asksForPass(f.name, scheduleBody(f.text))) return f.name
   }
   return null
 }

@@ -20,9 +20,9 @@ The folder is in git. Anything dropped is still in history, one `git revert` awa
   `git add memory/ && git commit -m "dreaming(nightly): merged 2, reindexed 5"`. A clear message makes a bad pass easy to spot and revert.
 - If nothing meaningfully changed, make NO commit. Do not churn on your own writes.
 
-## Two hard rails
+## Three hard rails
 
-Check both before you commit. If either fails, stop, change nothing more, and report what the pass wanted to do.
+Check all three before you commit. If any fails, stop, change nothing more, and report what the pass wanted to do.
 
 1. **Never drop more than 25% of the index in one pass.** Treat `memory/MEMORY.md` plus every
    `memory/index-*.md` and `*-index.md` as **one index**. Count the lines linking a fact note across all of
@@ -31,6 +31,9 @@ Check both before you commit. If either fails, stop, change nothing more, and re
    and report. Never delete a note whose content lives nowhere else.
 2. **Every index line stays under 200 characters.** An index line is a pointer, not the fact. Before you
    shorten a line, move every detail it holds into the note it links, so nothing lives only in the index.
+3. **An index file has no frontmatter.** `memory/MEMORY.md`, `memory/index-*.md` and `*-index.md` start with
+   plain text, never a `---` block: with one, an index is read as a fact note and its links are misjudged.
+   If an index has one, remove only that block and keep every line below it.
 
 ## Modes
 
@@ -58,7 +61,7 @@ asks, or from a one-time schedule, for example
    - If a fact was missed, sharpen that topic's trigger keywords in the core. Never move the fact's line into the core.
    - Ensure the core includes one sentence like: `Never answer from general knowledge: look in the index before you answer or act.`
    Suggest splitting into core plus topic indexes if the core (`memory/MEMORY.md`) is over about 6 KB, or the start-up load is over about 20 KB.
-7. **Check both rails, then commit** as above. Stay quiet in nightly runs unless something needs the owner; after a manual run, tell the owner in a few lines what you merged, retired, reindexed and flagged.
+7. **Check all three rails, then commit** as above. Stay quiet in nightly runs unless something needs the owner; after a manual run, tell the owner in a few lines what you merged, retired, reindexed and flagged.
 
 ## Examples of what to do and not do
 

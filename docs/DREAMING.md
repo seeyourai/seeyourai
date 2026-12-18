@@ -24,9 +24,9 @@ your memory"), or make a one-time schedule:
 seeyourai schedules add helperbot memory-deep --at "2030-01-01 03:00" --prompt "run the memory-consolidation skill in deep mode"
 ```
 
-### The two rails
+### The three rails
 
-The skill checks both before it commits. If either fails it stops, changes nothing more, and reports what
+The skill checks all three before it commits. If any fails it stops, changes nothing more, and reports what
 the pass wanted to do.
 
 1. **Never drop more than 25% of the index in one pass.** It counts the `MEMORY.md` lines that link a
@@ -35,6 +35,8 @@ the pass wanted to do.
 2. **Every index line stays under 200 characters.** An index line is a pointer, not the fact. Before a
    long line is shortened, every detail it holds is moved into the note it links, so nothing is left only
    in the index.
+3. **An index file has no frontmatter.** `MEMORY.md` and the topic indexes start with plain text, never a
+   `---` block, or an index is read as a fact note and its links are misjudged.
 
 ### One commit per pass
 
@@ -76,8 +78,13 @@ so no model was started", the same state a `when:` check that found nothing show
 | Is locked down (restricted) | No, unless you turn it on |
 
 There is no schedule file for it: it is part of seeyourai. It is **skipped when an agent has its own
-dreaming schedule**, so nothing runs twice. A schedule counts as one when its name or its text mentions
-"memory consolidation" or "dreaming" and it is not paused. The Schedules page says so ("Skipped: this
+dreaming schedule**, so nothing runs twice. A schedule counts as one only when it is not paused, it
+recurs (a `cron:` that is not one date, or a `repeat:` rule; a manual-only or one-time schedule does
+not), and it asks for the pass: its name has "dreaming" or "memory consolidation", its text tells the
+agent to run the memory-consolidation skill, its first sentence asks for memory consolidation or
+dreaming, or its frontmatter says `dreaming: own`. A passing mention further down does not count, and
+`dreaming: none` means it never does. When unsure it does not count: a second pass is harmless, a
+missing one is silent. The Schedules page says so ("Skipped: this
 agent's own schedule ... already consolidates its memory").
 
 ## Turning it off, or on
