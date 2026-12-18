@@ -91,6 +91,17 @@ export function cronMatches(expr: string, date: Date): boolean {
   return true
 }
 
+/**
+ * Does this cron fire again and again? False when it does not parse, or is pinned to one day of one
+ * month (a once-a-year date). Everything else, including weekly and monthly, recurs.
+ */
+export function cronRecurs(expr: string): boolean {
+  const p = parseCronExpr(expr)
+  if (!p || !p.m.size || !p.h.size || !p.d.size || !p.mo.size || !p.w.size) return false
+  const onePinnedDay = p.mo.size === 1 && p.domRestricted && !p.dowRestricted && p.d.size === 1
+  return !onePinnedDay
+}
+
 // --- human-readable helpers (for the dashboard) -----------------------------
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
