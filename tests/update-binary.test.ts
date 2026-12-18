@@ -18,6 +18,7 @@ import { EXIT } from '../src/commands/update-run.ts'
 import type { DaemonControl, HealthWant } from '../src/commands/update-apply.ts'
 import { execCapture } from '../src/lib/system/proc.ts'
 import { mkdtempSync } from './tmp'
+import { scheduleCheck } from '../src/commands/update-schedules.ts'
 import { updateAgentHooks } from '../src/commands/restart-after-update.ts'
 import { RESTART_PENDING_FILE } from '../src/lib/bot/restart-after-update.ts'
 import { resolveBotContext } from '../src/lib/bot/config.ts'
@@ -469,6 +470,18 @@ describe('seeyourai update, binary install', () => {
     expect(text()).toContain('UPDATE ROLLED BACK')
     expect(readUpdateState(home)).toMatchObject({ outcome: 'rolled-back', restored: true })
     onlyTheBinary()
+  })
+
+  test('after the restart it waits for one tick: running is said, none is a warning in the output and the record, the update stands', async () => {
+    const ok = scheduleCheck({ wasRunning: true, lastTickAt: () => Date.now() + 1000, installed: async () => 'this', reload: async () => '', sleep: async () => {} })
+    expect(await run({}, { daemon: async () => service([true]), schedules: () => ok })).toBe(EXIT.ok)
+    expect(text()).toContain('Schedules are running.')
+    expect(readUpdateState(home)).toMatchObject({ outcome: 'updated', schedules: 'running' })
+    let t = 0
+    const none = scheduleCheck({ wasRunning: true, lastTickAt: () => null, installed: async () => 'this', reload: async () => '', now: () => t, sleep: async ms => { t += ms } })
+    expect(await run({}, { daemon: async () => service([true]), schedules: () => none })).toBe(EXIT.ok)
+    expect(text()).toContain('WARNING: schedules are not running')
+    expect(readUpdateState(home)).toMatchObject({ outcome: 'updated', schedules: 'not-running', todo: expect.stringContaining('seeyourai background on') })
   })
 
   test('not a service here: not restarted, and it says how', async () => {

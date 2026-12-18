@@ -31,7 +31,8 @@ import { agentsAfterUpdate, applyUpdate, restoreHint, type ApplyDeps } from './u
 import { updateHolder } from './update-lock.ts'
 import { checkCheckout, defaultExec, describePlan, gitIn, planUpdate, short } from './update-plan.ts'
 import { fetchOfficialCommit } from './worker-maintenance.ts'
-import { readUpdateState } from './update-state.ts'
+import { readUpdateState, type UpdateState } from './update-state.ts'
+import type { ScheduleCheck } from './update-schedules.ts'
 import { EXIT, withRunFrame, type FrameDeps, type FrameOpts } from './update-run.ts'
 
 export { EXIT, lockedOut } from './update-run.ts'
@@ -47,6 +48,8 @@ export interface RunOpts extends FrameOpts {
 }
 
 export interface RunDeps extends ApplyDeps, FrameDeps {
+  /** Read before the update starts: were schedules ticking, and may this run wait for a tick afterwards? Absent: no wait. */
+  schedules?: () => ScheduleCheck
   /** Running bots on this checkout. */
   runningBots: () => Promise<string[]>
   /** After an update (or when already current): offer the release app of the checkout's release; the line is printed. It cannot fail the update. */
@@ -138,10 +141,15 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
         say(`${sig}: still putting the old code back. It ends by itself when that is done.`)
       }
     })
+    const ticks = d.schedules?.()
     const r = await applyUpdate(p, { ...d, log: say, signal: ac.signal })
     const tail: string[] = []
+    let schedules: UpdateState['schedules']
     if (r.outcome === 'updated') {
+      const t = ticks && r.healthyAt ? await ticks.confirm(r.healthyAt, true, say).catch(() => null) : null
+      if (t) { schedules = t.warn ? 'not-running' : 'running'; if (t.warn) r.todo = [r.todo, t.line].filter(Boolean).join(' ') }
       tail.push(`Updated: ${short(r.oldSha)} → ${short(r.newSha)}.`)
+      if (t && !t.warn) tail.push(t.line)
       if (r.todo) tail.push(r.todo)
       tail.push(...await agentsAfterUpdate(d, short(r.newSha)))
     } else if (r.outcome === 'rolled-back') {
@@ -154,7 +162,7 @@ export async function runUpdate(o: RunOpts, d: RunDeps): Promise<number> {
     }
     for (const l of tail) say(l)
     if (r.outcome === 'updated') await appLine()
-    await record({ outcome: r.outcome, oldSha: r.oldSha, newSha: r.newSha, target: p.target, reason: r.reason, restored: r.restored, todo: r.todo })
+    await record({ outcome: r.outcome, oldSha: r.oldSha, newSha: r.newSha, target: p.target, reason: r.reason, restored: r.restored, todo: r.todo, ...(schedules ? { schedules } : {}) })
     return r.outcome === 'updated' ? EXIT.ok : r.outcome === 'rolled-back' ? EXIT.rolledBack : r.outcome === 'rollback-unhealthy' ? EXIT.rollbackUnhealthy : EXIT.error
   })
 }
