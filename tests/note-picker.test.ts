@@ -234,7 +234,7 @@ describe('the key', () => {
     expect(h.warns.join('\n')).not.toContain(SECRET)
   })
   test('no key file set, a missing one and an empty one say why, without a call', async () => {
-    for (const env of [{ NOTE_PICKER_KEY_FILE: '' }, { NOTE_PICKER_KEY_FILE: join(root, 'nope') }]) {
+    for (const env of [{ NOTE_PICKER_KEY_FILE: '', NOTE_PICKER_VIA: 'api' }, { NOTE_PICKER_KEY_FILE: join(root, 'nope') }] as Record<string, string>[]) {
       const h = harness({}, env)
       expect(await runPick(h.deps, owner)).toBeNull()
       expect(h.calls).toEqual([])
