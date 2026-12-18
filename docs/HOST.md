@@ -2,6 +2,8 @@
 
 The Host is like the host at a restaurant or a party: it welcomes you, makes sure you have what you need, and keeps things running well. It is your concierge, and it maintains and stewards this computer. (It was called the Maintainer; `seeyourai maintainer` now says "The Maintainer is now the Host, and it has no command: open the dashboard and talk to it there." Inside the Host's own session it still runs the Host's own verbs, so an older instructions file keeps working; the watchdog also rewrites that file to `seeyourai internal host`.)
 
+The Host's commands and steps are the framework's, so they are a managed rule (`.claude/rules/seeyourai-host.md`), rewritten at every launch: an update teaches an existing Host new steps. Its own instructions file keeps who it is and its hard rules. A Host made before, whose steps are still word for word what a release wrote, has them replaced by a pointer to the rule; steps that were edited are never rewritten, and the rule sits beside them.
+
 Every seeyourai install has one built-in agent, the **Host**. A new install names it `host`, and the dashboard shows it as `host@<computer>` (on a computer called `demo-mac`: `host@demo-mac`), so talking to it is talking to that computer. An install made before the rename keeps its agent's name (`maintainer`); nothing is renamed for you. The computer name is the one the dashboard already shows, worked out when it is shown, so renaming the computer is followed. A computer with no others around shows its own short name. "Host" in these pages is always this role, never a machine: a machine is a "computer".
 
 All names below are examples (`demo-mac`, `helperbot`).

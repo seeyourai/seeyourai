@@ -204,8 +204,8 @@ describe('first chat and weekly insight', () => {
 
 describe('the Host welcomes a new owner', () => {
   test('its instructions guide onboarding once, never ask for access up front, and do not split into many agents', async () => {
-    const { maintainerTemplate } = await import('../src/lib/bot/maintainer-role.ts')
-    const t = maintainerTemplate('/h', '/u').section
+    const { HOST_STEPS } = await import('../src/lib/bot/maintainer-role.ts')
+    const t = HOST_STEPS
     expect(t).toContain('onboarding-done.md')
     expect(t).toContain('Never ask for calendar, email or any other access up front')
     expect(t).toContain('Do NOT split into many agents early')

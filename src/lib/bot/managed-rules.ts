@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import type { BotContext } from './config.ts'
 import type { Logger } from '../core/log.ts'
 import { SOUL_FILE, soulIsUnshaped } from './soul.ts'
+import { HOST_STEPS, isMaintainerEnv } from './maintainer-role.ts'
 import { ABOUT_YOU_MAX_BYTES, aboutYouPath, loadAboutYouForAgents } from './about-you.ts'
 
 /** The first line of every managed rule file under .claude/rules: a file that starts with it is ours to update. */
@@ -51,6 +52,16 @@ Do not propose a one-off instruction, a fact about your owner (those go in the o
 
 /** The learning rule's text, or null when this agent gets none: a local-model agent loads no rules, and a locked-down agent does not take rules from the people it talks to. */
 export const learningRuleText = (ctx: BotContext): string | null => (ctx.provider || ctx.restricted ? null : LEARNING_RULE_TEXT)
+
+export const HOST_RULE_TEXT = `${RULE_MARKER}
+
+# What the Host does
+
+${HOST_STEPS}
+`
+
+/** The Host's commands and steps, or null for every other agent: they are the framework's, so each launch refreshes them (an update reaches an existing Host). */
+export const hostRuleText = (ctx: BotContext): string | null => (isMaintainerEnv(ctx.raw) && !ctx.provider ? HOST_RULE_TEXT : null)
 
 export const ACT_THEN_TELL_RULE_TEXT = `${RULE_MARKER}
 
@@ -116,10 +127,11 @@ export async function harnessRulesBlocks(ctx: BotContext, log?: Logger): Promise
   const safety = safetyRuleText(ctx)
   const learning = learningRuleText(ctx)
   const act = actThenTellRuleText(ctx)
+  const host = hostRuleText(ctx)
   const about = await aboutYouRuleText(ctx, log)
   const shape = shapeSoulRuleText(ctx, await readFile(join(ctx.botDir, SOUL_FILE), 'utf8').catch(() => null))
   const pointer = about === null ? null : `# About your owner\n\nThe owner profile is one file shared by every agent: \`${aboutYouPath(ctx.seeyouraiHome)}\`. Read it at the start of a session if it is there. Facts about your owner go in it, never in your own memory and never in this file.`
-  return { generated: rulesBlock([safety, learning, act, shape, about]), own: rulesBlock([safety, learning, act, shape, pointer]) }
+  return { generated: rulesBlock([safety, learning, act, host, shape, about]), own: rulesBlock([safety, learning, act, host, shape, pointer]) }
 }
 
 function rulesBlock(rules: (string | null)[]): string {
