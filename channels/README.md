@@ -68,7 +68,7 @@ its `.mcp.json` gets the `buzz` server, and its `BOT_CMD` loads `server:buzz`. O
 The agent has to restart to load the channel; nothing restarts it for you.
 
 The server talks to Buzz's plugin through folders under `$SEEYOURAI_HOME/buzz/`
-(`agents/<agent>/inbox`, `outbox`, `presence`, and `listener`, written by the plugin's bridge).
+(`agents/<agent>/inbox`, `outbox`, `presence`, `presence-others`, and `listener`, written by the plugin's bridge).
 A message in `inbox/` arrives as `<channel source="buzz" channel thread message_id from owner ts>`;
 `reply` queues a post in `outbox/`. While no channel is running (`presence` is stale), the bridge
 sends the message to the agent's web chat instead.

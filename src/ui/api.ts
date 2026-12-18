@@ -1953,6 +1953,8 @@ export interface BuzzAgentState {
   /** Why Buzz cannot be given to it, or null. */
   refusal: string | null
   wanted: boolean
+  /** May read what other people wrote when the owner calls it. */
+  readOthers: boolean
   on: boolean
   partly: boolean
   steps: { token: boolean; mcp: 'ours' | 'other' | 'none'; flag: boolean }
@@ -1962,7 +1964,7 @@ export interface BuzzAgentState {
   restart: { phase: 'waiting' | 'restarting' | 'connecting' | 'failed'; error?: string } | null
 }
 export interface BuzzState {
-  config: { agents: 'all' | string[] }
+  config: { agents: 'all' | string[]; readOthers?: 'all' | string[] }
   /** The Buzz app is open and listening. */
   listener: boolean
   token: boolean
@@ -1973,7 +1975,7 @@ export interface BuzzState {
   agents: BuzzAgentState[]
 }
 export interface BuzzResult { agent: string; on: boolean; changed: boolean; lines: string[]; restartNeeded: boolean; restarting?: boolean; skipped?: string }
-export type BuzzChange = { mode: 'all' } | { mode: 'pick'; agents?: string[] } | { agent: string; on: boolean }
+export type BuzzChange = { mode: 'all' } | { mode: 'pick'; agents?: string[] } | { agent: string; on: boolean } | { agent: string; readOthers: boolean }
 
 export interface LocalJobsState {
   isOwner: boolean

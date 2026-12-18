@@ -73,6 +73,19 @@ describe('/api/buzz', () => {
     expect((await buzz({ agent: 'one', on: true }, { access: 'full', via: 'loopback' })).status).toBe(403)
   })
 
+  test('reading what others wrote: the owner switches it per agent, a member cannot, and it is in the state', async () => {
+    addAgent('one', 'BOT_CMD=claude\n')
+    expect((await buzz()).body.agents[0].readOthers).toBe(false)
+    const member = { access: 'full', via: 'session', scope: 'full', signIn: true } as RouteCtx
+    expect((await buzz({ agent: 'one', readOthers: true }, member)).status).toBe(403)
+    const on = await buzz({ agent: 'one', readOthers: true })
+    expect(on.status).toBe(200)
+    expect(on.body.agents[0].readOthers).toBe(true)
+    expect(on.body.config.readOthers).toEqual(['one'])
+    expect((await buzz({ agent: 'ghost', readOthers: true })).status).toBe(404)
+    expect((await buzz({ agent: 'one', readOthers: false })).body.agents[0].readOthers).toBe(false)
+  })
+
   test('the setting starts empty, and lists each agent with why it cannot have Buzz', async () => {
     addAgent('one', 'BOT_CMD=claude\n')
     addAgent('local', 'BOT_PROVIDER=ollama\n')

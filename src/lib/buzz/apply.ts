@@ -28,7 +28,7 @@ import { harnessOf } from '../harness/harness.ts'
 import { restartAgents, settledRecord, type RestartDeps, type RestartRecord } from './restart.ts'
 import { buzzPluginDir, installBuzzPlugin } from './plugin.ts'
 import { buzzInstallLink } from './install-link.ts'
-import { BUZZ_APP, buzzTokenPath, readBuzzConfig, wantsBuzz, writeBuzzConfig, type BuzzConfig } from './config.ts'
+import { BUZZ_APP, buzzTokenPath, readBuzzConfig, readsOthers, wantsBuzz, writeBuzzConfig, type BuzzConfig } from './config.ts'
 
 export interface BuzzDeps extends RestartDeps {
   /** SEEYOURAI_HOME. */
@@ -78,6 +78,8 @@ export interface AgentStatus {
   refusal: string | null
   /** The setting says Buzz may reach it. */
   wanted: boolean
+  /** It may read what other people wrote when the owner calls it (off by default). */
+  readOthers: boolean
   /** All three steps are in place. */
   on: boolean
   /** At least one is, so turning it off has something to undo. */
@@ -126,7 +128,7 @@ export async function buzzStatus(d: BuzzDeps): Promise<BuzzStatus> {
     const listening = presenceLive(d.home, name)
     const running = d.hasSession ? await d.hasSession(sessionOf(name, env)).catch(() => false) : false
     const rec = settledRecord(name, on ? listening : !listening)
-    agents.push({ agent: name, refusal: buzzRefusal(env), wanted: wantsBuzz(config, name), on, partly, steps, listening, restartNeeded: running && (on ? !listening : listening), restart: rec })
+    agents.push({ agent: name, refusal: buzzRefusal(env), wanted: wantsBuzz(config, name), readOthers: readsOthers(config, name), on, partly, steps, listening, restartNeeded: running && (on ? !listening : listening), restart: rec })
   }
   // Kept in step with this install: written when Buzz is on for someone, and again if an update changed it.
   let plugin: BuzzStatus['plugin'] = null
@@ -329,11 +331,11 @@ export async function setBuzz(d: BuzzDeps, change: BuzzChange, o: { restart?: Re
   let touched: string[]
   if ('mode' in change) {
     const had = new Set(before.agents.filter(a => a.wanted).map(a => a.agent))
-    if (change.mode === 'all') await writeBuzzConfig(d.home, { agents: 'all' })
+    if (change.mode === 'all') await writeBuzzConfig(d.home, { ...before.config, agents: 'all' })
     else {
       const list = change.agents ?? [...had]
       for (const a of list) if (!names.includes(a)) throw new BuzzError(`unknown agent: ${a}`, 404)
-      await writeBuzzConfig(d.home, { agents: list })
+      await writeBuzzConfig(d.home, { ...before.config, agents: list })
     }
     touched = names
   } else {
@@ -344,7 +346,7 @@ export async function setBuzz(d: BuzzDeps, change: BuzzChange, o: { restart?: Re
     if (change.on) set.add(a.agent)
     else set.delete(a.agent)
     // Under "all", turning one agent off is "pick" with everyone else kept; turning the last one back on is left as a list.
-    await writeBuzzConfig(d.home, { agents: [...set] })
+    await writeBuzzConfig(d.home, { ...before.config, agents: [...set] })
     touched = [a.agent]
   }
   const results = await reconcile(d, touched)
@@ -361,6 +363,21 @@ export async function setBuzz(d: BuzzDeps, change: BuzzChange, o: { restart?: Re
   }
   await restartFor(d, results, mode)
   return { results, status: await buzzStatus(d) }
+}
+
+/**
+ * Lets one agent read what other people wrote when the owner calls it, or stops that. Only the setting
+ * file changes: the bridge reads it for every message, so nothing restarts.
+ */
+export async function setReadOthers(d: BuzzDeps, agent: string, on: boolean): Promise<BuzzStatus> {
+  const before = await buzzStatus(d)
+  const names = before.agents.map(a => a.agent)
+  if (!names.includes(agent)) throw new BuzzError(`unknown agent: ${agent}`, 404)
+  const set = new Set(before.config.readOthers === 'all' ? names : before.config.readOthers ?? [])
+  if (on) set.add(agent)
+  else set.delete(agent)
+  await writeBuzzConfig(d.home, { ...before.config, readOthers: [...set] })
+  return buzzStatus(d)
 }
 
 /** Restarts these agents for Buzz again (after a restart that did not happen), as `mode` says. */

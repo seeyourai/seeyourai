@@ -11,6 +11,10 @@
 //                     the older form: stdin's text only. Either way, with the agent's Buzz channel live
 //                     it goes there and the agent answers by itself; else into its web chat (one line
 //                     and the context block before the text), and the reply is printed
+//   reads-others <id> prints {"readOthers":true} when what others wrote may be sent for this agent: the
+//                     owner's setting is on and its channel is live in a version that handles it. The plugin
+//                     asks before each thread message and sends none of it on any other answer (an
+//                     older bridge has no such mode and exits 1)
 //   listen            runs while Buzz does: prints what agents post with the buzz channel's
 //                     `reply`, as JSON lines {t:'post', id, community, channel, thread, reply_to, text}
 //   log               appends stdin (the plugin's own warnings) to buzz/bridge.log
@@ -22,13 +26,13 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AppTalkError, createAppTalkClient } from '../../packages/talk-sdk/src/server.ts'
-import { buzzAgentDir, buzzRoot, cleanInbound, deliverable, fallbackMessage, presenceLive, type Inbound } from '../../channels/buzz/buzz.ts'
+import { buzzAgentDir, buzzRoot, cleanInbound, deliverable, fallbackMessage, othersLive, presenceLive, withoutOthersText, type Inbound } from '../../channels/buzz/buzz.ts'
 import { assets } from '../lib/core/assets.ts'
 import { loadAppTokens } from '../lib/access/app-tokens.ts'
 import { authDir } from '../lib/access/auth-store.ts'
 import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
 import { botsDirOf, readDeclared } from '../lib/bot/bot-roster.ts'
-import { BUZZ_APP, buzzTokenPath, readBuzzConfig, wantsBuzz } from '../lib/buzz/config.ts'
+import { BUZZ_APP, buzzTokenPath, readBuzzConfig, readsOthers, wantsBuzz } from '../lib/buzz/config.ts'
 import { APP_API_BASE, appApiPortFromEnv } from './app-api.ts'
 
 /** SEEYOURAI_HOME, given by cmdBuzzBridge. */
@@ -90,6 +94,14 @@ async function botFor(agent: string): Promise<string> {
   if (bots.includes(named)) return named
   if (bots.length === 1) return bots[0]!
   throw new Error(`no seeyourai agent for the Buzz agent "${agent}": turn Buzz on for one (seeyourai buzz on ${named || '<agent>'})`)
+}
+
+/**
+ * May what others wrote go to this agent now? The owner's setting (missing or unreadable means off), and
+ * its channel live in a version that keeps their text out of what it stores.
+ */
+async function mayReadOthers(bot: string): Promise<boolean> {
+  return othersLive(home(), bot) && readsOthers(await readBuzzConfig(home()), bot)
 }
 
 // ---------- pictures ----------
@@ -266,6 +278,15 @@ export async function cmdBuzzBridge(args: string[], seeyouraiHome: string): Prom
     }
   }
 
+  if (mode === 'reads-others') {
+    try {
+      process.stdout.write(JSON.stringify({ readOthers: await mayReadOthers(await botFor(arg)) }) + '\n')
+      return
+    } catch (e) {
+      return fail(e instanceof Error ? e.message : String(e))
+    }
+  }
+
   if (mode === 'listen') {
     const dir = buzzRoot(home())
     const beat = () => { try { mkdirSync(dir, { recursive: true, mode: 0o700 }); writeFileSync(join(dir, 'listener'), String(Date.now())) } catch { /* best effort */ } }
@@ -303,7 +324,7 @@ export async function cmdBuzzBridge(args: string[], seeyouraiHome: string): Prom
     let msg: Inbound
     if (args[2] === '--json') {
       let parsed: Inbound | null = null
-      try { parsed = cleanInbound(JSON.parse(input)) } catch { /* reported below */ }
+      try { parsed = cleanInbound(JSON.parse(input), { fromPlugin: true }) } catch { /* reported below */ }
       if (!parsed) {
         process.stdout.write('say --json: stdin is not a Buzz message')
         process.exit(1)
@@ -322,6 +343,9 @@ export async function cmdBuzzBridge(args: string[], seeyouraiHome: string): Prom
     }
     try {
       const bot = await botFor(arg)
+      // What others wrote in the thread is kept only when the owner turned "read others" on for this agent.
+      // Decided here, before the inbox file is written, and whatever the plugin said about it is overwritten.
+      msg = (await mayReadOthers(bot)) ? { ...msg, read_others: true } : withoutOthersText(msg)
       if (msg.channel && msg.message_id && presenceLive(home(), bot)) {
         const inbox = join(buzzAgentDir(home(), bot), 'inbox')
         mkdirSync(inbox, { recursive: true, mode: 0o700 })
@@ -342,5 +366,5 @@ export async function cmdBuzzBridge(args: string[], seeyouraiHome: string): Prom
     }
   }
 
-  fail('usage: seeyourai internal buzz-bridge agents | picture <id> | say <id> [--json | from channel thread message_id owner] | listen | log')
+  fail('usage: seeyourai internal buzz-bridge agents | picture <id> | reads-others <id> | say <id> [--json | from channel thread message_id owner] | listen | log')
 }

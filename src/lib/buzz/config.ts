@@ -18,6 +18,12 @@ import { BOT_NAME_RE } from '../bot/bot-name.ts'
 export type BuzzAgents = 'all' | string[]
 export interface BuzzConfig {
   agents: BuzzAgents
+  /**
+   * Agents that may read what OTHER people wrote in a thread when the owner calls them (never what sets
+   * them off: that stays the owner alone). Absent = nobody: the default, and what a missing, unreadable
+   * or malformed value means.
+   */
+  readOthers?: BuzzAgents
 }
 
 export const buzzConfigPath = (home: string): string => join(buzzRoot(home), 'config.json')
@@ -29,10 +35,12 @@ export const BUZZ_APP = 'buzz'
 
 /** Whatever was written, as a config: anything malformed is dropped, never an error. */
 export function sanitizeBuzzConfig(raw: unknown): BuzzConfig {
-  const agents = (raw as { agents?: unknown } | null)?.agents
-  if (agents === 'all') return { agents: 'all' }
-  const list = Array.isArray(agents) ? agents.filter((a): a is string => typeof a === 'string' && BOT_NAME_RE.test(a)) : []
-  return { agents: [...new Set(list)] }
+  const r = raw as { agents?: unknown; readOthers?: unknown } | null
+  const names = (v: unknown): string[] => [...new Set(Array.isArray(v) ? v.filter((a): a is string => typeof a === 'string' && BOT_NAME_RE.test(a)) : [])]
+  const agents: BuzzAgents = r?.agents === 'all' ? 'all' : names(r?.agents)
+  // Only an explicit 'all' or a non-empty list of valid names turns reading on; anything else leaves it off.
+  const others: BuzzAgents = r?.readOthers === 'all' ? 'all' : names(r?.readOthers)
+  return others === 'all' || others.length ? { agents, readOthers: others } : { agents }
 }
 
 export async function readBuzzConfig(home: string): Promise<BuzzConfig> {
@@ -50,3 +58,6 @@ export async function writeBuzzConfig(home: string, config: BuzzConfig): Promise
 
 /** Does the setting say Buzz may reach this agent? (Whether it has been applied is apply.ts.) */
 export const wantsBuzz = (config: BuzzConfig, agent: string): boolean => config.agents === 'all' || config.agents.includes(agent)
+
+/** May this agent read what other people wrote (in a thread the owner called it in)? Off unless the setting says so. */
+export const readsOthers = (config: BuzzConfig, agent: string): boolean => config.readOthers === 'all' || (Array.isArray(config.readOthers) && config.readOthers.includes(agent))

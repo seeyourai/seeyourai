@@ -151,7 +151,8 @@ describe('names', () => {
 describe('earlier thread messages', () => {
   const root = ev({ id: 'evt_root', pubkey: BOB, kind: 45001, created_at: 10, content: 'the root' })
   const msgs = (n: number) => Array.from({ length: n }, (_, i) => ev({ id: `evt_${i}`, pubkey: i % 2 ? ANN : BOB, created_at: 20 + i, content: `m${i}` }))
-  const asked = async (w: World, id = 'evt_trig', r = createContextReader({ after: noTimer })) => r.read(deliveryOf(fakeAgent({ meta: [['t', 'stream']], ...w }), { channel: 'chan-1', root: 'evt_root' }), trigger({ id }), 'evt_root')
+  const asked = async (w: World, id = 'evt_trig', r = createContextReader({ after: noTimer }), may?: () => Promise<any>) => r.read(deliveryOf(fakeAgent({ meta: [['t', 'stream']], ...w }), { channel: 'chan-1', root: 'evt_root' }), trigger({ id }), 'evt_root', may)
+  const yes = async () => true
 
   test('the new message is not in its own history, other channels\' events are dropped, order is oldest first, and the root is included', async () => {
     const out = await asked({ thread: [trigger({ id: 'evt_trig' }), ev({ id: 'x', tags: [['h', 'other']] }), ...msgs(2).reverse(), root] })
@@ -178,12 +179,14 @@ describe('earlier thread messages', () => {
     const restarted = await asked({ thread: msgs(2) }, 'evt_c')
     expect(restarted.history).toHaveLength(2)
   })
-  test('an earlier message the owner\'s account relayed for another agent is shown like a member\'s: key only, no text, no name', async () => {
+  test('an earlier message the owner\'s account relayed for another agent is marked relayed, carries no name, and its text is sent only when others may be read', async () => {
     const relayed = ev({ id: 'rel', pubkey: OWNER, created_at: 3, content: 'another agent said this', tags: [['h', 'chan-1'], ['relayed-from', BOB]] })
     const own = ev({ id: 'own', pubkey: OWNER, created_at: 4, content: 'the owner said this' })
-    const out = await asked({ profiles: { [OWNER]: { name: 'Owner Name' } }, thread: [relayed, own] })
+    const w: World = { profiles: { [OWNER]: { name: 'Owner Name' } }, thread: [relayed, own] }
+    expect((await asked(w)).history.map((h: any) => [h.id, h.text])).toEqual([['rel', ''], ['own', 'the owner said this']])
+    const out = await asked(w, 'evt_trig', undefined, yes)
     const byId = Object.fromEntries(out.history.map((h: any) => [h.id, h]))
-    expect(byId.rel).toMatchObject({ pubkey: OWNER, text: '' })
+    expect(byId.rel).toMatchObject({ pubkey: OWNER, text: 'another agent said this' })
     expect(byId.rel.name).toBeUndefined()
     expect(byId.rel.relayed).toBe(true)
     expect(byId.own.text).toBe('the owner said this')
@@ -266,12 +269,57 @@ describe('earlier thread messages', () => {
     expect(e.meta.name).toBeUndefined()
     expect(e.meta.relayed_from_name).toBeUndefined()
   })
-  test('the plugin sends no text and no name for anyone but the owner and the agent', async () => {
-    const w: World = { meta: [['t', 'stream']], thread: [ev({ id: 'a', pubkey: ANN, created_at: 1, content: 'member text' }), ev({ id: 'o', pubkey: OWNER, created_at: 2, content: 'owner text' }), ev({ id: 'b', pubkey: BOT2, created_at: 3, content: 'bot text' })], profiles: { [ANN]: { display_name: 'MemberAnn' }, [OWNER]: { display_name: 'Olly' } } }
-    const out = await createContextReader({ after: noTimer }).read(deliveryOf({ ...fakeAgent(w), pubkey: BOT2 }, { channel: 'chan-1', root: 'root' }), trigger({ pubkey: OWNER }), 'root')
-    expect(out.history.map((h: any) => [h.id, h.text, h.name])).toEqual([['a', '', undefined], ['o', 'owner text', 'Olly'], ['b', 'bot text', undefined]])
-    expect(JSON.stringify(out)).not.toContain('member text')
-    expect(JSON.stringify(out)).not.toContain('MemberAnn')
+  const mixed: World = { meta: [['t', 'stream']], thread: [ev({ id: 'a', pubkey: ANN, created_at: 1, content: 'member text https://example.com/a.png' }), ev({ id: 'o', pubkey: OWNER, created_at: 2, content: 'owner text' }), ev({ id: 'b', pubkey: BOT2, created_at: 3, content: 'bot text' })], profiles: { [ANN]: { display_name: 'MemberAnn' }, [OWNER]: { display_name: 'Olly' } } }
+  const readMixed = (may: (() => Promise<any>) | undefined, r = createContextReader({ after: noTimer }), id = 'evt_9') =>
+    r.read(deliveryOf({ ...fakeAgent(mixed), pubkey: BOT2 }, { channel: 'chan-1', root: 'root' }), trigger({ id, pubkey: OWNER }), 'root', may)
+  test('others\' text, names and picture counts leave the plugin only after a clear yes from the bridge', async () => {
+    for (const may of [undefined, async () => false, async () => 'true', async () => undefined, async () => { throw new Error('usage: an older bridge') }]) {
+      const out = await readMixed(may)
+      expect(out.history.map((h: any) => [h.id, h.text, h.name, h.images])).toEqual([['a', '', undefined, undefined], ['o', 'owner text', 'Olly', undefined], ['b', 'bot text', undefined, undefined]])
+      expect(JSON.stringify(out)).not.toMatch(/member text|MemberAnn/)
+    }
+    const out = await readMixed(yes)
+    expect(out.history.map((h: any) => [h.id, h.text, h.name, h.images])).toEqual([['a', 'member text https://example.com/a.png', 'MemberAnn', 1], ['o', 'owner text', 'Olly', 0], ['b', 'bot text', undefined, 0]])
+  })
+  test('a bridge that does not answer within the limit means no', async () => {
+    // The limit passes once the thread has been read; the question is never answered.
+    const late = createContextReader({ after: (fn: () => void) => setTimeout(fn, 20) })
+    const out = await readMixed(never, late)
+    expect(out.history).toHaveLength(3)
+    expect(JSON.stringify(out)).not.toMatch(/member text|MemberAnn/)
+  })
+  test('turned on in the middle of a thread: what was sent as not shown is sent again once, and nothing else is', async () => {
+    const r = createContextReader({ after: noTimer })
+    await readMixed(undefined, r, 'evt_1')
+    expect((await readMixed(undefined, r, 'evt_2')).history).toBeUndefined()
+    expect((await readMixed(yes, r, 'evt_3')).history.map((h: any) => [h.id, h.text])).toEqual([['a', 'member text https://example.com/a.png']])
+    expect((await readMixed(yes, r, 'evt_4')).history).toBeUndefined()
+  })
+  test('a hostile 128 KB message: pictures are counted in the first 1,000 characters, and not at all unless it is sent', async () => {
+    const hostile = 'http://'.repeat(Math.ceil(131_072 / 7)) + ' https://example.com/late.png'
+    const w: World = { thread: [ev({ id: 'x', pubkey: ANN, created_at: 1, content: hostile })] }
+    const match = String.prototype.match
+    let scanned: number[] = []
+    // The work is how much text the picture pattern is given, not how long it takes.
+    String.prototype.match = function (this: string, re: any) { scanned.push(this.length); return match.call(this, re) } as any
+    try {
+      await asked(w)
+      expect(scanned).toEqual([])
+      const out = await asked(w, 'evt_trig', undefined, yes)
+      expect(out.history[0].images).toBe(0)
+      expect(scanned).toHaveLength(1)
+      expect(scanned[0]).toBeLessThanOrEqual(1000)
+    } finally {
+      String.prototype.match = match
+    }
+  })
+  test('a cut never leaves half an emoji', async () => {
+    const out = await asked({ thread: [ev({ id: 'e', pubkey: OWNER, created_at: 1, content: 'z'.repeat(1000) + '\u{1F600}' })] })
+    expect(out.history[0].text).toBe('z'.repeat(1000))
+    expect(cleanName('n'.repeat(79) + '\u{1F600}')).toBe('n'.repeat(79))
+  })
+  test('a name with any invisible format character is dropped', () => {
+    for (const c of ['\u061c', '\u00ad', '\u180e', '\u{e0041}', '\u200b']) expect(cleanName(`An${c}n`, 'ok')).toBe('ok')
   })
 })
 
