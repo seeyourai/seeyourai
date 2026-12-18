@@ -23,6 +23,9 @@ import { runJob, type JobLink, type RunDeps } from './worker-agent.ts'
 import { defaultBotDirs } from './worker-service.ts'
 import { setupGrantFor } from '../lib/jobs/setup-phase.ts'
 import { jobTrustedComputer } from '../lib/jobs/trusted-computers.ts'
+import { redactLogLine } from '../lib/jobs/worker-inspect.ts'
+import { redactSecrets } from '../lib/harness/sdk.ts'
+import { oneLine } from '../lib/core/one-line.ts'
 
 export interface LocalJobsStatus extends LocalJobsConfig {
   /** The jobs running here now. */
@@ -91,6 +94,22 @@ export async function defaultGroupMembers(pgid: number): Promise<{ pid: number; 
   return pids.map(p => ({ pid: p, cwd: cwds.get(p) ?? null }))
 }
 
+/**
+ * Why the runner failed, as one plain line that may go on the job's record: secrets masked, a path inside this app's home
+ * shown from there (`<home>/local-jobs/run-0/...`), any other path by its last part only, cut to 200 characters.
+ */
+export function failureLine(e: unknown, o: { home: string; homeReal?: string; secrets?: string[] }): string {
+  const raw = e instanceof Error ? (e.message || e.name) : String(e)
+  const roots = [...new Set([o.homeReal, o.home].filter((r): r is string => !!r && r !== '/'))].sort((a, b) => b.length - a.length)
+  const paths = raw.replace(/(^|[\s'"`(=,:])(\/[^\s'"`(),]*)/g, (_m, pre: string, p: string) => {
+    const root = roots.find(r => p === r || p.startsWith(r + '/'))
+    if (root) return `${pre}<home>${p.slice(root.length)}`
+    const last = p.split('/').filter(Boolean).at(-1)
+    return `${pre}${last ? `…/${last}` : '/'}`
+  })
+  return oneLine(redactLogLine(redactSecrets(paths, o.secrets ?? [])), 200) || 'an error with no message'
+}
+
 export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
   const log = o.log ?? ((l: string) => process.stderr.write(`local jobs: ${l}\n`))
   let ac: AbortController | null = null
@@ -138,7 +157,20 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     writeFileSync(pidFile(id), `${pid}\n`, { mode: 0o600 })
   }
 
-  const sweepLeftovers = async () => {
+  /** The leftover sweep under way, if any: a job claimed meanwhile waits for it before it starts. */
+  let sweeping: Promise<void> | null = null
+  /**
+   * Leftovers exist only while no job runs here: a running job's folder, package and pid file are its own, never a leftover.
+   * So the sweep runs only then (a second startIfReady while jobs run sweeps nothing), and no job starts until it is over.
+   */
+  const sweepLeftovers = async (): Promise<void> => {
+    if (sweeping) return sweeping
+    if (running.size > 0 || active.size > 0) { log('leftover sweep skipped: a job is running here'); return }
+    sweeping = sweepNow().finally(() => { sweeping = null })
+    return sweeping
+  }
+
+  const sweepNow = async () => {
     const allRoots = Array.from({ length: LOCAL_SLOTS }, (_, i) => localRunRoot(o.home, i))
     // A root that is a link is not ours to sweep, nor is where it points: skip it.
     const roots: string[] = []
@@ -228,8 +260,10 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         },
       }, log)
     } catch (e) {
-      log(`job ${job.id}: ${e instanceof Error ? e.message : String(e)}`)
-      await link.finish({ status: 'failed', result: 'the runner on this computer failed before the job could run', exitCode: null }).catch(() => {})
+      // The reason itself, in one plain line, in the log and on the job's record: no secret, no path outside this app's home.
+      const why = failureLine(e, { home: o.home, homeReal: await realpath(o.home).catch(() => o.home), secrets: [jobKey] })
+      log(`job ${job.id}: the runner failed before the job could run: ${why}`)
+      await link.finish({ status: 'failed', result: `the runner on this computer failed before the job could run: ${why}`, reason: why, exitCode: null }).catch(() => {})
     } finally {
       running.delete(job.id)
       active.delete(index)
@@ -264,6 +298,8 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         const claim = o.jobs.claimNext(LOCAL_WORKER, (o.waitS ?? 5) * 1000, running.size + 1)
         const stopped = new Promise<null>(res => signal.addEventListener('abort', () => res(null), { once: true }))
         got = await Promise.race([claim, stopped])
+        // A sweep started while the claim was out removes every job folder it finds: start this job only after it.
+        while (got && sweeping && !signal.aborted) await Promise.race([sweeping.catch(() => {}), stopped])
         if (signal.aborted) {
           void claim.then(g => g && o.jobs.finish(g.job.id, LOCAL_WORKER, g.jobKey, { status: 'failed', result: 'this computer stopped running jobs before it started', exitCode: null })).catch(() => {})
           return

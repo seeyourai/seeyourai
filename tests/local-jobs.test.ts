@@ -712,6 +712,116 @@ describe('a trusted this-computer: what each job is handed', () => {
   }, 30_000)
 })
 
+describe('the leftover sweep never touches a job that runs', () => {
+  /** A runner whose jobs make their folder and record their group, then wait for `release`; the sweep's group lookup waits for `lookup`. */
+  async function gated(o: { lookupGate?: Promise<void> } = {}) {
+    const home = await temp('sweep-race')
+    await saveLocalJobs(home, { enabled: true })
+    const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null, localEnabled: async () => true })
+    const started = Promise.withResolvers<string>()
+    const release = Promise.withResolvers<void>()
+    const killed: number[] = []
+    const logs: string[] = []
+    let dir = ''
+    const runner = createLocalJobRunner({
+      home, jobs, waitS: 0, pause: yieldTurn, botDirs: async () => [], machine: async () => ROOMY, log: l => { logs.push(l) },
+      groupMembers: async pgid => { await o.lookupGate; return [{ pid: pgid + 1, cwd: dir ? await realpath(dir).catch(() => dir) : null }] },
+      killGroup: pgid => { killed.push(pgid) },
+      runJob: async (job, link, d) => {
+        dir = join(d.jobsRoot!, job.id)
+        await mkdir(dir, { recursive: true })
+        await writeFile(join(dir, 'work.txt'), 'in progress')
+        d.onState?.({ job: job.id, state: 'started', pid: 5151 })
+        started.resolve(job.id)
+        await release.promise
+        // Its folder is still its own: a sweep in the middle would have removed it.
+        await readFile(join(dir, 'work.txt'), 'utf8')
+        await link.finish({ status: 'done', result: 'Done', exitCode: 0 })
+        return 'ok'
+      },
+    })
+    const made = await jobs.create({ worker: LOCAL_WORKER, prompt: 'example task' })
+    if (!made.ok) throw new Error(made.error)
+    return { home, jobs, runner, id: made.job.id, started, release, killed, logs, dir: () => dir }
+  }
+
+  test('starting again while a job runs (the second startIfReady) leaves its folder, pid file and group alone', async () => {
+    const t = await gated()
+    try {
+      await t.runner.startIfReady()
+      await t.started.promise
+      // Before the fix this sweep removed the running job's folder and killed its recorded group: the job then failed
+      // with "the runner on this computer failed before the job could run".
+      await t.runner.startIfReady()
+      await t.runner.sweepLeftovers()
+      expect(t.killed).toEqual([])
+      expect(await readFile(join(t.dir(), 'work.txt'), 'utf8')).toBe('in progress')
+      expect(await readFile(join(t.home, 'local-jobs', 'pids', `${t.id}.pid`), 'utf8')).toBe('5151\n')
+      expect(t.logs).toContain('leftover sweep skipped: a job is running here')
+      t.release.resolve()
+      await until(async () => (await t.jobs.get(t.id))!.status === 'done', 'the job to end')
+    } finally { t.release.resolve(); await t.runner.stop() }
+  })
+
+  test('a job claimed while a sweep is under way starts only when the sweep is over', async () => {
+    const lookup = Promise.withResolvers<void>()
+    const t = await gated({ lookupGate: lookup.promise })
+    // A leftover from a crash: a folder in a slot and the pid file of its group.
+    const left = join(t.home, 'local-jobs', 'run-0', 'j-aaaaaa')
+    await mkdir(left, { recursive: true })
+    await mkdir(join(t.home, 'local-jobs', 'pids'), { recursive: true })
+    await writeFile(join(t.home, 'local-jobs', 'pids', 'j-aaaaaa.pid'), '4242\n')
+    try {
+      // The sweep is held in its group lookup; meanwhile the runner is turned on and claims the job.
+      const sweep = t.runner.sweepLeftovers()
+      await t.runner.configure({ enabled: true })
+      await until(async () => (await t.jobs.get(t.id))!.status !== 'queued', 'the job to be claimed')
+      for (let i = 0; i < 20; i++) await yieldTurn()
+      expect(t.dir()).toBe('') // claimed, not started
+      lookup.resolve()
+      await sweep
+      expect(await t.started.promise).toBe(t.id)
+      expect(await readdir(join(t.home, 'local-jobs', 'run-0'))).toEqual([t.id])
+      t.release.resolve()
+      await until(async () => (await t.jobs.get(t.id))!.status === 'done', 'the job to end')
+    } finally { lookup.resolve(); t.release.resolve(); await t.runner.stop() }
+  })
+
+  test('when the runner fails before the job runs, the job and the log say why, in one line, with no secret or outside path', async () => {
+    const home = await temp('runner-fails')
+    await saveLocalJobs(home, { enabled: true })
+    const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null, localEnabled: async () => true })
+    let key = ''
+    const logs: string[] = []
+    const runner = createLocalJobRunner({
+      home, jobs, waitS: 0, pause: yieldTurn, botDirs: async () => [], machine: async () => ROOMY, log: l => { logs.push(l) },
+      runJob: async (job, _link, d) => {
+        key = job.jobKey!
+        throw new Error(`ENOENT: no such file or directory, mkdir '${join(d.jobsRoot!, job.id, '.seeyourai-tmp')}'\n  while using key ${job.jobKey} from /home/demo/secret-project/notes.txt`)
+      },
+    })
+    const made = await jobs.create({ worker: LOCAL_WORKER, prompt: 'example task' })
+    if (!made.ok) throw new Error(made.error)
+    try {
+      await runner.startIfReady()
+      await until(async () => (await jobs.get(made.job.id))!.status === 'failed', 'the job to fail')
+    } finally { await runner.stop() }
+    const job = (await jobs.get(made.job.id))!
+    const why = `ENOENT: no such file or directory, mkdir '<home>/local-jobs/run-0/${made.job.id}/.seeyourai-tmp' while using key`
+    expect(job.result).toStartWith(`the runner on this computer failed before the job could run: ${why}`)
+    expect(job.result).toContain('…/notes.txt')
+    expect(withRunRecord(job).reason).toStartWith(why)
+    for (const text of [job.result!, job.reason!, ...logs]) {
+      expect(text).not.toContain(home)
+      expect(text).not.toContain('/home/demo')
+      expect(key).not.toBe('')
+      expect(text).not.toContain(key)
+      expect(text).not.toContain('\n')
+    }
+    expect(logs.some(l => l.startsWith(`job ${made.job.id}: the runner failed before the job could run: ${why}`))).toBe(true)
+  })
+})
+
 describe('Auto: the decision, from fake numbers', () => {
   const share = { memoryPct: 80, cpuPct: 80 }
   test('room by memory and by CPU, the smaller of the two', () => {
