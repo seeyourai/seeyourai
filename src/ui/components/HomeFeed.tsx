@@ -12,7 +12,7 @@ import type { ReviewRow } from '../../lib/jobs/learning-review-types.ts'
 import type { Async } from '../hooks.ts'
 import {
   DAY_SHOWN, dayCounts, feedIsEmpty, dayGist, dayLabel, dayOf, digestLines, feedDays, filterFeed, missLine, NO_FEED_FILTER, OPEN_DAYS, quietAgents,
-  rowHref, rowWords, todayStats, type FeedDay, type FeedFilter,
+  heldGroups, heldGroupWords, needsOwner, rowHref, rowWords, todayStats, type FeedDay, type FeedFilter,
 } from '../home-feed.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
@@ -113,7 +113,7 @@ function Stat({ n, label, hot, testid }: { n: number; label: string; hot?: boole
 export function LearnedToday({ feed, now, children }: { feed: Feed; now: number; children?: ReactNode }) {
   const today = dayOf(now)
   const lines = digestLines(feed.rows, feed.digests, feed.agents, today)
-  const stats = todayStats(feed.rows, feed.waiting.length, today)
+  const stats = todayStats(feed.rows, feed.waiting, today)
   const faces = [...new Set([...lines.map(l => l.agent), ...feed.waiting.map(w => w.agent)])].slice(0, 4)
   const newest = Math.max(0, ...feed.digests.filter(d => d.day === today).map(d => d.at))
   return (
@@ -135,9 +135,9 @@ export function LearnedToday({ feed, now, children }: { feed: Feed; now: number;
         <Stat n={stats.rules} label="rules" testid="feed-stat-rules" />
         <Stat n={stats.need} label="need you" hot={stats.need > 0} testid="feed-stat-need" />
       </div>
-      {stats.need > 0 && (
+      {(stats.need > 0 || stats.sorting > 0) && (
         <div className="flex flex-col gap-2 border-t border-primary/20 pt-3" data-testid="learned-today-waiting">
-          <div className="text-sm text-muted-foreground">{stats.need === 1 ? '1 thing your agents didn\'t save on their own:' : `${stats.need} things your agents didn't save on their own:`}</div>
+          {stats.need > 0 && <div className="text-sm text-muted-foreground" data-testid="learned-today-need">{stats.need === 1 ? '1 thing only you can decide:' : `${stats.need} things only you can decide:`}</div>}
           {children}
         </div>
       )}
@@ -163,27 +163,61 @@ function FeedFilters({ agents, filter, onChange }: { agents: readonly string[]; 
   )
 }
 
+/** A fold: a thumb-sized line that opens a list. */
+function Fold({ label, testid, defaultOpen = false, children }: { label: ReactNode; testid: string; defaultOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid={testid}>
+      <button type="button" className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg border border-line bg-card px-3 py-2 text-left font-[inherit] text-sm text-foreground" aria-expanded={open} onClick={() => setOpen(o => !o)} data-testid={`${testid}-toggle`}>
+        <span className="min-w-0 flex-1 break-words">{label}</span>
+        <ChevronRightIcon aria-hidden className={cn('size-4 shrink-0 text-faint', open && 'rotate-90')} />
+      </button>
+      {open && children}
+    </div>
+  )
+}
+
+/** Held notes of one agent, as one line that opens to one row each. The line carries no text: only the rows do, and only a session that may read them gets it. */
+export function HeldGroup({ agent, rows, defaultOpen = false, children }: { agent: string; rows: readonly ReviewRow[]; defaultOpen?: boolean; children: ReactNode }) {
+  const w = heldGroupWords(rows)
+  return (
+    <Fold testid="feed-held-group" defaultOpen={defaultOpen} label={<><strong className="font-semibold">{w.count}</strong> from <AgentWord agent={agent} />&apos;s{w.tail}</>}>{children}</Fold>
+  )
+}
+
 /** The feed itself, from what was read. `act` runs an Accept / Decline and reloads. */
-export function HomeFeedView({ feed, now, busy = null, full = {}, act, onFull }: {
+export function HomeFeedView({ feed, now, busy = null, full = {}, act, onFull, defaultOpen = false }: {
   feed: Feed; now: number; busy?: string | null; full?: Record<string, string>
   act?: (key: string, run: () => Promise<unknown>) => Promise<void>
   onFull?: (key: string, content: string) => void
+  /** Draw the folds open (the tests and pictures). */
+  defaultOpen?: boolean
 }) {
   const [filter, setFilter] = useState<FeedFilter>(NO_FEED_FILTER)
   const today = dayOf(now)
   const shownRows = filterFeed(feed.rows, filter)
   const days = feedDays(shownRows, feed.days, filter.kind === 'tasks' ? [] : feed.missed.filter(m => !filter.agent || m.agent === filter.agent))
   const keyOf = (w: ReviewRow & { agent: string }) => `${w.agent}/${w.id}`
+  const groups = heldGroups(feed.waiting)
+  const owners = feed.waiting.filter(w => w.state !== 'quarantined' && needsOwner(w))
+  const sorting = feed.waiting.filter(w => !needsOwner(w))
+  const row = (w: ReviewRow & { agent: string }) => (
+    <ReviewRowView key={keyOf(w)} row={w} now={now} canRead={feed.canReadHeld} busy={busy === keyOf(w)} full={full[keyOf(w)]}
+      agent={<span className="inline-flex items-center gap-1 font-medium text-dim [&_.botname]:inline-flex [&_.botname]:items-center [&_.botname]:gap-1"><BotName bot={w.agent} picture /></span>}
+      {...(act ? reviewHandlers(w.agent, w, (_id, run) => act(keyOf(w), run), (_id, content) => onFull?.(keyOf(w), content)) : {})} />
+  )
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="home-feed">
       <LearnedToday feed={feed} now={now}>
-        <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0" data-testid="feed-waiting">
-          {feed.waiting.map(w => (
-            <ReviewRowView key={keyOf(w)} row={w} now={now} canRead={feed.canReadHeld} busy={busy === keyOf(w)} full={full[keyOf(w)]}
-              agent={<span className="inline-flex items-center gap-1 font-medium text-dim [&_.botname]:inline-flex [&_.botname]:items-center [&_.botname]:gap-1"><BotName bot={w.agent} picture /></span>}
-              {...(act ? reviewHandlers(w.agent, w, (_id, run) => act(keyOf(w), run), (_id, content) => onFull?.(keyOf(w), content)) : {})} />
-          ))}
-        </ul>
+        {groups.map(g => g.rows.length > 1
+          ? <HeldGroup key={g.agent} agent={g.agent} rows={g.rows} defaultOpen={defaultOpen}><ul className="m-0 grid list-none grid-cols-1 gap-2 p-0">{g.rows.map(row)}</ul></HeldGroup>
+          : <ul key={g.agent} className="m-0 grid list-none grid-cols-1 gap-2 p-0">{g.rows.map(row)}</ul>)}
+        {owners.length > 0 && <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0" data-testid="feed-waiting">{owners.map(row)}</ul>}
+        {sorting.length > 0 && (
+          <Fold testid="feed-sorting" defaultOpen={defaultOpen} label={<><strong className="font-semibold">{sorting.length} more</strong> your agents can sort themselves</>}>
+            <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0" data-testid="feed-waiting-sorting">{sorting.map(row)}</ul>
+          </Fold>
+        )}
       </LearnedToday>
       <FeedFilters agents={feed.agents} filter={filter} onChange={setFilter} />
       {days.length === 0 && (

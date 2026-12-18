@@ -21,7 +21,7 @@ import { localDay } from '../src/lib/jobs/learning-review.ts'
 import { dreamMisses, feedDays as libDays, feedRows, taskChange, type DreamRun } from '../src/lib/jobs/home-feed.ts'
 import type { HomeFeed, HomeFeedRow } from '../src/lib/jobs/home-feed-types.ts'
 import { learningEvents, ownEditText } from '../src/commands/activity-learning.ts'
-import { dayCounts, dayGist, dayLabel, digestLines, feedDays, filterFeed, missLine, quietAgents, rowHref, rowWords, todayStats } from '../src/ui/home-feed.ts'
+import { dayCounts, dayGist, dayLabel, digestLines, feedDays, filterFeed, missLine, quietAgents, rowHref, heldGroups, heldGroupWords, needsOwner, rowWords, todayStats } from '../src/ui/home-feed.ts'
 import { HomeFeedView } from '../src/ui/components/HomeFeed.tsx'
 
 const temps: string[] = []
@@ -233,7 +233,9 @@ describe('the page', () => {
     expect(rowWords(rows[1]!)).toMatchObject({ lead: '', meta: 'You taught me with /learn', chip: { mark: 'R' } })
     expect(rowWords(rows[3]!).text).toBe('Added the note later: The list is in Later')
     expect(rowWords(rows[4]!).meta).toBe('You took this back')
-    expect(rowWords(row({ change: 'held', text: '' })).text).toBe('Something from outside, a note')
+    expect(rowWords(row({ change: 'held', text: '', outside: 'agent' })).text).toBe('A job wrote a note for its agent. Keep it or drop it?')
+    expect(rowWords(row({ change: 'held', text: '' })).text).toBe('A job that read outside text first wrote a note. Keep it or drop it?')
+    expect(rowWords(row({ change: 'held', text: '', outside: 'mail' })).text).toBe('A job that read a mail first wrote a note. Keep it or drop it?')
     expect(rowWords(row({ change: 'proposed', kind: 'skill', from: 'dream-skill', source: 'dream:work' })).lead).toBe('New skill proposed')
     expect(rowWords(row({ change: 'dream-failed', kind: 'dream', text: '' })).text).toBe('It did not finish.')
     expect(rowHref(rows[0]!)).toBe('/bot/helperbot/task/HELP-4')
@@ -246,7 +248,7 @@ describe('the page', () => {
       { agent: 'helperbot', text: 'saved 1 thing: Quote cakes with a deposit.', own: false },
       { agent: 'notesbot', text: 'I moved the list to **Later**.', own: true },
     ])
-    expect(todayStats(rows, 3, today)).toEqual({ saved: 2, rules: 1, need: 3 })
+    expect(todayStats(rows, 3, today)).toEqual({ saved: 2, rules: 1, need: 3, sorting: 0 })
   })
 
   test('drawn: the card with its waiting row and Accept, the filter, Today open with its rows, an older day folded', () => {
@@ -267,5 +269,47 @@ describe('the page', () => {
     expect(h).toContain('missed its nightly dream')
     expect(h).toContain('data-testid="feed-day-folded"')
     expect(h).not.toContain('<script')
+  })
+})
+
+describe('Home: held job notes, in plain words and grouped', () => {
+  const today = localDay(NOW)
+  const w = (agent: string, id: string, o: object = {}) => ({ agent, id, kind: 'note', state: 'quarantined', name: id, text: 'The test browser could not start.', why: '', trigger: 'job', source: 'job:j-1', outside: 'agent', createdAt: NOW - H, ...o }) as never
+  const feedOf = (waiting: unknown[], canReadHeld = true): HomeFeed => ({ agents: ['helperbot'], canReadHeld, days: [today], waiting: waiting as never, rows: [], digests: [], missed: [] })
+
+  test('"need you" counts only held text and rules; queued notes and skills are the agents sorting', () => {
+    const list = [w('helperbot', 'c-1'), w('helperbot', 'c-2'), w('helperbot', 'c-3', { state: 'queued', outside: null }), w('helperbot', 'c-4', { state: 'queued', kind: 'skill' }), w('helperbot', 'c-5', { state: 'queued', kind: 'instructions' })]
+    expect(list.filter(needsOwner)).toHaveLength(3)
+    expect(todayStats([], list, today)).toEqual({ saved: 0, rules: 0, need: 3, sorting: 2 })
+  })
+
+  test('one group per agent, with plain words that carry no text', () => {
+    const list = [w('helperbot', 'c-1'), w('notesbot', 'c-2'), w('helperbot', 'c-3', { outside: 'mail' })] as never[]
+    expect(heldGroups(list).map(g => [g.agent, g.rows.length])).toEqual([['helperbot', 2], ['notesbot', 1]])
+    expect(heldGroupWords([w('a', '1'), w('a', '2')] as never[])).toEqual({ count: '2 notes', tail: ' jobs are waiting' })
+    expect(heldGroupWords([w('a', '1', { outside: 'mail' })] as never[])).toEqual({ count: '1 note', tail: ' job that read outside text is waiting' })
+  })
+
+  test('drawn: a group line, then its rows once open; the owner reads the first line, hidden characters spelled out', () => {
+    const list = [w('helperbot', 'c-1', { text: 'The test browser could not start.' }), w('helperbot', 'c-2', { text: 'Keep\u202e this.' })]
+    const closed = renderToStaticMarkup(createElement(HomeFeedView, { feed: feedOf(list), now: NOW }))
+    expect(closed).toContain('2 notes')
+    expect(closed).toContain('jobs are waiting')
+    expect(closed).toContain('2</div><div class="text-xs text-muted-foreground">need you')
+    expect(closed).not.toContain('The test browser')
+    const open = renderToStaticMarkup(createElement(HomeFeedView, { feed: feedOf(list), now: NOW, defaultOpen: true }))
+    expect(open).toContain('The test browser could not start.')
+    expect(open).toContain('A job wrote this for its agent · held')
+    expect(open).toContain('Keep⟨U+202E⟩ this.')
+    expect(open).not.toContain('\u202e')
+  })
+
+  test('a viewer who cannot read the held text sees neither the first line nor the full text, open or not', () => {
+    const list = [w('helperbot', 'c-1', { text: null }), w('helperbot', 'c-2', { text: null })]
+    for (const defaultOpen of [false, true]) {
+      const out = renderToStaticMarkup(createElement(HomeFeedView, { feed: feedOf(list, false), now: NOW, defaultOpen }))
+      expect(out).not.toContain('test browser')
+      expect(out).toContain('2 notes')
+    }
   })
 })

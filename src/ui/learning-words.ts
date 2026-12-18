@@ -13,6 +13,12 @@ export function sourceWords(source: string): string {
   return `${what}${day ? `, ${day[2]}-${day[3]}` : ''}${more}`
 }
 
+/** Who wrote a held change, in plain words, never its text: the agent's own job, or one that read something first. No label counts as outside text. */
+export function heldWho(outside: string | null | undefined, what: string): string {
+  if (outside === 'agent') return `A job wrote ${what} for its agent`
+  return `A job that read ${outside === 'mail' ? 'a mail' : 'outside text'} first wrote ${what}`
+}
+
 /** Where a line came from, in words (there is no job page to link to yet, so a job shows as its id). */
 export function fromLabel(r: { trigger: string; source: string; outside?: string | null }): string {
   switch (r.trigger) {
@@ -23,7 +29,7 @@ export function fromLabel(r: { trigger: string; source: string; outside?: string
     case 'dream-owner': return `dreaming, from ${sourceWords(r.source) || 'your chat'}`
     case 'dream-outside': { const w = sourceWords(r.source); return w ? `dreaming, from ${w} (outside input)` : 'dreaming, from outside input' }
     case 'dream-skill': return r.source === 'dream:work' ? 'dreaming, from work your agent kept repeating' : 'dreaming, from your agent\'s own notes'
-    case 'job': return `job ${r.source.slice(4)}${r.outside ? `, working on outside input (${r.outside})` : ''}`
+    case 'job': return `job ${r.source.slice(4)}${r.outside === 'agent' ? ", one of the agent's own jobs" : r.outside ? `, working on outside input (${r.outside})` : ''}`
     default: return r.trigger
   }
 }

@@ -4,8 +4,8 @@
 // GET /api/brain-changes/feed (lib/jobs/home-feed.ts).
 
 import type { DreamMiss, HomeFeedRow } from '../lib/jobs/home-feed-types.ts'
-import type { LearningDigest } from '../lib/jobs/learning-review-types.ts'
-import { fromLabel, learnedFrom } from './learning-words.ts'
+import type { LearningDigest, ReviewRow } from '../lib/jobs/learning-review-types.ts'
+import { fromLabel, learnedFrom, heldWho } from './learning-words.ts'
 import { botTabHref, taskHref } from './bot-tabs.ts'
 
 export type FeedKindFilter = 'all' | 'learned' | 'tasks'
@@ -84,7 +84,7 @@ export function rowWords(r: HomeFeedRow): RowWords {
   switch (r.change) {
     case 'started': return { lead: 'Started', text: r.text, meta: r.why ?? '', chip: { mark: '▶', tone: 'start' } }
     case 'finished': return { lead: 'Finished', text: r.text, meta: r.why ?? '', chip: { mark: '✓', tone: 'done' } }
-    case 'held': return { lead: 'Held for you', text: `Something from outside, ${KIND_WORD[r.kind] ?? 'a note'}`, meta: 'Read it in What we learned today before you keep it', chip: { mark: '!', tone: 'warn' } }
+    case 'held': return { lead: 'Waiting for your yes', text: `${heldWho(r.outside, KIND_WORD[r.kind] ?? 'a note')}. Keep it or drop it?`, meta: 'Read it in What we learned today first', chip: { mark: '!', tone: 'warn' } }
     case 'proposed': return {
       lead: r.kind === 'skill' && r.from === 'dream-skill' ? 'New skill proposed' : 'Waiting on you',
       text: r.text, meta: [r.from ? `From ${fromLabel({ trigger: r.from, source: r.source ?? '' })}` : '', r.why ? `Why: ${r.why}` : ''].filter(Boolean).join(' · '), chip: learnedChip,
@@ -118,11 +118,33 @@ export function feedHasRecent(feed: { rows: readonly Pick<HomeFeedRow, 'at'>[]; 
 /** Nothing at all to show: no row and nothing waiting (a new install). Home then keeps its agent list under the Feed. */
 export const feedIsEmpty = (feed: { rows: readonly unknown[]; waiting: readonly unknown[] }): boolean => feed.rows.length === 0 && feed.waiting.length === 0
 
-export interface TodayStats { saved: number; rules: number; need: number }
+export interface TodayStats { saved: number; rules: number; need: number; sorting: number }
 
-export function todayStats(rows: readonly HomeFeedRow[], waiting: number, today: string): TodayStats {
+type Waiting = Pick<ReviewRow, 'kind' | 'state'>
+/** Only the owner can decide it: held text (an agent cannot keep it) or a proposed rule. Queued notes and skills the agent can accept itself. */
+export const needsOwner = (w: Waiting): boolean => w.state === 'quarantined' || w.kind === 'instructions'
+
+/** "Need you" counts what only the owner can decide; the rest the agents can sort themselves. A plain number counts all as need. */
+export function todayStats(rows: readonly HomeFeedRow[], waiting: number | readonly Waiting[], today: string): TodayStats {
   const saved = rows.filter(r => dayOf(r.at) === today && isSaved(r))
-  return { saved: saved.length, rules: saved.filter(r => r.kind === 'rule').length, need: waiting }
+  const need = typeof waiting === 'number' ? waiting : waiting.filter(needsOwner).length
+  return { saved: saved.length, rules: saved.filter(r => r.kind === 'rule').length, need, sorting: typeof waiting === 'number' ? 0 : waiting.length - need }
+}
+
+/** The held rows of each agent, one group per agent (order of first appearance), newest first within it. */
+export function heldGroups<T extends Waiting & { agent: string }>(waiting: readonly T[]): { agent: string; rows: T[] }[] {
+  const by = new Map<string, T[]>()
+  for (const w of waiting) if (w.state === 'quarantined') by.set(w.agent, [...(by.get(w.agent) ?? []), w])
+  return [...by].map(([agent, rows]) => ({ agent, rows }))
+}
+
+/** The words around an agent's name for a group of held rows: "12 notes" + "jobs are waiting". Never carries their text. */
+export function heldGroupWords(rows: readonly Pick<ReviewRow, 'kind' | 'outside'>[]): { count: string; tail: string } {
+  const n = rows.length
+  const kinds = new Set(rows.map(r => r.kind))
+  const noun = kinds.size === 1 ? (kinds.has('skill') ? 'skill' : kinds.has('note') ? 'note' : 'rule') : 'thing'
+  const own = rows.every(r => r.outside === 'agent')
+  return { count: `${n} ${noun}${n === 1 ? '' : 's'}`, tail: `${own ? (n === 1 ? ' job' : ' jobs') : (n === 1 ? ' job that read outside text' : ' jobs that read outside text')} ${n === 1 ? 'is' : 'are'} waiting` }
 }
 
 const noPeriod = (t: string): string => t.trim().replace(/[.\s]+$/, '')
