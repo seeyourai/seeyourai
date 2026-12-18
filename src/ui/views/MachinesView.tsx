@@ -19,6 +19,7 @@ import { InsightsSection } from '../components/InsightsSection.tsx'
 import { AiSetupSection, PeerAiSetup } from '../components/AiSetupSection.tsx'
 import type { AiSetup } from '../../lib/ai-setup/types.ts'
 import { usePoll, type Async } from '../hooks.ts'
+import { useMayReadClones } from '../useClones.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -820,7 +821,7 @@ export function MachinesView() {
   const peers = usePoll(api.peers, 60_000)
   const workers = usePoll(api.workers, 15_000)
   const jobs = usePoll(() => api.jobs({}), 30_000)
-  const clones = usePoll(api.allInstances, 15_000)
+  const clones = usePoll(api.allInstances, 15_000, [], useMayReadClones())
   const trusted = usePoll(api.trustedComputers, 60_000)
   const selfUpdate = useSelfUpdate()
   const workerList = workers.data?.workers ?? []

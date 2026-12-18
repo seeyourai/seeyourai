@@ -7,6 +7,7 @@ import { computerSectionHref, computerSectionOf, COMPUTER_SECTIONS, type Compute
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '../api.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
+import { useMayReadClones } from '../useClones.ts'
 import { computerHref, resolveComputer, clonesOn, dashboardOffer, runningJobWords } from '../computer-page.ts'
 import { cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { newestKnown } from '../update-home.ts'
@@ -25,7 +26,7 @@ import { ComputerCard, LocalJobsPanel, ThisComputerPanels, WorkerCard } from './
 /** Jobs not ended and clones running on this computer. */
 function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
   const jobs = usePoll(() => api.jobs({ worker: jobWorker }), 10_000, [jobWorker])
-  const clones = usePoll(api.allInstances, 10_000)
+  const clones = usePoll(api.allInstances, 10_000, [], useMayReadClones())
   const [open, setOpen] = useState<string | null>(null)
   const running = runsOf(jobs.data?.jobs ?? []).filter(j => j.worker === jobWorker && !j.outcome)
   const here = clonesOn({ names }, clones.data?.instances ?? [])

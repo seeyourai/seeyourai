@@ -15,6 +15,7 @@ import { rowHref } from '../bot-list.ts'
 import { ago, botsWithRecent, botsWithUnread, GLANCE_PAGE, GLANCE_READ, markAllRead, readUnreadOnly, recentRows, RECENT_DAYS, writeUnreadOnly, type GlanceRow } from '../unread-glance.ts'
 import { useBots } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
+import { useAllClones } from '../useClones.ts'
 import { useBotLabel } from '../useBotLabel.ts'
 import { BotPicture } from '../components/BotPicture.tsx'
 import { Link } from '../components/bot-parts.tsx'
@@ -32,7 +33,7 @@ export function useUnreadCount(): number {
     window.addEventListener('storage', again)
     return () => window.removeEventListener('storage', again)
   }, [])
-  const clones = useSharedPoll('clones', api.allInstances, 5000)
+  const clones = useAllClones()
   const bots = list.data?.bots
   if (!bots) return 0
   const seen = seedSeen(deviceKV, bots)
@@ -79,7 +80,7 @@ export function UnreadView() {
   useEffect(() => onSeen(() => tick(n => n + 1)), [])
   const bots = list.data?.bots ?? []
   const seen = list.data ? seedSeen(deviceKV, bots) : {}
-  const clones = useSharedPoll('clones', api.allInstances, 5000).data?.instances ?? []
+  const clones = useAllClones().data?.instances ?? []
   const cloneBy = new Map(clones.map(c => [cloneKey(c.agent, c.id), c]))
   const by = { ...unreadByBot(bots, seen), ...unreadByClone(clones, seen) }
   const now = Date.now()

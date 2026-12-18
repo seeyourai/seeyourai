@@ -19,7 +19,8 @@ import { useEffect, useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
 import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer } from '../api.ts'
-import { usePoll } from '../hooks.ts'
+import { usePoll, useAccess as useAccessState } from '../hooks.ts'
+import { mayCall } from '../may-call.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
@@ -231,16 +232,21 @@ export function HomeView() {
   // Which view Home draws: the owner's choice, remembered on this device. With none, the first read of the feed decides
   // once (Feed when it has something recent, else Agents), so a new install opens on its agents and the page never jumps later.
   const [chosen, setChosen] = useState<HomeViewMode | null>(() => storedHomeView(deviceKV))
-  const feed = usePoll(() => api.homeFeed(), 20_000)
+  // The feed carries what agents learned: an Owner device's (lib/access/scope-policy). A device below it is not asked to
+  // read it at all, and the tab says so once instead of an error that retries.
+  const level = useAccessState()
+  const feedAllowed = mayCall(level, 'GET', '/api/brain-changes/feed')
+  const feed = usePoll(() => api.homeFeed(), 20_000, [], level.loaded && feedAllowed)
   const [auto, setAuto] = useState<boolean | null>(null)
   useEffect(() => {
     if (auto !== null) return
-    if (feed.data) setAuto(feedHasRecent(feed.data, Date.now()))
+    if (level.loaded && !feedAllowed) setAuto(false)
+    else if (feed.data) setAuto(feedHasRecent(feed.data, Date.now()))
     else if (feed.error) setAuto(false)
-  }, [auto, feed.data, feed.error])
+  }, [auto, feed.data, feed.error, level.loaded, feedAllowed])
   const view = homeViewFor(chosen, auto)
   // An empty (or unreadable) Feed keeps the agents in sight below it.
-  const feedBare = !feed.data ? !!feed.error : feedIsEmpty(feed.data)
+  const feedBare = !feedAllowed || (!feed.data ? !!feed.error : feedIsEmpty(feed.data))
 
   // The first read of the list: loading, or (it failed, or the dashboard never answered) can't reach, with Retry.
   const [retryAt, setRetryAt] = useState<number | null>(null)
@@ -301,7 +307,7 @@ export function HomeView() {
       {view === 'board' ? <FleetBoard peers={peers.data?.peers} /> : view === 'feed' ? (
         <>
           <WaitingOnYou peers={peers.data?.peers} />
-          <HomeFeed data={feed} />
+          <HomeFeed data={feed} refused={!feedAllowed} />
           <FleetWork peers={peers.data?.peers} folded />
         </>
       ) : (

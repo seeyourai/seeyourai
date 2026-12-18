@@ -169,8 +169,10 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'full', methods: '*', match: /^\/ws\/terminal\/.+$/, label: 'terminal websocket' },
   { minScope: 'full', methods: '*', match: new RegExp(`^/api/bot/${BOT}/send-command$`), label: 'agent send-command (tmux)' },
 
-  // Instances (copies of an agent that run a process): looking at them is Full, ending one is the owner's.
-  { minScope: 'full', methods: ['GET'], match: /^\/api\/instances$/, label: 'instances list' },
+  // Instances (clones of an agent that run a process): the list (id, agent, task, title, card, state, where) is what a
+  // No Terminal device already sees of helpers' tasks; liveness and unread marks are the owner's (instance-routes). Starting,
+  // steering, ending one and its pane are the owner's (no rule here). A member is refused it (member-policy).
+  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/instances$/, label: 'instances list' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/instances\/i-[a-f0-9]{8}\/end$/, label: 'end an instance' },
 
   // ---- Owner-only trust / device routes: 'owner' only. MCP and the agent browser stay at 'full'. ----
@@ -216,7 +218,11 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:activity|usage|usage\/window|plan-meter|telemetry|capacity|capacity\/plan|links)$/, label: 'dashboard telemetry' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:harness\/releases|harness\/update|android\/latest|android\/apk)$/, label: 'release and app info' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:bot-files|bot-file|bot-asset)$/, label: 'read-only agent files' },
-  { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:schedules|calendar|schedules\/runs|schedules\/detail)$/, label: 'read-only schedules' },
+  { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:schedules|calendar|schedules\/runs|schedules\/detail|schedules\/preview)$/, label: 'read-only schedules' },
+  // The folders the agent list is sorted into (names and which agents are in each): whoever sees the list. Changing them has no rule: the owner's.
+  { minScope: 'chat', methods: ['GET'], match: /^\/api\/bot-groups$/, label: 'agent folders' },
+  // "This computer was off from ... to ...", with the schedules it skipped (names and times, as /api/schedules). Hiding it has no rule: the owner's.
+  { minScope: 'chat', methods: ['GET'], match: /^\/api\/gap-notice$/, label: 'computer was off notice' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:board\/waiting|board\/work|board\/usage|board\/feed|boards|boards\/[^/]+\/board)$/, label: 'read-only boards' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:mail|inbox|peers|mailgraph)$/, label: 'read-only mail and peers' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:push\/key|notify\/settings|notify\/feed)$/, label: 'read-only notifications' },
@@ -232,9 +238,20 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/computer\/insights\/refresh$/, label: 'measure sizes again' },
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/devices(?:\/names|\/requests\/.+)?$/, label: 'devices list' },
   { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/(?:config|data-folder|heartbeat|note-picker)$`), label: 'agent config read' },
+  // What the Settings tab reads beside its config: Bill to and the API key state (never the key), the brain checks, the
+  // checklist before a switch of tool and how the last switch went. Changing any of them stays where it was.
+  { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/(?:billing|sdk|checks|harness/preflight|harness/switch)$`), label: 'agent settings reads' },
+  // The Agent SDK runner's transcript: tool calls and what they returned, like the full history.
+  { minScope: 'full', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/sdk-transcript$`), label: 'agent SDK transcript' },
+  // A schedule's file as written (for its editor) and the output of a check that found work.
+  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/schedules\/(?:source|payload)$/, label: 'schedule source and check output' },
+  // Old builds that could go: a count and sizes, like the computer's disk. Removing them has no rule: the owner's.
+  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/runtime\/old-builds$/, label: 'old builds that could go' },
+  // What each agent on this computer can reach: the route itself asks for a Full device.
+  { minScope: 'full', methods: ['GET'], match: /^\/api\/exposure$/, label: 'what each agent can reach' },
   // What each helper is doing: task text, file names, search patterns, command descriptions. More than a chat-only device sees (the plain count is in /api/fleet).
   { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/helpers$`), label: 'helpers list and steps' },
-  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/(?:brain-folder|daemon-service|channels-check|install-defaults|model-tiers|own-responsibility|new-bot\/models|setup\/.+|fleet\/requests.*)$/, label: 'setup and fleet reads' },
+  { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/(?:brain-folder|daemon-service|channels-check|install-defaults|model-tiers|own-responsibility|new-bot|new-bot\/models|setup|setup\/.+|fleet\/requests.*)$/, label: 'setup and fleet reads' },
   { minScope: 'owner', methods: ['POST'], match: new RegExp(`^/api/bot/${BOT}/service$`), label: 'agent login service' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/daemon-service$/, label: 'dashboard login service' },
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/background$/, label: 'is background running alive' },
