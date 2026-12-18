@@ -269,7 +269,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
         card = /^added (\S+) /.exec(done.summary)?.[1] ?? ''
       } catch (e) { return no(e instanceof Error ? e.message : String(e), e instanceof BoardError ? e.status : 500) }
       if (!card) return no('the Host\'s board did not give the card an id', 500)
-      await appendMessage(home, mref.name, 'main', 'in', threadMessage(ref.name, card)).catch(() => {})
+      await appendMessage(home, mref.name, 'main', 'in', threadMessage(ref.name, card), undefined, undefined, undefined, undefined, undefined, undefined, 'harness').catch(() => {})
       await setPending(home, ref.name, id, { card, by: mref.name, at: now, nonce, ask })
       log(`daemon: rewrite asked for ${id} of ${ref.name}: card ${card} on ${mref.name}`)
       return Response.json({ ok: true, card, maintainer: mref.name }, nostore)
@@ -305,7 +305,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
         card = /^added (\S+) /.exec(done.summary)?.[1] ?? ''
       } catch (e) { return no(e instanceof Error ? e.message : String(e), e instanceof BoardError ? e.status : 500) }
       if (!card) return no('the Host\'s board did not give the card an id', 500)
-      await appendMessage(home, mref.name, 'main', 'in', threadMessage(ref.name, card)).catch(() => {})
+      await appendMessage(home, mref.name, 'main', 'in', threadMessage(ref.name, card), undefined, undefined, undefined, undefined, undefined, undefined, 'harness').catch(() => {})
       await setPending(home, ref.name, g.of, { card, by: mref.name, at: now, nonce, ask, revise: id })
       log(`daemon: rewrite revision asked for ${id} of ${ref.name}: card ${card} on ${mref.name}`)
       return Response.json({ ok: true, card, maintainer: mref.name }, nostore)

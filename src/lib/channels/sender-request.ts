@@ -98,6 +98,8 @@ export async function senderOf(req: Request, ctx: SenderCtx, state: AuthState, d
           out.role = 'owner'
         }
       }
+      // The level this session had when it wrote, after the gate lowered it (a member's session is never Owner).
+      if (out.role !== 'member' && (ctx.scope !== undefined ? ctx.scope === 'owner' : sessionScope(rec) === 'owner')) out.level = 'owner'
       const id = rec.kind === 'device' ? (rec.deviceId ? deviceOf(state, rec)?.id : dir ? await ensureDeviceFor(dir, key) : undefined) : undefined
       if (id) out.device_id = id
     }

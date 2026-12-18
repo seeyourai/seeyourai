@@ -65,7 +65,7 @@ export function recordTap(home: string, bot: string, canvas: CanvasState, input:
     await writeFileAtomic(join(chatDir(home, bot), CANVAS_TAPS_FILE), JSON.stringify({ v: 1, taps: pushTap(taps, tap) }))
     const thread = sanitizeId(input.thread ?? DEFAULT_TAP_THREAD)
     const text = formatTap(tap)
-    const rec = await appendMessage(home, bot, thread, 'in', text, undefined, undefined, undefined, sender)
+    const rec = await appendMessage(home, bot, thread, 'in', text, undefined, undefined, undefined, sender, undefined, undefined, 'canvas tap')
     return { ok: true, dropped: false, id: rec.id, thread, text }
   })
 }

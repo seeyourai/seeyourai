@@ -18,7 +18,7 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { api, type BotBoard } from '../api.ts'
 import { assigneeKind, findCard, isDone, laneName, PRIORITIES, priorityOf, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
 import { linkWords, MAX_LABEL, MAX_URL, normalizeLinkUrl } from '../../lib/bot/board-links.ts'
-import { fullDates, queueIndex, type QueueStep } from '../board-sort.ts'
+import { fullDate, fullDates, queueIndex, type QueueStep } from '../board-sort.ts'
 import { laneCards, parseLabels, showsPosition } from '../board-view.ts'
 import { botTabHref, remoteParts, taskHref } from '../bot-tabs.ts'
 import { isRemoteBot } from '../chat-timeline.ts'
@@ -36,6 +36,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { ErrorBox, Loading, ReadError, ReadOnlyNote } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { LabelChip, PriorityChip, UsageChip, WHO_BADGE } from './board-chips.tsx'
+import { CommitmentActions, DueChip } from './commitment-parts.tsx'
+import { isCommitment, saidAt } from '../../lib/bot/commitment-model.ts'
 import { money, placesText } from '../format.ts'
 import { RichText } from './RichText.tsx'
 import { Markdown } from './Markdown.tsx'
@@ -156,6 +158,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
           <span className="tabular-nums faint">{task.id}</span>
           {status}
           {waiting && <Badge variant="attention" data-testid="task-waiting">Waiting on you</Badge>}
+          <DueChip task={task} statuses={statuses} now={Date.now()} />
           <PriorityChip priority={task.priority} />
           <UsageChip usage={task.usage} />
           {!readOnly && <Menu bot={bot} task={task} statuses={statuses} onDone={() => leave({ action: 'done', id: task.id })} onSendBack={() => leave({ action: 'sendback', id: task.id })} />}
@@ -163,7 +166,8 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
         {task.usage?.places?.length ? <p className="m-0 mt-1 text-xs text-dim" data-testid="usage-places">Worked on in: {placesText(task.usage.places)}</p> : null}
         {task.usage?.sessions?.length ? <p className="m-0 mt-1 text-xs text-dim" data-testid="usage-sessions">Sessions: {task.usage.sessions.map(x => `${x.id} ${x.costUsd === null ? 'n/a' : money(x.costUsd)}`).join(' · ')} (see <Link to="/usage">Usage by session</Link>)</p> : null}
         <Title task={task} act={act} readOnly={readOnly} />
-        {!readOnly && !isDone(task.status, statuses) && <div className="mt-3"><RunNowBox bot={bot} task={task} /></div>}
+        {!readOnly && isCommitment(task) && <div className="mt-3"><CommitmentActions task={task} statuses={statuses} now={Date.now()} act={act} leave={leave} /></div>}
+        {!readOnly && !isDone(task.status, statuses) && !isCommitment(task) && <div className="mt-3"><RunNowBox bot={bot} task={task} /></div>}
       </header>
       {host && <ReadOnlyNote host={host} />}
       {error && <ErrorBox error={error} />}
@@ -217,6 +221,8 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
             </Property>
             {task.dependencies.length > 0 && <Property label="Depends on" value={<span className="tabular-nums">{task.dependencies.join(', ')}</span>} />}
             {queue && <QueueRow task={task} queue={queue} act={act} readOnly={readOnly} />}
+            {task.due && <Property label="Due" value={<span className="text-xs" data-testid="task-due">{fullDate(task.due)}</span>} />}
+            {saidAt(task.source) && <Property label="Said" value={<span className="text-xs" title={task.source}>In chat, {fullDate(saidAt(task.source)!)}</span>} />}
             {dates.map(d => <Property key={d} label={d.startsWith('Created') ? 'Created' : 'Updated'} value={<span className="text-xs">{d.replace(/^(Created|Last updated) /, '')}</span>} />)}
           </PropertyList>
           <LinksBox task={task} act={act} where="side" readOnly={readOnly} />
@@ -273,7 +279,7 @@ function Menu({ bot, task, statuses, onDone, onSendBack }: { bot: string; task: 
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52">
         {!finished && <DropdownMenuItem className={item} onSelect={onDone}><CheckIcon aria-hidden />Mark done</DropdownMenuItem>}
-        {task.status === statuses[0] && <DropdownMenuItem className={item} data-testid="send-back" onSelect={onSendBack}>Send back to ideas</DropdownMenuItem>}
+        {task.status === statuses[0] && !isCommitment(task) && <DropdownMenuItem className={item} data-testid="send-back" onSelect={onSendBack}>Send back to ideas</DropdownMenuItem>}
         <DropdownMenuItem className={item} asChild><Link className="" to={botTabHref(bot, 'board')}>Open {botLabel(bot)}'s board</Link></DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

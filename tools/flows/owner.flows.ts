@@ -10,7 +10,7 @@ import { expect } from 'bun:test'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
 import { updateAuth } from '../../src/lib/access/auth-store.ts'
-import { ageSessions, PIN, setPin, until } from './kit.ts'
+import { ageSessions, PIN, REPO, setPin, until } from './kit.ts'
 import { flow, todo, type Journey } from './flow.ts'
 import { LOCAL_WINDOW_MS } from '../../src/lib/access/scope-policy.ts'
 
@@ -231,6 +231,73 @@ todo('d. restart: one action brings every agent back after a restart (Start all)
   await settle(page)
   await page.getByRole('button', { name: /start all/i }).click()
   await until(() => j.inst.sessions.has('helperbot'), true)
+})
+
+// ---------------------------------------------------------------- e. commitments
+
+/** `seeyourai board …` as the agent runs it in its own session: the real command, as a real process, on this home. */
+async function asAgent(j: Journey, ...args: string[]): Promise<{ code: number; out: string }> {
+  const dir = join(j.inst.root, 'helperbot')
+  const p = Bun.spawn([process.execPath, join(REPO, 'src', 'cli.ts'), 'board', ...args], {
+    cwd: dir, stdout: 'pipe', stderr: 'pipe',
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: j.inst.root, SEEYOURAI_HOME: j.inst.home, BOT_NAME: 'helperbot', BOT_DIR: dir, TZ: 'UTC' },
+  })
+  const out = await new Response(p.stdout).text() + await new Response(p.stderr).text()
+  return { code: await p.exited, out }
+}
+
+/** Type a message in helperbot's chat, send it, and give back the id the server saved it under. */
+async function sayInChat(j: Journey, p: Page, text: string): Promise<string> {
+  const box = p.locator('textarea:visible').first()
+  await box.fill(text)
+  const [sent] = await Promise.all([p.waitForResponse(r => r.url().endsWith('/send') && r.request().method() === 'POST'), box.press('Enter')])
+  expect(sent.status(), await j.say(p)).toBe(200)
+  return String(((await sent.json()) as { id?: string }).id)
+}
+
+const inDays = (n: number): string => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10)
+
+flow('e. commitments: the owner types a next step in chat, the agent keeps it as a card, and the owner moves its date and finishes it', async j => {
+  await setPin(j.inst.home)
+  const { page } = await j.open()
+  await signInWithPin(page, j.inst.local(), '/bot/helperbot')
+  // Hours after signing in, at the computer: the ordinary case, still the owner's own words.
+  await ageSessions(j.inst.home, LOCAL_WINDOW_MS - 60 * 60_000)
+  const id = await sayInChat(j, page, 'The shed is built. Next I have to book the electrician.')
+  const made = await asAgent(j, 'commit', 'Book the electrician', '--who', 'you', '--due', inDays(2), '--from', id)
+  expect(made.code, made.out).toBe(0)
+  const card = /HELP-\d+/.exec(made.out)![0]
+  await page.goto(`${j.inst.local()}/bot/helperbot/task/${card}`)
+  await page.locator('[data-testid="commitment-actions"]').waitFor({ state: 'visible', timeout: 15_000 })
+  expect(await j.say(page)).toContain('Next I have to book the electrician')
+  await page.getByRole('button', { name: 'Later' }).click()
+  await page.getByLabel('New due date').fill(inDays(20))
+  await page.getByRole('button', { name: 'Move it' }).click()
+  await until(async () => (await asAgent(j, 'show', card)).out.includes(`Later: due ${inDays(20)}`), true)
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await until(async () => /Status: Done/.test((await asAgent(j, 'show', card)).out), true)
+})
+
+flow('e. commitments: a sign-in past its window is not enough, for the words or for the card', async j => {
+  await setPin(j.inst.home)
+  const { page } = await j.open()
+  await signInWithPin(page, j.inst.local(), '/bot/helperbot')
+  const fresh = await sayInChat(j, page, 'Next I have to book the electrician.')
+  const made = await asAgent(j, 'commit', 'Book the electrician', '--who', 'you', '--due', inDays(2), '--from', fresh)
+  expect(made.code, made.out).toBe(0)
+  const card = /HELP-\d+/.exec(made.out)![0]
+  await ageSessions(j.inst.home, LOCAL_WINDOW_MS + 1000)
+  const stale = await sayInChat(j, page, 'Next I have to wire money abroad.')
+  const refused = await asAgent(j, 'commit', 'Wire money abroad', '--who', 'you', '--due', inDays(2), '--from', stale)
+  expect(refused.code, refused.out).toBe(1)
+  expect(refused.out).toContain('Owner level')
+  // Done on the card opens "Confirm it's you" in place; with the PIN it goes through.
+  await page.goto(`${j.inst.local()}/bot/helperbot/task/${card}`)
+  await page.locator('[data-testid="commitment-actions"]').waitFor({ state: 'visible', timeout: 15_000 })
+  await page.getByRole('button', { name: 'Done', exact: true }).click()
+  await page.locator(SHEET_SECRET).waitFor({ state: 'visible', timeout: 10_000 })
+  await confirmInSheet(page)
+  await until(async () => /Status: Done/.test((await asAgent(j, 'show', card)).out), true)
 })
 
 export type { Journey }

@@ -144,6 +144,6 @@ describe('Let it choose', () => {
     expect(stopped).toContain('helperbot is stopped')
     expect(stopped).toContain('disabled')
     const src = await Bun.file(new URL('../src/ui/components/PicturePicker.tsx', import.meta.url)).text()
-    expect(src).toContain('api.chatSend(bot, THREAD, letItChooseMessage())')
+    expect(src).toContain("api.chatSend(bot, THREAD, letItChooseMessage(), undefined, 'picture picker')") // marked as a button's words, not the owner's
   })
 })

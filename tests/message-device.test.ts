@@ -64,8 +64,8 @@ describe('the device behind a session', () => {
     const pk = await createSession(authDir(home), 'Demo laptop', { meta: { method: 'passkey' } })
     const pw = await createSession(authDir(home), 'password', { meta: { method: 'password' } })
     const st = await state()
-    expect(await senderOf(req({ cookie: `sya_session=${pk}`, 'user-agent': MAC_SAFARI }), { via: 'session' }, st)).toEqual({ device: 'Demo laptop · Safari on macOS', via: 'this computer', auth: 'passkey' })
-    expect(await senderOf(req({ cookie: `sya_session=${pw}`, 'user-agent': ANDROID }), { via: 'session' }, st)).toEqual({ device: 'Chrome on Android', via: 'this computer', auth: 'password' })
+    expect(await senderOf(req({ cookie: `sya_session=${pk}`, 'user-agent': MAC_SAFARI }), { via: 'session' }, st)).toEqual({ device: 'Demo laptop · Safari on macOS', via: 'this computer', auth: 'passkey', level: 'owner' })
+    expect(await senderOf(req({ cookie: `sya_session=${pw}`, 'user-agent': ANDROID }), { via: 'session' }, st)).toEqual({ device: 'Chrome on Android', via: 'this computer', auth: 'password', level: 'owner' })
   })
   test('a session from before sign-in methods were kept is read from its label, and an unknown one says nothing about how', async () => {
     const pin = await createSession(authDir(home), 'PIN · Chrome on Android', {})

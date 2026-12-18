@@ -91,7 +91,7 @@ export function requireFull(access: RequestAccess | undefined): Response | null 
 }
 
 /** The part of a refusal that says what this computer can sign in with; nothing when the gate did not look. */
-function signInPart(ctx: RouteCtx): { signIn?: { methods: string[]; setUp: { pin: boolean; password: boolean; passkeys: number }; text: string; canSetPin?: true } } {
+export function signInPart(ctx: RouteCtx): { signIn?: { methods: string[]; setUp: { pin: boolean; password: boolean; passkeys: number }; text: string; canSetPin?: true } } {
   const h = ctx.signInHave
   if (!h) return {}
   // At the computer itself with nothing to sign in with: the page offers "Set a PIN" instead of a terminal command.

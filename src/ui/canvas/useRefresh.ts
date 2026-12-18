@@ -36,7 +36,7 @@ export function useRefresh(bot: string, thread: string, canvas: CanvasState, now
       if (phase === 'updating') return
       setFailed(false)
       setAsked({ at: Date.now(), rev: canvas.rev })
-      api.chatSend(bot, thread, refreshMessage(canvas.title)).catch(() => { setAsked(null); setFailed(true) })
+      api.chatSend(bot, thread, refreshMessage(canvas.title), undefined, 'canvas refresh').catch(() => { setAsked(null); setFailed(true) })
     },
   }
 }

@@ -14,6 +14,7 @@
 // arg 'canvas-questions': three questions with two Buttons each (answered one after another in the pictures).
 // arg 'canvas-stale': the a2ui canvas, set two hours before the pictures' moment (the stale mark).
 // arg 'canvas-a2ui' / 'canvas-view': the board example, with helperbot's canvas set: a small A2UI surface, or a page of this dashboard (its Board).
+// arg 'commitments': helperbot's Board with three commitments (one due soon, one overdue, one helperbot owes) among a few other cards.
 // arg 'long-caption': helperbot's last web reply is a long summary of a sample run, so a call on the chat can show the whole of it.
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -21,6 +22,8 @@ import { join } from 'node:path'
 import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 import { aboutMessage } from '../../../src/lib/channels/task-about.ts'
 import { newTaskFile, patchTaskFile, stamp } from '../../../src/lib/bot/board.ts'
+import { commitmentBody, withCommitmentKeys } from '../../../src/lib/bot/board-commit.ts'
+import { COMMITMENT_LABEL, sourceLine } from '../../../src/lib/bot/commitment-model.ts'
 import { toEvent, type FeedBy, type FeedKind } from '../../../src/lib/bot/board-feed.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
 import { applyShow, emptyCanvas, CANVAS_FILE } from '../../../src/lib/channels/canvas.ts'
@@ -281,6 +284,32 @@ function exampleBoard(root: string, now: number): void {
   finished.forEach((title, i) => task(13 + i, title, 'Done', ['@helperbot'], '', 2000 + i * 1000, { priority: i % 3 === 0 ? 'high' : i % 3 === 1 ? 'low' : undefined, made: (3 + i) * DAY, touched: (2 + i) * DAY }))
 }
 
+/**
+ * arg 'commitments': helperbot's Board with three commitment cards (lib/bot/commitment-model.ts), made as `board commit`
+ * makes them, from the owner's chat on the stage's own day (2 December 2026, a Wednesday): one the owner said they would
+ * do that is due Friday, one three days overdue, and one helperbot promised, due Monday. Two ordinary cards beside them.
+ */
+function exampleCommitments(root: string, now: number): void {
+  const dir = join(root, 'bots', 'helperbot', 'backlog')
+  mkdirSync(join(dir, 'tasks'), { recursive: true })
+  writeFileSync(join(dir, 'config.yml'), 'statuses:\n  - To Do\n  - In Progress\n  - Done\ndefault_status: To Do\ntask_prefix: help\n')
+  const DAY = 24 * HOUR
+  const rows: [string, string[], string, string | null, string, number][] = [
+    ['Book the electrician for the shed', ['@human'], '2026-12-04', 'The shed is built. Next I have to book the electrician.', 'msg-shed', 2 * HOUR],
+    ['Renew the garden club membership', ['@human'], '2026-11-29', 'Remind me, I still have to renew the garden club.', 'msg-club', 6 * DAY],
+    ['Find the permit form for the shed', ['@helperbot'], '2026-12-07', 'Can you find the permit form for the shed by Monday?', 'msg-form', 3 * HOUR],
+    ['Order new soil sensor batteries', ['@helperbot'], '', null, '', DAY],
+    ['Sort the seed packets', ['@helperbot'], '', null, '', 2 * DAY],
+  ]
+  rows.forEach(([title, assignee, due, said, msg, ago], i) => {
+    const made = new Date(now - ago)
+    const description = said ? commitmentBody({ thread: 'main', id: msg, ts: made.toISOString(), text: said }, assignee[0] === '@human' ? 'you' : 'agent') : 'Two AA, from the usual shop.'
+    let raw = newTaskFile({ id: `HELP-${i + 1}`, title, status: 'To Do', assignee, labels: said ? [COMMITMENT_LABEL] : [], ordinal: (i + 1) * 1000, description }, made)
+    if (said) raw = withCommitmentKeys(raw, due, sourceLine({ thread: 'main', id: msg, ts: made }))
+    writeFileSync(join(dir, 'tasks', `help-${i + 1} - ${title}.md`), raw)
+  })
+}
+
 /** researchbot's own, shorter board: one thing in hand and two queued, for Home's Working on now and Queue. */
 function exampleResearchBoard(root: string, now: number): void {
   const dir = join(root, 'bots', 'researchbot', 'backlog')
@@ -486,6 +515,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   if (ctx.arg === 'board' || ctx.arg === 'card-preview') { exampleBoard(ctx.root, ctx.now); exampleResearchBoard(ctx.root, ctx.now); exampleFeed(ctx.root, ctx.now); exampleCardChat(ctx.root, ctx.now) }
   if (ctx.arg === 'card-preview') { exampleCardLinksChat(ctx.root, ctx.now); appendFileSync(join(ctx.root, '.seeyourai', 'config'), 'LEAD_BOT=helperbot\n') }
   if (ctx.arg === 'canvas-view') exampleBoard(ctx.root, ctx.now)
+  if (ctx.arg === 'commitments') exampleCommitments(ctx.root, ctx.now)
   if (ctx.arg === 'canvas-full-chat') {
     exampleBoard(ctx.root, ctx.now)
     exampleCanvas(ctx.root, ctx.now, 'a2ui')

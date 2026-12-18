@@ -78,7 +78,7 @@ export function PicturePicker({ bot, onSaved, agent }: { bot: string; onSaved?: 
   const askToChoose = () => {
     if (askedFrom !== null && current === askedFrom) return // one is pending
     setAskErr(null); setAskedFrom(current)
-    api.chatSend(bot, THREAD, letItChooseMessage()).catch(e => { setAskedFrom(null); setAskErr(e instanceof Error ? e.message : String(e)) })
+    api.chatSend(bot, THREAD, letItChooseMessage(), undefined, 'picture picker').catch(e => { setAskedFrom(null); setAskErr(e instanceof Error ? e.message : String(e)) })
   }
   const input = useRef<HTMLInputElement | null>(null)
   const imageInput = useRef<HTMLInputElement | null>(null)

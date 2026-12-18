@@ -1771,9 +1771,10 @@ export const api = {
   chatSearchAll: (bot: string, q: string, cursor?: string) =>
     getJSON<{ hits: SearchHit[]; more: boolean; cursor: string | null; searchedBack: string | null }>(
       `/api/chat/${encodeURIComponent(bot)}/search?${new URLSearchParams({ q, ...(cursor ? { cursor } : {}) })}`),
-  chatSend: (bot: string, thread: string, text: string, replyTo?: string) =>
+  // `auto`: a button's fixed message, not typed by the person (lib/channels/auto-text.ts); the server keeps the mark.
+  chatSend: (bot: string, thread: string, text: string, replyTo?: string, auto?: 'canvas refresh' | 'picture picker') =>
     postJSON<{ ok: true; id: string; thread: string }>(
-      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text, surface: currentSurface(), ...(replyTo ? { replyTo } : {}) }),
+      `/api/chat/${encodeURIComponent(bot)}/threads/${encodeURIComponent(thread)}/send`, { text, surface: currentSurface(), ...(replyTo ? { replyTo } : {}), ...(auto ? { auto } : {}) }),
   // 👍 a message, or remove=true to take it back. Answers with the message's reactions.
   chatReact: (bot: string, thread: string, target: string, emoji: string, remove?: boolean) =>
     postJSON<{ ok: true; target: string; emoji: string; on: boolean; reactions: ReactionSummary[] }>(

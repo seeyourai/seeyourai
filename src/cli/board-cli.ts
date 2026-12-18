@@ -44,6 +44,8 @@ const board: Command = {
     '  seeyourai board edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--dependencies D]',
     '     [this agent\'s folder] replace those fields; a list takes commas or repeats, and none clears it (--assignee human is the person)',
     '     add, start, done and move may take --why "<reason>" (--reason is the same); for add, who asked, in their words. Kept on the card and in the feed.',
+    '  seeyourai board commit "<what>" --who you|agent --due <date> --from <message id>   [this agent\'s folder] track what the owner said they would do (you) or you promised (agent); only from the owner\'s own dashboard chat message of the last 7 days',
+    '  seeyourai board snooze <id> --until <date> | drop <id> [--why W] | quiet <id>   [this agent\'s folder] a commitment: move its date later, close it as dropped, or stop asking (it stays open)',
     '     The agent is --bot NAME, else the one whose session this is, else the one whose folder you are in.',
   ],
   run: async args => {

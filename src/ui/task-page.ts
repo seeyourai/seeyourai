@@ -19,6 +19,7 @@ export function applyAction(task: BoardTask, act: BoardAction): BoardTask {
       if (act.priority !== undefined) next.priority = act.priority
       return next
     }
+    case 'snooze': return { ...task, due: act.until.trim() }
     case 'check': return task.acceptance ? { ...task, acceptance: task.acceptance.map(c => (c.n === act.n ? { ...c, checked: act.checked } : c)) } : task
     case 'note': return { ...task, comments: [...task.comments, { author: HUMAN, created: '', body: act.text.trim() }] }
     case 'link': {
