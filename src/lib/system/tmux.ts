@@ -26,9 +26,46 @@ export async function paneInMode(target: Target): Promise<string | null> {
   return r.code === 0 && r.stdout !== '' ? r.stdout : null
 }
 
-export async function hasSession(session: string): Promise<boolean> {
+/**
+ * "Is session X running, and since when?" asked by many at once (the dashboard asks for every agent on each poll):
+ * the questions that arrive within SESSION_BATCH_MS share one `tmux list-sessions`, which starts only after the last
+ * of them was asked, so no answer is older than its question. A question asked alone is asked as before
+ * (`has-session -t =X`, `display-message -t =X: #{session_created}`); both ways, no server or no such session is
+ * not running.
+ */
+const SESSION_BATCH_MS = 3
+type SessionAsk = { kind: 'has' | 'created'; name: string }
+let sessionBatch: { asks: SessionAsk[]; answer: Promise<(a: SessionAsk) => boolean | string | null> } | null = null
+function askSession(ask: SessionAsk): Promise<boolean | string | null> {
+  if (!sessionBatch) {
+    const batch: { asks: SessionAsk[]; answer: Promise<(a: SessionAsk) => boolean | string | null> } = { asks: [], answer: null as never }
+    batch.answer = new Promise(resolve => {
+      setTimeout(() => {
+        sessionBatch = null
+        void answerBatch(batch.asks).then(resolve, () => resolve(a => (a.kind === 'has' ? false : null)))
+      }, SESSION_BATCH_MS)
+    })
+    sessionBatch = batch
+  }
+  sessionBatch.asks.push(ask)
+  return sessionBatch.answer.then(f => f(ask))
+}
+async function answerBatch(asks: SessionAsk[]): Promise<(a: SessionAsk) => boolean | string | null> {
+  if (asks.length === 1) {
+    const one = asks[0]!
+    const v = one.kind === 'has' ? await hasSessionAlone(one.name) : await sessionCreatedAlone(one.name)
+    return () => v
+  }
+  const live = new Map((await listSessions()).map(x => [x.name, x.created]))
+  return a => (a.kind === 'has' ? live.has(a.name) : live.get(a.name) ?? null)
+}
+async function hasSessionAlone(session: string): Promise<boolean> {
   const r = await execCapture(['tmux', 'has-session', '-t', exactSession(session)])
   return r.code === 0
+}
+
+export async function hasSession(session: string): Promise<boolean> {
+  return (await askSession({ kind: 'has', name: session })) === true
 }
 
 export interface NewSessionOpts {
@@ -184,6 +221,11 @@ export async function listSessions(): Promise<Array<{ name: string; created: str
 // #{session_created} epoch-seconds), or null if the session isn't running.
 // Used for a bot's uptime on the Fleet board.
 export async function sessionCreated(session: string): Promise<string | null> {
+  const v = await askSession({ kind: 'created', name: session })
+  return typeof v === 'string' ? v : null
+}
+
+async function sessionCreatedAlone(session: string): Promise<string | null> {
   const r = await execCapture(['tmux', 'display-message', '-p', '-t', exactPane(session), '#{session_created}'])
   if (r.code !== 0) return null
   const secs = Number(r.stdout.trim())

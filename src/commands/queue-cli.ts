@@ -6,7 +6,7 @@
 // Starting is the owner's hand (it signs in at this terminal, like starting a job on this computer); status and stop go
 // straight to this home's own dashboard on loopback. It never starts a daemon.
 
-import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
+import { busyDaemon, callBroke, daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { windowWords, type QueueRun, type QueueStatus } from '../lib/jobs/work-queue.ts'
 
 export interface QueueCliDeps {
@@ -87,6 +87,7 @@ async function client(d: QueueCliDeps): Promise<Api> {
   if (owner !== 'ours') {
     throw new Stop(owner === 'none'
       ? `the dashboard of this home is not running on port ${d.port} (seeyourai daemon start)`
+      : owner === 'busy' ? busyDaemon(d.port)
       : `the dashboard on port ${d.port} is not this home's (${d.home}); set SEEYOURAI_PORT to this home's port`)
   }
   const f = d.fetch ?? fetch
@@ -94,7 +95,7 @@ async function client(d: QueueCliDeps): Promise<Api> {
     const res = await f(`http://127.0.0.1:${d.port}${path}`, {
       method, redirect: 'manual',
       ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
-    })
+    }).catch((e: unknown) => { throw new Stop(callBroke(d.port, method, path, e)) })
     const b = (await res.json().catch(() => null)) as Record<string, unknown> | null
     if (!res.ok || !b) throw new Stop(String(b?.error ?? `the dashboard answered ${res.status}`))
     return b

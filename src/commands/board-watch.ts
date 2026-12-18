@@ -58,7 +58,12 @@ interface Bot {
   timer?: unknown
   running: boolean
   again: boolean
+  /** Watches of this bot that died in a row, with no event between: each waits longer before it is watched again. */
+  deaths: number
 }
+
+/** The longest wait before a folder whose watch keeps dying is watched (and its board compared) again. */
+export const DEAD_WATCH_MAX_MS = 60_000
 
 const TEMP = (name: string) => name.startsWith('.') || name.endsWith('.tmp')
 
@@ -102,17 +107,25 @@ export function startBoardWatch(deps: BoardWatchDeps): BoardWatch {
       if (b.handles.has(t.path) || stopped) continue
       const h = deps.watch(t.path, name => {
         if (stopped) return
+        b.deaths = 0
         if (name !== null && t.child?.[name]) drop(b, t.child[name]!) // replaced: a watch on the old folder is dead
         if (t.matters(name)) schedule(b)
-      }, () => { b.handles.delete(t.path); schedule(b) })
+      }, () => {
+        // Compared again (what changed while it was dead), but a watch that dies again and again (its thread cannot
+        // start) is not retried, with a compare of the whole board each time, three times a second.
+        b.handles.delete(t.path)
+        // One thread dying takes every watch with it: that is one death, not five.
+        if (b.timer === undefined) b.deaths++
+        schedule(b, Math.min(DEAD_WATCH_MAX_MS, debounce * 2 ** Math.min(b.deaths - 1, 16)))
+      })
       if (h) b.handles.set(t.path, h)
       else log(`cannot watch ${t.path}`)
     }
   }
 
-  function schedule(b: Bot): void {
+  function schedule(b: Bot, ms = debounce): void {
     if (stopped || b.timer !== undefined) return
-    b.timer = deps.setTimer(() => { b.timer = undefined; void run(b) }, debounce)
+    b.timer = deps.setTimer(() => { b.timer = undefined; void run(b) }, ms)
   }
 
   async function run(b: Bot): Promise<void> {
@@ -144,7 +157,7 @@ export function startBoardWatch(deps: BoardWatchDeps): BoardWatch {
       const known = bots.get(x.name)
       if (known && known.dir === x.dir) { await sync(known); continue }
       if (known) for (const p of [...known.handles.keys()]) drop(known, p)
-      const b: Bot = { name: x.name, dir: x.dir, handles: new Map(), running: false, again: false }
+      const b: Bot = { name: x.name, dir: x.dir, handles: new Map(), running: false, again: false, deaths: 0 }
       bots.set(x.name, b)
       await run(b) // a bot seen for the first time: watch it, and compare once
     }

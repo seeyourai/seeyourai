@@ -226,6 +226,8 @@ interface StartArgs { agent: string; task: string; title?: string; forkSession?:
 const workKindOf = (a: { kind?: string }) => normalizeKind(a.kind)
 /** Ended instances keep their run files and appear in the CLI's list for one day. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
+/** How often the tick looks for an open instance job whose record is gone or ended (it lists every job). */
+export const REAP_EVERY_MS = 5_000
 const dirOf = (home: string) => join(home, 'instances')
 /** The first line of a continued clone's thread: says it is new, and links the old chat. */
 const continuedLine = (oldId: string, agent: string): string => `Continues ${oldId} (${cloneHref(agent, oldId)}). This is a new clone given the old chat and card to read; it is not the old session, which is gone.`
@@ -1043,6 +1045,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     await tmux.type(inst.session, instanceKickoff(inst))
     return false
   }
+  let reapedAt = Number.NEGATIVE_INFINITY
   async function tick() {
     for (const inst of await all()) {
       if (inst.state === 'ended') {
@@ -1084,7 +1087,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       await b.tick()
       await drainMail(inst)
     }
-    if (o.jobs) await reapOrphanJobs(o.jobs, await all())
+    // Every few seconds, not every tick: listing the jobs reads the job store, and an owner-less copy is stopped within REAP_EVERY_MS.
+    if (o.jobs && (now() - reapedAt >= REAP_EVERY_MS || now() < reapedAt)) { reapedAt = now(); await reapOrphanJobs(o.jobs, await all()) }
     for (const inst of await all()) if (inst.state === 'running') await flushHeld(inst)
     await brainNotices()
   }

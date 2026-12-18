@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { authDir } from '../lib/access/auth-store.ts'
 import type { Job } from '../lib/jobs/job-store.ts'
 import type { Instance } from '../lib/jobs/instance.ts'
-import { daemonOwner } from '../lib/access/daemon-proof.ts'
+import { busyDaemon, daemonOwner } from '../lib/access/daemon-proof.ts'
 import { localTailnet } from '../lib/access/host-credential.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import { ownerAtTerminal } from '../commands/auth.ts'
@@ -43,6 +43,8 @@ function localWorkerService(): WorkerServiceBridge {
     start: async () => {
       const owner = await daemonOwner(DAEMON_PORT, SEEYOURAI_HOME)
       if (owner === 'other') return { ok: false, error: `the dashboard on port ${DAEMON_PORT} is not this home's (${SEEYOURAI_HOME}); set SEEYOURAI_PORT` }
+      // Up, only slow: starting another one would not help.
+      if (owner === 'busy') return { ok: false, error: busyDaemon(DAEMON_PORT) }
       if (owner === 'ours') {
         const res = await fetch(`${base}/start`, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10_000) }).catch(() => null)
         if (!res) return { ok: false, error: `could not reach the dashboard on port ${DAEMON_PORT}` }

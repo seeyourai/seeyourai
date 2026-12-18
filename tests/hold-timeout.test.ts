@@ -8,7 +8,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonServer } from '../src/commands/daemon.ts'
-import { BUN_MAX_IDLE_S, extendHold, HOLD_MARGIN_S, holdSeconds } from '../src/lib/core/hold-timeout.ts'
+import { BUN_MAX_IDLE_S, extendHold, HOLD_MARGIN_S, holdSeconds, JOB_STORE_HOLD_S } from '../src/lib/core/hold-timeout.ts'
 import { mkdtemp } from './tmp'
 
 const u = (p: string) => new URL(`http://localhost${p}`)
@@ -45,8 +45,23 @@ describe('holdSeconds', () => {
     // The tool call of `ask` waits up to 25 s for the answer with no byte moving; at Bun's default it was reset.
     expect(holdSeconds('POST', u('/api/worker/jobs/j-abc12345/tool'))).toBe(25 + HOLD_MARGIN_S)
     expect(holdSeconds('GET', u('/api/worker/jobs/j-abc12345/inbox?after=0&wait=25'))).toBe(25 + HOLD_MARGIN_S)
-    expect(holdSeconds('GET', u('/api/worker/jobs/j-abc12345/inbox?after=0'))).toBeNull()
-    expect(holdSeconds('POST', u('/api/worker/jobs/j-abc12345/events'))).toBeNull()
+    // Without a wait they are still job-store calls: a minute, not the 10 s default (below).
+    expect(holdSeconds('GET', u('/api/worker/jobs/j-abc12345/inbox?after=0'))).toBe(JOB_STORE_HOLD_S)
+    expect(holdSeconds('POST', u('/api/worker/jobs/j-abc12345/events'))).toBe(JOB_STORE_HOLD_S)
+  })
+
+  test('a call answered in the job store\'s one-at-a-time chain gets a minute: on a busy computer it was cut at 10 s (job list ECONNRESET, a worker\'s report lost)', () => {
+    expect(holdSeconds('GET', u('/api/jobs'))).toBe(JOB_STORE_HOLD_S)
+    expect(holdSeconds('GET', u('/api/jobs?worker=demo-linux'))).toBe(JOB_STORE_HOLD_S)
+    expect(holdSeconds('GET', u('/api/jobs/j-abc12345'))).toBe(JOB_STORE_HOLD_S)
+    expect(holdSeconds('GET', u('/api/jobs/j-abc12345/events?after=0'))).toBe(JOB_STORE_HOLD_S)
+    expect(holdSeconds('POST', u('/api/worker/jobs/j-abc12345/finish'))).toBe(JOB_STORE_HOLD_S)
+    expect(holdSeconds('POST', u('/api/worker/jobs/j-abc12345/bundle'))).toBe(JOB_STORE_HOLD_S)
+    // A wait keeps its own length; anything else keeps the default.
+    expect(holdSeconds('GET', u('/api/jobs/j-abc12345/events?after=3&wait=25'))).toBe(25 + HOLD_MARGIN_S)
+    expect(holdSeconds('GET', u('/api/jobsx'))).toBeNull()
+    expect(holdSeconds('GET', u('/api/bots'))).toBeNull()
+    expect(JOB_STORE_HOLD_S).toBeLessThanOrEqual(BUN_MAX_IDLE_S)
   })
 
   test('transcription and speech run longer than 10 s', () => {

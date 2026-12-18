@@ -29,7 +29,7 @@ import { dirname, resolve } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { isWorkspaceId } from '../lib/harness/sdk.ts'
 import { computerWorkspaceFile } from '../lib/jobs/job-key.ts'
-import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
+import { busyDaemon, callBroke, daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { cleanText, exitCodeFor, isFinal, MIN_QUEUE_TIMEOUT_S, QUEUE_TTL_MS, seenWords, spanWords, type Job, type JobEvent } from '../lib/jobs/job-store.ts'
 import { displayStatus, placedWords, statusWords } from '../lib/jobs/run-record.ts'
 import { computerLabel, LOCAL_WORKER } from '../lib/jobs/local-jobs.ts'
@@ -544,6 +544,7 @@ export async function client(d: JobCliDeps): Promise<Api> {
   if (owner !== 'ours') {
     throw new Stop(owner === 'none'
       ? `the dashboard of this home is not running on port ${d.port}; jobs go through it (seeyourai daemon start)`
+      : owner === 'busy' ? busyDaemon(d.port)
       : `the dashboard on port ${d.port} is not this home's (${d.home}); set SEEYOURAI_PORT to this home's port`)
   }
   const f = d.fetch ?? fetch
@@ -551,7 +552,7 @@ export async function client(d: JobCliDeps): Promise<Api> {
     const res = await f(`http://127.0.0.1:${d.port}${path}`, {
       method, redirect: 'manual',
       ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
-    })
+    }).catch((e: unknown) => { throw new Stop(callBroke(d.port, method, path, e)) })
     const b = (await res.json().catch(() => null)) as Record<string, unknown> | null
     if (!res.ok || !b) throw new Stop(String(b?.error ?? `the dashboard answered ${res.status}`))
     return b

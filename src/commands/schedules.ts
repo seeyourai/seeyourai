@@ -107,7 +107,9 @@ export async function gatherSchedules(opts: GatherOpts): Promise<BotSchedules[]>
 
   const out: BotSchedules[] = []
   const roster = refs.map(r => r.name)
-  for (const ref of refs) {
+  // Asked together: one look at the sessions answers them all (lib/system/tmux.ts hasSession).
+  const running = await Promise.all(refs.map(r => opts.hasSession(r.session)))
+  for (const [i, ref] of refs.entries()) {
     const schedules = await readSchedules(
       ref.dir,
       now,
@@ -117,7 +119,7 @@ export async function gatherSchedules(opts: GatherOpts): Promise<BotSchedules[]>
     )
     const builtIn = await builtInDreaming(ref, roster, now, nextCount, opts)
     if (builtIn) schedules.push(builtIn)
-    out.push({ bot: ref.name, dir: ref.dir, running: await opts.hasSession(ref.session), schedules })
+    out.push({ bot: ref.name, dir: ref.dir, running: running[i]!, schedules })
   }
   return out
 }

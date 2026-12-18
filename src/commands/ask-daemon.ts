@@ -16,7 +16,8 @@ export interface AskDeps {
 export const overSsh = (env: Record<string, string | undefined>): boolean => Boolean(env.SSH_CONNECTION || env.SSH_TTY)
 
 async function ask(port: number, home: string, path: string, d: AskDeps, init: RequestInit = {}): Promise<{ status: number; body: Record<string, unknown> } | null> {
-  if ((await (d.owner ?? daemonOwner)(port, home)) !== 'ours') return null
+  // A dashboard too busy to answer at once is not waited for: the caller does it itself.
+  if ((await (d.owner ?? ((p: number, h: string) => daemonOwner(p, h, 700, 0)))(port, home)) !== 'ours') return null
   try {
     const res = await (d.fetch ?? fetch)(`http://localhost:${port}${path}`, { redirect: 'manual', signal: AbortSignal.timeout(20_000), ...init })
     const body: unknown = await res.json()

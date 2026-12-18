@@ -6,7 +6,7 @@
 // Management uses a signed-in dashboard session obtained at the local terminal.
 
 import { authDir, loadAuth } from '../lib/access/auth-store.ts'
-import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
+import { busyDaemon, daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import type { Tailnet } from '../lib/access/host-credential.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
@@ -96,6 +96,7 @@ export async function asOwner<T>(
   const port = d.port ?? 4300
   const own = await (d.owner ?? daemonOwner)(port, d.home)
   if (own === 'none') return { ok: false, error: `the dashboard service is not running on port ${port} (run: seeyourai daemon start)` }
+  if (own === 'busy') return { ok: false, error: busyDaemon(port) }
   if (own === 'other') return { ok: false, error: `the dashboard on port ${port} belongs to another harness home` }
   const auth = await loadAuth(aDir)
   if (!auth.pinHash && !auth.passwordHash && !auth.recoveryHash) {

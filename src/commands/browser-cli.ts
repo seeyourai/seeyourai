@@ -4,7 +4,7 @@
 // Which bot: `--bot <name>`, else `BOT_NAME` from the agent's session, else the bot whose
 // directory `cwd` is inside.
 
-import { daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
+import { busyDaemon, daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
 import { botRefs, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
 import { parseArgs } from '../lib/core/args.ts'
@@ -73,7 +73,9 @@ export async function runBrowserCli(args: readonly string[], deps: BrowserCliDep
     const bot = await resolveTargetBot(botFlag, deps)
     const port = deps.port ?? DEFAULT_PORT
     const checkOwner = deps.owner ?? daemonOwner
-    if ((await checkOwner(port, deps.home)) !== 'ours') {
+    const owner = await checkOwner(port, deps.home)
+    if (owner === 'busy') return { text: `browser: ${busyDaemon(port)}`, code: 1 }
+    if (owner !== 'ours') {
       return { text: 'browser: the seeyourai daemon is not running (run `seeyourai dashboard` or check `seeyourai status`)', code: 1 }
     }
 

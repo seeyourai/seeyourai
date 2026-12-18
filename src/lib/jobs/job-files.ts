@@ -18,6 +18,7 @@ import { BUNDLE_MAX_BYTES, inspectBundle, jobBundlePath } from './job-bundle.ts'
 import { jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
+import { KEEP_MS } from './workspace.ts'
 import { JobEventReader } from './job-events-read.ts'
 import type { TranscriptFs } from '../claude/transcript-cache.ts'
 import { planCard, jobAuthor } from './job-card.ts'
@@ -177,6 +178,18 @@ export const INBOX_FILES_MAX_BYTES = 25 * 1024 * 1024
 export const INBOX_LIMITS = { messages: 500, chars: 8000 } as const
 export const newJobId = (): string => `j-${randomBytes(5).toString('hex')}`
 
+/** `list` sweeps first unless a sweep ended this recently (ms): how old the time-based part of a listing (lost, timed out) may be. */
+export const LIST_SWEEP_FRESH_MS = 2_000
+/** Job records kept read (a few KB each); past this the memory is emptied and filled again from the files. */
+const RECORD_CACHE_MAX = 20_000
+/** Under `bun test` a kept record is frozen, so code that changes one in place (and so the next reader's copy) fails loudly there. */
+const FREEZE = process.env.NODE_ENV === 'test'
+function sealed<T>(v: T): T {
+  if (!FREEZE || v === null || typeof v !== 'object' || Object.isFrozen(v)) return v
+  for (const x of Object.values(v as object)) sealed(x)
+  return Object.freeze(v)
+}
+
 export function createJobService(o: JobServiceOpts): JobService {
   const dir = jobsDir(o.home)
   const now = o.now ?? Date.now
@@ -283,15 +296,35 @@ export function createJobService(o: JobServiceOpts): JobService {
     }
   }
 
+  /**
+   * Job records as last read, by path, kept while the file is the same one (inode, size, change time): a record is
+   * read again only after it was written, by this service or anything else. The objects are shared: never change one.
+   */
+  const records = new Map<string, { ino: number; size: number; ctimeMs: number; mtimeMs: number; job: Job | null }>()
+  const readRecord = async (path: string): Promise<Job | null | undefined> => {
+    // Looked at BEFORE reading: a write in between leaves a newer file than the one remembered, which is read next time.
+    const st = await stat(path).catch(() => null)
+    if (!st) { records.delete(path); return undefined }
+    const had = records.get(path)
+    if (had && had.ino === st.ino && had.size === st.size && had.ctimeMs === st.ctimeMs && had.mtimeMs === st.mtimeMs) return had.job
+    const text = await readFile(path, 'utf8').catch(() => null)
+    if (text === null) { records.delete(path); return undefined }
+    let job: Job | null = null
+    try { job = sealed(JSON.parse(text) as Job) } catch { /* torn or damaged: read again once it changes */ }
+    if (records.size >= RECORD_CACHE_MAX) records.clear()
+    records.set(path, { ino: st.ino, size: st.size, ctimeMs: st.ctimeMs, mtimeMs: st.mtimeMs, job })
+    return job
+  }
   const read = async (id: string): Promise<Job | null> => {
     if (!JOB_ID_RE.test(id)) return null
     // An archived job is still found by id (status, logs); only the list leaves it out.
-    const text = await readFile(file(id), 'utf8').catch(() => null) ?? await readFile(join(archDir, `${id}.json`), 'utf8').catch(() => null)
-    if (text === null) return null
-    try { return JSON.parse(text) as Job } catch { return null }
+    const here = await readRecord(file(id))
+    if (here !== undefined) return here
+    return (await readRecord(join(archDir, `${id}.json`))) ?? null
   }
   const save = async (job: Job) => {
     await mkdir(dir, { recursive: true, mode: 0o700 })
+    records.delete(file(job.id))
     await writeFileAtomic(file(job.id), `${JSON.stringify(job, null, 2)}\n`, { mode: 0o600 })
     // The package lives as long as the job is open; the record keeps only its hash.
     if (isFinal(job.status)) { await rm(pkgFile(job.id), { force: true }).catch(() => {}); await rm(inboxFile(job.id), { force: true }).catch(() => {}) }
@@ -308,12 +341,10 @@ export function createJobService(o: JobServiceOpts): JobService {
   }
   const all = async (): Promise<Job[]> => {
     const names = await readdir(dir).catch(() => [] as string[])
-    const jobs: Job[] = []
-    for (const n of names) {
-      const m = /^(j-[a-z0-9]+)\.json$/.exec(n)
-      const j = m ? await read(m[1]!) : null
-      if (j) jobs.push(j)
-    }
+    const ids = names.map(n => /^(j-[a-z0-9]+)\.json$/.exec(n)?.[1]).filter((id): id is string => !!id && JOB_ID_RE.test(id))
+    // Looked at together (a few hundred stats, most of them answered from the records above), never one after another.
+    const found = await Promise.all(ids.map(id => readRecord(file(id))))
+    const jobs = found.filter((j): j is Job => !!j)
     return jobs.sort((a, b) => a.createdAt - b.createdAt)
   }
   const keyOk = async (job: Job, key: string | null) => !!key && !!job.jobKeyHash && key.length < 200 && timingSafeEqual(await digest(key), job.jobKeyHash)
@@ -645,7 +676,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       return serial(async () => { const fresh = await read(id); return fresh ? settle(fresh, await enrolledNow()) : null })
     },
     list: async (f = {}) => {
-      await svc.sweepAll()
+      // Time's effects (a lost worker, a timeout) as of at most LIST_SWEEP_FRESH_MS ago; every record is read as it is now.
+      if (now() - lastSweepAt > LIST_SWEEP_FRESH_MS || now() < lastSweepAt) await sharedSweep()
       return (await all()).filter(j => (!f.card || j.card?.id.toLowerCase() === f.card.toLowerCase()) && (!f.worker || j.worker === f.worker) && (!f.agent || withRunRecord(j).agent?.toLowerCase() === f.agent.toLowerCase()))
     },
     events: async (id, after, waitMs = 0) => {
@@ -797,7 +829,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
       if (isFinal(job.status)) {
-        log(`job ${id}: commits REFUSED, the job already ended (${job.status}${job.endedAt ? ` at ${new Date(job.endedAt).toISOString()}` : ''}); they are lost`)
+        log(`job ${id}: commits REFUSED, the job already ended (${job.status}${job.endedAt ? ` at ${new Date(job.endedAt).toISOString()}` : ''}); they did not come here, but the worker keeps the job's checkout (with its commits) for ${KEEP_MS / 86_400_000} days in its jobs/.kept/${id} folder`)
         return { ok: false, error: `the job already ended (${job.status}), so its commits were refused`, status: 403 }
       }
       if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
@@ -927,37 +959,55 @@ export function createJobService(o: JobServiceOpts): JobService {
       const job = await applyAnswer(job0, q.id, text, a.by)
       return { ok: true as const, job, question: q.id }
     }),
-    sweepAll: () => serial(async () => {
-      const enrolled = await enrolledNow()
-      // A kept bundle goes after two weeks (the owner has had time to fetch it).
-      for (const j of await all()) {
-        if (j.bundle && j.endedAt !== undefined && now() - j.endedAt > BUNDLE_KEEP_MS) {
-          await rm(jobBundlePath(o.home, j.id), { force: true }).catch(() => {})
-          const { bundle: _b, ...rest } = j
-          await save({ ...rest, bundleExpired: true })
-        }
-      }
-      // So do the files it brought back, at the same time.
-      for (const j of await all()) {
-        if (j.files && j.endedAt !== undefined && now() - j.endedAt > BUNDLE_KEEP_MS) {
-          await rm(jobOutputsDir(o.home, j.id), { recursive: true, force: true }).catch(() => {})
-          const { files: _f, ...rest } = j
-          await save({ ...rest, filesExpired: true })
-        }
-      }
-      for (const j of await all()) if (!isFinal(j.status) || (j.card && !j.card.closed) || j.notice?.state === 'due') await settle(j, enrolled)
-      // An old ended job, settled, moves to the archive (record and events; nothing is deleted).
-      for (const j of await all()) {
-        if (!isFinal(j.status) || j.endedAt === undefined || now() - j.endedAt <= ARCHIVE_AFTER_MS) continue
-        if ((j.card && !j.card.closed) || j.notice?.state === 'due' || j.bundle || j.files) continue
-        await mkdir(archDir, { recursive: true, mode: 0o700 })
-        await rename(evFile(j.id), join(archDir, `${j.id}.events.jsonl`)).catch(() => {})
-        const moved = await rename(file(j.id), join(archDir, `${j.id}.json`)).then(() => true, e => { log(`job ${j.id}: could not archive: ${e instanceof Error ? e.message : String(e)}`); return false })
-        if (moved) log(`job ${j.id}: archived (ended more than 30 days ago)`)
-      }
-      await releaseHeld(await all())
-    }),
+    sweepAll: () => sharedSweep(),
     flushNotices: async () => { kick(); await flushing },
+  }
+  /** One sweep waiting its turn in the chain at a time: whoever asks before it starts shares it (it reads everything as it is when it runs). */
+  let queuedSweep: Promise<void> | null = null
+  let lastSweepAt = Number.NEGATIVE_INFINITY
+  function sharedSweep(): Promise<void> {
+    if (queuedSweep) return queuedSweep
+    const run = serial(async () => {
+      queuedSweep = null
+      await sweepOnce()
+      lastSweepAt = now()
+    })
+    queuedSweep = run
+    // A sweep that fails must not leave the next caller waiting on it.
+    run.catch(() => { if (queuedSweep === run) queuedSweep = null })
+    return run
+  }
+  /** Time's effects on every open job, late card notes, expired bundles, the archive. Inside serial. */
+  async function sweepOnce(): Promise<void> {
+    const enrolled = await enrolledNow()
+    // A kept bundle goes after two weeks (the owner has had time to fetch it).
+    for (const j of await all()) {
+      if (j.bundle && j.endedAt !== undefined && now() - j.endedAt > BUNDLE_KEEP_MS) {
+        await rm(jobBundlePath(o.home, j.id), { force: true }).catch(() => {})
+        const { bundle: _b, ...rest } = j
+        await save({ ...rest, bundleExpired: true })
+      }
+    }
+    // So do the files it brought back, at the same time.
+    for (const j of await all()) {
+      if (j.files && j.endedAt !== undefined && now() - j.endedAt > BUNDLE_KEEP_MS) {
+        await rm(jobOutputsDir(o.home, j.id), { recursive: true, force: true }).catch(() => {})
+        const { files: _f, ...rest } = j
+        await save({ ...rest, filesExpired: true })
+      }
+    }
+    for (const j of await all()) if (!isFinal(j.status) || (j.card && !j.card.closed) || j.notice?.state === 'due') await settle(j, enrolled)
+    // An old ended job, settled, moves to the archive (record and events; nothing is deleted).
+    for (const j of await all()) {
+      if (!isFinal(j.status) || j.endedAt === undefined || now() - j.endedAt <= ARCHIVE_AFTER_MS) continue
+      if ((j.card && !j.card.closed) || j.notice?.state === 'due' || j.bundle || j.files) continue
+      await mkdir(archDir, { recursive: true, mode: 0o700 })
+      await rename(evFile(j.id), join(archDir, `${j.id}.events.jsonl`)).catch(() => {})
+      records.delete(file(j.id))
+      const moved = await rename(file(j.id), join(archDir, `${j.id}.json`)).then(() => true, e => { log(`job ${j.id}: could not archive: ${e instanceof Error ? e.message : String(e)}`); return false })
+      if (moved) log(`job ${j.id}: archived (ended more than 30 days ago)`)
+    }
+    await releaseHeld(await all())
   }
   return svc
 }
