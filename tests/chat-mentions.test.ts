@@ -144,7 +144,7 @@ describe('@mention rendering', () => {
 })
 
 describe('@username display in lists, header, and Settings', () => {
-  afterEach(() => registerNames([{ bot: 'helperbot', displayName: null, username: null }]))
+  afterEach(() => registerNames([{ bot: 'helperbot', displayName: null, username: null }, { bot: 'otherbot', displayName: null, username: null }]))
 
   test('Home BotRow shows the display name, and @username on hover only when it differs from the displayed name', async () => {
     const { BotRow } = (await ui('views/HomeView.tsx')) as { BotRow: ComponentType<{ b: Record<string, unknown>; now: Date }> }

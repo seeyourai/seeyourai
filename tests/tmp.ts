@@ -5,6 +5,7 @@
 import { mkdtempSync as nodeMkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { mkdtemp as nodeMkdtemp } from 'node:fs/promises'
+import { registerOwnDir, stopOwnServerSync } from './own-tmux.ts'
 
 /** Each folder made here, and the test file that made it (Bun.main is the running test file). */
 const made = new Map<string, string>()
@@ -22,6 +23,7 @@ export function underTmpdir(prefix: string): string {
 export function mkdtempSync(prefix: string): string {
   const d = nodeMkdtempSync(underTmpdir(prefix))
   made.set(d, Bun.main)
+  registerOwnDir(d)
   return d
 }
 
@@ -29,6 +31,7 @@ export function mkdtempSync(prefix: string): string {
 export async function mkdtemp(prefix: string): Promise<string> {
   const d = await nodeMkdtemp(underTmpdir(prefix))
   made.set(d, Bun.main)
+  registerOwnDir(d)
   return d
 }
 
@@ -50,6 +53,7 @@ const SIDE_FILES = ['.enforced', '.profile']
 function removeWhere(remove: (file: string) => boolean): void {
   for (const [d, file] of made) {
     if (!remove(file)) continue
+    try { stopOwnServerSync(d) } catch {} // a tmux server a test left on this folder's socket
     try { rmSync(d, { recursive: true, force: true }) } catch {}
     // Code that keeps a marker beside a folder (the auth store's <dir>.enforced and <dir>.profile)
     // leaves it next to the test's folder, not in it: remove those too.
