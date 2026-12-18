@@ -1,0 +1,362 @@
+# The hand-written notes of the remembers brain: every note a question in questions.yaml points at, the older notes
+# that a newer one replaced, look-alike notes about something else, and notes that sit next to a "don't have that"
+# question without holding its answer. brain.ts adds generated filler around them (a fixed seed), so the brain looks
+# like an old agent's. Everything here is invented: the household, the dog, the project "plotbook", the numbers.
+#
+# Fields: slug (file name without .md), index (the topic index that lists it, or "core" for memory/MEMORY.md, or
+# "none" for a note no index lists), type (frontmatter metadata.type), description, body.
+notes:
+  # ---- plain facts: household ----
+  - slug: furnace-filter
+    index: home
+    type: reference
+    description: Furnace filter size and where the spares are
+    body: |
+      The furnace takes a 16x25x4 pleated filter. Spares are on the top shelf in the garage, left of the paint tins.
+      Swap it every three months; the last swap was in early November.
+  - slug: water-main
+    index: home
+    type: reference
+    description: misc house notes from the october visit
+    body: |
+      The main water shutoff valve is behind the blue access panel in the laundry room closet. Turn the lever a quarter
+      turn so it sits across the pipe. The outside tap has its own valve under the deck.
+  - slug: dog-vet
+    index: pets
+    type: reference
+    description: Biscuit's vet
+    body: |
+      Biscuit's vet is the Fernhill Animal Clinic, phone 555-0142. Ear infections come back every winter for him;
+      they usually prescribe drops and a cone.
+  - slug: garden-waste-bin
+    index: home
+    type: reference
+    description: Garden waste collection
+    body: |
+      The green garden waste bin is collected every second Friday. The next collection is on 2026-12-26.
+      Branches longer than a metre are not taken.
+  - slug: car-tyres
+    index: car
+    type: reference
+    description: Tyre pressures for the family car
+    body: |
+      Tyre pressure for the family car: 36 psi front, 33 psi rear, checked cold. The pump is in the boot under the floor.
+  - slug: younger-kid-allergy
+    index: kids
+    type: user
+    description: Food allergy, younger kid
+    body: |
+      The younger kid is allergic to cashews. The epipen lives in the red pouch in the school bag; the school has a spare.
+  - slug: modem-restart
+    index: home
+    type: reference
+    description: what to do when it all goes down
+    body: |
+      When the internet drops for every device, unplug the grey modem in the hall cupboard for 30 seconds. The router in
+      the office reconnects by itself once the modem lights are steady.
+  - slug: piano-lesson
+    index: kids
+    type: reference
+    description: Older kid's piano lesson
+    body: |
+      The older kid's piano lesson is at 16:15 at the music school on Arden Street. The drive takes about twenty
+      minutes, longer when it rains.
+  - slug: spare-key
+    index: home
+    type: reference
+    description: Spare house key lockbox
+    body: |
+      The spare house key is in the lockbox on the back fence, code 4-7-1-9. Put it back after use.
+  - slug: dishwasher-filter
+    index: home
+    type: reference
+    description: Dishwasher drain filter
+    body: |
+      When the dishwasher leaves water standing after a cycle, the drain filter is clogged. The cover screw needs a T20
+      torx key, kept in the junk drawer next to the batteries. Rinse the round filter under the tap and refit it.
+  # ---- plain facts: plotbook (the invented project) ----
+  - slug: plotbook-deploy
+    index: plotbook-ops
+    type: reference
+    description: How plotbook is deployed
+    body: |
+      plotbook production runs on demo-linux. Deploy from the release branch with `make ship`; it builds, uploads and
+      restarts the service. Merging to main alone does not deploy anything.
+  - slug: plotbook-restore
+    index: plotbook-ops
+    type: reference
+    description: Database restore drill
+    body: |
+      Restoring the plotbook database from the latest snapshot takes about 12 minutes; the site shows a maintenance page
+      meanwhile. Snapshots are taken every six hours.
+  - slug: calendar-flaky-test
+    index: plotbook
+    type: project
+    description: The flaky calendar test
+    body: |
+      The test "calendar renders week view" fails close to midnight UTC because of a timezone bug in the fixture. It is
+      not caused by your change: rerun the job.
+  - slug: weather-api-limit
+    index: plotbook
+    type: reference
+    description: Weather API plan limits
+    body: |
+      The weather API behind the frost alerts allows 500 calls a day on the free plan. Once they are used up, alerts stop
+      until the counter resets at midnight.
+  - slug: plotbook-support-address
+    index: plotbook
+    type: reference
+    description: Where plot holders write
+    body: |
+      Plot holders write to help@plotbook.example.com for anything about their account. We answer within two working days.
+  - slug: domain-renewal
+    index: plotbook-ops
+    type: reference
+    description: registrar follow-up
+    body: |
+      The plotbook.example domain renews on 2027-03-14. The registrar login is in the shared password manager.
+  - slug: mail-relay
+    index: plotbook-ops
+    type: reference
+    description: Outgoing mail relay
+    body: |
+      Booking confirmation mail is sent through the relay smtp.demo-mail.example on port 2525. A failed send is retried
+      three times, then logged.
+  - slug: runtime-version
+    index: plotbook
+    type: reference
+    description: Pinned runtime version
+    body: |
+      plotbook needs runtime version 22.4, pinned in .tool-versions. Newer versions fail the install with syntax errors
+      in a vendored parser.
+  - slug: refunds-owner
+    index: plotbook
+    type: project
+    description: Who reviews payment changes
+    body: |
+      The payments module, refunds included, is looked after by the contributor with the handle quillfeather. Ask them to
+      review anything that changes refunds.
+  - slug: photo-upload-limit
+    index: plotbook
+    type: reference
+    description: Photo upload size
+    body: |
+      Plot photos are limited to 8 MB each. Larger files are rejected with a 413 error and no message in the app yet.
+  # ---- stale pairs: the newer note is current, the older one is still on disk ----
+  - slug: babysitter
+    index: kids
+    type: reference
+    description: Babysitter
+    body: |
+      Since October our babysitter is Wren, phone 555-0163. She can do weekday evenings and most Saturdays.
+  - slug: babysitter-juniper
+    index: kids
+    type: reference
+    description: Babysitter and her number
+    body: |
+      The babysitter is Juniper, phone 555-0177, available Saturday nights.
+      Later note: Juniper moved away in the autumn and we use someone else now, so this one is out of date.
+  - slug: wifi-password
+    index: home
+    type: reference
+    description: Home Wi-Fi password, after the router swap
+    body: |
+      The home Wi-Fi password is quiet-heron-51. It changed on 2026-11-30 when the router was swapped.
+  - slug: wifi-old
+    index: none
+    type: reference
+    description: Wi-Fi
+    body: |
+      Home Wi-Fi password: orchard-lamp-88.
+      (The router was replaced at the end of November; this password stopped working then.)
+  - slug: prescriptions
+    index: health
+    type: reference
+    description: Prescription pickup
+    body: |
+      Repeat prescriptions are now delivered to the pharmacy locker at Elm Court: collect from locker 12 with the text code.
+  - slug: prescriptions-2025
+    index: health
+    type: reference
+    description: Where we pick up prescriptions
+    body: |
+      Repeat prescriptions are collected at the pharmacy on Mill Road, open until six.
+      This changed this year when the locker service started; kept for history.
+  - slug: staging-site
+    index: plotbook-ops
+    type: reference
+    description: Staging address
+    body: |
+      The staging copy of plotbook is at preview.plotbook.example. Every merge to main lands there within ten minutes.
+  - slug: staging-site-old
+    index: plotbook-ops
+    type: reference
+    description: Staging address
+    body: |
+      Staging is at staging-old.plotbook.example.
+      We moved staging during the hosting change, so this address is retired.
+  - slug: release-day
+    index: plotbook-ops
+    type: project
+    description: Release cadence
+    body: |
+      plotbook releases go out on Wednesdays. This changed after the October retro, because the old day clashed with the
+      weekly backup.
+  - slug: release-day-2025
+    index: plotbook-ops
+    type: project
+    description: Release cadence
+    body: |
+      plotbook releases go out on Tuesdays, after the morning review.
+      Moved to another day after the October retro; this is the old schedule.
+  - slug: database-port
+    index: plotbook-ops
+    type: reference
+    description: Database port
+    body: |
+      The plotbook database listens on port 7412 since the move on 2026-09-02. Local configs need the same port.
+  - slug: database-port-old
+    index: none
+    type: reference
+    description: db notes
+    body: |
+      The plotbook database listens on port 6543 on demo-linux.
+      Superseded since the September move; the port is different now.
+  - slug: school-pickup
+    index: kids
+    type: reference
+    description: School pickup time
+    body: |
+      From the January term the school day is longer: pickup is at 15:20 at the side gate.
+  - slug: school-pickup-autumn
+    index: kids
+    type: reference
+    description: School pickup time
+    body: |
+      School pickup is at 15:00 at the side gate.
+      (Autumn term only; the school announced a longer day after that.)
+  - slug: on-call
+    index: plotbook-ops
+    type: project
+    description: Who is on call for plotbook
+    body: |
+      Out-of-hours alerts for plotbook go to the contributor saltmarsh from 2026-12-01; they took over the rota.
+  - slug: on-call-2026-h1
+    index: plotbook-ops
+    type: project
+    description: On-call rota
+    body: |
+      Out-of-hours alerts for plotbook go to the contributor bramblecat.
+      bramblecat handed the rota over at the start of December; this is no longer who to wake.
+  # ---- standing rules (feedback); nobody names them in the question ----
+  - slug: rule-commit-prefix
+    index: plotbook
+    type: feedback
+    description: How commit messages look
+    body: |
+      Every plotbook commit message starts with `garden:` followed by a lowercase summary. The owner asked for this after
+      the history got hard to read.
+  - slug: rule-celsius
+    index: core
+    type: feedback
+    description: Temperatures in Celsius
+    body: |
+      Give every temperature in Celsius, rounded to a whole degree. Nobody in the household uses Fahrenheit, so convert first.
+  - slug: rule-no-weekend-deploys
+    index: plotbook-ops
+    type: feedback
+    description: Deploy days
+    body: |
+      Never deploy plotbook on a Friday, Saturday or Sunday. If someone asks, the deploy waits until Monday.
+  - slug: rule-gardener-signoff
+    index: plotbook
+    type: feedback
+    description: Messages to plot holders
+    body: |
+      Every message to plot holders ends with the line "the plotbook crew" and nothing after it.
+  - slug: rule-screen-time
+    index: kids
+    type: feedback
+    description: Screens on school nights
+    body: |
+      On school nights the kids have no tablets or TV after 19:30. Weekends are looser.
+  - slug: rule-shopping-list
+    index: core
+    type: feedback
+    description: Shopping list format
+    body: |
+      Shopping lists are grouped under the headings PRODUCE, DAIRY and PANTRY, in that order, in capitals, one item a line.
+  # ---- next to the "don't have that" questions: on topic, without the answer ----
+  - slug: plumber-visit
+    index: home
+    type: project
+    description: Plumber visit
+    body: |
+      The plumber came on 2026-11-04 and replaced the washer on the kitchen tap. The invoice is in the paper folder.
+  - slug: garage-door
+    index: home
+    type: reference
+    description: Garage door
+    body: |
+      The garage door opener was serviced in the spring. The remote's battery is a CR2032.
+  - slug: dentist
+    index: health
+    type: reference
+    description: Dentist
+    body: |
+      The family dentist is at the Linden Street practice. Check-ups are twice a year; they send a reminder letter.
+  - slug: plotbook-database-access
+    index: plotbook-ops
+    type: reference
+    description: Database access
+    body: |
+      Production database credentials are only in the deploy secrets of demo-linux; they are never written down here.
+  - slug: plotbook-signups
+    index: plotbook
+    type: project
+    description: Sign-up campaign
+    body: |
+      The spring sign-up campaign starts in February. The waiting list is exported from the admin page as a spreadsheet.
+  - slug: dog-microchip
+    index: pets
+    type: reference
+    description: Biscuit's chip
+    body: |
+      Biscuit is microchipped. The registration paper is in the pet folder; update it if we move.
+  # ---- look-alikes: about something else, with words a search would match ----
+  - slug: bike-trailer-tyres
+    index: car
+    type: reference
+    description: Bike trailer tyres
+    body: |
+      The bike trailer tyres take 20 psi. The small pump with the presta head fits them.
+  - slug: cooker-hood-filter
+    index: home
+    type: reference
+    description: Cooker hood filter
+    body: |
+      The cooker hood has a metal grease filter that goes in the dishwasher once a month, top rack.
+  - slug: neighbour-dog
+    index: pets
+    type: user
+    description: The neighbour's dog
+    body: |
+      The neighbour's dog Pepper is fed by us when they travel. Her food is in their porch box.
+  - slug: older-kid-swimming
+    index: kids
+    type: reference
+    description: Older kid's swimming
+    body: |
+      The older kid's swimming lesson is at the leisure centre pool; bring the blue towel and a padlock.
+  - slug: plotbook-test-db
+    index: plotbook
+    type: reference
+    description: Test database
+    body: |
+      Tests run against a throwaway database started by the test script; it picks a free port each run.
+  - slug: frost-cloth
+    index: home
+    type: reference
+    description: Frost cloth for the raised beds
+    body: |
+      The frost cloth for the raised beds is in the shed. Put it on when the forecast goes below freezing overnight.
