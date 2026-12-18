@@ -231,6 +231,9 @@ export const frameIntervalFor = (videoViewers: number): number =>
 /** No new frame for this long and the page is still: one lossless PNG replaces the JPEG. */
 export const DEFAULT_STILL_AFTER_MS = 400
 
+/** A frame while a PNG is being taken, or this soon after it came back, may be Chrome's echo of it. */
+const STILL_ECHO_MS = 150
+
 /** How long one CDP command may sit unanswered before that call is given up. */
 export const CDP_CALL_TIMEOUT_MS = 10_000
 
@@ -301,6 +304,12 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
   /** Counts screencast frames, so a PNG that was slow to arrive can tell a newer frame passed it. */
   let frameCount = 0
   let lastFrameAt = 0
+  /** The last screencast picture (base64) for this page and size. An identical one is not a change. */
+  let lastFrameData: string | null = null
+  /** PNGs being taken now, when the last one came back, and the wait before the next one. */
+  let capturing = 0
+  let captureDoneAt = -Infinity
+  let stillDelay = stillAfter
 
   let activeTargetId: string | null = null
   let activeSessionId: string | null = null
@@ -432,6 +441,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
     if (closed) return
     activeTargetId = target.targetId
     activeSessionId = res.sessionId
+    lastFrameData = null
     emitMeta(target.url ?? '', target.title ?? '')
     await call('Page.enable', {}, activeSessionId).catch(() => {})
     const evaluated = await call<{ result?: { value?: unknown } }>(
@@ -464,11 +474,15 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
     stillTimer = schedule(() => {
       stillTimer = null
       if (closed || activeSessionId !== sid || frameCount !== at) return
-      void call<{ data?: string }>('Page.captureScreenshot', { format: 'png' }, sid).then(res => {
+      capturing++
+      void call<{ data?: string }>('Page.captureScreenshot', { format: 'png' }, sid).finally(() => {
+        capturing--
+        captureDoneAt = now()
+      }).then(res => {
         if (closed || activeSessionId !== sid || frameCount !== at || typeof res?.data !== 'string') return
         opts.onFrame(Uint8Array.from(Buffer.from(res.data, 'base64')), { lossless: true })
       }).catch(() => {})
-    }, stillAfter)
+    }, stillDelay)
   }
 
   const cleanup = () => {
@@ -546,9 +560,17 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
       const frameSessionId = params.sessionId as number | undefined
       if (typeof data === 'string') {
         const bytes = Uint8Array.from(Buffer.from(data, 'base64'))
-        frameCount++
-        opts.onFrame(bytes, { lossless: false })
-        armStill()
+        // Taking the PNG makes Chrome send the same picture again. That is not a change: it must
+        // not drop the PNG or start the wait over, or a still page is captured forever.
+        const unchanged = data === lastFrameData
+        if (!unchanged) {
+          lastFrameData = data
+          // A different frame around a PNG may still be its echo: wait longer each time, up to a cap.
+          stillDelay = capturing > 0 || now() - captureDoneAt < STILL_ECHO_MS ? Math.min(stillDelay * 2, stillAfter * 8) : stillAfter
+          frameCount++
+          opts.onFrame(bytes, { lossless: false })
+          armStill()
+        }
         const size = jpegSize(bytes)
         if (size) {
           const info = viewportFromScreencast({
@@ -689,6 +711,7 @@ export async function startScreencastSession(opts: ScreencastOpts): Promise<Scre
       const sid = activeSessionId
       if (!closed && sid) {
         await applyViewport(sid)
+        lastFrameData = null
         await call(
           'Page.startScreencast',
           { format: 'jpeg', quality, maxWidth, maxHeight, everyNthFrame: 1 },
