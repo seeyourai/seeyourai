@@ -23,6 +23,9 @@ import { Button } from './ui/button.tsx'
 import { useChatThread } from '../useChatThread.ts'
 import { useJumpTo } from '../useJumpTo.ts'
 
+/** The agent's chat reads the bot list's busy word for its turn blocks. */
+const TURNS_FROM_LIST = {}
+
 /** Clear back-to-chat control shown at the top of Board, Activity, Schedules, Memory, About and Settings. */
 export function BotBackToChat({ bot, tab, openedView }: { bot: string; tab: BotTab; openedView?: CanvasView }) {
   if (openedView) {
@@ -150,6 +153,8 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
         emptyText={`Nothing in ${bot}'s chat yet. Say hello.`}
         others={channels.others}
         filter={channels.filter}
+        // One block per turn: each answer carries its state and what it made (chat-turns.ts).
+        turns={TURNS_FROM_LIST}
         showSchedules={channels.showSchedules}
         youLabel="you"
         // A tool permission prompt waiting for an answer: from its own API only, never from a message.

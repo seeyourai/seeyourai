@@ -29,8 +29,8 @@ const CUT = '\n\n[cut here by See Your AI; the rest is in the agent’s session]
 
 export const UNMATCHED = "[See Your AI] I couldn't match an answer to this. Please send it again."
 export const UNSURE = "[See Your AI] I can't tell whether this reached the agent. If no answer comes, please send it again."
-const NO_ANSWER = '[See Your AI] No answer came back for this. Please send it again.'
-const FAILED = '[See Your AI] The model failed on this. Please send it again.'
+export const NO_ANSWER = '[See Your AI] No answer came back for this. Please send it again.'
+export const FAILED = '[See Your AI] The model failed on this. Please send it again.'
 
 type Rec = Record<string, any>
 

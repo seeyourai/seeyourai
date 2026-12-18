@@ -1,4 +1,4 @@
-// What the chat says while the bot works (stages/chat-status.ts): the working row after you send a
+// What the chat says while the bot works (stages/chat-status.ts): the working block after you send a
 // message, and a message that did not go, with Retry. Phone views. The bot's busy word is the one
 // the bot list carries (GET /api/bots `working`), answered here as "working". While it works and the
 // box is empty, Stop (a square) takes the place of the mic and Send; pressing it says "Interrupted".
@@ -14,14 +14,16 @@ const send = async (page: import('playwright-core').Page) => {
   await page.locator('textarea.chat-input').fill(MESSAGE)
   await page.locator('button.chat-send').click()
 }
+/** The working sign: the turn's block (chat-turns.ts), or the quiet row where the chat has no block. */
+const workingShown = `(!!document.querySelector('[data-testid="chat-working"]') || !!document.querySelector('[data-testid="chat-turn"][data-state="working"]'))`
 const bots = { bots: [{ bot: 'helperbot', running: true, channels: ['web'], channelStates: [{ name: 'web', health: 'connected' }], working: true }] }
 
 export const scenes: Scene[] = [
-  shot('chat-working-phone', 'Your message went and the agent is on it: a quiet row with its picture and three dots (phone)', 'chat-status', {
+  shot('chat-working-phone', 'Your message went and the agent is on it: the turn\'s block says "Working…" with what it is doing (phone)', 'chat-status', {
     ...base, size, ready: drawn,
     answer: { '**/api/bots': bots, '**/threads/voice/send': { ok: true, id: 'm0005', thread: 'voice' } },
     act: send,
-    then: `!!document.querySelector('[data-testid="chat-working"]') && document.body.innerText.includes('oat milk')`,
+    then: `${workingShown} && document.body.innerText.includes('oat milk')`,
   }),
   shot('chat-not-sent-phone', 'A message that did not go: it stays in the chat as "Not sent", with Retry and Delete (phone)', 'chat-status', {
     ...base, size, ready: drawn,
@@ -60,13 +62,13 @@ export const scenes: Scene[] = [
     ...base, size, ready: drawn,
     answer: { '**/api/bots': bots, '**/threads/voice/send': { ok: true, id: 'm0005', thread: 'voice' } },
     act: send,
-    then: `!!document.querySelector('[data-testid="chat-stop"]') && !!document.querySelector('[data-testid="chat-working"]')`,
+    then: `!!document.querySelector('[data-testid="chat-stop"]') && ${workingShown}`,
   }),
   shot('chat-stop-desktop', 'While the agent works and the box is empty, Stop (a square) takes the place of the mic and Send (desktop)', 'chat-status', {
     ...base, size: [1280, 800], ready: drawn,
     answer: { '**/api/bots': bots, '**/threads/voice/send': { ok: true, id: 'm0005', thread: 'voice' } },
     act: send,
-    then: `!!document.querySelector('[data-testid="chat-stop"]') && !!document.querySelector('[data-testid="chat-working"]')`,
+    then: `!!document.querySelector('[data-testid="chat-stop"]') && ${workingShown}`,
   }),
   shot('chat-interrupted-phone', 'Stop pressed: the agent stopped its turn now, and a quiet "Interrupted" shows above the box (phone)', 'chat-status', {
     ...base, size, ready: drawn,
