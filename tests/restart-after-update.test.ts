@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { mkdtempSync } from './tmp.ts'
 import { join } from 'node:path'
 import {
-  askToRestart, decideRestart, launchCannotMarkReady, launchHasNoShell, markReady, readPending, restartAfterUpdateOn, restartPendingStep,
+  askToRestart, decideRestart, launchCanNeitherRunNorWrite, launchCannotMarkReady, launchHasNoShell, markReady, readPending, restartAfterUpdateOn, restartPendingStep,
   RESTART_GIVE_UP_MS, RESTART_GRACE_MS, RESTART_PENDING_FILE, RESTART_QUIET_MS,
 } from '../src/lib/bot/restart-after-update.ts'
 import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
@@ -208,5 +208,82 @@ describe('tick wiring', () => {
     expect(launchHasNoShell('FOO=1 claude --tools Read,Bash')).toBe(false)
     expect(launchHasNoShell('FOO=1 other-tool --tools Read')).toBe(false)
     expect(launchCannotMarkReady('FOO=1 claude --channels server:mail')).toBe(false)
+  })
+
+  test.each([
+    ['claude --tools Read', true],
+    ['claude --tools=Read,Glob,Grep', true],
+    ["claude --tools 'Read,Glob'", true],
+    ["claude --tools ''", true],
+    ['FOO=1 BAR=x claude --tools Read', true],
+    ['claude --tools Read,Write --tools Read', true], // the last --tools wins
+    ['claude --tools Read --tools Read,Write', false],
+    ['claude --tools Read,Write', false],
+    ['claude --tools Read,Edit', false],
+    ['claude --tools Read,MultiEdit', false],
+    ['claude --tools Read,NotebookEdit', false],
+    ['claude --tools Read,Bash', false],
+    ['claude --tools Read Write', false], // a list with spaces is not read as one word
+    ['claude --tools "Read, Write" --model x', false],
+    ['claude --tools=Read Write', false],
+    ['claude --tools Read --model x', true],
+    ['claude --tools default', false],
+    ['claude --disallowedTools Bash', false], // Write is still there
+    ['claude --disallowedTools Bash,Write,Edit,MultiEdit,NotebookEdit', true],
+    ['claude --restricted --settings /x/s.json', false], // tools not named: not certain
+    ['other-tool --tools Read', false],
+    ['', false],
+  ])('launchCanNeitherRunNorWrite(%s) = %p', (cmd, want) => {
+    expect(launchCanNeitherRunNorWrite(cmd)).toBe(want)
+  })
+
+  test('no mail for an agent that can do nothing with it, but the restart is still recorded and happens when quiet', async () => {
+    const { tickOne } = await import('../src/commands/tick.ts')
+    const home = mkdtempSync(join(tmpdir(), 'rau-nomail-'))
+    const stateDir = join(home, 'state')
+    const sent: string[] = []
+    const cmd = 'FOO=1 claude --tools Read'
+    const asked = await askToRestart(stateDir, 'v9', 0, async m => { sent.push(m); return true }, { noShell: launchCannotMarkReady(cmd), noMail: launchCanNeitherRunNorWrite(cmd) })
+    expect(asked).toBe(false)
+    expect(sent).toEqual([])
+    expect(await readPending(stateDir)).toEqual({ version: 'v9', askedAt: 0, noShell: true })
+    const restarted: number[] = []
+    const ctx = { botName: 'helperbot', botDir: home, botMailDir: join(home, 'mail'), stateDir, schedulesDir: join(home, 'none'), seeyouraiHome: home, tmuxSession: 'never-used', raw: {}, botCmd: '' } as never
+    const at = RESTART_QUIET_MS + 60_000
+    await tickOne(ctx, { autosync: async () => {}, log: async () => {} }, new Date(at), { now: () => at, pane: async () => IDLE, restart: async () => { restarted.push(at) } })
+    expect(restarted).toEqual([at])
+  })
+
+  test('an agent with no shell but with Write still gets the no-command mail', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'rau-write-'))
+    const sent: string[] = []
+    const cmd = 'claude --tools Read,Write'
+    const asked = await askToRestart(d, 'v9', 0, async m => { sent.push(m); return true }, { noShell: launchCannotMarkReady(cmd), noMail: launchCanNeitherRunNorWrite(cmd) })
+    expect(asked).toBe(true)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain('nothing to run')
+    expect((await readPending(d))?.noShell).toBe(true)
+  })
+
+  test('the whole ask: a Read-only agent is recorded and named as not mailed; one with a shell is mailed', async () => {
+    const { askRunningAgents } = await import('../src/commands/restart-after-update.ts')
+    const { readInbox } = await import('../src/commands/mail.ts')
+    const home = mkdtempSync(join(tmpdir(), 'rau-ask-'))
+    const botsDir = join(home, 'bots')
+    mkdirSync(botsDir, { recursive: true })
+    const cmds = {
+      helperbot: String.raw`'EXTRA_BODY={\"thinking\":{\"type\":\"disabled\"}} SEARCH=false claude --tools Read --mcp-config .mcp.json --channels server:mail'`,
+      otherbot: `'claude --channels server:mail'`,
+    }
+    for (const [name, cmd] of Object.entries(cmds)) {
+      mkdirSync(join(home, name), { recursive: true })
+      writeFileSync(join(botsDir, `${name}.env`), `BOT_DIR=${join(home, name)}\nBOT_CMD=${cmd}\n`)
+    }
+    const lines = (await askRunningAgents(home, botsDir, ['helperbot', 'otherbot'], 'v9', 0)).join('\n')
+    expect(lines).toContain('Not mailed (it can neither run a command nor write a note; restarted when quiet): helperbot.')
+    expect(lines).toContain('Asked to prepare for a restart (each is restarted when idle): otherbot.')
+    expect(await readInbox(home, 'helperbot')).toEqual([])
+    expect(await readInbox(home, 'otherbot')).toHaveLength(1)
+    expect((await readPending(join(home, 'helperbot', '.watchdog')))?.noShell).toBe(true)
   })
 })

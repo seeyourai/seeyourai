@@ -320,7 +320,9 @@ agent is never restarted; after 6 hours the ask is dropped and logged. An agent 
 command certainly gives it no shell tool (`--tools` without Bash, or Bash in `--disallowedTools`)
 cannot run that command, so it is not asked to: the tick restarts it when nothing is running, no mail
 waits for it and nobody has written to it for 10 minutes, so not in the middle of a chat. After 2
-hours, idle is enough. A launch command that cannot be read this way keeps the ask. Set
+hours, idle is enough. If it also has no file-writing tool (`--tools Read`, say) it can do nothing
+with the notice, so it is not mailed at all and is just restarted when quiet. A launch command that
+cannot be read this way keeps the ask. Set
 `RESTART_AGENTS_AFTER_UPDATE=off` in `~/.seeyourai/config` to turn this off. Workers are not
 covered yet. The update prints which agents it asked, and names any it could not ask, with the
 reason. The ask is made by the version you update FROM: updating from a release older than

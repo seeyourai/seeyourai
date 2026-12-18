@@ -56,6 +56,42 @@ function claudeWords(botCmd: string): string[] {
   return t.slice(i)
 }
 
+/** Every value given for a flag (`--flag X`, the alternate spelling, or `--flag=X`), in order. */
+function flagValues(t: string[], flag: string, alt = flag): string[] {
+  const out: string[] = []
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === flag || t[i] === alt) out.push(t[i + 1] ?? '')
+    else if (t[i]!.startsWith(`${flag}=`)) out.push(t[i]!.slice(flag.length + 1))
+  }
+  return out
+}
+
+const FILE_WRITERS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit']
+
+/**
+ * True only when the launch command certainly leaves the agent no shell AND no file-writing tool (Write, Edit,
+ * MultiEdit, NotebookEdit), for example `--tools Read`: it can neither run the ready command nor write a note,
+ * so the update notice is useless to it. Decided on the built-in tools only: an MCP tool that could write is
+ * unknowable from here. Anything not certain, including a command we cannot read, is false.
+ */
+export function launchCanNeitherRunNorWrite(botCmd: string, declared: Readonly<Record<string, string | undefined>> = {}): boolean {
+  if (!launchHasNoShell(botCmd, declared)) return false
+  const t = claudeWords(botCmd)
+  const last = flagValues(t, '--tools').at(-1)
+  const names = (v: string) => v.split(',').map(x => x.trim())
+  if (last !== undefined && last !== 'default' && !last.startsWith('-')) {
+    // A list with spaces (`--tools Read Write`, `--tools "Read, Write"`) was split into words: the rest of it is not in
+    // `last`, so only one plain word followed by another flag (or the end) is certain.
+    const at = t.findLastIndex(x => x === '--tools' || x.startsWith('--tools='))
+    const after = t[at + (t[at] === '--tools' ? 2 : 1)]
+    if (!/^[A-Za-z,]*$/.test(last) || (after !== undefined && !after.startsWith('-'))) return false
+    return !names(last).some(n => FILE_WRITERS.includes(n))
+  }
+  // No --tools list: every writer must be disallowed by name.
+  const off = flagValues(t, '--disallowedTools', '--disallowed-tools').flatMap(names)
+  return FILE_WRITERS.every(w => off.includes(w))
+}
+
 /**
  * True only when the launch command certainly leaves the agent no shell: `--tools` names a list without Bash
  * (or an empty one), or `--disallowedTools` names Bash outright, or the agent is locked down (`--restricted`,
@@ -66,14 +102,7 @@ export function launchHasNoShell(botCmd: string, declared: Readonly<Record<strin
   const lockedDown = isRestrictedBot(declared, botCmd)
   const t = claudeWords(botCmd)
   if (!lockedDown && t[0] !== 'claude' && !/\/claude$/.test(t[0] ?? '')) return false
-  const values = (flag: string, alt = flag): string[] => {
-    const out: string[] = []
-    for (let i = 0; i < t.length; i++) {
-      if (t[i] === flag || t[i] === alt) out.push(t[i + 1] ?? '')
-      else if (t[i]!.startsWith(`${flag}=`)) out.push(t[i]!.slice(flag.length + 1))
-    }
-    return out
-  }
+  const values = (flag: string, alt = flag) => flagValues(t, flag, alt)
   const tools = values('--tools')
   const last = tools.at(-1)
   if (last !== undefined && last !== 'default' && !last.startsWith('-') && !shellListed(last)) return true
@@ -121,8 +150,8 @@ async function writePending(stateDir: string, p: RestartPending): Promise<void> 
   await writeFile(pathOf(stateDir), JSON.stringify(p) + '\n')
 }
 
-/** Record the ask and mail the agent. Returns true when the agent was asked. */
-export async function askToRestart(stateDir: string, version: string, now: number, send: (text: string) => Promise<boolean>, opts: { noShell?: boolean } = {}): Promise<boolean> {
+/** Record the ask and mail the agent (unless `noMail`). Returns true when the agent was asked. */
+export async function askToRestart(stateDir: string, version: string, now: number, send: (text: string) => Promise<boolean>, opts: { noShell?: boolean, noMail?: boolean } = {}): Promise<boolean> {
   // An ask already pending keeps its earlier clock (releases less than 2 hours apart must not push the fallback
   // out forever) and its ready mark; only the version moves on.
   const before = await readPending(stateDir)
@@ -131,6 +160,8 @@ export async function askToRestart(stateDir: string, version: string, now: numbe
     ...(before?.readyAt !== undefined ? { readyAt: before.readyAt } : {}),
     ...(opts.noShell ? { noShell: true } : {}),
   })
+  // An agent that can neither run a command nor write a note gets no mail (it would cost it a turn): not asked.
+  if (opts.noMail) return false
   return send(opts.noShell ? restartAskTextNoShell(version) : restartAskText(version)).catch(() => false)
 }
 
