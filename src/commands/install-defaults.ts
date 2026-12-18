@@ -11,6 +11,7 @@ import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
 import { globalConfigPath, loadGlobalConfig } from '../lib/channels/operator.ts'
 import { DEFAULT_KEYS, REMOTE_CONTROL_KEY, configValue, inheritanceOf, loosensPermissions, startsInheritingBypass, parseDefaultsPatch, readInstallDefaults, withoutOwn, type DefaultsPatch, type InheritField, type InstallDefaults, type InstallDefaultsState, type Inherited } from '../lib/bot/install-defaults.ts'
+import { claudeSettingsCredit, claudeSettingsPath } from '../lib/bot/attribution.ts'
 import { PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
 import { computerDefault } from '../lib/channels/channels-check.ts'
 import { errorText, isOwnerSession, no, nostore, requireFreshProof, requireFull, requireFullScope, requireOwnerSession, type RouteCtx } from './route-kit.ts'
@@ -59,7 +60,7 @@ export async function installDefaultsRoute(req: Request, url: URL, ctx: RouteCtx
       } else if (req.method !== 'GET') return no('GET or PUT only', 405)
       const defaults = readDefaults(o.seeyouraiHome)
       // The permission mode is Full's to see, as its own GET is.
-      const state: InstallDefaultsState = { defaults: requireFullScope(ctx) ? { ...defaults, permissionMode: null } : defaults, isOwner: isOwnerSession(ctx) }
+      const state: InstallDefaultsState = { defaults: requireFullScope(ctx) ? { ...defaults, permissionMode: null } : defaults, isOwner: isOwnerSession(ctx), creditFromClaude: claudeSettingsCredit(claudeSettingsPath())?.state ?? null }
       return Response.json(state, nostore)
     } catch (e) {
       return no(errorText(e), 500)
