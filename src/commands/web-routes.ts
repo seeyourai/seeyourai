@@ -63,6 +63,7 @@ import { insightRoutes } from './insight-routes.ts'
 import { historyRoutes } from './history-routes.ts'
 import { loginPage } from './login-page.ts'
 import { mailRoutes } from './mail-routes.ts'
+import { quietWatchRoutes } from './quiet-watch-routes.ts'
 import { createRemoteServices, refuseHiddenCaller, type RemoteServices, type RemoteServicesOpts } from './remote-services.ts'
 import { homeOf, knownBots, NO_STORE, nostore, type RouteCtx } from './route-kit.ts'
 import { setupRoutes, type SetupDeps } from './setup-routes.ts'
@@ -357,6 +358,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await computerInsightsRoutes(req, url, ctx, { cache: insights, computers: remote.computers, fetch: opts.remoteFetch })) ??
       (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
       (await historyRoutes(req, url, ctx, opts)) ??
+      (await quietWatchRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, botsDir: opts.botsDir, remote, ...(opts.push ? { push: opts.push } : {}) })) ??
       (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
       (await permissionRoutes(req, url, ctx)) ??
       (await boardRoutes(req, url, ctx, { ...opts, remote })) ??

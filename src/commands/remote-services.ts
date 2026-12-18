@@ -7,7 +7,7 @@ import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { peerUrlFor } from '../lib/access/peer-url.ts'
 import { discoverPeers, offlinePeer, type PeerRecord } from './discover.ts'
 import {
-  forgetComputer, hiddenIn, HiddenComputerError, notAnswering, readKnownComputers, rememberSeen, saveKnownComputers, setHidden,
+  forgetComputer, hiddenIn, HiddenComputerError, notAnswering, readKnownComputers, rememberSeen, saveKnownComputers, setHidden, setWatch,
   type ComputerRef, type KnownComputer,
 } from '../lib/system/known-computers.ts'
 import { findPeer, type RemotePeer } from '../lib/channels/remote-bots.ts'
@@ -67,6 +67,18 @@ export interface ComputerList {
   setHidden(name: string, hidden: boolean): Promise<'done' | 'unknown'>
   /** The hidden computer `ref` names, or undefined (known-computers.ts hiddenIn over this list). */
   hiddenAs(ref: ComputerRef): KnownComputer | undefined
+  /**
+   * Watch a remembered computer for going quiet (lib/system/quiet-watch.ts), or stop. 'unknown' when it is not on the
+   * list, 'hidden' when it is hidden (a hidden computer is never watched). Throws when the list cannot be saved.
+   */
+  setWatch(name: string, watch: boolean): Promise<'done' | 'unknown' | 'hidden'>
+  /** Every remembered computer as it stands, hidden and watched ones included. */
+  remembered(): readonly KnownComputer[]
+  /**
+   * The same probe GET /api/peers makes, fresh: the answer of one that ran in the last few seconds (or is running
+   * now, single-flight with the dashboard's), else a new one. For the quiet watch, once a minute; never a new kind of call.
+   */
+  check(): Promise<{ result: PeersResult; at: number }>
 }
 
 // Peer discovery waits out timeouts on offline nodes (~1.6s), so it is served
@@ -173,6 +185,18 @@ export function createComputerList(o: { home: string; find: () => Promise<PeerRe
       return 'done'
     },
     hiddenAs,
+    async setWatch(name, watch) {
+      const c = known().find(k => sameName(k.name, name))
+      if (!c) return 'unknown'
+      if (watch && c.hidden) return 'hidden'
+      await write(k => setWatch(k, name, watch).known).catch(e => { throw notSaved(e, `${name} is ${watch ? 'not watched' : 'still watched'}`) })
+      return 'done'
+    },
+    remembered: () => known(),
+    async check() {
+      if (cache && now() - cache.at < PEERS_FRESH_MS) return cache
+      return refreshOnce()
+    },
   }
 }
 

@@ -330,6 +330,19 @@ On the Computers page, each other computer has two buttons:
   Hidden computers are listed under **Hidden** at the bottom of the Computers list, with
   **Unhide**.
 
+### Tell me if it goes quiet
+
+A computer that is down can't tell you so itself. It might have restarted and be waiting at the disk-unlock screen for days. So another of your computers has to notice. On another computer's page under **Computers**, turn on **Tell me if it goes quiet**. It is off for every computer until you turn it on. Only the Owner at this computer's own dashboard can see or change it. Members can't, and neither can another computer.
+
+- **Who tells you:** the computer whose dashboard you turned it on at. The switch is kept there, in its `computers.json`. Turn it on at two computers and each of them tells you. They don't coordinate.
+- **How it reaches you:** the same way as the Owner notices. On Telegram, it comes from an agent on the watching computer that has a Telegram token, sent to `TELEGRAM_ADMIN_CHAT_ID` in that computer's `~/.seeyourai/config` (see [TELEGRAM](TELEGRAM.md)). It also comes as a notification on the Owner devices that turned on notifications on that dashboard. If neither is set up, the switch says so ("this computer cannot send you a message yet: …").
+- **When:** the watching computer checks every minute. It's the same check the Computers page makes, and it only runs while at least one switch is on. A computer counts as quiet after 15 minutes without an answer and at least 3 failed checks in a row. You get one message when it goes quiet ("demo-mac has not answered since 12:32 AM.") and one when it is back ("demo-mac is back. It was quiet from 12:32 AM to 6:39 AM (6 h)."). Restarting the watcher doesn't repeat them. If a computer keeps coming and going, you get at most one pair every 6 hours.
+- **Not its own fault:** the watcher says nothing in three cases, and writes one line to its log instead. The first is for 15 minutes after it starts or wakes from sleep. The second is while it can't see itself on the tailnet. The third is while nothing else it normally reaches answers either. And if its message could not be sent and the other computer answers again before it gets through, it says nothing: it was probably the one cut off.
+- **Quiet hours:** a message that falls in the alert quiet hours (`ALERT_QUIET_HOURS` in the watching computer's `~/.seeyourai/config`, 22:00-07:00 unless set, `off` for none) waits until they end. If the computer is back by then, you get only the one "was quiet" line.
+- A hidden or forgotten computer is not watched.
+
+Turn it on only for a computer that is always on. A laptop that sleeps would set it off every night.
+
 ![Home with one computer offline](media/fleet-computer-offline.webp)
 
 ![The Computers page's list, with a hidden computer](media/machines-computers-hidden.webp)

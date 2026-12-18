@@ -194,6 +194,24 @@ const differentVersion: Omit<Shot, 'size'> = {
   ready: `document.body.innerText.includes('runs v2026.12.1, this computer v2026.12.2') && !!document.querySelector('[data-testid="trusted-computer-row-laptop-worker"]')`,
 }
 
+// "Tell me if it goes quiet" on another computer's page, as the owner sees it on this computer's dashboard: on for demo-mac,
+// with who tells them (this computer, by Telegram), after how long, and that it is meant for a computer that is always on.
+// `reach` stands in for how this computer can reach the owner; with none, the row says this computer cannot send a message yet.
+const quietWatch = (reach: { telegram: boolean; pushDevices: number; problem?: string }, on: boolean): Omit<Shot, 'size'> => ({
+  ...still, path: '/machines/demo-mac', init: OWNER,
+  answer: {
+    '**/api/peers*': { self: 'demo-host', peers: [
+      { name: 'demo-host', hostname: 'demo-host', ip: '192.0.2.1', os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: '2026.12.2', rttMs: 1, bots: [] },
+      { name: 'demo-mac', hostname: 'demo-mac', ip: '192.0.2.2', os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.2', rttMs: 9, bots: [] },
+    ] },
+    '**/api/peers/watch': { watching: on ? ['demo-mac'] : [], afterMin: 15, self: 'demo-host', reach },
+  },
+  ready: `!!document.querySelector('[data-testid="quiet-watch-switch-demo-mac"][data-state="${on ? 'checked' : 'unchecked'}"]')${reach.telegram ? '' : ` && !!document.querySelector('[data-testid="quiet-watch-cannot"]')`}`,
+  act: async page => { await page.getByTestId('quiet-watch-demo-mac').scrollIntoViewIfNeeded() },
+})
+const QUIET_TOLD = { telegram: true, pushDevices: 0 }
+const QUIET_NO_WAY = { telegram: false, pushDevices: 0, problem: 'no Telegram id for you is set in this computer\'s config (TELEGRAM_ADMIN_CHAT_ID)' }
+
 // One computer's own page (/machines/<name>): what runs there now, its card, its recent runs.
 const computerPage: Omit<Shot, 'size'> = {
   ...still, path: '/machines/demo-linux', init: OWNER,
@@ -206,6 +224,9 @@ export const scenes: Scene[] = [
   // (rightly) offers a dashboard link. The overview stage has demo-linux as a worker only.
   shot('machines-version-differs-phone', 'A computer on another version than this one, on a phone: its status line names both versions, and the Trusted switch sits under its text', 'one-machine', { ...differentVersion, size: [390, 1120] }),
   shot('machines-version-differs-desktop', 'A computer on another version than this one, on desktop: its status line names both versions, and the Trusted switch sits beside its text', 'one-machine', { ...differentVersion, size: [1280, 880] }),
+  shot('machines-quiet-watch-phone', 'Another computer\'s page on a phone: "Tell me if it goes quiet" on, saying this computer tells you by Telegram after 15 minutes, that it is meant for a computer that is always on, and that the switch is kept on this computer', 'one-machine', { ...quietWatch(QUIET_TOLD, true), size: [390, 844] }),
+  shot('machines-quiet-watch-desktop', 'Another computer\'s page on desktop: "Tell me if it goes quiet" on, its text beside the switch', 'one-machine', { ...quietWatch(QUIET_TOLD, true), size: [1280, 880] }),
+  shot('machines-quiet-watch-cannot-phone', 'Another computer\'s page on a phone: "Tell me if it goes quiet" off, on a computer that cannot send the owner a message yet, saying why', 'one-machine', { ...quietWatch(QUIET_NO_WAY, false), size: [390, 844] }),
   shot('machines-no-dashboard-phone', 'A worker\'s page: it runs jobs only, so it says it has no dashboard of its own (a computer that serves a dashboard has an Open its dashboard link)', 'overview', {
     ...still, path: '/machines/demo-linux', init: OWNER, size: [390, 844],
     ready: `!!document.querySelector('[data-testid="computer-no-dashboard"]')`,

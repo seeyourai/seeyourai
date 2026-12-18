@@ -50,9 +50,12 @@ import type { CdpConnector } from '../lib/browser/cdp-screencast.ts'
 import { homeOf, knownBots, requireFullDevice } from './route-kit.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { sessionHandleOf } from './session-handle.ts'
-import { ownerNoticeSender } from './owner-notice-send.ts'
+import { ownerAlertSender, ownerNoticeSender } from './owner-notice-send.ts'
+import { quietWatchTick } from './quiet-watch-routes.ts'
+import { createQuietWatch } from '../lib/system/quiet-watch.ts'
+import { alertClock } from '../lib/claude/auth-health.ts'
 import { checkLowDisk } from './low-disk-notice.ts'
-import { resolveAlertContext } from './ops-alert.ts'
+import { machineWatchdogDir, resolveAlertContext } from './ops-alert.ts'
 import { createBackgroundWatch, type BackgroundWatch } from './background-watch.ts'
 import { registerTick } from './register-cron.ts'
 import { notify } from './notify.ts'
@@ -949,6 +952,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const renewTimer = setInterval(() => void refreshCert('daily').then(refreshOwnUrl), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()
   const home = homeOf(opts)
+  // "Tell me if it goes quiet" (lib/system/quiet-watch.ts): the computers the owner asked this one to watch.
+  const quietWatch = createQuietWatch({
+    file: join(machineWatchdogDir(home), 'quiet-watch.json'),
+    send: ownerAlertSender({ push, seeyouraiHome: home, botsDir: opts.botsDir, title: 'Computers', url: '/machines', log: l => console.error(`daemon: ${l}`) }),
+    clock: () => alertClock(loadGlobalConfig(home)),
+    log: l => console.error(`daemon: ${l}`),
+  })
   const stopMinuteSweep = startPeriodic(async () => {
     // A slow alert channel must not delay the browser sweep.
     if (!beside) {
@@ -961,6 +971,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       }).catch(err => console.error('daemon: low disk check failed:', err))
     }
     if (!beside) void background?.tick().catch(err => console.error('daemon: background running check failed:', err))
+    if (!beside) void quietWatchTick(remote.computers, quietWatch).catch(err => console.error('daemon: quiet watch failed:', err))
     browserHub.sweepControl()
     await agentBrowsers.sweepIdle()
   }, 60_000)
