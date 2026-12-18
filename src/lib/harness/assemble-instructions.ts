@@ -17,6 +17,8 @@
 
 import { lstat, readFile, readlink, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
+import { commitScoped } from '../system/git.ts'
+import { tryWithRepoLock } from '../system/repo-lock.ts'
 import { hasRulesBlock, withRulesBlock, type RulesBlocks } from '../bot/managed-rules.ts'
 
 /** Claude Code stops following imports this deep. */
@@ -113,15 +115,31 @@ export async function trackedGenerated(botDir: string): Promise<string[]> {
   return found
 }
 
-/** Stop git tracking generated files (`git rm --cached`; the file on disk stays). Idempotent; a hand-written file has no marker and is never touched. Returns what was untracked. */
-export async function untrackGenerated(botDir: string, log: (line: string) => void | Promise<void>): Promise<string[]> {
+/**
+ * Stop git tracking generated files (the file on disk stays) and COMMIT that removal, limited to those paths, under the
+ * repo lock every sync takes. Only staging it is not enough: agents in one repository share an index, and another
+ * agent's sync resets or rebases and brings the entry back. Nothing else staged or changed is swept into the commit
+ * (commitScoped), and nothing happens in the middle of a merge or rebase, or while another agent
+ * holds the lock for over 10 seconds (the next launch tries again). Push is left to the
+ * next sync. Idempotent; a hand-written file has no marker and is never touched. Returns what was untracked and committed.
+ */
+export async function untrackGenerated(botDir: string, log: (line: string) => void | Promise<void>, o: { lockWaitSec?: number } = {}): Promise<string[]> {
   const done: string[] = []
-  for (const name of await trackedGenerated(botDir)) {
-    if (!(await gitOut(botDir, ['rm', '--cached', '-q', '--', name])).ok) continue
-    await ensureIgnored(botDir, name)
-    await log(`stopped git tracking ${name} (generated at each launch; the file is kept and ignored)`)
-    done.push(name)
-  }
+  const names = await trackedGenerated(botDir)
+  if (!names.length) return done
+  await tryWithRepoLock(botDir, async () => {
+    for (const name of names) {
+      if (!(await gitOut(botDir, ['rm', '--cached', '-q', '--', name])).ok) continue
+      if (!(await commitScoped(botDir, `Stop tracking ${name}: generated at each launch and git-ignored`, [name]))) {
+        // Not committed (a rebase or merge is on, or git refused): put the entry back as it was, so nothing is left half done.
+        await gitOut(botDir, ['reset', '-q', '--', name])
+        continue
+      }
+      await ensureIgnored(botDir, name)
+      await log(`stopped git tracking ${name} (generated at each launch; the file is kept and ignored)`)
+      done.push(name)
+    }
+  }, { waitSec: o.lockWaitSec ?? 10 })
   return done
 }
 
