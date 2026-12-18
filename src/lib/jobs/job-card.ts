@@ -9,6 +9,7 @@
 import type { BoardAction } from '../bot/board-model.ts'
 import { displayStatus, harnessBillingLabel } from './run-record.ts'
 import { isFinal, type Job, type JobCard, type JobEvent } from './job-store.ts'
+import { onOutsideInput } from './trusted-computers.ts'
 import { diffStatBlock } from './diff-stat.ts'
 import { filesFetchCommand, outputLines } from './job-outputs.ts'
 
@@ -24,8 +25,8 @@ export interface CardPlan {
   card: JobCard
 }
 
-/** Who a job's notes are signed by: `job j-abc on worker-box`. */
-export const jobAuthor = (job: Pick<Job, 'id' | 'worker'>): string => `job ${job.id} on ${job.worker}`
+/** Who a job's notes are signed by: `job j-abc on worker-box`; a job on outside input adds ` (outside input)`, so other jobs reading the card see its notes marked. */
+export const jobAuthor = (job: Pick<Job, 'id' | 'worker'> & { outside?: string }): string => `job ${job.id} on ${job.worker}${onOutsideInput(job.outside) ? ' (outside input)' : ''}`
 
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
 

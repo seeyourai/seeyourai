@@ -20,6 +20,8 @@ import { botEnvPath, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { changeBoard, loadBoard } from '../lib/bot/board.ts'
+import { planMove, readBoard, readCard } from '../lib/jobs/job-board.ts'
+import { onOutsideInput } from '../lib/jobs/trusted-computers.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
@@ -789,6 +791,30 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         if (lastNote.get(cur.id) === c.text.trim()) { lastNote.delete(cur.id); return { ok: true, skipped: true } }
         await say1(cur, secretKinds(c.text).length ? 'A reply that looked like it held a secret was not shown.' : c.text)
         return { ok: true }
+      }
+      case 'card': case 'board': case 'move': {
+        // The pipe back (lib/jobs/job-board.ts), as a job on a worker has it: the agent's board, this clone's own card.
+        // The board of the agent its card is on (as a job's call finds it), never a path from the call.
+        const bot = cur.card?.bot ?? cur.agent
+        const info = await botInfo(bot)
+        if (!info) return { ok: false, error: 'this clone has no agent board to read', status: 404 }
+        let board: Awaited<ReturnType<typeof loadBoard>>
+        try { board = await loadBoard(info.dir, bot) } catch { return { ok: false, error: 'the board could not be read', status: 409 } }
+        // A clone runs on this computer, so it may list the board and read linked cards, unless its job came from outside input.
+        const outside = onOutsideInput((await jobOf(cur))?.outside)
+        const reader = { ...(cur.card ? { card: cur.card.id } : {}), outside, trusted: !outside }
+        if (c.tool === 'card') { const r = readCard(board, reader, c.id); return r.ok ? { ok: true, card: r.card } : r }
+        if (c.tool === 'board') { const r = readBoard(board, reader); return r.ok ? { ok: true, cards: r.cards, more: r.more, done: r.done } : r }
+        // The same 10-move budget a job has, counted when the move is refused too.
+        const used = await serial(async () => { const fresh = (await read(cur.id)) ?? cur; const n = (fresh.boardMoves ?? 0) + 1; if (n <= TOOL_LIMITS.move) { fresh.boardMoves = n; await save(fresh) } return n })
+        if (used > TOOL_LIMITS.move) return { ok: false, error: `this clone has used its ${TOOL_LIMITS.move} move calls`, status: 429 }
+        const m = planMove(board, reader, c.status, author(cur))
+        if (!m.ok) return m
+        if (m.action) {
+          try { await changeBoard(info.dir, m.action, new Date(now()), author(cur), { bot, by: 'bot' }) }
+          catch (e) { log(`${cur.id}: could not move card ${m.action.id}: ${e instanceof Error ? e.message : String(e)}`); return { ok: false, error: 'the card could not be moved', status: 409 } }
+        }
+        return { ok: true, status: m.status, moved: !!m.action }
       }
       case 'link': await cardAct(cur, { action: 'link', id: cur.card?.id ?? '', url: c.url, label: c.label ?? `instance ${cur.id}` }); return { ok: true }
       case 'done': {

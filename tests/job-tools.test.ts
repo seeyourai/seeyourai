@@ -361,7 +361,11 @@ describe('limits', () => {
       ...Array.from({ length: TOOL_LIMITS.note }, (_, i) => ({ tool: 'note', text: `n${i}` })),
       ...Array.from({ length: TOOL_LIMITS.link }, (_, i) => ({ tool: 'link', url: `https://example.com/${i}` })),
     ]
-    for (const c of calls) { expect(await t.tool(j, c)).toMatchObject({ ok: true }); n++ }
+    // Notes are also capped a minute at a time: the clock moves (with the runner's heartbeat) between batches.
+    for (const c of calls) {
+      if (n && n % TOOL_LIMITS.notesPerMinute === 0) for (const step of [30_000, 31_000]) { t.advance(step); await t.jobs.report(j.id, LOCAL_WORKER, j.key, (await t.jobs.get(j.id))!.events ?? 0, []) }
+      expect(await t.tool(j, c)).toMatchObject({ ok: true }); n++
+    }
     expect(n).toBeLessThan(TOOL_LIMITS.total)
     expect(await t.tool(j, { tool: 'note', text: 'over' })).toMatchObject({ ok: false, status: 429 })
   })
@@ -504,7 +508,7 @@ describe('the tool server (MCP over stdio) through the runner\'s file bridge', (
     return { ask }
   }
 
-  test('lists the seven tools; ask blocks until the answer comes, then the tool returns it as data', async () => {
+  test('lists the ten tools; ask blocks until the answer comes, then the tool returns it as data', async () => {
     const t = await setup()
     const j = await t.start()
     const dir = join(await temp('bridge'), 'j.bridge')
@@ -513,7 +517,7 @@ describe('the tool server (MCP over stdio) through the runner\'s file bridge', (
     const pump = (async () => { while (!stop) { await runner.tick(); await yieldTurn() } })()
     const s = serve(dir)
     const list = await (await s.ask('tools/list')).done()
-    expect(list.result.tools.map((x: { name: string }) => x.name)).toEqual(['ask', 'propose', 'note', 'link', 'mail', 'rename', 'done'])
+    expect(list.result.tools.map((x: { name: string }) => x.name)).toEqual(['ask', 'propose', 'note', 'link', 'mail', 'rename', 'card', 'board', 'move', 'done'])
 
     const asking = await s.ask('tools/call', { name: 'ask', arguments: { question: 'Which branch?' } })
     await until(async () => ((await t.jobs.get(j.id))!.questions?.length ?? 0) === 1, 'the question to reach the primary')

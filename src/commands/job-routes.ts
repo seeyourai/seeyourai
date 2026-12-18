@@ -468,7 +468,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   const key = req.headers.get('x-job-key')
   if (m[2] === 'tool') {
     // The job tool server's calls, through the worker that runs the job: this job's key, this job only.
-    const r = await o.jobs.tool(m[1]!, worker, key, b)
+    const r = await o.jobs.tool(m[1]!, worker, key, b, enrollment)
     return r.ok ? Response.json(r, nostore) : no(r.error, r.status)
   }
   if (m[2] === 'events') {

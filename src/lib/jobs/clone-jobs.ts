@@ -51,6 +51,7 @@ export function instanceOfJob(j: Job): Instance | null {
     ...(c.startedOn ? { startedOn: c.startedOn } : {}),
     ...(c.restartedAs ? { restartedAs: c.restartedAs } : {}),
     ...(c.sessionId ? { sessionId: c.sessionId } : {}),
+    ...(c.boardMoves ? { boardMoves: c.boardMoves } : {}),
     ...(c.tool ? { tool: c.tool as InstanceTool } : {}),
     ...(j.tier ? { tier: j.tier } : {}), ...(j.model ? { model: j.model } : {}),
     ...(c.card ? { card: { ...c.card } } : {}),
@@ -75,7 +76,7 @@ export function cloneEndStatus(reason: string): { status: JobStatus; blocked: bo
  */
 export function withInstance(cur: Job, i: Instance): Job {
   const c = cur.clone!
-  let next: Job = { ...cur, clone: { ...c, ...(i.title ? { title: i.title } : {}), ...(i.sessionId ? { sessionId: i.sessionId } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), questions: i.questions.map(q => ({ ...q })), ...(i.card ? { card: { ...i.card } } : {}) } }
+  let next: Job = { ...cur, clone: { ...c, ...(i.title ? { title: i.title } : {}), ...(i.sessionId ? { sessionId: i.sessionId } : {}), ...(i.boardMoves ? { boardMoves: i.boardMoves } : {}), ...(i.restartedAs ? { restartedAs: i.restartedAs } : {}), questions: i.questions.map(q => ({ ...q })), ...(i.card ? { card: { ...i.card } } : {}) } }
   if (i.state === 'ended' && !isFinal(cur.status)) {
     const reason = i.endReason ?? 'ended'
     const { status, blocked } = cloneEndStatus(reason)

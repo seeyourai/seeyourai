@@ -7,7 +7,11 @@
 //   propose(kind, name, text) a skill or note for the agent to consider: a change record in the agent's queue
 //                             (lib/jobs/brain-changes.ts) plus a mail notice, quoted as data; the agent accepts
 //                             or declines it, and nothing is written until it accepts
-//   note(text) / link(url)    on the card
+//   note(text) / link(url)    on the card (notes at most TOOL_LIMITS.notesPerMinute a minute)
+//   card(id?)                 its own card read fresh, or a card linked to it (lib/jobs/job-board.ts)
+//   board()                   the open cards of its agent's board: ids, titles, statuses, assignees
+//   move(status)              its own card to In Progress or Review; never Done, never a delete
+//                             (a job on outside input reads its own card only: no board, no move)
 //   done(summary, blocked?)   ends the job with an outcome
 //   mail(to, subject, body)   an INSTANCE only (a clone): mail to another agent, sent by the primary from
 //                             `<agent>+i-<id>` and marked as from a clone (cloneMail below); a one-shot job is refused
@@ -29,7 +33,13 @@ export const TOOL_LIMITS = {
   ask: 10,
   propose: 10,
   note: 60,
+  /** Notes one job may write in any one minute (counted from the job's record). */
+  notesPerMinute: 10,
   link: 20,
+  /** Reads of the board (`card` and `board` together). */
+  read: 100,
+  /** Moves of its own card. */
+  move: 10,
   /** Mails one clone may send in all (counted from its own outbox), and the longest body. */
   mail: 30,
   mailBytes: 8 * 1024,
@@ -58,6 +68,12 @@ export type ToolCall =
   | { tool: 'mail'; to: string; subject: string; body: string }
   | { tool: 'rename'; title: string }
   | { tool: 'done'; summary: string; blocked?: boolean }
+  | { tool: 'card'; id?: string }
+  | { tool: 'board' }
+  | { tool: 'move'; status: string }
+
+/** The tools that read or change the job's board (lib/jobs/job-board.ts). */
+export const BOARD_TOOLS = ['card', 'board', 'move'] as const
 
 export type ToolResult = { ok: true; [k: string]: unknown } | { ok: false; error: string; status: number }
 
@@ -147,8 +163,19 @@ export function parseToolCall(raw: unknown): { ok: true; call: ToolCall } | { ok
       if (!summary) return { ok: false, error: 'done needs a summary of what was done (or what is missing)' }
       return { ok: true, call: { tool: 'done', summary: summary.slice(0, TOOL_LIMITS.summaryBytes), ...(r.blocked === true ? { blocked: true } : {}) } }
     }
+    case 'card': {
+      const id = str('id').trim()
+      if (id && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$/.test(id)) return { ok: false, error: 'card id must be a card id such as TASK-12, or left out for your own card' }
+      return { ok: true, call: { tool: 'card', ...(id ? { id } : {}) } }
+    }
+    case 'board': return { ok: true, call: { tool: 'board' } }
+    case 'move': {
+      const status = str('status').replace(/\s+/g, ' ').trim()
+      if (!status || status.length > 60) return { ok: false, error: "move needs a status: the lane to move your own card to (for example 'In Progress')" }
+      return { ok: true, call: { tool: 'move', status } }
+    }
   }
-  return { ok: false, error: `unknown tool '${String(r.tool)}' (ask, propose, note, link, mail, rename, done)` }
+  return { ok: false, error: `unknown tool '${String(r.tool)}' (ask, propose, note, link, mail, rename, done, card, board, move)` }
 }
 
 /** Does this question ask for a secret (a password, token, key, login)? Then it is an alarm and is never answered by itself. */
