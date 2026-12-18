@@ -90,6 +90,12 @@ describe('overlapping schedules', () => {
     const hb = '---\ncron: "0 15 * * *"\n---\n' + HEARTBEAT_PROMPT + '\n'
     expect(overlappingSchedules(setup({ 'nudge.md': farOff, 'heartbeat.md': hb }), now)).toEqual([])
   })
+  test('a pair where exactly one has a when: check is not flagged; two with checks still are', () => {
+    const checked = nudge.replace('---\n', '---\nwhen: test -f /tmp/demo-flag\n')
+    expect(overlappingSchedules(setup({ 'work-the-queue.md': checked, 'heartbeat.md': heartbeat }), now)).toEqual([])
+    const both = heartbeat.replace('---\n', '---\nwhen: test -f /tmp/demo-other\n')
+    expect(overlappingSchedules(setup({ 'work-the-queue.md': checked, 'heartbeat.md': both }), now)).toHaveLength(1)
+  })
   test('one shared word is not enough', () => {
     const { shared, share } = wordOverlap(jobWords('a', 'queue'), jobWords('b', 'queue board memory notes'))
     expect(shared).toEqual(['queue'])

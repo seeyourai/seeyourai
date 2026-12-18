@@ -26,7 +26,7 @@ import { enableHint, missingImports } from '../commands/talk-journal.ts'
 import { formatHeld } from '../lib/bot/brain-guard.ts'
 import { folderNotSaved } from '../lib/system/git.ts'
 import { botIsGit } from '../lib/bot/config.ts'
-import { currentHeld } from '../commands/sync.ts'
+import { currentHeld, formatStaleRoot, staleRootFiles } from '../commands/sync.ts'
 import { infoReport } from '../commands/info.ts'
 import { accessBot, accessFileOf, botStateDir, type AccessSub } from '../commands/access.ts'
 import { configGet, configList, configSet, configUnset, listBots, RoleProtectedError } from '../commands/bots.ts'
@@ -114,7 +114,12 @@ const brainCheck: Command = {
         gitSync: ctx.gitSync,
       }))
       const reach = await (await import('../lib/bot/package-checks.ts')).memoryReachLine(ctx.botDir, ctx.botName, ctx.seeyouraiHome)
-      process.stdout.write((names.length > 1 ? `${name}\n` : '') + (await syncNote(ctx) ?? formatHeld(await currentHeld(ctx))) + warn + stale + checks + (reach ?? ''))
+      const note = await syncNote(ctx)
+      const root = note ? '' : formatStaleRoot(await staleRootFiles(ctx))
+      const held = note ?? formatHeld(await currentHeld(ctx))
+      // Never "nothing is held back" next to files that are not being backed up.
+      const report = root && held.startsWith('Nothing is held back') ? root : held + root
+      process.stdout.write((names.length > 1 ? `${name}\n` : '') + report + warn + stale + checks + (reach ?? ''))
     }
   },
 }
