@@ -8,6 +8,7 @@ import { checksRoutes } from '../src/commands/checks-routes.ts'
 import { cliKnows } from '../src/cli.ts'
 import { agentChecks, builtInSkills, machineFacts, triggerWords, type Finding } from '../src/lib/bot/skill-checks.ts'
 import type { HarnessKind } from '../src/lib/harness/harness.ts'
+import { saveKnownComputers } from '../src/lib/system/known-computers.ts'
 import { folderNotSaved } from '../src/lib/system/git.ts'
 import { mkdtemp } from './tmp'
 
@@ -101,6 +102,46 @@ describe('skill and instruction checks', () => {
       expect(f.find(x => x.where === 'schedules/old.md')!.check).toBe('schedule')
       expect(f.find(x => x.where === 'schedules/live.md')!.check).toBe('dead-ref')
       expect(f.some(x => x.where === 'schedules/fine.md')).toBe(false)
+    })
+  })
+
+  test('a path the sentence puts on another known computer is not judged here; near misses still warn', async () => {
+    await rig(async r => {
+      await saveKnownComputers(r.home, [{ name: 'demo-linux', ip: '192.0.2.9', port: 7700, bots: [], lastSeen: '2026-12-01T00:00:00Z' }])
+      await r.put('AGENTS.md', [
+        'The old folders are in `~/archive/agents-moved/` on demo-linux.',
+        '- `~/box/list-a/` on the other computer',
+        'It ran on demo-linux. Then see `~/archive/other-sentence/` for more.',
+        'Copy to `~/archive/part-word/` from demo-linux-old.',
+        'Also `~/archive/plain-gone/`.',
+        '',
+      ].join('\n'))
+      const f = (await r.run()).find(x => x.where === 'AGENTS.md')!
+      for (const s of ['agents-moved', 'list-a']) expect(f.text).not.toContain(s)
+      for (const s of ['other-sentence', 'part-word', 'plain-gone']) expect(f.text).toContain(s)
+      expect(f.text).toContain('line 5')
+    })
+  })
+
+  test('a path a command makes later, inside the seeyourai home, is a note; elsewhere or not said, it warns', async () => {
+    await rig(async r => {
+      await r.put('AGENTS.md', [
+        `The ledger is \`${r.home}/data/helperbot/evals.jsonl\`, the default ledger for --record.`,
+        `The file \`${r.home}/data/helperbot/later.txt\` is made by the first run.`,
+        `The file \`${r.home}/data/helperbot/just-missing.txt\` is important.`,
+        'The file `~/elsewhere/out.txt` is made by the first run.',
+        '',
+      ].join('\n'))
+      const f = await r.run()
+      const notes = f.filter(x => x.note)
+      expect(notes.length).toBe(1)
+      expect(notes[0]!.text).toContain('evals.jsonl')
+      expect(notes[0]!.text).toContain('later.txt')
+      expect(notes[0]!.text).toContain('line 1')
+      const warn = f.find(x => x.where === 'AGENTS.md' && !x.note)!
+      expect(warn.text).toContain('just-missing.txt')
+      expect(warn.text).toContain('elsewhere/out.txt')
+      expect(warn.text).not.toContain('evals.jsonl')
     })
   })
 
