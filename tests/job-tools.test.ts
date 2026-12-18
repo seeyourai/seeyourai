@@ -798,16 +798,24 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"finished"}
       home: t.home, jobs: t.jobs, waitS: 0, pause: nap, log: (m: string) => { logs.push(m) }, botDirs: async () => [t.botDir],
       deps: { claudeBin: claude, userHome: scratch, env: { PATH: process.env.PATH, HOME: scratch }, toolServer: ['/opt/seeyourai/bin/seeyourai', 'internal', 'job-tools'] },
     })
-    for (const prompt of ['one', 'two']) {
-      const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt, askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId } })
-      if (!made.ok) throw new Error(made.error)
-      await runner.startIfReady()
-      await until(async () => ['done', 'failed'].includes((await t.jobs.get(made.job.id))!.status), 'the job to end')
-      expect((await t.jobs.get(made.job.id))!).toMatchObject({ status: 'done', result: 'finished' })
+    try {
+      for (const prompt of ['one', 'two']) {
+        const made = await t.jobs.create({ worker: LOCAL_WORKER, prompt, askedBy: 'helperbot', card: { bot: 'helperbot', id: t.cardId } })
+        if (!made.ok) throw new Error(made.error)
+        // The second start comes while the runner already runs: it must not sweep the job it is about to start.
+        await runner.startIfReady()
+        await until(async () => ['done', 'failed'].includes((await t.jobs.get(made.job.id))!.status), 'the job to end')
+        expect((await t.jobs.get(made.job.id))!).toMatchObject({ status: 'done', result: 'finished' })
+      }
+      await runner.stop()
+      expect(logs.filter(l => l.includes('/e2e-new-builtin')).length).toBe(1)
+      expect(logs.find(l => l.includes('/e2e-new-builtin'))).toContain('Claude Code 9.9.9')
+    } catch (e) {
+      // A failure here says what the runner logged (the reason a job failed is in it).
+      console.error(`the local runner's log:\n${logs.map(l => `  ${l}`).join('\n')}`)
+      await runner.stop()
+      throw e
     }
-    await runner.stop()
-    expect(logs.filter(l => l.includes('/e2e-new-builtin')).length).toBe(1)
-    expect(logs.find(l => l.includes('/e2e-new-builtin'))).toContain('Claude Code 9.9.9')
   })
 
   test('on Linux, when the run stops before its start-up report, a missing sandbox tool is named with the install command', async () => {
