@@ -53,6 +53,22 @@ flow('a. new install: with a PIN set, the owner opens localhost, signs in and se
   expect(await j.say(page)).toContain('helperbot')
 })
 
+flow('a. new install: nothing is set up yet; the first page names the command that sets a PIN, then asks for that PIN by itself', async j => {
+  const { page } = await j.open()
+  await page.goto(`${j.inst.local()}/`)
+  await page.locator('#firstpin').waitFor({ state: 'visible' })
+  expect(await j.say(page)).toContain('seeyourai auth pin')
+  await expect(page.locator('#code').isVisible()).resolves.toBe(false) // a code is refused at localhost
+  await setPin(j.inst.home) // what the command does
+  await page.locator('#pin').waitFor({ state: 'visible', timeout: 10_000 })
+  await page.fill('#pin', PIN)
+  await page.click('#pinBtn')
+  await page.waitForURL(u => !u.pathname.startsWith('/login'))
+  await settle(page)
+  expect(await j.say(page)).toContain('helperbot')
+})
+
+// Still off: a way in with no terminal at all needs a new sign-in rule.
 todo('a. new install: nothing is set up yet, and the owner at localhost can get in without a terminal', async j => {
   const { page } = await j.open()
   await page.goto(`${j.inst.local()}/`)

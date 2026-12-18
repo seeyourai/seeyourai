@@ -244,7 +244,7 @@ describe('install.sh', () => {
       expect(r.code).not.toBe(0)
       expect(r.err).toContain('NOT started')
       expect(r.out).toMatch(/installed seeyourai 0\.0\.0/)
-      expect(r.out).toContain('next: in a new terminal, seeyourai setup')
+      expect(r.out).toContain('next: open http://localhost:4300/setup')
       expect(r.out).not.toContain('launched')
       expect(calls()).toContain('cli install-cron')
     }
@@ -266,7 +266,7 @@ describe('install.sh', () => {
     expect(r.out).toContain('daemon: seeyourai 0.0.0') // what `seeyourai daemon start` said
     expect(r.out).toContain('  dashboard: running as a background process')
     expect(r.out).toContain('  tick:      every minute')
-    expect(r.out.trimEnd().split('\n').at(-1)).toMatch(/^next: in a new terminal, seeyourai setup/)
+    expect(r.out).toMatch(/^next: open http:\/\/localhost:4300\/setup \(or, in a new terminal: seeyourai setup\)$/m)
     expect(calls()).toContain('cli daemon start')
     expect(calls()).toContain('cli install-cron')
     expect(calls()).not.toMatch(/enable --now|loginctl/) // no service to start, no linger to ask about
@@ -279,14 +279,23 @@ describe('install.sh', () => {
     const failed = install(['--with-daemon'])
     expect(failed.code).toBe(1)
     expect(failed.out).toContain('  dashboard: NOT started (see above)')
-    expect(failed.out).toContain('next: in a new terminal, seeyourai setup')
+    expect(failed.out).toContain('next: open http://localhost:4300/setup')
     expect(failed.err).toContain('Try: seeyourai daemon start')
 
     writeFileSync(join(root, 'bin', 'seeyourai'), `#!/bin/bash\necho "cli $*" >> "${dir}/calls"\ncase "$1" in install-cron) echo "seeyourai: could not read your crontab, so it was left alone: denied" >&2; exit 1 ;; esac\necho "seeyourai 0.0.0"\n`)
     const noTick = install(['--with-tick'])
     expect(noTick.code).toBe(0)
     expect(noTick.out).toContain('  tick:      NOT installed: could not read your crontab, so it was left alone: denied. Schedules and backup do not run until it is: seeyourai install-cron')
-    expect(noTick.out).toContain('next: in a new terminal, seeyourai setup')
+    expect(noTick.out).toContain('next: open http://localhost:4300/setup')
+  })
+
+  test('a new install says the first page asks for a PIN and which command sets it; an install with agents does not', () => {
+    const out = install().out
+    expect(out).toContain('The page asks for a PIN. Choose one first, in a new terminal:  seeyourai auth pin')
+    expect(out.indexOf('next: open')).toBeLessThan(out.indexOf('The page asks'))
+    expect(calls()).not.toContain('auth') // only named, never run
+    mkdirSync(join(home, '.seeyourai', 'auth'), { recursive: true }) // installed again: a PIN may be set already
+    expect(install().out).not.toContain('asks for a PIN')
   })
 
   test('what is still missing is said again at the end, with the command for this platform', () => {
@@ -303,7 +312,7 @@ describe('install.sh', () => {
     if (!hostTmux) expect(summary).toMatch(/ {2}tmux +sudo apt-get install -y tmux/)
     stub('brew', ':') // Homebrew (or Linuxbrew) there: no sudo needed
     if (!hostTmux) expect(install().out).toMatch(/ {2}tmux +brew install tmux/)
-    expect(install().out).toMatch(/next: .*\n?$/)
+    expect(install().out).toMatch(/^next: open .*\n/m)
   })
 
   test('tmux from Linuxbrew is found, as the command and doctor find it', () => {
