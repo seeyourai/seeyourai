@@ -15,6 +15,7 @@ import { scheduleGlance } from './schedule-glance.ts'
 import { overlappingSchedules } from './schedule-overlap.ts'
 import { packageChecks } from './package-checks.ts'
 import { madeFromTemplate, TEMPLATE_MEMORY_FILES } from './bot-templates.ts'
+import { everInHistory } from '../system/git.ts'
 import { readKnownComputers } from '../system/known-computers.ts'
 import { parseCronFrontmatter, parseAtFrontmatter, parseFrontmatterKey } from './schedule-file.ts'
 
@@ -232,6 +233,7 @@ export async function referenceReport(text: string, o: CheckOpts, ignore: Readon
   const live = new Set<string>()   // spans that point at something at least once outside an example, history or other-repo line
   const dead = new Map<string, string>()
   const soft = new Map<string, string>()
+  const unseen = new Map<string, { place: string; warn: string; note: string }>()   // missing, not moved: "gone" only if git saw it once
   for (const [i, line] of lines.entries()) {
     if (EXAMPLE_LINE.test(line) || OTHER_REPO_LINE.test(line)) continue
     for (const m of line.matchAll(/`([^`\n]+)`/g)) {
@@ -246,12 +248,21 @@ export async function referenceReport(text: string, o: CheckOpts, ignore: Readon
         if (placedElsewhere(sentence, others)) continue
         if (MADE_LATER.test(sentence) && insideHome(dirname(place), o.home)) { soft.set(span, `'${span}' (not there yet; the text says a command makes it)${at}`); continue }
         const moved = await movedTo(span, o)
-        dead.set(span, moved ? `'${span}' (moved: ${moved === 'about-you.md' ? 'the current layout keeps about-you.md at the brain root, so point at about-you.md' : `it is now at ${moved}, so point at that`})${at}` : `'${span}' (no such file or folder)${at}`)
+        if (moved) { dead.set(span, `'${span}' (moved: ${moved === 'about-you.md' ? 'the current layout keeps about-you.md at the brain root, so point at about-you.md' : `it is now at ${moved}, so point at that`})${at}`); continue }
+        const warn = `'${span}' (no such file or folder)${at}`
+        dead.set(span, warn)
+        unseen.set(span, { place, warn, note: `'${span}' (not found here, and never in this folder's history; if it belongs to another repo or computer, that is fine)${at}` })
         continue
       }
       const c = CMD_RE.exec(span)
       if (c && !o.knows(c[1]!, c[2] ?? null)) dead.set(span, `'${span}' (seeyourai has no such command)${at}`)
     }
+  }
+  // Only call a path gone when git shows it was once there; with no such evidence either way, the warning stays.
+  const pending = [...unseen].filter(([span]) => !live.has(span))
+  if (pending.length) {
+    const had = await everInHistory(o.botDir, pending.map(([, u]) => u.place))
+    if (had) for (const [span, u] of pending) if (!had.has(u.place)) { dead.delete(span); soft.set(span, u.note) }
   }
   const gone = new Set<string>(), notes = new Set<string>()
   for (const [span, msg] of dead) if (!live.has(span)) gone.add(msg)
@@ -305,7 +316,7 @@ async function deadAndSchedules(skills: BrainSkill[], o: CheckOpts): Promise<Fin
     // A file made from the built-in template names memory files it tells the agent to create; they are not gone, just not written yet.
     const { gone, notes } = await referenceReport(text, o, madeFromTemplate(text) ? new Set(TEMPLATE_MEMORY_FILES) : undefined)
     if (gone.length) out.push({ check: 'dead-ref', where, text: `names something that is gone: ${gone.join(', ')}.`, fix: fixDead(where) })
-    if (notes.length) out.push({ check: 'dead-ref', where, note: true, text: `names something a command makes later: ${notes.join(', ')}.`, fix: `Nothing to do once the command has run. If it never will, edit ${where}.` })
+    if (notes.length) out.push({ check: 'dead-ref', where, note: true, text: `names something not found here that may be fine: ${notes.join(', ')}.`, fix: `Nothing to do if a command makes it later or it belongs to another repo or computer. Otherwise edit ${where}.` })
   }
   for (const f of await instructionFiles(o.botDir)) await note(f.rel, f.text)
   const host = o.hostName ?? hostname()
@@ -323,7 +334,7 @@ async function deadAndSchedules(skills: BrainSkill[], o: CheckOpts): Promise<Fin
     if (parseCronFrontmatter(text) !== null || parseAtFrontmatter(text) !== null) { await note(where, text); continue }
     const { gone, notes } = await referenceReport(text, o)
     if (gone.length) out.push({ check: 'schedule', where, text: `has no cron: line, so it never runs on its own, and it names something that is gone: ${gone.join(', ')}.`, fix: `Delete ${where}, or fix what it names and add a cron: line.` })
-    if (notes.length) out.push({ check: 'dead-ref', where, note: true, text: `names something a command makes later: ${notes.join(', ')}.`, fix: `Nothing to do once the command has run. If it never will, edit ${where}.` })
+    if (notes.length) out.push({ check: 'dead-ref', where, note: true, text: `names something not found here that may be fine: ${notes.join(', ')}.`, fix: `Nothing to do if a command makes it later or it belongs to another repo or computer. Otherwise edit ${where}.` })
   }
   return out
 }
