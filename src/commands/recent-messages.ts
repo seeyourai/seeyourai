@@ -8,7 +8,8 @@
 
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { nameAttachments, RECENT_CHAT } from '../lib/jobs/recent-chat.ts'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { ENCRYPTED_WHY, encryptedPaths } from '../lib/jobs/git-crypt.ts'
 import { join } from 'node:path'
 import { listThreads, readThread, type ChatMessage } from './chat.ts'
 
@@ -86,24 +87,33 @@ export async function gatherRecentMessages(home: string, agent: string, o: { now
 
 const HANDOFF_RE = /^(restart-handoff|state)[-_.\w]*\.md$/i
 
-/** The agent's newest handoff or state note, cut to 15 lines, for a clone started from the dashboard; null when there is none. */
-export async function newestStateNote(agentDir: string): Promise<string | null> {
+/**
+ * The agent's newest handoff or state note, cut to 15 lines, for a clone started from the dashboard; null when there is none.
+ * A newest note git-crypt keeps is never read to send, and there is no going back to an older one: `leftOut` names it.
+ */
+export async function newestStateNote(agentDir: string): Promise<{ text: string | null; leftOut?: string }> {
   const dir = join(agentDir, 'memory')
-  let best: { path: string; mtime: number } | null = null
+  let best: { name: string; path: string; mtime: number } | null = null
   for (const n of await readdir(dir).catch(() => [] as string[])) {
     if (!HANDOFF_RE.test(n)) continue
     const st = await stat(join(dir, n)).catch(() => null)
-    if (st?.isFile() && (!best || st.mtimeMs > best.mtime)) best = { path: join(dir, n), mtime: st.mtimeMs }
+    if (st?.isFile() && (!best || st.mtimeMs > best.mtime)) best = { name: n, path: join(dir, n), mtime: st.mtimeMs }
   }
-  if (!best) return null
-  const body = (await readFile(best.path, 'utf8').catch(() => '')).replace(/^---\n[\s\S]*?\n---\n/, '').split('\n').map(l => l.trimEnd()).filter(l => l.trim())
-  return body.length ? `${body.slice(0, 15).join('\n').slice(0, 3000)}\n` : null
+  if (!best) return { text: null }
+  const real = await realpath(best.path).catch(() => best.path)
+  if ((await encryptedPaths([real])).has(real)) return { text: null, leftOut: `the newest state note (memory/${best.name})` }
+  const body = (await readFile(real, 'utf8').catch(() => '')).replace(/^---\n[\s\S]*?\n---\n/, '').split('\n').map(l => l.trimEnd()).filter(l => l.trim())
+  return { text: body.length ? `${body.slice(0, 15).join('\n').slice(0, 3000)}\n` : null }
 }
 
-/** The state a package carries: what the parent wrote (`--state`, 5-15 lines kept), else the newest handoff note, else none. */
-export async function stateFor(agentDir: string, given?: string): Promise<{ text: string | null; line: string }> {
+/**
+ * The state a package carries: what the parent wrote (`--state`, 5-15 lines kept), else the newest handoff note, else none.
+ * `leftOut` (give it to the packer as its `leftOut`) names a newest note git-crypt keeps, which is not carried.
+ */
+export async function stateFor(agentDir: string, given?: string): Promise<{ text: string | null; line: string; leftOut?: string[] }> {
   const g = given?.trim()
   if (g) return { text: `${g.split('\n').map(l => l.trimEnd()).filter(l => l.trim()).slice(0, 15).join('\n').slice(0, 3000)}\n`, line: 'State: written by the agent that started this' }
   const n = await newestStateNote(agentDir)
-  return n ? { text: n, line: 'State: from the newest handoff note' } : { text: null, line: 'State: none (no --state given and no handoff or state note found)' }
+  if (n.leftOut) return { text: null, line: `State: none (${n.leftOut} is ${ENCRYPTED_WHY}, so it is not carried)`, leftOut: [n.leftOut] }
+  return n.text ? { text: n.text, line: 'State: from the newest handoff note' } : { text: null, line: 'State: none (no --state given and no handoff or state note found)' }
 }

@@ -140,4 +140,45 @@ describe('working data and board folder checks', () => {
     const before = await portableChecks(o)
     expect(before.map(f => f.where).sort()).toEqual(['notes.csv', 'old.csv'])
   })
+
+  test('git-crypt: an encrypted data file is not working data; one git holds unencrypted is named, by its bytes', async () => {
+    const { o, botDir } = await setup({ 'memory/note.md': 'a note\n' })
+    const git = (...a: string[]) => {
+      const r = Bun.spawnSync(['git', ...a], { cwd: botDir, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
+      if (r.exitCode !== 0) throw new Error(r.stderr.toString())
+      return r.stdout.toString().trim()
+    }
+    git('init', '-q')
+    git('config', 'filter.git-crypt.clean', 'cat')
+    git('config', 'filter.git-crypt.smudge', 'cat')
+    await writeFile(join(botDir, '.gitattributes'), 'vault/** filter=git-crypt diff=git-crypt\nkeys/** filter=git-crypt-work diff=git-crypt-work\n')
+    await mkdir(join(botDir, 'vault'))
+    await mkdir(join(botDir, 'keys'))
+    // A blob as git-crypt stores it, written by hand: NUL GITCRYPT NUL, then the encrypted bytes.
+    const stored = async (rel: string, bytes: Buffer) => {
+      await writeFile(join(botDir, rel), 'what the owner sees on disk\n')
+      const blob = join(botDir, '..', 'blob.bin')
+      await writeFile(blob, bytes)
+      const sha = git('hash-object', '-w', '--no-filters', blob)
+      git('update-index', '--add', '--cacheinfo', `100644,${sha},${rel}`)
+    }
+    const header = Buffer.from([0x00, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0x00])
+    await stored('vault/bank.csv', Buffer.concat([header, Buffer.alloc(4096, 7)]))
+    await stored('keys/photo.png', Buffer.concat([header, Buffer.from('xx')]))
+    // The same letters without the NULs are not encrypted: the bytes are compared, not the text.
+    await stored('vault/looks-right.csv', Buffer.from('GITCRYPT but plain\n'))
+    // Added with the filter set to a plain copy (git-crypt not set up yet): git holds it unencrypted.
+    await writeFile(join(botDir, 'keys', 'token.md'), 'plain secret\n')
+    git('add', 'keys/token.md')
+    // Not tracked: nothing to say about what git holds, and not working data.
+    await writeFile(join(botDir, 'vault', 'later.csv'), 'x\n')
+    const found = await portableChecks(o)
+    const data = found.filter(f => f.fix.includes('data/<agent>')).map(f => f.where)
+    expect(data).toEqual([])
+    const plain = found.filter(f => f.text.includes('git-crypt'))
+    expect(plain.map(f => f.where).sort()).toEqual(['keys/token.md', 'vault/looks-right.csv'])
+    expect(plain[0]!.text).toContain('git holds it unencrypted')
+    expect(plain[0]!.fix).toContain('`git-crypt status -f`')
+    expect(plain[0]!.fix).toContain('re-add')
+  })
 })

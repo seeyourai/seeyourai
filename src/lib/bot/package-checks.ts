@@ -84,6 +84,7 @@ async function mark(path: string): Promise<string> {
 
 async function skillMarks(dir: string, depth: number, out: Promise<string>[]): Promise<void> {
   for (const n of (await readdir(dir).catch(() => [] as string[])).sort()) {
+    if (n.toLowerCase() === '.git') continue
     const p = join(dir, n)
     out.push(mark(p))
     if (depth < 6 && (await lstat(p).catch(() => null))?.isDirectory()) await skillMarks(p, depth + 1, out)
@@ -93,15 +94,28 @@ async function skillMarks(dir: string, depth: number, out: Promise<string>[]): P
 /**
  * A cheap fingerprint of everything the packer reads for a card-less package: the instruction files and the files they
  * `@`-import, the MCP list, every file under the skills folder and every file of the memory folder (names, sizes,
- * mtimes; nothing is read but the two instruction files). Same fingerprint, same package.
+ * mtimes; nothing is read but the two instruction files), and every .gitattributes that could say what git-crypt keeps. Same
+ * fingerprint, same package.
  */
 export async function packageFingerprint(botDir: string): Promise<string> {
   const marks: Promise<string>[] = []
   for (const f of ['CLAUDE.md', 'AGENTS.md', '.mcp.json']) marks.push(mark(join(botDir, f)))
+  // The attributes files that say what git-crypt keeps (lib/jobs/git-crypt.ts): one changed can change what is left out.
+  const attrDirs = new Set<string>([join(botDir, '.claude'), join(botDir, 'jobs')])
+  for (let d = resolve(botDir); ; d = dirname(d)) {
+    attrDirs.add(d)
+    marks.push(mark(join(d, '.git', 'info', 'attributes')))
+    if (dirname(d) === d) break
+  }
   for (const f of ['CLAUDE.md', 'AGENTS.md']) {
     const text = await readFile(join(botDir, f), 'utf8').catch(() => '')
-    for (const m of text.matchAll(/^\s*@(\S+)\s*$/gm)) marks.push(mark(resolve(botDir, m[1]!)))
+    for (const m of text.matchAll(/^\s*@(\S+)\s*$/gm)) {
+      const at = resolve(botDir, m[1]!)
+      marks.push(mark(at))
+      for (let d = dirname(at); d.startsWith(resolve(botDir)) && !attrDirs.has(d); d = dirname(d)) attrDirs.add(d)
+    }
   }
+  for (const d of [...attrDirs].sort()) marks.push(mark(join(d, '.gitattributes')))
   await skillMarks(join(botDir, '.claude', 'skills'), 0, marks)
   for (const n of (await readdir(join(botDir, 'memory')).catch(() => [] as string[])).sort()) marks.push(mark(join(botDir, 'memory', n)))
   return (await Promise.all(marks)).join('\n')

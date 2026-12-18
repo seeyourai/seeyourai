@@ -50,7 +50,7 @@ export function safeGitArgs(o: { fileOk?: boolean } = {}): string[] {
  * The environment of every git call here: no system or global config (so no user identity, no host's real name in a reflog), no prompts.
  * `isolate` (the worker, on a folder a job could write): git is told the one repository to use (GIT_DIR) and may not look above the job's folder.
  */
-function safeEnv(isolate?: string): Record<string, string | undefined> {
+export function safeEnv(isolate?: string): Record<string, string | undefined> {
   return {
     GIT_NO_LAZY_FETCH: '1',
     PATH: process.env.PATH, HOME: tmpdir(), LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',

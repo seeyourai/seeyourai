@@ -154,6 +154,8 @@ describe('where the job runs, and the whole index', () => {
 
   test('the instructions open with a header naming the worker, the agent and the primary', async () => {
     const { agent } = await makeAgent()
+    await mkdir(join(agent.dir, 'backlog', 'tasks'), { recursive: true })
+    await writeFile(join(agent.dir, 'backlog', 'tasks', 'help-7 - Plan.md'), '---\nid: HELP-7\ntitle: Plan the tomatoes\nstatus: To Do\n---\n')
     const b = await buildAgentPackage(agent, card(), [], { jobId: 'j-abcdef1', now: NOW, worker: 'demo-linux', primary: 'demo-host', tools: JOB_TOOL_NAMES })
     const a = textOf(b, 'AGENTS.md')
     expect(a.startsWith('> You are a short-lived copy of helperbot, running a one-off job on demo-linux for helperbot on demo-host. Your files here are a read-only snapshot taken ')).toBe(true)
