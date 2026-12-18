@@ -176,10 +176,11 @@ export const MAX_WAIT_S = 25
 const waitOf = (url: URL) => Math.max(0, Math.min(MAX_WAIT_S, Number(url.searchParams.get('wait')) || 0)) * 1000
 
 /** A job as this computer's own callers see it (no key hash). */
-export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun'> & { setup?: 'owner command' } {
+export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'lost' | 'claimedBy' | 'tailKeyHash'> & { setup?: 'owner command'; lost?: { at: number } } {
   // The owner's setup command goes to the worker only: whoever reads the job (agents too) sees that there is one, not its text.
-  const { jobKeyHash: _k, setupRun, ...rest } = withRunRecord(j)
-  return { ...rest, ...(setupRun ? { setup: 'owner command' as const } : {}) }
+  // A lost job's kept key hash and enrollment stay here too: readers see only when it was lost.
+  const { jobKeyHash: _k, setupRun, lost, claimedBy: _c, tailKeyHash: _t, ...rest } = withRunRecord(j)
+  return { ...rest, ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
 }
 
 /**
@@ -321,12 +322,12 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight') }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery') }
     // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
     const told = { 'x-worker-slots': String(slots), 'x-worker-capacity': capacityHeader(capacity) }
-    const got = await o.jobs.claimNext(worker, waitOf(url), slots, features)
+    const got = await o.jobs.claimNext(worker, waitOf(url), slots, features, enrollment)
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store', ...told } })
     return Response.json({
       job: {
@@ -348,6 +349,8 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.package ? { package: { sha256: got.job.package.sha256, files: got.job.package.files, bytes: got.job.package.bytes } } : {}),
         ...(got.job.instance ? { instance: got.job.instance, lifetime: 'open' } : {}),
         ...(got.job.steerable ? { steerable: true } : {}),
+        // Both sides deliver late: the worker keeps this job's end when it cannot send it, and sends it once it is back (an older worker ignores it).
+        ...(got.job.lateOk ? { late: true } : {}),
         // This computer keeps files a one-shot job brings back (lib/jobs/job-outputs.ts): the worker makes the folder and tells the job. An older worker ignores it.
         ...(got.job.instance ? {} : { files: true }),
       },
@@ -446,7 +449,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const got = verifiedBodies.get(req) ?? new Uint8Array(await req.arrayBuffer())
     if (got.length > BUNDLE_MAX_BYTES) return no(`a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, 413)
     const data = Buffer.from(got.buffer, got.byteOffset, got.length)
-    const r = await o.jobs.putBundle(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')))
+    const r = await o.jobs.putBundle(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')), enrollment)
     return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
   }
   if (m[2] === 'file') {
@@ -460,7 +463,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     if (!Number.isFinite(len) || len <= 0 || len > OUTPUT_LIMITS.fileBytes) return no(tooBig, 413)
     const got = verifiedBodies.get(req) ?? new Uint8Array(await req.arrayBuffer())
     if (got.length > OUTPUT_LIMITS.fileBytes) return no(tooBig, 413)
-    const r = await o.jobs.putFile(m[1]!, worker, req.headers.get('x-job-key'), name, Buffer.from(got.buffer, got.byteOffset, got.length))
+    const r = await o.jobs.putFile(m[1]!, worker, req.headers.get('x-job-key'), name, Buffer.from(got.buffer, got.byteOffset, got.length), enrollment)
     return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
   }
   if (req.method !== 'POST') return no('POST only', 405)
@@ -475,7 +478,7 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
     return r.ok ? Response.json({ cancel: r.job.cancel }, nostore) : no(r.error, r.status)
   }
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft })
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft }, enrollment)
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }
 
@@ -972,7 +975,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   const bc = await body(req)
   const who = steerer(ctx, target, bc)
   if (!who.ok) return no(who.error, 403)
-  const j = await o.jobs.cancel(id)
+  const j = await o.jobs.cancel(id, undefined, who.by)
   return j ? Response.json({ job: jobView(j) }, nostore) : no('no such job', 404)
 }
 

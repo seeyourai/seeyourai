@@ -3,7 +3,7 @@
 // so it cannot be forgotten, and never for progress. A job's own words in it are data and are quoted short.
 
 import { computerLabel, displayStatus, harnessBillingLabel } from './run-record.ts'
-import { isFinal, type Job, type JobEvent } from './job-store.ts'
+import { isFinal, LATE_LINE, type Job, type JobEvent } from './job-store.ts'
 import { diffStatSummary } from './diff-stat.ts'
 import { filesFetchCommand, kindsWords, sizeWords } from './job-outputs.ts'
 
@@ -92,7 +92,8 @@ export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; even
   const files = job.files?.length
     ? ` Files: ${job.files.length} (${kindsWords(job.files)}, ${sizeWords(job.files.reduce((n, f) => n + f.bytes, 0))}), on the job's page or with ${filesFetchCommand(job.id)}.`
     : ''
-  const changed = (job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : '') + files
+  // An end that came after a lost connection says so: whoever was told it failed hears the real end once more.
+  const changed = (job.deliveredLate ? ` It was ${LATE_LINE}.` : '') + (job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : '') + files
   switch (kind) {
     case 'pr': {
       const pr = prOf(o.events, job.repo)!

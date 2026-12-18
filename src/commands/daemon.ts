@@ -307,7 +307,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   push.start()
   // Jobs on worker computers: one service, swept on a timer so a lost worker's job ends.
   let localRunnerRef: LocalJobRunner | undefined
-  const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false })
+  const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false, loopMs: opts.jobSweepMs ?? 15_000 })
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   // Instances you can talk to: the daemon answers their tool calls and hands them their mail, twice a second.
   const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, exclusive: jobs.exclusive, jobs, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)

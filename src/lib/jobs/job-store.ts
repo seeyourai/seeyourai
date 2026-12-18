@@ -20,6 +20,17 @@ export const isFinal = (s: JobStatus): boolean => FINAL.includes(s)
 
 /** No heartbeat for this long: the worker is lost. */
 export const HEARTBEAT_LOST_MS = 60_000
+/** A silent job past its timeout is held at most this long while this computer keeps stalling or restarting; then it is lost. */
+export const HELD_MAX_MS = 60 * 60_000
+/** A job that ended only because its worker was lost may still be completed by that worker, once, for this long. */
+export const LATE_DELIVERY_MS = 24 * 3600_000
+/** How long a worker keeps a job's checkout when its commits did not get away (lib/jobs/workspace.ts KEEP_MS). */
+export const KEPT_DAYS = 3
+/** The plain line a job delivered after a lost connection carries (its card note, its notice, its log). */
+export const LATE_LINE = 'delivered late, after a lost connection'
+/** Why a job ended when its worker was lost; a worker that delivers late keeps the work and sends it when it is back. */
+export const lostReason = (job: Pick<Job, 'worker' | 'lateOk'>): string =>
+  job.lateOk ? `the worker disconnected; its work is kept on ${job.worker} for ${KEPT_DAYS} days and is delivered by itself when it reconnects` : 'the worker disconnected'
 export const DEFAULT_TIMEOUT_S = 30 * 60
 export const MAX_TIMEOUT_S = 2 * 60 * 60
 /** After a timeout cancel, how long the worker has to report before the job is failed anyway. */
@@ -147,6 +158,24 @@ export interface Job {
   queueTimeoutSec?: number
   /** SHA-256 of the per-job key the worker presents on its events; dropped when the job ends. */
   jobKeyHash?: string
+  /** Both sides can deliver this job's end late (the worker said 'late-delivery' when it took it; it was told `late`). */
+  lateOk?: true
+  /**
+   * The job ended ONLY because its worker was lost, and its worker delivers late: the same enrollment may still send this
+   * attempt's end (with the same key) once, until LATE_DELIVERY_MS after `at`. Dropped when it comes or the time is over.
+   */
+  lost?: { at: number; keyHash: string; /** The enrollment (token hash) that claimed it (`claimedBy`). */ enrollment?: string; /** The owner had marked that enrollment trusted when it claimed the job. */ trusted?: true }
+  /** When it was first past its timeout but not ended for it, because this computer was just back from a stall (see HELD_MAX_MS). */
+  heldAt?: number
+  /** The enrollment (token hash) of the worker that claimed it, and whether the owner trusted that computer then. Absent on this computer's own runner. */
+  claimedBy?: { enrollment: string; trusted?: true }
+  /**
+   * SHA-256 of the job's key, kept when the job was ended done (its done tool) before its worker's own end report came: that report
+   * may still add the model's final words, once, with this key, from the enrollment that claimed it, within LATE_DELIVERY_MS.
+   */
+  tailKeyHash?: string
+  /** When the end arrived late, after a lost connection. */
+  deliveredLate?: number
   /** The highest event batch number taken; a batch at or below it is a repeat. */
   seq: number
   /** How many events are stored. */
@@ -498,17 +527,43 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
  * past its timeout (cancelled, and failed if the worker does not report within a minute); asked
  * to stop and silent about it for a minute (ended anyway).
  */
-export function sweep(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null): Job {
-  const out = sweepInner(job, now, workerEnrolled, workerSeen)
+export function sweep(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null, aliveSince = 0): Job {
+  const out = sweepInner(job, now, workerEnrolled, workerSeen, aliveSince)
   // A job that called done and then lost its worker (or ran out of time) still ends done, with its summary.
   const dc = job.doneCall
   if (dc && !isFinal(job.status) && isFinal(out.status) && out.status !== 'done') {
-    return end(job, 'done', now, out.reason, { result: dc.summary.slice(0, MAX_RESULT_BYTES), exitCode: 0, ...(job.repo ? { commitsLost: 'the worker stopped before it sent the commits' } : {}), outcome: dc.blocked ? 'blocked' : 'done', ...(dc.lost ? { unansweredQuestion: true } : {}) })
+    const commitsLost = out.lost ? `the worker lost its connection before it sent the commits; they are kept on ${job.worker} for ${KEPT_DAYS} days and delivered by itself when it reconnects` : 'the worker stopped before it sent the commits'
+    // Ended because it was asked to stop and did not say it had, while its worker is still heard from: its own end may still bring the final words.
+    const heard = workerEnrolled && now - Math.max(job.beatAt ?? job.claimedAt ?? 0, aliveSince) <= HEARTBEAT_LOST_MS
+    const tail = !out.lost && heard && job.cancelRequested && job.jobKeyHash ? { tailKeyHash: job.jobKeyHash } : {}
+    return end(job, 'done', now, out.reason, { result: dc.summary.slice(0, MAX_RESULT_BYTES), exitCode: 0, ...(job.repo ? { commitsLost } : {}), outcome: dc.blocked ? 'blocked' : 'done', ...(dc.lost ? { unansweredQuestion: true } : {}), ...(out.lost ? { lost: out.lost } : {}), ...tail })
   }
   return out
 }
 
-function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null): Job {
+/**
+ * The worker's end, arriving after the job was ended for a lost connection (`job.lost`): the job gets its real end exactly as
+ * if the report had come in time (the same checks and limits, through `finish`), and says it came late. The caller has checked
+ * the key, the enrollment, the trust and the time. A late "cancelled" is the worker stopping the job when it heard the job had
+ * ended: nobody cancelled it, so it is a failure. Anything not ended by the lost check is refused.
+ */
+export function finishLate(job: Job, worker: string, body: Parameters<typeof finish>[2], now: number): Step {
+  if (job.worker !== worker) return bad('not your job', 404)
+  const lost = job.lost
+  if (!lost || !isFinal(job.status)) return bad(`the job is over (${job.status}): this report was refused`)
+  if (now - lost.at > LATE_DELIVERY_MS) return bad('the job is over: its late delivery window has closed')
+  const { outcome: _o, endedAt: _e, reason: _r, result: _res, exitCode: _x, commitsLost: _c, unansweredQuestion: _u, lost: _l, tailKeyHash: _t, ...open } = job
+  const said = body.status === 'cancelled' ? 'failed' : body.status
+  // It ended, for its cost and length, when it was lost; `deliveredLate` is when its end arrived.
+  const step = finish({ ...open, status: 'running', jobKeyHash: lost.keyHash }, worker, { ...body, status: said, ...(body.status === 'cancelled' ? { reason: 'the worker disconnected; it stopped the job when it reconnected' } : {}) }, lost.at)
+  return step.ok ? { ok: true, job: { ...step.job, deliveredLate: now } } : step
+}
+
+/** Is a late end from this worker still possible for this job (its record only; the key, enrollment and trust are checked by the caller)? */
+export const lateOpen = (job: Job, worker: string, now: number): boolean =>
+  !!job.lost && isFinal(job.status) && job.worker === worker && now - job.lost.at <= LATE_DELIVERY_MS
+
+function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null, aliveSince = 0): Job {
   if (isFinal(job.status)) return job
   // A clone on this computer has no worker heartbeat and no timeout: its tmux session is its life, and the instance
   // tick (commands/instances.ts) ends it when the session goes, it stalls, it is ended or cancelled, or it calls done.
@@ -521,15 +576,28 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
     const wait = Math.min(QUEUE_TTL_MS, (job.queueTimeoutSec ?? QUEUE_TTL_MS / 1000) * 1000)
     return now - job.createdAt > wait ? end(job, 'failed', now, `no worker took it in ${spanWords(wait)}: ${seenLine(job.worker, workerSeen, now)}`) : job
   }
-  if (now - (job.beatAt ?? job.claimedAt ?? now) > HEARTBEAT_LOST_MS) return end(job, 'failed', now, 'the worker disconnected')
+  // `aliveSince`: when this computer was last back from a stall of its own (it slept, or its loop ran late). Its silence is not the worker's.
+  const started = job.claimedAt ?? job.createdAt
+  const silent = aliveSince > (job.beatAt ?? job.claimedAt ?? 0)
+  // A computer that stalls or restarts again and again must not hold a silent job open for ever.
+  const heldOut = silent && job.heldAt !== undefined && now - job.heldAt > HELD_MAX_MS
+  if (heldOut || now - Math.max(job.beatAt ?? job.claimedAt ?? now, aliveSince) > HEARTBEAT_LOST_MS) {
+    // Only a job nobody asked to stop, on a worker that delivers late, may still get its end; it keeps its key's hash for that.
+    const late = !!job.lateOk && !job.cancelRequested && !!job.jobKeyHash && dialsOf(job).lifetime !== 'open'
+    const by = job.claimedBy ? { enrollment: job.claimedBy.enrollment, ...(job.claimedBy.trusted ? { trusted: true as const } : {}) } : {}
+    return end(job, 'failed', now, lostReason({ worker: job.worker, ...(late ? { lateOk: true as const } : {}) }), late ? { lost: { at: now, keyHash: job.jobKeyHash!, ...by } } : {})
+  }
   // Asked to stop and it has not said it did: end it anyway.
   if (job.cancelRequested && job.cancelAt !== undefined && now - job.cancelAt > CANCEL_GRACE_MS) {
     return end(job, job.timedOut ? 'failed' : 'cancelled', now, job.reason ?? 'cancelled', job.timedOut ? { exitCode: 1 } : {})
   }
   // An instance has no timeout: it ends when it is ended.
   if (dialsOf(job).lifetime === 'open') return job
-  const started = job.claimedAt ?? job.createdAt
-  if (now - started > job.timeoutSec * 1000) return requestCancel(job, now, `timed out after ${job.timeoutSec}s`, { timedOut: true })
+  // This computer is back from a stall and has not heard the worker since: no timeout until it does, or until the lost check
+  // above ends it, so finished work is never lost to this computer's own sleep. Never longer than HELD_MAX_MS.
+  const over = now - started > job.timeoutSec * 1000
+  if (silent) return over && job.heldAt === undefined ? { ...job, heldAt: now } : job
+  if (over) return requestCancel(job, now, `timed out after ${job.timeoutSec}s`, { timedOut: true })
   return job
 }
 
