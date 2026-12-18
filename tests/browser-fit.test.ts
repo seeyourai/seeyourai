@@ -240,7 +240,7 @@ describe('lossless when still', () => {
   const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64')
   const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64')
 
-  async function rig(stillAfterMs?: number) {
+  async function rig(stillAfterMs?: number, echo = false) {
     const sent: Array<{ id: number; method: string; params?: Record<string, unknown>; sessionId?: string }> = []
     let emit: (o: unknown) => void = () => {}
     const transport: CdpTransport = {
@@ -249,7 +249,11 @@ describe('lossless when still', () => {
         sent.push(m)
         if (m.method === 'Target.getTargets') emit({ id: m.id, result: { targetInfos: [{ targetId: 'p1', type: 'page', title: 'T', url: 'http://127.0.0.1/' }] } })
         else if (m.method === 'Target.attachToTarget') emit({ id: m.id, result: { sessionId: 's1' } })
-        else if (m.method === 'Page.captureScreenshot') emit({ id: m.id, result: { data: PNG } })
+        else if (m.method === 'Page.captureScreenshot') {
+          emit({ id: m.id, result: { data: PNG } })
+          // Chrome sends a new screencast frame because of the screenshot.
+          if (echo) emit({ method: 'Page.screencastFrame', sessionId: 's1', params: { data: JPEG, sessionId: 8, metadata: { deviceWidth: 800, deviceHeight: 600 } } })
+        }
         else emit({ id: m.id, result: {} })
       },
       onMessage(cb) { emit = o => cb(JSON.stringify(o)) },
@@ -270,11 +274,12 @@ describe('lossless when still', () => {
       onMeta: () => {},
       log: () => {},
     })
-    const frame = () => emit({ method: 'Page.screencastFrame', sessionId: 's1', params: { data: JPEG, sessionId: 7, metadata: { deviceWidth: 800, deviceHeight: 600 } } })
+    const frame = (data = JPEG) => emit({ method: 'Page.screencastFrame', sessionId: 's1', params: { data, sessionId: 7, metadata: { deviceWidth: 800, deviceHeight: 600 } } })
     const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
     const stillTimer = () => timers.find(t => t.ms === 400)
+    const fire = () => { const t = stillTimer()!; timers.splice(timers.indexOf(t), 1); t.fn() }
     const shots = () => sent.filter(m => m.method === 'Page.captureScreenshot')
-    return { session, frames, frame, flush, stillTimer, shots, timers }
+    return { session, frames, frame, flush, stillTimer, fire, shots, timers, sent, JPEG2: Buffer.from([0xff, 0xd8, 0x00, 0xff, 0xd9]).toString('base64') }
   }
 
   test('a still page gets one lossless PNG after 400 ms, taken as a PNG at the current metrics', async () => {
@@ -296,7 +301,7 @@ describe('lossless when still', () => {
     const r = await rig()
     r.frame()
     const first = r.stillTimer()!
-    r.frame()
+    r.frame(r.JPEG2)
     expect(r.timers.includes(first)).toBe(false)
     expect(r.timers.filter(t => t.ms === 400)).toHaveLength(1)
     r.session.close()
@@ -307,9 +312,58 @@ describe('lossless when still', () => {
     r.frame()
     const t = r.stillTimer()!
     t.fn()
-    r.frame()
+    r.frame(r.JPEG2)
     await r.flush()
     expect(r.frames.map(f => f.lossless)).toEqual([false, false])
+    r.session.close()
+  })
+
+  test('a repeat of the same picture is not a change: one PNG, then quiet, and it is still acknowledged', async () => {
+    const r = await rig(undefined, true)
+    r.frame()
+    r.fire()
+    await r.flush()
+    expect(r.shots()).toHaveLength(1)
+    expect(r.frames.map(f => f.lossless)).toEqual([false, true])
+    expect(r.stillTimer()).toBeUndefined()
+    const acks = r.sent.filter(m => m.method === 'Page.screencastFrameAck').map(m => m.params?.sessionId)
+    expect(acks).toEqual([7, 8])
+    r.frame()
+    expect(r.stillTimer()).toBeUndefined()
+    r.session.close()
+  })
+
+  test('a different picture while the PNG is on its way drops it and waits again', async () => {
+    const r = await rig()
+    r.frame()
+    r.fire()
+    r.frame(r.JPEG2)
+    await r.flush()
+    expect(r.frames.map(f => f.lossless)).toEqual([false, false])
+    // It may be the PNG's own echo, so the next wait is longer: a page can never be captured every 400 ms for ever.
+    expect(r.timers.filter(t => t.ms === 800)).toHaveLength(1)
+    r.session.close()
+  })
+
+  test('a changed echo backs off instead of capturing every 400 ms forever', async () => {
+    const r = await rig()
+    r.frame()
+    r.fire()
+    await r.flush()
+    r.frame(r.JPEG2) // lands right after the PNG
+    expect(r.timers.filter(t => t.ms === 800)).toHaveLength(1)
+    r.session.close()
+  })
+
+  test('resizing asks Chrome for a fresh picture, so the same one is shown again', async () => {
+    const r = await rig()
+    r.frame()
+    expect(r.frames).toHaveLength(1)
+    r.frame()
+    expect(r.frames).toHaveLength(1)
+    await r.session.resize(500, 400, 1)
+    r.frame()
+    expect(r.frames).toHaveLength(2)
     r.session.close()
   })
 
