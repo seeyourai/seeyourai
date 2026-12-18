@@ -1,0 +1,6 @@
+{
+  "name": "seeyourai-empty-package",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An empty stand-in. package.json overrides the Agent SDK's per-platform Claude Code packages with it, so a checkout does not download a copy of Claude Code it never runs."
+}

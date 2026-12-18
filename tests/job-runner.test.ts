@@ -398,7 +398,7 @@ describe('the worker runs an Agent SDK job', () => {
 // the guard passes the real start-up report, and the key reaches the API only through the key file.
 const realClaude = (() => {
   const p = join(import.meta.dir, '..', 'node_modules', '@anthropic-ai', `claude-agent-sdk-${process.platform}-${process.arch}`, 'claude')
-  return existsSync(p) ? p : null
+  return existsSync(p) ? p : Bun.which('claude')
 })()
 
 // Jobs run only inside Claude Code's Bash sandbox and fail closed without it (never unsandboxed). On Linux that needs
