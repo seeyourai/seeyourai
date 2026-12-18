@@ -111,13 +111,15 @@ export interface NoteEntry { slug: string; name: string; description: string }
 const MAX_NOTES = 1500
 const HEAD_BYTES = 8192
 
-/** Why a note is never offered, or null. `fm` is its frontmatter. */
-export function whyLeftOut(file: string, fm: Record<string, string>): string | null {
+/** Why a note is never offered, or null. `head` is its text as read (the start of it). Index names ignore letter case, as the usual Mac disk does. */
+export function whyLeftOut(file: string, head: string): string | null {
   if (!file.endsWith('.md')) return 'not a note'
   const slug = file.slice(0, -3)
-  if (file === 'MEMORY.md' || /^index-/i.test(file) || file === 'history-index.md') return 'an index'
+  const lower = file.toLowerCase()
+  if (lower === 'memory.md' || lower.startsWith('index-') || lower === 'history-index.md') return 'an index'
   if (/handoff/i.test(slug)) return 'a handoff note'
-  if (noteBarred(slug, fm)) return 'private'
+  if (noteBarred(slug, head)) return 'private'
+  const fm = frontmatter(head)
   if (whyHeldByName(`memory/${file}`)) return 'held back from sync'
   if ((fm.superseded_by ?? '').trim()) return 'replaced by another note'
   return null
@@ -129,8 +131,8 @@ const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 export function noteList(files: { file: string; head: string }[]): NoteEntry[] {
   const out: NoteEntry[] = []
   for (const { file, head } of files) {
+    if (whyLeftOut(file, head)) continue
     const fm = frontmatter(head)
-    if (whyLeftOut(file, fm)) continue
     const slug = file.slice(0, -3)
     out.push({ slug, name: oneLine(fm.name ?? '') || slug, description: oneLine(fm.description ?? '').slice(0, DESCRIPTION_CUT) })
   }

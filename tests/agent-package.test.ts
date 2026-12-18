@@ -123,7 +123,7 @@ describe('what goes in', () => {
     // A named note that is not there, a handoff and a private note are refused, not skipped.
     await expect(build(agent, undefined, ['nope'])).rejects.toThrow(/'nope' is not there/)
     await expect(build(agent, undefined, ['restart-handoff-12-01'])).rejects.toThrow(/handoff is never sent/)
-    await expect(build(agent, undefined, ['secret-diary'])).rejects.toThrow(/private: true/)
+    await expect(build(agent, undefined, ['secret-diary'])).rejects.toThrow(/marked private/)
     await expect(build(agent, undefined, ['shared:house-style'])).rejects.toThrow(/no shared tier/)
     expect(() => parseMemoryList('a b,../x')).toThrow(PackageError)
     expect(linkedSlugs(card())).toEqual(['tomato-plan', 'no-such-note', 'restart-handoff-12-01'])
@@ -1080,6 +1080,29 @@ describe('memory by default, skills in the wrong place', () => {
     expect(paths(none).some(p => p.startsWith('memory/'))).toBe(false)
     expect(parseMemoryList('none')).toEqual(['none'])
     expect(() => parseMemoryList('none,a-note')).toThrow(PackageError)
+  })
+
+  test('a private mark in any spelling keeps a note out, named or linked, and a big note whose frontmatter is not closed in its head too', async () => {
+    const variants: Record<string, string> = {
+      'p-comment': note('c', 'private: true # family\n'), 'p-space': note('s', 'private : true\n'), 'p-case': note('k', 'Private: true\n'),
+      'p-quoted': note('q', '"private": true\n'), 'p-on': note('o', 'private: on\n'), 'p-inline': note('i', 'metadata: {private: true}\n'),
+      'p-block': note('b', 'metadata:\n  private: yes\n'), 'p-bom': `\uFEFF${note('m', 'private: true\n')}`, 'p-blank': `\n${note('l', 'private: true\n')}`,
+      'p-dots': '---\nname: d\nprivate: true\n...\nBody.\n', 'p-open': '---\nname: open\ndescription: never closed\nBody.\n',
+    }
+    // Over the single-note limit: only its head is read, and the frontmatter (and its private mark) runs past it.
+    const big = `---\nname: big\ndescription: ${'x'.repeat(30 * 1024)}\nprivate: true\n---\n${'y\n'.repeat(600 * 1024)}`
+    const ok = { 'a-note': note('a', ''), 'p-false': note('f', 'private: false\n'), 'p-body': note('body', '', 'Write private: true to keep a note home.') }
+    const all: Record<string, string> = { ...variants, ...ok, 'p-big': big }
+    const { agent } = await agentWith(all, Object.keys(all).map(s => `- [${s}](${s}.md) x\n`).join(''))
+    const b = await build(agent)
+    for (const s of Object.keys(ok)) expect(paths(b)).toContain(`memory/${s}.md`)
+    for (const s of [...Object.keys(variants), 'p-big']) {
+      expect(paths(b)).not.toContain(`memory/${s}.md`)
+      await expect(build(agent, [s])).rejects.toThrow(s === 'p-open' || s === 'p-big' ? /does not close/ : /marked private/)
+    }
+    expect(b.memoryReach!.onDisk).toBe(Object.keys(ok).length)
+    expect(b.warnings.join('\n')).toContain("memory note 'p-open' was left out: its frontmatter does not close")
+    expect(b.warnings.join('\n')).not.toContain("'p-case'")
   })
 
   describe('topic indexes', () => {
