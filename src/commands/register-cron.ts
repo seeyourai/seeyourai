@@ -176,6 +176,10 @@ export function renderTickPlist(o: { bin: string; path: string; home: string; se
   <dict>
 ${vars.map(([k, v]) => `    <key>${xml(k)}</key>\n    <string>${xml(v)}</string>`).join('\n')}
   </dict>
+  <!-- Interactive: without it macOS treats it as a daemon and holds back everything it starts
+       (the agents and dashboard a tick starts) at the lowest priority, even when the CPU is idle. -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
   <key>StartInterval</key>
   <integer>60</integer>
   <key>RunAtLoad</key>

@@ -24,6 +24,7 @@ import { DEFAULT_SETUP_TIMEOUT_S, MAX_JOB_JSON_BYTES, MAX_SETUP_TIMEOUT_S, parse
 import { isTrustedRepo, loadTrustedRepos } from './trusted-repos.ts'
 import { jobTrustedComputer } from './trusted-computers.ts'
 import { sandboxedCommand } from './job-sandbox.ts'
+import { niceArgv } from './job-priority.ts'
 import { absolutePath } from './job-command.ts'
 import { startEgressProxy, type Dial } from './egress-proxy.ts'
 import { JOB_TAG_ENV, trackJob } from './job-sweep.ts'
@@ -284,7 +285,9 @@ export async function runSetupStep(o: {
     if (o.signal?.aborted) return await fail('setup stopped: the job is no longer wanted', { stopped: true })
 
     const wallStart = Date.now()
-    const child = spawn(cmd.argv[0]!, cmd.argv.slice(1), { cwd: o.jobDir, env: { ...cmd.env, [JOB_TAG_ENV]: o.jobId }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    // A setup step is part of the job: at nice 10 like it (job-priority.ts).
+    const argv = niceArgv(cmd.argv)
+    const child = spawn(argv[0]!, argv.slice(1), { cwd: o.jobDir, env: { ...cmd.env, [JOB_TAG_ENV]: o.jobId }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
     // Its process group is recorded at once (the caller writes the local jobs' pid file), so a call it makes to this computer's
     // dashboard is known to come from a job (job-caller.ts), as the agent's is.
     if (child.pid) o.onStarted?.(child.pid)

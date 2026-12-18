@@ -44,6 +44,10 @@
     <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
 
+  <!-- Interactive: without it macOS holds back what the agent starts (tools, builds) as a daemon's children. -->
+  <key>ProcessType</key>
+  <string>Interactive</string>
+
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>

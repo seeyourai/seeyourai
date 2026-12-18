@@ -75,6 +75,11 @@ function withoutPath(plist: string): string {
   )
 }
 
+/** A plist as renderService wrote it before it set ProcessType (release 2026.12.134 and older). */
+function withoutProcessType(plist: string): string {
+  return plist.replace(/\n {2}<!-- Interactive:[^\n]*-->\n {2}<key>ProcessType<\/key>\n {2}<string>Interactive<\/string>\n/, '')
+}
+
 /** Writes the bot's service file (Linux: and enables it). Returns the file. */
 export async function addService(name: string, d: ServiceDeps): Promise<string> {
   const platform = d.platform ?? process.platform
@@ -106,7 +111,9 @@ export async function removeOwnService(name: string, d: ServiceDeps): Promise<st
   if (!target) return null
   const ours = await renderService(name, d).catch(() => null)
   const text = await readFile(target.file, 'utf8').catch(() => null)
-  if (ours === null || (text !== ours && text !== withoutPath(ours))) return null
+  if (ours === null || text === null) return null
+  const untyped = withoutProcessType(ours)
+  if (![ours, untyped, withoutPath(untyped)].includes(text)) return null
   const linux = (d.platform ?? process.platform) === 'linux'
   if (linux) await (d.exec ?? execCapture)(['systemctl', '--user', 'disable', target.id])
   await rm(target.file)

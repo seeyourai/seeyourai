@@ -612,6 +612,10 @@ shows "2 of up to 10 running · memory 41% · CPU 12%"). A change reaches the wo
 An update or restart of the worker waits until **all** its jobs are done; the start-up self-check is
 unchanged. An older worker release keeps running one job at a time.
 
+### How jobs share the computer
+
+A job, its setup step and everything they start run at a lower priority than the computer's own use (`nice` 10 on macOS and Linux), so the apps of the person using it come first. Where there is no `nice`, jobs run at normal priority. Agents' own sessions and the dashboard are not lowered. On macOS the dashboard's background service also asks for `ProcessType` Interactive; without it macOS treats the service as a daemon and holds back everything it starts, jobs included, even when the CPU is idle. A dashboard installed before that gets the setting the next time `seeyourai update` restarts it (the service is loaded again once, your edits to its file are kept).
+
 ## Managing workers
 
 Because enrolling a worker places it under the primary's management, the primary can inspect and manage it over the same outbound worker channel (the worker dials out; no arbitrary shell or file transfer is allowed):

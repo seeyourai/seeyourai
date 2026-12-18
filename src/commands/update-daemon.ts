@@ -18,6 +18,7 @@ import { daemonUnit, type DaemonUnit } from '../lib/system/daemon-unit.ts'
 import { execCapture } from '../lib/system/proc.ts'
 import { assertUnitKeepsTmux, serviceLoaded, userServicesUp, type Exec } from '../lib/system/service-manager.ts'
 import { real, serviceCheckout } from '../lib/system/service-file.ts'
+import { ensureProcessType } from './daemon-process-type.ts'
 import { askDaemon, pollHealthy, type DaemonControl } from './update-apply.ts'
 
 export async function daemonControl(o: {
@@ -32,6 +33,7 @@ export async function daemonControl(o: {
   platform?: NodeJS.Platform
   exec?: Exec
   uid?: number
+  processTypeRetryMs?: number
   userHome?: string
   fetcher?: typeof fetch
   health?: { withinMs?: number; graceMs?: number; everyMs?: number }
@@ -83,7 +85,12 @@ export async function daemonControl(o: {
         await daemonServiceAction('restart', { unit, platform, exec })
         return
       }
-      const target = `gui/${o.uid ?? process.getuid!()}/${id}`
+      const domain = `gui/${o.uid ?? process.getuid!()}`
+      // An install from before the dashboard asked for ProcessType Interactive gets it now, once: that takes a
+      // bootout and bootstrap, which also starts the new code, so no kickstart is needed after it.
+      const typed = await ensureProcessType({ file: unit.file!, label: id, domain, exec, ...(o.processTypeRetryMs !== undefined ? { retryMs: o.processTypeRetryMs } : {}) })
+      if (typed.did === 'loaded' || typed.did === 'restored') return
+      const target = `${domain}/${id}`
       const r = await (exec ?? (cmd => execCapture(cmd)))(['launchctl', 'kickstart', '-k', target])
       if (r.code !== 0) throw new Error(`launchctl kickstart -k ${target} failed${r.stderr ? `: ${r.stderr}` : ''}`)
     },
