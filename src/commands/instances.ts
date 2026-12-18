@@ -20,6 +20,7 @@ import { botEnvPath, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { isRestrictedBot } from '../lib/bot/restricted.ts'
 import { changeBoard, loadBoard } from '../lib/bot/board.ts'
+import { HUMAN, STOPPED_LABEL, isStoppedByYou } from '../lib/bot/board-model.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
 import { inProgressLane } from '../lib/jobs/card-where.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from '../lib/jobs/clone-chat.ts'
@@ -222,13 +223,15 @@ export interface InstanceService {
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** An ended clone this one continues, and the seed text it reads (lib/jobs/clone-continue.ts). */ continueOf?: string; seed?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; /** The kind of work (lib/bot/work-kind.ts): `--kind`, or the kind of the card a restart keeps. */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec; state?: string }
+interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** An ended clone this one continues, and the seed text it reads (lib/jobs/clone-continue.ts). */ continueOf?: string; seed?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; /** The kind of work (lib/bot/work-kind.ts): `--kind`, or the kind of the card a restart keeps. */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** The owner asked for this clone, on a card that may carry their stop mark: lift it. */ resume?: boolean; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec; state?: string }
 const workKindOf = (a: { kind?: string }) => normalizeKind(a.kind)
 /** Ended instances keep their run files and appear in the CLI's list for one day. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
 /** How often the tick looks for an open instance job whose record is gone or ended (it lists every job). */
 export const REAP_EVERY_MS = 5_000
 const dirOf = (home: string) => join(home, 'instances')
+/** The note on a card whose clone the owner ended before it was done. */
+const STOPPED_NOTE = 'Stopped by you: the clone was ended before it was done. It stays here, and agents leave it alone, until you move it, write on it or continue the clone.'
 /** The first line of a continued clone's thread: says it is new, and links the old chat. */
 const continuedLine = (oldId: string, agent: string): string => `Continues ${oldId} (${cloneHref(agent, oldId)}). This is a new clone given the old chat and card to read; it is not the old session, which is gone.`
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim()
@@ -374,8 +377,19 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     } catch (e) { log(`${id}: no card: ${e instanceof Error ? e.message : String(e)}`) }
   }
 
+  /** The owner continued a clone on a card they had stopped: that is them saying go on, so the mark lifts and the card is In Progress again. */
+  async function resumeCard(inst: Instance, agentDir: string): Promise<void> {
+    if (!inst.card) return
+    try {
+      const board = await loadBoard(agentDir, inst.agent)
+      const card = board.tasks.find(t => t.id.toUpperCase() === inst.card!.id.toUpperCase())
+      const lane = inProgressLane(board.statuses)
+      if (card && isStoppedByYou(card) && lane) await changeBoard(agentDir, { action: 'move', id: card.id, status: lane }, new Date(now()), HUMAN, { bot: inst.agent, by: 'person' })
+    } catch (e) { log(`${inst.id}: could not lift the stop mark on its card: ${e instanceof Error ? e.message : String(e)}`) }
+  }
+
   /** A card opened for an instance that did not start goes back to the first lane, so nothing claims work that is not running. */
-  async function cardBack(inst: Instance, agentDir: string): Promise<void> {
+  async function cardBack(inst: Instance, agentDir: string, stopped = false): Promise<void> {
     if (!inst.card) return
     try {
       const board = await loadBoard(agentDir, inst.agent)
@@ -385,6 +399,11 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       if (!card || (lane && card.status !== lane)) return
       const first = board.statuses[0]
       if (first) await cardAct(inst, { action: 'move', id: inst.card.id, status: first })
+      // The owner ended it: marked, so the queue and the agents leave it alone, with a note saying why. It is not a thing that waits on them. Their next move, note or edit lifts it (board.ts).
+      if (first && stopped) {
+        await cardAct(inst, { action: 'edit', id: inst.card.id, labels: [...card.labels.filter(l => l.trim().toLowerCase() !== STOPPED_LABEL), STOPPED_LABEL] })
+        await cardNote(inst, STOPPED_NOTE)
+      }
     } catch (e) { log(`${inst.id}: could not move its card back: ${e instanceof Error ? e.message : String(e)}`) }
   }
 
@@ -416,7 +435,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const id = a.id ?? o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session: instanceSession(agent, id), address: instanceAddress(agent, id), thread: id, startedOn: version(), tool: 'claude', ...(a.continueOf ? { continuedFrom: a.continueOf } : {}), remote: { worker: on, job: '', after: 0 }, ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [], ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}) }
-    if (a.card) inst.card = a.card
+    if (a.card) { inst.card = a.card; if (a.resume) await resumeCard(inst, info.dir) }
     else await openCard(inst, info.dir)
     // The record is saved BEFORE the job exists: a job is never open without an instance that owns it (the tick cancels any that is).
     let jobId = ''
@@ -556,7 +575,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const session = instanceSession(agent, id)
     const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), startedOn: version(), tool, ...(a.continueOf ? { continuedFrom: a.continueOf } : {}), ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [] }
 
-    if (a.card) inst.card = a.card
+    if (a.card) { inst.card = a.card; if (a.resume) await resumeCard(inst, info.dir) }
     else await openCard(inst, info.dir)
 
     await mkdir(dir, { recursive: true, mode: 0o700 })
@@ -657,7 +676,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       await cardNote(inst, `Clone ${id} ended by ${e.by ?? 'the system'}${e.reason && e.reason !== 'ended' ? ` (${e.reason})` : ''}.`)
       // A clone that never called done does not leave its card In Progress: back to the first lane, unless another running clone or open job holds the same card. A restart keeps the card for the new clone.
       const calledDone = e.done || (!!job && job.status === 'done')
-      if (inst.card && !calledDone && e.reason !== 'restarted' && !(await cardHeldByOther(inst))) await cardBack(inst, (await botInfo(inst.agent))?.dir ?? '')
+      if (inst.card && !calledDone && e.reason !== 'restarted' && !(await cardHeldByOther(inst))) await cardBack(inst, (await botInfo(inst.agent))?.dir ?? '', !!e.owner)
       // The owner closed a clone that never called done: the agent gets what the clone said last, as data.
       const doneSummary = inst.remote && job && job.status === 'done' ? (job.result ?? '').trim() : ''
       if (e.owner && doneSummary) {
@@ -1316,7 +1335,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         ...(on ? { on } : old.tier ? { tier: old.tier } : old.tool ? { tool: old.tool } : {}),
         ...(old.card ? { card: old.card } : {}), ...(old.workKind ? { kind: old.workKind } : {}),
         ...(old.repo ? { repo: old.repo, ...(old.ref ? { ref: old.ref } : {}) } : {}),
-        ...(seed ? { seed: seed.text } : {}), ...(outside ? { outside } : {}), continueOf: id, id: newId,
+        ...(seed ? { seed: seed.text } : {}), ...(outside ? { outside } : {}), ...(e.by === 'the owner' ? { resume: true } : {}), // the CLI can be an agent: only the dashboard's owner lifts the mark
+        continueOf: id, id: newId,
       })
       if (!r.ok) {
         // Nothing started: the old clone can be continued again.

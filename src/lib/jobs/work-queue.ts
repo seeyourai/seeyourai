@@ -4,10 +4,10 @@
 // across a restart, is commands/work-queue.ts.
 //
 // A card is READY when it is in the To Do lane, is not an idea, is not assigned to the person, is not blocked
-// (a label `blocked` or `needs-you`, or a dependency that is not Done) and carries the label `ready`: nothing runs
+// (a label `blocked`, `needs-you` or `stopped-by-you`, or a dependency that is not Done) and carries the label `ready`: nothing runs
 // off the queue unless somebody marked it.
 
-import { byPosition, isDone, isHuman, isWaitingOnYou, type BoardTask } from '../bot/board-model.ts'
+import { byPosition, isDone, isHuman, isStoppedByYou, isWaitingOnYou, type BoardTask } from '../bot/board-model.ts'
 import { minutesWords, oneLine } from './job-notice.ts'
 import { isRunnerChoice, RUNNER_CHOICES, type RunnerChoice } from './job-runner.ts'
 import type { Job, JobEvent } from './job-store.ts'
@@ -92,6 +92,7 @@ export function notReady(t: BoardTask, o: { statuses: readonly string[]; done: R
   if (!t.labels.some(l => l.trim().toLowerCase() === READY_LABEL)) return `no '${READY_LABEL}' label`
   if (t.assignee.some(isHuman)) return 'assigned to you'
   if (isWaitingOnYou(t)) return 'waiting on you'
+  if (isStoppedByYou(t)) return 'stopped by you'
   if (t.labels.some(l => l.trim().toLowerCase() === 'blocked')) return 'labelled blocked'
   const open = t.dependencies.filter(d => !o.done.has(d.toLowerCase()))
   if (open.length) return `waiting on ${open.slice(0, 3).join(', ')}`

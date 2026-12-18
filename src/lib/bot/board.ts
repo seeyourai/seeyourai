@@ -33,7 +33,7 @@ const MAX_FILE_BYTES = 256 * 1024
 const ORDINAL_STEP = 1000
 
 export * from './board-model.ts'
-import { HUMAN, PRIORITIES, byPosition, canonicalId, compareWaiting, defaultPrefix, findCard, idParts, idVariants, countBlocked, isWaitingOnYou, isDone, priorityOf, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardLink, type BoardTask, type Criterion } from './board-model.ts'
+import { HUMAN, PRIORITIES, byPosition, canonicalId, compareWaiting, defaultPrefix, findCard, idParts, idVariants, countBlocked, isWaitingOnYou, isDone, priorityOf, STOPPED_LABEL, taskKey, type Board, type WaitingItem, type BoardAction, type BoardComment, type BoardLink, type BoardTask, type Criterion } from './board-model.ts'
 
 // ---------------------------------------------------------------- frontmatter
 
@@ -755,6 +755,9 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
   const board = toBoard(true, cfg, loaded.map(l => l.task), drafts.map(l => l.task))
   const bot = o.bot ?? basename(botDir)
   const by = o.by ?? (who === HUMAN ? 'person' : 'bot')
+  /** The person moving, writing on or editing a card the owner stopped lifts the mark; the agent's own writes never do. */
+  const lifted = (t: BoardTask): { labels: string[] } | undefined => by === 'person' && t.labels.some(x => x.trim().toLowerCase() === STOPPED_LABEL)
+    ? { labels: t.labels.filter(x => x.trim().toLowerCase() !== STOPPED_LABEL) } : undefined
   // Whatever changed since the last compare is logged first, as not ours, so the lines after the change are only the change.
   if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed, seed: act.action === 'add' || act.action === 'idea' }, loaded, drafts))
   const dir = tasksDir(botDir)
@@ -837,6 +840,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
         if (want !== priorityOf(l.task.priority)) { p.priority = want; changed.push(`priority (now ${want})`) }
       }
       if (!changed.length) break
+      if (!p.labels) { const u = lifted(l.task); if (u) { p.labels = u.labels; changed.push('labels') } }
       const raw = patchTaskFile(l.raw, p, now)
       const name = p.title ? fileName(l.task.id, p.title) : l.file
       await put(l, name, raw)
@@ -873,14 +877,15 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
         : prev === undefined ? Math.floor(nxt / 2)
         : Math.floor((prev + nxt) / 2)
       const flip = to !== l.task.status
+      const unmark = lifted(l.task)
       if (fits && mine >= 1) {
-        await write(l.file, patchTaskFile(l.raw, { ...(flip ? { status: to } : {}), ordinal: mine, ...(noteBody ? { comment: noteOf } : {}) }, now))
+        await write(l.file, patchTaskFile(l.raw, { ...(flip ? { status: to } : {}), ...unmark, ordinal: mine, ...(noteBody ? { comment: noteOf } : {}) }, now))
       } else {
         // No room between its neighbours, or a card with no position yet: number the lane again.
         for (const [i, t] of order.entries()) {
           const f = loaded.find(x => x.task.id === t.id)!
           const ordinal = (i + 1) * ORDINAL_STEP
-          if (t.id === l.task.id) await write(f.file, patchTaskFile(f.raw, { ...(flip ? { status: to } : {}), ordinal, ...(noteBody ? { comment: noteOf } : {}) }, now))
+          if (t.id === l.task.id) await write(f.file, patchTaskFile(f.raw, { ...(flip ? { status: to } : {}), ...unmark, ordinal, ...(noteBody ? { comment: noteOf } : {}) }, now))
           else if (t.ordinal !== ordinal) await write(f.file, patchTaskFile(f.raw, { ordinal }, now))
         }
       }
@@ -891,7 +896,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       const l = find(act.id, { ideas: true })
       const text = cap(String(act.text ?? '').trim(), 5000)
       if (!text) throw new BoardError('a note needs some text')
-      await put(l, l.file, patchTaskFile(l.raw, { comment: { author: who, created: stamp(now), body: text } }, now))
+      await put(l, l.file, patchTaskFile(l.raw, { comment: { author: who, created: stamp(now), body: text }, ...lifted(l.task) }, now))
       summary = `added a note to ${label(l.task)}: ${cap(text.replace(/\s+/g, ' '), 200)}`
       message = `The person wrote to you on the task ${label(l.task)}:\n\n${text}\n\nThis is from them, about that task: answer it, and do what it asks. Reply with a note on the card (seeyourai board note ${l.task.id} "...") so the answer stays with the task. The board is in backlog/.`
       break

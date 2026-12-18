@@ -4,7 +4,7 @@
 
 import { useBotNames } from '../useBotLabel.ts'
 import { BotPicture } from './BotPicture.tsx'
-import { assigneeKind, priorityOf } from '../../lib/bot/board-model.ts'
+import { assigneeKind, isStoppedByYou, priorityOf } from '../../lib/bot/board-model.ts'
 import { chipLabel } from '../board-view.ts'
 import { placesText, usageLabel } from '../format.ts'
 import type { BoardTask } from '../../lib/bot/board-model.ts'
@@ -24,6 +24,12 @@ export function PriorityChip({ priority }: { priority: string | undefined }) {
 /** "Waiting on you": the same badge as the bot list's, for a card that waits on the person. */
 export function NeedsYouChip({ className }: { className?: string }) {
   return <Badge variant="attention" className={className} data-testid="needs-you-chip" title="This card is waiting on you">Waiting on you</Badge>
+}
+
+/** One label as a badge. The stop mark reads as words, and says what it does. */
+export function LabelChip({ label }: { label: string }) {
+  const stopped = isStoppedByYou({ labels: [label] })
+  return <Badge variant={stopped ? 'secondary' : 'outline'} title={stopped ? 'You ended its clone before it was done. Agents leave this card alone until you move it, write on it or continue the clone.' : undefined}>{stopped ? 'Stopped by you' : label}</Badge>
 }
 
 /** One assignee as a badge. */

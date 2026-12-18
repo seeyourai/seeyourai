@@ -21,7 +21,7 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/comp
 import { Link } from './bot-parts.tsx'
 import { Markdown } from './Markdown.tsx'
 import { RichText } from './RichText.tsx'
-import { NeedsYouChip, PriorityChip, WHO_BADGE } from './board-chips.tsx'
+import { LabelChip, NeedsYouChip, PriorityChip, WHO_BADGE } from './board-chips.tsx'
 import { STATUS_BADGE } from './TaskPage.tsx'
 
 /** How many of the newest notes the preview shows. */
@@ -67,7 +67,7 @@ export function CardPreview({ bot, id, board, now, onClose }: { bot: string; id:
               <PriorityChip priority={task.priority} />
               {isWaitingOnYou(task) && <NeedsYouChip />}
               <Badge variant={WHO_BADGE[task.assignee.length ? assigneeKind(task.assignee[0]!, bot) : 'other']} data-testid="card-preview-assignee">{assigneeWords(task, bot)}</Badge>
-              {task.labels.map(l => <Badge key={l} variant="outline">{l}</Badge>)}
+              {task.labels.map(l => <LabelChip key={l} label={l} />)}
             </div>
           </header>
           <Separator />
