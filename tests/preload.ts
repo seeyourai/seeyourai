@@ -14,6 +14,7 @@ import { afterAll, beforeEach } from 'bun:test'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
+import { registerOwnDir, stopOwnServerSync } from './own-tmux.ts'
 import { removeEarlierFilesTempDirs, removeTempDirs } from './tmp.ts'
 
 // Remember any inherited live mail dir and home so the backstop can forbid them explicitly,
@@ -74,6 +75,7 @@ delete process.env.TMUX
 delete process.env.TMUX_PANE
 const preloadTmuxDir = shortTemp('bht-')
 process.env.TMUX_TMPDIR = preloadTmuxDir
+registerOwnDir(preloadTmuxDir)
 
 // Bun.spawn and Bun.spawnSync without an `env` give the child the environment this process
 // STARTED with, not process.env as changed above (Bun 1.x). So every child a test or the
@@ -101,6 +103,7 @@ beforeEach(() => removeEarlierFilesTempDirs())
 // When the process exits, for a runner where 'exit' does fire.
 const cleanupOwn = () => {
   removeTempDirs()
+  try { stopOwnServerSync(preloadTmuxDir) } catch {}
   for (const d of [preloadHome, preloadTmuxDir])
     try { rmSync(d, { recursive: true, force: true }) } catch {}
 }
