@@ -21,6 +21,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { frontmatter } from './inspect.ts'
+import { isNotePrivate } from './note-private.ts'
 
 export interface MemNote {
   slug: string
@@ -202,7 +203,7 @@ export function pickCluster(notes: readonly MemNote[], skills: readonly OwnSkill
 const read = (p: string): string => { try { return readFileSync(p, 'utf8') } catch { return '' } }
 const isFile = (p: string): boolean => { try { return statSync(p).isFile() } catch { return false } }
 
-/** The agent's memory notes, with the topic index that lists each. A restart handoff and a note marked `private: true` are left out. */
+/** The agent's memory notes, with the topic index that lists each. A restart handoff and a note marked private (lib/bot/note-private.ts) are left out. */
 export function readMemoryNotes(botDir: string): MemNote[] {
   const dir = join(botDir, 'memory')
   let names: string[] = []
@@ -221,8 +222,8 @@ export function readMemoryNotes(botDir: string): MemNote[] {
     const p = join(dir, n)
     if (!isFile(p)) continue
     const text = read(p)
+    if (isNotePrivate(text)) continue
     const fm = frontmatter(text)
-    if (/^(true|yes|1)$/i.test((fm.private ?? '').trim())) continue
     out.push({
       slug, title: fm.name ?? slug, description: fm.description ?? '', type: (fm.type ?? '').trim(), topic: topicOf.get(slug) ?? null,
       links: [...new Set([...text.matchAll(/\[\[([a-z0-9][a-z0-9_-]*)\]\]/gi)].map(m => m[1]!))], text,

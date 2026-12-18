@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   CALL_LIMIT_MS, LOG_NAME, MAX_PICKS, costOf, costUnknown, eligible, noteList, numberNotes, parseSettings, pickerDir, pruneLog, readAnswer,
-  readMonthUsd, readNotes, readPickLog, runPick, summarize, systemText, userText, buildRequest, type PickLine, type RunDeps,
+  readMonthUsd, readNotes, readPickLog, runPick, summarize, systemText, userText, buildRequest, whyLeftOut, type PickLine, type RunDeps,
 } from '../src/lib/bot/note-picker.ts'
 import { formatSummary } from '../src/commands/note-picks.ts'
 
@@ -87,6 +87,19 @@ describe('the note list', () => {
     const list = readNotes(join(botDir, 'memory'))
     expect(list.map(n => n.slug)).toEqual(['chat-style', 'release-steps'])
     expect(list[0]!.name).toBe('chat-style')
+  })
+  test('a private mark in any spelling, or frontmatter not closed in the head, keeps a note out; index names ignore case', () => {
+    const marked = ['Private: true\n', 'private : true # family\n', '"private": on\n', 'metadata: {type: user, private: true}\n']
+    const files = marked.map((m, i) => ({ file: `p${i}.md`, head: note(`p${i}`, 'x', m) }))
+    files.push({ file: 'open.md', head: `---\nname: open\ndescription: ${'x'.repeat(9000)}`.slice(0, 8192) })
+    files.push({ file: 'bom.md', head: `\uFEFF${note('bom', 'x', 'private: true\n')}` })
+    files.push({ file: 'off.md', head: note('off', 'kept', 'private: false\n') })
+    files.push({ file: 'body.md', head: note('body', 'kept', '').replace('Body of body.', 'Write private: true to keep it home.') })
+    for (const f of ['memory.md', 'Memory.md', 'INDEX-tools.md', 'History-Index.md']) files.push({ file: f, head: note(f, 'an index') })
+    expect(noteList(files).map(n => n.slug)).toEqual(['body', 'off'])
+    expect(whyLeftOut('open.md', files.find(f => f.file === 'open.md')!.head)).toBe('private')
+    expect(whyLeftOut('Memory.md', note('m', 'x'))).toBe('an index')
+    expect(whyLeftOut('history-INDEX.md', note('m', 'x'))).toBe('an index')
   })
   test('descriptions are cut at 220 characters and put on one line', () => {
     const [n] = noteList([{ file: 'long.md', head: note('long', 'x'.repeat(500)) }])
