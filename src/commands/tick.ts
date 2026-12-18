@@ -19,6 +19,8 @@ import { lastFiredAt, recordFired } from '../lib/bot/schedule-glance.ts'
 import { botsDirOf, declaredFiles, readDeclared } from '../lib/bot/bot-roster.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { cronMatches } from '../lib/bot/cron.ts'
+import { bootTimeMs, createGapCollector, gapSlots, recordGap, runsOften, type GapCollector } from '../lib/system/gap-notice.ts'
+import { GAP_MIN_MS } from '../lib/system/gap-text.ts'
 import { markCronRun, markOneTime, markWindowEnded, markWindowStart } from '../lib/bot/schedule-edit.ts'
 import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, parseWindowEndedFrontmatter, parseWindowStartFrontmatter, tickStamp, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import { parseRepeat, repeatMatches, repeatProblem, windowCloseDue, windowEndPrompt } from '../lib/bot/schedule-repeat.ts'
@@ -80,6 +82,8 @@ export interface TickHooks {
   procRows?: () => Promise<ProcRow[]>
   /** Once per machine tick: records the plan meter sample. Absent = none, so tests touch no network. */
   planMeter?: () => Promise<unknown>
+  /** When the OS booted (epoch ms), for the note about a long gap; the real one when absent. */
+  bootTime?: () => number | null
 }
 
 /** The declared agents that are enabled, awake and run Claude Code. */
@@ -116,6 +120,8 @@ export async function tickOne(
      * (sleep, an outage). Daily-or-slower schedules due inside the gap are caught up once (catchUpSlot).
      */
     gapFrom?: number | null
+    /** Gathers the runs skipped and caught up in a gap of GAP_MIN_MS or more (lib/system/gap-notice.ts). Only with gapFrom. */
+    gap?: GapCollector
   },
   now = new Date(),
   hooks?: TickHooks,
@@ -379,6 +385,12 @@ export async function tickOne(
     if (boundsOk && withinBounds && repeatRaw) {
       const rule = parseRepeat(repeatRaw)
       const m = rule ? minutes.find(d => repeatMatches(rule, d, starts)) : undefined
+      // A repeating schedule is not replayed after a gap: what was due in it is skipped.
+      if (rule && deps.gap && deps.gapFrom != null) {
+        const on = (d: Date) => repeatMatches(rule, d, starts)
+        const slots = gapSlots(on, deps.gapFrom, minutes[0]!.getTime())
+        deps.gap.skip(ctx.botName, name, slots, slots.length > 0 && runsOften(on, slots.at(-1)!))
+      }
       if (m) {
         await log(`firing: ${name} (${repeatRaw}${late(m)}) for ${ctx.botName}`)
         const item = { name, oneTime: false, countTarget: count !== null ? runs + 1 : undefined, windowed: !!untilRaw, at: minuteOf(m) }
@@ -387,13 +399,24 @@ export async function tickOne(
       }
     } else if (boundsOk && withinBounds && cron) {
       let m = minutes.find(d => cronMatches(cron, d))
+      let caught = false
+      let slot: Date | null = null
       if (!m && deps.gapFrom != null) {
         // A long gap: the most recent slot of a daily-or-slower schedule, once, unless it fired since or did not exist yet.
-        const slot = catchUpSlot(cron, now, deps.gapFrom, minutes[0])
+        slot = catchUpSlot(cron, now, deps.gapFrom, minutes[0])
         if (slot && (lastFiredAt(ctx.seeyouraiHome, ctx.botName, name) ?? 0) < slot.getTime() && fileMtime(join(ctx.schedulesDir, f)) <= slot.getTime()) {
           m = slot
+          caught = true
           await log(catchUpLine(name, slot, deps.gapFrom, now))
         }
+      }
+      if (deps.gap && deps.gapFrom != null) {
+        // Due in the gap and not run: not a slot before the schedule existed, nor the one caught up or run already.
+        const mtime = fileMtime(join(ctx.schedulesDir, f))
+        const slots = gapSlots(d => cronMatches(cron, d), deps.gapFrom, minutes[0]!.getTime()).filter(t => t >= mtime)
+        const handled = caught || (slot && (lastFiredAt(ctx.seeyouraiHome, ctx.botName, name) ?? 0) >= slot.getTime()) ? 1 : 0
+        deps.gap.skip(ctx.botName, name, slots.slice(0, slots.length - handled), slots.length > 0 && runsOften(d => cronMatches(cron, d), slots.at(-1)!))
+        if (caught) deps.gap.caughtUp()
       }
       if (m) {
         await log(`firing: ${name} (${cron}${late(m)}) for ${ctx.botName}`)
@@ -407,11 +430,14 @@ export async function tickOne(
         await log(`schedule ${name} skipped: invalid at (${atRaw})`)
       } else {
         const lateMs = now.getTime() - atDate.getTime()
+        const inGap = !!deps.gap && deps.gapFrom != null && atDate.getTime() > deps.gapFrom && atDate.getTime() < minutes[0]!.getTime()
         if (lateMs >= 0 && lateMs <= graceMs) {
+          if (inGap) deps.gap!.caughtUp()
           await log(`firing: ${name} (once at ${atRaw}) for ${ctx.botName}`)
           if (when) gated.push({ name, command: when, timeoutSec: whenTimeoutSec(text), oneTime: true, at: minuteOf(now) })
           else due.push({ name, oneTime: true, at: minuteOf(now) })
         } else if (lateMs > graceMs) {
+          if (inGap) deps.gap!.skip(ctx.botName, name, [atDate.getTime()])
           await markOneTime(ctx.botDir, name, 'missed', now.toISOString())
           const msg = `⚠️ ${ctx.botName}: schedule "${name}" missed (was due ${onceWords(atDate)})`
           await log(`schedule ${name} MISSED: was due ${atRaw}`)
@@ -530,7 +556,7 @@ function spawnDreamRead(ctx: BotContext): void {
 }
 
 /** Types the nightly memory pass when this agent's minute has come. True = it was handed over (or tried). */
-async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>; roster?: readonly string[]; startDreamRead?: (ctx: BotContext) => void }, now: Date, minutes: readonly Date[], gapFrom: number | null = null): Promise<boolean> {
+async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: BotContext, name: string, log: Logger, prepared?: PreparedRun) => Promise<boolean>; roster?: readonly string[]; startDreamRead?: (ctx: BotContext) => void; gap?: GapCollector }, now: Date, minutes: readonly Date[], gapFrom: number | null = null): Promise<boolean> {
   if (!ctx.botEnvPath) return false // a folder with no declaration is not an agent of this install
   const plan = dreamingPlan({ seeyouraiHome: ctx.seeyouraiHome, bot: ctx.botName, botDir: ctx.botDir, raw: ctx.raw, botCmd: ctx.botCmd, roster: deps.roster ?? [] })
   if (!plan.enabled) {
@@ -550,10 +576,17 @@ async function fireDreaming(ctx: BotContext, deps: { log: Logger; run?: (ctx: Bo
   if (!minutes.some(m => cronMatches(plan.cron, m))) {
     // After a long gap the night's pass may have been slept through: run it once, unless it ran since that slot.
     const slot = gapFrom === null ? null : catchUpSlot(plan.cron, now, gapFrom, minutes[0])
-    if (!slot) return false
+    const slots = deps.gap && gapFrom !== null ? gapSlots(d => cronMatches(plan.cron, d), gapFrom, minutes[0]!.getTime()) : []
+    if (!slot) {
+      deps.gap?.skip(ctx.botName, DREAMING_NAME, slots)
+      return false
+    }
     const since = dreamingSince(ctx.seeyouraiHome, ctx.botName)
     const passed = lastDreamingPass(ctx.seeyouraiHome, ctx.botName)
-    if ((since !== null && since > slot.getTime()) || (passed !== null && passed >= slot.getTime())) return false
+    const ranSince = (since !== null && since > slot.getTime()) || (passed !== null && passed >= slot.getTime())
+    deps.gap?.skip(ctx.botName, DREAMING_NAME, slots.slice(0, Math.max(0, slots.length - 1)))
+    if (ranSince) return false
+    deps.gap?.caughtUp()
     await deps.log(catchUpLine(DREAMING_NAME, slot, gapFrom!, now))
   }
   // Read the day first (detached: a read can take minutes). Chats happen even when no memory file changed, so this comes before the skip.
@@ -773,16 +806,19 @@ export async function tickAll(
       const skipped = minutes.length > 1 ? minutes.length - 1 : 0
       if (skipped) await log(`firing ${skipped} minute${skipped === 1 ? '' : 's'} no tick reached`)
       const roster = files.map(f => f.name)
+      // A gap of 30 minutes or more is told once for the whole computer (lib/system/gap-notice.ts).
+      const gap = !unlocked && lastMinute !== null && gapFrom !== null && now.getTime() - lastMinute >= GAP_MIN_MS ? createGapCollector() : undefined
       for (const ctx of agents) {
         try {
           // The save is done below, after every agent's schedules.
-          await tickOne(ctx, { autosync: async () => {}, log, roster, minutes, gapFrom: unlocked ? null : gapFrom }, now, hooks)
+          await tickOne(ctx, { autosync: async () => {}, log, roster, minutes, gapFrom: unlocked ? null : gapFrom, ...(gap ? { gap } : {}) }, now, hooks)
         } catch (err) {
           const msg = `${ctx.botName}: ${err instanceof Error ? err.message : String(err)}`
           failed.push(msg)
           await log(`tick failed for ${msg}`)
         }
       }
+      if (gap && lastMinute !== null) recordGap(seeyouraiHome, { from: lastMinute, to: now.getTime(), bootAt: (hooks?.bootTime ?? (() => bootTimeMs(now.getTime())))(), collected: gap.result() })
     } finally {
       release()
     }

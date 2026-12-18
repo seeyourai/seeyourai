@@ -93,6 +93,7 @@ import { planLimits } from '../lib/claude/plan-limits.ts'
 import type { WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
 import { accessRoutes } from './access-routes.ts'
 import { backgroundRoutes } from './background-routes.ts'
+import { gapNoticeRoutes } from './gap-notice-routes.ts'
 import type { BackgroundWatch } from './background-watch.ts'
 import type { PeerAccessOpts } from '../lib/access/peer-access.ts'
 import type { HostVerifier } from '../lib/access/host-credential.ts'
@@ -303,6 +304,10 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     }
     {
       const r = await backgroundRoutes(req, url, ctx, { watch: opts.background })
+      if (r) return r
+    }
+    {
+      const r = await gapNoticeRoutes(req, url, ctx, { seeyouraiHome: homeOf(opts) })
       if (r) return r
     }
     // How locked this computer is, and the owner's switches (access-routes.ts).

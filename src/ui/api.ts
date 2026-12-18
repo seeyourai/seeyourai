@@ -1,3 +1,4 @@
+import type { GapRecord } from '../lib/system/gap-text.ts'
 import type { ExposureReport } from '../lib/system/exposure-types.ts'
 export type { ExposureReport }
 import type { PackageView } from '../lib/jobs/package-view-types.ts'
@@ -1796,6 +1797,9 @@ export const api = {
   access: () => getJSON<AccessInfo>('/api/access'),
   /** Is background running (schedules and updates) alive? Home shows a banner when it is not. */
   background: () => getJSON<{ running: boolean; message: string | null; command: string }>('/api/background'),
+  /** The one line about a long gap with no tick (null = nothing to say). This computer only. */
+  gapNotice: () => getJSON<{ notice: GapRecord | null }>('/api/gap-notice'),
+  dismissGapNotice: (id: number) => postJSON<{ ok: boolean }>('/api/gap-notice/dismiss', { id }),
   /** Start background running again (owner, fresh sign-in). */
   fixBackground: () => postJSON<{ ok: boolean; running: boolean; message: string | null; command: string; error?: string }>('/api/background/fix', {}),
   setProfile: (profile: 'locked' | 'home') => postJSON<AccessInfo & { ok: true }>('/api/access/profile', { profile }),
