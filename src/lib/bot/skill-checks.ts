@@ -15,6 +15,7 @@ import { scheduleGlance } from './schedule-glance.ts'
 import { overlappingSchedules } from './schedule-overlap.ts'
 import { packageChecks } from './package-checks.ts'
 import { madeFromTemplate, TEMPLATE_MEMORY_FILES } from './bot-templates.ts'
+import { readKnownComputers } from '../system/known-computers.ts'
 import { parseCronFrontmatter, parseAtFrontmatter, parseFrontmatterKey } from './schedule-file.ts'
 
 export type CheckKind = 'shadow' | 'overlap' | 'dead-ref' | 'schedule' | 'machine' | 'unsaved' | 'load' | 'index' | 'fact' | 'unpushed' | 'board' | 'package' | 'portable'
@@ -28,6 +29,8 @@ export interface Finding {
   fix: string
   /** The dashboard tab that shows more (the check links to it). */
   link?: 'package'
+  /** Only worth a look, not a warning: shown by the command, left out of the dashboard's warning list. */
+  note?: true
 }
 
 export interface BuiltInSkill { name: string; description: string }
@@ -179,32 +182,81 @@ async function movedTo(span: string, o: CheckOpts): Promise<string | null> {
   return found.length === 1 ? found[0]! : null
 }
 
+/** The sentence of `line` that holds index `at`: split after . ! or ? followed by a space. A list item is one line, so it is one unit. */
+function sentenceAt(line: string, at: number): string {
+  let start = 0
+  for (const m of line.matchAll(/[.!?]\s+/g)) {
+    const end = m.index! + m[0].length
+    if (end <= at) start = end
+    else return line.slice(start, m.index! + 1)
+  }
+  return line.slice(start)
+}
+
+/** The sentence says this path is on another computer: names a known other computer, or says "on the other computer". */
+function placedElsewhere(sentence: string, others: readonly string[]): boolean {
+  if (/\bon the other computer\b/i.test(sentence)) return true
+  const low = sentence.toLowerCase()
+  return others.some(n => namesHost(low, n))
+}
+
+/** The sentence says a command makes this path later ("the default ledger for --record", "is made by the first run"). */
+const MADE_LATER = /\b(?:is|are|will be|gets?|get) (?:made|created|written|generated) (?:by|when|on) \w|\bthe default [\w -]{1,24}? for `?--[\w-]+/i
+
+export interface ReferenceReport { gone: string[]; notes: string[] }
+
+/** The other computers this install knows: their short names and host names, minus this one. */
+function otherComputers(o: CheckOpts): string[] {
+  const me = new Set([o.hostName ?? hostname(), (o.hostName ?? hostname()).split('.')[0]!].map(n => n.toLowerCase()))
+  const names = new Set<string>()
+  for (const c of readKnownComputers(o.home)) for (const n of [c.name, c.hostname]) if (n && n.length >= 3 && !me.has(n.toLowerCase())) names.add(n.toLowerCase())
+  return [...names]
+}
+
+const insideHome = (p: string, home: string): boolean => p === home || p.startsWith(home + sep)
+
 /** What in a note points at nothing: paths that do not exist and commands the CLI does not have. */
 export async function deadReferences(text: string, o: CheckOpts, ignore: ReadonlySet<string> = new Set()): Promise<string[]> {
+  return (await referenceReport(text, o, ignore)).gone
+}
+
+/**
+ * Like deadReferences, with the softer cases split out as notes: a path the same sentence places on another computer is skipped
+ * (this disk cannot judge it); a path the sentence says a command makes later, inside the seeyourai home, is a note. Each message
+ * says which line it read (`[line N]`).
+ */
+export async function referenceReport(text: string, o: CheckOpts, ignore: ReadonlySet<string> = new Set()): Promise<ReferenceReport> {
   const userHome = o.userHome ?? homedir()
-  const gone = new Set<string>()
+  const others = otherComputers(o)
   const lines = text.split('\n')
   const live = new Set<string>()   // spans that point at something at least once outside an example, history or other-repo line
   const dead = new Map<string, string>()
-  for (const line of lines) {
+  const soft = new Map<string, string>()
+  for (const [i, line] of lines.entries()) {
     if (EXAMPLE_LINE.test(line) || OTHER_REPO_LINE.test(line)) continue
     for (const m of line.matchAll(/`([^`\n]+)`/g)) {
       const span = m[1]!.trim()
       if (isHistory(line, m.index!)) continue
       if (ignore.has(span.replace(/^\.\//, ''))) continue
       const place = placeOf(span, o, userHome)
+      const at = ` [line ${i + 1}]`
       if (place !== null) {
         if (await stat(place).catch(() => null)) { live.add(span); continue }
+        const sentence = sentenceAt(line, m.index!)
+        if (placedElsewhere(sentence, others)) continue
+        if (MADE_LATER.test(sentence) && insideHome(dirname(place), o.home)) { soft.set(span, `'${span}' (not there yet; the text says a command makes it)${at}`); continue }
         const moved = await movedTo(span, o)
-        dead.set(span, moved ? `'${span}' (moved: ${moved === 'about-you.md' ? 'the current layout keeps about-you.md at the brain root, so point at about-you.md' : `it is now at ${moved}, so point at that`})` : `'${span}' (no such file or folder)`)
+        dead.set(span, moved ? `'${span}' (moved: ${moved === 'about-you.md' ? 'the current layout keeps about-you.md at the brain root, so point at about-you.md' : `it is now at ${moved}, so point at that`})${at}` : `'${span}' (no such file or folder)${at}`)
         continue
       }
       const c = CMD_RE.exec(span)
-      if (c && !o.knows(c[1]!, c[2] ?? null)) dead.set(span, `'${span}' (seeyourai has no such command)`)
+      if (c && !o.knows(c[1]!, c[2] ?? null)) dead.set(span, `'${span}' (seeyourai has no such command)${at}`)
     }
   }
+  const gone = new Set<string>(), notes = new Set<string>()
   for (const [span, msg] of dead) if (!live.has(span)) gone.add(msg)
-  return [...gone]
+  for (const [span, msg] of soft) if (!live.has(span) && !dead.has(span)) notes.add(msg)
+  return { gone: [...gone], notes: [...notes] }
 }
 
 /** Host names that are also ordinary words or OS names: they only count in a host-like place (user@name, name.local, //name, name:80). */
@@ -251,8 +303,9 @@ async function deadAndSchedules(skills: BrainSkill[], o: CheckOpts): Promise<Fin
   const out: Finding[] = []
   const note = async (where: string, text: string) => {
     // A file made from the built-in template names memory files it tells the agent to create; they are not gone, just not written yet.
-    const gone = await deadReferences(text, o, madeFromTemplate(text) ? new Set(TEMPLATE_MEMORY_FILES) : undefined)
+    const { gone, notes } = await referenceReport(text, o, madeFromTemplate(text) ? new Set(TEMPLATE_MEMORY_FILES) : undefined)
     if (gone.length) out.push({ check: 'dead-ref', where, text: `names something that is gone: ${gone.join(', ')}.`, fix: fixDead(where) })
+    if (notes.length) out.push({ check: 'dead-ref', where, note: true, text: `names something a command makes later: ${notes.join(', ')}.`, fix: `Nothing to do once the command has run. If it never will, edit ${where}.` })
   }
   for (const f of await instructionFiles(o.botDir)) await note(f.rel, f.text)
   const host = o.hostName ?? hostname()
@@ -268,8 +321,9 @@ async function deadAndSchedules(skills: BrainSkill[], o: CheckOpts): Promise<Fin
     if (text === null || text.includes(MARKER)) continue
     const where = `schedules/${f}`
     if (parseCronFrontmatter(text) !== null || parseAtFrontmatter(text) !== null) { await note(where, text); continue }
-    const gone = await deadReferences(text, o)
+    const { gone, notes } = await referenceReport(text, o)
     if (gone.length) out.push({ check: 'schedule', where, text: `has no cron: line, so it never runs on its own, and it names something that is gone: ${gone.join(', ')}.`, fix: `Delete ${where}, or fix what it names and add a cron: line.` })
+    if (notes.length) out.push({ check: 'dead-ref', where, note: true, text: `names something a command makes later: ${notes.join(', ')}.`, fix: `Nothing to do once the command has run. If it never will, edit ${where}.` })
   }
   return out
 }
@@ -301,6 +355,6 @@ export async function agentChecks(o: CheckOpts): Promise<Finding[]> {
 }
 
 export function formatFindings(list: readonly Finding[]): string {
-  return list.map(f => `${f.where}: ${f.text}\n  Fix: ${f.fix}\n`).join('')
+  return list.map(f => `${f.where}: ${f.note ? 'note: ' : ''}${f.text}\n  Fix: ${f.fix}\n`).join('')
 }
 
