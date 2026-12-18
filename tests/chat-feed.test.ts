@@ -9,7 +9,7 @@ import { needs } from './helpers/capabilities.ts'
 import { appendFileSync, mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createChatFeed, FEED_HELD_SCAN_MS, FEED_RING, FEED_TEXT_CHARS, feedItemOf, parseCursor, type ChatFeed } from '../src/commands/chat-feed.ts'
+import { cloneLabel, createChatFeed, FEED_HELD_SCAN_MS, FEED_RING, FEED_TEXT_CHARS, feedItemOf, parseCursor, type ChatFeed } from '../src/commands/chat-feed.ts'
 import { NOTIFY_FEED_PATH, notifyRoutes } from '../src/commands/notify-routes.ts'
 import { threadPath } from '../src/commands/chat.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
@@ -56,6 +56,18 @@ describe('feedItemOf: what is a message for the phone', () => {
   test('a bot line, its words and when', () => {
     expect(feedItemOf('helperbot', 'voice', { direction: 'out', text: 'Done: the report is ready.', id: 'a1', ts: '2026-01-01T00:00:00.000Z' }))
       .toEqual({ bot: 'helperbot', botLabel: 'helperbot', thread: 'voice', id: 'a1', ts: '2026-01-01T00:00:00.000Z', text: 'Done: the report is ready.' })
+  })
+  test('a clone\'s line says where its own chat is', () => {
+    expect(feedItemOf('notes bot', 'i-0a1b2c3d', { direction: 'out', text: 'hi', id: 'a1', ts: '' })!.href).toBe('/bot/notes%20bot/clone/i-0a1b2c3d')
+    expect('href' in feedItemOf('helperbot', 'main', { direction: 'out', text: 'hi', id: 'a1', ts: '' })!).toBe(false)
+  })
+  test('a clone\'s title comes from its record, only for its own agent', () => {
+    mkdirSync(join(home, 'instances'), { recursive: true })
+    writeFileSync(join(home, 'instances', 'i-0a1b2c3d.json'), JSON.stringify({ agent: 'helperbot', title: 'Plan the trip', task: 'Plan it.' }))
+    expect(cloneLabel(home, 'helperbot', 'i-0a1b2c3d')).toBe('Plan the trip')
+    expect(cloneLabel(home, 'otherbot', 'i-0a1b2c3d')).toBeUndefined()
+    expect(cloneLabel(home, 'helperbot', 'i-ffffffff')).toBeUndefined()
+    expect(cloneLabel(home, 'helperbot', '../i-0a1b2c3d')).toBeUndefined()
   })
   test('never the person’s own line, a reaction, an empty or undelivered line, or the app talk API’s thread', () => {
     expect(feedItemOf('helperbot', 'voice', { direction: 'in', text: 'hi', id: 'a', ts: '' })).toBeNull()

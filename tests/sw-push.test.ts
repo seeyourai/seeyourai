@@ -101,6 +101,18 @@ describe('when a push becomes a notification', () => {
     }
   })
 
+  test('a clone has its own notification, held back only by its own page', async () => {
+    const url = '/bot/helperbot/clone/i-0a1b2c3d'
+    const agentPage = await worker([client('/talk?bot=helperbot', { visibilityState: 'visible' })])
+    await agentPage.push({ ...reply, url })
+    expect(agentPage.shown[0]!.opts).toMatchObject({ tag: `bot-${url}`, data: { url } })
+    const clonePage = await worker([client(url, { visibilityState: 'visible' })])
+    await clonePage.push({ ...reply, url })
+    expect(clonePage.shown).toHaveLength(0)
+    await clonePage.push(reply) // its agent's still shows
+    expect(clonePage.shown).toHaveLength(1)
+  })
+
   test('a call running in any page of this device means no notification', async () => {
     const w = await worker([client('/talk?bot=otherbot', { answer: { inCall: true } }), client('/')])
     await w.push(reply)

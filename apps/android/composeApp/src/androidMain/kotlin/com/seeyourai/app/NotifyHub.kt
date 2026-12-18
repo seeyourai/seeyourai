@@ -70,7 +70,7 @@ object NotifyHub {
     /** Tells the page's status line that something changed (set while a web view is up). */
     internal var onChange: (() -> Unit)? = null
 
-    /** Opens a bot's chat in the web view on screen; null while there is none. */
+    /** Opens a chat's page (a path) in the web view on screen; null while there is none. */
     internal var openInView: ((String) -> Unit)? = null
     private var pendingChat: String? = null
 
@@ -96,34 +96,32 @@ object NotifyHub {
     }
 
     /** The page's notify.viewing, and the activity's resume/pause. */
-    internal fun viewing(context: Context, bot: String?, foreground: Boolean) = post {
-        inbox.viewing(bot, foreground)?.let { MessageNotifier.cancel(context, it) }
+    internal fun viewing(context: Context, key: String?, foreground: Boolean) = post {
+        inbox.viewing(key, foreground)?.let { MessageNotifier.cancel(context, it) }
     }
 
-    internal fun foreground(context: Context, on: Boolean) = viewing(context, inbox.viewingBot, on)
+    internal fun foreground(context: Context, on: Boolean) = viewing(context, inbox.viewingChat, on)
 
-    /** Read, swiped away, or its chat opened: the bot's notification goes. */
-    internal fun clear(context: Context, bot: String) = post {
-        inbox.clear(bot)
-        MessageNotifier.cancel(context, bot)
+    /** Read, swiped away, or opened: the chat's notification goes ([key]: its [chatKey]). */
+    internal fun clear(context: Context, key: String) = post {
+        inbox.clear(key)
+        MessageNotifier.cancel(context, key)
     }
 
-    /** A tap that switched to another front door: that bot's chat opens once the new door's page loads. */
-    fun openChatAfterSwitch(context: Context, bot: String) {
+    /**
+     * From a notification's tap (MainActivity): show the chat it is from, the page [path] (null or not a page of the
+     * dashboard: where [chatPath] says). [afterSwitch]: the tap switched to another front door, so it opens once that door's page loads.
+     */
+    fun openChat(context: Context, bot: String, thread: String?, path: String?, afterSwitch: Boolean = false) {
         if (!BridgeDispatcher.validBot(bot)) return
-        clear(context, bot)
-        pendingChat = bot
-    }
-
-    /** From a notification's tap (MainActivity): show that bot's chat. */
-    fun openChat(context: Context, bot: String) {
-        if (!BridgeDispatcher.validBot(bot)) return
-        clear(context, bot)
+        val from = thread ?: MAIN_THREAD
+        clear(context, chatKey(bot, from))
+        val page = path?.takeIf(::isPagePath) ?: chatPath(bot, from)
         val view = openInView
-        if (view != null) view(bot) else pendingChat = bot
+        if (view != null && !afterSwitch) view(page) else pendingChat = page
     }
 
-    /** The chat to open when the web view first loads (a tap that started the app). */
+    /** The chat's page to open when the web view first loads (a tap that started the app). */
     internal fun takePendingChat(): String? = pendingChat.also { pendingChat = null }
 
     internal fun permissionHeld(context: Context): Boolean =

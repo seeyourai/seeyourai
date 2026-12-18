@@ -21,12 +21,12 @@ import androidx.core.graphics.drawable.IconCompat
 import com.seeyourai.shared.R
 
 /**
- * The message notifications: like a text from a friend. One conversation per bot
- * (MessagingStyle, the bot as a Person with its initials in its colour, a conversation shortcut so
+ * The message notifications: like a text from a friend. One conversation per chat, a bot's
+ * or one of its clones' (MessagingStyle, the bot as a Person with its initials in its colour, a conversation shortcut so
  * Android files it under Conversations), all in one group. Each bot has its own channel (named after
  * it, in the channel group "Agents"; high importance: it sounds and peeks) plus one for what it marks
  * urgent, and what it marks low goes to a shared quiet one, so the person can tune each bot in
- * Android's own settings (channels: [channelFor]). Tap = that bot's chat; Reply right from the
+ * Android's own settings (channels: [channelFor]). Tap = that very chat; Reply right from the
  * notification; Mark as read. Main thread (NotifyHub).
  *
  * THE WATCH. Android bridges a phone's notifications to a paired Wear OS watch by itself, unless
@@ -55,6 +55,8 @@ internal object MessageNotifier {
     const val EXTRA_SERVER = "server"
     const val EXTRA_THREAD = "thread"
     const val EXTRA_LABEL = "label"
+    const val EXTRA_THREAD_LABEL = "threadLabel"
+    const val EXTRA_PATH = "path"
 
     /** The channel group and the shared quiet channel (the summary's too); a bot's own are made when it first writes. */
     fun ensureChannel(context: Context) {
@@ -87,8 +89,8 @@ internal object MessageNotifier {
 
     private fun botPerson(context: Context, c: Inbox.Conversation): Person =
         Person.Builder()
-            .setName(c.label)
-            .setKey("bot:${c.bot}")
+            .setName(c.title)
+            .setKey("bot:${c.key}")
             .setIcon(IconCompat.createWithAdaptiveBitmap(avatar(context, c.bot)))
             .setImportant(true)
             .build()
@@ -112,40 +114,44 @@ internal object MessageNotifier {
         return b
     }
 
-    /** The intent that opens a bot's chat (MainActivity handles ACTION_OPEN_CHAT). */
-    internal fun openIntent(context: Context, bot: String): Intent? {
+    /** The intent that opens a chat (MainActivity handles ACTION_OPEN_CHAT): the page [path]. */
+    internal fun openIntent(context: Context, bot: String, thread: String = MAIN_THREAD, path: String = chatPath(bot, thread)): Intent? {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
         return Intent(ACTION_OPEN_CHAT)
             .setComponent(launch.component)
             .putExtra(EXTRA_BOT, bot)
+            .putExtra(EXTRA_THREAD, thread)
+            .putExtra(EXTRA_PATH, path)
             // The front door the message came from: the tap opens the chat there, not on whichever door is current.
             .putExtra(EXTRA_SERVER, serverOf(context))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 
-    internal fun code(bot: String, which: Int) = (bot.hashCode() and 0x0FFFFFFF) * 4 + which
+    internal fun code(key: String, which: Int) = (key.hashCode() and 0x0FFFFFFF) * 4 + which
 
     private fun broadcast(context: Context, c: Inbox.Conversation, action: String, which: Int, mutable: Boolean): PendingIntent =
         PendingIntent.getBroadcast(
-            context, code(c.bot, which),
+            context, code(c.key, which),
             Intent(context, MessageActionReceiver::class.java)
                 .setAction(action)
                 .putExtra(EXTRA_BOT, c.bot)
                 .putExtra(EXTRA_THREAD, c.thread)
-                .putExtra(EXTRA_LABEL, c.label),
+                .putExtra(EXTRA_LABEL, c.label)
+                .putExtra(EXTRA_THREAD_LABEL, c.threadLabel)
+                .putExtra(EXTRA_PATH, c.path),
             // RemoteInput fills the reply in, so Reply's intent must be mutable (it is explicit: only our receiver gets it).
             (if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE) or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-    private fun shortcutId(bot: String) = "bot:$bot"
+    private fun shortcutId(key: String) = "bot:$key"
 
     private fun pushShortcut(context: Context, c: Inbox.Conversation, person: Person) {
-        val open = openIntent(context, c.bot) ?: return
+        val open = openIntent(context, c.bot, c.thread, c.path) ?: return
         runCatching {
             ShortcutManagerCompat.pushDynamicShortcut(
                 context,
-                ShortcutInfoCompat.Builder(context, shortcutId(c.bot))
-                    .setShortLabel(c.label)
+                ShortcutInfoCompat.Builder(context, shortcutId(c.key))
+                    .setShortLabel(c.title)
                     .setLongLived(true)
                     .setPerson(person)
                     .setIcon(IconCompat.createWithAdaptiveBitmap(avatar(context, c.bot)))
@@ -155,7 +161,7 @@ internal object MessageNotifier {
         }
     }
 
-    /** Post (or update) a bot's conversation. [newMessage]: sound and peek (unless it is low priority); else silent (an update). */
+    /** Post (or update) a chat's conversation. [newMessage]: sound and peek (unless it is low priority); else silent (an update). */
     fun show(context: Context, c: Inbox.Conversation, newMessage: Boolean) {
         val nm = NotificationManagerCompat.from(context)
         if (!NotifyHub.permissionHeld(context)) return
@@ -166,7 +172,7 @@ internal object MessageNotifier {
         val style = NotificationCompat.MessagingStyle(me)
         for (m in c.messages) style.addMessage(m.text, tsMillis(m.ts), if (m.fromMe) null else bot)
         val reply = NotificationCompat.Action.Builder(R.drawable.ic_notify_message, "Reply", broadcast(context, c, ACTION_REPLY, 0, mutable = true))
-            .addRemoteInput(RemoteInput.Builder(KEY_REPLY).setLabel("Message ${c.label}").build())
+            .addRemoteInput(RemoteInput.Builder(KEY_REPLY).setLabel("Message ${c.title}").build())
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
             .setShowsUserInterface(false)
             .setAllowGeneratedReplies(true)
@@ -175,16 +181,16 @@ internal object MessageNotifier {
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
             .setShowsUserInterface(false)
             .build()
-        val open = openIntent(context, c.bot)?.let {
-            PendingIntent.getActivity(context, code(c.bot, 2), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val open = openIntent(context, c.bot, c.thread, c.path)?.let {
+            PendingIntent.getActivity(context, code(c.key, 2), it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
         val alert = newMessage && plan.alert
         val n = NotificationCompat.Builder(context, plan.channel.id)
             .setSmallIcon(R.drawable.ic_notify_message)
-            .setContentTitle(c.label)
+            .setContentTitle(c.title)
             .setContentText(watchText(c.messages.lastOrNull()?.text ?: ""))
             .setStyle(style)
-            .setShortcutId(shortcutId(c.bot))
+            .setShortcutId(shortcutId(c.key))
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setColor(botColor(c.bot))
@@ -192,8 +198,8 @@ internal object MessageNotifier {
             .setLocalOnly(plan.localOnly)
             .extend(
                 NotificationCompat.WearableExtender()
-                    .setBridgeTag("bot:${c.bot}")
-                    .setDismissalId("bot:${c.bot}")
+                    .setBridgeTag("bot:${c.key}")
+                    .setDismissalId("bot:${c.key}")
                     .setContentIntentAvailableOffline(false),
             )
             .setAutoCancel(true)
@@ -207,21 +213,26 @@ internal object MessageNotifier {
             .apply { if (open != null) setContentIntent(open) }
             .build()
         try {
-            nm.notify(c.bot, MESSAGE_ID, n)
+            nm.notify(c.key, MESSAGE_ID, n)
             summary(context)
         } catch (_: SecurityException) { /* the permission was taken away a moment ago */ }
     }
 
-    /** The group's summary (Android folds several conversations under it). */
-    private fun summary(context: Context) {
+    /** The group's summary (Android folds several conversations under it). [gone]: the chat just cancelled, which Android may still list. */
+    private fun summary(context: Context, gone: String? = null) {
         val nm = NotificationManagerCompat.from(context)
         val active = NotifyHub.inbox.active()
-        if (active.isEmpty()) { nm.cancel(SUMMARY_TAG, MESSAGE_ID); return }
+        if (active.isEmpty()) {
+            // After a restart the app remembers none, but chats from before may still be showing: taking the summary away takes them too.
+            val others = runCatching { nm.activeNotifications.any { it.id == MESSAGE_ID && it.tag != null && it.tag != SUMMARY_TAG && it.tag != gone } }.getOrDefault(false)
+            if (!others) nm.cancel(SUMMARY_TAG, MESSAGE_ID)
+            return
+        }
         val n = NotificationCompat.Builder(context, QUIET_CHANNEL.id)
             .setSmallIcon(R.drawable.ic_notify_message)
-            .setContentTitle(if (active.size == 1) active[0].label else "${active.size} agents wrote")
-            .setContentText(watchText(active.joinToString(", ") { it.label }))
-            .setStyle(NotificationCompat.InboxStyle().also { s -> active.forEach { s.addLine("${it.label}: ${watchText(it.messages.lastOrNull()?.text ?: "")}") } })
+            .setContentTitle(if (active.size == 1) active[0].title else "${active.size} chats have messages")
+            .setContentText(watchText(active.joinToString(", ") { it.title }))
+            .setStyle(NotificationCompat.InboxStyle().also { s -> active.forEach { s.addLine("${it.title}: ${watchText(it.messages.lastOrNull()?.text ?: "")}") } })
             .setLocalOnly(false)
             .extend(NotificationCompat.WearableExtender().setBridgeTag("summary"))
             .setGroup(GROUP)
@@ -233,10 +244,11 @@ internal object MessageNotifier {
         try { nm.notify(SUMMARY_TAG, MESSAGE_ID, n) } catch (_: SecurityException) { }
     }
 
-    fun cancel(context: Context, bot: String) {
+    /** Take a chat's notification away, by its [chatKey]. */
+    fun cancel(context: Context, key: String) {
         val nm = NotificationManagerCompat.from(context)
-        nm.cancel(bot, MESSAGE_ID)
-        summary(context)
+        nm.cancel(key, MESSAGE_ID)
+        summary(context, gone = key)
     }
 
     fun cancelAll(context: Context) {

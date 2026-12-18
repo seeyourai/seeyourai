@@ -15,6 +15,8 @@
 
 /** The least `capabilities.notify` that has notify.status/enable/disable/viewing. */
 export const NOTIFY_CAPABILITY = 1
+/** The least `capabilities.notify` that knows a clone's chat from its agent's (`notify.viewing {bot, thread}`). */
+export const NOTIFY_THREADS_CAPABILITY = 2
 
 export type NotifyState = 'off' | 'connecting' | 'connected' | 'retrying' | 'signed-out' | 'unsupported'
 
@@ -101,9 +103,11 @@ export function notifyRow(i: { can: boolean; status: NotifyStatus | null; phase:
   return { more, home: forHome ? more : null }
 }
 
-/** The chat on screen, for the app: no notification for the bot whose chat the person is looking at (null: none). */
-export function tellAppViewing(bot: string | null, w: object = globalThis): void {
+/** The chat on screen, for the app: no notification for the chat the person is looking at (null: none). `clone`: the thread of one of the bot's clones. */
+export function tellAppViewing(bot: string | null, clone?: string, w: object = globalThis): void {
   if (!canNotify(w)) return
-  const b = (w as { seeyourai: { call(n: string, a?: unknown): Promise<unknown> } }).seeyourai
-  b.call('notify.viewing', { bot }).catch(() => {})
+  const b = (w as { seeyourai: { capabilities: Record<string, number>; call(n: string, a?: unknown): Promise<unknown> } }).seeyourai
+  // An older app would take a clone's chat for its agent's, and hold back the agent's messages.
+  if (clone && b.capabilities.notify! < NOTIFY_THREADS_CAPABILITY) return
+  b.call('notify.viewing', clone && bot ? { bot, thread: clone } : { bot }).catch(() => {})
 }

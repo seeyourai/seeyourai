@@ -49,6 +49,9 @@ import { archiveFilesSync } from '../lib/core/segments.ts'
 import { PERMISSIONS_FILE } from '../lib/channels/permission-log.ts'
 import { noticeHref, shortPreview, terminalText, type PermissionEventKind } from '../lib/channels/permission-notice.ts'
 import { agentRelays, createPermissionWatch, type PermissionEvent, type PermissionWatch } from './permission-watch.ts'
+import { cloneHref } from '../lib/jobs/clone-chat.ts'
+import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
+import { cloneTitle } from '../lib/jobs/instance-title.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { authDir, loadAuth, signInMode } from '../lib/access/auth-store.ts'
 import { declaredBot } from './bot-lifecycle.ts'
@@ -77,7 +80,9 @@ export interface FeedItem {
   pid?: string
   /** The tool asked for (kind `permission`). */
   tool?: string
-  /** Where tapping it goes (a path on this dashboard). */
+  /** A clone's title, when the message is from a clone's chat: a notification names it beside the agent. */
+  threadLabel?: string
+  /** Where tapping it goes (a path on this dashboard). Absent: the agent's own chat. */
   href?: string
 }
 
@@ -130,6 +135,8 @@ export interface ChatFeedDeps {
   modes?: () => Record<string, NotifyMode>
   /** The name a bot is shown by (its display name, else its ID); asked for each page, so a rename shows at once. Absent: the ID. */
   labelOf?: (bot: string) => string
+  /** A clone's title, by its agent and its chat's thread; asked for each page. Absent or undefined: not named. */
+  threadLabelOf?: (bot: string, thread: string) => string | undefined
   /** Where a bot's prompt log is (its web channel folder): watched, so a new prompt reaches the feed at once, not at the next sweep. Absent: the sweep and held reads only. */
   permDirOf?: (bot: string) => string
   /** Prompts that wait for the person (commands/permission-watch.ts), looked at with each scan. Absent: none. */
@@ -169,6 +176,8 @@ export function feedItemOf(bot: string, thread: string, rec: unknown): Omit<Feed
   if (words.length > FEED_TEXT_CHARS) words = `${words.slice(0, FEED_TEXT_CHARS - 1)}…`
   return {
     bot, botLabel: bot, thread, id: r.id, ts: typeof r.ts === 'string' ? r.ts : '', text: words,
+    // A clone has a chat of its own: a tap opens that one, not its agent's.
+    ...(INSTANCE_ID_RE.test(thread) ? { href: cloneHref(bot, thread) } : {}),
     ...(first ? { attachment: first.kind as FeedItem['attachment'] } : {}),
     ...(priorityOf(r.priority) ? { priority: priorityOf(r.priority) } : {}),
   }
@@ -414,7 +423,10 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
     if (!d.labelOf) return kept
     const names = new Map<string, string>()
     const nameOf = (bot: string) => { let n = names.get(bot); if (n === undefined) { n = d.labelOf!(bot) || bot; names.set(bot, n) } return n }
-    return kept.map(i => ({ ...i, botLabel: nameOf(i.bot) }))
+    return kept.map(i => {
+      const threadLabel = !i.kind && INSTANCE_ID_RE.test(i.thread) ? d.threadLabelOf?.(i.bot, i.thread) : undefined
+      return { ...i, botLabel: nameOf(i.bot), ...(threadLabel ? { threadLabel } : {}) }
+    })
   }
 
   /** Messages newer than `since` from the end of every thread changed since then. */
@@ -510,7 +522,7 @@ export function createChatFeed(d: ChatFeedDeps): ChatFeed {
 /** The daemon's feed: this computer's bots, their thread folders as commands/chat.ts places them. */
 export function chatFeedFor(o: { home: string; bots: () => Promise<string[]> }, extra: Partial<ChatFeedDeps> = {}): ChatFeed {
   return createChatFeed({
-    bots: o.bots, dirOf: bot => threadsDir(o.home, bot), permDirOf: bot => chatDir(o.home, bot), modes: () => readNotifyModes(o.home), labelOf: bot => declaredLabel(o.home, bot),
+    bots: o.bots, dirOf: bot => threadsDir(o.home, bot), permDirOf: bot => chatDir(o.home, bot), modes: () => readNotifyModes(o.home), labelOf: bot => declaredLabel(o.home, bot), threadLabelOf: (bot, thread) => cloneLabel(o.home, bot, thread),
     permissions: createPermissionWatch({
       home: o.home,
       botDir: async bot => (await resolveBotRef(bot, { seeyouraiHome: o.home, includeDeclared: true }))?.dir ?? null,
@@ -520,6 +532,18 @@ export function chatFeedFor(o: { home: string; bots: () => Promise<string[]> }, 
     }),
     ...extra,
   })
+}
+
+/** A clone's title from its record, when it is this agent's; undefined when there is none to read. */
+export function cloneLabel(home: string, bot: string, id: string): string | undefined {
+  if (!INSTANCE_ID_RE.test(id)) return undefined
+  try {
+    const i = JSON.parse(readFileSync(join(home, 'instances', `${id}.json`), 'utf8')) as { agent?: unknown; title?: unknown; task?: unknown }
+    if (i.agent !== bot) return undefined
+    return cloneTitle({ ...(typeof i.title === 'string' ? { title: i.title } : {}), task: typeof i.task === 'string' ? i.task : '' }) || undefined
+  } catch {
+    return undefined
+  }
 }
 
 /** A bot's display name from its declaration, else its ID. One small read; a missing or unreadable file is the ID. */

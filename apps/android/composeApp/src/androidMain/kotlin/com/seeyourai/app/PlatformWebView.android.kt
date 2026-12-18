@@ -123,9 +123,9 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
                 try { notifyPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) } catch (e: Exception) { afterNotifyPermission = null; start() }
             }
             override fun disable(): Map<String, Any?> { NotifyHub.disable(app); return NotifyHub.status(app) + mapOf("enabled" to false, "state" to "off") }
-            override fun viewing(bot: String?) {
+            override fun viewing(bot: String?, thread: String) {
                 val resumed = (context as? LifecycleOwner)?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.RESUMED) ?: true
-                NotifyHub.viewing(app, bot, resumed)
+                NotifyHub.viewing(app, bot?.let { chatKey(it, thread) }, resumed)
             }
             override fun battery() = NotifyHub.openBatterySettings(context)
         }
@@ -351,8 +351,8 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
             addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
                 if (!loaded && r - l > 0 && b - t > 0) {
                     loaded = true
-                    // Started by a message notification's tap: that bot's chat.
-                    val chat = NotifyHub.takePendingChat()?.let { bot -> originOf(url)?.let { it + chatPath(bot) } }
+                    // Started by a message notification's tap: that chat.
+                    val chat = NotifyHub.takePendingChat()?.let { page -> originOf(url)?.let { it + page } }
                     // Started by a seeyourai://open link: that page (OpenLinkHub already checked it).
                     v.post {
                         firstStartedAt = SystemClock.elapsedRealtime()
@@ -399,9 +399,9 @@ actual fun PlatformWebView(url: String, onChangeServer: () -> Unit, onLoadError:
         CallHub.controller = call
         // A message notification tapped while the app is open: its chat (not in the middle of a call,
         // which a new page would end; the notification is cleared either way).
-        NotifyHub.openInView = { bot ->
+        NotifyHub.openInView = { page ->
             val origin = originOf(url)
-            if (origin != null && call.state == CallState.Idle) webView.loadUrl(origin + chatPath(bot))
+            if (origin != null && call.state == CallState.Idle) webView.loadUrl(origin + page)
         }
         // A seeyourai://open link while the app is open: that page, likewise not in the middle of a call.
         OpenLinkHub.openInView = { page -> if (call.state == CallState.Idle) webView.loadUrl(page) }

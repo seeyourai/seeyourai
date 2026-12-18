@@ -294,9 +294,9 @@ export function useChatThread(
   }, [bot, thread, ensure, inCall])
 
   useEffect(() => {
-    if (!bot || thread !== THREAD || !viewing) return
-    markReadRef.current()
-    tellAppViewing(bot)
+    if (!bot || !viewing) return
+    if (thread === THREAD) markReadRef.current()
+    tellAppViewing(bot, thread === THREAD ? undefined : thread)
     return () => tellAppViewing(null)
   }, [bot, thread, viewing])
 
