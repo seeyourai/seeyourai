@@ -43,6 +43,8 @@ export const MEMBER_RULES: readonly MemberRule[] = [
   { methods: ['GET'], match: /^\/api\/access$/, label: 'access summary (trimmed)' },
   { methods: ['GET', 'POST'], match: /^\/api\/chat\/(?<agent>[^/]+)\/threads$/, label: 'chat thread list and create' },
   { methods: ['GET'], match: /^\/api\/chat\/(?<agent>[^/]+)\/threads\/(?<thread>[^/]+)$/, label: 'chat thread messages' },
+  // Across the agent's threads: the route itself drops every thread that is not the person's own.
+  { methods: ['GET'], match: /^\/api\/chat\/(?<agent>[^/]+)\/search$/, label: 'chat search across the person\'s threads' },
   { methods: ['GET'], match: /^\/api\/chat\/(?<agent>[^/]+)\/threads\/(?<thread>[^/]+)\/search$/, label: 'chat thread search' },
   { methods: ['POST'], match: /^\/api\/chat\/(?<agent>[^/]+)\/threads\/(?<thread>[^/]+)\/(?:send|attach|react|edit|delete|answer)$/, label: 'chat thread actions' },
   { methods: ['GET'], match: /^\/api\/chat\/(?<agent>[^/]+)\/attachments\/(?<file>[^/]+)$/, label: 'chat attachment' },

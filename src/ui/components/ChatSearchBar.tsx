@@ -7,13 +7,13 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
-import { hitLabel } from '../chat-search.ts'
+import { hitLabel, reachNoteAll } from '../chat-search.ts'
 import { useChatSearch } from '../useChatSearch.ts'
 type Search = ReturnType<typeof useChatSearch>
 
 /** What the bar says under or beside the field for a state that is not a plain count. */
-export function searchNote(status: Search['status'], typed: string): string | null {
-  if (status === 'unavailable') return 'Search is not available for this agent yet.'
+export function searchNote(status: Search['status'], typed: string, scope: Search['scope'] = 'thread'): string | null {
+  if (status === 'unavailable') return scope === 'all' ? 'Searching every thread is not available for this agent yet.' : 'Search is not available for this agent yet.'
   if (status === 'failed') return 'Search did not work. Try again.'
   if (status === 'idle' && typed.trim().length > 0) return 'Type at least 2 letters.'
   return null
@@ -46,8 +46,9 @@ export function ChatSearchButton({ bot, chat }: { bot: string; chat: BotChatSear
 export function ChatSearchBar({ search, onClose }: { search: Search; onClose: () => void }) {
   const field = useRef<HTMLInputElement | null>(null)
   useEffect(() => { field.current?.focus() }, [])
-  const { hits, status, index, more, typed } = search
-  const note = searchNote(status, typed)
+  const { hits, status, index, more, typed, scope } = search
+  const note = searchNote(status, typed, scope)
+  const reach = status === 'done' && scope === 'all' ? reachNoteAll(more, search.searchedBack) : null
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Escape') { e.preventDefault(); onClose() }
     else if (e.key === 'Enter') { e.preventDefault(); search.step(!e.shiftKey) }
@@ -56,7 +57,7 @@ export function ChatSearchBar({ search, onClose }: { search: Search; onClose: ()
     <div className="bot-chat-bar chat-search flex-col items-stretch gap-1" role="search" data-testid="chat-search">
       <div className="flex items-center gap-1.5">
         <Input ref={field} type="search" inputMode="search" enterKeyHint="search" className="h-11 min-w-0 flex-1 text-base"
-          placeholder="Search this chat" aria-label="Search this chat" value={typed}
+          placeholder={scope === 'all' ? 'Search all threads' : 'Search this thread'} aria-label={scope === 'all' ? 'Search all threads' : 'Search this thread'} value={typed}
           onChange={e => search.type(e.target.value)} onKeyDown={onKey} />
         <span className="chat-search-count min-w-16 text-center text-xs text-muted-foreground" aria-live="polite" data-testid="chat-search-count">
           {status === 'searching' ? 'Searching' : status === 'done' ? hitLabel(hits.length, index, more) : ''}
@@ -71,9 +72,25 @@ export function ChatSearchBar({ search, onClose }: { search: Search; onClose: ()
           <XIcon aria-hidden="true" />
         </Button>
       </div>
+      <div className="flex items-center gap-1.5" role="group" aria-label="Where to search">
+        {(['thread', 'all'] as const).map(s => (
+          <Button key={s} type="button" size="sm" variant={scope === s ? 'secondary' : 'ghost'} aria-pressed={scope === s} data-testid={`chat-search-scope-${s}`}
+            onClick={() => search.setScope(s)}>{s === 'all' ? 'All threads' : 'This thread'}</Button>
+        ))}
+      </div>
+      {reach && (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status" data-testid="chat-search-reach">
+          <span>{reach}</span>
+          {search.cursor && <Button type="button" size="sm" variant="outline" disabled={search.older} onClick={search.searchOlder} data-testid="chat-search-older">{search.older ? 'Searching' : 'Search older'}</Button>}
+        </div>
+      )}
       {note && <div className="text-xs text-muted-foreground" role="status">{note}</div>}
       {search.current && (
-        <div className="chat-search-snippet truncate text-xs text-muted-foreground" data-testid="chat-search-snippet">{search.current.snippet}</div>
+        <div className="chat-search-snippet truncate text-xs text-muted-foreground" data-testid="chat-search-snippet">
+          {search.current.thread && search.current.thread !== THREAD
+            ? <>Another thread, read only: <span className="font-medium">{search.current.title}</span></>
+            : search.current.snippet}
+        </div>
       )}
     </div>
   )

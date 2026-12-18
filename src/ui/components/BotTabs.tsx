@@ -20,6 +20,8 @@ import { botLabel } from '../bot-identity.ts'
 import { navigate } from '../hooks.ts'
 import { RightNowSplit } from './RightNow.tsx'
 import { Button } from './ui/button.tsx'
+import { useChatThread } from '../useChatThread.ts'
+import { useJumpTo } from '../useJumpTo.ts'
 
 /** Clear back-to-chat control shown at the top of Board, Activity, Schedules, Memory, About and Settings. */
 export function BotBackToChat({ bot, tab, openedView }: { bot: string; tab: BotTab; openedView?: CanvasView }) {
@@ -52,6 +54,18 @@ export function BotBackToChat({ bot, tab, openedView }: { bot: string; tab: BotT
   )
 }
 
+/** A search hit in another thread of the agent: that thread, read only, scrolled to the message. */
+function ThreadPeek({ bot, thread, hitId, nudge }: { bot: string; thread: string; hitId: string; nudge: number }) {
+  const t = useChatThread(bot, thread, false, { viewing: false })
+  const { focus, goTo } = useJumpTo(t.loadUntil)
+  useEffect(() => { void goTo(hitId) }, [hitId, nudge, thread, goTo])
+  return (
+    <ChatThread bot={bot} thread={thread} lines={t.lines} readOnly links fit youLabel="you"
+      history={{ more: t.more, loading: t.loadingEarlier, failed: t.earlierFailed, load: t.loadEarlier, seenAt: undefined }}
+      focus={focus} emptyText="Nothing in this thread." />
+  )
+}
+
 /**
  * Chat with the bot: one timeline of everything it received and sent. The operator's messages, on
  * the web "voice" thread (the one the Talk page shows) and on their own Telegram chat, are chat
@@ -76,7 +90,8 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
   const { search, open: searching, close: closeSearch } = chatSearch
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null)
   const [reachNote, setReachNote] = useState<string | null>(null)
-  const hitId = searching ? search.current?.id : undefined
+  const elsewhere = searching && search.scope === 'all' && search.current?.thread && search.current.thread !== THREAD ? search.current : null
+  const hitId = searching && !elsewhere ? search.current?.id : undefined
   useEffect(() => {
     setReachNote(null)
     if (!hitId) { setFocus(null); return }
@@ -109,9 +124,11 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
           </div>
         )}
       {reachNote && <div className="note tiny faint" role="status">{reachNote}</div>}
+      {elsewhere && <ThreadPeek bot={bot} thread={elsewhere.thread!} hitId={elsewhere.id} nudge={search.nudge} />}
       {threadError && <ErrorBox error={`voice thread: ${threadError}`} />}
       {channels.error && <div className="note tiny faint" aria-live="polite">Couldn't read Telegram, mail and schedules: {channels.error}</div>}
       {channels.note && <div className="note tiny faint" data-testid="channels-note">{channels.note}</div>}
+      <div className={elsewhere ? 'hidden' : 'contents'}>
       <ChatThread
         bot={bot}
         thread={THREAD}
@@ -141,6 +158,7 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
         composerMic={inCall ? null : mic}
         composerNote={<><PermissionPrompts bot={bot} /><DeviceApprovals bot={bot} />{note()}</>}
       />
+      </div>
       {chatShared && (
         <ChatSharedSheet
           bot={bot}

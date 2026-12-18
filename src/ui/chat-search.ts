@@ -60,3 +60,17 @@ export function reachHit(heldIds: readonly string[], id: string, startReached: b
   if (heldIds.includes(id)) return 'here'
   return startReached ? 'missing' : 'load'
 }
+
+/** A date for "searched back to": "Nov 3", or "Nov 3, 2025" for another year. Empty when the time does not read. */
+export function backLabel(ts: string | null, now: Date = new Date()): string {
+  const d = ts ? new Date(ts) : null
+  if (!d || Number.isNaN(d.getTime())) return ''
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) })
+}
+
+/** What the bar says about how far an all-threads search went (null: it went everywhere, or it is not one). */
+export function reachNoteAll(more: boolean, searchedBack: string | null, now?: Date): string | null {
+  if (!more) return null
+  const when = backLabel(searchedBack, now)
+  return when ? `Searched back to ${when}.` : 'Showing the newest matches.'
+}
