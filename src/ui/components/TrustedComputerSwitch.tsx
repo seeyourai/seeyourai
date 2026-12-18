@@ -12,12 +12,21 @@ export function TrustedComputerSwitch({ name, label, isOwner, onChanged }: { nam
   const state = usePoll(api.trustedComputers, 60_000)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // The list could not be read (the server says 503): the switch stops, since a save built from a stale or empty list could drop
+  // other computers' marks, and says why.
+  if (state.error) return <div className="mt-3 tiny text-err" role="status" data-testid={`trusted-computer-${name}`}>The trusted list cannot be read, so it cannot be changed: {state.error}</div>
   if (!state.data) return null
   const list = state.data.computers
   const on = list.includes(name)
   const change = async (next: boolean) => {
     setBusy(true); setError(null)
-    try { await api.setTrustedComputers(withTrust(list, name, next)); onChanged?.() }
+    try {
+      // Read again just before the save: the list on the page can be a minute old, and saving it would undo a mark made elsewhere since.
+      const r = await api.setTrustedComputers(withTrust((await api.trustedComputers()).computers, name, next))
+      // Unmarked, but a copy there that had the network could not be asked to end yet: said, never silent (the daemon tries again).
+      if (r.failed?.length) setError(`The mark is removed, but ${r.failed.map(f => `${f.id} (${f.error})`).join(', ')} could not be asked to end yet: it is tried again about every 15 seconds.`)
+      onChanged?.()
+    }
     catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { state.reload(); setBusy(false) }
   }

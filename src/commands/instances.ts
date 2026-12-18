@@ -851,6 +851,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         await say1(inst, `Done${blocked ? ' (blocked)' : ''}${summary ? `: ${summary}` : ''}`)
         if (summary) await mail.send(doneReportMail(inst, summary)).catch(() => {})
       }
+      // Cancelled from outside the clone with a reason of its own (the owner unmarked its computer, lib/jobs/trusted-sweep.ts): said in its thread.
+      if (job.status === 'cancelled' && job.reason && job.reason !== 'cancelled' && job.reason !== 'ended') await say1(inst, `Ended: ${oneLine(job.reason).slice(0, 300)}.`)
       await end(inst.id, { reason: `${why} (on ${r.worker})`, ...(job.status === 'done' ? { done: true } : {}) })
       return
     }

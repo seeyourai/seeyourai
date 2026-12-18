@@ -22,7 +22,7 @@ import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { LOCAL_WORKER } from './run-record.ts'
-import { loadWorkers, WORKER_NAME_RE } from './worker-tokens.ts'
+import { loadWorkers, sanitizeWorkers, WORKER_NAME_RE, workersPath, type WorkerFile } from './worker-tokens.ts'
 
 /** Most computers on the list. */
 export const MAX_TRUSTED_COMPUTERS = 64
@@ -60,22 +60,37 @@ export interface TrustedMarks { computers: string[]; enrollments: Record<string,
 
 const HASH_RE = /^[A-Za-z0-9_-]{16,128}={0,2}$/
 
-export async function loadTrustedMarks(home: string): Promise<TrustedMarks> {
-  const raw = await readFile(computersFile(home), 'utf8').catch(() => null)
-  if (raw === null) return { computers: [], enrollments: {} }
-  try {
-    const j = JSON.parse(raw) as { computers?: unknown; enrollments?: unknown }
-    const v = validateTrustedComputers(j.computers ?? [])
-    if (!v.ok) return { computers: [], enrollments: {} }
-    const enrollments: Record<string, string> = {}
-    const e = j.enrollments
-    if (typeof e === 'object' && e !== null && !Array.isArray(e)) {
-      for (const [k, h] of Object.entries(e as Record<string, unknown>)) {
-        if (v.computers.includes(k) && k !== LOCAL_WORKER && typeof h === 'string' && HASH_RE.test(h)) enrollments[k] = h
-      }
+/**
+ * The list as stored, saying when it could not be read: only a missing file is an empty list; a file that cannot be read, is not
+ * JSON or does not validate is an error. Granting reads it through loadTrustedMarks (an error grants nothing); the sweep that ends
+ * copies on unmarked computers (trusted-sweep.ts) must not read an error as "nothing is trusted", or it would end them all.
+ */
+export async function readTrustedMarks(home: string): Promise<{ ok: true; marks: TrustedMarks } | { ok: false; error: string }> {
+  let raw: string
+  try { raw = await readFile(computersFile(home), 'utf8') } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return { ok: true, marks: { computers: [], enrollments: {} } }
+    return { ok: false, error: `cannot read the trusted computers list: ${e instanceof Error ? e.message : String(e)}` }
+  }
+  let j: { computers?: unknown; enrollments?: unknown }
+  try { j = JSON.parse(raw) as typeof j } catch { return { ok: false, error: 'the trusted computers list is not valid JSON' } }
+  if (typeof j !== 'object' || j === null || Array.isArray(j)) return { ok: false, error: 'the trusted computers list is not an object' }
+  // Every save writes `computers`: a file without it (`{}`) or with something else there is damaged, not an empty list.
+  if (!Array.isArray(j.computers)) return { ok: false, error: 'the trusted computers list is invalid: it has no list of computers' }
+  const v = validateTrustedComputers(j.computers)
+  if (!v.ok) return { ok: false, error: `the trusted computers list is invalid: ${v.error}` }
+  const enrollments: Record<string, string> = {}
+  const e = j.enrollments
+  if (typeof e === 'object' && e !== null && !Array.isArray(e)) {
+    for (const [k, h] of Object.entries(e as Record<string, unknown>)) {
+      if (v.computers.includes(k) && k !== LOCAL_WORKER && typeof h === 'string' && HASH_RE.test(h)) enrollments[k] = h
     }
-    return { computers: v.computers, enrollments }
-  } catch { return { computers: [], enrollments: {} } }
+  }
+  return { ok: true, marks: { computers: v.computers, enrollments } }
+}
+
+export async function loadTrustedMarks(home: string): Promise<TrustedMarks> {
+  const r = await readTrustedMarks(home)
+  return r.ok ? r.marks : { computers: [], enrollments: {} }
 }
 
 export async function loadTrustedComputers(home: string): Promise<string[]> {
@@ -88,9 +103,27 @@ export async function loadTrustedComputers(home: string): Promise<string[]> {
  * nothing), so the next save drops it unless the owner marks the computer again.
  */
 export async function trustedComputersNow(home: string, authDirPath: string): Promise<string[]> {
-  const m = await loadTrustedMarks(home)
-  const enrolled = new Map((await loadWorkers(authDirPath)).workers.map(w => [w.name, w.tokenHash]))
+  return marksInEffect(await loadTrustedMarks(home), await loadWorkers(authDirPath))
+}
+
+const marksInEffect = (m: TrustedMarks, w: { workers: { name: string; tokenHash: string }[] }): string[] => {
+  const enrolled = new Map(w.workers.map(x => [x.name, x.tokenHash]))
   return m.computers.filter(c => c === LOCAL_WORKER || m.enrollments[c] === undefined || m.enrollments[c] === enrolled.get(c))
+}
+
+/** trustedComputersNow, saying when the list or the enrolled workers could not be read (only a missing file is empty). */
+export async function readTrustedComputersNow(home: string, authDirPath: string): Promise<{ ok: true; computers: string[] } | { ok: false; error: string }> {
+  const m = await readTrustedMarks(home)
+  if (!m.ok) return m
+  let text: string | null = null
+  try { text = await readFile(workersPath(authDirPath), 'utf8') } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') return { ok: false, error: `cannot read the enrolled workers: ${e instanceof Error ? e.message : String(e)}` }
+  }
+  let workers: WorkerFile = { workers: [], invites: [] }
+  if (text !== null) {
+    try { workers = sanitizeWorkers(JSON.parse(text)) } catch { return { ok: false, error: 'the enrolled workers file is not valid JSON' } }
+  }
+  return { ok: true, computers: marksInEffect(m.marks, workers) }
 }
 
 /** Save the list; `enrollments` binds each worker's mark to the enrollment it was marked with (the route always gives it). */

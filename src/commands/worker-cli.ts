@@ -17,7 +17,7 @@ import { probeCert, workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
 import { forgetRemoteBuckets } from '../lib/claude/plan-meter.ts'
 import { countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, capacityWords, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, type WorkerCapacity } from '../lib/jobs/worker-tokens.ts'
 import { LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT, loadLocalJobs } from '../lib/jobs/local-jobs.ts'
-import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from '../lib/jobs/trusted-computers.ts'
+import { forgetTrustedComputer, normalizeComputerName, readTrustedComputersNow } from '../lib/jobs/trusted-computers.ts'
 import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
 import { SESSION_COOKIE } from './auth-routes.ts'
 import { ago, workerLines } from '../lib/jobs/worker-list.ts'
@@ -268,7 +268,10 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
     case 'trusted': {
       // Anyone on this computer may read the list (the file, no sign-in).
       if (rest.length) { d.write('usage: seeyourai worker trusted\n'); return 1 }
-      const list = await trustedComputersNow(d.home, aDir)
+      const now = await readTrustedComputersNow(d.home, aDir)
+      // Never "nothing is trusted" for a list that cannot be read.
+      if (!now.ok) { d.write(`seeyourai: ${now.error}\n`); return 1 }
+      const list = now.computers
       d.write(list.length ? `${list.map(n => n === LOCAL_WORKER ? `${n} (this computer)` : n).join('\n')}\n` : 'No computer is marked trusted: every job runs with the strict network rules.\n')
       return 0
     }
@@ -277,12 +280,21 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const raw = rest.length === 1 ? (rest[0] === '--this-computer' ? LOCAL_WORKER : rest[0]) : undefined
       const name = normalizeComputerName(raw)
       if (!name) { d.write(`usage: seeyourai worker ${verb} <worker> | --this-computer\n`); return 1 }
+      let untrustFailed = 0
       const r = await asOwner(d, aDir, verb === 'trust' ? 'mark a computer trusted' : 'remove a computer\'s trusted mark', async call => {
         const cur = await call('/api/jobs/trusted-computers')
-        const had = ((await cur.json().catch(() => null)) as { computers?: string[] } | null)?.computers ?? []
+        const got = await cur.json().catch(() => null) as { computers?: unknown; error?: string } | null
+        // The new list is built from the stored one: one that could not be read would drop the other marks, so stop and say so.
+        if (!cur.ok || !Array.isArray(got?.computers)) return { ok: false as const, error: `the trusted list could not be read, so nothing was changed: ${got?.error ?? `the dashboard answered ${cur.status}`}` }
+        const had = got.computers.filter((c): c is string => typeof c === 'string')
         const next = verb === 'trust' ? (had.includes(name) ? had : [...had, name]) : had.filter(c => c !== name)
         const reply = await call('/api/jobs/trusted-computers', { computers: next })
-        const b = await reply.json().catch(() => null) as { computers?: string[]; error?: string } | null
+        const b = await reply.json().catch(() => null) as { computers?: string[]; error?: string; ended?: string[]; failed?: { id: string; error: string }[] } | null
+        if (reply.ok && b?.computers && verb === 'untrust') {
+          if (b.ended?.length) d.write(`Asked ${b.ended.length} running copy(ies) there to end (each stops at its worker's next poll): ${b.ended.join(', ')}.\n`)
+          if (b.failed?.length) d.write(`Could not ask to end: ${b.failed.map(f => `${f.id} (${f.error})`).join(', ')}. The mark is removed; the daemon tries again about every 15 seconds, or cancel a job with: seeyourai job cancel <id>.\n`)
+          untrustFailed = b.failed?.length ?? 0
+        }
         return reply.ok && b?.computers ? { ok: true as const } : { ok: false as const, error: b?.error ?? `the dashboard answered ${reply.status}` }
       })
       const res = r.ok ? r.value : r
@@ -290,7 +302,7 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       const label = name === LOCAL_WORKER ? 'This computer' : `'${name}'`
       d.write(verb === 'trust'
         ? `${label} is trusted: its jobs get normal network (setup with no lists, setup and agent any public host over HTTPS, never this computer or its network). Jobs on outside input keep the strict rules. Mark only computers you own.\n`
-        : `${label} is no longer trusted: its jobs run with the strict network rules again.\n`)
+        : `${label} is no longer trusted: new jobs and copies there run with the strict network rules. A job already running keeps its network until its time limit. ${untrustFailed ? 'Running copies of an agent there that had the network are asked to end, but not all of them yet (above)' : 'Running copies of an agent there that had the network are asked to end'} (a copy on this computer is not).\n`)
       return 0
     }
     case 'slots': {

@@ -57,7 +57,8 @@ import { buildAgentPackage, JOB_TOOL_NAMES, packageView, PackageError, parseMemo
 import type { BoardTask } from '../lib/bot/board-model.ts'
 import { loadAllowedHosts, saveAllowedHosts, validateAllowHosts } from '../lib/jobs/allow-hosts.ts'
 import { loadTrustedRepos, saveTrustedRepos, validateTrustedRepos } from '../lib/jobs/trusted-repos.ts'
-import { computerTrustedFor, forgetTrustedComputer, jobTrustedComputer, OWNER_AGENT_OUTSIDE, saveTrustedComputers, trustedComputersNow, validateTrustedComputers } from '../lib/jobs/trusted-computers.ts'
+import { computerTrustedFor, forgetTrustedComputer, jobTrustedComputer, OWNER_AGENT_OUTSIDE, readTrustedComputersNow, readTrustedMarks, saveTrustedComputers, validateTrustedComputers } from '../lib/jobs/trusted-computers.ts'
+import { endUntrustedClones, recordBeforeUnmark } from '../lib/jobs/trusted-sweep.ts'
 import { setupRunProblem } from '../lib/jobs/job-setup.ts'
 import { setupGrantFor, trustedForSetup } from '../lib/jobs/setup-phase.ts'
 import { normalizeJobHarness, repoHarnessRefusal, REPO_HARNESSES, validateJobModel } from '../lib/jobs/job-command.ts'
@@ -328,6 +329,13 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
     const told = { 'x-worker-slots': String(slots), 'x-worker-capacity': capacityHeader(capacity) }
     const got = await o.jobs.claimNext(worker, waitOf(url), slots, features)
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store', ...told } })
+    // ONE trust decision per handout, recorded first, then used for both the setup step and the agent's network.
+    const marked = await jobTrustedComputer(homeOf(o), got.job, enrollment)
+    // A copy (instance) has no timeout, so its network grant is written on it, and unmarking the computer ends the ones that have
+    // it (lib/jobs/trusted-sweep.ts). A copy gets the network (setup included) only when that record was saved: never a grant
+    // the sweep cannot see. The claim already wrote `trustedNet: false`, so a record that fails here leaves "not granted".
+    const recorded = got.job.instance ? await (o.jobs.noteNetwork?.(got.job.id, marked) ?? Promise.resolve(false)).catch(() => false) : true
+    const netTrusted = marked && recorded
     return Response.json({
       job: {
         id: got.job.id, prompt: got.job.prompt, timeoutSec: got.job.timeoutSec, jobKey: got.jobKey,
@@ -338,9 +346,9 @@ async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts
         ...(got.job.needs?.length ? { needs: got.job.needs } : {}),
         // Decided here and now, from this computer's lists: is the repo trusted to run a setup step, and which hosts may setup ask for.
         // A mark counts only for the enrollment it was made for (a name enrolled again is not trusted) and never for a job on outside input.
-        ...(got.job.repo ? { setup: await setupGrantFor(homeOf(o), got.job, enrollment) } : {}),
+        ...(got.job.repo ? { setup: await setupGrantFor(homeOf(o), got.job, enrollment, netTrusted) } : {}),
         // The owner marked this computer trusted (decided here, never by the worker): its agent gets normal network.
-        ...(await jobTrustedComputer(homeOf(o), got.job, enrollment) ? { trustedComputer: true } : {}),
+        ...(netTrusted ? { trustedComputer: true } : {}),
         ...(got.job.harness ? { harness: got.job.harness } : {}),
         ...(got.job.model ? { model: got.job.model } : {}),
         ...(got.job.runner === 'agent-sdk' ? { runner: 'agent-sdk', ...(got.job.maxBudgetUsd ? { maxBudgetUsd: got.job.maxBudgetUsd } : {}), ...(got.job.maxTurns ? { maxTurns: got.job.maxTurns } : {}) } : {}),
@@ -645,7 +653,10 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     const unmarked = await forgetTrustedComputer(homeOf(o), name)
     // So are its cost buckets: they would keep counting in the plan meter, and a worker enrolled again under this name would inherit them.
     if (gone) forgetRemoteBuckets(homeOf(o), name)
-    if (unmarked) (o.log ?? ((l: string) => console.error(l)))(`daemon: TRUSTED COMPUTERS: '${name}' unmarked (revoked)`)
+    if (unmarked) {
+      (o.log ?? ((l: string) => console.error(l)))(`daemon: TRUSTED COMPUTERS: '${name}' unmarked (revoked)`)
+      await endUntrustedClones({ home: homeOf(o), authDir: aDir, jobs: o.jobs, justRemoved: [name], ...(o.log ? { log: o.log } : {}) }).catch(() => {})
+    }
     await o.jobs.sweepAll()
     await o.workerCommands?.sweep()
     return gone ? Response.json({ ok: true }, nostore) : no(`no worker called '${name}'`, 404)
@@ -849,11 +860,18 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   }
   if (p === '/api/jobs/trusted-computers') {
     // The computers the owner trusts (normal network for their jobs, trusted-computers.ts); any agent reads, only the owner's signed-in session changes it.
-    if (req.method === 'GET') return Response.json({ computers: await trustedComputersNow(homeOf(o), aDir) }, nostore)
+    // A list that cannot be read is said (503), never shown as "nothing is trusted": a save built from that would drop every mark.
+    if (req.method === 'GET') {
+      const now = await readTrustedComputersNow(homeOf(o), aDir)
+      return now.ok ? Response.json({ computers: now.computers }, nostore) : no(`${now.error}: nothing can be changed until it is fixed (or the file job-trusted-computers.json is removed, which unmarks every computer)`, 503)
+    }
     if (req.method !== 'POST') return no('GET or POST only', 405)
     const refused = requireOwnerSession(ctx)
     if (refused) return refused
-    const v = validateTrustedComputers((await body(req))?.computers)
+    // The whole list is sent each time, and leaving a computer out ends copies there: a body with no list is a mistake, never "none".
+    const sent = (await body(req))?.computers
+    if (!Array.isArray(sent)) return no('send the whole list: { computers: [...] } (an empty list unmarks every computer)', 400)
+    const v = validateTrustedComputers(sent)
     if (!v.ok) return no(v.error, 400)
     // Each worker is marked with the enrollment it has now (the owner sends the list the page shows, trustedComputersNow), so a
     // computer revoked and enrolled again under its name is not trusted until marked again. A name that is not an enrolled
@@ -866,11 +884,27 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
       if (!now) return no(`'${c}' is not an enrolled worker here (seeyourai worker list): add it first, then mark it`, 400)
       enrollments[c] = now
     }
+    // A stored list that cannot be read is never written over: the owner's list was built without it, and it could drop marks.
+    const stored = await readTrustedMarks(homeOf(o))
+    if (!stored.ok) return no(`${stored.error}: nothing was changed (or the file job-trusted-computers.json is removed, which unmarks every computer)`, 503)
+    const removed = stored.marks.computers.filter(c => !v.computers.includes(c))
+    // The open copies there with no record yet (handed out by an older release) are written down as granted BEFORE the save, so a
+    // crash between the save and their end still leaves the daemon's check something to end. If that cannot be written, no save.
+    const pre = await recordBeforeUnmark(o.jobs, removed)
+    if (!pre.ok) return no(`${pre.error}: nothing was changed, try again`, 503)
     await saveTrustedComputers(homeOf(o), v.computers, enrollments)
+    // A copy's network is decided when it is handed out and it has no timeout: end the open copies on a computer that is no longer
+    // trusted (all of them, against the list now, so an earlier save that failed half way is finished by this one).
+    const swept = await endUntrustedClones({ home: homeOf(o), authDir: aDir, jobs: o.jobs, justRemoved: removed, ...(o.log ? { log: o.log } : {}) })
+      .catch(e => ({ ended: [] as string[], assumed: [] as string[], recorded: [] as string[], failed: [] as { id: string; error: string }[], skipped: e instanceof Error ? e.message : String(e) }))
+    // Nothing checked is said as a failure too: the owner must not read silence as "ended".
+    const failed = [...swept.failed, ...(swept.skipped ? [{ id: 'every copy', error: swept.skipped }] : [])]
+    // Asked to end without a record of their own: written down as granted just above (or by this sweep).
+    const assumed = swept.ended.filter(id => pre.recorded.includes(id) || swept.assumed.includes(id))
     // This computer's jobs are on by default when it is trusted: the runner follows (unless the owner set it themselves).
     await o.localJobs?.configure({}).catch(() => {})
     ;(o.log ?? ((l: string) => console.error(l)))(`daemon: TRUSTED COMPUTERS set by the owner: ${v.computers.length ? v.computers.join(', ') : 'none'}`)
-    return Response.json({ computers: v.computers }, nostore)
+    return Response.json({ computers: v.computers, ...(swept.ended.length ? { ended: swept.ended } : {}), ...(assumed.length ? { assumed } : {}), ...(failed.length ? { failed } : {}) }, nostore)
   }
   if (p === '/api/jobs/credit') {
     // Which tool is out of credit on which computer (from the meters already read): the pickers grey those out.
