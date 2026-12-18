@@ -1,5 +1,5 @@
-// Learning is automatic with a log and Flag: the owner's own /learn is saved at once (BOT_LEARN_AUTO), an agent's proposal is
-// not, Flag takes a rule or a note back (owner's signed-in dashboard session only), and the history rows show auto / flagged / Flag.
+// Learning is automatic with a log and Flag: the owner's own /learn is saved at once (BOT_LEARN_AUTO), and so is the agent's own
+// rule (apply, then review: lib/jobs/auto-apply.ts) except an undo of its owner's rule; Flag takes a rule or a note back (owner's signed-in dashboard session only), and the history rows show auto / flagged / Flag.
 
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -37,7 +37,7 @@ async function setup(env = '') {
     const url = new URL(`http://127.0.0.1:4300${path}`)
     const h = new Headers({ 'content-type': 'application/json', host: '127.0.0.1:4300', origin: 'http://127.0.0.1:4300', 'sec-fetch-site': 'same-origin' })
     for (const [k, v] of Object.entries(headers ?? {})) { if (v === null) h.delete(k); else h.set(k, v) }
-    const res = await brainChangeRoutes(new Request(url.href, { method, headers: h, ...(body ? { body: JSON.stringify(body) } : {}) }), url, ctx as never, { botsDir: join(home, 'bots'), seeyouraiHome: home, jobs, now: () => NOW, log: () => {}, fromInstance: async () => false })
+    const res = await brainChangeRoutes(new Request(url.href, { method, headers: h, ...(body ? { body: JSON.stringify(body) } : {}) }), url, ctx as never, { botsDir: join(home, 'bots'), seeyouraiHome: home, jobs, now: () => NOW, log: () => {}, fromInstance: async () => false, fromJob: async () => false, fromAgentSession: async () => true })
     return { status: res.status, body: await res.json() as Record<string, any> }
   }
   const claude = () => readFile(join(botDir, 'CLAUDE.md'), 'utf8')
@@ -57,7 +57,7 @@ describe('the setting', () => {
   test('on unless it says off', () => {
     expect(learnAutoOf({})).toBe(true)
     expect(learnAutoOf({ BOT_LEARN_AUTO: 'on' })).toBe(true)
-    expect(learnAutoOf({ BOT_LEARN_AUTO: 'off' })).toBe(false)
+    expect(learnAutoOf({ BOT_LEARN_AUTO: 'off', LEARN_OWN_WORK_AUTO: 'off' })).toBe(false)
     expect(learnAutoOf({ BOT_LEARN_AUTO: ' OFF ' })).toBe(false)
   })
 })
@@ -67,11 +67,11 @@ describe('/learn from the owner is saved on its own', () => {
     const t = await setup()
     const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), undefined, true))!
     expect(made.saved).toBe(true)
-    expect(made.card).toContain('Flag it')
+    expect(made.card).toContain('Request changes on it')
     expect(await t.claude()).toContain('- always answer in one line')
     expect(await readChange(t.home, 'helperbot', made.id)).toMatchObject({ state: 'accepted', auto: true, trigger: 'owner:/learn' })
     expect((await readGrowth(t.home, 'helperbot')).find(e => e.event === 'accepted')).toMatchObject({ auto: true, by: 'owner' })
-    const off = await setup('BOT_LEARN_AUTO=off\n')
+    const off = await setup('BOT_LEARN_AUTO=off\nLEARN_OWN_WORK_AUTO=off\n')
     const kept = (await learnFromChat(off.home, 'helperbot', '/learn always answer in one line', join(off.home, 'bots'), undefined, true))!
     expect(kept.saved).toBeUndefined()
     expect(await off.claude()).not.toContain('always answer')
@@ -86,37 +86,49 @@ describe('/learn from the owner is saved on its own', () => {
     expect(await t.claude()).toContain('always answer in one line')
   })
 
-  test('the route: the owner\'s rule is saved, an agent\'s rule waits', async () => {
+  test('the route: the owner\'s rule and the agent\'s own rule are both saved (apply, then review); off, the agent\'s waits', async () => {
     const t = await setup()
     const o = await t.call(OWNER, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', rule: 'Greet people by name.' })
     expect(o.status).toBe(200)
     expect(o.body.saved).toBe(true)
     expect(o.body.change).toMatchObject({ state: 'accepted', auto: true })
-    const a = await t.call(AGENT, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', rule: 'Never greet anyone.' })
-    expect(a.body.change).toMatchObject({ state: 'queued', trigger: 'agent' })
-    expect(a.body.change.auto).toBeUndefined()
+    const a = await t.call(AGENT, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', rule: 'Keep answers short.' })
+    expect(a.body.saved).toBe(true)
+    expect(a.body.change).toMatchObject({ state: 'accepted', trigger: 'agent', auto: true })
+    expect((await readGrowth(t.home, 'helperbot')).find(e => e.change === a.body.change.id && e.event === 'accepted')).toMatchObject({ auto: true, by: 'auto' })
     const c = await t.claude()
     expect(c).toContain('Greet people by name.')
-    expect(c).not.toContain('Never greet')
+    expect(c).toContain('Keep answers short.')
+    // The agent cannot quietly drop its owner's rule: that undo waits for the owner. Its own rule's undo is saved.
+    const u = await t.call(AGENT, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', undo: o.body.change.id })
+    expect(u.body.change).toMatchObject({ state: 'queued' })
+    expect(await t.claude()).toContain('Greet people by name.')
+    const own = await t.call(AGENT, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', undo: a.body.change.id })
+    expect(own.body.change).toMatchObject({ state: 'accepted', auto: true })
+    expect(await t.claude()).not.toContain('Keep answers short.')
+    const off = await setup('BOT_LEARN_AUTO=off\nLEARN_OWN_WORK_AUTO=off\n')
+    const w = await off.call(AGENT, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', rule: 'Never greet anyone.' })
+    expect(w.body.change).toMatchObject({ state: 'queued', trigger: 'agent' })
+    expect(w.body.change.auto).toBeUndefined()
+    expect(await off.claude()).not.toContain('Never greet')
   })
 
-  test('saved on its own only from the dashboard: no Origin, or a session not fully signed in, leaves a proposal', async () => {
+  test('chat: saved on its own only for the owner\'s fully signed-in session; with the setting off, the command line waits too', async () => {
     const t = await setup()
-    const bare = await t.call(OWNER, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', rule: 'Greet people by name.' }, { origin: null, 'sec-fetch-site': null })
-    expect(bare.status).toBe(200)
-    expect(bare.body.saved).toBeUndefined()
-    expect(bare.body.change).toMatchObject({ state: 'queued', trigger: 'owner:/learn' })
-    expect(await t.claude()).not.toContain('Greet people by name.')
     // The chat path: the caller says whether the session is the signed-in owner; without that, a proposal.
     const chat = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots')))!
     expect(chat.saved).toBeUndefined()
     expect(await t.claude()).not.toContain('always answer in one line')
+    const off = await setup('BOT_LEARN_AUTO=off\nLEARN_OWN_WORK_AUTO=off\n')
+    const bare = await off.call(OWNER, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', rule: 'Greet people by name.' }, { origin: null, 'sec-fetch-site': null })
+    expect(bare.body.saved).toBeUndefined()
+    expect(bare.body.change).toMatchObject({ state: 'queued', trigger: 'owner:/learn' })
   })
 
   test('the review route says whether lines are saved on their own', async () => {
     const on = await setup()
     expect((await on.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')).body.auto).toBe(true)
-    const off = await setup('BOT_LEARN_AUTO=off\n')
+    const off = await setup('BOT_LEARN_AUTO=off\nLEARN_OWN_WORK_AUTO=off\n')
     expect((await off.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')).body.auto).toBe(false)
   })
 })

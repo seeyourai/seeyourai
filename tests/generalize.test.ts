@@ -18,6 +18,8 @@ import { learnedRows, reviewRows } from '../src/lib/jobs/learning-review.ts'
 import { takeDueNotices } from '../src/lib/jobs/brain-notice.ts'
 import { readGrowth } from '../src/lib/jobs/teach.ts'
 import { runLearnCli } from '../src/commands/learn-cli.ts'
+import { readInbox } from '../src/commands/mail.ts'
+import { feedRows } from '../src/lib/jobs/home-feed.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -28,7 +30,8 @@ const MEMBER = { access: 'full', via: 'session', signIn: true, scope: 'member' }
 const NOW = 1_800_000_000_000
 const LONG = 'The pre-push check for PR 42 found stray file notes.tmp at the repo root; run git status --porcelain and delete it before pushing.'
 
-async function setup(o: { maintainer?: boolean } = { maintainer: true }) {
+/** Review first (BOT_LEARN_AUTO=off) unless `auto`: most of this file is the waiting rewrite card. */
+async function setup(o: { maintainer?: boolean; auto?: boolean } = { maintainer: true }) {
   const home = await mkdtemp(join(tmpdir(), 'syai-general-'))
   temps.push(home)
   const botDir = join(home, 'brains', 'helperbot')
@@ -37,7 +40,7 @@ async function setup(o: { maintainer?: boolean } = { maintainer: true }) {
   await mkdir(mDir, { recursive: true })
   await mkdir(join(home, 'bots'), { recursive: true })
   await writeFile(join(botDir, 'CLAUDE.md'), '# helperbot\n\nBe brief.\n')
-  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\n`)
+  await writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${botDir}\nBOT_CMD=true\n${o.auto ? '' : 'BOT_LEARN_AUTO=off\nLEARN_OWN_WORK_AUTO=off\n'}`)
   if (o.maintainer) await writeFile(join(home, 'bots', 'maintainer.env'), `BOT_DIR=${mDir}\nBOT_CMD=true\nBOT_ROLE=maintainer\n`)
   const jobs = createJobService({ home, authDirPath: authDir(home), now: () => NOW, botDir: async b => (b === 'helperbot' ? botDir : null), localEnabled: async () => true, mail: createJobMail({ home, botsDir: join(home, 'bots') }), log: () => {} })
   const call = async (ctx: unknown, method: string, path: string, body?: unknown, headers?: Record<string, string | null>) => {
@@ -279,7 +282,7 @@ describe('accept and decline the rewrite', () => {
   })
 
   test('a live rule: the old bullet is replaced by the new one through the teach path', async () => {
-    const t = await setup()
+    const t = await setup({ maintainer: true, auto: true })
     const made = await t.call(OWNER, 'POST', '/api/brain-changes/learn', { bot: 'helperbot', rule: 'Run git status --porcelain and delete notes.tmp before pushing PR 42.' })
     expect(made.status).toBe(200)
     const oid = made.body.change.id
@@ -289,6 +292,8 @@ describe('accept and decline the rewrite', () => {
     expect(await readFile(claude, 'utf8')).toContain('notes.tmp')
     const r = await t.answer(oid, 'Check the working tree for stray files before pushing, e.g. a leftover notes.tmp.')
     expect(r.status).toBe(200)
+    // The Host's rewrite of a line the OWNER gave is never saved on its own: it waits for the owner's Accept.
+    expect(r.body.saved).toBeUndefined()
     const a = await owner(t, r.body.change.id, 'accept')
     expect(a.status).toBe(200)
     const text = await readFile(claude, 'utf8')
@@ -443,7 +448,7 @@ describe('pending markers, purged rewrites, the waiting-rules cap, the running a
   })
 })
 
-describe('Change it… (revise a waiting rewrite)', () => {
+describe('revise a waiting rewrite (generalize-revise)', () => {
   const REV1 = 'Check the repo for stray files before pushing.'
   const REV2 = 'Before pushing, run git status and remove stray files.'
   /** Ask, answer (revision 1), ask for a change, and answer it as the Host would. */
@@ -550,5 +555,146 @@ describe('Change it… (revise a waiting rewrite)', () => {
     expect(row.generalizing).toBeUndefined()
     expect(row.generalizes.rev).toBe(1)
     expect((await readChange(t.home, 'helperbot', rwId))!.content).toContain(REV1)
+  })
+})
+
+describe('Request changes (POST /api/brain-changes/<id>/request-changes)', () => {
+  const rc = (t: Awaited<ReturnType<typeof setup>>, id: string, body: object, headers?: Record<string, string | null>, ctx: unknown = OWNER) =>
+    t.call(ctx, 'POST', `/api/brain-changes/${id}/request-changes`, { bot: 'helperbot', ...body }, headers)
+  /** The mail the agent got from the dashboard about it. */
+  const toldAgent = async (t: Awaited<ReturnType<typeof setup>>): Promise<string[]> =>
+    (await readInbox(t.home, 'helperbot')).filter((m: any) => m.from === 'dashboard').map((m: any) => String(m.text ?? m.body ?? ''))
+  const waiting = async (t: Awaited<ReturnType<typeof setup>>, id: string, p: Partial<ChangeRecord> = {}): Promise<ChangeRecord> => {
+    const r = t.base(id, { name: 'stray-files', ...p })
+    await saveChange(t.home, r)
+    return r
+  }
+
+  test('only the owner\'s dashboard session (the same set as a rewrite\'s decline); a note is required', async () => {
+    const t = await setup()
+    const w = await waiting(t, 'c-000000d1')
+    expect((await rc(t, w.id, { note: 'x' }, undefined, AGENT)).status).toBe(403)
+    expect((await rc(t, w.id, { note: 'x' }, undefined, MEMBER)).status).toBe(403)
+    expect((await rc(t, w.id, { note: 'x' }, undefined, REMOTE)).status).toBe(403)
+    expect((await rc(t, w.id, { note: 'x' }, { origin: null })).status).toBe(403)
+    expect((await rc(t, w.id, { note: 'x' }, { 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+    expect((await rc(t, w.id, { note: '   ' })).status).toBe(400)
+    expect((await rc(t, 'c-0000ffff', { note: 'x' })).status).toBe(404)
+    expect((await readChange(t.home, 'helperbot', w.id))!.state).toBe('queued')
+    expect(await toldAgent(t)).toEqual([])
+  })
+
+  test('a waiting note, asked to be simpler: the Host gets a card with the owner\'s note, the line waits, and the agent is told', async () => {
+    const t = await setup()
+    const w = await waiting(t, 'c-000000d2')
+    const r = await rc(t, w.id, { note: 'Make it simpler and more general.', kind: 'rewrite' })
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ ok: true, outcome: 'revising', told: ['agent'] })
+    const card = (await loadBoard(t.mDir, 'maintainer')).tasks.find(c => c.id === r.body.card)!
+    expect(card.description).toContain('What the owner asked: Make it simpler and more general.')
+    const rec = (await readChange(t.home, 'helperbot', w.id))!
+    expect(rec.state).toBe('queued')
+    expect(rec.asked).toEqual([{ at: NOW, note: 'Make it simpler and more general.', kind: 'rewrite' }])
+    const [mail] = await toldAgent(t)
+    expect(mail).toContain(`Your owner asked for changes on your memory note 'stray-files' (${w.id}): Make it simpler and more general.`)
+    expect(mail).toContain('The Host is writing a new version')
+    expect(mail).toContain('Take this as guidance on what you should and should not learn or do.')
+    // The Host's answer comes back as a rewrite on the same line, for Accept or Request changes again.
+    const ans = await t.call(AGENT, 'POST', `/api/brain-changes/${w.id}/generalize-result`, { bot: 'helperbot', card: r.body.card, nonce: await t.nonceOf(r.body.card), text: 'Check for stray files before pushing.' })
+    expect(ans.status).toBe(200)
+    expect(ans.body.change.generalizes.of).toBe(w.id)
+  })
+
+  test('"we don\'t need this": declined with the owner\'s note as the reason, the agent told, the feed shows it on the declined row', async () => {
+    const t = await setup()
+    const w = await waiting(t, 'c-000000d3')
+    const note = "We don't need this. A rule already covers it."
+    const r = await rc(t, w.id, { note, kind: 'not-needed' })
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ outcome: 'declined' })
+    expect(r.body.told).toContain('agent')
+    expect((await readChange(t.home, 'helperbot', w.id))).toMatchObject({ state: 'declined', reason: note, asked: [{ note, kind: 'not-needed' }] })
+    const [mail] = await toldAgent(t)
+    expect(mail).toContain("We don't need this. A rule already covers it.")
+    expect(mail).toContain('it is declined')
+    const rows = feedRows({ agent: 'helperbot', records: await listChanges(t.home, 'helperbot'), learned: [], ownEdits: [], dreams: [], board: [] })
+    expect(rows.filter(x => x.change === 'declined')).toEqual([expect.objectContaining({ why: note })])
+    expect(rows.filter(x => x.change === 'asked')).toEqual([])
+    // A second answer on a declined change is refused.
+    expect((await rc(t, w.id, { note: 'again' })).status).toBe(409)
+  })
+
+  test('a skill cannot go to the Host: a rewrite request declines it with the note, and the agent proposes again', async () => {
+    const t = await setup()
+    const w = await waiting(t, 'c-000000d4', { kind: 'skill', name: 'tidy-repo', content: '---\nname: tidy-repo\ndescription: Use when tidying\n---\n\nSteps.\n' })
+    const r = await rc(t, w.id, { note: 'Make it simpler and more general.' })
+    expect(r.body).toMatchObject({ outcome: 'declined' })
+    expect((await readChange(t.home, 'helperbot', w.id))!.state).toBe('declined')
+    expect((await toldAgent(t))[0]).toContain('propose it again only in the form they asked for')
+    expect((await loadBoard(t.mDir, 'maintainer')).tasks).toEqual([])
+  })
+
+  test('no Host on this computer: the same, declined with the note', async () => {
+    const t = await setup({ maintainer: false })
+    const w = await waiting(t, 'c-000000d5')
+    expect((await rc(t, w.id, { note: 'Shorter.' })).body).toMatchObject({ outcome: 'declined' })
+    expect((await readChange(t.home, 'helperbot', w.id))).toMatchObject({ state: 'declined', reason: 'Shorter.' })
+  })
+
+  test('a proposal from an instance: that instance is mailed the same note too', async () => {
+    const t = await setup()
+    const w = await waiting(t, 'c-000000d6', { source: 'instance:i-0000abcd' })
+    const r = await rc(t, w.id, { note: "We don't need this.", kind: 'not-needed' })
+    expect(r.body.told).toEqual(['agent', 'instance'])
+    const inst = await readInbox(t.home, 'helperbot+i-0000abcd')
+    expect(JSON.stringify(inst)).toContain('Take this as guidance')
+  })
+
+  test('on a waiting rewrite: a new revision; Keep the original; We don\'t need this takes the line back', async () => {
+    const t = await setup()
+    const n = await t.note()
+    const first = await t.answer(n.id, 'Check the repo for stray files before pushing.')
+    const rwId = first.body.change.id as string
+    // Another version: the same card comes back.
+    const again = await rc(t, rwId, { note: 'Mention git status.' })
+    expect(again.body).toMatchObject({ outcome: 'revising' })
+    expect((await readPending(t.home, 'helperbot'))[n.id]!.revise).toBe(rwId)
+    // The note is kept on the agent's own line (the rewrite is the Host's), so the feed shows it.
+    expect((await readChange(t.home, 'helperbot', n.id))!.asked).toEqual([{ at: NOW, note: 'Mention git status.', kind: 'rewrite' }])
+    const rows = feedRows({ agent: 'helperbot', records: await listChanges(t.home, 'helperbot'), learned: [], ownEdits: [], dreams: [], board: [] })
+    expect(rows.find(x => x.change === 'asked')).toMatchObject({ why: 'Mention git status.' })
+    // While the Host works, another request is refused.
+    expect((await rc(t, rwId, { note: 'x' })).status).toBe(409)
+
+    const t2 = await setup()
+    const n2 = await t2.note()
+    const rw2 = (await t2.answer(n2.id, 'Shorter text.')).body.change.id as string
+    const keep = await rc(t2, rw2, { note: 'Keep the original.', kind: 'keep-original' })
+    expect(keep.body).toMatchObject({ outcome: 'kept-original' })
+    expect(await readChange(t2.home, 'helperbot', rw2)).toBeNull()
+    expect((await readChange(t2.home, 'helperbot', n2.id))!.state).toBe('accepted')
+    expect(await t2.memory('prepush-stray-files')).toContain('PR 42')
+    expect((await toldAgent(t2))[0]).toContain('kept the original wording')
+
+    const t3 = await setup()
+    const n3 = await t3.note()
+    const rw3 = (await t3.answer(n3.id, 'Shorter text.')).body.change.id as string
+    const drop = await rc(t3, rw3, { note: "We don't need this. It was a one-off.", kind: 'not-needed' })
+    expect(drop.body).toMatchObject({ outcome: 'declined' })
+    expect(await readChange(t3.home, 'helperbot', rw3)).toBeNull()
+    expect((await readChange(t3.home, 'helperbot', n3.id))!.flagged).toMatchObject({ reason: "We don't need this. It was a one-off." })
+    expect((await toldAgent(t3))[0]).toContain("It was a one-off")
+  })
+
+  test('the note is cleaned and capped; a secret in it is refused', async () => {
+    const t = await setup()
+    const w = await waiting(t, 'c-000000d7')
+    const r = await rc(t, w.id, { note: `Shorter\u0007 please ${'x'.repeat(600)}`, kind: 'not-needed' })
+    const rec = (await readChange(t.home, 'helperbot', w.id))!
+    expect(r.status).toBe(200)
+    expect(rec.reason).not.toContain('\u0007')
+    expect(rec.reason!.length).toBeLessThanOrEqual(500)
+    const w2 = await waiting(t, 'c-000000d8')
+    expect((await rc(t, w2.id, { note: 'use ghp_' + 'a'.repeat(36) })).status).toBe(422)
   })
 })

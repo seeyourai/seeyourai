@@ -202,3 +202,24 @@ export async function callerInstance(req: Request | number, home: string | undef
 export async function callerIsInstance(req: Request, home: string | undefined, d: InstanceCallerDeps = {}): Promise<boolean> {
   return (await callerInstance(req, home, d)) !== 'no'
 }
+
+export interface AgentSessionDeps extends Pick<JobCallerDeps, 'pidOfPort' | 'procInfo'> {
+  /** The pids at the root of the agent's own tmux session (its pane); empty = not running or not readable. */
+  rootsOf?: (session: string) => Promise<number[]>
+}
+
+/**
+ * Is this request made from inside the agent's OWN session: its process walks up to the pane of the agent's tmux session
+ * (bot-roster sessionOf)? A job or a copy runs in other trees, and any other program on this computer is not under that pane.
+ * Anything that cannot be traced is no. It stops mistakes and other local programs, not a hostile process the agent itself
+ * starts (that is the agent, as far as anything can tell).
+ */
+export async function callerIsAgentSession(req: Request, session: string, d: AgentSessionDeps = {}): Promise<boolean> {
+  const roots = new Set(await (d.rootsOf ?? panePids)(session).catch(() => [] as number[]))
+  if (!roots.size) return false
+  const conn = peerConnOf(req)
+  const pid = conn && await (d.pidOfPort ?? defaultPidOfPort)(conn.port, conn)
+  if (!pid) return false
+  const r = await walkUp(pid, p => (roots.has(p) ? true : undefined), d.procInfo ?? defaultProcInfo)
+  return r === true
+}

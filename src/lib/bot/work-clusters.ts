@@ -44,6 +44,11 @@ export interface WorkUnit {
   areas: string[]
   /** What the model is shown of it: the brief's start and the result's start (a job), or the steps (a session window). */
   text: string
+  /** A job's outside label and the computer it ran on, from its record (whether a skill made from it may be saved on its own). */
+  outside?: string
+  worker?: string
+  /** The job could reach outside text (web, hosts, a repo, a browser): set from its record. */
+  opens?: true
 }
 
 export interface WorkCluster {
@@ -109,7 +114,7 @@ export function jobUnits(jobsDir: string, agent: string): WorkUnit[] {
   try { names = readdirSync(jobsDir).filter(n => /^j-[0-9a-z]+\.json$/.test(n)) } catch { return [] }
   const out: WorkUnit[] = []
   for (const n of names) {
-    let j: { id?: unknown; agent?: unknown; startedBy?: unknown; prompt?: unknown; createdAt?: unknown; result?: unknown; diffStat?: { top?: { path?: unknown }[] } }
+    let j: { id?: unknown; agent?: unknown; startedBy?: unknown; prompt?: unknown; createdAt?: unknown; result?: unknown; outside?: unknown; worker?: unknown; web?: unknown; allowHosts?: unknown; repo?: unknown; needs?: unknown; diffStat?: { top?: { path?: unknown }[] } }
     try { j = JSON.parse(readFileSync(join(jobsDir, n), 'utf8')) as typeof j } catch { continue }
     if (typeof j.id !== 'string' || typeof j.prompt !== 'string' || typeof j.createdAt !== 'number') continue
     if (j.agent !== agent && j.startedBy !== agent) continue
@@ -124,6 +129,8 @@ export function jobUnits(jobsDir: string, agent: string): WorkUnit[] {
       areas: [...new Set(paths.map(areaOf).filter((a): a is string => !!a))],
       // The card id is not part of the work: the first line is shown as its title.
       text: `${j.prompt.replace(/^\s*task\s+[A-Za-z]+-\d+:\s*/i, '').slice(0, TEXT_MAX)}${result ? `\n\nWhat it reported: ${result}` : ''}`,
+      ...(typeof j.outside === 'string' ? { outside: j.outside } : {}), ...(typeof j.worker === 'string' ? { worker: j.worker } : {}),
+      ...(j.web === true || (Array.isArray(j.allowHosts) && j.allowHosts.length > 0) || (typeof j.repo === 'string' && j.repo !== '') || (Array.isArray(j.needs) && j.needs.includes('browser')) ? { opens: true as const } : {}),
     })
   }
   return out.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id))

@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs'
 import { oneLine } from '../lib/core/one-line.ts'
 import { listChanges, type ChangeRecord } from '../lib/jobs/brain-changes.ts'
-import { learnedRows, textOf, triggerOf, whyOf } from '../lib/jobs/learning-review.ts'
+import { learnedRows, textOf, titleOf, titleParts, triggerOf, whyOf } from '../lib/jobs/learning-review.ts'
 import { readGrowth } from '../lib/jobs/teach.ts'
 import { ownEditRows, type OwnEditRow } from '../lib/jobs/own-edits.ts'
 import { dreamLogPath } from '../lib/bot/dream-log-file.ts'
@@ -24,7 +24,6 @@ const DREAM_LINES = 30
 const TITLE = 140
 
 const title = (r: ChangeRecord): string => oneLine(r.kind === 'instructions' ? textOf(r) : r.name, TITLE)
-const what = (r: ChangeRecord): string => (r.kind === 'instructions' ? 'a rule' : r.kind === 'skill' ? 'a skill' : 'a note')
 
 function ev(bot: string, ts: number, change: LearningState, text: string, detail?: string): ActivityEvent {
   return { ts: new Date(ts).toISOString(), bot, kind: 'learning', text, change, ...(detail ? { detail } : {}) }
@@ -37,14 +36,17 @@ export async function learningEvents(home: string, bot: string): Promise<Activit
     const records = await listChanges(home, bot)
     const growth = await readGrowth(home, bot).catch(() => [])
     for (const r of records) {
-      if (r.state === 'quarantined') out.push(ev(bot, r.createdAt, 'held', 'A change is held for your review'))
-      else if (r.state === 'queued') out.push(ev(bot, r.createdAt, 'proposed', r.kind === 'skill' && triggerOf(r) === 'dream-skill' ? `New skill proposed: ${title(r)}` : `Proposed ${what(r)} for review: ${title(r)}`, r.kind === 'skill' ? textOf(r) : undefined))
-      else if (r.state === 'declined') out.push(ev(bot, r.decidedAt ?? r.createdAt, 'declined', `Declined ${what(r)}: ${title(r)}`))
+      // A held change: its title says only its kind, never its text.
+      if (r.state === 'quarantined') out.push(ev(bot, r.createdAt, 'held', titleOf(r)))
+      else if (r.state === 'queued') out.push(ev(bot, r.createdAt, 'proposed', `Waiting on you · ${(({ title, says }) => `${title}${says ? ` (it says: ${says})` : ''}`)(titleParts(r))}`, r.kind === 'note' ? undefined : textOf(r)))
+      else if (r.state === 'declined') out.push(ev(bot, r.decidedAt ?? r.createdAt, 'declined', `Declined · ${titleOf(r)}`))
       if (r.flagged) out.push(ev(bot, r.flagged.at, 'flagged', `Taken back with Flag: ${title(r)}`))
     }
     for (const l of learnedRows(records, growth)) {
-      const text = l.how === 'undone' ? l.text : l.how === 'promoted' ? `Kept after review: ${l.text}` : `${l.auto ? 'Learned on its own' : 'Learned'}: ${l.text}`
-      out.push(ev(bot, l.at, 'learned', oneLine(text, TITLE)))
+      // The title is the line; the full text is the detail, shown when the row is opened.
+      const head = l.title ? `${l.title}${l.says ? ` (it says: ${l.says})` : ''}` : l.text
+      const text = l.how === 'undone' ? head : `${l.how === 'promoted' ? 'Kept after review' : l.auto ? 'Learned on its own' : 'Learned'} · ${head}`
+      out.push(ev(bot, l.at, 'learned', oneLine(text, TITLE), l.title && l.text !== l.title ? l.text : undefined))
     }
   } catch { /* a bad name or an unreadable queue: no rows from it */ }
   out.push(...dreamEvents(home, bot))

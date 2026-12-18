@@ -143,7 +143,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
           if (made) {
             await appendThreadLine(home, botName, thread, { direction: 'out', text: made.card, ts: new Date().toISOString(), id: randomBytes(4).toString('hex') } as ChatMessage)
             delivered = made.saved
-              ? `[The owner typed /learn. The daemon saved it as a rule (${made.id}) and showed it on the dashboard: follow this rule from now on, keep working, do not edit your instruction files and do not propose it again. The owner can flag it on the Memory & learning tab if they change their mind.]\n\n${text}`
+              ? `[The owner typed /learn. The daemon saved it as a rule (${made.id}) and showed it on the dashboard: follow this rule from now on, keep working, do not edit your instruction files and do not propose it again. The owner can request changes on it in the feed if they change their mind.]\n\n${text}`
               : made.id !== 'none'
               ? `[The owner typed /learn. The daemon already made proposal ${made.id} and showed it on the dashboard: follow this rule for the rest of this session and keep working; it becomes permanent only if the owner accepts it later, so do not wait for that, do not edit your instruction files and do not propose it again.]\n\n${text}`
               : `[The owner typed /learn but the daemon could not make the proposal and told the owner why. Do not edit your instruction files directly and do not act on it.]\n\n${text}`

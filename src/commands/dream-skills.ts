@@ -9,13 +9,17 @@
 // At most one proposal per agent per night. A cluster is never proposed twice: every one the dream proposed (or the
 // model said was no craft) is kept in <data>/dream/skill-proposals.json, which outlives the queue's 30-day pruning.
 
+import { applyWaiting } from '../lib/jobs/auto-apply.ts'
+import { botsDirOf } from '../lib/bot/bot-roster.ts'
+import { quarantineChange } from '../lib/jobs/quarantine.ts'
+import { jobReadsOutside } from '../lib/jobs/trusted-computers.ts'
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
 import { dreamDir } from '../lib/bot/dream-log-file.ts'
 import { briefCounts, pickCluster, readMemoryNotes, readOwnSkills, type MemNote, type PastCluster, type SkillCluster } from '../lib/bot/skill-clusters.ts'
-import { dayList, jobUnits, pickWorkCluster, readWorkLog, relatedNotes, type WorkCluster } from '../lib/bot/work-clusters.ts'
+import { dayList, jobUnits, pickWorkCluster, readWorkLog, relatedNotes, type WorkCluster, type WorkUnit } from '../lib/bot/work-clusters.ts'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { brainHead, CHANGE_LIMITS, DREAM_LIMITS, listChanges, makeChange, newChangeId, saveChange, SLUG_RE, type ChangeRecord, type Git } from '../lib/jobs/brain-changes.ts'
@@ -154,6 +158,16 @@ export const skillWhy = (c: Pick<SkillCluster, 'label' | 'slugs'>): string => `$
 export const workSkillWhy = (c: Pick<WorkCluster, 'label' | 'units' | 'days'>, notes: readonly Pick<MemNote, 'slug'>[]): string =>
   `you did this ${c.units.length} times: ${dayList(c.days)} (${c.label.join(', ')})${notes.length ? `; my notes on it: ${notes.map(n => `[[${n.slug}]]`).join(', ')}` : ''}`
 
+/** Did any of this work touch outside input, or can that not be told? A session window cannot be; a job says it in its record. */
+export async function workFromOutside(home: string, units: readonly Pick<WorkUnit, 'source' | 'outside' | 'worker' | 'opens'>[]): Promise<boolean> {
+  for (const u of units) {
+    if (u.source !== 'job' || !u.worker || u.worker !== LOCAL_WORKER) return true
+    // A job that could have read outside text (lib/jobs/trusted-computers.ts jobReadsOutside).
+    if (await jobReadsOutside(home, { worker: u.worker, outside: u.outside, web: u.opens })) return true
+  }
+  return false
+}
+
 export interface SkillStepResult {
   /** The skill name proposed, when one was. */
   proposed?: string
@@ -180,7 +194,7 @@ export async function proposeSkillStep(ctx: BotContext, run: Run, o: { now: numb
   const ledger = readSkillLedger(home, agent)
   if (ledger.some(p => localDay(p.at) === localDay(o.now))) return { note: 'one skill a night: already looked today', costUsd: 0 }
   const have = await listChanges(home, agent)
-  if (have.some(r => r.trigger === DREAM_SKILL_TRIGGER && (r.state === 'queued' || r.state === 'stale'))) return { note: 'a proposed skill still waits for review', costUsd: 0 }
+  if (have.some(r => r.trigger === DREAM_SKILL_TRIGGER && (r.state === 'queued' || r.state === 'stale' || r.state === 'quarantined'))) return { note: 'a proposed skill still waits for review', costUsd: 0 }
   const waiting = have.filter(r => r.state === 'queued' || r.state === 'stale').length
   if (waiting >= CHANGE_LIMITS.queued - DREAM_LIMITS.reserve) return { note: 'the change queue is full', costUsd: 0 }
 
@@ -215,9 +229,19 @@ export async function proposeSkillStep(ctx: BotContext, run: Run, o: { now: numb
   const content = skillContent(parsed)
   if (secretKinds(content).length) { mark('refused'); return { note: 'the skill text looked like it held a secret: not proposed', costUsd } }
   const base = await brainHead(ctx.botDir, o.git)
-  const made = makeChange({ id: newChangeId(), agent, kind: 'skill', name: parsed.name, op: 'add', content, job: { id: 'dream', worker: LOCAL_WORKER, ...(base ? { brainBase: base } : {}) }, now: o.now })
+  // A skill is held for the owner (Keep or Drop, as for outside input) unless it comes only from the agent's own trusted
+  // jobs: work that touched outside input, a job on a computer the owner does not trust, a session window (whose input
+  // cannot be told), and memory notes, alone or beside the work (whose origin cannot be told), all make a held skill.
+  // Memory notes shown to the model with the work count too: their origin cannot be told either.
+  const outside = !work || workNotes.length > 0 || await workFromOutside(home, work.units)
+  const made = makeChange({ id: newChangeId(), agent, kind: 'skill', name: parsed.name, op: 'add', content, job: { id: 'dream', worker: LOCAL_WORKER, ...(base ? { brainBase: base } : {}), ...(outside ? { outside: 'dream' } : {}) }, now: o.now })
   const rec: ChangeRecord = { ...made, source: work ? 'dream:work' : 'dream:memory', trigger: DREAM_SKILL_TRIGGER, why: work ? workSkillWhy(work, workNotes) : skillWhy(cluster!), cluster: { term: kept.term, slugs: kept.slugs, label: kept.label ?? [] } }
-  await saveChange(home, rec)
+  if (outside) {
+    const q = await quarantineChange(rec, { home })
+    if (!q.ok) return { note: q.error, costUsd }
+  } else await saveChange(home, rec)
   mark('proposed', rec.id)
+  // Apply, then review (lib/jobs/auto-apply.ts): a skill from the agent's own notes or trusted work is saved now, unless the owner reviews first.
+  if (!outside) await applyWaiting({ home, botsDir: botsDirOf(home), agent, agentDir: ctx.botDir, now: o.now, only: rec.id, env: ctx.raw, ...(o.git ? { git: o.git } : {}) })
   return { proposed: parsed.name, change: rec.id, from: work ? 'work' : 'notes', costUsd }
 }

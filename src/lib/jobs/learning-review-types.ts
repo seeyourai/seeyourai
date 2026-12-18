@@ -5,6 +5,10 @@ export interface ReviewRow {
   kind: 'instructions' | 'note' | 'skill'
   state: 'queued' | 'quarantined'
   name: string
+  /** One line of what changed ("New rule: ask before paid bookings"); for a held change, only its kind. The text is the detail. */
+  title?: string
+  /** When the title is the proposer's own: the first clause of what the change really says, shown beside the title. */
+  says?: string
   /** The line itself; null for a held change whose text this session may not read. */
   text: string | null
   /** The owner's or agent's reason; for dreaming the sources it cited. */
@@ -20,11 +24,17 @@ export interface ReviewRow {
   generalizable?: boolean
   /** A request is out: the Host's card for it. */
   generalizing?: { card: string }
+  /** Why the agent's own work waits for the owner instead of being saved on its own (the day's share is used up). */
+  waits?: string
 }
 
 export interface LearnedRow {
   id: string
   kind: string
+  /** One line of what changed ("Note: supplier lead times"); the text is the detail. */
+  title?: string
+  /** When the title is the proposer's own: the first clause of what the change really says. */
+  says?: string
   /** What was learned (the rule, or the note's line); an undo reads "Removed: ...". */
   text: string
   from: string
@@ -36,8 +46,10 @@ export interface LearnedRow {
   at: number
   /** For an undo: the change it reversed. */
   undoes?: string
-  /** Saved on its own from the owner's own words (BOT_LEARN_AUTO). */
+  /** Saved on its own: from the owner's own words (BOT_LEARN_AUTO), or the agent's own work (LEARN_OWN_WORK_AUTO, lib/jobs/auto-apply.ts). */
   auto?: true
+  /** Saved by the upgrade to apply, then review (migrations/007), not when it was proposed. */
+  upgrade?: true
   /** A note's file in the agent's folder (`memory/<name>.md`), so a /why answer that names it can offer Rewrite and Flag. */
   file?: string
   /** The owner took it back with Flag. */

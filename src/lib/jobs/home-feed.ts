@@ -13,7 +13,7 @@ import { DREAMING_NAME } from '../bot/built-in-dreaming.ts'
 import { readChecks } from '../bot/schedule-check.ts'
 import { listChanges, type ChangeRecord } from './brain-changes.ts'
 import { readDigest } from './learning-digest.ts'
-import { learnedRows, localDay, reviewRows, textOf, triggerOf, whyOf } from './learning-review.ts'
+import { learnedRows, localDay, reviewRows, textOf, titleOf, titleParts, triggerOf, whyOf } from './learning-review.ts'
 import type { LearnedRow, OwnEditRow, ReviewRow } from './learning-review-types.ts'
 import { ownEditRows } from './own-edits.ts'
 import { readGrowth } from './teach.ts'
@@ -65,13 +65,21 @@ export function feedRows(a: AgentInput): HomeFeedRow[] {
     out.push({ key: `${a.agent}/${r.change}/${id}`, agent: a.agent, ...rest })
   }
   for (const r of a.records) {
-    if (r.state === 'quarantined') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'held', text: '', from: triggerOf(r), ...(r.outside ? { outside: r.outside } : {}) })
-    else if (r.state === 'queued') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'proposed', text: line(textOf(r)), from: triggerOf(r), source: r.source, ...(whyOf(r) ? { why: line(whyOf(r)) } : {}) })
-    else if (r.state === 'declined') push({ id: r.id, at: r.decidedAt ?? r.createdAt, kind: kindOf(r.kind), change: 'declined', text: line(textOf(r)) })
+    if (r.state === 'quarantined') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'held', title: titleOf(r), text: '', from: triggerOf(r), ...(r.outside ? { outside: r.outside } : {}) })
+    else if (r.state === 'queued') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'proposed', ...titleParts(r), text: line(textOf(r)), from: triggerOf(r), source: r.source, ...(whyOf(r) ? { why: line(whyOf(r)) } : {}), ...(r.waits ? { waits: line(r.waits) } : {}) })
+    else if (r.state === 'declined') {
+      // Declined by the owner's Request changes: their note goes on the declined row, not a row of its own.
+      const said = r.asked?.find(a => a.at === r.decidedAt)
+      push({ id: r.id, at: r.decidedAt ?? r.createdAt, kind: kindOf(r.kind), change: 'declined', ...titleParts(r), text: line(textOf(r)), ...(said ? { why: line(said.note) } : {}) })
+    }
+    for (const [i, a] of (r.asked ?? []).entries()) {
+      if (r.state === 'declined' && a.at === r.decidedAt) continue
+      push({ id: `${r.id}-${i}`, at: a.at, kind: kindOf(r.kind), change: 'asked', ...titleParts(r), text: line(textOf(r)), why: line(a.note) })
+    }
   }
   for (const l of a.learned) {
     const change: HomeFeedChange = l.how === 'undone' ? 'undone' : l.how === 'promoted' ? 'kept' : l.auto ? 'auto' : 'learned'
-    push({ id: l.id, at: l.at, kind: kindOf(l.kind), change, text: line(l.text), from: l.from, ...(l.source ? { source: l.source } : {}), ...(l.why ? { why: line(l.why) } : {}), ...(l.flagged ? { taken: true } : {}) })
+    push({ id: l.id, at: l.at, kind: kindOf(l.kind), change, ...(l.title ? { title: l.title } : {}), ...(l.says ? { says: l.says } : {}), text: line(l.text), from: l.from, ...(l.source ? { source: l.source } : {}), ...(l.why ? { why: line(l.why) } : {}), ...(l.flagged ? { taken: true } : {}), ...(l.upgrade ? { upgrade: true as const } : {}), ...(!l.flagged && (l.how !== 'undone' || (l.undoes && l.source && l.source !== 'owner')) ? { changeId: l.id } : {}) })
   }
   for (const e of a.ownEdits) {
     push({ id: e.id, at: e.at, kind: e.kind, change: e.op, text: line(e.summary), name: e.kind === 'schedule' ? e.name.replace(/^schedules\//, '').replace(/\.md$/, '') : e.name, ...(e.undone ? { taken: true } : {}) })

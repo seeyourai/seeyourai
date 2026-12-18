@@ -241,7 +241,7 @@ const learn: Command = {
   name: 'learn',
   startsDaemon: false,
   help: [
-    '  seeyourai learn <rule> [--why "..."] | undo <c-id> | history [--since DATE]  [--agent NAME]   teach an agent one rule: it becomes a card the owner accepts in the dashboard (a bullet under ## Taught in CLAUDE.md); history lists every proposal and decision',
+    '  seeyourai learn <rule> [--why "..."] | undo <c-id> | history [--since DATE]  [--agent NAME]   teach an agent one rule: it applies now (a bullet under ## Taught in CLAUDE.md) and the owner can request changes in the feed, unless the owner reviews first (BOT_LEARN_AUTO for the owner\'s own rules, LEARN_OWN_WORK_AUTO for the agent\'s); history lists every proposal and decision',
   ],
   run: async args => {
     const code = await runLearnCli(args, { home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s) })

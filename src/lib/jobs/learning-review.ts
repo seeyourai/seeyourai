@@ -32,6 +32,71 @@ function skillLine(content: string): string {
   return name && description ? cap(clean(`${name}: ${description}`)) : firstLine(content)
 }
 
+/** How long a title may be: one line, cut on a word. A proposer's own title may be a little longer. */
+export const TITLE_MAX = 60
+export const GIVEN_TITLE_MAX = 80
+
+const cutAt = (s: string, max: number): string => {
+  if (s.length <= max) return s
+  const cut = s.slice(0, max)
+  const at = cut.lastIndexOf(' ')
+  return `${(at > max / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.\-–—]+$/, '')}…`
+}
+
+/** A proposer's own title (learn --title, propose's title, a rewrite's title): one plain line, or nothing. */
+export function cleanTitle(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const t = raw.replace(/[\p{Cc}\p{Cf}\p{Co}]/gu, ' ').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')
+  return t ? cutAt(t, GIVEN_TITLE_MAX) : undefined
+}
+
+/** The kind of change in two or three words: "New rule", "Note changed", "Skill archived", "Rule rewritten". */
+export function titleLabel(r: Pick<ChangeRecord, 'kind' | 'op'> & { undoes?: string; generalizes?: unknown }): string {
+  const what = r.kind === 'instructions' ? 'rule' : r.kind
+  const What = what[0]!.toUpperCase() + what.slice(1)
+  if (r.undoes) return `${What} removed`
+  if (r.generalizes) return `${What} rewritten`
+  if (r.op === 'archive') return `${What} archived`
+  if (r.op === 'replace') return `${What} changed`
+  return r.kind === 'note' ? 'Note' : `New ${what}`
+}
+
+/** The first clause of a line, cut at TITLE_MAX on a word. */
+export function firstClause(text: string): string {
+  const one = text.split('\n')[0]!.trim()
+  const clause = one.split(/(?<=[^\d])[.;:!?](?=\s|$)|\s[–—-]\s/)[0]!.trim()
+  return cutAt(clause || one, TITLE_MAX)
+}
+
+/**
+ * The one-line title of a change for the feed and the review rows: the kind ("New rule", "Skill changed") and either the
+ * proposer's own title or, else, a short form of it (a skill's or note's name in words, a rule's first clause). A held
+ * change's title never comes from its text or name (outside input): it only says what kind it is.
+ */
+export function titleOf(r: TitleInput): string {
+  return titleParts(r).title
+}
+
+type TitleInput = Pick<ChangeRecord, 'kind' | 'op' | 'content' | 'name'> & { title?: string; undoes?: string; generalizes?: unknown; outside?: string; state?: string }
+
+/**
+ * The title, and when it is the proposer's own, `says`: the first clause of what the change really does, shown beside it so
+ * a title cannot hide it. Held: only the kind. From outside input (kept, dropped): made from its text, never its given title
+ * or name.
+ */
+export function titleParts(r: TitleInput): { title: string; says?: string } {
+  const label = titleLabel(r)
+  if (r.state === 'quarantined') return { title: `${label}, held for review` }
+  if (r.outside) { const c = firstClause(textOf(r)); return { title: c ? `${label}: ${c}` : label } }
+  const given = cleanTitle(r.title)
+  if (given) { const c = firstClause(textOf(r)); return { title: `${label}: ${given}`, ...(c ? { says: c } : {}) } }
+  const named = r.kind !== 'instructions' && r.name && !r.name.startsWith('dream-') && r.name !== 'taught' ? r.name.replace(/-+/g, ' ').trim() : ''
+  const body = named || firstClause(textOf(r))
+  return { title: body ? `${label}: ${cutAt(body, TITLE_MAX)}` : label }
+}
+
+const titlePartsRow = (r: TitleInput): { title: string; says?: string } => titleParts(r)
+
 /** The line a change would add, as one short string. */
 export const textOf = (r: Pick<ChangeRecord, 'kind' | 'content'>): string => (r.kind === 'instructions' ? cap(clean(r.content.trim())) : r.kind === 'skill' ? skillLine(r.content) : firstLine(r.content))
 
@@ -65,10 +130,11 @@ export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolea
       const hidden = r.state === 'quarantined' && !canReadHeld
       return {
         id: r.id, kind: r.kind, state: r.state as 'queued' | 'quarantined', name: r.name,
-        text: hidden ? null : textOf(r), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, createdAt: r.createdAt,
+        ...titlePartsRow(r), text: hidden ? null : textOf(r), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, createdAt: r.createdAt,
         ...(r.generalizes ? { generalizes: { of: r.generalizes.of, before: hidden ? null : (byId.get(r.generalizes.of) ? textOf(byId.get(r.generalizes.of)!) : null), ...(r.generalizes.rev ? { rev: r.generalizes.rev } : {}), ...(r.generalizes.asks?.length ? { asks: r.generalizes.asks } : {}), ...(r.generalizes.earlier?.length && !hidden ? { earlier: r.generalizes.earlier.map(t => (r.kind === 'instructions' ? cap(clean(t.trim())) : firstLine(t))) } : {}) } } : {}),
         ...(r.generalizes ? (pending[r.generalizes.of] ? { generalizing: { card: pending[r.generalizes.of]!.card } } : {}) : pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
         ...(canGeneralize(r, records, pending) ? { generalizable: true } : {}),
+        ...(r.waits && r.state === 'queued' ? { waits: r.waits } : {}),
       }
     })
 }
@@ -102,12 +168,12 @@ export function learnedRows(records: readonly ChangeRecord[], growth: readonly G
     if (undo && (flaggedIds.has(r.undoes!) || restoredIds.has(r.undoes!) || replacedIds.has(r.undoes!))) { hidden.add(r.id); continue }
     if (hidden.has(r.id)) continue
     out.set(r.id, {
-      ...(r.auto ? { auto: true as const } : {}), ...(r.flagged ? { flagged: true, flaggedAt: r.flagged.at, restorable: true } : {}),
-      flaggable: !undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add'),
+      ...(r.auto ? { auto: true as const } : {}), ...(r.upgrade ? { upgrade: true as const } : {}), ...(r.flagged ? { flagged: true, flaggedAt: r.flagged.at, restorable: true } : {}),
+      flaggable: !undo && !r.flagged && !undoneIds.has(r.id) && (r.kind === 'instructions' || r.op === 'add'),
       ...(!undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add') && !pending[r.id] && !proposed.has(r.id) ? { generalizable: true } : {}),
       ...(pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
       ...(r.kind === 'note' && !undo ? { file: `memory/${r.name}.md` } : {}),
-      id: r.id, kind: r.kind, text: undo ? `Undid ${r.undoes}: ${textOf(r)}` : textOf(r), from: triggerOf(r), source: r.source, why: whyOf(r),
+      id: r.id, kind: r.kind, ...titlePartsRow(r), text: undo ? `Undid ${r.undoes}: ${textOf(r)}` : textOf(r), from: triggerOf(r), source: r.source, why: whyOf(r),
       how: undo ? 'undone' : r.promotedBy ? 'promoted' : 'accepted', at: r.decidedAt ?? r.createdAt, ...(r.undoes ? { undoes: r.undoes } : {}),
     })
   }
@@ -118,6 +184,7 @@ export function learnedRows(records: readonly ChangeRecord[], growth: readonly G
     if (g.event !== 'accepted' || out.has(g.change) || hidden.has(g.change)) continue
     out.set(g.change, {
       id: g.change, kind: g.kind, text: g.undoes ? `Undid ${g.undoes}` : addedRule(g),
+      title: g.undoes ? titleLabel({ kind: g.kind as ChangeRecord['kind'], op: 'archive', undoes: g.undoes }) : `${titleLabel({ kind: g.kind as ChangeRecord['kind'], op: 'add' })}: ${firstClause(addedRule(g))}`,
       ...(g.auto ? { auto: true as const } : {}), ...(flaggedInLog.has(g.change) ? { flagged: true } : {}),
       // Its record is gone (pruned), and Flag needs it: no button. Undo it with a new /learn undo instead.
       flaggable: false,

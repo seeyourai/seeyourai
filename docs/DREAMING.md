@@ -181,11 +181,15 @@ it. Then, whichever it found:
    was made from. The words only find candidates; the model makes the last call, and if it says the examples are
    different tasks that only share a word, or the notes are facts about a subject rather than one kind of work, that
    topic is not asked about again.
-3. **It proposes; you decide.** The skill waits in **Memory & learning** labelled **New skill proposed**, with its name
-   and when to use it. Its reason says where it came from: for repeated work, "you did this 4 times: 12-03, 12-06,
-   12-09 and 12-12" with the topic and any notes; for notes, the notes it came from. Read all of it, then **Accept**
-   (it is written to the agent's `.agents/skills/<name>/SKILL.md`) or **Decline**. A proposed skill is never saved on
-   its own, even with `BOT_LEARN_AUTO` on. The Activity feed and the Tasks timeline show the same "New skill proposed"
+3. **It saves it; you review.** With apply, then review on ([Brain](BRAIN.md#apply-then-review-the-default)) a skill made only from the agent's own trusted jobs is written to the agent's
+   `.agents/skills/<name>/SKILL.md` at once and shows in the feed and **Memory & learning** as **New skill proposed**,
+   saved on its own, with its name and when to use it. Its reason says where it came from: for repeated work, "you did
+   this 4 times: 12-03, 12-06, 12-09 and 12-12" with the topic and any notes; for notes, the notes it came from.
+   **Request changes** sends your note to the agent, which makes the new version; "We don't need this" archives it
+   (Restore brings it back). With the setting
+   off it waits for **Accept** or **Request changes**. A skill made from work that touched outside input, ran on a computer
+   you do not trust, or comes from session work or memory notes (whose origin cannot be told) is held for you instead
+   (**Read it**, then **Keep** or **Drop**). The Activity feed and the Tasks timeline show the same "New skill proposed"
    line.
 
 Only one skill can wait at a time: while one waits, the dream proposes no other. `seeyourai dream <agent> --read`
@@ -217,4 +221,4 @@ warns. See [Your brain](BRAIN.md) for what lives in `memory/`.
 Dreaming is also not the [talk journal](talk-journal.md), which the harness writes from conversations
 and which never reads or changes an agent's own notes.
 
-Lines the dream takes from your own chat are saved on their own and shown in **Day by day** with a **Flag** button to take one back; lines from outside input still wait for your review. `BOT_LEARN_AUTO=off` turns the automatic saving off (see [Brain](BRAIN.md#automatic-by-default-with-a-log-and-flag)).
+Lines the dream takes from your own chat are saved on their own and shown in **Day by day** with **Request changes** to revise or take one back; lines from outside input still wait for your review. `BOT_LEARN_AUTO=off` turns the automatic saving off (see [Brain](BRAIN.md#apply-then-review-the-default)).

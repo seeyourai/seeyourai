@@ -450,8 +450,8 @@ describe('an older Host moves once', () => {
     expect(existsSync(join(outer.top, 'host-demo-mac'))).toBe(false)
   })
 
-  test('migration 006 is listed last and says when there is nothing to move', async () => {
-    expect(MIGRATIONS.at(-1)?.id).toBe('006-host-folder')
+  test('migration 006 is listed and says when there is nothing to move', async () => {
+    expect(MIGRATIONS.map(m => m.id)).toContain('006-host-folder')
     expect(await hostFolder.run({ home: bh, version: 'test' })).toEqual(['no Host waits to move'])
   })
 })

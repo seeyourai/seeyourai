@@ -9,7 +9,8 @@ import { join } from 'node:path'
 import { briefCounts, coveringSkill, findClusters, pickCluster, readMemoryNotes, readOwnSkills, stem, termsOf, type MemNote } from '../src/lib/bot/skill-clusters.ts'
 import { DREAM_SKILL_TRIGGER, NOT_A_SKILL, parseSkillAnswer, proposeSkillStep, readSkillLedger } from '../src/commands/dream-skills.ts'
 import { dreamRead, formatDreamRead } from '../src/commands/dream-extract.ts'
-import { acceptChange, changesDir, declineChange, listChanges } from '../src/lib/jobs/brain-changes.ts'
+import { changesDir, listChanges } from '../src/lib/jobs/brain-changes.ts'
+import { dropChange, promoteChange } from '../src/lib/jobs/quarantine.ts'
 import { reviewRows, textOf } from '../src/lib/jobs/learning-review.ts'
 import { learningEvents } from '../src/commands/activity-learning.ts'
 import { fromLabel } from '../src/ui/learning-words.ts'
@@ -139,7 +140,8 @@ describe('the model\'s answer', () => {
 type Ask = (req: OneshotRequest) => Promise<OneshotResult>
 const ANSWER = 'NAME: drawing-logos\nDESCRIPTION: Use when drawing a logo, a brand mark or an app icon\n---\nDraw one good logo, not three drafts.\n1. Flat vector shapes [[logo-flat-shapes]]\n2. Check it at 16 and 32 pixels [[logo-small-sizes]]\n3. One idea per mark [[logo-one-idea]]'
 
-function setup(o: { notes?: MemNote[]; skills?: { name: string; description: string }[] } = {}) {
+/** Review first (BOT_LEARN_AUTO off) unless `auto`: most of this file is the waiting card. */
+function setup(o: { notes?: MemNote[]; skills?: { name: string; description: string }[]; auto?: boolean } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'dream-skills-'))
   const botDir = join(home, 'checkouts', 'helperbot')
   mkdirSync(join(botDir, 'memory'), { recursive: true })
@@ -150,7 +152,7 @@ function setup(o: { notes?: MemNote[]; skills?: { name: string; description: str
     mkdirSync(join(botDir, '.agents', 'skills', s.name), { recursive: true })
     writeFileSync(join(botDir, '.agents', 'skills', s.name, 'SKILL.md'), `---\nname: ${s.name}\ndescription: ${s.description}\n---\n\nsteps\n`)
   }
-  const ctx = { seeyouraiHome: home, botName: 'helperbot', botDir, raw: { TELEGRAM_CHAT_ID: '1', BOT_LEARN_AUTO: 'on' }, botMailDir: join(home, 'mail') } as any
+  const ctx = { seeyouraiHome: home, botName: 'helperbot', botDir, raw: { TELEGRAM_CHAT_ID: '1', BOT_LEARN_AUTO: o.auto ? 'on' : 'off', LEARN_OWN_WORK_AUTO: o.auto ? 'on' : 'off' }, botMailDir: join(home, 'mail') } as any
   return { home, botDir, ctx }
 }
 const fake = (answer = ANSWER) => {
@@ -162,7 +164,7 @@ const runOf = (ctx: any, ask: Ask): Run => ({ ctx, cfg: parseJournalConfig({}), 
 const step = (ctx: any, ask: Ask, now = NOW) => proposeSkillStep(ctx, runOf(ctx, ask), { now, model: 'test-model', rand: () => 'f3nce' })
 
 describe('a dream proposes a skill', () => {
-  test('the proposal goes to the queue, queued for the owner, and nothing is written to the brain', async () => {
+  test('a skill from memory notes (whose origin cannot be told) is held for the owner, and nothing is written to the brain', async () => {
     const { home, botDir, ctx } = setup()
     const { ask, calls } = fake()
     const r = await step(ctx, ask)
@@ -173,7 +175,7 @@ describe('a dream proposes a skill', () => {
     expect(calls[0]!.user).not.toContain('release-friday')
     const recs = await listChanges(home, 'helperbot')
     expect(recs).toHaveLength(1)
-    expect(recs[0]).toMatchObject({ kind: 'skill', op: 'add', name: 'drawing-logos', state: 'queued', trust: 'trusted', trigger: DREAM_SKILL_TRIGGER, source: 'dream:memory' })
+    expect(recs[0]).toMatchObject({ kind: 'skill', op: 'add', name: 'drawing-logos', state: 'quarantined', trust: 'untrusted', outside: 'dream', trigger: DREAM_SKILL_TRIGGER, source: 'dream:memory' })
     expect(recs[0]!.auto).toBeUndefined()
     expect(recs[0]!.why).toContain('[[logo-flat-shapes]]')
     expect(recs[0]!.content).toStartWith('---\nname: drawing-logos\ndescription: "Use when drawing a logo')
@@ -182,11 +184,20 @@ describe('a dream proposes a skill', () => {
     expect(readSkillLedger(home, 'helperbot')).toMatchObject([{ term: 'logo', outcome: 'proposed', change: recs[0]!.id }])
   })
 
-  test('only when the owner accepts does the skill land in the agent\'s skills folder', async () => {
+  test('apply, then review (BOT_LEARN_AUTO on) does not save a skill from memory notes: it stays held', async () => {
+    const { home, botDir, ctx } = setup({ auto: true })
+    expect(await step(ctx, fake().ask)).toMatchObject({ proposed: 'drawing-logos' })
+    const [rec] = await listChanges(home, 'helperbot')
+    expect(rec).toMatchObject({ kind: 'skill', state: 'quarantined', trigger: DREAM_SKILL_TRIGGER })
+    expect(rec!.auto).toBeUndefined()
+    expect(existsSync(join(botDir, '.agents', 'skills', 'drawing-logos', 'SKILL.md'))).toBe(false)
+  })
+
+  test('only when the owner keeps it does the skill land in the agent\'s skills folder', async () => {
     const { home, botDir, ctx } = setup()
     await step(ctx, fake().ask)
     const [rec] = await listChanges(home, 'helperbot')
-    const a = await acceptChange(rec!, { home, agentDir: botDir, now: () => NOW, git: async () => ({ ok: false, out: '' }) })
+    const a = await promoteChange(rec!, { home, agentDir: botDir, now: () => NOW, git: async () => ({ ok: false, out: '' }) })
     expect(a.ok).toBe(true)
     expect(existsSync(join(botDir, '.agents', 'skills', 'drawing-logos', 'SKILL.md'))).toBe(true)
   })
@@ -205,7 +216,7 @@ describe('a dream proposes a skill', () => {
     const { home, ctx } = setup()
     await step(ctx, fake().ask)
     const [rec] = await listChanges(home, 'helperbot')
-    expect((await declineChange(home, rec!, 'not now', NOW + 1000)).ok).toBe(true)
+    expect((await dropChange(rec!, { home, now: NOW + 1000 })).ok).toBe(true)
     const later = fake()
     expect(await step(ctx, later.ask, NOW + 2 * DAY)).toMatchObject({ note: 'no new craft topic in memory or repeated work' })
     unlinkSync(join(changesDir(home, 'helperbot'), `${rec!.id}.json`))
@@ -267,18 +278,19 @@ describe('in the dream and the Learning feed', () => {
     const r = await dreamRead(ctx, (async () => {}) as any, { ask, freeMemory: async () => 90, now: () => NOW, rand: () => 'r4nd' })
     expect(r).toMatchObject({ outcome: 'skipped', skill: 'drawing-logos' })
     expect(formatDreamRead('helperbot', r)).toContain('skill proposed: drawing-logos')
-    expect((await listChanges(home, 'helperbot'))[0]).toMatchObject({ kind: 'skill', state: 'queued' })
+    expect((await listChanges(home, 'helperbot'))[0]).toMatchObject({ kind: 'skill', state: 'quarantined' })
   })
 
-  test('the review row and the feed say "New skill proposed", with the name and when to use it', async () => {
+  test('the review row has the name and when to use it; the feed says it is held', async () => {
     const { home, ctx } = setup()
     await step(ctx, fake().ask)
     const recs = await listChanges(home, 'helperbot')
     expect(textOf(recs[0]!)).toBe('drawing-logos: Use when drawing a logo, a brand mark or an app icon')
     const [row] = reviewRows(recs, true)
-    expect(row).toMatchObject({ kind: 'skill', trigger: 'dream-skill', state: 'queued' })
+    expect(row).toMatchObject({ kind: 'skill', trigger: 'dream-skill', state: 'quarantined' })
     expect(fromLabel(row!)).toBe('dreaming, from your agent\'s own notes')
-    const ev = (await learningEvents(home, 'helperbot')).find(e => e.change === 'proposed')
-    expect(ev?.text).toBe('New skill proposed: drawing-logos')
+    // Held: the activity feed says only that something is held, never its text.
+    const ev = (await learningEvents(home, 'helperbot')).find(e => e.change === 'held')
+    expect(ev?.text).toBe('New skill, held for review')
   })
 })

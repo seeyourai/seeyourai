@@ -135,5 +135,18 @@ export async function jobTrustedComputer(home: string, job: { worker?: string; o
   return !onOutsideInput(job.outside) && await computerTrustedFor(home, job.worker, enrollment)
 }
 
+/**
+ * Could this job have read text from outside, whatever its label says? Yes when it is on outside input, has web search
+ * (`--web`), may reach any host (`--allow-host`), works in a repository checkout (`--repo`), drives a browser
+ * (`--needs browser`), or runs on a computer the owner trusts (its agent gets the open network through an any-host proxy).
+ * Its proposals then wait for a tap (apply, then review: lib/jobs/auto-apply.ts); they are not held as outside input.
+ */
+export async function jobReadsOutside(home: string, job: { worker?: unknown; outside?: unknown; web?: unknown; allowHosts?: unknown; repo?: unknown; needs?: unknown }): Promise<boolean> {
+  if (job.outside !== undefined && (typeof job.outside !== 'string' || onOutsideInput(job.outside))) return true
+  if (job.web === true || (Array.isArray(job.allowHosts) && job.allowHosts.length > 0) || (typeof job.repo === 'string' && job.repo !== '')) return true
+  if (Array.isArray(job.needs) && job.needs.includes('browser')) return true
+  return typeof job.worker !== 'string' || await computerTrustedFor(home, job.worker)
+}
+
 /** What the worker makes of the primary's word: only a literal `true` opens anything; a missing or odd value is strict. */
 export const trustedComputerOf = (raw: unknown): boolean => raw === true

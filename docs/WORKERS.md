@@ -450,7 +450,7 @@ A job's Claude Code has one tool server of its own (`mcp__job__*`), the only MCP
 | Tool | What it does |
 |---|---|
 | `ask(question)` | The job is **blocked**. The question goes on the card and to the agent as mail from `<agent>+<job id>`. The call waits (up to about 20 minutes) and returns the answer. |
-| `propose(kind, name, content, op?)` | A `skill` or `note` (`op`: `add`, `replace`, or `archive` for a skill) for the agent to consider. It becomes a **change** `c-<hex>` in the agent's queue, with a mail notice quoting it as data. Nothing is written until the agent accepts it. |
+| `propose(kind, name, content, op?)` | A `skill` or `note` (`op`: `add`, `replace`, or `archive` for a skill) for the agent to consider. It becomes a **change** `c-<hex>` in the agent's queue, with a mail notice quoting it as data. With apply, then review on, a job's proposal that is not on outside input, from this computer or one the owner trusts, is saved at once (within the day's share) and the owner reviews it in the feed ([Apply, then review](BRAIN.md#apply-then-review-the-default)); off, nothing is written until the agent accepts it. |
 | `note(text)`, `link(url)` | On the card. |
 | `done(summary, blocked?)` | Ends the job. `blocked: true` records that it stopped on an unanswered question. The agent checks the work and closes the card. |
 

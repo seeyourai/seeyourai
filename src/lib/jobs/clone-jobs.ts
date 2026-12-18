@@ -21,13 +21,14 @@ export const cloneJobFile = (home: string, jobId: string): string => join(jobsFo
 export const CLONE_PLACED = 'a clone works in the agent\'s own folder, which is on this computer'
 
 /** A new clone job, running from the start: it is launched before it is saved, so there is no queued step. */
-export function newCloneJob(o: { jobId: string; inst: Instance; prompt: string }, now: number): Job {
+/** `outside`: the copy works on outside input (its starter's label): recorded, so its proposals are held. */
+export function newCloneJob(o: { jobId: string; inst: Instance; prompt: string; outside?: string }, now: number): Job {
   const i = o.inst
   const base = newJob({
     id: o.jobId, worker: LOCAL_WORKER, prompt: o.prompt, askedBy: i.agent, placed: CLONE_PLACED,
     ...(i.tier ? { tier: i.tier } : {}), ...(i.model ? { model: i.model } : {}),
     ...(/^[0-9a-f]{7,64}$/.test(i.base) ? { brainBase: i.base } : {}),
-    interactive: true, trust: 'brain', lifetime: 'open',
+    interactive: true, trust: 'brain', lifetime: 'open', ...(o.outside ? { outside: o.outside } : {}),
   }, now)
   const clone: JobClone = {
     id: i.id, task: i.task, ...(i.title ? { title: i.title } : {}), session: i.session, address: i.address, thread: i.thread,
