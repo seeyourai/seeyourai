@@ -63,7 +63,7 @@ export interface ComputerStatus {
  * A computer's one status line, worked out once. A connected worker means jobs reach it, so it is never "Offline" then:
  * "Worker connected · dashboard last seen 3h ago". Red ('alarm') only when neither its dashboard nor a worker link answers.
  */
-export function computerStatus(peer: { reachable: boolean; lastSeen?: string; version?: string | null; rttMs?: number | null }, worker?: { connected: boolean }, now = Date.now()): ComputerStatus {
+export function computerStatus(peer: { reachable: boolean; lastSeen?: string; version?: string | null; rttMs?: number | null }, worker?: { connected: boolean; info?: { version?: string | null } | null }, now = Date.now(), ownVersion?: string | null): ComputerStatus {
   const seen = peer.lastSeen && Number.isFinite(Date.parse(peer.lastSeen)) ? relative(peer.lastSeen, now) : null
   const ago = seen === null ? null : seen === 'now' ? 'just now' : seen
   const workerWord = worker ? (worker.connected ? 'worker connected' : 'worker not connected') : null
@@ -79,7 +79,13 @@ export function computerStatus(peer: { reachable: boolean; lastSeen?: string; ve
     text = ['Offline', ago ? `last seen ${ago}` : null, workerWord].filter(Boolean).join(' · ')
     tone = 'alarm'
   }
-  const bits = [peer.version ? `v${peer.version.split('+')[0]}` : null, peer.reachable && typeof peer.rttMs === 'number' ? `${peer.rttMs} ms` : null].filter(Boolean)
+  // A version that differs from this computer's is said plainly, in the line itself (normal during an update, so no alarm).
+  // Nothing extra when they match or when either is unknown.
+  const theirs = (peer.version || worker?.info?.version || '').split('+')[0]
+  const mine = (ownVersion || '').split('+')[0]
+  const differs = !!theirs && !!mine && theirs !== mine
+  if (differs) text += ` · runs v${theirs}, this computer v${mine}`
+  const bits = [peer.version && !differs ? `v${peer.version.split('+')[0]}` : null, peer.reachable && typeof peer.rttMs === 'number' ? `${peer.rttMs} ms` : null].filter(Boolean)
   return { text, tone, detail: bits.length ? bits.join(' · ') : null }
 }
 

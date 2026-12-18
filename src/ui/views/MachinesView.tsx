@@ -76,7 +76,7 @@ const HIDE_ASK = (name: string) =>
 const NameLink = ({ to, children, here }: { to: string; children: ReactNode; here?: boolean }) =>
   here ? <b>{children}</b> : <Link to={to} className="font-semibold hover:underline" data-testid="computer-link">{children}</Link>
 
-export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = false, newest = null, onWorkerChanged, here = false }: { here?: boolean; peer: Peer; localSetup: Async<AiSetup>; onChanged: () => void; worker?: WorkerInstance; isOwner?: boolean; newest?: string | null; onWorkerChanged?: () => void }) {
+export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = false, newest = null, onWorkerChanged, here = false, ownVersion }: { ownVersion?: string | null; here?: boolean; peer: Peer; localSetup: Async<AiSetup>; onChanged: () => void; worker?: WorkerInstance; isOwner?: boolean; newest?: string | null; onWorkerChanged?: () => void }) {
   const { busy, error, run } = useComputerAction(onChanged)
   return (
     <Card data-testid={peer.self ? "local-computer-card" : undefined}>
@@ -91,7 +91,7 @@ export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = fa
         </div>
         {/* One status line: online or not, its worker's connection, version and round trip. The address is on hover. */}
         {(() => {
-          const st = computerStatus(peer, worker)
+          const st = computerStatus(peer, worker, undefined, peer.self ? null : ownVersion)
           return (
             <div className="mt-1.5" title={peer.port > 0 ? `${peer.ip}:${peer.port}` : undefined}>
               <div className={`text-sm tabular-nums ${st.tone === 'alarm' ? 'text-err' : 'text-dim'}`} data-testid="computer-status">{st.text}</div>

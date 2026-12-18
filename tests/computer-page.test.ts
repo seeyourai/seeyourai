@@ -138,6 +138,19 @@ describe("a computer's one status line", () => {
     expect(s.text).not.toContain('Offline')
     expect((await status({ reachable: false }, { connected: true })).text).toBe('Worker connected · dashboard not answering')
   })
+  test('a different version from this computer is said in the line; a match or an unknown version adds nothing', async () => {
+    const withOwn = async (p: Record<string, unknown>, own: string | null, w?: Record<string, unknown>) =>
+      ((await ui('computer-page.ts')) as { computerStatus(p: unknown, w: unknown, now: number, own: string | null): St }).computerStatus(p, w, NOW, own)
+    const differs = await withOwn({ reachable: true, version: '2026.12.40+abc', rttMs: 12 }, '2026.12.41')
+    expect(differs).toEqual({ text: 'Online · runs v2026.12.40, this computer v2026.12.41', tone: 'quiet', detail: '12 ms' })
+    // A worker with no dashboard still says it, from the version the worker reported.
+    expect((await withOwn({ reachable: false }, '2026.12.41', { connected: true, info: { version: '2026.12.40' } })).text).toContain('runs v2026.12.40, this computer v2026.12.41')
+    // Same version (build suffix ignored): the line is as before.
+    expect(await withOwn({ reachable: true, version: '2026.12.41+x', rttMs: 12 }, '2026.12.41+y')).toEqual({ text: 'Online', tone: 'quiet', detail: 'v2026.12.41 · 12 ms' })
+    // Unknown on either side: nothing extra.
+    expect(await withOwn({ reachable: true, version: '2026.12.40' }, null)).toEqual({ text: 'Online', tone: 'quiet', detail: 'v2026.12.40' })
+    expect(await withOwn({ reachable: true, version: null }, '2026.12.41')).toEqual({ text: 'Online', tone: 'quiet', detail: null })
+  })
   test('red only when nothing reaches it', async () => {
     expect(await status({ reachable: false, lastSeen: seen }, { connected: false })).toMatchObject({ text: 'Offline · last seen 3h 5m ago · worker not connected', tone: 'alarm' })
     expect(await status({ reachable: false, lastSeen: seen })).toMatchObject({ text: 'Offline · last seen 3h 5m ago', tone: 'alarm' })

@@ -173,6 +173,17 @@ const joinRequest: Omit<Shot, 'size'> = {
   clip: '[data-testid="worker-instances"]',
 }
 
+// A computer that runs another version than this one (an update under way): its status line says so, and its Trusted switch
+// sits under its text on a phone. The answer stands in for /api/peers (this computer on one version, demo-mac on an older one).
+const differentVersion: Omit<Shot, 'size'> = {
+  ...still, path: '/machines/demo-mac', init: OWNER,
+  answer: { '**/api/peers*': { self: 'demo-host', peers: [
+    { name: 'demo-host', hostname: 'demo-host', ip: '192.0.2.1', os: 'macOS', port: 4300, online: true, reachable: true, self: true, version: '2026.12.2', rttMs: 1, bots: [] },
+    { name: 'demo-mac', hostname: 'demo-mac', ip: '192.0.2.2', os: 'macOS', port: 4300, online: true, reachable: true, version: '2026.12.1', rttMs: 9, bots: [], nodeId: 'n-demo-mac' },
+  ] } },
+  ready: `document.body.innerText.includes('runs v2026.12.1, this computer v2026.12.2') && !!document.querySelector('[data-testid="trusted-computer-row-laptop-worker"]')`,
+}
+
 // One computer's own page (/machines/<name>): what runs there now, its card, its recent runs.
 const computerPage: Omit<Shot, 'size'> = {
   ...still, path: '/machines/demo-linux', init: OWNER,
@@ -183,6 +194,8 @@ export const scenes: Scene[] = [
   ...pair('machines-computer-page', 'One computer\'s page: what runs there now (jobs and clones), its card with version, trust and harnesses, and its recent runs', 'worker-busy', computerPage),
   // Needs a worker that is not also a listed computer: on 'worker-busy' demo-linux is remembered as a computer too, so its page
   // (rightly) offers a dashboard link. The overview stage has demo-linux as a worker only.
+  shot('machines-version-differs-phone', 'A computer on another version than this one, on a phone: its status line names both versions, and the Trusted switch sits under its text', 'one-machine', { ...differentVersion, size: [390, 1120] }),
+  shot('machines-version-differs-desktop', 'A computer on another version than this one, on desktop: its status line names both versions, and the Trusted switch sits beside its text', 'one-machine', { ...differentVersion, size: [1280, 880] }),
   shot('machines-no-dashboard-phone', 'A worker\'s page: it runs jobs only, so it says it has no dashboard of its own (a computer that serves a dashboard has an Open its dashboard link)', 'overview', {
     ...still, path: '/machines/demo-linux', init: OWNER, size: [390, 844],
     ready: `!!document.querySelector('[data-testid="computer-no-dashboard"]')`,
