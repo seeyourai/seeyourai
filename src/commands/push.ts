@@ -222,6 +222,8 @@ export interface PushService {
   dropSessions(keys: readonly string[]): number
   /** Send a notice to the subscriptions made by these sessions (and no one else's). Returns how many were sent to. */
   notifyHandles(handles: readonly string[], msg: { title: string; body: string; url: string }): Promise<number>
+  /** How many subscriptions notifyHandles would send to for these handles (nothing is sent). */
+  countHandles(handles: readonly string[]): number
   /** Send one reply to every subscription (what the pump does for each feed item). */
   deliver(item: FeedItem): Promise<void>
   /** Start reading the feed if anyone is subscribed (the daemon calls it at start). */
@@ -338,6 +340,12 @@ export function createPush(d: PushDeps): PushService {
     return true
   }
 
+  // The owner's subscriptions made by these sessions: never a person's.
+  function subsOf(handles: readonly string[]): StoredSubscription[] {
+    const want = new Set(handles)
+    return store.list().filter(x => x.handle !== undefined && want.has(x.handle) && !x.personId)
+  }
+
   function startPump(): void {
     if (abort || store.list().length === 0) return
     const a = (abort = new AbortController())
@@ -350,9 +358,9 @@ export function createPush(d: PushDeps): PushService {
 
   return {
     publicKey: () => vapid().publicKey,
+    countHandles: handles => subsOf(handles).length,
     async notifyHandles(handles, msg) {
-      const want = new Set(handles)
-      const subs = store.list().filter(x => x.handle !== undefined && want.has(x.handle) && !x.personId)
+      const subs = subsOf(handles)
       const payload = JSON.stringify({ ...msg, bot: '', thread: '', id: `notice-${Date.now()}` })
       await Promise.all(subs.map(async sub => {
         let status = 0

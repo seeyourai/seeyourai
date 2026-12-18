@@ -7,6 +7,7 @@ import type { PreflightResult } from '../lib/harness/preflight-types.ts'
 import type { HarnessSwitchStatus } from '../lib/harness/switch-status.ts'
 import { deadlineFor, fetchWithin, READ_DEADLINE_MS } from './fetch-deadline.ts'
 import type { ComputerInsights } from '../lib/insights/types.ts'
+import type { QuietWatchInfo } from './quiet-watch-words.ts'
 // Typed client for the dashboard's own JSON API. Add no endpoint just for the UI:
 // trusted addresses get no sign-in by default, so every endpoint is attack surface.
 // Types are hand-written because the server types live in a DOM-less project the
@@ -1866,6 +1867,9 @@ export const api = {
   /** Hide a computer (nothing here contacts it until it is un-hidden), or show it again. */
   hideComputer: (name: string, hidden: boolean) =>
     postJSON<{ ok: true; name: string; hidden: boolean }>(hidden ? '/api/peers/hide' : '/api/peers/unhide', { name }),
+  /** What this computer watches for going quiet, and whether it can reach the owner (owner only; others are refused). */
+  quietWatch: () => getJSON<QuietWatchInfo>('/api/peers/watch'),
+  setQuietWatch: (name: string, on: boolean) => postJSON<{ ok: true; name: string; on: boolean }>('/api/peers/watch', { name, on }),
   workers: () => getJSON<WorkersResponse>('/api/workers'),
   /** What Run now would be billed with, before the press (GET /api/jobs/terms). */
   jobTerms: (bot: string, card: string, runner?: 'claude-code' | 'agent-sdk') => getJSON<JobTerms>(`/api/jobs/terms?${new URLSearchParams({ bot, card, ...(runner ? { runner } : {}) })}`),

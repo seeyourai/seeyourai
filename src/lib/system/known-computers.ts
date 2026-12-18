@@ -35,6 +35,8 @@ export interface KnownComputer {
   lastSeen: string
   /** Hidden here: never contacted, and left out of every list but the Hidden one, until un-hidden. */
   hidden?: true
+  /** "Tell me if it goes quiet" is on for it here (lib/system/quiet-watch.ts): this computer watches it and tells the owner. */
+  watch?: true
 }
 
 /** A computer that answered just now, as discovery describes it. */
@@ -62,7 +64,7 @@ function isComputer(c: unknown): c is KnownComputer {
   const o = c as Record<string, unknown>
   return typeof o.name === 'string' && !!o.name && typeof o.ip === 'string' && typeof o.port === 'number' &&
     typeof o.lastSeen === 'string' && Number.isFinite(Date.parse(o.lastSeen)) && Array.isArray(o.bots) &&
-    (o.hidden === undefined || o.hidden === true)
+    (o.hidden === undefined || o.hidden === true) && (o.watch === undefined || o.watch === true)
 }
 
 /**
@@ -118,6 +120,8 @@ export function rememberSeen(known: readonly KnownComputer[], seen: readonly See
       lastSeen: at,
       // Being seen again never un-hides a computer: only the operator does.
       ...(was?.hidden ? { hidden: true as const } : {}),
+      // Nor does it change whether it is watched: only the owner does.
+      ...(was?.watch ? { watch: true as const } : {}),
     }
     const differs = !was || was.name !== next.name || was.hostname !== next.hostname || was.ip !== next.ip || was.port !== next.port ||
       was.os !== next.os || was.version !== next.version || !sameBots(was.bots, next.bots) ||
@@ -174,6 +178,18 @@ export function setHidden(known: readonly KnownComputer[], name: string, hidden:
     found = true
     const { hidden: _was, ...rest } = c
     return hidden ? { ...rest, hidden: true as const } : rest
+  })
+  return { known: next, found }
+}
+
+/** `known` with the computer called `name` watched for going quiet (or not), and whether it is on the list. Pure. */
+export function setWatch(known: readonly KnownComputer[], name: string, watch: boolean): { known: KnownComputer[]; found: boolean } {
+  let found = false
+  const next = known.map(c => {
+    if (key(c.name) !== key(name)) return c
+    found = true
+    const { watch: _was, ...rest } = c
+    return watch ? { ...rest, watch: true as const } : rest
   })
   return { known: next, found }
 }

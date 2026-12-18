@@ -13,7 +13,7 @@ export const SURFACE = ['/login', '/auth/state', '/auth/password', '/icon.svg', 
 /** Every path the daemon's route code names, an example for each pattern it matches, and the client's pages. */
 export async function everyRoute(): Promise<string[]> {
   const src = join(import.meta.dir, '..', '..', 'src')
-  const files = ['commands/daemon.ts', 'commands/web-routes.ts', 'commands/insight-routes.ts', 'commands/history-routes.ts', 'commands/mail-routes.ts', 'commands/terminal-routes.ts', 'commands/voice-routes.ts', 'commands/chat-routes.ts', 'commands/static-routes.ts', 'commands/bot-admin-routes.ts', 'commands/board-routes.ts', 'commands/auth-routes.ts', 'commands/device-routes.ts', 'commands/access-routes.ts', 'commands/chat-ws.ts', 'commands/app-api.ts', 'commands/member-routes.ts', 'commands/people-routes.ts', 'commands/notify-routes.ts', 'commands/push-routes.ts', 'commands/avatar-routes.ts', 'commands/canvas-routes.ts', 'commands/speech-routes.ts', 'ui/App.tsx']
+  const files = ['commands/daemon.ts', 'commands/web-routes.ts', 'commands/insight-routes.ts', 'commands/history-routes.ts', 'commands/mail-routes.ts', 'commands/quiet-watch-routes.ts', 'commands/terminal-routes.ts', 'commands/voice-routes.ts', 'commands/chat-routes.ts', 'commands/static-routes.ts', 'commands/bot-admin-routes.ts', 'commands/board-routes.ts', 'commands/auth-routes.ts', 'commands/device-routes.ts', 'commands/access-routes.ts', 'commands/chat-ws.ts', 'commands/app-api.ts', 'commands/member-routes.ts', 'commands/people-routes.ts', 'commands/notify-routes.ts', 'commands/push-routes.ts', 'commands/avatar-routes.ts', 'commands/canvas-routes.ts', 'commands/speech-routes.ts', 'ui/App.tsx']
   const paths = new Set<string>()
   let patterns = 0
   for (const f of files) {

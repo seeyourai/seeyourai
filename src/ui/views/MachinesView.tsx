@@ -35,6 +35,7 @@ import { OldBuildsRow } from '../components/OldBuildsRow.tsx'
 import { AllowedHostsSection } from '../components/AllowedHostsSection.tsx'
 import { TrustedReposSection } from '../components/TrustedReposSection.tsx'
 import { TrustedComputerSwitch } from '../components/TrustedComputerSwitch.tsx'
+import { QuietWatchSwitch } from '../components/QuietWatchSwitch.tsx'
 import { autoWords, shareOf } from '../local-jobs-words.ts'
 import { Input } from '@/components/ui/input'
 import { OwnResponsibilityRow } from '../components/OwnResponsibilityRow.tsx'
@@ -113,6 +114,8 @@ export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = fa
           : worker?.info ? <AiSetupSection setup={worker.info.aiSetup} legacy={worker.info.harnesses} note={worker.info.aiSetup ? `Reported ${relative(worker.info.aiSetup.readAt)}` : undefined} />
           : null}
         {worker && <WorkerCard worker={worker} isOwner={isOwner} newest={newest} onChanged={onWorkerChanged ?? onChanged} embedded here={here} alias={workerAlias(peer, worker)} />}
+        {/* On its own page only: the switch is this computer's, read and changed by the owner here. */}
+        {!peer.self && here && <QuietWatchSwitch name={peer.name} />}
         {!peer.self && (
           <div className="row mt-3 gap-2 flex-wrap">
             {!peer.reachable && (
