@@ -274,7 +274,10 @@ async function cmdInstallCron(args: string[]): Promise<void> {
   }
   // Use the stable launcher so the tick survives a dev-to-compiled swap.
   const tickBin = isCompiledPath(SELF_SCRIPT) ? SELF_SHELL : join(SELF_HARNESS, 'bin', 'seeyourai')
-  process.stdout.write((await registerTick(tickBin).catch(e => die(e instanceof Error ? e.message : String(e)))) + '\n')
+  // Not ticking although it is installed: load it again, its file being current is not enough.
+  const { tickedBy } = await import('../commands/ops-alert.ts')
+  const by = tickedBy(SEEYOURAI_HOME)
+  process.stdout.write((await registerTick(tickBin, { reload: by !== 'job' && by !== 'both' }).catch(e => die(e instanceof Error ? e.message : String(e)))) + '\n')
 }
 
 export const scheduleCommands: Command[] = [schedule, schedules, journal, tick, installCron]

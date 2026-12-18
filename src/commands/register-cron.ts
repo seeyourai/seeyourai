@@ -205,6 +205,8 @@ export interface TickOpts {
   path?: string
   exec?: Exec
   uid?: number
+  /** Load it again even when its file is current: launchd can refuse a loaded job whose program file an update replaced. */
+  reload?: boolean
   /** How long to wait before bootstrapping again after a bootout. */
   retryMs?: number
 }
@@ -257,7 +259,7 @@ export async function registerTick(bin: string, o: TickOpts = {}): Promise<strin
   const uid = o.uid ?? process.getuid?.() ?? 0
   const domain = `gui/${uid}`
   const loaded = await serviceLoaded({ manager: 'launchd', id: TICK_LABEL }, { uid, exec })
-  if (current && loaded) return `LaunchAgent already current (machine tick: ${bin} tick)${moved}`
+  if (current && loaded && !o.reload) return `LaunchAgent already current (machine tick: ${bin} tick)${moved}`
   if (loaded) await exec(['launchctl', 'bootout', `${domain}/${TICK_LABEL}`])
   let r = await exec(['launchctl', 'bootstrap', domain, file])
   // A bootout can still be finishing: once more, a moment later.

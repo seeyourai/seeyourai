@@ -97,6 +97,17 @@ describe('the tick LaunchAgent', () => {
     expect(f.s.calls.filter(c => c.startsWith('launchctl b'))).toEqual(['launchctl bootout gui/501/ai.seeyour.tick', expect.stringMatching(/^launchctl bootstrap/), expect.stringMatching(/^launchctl bootstrap/)])
   })
 
+  test('asked to reload, a current one is loaded again', async () => {
+    const f = fakes()
+    await tick(f)
+    const before = plist()
+    f.s.calls = []
+    expect(await registerTick('/opt/sya/bin/seeyourai', { platform: 'darwin', home, uid: 501, path: '/opt/homebrew/bin:/usr/bin:/bin', exec: f.exec, retryMs: 1, env: { SEEYOURAI_LAUNCHAGENTS: agents }, reload: true })).toContain('LaunchAgent loaded')
+    expect(plist()).toBe(before)
+    expect(f.s.calls.filter(c => /bootstrap|bootout/.test(c))).toHaveLength(2)
+    expect(f.s.loaded).toBe(true)
+  })
+
   test('a bootstrap that fails is an error', async () => {
     const f = fakes({ failBootstrap: 9 })
     await expect(tick(f)).rejects.toThrow('the tick is not running')
