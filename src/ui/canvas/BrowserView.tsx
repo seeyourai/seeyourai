@@ -636,7 +636,8 @@ function BrowserLive({ bot, popout, thread }: { bot: string; popout: boolean; th
               <StickyNoteIcon /> Add a note
             </Button>
           )}
-          {controlling && (
+          {/* A finger already scrolls: on a phone this only pushed Hand back off the screen. */}
+          {controlling && !phone && (
             <Button
               type="button"
               size="sm"
