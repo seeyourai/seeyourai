@@ -550,8 +550,8 @@ describe('the API key never comes back', () => {
     const ctx = makeTestCtx('helperbot', { botDir, stateDir, seeyouraiHome: home, raw: {} })
     expect(await sdkSetup(ctx)).toMatchObject({ errorKind: 'key' })
     await setSdkKey(paths(), KEY)
-    const ready = await sdkSetup(makeTestCtx('helperbot', { botDir, stateDir, seeyouraiHome: home, raw: parseDecl() }))
-    expect(ready).toEqual({ problem: null, key: KEY })
+    const ready = await sdkSetup(makeTestCtx('helperbot', { botDir, stateDir, seeyouraiHome: home, raw: parseDecl() }), { which: () => '/usr/local/bin/claude' })
+    expect(ready).toEqual({ problem: null, key: KEY, exe: '/usr/local/bin/claude' })
   })
 })
 
@@ -694,12 +694,12 @@ describe('review fixes', () => {
     expect(await previousRunnerAlive(stateDir, { alive: () => true, sleep, self: 1 })).toBeNull()
   })
 
-  test('a compiled binary uses the claude on the PATH, or says it needs one', async () => {
+  test('a source run and a compiled binary both use the claude on the PATH, or say it needs one', async () => {
     const ctx = makeTestCtx('helperbot', { botDir, stateDir, seeyouraiHome: home, harness: 'claude-agent-sdk', childEnv: {} })
     await setSdkKey({ seeyouraiHome: home, botsDir: join(home, 'bots'), bot: 'helperbot', botDir }, KEY)
-    expect((await sdkSetup(ctx, { binary: '/x/seeyourai', which: () => null })).problem).toContain('`claude` command')
-    expect((await sdkSetup(ctx, { binary: '/x/seeyourai', which: () => '/usr/local/bin/claude' })).exe).toBe('/usr/local/bin/claude')
-    expect((await sdkSetup(ctx, {})).exe).toBeUndefined()
+    expect((await sdkSetup(ctx, { which: () => null })).problem).toContain('`claude` command')
+    expect((await sdkSetup(ctx, { which: () => null })).errorKind).toBe('settings')
+    expect((await sdkSetup(ctx, { which: c => (c === 'claude' ? '/usr/local/bin/claude' : null) })).exe).toBe('/usr/local/bin/claude')
   })
 
   test('a setup problem is thrown to the watchdog (told once per reason), and its status carries no pid', async () => {

@@ -40,7 +40,7 @@ export interface SdkSetup {
 }
 
 /** Check what a start needs: a key, and project settings that do not defeat the baseline. */
-export async function sdkSetup(ctx: BotContext, o: { binary?: string | null; which?: (cmd: string) => string | null } = {}): Promise<SdkSetup> {
+export async function sdkSetup(ctx: BotContext, o: { which?: (cmd: string) => string | null } = {}): Promise<SdkSetup> {
   // A standalone setup keeps the agent's folder inside seeyourai's own: every write there is refused.
   const real = (p: string) => { try { return realpathSync.native(p) } catch { return resolve(p) } }
   const rel = relative(real(ctx.harnessDir), real(ctx.botDir))
@@ -57,14 +57,11 @@ export async function sdkSetup(ctx: BotContext, o: { binary?: string | null; whi
     return { problem: e instanceof Error ? e.message : String(e), errorKind: 'key' }
   }
   if (!key) return { problem: `No Anthropic API key is set. Set it in Settings, or: seeyourai agent config ${ctx.botName} sdk-key`, errorKind: 'key' }
-  // A compiled seeyourai cannot find the SDK's bundled program (it is not in the binary): use the
-  // `claude` the agent's owner has installed, or say so.
-  let exe: string | undefined
-  if (o.binary) {
-    exe = (o.which ?? (c => Bun.which(c)))('claude') ?? undefined
-    if (!exe) return { problem: 'On a binary install the Claude Agent SDK needs the `claude` command on the PATH, and it is not there. Install Claude Code, then restart the agent', errorKind: 'settings' }
-  }
-  return { problem: null, key, ...(exe ? { exe } : {}) }
+  // Always use the `claude` the agent's owner has installed (a source checkout does not install the SDK's own
+  // bundled copy, and a compiled binary cannot contain it), or say so.
+  const exe = (o.which ?? (c => Bun.which(c)))('claude') ?? undefined
+  if (!exe) return { problem: 'The Claude Agent SDK needs the `claude` command on the PATH, and it is not there. Install Claude Code, then restart the agent', errorKind: 'settings' }
+  return { problem: null, key, exe }
 }
 
 /** The SDK options for this agent. Pure apart from what `ctx` says; the key is only in `env`. */
@@ -141,7 +138,7 @@ export async function previousRunnerAlive(stateDir: string, o: { alive?: (pid: n
 
 export async function runSdkRunner(ctx: BotContext, log: Logger, o: { binary?: string | null } = {}): Promise<number> {
   const generation = Number(process.env[SDK_GENERATION_ENV] ?? '0') || 0
-  const setup = await sdkSetup(ctx, { binary: o.binary })
+  const setup = await sdkSetup(ctx)
   if (setup.problem || !setup.key) {
     writeSetupFailure(ctx, generation, setup, Date.now())
     await log(`sdk: not started: ${redactSecrets(setup.problem ?? 'no key')}`)

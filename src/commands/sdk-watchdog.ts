@@ -8,7 +8,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
-import { compiledBinary, launcherOf } from '../lib/core/assets.ts'
+import { launcherOf } from '../lib/core/assets.ts'
 import { exitLine } from '../lib/bot/last-exit.ts'
 import { noteRunning } from '../lib/bot/provider.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -46,7 +46,7 @@ export async function runSdkOnce(ctx: BotContext, log: Logger, fastExits = 0, o:
   await writeFile(launchFastExitsPath(ctx.stateDir), `${fastExits}\n`).catch(() => {})
   const generation = await nextGeneration(ctx.stateDir)
   // A start that cannot run is thrown to launchOrWait: told once per reason, tried again with the usual backoff.
-  const setup = await (o.setup ?? (c => sdkSetup(c, { binary: compiledBinary() })))(ctx)
+  const setup = await (o.setup ?? (c => sdkSetup(c)))(ctx)
   if (setup.problem || !setup.key) {
     writeSetupFailure(ctx, generation, setup, Date.now())
     throw new Error(setup.problem ?? 'No Anthropic API key is set')
