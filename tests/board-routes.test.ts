@@ -195,7 +195,7 @@ describe('the board routes', () => {
       expect((await call('POST', '/api/bot/helperbot/board', 'nope')).status).toBe(400)
       expect((await call('POST', '/api/bot/helperbot/board', { action: 'move', id: 'HELP-9', status: 'Done' })).status).toBe(404)
       expect((await call('PUT', '/api/bot/helperbot/board', {})).status).toBe(405)
-      expect(await readdir(dir('helperbot'))).toEqual([]) // nothing was made by any of that
+      expect((await readdir(dir('helperbot'))).filter(n => n !== '.watchdog')).toEqual([]) // nothing was made by any of that (the state folder holds the board's lock)
       expect((await call('GET', '/api/bot/helperbot/other')).status).toBe(599) // not this file's path
     })
   })

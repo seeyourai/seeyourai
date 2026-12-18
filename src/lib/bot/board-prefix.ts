@@ -22,7 +22,7 @@ import { writeFileAtomic } from '../core/atomic-write.ts'
 import { prefixProblem, splitId } from './board-model.ts'
 import { boardDir, prefixClash } from './board-spaces.ts'
 import { renameIndexIds } from './board-feed.ts'
-import { BoardError, prefixesIn, DEFAULT_CONFIG, parseDoc, parseTask, readConfig, readConfigFile, serial, writeDoc } from './board.ts'
+import { BoardError, prefixesIn, DEFAULT_CONFIG, parseDoc, parseTask, readConfig, readConfigFile, boardTurn, writeDoc } from './board.ts'
 
 const CARD_FOLDERS = ['tasks', 'completed', 'archive/tasks'] as const
 const IDEA_FOLDERS = ['drafts', 'archive/drafts'] as const
@@ -111,8 +111,8 @@ function configWith(text: string | null, prefix: string, aliases: string[]): str
  * Rename the prefix of a board to `want` (`HELP`; lower case is accepted). With `dryRun` only the plan is made.
  * Refuses, writing nothing, when `want` is not a valid prefix, or when two cards would get one id or a new file name is taken.
  */
-export function renameBoardPrefix(botDir: string, want: string, o: { dryRun?: boolean; /** Called once the plan is made, before anything is written; a test changes a file here. */ afterPlan?: () => Promise<void> } = {}): Promise<PrefixResult> {
-  return serial(botDir, async () => {
+export function renameBoardPrefix(botDir: string, want: string, o: { dryRun?: boolean; /** Called once the plan is made, before anything is written; a test changes a file here. */ afterPlan?: () => Promise<void>; lockWaitMs?: number } = {}): Promise<PrefixResult> {
+  return boardTurn(botDir, async () => {
     const bad = prefixProblem(want)
     if (bad) throw new BoardError(bad)
     const to = want.toUpperCase()
@@ -179,5 +179,5 @@ export function renameBoardPrefix(botDir: string, want: string, o: { dryRun?: bo
     }
     await renameIndexIds(botDir, map)
     return result
-  })
+  }, { waitMs: o.lockWaitMs })
 }

@@ -106,7 +106,7 @@ describe('boards move', () => {
       const r = await moveBoards({ home, bot: 'helperbot', env: {}, copyFile: async (from, to) => { await copyFile(from, to); if (to.endsWith('config.yml')) await writeFile(to, 'damaged') } })
       expect(r.code).toBe(1)
       expect(r.text).toContain('NOT moved')
-      expect(await tree(dirs.helperbot!)).toEqual(before)
+      expect((await tree(dirs.helperbot!)).filter(f => !f.startsWith('/.watchdog/'))).toEqual(before) // the board's lock is kept there
       expect(await exists(join(root, 'helperbot'))).toBe(false)
       expect((await readdir(root)).filter(n => n.startsWith('.moving'))).toEqual([])
     })

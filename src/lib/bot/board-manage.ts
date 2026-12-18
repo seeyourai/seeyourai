@@ -7,7 +7,7 @@ import { mkdir, readdir, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { boardCounts, defaultPrefix, isDone, prefixProblem, type BoardCounts } from './board-model.ts'
-import { BoardError, DEFAULT_CONFIG, DEFAULT_STATUSES, parseDoc, parseTask, prefixesIn, readConfig, serial, writeDoc } from './board.ts'
+import { BoardError, DEFAULT_CONFIG, DEFAULT_STATUSES, parseDoc, parseTask, prefixesIn, readConfig, serial, boardTurn, writeDoc } from './board.ts'
 import { BOT_SPACES_FILE, boardDir, DEFAULT_SPACE, getBoardsRoot, isBoardFolder, listSpaces, prefixClash, readBotSpaces, SPACE_RE } from './board-spaces.ts'
 import type { BotDirRef } from './board-all.ts'
 
@@ -180,18 +180,21 @@ export function setBoardAgents(space: string, agents: readonly string[], known: 
       if (!names.includes(n)) names.push(n)
     }
     names.sort()
-    let file = join(found.dir, 'config.yml')
-    let text = await readFile(file, 'utf8').catch(() => null)
-    if (text === null) { const alt = join(found.dir, 'config.yaml'); const t = await readFile(alt, 'utf8').catch(() => null); if (t !== null) { file = alt; text = t } }
-    const d = text === null ? null : parseDoc(`---\n${text.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')}---\n`)
-    if (text === null || !d) {
-      await writeFileAtomic(join(found.dir, 'config.yml'), DEFAULT_CONFIG({ statuses: DEFAULT_STATUSES, defaultStatus: DEFAULT_STATUSES[0]!, prefix: 'task', aliases: [], agents: names }))
+    // config.yml is read and written whole: a prefix rename or a first card must not be lost, nor lose this.
+    return boardTurn(found.dir, async () => {
+      let file = join(found.dir, 'config.yml')
+      let text = await readFile(file, 'utf8').catch(() => null)
+      if (text === null) { const alt = join(found.dir, 'config.yaml'); const t = await readFile(alt, 'utf8').catch(() => null); if (t !== null) { file = alt; text = t } }
+      const d = text === null ? null : parseDoc(`---\n${text.replace(/\r\n/g, '\n').replace(/\n*$/, '\n')}---\n`)
+      if (text === null || !d) {
+        await writeFileAtomic(join(found.dir, 'config.yml'), DEFAULT_CONFIG({ statuses: DEFAULT_STATUSES, defaultStatus: DEFAULT_STATUSES[0]!, prefix: 'task', aliases: [], agents: names }))
+        return { space, agents: names }
+      }
+      const at = d.entries.findIndex(e => e.key === 'agents')
+      const line = names.length ? `agents: [${names.map(a => `"${a}"`).join(', ')}]` : null
+      if (line === null) { if (at >= 0) d.entries.splice(at, 1) } else if (at >= 0) d.entries[at]!.lines = [line]; else d.entries.push({ key: 'agents', lines: [line] })
+      await writeFileAtomic(file, writeDoc(d).slice(4, -4))
       return { space, agents: names }
-    }
-    const at = d.entries.findIndex(e => e.key === 'agents')
-    const line = names.length ? `agents: [${names.map(a => `"${a}"`).join(', ')}]` : null
-    if (line === null) { if (at >= 0) d.entries.splice(at, 1) } else if (at >= 0) d.entries[at]!.lines = [line]; else d.entries.push({ key: 'agents', lines: [line] })
-    await writeFileAtomic(file, writeDoc(d).slice(4, -4))
-    return { space, agents: names }
+    }, { board: () => found.dir })
   })
 }
