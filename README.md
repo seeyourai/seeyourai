@@ -201,7 +201,7 @@ top ([SCHEDULES](docs/SCHEDULES.md)).
 - Every agent setting: [examples/config/bot.env.example](examples/config/bot.env.example)
 
 Early: releases are `vYYYY.M.N` tags ([releases](https://github.com/seeyourai/seeyourai/releases)), and settings can still change between them. To work on seeyourai itself see
-[AGENTS.md](AGENTS.md); run its tests outside tmux
+[AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md); run its tests outside tmux
 (`env -u TMUX -u TMUX_PANE bun test`) if agents are running.
 
 [Apache License 2.0](LICENSE)
