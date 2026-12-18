@@ -162,6 +162,13 @@ export const scenes: Scene[] = [
     act: async page => {
       await page.getByTestId('clone-tab-terminal').click()
       await page.waitForFunction(`document.querySelector('[data-testid="clone-terminal-pane"]')?.textContent.includes('Roma')`)
+      // The page does not scroll, so the pane takes the room there is, its note under it on screen, however long the text.
+      const foot = () => page.evaluate(() => Math.round(document.querySelector('[data-testid="clone-terminal"]')!.getBoundingClientRect().bottom))
+      const short = await foot()
+      await page.evaluate(() => { const more = document.createElement('span'); more.id = 'more'; more.textContent = '\n line'.repeat(300); document.querySelector('[data-testid="clone-terminal-pane"]')!.append(more) })
+      const long = await foot()
+      if (short !== long || long > size[1] || long < size[1] - 60) throw new Error(`the terminal does not fit the page: ${short}, then ${long} of ${size[1]}`)
+      await page.evaluate(() => document.getElementById('more')!.remove())
     },
   })),
   ...([['phone', [390, 844]], ['desktop', [1280, 800]]] as const).map(([kind, size]) => shot(`clone-terminal-worker-${kind}`, `The Terminal tab of a clone running on another computer, demo-linux (${kind}): a read-only activity view (what the clone reported, not a raw terminal) with a few tool and text lines, and a note that it refreshes`, 'chat-ticks', {
@@ -187,6 +194,22 @@ export const scenes: Scene[] = [
         { id: 'c2', direction: 'out', ts: '2026-12-02T11:41:00Z', text: 'The 200-litre barrel: it fits under the gutter and holds enough for two dry weeks.' },
         { id: 'c3', direction: 'out', ts: '2026-12-02T12:23:00Z', text: 'Done: picked the 200-litre barrel. The comparison is on card HELP-5.' },
       ] },
+    },
+  })),
+  ...([['phone', [390, 844]], ['desktop', [1600, 900]]] as const).map(([kind, size]) => shot(`clone-long-chat-${kind}`, `A long chat with a clone (${kind}), scrolled up: the clone's name stays at the top, the composer at the foot, and only the messages move`, 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-3f9a1c20', size: [...size],
+    ready: `document.body.innerText.includes('Bed 40 is planned')`,
+    answer: {
+      '**/api/bot/helperbot/state': READY, '**/api/instances*': INSTANCES,
+      '**/api/chat/helperbot/threads/i-3f9a1c20*': { messages: Array.from({ length: 40 }, (_, n) => ({ id: `c${n + 1}`, direction: n % 4 === 0 ? 'in' : 'out', ts: new Date(NOW - (60 - n) * 60_000).toISOString(), text: n % 4 === 0 ? `What about bed ${n + 1}?` : `Bed ${n + 1} is planned.` })) },
+    },
+    act: async page => {
+      // The wheel over the chat, then over the empty side of the page: the page itself must never move or grow.
+      for (const [x, y, by] of [[size[0] - 80, 400, 4000], [size[0] - 8, size[1] - 8, 4000], [size[0] - 80, 400, -700]] as const) { await page.mouse.move(x, y); await page.mouse.wheel(0, by); await page.waitForTimeout(150) }
+      await page.evaluate(() => window.scrollTo(0, 400))
+      await page.waitForTimeout(150)
+      const at = await page.evaluate(() => ({ scrollY: window.scrollY, page: document.documentElement.scrollHeight, name: document.querySelector('[data-testid="clone-sub"]')!.getBoundingClientRect().top, composer: document.querySelector('.chat-composer')!.getBoundingClientRect().bottom }))
+      if (at.scrollY !== 0 || at.page > size[1] || at.name < 0 || at.composer > size[1]) throw new Error(`the page scrolled, not only the chat: ${JSON.stringify(at)}`)
     },
   })),
 ]

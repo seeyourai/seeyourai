@@ -1722,8 +1722,10 @@ function ChatThreadBody({
       })
       const r = sc.getBoundingClientRect()
       const below = root.getBoundingClientRect().bottom - r.bottom
+      // Where the list starts on the page, not on the screen: by the screen, a page scrolled down makes the list
+      // taller, which makes the page longer, and it scrolls on into empty space.
       // fitMinShare 0 (a call whose avatar already takes the top) drops the 60% floor so the list uses what is left.
-      const h = Math.max(FIT_MIN_PX, Math.floor(box.height * (fitMinShare ?? FIT_MIN_SHARE)), Math.floor((box.top + box.height) - r.top - below - 8))
+      const h = Math.max(FIT_MIN_PX, Math.floor(box.height * (fitMinShare ?? FIT_MIN_SHARE)), Math.floor((box.top + box.height) - (r.top + window.scrollY) - below - 8))
       const px = `${h}px`
       if (sc.style.height !== px) { sc.style.height = px; sc.style.maxHeight = 'none' }
       if (pinned.current && !readerHoldsSelection(sc)) sc.scrollTop = sc.scrollHeight
