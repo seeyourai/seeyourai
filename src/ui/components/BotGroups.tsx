@@ -6,6 +6,8 @@ import { ChevronDownIcon, ChevronRightIcon, EllipsisIcon, FolderPlusIcon } from 
 import { api } from '../api.ts'
 import { addGroup, type BotGroup, deleteGroup, renameGroup, toggleGroup } from '../bot-groups.ts'
 import { useSharedPoll, pollStore } from '../shared-poll.ts'
+import { useAccess } from '../hooks.ts'
+import { mayCall } from '../may-call.ts'
 import { SidebarGroupAction } from './ui/sidebar.tsx'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
 import { Button } from './ui/button.tsx'
@@ -13,12 +15,25 @@ import { Input } from './ui/input.tsx'
 
 const KEY = 'bot-groups'
 
-/** The groups, and one way to change them: `change` takes the next list from the current one, shows it at once and saves it (full access; a refusal puts the old list back and says why in `error`). */
+/**
+ * The groups, and one way to change them: `change` takes the next list from the current one, shows it at once and saves it
+ * (a refusal puts the old list back and says why in `error`). Saving is an Owner device's (lib/access/scope-policy): on a
+ * device below, `canChange` is false, New group, Rename, Delete and Move are not offered, and opening or closing a group
+ * is kept on this page only.
+ */
 export function useBotGroups() {
   const read = useSharedPoll(KEY, api.botGroups, 30_000)
+  const canChange = mayCall(useAccess(), 'PUT', '/api/bot-groups')
   const [error, setError] = useState<string | null>(null)
-  const groups: BotGroup[] = read.data?.groups ?? []
+  const [opened, setOpened] = useState<Record<string, boolean>>({})
+  const groups: BotGroup[] = (read.data?.groups ?? []).map(g => (g.id in opened ? { ...g, collapsed: opened[g.id]! } : g))
   const change = (next: (cur: BotGroup[]) => BotGroup[]) => {
+    if (!canChange) {
+      // Only a group opened or closed is kept, here; nothing is sent.
+      const after = next(groups)
+      setOpened(o => ({ ...o, ...Object.fromEntries(after.map(g => [g.id, g.collapsed])) }))
+      return
+    }
     const before = pollStore.get<{ groups: BotGroup[] }>(KEY).data?.groups ?? []
     const after = next(before)
     setError(null)
@@ -28,7 +43,7 @@ export function useBotGroups() {
       setError(e instanceof Error ? e.message : String(e))
     })
   }
-  return { groups, change, error }
+  return { groups, change, error, canChange }
 }
 export type BotGroupsApi = ReturnType<typeof useBotGroups>
 
@@ -36,6 +51,7 @@ export type BotGroupsApi = ReturnType<typeof useBotGroups>
 export function NewGroupButton({ g }: { g: BotGroupsApi }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
+  if (!g.canChange) return null
   const done = (save: boolean) => { if (save && name.trim()) g.change(c => addGroup(c, name)); setName(''); setOpen(false) }
   if (open) {
     return (
@@ -74,7 +90,7 @@ export function GroupLabel({ group, g, count, collapsed }: { group: BotGroup; g:
         <span className="truncate" data-testid="group-name">{group.name}</span>
         <span className="flex-none tracking-normal normal-case">{count}</span>
       </Button>
-      <DropdownMenu>
+      {g.canChange && <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button type="button" variant="ghost" size="icon-sm" aria-label={`${group.name} options`} className="flex-none rounded-md text-dim hover:bg-sidebar-accent hover:text-fg">
             <EllipsisIcon className="size-4" aria-hidden />
@@ -84,7 +100,7 @@ export function GroupLabel({ group, g, count, collapsed }: { group: BotGroup; g:
           <DropdownMenuItem onSelect={() => { setName(group.name); setEditing(true) }}>Rename</DropdownMenuItem>
           <DropdownMenuItem variant="destructive" onSelect={() => g.change(c => deleteGroup(c, group.id))}>Delete group (agents stay)</DropdownMenuItem>
         </DropdownMenuContent>
-      </DropdownMenu>
+      </DropdownMenu>}
     </div>
   )
 }

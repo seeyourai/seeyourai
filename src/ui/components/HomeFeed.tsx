@@ -230,11 +230,15 @@ export function HomeFeedView({ feed, now, busy = null, full = {}, act, onFull, d
   )
 }
 
-/** Home's Feed tab, drawn from the read Home makes (HomeView polls it every 20 seconds: it also decides which tab opens). Keeps the Accept / Decline state. */
-export function HomeFeed({ data }: { data: Async<Feed> }) {
+/** What the Feed tab says on a device below Owner, which is not asked to read it (the feed carries what agents learned). */
+export const FEED_OWNER_ONLY = 'The feed shows what your agents learned, so only an Owner device sees it. Your agents are listed below.'
+
+/** Home's Feed tab, drawn from the read Home makes (HomeView polls it every 20 seconds: it also decides which tab opens). Keeps the Accept / Decline state. `refused`: this device's level does not see it. */
+export function HomeFeed({ data, refused = false }: { data: Async<Feed>; refused?: boolean }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [full, setFull] = useState<Record<string, string>>({})
+  if (refused) return <p className="m-0 rounded-xl border border-line px-3 py-4 text-sm text-dim" data-testid="feed-owner-only">{FEED_OWNER_ONLY}</p>
   if (!data.data) {
     if (!data.error) return <Loading what="Reading what your agents learned" />
     return /403|owner|forbidden/i.test(data.error)

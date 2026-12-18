@@ -6,12 +6,13 @@
 import { useState, type ReactNode } from 'react'
 import { EllipsisIcon } from 'lucide-react'
 import { api, type BotBrief, type NotifyMode } from '../api.ts'
-import { botMenuItems, disableQuestion, DISABLE_HINT, DISABLE_LABEL, ENABLE_HINT, ENABLE_LABEL, restartQuestion, SLEEP_LABEL, sleepReasonShort, WAKE_LABEL, type BotMenuItem } from '../bot-menu.ts'
+import { allowedItems, botMenuItems, disableQuestion, menuRoute, DISABLE_HINT, DISABLE_LABEL, ENABLE_HINT, ENABLE_LABEL, restartQuestion, SLEEP_LABEL, sleepReasonShort, WAKE_LABEL, type BotMenuItem } from '../bot-menu.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { isLead } from '../bot-list.ts'
 import { moveBot, groupOf, OTHER_BOTS } from '../bot-groups.ts'
 import { copyText } from '../copy-text.ts'
-import { navigate } from '../hooks.ts'
+import { navigate, useAccess } from '../hooks.ts'
+import { mayCall } from '../may-call.ts'
 import { NOTIFY_CHOICES } from '../notify-choice.ts'
 import { useBots } from '../useBotList.ts'
 import type { BotGroupsApi } from './BotGroups.tsx'
@@ -49,8 +50,13 @@ export function BotRowMenu({ b, name, href, groups, onPick, children }: {
   const [mode, setMode] = useState<NotifyMode>('on')
   const remote = !!b.remote
   const lead = isLead(b)
+  const access = useAccess()
   const canMove = !!groups && groups.groups.length > 0 && !remote
-  const sections = botMenuItems({ remote, running: b.running, lead, canMove, sleep: b.sleep, disabled: b.disabled })
+  // Only what this device's level may do (an approved phone is not offered Start a clone, then refused).
+  const sections = allowedItems(botMenuItems({ remote, running: b.running, lead, canMove, sleep: b.sleep, disabled: b.disabled }), id => {
+    const r = menuRoute(id, b.bot)
+    return !r || mayCall(access, r.method, r.path)
+  })
   const fail = (e: unknown) => setSay({ kind: 'error', text: e instanceof Error ? e.message : String(e) })
 
   const go = (tab: 'board' | 'memory' | 'settings') => { onPick(); navigate(botTabHref(b.bot, tab)) }
