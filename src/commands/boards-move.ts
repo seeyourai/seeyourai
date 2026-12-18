@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { join, relative } from 'node:path'
 import { botRefs } from '../lib/bot/bot-roster.ts'
 import { BOARD_FOLDER, boardsRootOf, isBoardFolder } from '../lib/bot/board-spaces.ts'
-import { prefixesIn, withUid } from '../lib/bot/board.ts'
+import { boardTurn, prefixesIn, withUid } from '../lib/bot/board.ts'
 
 export const MOVED_NOTE = 'MOVED.md'
 
@@ -125,21 +125,25 @@ export async function moveBoards(d: MoveDeps): Promise<MoveResult> {
     if (d.dryRun) { lines.push(`${i.name}: would copy ${n} files from backlog/ to ${i.dest} (prefix ${i.prefix.toUpperCase()})`); continue }
     const tmp = join(root, `.moving-${i.name}`)
     try {
-      await rm(tmp, { recursive: true, force: true }) // our own leftover of a stopped run
-      await mkdir(tmp, { recursive: true })
-      for (const f of i.files.keys()) {
-        await mkdir(join(tmp, f, '..'), { recursive: true })
-        await copyFile(join(i.src, f), join(tmp, f))
-      }
-      const copy = await hashes(tmp)
-      if (!same(i.files, copy)) {
-        const bad = [...i.files].filter(([k, v]) => copy.get(k) !== v).map(([k]) => k)
-        throw new Error(`the copy does not match (${copy.size} of ${n} files; differs: ${bad.slice(0, 5).join(', ') || 'a file count'})`)
-      }
-      const ids = await addUids(tmp) // after the check: the copy was exact, the cards now also carry a permanent uid
-      await rename(tmp, i.dest)
-      await writeFile(join(i.src, MOVED_NOTE), `# Moved\n\nThis folder is no longer read: the board now lives at ${i.dest}.\n\nThis board was copied to ${i.dest} (${n} files, every file checked by sha256).\nThat copy is the one in use now. Nothing here was changed or deleted; you can delete this folder when you are happy.\n`)
-      lines.push(`${i.name}: copied ${n} files to ${i.dest}, all checked (${ids} cards got a permanent uid)`)
+      // Copied while no change is being written to it, and only as it was looked at: a card added since is not left behind.
+      await boardTurn(i.src, async () => {
+        if (!same(i.files, await hashes(i.src))) throw new Error('the board changed while it was being looked at; run this again')
+        await rm(tmp, { recursive: true, force: true }) // our own leftover of a stopped run
+        await mkdir(tmp, { recursive: true })
+        for (const f of i.files.keys()) {
+          await mkdir(join(tmp, f, '..'), { recursive: true })
+          await copyFile(join(i.src, f), join(tmp, f))
+        }
+        const copy = await hashes(tmp)
+        if (!same(i.files, copy)) {
+          const bad = [...i.files].filter(([k, v]) => copy.get(k) !== v).map(([k]) => k)
+          throw new Error(`the copy does not match (${copy.size} of ${n} files; differs: ${bad.slice(0, 5).join(', ') || 'a file count'})`)
+        }
+        const ids = await addUids(tmp) // after the check: the copy was exact, the cards now also carry a permanent uid
+        await rename(tmp, i.dest)
+        await writeFile(join(i.src, MOVED_NOTE), `# Moved\n\nThis folder is no longer read: the board now lives at ${i.dest}.\n\nThis board was copied to ${i.dest} (${n} files, every file checked by sha256).\nThat copy is the one in use now. Nothing here was changed or deleted; you can delete this folder when you are happy.\n`)
+        lines.push(`${i.name}: copied ${n} files to ${i.dest}, all checked (${ids} cards got a permanent uid)`)
+      }, { board: () => i.src })
     } catch (e) {
       await rm(tmp, { recursive: true, force: true })
       lines.push(`${i.name}: NOT moved: ${e instanceof Error ? e.message : String(e)}. backlog/ is untouched.`)

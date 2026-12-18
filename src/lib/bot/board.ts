@@ -21,7 +21,8 @@ import { writeFileAtomic } from '../core/atomic-write.ts'
 import { boardDir, inDefaultSpace, prefixClash, spacesActive } from './board-spaces.ts'
 import { MAX_LINKS, cleanLabel, linksFrom, normalizeLinkUrl } from './board-links.ts'
 import { boardUsage } from './board-usage.ts'
-import { checkCardPrs, type PrCheckOpts } from './board-pr-checks.ts'
+import { checkCardPrs, prLinks, type PrCheckOpts, type PrVerdict } from './board-pr-checks.ts'
+import { BOARD_BUSY, BoardBusyError, holdsBoardLock, withBoardLock } from './board-lock.ts'
 import { readFeed, reconcileFeed, type CardSnapshot, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedLimits } from './board-feed.ts'
 
 export const BOARD_DIR = 'backlog'
@@ -560,6 +561,19 @@ export function serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return run
 }
 
+/**
+ * One change at a time to a board: in this process (serial, so it does not fight itself for the
+ * lock) and between processes (board-lock.ts). A change made inside another runs at once.
+ * `board`: the board folder, when it is not `boardDir(key)` (a space by name, a folder being moved).
+ */
+export function boardTurn<T>(key: string, fn: () => Promise<T>, o: { waitMs?: number; board?: () => string } = {}): Promise<T> {
+  const board = o.board ?? (() => boardDir(key))
+  if (holdsBoardLock(board())) return fn()
+  return serial(key, () => withBoardLock(board, fn, o.waitMs)).catch((e: unknown) => {
+    throw e instanceof BoardBusyError ? new BoardError(BOARD_BUSY, 503) : e
+  })
+}
+
 export class BoardError extends Error {
   constructor(message: string, readonly status = 400) { super(message) }
 }
@@ -614,6 +628,24 @@ export interface ChangeOpts {
   feed?: FeedLimits
   /** How a card's pull request is checked before Done (gh, the clock, the 60 s cache); a test passes its own. */
   prChecks?: PrCheckOpts
+  /** How long to wait for another process's change to the board (default board-lock.ts BOARD_LOCK_WAIT_MS); a test passes a short one. */
+  lockWaitMs?: number
+  /** Inside changeBoard: the pull request checks made before the lock was taken, by their links. */
+  prChecked?: Map<string, PrVerdict>
+}
+
+/** Thrown inside the board's lock when a card's pull requests must be checked: that goes to the network, so it is done outside, and the change made again. */
+class NeedPrCheck extends Error {
+  constructor(readonly key: string, readonly links: BoardLink[]) { super('the pull request check runs outside the board lock') }
+}
+
+/** The verdict for a card's links found before the lock was taken; none for these links throws NeedPrCheck. */
+function prVerdictOf(links: BoardLink[] | undefined, o: ChangeOpts): PrVerdict {
+  const urls = prLinks(links)
+  if (!urls.length) return { state: 'none' }
+  const v = o.prChecked?.get(urls.join('\n'))
+  if (v) return v
+  throw new NeedPrCheck(urls.join('\n'), links ?? [])
 }
 
 /**
@@ -640,8 +672,18 @@ const whyOf = (s: unknown): string => cap(String(s ?? '').replace(/\s+/g, ' ').t
  * the bot's feed index, which logs the change (lib/bot/board-feed.ts) as made by `o.by`; the
  * writer does not write feed lines of its own. `who` is the author a note carries.
  */
-export function changeBoard(botDir: string, act: BoardAction, now: Date, who = HUMAN, o: ChangeOpts = {}): Promise<BoardChange> {
-  return serial(botDir, () => apply(botDir, act, now, who, o))
+export async function changeBoard(botDir: string, act: BoardAction, now: Date, who = HUMAN, o: ChangeOpts = {}): Promise<BoardChange> {
+  const prChecked = new Map(o.prChecked ?? [])
+  for (let tries = 0; ; tries++) {
+    try {
+      return await boardTurn(botDir, () => apply(botDir, act, now, who, { ...o, prChecked }), { waitMs: o.lockWaitMs })
+    } catch (e) {
+      if (!(e instanceof NeedPrCheck)) throw e
+      // The card is read again on the next try: what is checked is what it links to then.
+      if (tries >= 3) throw new BoardError('the card\'s links kept changing while its pull requests were checked; try again', 409)
+      prChecked.set(e.key, await checkCardPrs(e.links, o.prChecks))
+    }
+  }
 }
 
 const snapshotOf = (l: Loaded): CardSnapshot => ({
@@ -680,14 +722,20 @@ async function reconcileNow(botDir: string, bot: string, o: ReconcileOpts, loade
  * daemon's watcher calls this when files move under backlog/, and again for every bot when
  * it starts. `by` says who, when the caller knows; otherwise the lines say `unknown`.
  */
-export function reconcileBoard(botDir: string, bot: string, o: ReconcileOpts): Promise<FeedEvent[]> {
-  return serial(botDir, async () => (await feedSafely('reconcile', () => reconcileNow(botDir, bot, o))) ?? [])
+export async function reconcileBoard(botDir: string, bot: string, o: ReconcileOpts & { lockWaitMs?: number }): Promise<FeedEvent[]> {
+  // No board, nothing to compare (reconcileNow says so too): an agent without one gets no lock file either.
+  if (!o.seed && !(await stat(boardDir(botDir)).catch(() => null))) return []
+  return boardTurn(botDir, async () => (await feedSafely('reconcile', () => reconcileNow(botDir, bot, o))) ?? [], { waitMs: o.lockWaitMs })
 }
 
 /** A bot's feed, newest first: the cards on disk are compared with the index first, so a change made by hand is in it, then the tail is read. */
 export function loadFeed(botDir: string, bot: string, now: Date, o: { limit?: number; before?: string; id?: string; feed?: FeedLimits } = {}): Promise<FeedEvent[]> {
   return serial(botDir, async () => {
-    if (await stat(boardDir(botDir)).catch(() => null)) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed }))
+    // Reading the feed never waits for a change: when one is being written (it logs itself), this compare is skipped.
+    if (await stat(boardDir(botDir)).catch(() => null)) {
+      await withBoardLock(() => boardDir(botDir), () => feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed })), 0)
+        .catch((e: unknown) => { if (!(e instanceof BoardBusyError)) throw e })
+    }
     // Lines written before a rename carry the old prefix: one card's lines are found under every prefix it has had.
     if (o.id) {
       const cfg = readConfig(await readConfigFile(botDir))
@@ -805,7 +853,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       // A card with a pull request is Done only when that pull request is merged or its checks are green.
       let gateNote = ''
       if (to === board.doneStatus && l.task.status !== to) {
-        const v = await checkCardPrs(l.task.links, o.prChecks)
+        const v = prVerdictOf(l.task.links, o)
         if (v.state === 'refuse') {
           if (!act.force) throw new BoardError(`${v.reason}. Not moved to ${to}; --force (or force in the request) moves it anyway.`, 409)
           gateNote = `Forced to ${to}: ${v.reason}`
