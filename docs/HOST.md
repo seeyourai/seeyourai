@@ -223,9 +223,21 @@ what is not its to change (permissions, tokens, backups, sign-in) it leaves to y
 
 ## Turning it off
 
-- `seeyourai internal host off`: seeyourai never makes one here. One that is already there stays; remove
-  it with `seeyourai agent remove <name>`.
-- Removing it (`seeyourai agent remove <name>`) is remembered: it is not made again.
-- `seeyourai internal host on`: let seeyourai make it again, now.
+**Settings → Agent settings → Host** has one switch. It shows the real state: on, off, or "Removed from
+this computer".
 
-`on` and `off` are yours: they are refused inside an agent's session.
+- **Off:** the Host is turned off like any agent (`seeyourai agent disable`): its session ends, nothing
+  starts it again (not an update, the tick, a message or a schedule), and its memory, folder and settings
+  stay. No new one is made. Turning it off from the Host's own page is the same, and the switch shows Off.
+  If it cannot be stopped (for example you are inside its session), the switch stays On and says why.
+- **Removed:** removing it (`seeyourai agent remove <name>`) is remembered, so it is not made again until
+  you turn the switch on.
+- **On:** a Host that was turned off is enabled and started with its memory as it was. A removed one is
+  made new, when this computer has an agent.
+
+Only you can change it: your own signed-in dashboard session, signed in less than 5 minutes ago (the
+same as turning permission checks off). An agent, a job, a member or another computer is refused
+(`POST /api/maintainer/switch` with `{ "on": true }` or `{ "on": false }`; `GET /api/maintainer` has
+`state`). It is this computer's Host only. A failed change (a 409 with the reason) leaves the switch where it was. Doing it twice is harmless.
+
+`seeyourai internal host on` and `off` still work, and are refused inside an agent's session.

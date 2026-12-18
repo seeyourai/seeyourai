@@ -1,22 +1,19 @@
 // `seeyourai internal host …` (was: maintainer): this computer's Host (docs/HOST.md).
 
-import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { displayNameOf } from '../lib/bot/display-name.ts'
 import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { parseArgs } from '../lib/core/args.ts'
-import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
-import { globalConfigPath, loadGlobalConfig } from '../lib/channels/operator.ts'
+import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { isAgentSession } from '../lib/bot/agent-session.ts'
 import { cliOwnerRefusal } from '../lib/bot/lead-bot.ts'
-import { maintainerLabel, maintainerOff, MAINTAINER_SETTING } from '../lib/bot/maintainer-role.ts'
-import { maintainerOf, maintainerRecordPath, readMaintainerRecord } from '../lib/bot/maintainer-store.ts'
+import { maintainerLabel } from '../lib/bot/maintainer-role.ts'
+import { maintainerOf, readMaintainerRecord } from '../lib/bot/maintainer-store.ts'
 import { readBotNames } from '../lib/bot/bot-username.ts'
 import { DEFAULT_KEYS } from '../lib/bot/install-defaults.ts'
 import { readDefaults } from '../commands/install-defaults.ts'
-import { ensureMaintainer, ensureSays } from '../commands/maintainer.ts'
+import { ensureMaintainer, ensureSays, hostSwitchState, setHostSwitch } from '../commands/maintainer.ts'
 import { actsEnabled, readProposals, PROPOSAL_TTL_MS } from '../commands/maintainer-proposals.ts'
 import { decisionLine, readDecisions } from '../commands/maintainer-actions.ts'
 import { bringUp } from '../commands/bot-lifecycle.ts'
@@ -98,13 +95,6 @@ export function parseSets(sets: readonly string[]): Record<string, unknown> {
   return out
 }
 
-async function setConfigLine(key: string, value: string | null): Promise<void> {
-  const p = globalConfigPath(SEEYOURAI_HOME)
-  const text = existsSync(p) ? readFileSync(p, 'utf8') : ''
-  await mkdir(dirname(p), { recursive: true })
-  await writeFile(p, setLiveEnvLine(text, key, value), { mode: 0o600 })
-}
-
 /** How the Host is shown: its display name if the owner set one, else `<username>@<computer>`. */
 export function maintainerShown(home: string, computer: string): string | null {
   const there = maintainerOf(home)
@@ -117,13 +107,12 @@ export function maintainerShown(home: string, computer: string): string | null {
 
 function status(): void {
   const there = maintainerOf(SEEYOURAI_HOME)
-  const off = maintainerOff(loadGlobalConfig(SEEYOURAI_HOME))
   const rec = readMaintainerRecord(SEEYOURAI_HOME)
   const now = Date.now()
   const open = readProposals(SEEYOURAI_HOME).filter(p => p.state === 'open' && now - p.at <= PROPOSAL_TTL_MS)
   say([
-    there ? `Host: ${maintainerShown(SEEYOURAI_HOME, hostname().split('.')[0] || hostname())}` : rec && !readBotNames(SEEYOURAI_HOME).some(b => b.id === rec.id) ? `Host: none (${rec.name} was removed; it is not made again until: seeyourai internal host on)` : 'Host: none yet',
-    `Made by seeyourai: ${off ? 'off' : 'on'}`,
+    there ? `Host: ${maintainerShown(SEEYOURAI_HOME, hostname().split('.')[0] || hostname())}` : rec && !readBotNames(SEEYOURAI_HOME).some(b => b.id === rec.id) ? `Host: none (${rec.name} was removed; it is not made again until you turn the Host on in Settings)` : 'Host: none yet',
+    `Switch: ${hostSwitchState(SEEYOURAI_HOME)}`,
     ...(there ? [actsEnabled(SEEYOURAI_HOME, there.name) ? 'Act on its own: on, the default (do applies at once within the rules; the owner can turn it off in Settings)' : 'Act on its own: off (do asks first, like propose; the owner turned it off and can turn it on in its Settings)'] : []),
     ...(open.length ? ['Waiting for your answer in the chat:', ...open.map(p => `  ${p.question}${p.why ? ` (${p.why})` : ''}`)] : []),
   ])
@@ -180,21 +169,7 @@ export async function runHost(args: string[], daemon: DaemonStart): Promise<void
   if ((sub === 'on' || sub === 'off') && args.length === 1) {
     const refused = cliOwnerRefusal(process.env, atTerminal(), sub === 'on' ? 'turn the Host on' : 'turn the Host off')
     if (refused) die(refused)
-    if (sub === 'off') {
-      await setConfigLine(MAINTAINER_SETTING, 'off')
-      const there = maintainerOf(SEEYOURAI_HOME)
-      say([`No Host will be made on this computer.${there ? ` ${there.name} is still here; to remove it: seeyourai agent remove ${there.name}` : ''}`])
-      return
-    }
-    await setConfigLine(MAINTAINER_SETTING, null)
-    // A removed one is forgotten, so it is made again.
-    const rec = readMaintainerRecord(SEEYOURAI_HOME)
-    if (rec && !readBotNames(SEEYOURAI_HOME).some(b => b.id === rec.id)) rmSync(maintainerRecordPath(SEEYOURAI_HOME), { force: true })
-    const r = await ensureMaintainer({
-      seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS,
-      bringUp: (name, service, o) => bringUp(name, service, lifecycle(daemon), o),
-    })
-    say([ensureSays(r), ...(r.made ? r.started : [])])
+    say((await setHostSwitch(sub === 'on', { seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, lifecycle: lifecycle(daemon), bringUp: (name, service, o) => bringUp(name, service, lifecycle(daemon), o) }).catch(e => die(e instanceof Error ? e.message : String(e)))).lines)
     return
   }
   die(USAGE)

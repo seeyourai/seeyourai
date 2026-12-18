@@ -236,6 +236,9 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
+/** GET /api/maintainer, as the Host's switch in Settings reads it. */
+export interface HostSwitchState { state: 'on' | 'off' | 'removed'; isOwner: boolean; maintainer: string | null }
+
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'maintainer' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'schedulesHeld' | 'working' | 'sleep' | 'disabled' | 'sleepRefusal' | 'sleepNote' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'auth' | 'harness'>>
 /** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
@@ -1623,6 +1626,8 @@ export const api = {
   setInstallDefaults: (patch: Partial<import('../lib/bot/install-defaults-types.ts').InstallDefaults>) => requestJSON<import('../lib/bot/install-defaults-types.ts').InstallDefaultsState>('/api/install-defaults', { method: 'PUT', json: patch }),
   botInheritance: (bot: string) => getJSON<{ bot: string; defaults: import('../lib/bot/install-defaults-types.ts').InstallDefaults; fields: import('../lib/bot/install-defaults-types.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/inheritance`),
   useComputerDefault: (bot: string, field: import('../lib/bot/install-defaults-types.ts').InheritField) => postJSON<{ ok: boolean; restart: boolean; fields: import('../lib/bot/install-defaults-types.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/use-default`, { field }),
+  hostSwitch: () => getJSON<HostSwitchState>('/api/maintainer'),
+  setHostSwitch: (on: boolean) => postJSON<{ ok: true; state: HostSwitchState['state']; lines: string[]; notStarted?: string }>('/api/maintainer/switch', { on }),
   ownResponsibility: () => getJSON<{ enabled: boolean; supported: boolean; isOwner: boolean }>('/api/own-responsibility'),
   setOwnResponsibility: (enabled: boolean) => postJSON<{ enabled: boolean; supported: boolean; isOwner: boolean }>('/api/own-responsibility', { enabled }),
   installDaemonService: () => postJSON<{ installed: boolean }>('/api/daemon-service', {}),

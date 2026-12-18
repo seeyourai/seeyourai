@@ -442,6 +442,7 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   "this computer's Host": 'refused: the Host is the owner\'s',
   'a settings change for the owner to answer': 'refused: the Host is the owner\'s',
   'a change the Host makes and the owner can undo': 'refused: the Host is the owner\'s',
+  'turn the Host on or off': 'refused: the Host is the owner\'s',
   'what each model tier is good at': 'refused: settings',
   'agents answer for themselves in macOS warnings': 'refused: owner',
   'agent admin mutations': 'refused: settings',

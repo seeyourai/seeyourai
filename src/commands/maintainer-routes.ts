@@ -1,19 +1,21 @@
 // /api/maintainer: this computer's Host (docs/HOST.md).
 //   GET  /api/maintainer           who it is, whether it is off, the proposals still open
 //   POST /api/maintainer/propose   { thread, why, kind?: settings | delete | agent-config, set | paths | agent+set+unset+restart } → a Yes/No card in that thread
+//   POST /api/maintainer/switch   { on: boolean }: the Host's on/off switch in Settings; the owner's own signed-in session, a fresh sign-in
 //   POST /api/maintainer/do        the same body, plus ask?: applied at once when every rule passes (a receipt card with Undo), else the Yes/No card
 // The tap that applies a proposal is the chat answer route (chat-routes.ts, maintainer-proposals.ts).
 
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { maintainerOff } from '../lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord } from '../lib/bot/maintainer-store.ts'
+import { hostSwitchState, setHostSwitch, type EnsureDeps } from './maintainer.ts'
 import { doNow, propose, ProposalError, readProposals } from './maintainer-proposals.ts'
-import { errorText, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { errorText, isOwnerSession, no, nostore, requireFreshProof, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 
-export interface MaintainerRouteOpts { seeyouraiHome: string; clock?: () => number; restartAgent?: (bot: string) => Promise<{ ok: boolean; error?: string }> }
+export interface MaintainerRouteOpts { seeyouraiHome: string; clock?: () => number; /** What making the Host needs besides the home: where the framework is, how a made one is started. Absent: the switch is read-only here. */ ensure?: () => Omit<EnsureDeps, 'seeyouraiHome'>; restartAgent?: (bot: string) => Promise<{ ok: boolean; error?: string }> }
 
 export async function maintainerRoute(req: Request, url: URL, ctx: RouteCtx, o: MaintainerRouteOpts): Promise<Response | null> {
-  if (url.pathname !== '/api/maintainer' && url.pathname !== '/api/maintainer/propose' && url.pathname !== '/api/maintainer/do') return null
+  if (url.pathname !== '/api/maintainer' && url.pathname !== '/api/maintainer/propose' && url.pathname !== '/api/maintainer/do' && url.pathname !== '/api/maintainer/switch') return null
   // This computer's own: never a person's device or another computer.
   if (ctx.via === 'host') return no('this is answered on this computer only', 403)
   if (ctx.scope === 'member' || ctx.person) return no('not allowed from this device', 403)
@@ -28,11 +30,27 @@ export async function maintainerRoute(req: Request, url: URL, ctx: RouteCtx, o: 
       return Response.json({
         maintainer: maintainerOf(home)?.name ?? null,
         off: maintainerOff(loadGlobalConfig(home)),
+        // The switch in Settings: on, off, or removed here (turning it on brings it back). Only the owner's session may change it.
+        state: hostSwitchState(home),
+        isOwner: isOwnerSession(ctx),
         made: rec?.name ?? null,
         open: readProposals(home).filter(p => p.state === 'open' && now - p.at <= 24 * 60 * 60_000).map(p => ({ id: p.id, thread: p.thread, change: p.question, why: p.why, at: new Date(p.at).toISOString() })),
       }, nostore)
     }
     if (req.method !== 'POST') return no('POST only', 405)
+    if (url.pathname === '/api/maintainer/switch') {
+      // The owner's own hand, as turning checks off is: not an agent, a job, a member, another computer or a program here.
+      const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), "turn the Host on or off")
+      if (notOwner) return notOwner
+      const on = ((await req.json().catch(() => null)) as { on?: unknown } | null)?.on
+      if (typeof on !== 'boolean') return no('send { on: true or false }', 400)
+      if (!o.ensure) return no('this dashboard cannot make the Host', 501)
+      // A refusal (busy, in its own session, managed elsewhere) is a 409 with its reason; the setting is put back.
+      const r = await setHostSwitch(on, { seeyouraiHome: home, ...o.ensure() }).catch(e => e instanceof Error ? e : new Error(String(e)))
+      if (r instanceof Error) return no(r.message, 409)
+      // Turning it on and not making one is fine (no agent yet, or one is being made). On but not started is said too.
+      return Response.json({ ok: true, state: hostSwitchState(home), lines: r.lines, ...(r.notStarted ? { notStarted: r.notStarted } : {}), maintainer: maintainerOf(home)?.name ?? null }, nostore)
+    }
     const bot = maintainerOf(home)?.name
     if (!bot) return no('this computer has no Host', 404)
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
