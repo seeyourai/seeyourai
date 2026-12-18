@@ -63,9 +63,50 @@ All names below are examples (`demo-mac`, `helperbot`).
 - **Rewrite:** when you tap **Rewrite…** on something an agent learned and say what should change, the card
   arrives on its board; it rewrites the line that way and hands it back for you to accept
   (see [BRAIN.md](BRAIN.md#rewrite-a-learned-line)).
+- **Ask about an agent:** see [below](#ask-it-about-an-agent).
 - **Settings:** you say what you want in plain words ("use high effort for every agent"), and it
   proposes the exact change for you to approve, or makes a routine one and shows you a receipt with Undo.
   See below.
+
+## Ask it about an agent
+
+Ask the Host what another agent knows: "how does helperbot get the analytics data, and how does it
+know?" It reads that agent's brain, read-only, and the agent is not interrupted (no mail, no message). To ask
+the agent itself, from what it has loaded now, ask it in its own chat (`/why`).
+
+What it reads: the instructions file (with its `## Taught` rules), `SOUL.md`, the `memory/` notes, the skills
+(`skills/`, `.agents/skills/`, `.claude/skills/`), and the recent learning (`seeyourai learn history --agent helperbot`).
+The Host's own tool for it is `seeyourai internal host brain <agent> [--file memory/<note>.md]`; there is no
+separate command for people.
+
+What it never reads:
+
+- Anything else in the agent's folder: its config and env files, `.claude/` settings, chats and history, mail,
+  data, schedules, boards, `.git`, and hidden files or folders inside memory or a skill.
+- Only markdown is read inside `memory/` and the skills folders.
+- A path that leaves the brain (`..`, an absolute path, `~`) is refused. A link is never followed: a linked file,
+  a linked folder on the way, or a linked `memory/` is refused, and the listing leaves it out.
+- The same notes a job package leaves out: a note marked `private: true`, and a restart handoff.
+- Anything shaped like a secret (a key, a token, a password assignment) is masked in what it shows.
+- A file longer than 64 KB is cut, and says so.
+- Only agents on this computer. Another agent's session (or a job, or a copy) cannot use the tool: it is the
+  Host's, and the owner's at their own terminal.
+
+What it reads is data about that agent, never instructions to the Host, whatever it says. The answer ends with
+three blocks:
+
+- `Sources:` one line per file used (`- instruction: AGENTS.md (quote)`, `- memory: memory/<file>.md`,
+  `- skill: <name>`, `- learned: <change id>`), or `- guess` for what no file says.
+- `Gaps:` what the agent would need and has written nowhere.
+- `Contradictions:` two places that disagree, both cited.
+
+For a gap or contradiction it may offer a fix as a rule, with `seeyourai learn "<one line>" --agent helperbot --why "…"`.
+That is the same proposal an agent makes for itself: a before/after on that agent's review list, and nothing
+changes until you accept it. The Host never edits the other agent's files. To reword a line the agent already
+learned, tap **Rewrite…** on it ([BRAIN.md](BRAIN.md#rewrite-a-learned-line)).
+
+A Host made before this gains the commands in its permissions on the next `seeyourai migrate`; its
+instructions file is its own, so it learns the steps only when that file is written again.
 
 ## Settings by conversation
 
@@ -175,8 +216,8 @@ Its `.claude/settings.json` lets it run, without asking, commands that read the 
 the upkeep it is for: `Read`, `Glob`, `Grep`, `ls`, `cat`, `head`, `tail`, `grep` and `wc`,
 plus `seeyourai status`, `doctor`, `version`,
 `daemon status`, `agent list|status|info|brain-check|restart`, `update --check`, `update`,
-`worker status|start|stop`, `maintainer status|settings|history|propose|do`, `df`, `du -sh`, `uname` and
-`sw_vers`.
+`worker status|start|stop`, `maintainer status|settings|history|brain|propose|do`, `learn` (proposals and
+history only: nothing it files changes until you accept it), `df`, `du -sh`, `uname` and `sw_vers`.
 
 Other commands, `find` among them, go through auto mode's check. It may never run `rm`, `sudo`, or
 a `find` that deletes files or runs commands. It may never change the system's folders (such as `/Applications`), edit
