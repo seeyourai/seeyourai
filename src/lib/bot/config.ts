@@ -266,9 +266,13 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   }
   childEnv.BOT_MAIL_DIR = botMailDir
   // The note picker's settings (lib/bot/note-picker.ts): the web channel reads them. The key itself is never here, only the file's path.
-  for (const name of ['NOTE_PICKER', 'NOTE_PICKER_MODEL', 'NOTE_PICKER_KEY_FILE', 'NOTE_PICKER_WORKSPACE', 'NOTE_PICKER_MONTHLY_USD']) {
+  for (const name of ['NOTE_PICKER', 'NOTE_PICKER_VIA', 'NOTE_PICKER_MODEL', 'NOTE_PICKER_KEY_FILE', 'NOTE_PICKER_WORKSPACE', 'NOTE_PICKER_MONTHLY_USD', 'NOTE_PICKER_DAILY_CALLS',
+    'NOTE_PICKER_OLLAMA_URL', 'NOTE_PICKER_OLLAMA_MODEL', 'NOTE_PICKER_OLLAMA_CONTEXT', 'NOTE_PICKER_OLLAMA_KEEP_ALIVE']) {
     if (raw[name] !== undefined) childEnv[name] = raw[name]
   }
+  // Which tool runs the session, so the picker uses Claude Code's login only where Claude Code runs (BOT_PROVIDER says the rest).
+  if (raw.NOTE_PICKER !== undefined) childEnv.NOTE_PICKER_AGENT_TOOL = harness
+  else delete childEnv.NOTE_PICKER_AGENT_TOOL
   childEnv.BOT_NAME = botName
   // Marks the agent's own session: its channel servers and session-start hooks run only where this names the agent (agent-session.ts).
   childEnv[AGENT_SESSION_ENV] = botName

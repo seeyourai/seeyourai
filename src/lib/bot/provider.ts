@@ -21,6 +21,7 @@ import { endTurn, leaveTurn, LOOKS_RUNNING_MS, looksRunningFile, looksRunningOk,
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
 import { applyTypedDelivery } from '../channels/delivery.ts'
 import { channelsOf, isTelegramChannel, setTelegramChannel } from './channel-flags.ts'
+import { endpointProblem } from '../harness/ollama-models.ts'
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434'
 /** Nothing listens on the discard port: where a bad declaration's env points. */
@@ -71,20 +72,7 @@ const real = (p: string): string => {
 /** The endpoint a declaration means: BOT_PROVIDER_URL or the default, and why it is refused. */
 export function providerUrl(raw: EnvRecord): { url: string; error?: string } {
   const url = (raw.BOT_PROVIDER_URL || DEFAULT_OLLAMA_URL).replace(/\/+$/, '')
-  const check = (): string | undefined => {
-    let u: URL
-    try {
-      u = new URL(url)
-    } catch {
-      return 'BOT_PROVIDER_URL is not a URL'
-    }
-    // Not echoed: a URL with credentials in it must not land in a log.
-    if (u.username || u.password || u.search || u.hash) return 'BOT_PROVIDER_URL must not carry credentials, a query or a fragment'
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return `BOT_PROVIDER_URL must be http(s), not ${u.protocol}`
-    if (/(^|\.)(anthropic\.com|claude\.ai)\.?$/i.test(u.hostname)) return 'BOT_PROVIDER_URL points at Anthropic; an ordinary agent (no BOT_PROVIDER) does that'
-    return undefined
-  }
-  const error = check()
+  const error = endpointProblem(url, 'BOT_PROVIDER_URL')
   return error ? { url, error } : { url }
 }
 

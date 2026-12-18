@@ -49,6 +49,20 @@ export async function runOllamaTags(url: string, timeoutMs = TIMEOUT_MS): Promis
   return text
 }
 
+/** Why an Ollama address in the setting `name` is refused, or undefined. The address is never repeated: it could carry credentials. */
+export function endpointProblem(url: string, name: string): string | undefined {
+  let u: URL
+  try {
+    u = new URL(url)
+  } catch {
+    return `${name} is not a URL`
+  }
+  if (u.username || u.password || u.search || u.hash) return `${name} must not carry credentials, a query or a fragment`
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return `${name} must be http(s), not ${u.protocol}`
+  if (/(^|\.)(anthropic\.com|claude\.ai)\.?$/i.test(u.hostname)) return `${name} points at Anthropic; an ordinary agent (no BOT_PROVIDER) does that`
+  return undefined
+}
+
 type Cache = ReturnType<typeof createModelListCache>
 
 /** One list per Ollama address, kept for the process; each is read again at most once a minute. */

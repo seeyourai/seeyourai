@@ -65,29 +65,60 @@ agent in the web chat, one small model call picks up to 3 of the agent's saved n
 message. In this first step it only **writes down** what it would have picked. Nothing is shown to the
 agent, so it changes nothing about how the agent answers. It is off until you turn it on.
 
-**What is sent, and to whom.** To Anthropic's API (`api.anthropic.com`), with the key in the file you name:
-the note names and one-line descriptions (cut at 220 characters), your message, and at most the two chat
-lines before it (cut at 400 characters each). Note files themselves are never sent. Left out: index files,
-`MEMORY.md`, handoff notes, notes marked `private: true`, notes replaced by another (`superseded_by`) and
-files the brain sync holds back. Only your own messages in the web chat, from a session
+**What is sent.** The note names and one-line descriptions (cut at 220 characters), your message, and at
+most the two chat lines before it (cut at 400 characters each). Note files themselves are never sent. Left
+out: index files, `MEMORY.md`, handoff notes, notes marked `private: true`, notes replaced by another
+(`superseded_by`) and files the brain sync holds back. Only your own messages in the web chat, from a session
 that says who you are (your person record, or your own passkey, password, PIN or recovery code on this computer):
 not mail, not other people, not outside apps, not scheduled prompts, not reactions, not messages under 3 words.
+
+**Where it goes: three ways** (`NOTE_PICKER_VIA`, default `auto`):
+
+- **`api`**: Anthropic's API (`api.anthropic.com`), with the key in the file you name. Billed per call,
+  under a monthly dollar limit. About 0.75 s.
+- **`claude`**: Claude Code (`claude -p`), with the login the agent already has, so no key. It counts
+  against the agent's plan; there is no bill per call, so the limit is a number of calls a day instead. It
+  is slower: about 2.5 s (5 s at most) on a few hundred notes. It runs with no tools, MCP servers, settings,
+  hooks, plugins or saved session, in an empty folder outside the agent's folder. Your message goes in on
+  its input, never on the command line or in a file. The list goes in a file only you can read, in the folder
+  below. An API key in the agent's environment is never used for it. An agent on another model
+  (`BOT_PROVIDER`) or another tool is skipped, with one warning.
+- **`ollama`**: an Ollama server you name (`NOTE_PICKER_OLLAMA_URL`, `NOTE_PICKER_OLLAMA_MODEL`; no
+  defaults, and `auto` never picks it). **The list and your message travel to it in the clear over http**:
+  you get a warning when the address is neither this computer nor a tailnet address. A list too long for
+  the context window is not sent, because Ollama would cut it without saying so. A model's first call loads
+  it (a minute or more on a large model), so that call has a 3 minute limit and is marked in the log.
+  Give one agent its own model: in our test a shared 35B model kept only the last list in memory, so each
+  switch to another agent's list meant reading it again (15 seconds for 88 notes, over a minute for 336).
+
+`auto` uses the key file when one is set, otherwise Claude Code. A key file that is set but refused (others
+can read it, or it is missing) is never passed over for another way: the picker says why and sends nothing.
 
 **Settings** (per agent, `seeyourai agent config <agent> set NAME=value`):
 
 | Setting | What it does |
 |---|---|
 | `NOTE_PICKER` | `off` (default) or `log`. Anything else is off, with a warning in the channel's log. |
-| `NOTE_PICKER_KEY_FILE` | Path of a file that holds the API key. It must be readable by you only (`chmod 600`); a file others can read is refused. The key itself is never a setting. |
-| `NOTE_PICKER_MODEL` | The model (default `claude-haiku-5-5`). A model without a known price is refused. |
-| `NOTE_PICKER_WORKSPACE` | Optional workspace id, sent as the `anthropic-workspace-id` header. |
-| `NOTE_PICKER_MONTHLY_USD` | Spending limit per month (default 2). The cost is added up from each answer's token counts (a call that timed out counts at the most it can have cost); at the limit the picker stops until next month and says so once. |
+| `NOTE_PICKER_VIA` | `auto` (default), `api`, `claude` or `ollama`. |
+| `NOTE_PICKER_KEY_FILE` | `api`: path of a file that holds the API key. It must be readable by you only (`chmod 600`); a file others can read is refused. The key itself is never a setting. |
+| `NOTE_PICKER_MODEL` | The model: for `api` (default `claude-haiku-5-5`) a model without a known price is refused; for `claude` the default is `haiku`. |
+| `NOTE_PICKER_WORKSPACE` | `api`: optional workspace id, sent as the `anthropic-workspace-id` header. |
+| `NOTE_PICKER_MONTHLY_USD` | `api`: spending limit per month (default 2). The cost is added up from each answer's token counts (a call that timed out counts at the most it can have cost); at the limit the picker stops until next month and says so once. |
+| `NOTE_PICKER_DAILY_CALLS` | `claude` and `ollama`: calls a day (default 300); then it stops until tomorrow and says so once. |
+| `NOTE_PICKER_OLLAMA_URL` | `ollama`: the server's address, for example `http://127.0.0.1:11434`. |
+| `NOTE_PICKER_OLLAMA_MODEL` | `ollama`: the model. |
+| `NOTE_PICKER_OLLAMA_CONTEXT` | `ollama`: the context window asked for, in tokens (default 32768). Make it bigger for a long list. |
+| `NOTE_PICKER_OLLAMA_KEEP_ALIVE` | `ollama`: how long the server keeps the model loaded (default `30m`). |
 
 **The log.** One JSON line per message in `.watchdog/note-picker/picks.jsonl` (owner-readable only, not
 committed, kept 30 days): the time, message id and thread (never the message text), the names picked, how
-many were already picked earlier in the session, milliseconds, tokens and cost. It runs after the message is
-delivered, with a 5 second limit, and never delays or fails delivery. Read it with
-`seeyourai internal note-picks <agent>`.
+many were already picked earlier in the session, milliseconds, tokens, the way, and the cost (0 for
+`claude` and `ollama`; for `claude`, Claude Code's estimate of what the API would have charged is beside
+it). It runs after the message is delivered and never delays or fails delivery. Its limits: 5 seconds
+(`api`), 12 seconds (`claude`, which then ends the process and anything it started; `ollama` after its
+first call). `claude` and `ollama` run one call at a time per agent: a message that arrives meanwhile is
+skipped and counted, not queued. Read it with `seeyourai internal note-picks <agent>`, which shows each way
+apart with its median time.
 
 **To turn it off:** `seeyourai agent config <agent> set NOTE_PICKER=off`, then restart the agent. Delete
 `.watchdog/note-picker/` to remove what it wrote.

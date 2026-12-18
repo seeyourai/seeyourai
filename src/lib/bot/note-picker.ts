@@ -4,41 +4,68 @@
 // OFF by default (NOTE_PICKER=off|log).
 //
 // What leaves this computer: the note names and descriptions (cut at 220 characters), the message,
-// and at most the two chat lines before it (400 characters each), sent to Anthropic's API with the
-// key in NOTE_PICKER_KEY_FILE. See docs/BRAIN.md.
+// and at most the two chat lines before it (400 characters each). Where to depends on the way the call
+// is made (lib/decide/): Anthropic's API with the key in NOTE_PICKER_KEY_FILE, Claude Code with the
+// agent's own login, or an Ollama server the owner names. See docs/BRAIN.md.
 //
-// The pure parts (settings, note list, request, answer, cost, log lines) come first; `runPick` at the
-// end does the call with an injected fetch and never throws.
+// The pure parts (settings, note list, request, log lines) come first; `runPick` at the end does the
+// call through `decide` and never throws. It does not know which way ran, only its name for the log.
 
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, lstatSync, mkdirSync, openSync, readSync, closeSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, appendFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, existsSync, lstatSync, mkdirSync, openSync, readSync, closeSync, readFileSync, readdirSync, renameSync, writeFileSync, appendFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { frontmatter } from './inspect.ts'
 import { whyHeldByName } from './brain-guard.ts'
 import { noteBarred } from '../jobs/agent-package.ts'
+import { decide, systemOf, type DecideWay, type Via } from '../decide/decide.ts'
+import { apiWay, PRICES, type Fetch } from '../decide/api.ts'
+import { claudeWay, CLAUDE_DEFAULT_MODEL } from '../decide/claude.ts'
+import { ollamaWay, OLLAMA_DEFAULT_CONTEXT, OLLAMA_DEFAULT_KEEP_ALIVE } from '../decide/ollama.ts'
+
+export { buildRequest, readAnswer, costOf, costUnknown, readKey, PRICES, CALL_LIMIT_MS, CACHE_TTL, MAX_TOKENS, API_URL, API_VERSION, type Price, type Usage } from '../decide/api.ts'
 
 // ---- settings -------------------------------------------------------------------------------------
 
 export const DEFAULT_MODEL = 'claude-haiku-5-5'
 export const DEFAULT_MONTHLY_USD = 2
+export const DEFAULT_DAILY_CALLS = 300
 export const MAX_PICKS = 3
 export const DESCRIPTION_CUT = 220
 export const CONTEXT_CUT = 400
-export const CALL_LIMIT_MS = 5000
 export const LOG_KEEP_DAYS = 30
-/** The cache lifetime asked for on the note list. */
-export const CACHE_TTL = '1h'
 export const MIN_WORDS = 3
-export const MAX_TOKENS = 60
+
+export type PickerVia = 'auto' | Via
 
 export interface PickerSettings {
   mode: 'off' | 'log'
+  /** NOTE_PICKER_VIA: auto (the key file when one is set, else Claude Code), api, claude or ollama. */
+  via: PickerVia
   model: string
+  /** NOTE_PICKER_MODEL was set (else each way has its own default). */
+  modelSet: boolean
   keyFile: string
   workspace: string
   monthlyUsd: number
+  /** Calls a day for the ways with no bill (claude, ollama). */
+  dailyCalls: number
+  ollamaUrl: string
+  ollamaModel: string
+  ollamaContext: number
+  ollamaKeepAlive: string
+  /** What runs the agent's session: 'claude-code', another tool, or 'provider' (Claude Code on another model). */
+  agentTool: string
   /** Plain words for the owner, about settings that were not understood. */
   warnings: string[]
+}
+
+function whole(env: Record<string, string | undefined>, name: string, dflt: number, min: number, warnings: string[]): number {
+  const v = (env[name] ?? '').trim()
+  if (v === '') return dflt
+  const n = Number(v)
+  if (Number.isInteger(n) && n >= min) return n
+  warnings.push(`${name} is not a whole number of at least ${min}, so ${dflt} is used`)
+  return dflt
 }
 
 export function parseSettings(env: Record<string, string | undefined>): PickerSettings {
@@ -54,43 +81,28 @@ export function parseSettings(env: Record<string, string | undefined>): PickerSe
     if (Number.isFinite(n) && n >= 0) monthlyUsd = n
     else warnings.push(`NOTE_PICKER_MONTHLY_USD is not a number, so ${DEFAULT_MONTHLY_USD} dollars is used`)
   }
+  const v = (env.NOTE_PICKER_VIA ?? '').trim().toLowerCase()
+  let via: PickerVia = 'auto'
+  if (v === 'api' || v === 'claude' || v === 'ollama') via = v
+  else if (v !== '' && v !== 'auto') warnings.push(`NOTE_PICKER_VIA=${JSON.stringify(v.slice(0, 20))} is not auto, api, claude or ollama, so auto is used`)
+  const model = (env.NOTE_PICKER_MODEL ?? '').trim()
   return {
     mode,
-    model: (env.NOTE_PICKER_MODEL ?? '').trim() || DEFAULT_MODEL,
+    via,
+    model: model || DEFAULT_MODEL,
+    modelSet: model !== '',
     keyFile: (env.NOTE_PICKER_KEY_FILE ?? '').trim(),
     workspace: (env.NOTE_PICKER_WORKSPACE ?? '').trim(),
     monthlyUsd,
+    dailyCalls: whole(env, 'NOTE_PICKER_DAILY_CALLS', DEFAULT_DAILY_CALLS, 0, warnings),
+    ollamaUrl: (env.NOTE_PICKER_OLLAMA_URL ?? '').trim(),
+    ollamaModel: (env.NOTE_PICKER_OLLAMA_MODEL ?? '').trim(),
+    ollamaContext: whole(env, 'NOTE_PICKER_OLLAMA_CONTEXT', OLLAMA_DEFAULT_CONTEXT, 1024, warnings),
+    ollamaKeepAlive: (env.NOTE_PICKER_OLLAMA_KEEP_ALIVE ?? '').trim() || OLLAMA_DEFAULT_KEEP_ALIVE,
+    agentTool: (env.BOT_PROVIDER ?? '').trim() ? 'provider' : (env.NOTE_PICKER_AGENT_TOOL ?? '').trim() || 'claude-code',
     warnings,
   }
 }
-
-// ---- prices (the one place) -----------------------------------------------------------------------
-
-/** US dollars per million tokens. A model that is not here is refused: its cost cannot be added up. */
-export interface Price {
-  input: number; output: number; cacheWrite1h: number; cacheRead: number
-  /** A prompt of more than `longOver` tokens costs `longTimes` as much, all of it. */
-  longOver?: number; longTimes?: number
-}
-export const PRICES: Record<string, Price> = {
-  // https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-18). Check again when a model is added.
-  'claude-haiku-5-5': { input: 0.1, output: 0.5, cacheWrite1h: 0.2, cacheRead: 0.01, longOver: 100_000, longTimes: 5 },
-}
-
-export interface Usage { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number }
-
-const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
-
-export function costOf(model: string, u: Usage): number | null {
-  const p = PRICES[model]
-  if (!p) return null
-  const prompt = num(u.input_tokens) + num(u.cache_creation_input_tokens) + num(u.cache_read_input_tokens)
-  const times = p.longOver && prompt > p.longOver ? p.longTimes ?? 1 : 1
-  return (times * (num(u.input_tokens) * p.input + num(u.output_tokens) * p.output + num(u.cache_creation_input_tokens) * p.cacheWrite1h + num(u.cache_read_input_tokens) * p.cacheRead)) / 1e6
-}
-
-/** What a call may have cost when no answer said so (it timed out): its whole text written to the cache, at 3 characters a token. */
-export const costUnknown = (model: string, body: string): number => costOf(model, { cache_creation_input_tokens: Math.ceil(body.length / 3), output_tokens: MAX_TOKENS }) ?? 0
 
 // ---- the note list --------------------------------------------------------------------------------
 
@@ -180,13 +192,18 @@ export const INSTRUCTIONS = [
 ].join('\n')
 
 export function systemText(order: OrderState, notes: NoteEntry[]): string {
+  return systemOf({ instructions: INSTRUCTIONS, label: 'notes', options: optionsOf(order, notes) })
+}
+
+/** The numbered notes on offer: the stable number and `name: description`. */
+export function optionsOf(order: OrderState, notes: NoteEntry[]): { n: number; text: string }[] {
   const by = new Map(notes.map(e => [e.slug, e]))
-  const lines: string[] = []
+  const out: { n: number; text: string }[] = []
   for (const o of order.entries) {
     const e = by.get(o.slug)
-    if (e) lines.push(`${o.n}. ${e.name}: ${e.description}`)
+    if (e) out.push({ n: o.n, text: `${e.name}: ${e.description}` })
   }
-  return `${INSTRUCTIONS}\n\nNotes:\n${lines.join('\n')}`
+  return out
 }
 
 export interface ChatLine { who: 'owner' | 'agent'; text: string }
@@ -194,38 +211,6 @@ export interface ChatLine { who: 'owner' | 'agent'; text: string }
 export function userText(before: ChatLine[], message: string): string {
   const ctx = before.slice(-2).map(l => `${l.who}: ${l.text.slice(0, CONTEXT_CUT)}`)
   return `${ctx.length ? `Before it:\n${ctx.join('\n')}\n\n` : ''}Message:\n${message}`
-}
-
-export function buildRequest(model: string, system: string, user: string): Record<string, unknown> {
-  return {
-    model,
-    max_tokens: MAX_TOKENS,
-    system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral', ttl: CACHE_TTL } }],
-    tools: [{
-      name: 'pick_notes',
-      description: 'The numbers of the notes the agent should open, at most three; an empty list when none clearly fit.',
-      input_schema: { type: 'object', properties: { notes: { type: 'array', items: { type: 'integer' }, maxItems: MAX_PICKS } }, required: ['notes'] },
-    }],
-    tool_choice: { type: 'tool', name: 'pick_notes' },
-    messages: [{ role: 'user', content: user }],
-  }
-}
-
-/** The numbers in an answer: only offered ones, once each, at most MAX_PICKS, in the model's order. */
-export function readAnswer(body: unknown, offered: ReadonlySet<number>): { picks: number[]; usage: Usage } | null {
-  if (!body || typeof body !== 'object') return null
-  const b = body as { content?: unknown; usage?: unknown }
-  const usage = b.usage && typeof b.usage === 'object' ? (b.usage as Usage) : {}
-  if (!Array.isArray(b.content)) return null
-  const use = b.content.find(c => c && typeof c === 'object' && (c as { type?: unknown }).type === 'tool_use' && (c as { name?: unknown }).name === 'pick_notes') as { input?: { notes?: unknown } } | undefined
-  if (!use) return null
-  const list = Array.isArray(use.input?.notes) ? use.input!.notes : []
-  const picks: number[] = []
-  for (const v of list) {
-    if (typeof v === 'number' && Number.isInteger(v) && offered.has(v) && !picks.includes(v)) picks.push(v)
-    if (picks.length >= MAX_PICKS) break
-  }
-  return { picks, usage }
 }
 
 // ---- which messages ------------------------------------------------------------------------------
@@ -273,7 +258,14 @@ export interface PickLine {
   repeated: number
   ms: number
   tokens: { input: number; output: number; cacheWrite: number; cacheRead: number }
+  /** Dollars billed: 0 on a plan (claude) or on the owner's own computer (ollama). */
   usd: number
+  /** The way the call was made (lib/decide/). Lines written before there was a choice were all `api`. */
+  via?: Via
+  /** On a plan: what the call would have cost on the API (Claude Code's estimate). Not a bill. */
+  usdEstimate?: number
+  /** This call loaded the model first (Ollama). */
+  firstLoad?: boolean
 }
 
 export const pickerDir = (botDir: string): string => join(botDir, '.watchdog', 'note-picker')
@@ -311,18 +303,59 @@ export function readSpend(path: string, now: number): Spend {
   return { month: monthOf(now), usd: 0 }
 }
 
-/** What `note-picks` shows. */
-export interface PickSummary { total: number; empty: number; repeatedNotes: { name: string; count: number }[]; monthUsd: number; last: PickLine[] }
+/** Today's count, for the ways with no bill: calls made, messages skipped because a call was running, first loads. */
+export interface Day { day: string; calls: number; busy: number; firstLoads: number; stoppedSaid?: boolean }
 
-export function summarize(lines: PickLine[], monthUsd: number, last = 10): PickSummary {
+export function readDay(path: string, now: number): Day {
+  try {
+    const d = JSON.parse(readFileSync(path, 'utf8')) as Day
+    if (d.day === dayOf(now)) return { day: d.day, calls: d.calls | 0, busy: d.busy | 0, firstLoads: d.firstLoads | 0, ...(d.stoppedSaid ? { stoppedSaid: true } : {}) }
+  } catch { /* none yet */ }
+  return { day: dayOf(now), calls: 0, busy: 0, firstLoads: 0 }
+}
+
+function addToDay(path: string, now: number, add: Partial<Pick<Day, 'calls' | 'busy' | 'firstLoads'>>, stoppedSaid?: boolean): void {
+  const d = readDay(path, now)
+  writeOwnerOnly(path, JSON.stringify({ ...d, calls: d.calls + (add.calls ?? 0), busy: d.busy + (add.busy ?? 0), firstLoads: d.firstLoads + (add.firstLoads ?? 0), ...(stoppedSaid ? { stoppedSaid } : {}) }))
+}
+
+const median = (xs: number[]): number => {
+  if (!xs.length) return 0
+  const s = [...xs].sort((a, b) => a - b)
+  const h = s.length >> 1
+  return s.length % 2 ? s[h]! : Math.round((s[h - 1]! + s[h]!) / 2)
+}
+
+/** What `note-picks` shows. */
+export interface PickSummary {
+  total: number; empty: number; repeatedNotes: { name: string; count: number }[]; monthUsd: number; last: PickLine[]
+  /** Each way apart: how many, the median time, and (claude) what the API would have cost. */
+  byWay: { via: Via; count: number; medianMs: number; usdEstimate: number; firstLoads: number }[]
+  today?: Day
+}
+
+export function summarize(lines: PickLine[], monthUsd: number, last = 10, today?: Day): PickSummary {
   const counts = new Map<string, number>()
   let empty = 0
+  const ways = new Map<Via, PickLine[]>()
   for (const l of lines) {
     if (!l.picked.length) empty++
     for (const n of l.picked) counts.set(n, (counts.get(n) ?? 0) + 1)
+    const v = l.via ?? 'api'
+    ways.set(v, [...(ways.get(v) ?? []), l])
   }
   const repeatedNotes = [...counts].filter(([, c]) => c > 1).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1)).slice(0, 10)
-  return { total: lines.length, empty, repeatedNotes, monthUsd, last: lines.slice(-last) }
+  const byWay = (['api', 'claude', 'ollama'] as Via[]).filter(v => ways.has(v)).map(v => {
+    const ls = ways.get(v)!
+    return {
+      via: v, count: ls.length,
+      // A first load (Ollama) is minutes, not the usual time: it is counted, not in the median.
+      medianMs: median(ls.filter(l => !l.firstLoad).map(l => l.ms)),
+      usdEstimate: ls.reduce((t, l) => t + (l.usdEstimate ?? 0), 0),
+      firstLoads: ls.filter(l => l.firstLoad).length,
+    }
+  })
+  return { total: lines.length, empty, repeatedNotes, monthUsd, last: lines.slice(-last), byWay, ...(today ? { today } : {}) }
 }
 
 export function readPickLog(botDir: string): PickLine[] {
@@ -335,14 +368,18 @@ export function readMonthUsd(botDir: string, now = Date.now()): number {
   return readSpend(join(pickerDir(botDir), 'spend.json'), now).usd
 }
 
+export function readToday(botDir: string, now = Date.now()): Day {
+  return readDay(join(pickerDir(botDir), 'day.json'), now)
+}
+
 // ---- the call --------------------------------------------------------------------------------------
 
 export interface RunDeps {
   botDir: string
   settings: PickerSettings
-  fetch: (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>
+  fetch: Fetch
   now?: () => number
-  /** The time limit of the call, in ms (tests shorten it). */
+  /** The time limit of the call, in ms, whichever way it is made (tests shorten it). */
   limitMs?: number
   /** Where the message and its context come from: the tail of the thread file. */
   threadTail: (thread: string) => string
@@ -350,10 +387,11 @@ export interface RunDeps {
   session: Set<string>
   /** Called with a reason, once per reason by the caller of runPick (see `onceEach`). */
   warn: (reason: string) => void
+  /** The agent's environment, for the claude way (its PATH and login). Defaults to this process's. */
+  env?: Record<string, string | undefined>
+  /** Where the claude way's empty folder goes (tests). Defaults to the temporary folder. */
+  tmp?: string
 }
-
-export const API_URL = 'https://api.anthropic.com/v1/messages'
-export const API_VERSION = '2023-06-01'
 
 /** `warn` that says each reason once. */
 export function onceEach(say: (s: string) => void): (reason: string) => void {
@@ -361,31 +399,45 @@ export function onceEach(say: (s: string) => void): (reason: string) => void {
   return reason => { if (!seen.has(reason)) { seen.add(reason); say(reason) } }
 }
 
-/** A key file that others can read is refused. Returns the key, or the reason (never the key) it was refused. */
-export function readKey(path: string): { key: string } | { why: string } {
-  if (!path) return { why: 'NOTE_PICKER_KEY_FILE is not set' }
-  let st
-  try { st = statSync(path) } catch { return { why: 'the key file cannot be read' } }
-  if (!st.isFile()) return { why: 'the key file is not a file' }
-  if (st.mode & 0o077) return { why: 'the key file can be read by others; make it owner-only (chmod 600)' }
-  let key = ''
-  try { key = readFileSync(path, 'utf8').trim() } catch { return { why: 'the key file cannot be read' } }
-  return key ? { key } : { why: 'the key file is empty' }
+/**
+ * The way to make the call, from the settings. `auto`: the key file when one is set (a key file that
+ * is set but refused is never passed over: the api way says why and nothing is sent), else Claude Code.
+ * Ollama only when asked for. Claude Code only for an agent that runs on Claude Code with Anthropic.
+ */
+export function chooseWay(d: RunDeps): DecideWay | { why: string } {
+  const s = d.settings
+  const via: Via = s.via === 'auto' ? (s.keyFile ? 'api' : 'claude') : s.via
+  if (via === 'api') return apiWay({ model: s.model, keyFile: s.keyFile, workspace: s.workspace, fetch: d.fetch })
+  if (via === 'ollama') {
+    return ollamaWay({ url: s.ollamaUrl, model: s.ollamaModel, context: s.ollamaContext, keepAlive: s.ollamaKeepAlive, fetch: d.fetch, warn: d.warn })
+  }
+  if (s.agentTool !== 'claude-code') {
+    return { why: `the note picker has no key file and this agent does not run on Claude Code with Anthropic (${s.agentTool === 'provider' ? 'it uses another model' : s.agentTool.replace(/[^\w-]/g, '').slice(0, 30)}), so it is not used; set NOTE_PICKER_KEY_FILE, or NOTE_PICKER_VIA=ollama` }
+  }
+  return claudeWay({
+    model: s.modelSet ? s.model : CLAUDE_DEFAULT_MODEL,
+    systemFile: join(resolve(pickerDir(d.botDir)), 'system.txt'),
+    key: resolve(d.botDir),
+    ...(d.env ? { env: d.env } : {}),
+    ...(d.tmp ? { tmp: d.tmp } : {}),
+  })
 }
 
 /**
- * One pick for one message. Writes the log line and the spend. Never throws and never returns the
- * key. Returns the line written, or null (nothing sent, or the call failed: `warn` says why, once).
+ * One pick for one message. Writes the log line and the spend (or today's count). Never throws and
+ * never returns the key. Returns the line written, or null (nothing sent, or the call failed: `warn`
+ * says why, once).
  */
 export async function runPick(d: RunDeps, meta: Record<string, string | undefined>): Promise<PickLine | null> {
   const now = d.now ?? Date.now
   const s = d.settings
-  let key = ''
-  const scrub = (t: string): string => (key ? t.split(key).join('[key]') : t)
   try {
     if (s.mode !== 'log') return null
-    const price = PRICES[s.model]
-    if (!price) { d.warn(`no known price for the model ${s.model.slice(0, 60)}; the note picker is not used`); return null }
+    if (s.via === 'api' || (s.via === 'auto' && s.keyFile)) {
+      if (!PRICES[s.model]) { d.warn(`no known price for the model ${s.model.slice(0, 60)}; the note picker is not used`); return null }
+    }
+    const way = chooseWay(d)
+    if ('why' in way) { d.warn(way.why); return null }
     const thread = meta.thread ?? ''
     const id = meta.id ?? ''
     const found = findInThread(d.threadTail(thread), id)
@@ -395,17 +447,28 @@ export async function runPick(d: RunDeps, meta: Record<string, string | undefine
     ensureDir(dir)
     const t0 = now()
     const spendPath = join(dir, 'spend.json')
-    const spend = readSpend(spendPath, t0)
-    if (spend.usd >= s.monthlyUsd) {
-      if (!spend.stoppedSaid) {
-        writeOwnerOnly(spendPath, JSON.stringify({ ...spend, stoppedSaid: true }))
-        d.warn(`the note picker reached its limit of ${s.monthlyUsd} dollars this month and is stopped until next month`)
+    const dayPath = join(dir, 'day.json')
+    if (way.billed) {
+      const spend = readSpend(spendPath, t0)
+      if (spend.usd >= s.monthlyUsd) {
+        if (!spend.stoppedSaid) {
+          writeOwnerOnly(spendPath, JSON.stringify({ ...spend, stoppedSaid: true }))
+          d.warn(`the note picker reached its limit of ${s.monthlyUsd} dollars this month and is stopped until next month`)
+        }
+        return null
       }
-      return null
+    } else {
+      const day = readDay(dayPath, t0)
+      if (day.calls >= s.dailyCalls) {
+        if (!day.stoppedSaid) {
+          addToDay(dayPath, t0, {}, true)
+          d.warn(`the note picker made its ${s.dailyCalls} calls for today (NOTE_PICKER_DAILY_CALLS) and is stopped until tomorrow`)
+        }
+        return null
+      }
     }
-    const k = readKey(s.keyFile)
-    if ('why' in k) { d.warn(k.why); return null }
-    key = k.key
+    const notReady = await way.ready()
+    if (notReady) { d.warn(notReady); return null }
 
     const notes = readNotes(join(d.botDir, 'memory'))
     if (!notes.length) return null
@@ -414,45 +477,26 @@ export async function runPick(d: RunDeps, meta: Record<string, string | undefine
     try { prev = JSON.parse(readFileSync(orderPath, 'utf8')) as OrderState } catch { /* first time */ }
     const order = numberNotes(prev, notes, dayOf(t0))
     writeOwnerOnly(orderPath, JSON.stringify(order))
-    const offered = new Set(order.entries.map(e => e.n))
 
-    const headers: Record<string, string> = { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': API_VERSION }
-    if (s.workspace) headers['anthropic-workspace-id'] = s.workspace
-    const ctl = new AbortController()
-    const timer = setTimeout(() => ctl.abort(), d.limitMs ?? CALL_LIMIT_MS)
+    const res = await decide(way, {
+      instructions: INSTRUCTIONS, label: 'notes', options: optionsOf(order, notes),
+      message: userText(found.before, found.text), max: MAX_PICKS,
+    }, { key: resolve(d.botDir), ...(d.limitMs !== undefined ? { limitMs: d.limitMs } : {}) })
     // Read again at the time of writing: another message's call may have added to it meanwhile.
     const spent = (usd: number) => { const cur = readSpend(spendPath, t0); writeOwnerOnly(spendPath, JSON.stringify({ ...cur, usd: cur.usd + usd })) }
-    let res
-    const body = JSON.stringify(buildRequest(s.model, systemText(order, notes), userText(found.before, found.text)))
-    let raw: unknown
-    try {
-      res = await Promise.race([
-        d.fetch(API_URL, { method: 'POST', headers, body, signal: ctl.signal }),
-        new Promise<never>((_, no) => ctl.signal.addEventListener('abort', () => no(new Error('timed out')))),
-      ])
-      if (res.ok) raw = await res.json()
-    } catch (e) {
-      spent(costUnknown(s.model, body)) // it may have been answered, and billed, all the same
-      throw e
-    } finally { clearTimeout(timer) }
-    if (!res.ok) { d.warn(`the note picker's call was refused (HTTP ${res.status})`); return null }
-    const ans = readAnswer(raw, offered)
-    if (!ans) {
-      spent(costUnknown(s.model, body))
-      d.warn('the note picker got an answer it could not read')
-      return null
-    }
+    if (!res.ok && res.kind === 'busy') { addToDay(dayPath, t0, { busy: 1 }); return null }
+    if (way.billed) spent(res.usd)
+    else addToDay(dayPath, t0, { calls: 1, firstLoads: res.firstLoad ? 1 : 0 })
+    if (!res.ok) { d.warn(`the note picker's ${res.via} call ${res.why}`); return null }
 
     const slugOf = new Map(order.entries.map(e => [e.n, e.slug]))
-    const picked = ans.picks.map(n => slugOf.get(n)!)
-    const usd = costOf(s.model, ans.usage) ?? 0
-    spent(usd)
+    const picked = res.picks.map(n => slugOf.get(n)!)
     const repeated = picked.filter(p => d.session.has(p)).length
     picked.forEach(p => d.session.add(p))
     const line: PickLine = {
-      ts: new Date(t0).toISOString(), id, thread, picked, repeated, ms: now() - t0,
-      tokens: { input: num(ans.usage.input_tokens), output: num(ans.usage.output_tokens), cacheWrite: num(ans.usage.cache_creation_input_tokens), cacheRead: num(ans.usage.cache_read_input_tokens) },
-      usd,
+      ts: new Date(t0).toISOString(), id, thread, picked, repeated, ms: res.ms, tokens: res.tokens, usd: res.usd, via: res.via,
+      ...(res.usdEstimate !== undefined ? { usdEstimate: res.usdEstimate } : {}),
+      ...(res.firstLoad ? { firstLoad: true } : {}),
     }
     const logPath = join(dir, LOG_NAME)
     if (existsSync(logPath)) {
@@ -463,9 +507,8 @@ export async function runPick(d: RunDeps, meta: Record<string, string | undefine
     appendFileSync(logPath, JSON.stringify(line) + '\n', { mode: 0o600 })
     return line
   } catch (e) {
-    // Only what this code knows how to say: a fetch error's own text could carry request details.
-    const what = e instanceof Error && e.message === 'timed out' ? 'timed out' : e instanceof Error ? e.name : 'failed'
-    d.warn(scrub(`the note picker's call failed (${what})`))
+    // Only what this code knows how to say: an error's own text could carry request details.
+    d.warn(`the note picker failed (${e instanceof Error ? e.name : 'failed'})`)
     return null
   }
 }
