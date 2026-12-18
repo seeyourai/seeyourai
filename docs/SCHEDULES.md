@@ -57,7 +57,7 @@ When a gap lasts 30 minutes or more, the first tick after it keeps one record fo
 began and ended, which runs were due in it and were not run, and how many were caught up. Home shows it as one
 quiet line above the agents, and Activity has one line:
 
-> This computer was off from 12:32 AM to 6:39 AM (6 h). 4 runs were skipped: helperbot morning-brief (3:00 AM), helperbot hourly-check (5 times) and 2 more. 1 was run late.
+> This computer was off from 1:10 AM to 5:25 AM (4 h). 4 runs were skipped: helperbot morning-brief (3:00 AM), helperbot hourly-check (4 times) and 2 more. 1 was run late.
 
 - A schedule that fires more than once a day is one entry with a count. Paused and ended schedules, and a
   built-in one that is off, are left out, and so is any run before the schedule existed.
