@@ -32,7 +32,7 @@ import { resolveOperator } from '../lib/channels/operator.ts'
 import { gatherActivity } from './activity.ts'
 import { gatherBriefs, gatherFleet } from './fleet.ts'
 import type { RemoteServices } from './remote-services.ts'
-import { errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
+import { errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, ownerSessionRefusal, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
 import { gatherScheduleDetail, gatherScheduleRuns, gatherSchedules } from './schedules.ts'
 import { firedPayload } from '../lib/bot/schedule-check.ts'
 import { buildCalendar } from '../lib/bot/schedule-view.ts'
@@ -169,7 +169,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     if (!bot || !name) return no('missing ?bot= or ?name=', 400)
     try {
       const found = await gatherScheduleDetail({ ...running, bot, name })
-      if (found.ok && found.detail.check) found.detail.check.canApprove = hasFullAccess(ctx.access)
+      if (found.ok && found.detail.check) found.detail.check.canApprove = ownerSessionRefusal(ctx) === null
       return found.ok ? Response.json(found.detail, nostore) : no(found.error, found.status)
     } catch (err) {
       return no(errorText(err), 500)

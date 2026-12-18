@@ -3,10 +3,18 @@
 // first; its Settings has the "Lead bot" control; a bot with no picture wears its display name's letters.
 
 import { shot, until, type Scene } from '../scene-kit.ts'
+import { NOW } from '../lib/clock.ts'
 
 // Stage `lead-bot-scope`: the request file is real; the dashboard answers it only to a signed-in owner and
 // the stage has no sign-in, so the list is given here with `refusal: null` (the owner's view), same request.
 const request = { id: 'fr-20261207145200-a1b2c3', createdAt: '2026-12-07T14:52:00.000Z', askedBy: 'gardenbot', action: 'set-model', value: 'sonnet', restart: true, bots: ['helperbot', 'tripbot'], status: 'pending' }
+
+// Stage `lead-bot-check`: the schedule file is real; approving needs a signed-in owner and the stage has no sign-in, so
+// the list is given here with `refusal: null` (the owner's view), the same schedule and command as the file.
+/** The same command as the stage's file (stages/lead-bot.ts LOW_DISK_CHECK). */
+const LOW_DISK_CHECK = `test "$(df -k / | awk 'NR==2 {print $4}')" -lt 10485760 && df -h /`
+const lowDisk = { bot: 'helperbot', name: 'low-disk', purpose: 'Tell me when the disk is nearly full, and what is taking the space.', command: LOW_DISK_CHECK, timeoutSec: 60, hash: 'example', since: NOW - 5 * 3_600_000 }
+const checkWaiting = `!!document.querySelector('[data-testid="check-waiting-approve"]') && document.querySelector('[data-testid="check-waiting-command"]').textContent.includes('10485760')`
 
 const drawn = `!!document.querySelector('.app') && !/Loading|Inspecting|Looking…/.test(document.body.innerText)`
 const pinned = `${drawn} && !!document.querySelector('[data-testid="sidebar-bot"] [data-testid="lead-star"]')
@@ -61,5 +69,15 @@ export const scenes: Scene[] = [
     path: '/bot/gardenbot', size: [1280, 800], motion: 'reduce', clock: 'paused', maxChanged: 1000,
     answer: { '**/api/fleet/requests': { requests: [request], refusal: null } },
     ready: `${drawn} && !!document.querySelector('[data-testid="fleet-request-approve"]')`,
+  }),
+  shot('home-check-waiting-phone', 'Home on a phone with a schedule that is not running: under Waiting on you, Garden helper\'s low-disk schedule, what it is for, its check command in full, and Approve', 'lead-bot-check', {
+    path: '/', size: [390, 844], scale: 2, motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    answer: { '**/api/schedules/checks-waiting': { waiting: [lowDisk], refusal: null } },
+    ready: `${drawn} && ${checkWaiting}`, clip: '[data-testid="waiting-on-you"]',
+  }),
+  shot('home-check-waiting-desktop', 'Home on a wide screen with a schedule that is not running: under Waiting on you, Garden helper\'s low-disk schedule, its check command in full, and Approve', 'lead-bot-check', {
+    path: '/', size: [1280, 900], motion: 'reduce', clock: 'paused', maxChanged: 1000,
+    answer: { '**/api/schedules/checks-waiting': { waiting: [lowDisk], refusal: null } },
+    ready: `${drawn} && ${checkWaiting}`,
   }),
 ]

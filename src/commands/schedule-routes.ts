@@ -4,6 +4,10 @@
 //        action: create | update | pause | resume | delete | run
 //   GET  /api/schedules/source?bot=&name=    the file's time and prompt as written, unmasked, for the edit form
 //   GET  /api/schedules/preview?cron=|at=|repeat=   the time in words and its next three times, on this computer's clock
+//   GET  /api/schedules/checks-waiting   enabled schedules whose when: check waits for the owner's OK, command in full,
+//        and `refusal`: why THIS device may not approve (null = it may)
+//   POST /api/schedules/check-approval { bot, name, hash, decision }   the owner's own signed-in session only; refuses
+//        (409, with the new version) when the check changed since `hash` was shown
 //
 // All of it needs full access (a signed-in person on a device they approved), like the board: a
 // schedule's prompt is what the bot is told to do, and the source route returns it unmasked. Only
@@ -13,16 +17,17 @@
 // mailed one short line about each change, from the dashboard, as the board does.
 
 import { resolveBotContext } from '../lib/bot/config.ts'
-import { botEnvPath, botsDirOf, resolveBotRef, type BotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { botEnvPath, botRefs, botsDirOf, resolveBotRef, type BotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { createSchedule, readSource, ScheduleError, setPaused, trashSchedule, updateSchedule } from '../lib/bot/schedule-edit.ts'
 import { parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import { checkCommandHash, isCheckApproved, recordCheckDecision } from '../lib/bot/schedule-check-approval.ts'
+import { markWaitingTold, waitingChecksOf } from '../lib/bot/schedule-check-waiting.ts'
 import { atProblem, boundedNextRuns, boundsProblem, boundsWords, cronProblem, cronWords, endsPastProblem, normalizeAt, normalizeEnds, onceWords, parseAtDate, parseCountValue, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { boundedRepeatNextRuns, normalizeRepeat, normalizeUntil, parseRepeat, repeatProblem, repeatWords, singleStartClock, untilClockWords, untilProblem, windowEnd, windowOverlapProblem } from '../lib/bot/schedule-repeat.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { messageBot } from './mail.ts'
 import { runSchedule } from './run-schedule.ts'
-import { errorText, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { errorText, homeOf, knownBots, no, nostore, ownerSessionRefusal, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
 import { computerZone } from '../lib/jobs/local-time.ts'
 
 export interface ScheduleRouteOpts {
@@ -56,7 +61,7 @@ export function scheduleNotice(
       : atDate
         ? `${onceWords(atDate)}${untilBit}`
         : ''
-  const wait = o.checkPending ? " Its when: check waits for the owner's OK before it runs." : ''
+  const wait = o.checkPending ? " It is saved, but NOT running: its when: check waits for the owner's OK, and nothing in it runs until they approve that exact command (Home, under Waiting on you)." : ''
   switch (change) {
     case 'created': return `The human added a schedule "${name}"${when ? `: ${when}` : ''}. The file is schedules/${name}.md.${wait}`
     case 'changed': return `The human changed your schedule "${name}" (${o.what ?? 'it'})${when ? `; it now runs: ${when}` : ''}. The file is schedules/${name}.md.${wait}`
@@ -92,13 +97,22 @@ function windowProblem(trigger: { cron?: string | null; at?: string | null; repe
 
 export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: ScheduleRouteOpts): Promise<Response | null> {
   const path = url.pathname
-  if (path !== '/api/schedules/change' && path !== '/api/schedules/source' && path !== '/api/schedules/preview' && path !== '/api/schedules/check-approval') return null
+  if (path !== '/api/schedules/change' && path !== '/api/schedules/source' && path !== '/api/schedules/preview' && path !== '/api/schedules/check-approval' && path !== '/api/schedules/checks-waiting') return null
   const denied = requireFull(ctx.access)
   if (denied) return denied
   const now = (o.now ?? (() => new Date()))()
   const bots = knownBots(o)
 
   try {
+    if (path === '/api/schedules/checks-waiting') {
+      if (req.method !== 'GET') return no('GET only', 405)
+      const home = homeOf(o)
+      const waiting = (await botRefs(bots)).flatMap(ref => waitingChecksOf(home, ref.name, ref.dir).map(w => ({
+        bot: w.agent, name: w.schedule, purpose: w.purpose, command: w.command, timeoutSec: w.timeoutSec, hash: w.hash, since: w.since,
+      })))
+      return Response.json({ waiting, refusal: ownerSessionRefusal(ctx) }, nostore)
+    }
+
     if (path === '/api/schedules/preview') {
       if (req.method !== 'GET') return no('GET only', 405)
       const atParam = url.searchParams.get('at')
@@ -206,6 +220,10 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
 
     if (path === '/api/schedules/check-approval') {
       if (req.method !== 'POST') return no('POST only', 405)
+      // The owner's own hand only: a signed-in Owner session where sign-in is required. Never this computer alone
+      // (every agent, job and clone is a local process), a member, or another computer. The CLI refuses agent sessions.
+      const notOwner = requireOwnerSession(ctx)
+      if (notOwner) return notOwner
       const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
       const bot = str(body?.bot) ?? ''
       const name = str(body?.name) ?? ''
@@ -222,7 +240,8 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       const timeoutSec = whenTimeoutSec(text)
       const currentHash = checkCommandHash(cmd, timeoutSec)
       if (hash !== currentHash) {
-        return no('The check command changed since you loaded this page. Reload to review the new command.', 409)
+        // Nothing is approved: what the owner saw is not what would run. The new version is sent back to be shown.
+        return no('The check command changed since you loaded this page. Nothing was approved: review the new command.', 409, { reason: 'changed', current: { command: cmd, timeoutSec, hash: currentHash } })
       }
       recordCheckDecision(homeOf(o), { agent: ref.name, schedule: name, command: cmd, timeoutSec, decision, decidedAt: now.getTime() })
       return Response.json({ ok: true, bot: ref.name, name, hash: currentHash, status: decision }, nostore)
@@ -398,15 +417,19 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
         change = 'ran'
     }
 
-    let checkPending = false
+    let pendingHash: string | null = null
     if (change === 'created' || change === 'changed') {
       const { text: saved } = await readSource(ref.dir, name)
       const cmd = parseWhen(saved)
-      if (cmd && !isCheckApproved(homeOf(o), ref.name, name, cmd, whenTimeoutSec(saved))) checkPending = true
+      if (cmd && !isCheckApproved(homeOf(o), ref.name, name, cmd, whenTimeoutSec(saved))) pendingHash = checkCommandHash(cmd, whenTimeoutSec(saved))
     }
-    const text = scheduleNotice(change, name, { cron: nowCron, at: nowAt, repeat: nowRepeat, until: nowUntil, starts: nowStarts, ends: nowEnds, count: nowCount, what, checkPending })
+    const text = scheduleNotice(change, name, { cron: nowCron, at: nowAt, repeat: nowRepeat, until: nowUntil, starts: nowStarts, ends: nowEnds, count: nowCount, what, checkPending: pendingHash !== null })
     const tell = o.tell ?? (async (b: string, t: string) => { await messageBot(homeOf(o), botsDirOf(homeOf(o)), b, t, { from: 'dashboard', subject: 'Schedule update' }) })
     const mailed = await tell(ref.name, text).then(() => true, () => false) // the change is made either way
+    // The agent was just told this version waits: the tick does not tell it again.
+    if (mailed && pendingHash) {
+      try { markWaitingTold(homeOf(o), ref.name, name, pendingHash, now.getTime()) } catch { /* the tick tells it instead */ }
+    }
     return Response.json({ ok: true, bot: ref.name, name, change, mailed, ...(change === 'removed' ? { kept: `schedules/.trash/` } : {}) }, nostore)
   } catch (err) {
     return no(errorText(err), err instanceof ScheduleError ? err.status : 500)
