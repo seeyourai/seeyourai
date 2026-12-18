@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import { FingerprintIcon, KeyRoundIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { SetPinForm } from './SetPinForm.tsx'
-import { appAuthBridge, confirmedNote, enrollFingerprint, finishOwnerSignIn, fingerprintReady, fingerprintTurnBackOn, proveWithFingerprint, SHEET_FINGERPRINT_NOTES, offeredMethods, pageIsLocal, passkeyNeedsSecureAddress, passkeyOffer, secureAddresses, setPinThenSignIn, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
+import { appAuthBridge, confirmedNote, enrollFingerprint, finishOwnerSignIn, fingerprintReady, fingerprintTurnBackOn, proveWithFingerprint, SHEET_FINGERPRINT_NOTES, offeredMethods, pageIsLocal, pinOnlyAtComputer, passkeyNeedsSecureAddress, passkeyOffer, secureAddresses, setPinThenSignIn, sheetNote, signInWith, watchOwnerSignIn, type OwnerRefusal, type SignInMethod } from '../owner-signin.ts'
 import { browserHasPasskeys, signInWithPasskey } from '../passkey-signin.ts'
 import { addPasskeyHere, defaultPasskeyName } from '../passkey-add.ts'
 import { Button } from '@/components/ui/button'
@@ -32,13 +32,15 @@ export interface OwnerSignInViewProps {
   where?: { protocol: string; hostname: string; port: string }
   /** In the app, with a fingerprint key for this session: "Use fingerprint" leads, the PIN stays below. */
   fingerprint?: boolean
+  /** Closes the sheet (the Close button when there is nothing to type here). */
+  onClose?: () => void
   onFingerprint?: () => void
 }
 
 const LABEL: Record<SignInMethod, string> = { passkey: 'Passkey', pin: 'PIN', password: 'Password' }
 
 /** The sheet's content. */
-export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, busy = false, error, onPick, onSubmit, onSetPin, where, fingerprint = false, onFingerprint }: OwnerSignInViewProps) {
+export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, busy = false, error, onPick, onSubmit, onSetPin, where, fingerprint = false, onFingerprint, onClose }: OwnerSignInViewProps) {
   const offered = offeredMethods(refusal, { passkeys })
   const chosen = method && offered.includes(method) ? method : offered[0] ?? null
   const [secret, setSecret] = useState('')
@@ -81,6 +83,7 @@ export function OwnerSignInView({ refusal, passkeys, thisMac = false, method, bu
         </form>
       )}
       {offered.length === 0 && refusal.canSetPin && <SetPinForm mode="set" busy={busy} submitLabel="Set PIN and continue" onSubmit={pin => onSetPin?.(pin)} />}
+      {pinOnlyAtComputer(refusal, offered) && <Button type="button" size="lg" variant="outline" onClick={() => onClose?.()} data-testid="owner-signin-close">Close</Button>}
       {error && <p role="alert" className="m-0 text-sm text-err" data-testid="owner-signin-error">{error}</p>}
     </div>
   )
@@ -204,9 +207,9 @@ export function OwnerSignInSheet() {
       <SheetContent side="bottom" className="max-h-[90dvh] overflow-y-auto rounded-t-xl" data-testid="owner-signin-sheet">
         <SheetHeader>
           <SheetTitle>{refusal?.reason === 'confirm-it-is-you' ? `Confirm it's you to ${refusal.action}` : `Sign in to ${refusal?.action ?? 'do this'}`}</SheetTitle>
-          <SheetDescription>{refusal?.reason === 'confirm-it-is-you' ? 'You are signed in, but this is too important to rest on a browser left open. Sign in again now, and it carries on.' : 'Only the owner can do this. Sign in, and it carries on.'}</SheetDescription>
+          <SheetDescription>{refusal?.reason === 'confirm-it-is-you' ? (pinOnlyAtComputer(refusal, offeredMethods(refusal, { passkeys: browserHasPasskeys() })) ? 'You are signed in, but this is too important to rest on a browser left open.' : 'You are signed in, but this is too important to rest on a browser left open. Sign in again now, and it carries on.') : 'Only the owner can do this. Sign in, and it carries on.'}</SheetDescription>
         </SheetHeader>
-        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} thisMac={pageIsLocal(window.location.hostname)} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} onSetPin={setPin} where={window.location} fingerprint={fingerprint} onFingerprint={useFingerprint} />}
+        {refusal && <OwnerSignInView refusal={refusal} passkeys={browserHasPasskeys()} thisMac={pageIsLocal(window.location.hostname)} method={method} busy={busy} error={error} onPick={setMethod} onSubmit={submit} onSetPin={setPin} where={window.location} fingerprint={fingerprint} onFingerprint={useFingerprint} onClose={() => finishOwnerSignIn(false)} />}
       </SheetContent>
     </Sheet>
     </>

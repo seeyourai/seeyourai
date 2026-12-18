@@ -41,6 +41,17 @@ export const scenes: Scene[] = [
     then: `!!document.querySelector('[data-testid=owner-signin]')`,
     final: `document.body.innerText.includes('Confirm it')`,
   }),
+  // PIN sign-in from other devices is off (the default): the PIN works only at the computer, and the sheet says so with a Close button.
+  shot('owner-signin-pin-local-only-phone', 'A phone, confirming it is you while the PIN works only at the computer: the sheet says so, says where to change that, and has a Close button, no empty box', 'home-channels', {
+    motion: 'reduce', size: [390, 844], storage: { 'sya:access-banner-dismissed': '0' }, path: '/', ready: drawn,
+    answer: { '**/api/access': { ...ACCESS, owner: true, signIn: 'on' } },
+    act: async page => {
+      await page.route('**/api/access/profile', r => r.fulfill({ status: 403, json: { error: 'confirm it is you', reason: 'confirm-it-is-you', scope: 'chat', signIn: { methods: [], setUp: { pin: true, password: false, passkeys: 0 }, text: 'No password or passkey is set on this computer; sign in at this computer itself.' } } }))
+      await page.click('[data-testid=lock-it-down]')
+      await page.click('[data-testid=confirm-lock]')
+    },
+    then: `!!document.querySelector('[data-testid=owner-signin-close]')`,
+  }),
   // Passkey is the only way in and this page is on plain http: the sheet says so, with where to open it instead.
   shot('owner-signin-passkey-http-phone', 'A phone on plain http, where only a passkey is set up: the sheet says a passkey cannot be used here and links to the https address and to this computer, no dead button', 'home-channels', {
     motion: 'reduce', size: [390, 844], storage: { 'sya:access-banner-dismissed': '0' }, path: '/', ready: drawn,
