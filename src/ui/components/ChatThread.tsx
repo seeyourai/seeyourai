@@ -53,7 +53,9 @@ import { LinkedText } from './LinkedText.tsx'
 import { CodeBlock } from './CodeBlock.tsx'
 import { RichText } from './RichText.tsx'
 import { Markdown } from './Markdown.tsx'
-import { BotStatusRow, Ticks } from './ChatTicks.tsx'
+import { Ticks, WorkingRow, useWorkRow } from './ChatTicks.tsx'
+import { TurnBlock } from './ChatTurn.tsx'
+import { madeOf, madeRows, noteStopped, readStopped, turnView, turnsOf, type Turn, type TurnView } from '../chat-turns.ts'
 import { addTransferred, removeStaged, sendPlan, stagedViewerItems, type Staged } from '../chat-staging.ts'
 import { dragDepth, dragHasFiles, filesFromTransfer } from '../chat-transfer.ts'
 import { goneNote, groupParts, mediaOf, mediaParts, mediaSequence } from '../chat-media.ts'
@@ -87,7 +89,7 @@ import { ANSWER_HINT, answerWords, cardState, openCard, parseDecision, tappedCho
 import { DecisionCard } from './DecisionCard.tsx'
 import { isRefreshMessage } from '../canvas/fresh.ts'
 import {
-  NO_WORK_SEEN, awaiting, awaitingKey, discard, isOfflineError, markFailed, markRetry, markSent, markWaiting,
+  GRACE_MS, NO_WORK_SEEN, awaiting, awaitingKey, discard, isOfflineError, markFailed, markRetry, markSent, markWaiting,
   pendingLine, resolvePending, seeWork, showsWorking, startSend, stateWord, timersWanted,
   failureText, waitingItems, retryDelay, shouldRetryWaiting, type Pending,
 } from '../chat-status.ts'
@@ -189,6 +191,13 @@ export interface ChatThreadProps {
    * parent agent's chat) a clone update stays the dashed side row.
    */
   clone?: { original: string; originalLabel: string }
+  /**
+   * One block per turn (chat-turns.ts): each answer carries its state ("Working for 3 min", "Done in 6 min",
+   * "Stopped after 4 min") and what it made. `working`: a clone's own liveness (its agent's busy word is not
+   * the clone's); absent = the bot list's. Without this prop, or for an agent that cannot say when it works
+   * (another tool, an older computer, a member's view), the chat is drawn as before.
+   */
+  turns?: { working?: boolean }
   /** The Stop button while the agent works: what it does, and (for a clone, which is not the agent) whether it is working. Default: stop the agent (Esc in its pane); none on a clone. */
   interrupt?: { run: () => Promise<{ ok: boolean; state: string; detail?: string }>; working?: boolean }
   /** Called with the new line's id (and the text sent) after a successful send/attach. */
@@ -1271,7 +1280,7 @@ export function ChatThread({ caps, fixedStatus, ...props }: ChatThreadProps) {
 
 function ChatThreadBody({
   bot, thread, lines, live, composer = false, attach = false, noFiles, readOnly = false,
-  formatText, youLabel = 'you', botLabel: givenLabel, clone, interrupt, onSent, sender, composerMic, composerNote, tail, tailShown = false, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
+  formatText, youLabel = 'you', botLabel: givenLabel, clone, turns: turnsProp, interrupt, onSent, sender, composerMic, composerNote, tail, tailShown = false, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
   reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
 }: Omit<ChatThreadProps, 'caps' | 'fixedStatus'>) {
   const caps = useChatCaps()
@@ -1540,6 +1549,35 @@ function ChatThreadBody({
     return () => { if (tick) clearInterval(tick); if (ask) clearInterval(ask) }
   }, [waitKey, want.tick, want.ask])
   const working = showsWorking({ awaiting: wait, working: botWork.working, sawWorking: sawNow, now: Date.now() })
+  // One block per turn (chat-turns.ts), for an agent whose host says when it works; else the chat as before.
+  const turnsOn = !!turnsProp && botWork.turns && (!clone || turnsProp.working !== undefined)
+  // The live word: a clone's own liveness, or the bot list's; plus the grace after a send, as the working row has.
+  const graceNow = !!wait && Date.now() - wait.at < GRACE_MS
+  // What the row at the end says today; the working block shows it as its latest action instead.
+  const statusRow = useWorkRow(bot, botLabel, clone && turnsOn ? graceNow : working, clone && turnsOn ? turnsProp?.working === true : undefined, !readOnly)
+  const liveBusy = !readOnly && statusRow?.kind !== 'offline' && (clone ? turnsProp?.working === true || graceNow : botWork.working === true || working)
+  const [stoppedTurns, setStoppedTurns] = useState<Record<string, number>>(() => readStopped(deviceKV, bot, thread))
+  useEffect(() => { setStoppedTurns(readStopped(deviceKV, bot, thread)) }, [bot, thread])
+  const turnInfo = turnsProp ? turnsOf(timelineLines) : null
+  const latestTurn = turnInfo && !turnInfo.trailing ? turnInfo.turns[turnInfo.turns.length - 1] ?? null : null
+  const turnViews = new Map<string, { turn: Turn; view: TurnView }>()
+  if (turnInfo && turnsOn) {
+    const byId = new Map(timelineLines.map(l => [l.id, l]))
+    const now = Date.now()
+    for (const t of turnInfo.turns) {
+      const latest = t === latestTurn
+      const made = madeOf(bot, t.answers.map(id => byId.get(id)).filter((l): l is ChatLine => !!l).map(lineText))
+      const v = turnView(t, { working: latest && liveBusy, latest, ...(stoppedTurns[t.key] !== undefined ? { stoppedAt: stoppedTurns[t.key] } : {}), now }, made)
+      if (v?.showHeader) turnViews.set(t.key, { turn: t, view: v })
+    }
+  }
+  const latestView = latestTurn ? turnViews.get(latestTurn.key)?.view ?? null : null
+  // The block's clock: every second while it works, every half minute while it says "Last active".
+  useEffect(() => {
+    if (latestView?.state !== 'working' && latestView?.state !== 'last-active') return
+    const t = setInterval(() => setTick(n => n + 1), latestView.state === 'working' ? 1000 : 30_000)
+    return () => clearInterval(t)
+  }, [latestView?.state])
   // Stop: Esc in the pane, now, not a "stop" message it reads after its turn. The agent's own chat, or a clone's when its page gives one.
   // An agent on another computer (`bot@host`) is not interrupted through this one: no button.
   const stopRun = interrupt?.run ?? (clone || bot.includes('@') ? undefined : () => api.interruptBot(bot))
@@ -1551,6 +1589,8 @@ function ChatThreadBody({
     if (!stopRun || stopping.current) return
     stopping.current = true
     stopRun().then(
+      r => { if (r.ok && latestTurn) setStoppedTurns(noteStopped(deviceKV, bot, thread, latestTurn.key, Date.now())); return r },
+    ).then(
       r => setStopNote(r.ok ? { text: 'Interrupted' } : { text: r.state === 'not working' ? 'Not working' : r.state === 'not supported' ? 'Stop works for Claude Code only' : (r.detail ?? r.state), error: r.state !== 'not working' }),
       e => setStopNote({ text: e instanceof Error ? e.message : String(e), error: true }),
     ).finally(() => { stopping.current = false; botWork.ask() })
@@ -1638,7 +1678,7 @@ function ChatThreadBody({
       return
     }
     if (pinned.current && !readerHoldsSelection(el)) el.scrollTop = el.scrollHeight
-  }, [rows.length, outcomeStore.get(bot).length, firstId, working, pending.map(p => p.state).join(), tailShown])
+  }, [rows.length, outcomeStore.get(bot).length, firstId, working, latestView?.state, pending.map(p => p.state).join(), tailShown])
   // Opened with lines not seen yet: show them from the "New messages" line down, not the newest.
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -1722,6 +1762,67 @@ function ChatThreadBody({
     return () => ro.disconnect()
   }, [fit])
 
+  const dayRows = withDayLines(placeNotes(rows, bot, r => (r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts)), r => (isNote(r) ? r.note.ts : r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts), new Date())
+  // The turns whose block is drawn (the working one's replaces the row at the end).
+  const placedTurns = new Set<string>()
+  /**
+   * Each turn with a block (turnViews): its answers, and anything drawn between them, inside it; a turn
+   * with no answer yet gets an empty block after your message. Everything else is drawn as it was.
+   * A turn's answers are in the same wrapper with or without a header, so a header that comes or goes (the bot
+   * list arrived, a quick reply ended) does not draw them anew: a playing video would start over.
+   */
+  const foldTurns = (items: typeof dayRows, nodes: ReactNode[]): ReactNode[] => {
+    if (!turnInfo) return nodes
+    const ids = items.map(d => (d.kind === 'row' && !isNote(d.row) && d.row.kind === 'bubble' ? d.row.line?.id : undefined))
+    const span = new Map<string, { first: number; last: number; lastAsk: number }>()
+    ids.forEach((id, i) => {
+      const t = id ? turnInfo.of.get(id) : undefined
+      if (!t) return
+      const sp = span.get(t.key) ?? { first: -1, last: -1, lastAsk: -1 }
+      if (t.asks.includes(id!)) sp.lastAsk = i
+      else { if (sp.first < 0) sp.first = i; sp.last = i }
+      span.set(t.key, sp)
+    })
+    const starts = new Map<number, string>()
+    const after = new Map<number, string>()
+    for (const [k, sp] of span) {
+      if (sp.first >= 0) {
+        // Never round another turn's message (a filter can hide lines): then it is drawn as before.
+        if (ids.slice(sp.first, sp.last + 1).every(id => !id || (turnInfo.of.get(id)?.key ?? k) === k)) starts.set(sp.first, k)
+      } else if (sp.lastAsk >= 0 && turnViews.has(k)) after.set(sp.lastAsk, k)
+    }
+    const block = (k: string, children: ReactNode[] | null) => {
+      const tv = turnViews.get(k)
+      if (!tv) return <TurnBlock key={`turn-${k}`} view={null}>{children}</TurnBlock>
+      const lastLine = timelineLines.find(l => l.id === tv.turn.answers[tv.turn.answers.length - 1])
+      const lastText = lastLine ? lineText(lastLine) : undefined
+      placedTurns.add(k)
+      return (
+        <TurnBlock key={`turn-${k}`} view={tv.view} turn={tv.turn} label={botLabel} action={statusRow?.kind === 'permission' ? statusRow.text : undefined} onOpen={setViewing}
+          rows={madeRows(tv.view.made, bot, lastText)}>
+          {children}
+        </TurnBlock>
+      )
+    }
+    const out: ReactNode[] = []
+    for (let i = 0; i < nodes.length; i++) {
+      const k = starts.get(i)
+      if (k) {
+        const last = span.get(k)!.last
+        // The harness's own "it failed" line is the block's reason: not said twice.
+        const tv = turnViews.get(k)
+        const said = tv?.view.state === 'stopped' ? tv.turn.failure?.id : undefined
+        out.push(block(k, nodes.slice(i, last + 1).filter((_, n) => !said || ids[i + n] !== said)))
+        i = last
+        continue
+      }
+      out.push(nodes[i])
+      const a = after.get(i)
+      if (a) out.push(block(a, null))
+    }
+    return out
+  }
+
   return (
     <div ref={rootRef} className={`chat-thread min-w-0 max-w-full${fit ? ' fit' : ''}${dropping ? ' drop-hot' : ''}${className ? ` ${className}` : ''}`}>
       {dropping && <div className="chat-drop" aria-hidden="true">Drop to attach</div>}
@@ -1737,7 +1838,7 @@ function ChatThreadBody({
           <div className="chat-start self-center text-xs text-muted-foreground" data-testid="chat-start">Start of the conversation</div>
         )}
         {rows.length === 0 && <div className="chat-empty small muted">{emptyText}</div>}
-        {withDayLines(placeNotes(rows, bot, r => (r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts)), r => (isNote(r) ? r.note.ts : r.kind === 'bubble' ? r.ts : r.kind === 'event' ? r.item.ts : r.items[0]?.ts), new Date()).map(d => {
+        {foldTurns(dayRows, dayRows.map(d => {
           if (d.kind === 'day') {
             return <div key={d.key} className="chat-day self-center rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground" role="separator">{d.label}</div>
           }
@@ -1800,8 +1901,8 @@ function ChatThreadBody({
               {row}
             </Fragment>
           )
-        })}
-        {!readOnly && <BotStatusRow bot={bot} label={botLabel} grace={working} />}
+        }))}
+        {!readOnly && statusRow && !placedTurns.has(latestView?.state === 'working' ? latestTurn?.key ?? '' : '') && <WorkingRow bot={bot} label={botLabel} text={statusRow.text} kind={statusRow.kind} />}
         {tail}
       </div>
       {away && (

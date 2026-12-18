@@ -707,6 +707,10 @@ h1.page { margin: 0 0 14px; font-size: 24px; letter-spacing: -0.02em; overflow-w
 .chat-row.in .chat-col { align-items: flex-end; }
 .chat-row.out .chat-col { align-items: flex-start; }
 .chat-col .chat-bubble { max-width: 100%; min-width: 0; }
+/* In a turn's block (components/ChatTurn.tsx) the block is the frame: its answers have no bubble, picture or inset of their own. */
+.chat-turn .chat-row.out > :not(.chat-col) { display: none !important; }
+.chat-turn .chat-row.out .chat-col { max-width: 100%; width: 100%; align-items: stretch; }
+.chat-turn .chat-row.out .chat-bubble { border: 0; background: none; padding: 0 4px; flex: 1; }
 .chat-bubble-wrap { display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; }
 .chat-row.in .chat-bubble-wrap { flex-direction: row-reverse; }
 /* Text in a bubble is always selectable (a long-press is the browser's: select,

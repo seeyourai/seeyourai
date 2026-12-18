@@ -14,7 +14,7 @@ import { useState } from 'react'
 import { ClockIcon } from 'lucide-react'
 import { api, type BotPermissions } from '../api.ts'
 import { tickWords, type ChatReceipt } from '../../lib/channels/chat-receipts.ts'
-import { workRow } from '../chat-ticks.ts'
+import { workRow, type WorkRow as WorkRowWords } from '../chat-ticks.ts'
 import { useBotWorking } from '../useBotWorking.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { useChatCaps } from '../chat-caps.ts'
@@ -68,11 +68,24 @@ export function WorkingRow({ bot, label, text, kind = 'working' }: { bot: string
  * about to start.
  */
 export function BotStatusRow({ bot, label, grace }: { bot: string; label: string; grace: boolean }) {
-  const { working, up } = useBotWorking(bot)
+  const row = useWorkRow(bot, label, grace)
+  return row ? <WorkingRow bot={bot} label={label} text={row.text} kind={row.kind} /> : null
+}
+
+/**
+ * What the row at the end of the thread says (chat-ticks.ts workRow), or null. The turn block reads
+ * it too, as the latest action under "Working for …". `working` overrides the bot list's word (a
+ * clone's own liveness); undefined = the list's. `on` false (a read-only thread): nothing is asked.
+ */
+export function useWorkRow(bot: string, label: string, grace: boolean, working?: boolean, on = true): WorkRowWords | null {
+  const live = useBotWorking(bot)
+  const busy = working ?? live.working
+  const up = live.up
   const caps = useChatCaps()
   // Only a bot that is running can be waiting on a prompt, and only a bot at work asks for one: read every 5 s then, every 20 s
   // when it is idle (a phone left on the chat woke every 5 s for nothing). A shared poll, a stat on the daemon.
-  const perm = useSharedPoll<BotPermissions | null>(`chat-permissions:${caps.botStatus ? '' : 'off:'}${bot}`, () => (up === false || !caps.botStatus ? Promise.resolve(null) : api.permissions(bot).catch(() => null)), working || grace ? 5000 : 20_000)
-  const row = workRow({ name: label, up, working, grace, permission: (perm.data?.pending.length ?? 0) > 0 })
-  return row ? <WorkingRow bot={bot} label={label} text={row.text} kind={row.kind} /> : null
+  const ask = on && caps.botStatus
+  const perm = useSharedPoll<BotPermissions | null>(`chat-permissions:${ask ? '' : 'off:'}${bot}`, () => (up === false || !ask ? Promise.resolve(null) : api.permissions(bot).catch(() => null)), busy || grace ? 5000 : 20_000)
+  if (!on) return null
+  return workRow({ name: label, up, working: busy, grace, permission: (perm.data?.pending.length ?? 0) > 0 })
 }
