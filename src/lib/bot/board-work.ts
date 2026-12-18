@@ -10,6 +10,7 @@
 
 import { BOT_NAME_RE } from './bot-name.ts'
 import { isDone, isWaitingOnYou, priorityOf, type Board, type BoardTask } from './board-model.ts'
+import { isCommitment } from './commitment-model.ts'
 import { HOST_CALL } from '../access/host-credential.ts'
 import { type Fetch, findPeer, HOST_LABEL_RE, peerBase, type RemotePeer } from '../channels/remote-bots.ts'
 
@@ -29,6 +30,8 @@ export interface WorkNow {
   priority?: string
   /** true: the card is assigned to the person (it needs their input); left out otherwise. */
   waiting?: true
+  /** true: a commitment (something the owner said they would do, or an agent promised), not plain work; left out otherwise. */
+  commitment?: true
 }
 export interface WorkQueued extends WorkNow { position: number }
 /** A finished card, with when it last changed (as the task file writes it). */
@@ -49,9 +52,9 @@ export interface PeerWork { bots: PeerBotWork[]; hosts: PeerHostStatus[] }
 const lane = (status: string) => status.trim().toLowerCase()
 
 /** What a Now or Queue card carries beyond its id and title: its priority and whether it waits on the person, only when they are so. */
-function extras(t: BoardTask): Pick<WorkNow, 'priority' | 'waiting'> {
+function extras(t: BoardTask): Pick<WorkNow, 'priority' | 'waiting' | 'commitment'> {
   const p = priorityOf(t.priority)
-  return { ...(p !== 'none' ? { priority: p } : {}), ...(isWaitingOnYou(t) ? { waiting: true as const } : {}) }
+  return { ...(p !== 'none' ? { priority: p } : {}), ...(isWaitingOnYou(t) ? { waiting: true as const } : {}), ...(isCommitment(t) ? { commitment: true as const } : {}) }
 }
 
 /** One bot's board as Now and Queue (and its newest finished cards). The board's tasks are already in queue order (byPosition). */
@@ -86,11 +89,11 @@ function items(v: unknown, max = MAX_TITLES): WorkNow[] {
   if (!Array.isArray(v)) return []
   const out: WorkNow[] = []
   for (const x of v.slice(0, max * 2)) {
-    const r = x as { title?: unknown; id?: unknown; priority?: unknown; waiting?: unknown } | null
+    const r = x as { title?: unknown; id?: unknown; priority?: unknown; waiting?: unknown; commitment?: unknown } | null
     const title = clean(r?.title, MAX_TITLE)
     if (!title) continue
     const priority = typeof r!.priority === 'string' && PRIORITY_WORDS.includes(r!.priority) ? r!.priority : undefined
-    out.push({ id: clean(r!.id, MAX_ID) ?? '', title, ...(priority ? { priority } : {}), ...(r!.waiting === true ? { waiting: true as const } : {}) })
+    out.push({ id: clean(r!.id, MAX_ID) ?? '', title, ...(priority ? { priority } : {}), ...(r!.waiting === true ? { waiting: true as const } : {}), ...(r!.commitment === true ? { commitment: true as const } : {}) })
     if (out.length === max) break
   }
   return out

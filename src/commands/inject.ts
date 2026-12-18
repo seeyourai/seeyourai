@@ -97,6 +97,9 @@ export function pastedSince(p: Pending, c: Clock = clockNow()): number {
   return past(at, c.wall)
 }
 
+/** The text this computer last put in the box and did not see leave it, or null: the only draft a typist may take for its own. */
+export const pendingText = (dir: string): string | null => readPending(dir).text ?? null
+
 /** Is there a paste that could still land in the box, which looks empty? */
 export const pasteMayStillCome = (dir: string): boolean => mayStillCome(readPending(dir))
 
@@ -172,14 +175,25 @@ interface InputGuard {
 
 /** `stateDir` is the bot's providerStateDir; `configDir` its CLAUDE_CONFIG_DIR. */
 export async function injectText(target: Target, text: string, stateDir: string, configDir = join(stateDir, 'claude'), guard?: InputGuard): Promise<InjectResult> {
+  const { typed: _, ...r } = await injectTyped(target, text, stateDir, configDir, guard)
+  return r
+}
+
+/**
+ * injectText, saying also whether any of `text` went into the agent's input in THIS call (`typed`): pasted, or its Enter
+ * pressed, or either tried and not known to have failed. False: nothing of it was typed now (text an earlier call left
+ * in the box is not this call's).
+ */
+export async function injectTyped(target: Target, text: string, stateDir: string, configDir = join(stateDir, 'claude'), guard?: InputGuard): Promise<InjectResult & { typed: boolean }> {
+  const t = { typed: false }
   try {
-    return (await withInputLock(stateDir, () => injectLocked(target, text, stateDir, configDir, guard))) ?? no('another message is being typed')
+    return { ...((await withInputLock(stateDir, () => injectLocked(target, text, stateDir, configDir, guard, t))) ?? no('another message is being typed')), typed: t.typed }
   } catch (e) {
-    return no(failed(e))
+    return { ...no(failed(e)), typed: t.typed }
   }
 }
 
-async function injectLocked(target: Target, text: string, dir: string, configDir: string, guard?: InputGuard): Promise<InjectResult> {
+async function injectLocked(target: Target, text: string, dir: string, configDir: string, guard: InputGuard | undefined, t: { typed: boolean }): Promise<InjectResult> {
   const mode = await paneInMode(target)
   if (mode === null) return no('the tmux session is not running')
   if (mode !== '0') return no('the pane is in copy mode (someone is scrolling it)')
@@ -214,6 +228,7 @@ async function injectLocked(target: Target, text: string, dir: string, configDir
       if (!boxHolds(box, body)) return no('the input box holds something else as well; not submitted')
       note({ ...pending, text: body, seen: true, entered: true })
       if (oneAtATime(dir)) openTurn(dir, { key: hash(body), web: webMessage(body) })
+      if (body === text) t.typed = true
       if (!(await sendEnter(target))) return no('tmux refused the Enter')
       if (await settles(async () => (await look()).box.state === 'ready')) return { ok: true }
     }
@@ -280,7 +295,9 @@ async function injectLocked(target: Target, text: string, dir: string, configDir
   if ((await look()).box.state !== 'ready') return no('something else was typed, or a dialog opened, right before the paste')
   const c = clockNow()
   note({ text, at: c.wall, mono: c.mono })
+  t.typed = true // from here on, some of it may be in the box
   if (!(await pasteBlock(target, text))) {
+    t.typed = false // tmux took none of it
     note(null)
     return no('tmux refused the paste')
   }

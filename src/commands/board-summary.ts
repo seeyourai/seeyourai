@@ -9,6 +9,7 @@ import { botEnvPath, botRefs, botsDirOf } from '../lib/bot/bot-roster.ts'
 import { loadSpaces } from '../lib/bot/board-all.ts'
 import { mayUse } from '../lib/bot/board-access.ts'
 import { isDone, waitingOnHuman, type Board } from '../lib/bot/board.ts'
+import { isCommitment } from '../lib/bot/commitment-model.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { displayNameOf, labelOf } from '../lib/bot/display-name.ts'
 import type { PeerBotWork, PeerHostStatus } from '../lib/bot/board-work.ts'
@@ -73,7 +74,8 @@ export async function gatherSummary(d: SummaryDeps): Promise<Summary> {
     const stamp = (t: { updated: string; created: string }) => stampMs(t.updated || t.created)
     bots.push({
       bot: await labelFor(d.home, bot),
-      inProgress: board.tasks.filter(t => t.status.trim().toLowerCase() === 'in progress').map(t => ({ id: t.id, title: t.title })),
+      // A commitment is not plain work: it has its own line on Home ("You said you'd…").
+      inProgress: board.tasks.filter(t => t.status.trim().toLowerCase() === 'in progress' && !isCommitment(t)).map(t => ({ id: t.id, title: t.title })),
       done: board.tasks.filter(t => isDone(t.status, board.statuses) && stamp(t) >= since).sort((a, b) => stamp(b) - stamp(a)).map(t => ({ id: t.id, title: t.title })),
       waiting: waitingBy.get(bot) ?? [],
     })
@@ -87,7 +89,7 @@ export async function gatherSummary(d: SummaryDeps): Promise<Summary> {
       // A peer's lists carry a `waiting` flag (assigned to the person) on Now and Queue cards only.
       bots.push({
         bot: `${r.bot}@${r.host}`,
-        inProgress: r.now.map(c => ({ id: c.id, title: c.title })),
+        inProgress: r.now.filter(c => !c.commitment).map(c => ({ id: c.id, title: c.title })),
         done: (r.done ?? []).filter(c => stampMs(c.updated) >= since).map(c => ({ id: c.id, title: c.title })),
         waiting: [...r.now, ...r.queue].filter(c => c.waiting).map(c => ({ id: c.id, title: c.title })),
       })

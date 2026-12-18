@@ -1,6 +1,6 @@
 // What the Board tab works out before it draws, with no React in it so the tests compile it.
 
-import { assigneeKind, isDone, type Board, type BoardAction, type BoardTask } from '../lib/bot/board-model.ts'
+import { assigneeKind, isDone, isWaitingOnYou, type Board, type BoardAction, type BoardTask } from '../lib/bot/board-model.ts'
 import { reorderable, sortLane, type SortMode } from './board-sort.ts'
 
 /** The cards of one lane, in the daemon's order (by position). */
@@ -21,11 +21,21 @@ export function dropIndex(lane: Pick<BoardTask, 'id'>[], moving: string, over: s
   return at < 0 ? ids.length : after ? at + 1 : at
 }
 
-/** `@helperbot` as a chip says it. A card assigned to the person says what that means: it needs their input. */
-export function chipLabel(assignee: string, bot: string, nameOf: (id: string) => string = id => id): string {
+/**
+ * `@helperbot` as a chip says it. A card assigned to the person says what that means: it needs their input; unless it
+ * does not wait on them (`waiting` false: a commitment they said they would do, board-model.ts isWaitingOnYou), when it
+ * is a quiet "you".
+ */
+export function chipLabel(assignee: string, bot: string, nameOf: (id: string) => string = id => id, waiting = true): string {
   const kind = assigneeKind(assignee, bot)
   // A bot is shown by its display name (bot-identity.ts botLabel); the card file keeps its ID.
-  return kind === 'human' ? 'needs input' : nameOf(assignee.trim().replace(/^@/, ''))
+  return kind === 'human' ? (waiting ? 'needs input' : 'you') : nameOf(assignee.trim().replace(/^@/, ''))
+}
+
+/** The badge tone of a card's assignee: the person's is the warning tone only when the card waits on them (isWaitingOnYou). */
+export function whoTone(task: { assignee: readonly string[]; labels?: readonly string[] }, bot: string, assignee = task.assignee[0]): 'warn' | 'outline' {
+  if (assignee === undefined) return 'outline'
+  return assigneeKind(assignee, bot) === 'human' && isWaitingOnYou(task) ? 'warn' : 'outline'
 }
 
 /** Labels typed in one box, as a list: comma separated, no blanks, no repeats. */

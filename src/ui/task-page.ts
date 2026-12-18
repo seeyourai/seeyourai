@@ -2,7 +2,7 @@
 // a change shown at once and taken back when the daemon refuses it, the choices each property
 // offers, and a few plain words. components/TaskPage.tsx draws it.
 
-import { assigneeKind, HUMAN, isDone, type BoardAction, type BoardTask } from '../lib/bot/board-model.ts'
+import { assigneeKind, HUMAN, isDone, isWaitingOnYou, type BoardAction, type BoardTask } from '../lib/bot/board-model.ts'
 import { cleanLabel, normalizeLinkUrl } from '../lib/bot/board-links.ts'
 
 /** The card as it will be once `act` is applied: what is shown while the daemon is still answering. Changes that are not to this card, or are not a field, leave it as it was. */
@@ -81,8 +81,8 @@ export function assigneeWords(task: Pick<BoardTask, 'assignee'>, bot: string): s
   return task.assignee.map(a => (assigneeKind(a, bot) === 'human' ? 'You' : a.trim().replace(/^@/, ''))).join(', ')
 }
 
-/** Whether the card waits on the person. */
-export const waitingOnYou = (task: Pick<BoardTask, 'assignee'>, bot: string): boolean => task.assignee.some(a => assigneeKind(a, bot) === 'human')
+/** Whether the card waits on the person by being assigned to them: the one rule (board-model.ts isWaitingOnYou), so a commitment they owe never does. */
+export const waitingOnYou = (task: { assignee: readonly string[]; labels?: readonly string[] }, bot: string): boolean => isWaitingOnYou(task) && task.assignee.some(a => assigneeKind(a, bot) === 'human')
 
 /** "2 of 5 done" for the criteria, or '' when the card has none. */
 export function criteriaProgress(task: Pick<BoardTask, 'acceptance'>): string {

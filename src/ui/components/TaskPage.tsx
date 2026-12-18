@@ -19,7 +19,7 @@ import { api, type BotBoard } from '../api.ts'
 import { assigneeKind, findCard, isDone, laneName, PRIORITIES, priorityOf, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
 import { linkWords, MAX_LABEL, MAX_URL, normalizeLinkUrl } from '../../lib/bot/board-links.ts'
 import { fullDate, fullDates, queueIndex, type QueueStep } from '../board-sort.ts'
-import { laneCards, parseLabels, showsPosition } from '../board-view.ts'
+import { laneCards, parseLabels, showsPosition, whoTone } from '../board-view.ts'
 import { botTabHref, remoteParts, taskHref } from '../bot-tabs.ts'
 import { isRemoteBot } from '../chat-timeline.ts'
 import { navigate, usePoll } from '../hooks.ts'
@@ -35,7 +35,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ErrorBox, Loading, ReadError, ReadOnlyNote } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
-import { LabelChip, PriorityChip, UsageChip, WHO_BADGE } from './board-chips.tsx'
+import { LabelChip, PriorityChip, UsageChip } from './board-chips.tsx'
 import { CommitmentActions, DueChip } from './commitment-parts.tsx'
 import { isCommitment, saidAt } from '../../lib/bot/commitment-model.ts'
 import { money, placesText } from '../format.ts'
@@ -202,7 +202,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
                 </PropertyChoices>
               )}
             </Property>
-            <Property label="Assignee" value={<Badge variant={WHO_BADGE[task.assignee.length ? assigneeKind(task.assignee[0]!, bot) : 'other']}>{assigneeWords(task, bot)}</Badge>} open={open === 'assignee'} onToggle={toggler('assignee')}>
+            <Property label="Assignee" value={<Badge variant={whoTone(task, bot)}>{assigneeWords(task, bot)}</Badge>} open={open === 'assignee'} onToggle={toggler('assignee')}>
               {!readOnly && (
                 <PropertyChoices label="Assignee">
                   {assigneeChoices(task, bot).map(c => (

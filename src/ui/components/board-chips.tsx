@@ -32,13 +32,17 @@ export function LabelChip({ label }: { label: string }) {
   return <Badge variant={stopped ? 'secondary' : 'outline'} title={stopped ? 'You ended its clone before it was done. Agents leave this card alone until you move it, write on it or continue the clone.' : undefined}>{stopped ? 'Stopped by you' : label}</Badge>
 }
 
-/** One assignee as a badge. */
-export function WhoChip({ assignee, bot }: { assignee: string; bot: string }) {
+/**
+ * One assignee as a badge. `waiting` (board-model.ts isWaitingOnYou of its card): false for the person on a card that
+ * does not wait on them (a commitment they said they would do), which is a quiet "you", not "needs input".
+ */
+export function WhoChip({ assignee, bot, waiting = true }: { assignee: string; bot: string; waiting?: boolean }) {
   const kind = assigneeKind(assignee, bot)
   const nameOf = useBotNames()
+  const quiet = kind === 'human' && !waiting
   const chip = (
-    <Badge variant={WHO_BADGE[kind]} data-who={kind} title={kind === 'human' ? 'Assigned to you: it waits for your input' : kind === 'self' ? `Assigned to ${nameOf(bot) !== bot ? `${nameOf(bot)} (${bot})` : bot}` : `Assigned to ${assignee}`}>
-      {chipLabel(assignee, bot, nameOf)}
+    <Badge variant={quiet ? 'outline' : WHO_BADGE[kind]} data-who={kind} data-quiet={quiet ? 'yes' : undefined} title={kind === 'human' ? (quiet ? 'Yours: something you said you would do' : 'Assigned to you: it waits for your input') : kind === 'self' ? `Assigned to ${nameOf(bot) !== bot ? `${nameOf(bot)} (${bot})` : bot}` : `Assigned to ${assignee}`}>
+      {chipLabel(assignee, bot, nameOf, !quiet)}
     </Badge>
   )
   // The bot's own picture beside a card that is its; a card for you or for someone else has none.

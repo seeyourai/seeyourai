@@ -18,13 +18,14 @@ import { PlusIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
-import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer } from '../api.ts'
+import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer, type SaidItem } from '../api.ts'
+import { askedWordsAt, dueWords } from '../../lib/bot/commitment-model.ts'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from '../components/bot-badges.tsx'
 import { QrCode } from '../components/QrCode.tsx'
-import { PriorityChip } from '../components/BoardTab.tsx'
+import { MoreButton, PriorityChip } from '../components/BoardTab.tsx'
 import { computersAction } from '../app-computers.ts'
 import { computerLabel, homeLoad } from '../home-load.ts'
 import { HomeAppNotice } from '../components/AppNotice.tsx'
@@ -175,7 +176,59 @@ function NeedsYou({ items }: { items: NeedsYouItem[] }) {
 /** Tasks on the bots' boards that are assigned to you, so a bot that is stuck on you is not waiting unseen. */
 function WaitingOnYou({ peers }: { peers?: readonly Peer[] }) {
   const w = useBoardWaiting()
-  return <WaitingList items={w.data?.waiting ?? []} peers={peers} />
+  return (
+    <>
+      <SaidList items={w.data?.commitments ?? []} peers={peers} now={new Date()} timeZone={w.data?.timeZone} />
+      <WaitingList items={w.data?.waiting ?? []} peers={peers} />
+    </>
+  )
+}
+
+/** How many of the owner's commitments Home lists before "and N more". */
+export const SAID_SHOWN = 3
+
+/**
+ * "You said you'd…": what the owner said they would do (commitment cards), soonest due first, the overdue on top, with
+ * the date in plain words and when the agent last asked, or "not being asked about" for one the due check holds (its
+ * card says why, and what to do). At most SAID_SHOWN, then a button that opens the rest in place and folds them again
+ * (`open`: start open, for a test). Not "Waiting on you": these never count as needing you. Nothing is drawn when there
+ * are none. Each line opens its card. Dates are on the computer's alert clock (`timeZone`, from the daemon), the page's own
+ * zone only for a computer that does not send one.
+ */
+export function SaidList({ items, peers, now, timeZone, open: startOpen = false }: { items: SaidItem[]; peers?: readonly PeerAddr[]; now: Date; timeZone?: string; open?: boolean }) {
+  const [open, setOpen] = useState(startOpen)
+  if (!items.length) return null
+  const shown = open ? items : items.slice(0, SAID_SHOWN)
+  const more = items.length - Math.min(items.length, SAID_SHOWN)
+  return (
+    <section data-testid="said-youd" className="mb-1">
+      <h2 className="m-0 mt-2.5 mb-1 px-0.5 text-sm font-semibold text-fg">You said you'd…</h2>
+      <ul className="botlist list-none m-0 p-0" id="said-youd-list">
+        {shown.map(i => {
+          const to = cardUrl(i, i.id, peers)
+          const w = dueWords(i.due, now, timeZone)
+          const body = (
+            <>
+              <span className="flex-1 min-w-0 text-base leading-snug text-fg [overflow-wrap:anywhere]">{i.title}</span>
+              <span className="flex flex-none flex-wrap items-center justify-end gap-1.5">
+                {i.held
+                  ? <span className="text-xs text-faint" data-testid="said-held" title="Seeyourai does not ask about this one: its card says why, and what you can do">not being asked about</span>
+                  : i.asked && <span className="text-xs text-faint" data-testid="said-asked">{askedWordsAt(new Date(i.asked), now, timeZone)}</span>}
+                {w && <Badge variant={w.overdue ? 'warn' : 'outline'} data-testid="due-chip" data-overdue={w.overdue ? 'yes' : undefined} title={`Due ${i.due}`}>{w.text}</Badge>}
+              </span>
+            </>
+          )
+          const cls = 'flex items-center gap-2.5 py-1.5 px-3.5 min-h-11 text-inherit border-t border-line-soft first:border-t-0'
+          return <li key={`${i.bot}/${i.id}`} data-testid="said-item">{to ? <Link className={cls} to={to}>{body}</Link> : <div className={cls}>{body}</div>}</li>
+        })}
+      </ul>
+      {more > 0 && (
+        <div className="mt-1" data-testid="said-more" data-open={open ? 'yes' : undefined}>
+          <MoreButton onClick={() => setOpen(!open)}>{open ? 'Show fewer' : `Show ${more} more`}</MoreButton>
+        </div>
+      )}
+    </section>
+  )
 }
 
 /** The list itself, folded to one line ("Waiting on you" and a count) until opened: one block per bot, shaped like "Working on now"; each line opens that task's page. */

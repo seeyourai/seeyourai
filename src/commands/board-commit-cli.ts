@@ -23,6 +23,8 @@ import { authDir, loadAuth } from '../lib/access/auth-store.ts'
 import { checkOwnerMessage, type PeopleHere } from '../lib/bot/commitment-owner.ts'
 import { ownerPerson } from '../lib/access/people.ts'
 import { DUE_HELP, dueWords } from '../lib/bot/commitment-model.ts'
+import { alertClock } from '../lib/claude/auth-health.ts'
+import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import type { Board, BoardAction, BoardChange } from '../lib/bot/board.ts'
 import { threadsDir } from './chat.ts'
 
@@ -50,12 +52,18 @@ export interface CommitCtx {
 
 /**
  * Who has a person record here: no member people (only the owner signs in to its dashboard), and whether the owner
- * has a record. Fails closed: an unreadable sign-in file counts as members and an owner record (nothing without a person counts).
+ * has a record, with when each was made, so the due check judges a message by the people here when it was written
+ * (commitment-owner.ts peopleAt; `board commit` uses the members as they are now). A record with no readable time
+ * counts as always there. Fails closed: an unreadable sign-in file counts as members and an owner record, always
+ * (nothing without a person counts).
  */
-async function peopleOf(home: string): Promise<PeopleHere> {
+export async function peopleOf(home: string): Promise<PeopleHere> {
   const auth = await loadAuth(authDir(home))
   if (auth.damaged) return { soloOwner: false, ownerRecord: true }
-  return { soloOwner: !Object.values(auth.people ?? {}).some(p => p.role === 'member'), ownerRecord: ownerPerson(auth) !== undefined }
+  const since = (p: { createdAt?: unknown }) => (typeof p.createdAt === 'number' && Number.isFinite(p.createdAt) ? p.createdAt : -Infinity)
+  const members = Object.values(auth.people ?? {}).filter(p => p.role === 'member')
+  const owner = ownerPerson(auth)
+  return { soloOwner: !members.length, ownerRecord: owner !== undefined, ...(owner ? { ownerSince: since(owner) } : {}), membersSince: members.map(since) }
 }
 
 /** Why this session may not change commitments at all, or null. */
@@ -97,11 +105,14 @@ export async function runCommitmentVerb(verb: CommitmentVerb, c: CommitCtx): Pro
       if (who !== 'you' && who !== 'agent') throw new CommitRefusal('--who you (the owner said they would do it) or --who agent (you promised it)')
       const due = c.one('due')
       if (!due) throw new CommitRefusal(`--due is needed: ${DUE_HELP}. With no date said, pick one you can defend and say why on the card`)
-      const check = checkOwnerMessage({ threadsDir: threadsDir(c.home, c.bot.name), from: c.one('from'), thread: c.one('thread'), now: c.now(), ...(await (c.people ?? (() => peopleOf(c.home)))()) })
+      // The owner's record as when the message was written; the members as they are NOW: one removed and added again
+      // must not let an old line through as the owner's own (the due check judges both as of the message).
+      const { membersSince: _now, ...people } = await (c.people ?? (() => peopleOf(c.home)))()
+      const check = checkOwnerMessage({ threadsDir: threadsDir(c.home, c.bot.name), from: c.one('from'), thread: c.one('thread'), now: c.now(), ...people })
       if (!check.ok) throw new CommitRefusal(`not made: ${check.why}`)
       const r = await c.act({ action: 'commit', title, who, agent: c.bot.name, due, msg: { thread: check.msg.thread, id: check.msg.id, ts: check.msg.ts.toISOString(), text: check.msg.text, ...(check.msg.chose ? { chose: true } : {}) } })
       const card = r.board.tasks.find(t => t.id === r.id)
-      const words = dueWords(card?.due, c.now())?.text ?? `due ${card?.due ?? due}`
+      const words = dueWords(card?.due, c.now(), alertClock(loadGlobalConfig(c.home)).timeZone)?.text ?? `due ${card?.due ?? due}`
       if (r.existing) return `${r.id} already tracks that, from the same message (${words}). Nothing new was made.`
       return `${capital(r.summary)}.\nTell the owner in one line (${words}), so they can change or drop it: seeyourai board snooze ${r.id} --until <date>, or drop ${r.id}.`
     }

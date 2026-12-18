@@ -60,6 +60,7 @@ import { dreamingCheck, dreamingPlan, dreamingSince, lastDreamingPass, noteDream
 import { nextDreamState } from '../lib/bot/dream-log.ts'
 import { appendDreamLog, readDreamState, writeDreamState } from '../lib/bot/dream-log-file.ts'
 import { buildSchedulePrompt } from './run-schedule.ts'
+import { commitmentTick, type CommitmentTickDeps } from './commitment-tick.ts'
 
 /** How late a one-time schedule may still fire (e.g. after sleep) before being marked missed. */
 export const ONE_TIME_GRACE_MS = 12 * 60 * 60_000
@@ -723,6 +724,8 @@ function saveLockPath(seeyouraiHome: string, repo: string): string {
 export interface TickAllHooks extends TickHooks {
   /** The repo an agent's folder is in; agents with the same one are saved one after another. */
   syncKey?: (ctx: BotContext) => Promise<string>
+  /** The commitments check's own seams (readiness, delivery, who has a record); false = not run. */
+  commitments?: Partial<Pick<CommitmentTickDeps, 'ready' | 'canType' | 'cannotAnswer' | 'deliver' | 'people' | 'clock' | 'ledger'>> | false
 }
 
 // Machine-level tick (one crontab line, or the LaunchAgent, runs this every minute): walk every
@@ -816,6 +819,16 @@ export async function tickAll(
           const msg = `${ctx.botName}: ${err instanceof Error ? err.message : String(err)}`
           failed.push(msg)
           await log(`tick failed for ${msg}`)
+        }
+      }
+      // Commitments that are due (commitment-tick.ts): once for the whole computer, after every agent's schedules, under
+      // this lock, so two ticks never ask about the same card. Not without the lock: a second tick could ask again.
+      if (!unlocked && hooks?.commitments !== false) {
+        try {
+          // Its own clock, read when it starts (and again before each send), not this tick's: the schedules ran since.
+          await commitmentTick({ home: seeyouraiHome, agents, now: () => new Date(clock()), log, ...(hooks?.commitments ?? {}) })
+        } catch (err) {
+          await log(`commitments check failed: ${err instanceof Error ? err.message : String(err)}`)
         }
       }
       if (gap && lastMinute !== null) recordGap(seeyouraiHome, { from: lastMinute, to: now.getTime(), bootAt: (hooks?.bootTime ?? (() => bootTimeMs(now.getTime())))(), collected: gap.result() })
