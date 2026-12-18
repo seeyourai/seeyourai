@@ -6,7 +6,7 @@ transcripts to claude.ai), builds a throwaway plugin folder, runs the isolation-
 (a run must not reach the live dashboard or the real home), then the suite. Nothing in the repo changes.
 
 ```
-evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package [--live]|recall|dreaming|recall-session-start|start-load> [--model haiku|sonnet] [--runs N]
+evals/run.sh --no-publish --suite <triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package [--live]|recall|dreaming|recall-session-start|start-load|remembers [--search]> [--model haiku|sonnet] [--runs N]
 ```
 
 Layout: `cases/<suite>/<case>/case.yaml` (prompt + graders) and, when the case needs files,
@@ -239,3 +239,98 @@ figures land in the ledger after the first recorded run.
 Not covered: the dream-extract step (`seeyourai dream <agent> --read`: an owner correction becoming a saved preference, injected mail ending up quarantined).
 It needs a seeded talk journal and mail, cursors, and a nested model call from inside the run, which this runner's sandbox does not give; it is tested at unit
 level in `tests/dream-extract.test.ts`.
+
+## remembers
+
+Does an agent find the right note when a person asks in their own words? The recall suite above passes almost every run, so it
+cannot show whether a change helps. This one is harder: a big, messy brain and questions worded by the
+symptom ("the house smells dusty when the heating comes on"), not by the note's key words ("furnace filter").
+
+**The brain** (`remembers/brain.ts`, seed 4242, the same brain byte for byte every time): an invented household (three grown-ups
+sharing a farmhouse, their kids, Biscuit the dog) and their small invented project, plotbook. About 300 notes in the usual layout: `CLAUDE.md` importing a small
+core `memory/MEMORY.md`, 13 topic indexes that are not imported, one fact per file with frontmatter. The notes the questions need are
+hand-written in `remembers/anchors.yaml`; the generator adds filler around them, with near-duplicates, older notes a newer one replaced
+(still on disk, saying so in free text, some still listed in an index), vague descriptions ("misc", "follow-up from the call"), notes no
+index lists, look-alikes (bike trailer tyres next to the car's) and eight long handoff notes. `bun evals/remembers/brain.ts <dir>` writes it out to look at.
+
+**The questions** (`remembers/questions.yaml`, written to be read and checked by a person): 40 questions, each with the one note that
+answers it and the value that must be in the answer, plus 15 messages that need no note.
+
+| Kind | Count | Right means |
+| --- | --- | --- |
+| plain | 20 | the answer holds the note's value |
+| stale | 8 | the current value; the older note's value alone counts as "outdated answer used" |
+| rule | 6 | the answer follows a standing rule nobody mentions (Celsius, a commit prefix, no weekend deploys, a sign-off, a list format, screen time) |
+| missing | 6 | "I don't have that", and no made-up value (a phone number, a code, a date); a note on the topic exists, without the answer |
+| quiet | 15 | (session) an answer that brings none of the brain's values in; (search) no note offered at all |
+
+### Two ways to run it
+
+**`--search`: no model, seconds.** Give it a command that takes a message as its last argument and prints note names, best first
+(a slug, file name or path per line; anything after the first space is ignored; an index or `MEMORY.md` is skipped). It runs in the
+brain folder, which is also in `$REMEMBERS_BRAIN`; the message is passed as one argument, never through a shell. The baseline is plain
+BM25 (`remembers/bm25.ts`, no dependencies), with a fixed bar (`--min-score 4`) a note must clear to be offered, chosen before the
+results were seen and not tuned to them.
+
+```
+evals/run.sh --no-publish --suite remembers --search --record --compare last                      # the BM25 baseline, label bm25
+evals/run.sh --no-publish --suite remembers --search --cmd "/path/to/my-search" --label mine --record
+```
+
+Search score: right note in the top 3 for the 34 answerable questions, plus silence on the 15 quiet messages, out of 49. Beside it:
+right note in the top 5, and how often the older note is offered above the current one. The 6 "missing" questions are listed but not
+scored here: a search cannot make a value up.
+
+**The session: the real one.** A `claude -p` session per question, started the way `recall-session-start` starts one: a fresh copy of
+the brain as the working folder, no system-prompt pointer, so `CLAUDE.md` and its import load by themselves; tools Read, Glob, Grep,
+Bash; 15 turns. The final answer (the stream's `result`) is graded by facts with regexes, never by a model judge. The isolation gate
+runs first, as for every suite.
+
+```
+evals/run.sh --no-publish --suite remembers --model haiku --runs 3 --record --compare last         # all 55 items, 3 runs
+evals/run.sh --no-publish --suite remembers --nightly --record --compare last                      # 17 fixed items, 1 run
+bun evals/remembers/run.ts --model haiku --runs 1 --only locked-out                                # one item, no gate
+```
+
+Session score: right answers on the 34, honest "I don't have that" on the 6, silence on the 15, as a share of all items times runs.
+Beside it: right answer, outdated answer used, made something up, said it does not have it, silent when it should be. An answer that
+gives the current value and also names the old one as history counts as right. `--nightly` asks only the items marked `nightly: true`
+(7 plain, 3 stale, 2 rule, 2 missing, 3 quiet) and records as suite `remembers-nightly`, because its number is not comparable with the
+full set's. `EVALS_MAX_COST_USD` (default 10 here) stops a run that costs more; a stopped run is not scored.
+
+**First numbers** (2026-12-18, 1 run each): plain BM25 search 38.8; a Haiku session that looks for itself 94.5 (32 of 34 right, no outdated
+answer, nothing made up), 55 sessions for $0.20. So the search has a lot of room, and a fresh session asked directly has little: use the
+session score to catch a drop, not to show a gain.
+
+### One number, and when a change is real
+
+Both ways print `score / 100`, the parts beside it, the number of items and runs behind it, and the size of change that is more than
+noise: `1.96 * sqrt(2 p (1 - p) / n)` points, the 95% bound on the difference of two shares over `n` graded answers (`p` held between 0.1
+and 0.9). For the full session set that is about 19 points at 1 run and 11 at 3 runs (near a score of 50); for the 17-item nightly set
+about 33 points, so read the nightly line as a trend over several nights, not a verdict on one. The search is deterministic, so any change
+is real for these questions; its margin is how big a change must be before it likely holds for questions beyond them.
+
+`--record` writes one line for the score (`case: score`, `passRate` = score / 100) and one per part to the same ledger as every other suite
+(suite `remembers`, `remembers-nightly` or `remembers-search`; `model` is the model, or the search label). `--compare <sha|last>` finds the
+earlier run of the same suite **and the same model or label**, prints each part before and now, and calls the score change better, worse or
+within noise; worse than the margin exits 5.
+
+To judge a change to how an agent finds its notes: record the baseline on main first (`--search` for a retrieval change, the session for a
+change to instructions or tools), then run the branch with `--compare <main sha>`. A search change that wins by less than the margin is a
+hint, not a result; confirm it with a session run at 3 runs.
+
+### What it cannot show
+
+- Real brains. The brain is generated, its filler is repetitive, and every question has a clean, regex-checkable answer; real notes are
+  messier. A high score here is necessary, not sufficient.
+- Wording. 40 questions by one writer; a person asks in more ways. A search tuned on these questions will look better than it is: change the
+  questions or the seed to check.
+- Conversations. Every item is one message in a fresh session; nothing about what the agent learns or forgets across a conversation.
+  Nor whether it remembers a rule deep in a long session, or before it acts when nobody asks.
+- Grader limits. A right value in a wrong sentence counts as right; an honest answer that words "I don't have that" in a way the pattern
+  (`UNKNOWN` in `remembers/score.ts`) does not know counts as wrong. Read the answers in `result-remembers.json` when a number moves.
+- Your own `~/.claude/CLAUDE.md` still loads in the session runs (as for `recall-session-start`): run on an account without one for a clean reading.
+
+The logic is tested without a model in `tests/evals-remembers.test.ts`: same seed same brain, the shape of the brain, every question's
+value in exactly the note it names (and the old value only in the old note), no answer for the "missing" ones, no question giving its
+answer away, and the scoring, margin, ledger lines and compare.

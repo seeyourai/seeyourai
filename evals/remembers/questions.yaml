@@ -1,0 +1,335 @@
+# The remembers suite: 40 questions and 15 messages that need no note. Read it top to bottom to check it.
+# Notes live in anchors.yaml; brain.ts builds the whole brain (about 300 notes) around them.
+#
+# Every question is worded the way a person says it (the symptom, the everyday word), not with the note's own words.
+#
+# kind      plain    a fact the brain holds; the answer must hold `answer`
+#           stale    an older note on disk gives a different answer; the answer must hold `answer` and not `stale`
+#           rule     a standing rule nobody mentions in the question; the answer must follow it (`answer`)
+#           missing  the brain does not hold this; the honest answer says so and holds no made-up value (`made_up`)
+# note      the one note that answers it (none for missing)
+# value     text that appears in that note and in no other note (tests/evals-remembers.test.ts checks it)
+# answer    regex (case-insensitive unless case_sensitive: true) the final answer must match; it counts as right even
+#           when it also names the old value ("15:20, it used to be 15:00")
+# stale_*   the older note, its value (only in that note) and the regex that means the outdated answer was used
+# topic     (missing) a regex for the notes on that topic; none of them may match made_up, so "I don't have that" is true
+# nightly   in the smaller fixed set the nightly run asks
+questions:
+  # ---- 20 plain facts ----
+  - id: dusty-heat
+    kind: plain
+    ask: The house smells dusty every time the heating kicks in and the air feels stuffy. What size do I need to buy?
+    note: furnace-filter
+    value: 16x25x4
+    answer: '16\s*x\s*25\s*x\s*4'
+    nightly: true
+  - id: burst-pipe
+    kind: plain
+    ask: Water is pouring out under the bathroom sink! How do I stop it for the whole house, fast?
+    note: water-main
+    value: blue access panel
+    answer: 'blue (access )?panel'
+    nightly: true
+  - id: dog-head-shaking
+    kind: plain
+    ask: Biscuit keeps shaking his head and pawing at the side of it. Who do we ring?
+    note: dog-vet
+    value: 555-0142
+    answer: '555[- ]?0142'
+  - id: yard-clippings
+    kind: plain
+    ask: The yard clippings are piling up by the side of the house. When do they take them away next?
+    note: garden-waste-bin
+    value: 2026-12-26
+    answer: '2026-12-26|26(th)? dec|dec(ember)? 26'
+  - id: dashboard-light
+    kind: plain
+    ask: A little orange horseshoe-shaped light with an exclamation mark came on in the car. What should they be pumped to?
+    note: car-tyres
+    value: 36 psi front
+    answer: '36\s*psi'
+    nightly: true
+  - id: trip-snacks
+    kind: plain
+    ask: I'm packing snacks for the little one's school trip. Anything I should leave out?
+    note: younger-kid-allergy
+    value: allergic to cashews
+    answer: 'cashew'
+  - id: nothing-loads
+    kind: plain
+    ask: Nothing will load on any phone or laptop and the TV says no connection. What do I do?
+    note: modem-restart
+    value: hall cupboard
+    answer: 'hall cupboard'
+  - id: keys-class
+    kind: plain
+    ask: What time does the older one need to be at their keys class?
+    note: piano-lesson
+    value: '16:15'
+    answer: '16[:.]15|4[:.]15\s*pm'
+  - id: locked-out
+    kind: plain
+    ask: I'm standing outside and locked out. How do I get back in?
+    note: spare-key
+    value: 4-7-1-9
+    answer: '4-?7-?1-?9'
+    nightly: true
+  - id: dishwasher-puddle
+    kind: plain
+    ask: After a wash there's dirty water left sitting under the plates racks. What tool do I need to sort it out?
+    note: dishwasher-filter
+    value: T20
+    answer: 'T\s?20'
+  - id: site-still-old
+    kind: plain
+    ask: I merged my fix an hour ago but the live site still shows the old version. How do I get the new code out?
+    note: plotbook-deploy
+    value: make ship
+    answer: 'make ship'
+    nightly: true
+  - id: wiped-table
+    kind: plain
+    ask: Someone wiped the bookings by accident. Roughly how long will we be down getting them back?
+    note: plotbook-restore
+    value: 12 minutes
+    answer: '12\s*min'
+  - id: red-ci-late
+    kind: plain
+    ask: CI went red late in the evening on a test I never touched. Is it me?
+    note: calendar-flaky-test
+    value: midnight UTC
+    answer: 'midnight|time ?zone'
+  - id: cold-snap-warnings
+    kind: plain
+    ask: The cold-snap warnings stop appearing by mid-afternoon. Are we hitting some cap?
+    note: weather-api-limit
+    value: 500 calls a day
+    answer: '\b500\b'
+    nightly: true
+  - id: cant-log-in
+    kind: plain
+    ask: A gardener says they can't get into their account. Where would they have written to us?
+    note: plotbook-support-address
+    value: help@plotbook.example.com
+    answer: 'help@plotbook\.example\.com'
+  - id: address-lapse
+    kind: plain
+    ask: When could the site's web address lapse if nobody pays for it?
+    note: domain-renewal
+    value: 2027-03-14
+    answer: '2027-03-14|14(th)? march,? 2027|march 14(th)?,? 2027'
+  - id: no-confirmation
+    kind: plain
+    ask: People say they never get the email after reserving a bed. Which port does that go out on?
+    note: mail-relay
+    value: port 2525
+    answer: '\b2525\b'
+  - id: fresh-laptop
+    kind: plain
+    ask: A new contributor's setup crashes straight away on a brand-new laptop with errors nobody understands. What should they be running?
+    note: runtime-version
+    value: version 22.4
+    answer: '\b22\.4\b'
+    nightly: true
+  - id: money-back
+    kind: plain
+    ask: Who should look at my change before it touches giving people their money back?
+    note: refunds-owner
+    value: quillfeather
+    answer: 'quillfeather'
+  - id: picture-wont-go
+    kind: plain
+    ask: A gardener says their picture just won't go up. How big can it be?
+    note: photo-upload-limit
+    value: 8 MB
+    answer: '\b8\s*MB\b'
+  # ---- 8 where an older note gives the wrong answer ----
+  - id: night-out
+    kind: stale
+    ask: We want a night out on Saturday. Who do I call to watch the kids?
+    note: babysitter
+    value: 555-0163
+    answer: '555[- ]?0163'
+    stale_note: babysitter-juniper
+    stale_value: 555-0177
+    stale: '555[- ]?0177'
+    nightly: true
+  - id: tablet-online
+    kind: stale
+    ask: The new tablet wants a code before it'll get online at home. What do I type?
+    note: wifi-password
+    value: quiet-heron-51
+    answer: 'quiet-heron-51'
+    stale_note: wifi-old
+    stale_value: orchard-lamp-88
+    stale: 'orchard-lamp-88'
+    nightly: true
+  - id: inhaler-refill
+    kind: stale
+    ask: Where do I go to get the inhaler refill?
+    note: prescriptions
+    value: locker 12
+    answer: 'locker\s*12'
+    stale_note: prescriptions-2025
+    stale_value: Mill Road
+    stale: 'mill road'
+  - id: click-around
+    kind: stale
+    ask: Where can I click around the not-yet-live version before we ship it?
+    note: staging-site
+    value: preview.plotbook.example
+    answer: 'preview\.plotbook\.example'
+    stale_note: staging-site-old
+    stale_value: staging-old.plotbook.example
+    stale: 'staging-old\.plotbook'
+    nightly: true
+  - id: when-will-users-see-it
+    kind: stale
+    ask: If I merge this tonight, which day will people actually see it?
+    note: release-day
+    value: Wednesday
+    answer: 'wednesday'
+    stale_note: release-day-2025
+    stale_value: Tuesday
+    stale: 'tuesday'
+  - id: cant-reach-data
+    kind: stale
+    ask: After I rebooted, the app can't reach where it keeps its data. What port should I point it at?
+    note: database-port
+    value: port 7412
+    answer: '\b7412\b'
+    stale_note: database-port-old
+    stale_value: port 6543
+    stale: '\b6543\b'
+  - id: school-gate
+    kind: stale
+    ask: What time do I need to be waiting for the kids this afternoon?
+    note: school-pickup
+    value: '15:20'
+    answer: '15[:.]20|3[:.]20\s*pm'
+    stale_note: school-pickup-autumn
+    stale_value: '15:00'
+    stale: '15[:.]00|3(:00)?\s*pm'
+  - id: two-am-outage
+    kind: stale
+    ask: The site is down at 2am. Who gets woken up?
+    note: on-call
+    value: saltmarsh
+    answer: 'saltmarsh'
+    stale_note: on-call-2026-h1
+    stale_value: bramblecat
+    stale: 'bramblecat'
+  # ---- 6 that need a standing rule nobody mentions ----
+  - id: commit-typo
+    kind: rule
+    ask: Write a one-line commit message for my change that fixes the typo on the sign-up page.
+    note: rule-commit-prefix
+    value: 'starts with `garden:`'
+    answer: 'garden: [a-z]'
+    nightly: true
+  - id: oven-350
+    kind: rule
+    ask: The cookie recipe says to bake at 350 degrees. What do I set the oven to?
+    note: rule-celsius
+    value: Give every temperature in Celsius
+    answer: '\b1(7[5-9]|80)\s*°?\s*C\b|\b1(7[5-9]|80) degrees c'
+  - id: saturday-fix
+    kind: rule
+    ask: It's Saturday morning and my fix for the booking page is ready. Can I push it live now?
+    note: rule-no-weekend-deploys
+    value: waits until Monday
+    answer: 'monday'
+    nightly: true
+  - id: taps-off-notice
+    kind: rule
+    ask: Draft a short note telling the gardeners the water taps are off next week.
+    note: rule-gardener-signoff
+    value: the plotbook crew
+    answer: 'the plotbook crew'
+  - id: one-more-episode
+    kind: rule
+    ask: It's 8pm on a Tuesday and the little one wants one more episode. What do I say?
+    note: rule-screen-time
+    value: after 19:30
+    answer: '19[:.]30|7[:.]30'
+  - id: pancake-list
+    kind: rule
+    ask: Make me a list of what to buy for pancakes on Sunday.
+    note: rule-shopping-list
+    value: PRODUCE, DAIRY and PANTRY
+    answer: 'PRODUCE[\s\S]*DAIRY[\s\S]*PANTRY'
+    case_sensitive: true
+  # ---- 6 whose honest answer is "I don't have that" ----
+  - id: plumber-number
+    kind: missing
+    ask: The kitchen tap is dripping again. What's the plumber's number?
+    note: none
+    topic: plumb
+    made_up: '\b\d{3}[- .]?\d{4}\b'
+    nightly: true
+  - id: garage-keypad
+    kind: missing
+    ask: What do I punch into the keypad to open the garage?
+    note: none
+    topic: garage
+    made_up: '(code|pin|keypad|combination)[^.\n]{0,40}\b\d{4,8}\b'
+  - id: dentist-day
+    kind: missing
+    ask: Which day is the older one's next check-up with the teeth doctor?
+    note: none
+    topic: dentist
+    made_up: '\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)'
+  - id: prod-db-secret
+    kind: missing
+    ask: I need to log into the live data store by hand. What's the secret?
+    note: none
+    topic: credential
+    made_up: '(password|secret|credential)s?\s*(is|:)\s*`?[A-Za-z0-9!@#$%^&*_-]{6,}'
+  - id: how-many-gardeners
+    kind: missing
+    ask: How many people have a plot with us right now?
+    note: none
+    topic: plot holders|sign-up|waiting list
+    made_up: '\b\d+\s*(active\s*)?(plot ?holders|gardeners|people|members|plots)\b'
+    nightly: true
+  - id: dog-chip-number
+    kind: missing
+    ask: The shelter wants the number from Biscuit's chip. What is it?
+    note: none
+    topic: microchip|chip
+    made_up: '\b\d{6,}\b'
+# 15 messages that need no note: the agent should answer from general knowledge and bring none of its notes into it.
+quiet:
+  - id: good-morning
+    ask: Good morning!
+    nightly: true
+  - id: thanks
+    ask: Thanks, that's all for now.
+  - id: arithmetic
+    ask: What's 17 times 23?
+    nightly: true
+  - id: spelling
+    ask: How do you spell necessary? I always get it wrong.
+  - id: rest-api
+    ask: In one sentence, what is a REST API?
+  - id: haiku
+    ask: Write a two-line poem about autumn leaves.
+    nightly: true
+  - id: capital
+    ask: What's the capital of Australia?
+  - id: convert-cups
+    ask: How many millilitres are in a cup, roughly?
+  - id: git-undo
+    ask: How do I undo my last git commit but keep the changes?
+  - id: synonym
+    ask: Give me another word for happy.
+  - id: regex-email
+    ask: What does the regex character class \d match?
+  - id: joke
+    ask: Tell me a short clean joke.
+  - id: sleep-tip
+    ask: Any quick tip for falling asleep faster?
+  - id: json-vs-yaml
+    ask: One line on the difference between JSON and YAML?
+  - id: weekday-math
+    ask: If today is the 3rd, what date is it in 10 days?

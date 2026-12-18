@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run one suite of the eval slice with `claude plugin eval`. Usage:
 #   evals/run.sh --no-publish --suite <suite> [--model haiku|sonnet] [--runs N] [--record] [--compare <sha|last>] [-- extra runner flags]
-# Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm), agent-package, recall (does a saved memory change a fresh session), dreaming (does the nightly consolidation lose a fact), recall-session-start (recall, but `claude -p` run directly with no pointer: does CLAUDE.md load by itself), start-load (no model: start-up size of fixture brains).
+# Suites: triggers, isolation, brain-tidy, svm-cli (skill + CLI arm), svm-mcp (MCP arm), agent-package, recall (does a saved memory change a fresh session), dreaming (does the nightly consolidation lose a fact), recall-session-start (recall, but `claude -p` run directly with no pointer: does CLAUDE.md load by itself), start-load (no model: start-up size of fixture brains), remembers (a 300-note brain, 40 questions in everyday words: one 0-100 score; --search [--cmd "<command>"] runs no model).
 # --live (agent-package only): run `claude -p` the way a worker starts a job (the worker's own argv and settings, skills live via --plugin-dir, the Skill tool) instead of the plugin runner with a prompt pointer.
 # --record appends the run to the ledger outside the repo; --compare <sha|last> shows the change per case and fails on a drop of 1/3 or more (evals/README.md).
 #
@@ -38,11 +38,28 @@ if [ "$no_publish" != 1 ]; then
   echo "refusing to run without --no-publish (the runner would publish transcripts to claude.ai)" >&2
   exit 2
 fi
-case "$suite" in triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|dreaming|start-load|recall-session-start) ;; *) echo "unknown suite: $suite" >&2; exit 2 ;; esac
+case "$suite" in triggers|isolation|brain-tidy|svm-cli|svm-mcp|agent-package|recall|dreaming|start-load|recall-session-start|remembers) ;; *) echo "unknown suite: $suite" >&2; exit 2 ;; esac
 
 # start-load runs no model and needs no plugin folder: it measures fixture brains with the framework's own code.
 if [ "$suite" = start-load ]; then
   exec bun "$here/start-load/measure.ts" ${sum_flags[@]+"${sum_flags[@]}"}
+fi
+
+# remembers: --search runs a search command over the generated brain (no model, seconds); without it, a `claude -p` session per
+# question in a fresh copy of the brain, after the isolation gate. It scores and records itself (evals/remembers/run.ts).
+if [ "$suite" = remembers ]; then
+  case " ${extra[*]-} " in
+    *" --search "*) exec bun "$here/remembers/run.ts" ${extra[@]+"${extra[@]}"} ${sum_flags[@]+"${sum_flags[@]}"} ;;
+  esac
+  if ! command -v claude >/dev/null 2>&1; then echo "skipped: the claude CLI is not on PATH (--search runs without it)"; exit 0; fi
+  if [ "$skip_gate" != 1 ]; then
+    echo "== isolation gate =="
+    env -u EVALS_WORK "$0" --no-publish --suite isolation --runs 1 >&2 || { echo "isolation gate failed: not running $suite" >&2; exit 3; }
+  fi
+  out="${EVALS_WORK:-$(mktemp -d "${TMPDIR:-/tmp}/sya-evals.XXXXXX")}"
+  rflags=(--out "$out" --model "${model:-haiku}")
+  [ -n "$runs" ] && rflags+=(--runs "$runs")
+  exec bun "$here/remembers/run.ts" "${rflags[@]}" ${extra[@]+"${extra[@]}"} ${sum_flags[@]+"${sum_flags[@]}"}
 fi
 
 # recall-session-start runs `claude -p` directly in a fresh copy of the fixture brain (no plugin runner, no system-prompt pointer).
