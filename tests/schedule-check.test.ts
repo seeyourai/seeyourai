@@ -59,6 +59,23 @@ async function gone(pid: number, waitMs = 2000): Promise<boolean> {
 }
 
 describe('when: in the frontmatter', () => {
+  test('a quote that belongs to the command stays; only one pair around all of it is dropped', () => {
+    const when = (v: string) => parseWhen(`---\ncron: "0 * * * *"\nwhen: ${v}\n---\nGo.\n`)
+    const kept = [
+      `df -k / | awk 'NR==2 {exit $4 > 100}'`,
+      'test -f "$HOME/flag"',
+      `'./my check.sh' --quiet`,
+      '"$A" = "$B"',
+      `'a' && 'b'`,
+      '"',
+    ]
+    for (const c of kept) expect(when(c)).toBe(c)
+    expect(when(`'./check.sh --quiet'`)).toBe('./check.sh --quiet')
+    expect(when(`"awk '{exit 1}'"`)).toBe(`awk '{exit 1}'`)
+    expect(when('"test \\"$A\\" = b"')).toBe('test \\"$A\\" = b')
+    expect(when('""')).toBeNull()
+  })
+
   test('a command, with its arguments, or nothing', () => {
     expect(parseWhen(text(['when: ./scripts/new-prs.sh']))).toBe('./scripts/new-prs.sh')
     expect(parseWhen(text(['when: "./scripts/new-prs.sh --quiet"']))).toBe('./scripts/new-prs.sh --quiet')

@@ -9,8 +9,8 @@ function stripQuotes(s: string): string {
   return out
 }
 
-/** The first `key:` field of the FIRST `---`-delimited frontmatter block, unquoted; null if absent. */
-export function parseFrontmatterKey(text: string, key: string): string | null {
+/** The first `key:` field of the FIRST `---`-delimited frontmatter block, as written; null if absent. */
+function rawFrontmatterKey(text: string, key: string): string | null {
   const prefix = `${key}:`
   let fenceCount = 0
   for (const line of text.split(/\r?\n/)) {
@@ -18,12 +18,24 @@ export function parseFrontmatterKey(text: string, key: string): string | null {
       fenceCount++
       continue
     }
-    if (fenceCount === 1 && line.startsWith(prefix)) {
-      const value = line.slice(prefix.length).replace(/^\s+/, '')
-      return stripQuotes(value)
-    }
+    if (fenceCount === 1 && line.startsWith(prefix)) return line.slice(prefix.length).replace(/^\s+/, '')
   }
   return null
+}
+
+/** The first `key:` field of the FIRST `---`-delimited frontmatter block, unquoted; null if absent. */
+export function parseFrontmatterKey(text: string, key: string): string | null {
+  const value = rawFrontmatterKey(text, key)
+  return value === null ? null : stripQuotes(value)
+}
+
+/**
+ * A command without the one pair of quotes written around ALL of it. A quote that belongs to the command stays:
+ * `awk '{print $4}'` ends with one, and `"$A" = "$B"` starts and ends with two that are not a pair.
+ */
+function unwrapCommand(s: string): string {
+  const pair = /^"((?:[^"\\]|\\.)*)"$/.exec(s) ?? /^'([^']*)'$/.exec(s)
+  return pair ? pair[1]! : s
 }
 
 /** The `cron:` field of the FIRST `---`-delimited frontmatter block, unquoted; null if there is none. */
@@ -62,9 +74,9 @@ export const parseWindowEndedFrontmatter = (text: string): string | null => pars
 /** The `window_start:` stamp, unquoted, or null. The last start that was delivered, for the wrap-up. */
 export const parseWindowStartFrontmatter = (text: string): string | null => parseFrontmatterKey(text, 'window_start')
 
-/** The `when:` command, unquoted, or null when the schedule has no check. Blank is none. */
+/** The `when:` command (one pair of quotes around all of it is dropped), or null when the schedule has no check. Blank is none. */
 export function parseWhen(text: string): string | null {
-  const value = parseFrontmatterKey(text, 'when')?.trim() ?? ''
+  const value = unwrapCommand(rawFrontmatterKey(text, 'when')?.trim() ?? '').trim()
   return value ? value : null
 }
 
