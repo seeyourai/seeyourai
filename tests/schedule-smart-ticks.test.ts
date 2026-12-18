@@ -1,7 +1,7 @@
 // Smart schedule ticks: delivery by default for an agent with a heartbeat, one run when a tick is due again while
 // the last is pending, and the overlap check. Invented agent, temp folders, no tmux.
 
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, setSystemTime, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,7 +37,9 @@ describe('default delivery', () => {
 })
 
 describe('a tick that is due again while the last is pending', () => {
+  afterEach(() => { setSystemTime() })
   test('stays one run, recorded as skipped', async () => {
+    setSystemTime(new Date(2026, 11, 17, 12, 0, 10)) // noon: the agent's own nightly run is not due and cannot add a second one
     const home = tmp()
     const ctx = makeTestCtx('helperbot', {
       seeyouraiHome: home,
