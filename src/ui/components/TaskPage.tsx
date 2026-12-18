@@ -35,7 +35,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ErrorBox, Loading, ReadError, ReadOnlyNote } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
-import { PriorityChip, UsageChip, WHO_BADGE } from './board-chips.tsx'
+import { LabelChip, PriorityChip, UsageChip, WHO_BADGE } from './board-chips.tsx'
 import { money, placesText } from '../format.ts'
 import { RichText } from './RichText.tsx'
 import { Markdown } from './Markdown.tsx'
@@ -208,7 +208,7 @@ export function TaskView({ bot, board, task, act, leave, error = null, feedVersi
                 </PropertyChoices>
               )}
             </Property>
-            <Property label="Labels" value={task.labels.length ? task.labels.map(l => <Badge key={l} variant="outline">{l}</Badge>) : <span className="text-muted-foreground">None</span>} open={open === 'labels'} onToggle={toggler('labels')}>
+            <Property label="Labels" value={task.labels.length ? task.labels.map(l => <LabelChip key={l} label={l} />) : <span className="text-muted-foreground">None</span>} open={open === 'labels'} onToggle={toggler('labels')}>
               {!readOnly && (
                 <PropertyChoices label="Labels">
                   <LabelsEditor task={task} onSave={labels => pick({ action: 'edit', id: task.id, labels })} />

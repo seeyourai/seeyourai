@@ -98,6 +98,10 @@ export const isHuman = (assignee: string): boolean => HUMAN_NAMES.includes(bare(
 /** The label another bot puts on a card that waits on the person. */
 export const NEEDS_YOU_LABEL = 'needs-you'
 
+/** The label on a card whose clone the person ended before it was done: agents and the queue leave it alone until the person acts on it. It does not wait on the person: they may be done with it. */
+export const STOPPED_LABEL = 'stopped-by-you'
+export const isStoppedByYou = (t: { labels?: readonly string[] }): boolean => (t.labels ?? []).some(l => l.trim().toLowerCase() === STOPPED_LABEL)
+
 /** A card that waits on the person: assigned to them, or labelled `needs-you`. The one check every list uses. */
 export const isWaitingOnYou = (t: { assignee: readonly string[]; labels?: readonly string[] }): boolean =>
   t.assignee.some(isHuman) || (t.labels ?? []).some(l => l.trim().toLowerCase() === NEEDS_YOU_LABEL)

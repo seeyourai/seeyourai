@@ -16,7 +16,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { boardsRootOf, setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
-import { loadBoard } from '../src/lib/bot/board.ts'
+import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
+import { HUMAN, isStoppedByYou, isWaitingOnYou } from '../src/lib/bot/board-model.ts'
+import { readyCards } from '../src/lib/jobs/work-queue.ts'
 import { instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, keptLaunch, typedMessage, INSTANCE_ID_RE } from '../src/lib/jobs/instance.ts'
 import { callBridge } from '../src/lib/jobs/tool-bridge.ts'
 import { chatRoutes } from '../src/commands/chat-routes.ts'
@@ -1311,5 +1313,69 @@ describe('end: the card and the actor', () => {
     expect(await lane(f, a.instance.card?.id)).toMatch(/progress/i)
     await f.svc.end(b.instance.id, { by: 'the owner', reason: 'restarted' })
     expect(await lane(f, b.instance.card?.id)).toMatch(/progress/i)
+  })
+})
+
+describe('end: a clone the owner stopped is marked, and agents leave its card alone', () => {
+  const card = async (f: Awaited<ReturnType<typeof fixture>>, id?: string) => (await loadBoard(f.agentDir, 'helperbot')).tasks.find(t => t.id === id)!
+  const ended = async (end: Parameters<Awaited<ReturnType<typeof fixture>>['svc']['end']>[1]) => {
+    const f = await fixture()
+    const a = await f.svc.start({ agent: 'helperbot', task: 'one' })
+    if (!a.ok) throw new Error('start failed')
+    await f.svc.end(a.instance.id, end)
+    return { f, a, c: await card(f, a.instance.card?.id) }
+  }
+  const mark = ['stopped-by-you']
+  test('the owner ending it: To Do, a plain note, the stop mark, and the queue skips it', async () => {
+    const { f, c } = await ended({ by: 'the owner', owner: true, reason: 'ended from the dashboard' })
+    const board = await loadBoard(f.agentDir, 'helperbot')
+    expect(c.status).toBe(board.statuses[0]!)
+    expect(c.labels).toEqual(mark)
+    expect(isWaitingOnYou(c)).toBe(false) // they may be done with it: not one more thing that waits on them
+    expect(JSON.stringify(c.comments)).toContain('Stopped by you: the clone was ended before it was done')
+    expect(isStoppedByYou(c)).toBe(true)
+    // Even with the ready label, the queue does not offer it.
+    const ready = { ...c, labels: [...c.labels, 'ready'] }
+    expect(readyCards([ready], board.statuses)).toEqual([])
+  })
+  test('every other way of ending keeps what it does today: no mark', async () => {
+    for (const end of [
+      { by: 'the system', done: true },
+      { by: 'helperbot', reason: 'ended by its agent' },
+      { by: 'the system', reason: 'its session is gone' },
+      { by: 'the system', reason: 'its job is gone' },
+      { by: 'the owner', reason: 'restarted' },
+    ]) {
+      const { c } = await ended(end)
+      expect(c.labels).toEqual([])
+    }
+    const { c } = await ended({ by: 'the system', reason: 'its session is gone' })
+    expect(c.status).toMatch(/to do/i)
+  })
+  test('the owner continuing the clone lifts the mark and puts the card In Progress; an agent or the CLI does not', async () => {
+    for (const [by, labels] of [['the owner', []], ['helperbot', mark], ['the CLI', mark]] as const) {
+      const { f, a } = await ended({ by: 'the owner', owner: true })
+      const b = await f.svc.continue(a.instance.id, { by, ...(by === 'helperbot' ? { outside: 'agent' } : {}) })
+      if (!b.ok) throw new Error(b.error)
+      const now = await card(f, a.instance.card?.id)
+      expect(now.labels).toEqual([...labels])
+      expect(now.status).toMatch(by === 'the owner' ? /progress/i : /to do/i)
+    }
+  })
+  test('the owner moving, writing on or editing the card lifts the mark; the agent writing does not', async () => {
+    const { f, a } = await ended({ by: 'the owner', owner: true })
+    const id = a.instance.card!.id
+    const change = (act: Parameters<typeof changeBoard>[1], by: 'person' | 'bot') => changeBoard(f.agentDir, act, new Date(), by === 'person' ? HUMAN : '@helperbot', { bot: 'helperbot', by })
+    await change({ action: 'note', id, text: 'a reply' }, 'bot')
+    await change({ action: 'move', id, status: 'To Do' }, 'bot')
+    expect(isStoppedByYou(await card(f, id))).toBe(true)
+    await change({ action: 'note', id, text: 'go on' }, 'person')
+    expect((await card(f, id)).labels).toEqual([])
+    for (const act of [{ action: 'move', id, status: 'In Progress' }, { action: 'edit', id, title: 'New title' }] as const) {
+      await change({ action: 'edit', id, labels: mark }, 'bot')
+      expect(isStoppedByYou(await card(f, id))).toBe(true)
+      await change(act, 'person')
+      expect((await card(f, id)).labels).toEqual([])
+    }
   })
 })

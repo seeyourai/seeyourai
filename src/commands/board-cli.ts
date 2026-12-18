@@ -31,7 +31,7 @@ import type { PrCheckOpts } from '../lib/bot/board-pr-checks.ts'
 import { realpath } from 'node:fs/promises'
 import { sep } from 'node:path'
 import { botRefs, resolveBotRef, type BotRef } from '../lib/bot/bot-roster.ts'
-import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, defaultPrefix, isDone, loadBoard, resolveCardId, type Board, type BoardAction, type BoardTask } from '../lib/bot/board.ts'
+import { BoardError, HUMAN, HUMAN_NAMES, changeBoard, defaultPrefix, isDone, isStoppedByYou, loadBoard, resolveCardId, type Board, type BoardAction, type BoardTask } from '../lib/bot/board.ts'
 import type { FeedLimits } from '../lib/bot/board-feed.ts'
 import { gatherSummary, summaryJson, summaryText, type RemoteWork } from './board-summary.ts'
 import { loadSpaces } from '../lib/bot/board-all.ts'
@@ -164,7 +164,7 @@ function statusIn(board: Board, input: string): string {
 
 // ---------------------------------------------------------------- showing
 
-const tags = (t: BoardTask): string => [t.priority && t.priority.toLowerCase() !== 'none' ? `[${t.priority.toLowerCase()}]` : '', ...t.assignee].filter(Boolean).join(' ')
+const tags = (t: BoardTask): string => [t.priority && t.priority.toLowerCase() !== 'none' ? `[${t.priority.toLowerCase()}]` : '', isStoppedByYou(t) ? '[stopped by the owner: leave it]' : '', ...t.assignee].filter(Boolean).join(' ')
 
 function listText(board: Board, all: boolean): string {
   // Furthest along first: what is being worked on, then what is next. Done cards only on request.

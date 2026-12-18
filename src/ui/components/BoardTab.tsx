@@ -21,7 +21,6 @@ import { deviceKV } from '../chat-seen.ts'
 import { useTouchDrag } from '../use-touch-drag.ts'
 import { boardViewHref, boardViewOf, taskHref, type BoardViewId } from '../bot-tabs.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { KIND_LABELS, normalizeKind, WORK_KINDS, type WorkKind } from '../../lib/bot/work-kind.ts'
 import { Card as UiCard } from '@/components/ui/card'
@@ -31,7 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/u
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { ErrorBox, ReadError, RemoteNote } from './basics.tsx'
-import { NeedsYouChip, PriorityChip, UsageChip, WhoChip } from './board-chips.tsx'
+import { LabelChip, NeedsYouChip, PriorityChip, UsageChip, WhoChip } from './board-chips.tsx'
 import { Section } from './Section.tsx'
 import { TimelineView } from './Timeline.tsx'
 import { WorkQueueBox } from './WorkQueueBox.tsx'
@@ -360,7 +359,7 @@ export function BoardCard({ task, bot, now, follow, position, dragging = false, 
         <UsageChip usage={task.usage} />
         {isWaitingOnYou(task) && <NeedsYouChip />}
         {task.assignee.filter(a => !(isWaitingOnYou(task) && assigneeKind(a, bot) === 'human')).map(a => <WhoChip key={a} assignee={a} bot={bot} />)}
-        {task.labels.map(l => <Badge key={l} variant="outline">{l}</Badge>)}
+        {task.labels.map(l => <LabelChip key={l} label={l} />)}
         {task.comments.length > 0 && <span className="inline-flex items-center gap-1 text-xs text-faint" title={`${task.comments.length} note${task.comments.length === 1 ? '' : 's'}`}><MessageSquareIcon aria-hidden className="size-3" />{task.comments.length}</span>}
       </div>
       {dates.length > 0 && (
