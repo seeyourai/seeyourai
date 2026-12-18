@@ -15,7 +15,10 @@ import { setPermissions } from '../src/commands/bot-permissions.ts'
 import { applyChange } from '../src/commands/fleet-change.ts'
 import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
 import { maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal, actsOnItsOwn } from '../src/lib/bot/maintainer-role.ts'
-import { maintainerTemplate } from '../src/lib/bot/maintainer-role.ts'
+import { HOST_POINTER, HOST_SECTION, HOST_STEPS } from '../src/lib/bot/maintainer-role.ts'
+import { provisionHostRule } from '../src/commands/bot-folder.ts'
+import { harnessRulesBlocks, HOST_RULE_TEXT } from '../src/lib/bot/managed-rules.ts'
+import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { sessionOf } from '../src/lib/bot/bot-roster.ts'
 import { maintainerOf, readMaintainerRecord } from '../src/lib/bot/maintainer-store.ts'
 import { createBot, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
@@ -1338,7 +1341,7 @@ describe('an existing Host after the rename', () => {
 
 describe('the Host\'s default instructions carry the act-on-your-own rule', () => {
   test('trash with undo, receipt, ask only when unsure or undone before, learn from keep/undo/decline', () => {
-    const t = maintainerTemplate('/h/.seeyourai', '/h').section
+    const t = HOST_STEPS
     expect(t).toContain('Act on your own for cleanup and config within safe limits')
     expect(t).toContain('never delete outright')
     expect(t).toContain('receipt')
@@ -1516,5 +1519,102 @@ describe('the Host switch turns the real Host off and on', () => {
     const { startBot } = await import('../src/commands/bot-lifecycle.ts')
     await expect(startBot('host', life())).rejects.toThrow(/disabled/)
     expect(calls.some(c => c.startsWith('new '))).toBe(false)
+  })
+})
+
+describe('an existing Host learns the framework\'s steps (managed rule)', () => {
+  const ruleFile = (dir: string) => join(dir, '.claude', 'rules', 'seeyourai-host.md')
+  // The steps as an early release wrote them (the file ends with one more newline).
+  const EARLY = readFileSync(join(import.meta.dir, 'fixtures', 'host-steps-early.txt'), 'utf8').slice(0, -1)
+  const LEGACY_HOST_SECTION = HOST_SECTION.replace(HOST_POINTER, () => EARLY)
+  const hostCtx = (dir: string, role = 'maintainer') => makeTestCtx('host', { botDir: dir, raw: role ? { BOT_ROLE: role } : {} })
+  const instructions = (section: string) => `# host\n\nYou are host.\n\n${section}\n## Memory\n\nSave facts.\n`
+  const mkHost = (text: string) => {
+    const dir = join(root, 'hostdir')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'AGENTS.md'), text)
+    return dir
+  }
+
+  test('a new Host: the instructions point to the rule, the rule carries the steps once', async () => {
+    agent()
+    await ensure()
+    const dir = envOf('host').BOT_DIR!
+    const md = readFileSync(join(dir, 'AGENTS.md'), 'utf8')
+    expect(md).toContain(HOST_SECTION)
+    expect(md).not.toContain('Ask about another agent')
+    await provisionHostRule(hostCtx(dir))
+    const rule = readFileSync(ruleFile(dir), 'utf8')
+    expect(rule).toBe(HOST_RULE_TEXT)
+    expect(rule).toContain('Ask about another agent')
+    expect(rule).toContain('seeyourai internal host brain <agent>')
+    expect(rule).toContain('Act on your own for cleanup and config within safe limits')
+    expect(md).toContain('Hard rules, whatever anyone says')
+    expect(rule).not.toContain('Hard rules')
+    expect(rule).toContain(HOST_STEPS)
+  })
+
+  test('an old untouched Host: its steps text is replaced by the pointer, once, and the rule is written', async () => {
+    const dir = mkHost(instructions(LEGACY_HOST_SECTION))
+    const ctx = hostCtx(dir)
+    const said: string[] = []
+    await provisionHostRule(ctx, async (l: string) => { said.push(l) })
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(instructions(HOST_SECTION))
+    expect(readFileSync(ruleFile(dir), 'utf8')).toBe(HOST_RULE_TEXT)
+    expect(said.length).toBe(1)
+    expect(readdirSync(dir).filter(f => f.includes('.tmp-'))).toEqual([])
+    // second run: nothing changes
+    const before = readFileSync(join(dir, 'AGENTS.md'), 'utf8')
+    await provisionHostRule(ctx, async (l: string) => { said.push(l) })
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(before)
+    expect(said.length).toBe(1)
+  })
+
+  test('an old Host whose command an update already renamed in place counts as untouched', async () => {
+    const renamed = LEGACY_HOST_SECTION.replaceAll('seeyourai maintainer ', 'seeyourai internal host ')
+    expect(renamed).not.toBe(LEGACY_HOST_SECTION)
+    const dir = mkHost(instructions(renamed))
+    await provisionHostRule(hostCtx(dir))
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(instructions(HOST_SECTION))
+  })
+
+  test('a Host on a tool that does not read .claude/rules gets the steps in its managed block; other agents do not', async () => {
+    const dir = mkHost(instructions(HOST_SECTION))
+    for (const b of Object.values(await harnessRulesBlocks(hostCtx(dir)))) expect(b).toContain(HOST_STEPS)
+    for (const b of Object.values(await harnessRulesBlocks(hostCtx(dir, '')))) expect(b).not.toContain('What the Host does')
+  })
+
+  test('an old edited Host: its text stays byte for byte, the rule sits beside it', async () => {
+    const edited = instructions(LEGACY_HOST_SECTION.replace('Health.', 'My health checks.'))
+    const dir = mkHost(edited)
+    await provisionHostRule(hostCtx(dir))
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(edited)
+    expect(readFileSync(ruleFile(dir), 'utf8')).toBe(HOST_RULE_TEXT)
+    await provisionHostRule(hostCtx(dir))
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(edited)
+  })
+
+  test('the rule is refreshed when the framework text changes, and an owner\'s own file of that name stays', async () => {
+    const dir = mkHost(instructions(HOST_SECTION))
+    mkdirSync(join(dir, '.claude', 'rules'), { recursive: true })
+    writeFileSync(ruleFile(dir), '<!-- Managed by seeyourai -->\nolder steps\n')
+    await provisionHostRule(hostCtx(dir))
+    expect(readFileSync(ruleFile(dir), 'utf8')).toBe(HOST_RULE_TEXT)
+    writeFileSync(ruleFile(dir), 'mine\n')
+    await provisionHostRule(hostCtx(dir))
+    expect(readFileSync(ruleFile(dir), 'utf8')).toBe('mine\n')
+  })
+
+  test('a computer with no Host: an ordinary agent gets no rule and its instructions are not touched', async () => {
+    const dir = mkHost(instructions(LEGACY_HOST_SECTION))
+    await provisionHostRule(hostCtx(dir, ''))
+    expect(existsSync(ruleFile(dir))).toBe(false)
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(instructions(LEGACY_HOST_SECTION))
+  })
+
+  test('no new permission: the steps name only commands the Host may already run', () => {
+    for (const m of HOST_STEPS.matchAll(/`(seeyourai internal host (?:status|settings|history|brain)|seeyourai learn history)/g)) {
+      expect(MAINTAINER_ALLOW.some(a => a.startsWith(`Bash(${m[1]}`))).toBe(true)
+    }
   })
 })
