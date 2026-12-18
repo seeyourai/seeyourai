@@ -265,6 +265,10 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
     if (name.startsWith('BOT_MAIL_')) childEnv[name] = value
   }
   childEnv.BOT_MAIL_DIR = botMailDir
+  // The note picker's settings (lib/bot/note-picker.ts): the web channel reads them. The key itself is never here, only the file's path.
+  for (const name of ['NOTE_PICKER', 'NOTE_PICKER_MODEL', 'NOTE_PICKER_KEY_FILE', 'NOTE_PICKER_WORKSPACE', 'NOTE_PICKER_MONTHLY_USD']) {
+    if (raw[name] !== undefined) childEnv[name] = raw[name]
+  }
   childEnv.BOT_NAME = botName
   // Marks the agent's own session: its channel servers and session-start hooks run only where this names the agent (agent-session.ts).
   childEnv[AGENT_SESSION_ENV] = botName

@@ -13,7 +13,8 @@ import { runWatchdogLoop } from '../commands/watchdog.ts'
 import { switchDefaultBypassAt } from '../commands/bot-permissions.ts'
 import { migrateHostInstructions, repairMaintainerLaunchFile } from '../commands/maintainer.ts'
 import { notifyRestart } from '../commands/notify.ts'
-import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
+import { cmdNotePicks } from '../commands/note-picks.ts'
+import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import type { Command } from './command.ts'
 import type { DaemonStart } from './context.ts'
@@ -29,7 +30,7 @@ import { isAgentSession } from '../lib/bot/agent-session.ts'
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => args[0] === 'host' ? hostStartsDaemon(args.slice(1)) : !['app-guard', 'daemon', 'journal', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure'].includes(args[0] ?? ''),
+  startsDaemon: args => args[0] === 'host' ? hostStartsDaemon(args.slice(1)) : !['app-guard', 'daemon', 'journal', 'note-picks', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure'].includes(args[0] ?? ''),
   unattended: true,
   run: (args, daemon) => cmdInternal(args, daemon),
 }
@@ -245,6 +246,12 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   // The detached talk-journal worker the tick starts; names its bot explicitly.
   if (sub === 'journal') {
     await runJournalWorker(args[1] ?? die('usage: seeyourai internal journal <bot>'))
+    return
+  }
+
+  // What the note picker wrote down for an agent (internal; not in the main help).
+  if (sub === 'note-picks') {
+    await cmdNotePicks(args.slice(1), SEEYOURAI_HOME, BOTS_DIR, die)
     return
   }
 
