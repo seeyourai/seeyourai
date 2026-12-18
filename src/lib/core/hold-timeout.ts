@@ -20,6 +20,14 @@ const SPEAK_HOLD_S = 130
 export const SPEECH_HOLD_S = BUN_MAX_IDLE_S
 /** A write to a bot on another computer waits for that computer, up to 60 s. */
 const REMOTE_WRITE_HOLD_S = 70
+/**
+ * A call to the job store (`job list`, a job's status, a worker's events, commits and end report) is answered inside its
+ * one-at-a-time chain (lib/jobs/job-files.ts): behind a sweep or a big upload on a busy computer it can take more
+ * than 10 s before a byte goes out, and a call cut then is lost (`job list` saw ECONNRESET; a worker's finished work
+ * was refused). It is given a minute.
+ */
+export const JOB_STORE_HOLD_S = 60
+const jobStorePath = (p: string) => /^\/api\/(jobs|worker\/jobs)(\/|$)/.test(p)
 
 /** Seconds this request may sit without a byte moving, or null for the server default. */
 export function holdSeconds(method: string, url: URL): number | null {
@@ -45,17 +53,18 @@ export function holdSeconds(method: string, url: URL): number | null {
       /^\/api\/(jobs\/[^/]+\/events|workers\/[^/]+\/commands\/[^/]+)$/.test(p))) ||
       (m === 'POST' && /^\/api\/workers\/[^/]+\/(update|restart|agent)$/.test(p))) {
     const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait')) || 0))
-    return wait > 0 ? cap(wait + HOLD_MARGIN_S) : null
+    return wait > 0 ? cap(wait + HOLD_MARGIN_S) : jobStorePath(p) ? JOB_STORE_HOLD_S : null
   }
   // A job's tool call (`ask` waits up to 25 s for an answer) and a live instance's inbox wait: held with no byte
   // moving, so Bun's 10 s default cut them (the job saw ECONNRESET on every ask that was not answered at once).
   if (m === 'POST' && /^\/api\/worker\/jobs\/[^/]+\/tool$/.test(p)) return cap(25 + HOLD_MARGIN_S)
   if (m === 'GET' && /^\/api\/worker\/jobs\/[^/]+\/inbox$/.test(p)) {
     const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait')) || 0))
-    return wait > 0 ? cap(wait + HOLD_MARGIN_S) : null
+    return wait > 0 ? cap(wait + HOLD_MARGIN_S) : JOB_STORE_HOLD_S
   }
   // Local speech: whisper and the text-to-speech engines run for tens of seconds.
   if (m === 'POST' && (p === '/api/voice/transcribe' || p === '/api/voice/speak')) return p === '/api/voice/speak' ? SPEAK_HOLD_S : SPEECH_HOLD_S
+  if (jobStorePath(p)) return JOB_STORE_HOLD_S
   return null
 }
 

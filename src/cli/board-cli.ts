@@ -10,7 +10,8 @@ import type { Command } from './command.ts'
 
 /** The other computers' work, asked of this computer's own dashboard; null when it cannot be asked. */
 async function remoteWork(): Promise<RemoteWork | null> {
-  if ((await daemonOwner(DEFAULT_PORT, SEEYOURAI_HOME)) !== 'ours') return null
+  // Optional: a dashboard too busy to answer at once is left out, not waited for.
+  if ((await daemonOwner(DEFAULT_PORT, SEEYOURAI_HOME, 700, 0)) !== 'ours') return null
   try {
     const res = await fetch(`http://localhost:${DEFAULT_PORT}/api/board/work`, { redirect: 'manual', signal: AbortSignal.timeout(15_000) })
     const b = (await res.json()) as { remote?: RemoteWork['bots']; hosts?: RemoteWork['hosts'] }

@@ -85,6 +85,23 @@ describe('the CLI', () => {
     return { code, text: out.join('') }
   }
 
+  test('a dashboard that is up but slow is called busy, never "not running"; a cut connection says so, not a bare ECONNRESET', async () => {
+    const say = async (o: Partial<Parameters<typeof runJobCli>[1]>) => {
+      const out: string[] = []
+      const code = await runJobCli(['list'], { home: '/h', port: 4300, env: {}, cwd: '/', write: s => { out.push(s) }, owner: async () => 'ours' as const, tz: TZ, now: () => T0, waitS: 0, ...o })
+      return { code, text: out.join('') }
+    }
+    const busy = await say({ owner: async () => 'busy' as const })
+    expect(busy.code).toBe(1)
+    expect(busy.text).toContain('the dashboard on port 4300 is running but too busy to answer')
+    expect(busy.text).not.toContain('not running')
+    const reset = Object.assign(new Error('The socket connection was closed unexpectedly.'), { code: 'ECONNRESET' })
+    const cut = await say({ fetch: async () => { throw reset } })
+    expect(cut.text).toBe('seeyourai: the dashboard on port 4300 closed the connection before it answered GET /api/jobs (ECONNRESET): it is running but busy; try again in a minute\n')
+    const gone = await say({ fetch: async () => { throw Object.assign(new Error('Unable to connect. Is the computer able to access the url?'), { code: 'ConnectionRefused' }) } })
+    expect(gone.text).toContain('stopped while answering GET /api/jobs')
+  })
+
   test('list is newest first and stops at --limit (default 20)', async () => {
     const jobs = Array.from({ length: 25 }, (_, i) => job({ id: `j-job${String(i).padStart(3, '0')}`, createdAt: T0 + i * 1000, status: 'done' }))
     const all = await run(['list'], { '/api/jobs': () => ({ jobs }) })

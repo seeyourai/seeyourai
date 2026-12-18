@@ -35,10 +35,31 @@ export const NONCE_RE = /^[0-9a-f]{32}$/
 
 export const daemonProof = (key: string, nonce: string): string => createHmac('sha256', key).update(`seeyourai daemon ${nonce}`).digest('hex')
 
-/** ours / other = another account's, or another home's / unknown = an older daemon that cannot say / none = nothing answers. */
-export type DaemonOwner = 'ours' | 'other' | 'unknown' | 'none'
+/**
+ * ours / other = another account's, or another home's / unknown = an older daemon that cannot say / none = nothing
+ * answers / busy = something holds the port but did not answer in time, twice (a dashboard too busy to answer, not a
+ * dashboard that is down: never start another one for it).
+ */
+export type DaemonOwner = 'ours' | 'other' | 'unknown' | 'none' | 'busy'
 
-export async function daemonOwner(port: number, home: string, timeoutMs = 700): Promise<DaemonOwner> {
+/** How long the second look waits, after the first got no answer in its short time: a busy dashboard still answers. */
+export const BUSY_WAIT_MS = 15_000
+
+/** What a command says when the dashboard is up but did not answer (DaemonOwner 'busy'). */
+export const busyDaemon = (port: number): string =>
+  `the dashboard on port ${port} is running but too busy to answer (no reply in ${BUSY_WAIT_MS / 1000} s); try again in a minute`
+
+/** `slowMs`: how long a second look waits when the first got no answer in `timeoutMs` (0 = no second look: say busy at once, for a caller that can do without it). */
+export async function daemonOwner(port: number, home: string, timeoutMs = 700, slowMs = BUSY_WAIT_MS): Promise<DaemonOwner> {
+  const first = await ownerOnce(port, home, timeoutMs)
+  // Nothing listening is refused at once; a dashboard that is busy takes the connection and answers late: wait for it.
+  if (first !== 'slow') return first
+  if (slowMs <= 0) return 'busy'
+  const second = await ownerOnce(port, home, Math.max(timeoutMs, slowMs))
+  return second === 'slow' ? 'busy' : second
+}
+
+async function ownerOnce(port: number, home: string, timeoutMs: number): Promise<DaemonOwner | 'slow'> {
   const nonce = randomBytes(16).toString('hex')
   try {
     const res = await fetch(`http://localhost:${port}/healthz?nonce=${nonce}`, { signal: AbortSignal.timeout(timeoutMs) })
@@ -49,10 +70,26 @@ export async function daemonOwner(port: number, home: string, timeoutMs = 700): 
     if (!key) return 'other'
     const [a, b] = [Buffer.from(j.proof), Buffer.from(daemonProof(key, nonce))]
     return a.length === b.length && timingSafeEqual(a, b) ? 'ours' : 'other'
-  } catch {
-    return 'none'
+  } catch (e) {
+    return isTimeout(e) ? 'slow' : 'none'
   }
 }
+
+/**
+ * What a command says when a call to its own dashboard broke before the answer came (Bun cuts a request that sends
+ * nothing for 10 s: ECONNRESET), instead of the bare error: a refused connection is a dashboard that stopped, anything
+ * else one that is up and too busy.
+ */
+export function callBroke(port: number, method: string, path: string, e: unknown): string {
+  const what = `${method} ${path.replace(/\?.*$/, '')}`
+  const code = typeof (e as { code?: unknown })?.code === 'string' ? (e as { code: string }).code : ''
+  const said = `${code} ${e instanceof Error ? e.message : String(e)}`
+  if (/ECONNREFUSED|ConnectionRefused|Unable to connect/i.test(said)) return `the dashboard on port ${port} stopped while answering ${what}: check it with seeyourai daemon status`
+  return `the dashboard on port ${port} closed the connection before it answered ${what} (${code || (e instanceof Error ? e.message : String(e))}): it is running but busy; try again in a minute`
+}
+
+/** The wait ran out (AbortSignal.timeout), as opposed to a refused or broken connection. */
+export const isTimeout = (e: unknown): boolean => { const n = (e as { name?: unknown } | null)?.name; return n === 'TimeoutError' || n === 'AbortError' }
 
 /** True iff this home's daemon is running on `port` AND reports an active TLS listener. */
 export async function daemonTlsServing(port: number, home: string, timeoutMs = 700): Promise<boolean> {

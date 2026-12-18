@@ -130,6 +130,39 @@ describe('what it watches and when it compares', () => {
     expect(f.open()).toEqual(['/b/alpha', '/b/alpha/backlog', '/b/alpha/backlog/tasks'])
     w.stop()
   })
+  test('a watch that keeps dying is tried again later and later (not a compare three times a second); an event resets it', async () => {
+    const f = fake()
+    f.dirs.add('/b/alpha/backlog').add('/b/alpha/backlog/tasks')
+    const w = startBoardWatch(f.deps)
+    await w.started
+    f.calls.length = 0
+    const all = ['/b/alpha', '/b/alpha/backlog', '/b/alpha/backlog/tasks']
+    // The watch thread dies: every watch of the bot dies at once, which is one death.
+    const dieAll = () => { for (const p of all) f.kill(p) }
+    dieAll()
+    await f.run(300)
+    expect(f.calls).toEqual(['alphabot'])
+    expect(f.open()).toEqual(all)
+    dieAll()
+    await f.run(300)
+    expect(f.calls).toEqual(['alphabot']) // the second time it waits longer
+    await f.run(600)
+    expect(f.calls).toEqual(['alphabot', 'alphabot'])
+    for (let i = 0; i < 12; i++) { dieAll(); await f.run(60_000) }
+    dieAll()
+    await f.run(59_999)
+    expect(f.pending()).toBeGreaterThan(0) // capped at a minute, still tried
+    await f.run(60_000)
+    expect(f.open()).toEqual(all)
+    // A change seen again: the next death is answered at the usual pace.
+    f.emit('/b/alpha/backlog/tasks', 'x.md')
+    await f.run(300)
+    f.calls.length = 0
+    dieAll()
+    await f.run(300)
+    expect(f.calls).toEqual(['alphabot'])
+    w.stop()
+  })
   test('two compares of one bot never overlap: an event during one makes it run once more', async () => {
     const f = fake()
     f.dirs.add('/b/alpha/backlog').add('/b/alpha/backlog/tasks')

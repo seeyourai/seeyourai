@@ -156,9 +156,10 @@ export async function resolveBotRef(name: string, opts: Omit<RosterOpts, 'hasSes
 
 /** Every bot and whether its session is running, in name order. */
 export async function botRoster(opts: RosterOpts): Promise<RosterBot[]> {
-  const out: RosterBot[] = []
-  for (const ref of await botRefs(opts)) out.push({ ...ref, running: await opts.hasSession(ref.session) })
-  return out
+  // Asked together: one look at the sessions answers them all (lib/system/tmux.ts hasSession).
+  const refs = await botRefs(opts)
+  const running = await Promise.all(refs.map(ref => opts.hasSession(ref.session)))
+  return refs.map((ref, i) => ({ ...ref, running: running[i]! }))
 }
 
 export interface DeclaredBrief { name: string; provider: 'claude' | 'ollama'; running: boolean }

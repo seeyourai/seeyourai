@@ -444,7 +444,7 @@ export function ago(ms: number): string {
  */
 export function daemonStatus(owner: DaemonOwner, check: MachineCheck | undefined, port: number): { text: string; code: number } {
   const up = owner !== 'none' && owner !== 'other'
-  const lines = [up ? `daemon: running at http://localhost:${port}  (dashboard + /api + /mcp)` : owner === 'other' ? `daemon: not running. ${otherDaemon(port)}` : `daemon: not running on port ${port}`]
+  const lines = [up ? `daemon: running at http://localhost:${port}  (dashboard + /api + /mcp)${owner === 'busy' ? '; busy: it did not answer in time' : ''}` : owner === 'other' ? `daemon: not running. ${otherDaemon(port)}` : `daemon: not running on port ${port}`]
   if (check && check.state !== 'ok' && owner !== 'other') {
     lines.push(`  ${check.detail}`)
     if (check.fix) lines.push(`  ${check.fix.text}`, ...(check.fix.command ? [`    ${check.fix.command}`] : []))
