@@ -28,7 +28,9 @@
  *
  * RECEIPTS (src/lib/channels/chat-receipts.ts). The ticks on a message of the human's: this server notes
  * in `receipts.jsonl`, beside the threads (never in one), when each message went into the bot's
- * session ("reached") and when the bot's transcript shows it took the message up ("started").
+ * session ("reached") and when the bot's transcript shows it took the message up ("started"), and then
+ * when the turn that took it up ended, and how ("ended": finished, stopped, failed, lost;
+ * src/lib/claude/web-turn-end.ts), so every device draws the same end of a turn.
  *
  * REACTIONS (./reactions.ts). A reaction is one more line in the thread:
  *   { kind: "reaction", target, emoji, by: "human"|"bot", ts, text: "", remove? }
@@ -76,8 +78,10 @@ import { appendThreadChunk, threadsLockPath } from '../../src/lib/channels/threa
 import { markThreadWriter } from '../../src/lib/channels/thread-writers.ts'
 import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from './permissions.ts'
 import { PERMISSIONS_FILE } from '../../src/lib/channels/permission-log.ts'
-import { RECEIPTS_FILE, receiptIdsOf, receiptLine, sinceLine, type ReceiptStage } from '../../src/lib/channels/chat-receipts.ts'
+import { endedLine, foldReceiptLines, openTurnsOf, RECEIPTS_FILE, receiptIdsOf, receiptLine, sinceLine, type ReceiptStage } from '../../src/lib/channels/chat-receipts.ts'
 import { readPickedUp } from '../../src/lib/claude/web-picked-up.ts'
+import { activeTranscript } from '../../src/lib/claude/transcript.ts'
+import { fsWatchIo, lookAtWatch, newWatch, WATCH_MAX_MS, type EndWatch } from '../../src/lib/claude/web-turn-end.ts'
 import { exitIfNotAgentSession } from '../../src/lib/bot/agent-session.ts'
 
 // Plain Claude Code in the agent's folder reads the same .mcp.json: it must not run the agent's chat.
@@ -175,29 +179,63 @@ function noteReached(thread: string, id: string): void {
   writeReceipt(receiptLine(thread, id, 'reached', new Date().toISOString()))
   process.stderr.write(`web channel: receipt reached ${id}\n`)
   waitingToStart.set(id, { thread, since: Date.now() })
+  keepLooking()
+}
+
+function keepLooking(): void {
   pickUpTimer ??= setInterval(lookForPickUps, PICK_UP_POLL_MS)
   pickUpTimer.unref?.()
 }
 
+// The turns of messages picked up, watched to their end (src/lib/claude/web-turn-end.ts): id → watch.
+const waitingToEnd = new Map<string, EndWatch>()
+
 function lookForPickUps(): void {
   const now = Date.now()
   for (const [id, w] of waitingToStart) if (now - w.since > PICK_UP_GIVE_UP_MS) waitingToStart.delete(id)
-  if (!waitingToStart.size) {
+  if (!waitingToStart.size && !waitingToEnd.size) {
     if (pickUpTimer) clearInterval(pickUpTimer)
     pickUpTimer = null
     return
   }
-  for (const [id, at] of readPickedUp(BOT_DIR_FOR_TRANSCRIPT, new Set(waitingToStart.keys()))) {
-    writeReceipt(receiptLine(waitingToStart.get(id)!.thread, id, 'started' satisfies ReceiptStage, at))
-    waitingToStart.delete(id)
-    process.stderr.write(`web channel: receipt started ${id}\n`)
+  if (waitingToStart.size) {
+    for (const [id, at] of readPickedUp(BOT_DIR_FOR_TRANSCRIPT, new Set(waitingToStart.keys()))) {
+      const thread = waitingToStart.get(id)!.thread
+      writeReceipt(receiptLine(thread, id, 'started' satisfies ReceiptStage, at))
+      waitingToStart.delete(id)
+      waitingToEnd.set(id, newWatch(id, thread, Date.parse(at) || now))
+      process.stderr.write(`web channel: receipt started ${id}\n`)
+    }
   }
+  if (waitingToEnd.size) lookForEnds(now)
+}
+
+/** One look at the transcript for each turn watched; an end found is noted once, then the watch is let go. */
+function lookForEnds(now: number): void {
+  let io
+  try { io = fsWatchIo(activeTranscript(BOT_DIR_FOR_TRANSCRIPT), now) } catch { return }
+  for (const [id, w] of waitingToEnd) {
+    let found
+    try { found = lookAtWatch(w, io) } catch { found = { how: 'unknown' as const, at: now } }
+    if (!found) continue
+    writeReceipt(endedLine(w.thread, id, found.how, new Date(found.at).toISOString()))
+    waitingToEnd.delete(id)
+    process.stderr.write(`web channel: turn of ${id} ended: ${found.how}\n`)
+  }
+}
+
+/** Started again in the middle of a turn: watch on the turns the last run saw start and not end. */
+function adoptOpenTurns(text: string): void {
+  for (const t of openTurnsOf(foldReceiptLines(text), Date.now() - WATCH_MAX_MS)) waitingToEnd.set(t.id, newWatch(t.id, t.thread, t.started, { adopted: true }))
+  if (waitingToEnd.size) keepLooking()
 }
 
 /** Keep the file short: a long-lived bot's receipts are only wanted for recent messages. */
 function startReceipts(): void {
   try {
-    const lines = existsSync(RECEIPTS) ? readFileSync(RECEIPTS, 'utf8').split('\n').filter(l => l.trim()) : []
+    const text = existsSync(RECEIPTS) ? readFileSync(RECEIPTS, 'utf8') : ''
+    adoptOpenTurns(text)
+    const lines = text.split('\n').filter(l => l.trim())
     if (lines.length > RECEIPTS_KEEP * 2) {
       // Older messages lose their receipts here, so they must stop counting as tracked: a new "since" at the oldest kept line.
       const kept = lines.slice(-RECEIPTS_KEEP)
@@ -209,7 +247,8 @@ function startReceipts(): void {
     process.stderr.write(`web channel: could not trim the receipts: ${e}\n`)
   }
   // From the first start, a message with no receipt is one still waiting to be delivered (the folded file reads the EARLIEST "since").
-  writeReceipt(sinceLine(new Date().toISOString()))
+  // `ends`: from here on, every message picked up gets the end of its turn noted.
+  writeReceipt(sinceLine(new Date().toISOString(), true))
 }
 startReceipts()
 

@@ -5,12 +5,17 @@
 //   working    the agent picked up your message three minutes ago and is still on it (the scene
 //              answers the bot list with `working`)
 //   stopped    the turn ended without an answer: the harness's line says the model failed
+//   stopped-elsewhere  Stop was pressed on another device: the computer noted the turn stopped
+//              (receipts "ended", how stopped), and this browser has no press of its own
+//   lost       the computer noted the agent's session ended mid-turn (how lost)
+//   open       the computer notes the turn still runs, the agent's live word is idle and its last
+//              answer was five minutes ago: "Last active", never Done
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 import { gradientPng } from '../lib/placeholder-media.ts'
-import { receiptLine, sinceLine } from '../../../src/lib/channels/chat-receipts.ts'
+import { endedLine, receiptLine, sinceLine } from '../../../src/lib/channels/chat-receipts.ts'
 
 const BOT = 'helperbot'
 const MIN = 60_000
@@ -35,10 +40,16 @@ function exampleMachine(root: string, host: string, now: number, arg: string): v
     say('t0001', 'in', 'Is it too late to sow peas?', 30),
     say('t0002', 'out', 'Not yet. Sow them this week along the fence.', 30),
   ]
-  const receipts = [sinceLine(when(120)), receiptLine('voice', 't0001', 'reached', when(30)), receiptLine('voice', 't0001', 'started', when(30))]
+  const noted = arg === 'stopped-elsewhere' || arg === 'lost' || arg === 'open'
+  const receipts = [sinceLine(when(120), noted), receiptLine('voice', 't0001', 'reached', when(30)), receiptLine('voice', 't0001', 'started', when(30))]
   lines.push(say('t0003', 'in', 'Can you draw a planting plan for the two raised beds and open a pull request with the watering schedule?', 9))
   receipts.push(receiptLine('voice', 't0003', 'reached', when(9)))
-  if (arg === 'working') {
+  if (noted) {
+    receipts.push(receiptLine('voice', 't0003', 'started', when(8)))
+    lines.push(say('t0004', 'out', 'On it: sketching the beds first, then the schedule.', 7))
+    if (arg === 'open') lines.push(say('t0006', 'out', 'The plan is drawn. Writing the watering schedule now.', 5))
+    else receipts.push(endedLine('voice', 't0003', arg === 'lost' ? 'lost' : 'stopped', when(4)))
+  } else if (arg === 'working') {
     receipts.push(receiptLine('voice', 't0003', 'started', when(3)))
   } else {
     receipts.push(receiptLine('voice', 't0003', 'started', when(8)))
