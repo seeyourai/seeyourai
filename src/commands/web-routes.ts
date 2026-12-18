@@ -407,7 +407,7 @@ export function localChatFeed(o: { botsDir?: string; seeyouraiHome?: string }): 
 }
 
 /** Jobs handed to this computer's workers, kept in <home>/jobs; their cards are on this computer's bots' boards. */
-export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localActive?: () => boolean }): JobService {
+export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localActive?: () => boolean; /** The daemon's job sweep interval (ms), only where that loop runs: it lets the service tell its own stall from a lost worker. */ loopMs?: number }): JobService {
   const home = homeOf(o)
   return createJobService({
     home, authDirPath: authDir(o.seeyouraiHome),
@@ -418,6 +418,7 @@ export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localAc
     mail: createJobMail({ home, botsDir: o.botsDir }),
     // The owner is told once, at the end, through the agent's own channel (commands/job-notice-send.ts).
     notifier: jobNotifier({ seeyouraiHome: home, botsDir: o.botsDir, log: l => console.error(`daemon: jobs: ${l}`) }),
+    ...(o.loopMs ? { loopMs: o.loopMs } : {}),
   })
 }
 

@@ -8,7 +8,7 @@
 
 import type { BoardAction } from '../bot/board-model.ts'
 import { displayStatus, harnessBillingLabel } from './run-record.ts'
-import { isFinal, type Job, type JobCard, type JobEvent } from './job-store.ts'
+import { isFinal, LATE_LINE, type Job, type JobCard, type JobEvent } from './job-store.ts'
 import { diffStatBlock } from './diff-stat.ts'
 import { filesFetchCommand, outputLines } from './job-outputs.ts'
 
@@ -77,13 +77,15 @@ export function planCard(job: Job, events: readonly JobEvent[], now: number): Ca
       : job.status === 'done' ? `Job ${job.id} on ${job.worker} finished; it proposes this card is done (check before moving it).`
       : displayStatus(job) === 'cancelled' ? `Job ${job.id} on ${job.worker} was cancelled${job.reason && job.reason !== 'cancelled' ? ` (${job.reason})` : ''}.`
       : `Job ${job.id} on ${job.worker} failed${job.reason ? ` (${job.reason})` : ''}.`
+    // An end that came after a lost connection replaces the earlier "failed (the worker disconnected)" note, and says so.
+    const late = job.deliveredLate ? ` It was ${LATE_LINE}.` : ''
     const result = job.result ? `\n\n${firstLines(job.result)}` : ''
     // What its commits changed, worked out by the worker (lib/jobs/diff-stat.ts): counts and the biggest files, never contents.
     const changed = job.diffStat ? `\n\nCommits: ${diffStatBlock(job.diffStat)}` : ''
     // The files it brought back (lib/jobs/job-outputs.ts): name, type and size each, and the command that copies them.
     const files = job.files?.length ? `\n\nFiles (${job.files.length}), on the job's page or with ${filesFetchCommand(job.id)}:\n${outputLines(job.files).join('\n')}` : ''
     const left = job.filesLeft?.length ? `\n\nFiles left out: ${job.filesLeft.map(l => `${l.name} (${l.why})`).join('; ')}` : ''
-    actions.push({ action: 'note', id, text: `${head} (${harnessBillingLabel(job)})${next.started ? '' : starter}${result}${changed}${files}${left}\n\nFull log: seeyourai job logs ${job.id}` })
+    actions.push({ action: 'note', id, text: `${head} (${harnessBillingLabel(job)})${late}${next.started ? '' : starter}${result}${changed}${files}${left}\n\nFull log: seeyourai job logs ${job.id}` })
     next.closed = true
     next.written = events.length
   }

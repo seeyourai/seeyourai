@@ -23,7 +23,7 @@ import { JobEventReader } from './job-events-read.ts'
 import type { TranscriptFs } from '../claude/transcript-cache.ts'
 import { planCard, jobAuthor } from './job-card.ts'
 import { recordJobUsage } from '../bot/board-usage.ts'
-import { onOutsideInput } from './trusted-computers.ts'
+import { computerTrustedFor, onOutsideInput } from './trusted-computers.ts'
 import { asksForSecret, cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { secretKinds } from '../core/mask-secrets.ts'
 import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange, teachExpired } from './brain-changes.ts'
@@ -32,7 +32,7 @@ import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.
 import type { BuiltPackage } from './agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import {
-  claim, dialsOf, finish, isFinal, JOB_ID_RE, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
+  claim, dialsOf, finish, finishLate, isFinal, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord,
   type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type Step,
 } from './job-store.ts'
 
@@ -70,6 +70,11 @@ export interface JobServiceOpts {
   ownerNotices?: boolean
   /** How event files are read (tests pass one that counts bytes). */
   eventFs?: TranscriptFs
+  /**
+   * How often the daemon's own loop sweeps the jobs (ms). Set only where that loop runs: a sweep much later than this means this
+   * computer stalled (it slept, or ran out of memory), and every open job then gets a fresh heartbeat window before it is judged lost.
+   */
+  loopMs?: number
 }
 
 export interface JobService {
@@ -120,9 +125,10 @@ export interface JobService {
   list(o?: { card?: string; worker?: string; agent?: string }): Promise<Job[]>
   /** Events from number `after` on, waiting up to `waitMs` for one (or for the job to end). */
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
-  cancel(id: string, reason?: string): Promise<Job | null>
+  /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
+  cancel(id: string, reason?: string, by?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean }): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string): Promise<{ job: Job; jobKey: string } | null>
   /** Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full. */
   message(id: string, text: string, files?: InboxFile[]): Promise<boolean>
   /** An instance job's events below number `upTo` have been read by the primary: drop them, so a chatty copy never fills the log. */
@@ -132,16 +138,20 @@ export interface JobService {
   /** The package of a job, for the worker it is on and only with the job's key; null when there is none (any more). */
   getPackage(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   /** A repo job's commits (lib/jobs/job-bundle.ts), sent by its worker with the job's key before it ends. The header is checked; the bundle is kept with the record. */
-  putBundle(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number): Promise<Step>
+  putBundle(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number, enrollment?: string): Promise<Step>
   /** The job's kept bundle, or null. */
   getBundle(id: string): Promise<Buffer | null>
   /**
    * One file the job brings back (lib/jobs/job-outputs.ts), sent by its worker with the job's key before it ends. The name, the size
    * and the job's count and total are checked here again; the type comes from the name. Kept with the record like the bundle.
    */
-  putFile(id: string, worker: string, jobKey: string | null, name: string, data: Buffer | { file: string }): Promise<Step>
+  putFile(id: string, worker: string, jobKey: string | null, name: string, data: Buffer | { file: string }, enrollment?: string): Promise<Step>
   report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[]): Promise<Step<{ cancel: boolean }>>
-  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }): Promise<Step>
+  /**
+   * The worker's end. A job ended only by a lost connection (`job.lost`) takes it once more, late, from the same enrollment with the
+   * same key within LATE_DELIVERY_MS (`enrollment`: the caller's token hash; without it nothing late is taken). So do putBundle and putFile.
+   */
+  finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, enrollment?: string): Promise<Step>
   /** A job's tool call (lib/jobs/job-tools.ts): only with the job's own key, only about that job. */
   tool(id: string, worker: string, jobKey: string | null, call: unknown): Promise<ToolResult>
   /** The agent or owner answers a question (the oldest open one when none is named). */
@@ -420,9 +430,55 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   /** Sweep one job: revoked, lost, timed out; then its card, then telling the owner. Inside serial. */
   const settle = async (job: Job, enrolled: Set<string>): Promise<Job> => {
-    const swept = sweep(job, now(), enrolled.has(job.worker), lastPoll.get(job.worker))
+    const swept = sweep(job, now(), enrolled.has(job.worker), lastPoll.get(job.worker), aliveSince())
     if (swept !== job) { await save(swept); wake() }
     return planNotice(await toCard(swept))
+  }
+  /**
+   * This computer's own liveness (opts.loopMs): when it was last back from a stall. A gap between two looks of more than twice the
+   * loop (at least 30 s) is a stall of its own (it slept, or it was starved), as is its start; from then each open job gets a fresh window.
+   */
+  let lastLook: number | null = null
+  let backAt = 0
+  const aliveSince = (): number => {
+    if (!o.loopMs) return 0
+    const t = now()
+    if (lastLook === null || t - lastLook > Math.max(2 * o.loopMs, 30_000)) {
+      if (lastLook !== null) log(`this computer was stalled for ${Math.round((t - lastLook) / 1000)} s: open jobs get a fresh heartbeat window before any is judged lost`)
+      backAt = t
+    }
+    // The clock went back: the mark is never in the future, or no job would be judged lost until the clock caught up.
+    if (backAt > t) backAt = t
+    lastLook = t
+    return backAt
+  }
+  /**
+   * Why a late report for a job ended by a lost connection is refused, or null when it may be taken: the same worker and
+   * enrollment, the same attempt's key, within the window, still enrolled, and not untrusted since. Inside serial.
+   */
+  const lateRefusal = async (job: Job, worker: string, jobKey: string | null, enrollment: string | undefined): Promise<string | null> => {
+    const lost = job.lost
+    if (!lost || !lateOpen(job, worker, now())) return `the job is over (${job.status}): this report was refused`
+    if (!enrollment || !lost.enrollment || !timingSafeEqual(enrollment, lost.enrollment)) return 'the job is over: it was lost by another enrollment of this worker'
+    if (!(await loadWorkers(o.authDirPath)).workers.some(w => w.name === worker && w.tokenHash === enrollment)) return 'the job is over: this worker is no longer enrolled as it was'
+    if (lost.trusted && !(await computerTrustedFor(o.home, worker, enrollment).catch(() => false))) return 'the job is over: the owner no longer trusts this computer'
+    if (!(await keyOk({ ...job, jobKeyHash: lost.keyHash }, jobKey))) return 'wrong job key'
+    // Its card was run again since: the newer attempt wins, never two results on one card.
+    if (job.card && (await all()).some(j => j.id !== job.id && j.createdAt > job.createdAt && j.card?.bot === job.card!.bot && j.card.id.toLowerCase() === job.card!.id.toLowerCase())) return 'the job is over: its card was run again since'
+    return null
+  }
+  /** May this end report add the final words to a job ended done before it came (`tailKeyHash`)? Inside serial. */
+  const tailOk = async (job: Job, jobKey: string | null, enrollment: string | undefined): Promise<boolean> => {
+    if (!job.tailKeyHash || job.lost || job.deliveredLate || now() - (job.endedAt ?? 0) > LATE_DELIVERY_MS) return false
+    // The enrollment that claimed it; this computer's own runner has none on either side. A job claimed before claims were
+    // recorded: an enrollment that is this worker's now (the job's own key is needed either way).
+    const same = job.claimedBy ? !!enrollment && timingSafeEqual(enrollment, job.claimedBy.enrollment)
+      : job.worker === LOCAL_WORKER ? enrollment === undefined
+      : !!enrollment && (await loadWorkers(o.authDirPath)).workers.some(w => w.name === job.worker && w.tokenHash === enrollment)
+    if (!same) return false
+    // As for a late end: not from a computer the owner trusted then and no longer does.
+    if (job.claimedBy?.trusted && !(await computerTrustedFor(o.home, job.worker, job.claimedBy.enrollment).catch(() => false))) return false
+    return keyOk({ ...job, jobKeyHash: job.tailKeyHash }, jobKey)
   }
   const enrolledNow = async () => {
     const names = new Set((await loadWorkers(o.authDirPath)).workers.map(w => w.name))
@@ -621,7 +677,9 @@ export function createJobService(o: JobServiceOpts): JobService {
       }
       const step = finish(job, worker, { status: 'done', result, exitCode: 0, ...(call.blocked ? { blocked: true } : {}) }, now())
       if (!step.ok) return refuse(step.error, step.status)
-      const ended = lost ? { ...step.job, unansweredQuestion: true } : step.job
+      // Its worker's end report may still add the model's final words, once, with this key.
+      const tail = job.jobKeyHash ? { tailKeyHash: job.jobKeyHash } : {}
+      const ended = lost ? { ...step.job, unansweredQuestion: true, ...tail } : { ...step.job, ...tail }
       await save(ended)
       wake()
       await toCard(ended)
@@ -694,14 +752,26 @@ export function createJobService(o: JobServiceOpts): JobService {
       const events = await eventReader.from(await evFileForRead(id), base, Math.max(from, base))
       return { job, events, next: Math.max(from, base) + events.length }
     },
-    cancel: (id, reason) => serial(async () => {
+    cancel: (id, reason, by) => serial(async () => {
       const job = await read(id)
       if (!job) return null
+      if (job.lost) {
+        // Waiting for its end after a lost connection: cancelling declines that end, for good.
+        const { lost: _l, ...rest } = job
+        let declined: Job = { ...rest, reason: 'the worker disconnected; its late delivery was cancelled', ...(job.commitsLost ? { commitsLost: `its late delivery was cancelled; the commits are kept on ${job.worker} for ${KEPT_DAYS} days` } : {}) }
+        declined = await addEvent(declined, { type: 'progress', text: `${by ? `Cancelled by ${by}` : 'Cancelled'}: its late delivery is declined. An end its worker sends after a lost connection is refused.${job.bundle ? ' The commits that came before this are kept.' : ''}` })
+        log(`job ${id}: its late delivery was cancelled${by ? ` by ${by}` : ''}`)
+        // The card was told the work would still come: say it will not. (A job that called done made no such promise there.)
+        if (declined.card && declined.status !== 'done') declined = { ...declined, card: { ...declined.card, closed: false } }
+        await save(declined)
+        wake()
+        return toCard(declined)
+      }
       const next = requestCancel(job, now(), reason)
       if (next !== job) { await save(next); wake() }
       return planNotice(await toCard(next))
     }),
-    claimNext: (worker, waitMs = 0, cap = 1, features = {}) => waitUntil(waitMs, () => serial(async () => {
+    claimNext: (worker, waitMs = 0, cap = 1, features = {}, enrollment) => waitUntil(waitMs, () => serial(async () => {
       const enrolled = await enrolledNow()
       if (!enrolled.has(worker)) return null
       lastFeatures.set(worker, { instance: features.instance === true })
@@ -760,7 +830,11 @@ export function createJobService(o: JobServiceOpts): JobService {
         return null
       }
       // A worker that reads the inbox runs a Claude Code job so that `job say` reaches it at its next turn.
-      const claimed = features.steer === true && !step.job.instance && step.job.runner !== 'agent-sdk' && (step.job.harness ?? 'claude') === 'claude' ? { ...step.job, steerable: true as const } : step.job
+      const steered = features.steer === true && !step.job.instance && step.job.runner !== 'agent-sdk' && (step.job.harness ?? 'claude') === 'claude' ? { ...step.job, steerable: true as const } : step.job
+      // A worker that says it delivers late keeps a one-shot job's end when it cannot send it, and sends it when it is back (never an instance's).
+      const late: Job = features.late === true && !steered.instance ? { ...steered, lateOk: true } : steered
+      // Who took it, and whether the owner trusted that computer then: only that enrollment may end it late or add to its end.
+      const claimed: Job = enrollment ? { ...late, claimedBy: { enrollment, ...(await computerTrustedFor(o.home, worker, enrollment).catch(() => false) ? { trusted: true as const } : {}) } } : late
       await save(claimed)
       wake()
       return { job: await toCard(claimed), jobKey }
@@ -825,14 +899,17 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!job || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return null
       return readFile(pkgFile(id)).catch(() => null)
     }),
-    putBundle: (id, worker, jobKey, data, commits) => serial(async () => {
+    putBundle: (id, worker, jobKey, data, commits, enrollment) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
       if (isFinal(job.status)) {
-        log(`job ${id}: commits REFUSED, the job already ended (${job.status}${job.endedAt ? ` at ${new Date(job.endedAt).toISOString()}` : ''}); they did not come here, but the worker keeps the job's checkout (with its commits) for ${KEEP_MS / 86_400_000} days in its jobs/.kept/${id} folder`)
-        return { ok: false, error: `the job already ended (${job.status}), so its commits were refused`, status: 403 }
-      }
-      if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
+        // Ended only by a lost connection: its own worker may still send this attempt's commits, once, before its late end.
+        const why = job.lost ? await lateRefusal(job, worker, jobKey, enrollment) : 'not late'
+        if (why) {
+          log(`job ${id}: commits REFUSED, the job already ended (${job.status}${job.endedAt ? ` at ${new Date(job.endedAt).toISOString()}` : ''})${job.lost ? `: ${why}` : ''}; they did not come here, but the worker keeps the job's checkout (with its commits) for ${KEEP_MS / 86_400_000} days in its jobs/.kept/${id} folder`)
+          return { ok: false, error: `the job already ended (${job.status}), so its commits were refused`, status: 403 }
+        }
+      } else if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
       if (!job.repo) return { ok: false, error: 'this job has no repo', status: 409 }
       if (job.bundle) return { ok: false, error: 'this job already sent its commits', status: 409 }
       const size = Buffer.isBuffer(data) ? data.length : (await stat(data.file).catch(() => null))?.size ?? 0
@@ -852,11 +929,12 @@ export function createJobService(o: JobServiceOpts): JobService {
       return { ok: true, job: next }
     }),
     getBundle: id => serial(async () => (JOB_ID_RE.test(id) ? readFile(jobBundlePath(o.home, id)).catch(() => null) : null)),
-    putFile: (id, worker, jobKey, name, data) => serial(async () => {
+    putFile: (id, worker, jobKey, name, data, enrollment) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
-      if (isFinal(job.status)) return { ok: false, error: `the job already ended (${job.status}), so its files were refused`, status: 403 }
-      if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
+      if (isFinal(job.status)) {
+        if (!job.lost || await lateRefusal(job, worker, jobKey, enrollment)) return { ok: false, error: `the job already ended (${job.status}), so its files were refused`, status: 403 }
+      } else if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
       const path = jobOutputPath(o.home, id, name)
       if (!path) return { ok: false, error: 'that file name is not allowed (letters, digits, . _ - only, at most 100)', status: 400 }
       const have = job.files ?? []
@@ -876,7 +954,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const sha256 = await sha256OfFile(tmp)
       await rename(tmp, path)
       // A file arriving is the worker heard from: a slow upload of several files never reads as a lost worker.
-      const next: Job = { ...job, beatAt: now(), files: [...have, { name, type: outputType(name), bytes: size, sha256, at: now() }] }
+      const next: Job = { ...job, ...(isFinal(job.status) ? {} : { beatAt: now() }), files: [...have, { name, type: outputType(name), bytes: size, sha256, at: now() }] }
       await save(next)
       return { ok: true, job: next }
     }),
@@ -897,14 +975,33 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (take.length || next.status !== job.status) wake()
       return { ok: true, job: { cancel: cancel || isFinal(next.status) || !!next.cancelRequested } }
     }),
-    finish: (id, worker, jobKey, body) => serial(async () => {
+    finish: (id, worker, jobKey, body, enrollment) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
+      if (job.lost) {
+        // Ended only by a lost connection: the same enrollment, with this attempt's key, in time, once. Anything else is refused.
+        const why = await lateRefusal(job, worker, jobKey, enrollment)
+        if (why) {
+          log(`job ${id}: a late end report REFUSED: ${why}`)
+          return { ok: false, error: why === 'wrong job key' ? why : `the job already ended (${job.status}): this report was refused (${why})`, status: why === 'wrong job key' ? 403 : 409 }
+        }
+        const step = finishLate(job, worker, body, now())
+        if (!step.ok) { log(`job ${id}: a late end report REFUSED: ${step.error}`); return step }
+        log(`job ${id}: its end was ${LATE_LINE} (${step.job.status})`)
+        let late = await addEvent(step.job, { type: 'progress', text: `Job ${id} on ${worker}: ${LATE_LINE}. It ended ${step.job.status}; the earlier "the worker disconnected" is replaced.` })
+        // Its card gets a new closing note, and whoever was told it failed is told once more (a queue run's summary is not sent again).
+        late = { ...late, ...(late.card ? { card: { ...late.card, closed: false } } : {}), ...(late.notice && late.notice.state !== 'skipped' ? { notice: { state: 'due' as const } } : {}) }
+        await save(late)
+        wake()
+        return { ok: true, job: await planNotice(await toCard(late)) }
+      }
       // A job that ended itself with the done tool has only its summary as the result; the model's final words after it
       // arrive here, from the worker's stream. Keep them too (up to the cap), once.
+      // Only with the job's own key, from the enrollment that claimed it, once, within LATE_DELIVERY_MS; never after a lost connection.
       const tail = typeof body.result === 'string' ? body.result.trim() : ''
-      if (isFinal(job.status) && job.status === 'done' && body.status === 'done' && tail && !(job.result ?? '').includes(tail)) {
-        const merged = { ...job, result: `${job.result ? `${job.result}\n\n` : ''}${tail}`.slice(0, MAX_RESULT_BYTES) }
+      if (isFinal(job.status) && job.status === 'done' && body.status === 'done' && tail && !(job.result ?? '').includes(tail) && await tailOk(job, jobKey, enrollment)) {
+        const { tailKeyHash: _t, ...rest } = job
+        const merged = { ...rest, result: `${job.result ? `${job.result}\n\n` : ''}${tail}`.slice(0, MAX_RESULT_BYTES) }
         await save(merged)
         return { ok: true, job: merged }
       }
@@ -979,6 +1076,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   }
   /** Time's effects on every open job, late card notes, expired bundles, the archive. Inside serial. */
   async function sweepOnce(): Promise<void> {
+    aliveSince()
     const enrolled = await enrolledNow()
     // A kept bundle goes after two weeks (the owner has had time to fetch it).
     for (const j of await all()) {
@@ -995,6 +1093,12 @@ export function createJobService(o: JobServiceOpts): JobService {
         const { files: _f, ...rest } = j
         await save({ ...rest, filesExpired: true })
       }
+    }
+    // A late end that did not come in its window never can: the kept key hash goes.
+    for (const j of await all()) {
+      const lostOver = !!j.lost && now() - j.lost.at > LATE_DELIVERY_MS
+      const tailOver = !!j.tailKeyHash && now() - (j.endedAt ?? 0) > LATE_DELIVERY_MS
+      if (lostOver || tailOver) { const { lost: _l, tailKeyHash: _t, ...rest } = j; await save({ ...rest, ...(j.lost && !lostOver ? { lost: j.lost } : {}), ...(j.tailKeyHash && !tailOver ? { tailKeyHash: j.tailKeyHash } : {}) }) }
     }
     for (const j of await all()) if (!isFinal(j.status) || (j.card && !j.card.closed) || j.notice?.state === 'due') await settle(j, enrolled)
     // An old ended job, settled, moves to the archive (record and events; nothing is deleted).
