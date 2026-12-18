@@ -35,6 +35,7 @@ import { execCapture, type ExecResult } from '../lib/system/proc.ts'
 import { agentsAfterUpdate, type DaemonControl } from './update-apply.ts'
 import { EXIT, withRunFrame, type FrameDeps, type FrameOpts } from './update-run.ts'
 import type { UpdateState } from './update-state.ts'
+import type { ScheduleCheck } from './update-schedules.ts'
 
 export type Exec = (cmd: string[], o?: { timeoutMs?: number }) => Promise<ExecResult>
 
@@ -65,6 +66,8 @@ export interface BinaryUpdateDeps extends FrameDeps, ReleaseDeps {
   arch?: string
   /** How the dashboard is restarted, decided before the binary is touched (daemonControl with `binary`). */
   daemon: () => Promise<DaemonControl>
+  /** Read before the swap: were schedules ticking, and may this run wait for a tick afterwards? Absent: no wait. */
+  schedules?: () => ScheduleCheck
   /** Running bots on this install. */
   runningBots: () => Promise<string[]>
   /** After an update: ask the running agents to prepare for a restart onto the new code; the lines are printed. */
@@ -312,6 +315,7 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
 
       // Decided before the swap, as for a checkout: which dashboard to restart, and which process it is now.
       const control = await d.daemon().catch(e => ({ service: false as const, why: e instanceof Error ? e.message : String(e) }))
+      const ticks = d.schedules?.()
       const before = control.service ? await control.status().catch(() => null) : null
       try { await d.authorize?.() } catch { return failed('worker update authorization failed', s) }
       if (ac.signal.aborted) return failed(`stopped (${ac.signal.reason})`, s)
@@ -333,12 +337,13 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
       let reason: string | undefined
       let todo: string | undefined
       let restored: boolean | undefined
+      let healthyAt = 0
       if (!control.service) {
         todo = `The dashboard was not restarted: ${control.why.replace(/\.+$/, '')}. It runs the new binary from its next start (seeyourai daemon restart).`
       } else {
         say(`restarting the dashboard (${control.describe})…`)
         const h = await control.restart().then(() => control.healthy({ version: target, notPid: before?.pid ?? null, strict: true }), e => ({ ok: false as const, why: `the restart failed: ${e instanceof Error ? e.message : String(e)}` }))
-        if (h.ok) say(`the dashboard answers on ${target}${h.pid ? ` (pid ${h.pid})` : ''}.`)
+        if (h.ok) { healthyAt = Date.now(); say(`the dashboard answers on ${target}${h.pid ? ` (pid ${h.pid})` : ''}.`) }
         else {
           reason = h.why
           // Back to the old file, and the dashboard on it.
@@ -363,8 +368,15 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
       if (kept) rmSync(keep, { force: true })
       // A deliberate downgrade offers that release's app too, for phones set up from now on.
       if (outcome === 'updated') await offerApp(plan.kind === 'change' && plan.direction === 'downgrade')
+      let schedules: UpdateState['schedules']
+      let okLine: string | undefined
+      if (outcome === 'updated' && ticks && (control.service ? healthyAt > 0 : true)) {
+        const r = await ticks.confirm(healthyAt || Date.now(), control.service, say).catch(() => null)
+        if (r) { schedules = r.warn ? 'not-running' : 'running'; if (r.warn) todo = [todo, r.line].filter(Boolean).join(' '); else okLine = r.line }
+      }
       if (outcome === 'updated') {
         tail.push(plan.kind === 'change' && plan.direction === 'reinstall' ? `Reinstalled: ${target}.` : plan.kind === 'change' && plan.direction === 'downgrade' ? `Downgraded: ${o.current} → ${target}.` : `Updated: ${o.current} → ${target}.`)
+        if (okLine) tail.push(okLine)
         if (todo) tail.push(todo)
         tail.push(...await agentsAfterUpdate(d, target))
         tail.push(`The folders older builds wrote in ${join(o.home, 'runtime')}/ can be deleted once nothing runs them.`)
@@ -375,7 +387,7 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
         if (todo) tail.push(todo)
       }
       for (const l of tail) say(l)
-      await record({ outcome, ...s, ...(reason ? { reason } : {}), ...(todo ? { todo } : {}), ...(restored !== undefined ? { restored } : {}) })
+      await record({ outcome, ...s, ...(reason ? { reason } : {}), ...(todo ? { todo } : {}), ...(restored !== undefined ? { restored } : {}), ...(schedules ? { schedules } : {}) })
       return outcome === 'updated' ? EXIT.ok : outcome === 'rolled-back' ? EXIT.rolledBack : EXIT.rollbackUnhealthy
     } finally {
       if (staged) rmSync(staged.path, { force: true })

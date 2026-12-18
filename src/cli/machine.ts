@@ -24,7 +24,10 @@ import { backgroundDeps } from '../commands/daemon-background.ts'
 import { declaredBotsHere, execRaw, realFs, uninstall } from '../commands/uninstall.ts'
 import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { userServicesUp } from '../lib/system/service-manager.ts'
-import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
+import { join } from 'node:path'
+import { isCompiledPath } from '../lib/core/harness-root.ts'
+import { insideTick, scheduleCheck } from '../commands/update-schedules.ts'
+import { BOTS_DIR, DAEMON_PORT, SELF_SCRIPT, SELF_SHELL, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import { ensureMaintainer, ensureSays, migrateMaintainerUsername, refreshMaintainerSettings, repairMaintainerLaunch } from '../commands/maintainer.ts'
 import { capturePane } from '../lib/system/tmux.ts'
@@ -130,6 +133,21 @@ async function cmdUpdate(args: string[]): Promise<void> {
   delete process.env.SEEYOURAI_WORKER_UPDATE
   if (managed && (!task || task.claim.id !== runId || task.claim.kind !== 'update' || !tag)) die('update: missing worker command delivery or release')
   const authorize = maintenance && runId ? () => maintenance.authorizeMaintenanceUpdate(SEEYOURAI_HOME, runId, task) : undefined
+  // Read before anything changes: were schedules ticking, so that a tick can be waited for afterwards.
+  const schedules = async () => {
+    const { lastTickAt, tickIsRunning } = await import('../commands/ops-alert.ts')
+    const { installedTickServes } = await import('../commands/background-watch.ts')
+    const { registerTick } = await import('../commands/register-cron.ts')
+    return scheduleCheck({
+      wasRunning: tickIsRunning(SEEYOURAI_HOME),
+      // An update run by a tick (SEEYOURAI_IN_TICK, set by `seeyourai tick`) does not wait for that tick, nor load its job.
+      inTick: insideTick(process.env.SEEYOURAI_IN_TICK),
+      lastTickAt: () => lastTickAt(SEEYOURAI_HOME),
+      installed: () => installedTickServes(SEEYOURAI_HOME),
+      reload: async () => registerTick(isCompiledPath(SELF_SCRIPT) ? SELF_SHELL : join(SELF_HARNESS, 'bin', 'seeyourai'), { reload: true }),
+    })
+  }
+  const ticks = await schedules()
   const dashboardRun = values['run-id'] !== undefined
   const frame = { home: SEEYOURAI_HOME, check: bools.check, runId: values['run-id'], from: dashboardRun ? 'dashboard' as const : 'cli' as const, how: dashboardRun ? launchedHow(process.env) : undefined }
   // A binary install: no checkout to fetch or fast-forward; the file is replaced by a release's.
@@ -140,7 +158,7 @@ async function cmdUpdate(args: string[]): Promise<void> {
     const code = await runBinaryUpdate(
       { ...frame, dir: binary, binary, current: harnessVersion(), tag, force: bools.force },
       {
-        daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS, binary }), runningBots, afterUpdate, out, authorize,
+        daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS, binary }), schedules: () => ticks, runningBots, afterUpdate, out, authorize,
         app: async (rel, v, x) => describeAppOffer(await offerReleaseApp(rel, v, SEEYOURAI_HOME, x), v),
       },
     )
@@ -156,6 +174,7 @@ async function cmdUpdate(args: string[]): Promise<void> {
       install: dir => bunInstall(dir),
       check: dir => checkNewCode(dir),
       daemon: () => daemonControl({ port: DAEMON_PORT, home: SEEYOURAI_HOME, dir: SELF_HARNESS }),
+      schedules: () => ticks,
       runningBots,
       afterUpdate,
       app: () => offerCheckoutApp(SELF_HARNESS, SEEYOURAI_HOME),

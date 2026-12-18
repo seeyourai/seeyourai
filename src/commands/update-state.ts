@@ -35,6 +35,8 @@ export interface UpdateState {
   reason?: string
   restored?: boolean
   todo?: string
+  /** After an update: whether a tick came once the dashboard was back (absent = not checked). */
+  schedules?: 'running' | 'not-running'
   /** While it runs: the commands that put the checkout back, should the run be ended part way (killed). */
   restore?: string
 }
@@ -58,7 +60,7 @@ export async function writeUpdateState(home: string, s: UpdateState): Promise<vo
 export async function appendUpdateHistory(home: string, s: UpdateState): Promise<void> {
   const f = updateFiles(home)
   await mkdir(f.dir, { recursive: true })
-  const line = [new Date().toISOString(), `old=${s.oldSha ? short(s.oldSha) : '-'}`, `new=${s.newSha ? short(s.newSha) : '-'}`, `result=${s.outcome ?? '?'}`, ...(s.reason ? [`reason=${JSON.stringify(s.reason)}`] : [])].join(' ')
+  const line = [new Date().toISOString(), `old=${s.oldSha ? short(s.oldSha) : '-'}`, `new=${s.newSha ? short(s.newSha) : '-'}`, `result=${s.outcome ?? '?'}`, ...(s.reason ? [`reason=${JSON.stringify(s.reason)}`] : []), ...(s.schedules ? [`schedules=${s.schedules}`] : [])].join(' ')
   await appendFile(f.history, line + '\n')
 }
 

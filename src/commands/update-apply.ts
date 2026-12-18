@@ -71,6 +71,8 @@ export interface ApplyResult {
   restored?: boolean
   /** What the operator should still do (restart the dashboard themself, or recover it). */
   todo?: string
+  /** When the dashboard answered on the new code (ms since epoch); absent: it was not restarted. */
+  healthyAt?: number
 }
 
 /** The commands that put the checkout back by hand, for when the rollback could not. */
@@ -251,7 +253,7 @@ export async function applyUpdate(p: UpdatePlan, d: ApplyDeps): Promise<ApplyRes
   if (!h) return rollback(stopped() ?? 'stopped') // stopped while it waited; an answer that came first stands
   if (!h.ok) return rollback(`the dashboard is not answering on the new code: ${h.why}`)
   say(`the dashboard answers on the new code${h.pid ? ` (pid ${h.pid})` : ''}`)
-  return { ...base, outcome: 'updated' }
+  return { ...base, outcome: 'updated', healthyAt: Date.now() }
 }
 
 // ---------------------------------------------------------------- the real deps
