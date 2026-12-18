@@ -1,6 +1,6 @@
 ---
 name: work-session
-description: Keep working on one goal for hours without the owner, in repeated passes that each make one checked improvement. Use when asked to keep working, work overnight, work while they are away, or keep improving something until a set time.
+description: Work on one goal alone, in repeated checked passes. Use when asked to work overnight, while the owner is away, or until a set time.
 ---
 
 # Work session: one goal, many passes, a stop time
