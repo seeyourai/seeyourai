@@ -81,11 +81,22 @@ describe('what the app says', () => {
   test('the open chat goes to the app, only an app with notify', () => {
     const calls: unknown[] = []
     const w = { seeyourai: { capabilities: { notify: 1 }, on() {}, call: (n: string, a: unknown) => { calls.push([n, a]); return Promise.resolve(null) } } }
-    tellAppViewing('helperbot', w)
-    tellAppViewing(null, w)
+    tellAppViewing('helperbot', undefined, w)
+    tellAppViewing(null, undefined, w)
     expect(calls).toEqual([['notify.viewing', { bot: 'helperbot' }], ['notify.viewing', { bot: null }]])
     const old = { seeyourai: { capabilities: { call: 4 }, on() {}, call: () => { throw new Error('must not be called') } } }
-    tellAppViewing('helperbot', old)
+    tellAppViewing('helperbot', undefined, old)
+  })
+})
+
+describe('a clone\'s chat on screen', () => {
+  test('is said as the clone\'s, and only to an app that knows the difference', () => {
+    const calls: unknown[] = []
+    const app = (notify: number) => ({ seeyourai: { capabilities: { notify }, on() {}, call: (n: string, a: unknown) => { calls.push([n, a]); return Promise.resolve(null) } } })
+    tellAppViewing('helperbot', 'i-0a1b2c3d', app(1))
+    expect(calls).toEqual([])
+    tellAppViewing('helperbot', 'i-0a1b2c3d', app(2))
+    expect(calls).toEqual([['notify.viewing', { bot: 'helperbot', thread: 'i-0a1b2c3d' }]])
   })
 })
 

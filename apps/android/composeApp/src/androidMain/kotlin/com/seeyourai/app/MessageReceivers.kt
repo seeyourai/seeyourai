@@ -18,10 +18,14 @@ import java.net.URL
 class MessageActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val bot = intent.getStringExtra(MessageNotifier.EXTRA_BOT)?.takeIf { BridgeDispatcher.validBot(it) } ?: return
-        val thread = intent.getStringExtra(MessageNotifier.EXTRA_THREAD)?.takeIf { it.isNotBlank() } ?: "voice"
-        val label = intent.getStringExtra(MessageNotifier.EXTRA_LABEL) ?: bot
+        val thread = intent.getStringExtra(MessageNotifier.EXTRA_THREAD)?.takeIf { it.isNotBlank() } ?: MAIN_THREAD
+        val chat = Inbox.Conversation(
+            bot, intent.getStringExtra(MessageNotifier.EXTRA_LABEL) ?: bot, thread, emptyList(),
+            intent.getStringExtra(MessageNotifier.EXTRA_THREAD_LABEL),
+            intent.getStringExtra(MessageNotifier.EXTRA_PATH)?.takeIf(::isPagePath) ?: chatPath(bot, thread),
+        )
         when (intent.action) {
-            MessageNotifier.ACTION_READ, MessageNotifier.ACTION_DISMISSED -> NotifyHub.clear(context, bot)
+            MessageNotifier.ACTION_READ, MessageNotifier.ACTION_DISMISSED -> NotifyHub.clear(context, chat.key)
             MessageNotifier.ACTION_REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(MessageNotifier.KEY_REPLY)?.toString()?.trim()
                 if (text.isNullOrEmpty()) return
@@ -31,7 +35,7 @@ class MessageActionReceiver : BroadcastReceiver() {
                     val error = try { send(app, bot, thread, text) } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
                     NotifyHub.post {
                         val shown = if (error == null) text else "Not sent ($error): $text"
-                        MessageNotifier.show(app, NotifyHub.inbox.replied(bot, label, thread, shown, isoNow()), newMessage = false)
+                        MessageNotifier.show(app, NotifyHub.inbox.replied(chat, shown, isoNow()), newMessage = false)
                         pending.finish()
                     }
                 }, "seeyourai-reply").start()

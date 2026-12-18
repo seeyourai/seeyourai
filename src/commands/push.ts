@@ -192,7 +192,7 @@ export function pushFor(item: FeedItem): PushMessage | null {
   if (body.length > BODY_CHARS) body = `${body.slice(0, BODY_CHARS - 1)}…`
   if (!body) body = item.attachment === 'image' ? 'Sent a picture' : item.attachment ? 'Sent a file' : ''
   if (!body) return null
-  return { title: item.botLabel || item.bot, body, bot: item.bot, thread: item.thread, id: item.id, url: talkHref(item.bot), ...(item.priority ? { priority: item.priority } : {}) }
+  return { title: `${item.botLabel || item.bot}${item.threadLabel ? `: ${item.threadLabel}` : ''}`, body, bot: item.bot, thread: item.thread, id: item.id, url: item.href ?? talkHref(item.bot), ...(item.priority ? { priority: item.priority } : {}) }
 }
 
 /** The push for an agent asking for something: no action buttons, the tap opens its chat (or terminal); the same tag replaces or removes it. */

@@ -12,7 +12,7 @@ package com.seeyourai.app
  *     shellVersion: "0.3.0",          // the app's versionName
  *     bridgeVersion: 1,               // bumped only when the envelope below changes
  *     platform: "android",
- *     capabilities: { call: 4, update: 2, notify: 1, computers: 2, auth: 2 }, // name -> version; additive
+ *     capabilities: { call: 4, update: 2, notify: 2, computers: 2, auth: 2 }, // name -> version; additive
  *     call(name, args) -> Promise,    // rejects an Error with .code ("unsupported", "failed", "bad-args")
  *     on(event, handler) -> off()     // "call.ended" {reason}, "call.mute", "call.audio"
  *   }
@@ -62,8 +62,9 @@ package com.seeyourai.app
  *   notify.enable {}          Asks for the notification permission (Android 13+) if needed, then
  *                             starts. Resolves the status; rejects "denied" when it is refused.
  *   notify.disable {}         Stops, and clears what is showing. Resolves the status.
- *   notify.viewing {bot}      The chat open on the page (bot: null when none). While the app is on
- *                             screen that bot's messages are not notified, and its notification goes.
+ *   notify.viewing {bot, thread?}  The chat open on the page (bot: null when none; thread: a clone's,
+ *                             notify 2). While the app is on screen that chat's messages are not
+ *                             notified, and its notification goes.
  *   notify.battery {}         Opens Android's battery settings for the app, where the person may let
  *                             it run unrestricted (delivery is late otherwise). Resolves {opened}.
  *   event notify.status {...} The status above, whenever the connection's state changes.
@@ -122,7 +123,7 @@ const val BRIDGE_PLATFORM = "android"
 const val BRIDGE_NATIVE_NAME = "seeyouraiNative"
 
 /** Capability name -> version. Add a name when a native feature lands; bump one when it changes. */
-val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2, "notify" to 1, "computers" to 2, "auth" to 2)
+val SHELL_CAPABILITIES: Map<String, Int> = mapOf("call" to 4, "update" to 2, "notify" to 2, "computers" to 2, "auth" to 2)
 
 /** The document-start script that defines `window.seeyourai` over [BRIDGE_NATIVE_NAME]. */
 fun bridgeScript(

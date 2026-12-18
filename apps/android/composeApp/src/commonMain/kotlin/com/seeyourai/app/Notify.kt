@@ -34,6 +34,10 @@ data class FeedItem(
     val pid: String? = null,
     /** The tool asked for ("permission"). */
     val tool: String? = null,
+    /** Where tapping it goes, a page of this dashboard; null: where [chatPath] says. */
+    val href: String? = null,
+    /** The clone's title, when the message is from one of the bot's clones. */
+    val threadLabel: String? = null,
 )
 
 const val KIND_PERMISSION = "permission"
@@ -139,6 +143,8 @@ fun parseFeedPage(text: String): FeedPage? {
             kind = (i["kind"] as? String)?.takeIf { it.length <= 32 },
             pid = (i["pid"] as? String)?.takeIf { it.length <= 200 },
             tool = (i["tool"] as? String)?.take(120),
+            href = (i["href"] as? String)?.takeIf(::isPagePath),
+            threadLabel = (i["threadLabel"] as? String)?.trim()?.take(120)?.takeIf { it.isNotEmpty() },
         )
     }
     return FeedPage(cursor, items, o["reset"] == true, o["gap"] == true)
@@ -214,8 +220,25 @@ fun messageText(item: FeedItem): String {
     }
 }
 
-/** The page that shows a bot's chat (the dashboard's /talk?bot=<name>). */
-fun chatPath(bot: String): String = "/talk?bot=${urlEncode(bot)}"
+/** The thread of a bot's own chat. */
+const val MAIN_THREAD = "voice"
+
+private val CLONE_THREAD = Regex("i-[a-f0-9]{8}")
+
+/** Is this the thread of one of a bot's clones? Those have a page and a notification of their own; every other thread is the bot's. */
+fun isCloneThread(thread: String): Boolean = CLONE_THREAD.matches(thread)
+
+/** The page that shows a chat: the bot's (/talk?bot=<name>), or its clone's (/bot/<name>/clone/<id>). */
+fun chatPath(bot: String, thread: String = MAIN_THREAD): String =
+    if (isCloneThread(thread)) "/bot/${urlEncode(bot)}/clone/$thread" else "/talk?bot=${urlEncode(bot)}"
+
+/** A path this app may open on its own dashboard: a page, never the API, another host or anything odd. */
+fun isPagePath(path: String): Boolean =
+    path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/api/") && path.length <= 500 &&
+        path.all { it in '!'..'~' && it != '\\' }
+
+/** One chat: the bot's own (its name), or a clone's. What a notification is posted, replaced and removed by. */
+fun chatKey(bot: String, thread: String): String = if (isCloneThread(thread)) "$bot/$thread" else bot
 
 /** A bot's initials for its picture in a notification, when it has none: "helperbot" -> "H", "notes-bot" -> "NB". */
 fun initials(name: String): String {
@@ -253,18 +276,29 @@ fun hslToArgb(hue: Int, s: Double, l: Double): Int {
 }
 
 /**
- * What the message notifications show: one conversation per bot, its last few messages, and the
+ * What the message notifications show: one conversation per chat (a bot's, and each of its clones'), its last few messages, and the
  * rules for when nothing is shown. Main thread only (the service, the reply action and the screen
  * all use the one in NotifyHub).
  *
- *  - A bot whose chat is open and on screen gets no notification: the page shows the message.
- *  - Opening a bot's chat clears its notification ([viewing]); so do Mark as read and swiping it away.
+ *  - A chat that is open and on screen gets no notification: the page shows the message.
+ *  - Opening a chat clears its notification ([viewing]); so do Mark as read and swiping it away.
  *  - A message already shown (the same id, as after a reconnect) is not shown again.
  */
-class Inbox(private val keepPerBot: Int = 6, private val rememberIds: Int = 300) {
+class Inbox(private val keepPerChat: Int = 6, private val rememberIds: Int = 300) {
     data class Message(val id: String, val text: String, val ts: String, val fromMe: Boolean, val priority: String? = null)
 
-    data class Conversation(val bot: String, val label: String, val thread: String, val messages: List<Message>) {
+    data class Conversation(
+        val bot: String, val label: String, val thread: String, val messages: List<Message>,
+        /** The clone's title, when it is a clone's chat and the dashboard says it. */
+        val threadLabel: String? = null,
+        /** The page a tap opens. */
+        val path: String = chatPath(bot, thread),
+    ) {
+        val key: String get() = chatKey(bot, thread)
+
+        /** What the notification is titled: the agent, and which clone. */
+        val title: String get() = if (threadLabel == null) label else "$label: $threadLabel"
+
         /** The bot's messages since the person last wrote here. */
         val unread: Int get() = messages.takeLastWhile { !it.fromMe }.size
 
@@ -276,55 +310,56 @@ class Inbox(private val keepPerBot: Int = 6, private val rememberIds: Int = 300)
     private val seenIds = ArrayDeque<String>()
     private val seenSet = HashSet<String>()
 
-    /** The bot whose chat is open in the app (null: none), and whether the app is on screen. */
-    var viewingBot: String? = null
+    /** The chat that is open in the app (its [chatKey]; null: none), and whether the app is on screen. */
+    var viewingChat: String? = null
         private set
     var foreground: Boolean = false
         private set
 
-    private fun onScreen(bot: String) = foreground && viewingBot == bot
+    private fun onScreen(key: String) = foreground && viewingChat == key
 
-    /** New messages: the bots whose notification to post again (in the order they last wrote). */
+    /** New messages: the chats whose notification to post again (in the order they last wrote). */
     fun add(items: List<FeedItem>): List<Conversation> {
         val changed = LinkedHashSet<String>()
         for (item in items) {
             if (!remember(item.id)) continue
-            if (onScreen(item.bot)) continue
-            val prev = conversations.remove(item.bot)
+            val key = chatKey(item.bot, item.thread)
+            if (onScreen(key)) continue
+            val prev = conversations.remove(key)
             val msg = Message(item.id, messageText(item), item.ts, fromMe = false, priority = item.priority)
-            conversations[item.bot] = Conversation(item.bot, item.botLabel, item.thread, ((prev?.messages ?: emptyList()) + msg).takeLast(keepPerBot))
-            changed.remove(item.bot)
-            changed += item.bot
+            conversations[key] = Conversation(item.bot, item.botLabel, item.thread, ((prev?.messages ?: emptyList()) + msg).takeLast(keepPerChat), item.threadLabel, item.href ?: chatPath(item.bot, item.thread))
+            changed.remove(key)
+            changed += key
         }
         return changed.mapNotNull { conversations[it] }
     }
 
-    /** The person replied from the notification: their line joins the conversation. */
-    fun replied(bot: String, label: String, thread: String, text: String, ts: String): Conversation {
-        val prev = conversations.remove(bot)
-        val c = Conversation(bot, prev?.label ?: label, prev?.thread ?: thread, ((prev?.messages ?: emptyList()) + Message("me-$ts", text, ts, fromMe = true)).takeLast(keepPerBot))
-        conversations[bot] = c
+    /** The person replied from the notification: their line joins the conversation. [from]: what its notification says of the chat, for when the app was closed since. */
+    fun replied(from: Conversation, text: String, ts: String): Conversation {
+        val prev = conversations.remove(from.key) ?: from
+        val c = prev.copy(messages = (prev.messages + Message("me-$ts", text, ts, fromMe = true)).takeLast(keepPerChat))
+        conversations[c.key] = c
         return c
     }
 
-    /** Forget a bot's conversation (read, opened, or swiped away). True if there was one to clear. */
-    fun clear(bot: String): Boolean = conversations.remove(bot) != null
+    /** Forget a chat's conversation (read, opened, or swiped away), by its [chatKey]. True if there was one to clear. */
+    fun clear(key: String): Boolean = conversations.remove(key) != null
 
     fun clearAll() { conversations.clear() }
 
-    fun conversation(bot: String): Conversation? = conversations[bot]
+    fun conversation(key: String): Conversation? = conversations[key]
 
     /** Every conversation with a notification up, the most recent last. */
     fun active(): List<Conversation> = conversations.values.toList()
 
     /**
-     * The page says which chat is open ([bot], or null), and the activity whether it is on screen.
-     * Returns the bot whose notification must go now (its chat just came on screen), if any.
+     * The page says which chat is open (its [chatKey], or null), and the activity whether it is on screen.
+     * Returns the chat whose notification must go now (it just came on screen), if any.
      */
-    fun viewing(bot: String?, foreground: Boolean): String? {
-        viewingBot = bot
+    fun viewing(key: String?, foreground: Boolean): String? {
+        viewingChat = key
         this.foreground = foreground
-        return if (bot != null && foreground && clear(bot)) bot else null
+        return if (key != null && foreground && clear(key)) key else null
     }
 
     private fun remember(id: String): Boolean {
@@ -390,7 +425,8 @@ interface AppNotifications {
     fun enable(reply: (BridgeReply) -> Unit)
     fun disable(): Map<String, Any?>
     /** The chat open on the page (null: none). */
-    fun viewing(bot: String?)
+    /** The chat open on the page: a bot's ([thread] = [MAIN_THREAD]) or a clone's; null: none. */
+    fun viewing(bot: String?, thread: String)
     /** Open Android's battery settings for the app; false when it could not. */
     fun battery(): Boolean
 }
@@ -407,7 +443,7 @@ fun handleNotify(n: AppNotifications?, name: String, args: Map<String, Any?>, re
             if (bot != null && (bot !is String || !BridgeDispatcher.validBot(bot))) {
                 reply(BridgeReply.Err("bad-args", "notify.viewing needs {bot: <name> | null}")); return
             }
-            n.viewing(bot as String?)
+            n.viewing(bot as String?, (args["thread"] as? String)?.takeIf { it.isNotBlank() && it.length <= 100 } ?: MAIN_THREAD)
             reply(BridgeReply.Ok(emptyMap()))
         }
         "notify.battery" -> reply(BridgeReply.Ok(mapOf("opened" to n.battery())))

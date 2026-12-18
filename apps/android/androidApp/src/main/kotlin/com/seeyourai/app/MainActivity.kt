@@ -50,17 +50,19 @@ class MainActivity : FragmentActivity() {
         when (intent?.action) {
             ACTION_CHANGE_SERVER -> switcher.intValue++
             ACTION_RELOAD -> generation.intValue++
-            // A message notification's tap: that bot's chat, on the front door the message came from.
+            // A message notification's tap: the chat it is from, on the front door the message came from.
             ACTION_OPEN_CHAT -> intent.getStringExtra("bot")?.let { bot ->
+                val thread = intent.getStringExtra("thread")
+                val path = intent.getStringExtra("path")
                 val doors = store.load()
                 val door = intent.getStringExtra("server")?.let(doors::doorFor)
                 if (door != null && door.id != doors.currentId) {
                     switchDoor(door) {
                         store.save(doors.switchTo(door.id))
-                        NotifyHub.openChatAfterSwitch(this, bot)
+                        NotifyHub.openChat(this, bot, thread, path, afterSwitch = true)
                         generation.intValue++
                     }
-                } else NotifyHub.openChat(this, bot)
+                } else NotifyHub.openChat(this, bot, thread, path)
             }
             // A seeyourai://open?url=... link from another app: only a saved front door's own pages (OpenLinkHub).
             Intent.ACTION_VIEW -> {

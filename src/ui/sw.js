@@ -111,10 +111,14 @@ function askClient(client) {
   })
 }
 
-/** Whether a page is showing this bot's chat (its Talk page, ?bot=<bot>). */
-function showsChat(client, bot) {
+/** A clone's own chat (/bot/<agent>/clone/<id>), from where a message's tap goes; null for the agent's chat. */
+const clonePath = url => (/^\/bot\/[^/?#]+\/clone\/[^/?#]+$/.test(url) ? url : null)
+
+/** Whether a page is showing the chat a message is from: the clone's page, or the bot's Talk page (?bot=<bot>). */
+function showsChat(client, bot, url) {
   try {
     const u = new URL(client.url)
+    if (clonePath(url)) return u.pathname === url
     return u.pathname === '/talk' && u.searchParams.get('bot') === bot
   } catch { return false }
 }
@@ -137,10 +141,10 @@ async function onPush(event) {
     shown.forEach(n => n.close())
     return
   }
-  if (bot && wins.some(c => c.visibilityState === 'visible' && showsChat(c, bot))) return
+  const url = typeof msg.url === 'string' && msg.url.startsWith('/') && !msg.url.startsWith('//') ? msg.url : '/'
+  if (bot && wins.some(c => c.visibilityState === 'visible' && showsChat(c, bot, url))) return
   const states = await Promise.all(wins.map(askClient))
   if (states.some(s => s && s.inCall)) return
-  const url = typeof msg.url === 'string' && msg.url.startsWith('/') && !msg.url.startsWith('//') ? msg.url : '/'
   // An agent asks for something: one notification per prompt (its tag), no buttons, a tap opens the chat or
   // terminal where the card is. When the prompt ends, the notice of that tag is closed (above).
   if (isNotice) {
@@ -155,8 +159,8 @@ async function onPush(event) {
   }
   await self.registration.showNotification(String(msg.title || 'See Your AI'), {
     body: String(msg.body || 'New reply'),
-    // One per bot: a second reply replaces the first and sounds again.
-    tag: bot ? `bot-${bot}` : 'reply',
+    // One per chat (a bot's, or one of its clones'): a second reply replaces the first and sounds again.
+    tag: bot ? `bot-${clonePath(url) ?? bot}` : 'reply',
     // A message the bot marked `low` is shown without a sound; any other sounds, a repeat too.
     renotify: msg.priority !== 'low',
     silent: msg.priority === 'low',

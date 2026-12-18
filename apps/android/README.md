@@ -137,17 +137,18 @@ as an update.
     seeing `update` 1 (an older app) has only `app.checkUpdate` and the `app.update` event; it must
     not send `app.install`. The messages are listed at the top of `composeApp/.../Bridge.kt`.
 
-- **Message notifications: an agent writes, your phone shows it** (0.5.0, capability `notify` 1).
+- **Message notifications: an agent writes, your phone shows it** (0.5.0, capability `notify` 2).
   Off until you turn it on: Home offers "Get notified when an agent writes" (**Turn on**, × to hide
   the offer) and More always has the switch. Android asks for the notification permission at
   that moment, not at first launch.
   - **What you get.** A notification like a text from a friend: one conversation per agent (its
     initials in its colour, since agents have no 2D picture), its last few messages, grouped when
     several agents write, each agent on its own channel (sound and a peek; see below). A picture says "Sent a
-    picture" (with its caption); a file, "Sent a file". Tap opens that agent's chat. **Reply**
+    picture" (with its caption); a file, "Sent a file". Tap opens the chat the message is from. A clone's
+    messages are a conversation of their own, titled "Helper: Plan the trip", and a tap opens the clone's chat. **Reply**
     sends from the notification through the chat's own send, and the conversation shows your
-    line (or that it did not go). **Mark as read** clears it. Opening the agent's chat clears it
-    too, and while that chat is on screen nothing is notified for that agent. Only messages in the
+    line (or that it did not go). **Mark as read** clears it. Opening the chat clears it
+    too, and while it is on screen nothing is notified for it. Only messages in the
     web chat (the thread Talk and the agent's Chat show) and only from this computer's agents;
     never your own lines, never the app talk API's thread.
   - **Channels, priority, watch.** One notification channel per agent (named after it, in the
@@ -157,7 +158,7 @@ as an update.
     `Notify.kt` (host-tested). Muting an agent, or "urgent only", is the dashboard's `notify-settings.json`
     applied by the feed, so the app needs nothing. For a Wear OS watch: Android bridges a phone's
     notifications unless they are local-only, so these are not (`planFor(...).localOnly = false`),
-    carry a bridge tag per agent (one per agent on the watch, not duplicates) and a dismissal id (dismissed
+    carry a bridge tag per chat (one per chat on the watch, not duplicates) and a dismissal id (dismissed
     on one, dismissed on both), use a short content line (`watchText`), and the tap is "Open on
     phone" (`setContentIntentAvailableOffline(false)`). The "Connected" line is local-only
     (`CONNECTION_PLAN`). Not tested on a watch. An old feed (no `priority`) means normal.

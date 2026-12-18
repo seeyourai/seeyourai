@@ -89,7 +89,7 @@ class NotifyTest {
     // --- grouping and suppression
 
     @Test fun oneConversationPerBotNewestLast() {
-        val inbox = Inbox(keepPerBot = 3)
+        val inbox = Inbox(keepPerChat = 3)
         val changed = inbox.add(listOf(item("1"), item("2", bot = "notesbot"), item("3"), item("4"), item("5")))
         assertEquals(listOf("notesbot", "helperbot"), changed.map { it.bot })
         assertEquals(listOf("3", "4", "5"), inbox.conversation("helperbot")!!.messages.map { it.id })
@@ -125,9 +125,45 @@ class NotifyTest {
     @Test fun aReplyJoinsTheConversationAndResetsUnread() {
         val inbox = Inbox()
         inbox.add(listOf(item("1"), item("2")))
-        val c = inbox.replied("helperbot", "helperbot", "voice", "thanks", "2026-01-01T12:01:00.000Z")
+        val c = inbox.replied(inbox.conversation("helperbot")!!, "thanks", "2026-01-01T12:01:00.000Z")
         assertEquals(listOf(false, false, true), c.messages.map { it.fromMe })
         assertEquals(0, c.unread)
+    }
+
+    // --- a clone's chat
+
+    @Test fun aClonesMessageOpensTheClonesChat() {
+        assertEquals("/bot/notes%20bot/clone/i-0a1b2c3d", chatPath("notes bot", "i-0a1b2c3d"))
+        assertEquals("/talk?bot=helperbot", chatPath("helperbot", "voice"))
+        assertEquals("/talk?bot=helperbot", chatPath("helperbot", "main")) // any other thread shows on the bot's page
+        val p = parseFeedPage(
+            """{"cursor":"e1.2","items":[
+            {"seq":1,"bot":"helperbot","botLabel":"Helper","thread":"i-0a1b2c3d","threadLabel":"Plan the trip","href":"/bot/helperbot/clone/i-0a1b2c3d","id":"c1","ts":"","text":"hi"},
+            {"seq":2,"bot":"helperbot","botLabel":"Helper","thread":"i-0a1b2c3e","href":"//elsewhere.example.com/x","id":"c2","ts":"","text":"an odd address"}]}""")!!
+        val shown = Inbox().add(p.items)
+        assertEquals(listOf("/bot/helperbot/clone/i-0a1b2c3d", "/bot/helperbot/clone/i-0a1b2c3e"), shown.map { it.path })
+        assertEquals(listOf("Helper: Plan the trip", "Helper"), shown.map { it.title })
+    }
+
+    @Test fun aCloneAndItsAgentAreTwoNotifications() {
+        val inbox = Inbox()
+        val clone = item("2").copy(thread = "i-0a1b2c3d")
+        assertEquals(listOf("helperbot", "helperbot/i-0a1b2c3d"), inbox.add(listOf(item("1"), clone)).map { it.key })
+        // A reply goes to the chat it was typed on, even when the app was closed since (nothing remembered).
+        val from = inbox.conversation("helperbot/i-0a1b2c3d")!!
+        assertEquals("i-0a1b2c3d", Inbox().replied(from.copy(messages = emptyList()), "ok", "2026-01-01T12:01:00.000Z").thread)
+        // Looking at the agent's chat leaves the clone's notification, and new ones from it, alone.
+        assertEquals("helperbot", inbox.viewing("helperbot", foreground = true))
+        assertEquals(1, inbox.add(listOf(clone.copy(id = "3"))).size)
+        assertEquals("helperbot/i-0a1b2c3d", inbox.viewing("helperbot/i-0a1b2c3d", foreground = true))
+        assertTrue(inbox.active().isEmpty())
+    }
+
+    @Test fun onlyAPageOfTheDashboardIsOpened() {
+        assertTrue(isPagePath("/bot/helperbot/clone/i-0a1b2c3d"))
+        assertTrue(isPagePath("/talk?bot=notes%20bot"))
+        for (bad in listOf("", "talk", "//elsewhere.example.com", "/\\elsewhere.example.com", "https://elsewhere.example.com", "/api/bots", "/a b", "/a\nb", "/" + "a".repeat(600)))
+            assertFalse(isPagePath(bad), bad)
     }
 
     // --- backoff
@@ -221,7 +257,7 @@ class NotifyTest {
             enabled = true; reply(BridgeReply.Ok(status()))
         }
         override fun disable(): Map<String, Any?> { enabled = false; return status() }
-        override fun viewing(bot: String?) { viewing = bot }
+        override fun viewing(bot: String?, thread: String) { viewing = bot?.let { chatKey(it, thread) } }
         override fun battery() = true
     }
 
@@ -244,6 +280,8 @@ class NotifyTest {
         assertEquals(true, n.enabled)
         call(d, "notify.viewing", mapOf("bot" to "helperbot"))
         assertEquals("helperbot", n.viewing)
+        call(d, "notify.viewing", mapOf("bot" to "helperbot", "thread" to "i-0a1b2c3d"))
+        assertEquals("helperbot/i-0a1b2c3d", n.viewing)
         call(d, "notify.viewing", mapOf("bot" to null))
         assertNull(n.viewing)
         assertEquals("bad-args", (call(d, "notify.viewing", mapOf("bot" to 3)) as BridgeReply.Err).code)
@@ -254,6 +292,6 @@ class NotifyTest {
         assertEquals("unsupported", (call(d, "notify.other") as BridgeReply.Err).code)
         // A platform without notifications.
         assertEquals("unsupported", (call(BridgeDispatcher(CallController(noCalls)), "notify.status") as BridgeReply.Err).code)
-        assertEquals(1, SHELL_CAPABILITIES["notify"])
+        assertEquals(2, SHELL_CAPABILITIES["notify"])
     }
 }
