@@ -195,6 +195,8 @@ const MARKDOWN_LINK = /\[[^\]\n]*\]\(\s*<?([^)>\s#]+)>?(?:#[^)\s]*)?(?:[ \t]+(?:
 const AGENT_RELATIVE = /\b(?:relative to|from)\s+(?:the\s+)?agent(?:'s)?\s+(?:folder|root|directory)\b|\bagent(?: folder| root)?[ -]relative\b/i
 const POINTER = /(?:→|⇒|⟶|->|=>|\b(?:see|read|open|look in|(?:points?|links?) to|pointer|path)(?:\s+|:\s*)|^\s*(?:(?:[-*+]|\d+\.)\s+)?)[ \t]*[`'"]?((?:~?\/|\.{1,2}\/)?(?:(?:[\w.-]+\/)+[\w-]+\.[A-Za-z]{1,5}|[\w.-]+\.md))(?=[\s`'"),;:!?#]|\.?\s*$)/gi
 
+const WIKI_LINK = /\[\[([^\]|#\n]+)(?:[#|][^\]\n]*)?\]\]/g
+
 // A topic index named anywhere in a line: bare, relative, or in backticks.
 const INDEX_PATH = /(?<![\w./~-])(?:~?\/|\.{1,2}\/)?(?:[\w.-]+\/)*(?:index-[\w.-]+|[\w.-]+-index)\.md(?![\w-])/gi
 
@@ -272,11 +274,28 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
   const linked = new Set<string>()
   const reached = new Set<string>()
   const dead = new Set<string>()
+  // [[slug]] links: a note linked from an indexed note is found, and so is one it links to, each note once.
+  const wikiTarget = async (doc: Document, slug: string): Promise<string> => {
+    const name = `${slug.trim()}.md`
+    for (const base of [dirname(doc.file), dir]) if (await stat(resolve(base, name)).catch(() => null)) return resolve(base, name)
+    return resolve(dir, name)
+  }
+  const walked = new Set<string>()
+  const followNote = async (target: string): Promise<void> => {
+    linked.add(target)
+    const note = await readDocument(target)
+    if (!note || walked.has(note.real) || note.text.includes(MARKER)) return
+    walked.add(note.real)
+    for (const { line } of markdownLines(note.text)) {
+      for (const m of line.matchAll(WIKI_LINK)) await followNote(await wikiTarget(note, m[1]!))
+    }
+  }
   const follow = async (doc: Document, isMain = false): Promise<void> => {
     if (reached.has(doc.real) || doc.text.includes(MARKER)) return
     reached.add(doc.real)
     check(doc, isMain)
     const targets = new Set<string>()
+    const wiki = new Set<string>()
     for (const { line } of markdownLines(doc.text)) {
       for (const m of line.matchAll(MARKDOWN_LINK)) {
         const link = m[1]!
@@ -285,6 +304,7 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
         targets.add(target)
         if (isMain && !(await stat(target).catch(() => null))) dead.add(link)
       }
+      for (const m of line.matchAll(WIKI_LINK)) wiki.add(await wikiTarget(doc, m[1]!))
       const named = [...line.replace(MARKDOWN_LINK, ' ').matchAll(INDEX_PATH)].map(m => m[0])
       for (const path of new Set([...pointersIn(line), ...named].filter(isTopic))) {
         const agentBased = AGENT_RELATIVE.test(line) || path.replace(/^\.\//, '').startsWith('memory/')
@@ -295,10 +315,11 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
     }
     for (const target of targets) {
       linked.add(target)
-      if (!isTopic(target)) continue
+      if (!isTopic(target)) { if (target.toLowerCase().endsWith('.md')) await followNote(target); continue }
       const topic = await readDocument(target)
       if (topic) await follow(topic)
     }
+    for (const target of wiki) await followNote(target)
   }
   if (main) await follow(main, true)
   // An index with frontmatter counts as an index only when the main index reaches it; otherwise it is a misnamed fact.
@@ -332,7 +353,7 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>): Pro
   for (const f of names.filter(n => !TOPIC_INDEX.test(n) || (misnamed.has(n) && !asIndex.has(n)))) {
     const text = await readFile(join(dir, f), 'utf8').catch(() => null)
     if (text === null || text.includes(MARKER)) continue
-    if (!linked.has(join(dir, f))) out.push({ check: 'fact', where: `memory/${f}`, text: 'is not in the memory index, so it is never found.', fix: `Link to the fact from the appropriate topic index and link that index from ${where}.` })
+    if (!linked.has(join(dir, f))) out.push({ check: 'fact', where: `memory/${f}`, text: 'is not in the memory index, so it is never found.', fix: `Link to the fact from the appropriate topic index and link that index from ${where}. A [[slug]] link from a note that is already indexed is enough.` })
     if (!/^---\r?\n[\s\S]*?\r?\n---/.test(text)) out.push({ check: 'fact', where: `memory/${f}`, text: 'has no frontmatter (name, description, metadata.type).', fix: `Put a --- block at the top of memory/${f} with name, description and metadata.type (user, feedback, project or reference).` })
   }
   return out
