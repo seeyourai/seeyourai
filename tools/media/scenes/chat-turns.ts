@@ -27,6 +27,21 @@ export const scenes: Scene[] = [
     answer: { '**/api/bots': bot({}) },
     then: block('stopped'),
   }),
+  shot('chat-turn-stopped-elsewhere-phone', 'One block per turn, stopped on another device: "Stopped by you after 4 min" from the computer\'s note, no press here (phone)', 'chat-turns-stopped-elsewhere', {
+    ...base, ready: drawn,
+    answer: { '**/api/bots': bot({}) },
+    then: `${block('stopped')} && document.body.innerText.includes('Stopped by you')`,
+  }),
+  shot('chat-turn-lost-phone', 'One block per turn, the session ended mid-turn: "Stopped after 4 min" and why (phone)', 'chat-turns-lost', {
+    ...base, ready: drawn,
+    answer: { '**/api/bots': bot({}) },
+    then: `${block('stopped')} && document.body.innerText.includes('Its session ended')`,
+  }),
+  shot('chat-turn-open-idle-phone', 'One block per turn, still running by the computer\'s note while the agent looks idle: "Last active 5 min ago", never Done (phone)', 'chat-turns-open', {
+    ...base, ready: drawn,
+    answer: { '**/api/bots': bot({}) },
+    then: block('last-active'),
+  }),
   shot('chat-turn-done-desktop', 'One block per turn, done, on a desktop', 'chat-turns', {
     ...base, size: [1280, 800], ready: drawn,
     answer: { '**/api/bots': bot({}) },

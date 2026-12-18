@@ -1564,12 +1564,15 @@ function ChatThreadBody({
   if (turnInfo && turnsOn) {
     const byId = new Map(timelineLines.map(l => [l.id, l]))
     const now = Date.now()
-    for (const t of turnInfo.turns) {
+    // Known not running: a turn its computer notes as running is not working now (chat-turns.ts).
+    const down = readOnly || statusRow?.kind === 'offline'
+    turnInfo.turns.forEach((t, i) => {
       const latest = t === latestTurn
       const made = madeOf(bot, t.answers.map(id => byId.get(id)).filter((l): l is ChatLine => !!l).map(lineText))
-      const v = turnView(t, { working: latest && liveBusy, latest, ...(stoppedTurns[t.key] !== undefined ? { stoppedAt: stoppedTurns[t.key] } : {}), now }, made)
+      const next = turnInfo.turns[i + 1]
+      const v = turnView(t, { working: latest && liveBusy, latest, down, ...(next ? { nextStart: next.sent } : {}), ...(stoppedTurns[t.key] !== undefined ? { stoppedAt: stoppedTurns[t.key] } : {}), now }, made)
       if (v?.showHeader) turnViews.set(t.key, { turn: t, view: v })
-    }
+    })
   }
   const latestView = latestTurn ? turnViews.get(latestTurn.key)?.view ?? null : null
   // The block's clock: every second while it works, every half minute while it says "Last active".

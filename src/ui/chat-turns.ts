@@ -12,12 +12,17 @@
 //   start    your message's pickup time (its receipt `started` from the transcript, else `reached`),
 //            else the time it was sent. All of these are stored with the thread (chat-receipts.ts).
 //   answers  the agent's lines after it in the thread, in order.
-//   end      the last answer's time. Done needs the agent to be idle now too (for the newest turn).
+//   end      what the agent's computer noted (the receipt's `ended` and `how`, or `open` while the turn
+//            runs: chat-receipts.ts, from its transcript), the same on every device. Not noted (an
+//            older computer, another tool): the last answer's time, and Done needs the agent idle now too.
+//            Noted or not, a question answered over NEXT_ANSWER_GAP_MS before the end is done at its last answer.
 //   working  the chat's one live word: the bot list's `working` (useBotWorking), or a clone's own
 //            liveness, plus the grace after a send (chat-status.ts showsWorking). No second detector.
-//   stopped  a harness line in the thread that the turn failed (commands/reply-fallback.ts), or a
-//            Stop pressed on this device (kept in this browser only: another device shows what the
-//            thread says).
+//   stopped  the computer noted it stopped (a person pressed Stop or Esc), failed or lost its session;
+//            or a harness line in the thread that the turn failed (commands/reply-fallback.ts); or a
+//            Stop pressed on this device, for the few seconds before the computer notes it (or for
+//            good, on a computer that notes nothing). A Stop the computer does not see stop the turn
+//            is dropped once those seconds are over.
 //   made     attachments of the turn's answers that map to this agent's attachments folder
 //            (chat-markers.ts: anything else stays text, so no private path is ever listed), and
 //            pull request links in the answers. Nothing else: no changed files, no paths.
@@ -26,6 +31,7 @@
 // Pure (no DOM, no clock of its own: the time is passed in), so the tests compile it.
 
 import { splitMarkers } from '../lib/channels/chat-markers.ts'
+import type { TurnEnd } from '../lib/channels/chat-receipts.ts'
 
 /** The least of a line this module reads. */
 export interface TurnLine {
@@ -33,7 +39,7 @@ export interface TurnLine {
   direction: 'in' | 'out'
   text: string
   ts: string
-  receipt?: { reached?: string; started?: string; via?: string }
+  receipt?: { reached?: string; started?: string; via?: string; ended?: string; how?: TurnEnd; open?: true }
   /** A clone's side message, between it and its original: not part of a turn. */
   side?: unknown
   /** A clone's "started" announcement: not part of a turn. */
@@ -51,6 +57,8 @@ export const QUICK_MS = 60_000
 
 /** How long after a Stop press the agent's live word may still say it works. */
 export const STOP_LAG_MS = 15_000
+/** A turn the computer notes as running, with the live word idle, still reads Working this long after its last sign of life. */
+export const OPEN_GRACE_MS = 60_000
 
 /** A turn of the thread, as the lines say. */
 export interface Turn {
@@ -73,6 +81,26 @@ export interface Turn {
   lastAnswer?: number
   /** The harness said the turn failed: why, in plain words, and when. */
   failure?: { reason: string; at: number; id: string }
+  /**
+   * What the agent's computer noted about the turn, from its newest message that has a note: it
+   * runs (`open`), or it ended at `ended`, `how`. Absent: not noted (fall back to the lines and the live word).
+   */
+  server?: { open: true } | { open?: undefined; ended: number; how: TurnEnd }
+}
+
+/** What the computer noted for a turn, from its messages' receipts (see Turn.server). */
+function serverOf(asks: readonly { sent: number; receipt?: TurnLine['receipt'] }[]): Turn['server'] {
+  for (let i = asks.length - 1; i >= 0; i--) {
+    const r = asks[i]!.receipt
+    if (r?.open) return { open: true }
+    const ended = r?.ended ? ms(r.ended) : null
+    if (ended !== null && r?.how) {
+      // An end from before a later message of yours in the turn says nothing about that one: not known.
+      if (i < asks.length - 1 && ended < asks[asks.length - 1]!.sent) return undefined
+      return { ended, how: r.how }
+    }
+  }
+  return undefined
 }
 
 const ms = (iso: string | undefined): number | null => {
@@ -112,6 +140,8 @@ export function turnsOf(lines: readonly TurnLine[]): { turns: Turn[]; of: Map<st
   // The agent spoke after the newest turn, outside it: that turn is over, whatever the agent does now.
   let trailing = false
   let lastAsk = 0
+  const asksOf = new Map<Turn, { sent: number; receipt?: TurnLine['receipt'] }[]>()
+  const ask = (t: Turn, l: TurnLine, at: number) => { const a = asksOf.get(t) ?? []; a.push({ sent: at, ...(l.receipt ? { receipt: l.receipt } : {}) }); asksOf.set(t, a) }
   for (const l of lines) {
     if (!partOfTurns(l)) continue
     const at = ms(l.ts)
@@ -119,6 +149,7 @@ export function turnsOf(lines: readonly TurnLine[]): { turns: Turn[]; of: Map<st
       if (cur && !cur.answers.length && at !== null && at - lastAsk <= ASK_JOIN_MS) {
         cur.asks.push(l.id)
         of.set(l.id, cur)
+        ask(cur, l, at)
         lastAsk = at
         continue
       }
@@ -130,6 +161,7 @@ export function turnsOf(lines: readonly TurnLine[]): { turns: Turn[]; of: Map<st
       cur = { key: l.id, asks: [l.id], answers: [], replies: 0, start, sent: at, ...(reached !== undefined ? { reached } : {}), ...(pickedUp !== undefined ? { pickedUp } : {}) }
       turns.push(cur)
       of.set(l.id, cur)
+      ask(cur, l, at)
       lastAsk = at
       trailing = false
       continue
@@ -145,6 +177,10 @@ export function turnsOf(lines: readonly TurnLine[]): { turns: Turn[]; of: Map<st
     const why = failureOf(l.text)
     if (why) cur.failure = { reason: why, at, id: l.id }
     else if (!isHarnessLine(l.text)) { cur.replies++; delete cur.failure }
+  }
+  for (const [t, a] of asksOf) {
+    const s = serverOf(a)
+    if (s) t.server = s
   }
   return { turns, of, trailing }
 }
@@ -226,6 +262,10 @@ export interface TurnLive {
   latest: boolean
   /** You pressed Stop on this turn (this device): when. */
   stoppedAt?: number
+  /** The agent is known not to be running (offline): a turn noted as running is not working. */
+  down?: boolean
+  /** When the turn after it started, if there is one: an end noted after that is the later turn's too. */
+  nextStart?: number
   now: number
 }
 
@@ -261,31 +301,79 @@ export function duration(d: number): string {
 export function turnView(t: Turn, live: TurnLive, made: readonly Made[] = []): TurnView | null {
   const count = madeCount(made)
   const base = { made: [...made], count }
+  const s = t.server
+  // Answered, and nothing more for it since: your question is done, though the agent went on with other work in the same
+  // turn (for hours, at times). Neither that work nor how it ended is about this question.
+  if (s && t.replies > 0 && !t.failure && t.lastAnswer !== undefined && (s.open ? live.now : s.ended) - t.lastAnswer > NEXT_ANSWER_GAP_MS) return doneView(t, t.lastAnswer, base)
+  if (s && !s.open) return endedView(t, s, live, base)
+  // Noted as running: the live word says if it works now; never Done. A Stop on this device counts for its few seconds only.
+  if (s?.open) {
+    const justStopped = live.stoppedAt !== undefined && live.now - live.stoppedAt < STOP_LAG_MS
+    if (justStopped) return stoppedByYou(t, live.stoppedAt!, base)
+    const fresh = live.now - (t.lastAnswer ?? t.start) <= FIRST_ANSWER_MAX_MS
+    // The live word lags the note by a few seconds either way: just after an answer, the note that the turn ended is still on its way.
+    const lastSign = Math.max(t.lastAnswer ?? 0, t.pickedUp ?? 0, t.start)
+    const busy = live.working || (!live.down && live.now - lastSign < OPEN_GRACE_MS)
+    if (live.latest && busy && fresh) return workingView(t, live, base)
+    if (!live.latest) return null
+    const seen = Math.max(t.lastAnswer ?? 0, t.pickedUp ?? 0, t.start)
+    return { ...base, state: 'last-active', header: `Last active ${duration(live.now - seen)} ago`, spoken: 'Not done yet', showHeader: true }
+  }
   // The live word is about the agent, not this turn: it counts for the turn only while an answer could still be part of it
   // (the same limits as turnsOf). An agent busy on a schedule the day after keeps today's row, not a "Working for 20 h" here.
   const open = t.lastAnswer === undefined ? live.now - t.sent <= FIRST_ANSWER_MAX_MS : live.now - t.lastAnswer <= NEXT_ANSWER_GAP_MS
   // Stop was just pressed: the live word lags a few seconds behind it.
   const justStopped = live.stoppedAt !== undefined && live.now - live.stoppedAt < STOP_LAG_MS
-  if (live.latest && live.working && open && !justStopped) {
-    const d = live.now - t.start
-    return { ...base, state: 'working', header: d < 1000 ? 'Working…' : `Working for ${duration(d)}`, spoken: 'Working', showHeader: true }
-  }
+  if (live.latest && live.working && open && !justStopped) return workingView(t, live, base)
   if (t.failure) {
     const header = `Stopped after ${duration(t.failure.at - t.start)}`
     return { ...base, state: 'stopped', header, spoken: `Stopped. ${t.failure.reason}`, reason: t.failure.reason, showHeader: true }
   }
-  if (live.stoppedAt !== undefined && (t.lastAnswer === undefined || live.stoppedAt >= t.lastAnswer)) {
-    return { ...base, state: 'stopped', header: live.stoppedAt - t.start < 1000 ? 'Stopped by you' : `Stopped by you after ${duration(live.stoppedAt - t.start)}`, spoken: 'Stopped by you', showHeader: true }
-  }
-  if (t.replies > 0 && t.lastAnswer !== undefined) {
-    const took = t.lastAnswer - t.start
-    return { ...base, state: 'done', header: `Done in ${duration(took)}`, spoken: 'Done', showHeader: took > QUICK_MS || made.length > 0 }
-  }
+  if (live.stoppedAt !== undefined && (t.lastAnswer === undefined || live.stoppedAt >= t.lastAnswer)) return stoppedByYou(t, live.stoppedAt, base)
+  if (t.replies > 0 && t.lastAnswer !== undefined) return doneView(t, t.lastAnswer, base)
   if (!live.latest) return null
   // No answer, not working: when the agent was last seen on it, if ever.
   const seen = Math.max(t.lastAnswer ?? 0, t.pickedUp ?? 0)
   if (!seen) return null
   return { ...base, state: 'last-active', header: `Last active ${duration(live.now - seen)} ago`, spoken: 'No answer yet', showHeader: true }
+}
+
+type Base = Pick<TurnView, 'made' | 'count'>
+
+function workingView(t: Turn, live: TurnLive, base: Base): TurnView {
+  const d = live.now - t.start
+  return { ...base, state: 'working', header: d < 1000 ? 'Working…' : `Working for ${duration(d)}`, spoken: 'Working', showHeader: true }
+}
+
+function doneView(t: Turn, at: number, base: Base): TurnView {
+  const took = at - t.start
+  return { ...base, state: 'done', header: `Done in ${duration(took)}`, spoken: 'Done', showHeader: took > QUICK_MS || base.made.length > 0 || !t.replies }
+}
+
+function stoppedByYou(t: Turn, at: number, base: Base): TurnView {
+  return { ...base, state: 'stopped', header: at - t.start < 1000 ? 'Stopped by you' : `Stopped by you after ${duration(at - t.start)}`, spoken: 'Stopped by you', showHeader: true }
+}
+
+/** Why a turn the computer noted as ended without finishing stopped, in plain words. */
+export const END_REASON: Record<Exclude<TurnEnd, 'finished' | 'stopped'>, string> = {
+  failed: 'It ended on an error before it finished.',
+  lost: 'Its session ended before it finished.',
+}
+
+/** A turn the computer noted as ended: how it ended is that note, on every device. */
+function endedView(t: Turn, s: { ended: number; how: TurnEnd }, live: TurnLive, base: Base): TurnView {
+  // An end noted after the next turn began is that turn's end too (one turn of the agent's took both): this one's is its last answer.
+  const end = live.nextStart !== undefined && s.ended > live.nextStart && t.lastAnswer !== undefined ? t.lastAnswer : Math.max(s.ended, t.start)
+  if (s.how === 'stopped') return stoppedByYou(t, end, base)
+  if (s.how === 'finished') {
+    if (t.failure && !t.replies) return { ...base, state: 'stopped', header: `Stopped after ${duration(t.failure.at - t.start)}`, spoken: `Stopped. ${t.failure.reason}`, reason: t.failure.reason, showHeader: true }
+    // Timed to its answer, as everywhere: an agent often goes on with other work before its turn ends.
+    return doneView(t, t.replies > 0 && t.lastAnswer !== undefined ? t.lastAnswer : end, base)
+  }
+  // Failed or lost: a harness line's reason is the plainer one when there is one.
+  const at = Math.max(end, s.how === 'lost' ? t.lastAnswer ?? 0 : 0)
+  const reason = t.failure?.reason ?? END_REASON[s.how]
+  return { ...base, state: 'stopped', header: `Stopped after ${duration(at - t.start)}`, spoken: `Stopped. ${reason}`, reason, showHeader: true }
 }
 
 // ---- Stop, remembered on this device ---------------------------------------------------------------

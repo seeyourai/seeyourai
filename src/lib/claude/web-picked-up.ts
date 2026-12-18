@@ -31,6 +31,12 @@ function takenUp(r: Rec): string {
 
 const OPEN = /^\s*<channel source="web"((?:\s+[A-Za-z_][\w.:-]*="[^"]*")*)\s*>/
 
+/** The id of the web message a transcript record says the bot took up, or '' for any other record. */
+export function pickedUpId(r: Rec): string {
+  const m = OPEN.exec(takenUp(r))
+  return (m && /\sid="([^"]*)"/.exec(m[1]!)?.[1]) || ''
+}
+
 /** For each wanted id found in `chunk` (lines of a transcript), the ISO time its record was written. */
 export function parsePickedUp(chunk: Buffer | string, wanted: ReadonlySet<string>, cut = false): Map<string, string> {
   const out = new Map<string, string>()
@@ -41,9 +47,7 @@ export function parsePickedUp(chunk: Buffer | string, wanted: ReadonlySet<string
     if (!line.includes('<channel source=\\"web\\"')) continue
     let r: Rec
     try { r = JSON.parse(line) } catch { continue }
-    const m = OPEN.exec(takenUp(r))
-    if (!m) continue
-    const id = /\sid="([^"]*)"/.exec(m[1]!)?.[1]
+    const id = pickedUpId(r)
     if (!id || !wanted.has(id) || out.has(id)) continue
     const at = Date.parse(String(r.timestamp ?? ''))
     if (Number.isFinite(at)) out.set(id, new Date(at).toISOString())

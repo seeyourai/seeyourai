@@ -32,7 +32,7 @@ describe('the receipts file', () => {
       'not json', '{"id":"b","stage":"reached","ts":"nope"}', '{"id":"c","stage":"read","ts":"' + at(1) + '"}',
     )
     expect(s.since).toBe(at(1))
-    expect([...s.ids]).toEqual([['a', { reached: at(2), started: at(4) }]])
+    expect([...s.ids]).toEqual([['a', { thread: 'voice', reached: at(2), started: at(4) }]])
   })
 })
 
