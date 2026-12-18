@@ -1374,6 +1374,26 @@ describe('tracked: typed, and followed', () => {
     expect(runs.some(r => r.prompt === wrap)).toBe(true)
   })
 
+  test('a prepared prompt (no run id in it) that is typed is still found in the session, not called lost', async () => {
+    const b = bot({ raw: { SCHEDULE_DELIVERY: 'tracked' } })
+    const prompt = '[scheduled-tick 2026-12-08 03:06] Time to run the "brief" schedule. Execute it now.\n\nDo the pass.'
+    const id = await queueRun(b.ctx, 'brief', b.log, b.deps, { prompt })
+    await b.tick()
+    expect(b.typed).toHaveLength(1)
+    expect(b.typed[0]).toContain(`, run ${id}]`)
+    expect(b.typed[0]!.endsWith('Do the pass.')).toBe(true)
+    b.transcript(pasted(b.typed[0]!, b.now), says('end_turn', b.now))
+    expect((await b.tick()).state).toBe('processed')
+  })
+
+  test('a typed run that never shows is still LOST (the tag does not hide it)', async () => {
+    const b = bot({ raw: { SCHEDULE_DELIVERY: 'tracked' } })
+    await queueRun(b.ctx, 'brief', b.log, b.deps, { prompt: '[scheduled-tick 2026-12-08 03:06] Do the pass.' })
+    await b.tick()
+    b.transcript(typed('something else', b.now), says('end_turn', b.now))
+    expect((await b.tick(SEEN_MS + 1)).state).toBe('lost')
+  })
+
   test('refused, and the schedule edited meanwhile: the same text again', async () => {
     const b = bot({ raw: { SCHEDULE_DELIVERY: 'tracked' } })
     const got: string[] = []

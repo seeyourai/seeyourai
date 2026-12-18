@@ -20,7 +20,7 @@ import { tryMachineLock } from '../lib/system/machine-lock.ts'
 import { checkOwnership } from '../lib/channels/mail-ownership.ts'
 import { hasChannelFlag } from '../lib/channels/channel-setup.ts'
 import { providerProjectsRoot, providerStateDir, sessionConfigDir, typeWithCare } from '../lib/bot/provider.ts'
-import { deliveryOf, describeRun, isOpen, lastTurn, readRuns, readStore, scanRun, schedulerDir, schedulerRoot, transcriptOffsets, writePrivate, writeStore, type PendingAlert, type Proof, type ScheduleRun, type Store } from '../lib/bot/schedule-runs.ts'
+import { deliveryOf, describeRun, isOpen, lastTurn, readRuns, readStore, runTag, scanRun, schedulerDir, schedulerRoot, transcriptOffsets, writePrivate, writeStore, type PendingAlert, type Proof, type ScheduleRun, type Store } from '../lib/bot/schedule-runs.ts'
 import { capturePane, hasSession, panePids, serverEnv, sessionEnv, tmuxAvailable } from '../lib/system/tmux.ts'
 import { escapeCwd, projectsRoot } from '../lib/claude/transcript.ts'
 import { ON_A_TURN, past, readScreen, type Screen } from '../lib/claude/turn.ts'
@@ -276,6 +276,13 @@ function withdraw(dir: string, r: ScheduleRun): boolean {
 
 const says = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
+/** `[scheduled-tick STAMP]` becomes `[scheduled-tick STAMP, run ID]`, so the transcript can show which run this is. Text that has the tag, or no such header, stays as it is. */
+export function withRunTag(prompt: string, id: string): string {
+  const head = /^\[scheduled-tick [^\]\n]*\]/.exec(prompt)?.[0]
+  if (!head || head.endsWith(` ${runTag(id)}]`)) return prompt
+  return `${head.slice(0, -1)}, ${runTag(id)}]${prompt.slice(head.length)}`
+}
+
 const second = (r: ScheduleRun) => (r.attempts > 1 ? [`(Second copy of run ${r.id}. If you did this run already, or are on it, do nothing.)`] : [])
 
 /** Alerts on their way. The tick waits for them once, after its last bot. */
@@ -528,7 +535,10 @@ export async function advanceRuns(ctx: BotContext, log: Logger, over: RunDeps = 
         const text = () =>
           [buildSchedulePrompt(r.schedule, s.body, tickStamp(new Date(r.dueAt ?? r.queuedAt)), followed ? r.id : undefined, noteFor(r, s)), ...second({ ...r, attempts: r.attempts + 1 })].join('\n\n')
         // Kept: what was refused may be in the box, and only the same text again submits it.
-        const prompt = (r.prompt ??= keepImagePaths(text()))
+        r.prompt ??= keepImagePaths(text())
+        // A prompt that was written before the run had an id (the built-in dreaming pass, a window wrap-up) carries no
+        // run tag, and the transcript could never show it: a pass that ran would be called lost. The same text each time.
+        const prompt = followed ? withRunTag(r.prompt, r.id) : r.prompt
         const before = { ...r }
         handed(r, s, 'type')
         if (why) r.why = why
