@@ -164,10 +164,10 @@ describe('4. one message when quiet, one when back, never repeated', () => {
   test('the pair, with the times and how long', async () => {
     const r = rig()
     const known = [computer('demo-mac')]
-    await run(r.watch, known, 0, 400, m => (m < 32 || m >= 399 ? ['demo-mac'] : []))
+    await run(r.watch, known, 0, 341, m => (m < 72 || m >= 340 ? ['demo-mac'] : []))
     expect(r.sent).toEqual([
-      'demo-mac has not answered since 12:31 PM. Seen from demo-host; you will hear once more when it answers again.',
-      'demo-mac is back. It was quiet from 12:31 PM to 6:39 PM (6 h).',
+      'demo-mac has not answered since 1:11 PM. Seen from demo-host; you will hear once more when it answers again.',
+      'demo-mac is back. It was quiet from 1:11 PM to 5:40 PM (4 h).',
     ])
   })
 
@@ -425,9 +425,9 @@ describe('the path to the owner', () => {
       push: { notifyHandles: async (_h, m) => { pushed.push(m.body); return 0 } },
       telegram: async (token, chatId, text) => { told.push(`${token}|${chatId}|${text}`); return true },
     })
-    expect(await send('demo-mac has not answered since 12:32 AM.')).toBe(true)
-    expect(told).toEqual(['example-token|12345|demo-mac has not answered since 12:32 AM.'])
-    expect(pushed).toEqual(['demo-mac has not answered since 12:32 AM.'])
+    expect(await send('demo-mac has not answered since 1:10 AM.')).toBe(true)
+    expect(told).toEqual(['example-token|12345|demo-mac has not answered since 1:10 AM.'])
+    expect(pushed).toEqual(['demo-mac has not answered since 1:10 AM.'])
     expect(await ownerReach({ seeyouraiHome: h, botsDir: join(h, 'bots') })).toEqual({ telegram: true, pushDevices: 0 })
   })
 

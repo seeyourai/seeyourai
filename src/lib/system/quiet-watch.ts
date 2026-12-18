@@ -75,7 +75,7 @@ export function readQuietWatchState(path: string): QuietWatchState {
   }
 }
 
-/** "12:32 AM", or "Dec 3, 12:32 AM" when it is not the same day as `now`, on the alert clock. */
+/** "1:10 AM", or "Dec 3, 1:10 AM" when it is not the same day as `now`, on the alert clock. */
 export function clockTime(ms: number, now: number, timeZone: string): string {
   const time = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit', hour12: true }).format(ms)
   const day = (t: number) => new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'short', day: 'numeric' }).format(t)

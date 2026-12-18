@@ -1,4 +1,4 @@
-// "This computer was off from 12:32 AM to 6:39 AM (6 h). 4 runs were skipped: ...": the one line about a long gap
+// "This computer was off from 1:10 AM to 5:25 AM (4 h). 4 runs were skipped: ...": the one line about a long gap
 // with no tick (gap-notice.ts keeps the record). Pure and with no imports, so the dashboard page and the server
 // say it the same way. Times are shown in the zone of whoever runs this.
 
@@ -55,7 +55,7 @@ export function gapLength(ms: number): string {
   return h < 48 ? `${h} h` : `${Math.round(h / 24)} days`
 }
 
-/** "12:32 AM to 6:39 AM", with the day on each side when the gap crosses midnight. */
+/** "1:10 AM to 5:25 AM", with the day on each side when the gap crosses midnight. */
 export function gapSpan(from: number, to: number): string {
   return sameDay(from, to) ? `${clock(from)} to ${clock(to)}` : `${day(from)}, ${clock(from)} to ${day(to)}, ${clock(to)}`
 }

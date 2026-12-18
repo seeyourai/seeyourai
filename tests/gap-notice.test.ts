@@ -47,14 +47,14 @@ const gaps = (h: string) => skippedGaps(h)
 describe('the gap record', () => {
   test('a short gap (20 minutes) makes no record', async () => {
     const h = await home({ hourly: 'cron: "0 * * * *"' })
-    await run(h, [at(0, 29), at(0, 49)])
-    expect(gapNotice(h, at(0, 50).getTime())).toBeNull()
+    await run(h, [at(0, 10), at(0, 30)])
+    expect(gapNotice(h, at(0, 31).getTime())).toBeNull()
     expect(gaps(h)).toEqual([])
   })
 
   test('a long gap with nothing due shows nothing', async () => {
     const h = await home({ nightly: 'cron: "0 3 * * *"' })
-    await run(h, [at(0, 29), at(1, 40)])
+    await run(h, [at(0, 10), at(1, 40)])
     expect(gapNotice(h, at(1, 41).getTime())).toBeNull()
     expect(gaps(h)).toEqual([])
   })
@@ -66,8 +66,8 @@ describe('the gap record', () => {
       paused: 'cron: "0 4 * * *"\nenabled: false',
       ended: 'cron: "0 5 * * *"\nends: 2020-01-01',
     })
-    await run(h, [at(0, 29), at(6, 40)], () => at(0, 35).getTime())
-    const g = gapNotice(h, at(6, 41).getTime())!
+    await run(h, [at(0, 10), at(6, 20)], () => at(0, 15).getTime())
+    const g = gapNotice(h, at(6, 21).getTime())!
     expect(g.cause).toBe('off')
     expect(g.late).toBe(1)
     // (the agent's own heartbeat schedule is provisioned by the tick and counts too)
@@ -75,22 +75,22 @@ describe('the gap record', () => {
     expect(g.skipped.map(r => r.name)).not.toContain('paused')
     expect(g.skipped.map(r => r.name)).not.toContain('ended')
     expect(g.skipped.map(r => r.name)).not.toContain('nightly')
-    expect(gapText(g)).toStartWith('This computer was off from 12:29 AM to 6:40 AM (6 h). ')
+    expect(gapText(g)).toStartWith('This computer was off from 12:10 AM to 6:20 AM (6 h). ')
     expect(gapText(g)).toContain('helperbot hourly (6 times)')
     expect(gapText(g)).toEndWith('1 was run late.')
   })
 
   test('a laptop that sleeps every night says nothing about an hourly schedule, or a nightly one that was caught up', async () => {
     const h = await home({ hourly: 'cron: "0 * * * *"', often: 'repeat: every 2 hours', nightly: 'cron: "0 3 * * *"' })
-    await run(h, [at(0, 29), at(6, 40)], () => new Date(2029, 11, 20).getTime())
-    expect(gapNotice(h, at(6, 41).getTime())).toBeNull()
+    await run(h, [at(0, 10), at(6, 20)], () => new Date(2029, 11, 20).getTime())
+    expect(gapNotice(h, at(6, 21).getTime())).toBeNull()
     expect(gaps(h)).toEqual([])
   })
 
   test('asleep for days: a daily run that was missed shows, though its last one was caught up', async () => {
     const h = await home({ nightly: 'cron: "0 3 * * *"' })
-    await run(h, [at(0, 29), at(6, 40, 5)]) // 3:00 on the 2nd, 3rd and 4th missed, the 5th caught up
-    const g = gapNotice(h, at(6, 41, 5).getTime())!
+    await run(h, [at(0, 10), at(6, 20, 5)]) // 3:00 on the 2nd, 3rd and 4th missed, the 5th caught up
+    const g = gapNotice(h, at(6, 21, 5).getTime())!
     expect(g.missed).toBe(3)
     expect(g.late).toBe(1)
     expect(gapText(g)).toContain('helperbot nightly (3 times)')
@@ -98,8 +98,8 @@ describe('the gap record', () => {
 
   test('after a restart, runs that were all caught up still get a line', async () => {
     const h = await home({})
-    recordGap(h, { from: at(0, 29).getTime(), to: at(6, 40).getTime(), bootAt: at(0, 32).getTime(), collected: { skipped: [], skippedRuns: 0, skippedNames: 0, late: 2, missed: 0 } })
-    expect(gapText(gapNotice(h, at(6, 41).getTime())!)).toBe('This computer was off from 12:29 AM to 6:40 AM (6 h). 2 runs were run late, none skipped.')
+    recordGap(h, { from: at(0, 10).getTime(), to: at(6, 20).getTime(), bootAt: at(0, 12).getTime(), collected: { skipped: [], skippedRuns: 0, skippedNames: 0, late: 2, missed: 0 } })
+    expect(gapText(gapNotice(h, at(6, 21).getTime())!)).toBe('This computer was off from 12:10 AM to 6:20 AM (6 h). 2 runs were run late, none skipped.')
   })
 
   test('a gap across midnight says both days', async () => {
@@ -114,23 +114,23 @@ describe('the gap record', () => {
   test('the cause is "off" only when the OS booted inside the gap', async () => {
     const mk = async (boot: number | null) => {
       const h = await home({ hourly: 'cron: "0 * * * *"', once: 'at: 2030-01-02T01:00' })
-      await run(h, [at(0, 29), at(14, 40)], () => boot)
+      await run(h, [at(0, 10), at(14, 40)], () => boot)
       return gapNotice(h, at(14, 41).getTime())!.cause
     }
     expect(await mk(at(3, 0).getTime())).toBe('off')
-    expect(await mk(at(0, 10).getTime())).toBe('not-running') // booted before the last tick: asleep or stopped, not told apart
+    expect(await mk(at(0, 5).getTime())).toBe('not-running') // booted before the last tick: asleep or stopped, not told apart
     expect(await mk(null)).toBe('not-running')
   })
 
   test('a clock that goes back makes no record', async () => {
     const h = await home({ hourly: 'cron: "0 * * * *"' })
-    await run(h, [at(6, 40), at(3, 40)])
+    await run(h, [at(6, 20), at(3, 40)])
     expect(gaps(h)).toEqual([])
   })
 
   test('two ticks that start together make one record', async () => {
     const h = await home({ hourly: 'cron: "0 * * * *"', once: 'at: 2030-01-02T01:00' })
-    await run(h, [at(0, 29)])
+    await run(h, [at(0, 10)])
     const saved = process.env.SEEYOURAI_HOME
     process.env.SEEYOURAI_HOME = h
     try {
