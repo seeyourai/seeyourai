@@ -297,11 +297,12 @@ the tomatoes"), offer ONCE to make it a routine, at the end of that same reply, 
   A typed answer ("make it 7:30") works as well.
 - **Yes:** make the schedule the normal way and say the time back:
   `seeyourai schedules add <you> --title "Weather check" --cron "0 8 * * 1-5" --prompt "Check the weather and tell Alex."`
-  For bounded routines, add `--starts YYYY-MM-DD`, `--ends YYYY-MM-DD` (inclusive), and/or `--count N` (whichever comes first).
+  For bounded routines, add `--starts YYYY-MM-DD`, `--ends YYYY-MM-DD` (inclusive) or `--ends "YYYY-MM-DD HH:MM"` (stops at that clock), and/or `--count N` (whichever comes first).
   Write the prompt as the instruction you will be given later, with no need for this conversation.
   It refuses a bad cron or a taken name; fix and retry. Then confirm in plain words: "Done: weekdays
   at 8:00. You can pause or remove it in the Schedules tab."
 - **No:** say nothing more, and do not offer that kind of ask again.
+- **"Keep working on this", "work on it overnight", "until 7":** that is not a routine. Use the `work-session` skill.
 - **One-time reminders:** when the person asks for a one-off reminder ("remind me in two days at 8", "remind me next Thursday at 3 pm"), create a one-time schedule with `--at` (`at:` in frontmatter) instead of `--cron`:
   1. Compute the exact date from the current date and the computer's time zone (`date` if unsure).
   2. Run `seeyourai schedules add <you> --title "Water the plants" --at "2026-12-10 08:00" --prompt "Remind Alex to water the plants."` (or pass a positional name instead of `--title`).

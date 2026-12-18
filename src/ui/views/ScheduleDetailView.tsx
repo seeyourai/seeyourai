@@ -5,6 +5,7 @@
 import { useState } from 'react'
 import { api, type ScheduleDetail } from '../api.ts'
 import { botTabHref } from '../bot-tabs.ts'
+import { endsWords, parseEnds } from '../../lib/bot/schedule-when.ts'
 import { copyText } from '../copy-text.ts'
 import { withWindowKey } from '../window-key-store.ts'
 import { DELIVERY_WORDS, describeRunView, lastDayLine, relative, runWhen } from '../format.ts'
@@ -186,7 +187,7 @@ export function Detail({ d, actions, onChanged }: { d: ScheduleDetail; actions?:
           {d.cron && <Property label="Cron" value={<code className={MONO}>{d.cron}</code>} />}
           {d.at && <Property label="Scheduled" value={<code className={MONO}>{d.at}</code>} />}
           {d.starts && <Property label="Starts" value={<code className={MONO}>{d.starts}</code>} />}
-          {d.ends && <Property label="Ends" value={<code className={MONO}>{d.ends}</code>} />}
+          {d.ends && <Property label="Ends" value={parseEnds(d.ends)?.kind === 'moment' ? `${endsWords(d.ends)} (nothing starts at or after it)` : <code className={MONO}>{d.ends}</code>} />}
           {d.count !== undefined && d.count !== null && <Property label="Limit" value={`${d.runCount ?? 0} of ${d.count} runs`} />}
           <Property label="Time" value="The clock of the computer this agent runs on" />
           <Property label="Next" value={d.ran

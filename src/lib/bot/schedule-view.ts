@@ -4,7 +4,7 @@
 import { nextRuns, runsBetween } from './cron.ts'
 import { parseRepeat, repeatRunsBetween, windowEnd } from './schedule-repeat.ts'
 import type { LastRun } from './schedule-runs.ts'
-import { localDateKey, parseAtDate, parseLocalDate } from './schedule-when.ts'
+import { endsLimit, localDateKey, parseAtDate, parseLocalDate } from './schedule-when.ts'
 
 export interface ScheduleInfo {
   /** schedule id = the file's basename without .md (what `schedule <bot> <name>` takes) */
@@ -290,9 +290,8 @@ export function buildCalendar(bots: BotSchedules[], from: Date, days = 7, now: D
       }
       if (!s.cron && !s.repeat) continue
       const startBound = s.starts ? parseLocalDate(s.starts)?.date : undefined
-      const endBound = s.ends ? parseLocalDate(s.ends)?.date : undefined
       const winFrom = startBound && startBound.getTime() > from.getTime() ? startBound : from
-      const endLimit = endBound ? new Date(endBound.getFullYear(), endBound.getMonth(), endBound.getDate() + 1, 0, 0, 0, 0) : undefined
+      const endLimit = endsLimit(s.ends) ?? undefined
       const winUntil = endLimit && endLimit.getTime() < until.getTime() ? endLimit : until
       const scanFrom = startBound && startBound.getTime() > lookback.getTime() ? startBound : lookback
       if (winFrom.getTime() >= winUntil.getTime() && scanFrom.getTime() >= winFrom.getTime()) continue

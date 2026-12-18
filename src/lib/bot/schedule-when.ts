@@ -280,6 +280,56 @@ export function parseRunsValue(raw: string | number | null | undefined): number 
   return Number.isSafeInteger(n) && n >= 0 ? n : null
 }
 
+/**
+ * `ends:` is a calendar day (`2027-01-31`, inclusive) or a moment, written as `at:` is
+ * (`2026-12-11T07:00`). A day lets the schedule run through that day; a moment means nothing starts at or after it.
+ */
+export type EndsBound = { kind: 'day'; key: string } | { kind: 'moment'; at: Date }
+
+export function parseEnds(raw: string | null | undefined): EndsBound | null {
+  const s = raw?.trim()
+  if (!s) return null
+  if (parseLocalDate(s)) return { kind: 'day', key: s }
+  const at = parseAtDate(s)
+  return at ? { kind: 'moment', at } : null
+}
+
+/** An `ends:` value as it is saved: a day stays as it is, a moment is written like `at:`. Null when it is neither. */
+export function normalizeEnds(raw: string): string | null {
+  const s = raw.trim()
+  if (parseLocalDate(s)) return s
+  return normalizeAt(s)
+}
+
+/** Whether a run due at `t` is still inside `ends:`. A moment is exclusive: the minute it names does not run. */
+export function endsAllows(ends: string | null | undefined, t: Date): boolean {
+  const e = parseEnds(ends)
+  if (!e) return true
+  return e.kind === 'day' ? localDateKey(t) <= e.key : t.getTime() < e.at.getTime()
+}
+
+/** Whether `ends:` is behind `now`, so nothing more will start. */
+export function endsPassed(ends: string | null | undefined, now: Date): boolean {
+  const e = parseEnds(ends)
+  if (!e) return false
+  return e.kind === 'day' ? localDateKey(now) > e.key : now.getTime() >= e.at.getTime()
+}
+
+/** The first instant that is no longer inside `ends:` (the next midnight for a day), or null. */
+export function endsLimit(ends: string | null | undefined): Date | null {
+  const e = parseEnds(ends)
+  if (!e) return null
+  if (e.kind === 'moment') return e.at
+  const p = parseLocalDate(e.key)!
+  return new Date(p.year, p.month - 1, p.day + 1, 0, 0, 0, 0)
+}
+
+/** Why a new `ends:` cannot be used from `now`: already behind us. Null for a day that is today or later. */
+export function endsPastProblem(ends: string | null | undefined, now: Date): string | null {
+  if (!ends?.trim()) return null
+  return endsPassed(ends, now) ? 'The end is in the past.' : null
+}
+
 /** Why `starts:` / `ends:` / `count:` cannot be saved, or null. Both `ends` and `count` together is allowed. */
 export function boundsProblem(o: { starts?: string | null; ends?: string | null; count?: number | null }): string | null {
   let startKey: string | null = null
@@ -287,12 +337,14 @@ export function boundsProblem(o: { starts?: string | null; ends?: string | null;
     if (!parseLocalDate(o.starts)) return 'Start date must be a valid date (YYYY-MM-DD).'
     startKey = o.starts.trim()
   }
-  let endKey: string | null = null
   if (o.ends !== undefined && o.ends !== null && o.ends.trim() !== '') {
-    if (!parseLocalDate(o.ends)) return 'End date must be a valid date (YYYY-MM-DD).'
-    endKey = o.ends.trim()
+    const e = parseEnds(o.ends)
+    if (!e) return 'End date must be a valid date (YYYY-MM-DD), or a date and time such as 2026-12-11 07:00.'
+    if (startKey) {
+      if (e.kind === 'day' && e.key < startKey) return 'End date cannot be before start date.'
+      if (e.kind === 'moment' && e.at.getTime() <= parseLocalDate(startKey)!.date.getTime()) return 'The end must be after the start.'
+    }
   }
-  if (startKey && endKey && endKey < startKey) return 'End date cannot be before start date.'
   if (o.count !== undefined && o.count !== null) {
     if (!Number.isInteger(o.count) || o.count < 1) return 'Run count must be at least 1.'
   }
@@ -304,24 +356,33 @@ function shortDateWords(ymd: string): string {
   return p ? `${MONTH_SHORT[p.month - 1]} ${p.day}` : ymd
 }
 
+/** "Dec 11, 7:00 AM" for a moment, "Dec 11" for a day; an unreadable value comes back as it is. */
+export function endsWords(ends: string): string {
+  const e = parseEnds(ends)
+  if (!e) return ends
+  if (e.kind === 'day') return shortDateWords(e.key)
+  const h = e.at.getHours()
+  return `${MONTH_SHORT[e.at.getMonth()]} ${e.at.getDate()}, ${h % 12 === 0 ? 12 : h % 12}:${pad(e.at.getMinutes())} ${h < 12 ? 'AM' : 'PM'}`
+}
+
 /** ", from Dec 10 until Jan 31, 5 times" (or any subset). */
 export function boundsWords(o: { starts?: string | null; ends?: string | null; count?: number | null }): string {
   const parts: string[] = []
-  if (o.starts && o.ends) parts.push(`from ${shortDateWords(o.starts)} until ${shortDateWords(o.ends)}`)
+  if (o.starts && o.ends) parts.push(`from ${shortDateWords(o.starts)} until ${endsWords(o.ends)}`)
   else if (o.starts) parts.push(`from ${shortDateWords(o.starts)}`)
-  else if (o.ends) parts.push(`until ${shortDateWords(o.ends)}`)
+  else if (o.ends) parts.push(`until ${endsWords(o.ends)}`)
   if (o.count !== undefined && o.count !== null) parts.push(o.count === 1 ? '1 time' : `${o.count} times`)
   return parts.length ? `, ${parts.join(', ')}` : ''
 }
 
-/** Whether a repeating schedule has ended (end date passed or run count reached). */
+/** Whether a repeating schedule has ended (end passed or run count reached). */
 export function isScheduleEnded(o: { ends?: string | null; count?: number | null; runs?: number | null }, now: Date): boolean {
-  if (o.ends && localDateKey(now) > o.ends) return true
+  if (endsPassed(o.ends, now)) return true
   if (o.count !== null && o.count !== undefined && (o.runs ?? 0) >= o.count) return true
   return false
 }
 
-/** Next `count` cron fire times respecting `starts`, `ends` (inclusive), and `limit`/`runs`. */
+/** Next `count` cron fire times respecting `starts`, `ends` (a day is inclusive, a moment is not), and `limit`/`runs`. */
 export function boundedNextRuns(
   cron: string,
   now: Date,
@@ -338,7 +399,7 @@ export function boundedNextRuns(
     if (sd && sd.date.getTime() > now.getTime()) from = new Date(sd.date.getTime() - 60_000)
   }
   const raw = nextRuns(cron, from, want)
-  return o.ends ? raw.filter(d => localDateKey(d) <= o.ends!) : raw
+  return o.ends ? raw.filter(d => endsAllows(o.ends, d)) : raw
 }
 
 export interface TriggerSummary {

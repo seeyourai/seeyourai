@@ -22,7 +22,7 @@ import { cronMatches } from '../lib/bot/cron.ts'
 import { markCronRun, markOneTime, markWindowEnded, markWindowStart } from '../lib/bot/schedule-edit.ts'
 import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, parseWindowEndedFrontmatter, parseWindowStartFrontmatter, tickStamp, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import { parseRepeat, repeatMatches, repeatProblem, windowCloseDue, windowEndPrompt } from '../lib/bot/schedule-repeat.ts'
-import { localDateKey, onceWords, parseAtDate, parseCountValue, parseLocalDate, parseRunsValue } from '../lib/bot/schedule-when.ts'
+import { endsPassed, localDateKey, onceWords, parseAtDate, parseCountValue, parseEnds, parseLocalDate, parseRunsValue } from '../lib/bot/schedule-when.ts'
 import { frameworkWrites, ownEditScanDue, scanOwnEdits } from '../lib/jobs/own-edits.ts'
 import { listChanges } from '../lib/jobs/brain-changes.ts'
 import { opsAlert } from './ops-alert.ts'
@@ -354,7 +354,7 @@ export async function tickOne(
       if (starts && !parseLocalDate(starts)) {
         await log(`schedule ${name} skipped: invalid starts (${starts})`)
         boundsOk = false
-      } else if (ends && !parseLocalDate(ends)) {
+      } else if (ends && !parseEnds(ends)) {
         await log(`schedule ${name} skipped: invalid ends (${ends})`)
         boundsOk = false
       } else if (countRaw !== null) {
@@ -374,7 +374,8 @@ export async function tickOne(
       }
     }
 
-    const withinBounds = boundsOk && !(starts && today < starts) && !(ends && today > ends) && !(count !== null && runs >= count)
+    // Judged by the clock now, not by the slot: a run that was due before the end but is late does not start after it.
+    const withinBounds = boundsOk && !(starts && today < starts) && !endsPassed(ends, now) && !(count !== null && runs >= count)
     if (boundsOk && withinBounds && repeatRaw) {
       const rule = parseRepeat(repeatRaw)
       const m = rule ? minutes.find(d => repeatMatches(rule, d, starts)) : undefined

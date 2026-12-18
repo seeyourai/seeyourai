@@ -3,9 +3,9 @@
 
 import { createSchedule, ScheduleError, trashSchedule } from '../lib/bot/schedule-edit.ts'
 import { normalizeRepeat, normalizeUntil, parseDurationMinutes, repeatProblem, repeatWords, parseRepeat, singleStartClock, untilClockWords, untilFromDuration, untilProblem, windowEnd, windowOverlapProblem } from '../lib/bot/schedule-repeat.ts'
-import { atProblem, boundsProblem, boundsWords, cronProblem, cronWords, normalizeAt, onceWords, parseAtDate, parseCountValue } from '../lib/bot/schedule-when.ts'
+import { atProblem, boundsProblem, boundsWords, cronProblem, cronWords, endsPastProblem, normalizeAt, normalizeEnds, onceWords, parseAtDate, parseCountValue } from '../lib/bot/schedule-when.ts'
 
-const USAGE = 'usage: seeyourai schedules add <bot> [<name> | --title "Morning brief"] (--cron "0 8 * * 1-5" [--starts YYYY-MM-DD] [--ends YYYY-MM-DD] [--count N] | --at "2026-12-10 08:00" | --repeat "FREQ=MONTHLY;BYDAY=2TU;BYHOUR=09;BYMINUTE=00" [--starts YYYY-MM-DD] [--ends YYYY-MM-DD] [--count N]) [--until HH:MM | --duration 2h] --prompt "what to do"'
+const USAGE = 'usage: seeyourai schedules add <bot> [<name> | --title "Morning brief"] (--cron "0 8 * * 1-5" [--starts YYYY-MM-DD] [--ends YYYY-MM-DD|"YYYY-MM-DD HH:MM"] [--count N] | --at "2026-12-10 08:00" | --repeat "FREQ=MONTHLY;BYDAY=2TU;BYHOUR=09;BYMINUTE=00" [--starts YYYY-MM-DD] [--ends YYYY-MM-DD|"YYYY-MM-DD HH:MM"] [--count N]) [--until HH:MM | --duration 2h] --prompt "what to do"'
 
 /** Make a schedule in a bot's folder. Returns one line saying what now runs and when; throws a plain message. */
 export async function addScheduleCommand(
@@ -22,7 +22,8 @@ export async function addScheduleCommand(
 
   try {
     const starts = o.starts?.trim() || undefined
-    const ends = o.ends?.trim() || undefined
+    const endsRaw = o.ends?.trim() || undefined
+    const ends = endsRaw ? normalizeEnds(endsRaw) ?? endsRaw : undefined
     let count: number | undefined
     if (o.count !== undefined) {
       const parsed = parseCountValue(o.count)
@@ -48,6 +49,8 @@ export async function addScheduleCommand(
       if (bad) throw new Error(bad)
       const badBounds = boundsProblem({ starts, ends, count })
       if (badBounds) throw new Error(badBounds)
+      const pastEnd = endsPastProblem(ends, now)
+      if (pastEnd) throw new Error(pastEnd)
       repeat = normalizeRepeat(o.repeat)!
       summary = `${repeatWords(parseRepeat(repeat)!)}${boundsWords({ starts, ends, count })}`
       shown = repeat
@@ -57,6 +60,8 @@ export async function addScheduleCommand(
       if (bad) throw new Error(bad)
       const badBounds = boundsProblem({ starts, ends, count })
       if (badBounds) throw new Error(badBounds)
+      const pastEnd = endsPastProblem(ends, now)
+      if (pastEnd) throw new Error(pastEnd)
       summary = `${cronWords(cron)}${boundsWords({ starts, ends, count })}`
       shown = cron
     }
