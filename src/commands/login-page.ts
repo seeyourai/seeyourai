@@ -90,6 +90,7 @@ export function loginPage(opts: { ownerName?: string | null; brandName?: string;
   .msg.err { display: block; background: #2a1414; color: #ff9b9b; border: 1px solid #4a1f1f; }
   .msg.ok  { display: block; background: #0f2418; color: #7ee2a8; border: 1px solid #1d4430; }
   .alt { margin-top: 22px; text-align: center; }
+  p.sub a { color: #aaa; cursor: pointer; border-bottom: 1px solid #333; }
   .alt a { color: #777; font-size: 13px; text-decoration: none; border-bottom: 1px solid #333; cursor: pointer; }
   .hide { display: none !important; }
   label { display: block; font-size: 13px; color: #aaa; margin-bottom: 6px; }
@@ -144,13 +145,26 @@ export function loginPage(opts: { ownerName?: string | null; brandName?: string;
         </div>
       </div>
 
+      <div id="firstpin" class="hide">
+        <p class="sub" style="font-size:14px">In a terminal on the computer that runs See Your AI, run</p>
+        <p class="sub" style="margin-top:8px;font-size:15px"><code id="firstPinCmd">seeyourai auth pin</code>
+          <a id="copyFirstPin" role="button" tabindex="0">copy</a></p>
+        <p class="sub" style="margin-top:16px;font-size:13px">and choose a PIN of 6 or more digits. This page then moves on by itself.</p>
+      </div>
+
       <div id="enroll" class="hide">
         <div class="row"><input id="code" inputmode="numeric" autocomplete="one-time-code"
           placeholder="9-digit code from your terminal"></div>
         <button id="enrollBtn">Register this device</button>
         <p class="sub" style="margin-top:16px;font-size:13px">
-          Run <code>seeyourai auth enroll</code> on the host to get a code,
-          or set a PIN there with <code>seeyourai auth pin</code>.
+          The code comes from the computer that runs See Your AI. In a terminal there, run
+          <code id="enrollCmd">seeyourai auth enroll</code>
+          <a id="copyEnrollCmd" role="button" tabindex="0">copy</a>
+          and type what it prints.
+        </p>
+        <p class="sub" style="margin-top:8px;font-size:13px">
+          A code works once and runs out after a few minutes. If it did, run the same command for a new one.
+          Or set a PIN there with <code>seeyourai auth pin</code>.
         </p>
       </div>
 
@@ -200,7 +214,7 @@ const $ = (id) => document.getElementById(id);
 const safeNext = ${safeNext.toString()};
 const nextPath = () => safeNext(new URLSearchParams(location.search).get('next'), location.origin);
 const msg = (text, kind) => { const m = $('msg'); m.textContent = text; m.className = 'msg ' + kind; };
-const show = (...ids) => { for (const id of ['pinbox','signin','enroll','pwbox','recbox']) $(id).classList.toggle('hide', !ids.includes(id)); };
+const show = (...ids) => { for (const id of ['pinbox','signin','firstpin','enroll','pwbox','recbox']) $(id).classList.toggle('hide', !ids.includes(id)); };
 const OWNER = ${ownerJs};
 const ownerSays = OWNER ? OWNER + ' said no.' : 'The owner said no.';
 
@@ -283,6 +297,18 @@ async function init() {
     return;
   }
 
+  // A new install, at the computer itself: an enrollment code is refused at localhost, so a PIN is the way in.
+  if (!state.configured && onLoopback) {
+    $('sub').textContent = 'Choose a PIN to get started';
+    show('firstpin');
+    // One request at a time, so a slow answer never starts the page twice.
+    const look = async () => {
+      const now = await fetch('/auth/state').then(r => r.json()).catch(() => null);
+      if (now && now.configured) void init(); else setTimeout(look, 2000);
+    };
+    setTimeout(look, 2000);
+    return;
+  }
   if (!state.configured && !state.passkeyCapable) {
     $('sub').textContent = 'No way to sign in is set up yet';
     msg('On the computer this dashboard runs on, in a terminal, run: seeyourai auth pin. Then sign in here with that PIN.', '');
@@ -342,6 +368,9 @@ $('passkeyBtn').onclick = async () => {
   }
 };
 
+for (const [link, cmd] of [['copyEnrollCmd', 'enrollCmd'], ['copyFirstPin', 'firstPinCmd']]) $(link).onclick = async () => {
+  try { await navigator.clipboard.writeText($(cmd).textContent); $(link).textContent = 'copied'; } catch { $(link).textContent = 'select it to copy'; }
+};
 $('enrollBtn').onclick = async () => {
   const btn = $('enrollBtn'); btn.disabled = true;
   try {
