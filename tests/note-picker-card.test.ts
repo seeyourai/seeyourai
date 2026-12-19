@@ -10,6 +10,7 @@ import { NO_LOGIN, pickerView, weekOf } from '../src/lib/bot/note-picker-view.ts
 import { LOG_NAME, pickerDir } from '../src/lib/bot/note-picker.ts'
 import { notePickerError } from '../src/lib/bot/note-picker-rules.ts'
 import { notePickerRoutes } from '../src/commands/note-picker-routes.ts'
+import { runningPickerMode } from '../src/lib/bot/note-picker-running.ts'
 import { botAdminRoutes } from '../src/commands/bot-admin-routes.ts'
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 
@@ -111,8 +112,43 @@ describe('pickerView', () => {
   })
 })
 
+describe('runningPickerMode', () => {
+  const WEB = '/opt/seeyourai internal channel web'
+  const run = (procs: [string, string | null][]) => runningPickerMode('helperbot', '/h', {
+    rows: async () => procs.map(([command], i) => ({ pid: i + 10, ppid: 1, stat: 'S', command }) as never),
+    readEnv: async pid => procs[pid - 10]![1],
+  })
+  const env = (extra = '', bot = 'helperbot', home = '/h') => `${WEB} BOT_NAME=${bot} SEEYOURAI_HOME=${home} ${extra}`
+
+  test('the mode its web channel was started with; none set is off', async () => {
+    expect(await run([[WEB, env('NOTE_PICKER=show X=1')]])).toBe('show')
+    expect(await run([[WEB, env('NOTE_PICKER=log')]])).toBe('log')
+    expect(await run([[WEB, env('NOTE_PICKER_MODEL=show')]])).toBe('off')
+  })
+
+  test('another agent, another home, a clone, a mail channel, or another program is not this agent', async () => {
+    expect(await run([
+      [WEB, env('NOTE_PICKER=show', 'helperbot2')], [WEB, env('NOTE_PICKER=show', 'helperbot', '/other')],
+      [WEB, env('NOTE_PICKER=show SEEYOURAI_INSTANCE=i-1')],
+      ['/opt/seeyourai internal channel mail', env('NOTE_PICKER=show')], ['vim notes.md', env('NOTE_PICKER=show')],
+    ])).toBeNull()
+  })
+
+  test('not readable, two that disagree, or a failure: not known', async () => {
+    expect(await run([[WEB, null]])).toBeNull()
+    expect(await run([[WEB, env('NOTE_PICKER=show')], [WEB, env()]])).toBeNull()
+    expect(await runningPickerMode('helperbot', '/h', { rows: async () => { throw new Error('no ps') } })).toBeNull()
+  })
+})
+
 describe('GET /api/bot/<name>/note-picker', () => {
-  const get = (path: string, method = 'GET') => notePickerRoutes(new Request(`http://x${path}`, { method }), new URL(`http://x${path}`), {} as RouteCtx, { seeyouraiHome: join(root, 'home', '.seeyourai'), now: () => NOW })
+  const get = (path: string, method = 'GET') => notePickerRoutes(new Request(`http://x${path}`, { method }), new URL(`http://x${path}`), {} as RouteCtx, { seeyouraiHome: join(root, 'home', '.seeyourai'), now: () => NOW, pickerRunning: async () => 'off' })
+
+  test('says what the running session uses, beside the saved setting', async () => {
+    declare('NOTE_PICKER=show\n')
+    const j = (await (await get('/api/bot/helperbot/note-picker'))!.json()) as { mode: string; running: string }
+    expect([j.mode, j.running]).toEqual(['show', 'off'])
+  })
 
   test('reads the setting and the week; the answer is never cached', async () => {
     declare('NOTE_PICKER=show\n')
@@ -205,8 +241,22 @@ describe('the card', () => {
     expect(tag(h, 'off')).not.toContain('disabled=""')
   })
 
-  test('saved says it applies after the restart; an error shows; a read in progress shows no choices', () => {
-    expect(html(state(), { saved: true })).toContain('applies after')
+  test('still running with the old setting: it says so, also after a reload, with a restart that waits until idle', () => {
+    const h = html(state({ mode: 'show', running: 'off' }), { onRestart: () => {} })
+    expect(h).toContain('the agent still runs with “Off” until it restarts')
+    expect(h).toContain('Restart when idle')
+    const q = html(state({ mode: 'show', running: 'off' }), { onRestart: () => {}, queued: true })
+    expect(q).toContain('It restarts as soon as it is not busy.')
+    expect(q).not.toContain('Restart when idle')
+  })
+
+  test('nothing about a restart once the running session uses the setting, or when it is not known', () => {
+    for (const s of [state({ mode: 'show', running: 'show' }), state({ mode: 'show', running: null }), state({ mode: 'show' })]) expect(html(s, { onRestart: () => {} })).not.toMatch(/restart/i)
+    expect(html(state({ mode: 'show', running: 'show' }), { saved: true })).not.toContain('Saved')
+  })
+
+  test('saved for an agent that is not running says when it applies; an error shows; a read in progress shows no choices', () => {
+    expect(html(state({ running: null }), { saved: true })).toContain('applies the next time the agent starts')
     expect(html(state(), { err: 'not allowed' })).toContain('not allowed')
     expect(html(null)).not.toContain('Remind it')
   })

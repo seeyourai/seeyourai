@@ -1,4 +1,4 @@
-// Reminders from its notes on an agent's Settings (stage `settings`): the card in three states, on a phone. The state is
+// Reminders from its notes on an agent's Settings (stage `settings`): the card in four states, on a phone. The state is
 // given here (invented), so the pictures do not depend on the stage's .env.
 
 import { NO_LOGIN } from '../../../src/lib/bot/note-picker-view.ts'
@@ -28,5 +28,6 @@ const scene = (name: string, about: string, picker: unknown): Scene => ({
 export const scenes: Scene[] = [
   scene('note-picker-off-phone', "An agent's Settings, Reminders from its notes on a phone: Off chosen (the default), nothing in the last 7 days yet", state({})),
   scene('note-picker-on-phone', "An agent's Settings, Reminders from its notes on a phone: Remind it chosen, with the last 7 days (messages looked at, went with notes, nothing fitted, too late, usual time) and the notes picked most", state({ mode: 'show', week })),
+  scene('note-picker-restart-phone', "An agent's Settings, Reminders from its notes on a phone, just turned on: the agent still runs with Off until it restarts, with a Restart when idle button in the card", state({ mode: 'show', running: 'off' })),
   scene('note-picker-unavailable-phone', "An agent's Settings, Reminders from its notes on a phone, for an agent that cannot use it: the reason in plain words and Remind it and Only write down greyed out", state({ unavailable: NO_LOGIN })),
 ]
