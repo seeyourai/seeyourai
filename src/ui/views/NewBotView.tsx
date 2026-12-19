@@ -11,7 +11,10 @@ import { ErrorBox } from '../components/basics.tsx'
 import { BotStatus, Command, Link, useBotState } from '../components/bot-parts.tsx'
 import { SIGN_IN_PAGE } from '../../lib/claude/sign-in.ts'
 import { MachinePanel } from '../components/MachinePanel.tsx'
-import { talkHref } from '../links.ts'
+import { callHref, talkHref } from '../links.ts'
+import { handOffMessage } from '../chat-handoff.ts'
+import { useBotLabel } from '../useBotLabel.ts'
+import { THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, NONE, REPLIES, Warn } from '../components/ProviderPanel.tsx'
 import { Button } from '@/components/ui/button'
@@ -358,7 +361,10 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
 
   const job = s?.job?.what === 'create' ? s.job : undefined
   const failed = job?.failed
-  const title = failed || gone ? `${name} was not made` : s?.state === 'ready' && seen.n >= 2 ? `${name} is ready` : s?.state === 'stuck' && seen.n >= 2 ? `${name} needs you` : s?.state === 'none' ? `Making ${name}` : s?.state === 'stopped' ? `${name} is made, but not running` : `Starting ${name}`
+  // The agent's display name (its id until the lists have said one), never its username.
+  const label = useBotLabel(name)
+  useEffect(() => { if (s?.state === 'ready') void api.botsHere().catch(() => {}) }, [s?.state])
+  const title = failed || gone ? `${label} was not made` : s?.state === 'ready' && seen.n >= 2 ? `${label} is ready` : s?.state === 'stuck' && seen.n >= 2 ? `${label} needs you` : s?.state === 'none' ? `Making ${label}` : s?.state === 'stopped' ? `${label} is made, but not running` : `Starting ${label}`
   const enc = encodeURIComponent(name)
   // A screen is redrawn while it is read: believe an end state the second time.
   const settled = s && (s.state === 'starting' || s.state === 'none' || seen.n >= 2)
@@ -386,7 +392,7 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
         {s?.state === 'ready' && settled && !next && (
           <div className="row mt-3.5 flex-wrap">
             <Button asChild><Link to={talkHref(name)}>Talk to it</Link></Button>
-            <Button asChild variant="outline"><Link to={`/talk?bot=${enc}`}>Call</Link></Button>
+            <Button asChild variant="outline"><Link to={callHref(name)}>Call</Link></Button>
             <Button asChild variant="outline"><Link to={`/bot/${enc}`}>Its page</Link></Button>
           </div>
         )}
@@ -395,14 +401,14 @@ export function Progress({ name, next, again = '/new' }: { name: string; next?: 
             {s.state === 'stopped' && !starting ? <StoppedAfterCreate name={name} /> : <>This page keeps looking.{s.state === 'stuck' ? '' : ' A start takes up to a minute or two.'} <Link to={`/bot/${enc}`}>Its page</Link></>}
           </div>
         )}
-        {s?.state === 'ready' && settled && !next && <ThingsToTry />}
+        {s?.state === 'ready' && settled && !next && <ThingsToTry name={name} />}
         {s?.dir && <div className="tiny faint mono-sm wrap mt-3">{s.dir}</div>}
       </Card>
     </>
   )
 }
 
-/** Asks a new assistant can take at once. Plain text: the chat has no way to be opened with a message filled in. */
+/** Asks a new assistant can take at once. Each is a button: it opens the chat with the words in the box, not sent. */
 export const THINGS_TO_TRY = [
   "Plan a weekend trip and keep track of it while I'm away",
   'Find a good place for dinner near me',
@@ -411,7 +417,13 @@ export const THINGS_TO_TRY = [
   "Add 'call the plumber' to my to-dos",
 ]
 
-export function ThingsToTry() {
+/** Open this agent's chat with `text` in the box. The words go by an in-memory hand-off, never the URL. */
+export function tryThis(name: string, text: string): void {
+  handOffMessage(name, THREAD, text)
+  navigate(talkHref(name))
+}
+
+export function ThingsToTry({ name }: { name: string }) {
   // Only for the first agent on this computer (itself the only one).
   const [first, setFirst] = useState(false)
   useEffect(() => { void api.botsHere().then(l => setFirst(l.bots.length <= 1)).catch(() => {}) }, [])
@@ -419,8 +431,12 @@ export function ThingsToTry() {
   return (
     <div className="mt-3.5" data-testid="things-to-try">
       <div className="small muted">Things to try</div>
-      <ul className="small m-0 mt-1.5 pl-5">
-        {THINGS_TO_TRY.map(t => <li key={t}>{t}</li>)}
+      <ul className="m-0 mt-1.5 flex list-none flex-col gap-2 p-0">
+        {THINGS_TO_TRY.map(t => (
+          <li key={t}>
+            <Button type="button" variant="outline" className="h-auto min-h-11 w-full justify-start whitespace-normal py-2 text-left font-normal" onClick={() => tryThis(name, t)}>{t}</Button>
+          </li>
+        ))}
       </ul>
     </div>
   )
