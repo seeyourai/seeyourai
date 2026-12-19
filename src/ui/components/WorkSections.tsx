@@ -15,12 +15,13 @@ import { qualify } from '../bot-identity.ts'
 import { useBotLabel } from '../useBotLabel.ts'
 import { Disclosure } from './Disclosure.tsx'
 import { NeedsYouChip } from './board-chips.tsx'
+import { Badge } from './ui/badge.tsx'
 import { ReachButtons } from './ReachButtons.tsx'
 
 /** A line: the card's title, a link to its page when it has one. */
-function Line({ b, id, title, waiting, peers }: { b: BotWork; id: string; title: string; waiting?: boolean; peers?: readonly PeerAddr[] }) {
+function Line({ b, id, title, waiting, commitment, peers }: { b: BotWork; id: string; title: string; waiting?: boolean; commitment?: boolean; peers?: readonly PeerAddr[] }) {
   const to = cardUrl(b, id, peers)
-  return <>{to ? <Link className="wq-card inline-block min-h-7 text-inherit hover:underline" to={to}>{title}</Link> : title}{waiting && <> <NeedsYouChip /></>}</>
+  return <>{to ? <Link className="wq-card inline-block min-h-7 text-inherit hover:underline" to={to}>{title}</Link> : title}{waiting && <> <NeedsYouChip /></>}{commitment && <> <Badge variant="outline" data-testid="work-commitment" title="A commitment: something said to be done by a date, not plain work">commitment</Badge></>}</>
 }
 
 export function Head({ b, peers }: { b: Pick<BotWork, 'bot' | 'host'>; peers?: readonly PeerAddr[] }) {
@@ -55,7 +56,7 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
   const shown = fold ? bots.filter(b => b.counts.now > 0 || b.counts.queue > 0) : nowBots
   if (quiet && !nowBots.length && !queueBots.length) return null
   const more = (shown: number, total: number) => total > shown ? <li className="wq-more py-[3px] text-sm text-faint before:content-none">+{total - shown} more</li> : null
-  const queueOf = (b: BotWork) => <ol className="wq-list wq-numbered m-0 mt-1.5 list-none p-0 text-sm leading-[1.35]">{b.queue.map((t, i) => <li key={t.id + t.title} value={t.position ?? i + 1} className="flex gap-2 py-[3px] [overflow-wrap:anywhere] before:min-w-[1.6em] before:flex-none before:text-right before:text-faint before:tabular-nums before:content-[attr(value)'.']"><Line b={b} id={t.id} title={t.title} waiting={t.waiting} peers={peers} /></li>)}{more(b.queue.length, b.counts.queue)}</ol>
+  const queueOf = (b: BotWork) => <ol className="wq-list wq-numbered m-0 mt-1.5 list-none p-0 text-sm leading-[1.35]">{b.queue.map((t, i) => <li key={t.id + t.title} value={t.position ?? i + 1} className="flex gap-2 py-[3px] [overflow-wrap:anywhere] before:min-w-[1.6em] before:flex-none before:text-right before:text-faint before:tabular-nums before:content-[attr(value)'.']"><Line b={b} id={t.id} title={t.title} waiting={t.waiting} commitment={t.commitment} peers={peers} /></li>)}{more(b.queue.length, b.counts.queue)}</ol>
   const keyOf = (b: BotWork) => `${b.host ?? ''}/${b.bot}`
   return (
     <div className="wq" data-testid="work-summary">
@@ -67,7 +68,7 @@ export function WorkSections({ bots, loaded = true, peers, named = true, quiet =
               <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={keyOf(b)} data-testid="work-bot">
                 {named && <Head b={b} peers={peers} />}
                 {b.counts.now > 0
-                  ? <ul className="wq-list m-0 mt-1.5 list-none p-0 text-sm leading-[1.35]">{b.now.map(t => <li key={t.id + t.title} className="py-[3px] [overflow-wrap:anywhere]"><Line b={b} id={t.id} title={t.title} waiting={t.waiting} peers={peers} /></li>)}{more(b.now.length, b.counts.now)}</ul>
+                  ? <ul className="wq-list m-0 mt-1.5 list-none p-0 text-sm leading-[1.35]">{b.now.map(t => <li key={t.id + t.title} className="py-[3px] [overflow-wrap:anywhere]"><Line b={b} id={t.id} title={t.title} waiting={t.waiting} commitment={t.commitment} peers={peers} /></li>)}{more(b.now.length, b.counts.now)}</ul>
                   : <p className="mt-1.5 mb-0 text-sm text-faint">Nothing in progress.</p>}
                 {fold && b.counts.queue > 0 && (
                   <Disclosure id={`home-queued-${b.host ?? 'here'}-${b.bot}`} title="Queued" count={b.counts.queue} row testid="queued-fold" defaultOpen={queueOpen}>{queueOf(b)}</Disclosure>

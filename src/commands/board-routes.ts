@@ -16,6 +16,9 @@
 
 import { botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
 import { BoardError, changeBoard, loadBoard, loadFeed, priorityOf, waitingOnHuman, type BoardAction } from '../lib/bot/board.ts'
+import { ownerCommitments } from '../lib/bot/commitment-model.ts'
+import { alertClock } from '../lib/claude/auth-health.ts'
+import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import { HUMAN } from '../lib/bot/board-model.ts'
 import { mergeFeeds, type FeedEvent } from '../lib/bot/board-feed.ts'
 import { loadSpaces, workByBot } from '../lib/bot/board-all.ts'
@@ -99,11 +102,16 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
   if (url.pathname === '/api/board/waiting') {
     const denied = requireFull(ctx.access)
     if (denied) return denied
+    // The owner's own list (and their commitments): never a member's, even if the member allowlist ever let it through.
+    if (ctx.scope === 'member' || ctx.person) return no('not allowed from this device', 403)
     if (req.method !== 'GET') return no('GET only', 405)
     try {
       const boards = (await loadSpaces(await botRefs(bots))).map(s => ({ bot: s.label, board: s.board }))
       const waiting = waitingOnHuman(boards).map(({ bot, task, blocks }) => ({ bot, id: task.id, title: task.title, status: task.status, priority: priorityOf(task.priority), blocks, updated: task.updated || task.created }))
-      return Response.json({ waiting }, nostore)
+      // The owner's commitments: their own line on Home ("You said you'd…"), never among the waiting.
+      // Their dates are on the alert clock: the page shows them in its zone (`timeZone`).
+      const timeZone = alertClock(loadGlobalConfig(homeOf(o))).timeZone
+      return Response.json({ waiting, commitments: ownerCommitments(boards, timeZone), timeZone }, nostore)
     } catch (err) {
       return no(errorText(err), 500)
     }
@@ -197,7 +205,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     // Refused with the reason the other owner-only routes give, so the page opens its sign-in sheet.
     const refused = () => { const why = ownerSessionRefusal(ctx); return no(guard!, 403, { reason: why === 'needs-owner' ? 'owner-only' : why, ...signInPart(ctx) }) }
     if (guard && COMMITMENT_ACTIONS.has(body.action)) return refused()
-    const changed = await changeBoard(ref.dir, body as unknown as BoardAction, (o.now ?? (() => new Date()))(), author.who, { bot: ref.name, by: author.by, ...(guard ? { commitmentGuard: guard } : {}) })
+    const changed = await changeBoard(ref.dir, body as unknown as BoardAction, (o.now ?? (() => new Date()))(), author.who, { bot: ref.name, by: author.by, ...(guard ? { commitmentGuard: guard } : {}), timeZone: alertClock(loadGlobalConfig(homeOf(o))).timeZone })
       .catch((e: unknown) => { if (guard && e instanceof BoardError && e.message === guard) return null; throw e })
     if (!changed) return refused()
     const done = changed

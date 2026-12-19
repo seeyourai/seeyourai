@@ -48,6 +48,8 @@ import type { UsageReport } from '../lib/bot/board-usage-report.ts'
 import { accessRefusal, mayUse } from '../lib/bot/board-access.ts'
 import { COMMITMENT_FLAGS, COMMITMENT_VERBS, CommitRefusal, commitAgentRefusal, commitmentSessionRefusal, runCommitmentVerb, type CommitmentVerb } from './board-commit-cli.ts'
 import type { PeopleHere } from '../lib/bot/commitment-owner.ts'
+import { alertClock } from '../lib/claude/auth-health.ts'
+import { loadGlobalConfig } from '../lib/channels/operator.ts'
 
 export interface BoardCliDeps {
   /** The harness home: where bots are declared. */
@@ -254,7 +256,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   // Who may change a commitment from here (a job, a clone, another agent, a locked-down one, BOT_COMMITMENTS=off may not):
   // the writer refuses, on the card it found, any change but a note to a commitment from such a caller.
   const guard = commitmentSessionRefusal(d.env) ?? await commitAgentRefusal(d.home, bot.name, d.env)
-  const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed, ...(d.prChecks ? { prChecks: d.prChecks } : {}), ...(guard ? { commitmentGuard: guard } : {}) }))
+  const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed, ...(d.prChecks ? { prChecks: d.prChecks } : {}), ...(guard ? { commitmentGuard: guard } : {}), timeZone: alertClock(loadGlobalConfig(d.home)).timeZone }))
   const said = (one(p, 'why') ?? one(p, 'reason'))?.trim()
   const why = said ? { why: said } : {}
   const extra = (n: number) => { if (p.pos.length > n) throw new CliError(`too many arguments for '${verb}'`) }

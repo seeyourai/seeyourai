@@ -360,7 +360,7 @@ export function BoardCard({ task, bot, now, follow, position, dragging = false, 
         <PriorityChip priority={task.priority} />
         <UsageChip usage={task.usage} />
         {isWaitingOnYou(task) && <NeedsYouChip />}
-        {task.assignee.filter(a => !(isWaitingOnYou(task) && assigneeKind(a, bot) === 'human')).map(a => <WhoChip key={a} assignee={a} bot={bot} />)}
+        {task.assignee.filter(a => !(isWaitingOnYou(task) && assigneeKind(a, bot) === 'human')).map(a => <WhoChip key={a} assignee={a} bot={bot} waiting={isWaitingOnYou(task)} />)}
         {task.labels.map(l => <LabelChip key={l} label={l} />)}
         {task.comments.length > 0 && <span className="inline-flex items-center gap-1 text-xs text-faint" title={`${task.comments.length} note${task.comments.length === 1 ? '' : 's'}`}><MessageSquareIcon aria-hidden className="size-3" />{task.comments.length}</span>}
       </div>

@@ -1,6 +1,8 @@
 // What a board is, with no file or DOM in it: the shapes the daemon answers with and the page
 // draws, and who a task is assigned to. lib/bot/board.ts (the files) re-exports it.
 
+import { isCommitment, owesOf } from './commitment-model.ts'
+
 export interface BoardComment { author: string; created: string; body: string }
 
 /** One acceptance criterion, as Backlog.md writes it: `- [ ] #1 text`. `n` is its number. */
@@ -92,6 +94,13 @@ export type BoardAction =
   | { action: 'drop'; id: string; why?: string }
   /** "Stop asking": no more nudges; the card stays open. */
   | { action: 'quiet'; id: string }
+  /**
+   * The harness's record of an ask (lib/bot/commitment-due.ts): an `asked …` or `held …` entry added to `nudges:` (once:
+   * one already there is not added again; an ask clears `held`), or an entry a wrong clock dated far ahead written over
+   * (`replace`), with a note when `note` is given. Only real asks are written, after they were typed. Taken only from the
+   * due check, which sets ChangeOpts.nudger; the dashboard and the command line never pass it.
+   */
+  | { action: 'nudge'; id: string; add?: string; replace?: { from: string; to: string }; note?: string }
 
 // ---------------------------------------------------------------- who is who
 
@@ -121,9 +130,17 @@ export const NEEDS_YOU_LABEL = 'needs-you'
 export const STOPPED_LABEL = 'stopped-by-you'
 export const isStoppedByYou = (t: { labels?: readonly string[] }): boolean => (t.labels ?? []).some(l => l.trim().toLowerCase() === STOPPED_LABEL)
 
-/** A card that waits on the person: assigned to them, or labelled `needs-you`. The one check every list uses. */
-export const isWaitingOnYou = (t: { assignee: readonly string[]; labels?: readonly string[] }): boolean =>
-  t.assignee.some(isHuman) || (t.labels ?? []).some(l => l.trim().toLowerCase() === NEEDS_YOU_LABEL)
+/**
+ * A card that waits on the person: assigned to them, or labelled `needs-you`. The one check every list uses. A commitment
+ * the OWNER owes (something they said they would do, lib/bot/commitment-model.ts), or that nobody owes, never does,
+ * overdue or not: it has its own line on Home ("You said you'd…"), so "Waiting on you" stays a few real asks. A
+ * commitment an agent owes waits on the person only when it is labelled `needs-you`, like any card.
+ */
+export function isWaitingOnYou(t: { assignee: readonly string[]; labels?: readonly string[] }): boolean {
+  const labelled = (t.labels ?? []).some(l => l.trim().toLowerCase() === NEEDS_YOU_LABEL)
+  if (isCommitment(t)) return owesOf(t) === 'agent' && labelled
+  return t.assignee.some(isHuman) || labelled
+}
 
 /** Finished: the status Done (any case), or the last lane of a board that has several. */
 export function isDone(status: string, statuses: string[]): boolean {

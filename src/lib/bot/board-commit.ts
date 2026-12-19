@@ -42,6 +42,10 @@ export function withCommitmentKeys(raw: string, due: string, source: string, ste
 /** The card with its `due:` moved. */
 export const withDue = (raw: string, due: string): string => setKey(raw, 'due', [`due: ${yamlScalar(due)}`])
 
+/** The card with its `nudges:` list set to `all`. */
+export const setNudges = (raw: string, all: readonly string[]): string =>
+  setKey(raw, 'nudges', all.length ? ['nudges:', ...all.map(n => `  - ${yamlScalar(n)}`)] : ['nudges: []'])
+
 /** The card with one more `nudges:` entry (the list keeps what it had). */
 export function withNudge(raw: string, entry: string, have: readonly string[]): string {
   const all = [...have, entry]

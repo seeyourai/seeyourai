@@ -24,8 +24,8 @@ import { boardUsage } from './board-usage.ts'
 import { checkCardPrs, prLinks, type PrCheckOpts, type PrVerdict } from './board-pr-checks.ts'
 import { BOARD_BUSY, BoardBusyError, holdsBoardLock, withBoardLock } from './board-lock.ts'
 import { readFeed, reconcileFeed, type CardSnapshot, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedLimits } from './board-feed.ts'
-import { COMMITMENT_LABEL, DROPPED_LABEL, DUE_HELP, dueIsPast, isCommitment, isDropped, isQuiet, parseDue, sourceLine, stepKey } from './commitment-model.ts'
-import { QUIET_ENTRY, commitmentBody, commitmentLabels, droppedLabels, everyCard, sameCommitment, withCommitmentKeys, withDue, withNudge } from './board-commit.ts'
+import { COMMITMENT_LABEL, DROPPED_LABEL, DUE_HELP, HELD_ENTRY, dueIsPast, isCommitment, isDropped, isQuiet, parseDue, sourceLine, stepKey } from './commitment-model.ts'
+import { QUIET_ENTRY, commitmentBody, commitmentLabels, droppedLabels, everyCard, sameCommitment, setNudges, withCommitmentKeys, withDue, withNudge } from './board-commit.ts'
 
 export const BOARD_DIR = 'backlog'
 export const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done']
@@ -645,6 +645,10 @@ export interface ChangeOpts {
    * refused outright, and any other change except a note is refused when its card is a commitment.
    */
   commitmentGuard?: string
+  /** The due check (lib/bot/commitment-due.ts): the only caller that may write a nudge. */
+  nudger?: boolean
+  /** The alert clock's zone (ALERT_TIMEZONE), where a commitment's date is read and written; the process's own when absent. */
+  timeZone?: string
   /** How long to wait for another process's change to the board (default board-lock.ts BOARD_LOCK_WAIT_MS); a test passes a short one. */
   lockWaitMs?: number
   /** Inside changeBoard: the pull request checks made before the lock was taken, by their links. */
@@ -1039,9 +1043,9 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
     }
     case 'commit': {
       // The owner check is done before this (commands/board-cli.ts); here: the date, and "made before".
-      const due = parseDue(act.due)
+      const due = parseDue(act.due, o.timeZone)
       if ('error' in due) throw new BoardError(due.error)
-      if (dueIsPast(due, now)) throw new BoardError(`${due.text} has passed: give a date from today on (${DUE_HELP})`)
+      if (dueIsPast(due, now, o.timeZone)) throw new BoardError(`${due.text} has passed: give a date from today on (${DUE_HELP})`)
       const said = { thread: String(act.msg.thread), id: String(act.msg.id), ts: new Date(act.msg.ts) }
       // Compared as the card will store it: one line, cut at 200 (a longer title must not compare as a new step).
       const title = cap(String(act.title ?? '').replace(/\s+/g, ' ').trim(), 200)
@@ -1060,12 +1064,12 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
     }
     case 'snooze': {
       const l = openCommitment(act.id)
-      const due = parseDue(act.until)
+      const due = parseDue(act.until, o.timeZone)
       if ('error' in due) throw new BoardError(due.error)
-      if (dueIsPast(due, now)) throw new BoardError(`${due.text} has passed: give a date from today on (${DUE_HELP})`)
+      if (dueIsPast(due, now, o.timeZone)) throw new BoardError(`${due.text} has passed: give a date from today on (${DUE_HELP})`)
       if (due.text === l.task.due) break
       // Any day from today on: the agent picks a date when none was said, and "make it Wednesday" may be sooner.
-      const was = l.task.due ? parseDue(l.task.due) : null
+      const was = l.task.due ? parseDue(l.task.due, o.timeZone) : null
       const word = was && !('error' in was) && due.at.getTime() < was.at.getTime() ? 'Sooner' : 'Later'
       const raw = patchTaskFile(withDue(l.raw, due.text), { comment: { author: who, created: stamp(now), body: `${word}: due ${due.text}${l.task.due ? ` (was ${l.task.due})` : ''}` } }, now)
       await write(l.file, raw)
@@ -1086,6 +1090,28 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       await write(l.file, patchTaskFile(l.raw, { labels: droppedLabels(l.task.labels), comment: { author: who, created: stamp(now), body: `Dropped${reason ? `: ${reason}` : ''}. Not done, and not asked about again.` } }, now))
       await apply(botDir, { action: 'move', id: l.task.id, status: board.doneStatus, force: true }, now, who, o, true)
       summary = `dropped ${label(l.task)}`
+      break
+    }
+    case 'nudge': {
+      if (!o.nudger) throw new BoardError('only the due check records a nudge', 403)
+      const l = find(act.id)
+      if (!isCommitment(l.task)) throw new BoardError(`${l.task.id} is not a commitment`, 409)
+      const have = l.task.nudges ?? []
+      let list = [...have]
+      if (act.add !== undefined && !list.includes(act.add)) {
+        // Asked about now: it is no longer held.
+        if (/^asked /.test(act.add)) list = list.filter(n => n.trim().split(/\s+/)[0] !== HELD_ENTRY)
+        list.push(act.add)
+      }
+      if (act.replace) {
+        const at = list.lastIndexOf(act.replace.from)
+        if (at >= 0) list[at] = act.replace.to
+      }
+      if (list.join('\n') === have.join('\n') && !act.note) break
+      let raw = setNudges(l.raw, list)
+      if (act.note) raw = patchTaskFile(raw, { comment: { author: who, created: stamp(now), body: act.note } }, now)
+      await write(l.file, raw)
+      summary = `recorded a nudge on ${label(l.task)}`
       break
     }
     default:

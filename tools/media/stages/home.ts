@@ -15,6 +15,7 @@
 // arg 'canvas-stale': the a2ui canvas, set two hours before the pictures' moment (the stale mark).
 // arg 'canvas-a2ui' / 'canvas-view': the board example, with helperbot's canvas set: a small A2UI surface, or a page of this dashboard (its Board).
 // arg 'commitments': helperbot's Board with three commitments (one due soon, one overdue, one helperbot owes) among a few other cards.
+// arg 'commitments-home': the same, with three more of the owner's and one ordinary card for the owner: Home's "You said you'd…" line.
 // arg 'long-caption': helperbot's last web reply is a long summary of a sample run, so a call on the chat can show the whole of it.
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -23,7 +24,7 @@ import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
 import { aboutMessage } from '../../../src/lib/channels/task-about.ts'
 import { newTaskFile, patchTaskFile, stamp } from '../../../src/lib/bot/board.ts'
 import { commitmentBody, withCommitmentKeys } from '../../../src/lib/bot/board-commit.ts'
-import { COMMITMENT_LABEL, sourceLine } from '../../../src/lib/bot/commitment-model.ts'
+import { COMMITMENT_LABEL, nudgeEntry, sourceLine } from '../../../src/lib/bot/commitment-model.ts'
 import { toEvent, type FeedBy, type FeedKind } from '../../../src/lib/bot/board-feed.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
 import { applyShow, emptyCanvas, CANVAS_FILE } from '../../../src/lib/channels/canvas.ts'
@@ -289,6 +290,33 @@ function exampleBoard(root: string, now: number): void {
  * makes them, from the owner's chat on the stage's own day (2 December 2026, a Wednesday): one the owner said they would
  * do that is due Friday, one three days overdue, and one helperbot promised, due Monday. Two ordinary cards beside them.
  */
+/**
+ * arg 'commitments-home': the 'commitments' board, and three more things the owner said they would do, so Home's
+ * "You said you'd…" shows three (the overdue renewal first, asked on Sunday) and "and 2 more"; and one ordinary card for
+ * the owner, which stays under "Waiting on you".
+ */
+function exampleCommitmentsHome(root: string, now: number): void {
+  exampleCommitments(root, now)
+  const dir = join(root, 'bots', 'helperbot', 'backlog')
+  const club = join(dir, 'tasks', 'help-2 - Renew the garden club membership.md')
+  const askedAt = new Date(now - 3 * 24 * HOUR) // the Sunday before the stage's Wednesday
+  askedAt.setHours(9, 30, 0, 0)
+  writeFileSync(club, readFileSync(club, 'utf8').replace(/^nudges: \[\]$/m, `nudges:\n  - '${nudgeEntry({ at: askedAt, due: '2026-11-29', kind: 'first' })}'`))
+  const more: [string, string, string, string][] = [
+    ['Call the roofer back', '2026-12-03', 'I need to call the roofer back tomorrow.', 'msg-roof'],
+    ['Pay the water bill', '2026-12-09', 'The water bill came, I will pay it next week.', 'msg-water'],
+    ['Pick up the bike from the shop', '2026-12-15', 'The bike is ready mid month, I have to pick it up.', 'msg-bike'],
+  ]
+  more.forEach(([title, due, said, msg], i) => {
+    const made = new Date(now - (i + 1) * HOUR)
+    let raw = newTaskFile({ id: `HELP-${6 + i}`, title, status: 'To Do', assignee: ['@human'], labels: [COMMITMENT_LABEL], ordinal: (6 + i) * 1000, description: commitmentBody({ thread: 'main', id: msg, ts: made.toISOString(), text: said }, 'you') }, made)
+    raw = withCommitmentKeys(raw, due, sourceLine({ thread: 'main', id: msg, ts: made }))
+    writeFileSync(join(dir, 'tasks', `help-${6 + i} - ${title}.md`), raw)
+  })
+  writeFileSync(join(dir, 'tasks', 'help-9 - Choose the paint colour for the shed.md'),
+    newTaskFile({ id: 'HELP-9', title: 'Choose the paint colour for the shed', status: 'To Do', assignee: ['@human'], labels: [], ordinal: 9000, description: 'Two samples are on the porch: sage or slate?' }, new Date(now - 5 * HOUR)))
+}
+
 function exampleCommitments(root: string, now: number): void {
   const dir = join(root, 'bots', 'helperbot', 'backlog')
   mkdirSync(join(dir, 'tasks'), { recursive: true })
@@ -516,6 +544,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   if (ctx.arg === 'card-preview') { exampleCardLinksChat(ctx.root, ctx.now); appendFileSync(join(ctx.root, '.seeyourai', 'config'), 'LEAD_BOT=helperbot\n') }
   if (ctx.arg === 'canvas-view') exampleBoard(ctx.root, ctx.now)
   if (ctx.arg === 'commitments') exampleCommitments(ctx.root, ctx.now)
+  if (ctx.arg === 'commitments-home') exampleCommitmentsHome(ctx.root, ctx.now)
   if (ctx.arg === 'canvas-full-chat') {
     exampleBoard(ctx.root, ctx.now)
     exampleCanvas(ctx.root, ctx.now, 'a2ui')

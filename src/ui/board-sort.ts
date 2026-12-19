@@ -5,7 +5,7 @@
 // THE KEY IS A CONTRACT: sya:board-sort = 'queue' | 'priority' | 'newest' | 'oldest' | 'title'
 // (one choice for every bot's board on this device; anything else reads back as the default).
 
-import { byPosition, compareIds, isHuman, PRIORITIES, priorityOf, type BoardTask } from '../lib/bot/board-model.ts'
+import { byPosition, compareIds, isWaitingOnYou, PRIORITIES, priorityOf, type BoardTask } from '../lib/bot/board-model.ts'
 import { relative } from './format.ts'
 
 export const SORT_KEY = 'sya:board-sort'
@@ -123,7 +123,8 @@ const later = (a: number | null, b: number | null): number => (a === b ? 0 : a =
 const earlier = (a: number | null, b: number | null): number => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a - b)
 
 const rank = (t: BoardTask): number => PRIORITIES.indexOf(priorityOf(t.priority))
-const forHuman = (t: BoardTask): boolean => t.assignee.some(isHuman)
+/** Waits on the person (the one rule, isWaitingOnYou: a commitment they owe does not). */
+const forHuman = (t: BoardTask): boolean => isWaitingOnYou(t)
 const byTitle = (a: BoardTask, b: BoardTask): number => a.title.trim().localeCompare(b.title.trim(), 'en', { numeric: true, sensitivity: 'base' })
 
 /**

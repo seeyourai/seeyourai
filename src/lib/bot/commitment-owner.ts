@@ -61,6 +61,26 @@ export interface PeopleHere {
   soloOwner: boolean
   /** The owner has a person record (`seeyourai people me NAME`): from then on only a line that names it counts. */
   ownerRecord: boolean
+  /**
+   * When the owner's record was made (ms), when known: a message is judged by the people here WHEN IT WAS WRITTEN, so a
+   * record made after it does not silence it. -Infinity: no readable time, so it counts as always there.
+   */
+  ownerSince?: number
+  /** When each member was made (ms; -Infinity for no readable time), when known. */
+  membersSince?: readonly number[]
+}
+
+/**
+ * The people on this computer at time `t` (ms): an owner record or a member counts only if it was made at or before
+ * `t`. Without the times (an unreadable sign-in file, or a caller that has none) it is the people as they are now,
+ * the stricter answer.
+ */
+export function peopleAt(p: PeopleHere, t: number): PeopleHere {
+  if (!Number.isFinite(t)) return { soloOwner: p.soloOwner, ownerRecord: p.ownerRecord }
+  return {
+    soloOwner: p.membersSince ? !p.membersSince.some(s => s <= t) : p.soloOwner,
+    ownerRecord: p.ownerRecord && (p.ownerSince === undefined || p.ownerSince <= t),
+  }
 }
 
 export interface OwnerCheckOpts extends PeopleHere {
@@ -71,6 +91,11 @@ export interface OwnerCheckOpts extends PeopleHere {
   /** What the agent passed to --thread, when it did. */
   thread?: string
   now: Date
+  /**
+   * How old the message may be, in days: COMMIT_MAX_AGE_DAYS when absent. The due check (lib/bot/commitment-due.ts) checks
+   * a card again before it asks about it, often weeks after it was made, and passes null: no limit on age, every other rule the same.
+   */
+  maxAgeDays?: number | null
 }
 
 type Rec = Record<string, unknown>
@@ -147,18 +172,21 @@ export function checkOwnerMessage(o: OwnerCheckOpts): OwnerCheck {
   if (msgs.length > 1) return no(`message ${id} is written more than once in thread ${t}; it cannot be trusted`)
   if (lines.some(l => l.kind === 'delete')) return no(`message ${id} was deleted`)
   const rec = msgs[0]!
-  const why = notOwnerLine(rec, o)
+  const timeOf = (r: Rec) => new Date(typeof r.ts === 'string' || typeof r.ts === 'number' ? r.ts : NaN).getTime()
+  const ts = new Date(timeOf(rec))
+  if (Number.isNaN(ts.getTime())) return no(`message ${id} has no readable time`)
+  // Judged by the people here when it was written: an owner record or a member made later does not silence it.
+  const why = notOwnerLine(rec, peopleAt(o, ts.getTime()))
   if (why) return no(`message ${id} is not the owner's own: ${why}. Only the owner's own words can make a commitment`)
-  // Every edit of it must be the owner's own too; the quote is the latest.
+  // Every edit of it must be the owner's own too, by the people here when IT was written (now, when its time is unreadable); the quote is the latest.
   const edits = lines.filter(l => l.target === id && l.kind === 'edit')
   for (const e of edits) {
-    const bad = notOwnerLine(e, o, { edit: true })
+    const bad = notOwnerLine(e, peopleAt(o, timeOf(e)), { edit: true })
     if (bad) return no(`message ${id} was edited, and an edit of it is not the owner's own: ${bad}`)
   }
-  const ts = new Date(typeof rec.ts === 'string' || typeof rec.ts === 'number' ? rec.ts : NaN)
-  if (Number.isNaN(ts.getTime())) return no(`message ${id} has no readable time`)
   if (ts.getTime() > o.now.getTime() + CLOCK_SLACK_MS) return no(`message ${id} is dated in the future`)
-  if (o.now.getTime() - ts.getTime() > COMMIT_MAX_AGE_DAYS * 86_400_000) return no(`message ${id} is more than ${COMMIT_MAX_AGE_DAYS} days old; ask the owner again`)
+  const maxAge = o.maxAgeDays === undefined ? COMMIT_MAX_AGE_DAYS : o.maxAgeDays
+  if (maxAge !== null && o.now.getTime() - ts.getTime() > maxAge * 86_400_000) return no(`message ${id} is more than ${maxAge} days old; ask the owner again`)
   const latest = edits.at(-1)
   const said = latest ? latest.text : rec.text
   let text = typeof said === 'string' ? said : ''
