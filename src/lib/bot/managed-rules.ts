@@ -8,12 +8,13 @@
 // (lib/harness/assemble-instructions.ts). A Claude Code agent never gets the block, so nothing loads twice.
 // The Telegram rule names Claude Code's reply tool, so it stays a Claude Code rule.
 
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BotContext } from './config.ts'
 import type { Logger } from '../core/log.ts'
 import { SOUL_FILE, soulIsUnshaped } from './soul.ts'
-import { HOST_STEPS, isMaintainerEnv } from './maintainer-role.ts'
+import { HOST_STEPS, HOST_WELCOME, isMaintainerEnv } from './maintainer-role.ts'
+import { botsDirOf } from './bot-roster.ts'
 import { ABOUT_YOU_MAX_BYTES, aboutYouPath, loadAboutYouForAgents } from './about-you.ts'
 
 /** The first line of every managed rule file under .claude/rules: a file that starts with it is ours to update. */
@@ -62,6 +63,36 @@ ${HOST_STEPS}
 
 /** The Host's commands and steps, or null for every other agent: they are the framework's, so each launch refreshes them (an update reaches an existing Host). */
 export const hostRuleText = (ctx: BotContext): string | null => (isMaintainerEnv(ctx.raw) && !ctx.provider ? HOST_RULE_TEXT : null)
+
+export const HOST_WELCOME_RULE_TEXT = `${RULE_MARKER}
+
+# Welcome a new owner (once)
+
+${HOST_WELCOME}
+`
+
+/**
+ * The Host's welcome walk-through, or null: only the Host gets it, only while the onboarding is not done (\`memory/onboarding-done.md\`
+ * does not exist) and this computer has no other agent declared. \`done\` and \`others\` are what was found; a read that failed is
+ * passed as null, and null means the rule is not there.
+ */
+export const hostWelcomeRuleText = (ctx: BotContext, done: boolean | null, others: boolean | null): string | null =>
+  hostRuleText(ctx) === null || done !== false || others !== false ? null : HOST_WELCOME_RULE_TEXT
+
+/** Whether memory/onboarding-done.md exists (null when it cannot be told), and whether another agent is declared here (null when the folder cannot be read). */
+export async function hostWelcomeFacts(ctx: BotContext): Promise<{ done: boolean | null; others: boolean | null }> {
+  const done = await readFile(join(ctx.botDir, 'memory', 'onboarding-done.md')).then(() => true, (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? false : null))
+  const entries = await readdir(botsDirOf(ctx.seeyouraiHome)).catch(() => null)
+  const others = entries === null ? null : entries.some(f => f.endsWith('.env') && f.slice(0, -'.env'.length) !== ctx.botName)
+  return { done, others }
+}
+
+/** The welcome rule's text for this agent now, or null. */
+export async function hostWelcomeRuleNow(ctx: BotContext): Promise<string | null> {
+  if (hostRuleText(ctx) === null) return null
+  const { done, others } = await hostWelcomeFacts(ctx)
+  return hostWelcomeRuleText(ctx, done, others)
+}
 
 export const ACT_THEN_TELL_RULE_TEXT = `${RULE_MARKER}
 
@@ -128,10 +159,11 @@ export async function harnessRulesBlocks(ctx: BotContext, log?: Logger): Promise
   const learning = learningRuleText(ctx)
   const act = actThenTellRuleText(ctx)
   const host = hostRuleText(ctx)
+  const welcome = await hostWelcomeRuleNow(ctx)
   const about = await aboutYouRuleText(ctx, log)
   const shape = shapeSoulRuleText(ctx, await readFile(join(ctx.botDir, SOUL_FILE), 'utf8').catch(() => null))
   const pointer = about === null ? null : `# About your owner\n\nThe owner profile is one file shared by every agent: \`${aboutYouPath(ctx.seeyouraiHome)}\`. Read it at the start of a session if it is there. Facts about your owner go in it, never in your own memory and never in this file.`
-  return { generated: rulesBlock([safety, learning, act, host, shape, about]), own: rulesBlock([safety, learning, act, host, shape, pointer]) }
+  return { generated: rulesBlock([safety, learning, act, host, welcome, shape, about]), own: rulesBlock([safety, learning, act, host, welcome, shape, pointer]) }
 }
 
 function rulesBlock(rules: (string | null)[]): string {

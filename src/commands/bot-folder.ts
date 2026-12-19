@@ -19,7 +19,7 @@ import { CONTAINER_READ_DENY } from '../lib/bot/app-guard.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { RESUME_REMINDER } from '../lib/bot/bot-templates.ts'
 import { replaceLegacyHostSteps } from '../lib/bot/host-steps.ts'
-import { aboutYouRuleText, actThenTellRuleText, hostRuleText, learningRuleText, RULE_MARKER, safetyRuleText, shapeSoulRuleText } from '../lib/bot/managed-rules.ts'
+import { aboutYouRuleText, actThenTellRuleText, hostRuleText, hostWelcomeRuleNow, learningRuleText, RULE_MARKER, safetyRuleText, shapeSoulRuleText } from '../lib/bot/managed-rules.ts'
 import { instructionsFileIn } from '../lib/bot/instructions-file.ts'
 import { SOUL_FILE, withSoulImport } from '../lib/bot/soul.ts'
 import { AGENT_SESSION_ENV } from '../lib/bot/agent-session.ts'
@@ -202,6 +202,7 @@ const SAFETY_RULE = 'rules/seeyourai-safety.md'
 const LEARNING_RULE = 'rules/seeyourai-learning.md'
 const ACT_THEN_TELL_RULE = 'rules/seeyourai-act-then-tell.md'
 const HOST_RULE = 'rules/seeyourai-host.md'
+const HOST_WELCOME_RULE = 'rules/seeyourai-host-welcome.md'
 const SHAPE_SOUL_RULE = 'rules/seeyourai-shape-soul.md'
 /** Write, update or remove one managed project rule. A file of that name that is not ours is never touched. */
 async function provisionManagedRule(ctx: BotContext, rulePath: string, text: string | null): Promise<void> {
@@ -242,6 +243,11 @@ export async function provisionHostRule(ctx: BotContext, log?: Logger): Promise<
   if (text === null || (await readFile(join(ctx.botDir, '.claude', HOST_RULE), 'utf8').catch(() => null)) !== text) return
   const said = replaceLegacyHostSteps(ctx.botDir)
   if (said) await log?.(said)
+}
+
+/** The Host's welcome walk-through: present only for the Host, while onboarding is not done and no other agent is declared; gone otherwise (also when it cannot be told). */
+export async function provisionHostWelcomeRule(ctx: BotContext): Promise<void> {
+  await provisionManagedRule(ctx, HOST_WELCOME_RULE, await hostWelcomeRuleNow(ctx))
 }
 
 /** The first-chat rule: present while SOUL.md still carries the "not yet shaped" marker, gone once it is removed. */

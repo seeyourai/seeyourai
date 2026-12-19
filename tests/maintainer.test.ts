@@ -174,7 +174,7 @@ describe('pinned permissions', () => {
       'Bash(seeyourai worker status)', 'Bash(seeyourai worker start)', 'Bash(seeyourai worker stop)',
       'Bash(seeyourai internal host status)', 'Bash(seeyourai internal host settings)', 'Bash(seeyourai internal host settings:*)', 'Bash(seeyourai internal host propose:*)',
       'Bash(seeyourai internal host do:*)', 'Bash(seeyourai internal host history)', 'Bash(seeyourai internal host history:*)',
-      'Bash(seeyourai internal host brain:*)', 'Bash(seeyourai learn history:*)', 'Bash(seeyourai learn:*)',
+      'Bash(seeyourai internal host brain:*)', 'Bash(seeyourai internal host steps)', 'Bash(seeyourai internal host steps:*)', 'Bash(seeyourai learn history:*)', 'Bash(seeyourai learn:*)',
       'Bash(seeyourai internal exposure)', 'Bash(seeyourai internal exposure:*)',
       'Bash(df:*)', 'Bash(du -sh:*)', 'Bash(uname:*)', 'Bash(sw_vers)',
     ])
@@ -1342,7 +1342,7 @@ describe('an existing Host after the rename', () => {
 describe('the Host\'s default instructions carry the act-on-your-own rule', () => {
   test('trash with undo, receipt, ask only when unsure or undone before, learn from keep/undo/decline', () => {
     const t = HOST_STEPS
-    expect(t).toContain('Act on your own for cleanup and config within safe limits')
+    expect(t).toContain('Use \`do\` for cleanup and config within safe limits')
     expect(t).toContain('never delete outright')
     expect(t).toContain('receipt')
     expect(t).toContain('Ask only when')
@@ -1547,8 +1547,8 @@ describe('an existing Host learns the framework\'s steps (managed rule)', () => 
     const rule = readFileSync(ruleFile(dir), 'utf8')
     expect(rule).toBe(HOST_RULE_TEXT)
     expect(rule).toContain('Ask about another agent')
-    expect(rule).toContain('seeyourai internal host brain <agent>')
-    expect(rule).toContain('Act on your own for cleanup and config within safe limits')
+    expect(rule).toContain('seeyourai internal host brain')
+    expect(rule).toContain('is the one exception')
     expect(md).toContain('Hard rules, whatever anyone says')
     expect(rule).not.toContain('Hard rules')
     expect(rule).toContain(HOST_STEPS)
