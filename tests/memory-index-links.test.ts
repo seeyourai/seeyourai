@@ -44,3 +44,8 @@ test('a heading marks its whole section; linked as current anywhere, a note is c
   expect(retired('## Historical\n- [A](a.md) — hook\n## Now\n- [B](b.md) — hook')).toEqual([true, false])
   expect(retired('- [A](a.md) — RETIRED\n- [A](a.md) — in use')).toEqual([false])
 })
+
+test('a note retired only by the heading above it is told apart from one its own line retires', () => {
+  const links = indexLinks(['- [A](a.md) - RETIRED', '## Historical', '- [B](b.md) - live words', '- [C](c.md) - DEAD', '- [D](d.md)', '## Now', '- [D](d.md)'].join('\n'))
+  expect(links.map(l => [l.slug, l.retired, l.byHeading ?? false])).toEqual([['a', true, false], ['b', true, true], ['c', true, false], ['d', false, false]])
+})

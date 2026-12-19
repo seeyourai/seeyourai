@@ -1210,6 +1210,21 @@ describe('memory by default, skills in the wrong place', () => {
     expect(named.warnings.join('\n')).toMatch(/6 memory notes skipped as retired/)
   })
 
+  test('every skipped note is named in full; the ones only a heading retires are named apart', async () => {
+    const long = Array.from({ length: 12 }, (_, i) => `an-old-note-with-quite-a-long-name-${i}`)
+    const notes: Record<string, string> = { cur: note('cur', ''), rule: note('rule', 'type: feedback\n'), lost: note('lost', ''), mine: note('mine', 'private: true\n'), hidden: note('hidden', 'type: feedback\nprivate: true\n') }
+    for (const n of long) notes[n] = note(n, 'type: project\n')
+    const index = ['- [Current](cur.md) - live', ...long.map(n => `- [Old](${n}.md) - RETIRED`), '- [Rule](rule.md) - SUPERSEDED', '- [Hidden](hidden.md) - RETIRED', '## Historical: the old server', '- [Lost](lost.md) - one profile only', '- [Private](mine.md) - live words'].join('\n') + '\n'
+    const { agent } = await agentWith(notes, index)
+    const b = await build(agent)
+    const skipped = b.warnings.find(w => w.includes('skipped as retired'))!
+    for (const n of [...long, 'rule', 'lost']) expect(skipped).toContain(n)
+    const check = b.warnings.find(w => w.startsWith('check this skipped note'))!
+    expect(check).toContain(': lost;')
+    expect(check).not.toMatch(/rule|hidden|mine|old-note/)
+    expect(paths(b).filter(p => /^memory\/(rule|lost|cur)/.test(p))).toEqual(['memory/cur.md'])
+  })
+
   test('a current note that only mentions something retired, or carries a warning sign, keeps its slot', async () => {
     const notes: Record<string, string> = { roster: note('roster', ''), rule: note('rule', '') }
     const index = ['- [Roster](roster.md) - one per agent; demo-old retired 11-30', '- [🛑 Old model era over](rule.md) - current rule'].join('\n') + '\n'
