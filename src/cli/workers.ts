@@ -299,7 +299,7 @@ const instance: Command = {
       } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) } }
     }
     const code = await runInstanceCli(args, {
-      startRemoteAsAgent: async body => { const r = await asAgent('/api/instances', body); return r.ok ? { ok: true as const, instance: r.body.instance as Instance } : r },
+      startRemoteAsAgent: async body => { const r = await asAgent('/api/instances', body); return r.ok ? { ok: true as const, instance: r.body.instance as Instance, ...(typeof r.body.brainNote === 'string' ? { brainNote: r.body.brainNote } : {}) } : r },
       endRemoteAsAgent: async (id, bot) => { const r = await asAgent(`/api/instances/${encodeURIComponent(id)}/end`, { bot }); return r.ok ? { ok: true as const } : r },
       place: async () => {
         try {
@@ -310,7 +310,7 @@ const instance: Command = {
         } catch { return null }
       },
       home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), service: createInstanceService({ home: SEEYOURAI_HOME }),
-      startRemoteAsOwner: async body => { const r = await viaDaemon('start an instance on a worker', '/api/instances', body, b => b.instance as Instance); return r.ok ? (r.value.ok ? { ok: true as const, instance: r.value.value } : r.value) : r },
+      startRemoteAsOwner: async body => { const r = await viaDaemon('start an instance on a worker', '/api/instances', body, b => ({ instance: b.instance as Instance, brainNote: typeof b.brainNote === 'string' ? b.brainNote : undefined })); return r.ok ? (r.value.ok ? { ok: true as const, instance: r.value.value.instance, ...(r.value.value.brainNote ? { brainNote: r.value.value.brainNote } : {}) } : r.value) : r },
       endRemoteAsOwner: async id => { const r = await viaDaemon('end an instance', `/api/instances/${encodeURIComponent(id)}/end`, { via: 'cli' }, () => true); return r.ok ? (r.value.ok ? { ok: true as const } : r.value) : r },
     })
     if (code) process.exitCode = code

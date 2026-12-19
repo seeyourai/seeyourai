@@ -267,13 +267,26 @@ not put in its place: if that happens the code has reached someone else, so decl
 new invite. An approval is for one enrolment only: revoking the worker, withdrawing its invite or
 making a new invite for the name all clear it, and the next join asks you again.
 
+**It is never picked for you.** A computer on another person's account is left out when the
+router chooses where a job or a clone runs (`--on` left out, or no pick in the dashboard). It gets
+work only when you name it: `--on <name>` on the command line, or picking it in the dashboard. If
+it is the only idle computer, the work runs on this computer or waits, never there. The Computers
+page marks it *another person's account* and says so.
+
+**It does not get the agent's brain by default.** When you do name it, the job or clone is sent
+the agent's instructions, skills, the task and its card, but not the agent's memory notes, its
+recent conversations, the state text, or other cards. Add `--with-brain` (`seeyourai job run` and
+`seeyourai instance start`, owner only) to send those too. The command's output says which
+happened, for example `demo-laptop is on another person's Tailscale account: the agent's brain
+… was NOT sent`.
+
 Jobs run on that computer as the user that joined, inside the job sandbox (see
 [What a job can and cannot do](#what-a-job-can-and-cannot-do)). To keep that person's own files
 further out of reach, run the worker under a user account of its own there.
 
 ## Hand it a job
 
-Say what the work is and the framework routes it. Leave out `--on` and the router picks a connected worker, otherwise this computer. All the verbs:
+Say what the work is and the framework routes it. Leave out `--on` and the router picks a connected worker, otherwise this computer (never a computer on another person's account: see above). All the verbs:
 
 ```sh
 seeyourai job run "run the test suite in ./app and report failures"

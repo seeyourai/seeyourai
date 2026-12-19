@@ -7,6 +7,7 @@
 //     when no computer can run the asked one, so the cheapest that satisfies the request wins;
 //   - a computer that is off, full or not connected is never picked while one that can take it now fits; a worker away
 //     only for a moment (heard from lately, or busy with a job) is picked next, and the job waits in its queue for it;
+//   - a computer on another person's Tailscale account (`otherAccount`) is never a candidate: it is used only when the owner names it;
 //   - a worker that fits first (this computer is the brain and portal: heavy work goes to workers), the least busy of them (one with a free job slot before one whose slots are all taken),
 //     then by name; this computer only when no worker fits, so an install with no workers runs jobs here as before.
 // No imports of Node: the dashboard uses it too.
@@ -54,6 +55,8 @@ export interface PlacementCandidate {
   lowCredit?: Partial<Record<JobHarness, string>>
   /** Tools installed there that are not signed in: a tier route never picks one (a tool named outright is still asked for). */
   signedOut?: Partial<Record<JobHarness, true>>
+  /** A computer on ANOTHER person's Tailscale account (approved by the owner): never picked automatically, only when the owner names it. */
+  otherAccount?: true
   /** It reported a usable headless browser (lib/jobs/browser-check.ts); absent = not known, which is never taken for one. */
   browser?: boolean
 }
@@ -141,8 +144,11 @@ function askedWords(req: PlacementRequest, h: JobHarness | null): string {
 }
 
 export function pickPlacement(req: PlacementRequest, everyone: readonly PlacementCandidate[], routes: Readonly<TierRoutes> = TIER_ROUTES, auto?: AutoPlacement): Placement {
+  // A computer on another person's Tailscale account is never picked here: this router only runs when nobody named a computer,
+  // and such a worker is used only when the owner names it (--on, or the dashboard's pick).
+  const mine = everyone.filter(c => !c.otherAccount)
   // A caller who may not run jobs here never gets this computer, however free it is: only the workers are looked at.
-  const all = req.localRefused ? everyone.filter(c => !c.local) : everyone
+  const all = req.localRefused ? mine.filter(c => !c.local) : mine
   const p = pickNeeding(req, all, routes, auto)
   if (p.ok || p.invalid || !req.localRefused) return p
   // Nothing up to date fits and this computer is closed to the caller: a worker one step behind is better than a refusal. It is the

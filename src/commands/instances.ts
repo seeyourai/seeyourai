@@ -41,6 +41,7 @@ import type { JobService } from '../lib/jobs/job-files.ts'
 import { loadWorkers, WORKER_NAME_RE } from '../lib/jobs/worker-tokens.ts'
 import { workerLines } from '../lib/jobs/worker-list.ts'
 import { authDir } from '../lib/access/auth-store.ts'
+import { isOtherAccountWorker, loadApprovals } from '../lib/jobs/worker-approvals.ts'
 import { continueSeed, continueSeedSecret } from '../lib/jobs/clone-continue.ts'
 import { agentTool, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, otherToolArgs, otherToolEnv, parseInstanceTool, toolRefusal, type InstanceTool } from '../lib/jobs/instance-tool.ts'
 import { parseTier, readTierRoutes, TIER_ROUTES, unknownTierText } from '../lib/jobs/model-tiers.ts'
@@ -224,7 +225,7 @@ export interface InstanceService {
   tick(): Promise<void>
 }
 
-interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** An ended clone this one continues, and the seed text it reads (lib/jobs/clone-continue.ts). */ continueOf?: string; seed?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; /** The kind of work (lib/bot/work-kind.ts): `--kind`, or the kind of the card a restart keeps. */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** The owner asked for this clone, on a card that may carry their stop mark: lift it. */ resume?: boolean; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec; state?: string }
+interface StartArgs { agent: string; task: string; title?: string; forkSession?: string; /** A restart keeps the card of the clone it replaces. */ card?: { id: string; bot: string }; restartOf?: string; /** An ended clone this one continues, and the seed text it reads (lib/jobs/clone-continue.ts). */ continueOf?: string; seed?: string; /** The id for the new clone (a restart names it first, so the old record can say it). */ id?: string; /** The kind of work (lib/bot/work-kind.ts): `--kind`, or the kind of the card a restart keeps. */ kind?: string; tool?: string; tier?: string; runner?: string; on?: string; /** A checkout to work in (a worker only): validated like `job run --repo`. */ repo?: string; ref?: string; outside?: string; /** The owner asked for this clone, on a card that may carry their stop mark: lift it. */ resume?: boolean; /** Start with the recent chat of a thread (recent-chat-read.ts). */ context?: ContextSpec; state?: string; /** On a worker of another person's Tailscale account the brain stays home unless the owner asks (--with-brain). */ withBrain?: boolean }
 const workKindOf = (a: { kind?: string }) => normalizeKind(a.kind)
 /** Ended instances keep their run files and appear in the CLI's list for one day. */
 const KEEP_ENDED_MS = 24 * 60 * 60 * 1000
@@ -427,6 +428,11 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!WORKER_NAME_RE.test(on)) return { ok: false as const, error: `'${a.on}' is not a worker name (seeyourai worker list)` }
     if (a.tier !== undefined || a.forkSession !== undefined) return { ok: false as const, error: 'an instance on another computer takes neither --tier nor --fork-session yet' }
     if (a.tool !== undefined && parseInstanceTool(a.tool) !== 'claude') return { ok: false as const, error: 'an instance on another computer runs on Claude Code' }
+    // A computer on another person's Tailscale account gets no brain (memory notes, recent conversation, state) unless the owner asked for it.
+    const otherAccount = isOtherAccountWorker(await loadApprovals(authDir(o.home)), on)
+    // Only the owner places work there: an agent's own clone, a continue it asks for, or anything it starts is refused.
+    if (otherAccount && a.outside) return { ok: false as const, error: `${on} is on another person's Tailscale account: only the owner may put a clone there` }
+    const withoutBrain = otherAccount && a.withBrain !== true
     const runner = a.runner === 'agent-sdk' ? ('agent-sdk' as const) : undefined
     const ttl = oneLine(a.title ?? '')
     const limits = runner === 'agent-sdk' ? jobLimits({ decl: info.declared, owner: await readOwnerLimits(o.home) }) : undefined
@@ -449,7 +455,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         ...(limits ? { runner: 'agent-sdk' as const, ...limits } : {}),
         ...(a.outside ? { outside: a.outside } : {}),
         ...(repoArgs ? { repo: repoArgs.repo, ...(repoArgs.ref ? { ref: repoArgs.ref } : {}) } : {}),
-        buildPackage: async jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, brief: task, ...(await relatedCardsOf(info.dir, agent, task, inst.card ? [inst.card.id] : [])), now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES, ...(repoArgs ? { repo: true } : {}), ...(ctx.text ? { context: ctx.text } : {}), ...((await stateFor(info.dir, a.state)).text ? { state: (await stateFor(info.dir, a.state)).text! } : {}), messages: await gatherRecentMessages(o.home, agent, { now: now(), ...(a.context ? (() => { const f = parseContextFrom(a.context.from); return typeof f === 'string' ? {} : { fromThread: f.thread } })() : {}) }) }),
+        buildPackage: async jid => buildAgentPackage({ id: agent, name: agent, dir: info.dir }, undefined, [], { jobId: jid, brief: task, ...(await relatedCardsOf(info.dir, agent, task, inst.card ? [inst.card.id] : [])), now: now(), sharedMemoryDir: join(dirname(info.dir), 'shared', 'memory'), worker: on, primary: hostname().replace(/\.local$/i, ''), tools: JOB_TOOL_NAMES, ...(withoutBrain ? { withoutBrain: true } : {}), ...(repoArgs ? { repo: true } : {}), ...(ctx.text ? { context: ctx.text } : {}), ...((await stateFor(info.dir, a.state)).text ? { state: (await stateFor(info.dir, a.state)).text! } : {}), messages: await gatherRecentMessages(o.home, agent, { now: now(), ...(a.context ? (() => { const f = parseContextFrom(a.context.from); return typeof f === 'string' ? {} : { fromThread: f.thread } })() : {}) }) }),
       })
       if (!made.ok) throw new Error(made.error)
       jobId = made.job.id
@@ -466,8 +472,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     await appendMessage(o.home, agent, inst.thread, 'out', cloneStartedLine(cloneTitle(inst), on)).catch(() => {})
     if (on !== LOCAL_WORKER) await appendMessage(o.home, agent, inst.thread, 'out', cloneSandboxLine(on)).catch(() => {})
     if (a.continueOf) await appendMessage(o.home, agent, inst.thread, 'out', continuedLine(a.continueOf, agent)).catch(() => {})
-    await cardNote(inst, `Started instance ${id} on ${on}. Open its chat at ${cloneHref(agent, id)} or reach it by mail at ${inst.address}. It runs Claude Code with its own sign-in and a snapshot of brain ${base.slice(0, 12)}.${a.outside ? ` Its proposals are held because it works on input from ${a.outside}.` : ''}`)
-    return { ok: true as const, instance: inst, command: [] as string[] }
+    await cardNote(inst, `Started instance ${id} on ${on}. Open its chat at ${cloneHref(agent, id)} or reach it by mail at ${inst.address}. It runs Claude Code with its own sign-in and ${withoutBrain ? 'NO brain snapshot (it is on another person\'s Tailscale account)' : `a snapshot of brain ${base.slice(0, 12)}`}.${a.outside ? ` Its proposals are held because it works on input from ${a.outside}.` : ''}`)
+    return { ok: true as const, instance: inst, command: [] as string[], ...(otherAccount ? { brainNote: withoutBrain ? `${on} is on another person's Tailscale account: the agent's brain (memory notes, recent conversation, state) was NOT sent, only its instructions, skills and this task. Add --with-brain to send it.` : `${on} is on another person's Tailscale account: the agent's brain (memory notes, recent conversation, state) WAS sent, because you asked for it (--with-brain).` } : {}) }
   }
 
   /** The tier's route on this computer: only the tools an instance can run on, installed, signed in, with plan left. */

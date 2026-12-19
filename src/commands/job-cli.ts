@@ -4,7 +4,7 @@
 //
 //   run [--on <worker>] [--tier T] [--model M] [--harness H] [--bot <agent>]  (each optional and independent: what is left out, the router chooses)
 //   say <id> "<text>"        steer a running copy (or answer a question a job is waiting on); only the agent that started it, or the owner
-//   run [--on <worker>] [--card <id>] [--kind K] [--memory a,b] [--state "5-15 lines"] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
+//   run [--on <worker>] [--card <id>] [--kind K] [--memory a,b] [--state "5-15 lines"] [--with-brain] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
 //   run ... --repo <url> [--setup "CMD"]   (owner only) run CMD in the checkout before the agent, for a repo on the trusted list (docs/WORKERS.md)
 //   run ... [--queue-timeout 3h]   how long it may wait queued for a worker before it ends failed (default and most: 3h, the agent package's life)
 //   run ... [--web]                owner only: the job gets web search (WebSearch, run on Anthropic's side); --web-fetch is refused for now
@@ -169,7 +169,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       }
       const hv = validateAllowHosts(allowHosts)
       if (!hv.ok) throw new Stop(hv.error)
-      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs', 'kind', 'state'], ['detach', 'outside', 'web', 'web-fetch'])
+      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs', 'kind', 'state'], ['detach', 'outside', 'web', 'web-fetch', 'with-brain'])
       const web = f.b.has('web')
       const needs = !!(f.v.tier || f.v.model || f.v.harness || f.v.needs)
       const prompt = f.pos.join(' ')
@@ -214,6 +214,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.card ? { card: f.v.card } : {}),
         ...(f.v.memory ? { memory: f.v.memory } : {}),
         ...(f.v.state ? { state: f.v.state } : {}),
+        ...(f.b.has('with-brain') ? { withBrain: true } : {}),
         ...(bot ? { bot } : {}),
         // Who is asking, apart from whose brain goes along (--bot): the agent whose session this is.
         ...(starter ? { startedBy: starter } : {}),
@@ -245,20 +246,27 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       // An agent on a computer the owner marked trusted may start a job here itself (the daemon checks again).
       const agentOnTrusted = ['local', 'this', LOCAL_WORKER].includes(on.toLowerCase()) && !!d.env.BOT_NAME &&
         ((((await api('GET', '/api/jobs/trusted-computers').catch(() => null))?.computers as string[] | undefined) ?? []).includes(LOCAL_WORKER))
+      let brainNote = ''
       if (agentOnTrusted) job = (await api('POST', '/api/jobs', body)).job as Job
       else if (['local', 'this', LOCAL_WORKER].includes(on.toLowerCase())) {
         if (!d.createAsOwner) throw new Stop(`a job on this computer is for the owner: run this at your own terminal${hostsNote ? `\n${hostsNote}` : ''}`)
         const made = await d.createAsOwner(body)
         if (!made.ok) throw new Stop(`${made.error}${hostsNote ? `\n${hostsNote}` : ''}`)
         job = made.job
-      } else if ((hostsNote || f.v.setup !== undefined || web) && !f.v.bot && !d.env.BOT_NAME && d.asOwnerCall) {
+      } else if ((hostsNote || f.v.setup !== undefined || web || f.b.has('with-brain')) && !f.v.bot && !d.env.BOT_NAME && d.asOwnerCall) {
         // A person at the terminal is the owner: sign in here, as for a job on this computer.
-        const made = await d.asOwnerCall(hostsNote ? 'start a job with hosts off the allowed list' : f.v.setup !== undefined ? 'start a job with a setup command' : 'start a job with web search', '/api/jobs', body)
+        const made = await d.asOwnerCall(hostsNote ? 'start a job with hosts off the allowed list' : f.v.setup !== undefined ? 'start a job with a setup command' : web ? 'start a job with web search' : 'send the agent\'s brain to a computer on another person\'s account', '/api/jobs', body)
         if (!made.ok) throw new Stop(`${made.error}${hostsNote ? `\n${hostsNote}` : ''}`)
         job = made.body.job as Job
+        brainNote = typeof made.body.brainNote === 'string' ? made.body.brainNote : ''
       } else if (hostsNote) {
         throw new Stop(hostsNote)
-      } else job = (await api('POST', '/api/jobs', body)).job as Job
+      } else {
+        const made = await api('POST', '/api/jobs', body)
+        job = made.job as Job
+        brainNote = typeof made.brainNote === 'string' ? made.brainNote : ''
+      }
+      if (brainNote) d.write(`${brainNote}\n`)
       // A worker that is not connected cannot take it now: say so before following, with when it was last seen and when the job gives up.
       const away = awayWarning(job, (d.now ?? Date.now)())
       if (away) (f.b.has('detach') ? (d.writeErr ?? d.write) : d.write)(`${away}\n`)
