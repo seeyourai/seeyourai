@@ -23,6 +23,7 @@ import { buildScheduleDetail, isPlainName, MAX_PROMPT_BYTES, MAX_RUNS, READ_MARG
 import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from '../lib/bot/schedule-file.ts'
 import type { BotSchedules, ScheduleInfo } from '../lib/bot/schedule-view.ts'
 import { DREAMING_NAME, DREAMING_PROMPT } from '../lib/bot/built-in-dreaming.ts'
+import { IDLE_NUDGE_NAME } from '../lib/bot/idle-nudge.ts'
 import { dreamingPlan, dreamingSince } from './built-in-dreaming.ts'
 import { computerZone } from '../lib/jobs/local-time.ts'
 
@@ -219,9 +220,13 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
   const bots = (await gatherSchedules({ ...opts, now, nextCount: 0 })).filter(b => !opts.bot || b.bot === opts.bot)
   const out: ScheduleRunsReport['bots'] = []
   for (const b of bots) {
-    const scheds = b.schedules
-    const tdir = scheds.length ? await botTranscripts(b.bot, b.dir, opts, await declaredEnv(b.bot, opts)) : null
+    const scheds = [...b.schedules]
+    const tdir = await botTranscripts(b.bot, b.dir, opts, await declaredEnv(b.bot, opts))
     const runs = tdir ? await readRuns(tdir, now.getTime()) : []
+    // The built-in idle check has no file and no time: its row is there once it has sent a nudge (lib/bot/idle-nudge.ts).
+    if (!scheds.some(s => s.name === IDLE_NUDGE_NAME) && runs.some(r => r.schedule === IDLE_NUDGE_NAME && r.startMs >= now.getTime() - days * 86_400_000)) {
+      scheds.push({ name: IDLE_NUDGE_NAME, cron: null, human: 'when open cards wait and no job runs', next: [], body: '', builtIn: { note: 'Built in: nudges an idle agent that has open cards and no job running', enabled: true } })
+    }
     const specs = await Promise.all(scheds.map(async s => ({
       name: s.name,
       cron: s.paused || s.invalid || s.ended ? null : s.cron,
