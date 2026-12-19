@@ -155,6 +155,8 @@ const rows: Row[] = [
   ['PATCH', '/api/push/subscribe', false],
   ['POST', `/api/chat/helperbot/attachments/${T}-0a1b2c3d.png`, false],
   ['DELETE', '/api/bot/helperbot/picture-image', false],
+  ['GET', '/api/bot/helperbot/note-picker', false],
+  ['POST', '/api/bot/helperbot/note-picker', false],
 ]
 
 describe('memberAllows', () => {

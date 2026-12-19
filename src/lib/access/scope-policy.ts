@@ -231,7 +231,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/bot-why-sources$/, label: 'check the sources under a /why answer' },
   { minScope: 'no-terminal', methods: ['POST'], match: /^\/api\/computer\/insights\/refresh$/, label: 'measure sizes again' },
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/devices(?:\/names|\/requests\/.+)?$/, label: 'devices list' },
-  { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/(?:config|data-folder|heartbeat)$`), label: 'agent config read' },
+  { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/(?:config|data-folder|heartbeat|note-picker)$`), label: 'agent config read' },
   // What each helper is doing: task text, file names, search patterns, command descriptions. More than a chat-only device sees (the plain count is in /api/fleet).
   { minScope: 'no-terminal', methods: ['GET'], match: new RegExp(`^/api/bot/${BOT}/helpers$`), label: 'helpers list and steps' },
   { minScope: 'no-terminal', methods: ['GET'], match: /^\/api\/(?:brain-folder|daemon-service|channels-check|install-defaults|model-tiers|own-responsibility|new-bot\/models|setup\/.+|fleet\/requests.*)$/, label: 'setup and fleet reads' },
