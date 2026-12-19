@@ -59,7 +59,7 @@ import { descendantPids, pidAlive, readProcTable, sleep, type ProcRow } from '..
 import { watchdogSyncRepo } from './sync.ts'
 import { removeRulesBlocks, untrackGenerated } from '../lib/harness/assemble-instructions.ts'
 import { provisionHeartbeat, provisionWeeklyInsight } from './heartbeat.ts'
-import { provisionAboutYou, provisionActThenTellRule, provisionAgentFolder, provisionHostRule, provisionLearningRule, provisionSoulImport, provisionShapeSoulRule, provisionSafetyRule, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
+import { provisionAboutYou, provisionActThenTellRule, provisionAgentFolder, provisionHostRule, provisionHostWelcomeRule, provisionLearningRule, provisionSoulImport, provisionShapeSoulRule, provisionSafetyRule, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from './bot-folder.ts'
 import { checkLaunchDelivery, planLaunchDelivery, undeliveredSnapshot, type DeliveryDeps } from './delivery.ts'
 import { runAgyOnce } from './agy-watchdog.ts'
 import { runCodexOnce } from './codex-watchdog.ts'
@@ -212,6 +212,9 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   )
   await provisionHostRule(ctx, log).catch(err =>
     log(`Could not update the Host's steps in the instructions. ${err instanceof Error ? err.message : String(err)}`),
+  )
+  await provisionHostWelcomeRule(ctx).catch(err =>
+    log(`Could not update the Host's welcome rule in the instructions. ${err instanceof Error ? err.message : String(err)}`),
   )
   await provisionHeartbeat(ctx).catch(err =>
     log(`Could not update the heartbeat schedule. ${err instanceof Error ? err.message : String(err)}`),

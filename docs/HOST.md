@@ -8,6 +8,12 @@ Every seeyourai install has one built-in agent, the **Host**. A new install name
 
 All names below are examples (`demo-mac`, `helperbot`).
 
+### One voice, and rare steps on demand
+
+The rule is short (about 3.8 KB, down from 6.5 KB) so it does not fill every session. Its "Act, or ask" item says plainly that the Host's other instructions (its own file, the safety rule) wait for a yes or propose a list, and that `host do` is the one exception, because the dashboard checks its rules, moves things to the trash and has an undo; restarts and its own notes need no yes either, every other change does, and with "Act on its own" off `do` waits for one too. Nothing `do` or `propose` may do changed.
+
+Two long procedures are read when they are needed: `seeyourai internal host steps ask-about-agent` and `seeyourai internal host steps exposure-review` (read-only; with no topic or an unknown one it lists them; only the Host runs it). The rule keeps the limits that must hold even if the command is not run. The first-conversation welcome is its own rule, `rules/seeyourai-host-welcome.md`, written at launch only while `memory/onboarding-done.md` does not exist and no other agent is declared on this computer, and removed otherwise (also when that cannot be read).
+
 ## Its name
 
 - `host` (and the older `maintainer`) is kept for the Host: the New agent page, `agent new`, `agent add` and
@@ -218,7 +224,7 @@ Its `.claude/settings.json` lets it run, without asking, commands that read the 
 the upkeep it is for: `Read`, `Glob`, `Grep`, `ls`, `cat`, `head`, `tail`, `grep` and `wc`,
 plus `seeyourai status`, `doctor`, `version`,
 `daemon status`, `agent list|status|info|brain-check|restart`, `update --check`, `update`,
-`worker status|start|stop`, `maintainer status|settings|history|brain|propose|do`, `learn` (proposals and
+`worker status|start|stop`, `maintainer status|settings|history|brain|steps|propose|do`, `learn` (proposals and
 history only: nothing it files changes until you accept it), `df`, `du -sh`, `uname` and `sw_vers`.
 
 Other commands, `find` among them, go through auto mode's check. It may never run `rm`, `sudo`, or

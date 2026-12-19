@@ -8,7 +8,7 @@ import { parseArgs } from '../lib/core/args.ts'
 import { parseEnvFile } from '../lib/bot/env-file.ts'
 import { isAgentSession } from '../lib/bot/agent-session.ts'
 import { cliOwnerRefusal, inAgentSession } from '../lib/bot/lead-bot.ts'
-import { maintainerLabel } from '../lib/bot/maintainer-role.ts'
+import { HOST_PROCEDURES, maintainerLabel } from '../lib/bot/maintainer-role.ts'
 import { maintainerOf, readMaintainerRecord } from '../lib/bot/maintainer-store.ts'
 import { readBotNames, resolveBot } from '../lib/bot/bot-username.ts'
 import { botRefs } from '../lib/bot/bot-roster.ts'
@@ -26,7 +26,7 @@ import { atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
 import type { DaemonStart } from './context.ts'
 
-const USAGE = 'usage: seeyourai internal host [status | settings | history [--kind K] | brain AGENT [--file PATH] | propose|do (settings --set KEY=VALUE… | delete PATH… | agent-config AGENT KEY=VALUE… [--unset KEY] [--restart]) [--thread T] [--why TEXT] [--ask] | ensure | on | off]'
+const USAGE = 'usage: seeyourai internal host [status | settings | history [--kind K] | brain AGENT [--file PATH] | steps [ask-about-agent|exposure-review] | propose|do (settings --set KEY=VALUE… | delete PATH… | agent-config AGENT KEY=VALUE… [--unset KEY] [--restart]) [--thread T] [--why TEXT] [--ask] | ensure | on | off]'
 const ACTION_USAGE = 'usage: seeyourai internal host propose|do delete <absolute path>… --why "…"   |   … agent-config <agent> KEY=VALUE… [--unset KEY] [--restart] --why "…"   |   … settings --set KEY=VALUE… [--why …]   (do: also --ask; all take --thread T, default main)'
 
 /** The body of POST /api/maintainer/propose|do for `delete`, `agent-config` and `settings`, from the words after the verb. Throws what is wrong. */
@@ -175,6 +175,27 @@ async function brain(args: string[]): Promise<void> {
   }
 }
 
+/** The text `internal host steps [topic]` prints: that procedure, or the list of topics for none or an unknown one. */
+export function stepsText(topic: string | undefined): string[] {
+  const text = topic === undefined ? undefined : Object.hasOwn(HOST_PROCEDURES, topic) ? HOST_PROCEDURES[topic] : undefined
+  if (text !== undefined) return [text]
+  return [`${topic === undefined ? 'Steps' : `No steps called "${topic}". Steps`} you can read: ${Object.keys(HOST_PROCEDURES).join(', ')}`, 'Read one with: seeyourai internal host steps <topic>']
+}
+
+/** Why `internal host steps` is refused here, or null: another agent's session may not read the Host's steps, like `brain`. */
+export function stepsRefusal(env: Readonly<Record<string, string | undefined>>, hostSession: boolean): string | null {
+  if (hostSession || !(env.BOT_NAME || inAgentSession(env))) return null
+  return `Only the Host reads its steps${env.BOT_NAME ? ` (this is ${env.BOT_NAME}'s session)` : ''}.`
+}
+
+/** `internal host steps [topic]`: the Host's rare procedures, read on demand. Read-only, and the Host's own tool like `brain`. */
+function steps(args: string[]): void {
+  const refused = stepsRefusal(process.env, inHostSession())
+  if (refused) die(refused)
+  if (args.length > 1) die('usage: seeyourai internal host steps [ask-about-agent|exposure-review]')
+  say(stepsText(args[0]))
+}
+
 /** Whether `internal host <verb>` needs the dashboard service up: the verbs that ask it, or make the Host. */
 export const hostStartsDaemon = (args: readonly string[]): boolean => args[0] === 'propose' || args[0] === 'do' || args[0] === 'ensure' || args[0] === 'on'
 
@@ -194,6 +215,7 @@ export async function runHost(args: string[], daemon: DaemonStart): Promise<void
     return
   }
   if (sub === 'brain') return brain(args.slice(1))
+  if (sub === 'steps') return steps(args.slice(1))
   if (sub === 'propose' || sub === 'do') {
     let body: Record<string, unknown>
     try { body = parseAction(args.slice(1), sub) } catch (e) { die(e instanceof Error ? e.message : String(e)) }
