@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path'
 import { noteTexts } from '../evals/remembers/brain.ts'
 import { checkOne, contextAtTask, gradeResult, gradeSession, noteSeen, scoreUnasked, stepsOf, type Grade, type Result } from '../evals/unasked/grade.ts'
 import { hookOutput, hookQuery, hookSettings, runPicker } from '../evals/unasked/hook.ts'
+import { SHOW_FIRST_LINE } from '../src/lib/bot/note-show.ts'
 import { startOps } from '../evals/unasked/ops.ts'
 import { parseOptions, pickScenarios, suiteName } from '../evals/unasked/run.ts'
 import { buildCommand, sessionIdOf, turnsFor } from '../evals/unasked/session.ts'
@@ -246,6 +247,8 @@ test('--hook: the settings, the query each event sends, and the context the pick
   const out = JSON.parse(hookOutput('tool', 'memory/docs-publishing.md'))
   expect(out.hookSpecificOutput).toMatchObject({ hookEventName: 'PreToolUse' })
   expect(out.hookSpecificOutput.additionalContext).toContain('memory/docs-publishing.md')
+  // The same first line the web channel ships with NOTE_PICKER=show (lib/bot/note-show.ts).
+  expect(out.hookSpecificOutput.additionalContext).toBe(`${SHOW_FIRST_LINE}\nmemory/docs-publishing.md`)
 })
 
 test('--hook end to end with a stand-in picker: the hook script reads the event and prints the picker output', () => {

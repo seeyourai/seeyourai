@@ -58,12 +58,39 @@ A **skill the agent wrote itself** has `origin: agent` in its frontmatter (with 
 A note that a newer one replaces can say so in its frontmatter: `superseded_by: <name of the newer note>`.
 The note picker below never offers such a note. Keep it for the history; the newer note is the one to use.
 
-## The note picker (log only, off by default)
+## The note picker (off by default)
 
 An agent forgets to open its own notes. The note picker tries to help: when **you** write to an
 agent in the web chat, one small model call picks up to 3 of the agent's saved notes that fit the
-message. In this first step it only **writes down** what it would have picked. Nothing is shown to the
-agent, so it changes nothing about how the agent answers. It is off until you turn it on.
+message. It is off until you turn it on, in one of two modes:
+
+- **`log`** only **writes down** what it picked. Nothing is shown to the agent and nothing waits, so it
+  changes nothing about how the agent answers. Use it to see what it would pick.
+- **`show`** also **shows the picks to the agent**: your message waits for them, **4 seconds at most**,
+  and then goes to the agent with a short block added after your text, for example:
+
+  ```
+  --- added by seeyourai, not written by the person ---
+  Saved notes of yours that may matter here (found by a quick search, not checked). Open one before you rely on it, and use it only where it applies: what the folder you are working in says for itself, such as its README, wins over a general note.
+  - memory/release-steps.md: How a release is cut and checked
+  --- end of what seeyourai added ---
+  ```
+
+  Only the note names and their one-line descriptions are in it, never a note's text: the agent opens a note
+  itself if it wants it. The descriptions are cut at 220 characters and kept to one line, with control and
+  invisible characters and `<` `>` taken out, so a note cannot pose as a message. The block is never part
+  of your conversation: the chat (on every device), its quotes and the history show your words only. It is in
+  the agent's own session, as the agent got it. A note shown once is not shown again for 20 minutes; when
+  nothing fits, or every pick was shown lately, there is no block.
+
+**Your message always arrives, once, in order, unchanged.** The block only ever comes after it. When the
+pick is slow (past 4 seconds), fails, is stopped at its limit, or finds nothing, the message goes exactly as
+it would with the picker off; a pick that comes after it went is written down as late and shown nowhere.
+While one message waits, nothing else goes to that agent before it; what you send meanwhile goes right
+after it, without a wait of its own. If the agent's chat restarts while a message waits, the message has
+not been counted as delivered yet, so it is delivered once, by the restarted chat. Only messages the picker
+looks at wait (see below): a message spoken on a call, a reaction, an edit, someone else's message or a
+message from an outside app is never held up. Only the web chat: not Telegram, mail or schedules.
 
 **What is sent.** The note names and one-line descriptions (cut at 220 characters), your message, and at
 most the two chat lines before it (cut at 400 characters each). Note files themselves are never sent. Left
@@ -98,7 +125,7 @@ can read it, or it is missing) is never passed over for another way: the picker 
 
 | Setting | What it does |
 |---|---|
-| `NOTE_PICKER` | `off` (default) or `log`. Anything else is off, with a warning in the channel's log. |
+| `NOTE_PICKER` | `off` (default), `log` or `show`. Anything else is off, with a warning in the channel's log. The other settings apply to both modes. |
 | `NOTE_PICKER_VIA` | `auto` (default), `api`, `claude` or `ollama`. |
 | `NOTE_PICKER_KEY_FILE` | `api`: path of a file that holds the API key. It must be readable by you only (`chmod 600`); a file others can read is refused. The key itself is never a setting. |
 | `NOTE_PICKER_MODEL` | The model: for `api` (default `claude-haiku-5-5`) a model without a known price is refused; for `claude` the default is `haiku`. |
@@ -114,14 +141,17 @@ can read it, or it is missing) is never passed over for another way: the picker 
 committed, kept 30 days): the time, message id and thread (never the message text), the names picked, how
 many were already picked earlier in the session, milliseconds, tokens, the way, and the cost (0 for
 `claude` and `ollama`; for `claude`, Claude Code's estimate of what the API would have charged is beside
-it). It runs after the message is delivered and never delays or fails delivery. Its limits: 5 seconds
-(`api`), 12 seconds (`claude`, which then ends the process and anything it started; `ollama` after its
-first call). `claude` and `ollama` run one call at a time per agent: a message that arrives meanwhile is
-skipped and counted, not queued. Read it with `seeyourai internal note-picks <agent>`, which shows each way
-apart with its median time.
+it). With `show`, also the names shown to the agent (`shown`), and `late: true` for picks that came after
+the message had gone. With `log` it runs after the message is delivered and never delays or fails
+delivery; with `show` it is the 4 second wait above. Its limits: 5 seconds (`api`), 12 seconds (`claude`,
+which then ends the process and anything it started; `ollama` after its first call). An Ollama model's
+first load goes on for the log, but never holds a message past 4 seconds. `claude` and `ollama` run one
+call at a time per agent: a message that arrives meanwhile is skipped and counted, not queued (with `show`
+it goes without a block). Read it with `seeyourai internal note-picks <agent>`, which shows each way apart
+with its median time, and how many messages went with notes and how many picks came too late.
 
-**To turn it off:** `seeyourai agent config <agent> set NOTE_PICKER=off`, then restart the agent. Delete
-`.watchdog/note-picker/` to remove what it wrote.
+**To turn it off:** `seeyourai agent config <agent> set NOTE_PICKER=off` (or `log`, to stop showing and
+keep writing down), then restart the agent. Delete `.watchdog/note-picker/` to remove what it wrote.
 
 ## Not in the brain
 

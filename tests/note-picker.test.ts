@@ -224,6 +224,50 @@ describe('a pick', () => {
   })
 })
 
+describe('show', () => {
+  test('NOTE_PICKER=show is its own mode, with the same picks as log', async () => {
+    expect(parseSettings({ NOTE_PICKER: 'show' }).mode).toBe('show')
+    expect(parseSettings({ NOTE_PICKER: 'Show ' }).warnings).toEqual([])
+    expect(parseSettings({ NOTE_PICKER: 'shown' }).warnings[0]).toContain('not off, log or show')
+    const h = harness({}, { NOTE_PICKER: 'show' }, async () => answer([2]))
+    expect((await runPick(h.deps, owner))!.picked).toEqual(['release-steps'])
+  })
+  test('what was picked goes to onPicked with its description, before the line; the line says what was shown', async () => {
+    const got: unknown[] = []
+    const h = harness({ onPicked: picks => { got.push(picks); expect(readPickLog(botDir)).toEqual([]); return { shown: picks.map(p => p.slug), late: false } } }, { NOTE_PICKER: 'show' }, async () => answer([1, 2]))
+    const line = await runPick(h.deps, owner)
+    expect(got).toEqual([[{ slug: 'chat-style', description: 'How the owner likes replies: short' }, { slug: 'release-steps', description: 'How a release is cut and checked' }]])
+    expect(line).toMatchObject({ picked: ['chat-style', 'release-steps'], shown: ['chat-style', 'release-steps'] })
+    expect(line).not.toHaveProperty('late')
+    expect(readPickLog(botDir)[0]).toMatchObject({ shown: ['chat-style', 'release-steps'] })
+  })
+  test('late: the line says so and shows nothing; nothing picked is told too', async () => {
+    const late = harness({ onPicked: () => ({ shown: [], late: true }) }, { NOTE_PICKER: 'show' })
+    const line = await runPick(late.deps, owner)
+    expect(line).toMatchObject({ late: true })
+    expect(line).not.toHaveProperty('shown')
+    let told: unknown = null
+    const none = harness({ onPicked: p => { told = p; return { shown: [], late: false } } }, { NOTE_PICKER: 'show' }, async () => answer([]))
+    expect((await runPick(none.deps, owner))!.picked).toEqual([])
+    expect(told).toEqual([])
+  })
+  test('log never shows: no onPicked from the channel, and the line is as before', async () => {
+    const h = harness()
+    const line = await runPick(h.deps, owner)
+    expect(Object.keys(line!).sort()).toEqual(['id', 'ms', 'picked', 'repeated', 'thread', 'tokens', 'ts', 'usd', 'via'])
+  })
+  test('note-picks counts what was shown and what came late', () => {
+    const l = (extra: Partial<PickLine>): PickLine => ({ ts: '2026-03-10T00:00:00Z', id: 'x', thread: 'main', picked: ['a'], repeated: 0, ms: 300, tokens: { input: 1, output: 1, cacheWrite: 0, cacheRead: 0 }, usd: 0, ...extra })
+    const s = summarize([l({ shown: ['a'] }), l({ late: true }), l({}), l({ shown: ['a', 'b'] })], 0)
+    expect([s.shown, s.late]).toEqual([2, 1])
+    const out = formatSummary(s)
+    expect(out).toContain('Shown to the agent with the message: 2 messages; came too late to go with it: 1 pick')
+    expect(out).toContain('shown: a, b')
+    expect(out).toContain('  late')
+    expect(formatSummary(summarize([l({})], 0))).not.toContain('Shown to the agent')
+  })
+})
+
 describe('the key', () => {
   test('a key file others can read is refused, and the key is in no message', async () => {
     chmodSync(join(root, 'key'), 0o644)

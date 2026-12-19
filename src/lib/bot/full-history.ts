@@ -230,6 +230,7 @@ function promptText(c: unknown): string {
 
 /** Prompts that are not words to the agent: what came on a channel (shown as that channel's line, or by the web thread), and Claude Code's own notes. */
 const NOT_A_TURN = /^(?:<channel source=|\[scheduled-tick |<local-command-|<command-message>|<system-reminder>|Caveat: )/
+const PASTED_OPEN = /^<pasted_content id="[^"<>]*">\s*(?=<channel source=)/
 
 /** Cheap test on a transcript line's raw bytes: can it give a timeline line at all? Most of a transcript is tool results. */
 export function transcriptLineWanted(line: Uint8Array): boolean {
@@ -268,7 +269,9 @@ export function transcriptLineItems(line: string, o: { session: string; folder?:
   const id = typeof r.uuid === 'string' && r.uuid ? r.uuid : `${o.session} ${ts}`
   if (r.type === 'user' && !r.isMeta) {
     const text = promptText(r.message?.content).trim()
-    if (text && !NOT_A_TURN.test(text)) {
+    // A long typed prompt is recorded in Claude Code's paste wrapper: a channel message typed into the
+    // session (inject delivery, with the notes NOTE_PICKER=show adds) is still a channel message.
+    if (text && !NOT_A_TURN.test(text.replace(PASTED_OPEN, ''))) {
       out.push({ key: `s ${id}`, ts, source: 'session', direction: 'in', text: capText(text), ...tag })
     }
   } else if (r.type === 'assistant' && Array.isArray(r.message?.content)) {

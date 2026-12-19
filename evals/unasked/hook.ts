@@ -6,6 +6,8 @@
 // The command comes from $UNASKED_HOOK_CMD (set by the runner), never from the hook input, and runs with a 20 s limit.
 // Usage as a hook: bun evals/unasked/hook.ts <prompt|tool>
 import { join } from 'node:path'
+// The first line the web channel ships with NOTE_PICKER=show: the suite tests the same words.
+import { SHOW_FIRST_LINE } from '../../src/lib/bot/note-show.ts'
 
 const here = new URL('.', import.meta.url).pathname
 
@@ -36,7 +38,7 @@ export function hookOutput(event: 'prompt' | 'tool', out: string): string {
   const text = out.trim().slice(0, MAX_CONTEXT_CHARS)
   if (!text) return ''
   const hookEventName = event === 'prompt' ? 'UserPromptSubmit' : 'PreToolUse'
-  return JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: `A note picker suggests these notes may matter here:\n${text}` } })
+  return JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: `${SHOW_FIRST_LINE}\n${text}` } })
 }
 
 /** Run the command with the query as its one argument (never through a shell's parsing of the query), in the agent's folder. */

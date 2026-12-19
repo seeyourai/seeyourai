@@ -168,6 +168,11 @@ describe('one transcript line', () => {
     expect(out[0]).toMatchObject({ source: 'telegram', direction: 'out', text: 'hi alex' })
     const web = tr({ type: 'user', uuid: 'u6', timestamp: at(5), message: { content: '<channel source="web" thread="main">\nhi\n</channel>' } })
     expect(transcriptLineItems(web, tag)).toEqual([])
+    // Typed into the session and wrapped as a paste (long, or with the notes NOTE_PICKER=show adds): still the web thread's, never shown here.
+    const typed = '<channel source="web" id="m1" thread="main">\nhi\n\n--- added by seeyourai, not written by the person ---\nSaved notes\n- memory/a.md: one\n--- end of what seeyourai added ---\n</channel>'
+    expect(transcriptLineItems(tr({ type: 'user', uuid: 'u8', timestamp: at(5), message: { content: `<pasted_content id="p1">${typed}</pasted_content id="p1">` } }), tag)).toEqual([])
+    // A paste of the person's own is their words, as before.
+    expect(transcriptLineItems(tr({ type: 'user', uuid: 'u9', timestamp: at(5), message: { content: '<pasted_content id="p2">a long paste of my own</pasted_content id="p2">' } }), tag)).toHaveLength(1)
   })
   test('a long text is capped', () => {
     const long = transcriptLineItems(tr({ type: 'user', uuid: 'u7', timestamp: at(1), message: { content: 'x'.repeat(HISTORY_TEXT_MAX + 50) } }), tag)

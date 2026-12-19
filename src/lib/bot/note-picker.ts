@@ -1,7 +1,8 @@
-// The note picker, LOG-ONLY part. When the owner writes to an agent in the web chat, one small model
-// call picks which of the agent's saved notes (memory/*.md: a name and a one-line description each)
-// fit the message, and this writes down what it would have picked. Nothing is shown to the agent.
-// OFF by default (NOTE_PICKER=off|log).
+// The note picker. When the owner writes to an agent in the web chat, one small model call picks
+// which of the agent's saved notes (memory/*.md: a name and a one-line description each) fit the
+// message, and this writes down what it picked. OFF by default (NOTE_PICKER=off|log|show). With `log`
+// nothing is shown to the agent; with `show` the web channel waits a moment for the picks and adds
+// them after the message (lib/bot/note-show.ts, through `onPicked`).
 //
 // What leaves this computer: the note names and descriptions (cut at 220 characters), the message,
 // and at most the two chat lines before it (400 characters each). Where to depends on the way the call
@@ -21,6 +22,7 @@ import { decide, systemOf, type DecideWay, type Via } from '../decide/decide.ts'
 import { apiWay, PRICES, type Fetch } from '../decide/api.ts'
 import { claudeWay, CLAUDE_DEFAULT_MODEL } from '../decide/claude.ts'
 import { ollamaWay, OLLAMA_DEFAULT_CONTEXT, OLLAMA_DEFAULT_KEEP_ALIVE } from '../decide/ollama.ts'
+import { DESCRIPTION_CUT, type PickView, type ShownNote } from './note-show.ts'
 
 export { buildRequest, readAnswer, costOf, costUnknown, readKey, PRICES, CALL_LIMIT_MS, CACHE_TTL, MAX_TOKENS, API_URL, API_VERSION, type Price, type Usage } from '../decide/api.ts'
 
@@ -30,15 +32,17 @@ export const DEFAULT_MODEL = 'claude-haiku-5-5'
 export const DEFAULT_MONTHLY_USD = 2
 export const DEFAULT_DAILY_CALLS = 300
 export const MAX_PICKS = 3
-export const DESCRIPTION_CUT = 220
+export { DESCRIPTION_CUT }
 export const CONTEXT_CUT = 400
 export const LOG_KEEP_DAYS = 30
 export const MIN_WORDS = 3
 
 export type PickerVia = 'auto' | Via
+export type PickerMode = 'off' | 'log' | 'show'
 
 export interface PickerSettings {
-  mode: 'off' | 'log'
+  /** off; log (write down what fits); show (log, and the web channel shows it to the agent). */
+  mode: PickerMode
   /** NOTE_PICKER_VIA: auto (the key file when one is set, else Claude Code), api, claude or ollama. */
   via: PickerVia
   model: string
@@ -71,9 +75,9 @@ function whole(env: Record<string, string | undefined>, name: string, dflt: numb
 export function parseSettings(env: Record<string, string | undefined>): PickerSettings {
   const warnings: string[] = []
   const raw = (env.NOTE_PICKER ?? '').trim().toLowerCase()
-  let mode: 'off' | 'log' = 'off'
-  if (raw === 'log') mode = 'log'
-  else if (raw !== '' && raw !== 'off') warnings.push(`NOTE_PICKER=${JSON.stringify(raw.slice(0, 20))} is not off or log, so the note picker stays off`)
+  let mode: PickerMode = 'off'
+  if (raw === 'log' || raw === 'show') mode = raw
+  else if (raw !== '' && raw !== 'off') warnings.push(`NOTE_PICKER=${JSON.stringify(raw.slice(0, 20))} is not off, log or show, so the note picker stays off`)
   let monthlyUsd = DEFAULT_MONTHLY_USD
   const m = (env.NOTE_PICKER_MONTHLY_USD ?? '').trim()
   if (m !== '') {
@@ -220,7 +224,8 @@ export function userText(before: ChatLine[], message: string): string {
  * dashboard's server works out. The owner's person, or, with no person on the message, a session signed in with one of
  * the owner's own ways in (an approved device, the network or another computer says nothing about who it was). Not a
  * reaction, edit or delete, not a member, not an outside app's message, nothing under 3 words.
- * Good enough for a log nobody is shown; showing picks to the agent needs the owner check commitments use.
+ * The same check for `show`: what is shown is the agent's own note names and descriptions, to the agent, after a
+ * message from the owner; a message from anyone else never gets them.
  */
 const OWNER_SIGN_INS = ['passkey', 'password', 'pin', 'recovery code']
 export function eligible(meta: Record<string, string | undefined>, text: string): boolean {
@@ -266,6 +271,10 @@ export interface PickLine {
   usdEstimate?: number
   /** This call loaded the model first (Ollama). */
   firstLoad?: boolean
+  /** NOTE_PICKER=show: the notes shown to the agent with the message (a repeat within 20 minutes is not). */
+  shown?: string[]
+  /** NOTE_PICKER=show: the picks came after the message had gone without them. */
+  late?: boolean
 }
 
 export const pickerDir = (botDir: string): string => join(botDir, '.watchdog', 'note-picker')
@@ -328,7 +337,10 @@ const median = (xs: number[]): number => {
 
 /** What `note-picks` shows. */
 export interface PickSummary {
-  total: number; empty: number; repeatedNotes: { name: string; count: number }[]; monthUsd: number; last: PickLine[]
+  total: number; empty: number
+  /** NOTE_PICKER=show: messages that went with notes, and picks that came too late to go with theirs. */
+  shown: number; late: number
+  repeatedNotes: { name: string; count: number }[]; monthUsd: number; last: PickLine[]
   /** Each way apart: how many, the median time, and (claude) what the API would have cost. */
   byWay: { via: Via; count: number; medianMs: number; usdEstimate: number; firstLoads: number }[]
   today?: Day
@@ -355,7 +367,9 @@ export function summarize(lines: PickLine[], monthUsd: number, last = 10, today?
       firstLoads: ls.filter(l => l.firstLoad).length,
     }
   })
-  return { total: lines.length, empty, repeatedNotes, monthUsd, last: lines.slice(-last), byWay, ...(today ? { today } : {}) }
+  const shown = lines.filter(l => l.shown?.length).length
+  const late = lines.filter(l => l.late).length
+  return { total: lines.length, empty, shown, late, repeatedNotes, monthUsd, last: lines.slice(-last), byWay, ...(today ? { today } : {}) }
 }
 
 export function readPickLog(botDir: string): PickLine[] {
@@ -391,6 +405,11 @@ export interface RunDeps {
   env?: Record<string, string | undefined>
   /** Where the claude way's empty folder goes (tests). Defaults to the temporary folder. */
   tmp?: string
+  /**
+   * NOTE_PICKER=show: called once with what was picked (also nothing), just before the log line is
+   * written; what it returns (shown, late) goes in that line. The web channel's NoteHolder.
+   */
+  onPicked?: (picks: ShownNote[]) => PickView
 }
 
 /** `warn` that says each reason once. */
@@ -432,7 +451,7 @@ export async function runPick(d: RunDeps, meta: Record<string, string | undefine
   const now = d.now ?? Date.now
   const s = d.settings
   try {
-    if (s.mode !== 'log') return null
+    if (s.mode !== 'log' && s.mode !== 'show') return null
     if (s.via === 'api' || (s.via === 'auto' && s.keyFile)) {
       if (!PRICES[s.model]) { d.warn(`no known price for the model ${s.model.slice(0, 60)}; the note picker is not used`); return null }
     }
@@ -493,10 +512,14 @@ export async function runPick(d: RunDeps, meta: Record<string, string | undefine
     const picked = res.picks.map(n => slugOf.get(n)!)
     const repeated = picked.filter(p => d.session.has(p)).length
     picked.forEach(p => d.session.add(p))
+    const bySlug = new Map(notes.map(e => [e.slug, e]))
+    const view = d.onPicked?.(picked.map(slug => ({ slug, description: bySlug.get(slug)?.description ?? '' })))
     const line: PickLine = {
       ts: new Date(t0).toISOString(), id, thread, picked, repeated, ms: res.ms, tokens: res.tokens, usd: res.usd, via: res.via,
       ...(res.usdEstimate !== undefined ? { usdEstimate: res.usdEstimate } : {}),
       ...(res.firstLoad ? { firstLoad: true } : {}),
+      ...(view?.shown.length ? { shown: view.shown } : {}),
+      ...(view?.late ? { late: true } : {}),
     }
     const logPath = join(dir, LOG_NAME)
     if (existsSync(logPath)) {

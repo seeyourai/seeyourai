@@ -30,10 +30,16 @@ function takenUp(r: Rec): string {
 }
 
 const OPEN = /^\s*<channel source="web"((?:\s+[A-Za-z_][\w.:-]*="[^"]*")*)\s*>/
+// A message typed into the session (inject delivery) of over 800 characters or 3 lines is recorded inside
+// Claude Code's paste wrapper (2.1.333; commands/reply-fallback.ts reads it the same way). With the notes
+// the note picker adds (NOTE_PICKER=show), most typed messages are.
+const PASTED = /^\s*<pasted_content id="[^"<>]*">\s*/
 
 /** The id of the web message a transcript record says the bot took up, or '' for any other record. */
 export function pickedUpId(r: Rec): string {
-  const m = OPEN.exec(takenUp(r))
+  const t = takenUp(r)
+  const p = PASTED.exec(t)
+  const m = OPEN.exec(p ? t.slice(p[0].length) : t)
   return (m && /\sid="([^"]*)"/.exec(m[1]!)?.[1]) || ''
 }
 
