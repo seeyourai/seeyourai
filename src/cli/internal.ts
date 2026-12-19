@@ -28,9 +28,12 @@ import { CHANNEL_SERVERS } from '../lib/channels/channel-setup.ts'
 import { daemonUnit } from '../lib/system/daemon-unit.ts'
 import { isAgentSession } from '../lib/bot/agent-session.ts'
 
+/** `internal <command> --help`: asked about, so nothing runs. `internal host` has its own help. */
+const asksHelp = (args: readonly string[]): boolean => args[0] !== 'host' && (args[1] === '--help' || args[1] === '-h')
+
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => args[0] === 'host' ? hostStartsDaemon(args.slice(1)) : !['app-guard', 'daemon', 'journal', 'note-picks', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure'].includes(args[0] ?? ''),
+  startsDaemon: args => asksHelp(args) ? false : args[0] === 'host' ? hostStartsDaemon(args.slice(1)) : !['app-guard', 'daemon', 'journal', 'note-picks', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure'].includes(args[0] ?? ''),
   unattended: true,
   run: (args, daemon) => cmdInternal(args, daemon),
 }
@@ -42,6 +45,11 @@ const internal: Command = {
 // file of the harness's (asset) and whose the dashboard service is (daemon-unit).
 async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   const sub = args[0]
+  // Before anything else: several of these act at once (a restart, a message to the owner), whatever flag comes after them.
+  if (asksHelp(args)) {
+    process.stdout.write(`internal ${sub}: a command seeyourai and its agents run, with no help of its own. It may act as soon as it is run. Nothing was done.\nCommands for people: seeyourai --help\n`)
+    return
+  }
   // The Host's own tools (not in the help): `internal host <verb>`.
   if (sub === 'host') return runHost(args.slice(1), daemon)
   if (sub === 'job-browser-probe') {
