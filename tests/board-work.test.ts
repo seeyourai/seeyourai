@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { boardRoutes, type BoardOpts } from '../src/commands/board-routes.ts'
 import { changeBoard } from '../src/lib/bot/board.ts'
+import { waitingOnHuman } from '../src/lib/bot/board.ts'
 import { workOf, createPeerWork, MAX_DONE, MAX_TITLES, parsePeerWork } from '../src/lib/bot/board-work.ts'
 import { hostRoute } from '../src/lib/access/host-credential.ts'
 import { mkdtemp } from './tmp'
@@ -189,5 +190,22 @@ describe('a card labelled needs-you', () => {
     const t = (id: string, o: object) => ({ id, title: id, status: 'To Do', assignee: ['@helperbot'], labels: [] as string[], dependencies: [], created: '', updated: '', description: '', notes: '', comments: [], ...o })
     const w = workOf('helperbot', { exists: true, statuses: ['To Do', 'In Progress', 'Done'], defaultStatus: 'To Do', doneStatus: 'Done', tasks: [t('T-1', { labels: ['needs-you'] }), t('T-2', {}), t('T-3', { assignee: ['@human'] })] })
     expect(w.queue.map(q => q.waiting)).toEqual([true, undefined, true])
+  })
+})
+
+describe('how many wait on the person', () => {
+  const card = (id: string, o: object = {}) => ({ id, title: id, status: 'To Do', assignee: [], labels: [], dependencies: [], ...o }) as unknown as Parameters<typeof workOf>[1]['tasks'][number]
+  const board = (tasks: ReturnType<typeof card>[]) => ({ exists: true, statuses: ['To Do', 'In Progress', 'Done'], defaultStatus: 'To Do', doneStatus: 'Done', tasks })
+  test('every open one is counted, past the listed titles; the same number the waiting list has', () => {
+    const b = board([...Array.from({ length: MAX_TITLES + 5 }, (_, i) => card(`T-${i}`, { assignee: ['@human'] })), card('D-1', { assignee: ['@human'], status: 'Done' }), card('M-1')])
+    const w = workOf('helperbot', b)
+    expect(w.queue).toHaveLength(MAX_TITLES)
+    expect(w.counts.waiting).toBe(MAX_TITLES + 5)
+    expect(w.counts.waiting).toBe(waitingOnHuman([{ bot: 'helperbot', board: b }]).length)
+    expect(workOf('helperbot', board([card('M-1')])).counts).toEqual({ now: 0, queue: 1, done: 0 })
+  })
+  test('a peer: its count is checked, and never below what it listed', () => {
+    const of = (waiting: unknown) => parsePeerWork({ bots: [{ bot: 'newbot', now: [{ id: 'T-1', title: 'A', waiting: true }], queue: [], counts: { now: 1, queue: 0, waiting } }] }, 'examplebox')![0]!.counts.waiting
+    expect([of(7), of(undefined), of('lots'), of(-3), of(0)]).toEqual([7, 1, 1, 1, 1])
   })
 })

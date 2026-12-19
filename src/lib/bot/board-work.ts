@@ -39,8 +39,9 @@ export interface BotWork {
   queue: WorkQueued[]
   /** The newest finished cards (Home's Board view); absent from a computer on an older version. */
   done?: WorkDone[]
-  /** The true numbers; the lists above stop at MAX_TITLES (done: MAX_DONE). */
-  counts: { now: number; queue: number; done?: number }
+  /** The true numbers; the lists above stop at MAX_TITLES (done: MAX_DONE). `waiting`: every open card that waits on the person, the same
+   *  ones GET /api/board/waiting lists; left out for none, and by an older version. */
+  counts: { now: number; queue: number; done?: number; waiting?: number }
 }
 export interface PeerBotWork extends BotWork { host: string }
 export interface PeerHostStatus { host: string; reachable: boolean; error?: string }
@@ -58,6 +59,7 @@ function extras(t: BoardTask): Pick<WorkNow, 'priority' | 'waiting'> {
 export function workOf(bot: string, board: Board): BotWork {
   const now = board.tasks.filter(t => lane(t.status) === 'in progress')
   const queue = board.tasks.filter(t => lane(t.status) === 'to do')
+  const waiting = board.tasks.filter(t => isWaitingOnYou(t) && !isDone(t.status, board.statuses)).length
   const stamp = (t: BoardTask) => t.updated || t.created || ''
   const done = board.tasks.filter(t => isDone(t.status, board.statuses)).sort((a, b) => stamp(b).localeCompare(stamp(a)))
   return {
@@ -65,7 +67,7 @@ export function workOf(bot: string, board: Board): BotWork {
     now: now.slice(0, MAX_TITLES).map(t => ({ id: t.id, title: t.title, ...extras(t) })),
     queue: queue.slice(0, MAX_TITLES).map((t, i) => ({ id: t.id, title: t.title, ...extras(t), position: i + 1 })),
     done: done.slice(0, MAX_DONE).map(t => ({ id: t.id, title: t.title, ...(stamp(t) ? { updated: stamp(t) } : {}) })),
-    counts: { now: now.length, queue: queue.length, done: done.length },
+    counts: { now: now.length, queue: queue.length, done: done.length, ...(waiting ? { waiting } : {}) },
   }
 }
 
@@ -122,8 +124,9 @@ export function parsePeerWork(body: unknown, host: string): PeerBotWork[] | null
     const now = items(r.now)
     const queue = items(r.queue).map((q, i) => ({ ...q, position: i + 1 }))
     const done = doneItems(r.done)
-    const c = (r.counts ?? {}) as { now?: unknown; queue?: unknown; done?: unknown }
-    const counts = { now: count(c.now, now.length), queue: count(c.queue, queue.length), ...(Array.isArray(r.done) ? { done: count(c.done, done.length) } : {}) }
+    const c = (r.counts ?? {}) as { now?: unknown; queue?: unknown; done?: unknown; waiting?: unknown }
+    const waiting = count(c.waiting, [...now, ...queue].filter(t => t.waiting).length)
+    const counts = { now: count(c.now, now.length), queue: count(c.queue, queue.length), ...(Array.isArray(r.done) ? { done: count(c.done, done.length) } : {}), ...(waiting ? { waiting } : {}) }
     if (counts.now === 0 && counts.queue === 0 && !done.length) continue // nothing to show
     out.push({ bot: r.bot, host, now, queue, ...(Array.isArray(r.done) ? { done } : {}), counts })
   }

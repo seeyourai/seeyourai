@@ -18,7 +18,7 @@ export interface BotWork {
   now: { id: string; title: string; priority?: string; waiting?: boolean }[]
   queue: { id: string; title: string; priority?: string; waiting?: boolean; position?: number }[]
   done?: { id: string; title: string; updated?: string }[]
-  counts: { now: number; queue: number; done?: number }
+  counts: { now: number; queue: number; done?: number; waiting?: number }
 }
 
 export const VIEW_KEY = 'sya:home-view'
@@ -147,8 +147,18 @@ export function homeLanes(work: readonly BotWork[], opts: { only?: string | null
   })
 }
 
-/** Cards waiting on the person, across the lanes: the number the view says in its summary line. */
-export const waitingCount = (cards: readonly HomeCard[]): number => cards.filter(c => c.waiting).length
+/** Cards waiting on the person: the true number (the agents' own counts, the one the waiting list shows) and how many of them are listed
+ *  here, which is fewer when an agent has more cards than it lists. An older version sends no count: its listed ones are counted. */
+export function waitingTotals(work: readonly BotWork[], only?: string | null): { total: number; listed: number } {
+  const t = { total: 0, listed: 0 }
+  for (const b of work) {
+    if (only && botKey(b) !== only) continue
+    const listed = [...b.now, ...b.queue].filter(c => c.waiting).length
+    t.listed += listed
+    t.total += Math.max(b.counts.waiting ?? 0, listed)
+  }
+  return t
+}
 
 /** What to say, quietly, about the computers whose cards are not on the board: one line each. */
 export function hostNotes(hosts: readonly { host: string; reachable: boolean; error?: string }[] | undefined): string[] {

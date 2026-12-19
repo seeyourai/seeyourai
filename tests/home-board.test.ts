@@ -104,8 +104,13 @@ describe('as drawn', () => {
     expect(h.match(/data-waiting="yes"/g)).toHaveLength(2)
     expect(h).toContain('on demo-mac')
     expect(h).not.toContain('on demo-host')
-    expect(h).toContain('2</b> waiting on you')
+    expect(h).toContain('2</b> waiting on you, first in their lanes.')
     expect(h).toContain('demo-linux did not answer')
+  })
+  test('more wait on you than are listed: the true number, and how many are here', () => {
+    const busy = { ...helper, counts: { ...helper.counts, waiting: 30 } }
+    expect(html({ bots: [busy, research] })).toContain('31</b> waiting on you, 2 of them listed here, first in their lanes.')
+    expect(html({ bots: [busy, research] }, botKey(research))).toContain('1</b> waiting on you, first in their lanes.')
   })
   test('narrowed to one bot, only its cards; the chips stay', () => {
     const h = html(board, botKey(research))
