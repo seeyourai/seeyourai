@@ -271,3 +271,18 @@ describe('attachment names start with their thread id (the assumption the policy
     expect(memberAllows(alex, 'GET', U(`/api/chat/helperbot/attachments/${id}`))).toBe(true)
   })
 })
+
+describe('agent browser sign-ins (sites, sign out, forget)', () => {
+  const PATHS = ['/api/bot/helperbot/browser/sites', '/api/bot/helperbot/browser/signout', '/api/bot/helperbot/browser/forget']
+  test('fall under the agent browser rule: Full and above, never a member or a lesser device', () => {
+    const member: MemberCtx = { personId: 'per_' + 'a'.repeat(26), agents: ['helperbot'] }
+    for (const path of PATHS) {
+      for (const method of ['GET', 'POST']) {
+        expect([path, method, classifyRoute(method, path)]).toEqual([path, method, 'full'])
+        expect(scopeAllows('member', method, path)).toBe(false)
+        expect(memberAllows(member, method, new URL(`http://demo-host${path}`))).toBe(false)
+        for (const scope of SESSION_SCOPES.filter(s => s !== 'full' && s !== 'owner')) expect([scope, path, scopeAllows(scope, method, path)]).toEqual([scope, path, false])
+      }
+    }
+  })
+})

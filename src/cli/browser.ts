@@ -12,6 +12,7 @@ const browser: Command = {
     '  seeyourai browser stop [--bot NAME]       stop the agent\'s headless browser',
     '  seeyourai browser viewport WxH [--scale N]|--fit   pin the page size, or follow the viewer\'s window again',
     '  seeyourai browser status [--bot NAME]     the viewer\'s size and any pinned size',
+    '  seeyourai browser sites [--bot NAME]      the sites the owner signed the agent in to (names only)',
   ],
   run: async args => {
     const r = await runBrowserCli(args, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), port: DAEMON_PORT })

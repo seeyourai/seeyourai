@@ -283,25 +283,29 @@ needs('listen').describe('createAgentBrowserManager', () => {
     await mgr.stopAll()
   })
 
-  test('a new manager uses a fresh profile when the previous browser still holds its reservation', async () => {
+  test('a new manager takes the real profile back once the crashed browser is gone, and refuses while it runs', async () => {
     const home = makeTemp()
     const { spawn, spawned } = fakeSpawn()
-    const opts = { seeyouraiHome: home, spawn, log: () => {} }
-    const beforeCrash = createAgentBrowserManager(opts)
+    const beforeCrash = createAgentBrowserManager({ seeyouraiHome: home, spawn, log: () => {} })
     await beforeCrash.ensure('helperbot')
+    const orphanPid = 1000 + spawned.length
 
-    const afterCrash = createAgentBrowserManager(opts)
+    // The orphan still runs: say so, start nothing, keep the profile.
+    const whileAlive = createAgentBrowserManager({ seeyouraiHome: home, spawn, log: () => {}, isAlive: pid => pid === orphanPid })
+    await expect(whileAlive.ensure('helperbot')).rejects.toThrow(/still held by an earlier browser/)
+    expect(spawned).toHaveLength(1)
+
+    // Once it is gone, the same profile (and its sign-ins) is used again.
+    const afterCrash = createAgentBrowserManager({ seeyouraiHome: home, spawn, log: () => {}, isAlive: () => false })
     await afterCrash.ensure('helperbot')
     expect(spawned).toHaveLength(2)
     const [orphan, replacement] = spawned
-    expect(replacement!.profileDir).toStartWith(join(browserProfileDir(home, 'helperbot'), 'recovery-'))
-    expect(replacement!.profileDir).not.toBe(orphan!.profileDir)
+    expect(replacement!.profileDir).toBe(orphan!.profileDir)
+    expect(replacement!.profileDir).toBe(join(browserProfileDir(home, 'helperbot'), 'profile'))
     expect(orphan!.killed).toBe(false)
 
     await afterCrash.stopAll()
-    expect(existsSync(replacement!.profileDir)).toBe(false)
-    expect(existsSync(join(browserProfileDir(home, 'helperbot'), 'active'))).toBe(true)
-    await beforeCrash.stopAll()
+    expect(existsSync(join(browserProfileDir(home, 'helperbot'), 'active'))).toBe(false)
   })
 
   test('a takeover closes the open agent connection, and a new one is refused until hand back', async () => {

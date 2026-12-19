@@ -47,6 +47,12 @@ const noteReady = `(() => {
   return !!root?.querySelector('button[aria-label="Note 1"]') && root.querySelector('textarea[aria-label="Note for the agent"]')?.value === 'The total looks too high'
 })()`
 
+const signInsReady = `(() => {
+  const list = document.querySelector('[data-testid="browser-sign-ins"]')
+  const text = list?.textContent ?? ''
+  return text.includes('example.com') && text.includes('example.org') && text.includes('likely still signed in') && text.includes('No cookies left')
+})()`
+
 export const scenes: Scene[] = [
   shot('browser-view-phone', 'Live browser view in the canvas bottom sheet on a phone: Take over, address bar, back, forward, reload, and the streamed order page', 'browser-view', {
     path: '/talk?bot=helperbot',
@@ -154,6 +160,75 @@ export const scenes: Scene[] = [
     ready: `!!document.querySelector('.app')`,
     act: async page => { await setOwnerCookie(page); await addNote(page) },
     then: noteReady,
+    maxChanged: COMPOSER_NOISE,
+  }),
+  shot('browser-sign-ins-phone', 'The Sign-ins list of an agent\'s browser on a phone: two example sites with when each was added and last opened, a cookie count worded as "likely" (never "signed in" as a fact), Sign out per site and Forget everything', 'browser-sign-ins', {
+    path: '/talk?bot=helperbot',
+    size: [390, 844],
+    phone: true,
+    scale: 2,
+    motion: 'reduce',
+    clock: 'running',
+    init: `document.cookie = ${JSON.stringify(`sya_session=${MEDIA_OWNER_TOKEN}; path=/`)}`,
+    ready: `!!document.querySelector('.app')`,
+    act: async page => {
+      await page.getByRole('button', { name: 'Sign-ins' }).waitFor()
+      await page.getByRole('button', { name: 'Sign-ins' }).click()
+    },
+    then: signInsReady,
+    maxChanged: COMPOSER_NOISE,
+  }),
+  shot('browser-sign-ins-desktop', 'The Sign-ins list in the desktop canvas panel: two example sites, their cookie state in plain words, Sign out per site, Sign in to a site, and Forget everything', 'browser-sign-ins', {
+    path: '/talk?bot=helperbot',
+    size: [1280, 800],
+    motion: 'reduce',
+    clock: 'paused',
+    ready: `!!document.querySelector('.app')`,
+    act: async page => {
+      await setOwnerCookie(page)
+      await page.getByRole('button', { name: 'Sign-ins' }).click()
+    },
+    then: signInsReady,
+    maxChanged: COMPOSER_NOISE,
+  }),
+  shot('browser-sign-in-form-phone', 'Starting sign-in on a phone: the address box with Open and Cancel, and the line that the agent\'s browser closes and opens clean', 'browser-sign-ins', {
+    path: '/talk?bot=helperbot',
+    size: [390, 844],
+    phone: true,
+    scale: 2,
+    motion: 'reduce',
+    clock: 'running',
+    init: `document.cookie = ${JSON.stringify(`sya_session=${MEDIA_OWNER_TOKEN}; path=/`)}`,
+    ready: `!!document.querySelector('.app')`,
+    act: async page => {
+      await page.getByRole('button', { name: 'Sign-ins' }).click()
+      await page.getByRole('button', { name: 'Sign in to a site' }).click()
+      await page.getByLabel('Site to sign in to').fill('localhost:4392/signin')
+    },
+    then: `document.querySelector('input[aria-label="Site to sign in to"]')?.value === 'localhost:4392/signin'`,
+    maxChanged: COMPOSER_NOISE,
+  }),
+  shot('browser-signing-in-phone', 'Sign-in mode on a phone: an example shop\'s sign-in page fills the screen, with the "Signing in to localhost" banner saying the agent cannot see it, and Done and Cancel on top', 'browser-sign-ins', {
+    path: '/talk?bot=helperbot',
+    size: [390, 844],
+    phone: true,
+    scale: 2,
+    motion: 'reduce',
+    clock: 'running',
+    init: `document.cookie = ${JSON.stringify(`sya_session=${MEDIA_OWNER_TOKEN}; path=/`)}`,
+    ready: `!!document.querySelector('.app')`,
+    act: async page => {
+      await page.getByRole('button', { name: 'Sign-ins' }).click()
+      await page.getByRole('button', { name: 'Sign in to a site' }).click()
+      await page.getByLabel('Site to sign in to').fill('http://localhost:4392/signin')
+      await page.getByRole('button', { name: 'Open' }).click()
+      await page.getByRole('button', { name: 'Done' }).waitFor({ timeout: 20_000 })
+    },
+    then: `(() => {
+      const banner = document.querySelector('[data-testid="browser-signing-in"]')
+      const frame = document.querySelector('.canvas-browser canvas:not(.hidden)')
+      return !!banner && banner.textContent.includes('Signing in to localhost') && !!frame
+    })()`,
     maxChanged: COMPOSER_NOISE,
   }),
 ]

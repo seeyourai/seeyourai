@@ -148,6 +148,17 @@ export function cssSizedScreenshotParams(params: Record<string, unknown>, metric
   return { ...params, clip: { ...box, scale: inv } }
 }
 
+/** The host of an http(s) address an agent asked to open, or null. */
+export function visitedHost(url: unknown): string | null {
+  if (typeof url !== 'string') return null
+  try {
+    const u = new URL(url)
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.hostname : null
+  } catch {
+    return null
+  }
+}
+
 /** A CDP command's error response, or null when the text is not a command. */
 function blockedReply(text: string, message: string = OWNER_USING_BROWSER): string | null {
   let msg: { id?: unknown }
@@ -201,7 +212,13 @@ function continuePaused(link: Link, msg: CdpMessage): string | null {
  * `blocked` is read on every message, so a connection that is already open starts
  * failing as soon as the owner takes control and works again after hand back.
  */
-export function openCdpGate(opts: { upstream: string; blocked: () => boolean; ownCallTimeoutMs?: number }): CdpGate {
+export function openCdpGate(opts: {
+  upstream: string
+  blocked: () => boolean
+  ownCallTimeoutMs?: number
+  /** The host of an address the agent opened (Page.navigate, Target.createTarget): the signed-in list's "last opened". */
+  onVisit?: (host: string) => void
+}): CdpGate {
   const ownTimeout = opts.ownCallTimeoutMs ?? OWN_CALL_TIMEOUT_MS
   const links = new Map<GateSocket, Link>()
 
@@ -245,6 +262,10 @@ export function openCdpGate(opts: { upstream: string; blocked: () => boolean; ow
     let msg: CdpMessage | null = null
     try { msg = JSON.parse(text) as CdpMessage } catch { /* sent as it is */ }
     const sid = typeof msg?.sessionId === 'string' ? msg.sessionId : null
+    if (opts.onVisit && (msg?.method === 'Page.navigate' || msg?.method === 'Target.createTarget')) {
+      const host = visitedHost((msg.params as { url?: unknown } | undefined)?.url)
+      if (host) { try { opts.onVisit(host) } catch { /* a note only */ } }
+    }
     if (sid && msg?.method === 'Emulation.setDeviceMetricsOverride') link.agentMetrics.add(sid)
     if (sid && msg?.method === 'Emulation.clearDeviceMetricsOverride') link.agentMetrics.delete(sid)
     if (sid && isAgentScreenshot(text) && !link.agentMetrics.has(sid)) void screenshotAtCssSize(link, ws, text)

@@ -153,6 +153,7 @@ export const STAGES = {
   'terminal-full': { host: 'demo-host', port: 4389, about: 'helperbot stopped at a question with a picker, for the full terminal; sign-in off, so every device has it' },
   'browser-view': { host: 'demo-host', port: 4391, env: () => ({ SEEYOURAI_BROWSER_BIN: headlessShell() }), about: 'helperbot with a live headless browser viewing an example order page, owner session signed in' },
   'browser-controls': { module: 'browser-view', arg: 'slides', host: 'demo-host', port: 4391, env: () => ({ SEEYOURAI_BROWSER_BIN: headlessShell() }), about: 'helperbot showing an example slide in the live browser with standing controls' },
+  'browser-sign-ins': { module: 'browser-view', arg: 'signins', host: 'demo-host', port: 4391, env: () => ({ SEEYOURAI_BROWSER_BIN: headlessShell() }), about: 'helperbot with a live browser signed in to two example sites, one with its cookies gone' },
   'browser-note': { module: 'browser-view', arg: 'notes', host: 'demo-host', port: 4391, env: () => ({ SEEYOURAI_BROWSER_BIN: headlessShell() }), about: 'helperbot with a live browser on an example order page, one numbered note pinned on it' },
   'maintainer': { module: 'lead-bot', arg: 'maintainer', host: 'demo-host', port: 4391, about: 'the agents of `lead-bot` and this computer\'s Host, maintainer@demo-host' },
   'lead-bot-scope': { module: 'lead-bot', arg: 'scope', host: 'demo-host', port: 4391, about: 'gardenbot is the lead agent with full scope, and has asked to change the model of Garden helper and tripbot to sonnet' },

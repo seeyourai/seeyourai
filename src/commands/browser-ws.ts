@@ -7,7 +7,7 @@
 
 import type { ServerWebSocket } from 'bun'
 import type { AgentBrowserManager } from '../lib/browser/agent-browser.ts'
-import {
+import { OWNER_USING_BROWSER,
   BROWSER_NOT_RUNNING,
   mapPointerToViewport,
   mapWheelDelta,
@@ -78,12 +78,18 @@ export interface BrowserHubOpts {
   /** No viewer input and no new frame for this long pauses the encoder. Default 10 minutes. */
   videoIdleMs?: number
   /** Notes on the live view (lib/browser/page-notes.ts). Without it the hub answers a note with an error. */
+  /** Null when this agent may be signed in to sites; else why not (an agent launched locked down never is). Absent: allowed. */
+  canSignIn?: (bot: string) => Promise<string | null>
+  /** The owner pressed Done: tell the agent, in the open thread, which site it is now signed in to. Nothing else. */
+  signedIn?: (bot: string, site: string, thread: string, sender?: Sender) => Promise<void>
   notes?: {
     pins: (bot: string) => Promise<PageNote[]>
     add: (bot: string, input: { thread: string; text: string; probe: Probe; keepQuery: boolean }, sender?: Sender) => Promise<{ ok: true; note: PageNote } | { ok: false; error: string }>
     drop: (bot: string, n: number) => Promise<void>
   }
 }
+
+export const NOTES_OFF_SIGNING_IN = 'Notes are off while you sign in: a note would tell the agent about this page.'
 
 /** The live video pauses after this long with no viewer input and no new frame. */
 export const VIDEO_IDLE_MS = 10 * 60 * 1000
@@ -178,6 +184,9 @@ export function createBrowserHub(opts: BrowserHubOpts) {
   /** Each viewer's own latest size, so the one that is active can be switched to. */
   const viewerSizes = new WeakMap<BrowserViewer, PageSize>()
 
+  /** Sign-in mode's site, or null. A manager without sign-in (an older fake in a test) is never in it. */
+  const signingIn = (bot: string) => opts.manager.signingIn?.(bot) ?? null
+
   const clearPending = (bot: string) => {
     pending.delete(bot)
   }
@@ -252,6 +261,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       url: meta.url,
       title: meta.title,
       controlling: holding(bot, viewer),
+      ...(signingIn(bot) ? { signingIn: signingIn(bot)!.site } : {}),
       ...(control.get(bot) && !holding(bot, viewer) ? { controlledBy: control.get(bot)!.viewer.data.who } : {}),
       // The page's own size in CSS pixels: the picture is drawn from this, not from its pixel size.
       ...(f ? { page: { width: Math.round(f.deviceWidth), height: Math.round(f.deviceHeight) } } : {}),
@@ -413,7 +423,8 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     held.timer = schedule(() => {
       const cur = control.get(bot)
       if (!cur) return
-      if (now() - cur.lastInputAt >= controlIdleMs) releaseControl(bot, 'idle')
+      // In sign-in mode the window keeps the page (the owner may be away reading a code); sign-in has its own, longer limit.
+      if (now() - cur.lastInputAt >= controlIdleMs && !signingIn(bot)) releaseControl(bot, 'idle')
       else armIdle(bot)
     }, controlIdleMs)
   }
@@ -444,6 +455,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     const held: ControlHold = { viewer, since: now(), lastInputAt: now(), timer: null }
     control.set(bot, held)
     opts.manager.setOwnerControlled(bot, true)
+    opts.manager.touchSignIn?.(bot)
     armIdle(bot)
     // The device that takes over sets the page size (fits its screen).
     const own = viewerSizes.get(viewer)
@@ -585,7 +597,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     try { m = JSON.parse(msg) as Record<string, unknown> } catch { return }
     const { bot } = viewer.data
 
-    if (!(await allow(viewer, m.t === 'takeover'))) {
+    if (!(await allow(viewer, m.t === 'takeover' || m.t === 'signin' || m.t === 'signin-done'))) {
       // A session that lost full access must not keep the agent locked out.
       if (holding(bot, viewer)) releaseControl(bot, 'no longer owner')
       sendError(viewer, OWNER_ONLY_INPUT)
@@ -649,8 +661,48 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       return
     }
 
+    // Sign-in mode (lib/browser/agent-browser.ts beginSignIn): the agent's browser is closed and a clean one opens the
+    // address for this window. Nothing of it reaches the agent until Done, and then only the site's name.
+    if (m.t === 'signin') {
+      if (!viewers.get(bot)?.has(viewer) || typeof m.url !== 'string' || m.url.length > 2048) return
+      const why = opts.canSignIn ? await opts.canSignIn(bot).catch(() => 'Could not check this agent.') : null
+      if (why) {
+        sendError(viewer, why)
+        return
+      }
+      const begun = await opts.manager.beginSignIn(bot, m.url)
+      if (!begun.ok) {
+        sendError(viewer, begun.error)
+        return
+      }
+      if (!viewers.get(bot)?.has(viewer)) return
+      const size = m.width === undefined ? null : clampViewerSize({ width: m.width, height: m.height, scale: m.scale })
+      if (size) viewerSizes.set(viewer, size)
+      takeOver(viewer)
+      return
+    }
+    if (m.t === 'signin-done' || m.t === 'signin-cancel') {
+      if (!viewers.get(bot)?.has(viewer) || !signingIn(bot)) return
+      const ended = await opts.manager.endSignIn(bot, m.t === 'signin-done' ? 'done' : 'cancel').catch(err => {
+        sendError(viewer, err instanceof Error ? err.message : String(err))
+        return null
+      })
+      if (!ended || m.t !== 'signin-done') return
+      const thread = typeof m.thread === 'string' ? m.thread.trim() : ''
+      if (thread && thread.length <= 64 && opts.signedIn) {
+        await opts.signedIn(bot, ended.site, thread, viewer.data.sender).catch(err => log(`daemon: BROWSER SIGN-IN ${bot}: could not tell the agent: ${err instanceof Error ? err.message : String(err)}`))
+      }
+      return
+    }
+
     if (!holding(bot, viewer)) {
       sendError(viewer, TAKE_OVER_FIRST)
+      return
+    }
+    opts.manager.touchSignIn?.(bot)
+    // A note goes to the agent with the page's address and what is under the point: never in sign-in mode.
+    if ((m.t === 'note' || m.t === 'unnote') && signingIn(bot)) {
+      sendError(viewer, NOTES_OFF_SIGNING_IN)
       return
     }
     // Input makes this window the one being watched, so the page takes its size.
@@ -982,7 +1034,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
     sweepControl(): string[] {
       const ended: string[] = []
       for (const [bot, held] of [...control.entries()]) {
-        if (now() - held.lastInputAt >= controlIdleMs) {
+        if (now() - held.lastInputAt >= controlIdleMs && !signingIn(bot)) {
           releaseControl(bot, 'idle')
           ended.push(bot)
         }
@@ -995,6 +1047,12 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       if (!set || set.size === 0) return
       broadcastState(bot, true, { url: '', title: '' })
       void ensureRelay(bot, wsEndpoint)
+    },
+
+    /** Sign-in mode ended (Done, Cancel, idle, or its browser stopped): every window hears which, and the site. */
+    onSignInEnd(bot: string, site: string, how: string) {
+      for (const viewer of viewers.get(bot) ?? []) sendJson(viewer, { t: 'signin-ended', site, how })
+      broadcastState(bot, Boolean(opts.manager.get(bot)), getRelay(bot).meta)
     },
 
     onBrowserStop(bot: string) {
@@ -1011,6 +1069,7 @@ export function createBrowserHub(opts: BrowserHubOpts) {
      */
     async setViewport(bot: string, size: { width: number; height: number; scale?: number } | null): Promise<{ ok: true; pinned: PageSize | null } | { ok: false; error: string }> {
       if (!opts.manager.get(bot)) return { ok: false, error: BROWSER_NOT_RUNNING }
+      if (opts.manager.isPrivate?.(bot)) return { ok: false, error: OWNER_USING_BROWSER }
       if (size === null) pins.delete(bot)
       else {
         const c = clampViewerSize(size)
@@ -1022,10 +1081,11 @@ export function createBrowserHub(opts: BrowserHubOpts) {
       return { ok: true, pinned: pins.get(bot) ?? null }
     },
 
-    status(bot: string): BrowserViewStatus {
+    /** `forAgent`: what the agent itself may read. In sign-in mode that is not the page's address or title. */
+    status(bot: string, o: { forAgent?: boolean } = {}): BrowserViewStatus {
       const ownerControlled = opts.manager.isOwnerControlled(bot)
       const running = opts.manager.get(bot)
-      const r = relays.get(bot)
+      const r = o.forAgent && opts.manager.isPrivate?.(bot) ? undefined : relays.get(bot)
       const viewer = r?.lastViewer ?? null
       const pinned = pins.get(bot) ?? null
       if (!running) return { running: false, url: '', title: '', ownerControlled: false, viewers: 0, viewer, pinned: null, viewport: 'own' }
