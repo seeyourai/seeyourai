@@ -441,11 +441,15 @@ describe('the any-host proxy (a trusted computer\'s agent)', () => {
 })
 
 /** A repo job run by a stand-in Agent SDK child that copies the settings it was given. */
-async function runWith(extra: Partial<WorkerJobPayload>) {
+async function runWith(extra: Partial<WorkerJobPayload>, o: { files?: Record<string, string>; deps?: Partial<RunDeps> } = {}) {
   const gitExec: GitExec = async (cmd) => {
     const sub = cmd[1] === '-C' ? cmd[3] : cmd[1]
     if (sub === 'clone' && cmd.includes('--bare')) { const d = cmd.at(-1)!; await mkdir(d, { recursive: true }); await writeFile(join(d, 'HEAD'), 'ref: refs/heads/main\n'); return { code: 0, stdout: '', stderr: '' } }
-    if (sub === 'checkout') { Bun.spawnSync(['git', 'init', '-q', cmd[2]!]); return { code: 0, stdout: '', stderr: '' } }
+    if (sub === 'checkout') {
+      Bun.spawnSync(['git', 'init', '-q', cmd[2]!])
+      for (const [f, text] of Object.entries(o.files ?? {})) { await mkdir(join(cmd[2]!, f, '..'), { recursive: true }); await writeFile(join(cmd[2]!, f), text) }
+      return { code: 0, stdout: '', stderr: '' }
+    }
     if (sub === 'rev-parse' && cmd.includes('--short')) return { code: 0, stdout: 'abc1234def', stderr: '' }
     if (sub === 'rev-parse' || sub === 'symbolic-ref') return { code: sub === 'rev-parse' ? 0 : 1, stdout: '', stderr: '' }
     return { code: 0, stdout: '', stderr: '' }
@@ -455,22 +459,23 @@ async function runWith(extra: Partial<WorkerJobPayload>) {
   const home = await temp('worker')
   const scratch = await temp('scratch')
   const copy = join(scratch, 'settings-seen.json')
+  const promptCopy = join(scratch, 'prompt-seen.txt')
   const child = join(scratch, 'fake-sdk')
   await writeFile(child, `#!/bin/bash
 while [ $# -gt 0 ]; do if [ "$1" = --settings ]; then cp "$2" ${JSON.stringify(copy)}; fi; shift; done
-cat >/dev/null
+cat > ${JSON.stringify(promptCopy)}
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":1}}'
 `)
   await chmod(child, 0o755)
   const d = {
     home, tailnet: {} as never, claudeBin: '/bin/true', userHome: scratch, botDirs: [], toolServer: null,
     env: { PATH: '/usr/bin:/bin', HOME: scratch }, jobSdk: [child], apiKey: async () => ({ key: 'sk-ant-fake-example-key-0001', from: 'this computer' }),
-    setupBeat: () => () => {}, gitExec, log: () => {}, resolveHost: async () => [PUBLIC],
+    setupBeat: () => () => {}, gitExec, log: () => {}, resolveHost: async () => [PUBLIC], ...o.deps,
   } as unknown as RunDeps
   const job: WorkerJobPayload = { id: 'j-tcomp01', prompt: 'say hi', timeoutSec: 600, jobKey: 'k', runner: 'agent-sdk', agent: 'helperbot', repo: REPO, ...extra }
   expect(await runJob(job, link, d, () => {})).toBe('ok')
   const settings = JSON.parse(await readFile(copy, 'utf8')) as { sandbox: { network?: { httpProxyPort?: number; allowedDomains?: string[] } } }
-  return { events, settings }
+  return { events, settings, prompt: await readFile(promptCopy, 'utf8').catch(() => '') }
 }
 
 describe('the worker: agent network only when the primary said trusted', () => {
@@ -487,5 +492,50 @@ describe('the worker: agent network only when the primary said trusted', () => {
   test('unmarked with --allow-host: those hosts only, as today', async () => {
     const r = await runWith({ allowHosts: ['registry.example.org'] })
     expect(r.settings.sandbox.network).toEqual({ allowedDomains: ['registry.example.org'] })
+  })
+})
+
+describe('the worker: a preview server only for a repo job on a trusted Mac, never on outside input', () => {
+  const files = { '.seeyourai/job.json': JSON.stringify({ preview: { run: 'node serve.js' } }) }
+  /** A stand-in sidecar: records how it was asked, and is reached through the proxy by its route. */
+  const stub = () => {
+    const calls: Parameters<NonNullable<RunDeps['startPreview']>>[0][] = []
+    let stopped = 0
+    const startPreview: NonNullable<RunDeps['startPreview']> = async a => {
+      calls.push(a)
+      return { where: { socket: '/run/j-tcomp01.preview/s' }, route: { target: () => ({ socket: '/run/j-tcomp01.preview/s' }), check: async () => ({ ok: true as const, id: '1:2' }) }, stop: async () => { stopped++; return true } }
+    }
+    return { calls, startPreview, stopped: () => stopped }
+  }
+
+  test('on outside input (no trusted mark, a grant that is not open): no sidecar, and the job log says why', async () => {
+    const s = stub()
+    const r = await runWith({ setup: { trusted: false, hosts: [] } }, { files, deps: { startPreview: s.startPreview, platform: 'darwin' } })
+    expect(s.calls.length).toBe(0)
+    expect(r.events.some(e => e.startsWith('Preview not started:') && e.includes('never on outside input'))).toBe(true)
+    expect(r.prompt).not.toContain('preview.invalid')
+  })
+
+  test('trusted, but the grant is not open (the repo list decided): still no sidecar', async () => {
+    const s = stub()
+    const r = await runWith({ trustedComputer: true, setup: { trusted: true, hosts: [] } }, { files, deps: { startPreview: s.startPreview, platform: 'darwin' } })
+    expect(s.calls.length).toBe(0)
+    expect(r.events.some(e => e.startsWith('Preview not started:'))).toBe(true)
+  })
+
+  test('trusted Mac, the owner\'s job: the sidecar starts in the checkout, the job is told preview.invalid and its proxy port, it stops with the job', async () => {
+    const s = stub()
+    const r = await runWith({ trustedComputer: true, setup: { trusted: true, open: true, hosts: [] } }, { files, deps: { startPreview: s.startPreview, platform: 'darwin' } })
+    expect(s.calls.length).toBe(1)
+    expect(s.calls[0]!.run).toBe('node serve.js')
+    expect(s.calls[0]!).not.toHaveProperty('listen')
+    // What it may not read is setup's list: the seeyourai home is on it whole.
+    expect(s.calls[0]!.readDeny.length).toBeGreaterThan(0)
+    const port = r.settings.sandbox.network?.httpProxyPort
+    expect(typeof port).toBe('number')
+    expect(r.prompt).toContain('http://preview.invalid/')
+    expect(r.prompt).toContain(`--proxy-server=http://127.0.0.1:${port}`)
+    expect(r.events.some(e => e.startsWith('Preview: node serve.js') && e.includes('no TCP port'))).toBe(true)
+    expect(s.stopped()).toBe(1)
   })
 })

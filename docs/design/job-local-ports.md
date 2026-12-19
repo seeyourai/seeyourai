@@ -1,6 +1,47 @@
 # Local ports for jobs: letting a UI build look at its own work
 
-Status: design. Nothing here is built. Security-sensitive: a change that follows it needs a second review.
+Status: the macOS part of recommendation 2 is built in its **socket form only**: the preview sidecar (b), listening on one Unix
+socket (c), for a repo job on a trusted computer, never on outside input (`src/lib/jobs/preview-sidecar.ts`, `preview-route.ts`,
+the `preview` option of `egress-proxy.ts`, the `listen` rule of `job-sandbox.ts`; how to use it is in docs/WORKERS.md, "A preview
+of the job's own work"). Not yet checked live in a real job on a real worker (the test plan below is still to run). Not built
+yet: the `preview` job tool (restart, logs: the sidecar restarts itself and writes its own log the job can read), the owner's
+`job run --preview`, a second port for hot reload, the bind-refusal hint, and the throwaway test dashboard as its first user
+(that dashboard does not exist yet). Linux (a) and the upstream ask (4) are unchanged. Security-sensitive: changes here need a
+second review.
+
+**The TCP form is rejected.** Seatbelt's `(allow network-bind network-inbound (local ip "localhost:P"))` does not pin the bind
+address: in a live check under `sandbox-exec`, binding `0.0.0.0:P`, `::P` and the computer's LAN address on `P` all succeeded,
+and a client on the LAN got an answer. So the sidecar is never granted a TCP listener on any address, a dev server that can only
+listen on TCP is not supported for now (it fails to bind; its log says so), and `.seeyourai/job.json` refuses `"listen": "port"`.
+Any future TCP filter must first be proved live (binding `0.0.0.0`, `::`, a LAN address and any other port must all fail)
+before it is used. Until then, a job whose server cannot serve a Unix socket checks its pages without a server: the built files loaded
+with Playwright's `page.route()` on a made-up origin (option 3 below).
+
+How the four rules are held in the build:
+
+1. **No reach to the daemon or other services.** The sidecar's profile has no outbound rule at all (`(deny network*)`, then only
+   bind and accept on its one socket path), so it connects to nothing, TCP or Unix socket. The job's proxy sends
+   `preview.invalid` to that socket and nowhere else; every other request is decided by the proxy's old rules, which refuse
+   loopback.
+2. **No reach between jobs.** Each job's proxy holds only its own preview's socket, in a per-job folder of the worker's run
+   folder (mode 0700; no job's sandbox reads it). The sidecar's profile gives it file access to that one socket path, not its
+   folder, so it cannot make anything else there or put a link in the socket's place. The proxy checks the socket (`lstat`: a
+   socket, never a link) before connecting, and again after, that it is the same file (device and inode); otherwise it refuses
+   before a byte goes either way. That closes the gap between check and connect.
+3. **Nothing beyond loopback.** No TCP listener at all; a Unix socket is reachable only on this computer, by a process that can
+   reach its path.
+4. **Nothing more than the job's sandbox but the one socket.** The sidecar's profile is setup's (writes in the checkout only,
+   never `.git`; the private places, the seeyourai home and other jobs unreadable; no system services, Apple events or other
+   processes), minus all outbound, plus the one socket.
+
+How it ends: when the job ends (and each time a run exits, before it is restarted) the worker kills the run's process group,
+what left the group (`job-sweep.ts`), and then every process still in the sidecar's sandbox, with the same compiled hunt setup
+ends with (`sandbox-survivors.ts`): listed, checked and killed together, pass after pass, until two passes find nothing. Its
+sandbox is recognised by a made-up service name only it may look up (a fresh one per sidecar), read from the kernel for each
+process at the moment it is killed, so nothing it runs can hide by moving folders, leaving its group or swapping a path. The
+worker writes the sidecar's record (pids, process group, start time, mark) beside the socket before it runs anything; a worker
+that starts after a crash hunts each recorded sidecar the same way before removing its folder, and keeps the folder if that
+could not be made sure of. A pid on its own is never killed.
 
 ## The problem
 
@@ -125,6 +166,9 @@ through its own proxy.
   address fails). 4: the sidecar runs job-written code outside Claude Code's sandbox, but inside one at
   least as tight, with no network; this is the trade-off we already accept for setup, which also runs
   repo code.
+- **Proved false in the live check, so not built:** the bind to `0.0.0.0:P`, `::P` and the LAN address on
+  `P` all succeeded under `localhost:P`. The build uses (b) with (c)'s socket only, and the per-connection
+  `lsof` check and the port pool went with the TCP form (see the status at the top).
 
 Security trade-off: the server is on the host's loopback, so the cookie trap applies and the user's other
 programs can reach it, as in (a) on macOS. It cannot pass on what it receives (no outbound), and the job

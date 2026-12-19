@@ -8,6 +8,10 @@
 //
 //   macOS : sandbox-exec with a generated profile (deny file-write*, deny network*, deny process-exec* but git, deny-read of the list)
 //           A job's setup step (setup-phase.ts) uses the same profile with any program allowed to run and one loopback port open: its proxy.
+//           A job's preview server (preview-sidecar.ts) uses it with any program allowed to run, NO outbound connection at all, and
+//           a listener allowed in one place only: one Unix socket path. Never a TCP port: Seatbelt's `(local ip "localhost:P")`
+//           does not pin the bind address (0.0.0.0:P, ::P and a LAN address on P were all allowed in a live check), so no TCP
+//           listener is ever granted. A future TCP filter must be proved live on every address before it is used.
 //   Linux : bwrap --unshare-all --die-with-parent (new pid, net, ipc, uts namespaces), the whole disk read-only, the deny-read list
 //           hidden behind empty folders, writes only into the folders named.
 
@@ -31,6 +35,29 @@ export interface SandboxSpec {
   loopbackPort?: number
   /** Places inside `writeDirs` it may read but never write (a setup step and the checkout's `.git`). */
   writeDeny?: string[]
+  /** The one place it may listen (a job's preview server, preview-sidecar.ts): one Unix socket path, never a TCP port. It may
+   *  create, use and remove that one path, and nothing else in its folder (so it cannot put a link there in its place). Never
+   *  given with `loopbackPort`: a listener connects nowhere. macOS only. */
+  listen?: { socket: string }
+  /** A made-up service name only this sandbox may look up (with `execAny`, which closes all others but a short list): how the
+   *  worker later tells this sandbox's processes from every other one's (sandbox-survivors.ts, killSandboxedByMark). */
+  machMark?: string
+}
+
+/** A made-up service name a sandbox may be marked with: lowercase letters, digits, dots and dashes. */
+export const MACH_MARK_RE = /^[a-z0-9][a-z0-9.-]{7,120}$/
+
+/** Is this a port a sandbox may be told to use (1 to 65535)? */
+const goodPort = (p: unknown): p is number => Number.isInteger(p) && (p as number) > 0 && (p as number) < 65536
+
+/**
+ * The network rules that let the command listen on one Unix socket and nowhere else, or null when the place is not acceptable
+ * (anything but an absolute socket path, a TCP port included: there is no TCP form).
+ */
+export function listenRules(listen: unknown): string[] | null {
+  const sock = typeof listen === 'object' && listen !== null && !('port' in listen) ? (listen as { socket?: unknown }).socket : undefined
+  if (typeof sock !== 'string' || !sock.startsWith('/') || sock.endsWith('/') || /[\0\n"\\]/.test(sock)) return null
+  return [`(allow network-bind network-inbound (local unix-socket (path-literal ${JSON.stringify(sock)})))`]
 }
 
 export type SandboxKind = 'seatbelt' | 'bwrap'
@@ -104,14 +131,16 @@ export function seatbeltProfile(spec: SandboxSpec, exec: ExecAllow): string {
   return [
     '(version 1)', '(allow default)',
     '(deny file-write*)', '(deny network*)',
-    ...(Number.isInteger(spec.loopbackPort) && spec.loopbackPort! > 0 && spec.loopbackPort! < 65536 ? [`(allow network-outbound (remote ip "localhost:${spec.loopbackPort}"))`] : []),
+    ...(goodPort(spec.loopbackPort) ? [`(allow network-outbound (remote ip "localhost:${spec.loopbackPort}"))`] : []),
+    // A preview server: one listener on one Unix socket, and (no outbound rule at all) no connection anywhere, not even to it.
+    ...(spec.listen ? listenRules(spec.listen) ?? [] : []),
     // A step that may run anything (setup) gets no keychain: the login keychain's folder is closed by the deny-read list, and the
     // services that hand out keychain items are closed here.
     // A step that may run anything (setup) gets no way to have something else act for it: no system services but the few above,
     // no preferences (read or write), no opening apps or documents, no Apple events, no launchd jobs, and no looking at or
     // signalling the user's other processes (whose environment holds their tokens).
     ...(spec.execAny ? [
-      '(deny mach-lookup)', `(allow mach-lookup ${SETUP_MACH_ALLOW.map(n => `(global-name ${JSON.stringify(n)})`).join(' ')})`,
+      '(deny mach-lookup)', `(allow mach-lookup ${[...SETUP_MACH_ALLOW, ...(spec.machMark && MACH_MARK_RE.test(spec.machMark) ? [spec.machMark] : [])].map(n => `(global-name ${JSON.stringify(n)})`).join(' ')})`,
       '(deny user-preference-read user-preference-write)', '(deny lsopen)', '(deny appleevent-send)', '(deny job-creation)',
       '(deny process-info* (target others))', '(deny signal (target others))',
       '(deny iokit-open)', '(deny mach-register)', '(deny ipc-posix-shm*)', '(deny ipc-sysv*)',
@@ -123,6 +152,12 @@ export function seatbeltProfile(spec: SandboxSpec, exec: ExecAllow): string {
     ...ancestorsOf(spec.writeDirs).map(p => `(allow file-read-metadata (literal ${q(p)}))`),
     `(allow file-read* file-write* ${spec.writeDirs.map(p => `(subpath ${q(p)})`).join(' ')})`,
     ...(spec.writeDeny ?? []).map(p => `(deny file-write* (subpath ${q(p)}))`),
+    // A listener's socket: that one path (bind creates it, a restart removes it), and the folders above it seen to exist. Not its
+    // folder: so nothing else can be made beside it, and the socket cannot be swapped for a link to another program's socket.
+    ...(spec.listen && listenRules(spec.listen) ? [
+      ...ancestorsOf([spec.listen.socket]).map(p => `(allow file-read-metadata (literal ${q(p)}))`),
+      `(allow file-read* file-write* (literal ${q(spec.listen.socket)}))`,
+    ] : []),
     // Writes under /dev: the null and zero devices, its own standard streams and new pseudo-terminals only; never another
     // program's terminal (a bot's tmux pane, the owner's shell), which a step that may run anything may not even open.
     '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/dtracehelper") (literal "/dev/ptmx") (subpath "/dev/fd"))',
@@ -152,11 +187,13 @@ export type SandboxResult = (ExecResult & { ran: true }) | { ran: false; error: 
 export async function sandboxedCommand(cmd: string[], spec: SandboxSpec): Promise<{ ok: true; argv: string[]; env: Record<string, string | undefined> } | { ok: false; error: string }> {
   const kind = sandboxKind()
   if (!kind) return { ok: false, error: 'this computer has no sandbox for it (sandbox-exec on macOS, bwrap on Linux)' }
+  if (spec.listen && (spec.loopbackPort !== undefined || !listenRules(spec.listen))) return { ok: false, error: 'a listener is given one Unix socket path (never a TCP port) and no outbound connection' }
+  if (spec.machMark !== undefined && (!spec.execAny || !MACH_MARK_RE.test(spec.machMark))) return { ok: false, error: 'a sandbox mark is a made-up service name, for a step that may run anything' }
   if (kind === 'seatbelt') return { ok: true, argv: [SANDBOX_EXEC, '-p', seatbeltProfile(spec, spec.execAny ? { literals: [], subpaths: [] } : await gitExecAllow()), ...cmd], env: spec.env }
   // bwrap cuts the whole network (--unshare-all): a loopback port on the host is out of its reach, so a step that needs one is refused, never run looser.
   // A step that may run anything is not run in bwrap yet: the user's D-Bus and other Unix sockets (systemd-run, docker) stay
   // reachable through the shared /run and /tmp, which would be a way out. Refused, never run looser.
-  if (spec.execAny || spec.loopbackPort) return { ok: false, error: 'a setup step runs only on macOS workers for now (the Linux sandbox does not yet close the Unix sockets a setup command could use to run things outside it)' }
+  if (spec.execAny || spec.loopbackPort || spec.listen) return { ok: false, error: 'a setup step runs only on macOS workers for now (the Linux sandbox does not yet close the Unix sockets a setup command could use to run things outside it)' }
   return { ok: true, argv: ['bwrap', ...bwrapArgs(spec), ...cmd], env: { PATH: process.env.PATH } }
 }
 
