@@ -1,12 +1,13 @@
 // "Reminders from its notes" for one agent: NOTE_PICKER (off | log | show) in its .env, written through the config API
 // like the other settings here, and what the picker did in the last 7 days (commands/note-picker-routes.ts).
-// The restart bar of the config card below applies it.
+// The running session keeps the old setting until it restarts: the card says so for as long as that is true, with a button.
 
 import { useState } from 'react'
 import { api, type NotePickerState } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { NOTE_PICKER_KEY } from '../../lib/bot/note-picker-rules.ts'
 import { ErrorBox } from './basics.tsx'
+import { Button } from './ui/button.tsx'
 import { Card } from './ui/card.tsx'
 import { RadioGroup, RadioGroupItem } from './ui/radio-group.tsx'
 
@@ -41,8 +42,11 @@ export function WeekLines({ week, mode }: { week: NotePickerState['week']; mode:
   )
 }
 
-/** The card for a state read from the server; `busy`, `err` and `saved` are the page's. */
-export function NotePickerCard({ state, busy, err, saved, onChoose }: { state: NotePickerState | null; busy: boolean; err: string | null; saved: boolean; onChoose: (m: Mode) => void }) {
+const titleOf = (m: Mode): string => NOTE_PICKER_CHOICES.find(c => c.value === m)!.title
+
+/** The card for a state read from the server; `busy`, `err`, `saved` and `queued` (a restart was asked for here) are the page's. */
+export function NotePickerCard({ state, busy, err, saved, queued = false, onChoose, onRestart }: { state: NotePickerState | null; busy: boolean; err: string | null; saved: boolean; queued?: boolean; onChoose: (m: Mode) => void; onRestart?: () => void }) {
+  const pending = !!state?.running && state.running !== state.mode
   const cannot = state?.unavailable ?? null
   return (
     <Card className="mb-3 gap-2 p-3" data-testid="note-picker">
@@ -65,7 +69,14 @@ export function NotePickerCard({ state, busy, err, saved, onChoose }: { state: N
             })}
           </RadioGroup>
           {state.warnings.length > 0 && <div className="small text-warn wrap">{state.warnings.join('. ')}</div>}
-          {saved && <div className="text-sm text-warn" data-testid="note-picker-saved">Saved. It applies after the agent’s next restart: use “Restart to apply” below.</div>}
+          {pending
+            ? (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="note-picker-pending">
+                <span className="min-w-0 flex-1 basis-52 text-sm text-warn">{queued ? 'It restarts as soon as it is not busy.' : `Saved, but the agent still runs with “${titleOf(state.running!)}” until it restarts.`}</span>
+                {!queued && onRestart && <Button className={TOUCH} disabled={busy} onClick={onRestart}>Restart when idle</Button>}
+              </div>
+            )
+            : saved && state.running == null && <div className="text-sm text-warn" data-testid="note-picker-saved">Saved. It applies the next time the agent starts.</div>}
           <WeekLines week={state.week} mode={state.mode} />
         </>
       )}
@@ -77,12 +88,18 @@ export function NotePickerPanel({ bot, onSaved }: { bot: string; onSaved: () => 
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [queued, setQueued] = useState(false)
   const [rev, setRev] = useState(0)
-  const state = usePoll(() => api.botNotePicker(bot), 60_000, [bot, rev])
+  const state = usePoll(() => api.botNotePicker(bot), queued ? 10_000 : 60_000, [bot, rev, queued])
   const choose = async (m: Mode) => {
     if (m === state.data?.mode) return
-    setBusy(true); setErr(null)
+    setBusy(true); setErr(null); setQueued(false)
     try { await api.setConfig(bot, NOTE_PICKER_KEY, m); setSaved(true); setRev(r => r + 1); onSaved() } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
-  return <NotePickerCard state={state.data ?? null} busy={busy} err={err ?? (state.error && !state.data ? 'Could not read the note picker' : null)} saved={saved} onChoose={m => void choose(m)} />
+  // The same queue as the agent's "Restart when idle": it never interrupts work.
+  const restart = async () => {
+    setBusy(true); setErr(null)
+    try { await api.restartWhenIdle(bot); setQueued(true) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
+  }
+  return <NotePickerCard state={state.data ?? null} busy={busy} err={err ?? (state.error && !state.data ? 'Could not read the note picker' : null)} saved={saved} queued={queued} onChoose={m => void choose(m)} onRestart={() => void restart()} />
 }

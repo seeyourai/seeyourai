@@ -571,6 +571,8 @@ export interface ScheduleDetail {
 export interface NotePickerState {
   bot: string
   mode: 'off' | 'log' | 'show'
+  /** The mode the agent's running session uses; null (or absent, from an older computer) when it is not running or not known. */
+  running?: 'off' | 'log' | 'show' | null
   unavailable: string | null
   warnings: string[]
   week: { looked: number; withNotes: number; nothingFitted: number; late: number; medianMs: number; top: { name: string; count: number }[] } | null

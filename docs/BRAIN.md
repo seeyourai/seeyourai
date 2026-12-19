@@ -159,7 +159,7 @@ it goes without a block). Read it with `seeyourai internal note-picks <agent>`, 
 with its median time, and how many messages went with notes and how many picks came too late.
 
 **To turn it off:** `seeyourai agent config <agent> set NOTE_PICKER=off` (or `log`, to stop showing and
-keep writing down), then restart the agent. Delete `.watchdog/note-picker/` to remove what it wrote.
+keep writing down), then restart the agent (until then its Settings card says it still runs with the old choice, and offers the restart). Delete `.watchdog/note-picker/` to remove what it wrote.
 
 ## Not in the brain
 
