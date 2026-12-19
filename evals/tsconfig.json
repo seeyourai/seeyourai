@@ -1,6 +1,6 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": { "noEmit": true },
-  "include": ["summarize.ts", "check-cases.ts", "ledger.ts", "start-load/*.ts", "agent-package/*.ts", "remembers/*.ts"],
+  "include": ["summarize.ts", "check-cases.ts", "ledger.ts", "start-load/*.ts", "agent-package/*.ts", "remembers/*.ts", "unasked/*.ts"],
   "exclude": []
 }
