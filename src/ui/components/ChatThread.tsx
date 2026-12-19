@@ -46,6 +46,7 @@ import {
 } from '../../lib/channels/chat-reactions.ts'
 import { splitMarkers, type ChatPart } from '../../lib/channels/chat-markers.ts'
 import { chatDrafts, shouldRefocusAfterSend } from '../chat-drafts.ts'
+import { takeHandOff } from '../chat-handoff.ts'
 import { replySnippet } from '../../lib/channels/chat-reply.ts'
 import { splitCode } from '../chat-code.ts'
 import { composerButton, fieldHeight } from '../talk-chat.ts'
@@ -675,6 +676,15 @@ export function ChatComposer({
   }, [draft, composer, singleLine])
 
   useEffect(() => { if (focusKey) boxRef.current?.focus({ preventScroll: true }) }, [focusKey])
+
+  // Text another screen left for this box (an idea to try): shown once, never sent, never over a draft.
+  useEffect(() => {
+    if (!composer || editing) return
+    const text = takeHandOff(bot, thread)
+    if (text === null) return
+    setDraftState(text)
+    boxRef.current?.focus({ preventScroll: true })
+  }, [bot, thread, composer]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!composer && !attach && !mic) return null
   const ph = placeholder ?? `Message ${bot}`

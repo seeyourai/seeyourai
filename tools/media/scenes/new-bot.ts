@@ -36,7 +36,11 @@ const FIRST_READY = {
 }
 const FIRST_READY_SCENE = {
   motion: 'reduce', path: '/new?made=assistant', size: [390, 900] as [number, number],
-  answer: { '**/api/bot/assistant/state': FIRST_READY },
+  // The new agent in the list, with the name a person gave it: the heading says that, not its id.
+  answer: {
+    '**/api/bot/assistant/state': FIRST_READY,
+    '**/api/bots?local=1': (l: { bots: object[] }) => ({ ...l, bots: [{ ...l.bots[0], bot: 'assistant', displayName: 'Assistant' }] }),
+  },
   ready: `document.querySelector('[data-testid=progress]')?.getAttribute('data-state') === 'ready' && !!document.querySelector('[data-testid=things-to-try]')`,
   trim: true,
 } as const
@@ -75,7 +79,13 @@ export const scenes: Scene[] = [
   shot('new-bot-signed-in', 'New agent, signed in to Claude', 'new-agent-signed-in', { ...form, size: [900, 1500] }),
   shot('new-bot-not-signed-in-phone', 'New agent on a phone, not signed in to Claude', 'new-agent-signed-out', { ...form, size: [390, 1900] }),
   shot('new-bot-signed-in-phone', 'New agent on a phone, signed in to Claude', 'new-agent-signed-in', { ...form, size: [390, 1900] }),
-  shot('new-agent-first-ready-phone', 'The first agent is ready: Things to try, example asks to send it', 'new-agent-signed-in', FIRST_READY_SCENE),
+  shot('new-agent-first-ready-phone', 'The first agent is ready: Talk to it, and Things to try as tappable ideas that open the chat', 'new-agent-signed-in', FIRST_READY_SCENE),
+  shot('new-agent-first-idea-phone', 'A tap on an idea opens the chat with the words in the message box, not sent', 'new-agent-signed-in', {
+    ...FIRST_READY_SCENE, trim: false, path: '/new?made=helperbot', size: [390, 780],
+    answer: { '**/api/bot/helperbot/state': { ...FIRST_READY, bot: 'helperbot' } },
+    act: `[...document.querySelectorAll('[data-testid=things-to-try] button')][1].click()`,
+    then: `location.pathname === '/talk' && !location.href.includes('dinner') && [...document.querySelectorAll('textarea')].some(t => t.value === 'Find a good place for dinner near me')`,
+  }),
   shot('setup-brain-phone', 'Setup on a phone: where should your brain live', 'new-agent-signed-out', { ...SETUP_BRAIN, path: '/setup', size: [390, 720] }),
   shot('setup-brain-desktop', 'Setup on a computer: where should your brain live', 'new-agent-signed-out', { ...SETUP_BRAIN, path: '/setup', size: [900, 900] }),
   shot('setup-login-phone', 'Setup on a phone: the steps, and Log in with Claude', 'new-agent-signed-out', { ...SETUP, path: '/setup?on=claude', size: [390, 720] }),
