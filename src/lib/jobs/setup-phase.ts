@@ -28,7 +28,7 @@ import { niceArgv } from './job-priority.ts'
 import { absolutePath } from './job-command.ts'
 import { startEgressProxy, type Dial } from './egress-proxy.ts'
 import { JOB_TAG_ENV, trackJob } from './job-sweep.ts'
-import { killSandboxedWriters, userProcessCount } from './sandbox-survivors.ts'
+import { killMarked, killSandboxedWriters, userProcessCount, type SandboxMark } from './sandbox-survivors.ts'
 import { sandboxedGit, untrustedConfig, untrustedGitDir } from './job-bundle.ts'
 
 /** What the computer that queued a repo job says about its setup. `hosts` is its allowed-hosts list (what setup may ask for). */
@@ -205,6 +205,8 @@ export async function runSetupStep(o: {
   timeoutSec: number
   /** The places setup may not read: the job's own list, with the whole home closed but toolchains (homeDenyEntries). */
   readDeny: string[]
+  /** The job's mark (job-mark.ts): setup's sandbox carries it too, and what carries it is killed before the agent starts. */
+  mark?: SandboxMark
   path: string
   resolve?: HostResolver
   dial?: Dial
@@ -279,7 +281,7 @@ export async function runSetupStep(o: {
     const procLimit = Math.min(procs + SETUP_MAX_PROCS, cap === null ? Infinity : Math.floor(cap * 0.75))
     if (procLimit <= procs) return await fail(`setup not run: this user already has ${procs} processes, too close to the system's limit of ${cap}`)
     const limited = ['/bin/sh', '-c', SETUP_LIMITS, 'sh', String(procLimit), String(o.timeoutSec), o.run]
-    const cmd = await sandboxedCommand(limited, { cwd: o.jobDir, readDeny: o.readDeny, writeDirs: [o.jobDir], writeDeny: [gitDir], env, execAny: true, ...(proxy ? { loopbackPort: proxy.port } : {}) })
+    const cmd = await sandboxedCommand(limited, { cwd: o.jobDir, readDeny: o.readDeny, writeDirs: [o.jobDir], writeDeny: [gitDir], env, execAny: true, ...(proxy ? { loopbackPort: proxy.port } : {}), ...(o.mark ? { mark: o.mark } : {}) })
     // No sandbox, no setup: never a looser run.
     if (!cmd.ok) return await fail(`setup not run: ${cmd.error}`)
     if (o.signal?.aborted) return await fail('setup stopped: the job is no longer wanted', { stopped: true })
@@ -330,7 +332,11 @@ export async function runSetupStep(o: {
     // before the agent is given anything. Not knowing is not going on.
     const survivors = await killSandboxedWriters(await realpath(o.jobDir), wallStart)
     if (survivors === null) return await fail('setup could not make sure no process it started is still running, so the agent was not started')
-    if (survivors) line(`[setup] ${survivors} process${survivors === 1 ? '' : 'es'} still in setup's sandbox ${survivors === 1 ? 'was' : 'were'} killed`)
+    // And by the job's mark, the same way the agent's are found at the end: nothing else runs in that sandbox yet.
+    const markedLeft = o.mark ? await killMarked(o.mark, wallStart) : 0
+    if (markedLeft === null) return await fail('setup could not make sure no process it started is still running, so the agent was not started')
+    const killedLeft = survivors + markedLeft
+    if (killedLeft) line(`[setup] ${killedLeft} process${killedLeft === 1 ? '' : 'es'} still in setup's sandbox ${killedLeft === 1 ? 'was' : 'were'} killed`)
     await closed
     out.end()
     errs.end()

@@ -16,6 +16,7 @@ import { normalizeJobHarness } from '../lib/jobs/job-command.ts'
 import type { JobService } from '../lib/jobs/job-files.ts'
 import { pruneKept, removeJobDir } from '../lib/jobs/workspace.ts'
 import { JOB_ID_RE } from '../lib/jobs/job-store.ts'
+import { huntLeftoverMarks, marksRoot } from '../lib/jobs/job-mark.ts'
 import { autoRoom, loadLocalJobs, LOCAL_HARNESSES, LOCAL_SLOTS, LOCAL_WORKER, localRunRoot, saveLocalJobs, type LocalJobsConfig, type MachineSample } from '../lib/jobs/local-jobs.ts'
 export { readMachine } from '../lib/jobs/local-jobs.ts'
 import { readMachine } from '../lib/jobs/local-jobs.ts'
@@ -197,6 +198,8 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     // Their folders go through the same checked removal as a finished job's: never a symlinked root or folder.
     const botDirs = await (o.botDirs ?? (() => defaultBotDirs(o.home)))().catch(() => [] as string[])
     for (const root of roots) {
+      // What a job left RUNNING, however it hid: every mark still in the slot is a job that did not finish cleaning up (job-mark.ts).
+      await huntLeftoverMarks(marksRoot(root), log).catch(e => log(`could not look for processes earlier jobs left: ${e instanceof Error ? e.message : String(e)}`))
       // A kept checkout (its commits could not be sent) past its time goes: one log line each.
       for (const id of await pruneKept(o.home, botDirs, { rootDir: root }).catch(() => [] as string[])) log(`removed a kept checkout that was past its time: ${id}`)
       for (const id of await readdir(root).catch(() => [] as string[])) {

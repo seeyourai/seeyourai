@@ -541,6 +541,13 @@ describe('running a job here', () => {
     expect(deny).toContain(join(rh, 'local-jobs', 'run-0'))
     expect(deny.some(d => d === own || d.startsWith(`${own}/`) || d.endsWith(id))).toBe(false)
     expect(set.sandbox.filesystem.allowRead).toContain(own)
+    // macOS: its sandbox carries the job's own mark (job-mark.ts), the slot's marks folder closed, and the mark is gone with the job.
+    if (process.platform === 'darwin') {
+      const marks = join(rh, 'local-jobs', 'run-0', '.marks')
+      expect(deny).toContain(marks)
+      expect(set.sandbox.filesystem.allowRead!.filter(p => p.startsWith(`${marks}/`))).toEqual([expect.stringMatching(new RegExp(`^${marks}/${id}\\.[0-9a-f]{32}$`))])
+      expect(await readdir(marks).catch(() => 'gone')).toBe('gone')
+    }
     for (const a of ['-p', '--strict-mcp-config', '--no-session-persistence']) expect(seen).toContain(`ARG:${a}\n`)
     for (const v of ['TELEGRAM_', 'SEEYOURAI_', 'GH_TOKEN', 'ANTHROPIC_', 'BOT_NAME']) expect([v, seen.replace(/ENV:SEEYOURAI_JOB=j-[a-z0-9]+\n/, '').includes(`ENV:${v}`)]).toEqual([v, false])
     expect(seen).not.toContain('fake-')
