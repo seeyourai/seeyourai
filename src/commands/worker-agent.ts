@@ -16,7 +16,7 @@ import { isIP } from 'node:net'
 import { constants, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { bucketsToSend, samplesToSend } from '../lib/claude/plan-meter.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
-import { appendFile, copyFile, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, rmdir, statfs } from 'node:fs/promises'
+import { appendFile, copyFile, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, rmdir, statfs } from 'node:fs/promises'
 import { arch, cpus, freemem, hostname, platform, release, totalmem, uptime, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -60,6 +60,7 @@ import { saveInboxFiles } from '../lib/jobs/inbox-files.ts'
 import type { InboxFile } from '../lib/jobs/job-files.ts'
 import { findUnsavedWork, unsavedWorkWords } from '../lib/jobs/unsaved-work.ts'
 import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from '../lib/jobs/workspace.ts'
+import { deliverLate, dropAllLate, keepForLater, LATE_FIRST_WAIT_MS, lateAnswerOf, lateEnrollment, outboxBundle, outboxDir, type LateAnswer, type LateSender } from '../lib/jobs/late-delivery.ts'
 import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTaskLine, type OutputLeftOut } from '../lib/jobs/job-outputs.ts'
 import { trackJob, JOB_TAG_ENV } from '../lib/jobs/job-sweep.ts'
 import { execCapture } from '../lib/system/proc.ts'
@@ -184,13 +185,19 @@ export async function isWorkerPaused(home: string): Promise<boolean> {
 
 export async function setWorkerPaused(home: string, paused: boolean): Promise<void> {
   if (!paused) {
+    const was = await isWorkerPaused(home)
     await rm(workerPausedPath(home), { force: true })
     // Resuming is the owner's word to try again: a failed self-check is forgotten and runs anew.
     await clearSelfCheck(home).catch(() => {})
+    // A job the pause stopped may have kept its end after it: that is not sent either. A worker that was not paused
+    // (`worker start` after a lost connection) keeps what it still has to send.
+    if (was) await dropAllLate(home)
     return
   }
   await mkdir(join(home, 'worker'), { recursive: true, mode: 0o700 })
   await writeFileAtomic(workerPausedPath(home), 'paused\n', { mode: 0o600 })
+  // Paused: nothing kept from before is delivered late any more (lib/jobs/late-delivery.ts); kept checkouts stay in .kept.
+  await dropAllLate(home)
 }
 
 export async function loadPrimary(home: string): Promise<PrimaryFile | null> {
@@ -529,6 +536,7 @@ async function enrollAt(d: JoinDeps, o: { base: string; pin: string; cert: strin
   await mkdir(join(d.home, 'worker'), { recursive: true, mode: 0o700 })
   await writeFileAtomic(primaryPath(d.home), `${JSON.stringify(file, null, 2)}\n`, { mode: 0o600 })
   await setWorkerPaused(d.home, false)
+  await dropAllLate(d.home)   // kept for the primary it had before
   await appendManageLog(d.home, `joined ${o.base} as '${b.name}' (certificate ${o.pin})${o.otherAccount ? `, a primary on another person's Tailscale account${o.otherAccount.login ? ` (${o.otherAccount.login})` : ''}, agreed to here` : ''}`, now()).catch(() => {})
   return { ok: true, text: `Joined ${o.base} as worker '${b.name}' (certificate pinned, calls signed).\n`, name: b.name, url: o.base }
 }
@@ -580,6 +588,7 @@ export async function leavePrimary(home: string): Promise<boolean> {
     if (!(await loadPrimary(home))) return false
     await rm(primaryPath(home), { force: true })
     await setWorkerPaused(home, false)
+    await dropAllLate(home)
     return true
   })
 }
@@ -689,6 +698,10 @@ export interface RunDeps {
   primaryNodeId?: string
   /** The jobs are this computer's own (local-jobs.ts): its agents' keys are theirs to use here. */
   localJobs?: boolean
+  /** A job's end was kept to send later (lib/jobs/late-delivery.ts): the worker's delivery loop tries it now. */
+  lateKept?: () => void
+  /** lateEnrollment() of the primary this job came from: a kept end is for it alone. Without it nothing is kept. */
+  lateEnrollment?: string
 }
 
 export interface WorkerManageDeps {
@@ -736,7 +749,7 @@ export interface JobLink {
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** A repo job's commits (a git bundle file, lib/jobs/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
-  sendBundle?(b: { file: string; commits: number }): Promise<{ ok: true } | { ok: false; error: string }>
+  sendBundle?(b: { file: string; commits: number }): Promise<{ ok: true } | { ok: false; error: string; /** Not refused: the primary could not take them now. */ retry?: true }>
   /** One file the job brings back (lib/jobs/job-outputs.ts), sent before the end; the primary checks it again and keeps it with the job. */
   sendFile?(f: { name: string; data: Buffer }): Promise<{ ok: true } | { ok: false; error: string }>
   /** One call of the job's tool server (lib/jobs/job-tools.ts), sent to the primary with the job's key. */
@@ -778,6 +791,8 @@ export interface WorkerJobPayload {
   steerable?: boolean
   /** The primary keeps files the job brings back (lib/jobs/job-outputs.ts): make the folder, tell the job, send them at the end. Absent (an older primary) = none. */
   files?: true
+  /** The primary takes this job's end late, after a lost connection (lib/jobs/late-delivery.ts). Absent (an older primary) = an end that cannot be sent is lost, as before. */
+  late?: true
 }
 
 /** `seeyourai worker run`: ask for work, run it, report, until revoked or stopped. */
@@ -838,6 +853,34 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const pollDeadline = () => (d.pollDeadline ?? AbortSignal.timeout)(pollDeadlineMs(waitS))
   const jobRefusals = refusals(now)
   const commandRefusals = refusals(now)
+
+  // Ends kept after a lost connection (lib/jobs/late-delivery.ts): tried at start (so also after a restart), when a job keeps
+  // one, and at their own growing pace, beside the jobs (which go on meanwhile). Stops with the worker.
+  let wakeLate: (() => void) | null = null
+  let lateKicked = false
+  const kickLate = () => { lateKicked = true; wakeLate?.() }
+  const lateSender = latePrimarySender(primary, d, loopAc.signal)
+  const enrollment = lateEnrollment(primary)
+  const lateLoop = async () => {
+    for (;;) {
+      if (loopAc.signal.aborted) return
+      lateKicked = false
+      const next = await deliverLate({
+        home: d.home, enrollment, send: lateSender, now, log,
+        // Delivered with its commits: the checkout kept for them is not needed any more.
+        delivered: async (id, withCommits) => { if (withCommits) await removeJobDir(d.home, id, d.botDirs, keptRoot(d.home, d.jobsRoot)) },
+      }).catch(e => { log(`late delivery: ${e instanceof Error ? e.message : String(e)}`); return now() + LATE_FIRST_WAIT_MS })
+      if (loopAc.signal.aborted) return
+      if (lateKicked) continue
+      await new Promise<void>(resolve => {
+        const done = () => { if (t) clearTimeout(t); loopAc.signal.removeEventListener('abort', done); wakeLate = null; resolve() }
+        const t = next === null ? null : setTimeout(done, Math.max(1000, next - now()))
+        wakeLate = done
+        loopAc.signal.addEventListener('abort', done, { once: true })
+      })
+    }
+  }
+  const late = lateLoop()
 
   /** Live instances running beside the loop; each ends when told to, when the worker stops, or when it loses the primary. */
   const instances = new Set<Promise<void>>()
@@ -904,7 +947,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery' } })
       } catch (e) {
         d.onJobLoop?.('failed')
         if (loopAc.signal.aborted) return
@@ -934,7 +977,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; files?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; files?: unknown; late?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -989,13 +1032,14 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         ...(packageOf(j.package) ? { package: packageOf(j.package)! } : {}),
         ...(j.steerable === true ? { steerable: true } : {}),
         ...(j.files === true ? { files: true as const } : {}),
+        ...(j.late === true ? { late: true as const } : {}),
       }
       const run: Promise<void> = (async () => {
         let out: Awaited<ReturnType<typeof runJob>>
         try {
           d.onJobLoop?.('job-start')
           const link = trackAsking(primaryLink(primary, payload, d), on => { if (on) asking.add(payload.id); else asking.delete(payload.id) })
-          out = await runJob(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal }, log)
+          out = await runJob(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal, lateKept: kickLate, lateEnrollment: enrollment }, log)
         } finally { asking.delete(payload.id); slotRelease(); d.onJobLoop?.('job-end') }
         if (out === 'revoked') setOutcome({ stopped: 'revoked' })
       })().catch(async err => {
@@ -1059,8 +1103,30 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   } finally {
     d.signal?.removeEventListener('abort', onParentAbort)
     stopReports()
+    loopAc.abort()
+    await late
+    // Revoked: nothing kept for this primary is sent any more.
+    if ('stopped' in outcome && outcome.stopped === 'revoked') await dropAllLate(d.home)
   }
   return outcome
+}
+
+/** The late delivery's calls (lib/jobs/late-delivery.ts): the same routes and key as a job's own end, over the pinned link. */
+function latePrimarySender(primary: PrimaryFile, d: Pick<RunDeps, 'fetch'>, stop: AbortSignal): LateSender {
+  const f = primaryFetch(primary, d.fetch)
+  const call = async (step: 'bundle' | 'finish', id: string, init: RequestInit): Promise<LateAnswer> => {
+    const res = await f(`${primary.url}/api/worker/jobs/${id}/${step}`, init)
+    if (res.status === 401) return await refusalOf(res) === 'revoked' ? 'revoked' : 'retry'
+    return lateAnswerOf(res.status, step)
+  }
+  return {
+    // Stopping the worker stops an upload in progress.
+    bundle: async (e, data) => {
+      if (!e.bundle) return 'over'
+      return call('bundle', e.id, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': e.jobKey, 'x-commits': String(e.bundle.commits) }, body: data, signal: AbortSignal.any([stop, AbortSignal.timeout(5 * 60_000)]) })
+    },
+    finish: e => call('finish', e.id, { method: 'POST', headers: { 'content-type': 'application/json', 'x-job-key': e.jobKey }, body: JSON.stringify(e.body), signal: AbortSignal.any([stop, AbortSignal.timeout(20_000)]) }),
+  }
 }
 
 /** The self-check's job: the normal runJob (init guard, sandbox, launch), with the result kept here instead of sent to the primary. */
@@ -1119,7 +1185,7 @@ function packageOf(raw: unknown): WorkerJobPayload['package'] | undefined {
 }
 
 /** The link of a worker: its calls to the primary it joined. */
-function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDeps, 'fetch'>): JobLink {
+export function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDeps, 'fetch'>): JobLink {
   const f = primaryFetch(primary, d.fetch)
   const headers = { 'content-type': 'application/json', 'x-job-key': job.jobKey }
   const base = `${primary.url}/api/worker/jobs/${job.id}`
@@ -1131,7 +1197,11 @@ function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDep
       const b = (await res.json().catch(() => null)) as { cancel?: unknown } | null
       return { cancel: b?.cancel === true }
     },
-    finish: async body => { await f(`${base}/finish`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) }) },
+    finish: async body => {
+      const res = await f(`${base}/finish`, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) })
+      // No real answer (the primary is starved or restarting): thrown, so a job whose primary takes ends late keeps it for later.
+      if (res.status >= 500 || res.status === 408 || res.status === 429 || (res.status === 401 && await refusalOf(res) !== 'revoked')) throw new Error(`the primary answered ${res.status}`)
+    },
     tool: async call => {
       const res = await f(`${base}/tool`, { method: 'POST', headers, body: JSON.stringify(call), signal: AbortSignal.timeout(50_000) })
       const b = (await res.json().catch(() => null)) as Record<string, unknown> | null
@@ -1151,8 +1221,11 @@ function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick<RunDep
       const data = await readFile(b.file)
       const res = await f(`${base}/bundle`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey, 'x-commits': String(b.commits) }, body: data, signal: AbortSignal.timeout(5 * 60_000) })
       if (res.ok) return { ok: true }
+      // Not a refusal of the commits: the primary could not take them just now (it is starved, restarting, or did not vouch for this computer this time).
+      // Read before the body below: refusalOf reads a copy, which a used body cannot give.
+      const retry = res.status >= 500 || res.status === 408 || res.status === 429 || (res.status === 401 && await refusalOf(res) !== 'revoked')
       const j = (await res.json().catch(() => null)) as { error?: unknown } | null
-      return { ok: false, error: typeof j?.error === 'string' ? j.error : `the primary answered ${res.status}` }
+      return { ok: false, error: typeof j?.error === 'string' ? j.error : `the primary answered ${res.status}`, ...(retry ? { retry: true as const } : {}) }
     },
     sendFile: async file => {
       const res = await f(`${base}/file?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey }, body: file.data, signal: AbortSignal.timeout(5 * 60_000) })
@@ -1927,6 +2000,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         return { computer: hostname(), dir: k.dir, days: KEEP_DAYS }
       }
       let diffStat: DiffStat | undefined
+      /** Commits that could not reach the primary now, moved to the outbox to go with the end, late (lib/jobs/late-delivery.ts). */
+      let lateBundle: { commits: number } | null = null
       // A live instance without a repo may have cloned and committed in its own folder: keep that folder when it holds work that exists nowhere else.
       if (persistent && !job.repo) {
         const u = await keepUnsavedWork()
@@ -1945,17 +2020,25 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (job.repo && baseSha) {
         const file = join(runDir(d.home), `${job.id}.bundle`)
         let made: MadeBundle = { kind: 'none' }
-        let sent: { ok: true } | { ok: false; error: string } | null = null
+        let sent: { ok: true } | { ok: false; error: string; retry?: true } | null = null
         try {
           await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
           made = await makeJobBundle({ jobDir: dir, jobId: job.id, baseSha, outFile: file, readDeny: privateDirs })
           if (made.kind === 'ok') {
-            sent = link.sendBundle ? await link.sendBundle({ file, commits: made.commits }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) })) : { ok: false, error: 'this link cannot carry them' }
+            sent = link.sendBundle ? await link.sendBundle({ file, commits: made.commits }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e), retry: true as const })) : { ok: false, error: 'this link cannot carry them' }
             log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${sent.error})`}`)
+            // The primary did not answer (or answered that it could not take them now), and it takes ends late: the bundle waits in the outbox.
+            if (!sent.ok && sent.retry && job.late && d.lateEnrollment) {
+              await mkdir(outboxDir(d.home), { recursive: true, mode: 0o700 })
+              await rename(file, outboxBundle(d.home, job.id))
+              lateBundle = { commits: made.commits }
+            }
           } else if (made.kind !== 'none') log(`job ${job.id}: commits not sent: ${made.kind === 'failed' ? made.why : `bundle ${made.bytes} bytes is over the limit`}`)
         } catch (e) { made = { kind: 'failed', why: e instanceof Error ? e.message : String(e) } } finally { await rm(file, { force: true }).catch(() => {}) }
         const lost = made.kind === 'failed' || made.kind === 'toobig' || (made.kind === 'ok' && !!sent && !sent.ok)
+        // Commits that wait to be delivered late are kept here too, until the primary has them: the report says they came back.
         const kept = lost ? await keepCheckout() : null
+        if (lateBundle) sent = { ok: true }
         commitsNote = bundleNote(made, sent, job.id, kept)
         commitsLost = bundleLostWhy(made, sent, [secret], kept) ?? undefined
         // What the commits changed, only for commits that came back (lib/jobs/diff-stat.ts).
@@ -1991,8 +2074,22 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : hasOutput ? `${harness} reported that the job failed`
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      await link.finish({ status, result, ...(jobBilling ? { billing: jobBilling } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) })
-        .catch(e => log(`job ${job.id}: could not report the end (${e instanceof Error ? e.message : String(e)})`))
+      const endBody = { status, result, ...(jobBilling ? { billing: jobBilling } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) }
+      // A primary that takes ends late: an end that does not get through (or whose commits wait) is kept and sent again, never lost.
+      const keepLate = async (why: string) => {
+        try {
+          if (!d.lateEnrollment) throw new Error('no primary to keep it for')
+          await keepForLater(d.home, { id: job.id, jobKey: job.jobKey, enrollment: d.lateEnrollment, at: now(), body: endBody, ...(lateBundle ? { bundle: lateBundle } : {}) })
+          log(`job ${job.id}: its end is kept to be delivered when the primary answers (${why})`)
+          d.lateKept?.()
+        } catch (e) { log(`job ${job.id}: could not keep its end to send later (${e instanceof Error ? e.message : String(e)})`) }
+      }
+      if (lateBundle) await keepLate('its commits did not get through')
+      else await link.finish(endBody).catch(async e => {
+        const why = e instanceof Error ? e.message : String(e)
+        if (job.late && !persistent && d.lateEnrollment) await keepLate(why)
+        else log(`job ${job.id}: could not report the end (${why})`)
+      })
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }
   } finally {
