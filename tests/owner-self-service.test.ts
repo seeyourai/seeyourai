@@ -3,7 +3,8 @@
 // another computer, a program on this machine, an agent, or a lesser device. The code is shown once.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { accessRoutes } from '../src/commands/access-routes.ts'

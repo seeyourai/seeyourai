@@ -12,7 +12,8 @@
 // Temp homes, a fake `claude`, an injected clock; real mail files in the temp home, never a real mailbox.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

@@ -1,7 +1,8 @@
 // A worker running several jobs: the stuck-loop watchdog must count every job, not just the last one.
 // Injected clock and hand-driven watchdog; no sleeps, no real primary.
 import { afterAll, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'

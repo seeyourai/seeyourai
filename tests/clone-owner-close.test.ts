@@ -1,6 +1,7 @@
 // The owner closing a clone, and a clone's notes (commands/instances.ts end, the note tool, pullEvents).
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInstanceService, type InstanceJobs, type InstanceTmux } from '../src/commands/instances.ts'

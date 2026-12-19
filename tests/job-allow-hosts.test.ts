@@ -1,6 +1,7 @@
 // --allow-host: which names, which addresses, who may ask. Invented names, temp folders, a fake resolver.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

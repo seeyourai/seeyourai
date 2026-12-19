@@ -2,9 +2,10 @@
 // address. Real keys from WebCrypto; temp homes; the authenticator is a key pair, never a sheet.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtemp } from './tmp.ts'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authRoutes, SESSION_COOKIE } from '../src/commands/auth-routes.ts'

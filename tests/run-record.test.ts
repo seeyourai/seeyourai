@@ -3,7 +3,8 @@
 // list route filters by agent, card and computer and keeps the access checks of the job routes.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'

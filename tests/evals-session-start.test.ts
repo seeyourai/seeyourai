@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildCommand, cleanupRun, costOf, grade, loadSpecs, prepareRun, SUITE, toRunResult } from '../evals/session-start/run.ts'

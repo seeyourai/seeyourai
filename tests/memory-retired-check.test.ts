@@ -1,7 +1,8 @@
 // brain-check: retired notes among the first 40 index links take package slots.
 
 import { afterAll, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { memoryChecks } from '../src/lib/bot/memory-checks.ts'

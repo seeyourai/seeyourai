@@ -1,7 +1,8 @@
 // An agent's own schedules at session start, and the missed-run check. Invented agent, temp folders, injected clock.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { formatGlance, glanceText, MAX_GLANCE_LINES, recordFired, scheduleGlance } from '../src/lib/bot/schedule-glance.ts'

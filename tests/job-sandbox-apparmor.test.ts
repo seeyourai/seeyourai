@@ -2,7 +2,8 @@
 // No root, no AppArmor, no bwrap: every check of the machine is a fake. Invented names (demo-linux, demo).
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { sandboxExceptionRefusal } from '../src/lib/jobs/init-guard.ts'

@@ -1,7 +1,8 @@
 // A board shows every card file it has, and says so when it leaves one out (it used to drop all past the 500th by file name).
 
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadBoard, newTaskFile } from '../src/lib/bot/board.ts'

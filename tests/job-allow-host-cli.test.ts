@@ -1,7 +1,8 @@
 // `job run --allow-host` for a host that is not on the owner's list: the CLI must say so, loudly, and exit non-zero.
 // Real route handler, fake home, invented names.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

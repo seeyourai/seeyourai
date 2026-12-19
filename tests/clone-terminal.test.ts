@@ -2,7 +2,8 @@
 // Fake tmux, temp home; no real model. The fake records every call so "never writes to the pane" is checked, not assumed.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { instanceRoutes } from '../src/commands/instance-routes.ts'

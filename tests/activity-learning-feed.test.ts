@@ -2,7 +2,8 @@
 // a held change carries no text; merged with the card lines in time order, with the paging cursor.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { learningFeed, learningFeedEvents } from '../src/commands/activity-learning.ts'

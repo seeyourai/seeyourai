@@ -1,7 +1,8 @@
 // Worker self-check: a release proves a real job works on the worker's own machine before it claims any.
 // An injected runner and clock; no real Claude Code, Tailscale, daemon or home.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'

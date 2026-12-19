@@ -71,7 +71,8 @@ describe('what the page reports', () => {
   })
 
   test('auth state enables reporting only for a live approved device', async () => {
-    const { mkdtemp, rm } = await import('node:fs/promises')
+    const { mkdtemp } = await import('./tmp.ts')
+    const { rm } = await import('node:fs/promises')
     const { tmpdir } = await import('node:os')
     const { join } = await import('node:path')
     const { digest, loadAuth, saveAuth } = await import('../src/lib/access/auth-store.ts')
@@ -118,7 +119,8 @@ describe('the Devices list row', () => {
 
 describe('POST /api/devices/app-version', () => {
   const run = async (sessionKey: string | undefined, body: unknown) => {
-    const { mkdtemp, rm } = await import('node:fs/promises')
+    const { mkdtemp } = await import('./tmp.ts')
+    const { rm } = await import('node:fs/promises')
     const { tmpdir } = await import('node:os')
     const { join } = await import('node:path')
     const { saveAuth, loadAuth } = await import('../src/lib/access/auth-store.ts')

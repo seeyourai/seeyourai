@@ -1,6 +1,7 @@
 // CONTEXT_WINDOW_TOKENS -> `--autocompact <tokens>` at launch, and the Settings hint. Temp home; no agent is started.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configSet } from '../src/commands/bots.ts'

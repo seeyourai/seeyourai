@@ -1,7 +1,8 @@
 // Turning Terminal on asks the owner to confirm it is them (a sign-in under 5 minutes old); turning it off does not.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { accessRoutes } from '../src/commands/access-routes.ts'

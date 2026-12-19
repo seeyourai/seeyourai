@@ -2,7 +2,8 @@
 // connected. Placement falls back to this computer and says why ("demo-linux is paused (self-check failed), so this
 // clone runs here"). Invented names, an injected clock.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

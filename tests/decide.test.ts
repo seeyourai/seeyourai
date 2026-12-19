@@ -1,7 +1,8 @@
 // The decide layer (lib/decide/) and the note picker's choice of way. The claude way runs a FAKE
 // `claude` script on a temporary PATH; the real one is never started. Ollama is a stand-in fetch.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { answerSchema, decide, picksFrom, systemOf, type DecideRequest } from '../src/lib/decide/decide.ts'

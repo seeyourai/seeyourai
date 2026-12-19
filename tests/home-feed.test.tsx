@@ -3,7 +3,8 @@
 // the page's words, filters and day groups, Activity's learning rows, and the drawn feed. Static markup, not a browser.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'

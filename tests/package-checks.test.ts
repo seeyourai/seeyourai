@@ -1,7 +1,8 @@
 // `agent brain-check` package checks: the same package the Package tab shows, one check per warning. Invented agent, temp folders.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { packageBuilds, packageChecks, packageFindings } from '../src/lib/bot/package-checks.ts'

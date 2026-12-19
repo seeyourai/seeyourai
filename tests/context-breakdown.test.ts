@@ -2,7 +2,8 @@
 // GET /api/bot/:bot/context route + scope policy, and BotContextView UI rendering.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ComponentType } from 'react'

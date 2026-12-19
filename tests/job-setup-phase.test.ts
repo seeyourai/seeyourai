@@ -3,8 +3,9 @@
 // The sandbox tests run where macOS's sandbox-exec is (setup's network needs it); elsewhere they return early.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'

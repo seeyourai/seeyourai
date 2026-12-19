@@ -2,7 +2,8 @@
 // still hold the old text. Each case both ways: a real problem is found, the nearest innocent case is silent.
 
 import { afterAll, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { memoryChecks } from '../src/lib/bot/memory-checks.ts'

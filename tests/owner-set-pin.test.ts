@@ -2,8 +2,9 @@
 // the first PIN only at the computer itself (or by an owner), never by a visitor on the network.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { accessRoutes } from '../src/commands/access-routes.ts'

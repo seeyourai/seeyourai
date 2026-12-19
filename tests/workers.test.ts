@@ -1,4 +1,5 @@
 import { shortHostName } from '../src/lib/system/system-info.ts'
+import { mkdtemp } from './tmp.ts'
 import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
 // WORKERS (docs/WORKERS.md): another of the owner's computers runs one-off jobs for this one.
 // What the tests prove, from the design's threat model:
@@ -15,7 +16,7 @@ import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
 import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { existsSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir, digest, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'

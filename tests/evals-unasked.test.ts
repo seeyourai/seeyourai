@@ -1,7 +1,8 @@
 // The unasked eval suite: the scenarios, the world, the grading, the trace reading, the score and the --hook option.
 // No model is called: the checks are run against hand-made right and wrong results.
 import { expect, test } from 'bun:test'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { noteTexts } from '../evals/remembers/brain.ts'

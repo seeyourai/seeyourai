@@ -2,7 +2,8 @@
 // shown by `job status` and the run detail, absent (and said so) on old records, and cut to a small size.
 // Everything is invented (helperbot, demo notes), in temp folders.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement as h, type ReactElement } from 'react'

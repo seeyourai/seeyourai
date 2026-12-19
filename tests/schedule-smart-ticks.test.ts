@@ -2,7 +2,8 @@
 // the last is pending, and the overlap check. Invented agent, temp folders, no tmux.
 
 import { afterAll, afterEach, describe, expect, setSystemTime, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { queueRun } from '../src/commands/schedule-channel.ts'

@@ -4,13 +4,14 @@
 // session's record is aged by 5 minutes and a second instead of waiting.
 
 import { describe, expect, test } from 'bun:test'
+import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
 import { authDir, digest, updateAuth } from '../src/lib/access/auth-store.ts'
 import { FRESH_PROOF_MS } from '../src/lib/access/scope-policy.ts'
 import { requireFullDevice, requireOwner } from '../src/commands/route-kit.ts'
 import { createGate } from '../src/lib/access/gate.ts'
 import { createSession, hashPassword, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEVICE, get, post, signIn, withDaemon } from './fixtures/live-daemon.ts'

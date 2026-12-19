@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, readdirSync, writeFileSync, appendFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { rmSync, readdirSync, writeFileSync, appendFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'

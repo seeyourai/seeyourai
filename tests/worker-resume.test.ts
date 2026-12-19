@@ -8,7 +8,8 @@
 // No sleeps: every wait is injected. No real Tailscale, daemon, home or primary.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir, saveAuth, loadAuth } from '../src/lib/access/auth-store.ts'

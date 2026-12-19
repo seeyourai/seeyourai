@@ -6,13 +6,14 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { tmpdir } from 'node:os'
+import { mkdtempSync } from './tmp.ts'
 import { join } from 'node:path'
 
 const ROOT = join(import.meta.dir, '..')
 
 describe('what long-lived processes load', () => {
   test("the CLI's table of commands (launcher, watchdog, tick, every command) loads no package", async () => {
-    const home = join(tmpdir(), `syai-lean-${process.pid}`)
+    const home = mkdtempSync(join(tmpdir(), 'syai-lean-'))
     const probe = `await import(${JSON.stringify(join(ROOT, 'src', 'cli.ts'))}); console.log(JSON.stringify(Object.keys(require.cache).filter(k => k.includes('/node_modules/'))))`
     const p = Bun.spawn(['bun', '-e', probe], {
       env: { PATH: process.env.PATH!, HOME: home, SEEYOURAI_HOME: home, SEEYOURAI_TEST_SANDBOX: '1' },

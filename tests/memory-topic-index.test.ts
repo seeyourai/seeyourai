@@ -1,7 +1,8 @@
 // brain-check: notes listed in a topic index linked from MEMORY.md count as indexed; the length rule is for pointer lines only.
 
 import { afterAll, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { memoryChecks } from '../src/lib/bot/memory-checks.ts'

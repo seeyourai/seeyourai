@@ -1,6 +1,7 @@
 // CLAUDEAI_CONNECTORS=off -> ENABLE_CLAUDEAI_MCP_SERVERS=false in the agent's launch env. Temp home; no agent is started.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configSet } from '../src/commands/bots.ts'

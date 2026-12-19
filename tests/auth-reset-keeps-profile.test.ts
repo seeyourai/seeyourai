@@ -1,8 +1,9 @@
 // A sign-in reset (auth.json and auth.enforced moved away) keeps the computer's profile. Invented data only.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { accessProfile, authDir, enforceMarkerPath, loadAuth, profileMarkerPath, readProfileMarker, saveAuth, signInMode, syncProfileMarker } from '../src/lib/access/auth-store.ts'

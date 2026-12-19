@@ -3,7 +3,8 @@
 // few times; a real no (another machine, a command the primary no longer has, a wrong proof) is final at once.
 // An injected Tailscale, fetch and pause; no network, no port, no daemon.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'

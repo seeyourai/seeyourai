@@ -1,7 +1,8 @@
 // The "Allowed hosts for jobs" section on Computers: the page's add/remove go through the one route, the server's
 // reason for a refused name reaches the page, and only the owner's session can change the list.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'

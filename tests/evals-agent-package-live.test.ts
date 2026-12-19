@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { countNotes, gradeLive, liveCommand, liveGraders, livePrompt, skillCalls, skillUse, toLiveResult, traceHeader, RELEASE_NOTES_SKILL } from '../evals/agent-package/live.ts'

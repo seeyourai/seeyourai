@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appendEntries, baselineRun, compare, formatCompare, ledgerPath, readLedger, recordAndCompare, type LedgerEntry } from '../evals/ledger.ts'

@@ -1,6 +1,7 @@
 // The member allowlist (lib/access/member-policy): pure, so every row is a table entry.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MEMBER_RULES, memberAllows, memberDeniedResponse, type MemberCtx } from '../src/lib/access/member-policy.ts'

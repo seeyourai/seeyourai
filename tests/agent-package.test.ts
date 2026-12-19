@@ -3,7 +3,8 @@
 // Everything is invented (helperbot, demo notes), in temp folders; no real claude runs.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'

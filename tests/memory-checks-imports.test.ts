@@ -2,7 +2,8 @@
 // an agent's own avatar is not told to move.
 
 import { afterAll, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { memoryChecks } from '../src/lib/bot/memory-checks.ts'

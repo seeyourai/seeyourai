@@ -1,7 +1,8 @@
 // Notes on the live browser view: the mapping a pin uses (scaled, zoomed, scrolled), a tap that must not reach the
 // page, hostile page text, input values that are never read, who may resolve, who may add, and the caps.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentBrowserManager } from '../src/lib/browser/agent-browser.ts'
