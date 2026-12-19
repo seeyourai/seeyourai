@@ -28,6 +28,14 @@ export interface BoardTask {
   acceptance?: Criterion[]
   /** Web links on the card (Backlog.md's `references`, the http(s) ones), in the order written. Absent when it has none. */
   links?: BoardLink[]
+  /** A commitment's due date (lib/bot/commitment-model.ts): `2030-03-14` or `2030-03-14 09:00`, local. Absent on other cards. */
+  due?: string
+  /** A commitment's `source:`: where and when the owner said it. */
+  source?: string
+  /** A commitment's `step:`: the step's key as it was first made (lib/bot/commitment-model.ts stepKey), whatever the title is now. */
+  step?: string
+  /** A commitment's `nudges:`, as written (the harness's record of each nudge, and `quiet …`). */
+  nudges?: string[]
   /** What the card cost in LLM use (lib/bot/board-usage.ts), read from the board's ledger, never stored on the card. Absent when there is no data. */
   usage?: { costUsd: number | null; tokens: number; /** Each place that worked on it, with its cost, dearest first. */ places?: { label: string; costUsd: number | null }[]; /** Each session (agent session, clone, job) that worked on it, dearest first. */ sessions?: { id: string; label: string; costUsd: number | null }[] }
 }
@@ -73,6 +81,17 @@ export type BoardAction =
   | { action: 'accept'; id: string }
   /** Send a task back to the ideas (Backlog.md's task demote). */
   | { action: 'sendback'; id: string }
+  /**
+   * A commitment card from the owner's own message (lib/bot/board-commit.ts). Made only by `seeyourai board commit`,
+   * after the owner check (lib/bot/commitment-owner.ts); the dashboard route never takes it.
+   */
+  | { action: 'commit'; title: string; who: 'you' | 'agent'; agent: string; due: string; msg: { thread: string; id: string; ts: string; text: string; /** A tap on a decision card: the owner chose it. */ chose?: boolean } }
+  /** A commitment's due date moved later ("Later"). */
+  | { action: 'snooze'; id: string; until: string }
+  /** A commitment dropped: Done, labelled dropped, with a note. A real outcome, not a delete. */
+  | { action: 'drop'; id: string; why?: string }
+  /** "Stop asking": no more nudges; the card stays open. */
+  | { action: 'quiet'; id: string }
 
 // ---------------------------------------------------------------- who is who
 

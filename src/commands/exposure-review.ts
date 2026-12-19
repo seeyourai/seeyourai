@@ -44,7 +44,7 @@ export async function askMaintainerReview(home: string, reason: ReviewReason, no
   // One ask from the page per 10 minutes: a loop of requests (any program here can reach the route) never floods the Host.
   const last = readState(home).askedAt
   if (reason === 'owner' && last !== undefined && now - last < OWNER_ASK_EVERY_MS) return { maintainer: m.name }
-  await appendMessage(home, m.name, 'main', 'in', reviewRequest(reason))
+  await appendMessage(home, m.name, 'main', 'in', reviewRequest(reason), undefined, undefined, undefined, undefined, undefined, undefined, 'harness')
   const prev = readState(home)
   await writeFileAtomic(statePath(home), JSON.stringify({ ...prev, askedAt: now, ...(signature ? { signature } : {}) }) + '\n')
   return { maintainer: m.name }

@@ -24,6 +24,8 @@ import { boardUsage } from './board-usage.ts'
 import { checkCardPrs, prLinks, type PrCheckOpts, type PrVerdict } from './board-pr-checks.ts'
 import { BOARD_BUSY, BoardBusyError, holdsBoardLock, withBoardLock } from './board-lock.ts'
 import { readFeed, reconcileFeed, type CardSnapshot, type DraftSnapshot, type FeedBy, type FeedEvent, type FeedLimits } from './board-feed.ts'
+import { COMMITMENT_LABEL, DROPPED_LABEL, DUE_HELP, dueIsPast, isCommitment, isDropped, isQuiet, parseDue, sourceLine, stepKey } from './commitment-model.ts'
+import { QUIET_ENTRY, commitmentBody, commitmentLabels, droppedLabels, everyCard, sameCommitment, withCommitmentKeys, withDue, withNudge } from './board-commit.ts'
 
 export const BOARD_DIR = 'backlog'
 export const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done']
@@ -277,6 +279,11 @@ export function parseTask(raw: string): BoardTask | null {
     comments: getComments(d.body),
     ...(getCriteria(d.body).length ? { acceptance: getCriteria(d.body) } : {}),
     ...(links.length ? { links } : {}),
+    // A commitment's own keys (lib/bot/commitment-model.ts); absent on every other card.
+    ...(readScalar(get(d, 'due')) ? { due: readScalar(get(d, 'due')) } : {}),
+    ...(readScalar(get(d, 'source')) ? { source: readScalar(get(d, 'source')) } : {}),
+    ...(readScalar(get(d, 'step')) ? { step: readScalar(get(d, 'step')) } : {}),
+    ...(get(d, 'nudges') ? { nudges: readList(get(d, 'nudges')) } : {}),
   }
 }
 
@@ -617,6 +624,10 @@ export interface BoardChange {
   /** For a note written by the person: the whole note, worded as a message to the bot. */
   message?: string
   board: Board
+  /** The card an add or a commit made, or (for a commit) the one the same message and step made before. */
+  id?: string
+  /** A commit that found the card it would make already there: nothing was written. */
+  existing?: boolean
 }
 
 export interface ChangeOpts {
@@ -628,6 +639,12 @@ export interface ChangeOpts {
   feed?: FeedLimits
   /** How a card's pull request is checked before Done (gh, the clock, the 60 s cache); a test passes its own. */
   prChecks?: PrCheckOpts
+  /**
+   * Set when this caller may not change commitments: the refusal to give. Checked inside the board's turn, on the card
+   * the change really found, so the check and the write cannot disagree: Later, Drop, stop asking and commit are
+   * refused outright, and any other change except a note is refused when its card is a commitment.
+   */
+  commitmentGuard?: string
   /** How long to wait for another process's change to the board (default board-lock.ts BOARD_LOCK_WAIT_MS); a test passes a short one. */
   lockWaitMs?: number
   /** Inside changeBoard: the pull request checks made before the lock was taken, by their links. */
@@ -759,8 +776,17 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
   const lifted = (t: BoardTask): { labels: string[] } | undefined => by === 'person' && t.labels.some(x => x.trim().toLowerCase() === STOPPED_LABEL)
     ? { labels: t.labels.filter(x => x.trim().toLowerCase() !== STOPPED_LABEL) } : undefined
   // Whatever changed since the last compare is logged first, as not ours, so the lines after the change are only the change.
-  if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed, seed: act.action === 'add' || act.action === 'idea' }, loaded, drafts))
+  if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, feed: o.feed, seed: act.action === 'add' || act.action === 'idea' || act.action === 'commit' }, loaded, drafts))
   const dir = tasksDir(botDir)
+  // A card id is a string: anything else (a list, a number) could read as one card here and another in a check made before.
+  if ('id' in act && act.id !== undefined && typeof act.id !== 'string') throw new BoardError('id must be a card id (a string)', 400)
+  const guard = o.commitmentGuard
+  if (guard && (act.action === 'commit' || act.action === 'snooze' || act.action === 'drop' || act.action === 'quiet')) throw new BoardError(guard, 403)
+  /** A caller that may not change commitments: refused on the card the change found, unless the change is a note. */
+  const guarded = <L extends { task: BoardTask }>(l: L): L => {
+    if (guard && act.action !== 'note' && isCommitment(l.task)) throw new BoardError(guard, 403)
+    return l
+  }
   // A DRAFT-n id is an idea and is only ever looked for among the ideas; any other id only among the tasks.
   // A verb that cannot act on an idea (move, done) refuses it by name rather than reading its number as a task's.
   const find = (id: unknown, o: { ideas?: boolean } = {}) => {
@@ -768,12 +794,12 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       const i = findCard(drafts.map(x => ({ id: x.task.id, x })), String(id))?.x
       if (!i) throw new BoardError(`no idea ${String(id).slice(0, 40)}`, 404)
       if (!o.ideas) throw new BoardError(`${i.task.id} is an idea, not in the queue yet: accept it first (seeyourai board accept ${i.task.id})`, 404)
-      return i
+      return guarded(i)
     }
     // An id under an earlier prefix of this board (task-12 after a rename to SYA) is the same card.
     const l = findCard(loaded.map(x => ({ id: x.task.id, x })), String(id), cfg.prefix, cfg.aliases)?.x
     if (!l) throw new BoardError(`no task ${String(id).slice(0, 40)}`, 404)
-    return l
+    return guarded(l)
   }
   /** Where a card's file lives: an idea in drafts/, a task in tasks/. */
   const homeOf = (l: (typeof loaded)[number]) => (drafts.includes(l) ? draftsDir(botDir) : dir)
@@ -786,30 +812,53 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
   const label = (t: BoardTask) => `"${t.title}" (${t.id})`
   let summary = ''
   let message: string | undefined
+  let madeId: string | undefined
+  let existing = false
+  /** The `commitment` label is put on a card only by a commit, after the owner check: never by an add or an edit. */
+  const noCommitmentLabel = (labels: unknown, had: readonly string[] = []) => {
+    if (clean(labels, 20, 40).some(l => l.toLowerCase() === COMMITMENT_LABEL) && !had.some(l => l.toLowerCase() === COMMITMENT_LABEL)) {
+      throw new BoardError(`the ${COMMITMENT_LABEL} label is only for commitments the owner made: seeyourai board commit "<what>" --who you|agent --due <date> --from <message id>`, 403)
+    }
+  }
+  /** A commitment card that is still open, for snooze, drop and quiet. */
+  const openCommitment = (id: unknown) => {
+    const l = find(id)
+    if (!isCommitment(l.task)) throw new BoardError(`${l.task.id} is not a commitment`, 409)
+    if (isDone(l.task.status, board.statuses)) throw new BoardError(`${l.task.id} is already ${l.task.status}`, 409)
+    return l
+  }
+  /** A new card, written in one write: `finish` adds what a commitment carries to the file before it is written. */
+  const addCard = async (a: { title: unknown; status?: string; assignee?: unknown; labels?: unknown; links?: unknown; priority?: unknown; description: string }, finish?: (raw: string) => string) => {
+    const title = cap(String(a.title ?? '').replace(/\s+/g, ' ').trim(), 200)
+    if (!title) throw new BoardError('a task needs a title')
+    const status = known(a.status || board.defaultStatus)
+    const next = await nextNumber(botDir, ['tasks', 'completed', 'archive/tasks'], loaded.map(l => l.task.id))
+    const id = `${cfg.prefix.toUpperCase()}-${next}`
+    const last = Math.max(0, ...board.tasks.filter(t => t.status === status).map(t => t.ordinal ?? 0))
+    const assignee = clean(a.assignee, 5, 40)
+    const priority = a.priority === undefined ? '' : String(a.priority).trim().toLowerCase()
+    if (priority && !(PRIORITIES as readonly string[]).includes(priority)) throw new BoardError('priority must be none, low, medium or high')
+    const links = linksOf([], a.links)
+    const plain = newTaskFile({ id, title, status, assignee, labels: clean(a.labels, 20, 40), links, ordinal: last + ORDINAL_STEP, description: cap(a.description.trim(), 20_000), priority: priority === 'none' ? '' : priority }, now)
+    const raw = finish ? finish(plain) : plain
+    if (!(await readConfigFile(botDir)) && spacesActive()) { // an install with spaces: a new board must not reuse a prefix
+      const clash = prefixClash(cfg.prefix, botDir, prefixesIn)
+      if (clash) throw new BoardError(`${clash}. Rename the other board's prefix first (seeyourai board prefix NEW --bot <its bot>)`, 409)
+    }
+    await mkdir(dir, { recursive: true })
+    if (!(await readConfigFile(botDir))) await writeFileAtomic(join(boardDir(botDir), 'config.yml'), DEFAULT_CONFIG(cfg))
+    await write(fileName(id, title), raw)
+    return { id, title, status, assignee }
+  }
   // A reason given with an add, a move or a done: written on the card in the same write, carried by that change's feed line.
   const why = act.action === 'add' || act.action === 'move' || act.action === 'done' ? whyOf(act.why) : ''
 
   switch (act.action) {
     case 'add': {
-      const title = cap(String(act.title ?? '').replace(/\s+/g, ' ').trim(), 200)
-      if (!title) throw new BoardError('a task needs a title')
-      const status = known(act.status || board.defaultStatus)
-      const next = await nextNumber(botDir, ['tasks', 'completed', 'archive/tasks'], loaded.map(l => l.task.id))
-      const id = `${cfg.prefix.toUpperCase()}-${next}`
-      const last = Math.max(0, ...board.tasks.filter(t => t.status === status).map(t => t.ordinal ?? 0))
-      const assignee = clean(act.assignee, 5, 40)
-      const priority = act.priority === undefined ? '' : String(act.priority).trim().toLowerCase()
-      if (priority && !(PRIORITIES as readonly string[]).includes(priority)) throw new BoardError('priority must be none, low, medium or high')
-      const links = linksOf([], act.links)
-      const raw = newTaskFile({ id, title, status, assignee, labels: clean(act.labels, 20, 40), links, ordinal: last + ORDINAL_STEP, description: cap(`${why ? `Why: ${why}\n\n` : ''}${String(act.description ?? '')}`.trim(), 20_000), priority: priority === 'none' ? '' : priority }, now)
-      if (!(await readConfigFile(botDir)) && spacesActive()) { // an install with spaces: a new board must not reuse a prefix
-        const clash = prefixClash(cfg.prefix, botDir, prefixesIn)
-        if (clash) throw new BoardError(`${clash}. Rename the other board's prefix first (seeyourai board prefix NEW --bot <its bot>)`, 409)
-      }
-      await mkdir(dir, { recursive: true })
-      if (!(await readConfigFile(botDir))) await writeFileAtomic(join(boardDir(botDir), 'config.yml'), DEFAULT_CONFIG(cfg))
-      await write(fileName(id, title), raw)
-      summary = `added ${id} "${title}" to ${status}${assignee.length ? `, assigned to ${assignee.join(', ')}` : ''}`
+      if (!inner) noCommitmentLabel(act.labels)
+      const made = await addCard({ title: act.title, status: act.status, assignee: act.assignee, labels: act.labels, links: act.links, priority: act.priority, description: `${why ? `Why: ${why}\n\n` : ''}${String(act.description ?? '')}` })
+      madeId = made.id
+      summary = `added ${made.id} "${made.title}" to ${made.status}${made.assignee.length ? `, assigned to ${made.assignee.join(', ')}` : ''}`
       break
     }
     case 'edit': {
@@ -827,7 +876,12 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
         if (a.join('|') !== l.task.assignee.join('|')) { p.assignee = a; changed.push(`assignee (now ${a.join(', ') || 'nobody'})`) }
       }
       if (act.labels) {
+        noCommitmentLabel(act.labels, l.task.labels)
         const a = clean(act.labels, 20, 40)
+        // A commitment stays one, and a dropped one stays dropped: taking the label off would undo "never made again".
+        for (const keep of isCommitment(l.task) ? [COMMITMENT_LABEL, DROPPED_LABEL] : []) { // on any other card, dropped is a label like any
+          if (l.task.labels.some(x => x.toLowerCase() === keep) && !a.some(x => x.toLowerCase() === keep)) throw new BoardError(`${l.task.id} keeps its ${keep} label: ${keep === COMMITMENT_LABEL ? 'drop it instead (seeyourai board drop)' : 'it was dropped, and stays so'}`, 409)
+        }
         if (a.join('|') !== l.task.labels.join('|')) { p.labels = a; changed.push('labels') }
       }
       if (act.dependencies) {
@@ -856,7 +910,8 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       const to = known(act.action === 'done' ? board.doneStatus : String(act.status))
       // A card with a pull request is Done only when that pull request is merged or its checks are green.
       let gateNote = ''
-      if (to === board.doneStatus && l.task.status !== to) {
+      // Not for a step of another change (a dropped commitment is closed, not done): asking makes the whole change start again, after its first write.
+      if (!inner && to === board.doneStatus && l.task.status !== to) {
         const v = prVerdictOf(l.task.links, o)
         if (v.state === 'refuse') {
           if (!act.force) throw new BoardError(`${v.reason}. Not moved to ${to}; --force (or force in the request) moves it anyway.`, 409)
@@ -877,7 +932,11 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
         : prev === undefined ? Math.floor(nxt / 2)
         : Math.floor((prev + nxt) / 2)
       const flip = to !== l.task.status
-      const unmark = lifted(l.task)
+      // A dropped commitment reopened (it leaves Done) is open again, not dropped: the label goes in the same write.
+      const reopened = flip && isCommitment(l.task) && isDropped(l.task) && isDone(l.task.status, board.statuses) && !isDone(to, board.statuses)
+      // One labels write for both: the owner's move lifts the stop mark, and a reopened commitment is not dropped any more.
+      const lift = lifted(l.task)
+      const unmark = reopened ? { labels: (lift?.labels ?? l.task.labels).filter(x => x.toLowerCase() !== DROPPED_LABEL) } : lift
       if (fits && mine >= 1) {
         await write(l.file, patchTaskFile(l.raw, { ...(flip ? { status: to } : {}), ...unmark, ordinal: mine, ...(noteBody ? { comment: noteOf } : {}) }, now))
       } else {
@@ -947,8 +1006,9 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       // Backlog.md's `draft promote`: a NEW task id (the next free one), the file moves from
       // drafts/ to tasks/ under it, the draft is deleted. Its status stays unless it is Draft (then
       // the default status). Unlike the CLI, which leaves the position empty, it joins the END of the queue.
-      const l = findCard(drafts.map(x => ({ id: x.task.id, x })), String(act.id))?.x
-      if (!l) throw new BoardError(`no idea ${String(act.id).slice(0, 40)}`, 404)
+      const found = findCard(drafts.map(x => ({ id: x.task.id, x })), String(act.id))?.x
+      if (!found) throw new BoardError(`no idea ${String(act.id).slice(0, 40)}`, 404)
+      const l = guarded(found)
       const id = `${cfg.prefix.toUpperCase()}-${await nextNumber(botDir, ['tasks', 'completed', 'archive/tasks'], loaded.map(x => x.task.id))}`
       const status = !l.task.status || l.task.status.trim().toLowerCase() === 'draft' ? board.defaultStatus : l.task.status
       await mkdir(dir, { recursive: true })
@@ -963,6 +1023,8 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       // Backlog.md's `task demote`: a NEW draft id, the file moves from tasks/ to drafts/, status Draft,
       // the task file is deleted, and the links other tasks (and this one) had to the vacated task id go.
       const l = find(act.id)
+      // A commitment is dropped or moved later, never made an idea: an idea has none of its protection.
+      if (isCommitment(l.task)) throw new BoardError(`${l.task.id} is a commitment: drop it (seeyourai board drop ${l.task.id}) or move its date (snooze), rather than send it back to ideas`, 409)
       const id = `DRAFT-${await nextNumber(botDir, ['drafts', 'archive/drafts'], drafts.map(x => x.task.id))}`
       await mkdir(draftsDir(botDir), { recursive: true })
       const moved = renumberFile(l.raw, id, 'Draft')
@@ -975,10 +1037,61 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       summary = `sent ${label(l.task)} back to ideas as ${id}`
       break
     }
+    case 'commit': {
+      // The owner check is done before this (commands/board-cli.ts); here: the date, and "made before".
+      const due = parseDue(act.due)
+      if ('error' in due) throw new BoardError(due.error)
+      if (dueIsPast(due, now)) throw new BoardError(`${due.text} has passed: give a date from today on (${DUE_HELP})`)
+      const said = { thread: String(act.msg.thread), id: String(act.msg.id), ts: new Date(act.msg.ts) }
+      // Compared as the card will store it: one line, cut at 200 (a longer title must not compare as a new step).
+      const title = cap(String(act.title ?? '').replace(/\s+/g, ' ').trim(), 200)
+      if (!title) throw new BoardError('a task needs a title')
+      const before = sameCommitment(await everyCard(botDir), said, title)
+      if (before.kind === 'dropped') throw new BoardError(`${before.card.id} "${before.card.title}" was made from this message and dropped; it is not made again`, 409)
+      if (before.kind === 'full') throw new BoardError('this message has made as many commitments as one message may; ask the owner which matter', 409)
+      if (before.kind === 'existing') { madeId = before.card.id; existing = true; break }
+      const owes = act.who === 'agent' ? 'agent' : 'you'
+      // The whole card in one write: labels, date, source and step are there from the first byte.
+      const made = await addCard({ title, assignee: [owes === 'you' ? HUMAN : `@${String(act.agent).replace(/^@/, '')}`], labels: commitmentLabels(), description: commitmentBody(act.msg, owes) },
+        raw => withCommitmentKeys(raw, due.text, sourceLine(said), stepKey(title)))
+      madeId = made.id
+      summary = `added ${made.id} "${made.title}" to ${made.status}, assigned to ${made.assignee.join(', ')}, a commitment ${owes === 'you' ? 'of the owner\'s' : 'to the owner'}, ${due.text}`
+      break
+    }
+    case 'snooze': {
+      const l = openCommitment(act.id)
+      const due = parseDue(act.until)
+      if ('error' in due) throw new BoardError(due.error)
+      if (dueIsPast(due, now)) throw new BoardError(`${due.text} has passed: give a date from today on (${DUE_HELP})`)
+      if (due.text === l.task.due) break
+      // Any day from today on: the agent picks a date when none was said, and "make it Wednesday" may be sooner.
+      const was = l.task.due ? parseDue(l.task.due) : null
+      const word = was && !('error' in was) && due.at.getTime() < was.at.getTime() ? 'Sooner' : 'Later'
+      const raw = patchTaskFile(withDue(l.raw, due.text), { comment: { author: who, created: stamp(now), body: `${word}: due ${due.text}${l.task.due ? ` (was ${l.task.due})` : ''}` } }, now)
+      await write(l.file, raw)
+      summary = `moved ${label(l.task)} to ${due.text}`
+      break
+    }
+    case 'quiet': {
+      const l = openCommitment(act.id)
+      if (isQuiet(l.task)) break
+      const raw = patchTaskFile(withNudge(l.raw, `${QUIET_ENTRY} ${stamp(now)}`, l.task.nudges ?? []), { comment: { author: who, created: stamp(now), body: 'Stop asking: no more reminders. The card stays open.' } }, now)
+      await write(l.file, raw)
+      summary = `stopped reminders on ${label(l.task)}; it stays open`
+      break
+    }
+    case 'drop': {
+      const l = openCommitment(act.id)
+      const reason = whyOf(act.why)
+      await write(l.file, patchTaskFile(l.raw, { labels: droppedLabels(l.task.labels), comment: { author: who, created: stamp(now), body: `Dropped${reason ? `: ${reason}` : ''}. Not done, and not asked about again.` } }, now))
+      await apply(botDir, { action: 'move', id: l.task.id, status: board.doneStatus, force: true }, now, who, o, true)
+      summary = `dropped ${label(l.task)}`
+      break
+    }
     default:
       throw new BoardError('unknown action')
   }
   const after = await loadBoard(botDir)
   if (!inner) await feedSafely('reconcile', () => reconcileNow(botDir, bot, { now, by, feed: o.feed, why: why || undefined }))
-  return { summary, ...(message ? { message } : {}), board: after }
+  return { summary, ...(message ? { message } : {}), board: after, ...(madeId ? { id: madeId } : {}), ...(existing ? { existing } : {}) }
 }

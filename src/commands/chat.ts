@@ -25,6 +25,7 @@ import { readTail } from '../lib/claude/transcript.ts'
 import { spokenText } from '../lib/talk/talk-journal.ts'
 import { parseSurface, type Surface } from '../lib/channels/surface.ts'
 import { parseSender, type Sender } from '../lib/channels/sender.ts'
+import { readAuto, type AutoKind } from '../lib/channels/auto-text.ts'
 import { readSource, type MessageSource } from '../lib/channels/message-source.ts'
 import { PAGE_DEFAULT, PAGE_MAX } from '../lib/channels/chat-page.ts'
 import { validReplyTo } from '../lib/channels/chat-reply.ts'
@@ -62,6 +63,8 @@ export interface ChatMessage {
   agents?: string[]
   /** Where an outside app SAYS it was written (lib/channels/message-source.ts): claimed by the poster, never checked, never an access fact. */
   source?: MessageSource
+  /** Set by the server on an "in" line whose text a program made, not the person (lib/channels/auto-text.ts): a canvas tap, a page note, a /learn, a fixed button message. Absent = typed or spoken. */
+  auto?: AutoKind
   /** Ids of the messages this "out" line answers because the bot never called `reply` (reply-fallback.ts). */
   fallback_for?: string[]
   /** Folded from the thread's reaction lines; absent when there are none. */
@@ -697,6 +700,8 @@ export async function appendMessage(
   sender?: Sender,
   source?: MessageSource,
   reader: ThreadReader = threadReader,
+  /** The text was made by a program, not typed or spoken by the person (lib/channels/auto-text.ts). Only the server sets it. */
+  auto?: AutoKind,
 ): Promise<ChatMessage> {
   // Only a message that is in this thread; anything else is dropped without a word.
   let reply: string | undefined
@@ -704,7 +709,7 @@ export async function appendMessage(
     if (await reader.has(threadPath(home, bot, threadId), replyTo)) reply = replyTo
     else reply = validReplyTo(replyTo, await readThread(home, bot, threadId, 0)) // the overlay may be behind: the whole read decides
   }
-  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}), ...parseSender(sender), ...(readSource(source) ? { source: readSource(source) } : {}), ...(reply ? { replyTo: reply } : {}) }
+  const rec: ChatMessage = { direction, text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), ...(fromHost ? { from_host: fromHost } : {}), ...(parseSurface(surface) ? { surface: parseSurface(surface) } : {}), ...parseSender(sender), ...(readSource(source) ? { source: readSource(source) } : {}), ...(reply ? { replyTo: reply } : {}), ...(direction === 'in' && readAuto(auto) ? { auto: readAuto(auto) } : {}) }
   return appendThreadLine(home, bot, threadId, rec)
 }
 
@@ -752,7 +757,7 @@ export function editMessage(
   home: string,
   bot: string,
   threadId: string,
-  e: { id: string; text: string; fromHost?: string; now?: () => Date; /** A member: only a message from this person. */ personId?: string },
+  e: { id: string; text: string; fromHost?: string; now?: () => Date; /** A member: only a message from this person. */ personId?: string; /** Who is editing, from the request (lib/channels/sender-request.ts): kept on the edit line, as on a message. */ sender?: Sender },
   reader: ThreadReader = threadReader,
 ): Promise<{ id: string; text: string; edited: string; noChange?: boolean }> {
   const thread = sanitizeId(threadId)
@@ -766,7 +771,7 @@ export function editMessage(
     if (e.personId !== undefined && target.person_id !== e.personId) throw new ReactionError('only your own messages can be edited', 403)
     if (target.text === text) return { id: target.id, text: target.text, edited: target.edited ?? '', noChange: true }
     const ts = (e.now ?? (() => new Date()))().toISOString()
-    await appendThreadLine(home, bot, thread, { ...editLine(target.id, text, target.text, ts), ...(e.fromHost ? { from_host: e.fromHost } : {}) })
+    await appendThreadLine(home, bot, thread, { ...editLine(target.id, text, target.text, ts), ...(e.fromHost ? { from_host: e.fromHost } : {}), ...parseSender(e.sender) })
     return { id: target.id, text, edited: ts }
   })
 }

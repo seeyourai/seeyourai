@@ -51,6 +51,7 @@ export const STAGES = {
   bots: { module: 'home', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: 'three agents (one deaf to Telegram, one that crashed), mail between them, two other computers' },
   'no-bots': { module: 'home', arg: 'empty', host: 'demo-host', port: 4398, about: 'no agent yet, every machine check passing' },
   board: { module: 'home', arg: 'board', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's Board: a to-do list, two things on it for you" },
+  commitments: { module: 'home', arg: 'commitments', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's Board with three commitments: one due Friday, one three days overdue, one helperbot owes" },
   'remote-tabs': { module: 'home', arg: 'remote-tabs', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "codebot on demo-mac, its Board and Schedules read through this computer" },
   'long-queue': { module: 'home', arg: 'long-queue', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "researchbot with one thing in hand and a long queue (18 cards)" },
   'canvas-a2ui': { module: 'home', arg: 'canvas-a2ui', host: 'demo-host', port: 4396, env: () => ({ SEEYOURAI_DASHBOARD_HOSTS: 'demo-host' }), about: "helperbot's canvas holds an A2UI surface: two numbers and three things to tap" },

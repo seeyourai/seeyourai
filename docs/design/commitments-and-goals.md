@@ -1,6 +1,15 @@
 # Commitments and goals
 
-Status: design, nothing built yet. All names are examples (`helperbot`, `owner@example.com`).
+Status: part 1 built: the card keys, `board commit | snooze | drop | quiet`, the owner check, and the card's Done,
+Later and Drop on the dashboard ([USING](../USING.md#the-board-tab)). The owner check now goes by message: the harness has
+no record of which message started a turn, so the agent names the message (`--from <id>`) and the harness accepts it
+only if this agent's saved web chat holds it as the owner's own, from the last 7 days (lib/bot/commitment-owner.ts):
+typed or spoken (the server marks a line a program made, `auto`), written in a session at the Owner level (`level`),
+and naming the owner's person record once there is one. Its latest edit is quoted, and every edit passes the same
+check. Changes to a commitment are the owner's signed-in session on the dashboard, and only the agent itself on the
+command line; the writer decides on the card it found, inside the board's turn. Telegram messages are refused until one is saved with a sender the harness recorded. Not
+built yet (part 2): the due check and nudges, the dream backstop and its store, the morning line, and Home's own
+commitments line. All names are examples (`helperbot`, `owner@example.com`).
 
 ## The problem
 

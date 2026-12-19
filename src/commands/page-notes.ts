@@ -49,7 +49,7 @@ export function recordNote(
     const thread = sanitizeId(input.thread)
     await mkdir(chatDir(home, bot), { recursive: true })
     await writeFileAtomic(join(chatDir(home, bot), NOTE_FILE), JSON.stringify(added.log))
-    await appendMessage(home, bot, thread, 'in', formatNote(added.note, input.probe, { keepQuery: input.keepQuery }), undefined, undefined, undefined, sender)
+    await appendMessage(home, bot, thread, 'in', formatNote(added.note, input.probe, { keepQuery: input.keepQuery }), undefined, undefined, undefined, sender, undefined, undefined, 'page note')
     return { ok: true, note: added.note, thread } as const
   })
 }

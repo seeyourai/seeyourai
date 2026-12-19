@@ -22,6 +22,8 @@
 //   usage [<id>] [--by agent|label|kind|model|where|session] [--since 7d] [--outliers] [--json]         what a card cost in LLM use: tokens and dollars, summed over its jobs
 //   prefix [NEW] [--dry-run]             show the board's id prefix, or rename it (task-12 becomes sya-12; the old ids keep working)
 //   edit <id> [--title T] [--description D] [--priority P] [--assignee A] [--labels L] [--kind K] [--dependencies D]
+//   commit "<what>" --who you|agent --due <date> --from <message id>   a commitment from the owner's own message (board-commit-cli.ts)
+//   snooze <id> --until <date> | drop <id> [--why W] | quiet <id>      a commitment's later date, drop, or stop asking
 //
 // Which bot: `--bot <name>`, else the BOT_NAME / BOT_DIR a bot's session has, else the bot whose
 // folder the current directory is in. This file takes the clock, the environment and the
@@ -44,6 +46,8 @@ import { rebuildText, reportText, usageJson, usageText } from './board-usage-tex
 import { runUsage, type UsageAsk } from './board-usage-run.ts'
 import type { UsageReport } from '../lib/bot/board-usage-report.ts'
 import { accessRefusal, mayUse } from '../lib/bot/board-access.ts'
+import { COMMITMENT_FLAGS, COMMITMENT_VERBS, CommitRefusal, commitAgentRefusal, commitmentSessionRefusal, runCommitmentVerb, type CommitmentVerb } from './board-commit-cli.ts'
+import type { PeopleHere } from '../lib/bot/commitment-owner.ts'
 
 export interface BoardCliDeps {
   /** The harness home: where bots are declared. */
@@ -61,13 +65,15 @@ export interface BoardCliDeps {
   steward?: (agent: string) => boolean
   /** Test seam for the agent's transcripts (`board usage` brings its turn slices up to date first). */
   turns?: UsageAsk['turns']
+  /** Test seam: who has a person record on this computer (the default reads its sign-in file). */
+  people?: () => Promise<PeopleHere>
 }
 
 export interface BoardCliResult { text: string; code: number }
 
 export class CliError extends Error {}
 
-const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept', 'link', 'prefix', 'summary', 'usage']
+const VERBS = ['list', 'show', 'add', 'start', 'note', 'done', 'move', 'edit', 'queue', 'idea', 'accept', 'link', 'prefix', 'summary', 'usage', ...COMMITMENT_VERBS]
 
 // ---------------------------------------------------------------- arguments
 
@@ -201,7 +207,7 @@ export async function runBoard(args: string[], d: BoardCliDeps): Promise<BoardCl
   try {
     return { text: await dispatch(args, d), code: 0 }
   } catch (e) {
-    if (e instanceof CliError || e instanceof BoardError) return { text: `seeyourai board: ${e.message}`, code: 1 }
+    if (e instanceof CliError || e instanceof BoardError || e instanceof CommitRefusal) return { text: `seeyourai board: ${e.message}`, code: 1 }
     throw e
   }
 }
@@ -237,7 +243,7 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
     return up.flags.has('json') ? JSON.stringify(r, null, 2) : reportText(r as UsageReport, up.flags.has('outliers'))
   }
   const edits = verb === 'edit'
-  const p = parseFlags(rest, ['bot', ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels', 'kind'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
+  const p = parseFlags(rest, ['bot', ...(COMMITMENT_FLAGS[verb as CommitmentVerb] ?? []), ...(verb === 'start' ? ['as'] : []), ...(['add', 'start', 'done', 'move'].includes(verb) ? ['why', 'reason'] : []), ...(verb === 'add' || edits ? ['description', 'priority', 'assignee', 'labels', 'kind'] : []), ...(verb === 'add' ? ['status'] : []), ...(verb === 'add' || verb === 'done' ? ['link'] : []), ...(verb === 'link' ? ['label'] : []),
     ...(edits ? ['title', 'dependencies'] : []), ...(verb === 'idea' ? ['description'] : []), ...(verb === 'queue' ? ['after', 'position'] : [])], verb === 'list' ? ['all', 'mine'] : verb === 'usage' ? ['json'] : verb === 'done' || verb === 'move' ? ['force'] : verb === 'prefix' ? ['dry-run'] : verb === 'link' ? ['remove'] : verb === 'queue' ? ['top'] : [])
   const bot = await boardBot(one(p, 'bot'), d)
   // A call from inside an agent's session (BOT_NAME) is that agent: it may only use a board it is listed on, or one with no list.
@@ -245,12 +251,20 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
   const caller = d.env.BOT_NAME?.trim() || null
   if (caller) { const no = accessRefusal(boardDir(bot.dir), caller); if (no) throw new CliError(no) }
   const board = await loadBoard(bot.dir, bot.name)
-  const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed, ...(d.prChecks ? { prChecks: d.prChecks } : {}) }))
+  // Who may change a commitment from here (a job, a clone, another agent, a locked-down one, BOT_COMMITMENTS=off may not):
+  // the writer refuses, on the card it found, any change but a note to a commitment from such a caller.
+  const guard = commitmentSessionRefusal(d.env) ?? await commitAgentRefusal(d.home, bot.name, d.env)
+  const act = async (a: BoardAction) => (await changeBoard(bot.dir, a, d.now(), `@${bot.name}`, { bot: bot.name, by: 'bot', feed: d.feed, ...(d.prChecks ? { prChecks: d.prChecks } : {}), ...(guard ? { commitmentGuard: guard } : {}) }))
   const said = (one(p, 'why') ?? one(p, 'reason'))?.trim()
   const why = said ? { why: said } : {}
   const extra = (n: number) => { if (p.pos.length > n) throw new CliError(`too many arguments for '${verb}'`) }
 
   switch (verb) {
+    case 'commit': case 'snooze': case 'drop': case 'quiet': {
+      // A card id is found as every verb finds it (the full id, an earlier prefix, a bare number only when unique).
+      const pos = verb === 'commit' || !p.pos[0] ? p.pos : [cardIn(board, p.pos[0]).id, ...p.pos.slice(1)]
+      return runCommitmentVerb(verb, { home: d.home, env: d.env, now: d.now, bot, board, pos, one: n => one(p, n), act, ...(d.people ? { people: d.people } : {}) })
+    }
     case 'list': {
       extra(0)
       if (!p.flags.has('mine')) return listText(board, p.flags.has('all'))

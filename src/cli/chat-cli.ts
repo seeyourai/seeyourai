@@ -61,7 +61,7 @@ export async function chatSend(d: ChatCliDeps, bot: string, thread: string, text
   }
   // The agent skips a clone's thread: only this delivery reaches the clone. Deliver first, so a message the clone never got is not shown as sent.
   if (clone && !(await d.instances!.say(id, CLI_SENDER, text))) throw new Error(`clone ${id} could not be reached from here, so it did not get this (a clone on a worker: use the dashboard)`)
-  const sent = await appendMessage(d.seeyouraiHome, bot, id, 'in', text, undefined, undefined, undefined, clone ? { device: CLI_SENDER } : undefined)
+  const sent = await appendMessage(d.seeyouraiHome, bot, id, 'in', text, undefined, undefined, undefined, clone ? { device: CLI_SENDER } : undefined, undefined, undefined, 'command line')
   const end = Date.now() + waitMs
   for (;;) {
     const left = end - Date.now()

@@ -35,6 +35,12 @@ export interface Sender {
   trust?: PersonTrust
   /** For a member: the names of the agents on their person record, the only ones the agent may message or hand work to on their behalf. From the record on the server, never the page or a relay header. Absent = none given (or not a member). */
   agents?: string[]
+  /**
+   * 'owner' when the session had the Owner level at the moment it wrote, as the gate worked it out (lib/access/gate.ts
+   * may lower a session: a stale sign-in at this computer, a device below Owner). Set by the server only, never carried
+   * across computers. Absent = not an Owner-level session (or a line written before this field existed).
+   */
+  level?: 'owner'
 }
 
 /** The role of a person: the one who runs this computer, or someone the owner lets talk with some agents. A closed set. */
@@ -142,6 +148,7 @@ export function parseSender(v: unknown): Sender | undefined {
   if (via) out.via = via
   if (auth) out.auth = auth
   if (deviceId) out.device_id = deviceId
+  if (o.level === 'owner') out.level = 'owner'
   return Object.keys(out).length ? out : undefined
 }
 

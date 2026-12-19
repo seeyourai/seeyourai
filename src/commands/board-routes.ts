@@ -25,7 +25,7 @@ import { learningFeed } from './activity-learning.ts'
 import { runUsage } from './board-usage-run.ts'
 import { messageBot } from './mail.ts'
 import type { RemoteServices } from './remote-services.ts'
-import { errorText, homeOf, knownBots, no, nostore, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
+import { errorText, homeOf, knownBots, no, nostore, ownerSessionRefusal, remoteBotIn, requireFull, signInPart, type RouteCtx } from './route-kit.ts'
 
 export interface BoardOpts {
   botsDir?: string
@@ -44,7 +44,9 @@ const FEED_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/board\/feed$/
 /** The same two for a bot on another computer: `<bot>@<host>` (the `@` arrives as %40). Read-only. */
 const REMOTE_BOARD_RE = /^\/api\/bot\/([^/]+)\/board$/
 const REMOTE_FEED_RE = /^\/api\/bot\/([^/]+)\/board\/feed$/
-const ACTIONS = new Set(['add', 'edit', 'move', 'done', 'note', 'idea', 'accept', 'sendback', 'check', 'link'])
+const ACTIONS = new Set(['add', 'edit', 'move', 'done', 'note', 'idea', 'accept', 'sendback', 'check', 'link', 'snooze', 'drop', 'quiet'])
+/** A commitment's own changes (Later, Drop, stop asking): the owner's signed-in session only. `commit` is never taken here: only `board commit` makes one, after the owner check. */
+const COMMITMENT_ACTIONS = new Set(['snooze', 'drop', 'quiet'])
 
 /** Who a board change through the dashboard API is credited to. */
 export interface BoardAuthor {
@@ -74,6 +76,22 @@ export function boardAuthor(ctx: Pick<RouteCtx, 'via' | 'profile' | 'signIn' | '
   if (ctx.via === 'session' || ctx.via === undefined || ctx.via === 'perimeter') return owner
   if (ctx.via === 'loopback') return ctx.profile === 'locked' && ctx.signIn !== false ? other(PROGRAM_AUTHOR) : owner
   return other(OTHER_AUTHOR)
+}
+
+/**
+ * Why this request may not change a commitment, or null for the owner's own signed-in session (route-kit
+ * ownerSessionRefusal: Owner level, sign-in required). Not boardAuthor's `owner`, which also counts a program at
+ * this computer and the network when sign-in is off: a commitment needs the owner signed in, so with sign-in off
+ * nobody changes one here.
+ */
+export function commitmentRefusal(ctx: RouteCtx): string | null {
+  const why = ownerSessionRefusal(ctx)
+  if (!why) return null
+  if (why === 'sign-in-off') return 'only the owner, signed in, changes a commitment, and sign-in is off on this computer: turn on Require sign-in under Sign-in & devices, then sign in with your PIN, password or a passkey'
+  const how = ctx.signInHave?.text ?? 'Use the PIN, password or a passkey.'
+  return why === 'needs-owner'
+    ? `only the owner, signed in at Owner, changes a commitment: this device is signed in at a lower level. Sign in again on this dashboard. ${how}`.trim()
+    : `only the owner, signed in, changes a commitment: sign in on this dashboard. ${how}`.trim()
 }
 
 export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: BoardOpts): Promise<Response | null> {
@@ -169,9 +187,20 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     if (req.method === 'GET') return Response.json({ bot: ref.name, ...(await loadBoard(ref.dir, ref.name)) }, nostore)
 
     const body = (await req.json().catch(() => null)) as (Record<string, unknown> & { action?: string }) | null
-    if (!body || typeof body.action !== 'string' || !ACTIONS.has(body.action)) return no('action must be add, edit, move, done, note, check, link, idea, accept or sendback', 400)
+    if (!body || typeof body.action !== 'string' || !ACTIONS.has(body.action)) return no('action must be add, edit, move, done, note, check, link, idea, accept, sendback, snooze, drop or quiet', 400)
+    // A card id is a string, for every action: a list or a number could name one card to a check and another to the writer.
+    if (body.id !== undefined && typeof body.id !== 'string') return no('id must be a card id (a string)', 400)
     const author = boardAuthor(ctx)
-    const done = await changeBoard(ref.dir, body as unknown as BoardAction, (o.now ?? (() => new Date()))(), author.who, { bot: ref.name, by: author.by })
+    // A commitment is the owner's: only the owner's own signed-in session changes it (a note from anyone is still only a note).
+    // The writer decides, inside the board's turn, on the card it really found (lib/bot/board.ts commitmentGuard).
+    const guard = commitmentRefusal(ctx)
+    // Refused with the reason the other owner-only routes give, so the page opens its sign-in sheet.
+    const refused = () => { const why = ownerSessionRefusal(ctx); return no(guard!, 403, { reason: why === 'needs-owner' ? 'owner-only' : why, ...signInPart(ctx) }) }
+    if (guard && COMMITMENT_ACTIONS.has(body.action)) return refused()
+    const changed = await changeBoard(ref.dir, body as unknown as BoardAction, (o.now ?? (() => new Date()))(), author.who, { bot: ref.name, by: author.by, ...(guard ? { commitmentGuard: guard } : {}) })
+      .catch((e: unknown) => { if (guard && e instanceof BoardError && e.message === guard) return null; throw e })
+    if (!changed) return refused()
+    const done = changed
     let mailed = false
     if (done.summary) {
       // Only the owner's note is worded as the owner's word to act on; anyone else's is reported, and said not to be the owner's.

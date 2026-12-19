@@ -95,7 +95,7 @@ const setup: Command = {
     await runMaintainerEnsure(daemon)
     const text = (await askHere(`Say something to ${name}: (Enter: Hello! Who are you?) `)).trim() || 'Hello! Who are you?'
     await createThread(SEEYOURAI_HOME, name, SAY_IN)
-    const sent = await appendMessage(SEEYOURAI_HOME, name, SAY_IN, 'in', text)
+    const sent = await appendMessage(SEEYOURAI_HOME, name, SAY_IN, 'in', text, undefined, undefined, undefined, undefined, undefined, undefined, 'command line')
     say([`Waiting for its answer.${flags.includes('ollama') ? ' The first one can take minutes on a model that runs here.' : ''}`])
     for (let i = 0; i < 5; i++) {
       const answer = replyAfter(await waitForReply(SEEYOURAI_HOME, name, SAY_IN, { after: sent.id, waitMs: MAX_WAIT_MS }), sent.id)

@@ -247,7 +247,7 @@ export function realSwitchWatchDeps(o: {
     notify: async (bot, text) => {
       await appendThreadLine(o.home, bot, 'voice', { direction: 'out', text, ts: new Date().toISOString(), id: randomBytes(4).toString('hex'), priority: 'urgent' })
     },
-    sendCanary: async bot => (await appendMessage(o.home, bot, SWITCH_CHECK_THREAD, 'in', CANARY_TEXT)).id!,
+    sendCanary: async bot => (await appendMessage(o.home, bot, SWITCH_CHECK_THREAD, 'in', CANARY_TEXT, undefined, undefined, undefined, undefined, undefined, undefined, 'harness')).id!,
     // The agent's own answer only: not a notice the web server wrote into the thread (undelivered, unmatched, unsure). A fallback line is the agent's real answer when it forgot the reply tool.
     canaryAnswered: async (bot, id) => !!replyAfter(ownLines((await readThreadSince(o.home, bot, SWITCH_CHECK_THREAD, id)) ?? []), id),
     insideBotDir: (bot, stateDir) => { try { const raw = parseEnvFile(readFileSync(botEnvPath(botsDir, bot), 'utf8')); return stateInsideBotDir(stateDir, declaredBotDir(o.home, bot, raw)) } catch { return false } },

@@ -416,7 +416,7 @@ export function createAppApi(opts: AppApiOpts): AppApiHandler {
     // it asleep forever. Only `waking` is a 503: a retry lands on a live session.
     const asleep = st.state === 'asleep' || st.state === 'sleeping'
     // Not a 429 when busy: Claude Code queues it behind the current turn. `busy` is reported.
-    const send = appendMessage(home, ref.name, APP_THREAD, 'in', text).then(rec => rec.id)
+    const send = appendMessage(home, ref.name, APP_THREAD, 'in', text, undefined, undefined, undefined, undefined, undefined, undefined, 'app').then(rec => rec.id)
     if (key) idem.set(key, textHash, send)
     try {
       const id = await send

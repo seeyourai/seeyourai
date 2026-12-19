@@ -31,6 +31,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { ErrorBox, ReadError, RemoteNote } from './basics.tsx'
 import { LabelChip, NeedsYouChip, PriorityChip, UsageChip, WhoChip } from './board-chips.tsx'
+import { DueChip } from './commitment-parts.tsx'
 import { Section } from './Section.tsx'
 import { TimelineView } from './Timeline.tsx'
 import { WorkQueueBox } from './WorkQueueBox.tsx'
@@ -355,6 +356,7 @@ export function BoardCard({ task, bot, now, follow, position, dragging = false, 
       {owner}
       <div className="text-sm leading-snug font-medium [overflow-wrap:anywhere]">{position !== undefined && <span className="inline-block min-w-5 mr-[7px] px-[5px] border border-line rounded-full bg-surface text-dim font-semibold tabular-nums text-xs leading-[18px] text-center align-[1px]" title={`${position === 1 ? 'Next up' : `Number ${position} in the queue`}`} data-testid="card-position">{position}</span>}{task.title}</div>
       <div className="mt-[7px] flex flex-wrap items-center gap-[5px] empty:hidden">
+        <DueChip task={task} now={now} />
         <PriorityChip priority={task.priority} />
         <UsageChip usage={task.usage} />
         {isWaitingOnYou(task) && <NeedsYouChip />}

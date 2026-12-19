@@ -30,6 +30,7 @@ import {
 } from './chat.ts'
 import { HTML_ATTACHMENT_QUERY, isHtmlAttachmentFrame } from '../lib/channels/html-attachment.ts'
 import { parseSurface } from '../lib/channels/surface.ts'
+import { firstAuto, knownAutoText, pageAuto } from '../lib/channels/auto-text.ts'
 import { parseSource, SourceError, sourceThreadId, type MessageSource } from '../lib/channels/message-source.ts'
 import { senderOf } from '../lib/channels/sender-request.ts'
 import { authDir, loadAuth } from '../lib/access/auth-store.ts'
@@ -117,7 +118,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
       // `perSource`: the "main" alias, where a message that names its source goes to that conversation's own thread.
       const sendInto = async (thread: string, perSource = false): Promise<Response> => {
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
-        const body = (await req.json().catch(() => ({}))) as { text?: string; surface?: unknown; replyTo?: unknown; source?: unknown }
+        const body = (await req.json().catch(() => ({}))) as { text?: string; surface?: unknown; replyTo?: unknown; source?: unknown; auto?: unknown }
         const text = String(body.text ?? '')
         if (!text) return Response.json({ error: 'text required' }, { status: 400 })
         let source: MessageSource | undefined
@@ -149,7 +150,10 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
               : `[The owner typed /learn but the daemon could not make the proposal and told the owner why. Do not edit your instruction files directly and do not act on it.]\n\n${text}`
           }
         }
-        const rec = await appendMessage(home, botName, thread, 'in', delivered, fromHost, parseSurface(body.surface), body.replyTo, await senderFor(), source)
+        // Text a program made, not the person (lib/channels/auto-text.ts): a /learn (the daemon's words lead it), or a page's
+        // fixed button message. The page's own mark can only add one; it never takes the server's away.
+        const auto = firstAuto(LEARN_RE.test(text) ? 'learn' : undefined, knownAutoText(text), pageAuto(body.auto))
+        const rec = await appendMessage(home, botName, thread, 'in', delivered, fromHost, parseSurface(body.surface), body.replyTo, await senderFor(), source, undefined, auto)
         // A message in an instance's own thread goes to its pane; if it is not running the page is told.
         if (instance && o.instances) {
           const who = (await senderFor()).device ?? 'a signed-in device'
@@ -202,7 +206,8 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
           saved.push(await saveAttachment(home, botName, thread, bytes.at(-1)!, { filename: f.name, contentType: f.type }))
         }
         const message = attachmentMessage(caption, saved)
-        const rec = await appendMessage(home, botName, thread, 'in', message, fromHost, parseSurface(form.get('surface')), form.get('replyTo'), await senderFor())
+        // The file names and paths are the server's words, not the person's: the whole line is marked.
+        const rec = await appendMessage(home, botName, thread, 'in', message, fromHost, parseSurface(form.get('surface')), form.get('replyTo'), await senderFor(), undefined, undefined, 'attachment')
         // A local clone is told the saved paths in its message; one on a worker gets the caption and the bytes, and the worker saves them in its job's folder.
         if (instance && o.instances) {
           const who = (await senderFor()).device ?? 'a signed-in device'
@@ -262,7 +267,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
         const body = (await req.json().catch(() => ({}))) as { id?: unknown; text?: unknown }
         try {
-          const r = await editMessage(home, botName, thread, { id: String(body.id ?? ''), text: String(body.text ?? ''), fromHost, ...(person ? { personId: person.id } : {}) })
+          const r = await editMessage(home, botName, thread, { id: String(body.id ?? ''), text: String(body.text ?? ''), fromHost, sender: await senderFor(), ...(person ? { personId: person.id } : {}) })
           return Response.json({ ok: true, thread, ...r }, nostore)
         } catch (err) {
           if (err instanceof ReactionError) return Response.json({ error: err.message }, { status: err.status })
