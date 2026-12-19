@@ -190,6 +190,9 @@ describe('spawnSession (isolated tmux server + fake claude shim)', () => {
     // its own short-prefixed tmpdir instead, decoupled from `base`.
     sockDir = await mkdtemp(join(tmpdir(), 'bhs-'))
     process.env.TMUX_TMPDIR = sockDir
+    // A tmux server exits with its last session. Each test closes its own, so the next one could reach a server that was
+    // just shutting down ("no server running"). This session keeps one server up for all of them.
+    if (Bun.which('tmux')) await execCapture(['tmux', 'new-session', '-d', '-s', 'keeper', 'sleep 300'])
   })
 
   afterAll(async () => {
