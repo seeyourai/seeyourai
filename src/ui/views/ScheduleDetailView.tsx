@@ -8,7 +8,7 @@ import { botTabHref } from '../bot-tabs.ts'
 import { endsWords, parseEnds } from '../../lib/bot/schedule-when.ts'
 import { copyText } from '../copy-text.ts'
 import { withWindowKey } from '../window-key-store.ts'
-import { DELIVERY_WORDS, describeRunView, lastDayLine, relative, runWhen } from '../format.ts'
+import { DELIVERY_WORDS, describeRunView, lastDayLine, relative } from '../format.ts'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { BotPicture } from '../components/BotPicture.tsx'
@@ -21,8 +21,7 @@ import { cn } from '@/lib/utils'
 import { PropertyList, Property } from '../components/PropertyList.tsx'
 import { Section, SectionStack } from '../components/Section.tsx'
 import { ScheduleActions } from '../components/ScheduleActions.tsx'
-
-const when = (iso: string) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+import { repeatLine, runWhenIn, viewerHour12, viewerZone, whenIn, zoneNote } from '../schedule-zone.ts'
 
 /**
  * A run's saved output, shown in a new tab. A plain link cannot carry the window key header, so it is fetched with it and
@@ -134,7 +133,7 @@ function Runs({ d, now }: { d: ScheduleDetail; now: number }) {
                 const w = describeRunView(v, now)
                 return (
                   <Item key={`${v.at}-${v.outcome}`} size="xs" className="sd-run flex-nowrap items-start rounded-none border-x-0 border-t-0 border-b-line-soft px-4 last:border-b-0">
-                    <span className={cn('text-xs tabular-nums', 'w-[92px] flex-none whitespace-nowrap text-faint')} title={v.due && v.due !== v.at ? `due ${when(v.due)}` : undefined}>{runWhen(v.at)}</span>
+                    <span className={cn('text-xs tabular-nums', 'w-[92px] flex-none whitespace-nowrap text-faint')} title={v.due && v.due !== v.at ? `due ${whenIn(v.due, d.zone)}` : undefined}>{runWhenIn(v.at, d.zone)}</span>
                     <span className={cn('min-w-0 text-xs [overflow-wrap:anywhere]', w.tone && RUN_TONE[w.tone])} title={v.errorKind}>
                       <span className="run-mark inline-block w-[1em] text-center font-bold">{w.mark}</span> {w.text}
                       {v.way && <span className="text-faint"> · {v.way === 'channel' ? 'by channel' : 'typed'}</span>}
@@ -153,6 +152,8 @@ function Runs({ d, now }: { d: ScheduleDetail; now: number }) {
 
 export function Detail({ d, actions, onChanged }: { d: ScheduleDetail; actions?: React.ReactNode; onChanged?: () => void }) {
   const now = Date.parse(d.generatedAt)
+  const when = (iso: string) => whenIn(iso, d.zone)
+  const human = repeatLine(d.human, viewerHour12())
   const used = d.settings.filter(s => s.used)
   const unused = d.settings.filter(s => !s.used)
   return (
@@ -183,13 +184,13 @@ export function Detail({ d, actions, onChanged }: { d: ScheduleDetail; actions?:
 
       <Section title="When it runs">
         <PropertyList>
-          <Property label="Runs" value={<b>{d.paused ? `${d.human} (paused)` : d.ended ? `${d.human} (ended)` : d.human}</b>} />
+          <Property label="Runs" value={<b>{d.paused ? `${human} (paused)` : d.ended ? `${human} (ended)` : human}</b>} />
           {d.cron && <Property label="Cron" value={<code className={MONO}>{d.cron}</code>} />}
           {d.at && <Property label="Scheduled" value={<code className={MONO}>{d.at}</code>} />}
           {d.starts && <Property label="Starts" value={<code className={MONO}>{d.starts}</code>} />}
           {d.ends && <Property label="Ends" value={parseEnds(d.ends)?.kind === 'moment' ? `${endsWords(d.ends)} (nothing starts at or after it)` : <code className={MONO}>{d.ends}</code>} />}
           {d.count !== undefined && d.count !== null && <Property label="Limit" value={`${d.runCount ?? 0} of ${d.count} runs`} />}
-          <Property label="Time" value="The clock of the computer this agent runs on" />
+          <Property label="Time" value={zoneNote(d.zone, viewerZone(), now) ?? "The clock of the computer this agent runs on"} />
           <Property label="Next" value={d.ran
             ? `Done · ran ${when(d.ran)} (${relative(d.ran, now)})`
             : d.missed

@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Calendar as MonthCalendar, CalendarDayButton } from '@/components/ui/calendar'
 import { AgendaView } from './AgendaView.tsx'
 import { TimeGrid } from './GridView.tsx'
+import { ZoneNote } from '../components/ZoneNote.tsx'
 
 const VIEWS: { id: CalView; label: string }[] = [
   { id: 'day', label: 'Day' },
@@ -72,7 +73,10 @@ function CalendarBody({ bot, readOnly, view, date, onDay }: {
     <Panel state={state} what="Reading the calendar">
       {cal => view === 'month'
         ? <MonthGrid cal={cal} date={date} onDay={onDay} />
-        : <TimeGrid days={cal.days} recurring={cal.recurring} mode={view === 'day' ? 'day' : 'week'} onDay={onDay} />}
+        : <>
+            <ZoneNote zone={cal.zone} className="mb-2 text-xs text-faint" />
+            <TimeGrid days={cal.days} recurring={cal.recurring} mode={view === 'day' ? 'day' : 'week'} onDay={onDay} zone={cal.zone} />
+          </>}
     </Panel>
   )
 }

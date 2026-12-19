@@ -7,6 +7,7 @@ import { useMemo, type CSSProperties } from 'react'
 import type { CalDay, CalEvent, Recurring } from '../api.ts'
 import { botColor } from '../bot-identity.ts'
 import { parseLocalDate } from '../../lib/bot/schedule-when.ts'
+import { wallDate } from '../schedule-zone.ts'
 import { cn } from '@/lib/utils'
 
 const HOUR_PX = 44
@@ -28,11 +29,11 @@ function dayBounds(key: string): { start: Date; end: Date } | null {
 }
 
 /** Where a run sits in this day's hour grid, clipped to the day and the visible hours. */
-function blockOf(ev: CalEvent, dayKey: string, startHour: number, endHour: number): { top: number; height: number } | null {
+function blockOf(ev: CalEvent, dayKey: string, startHour: number, endHour: number, zone?: string): { top: number; height: number } | null {
   const bounds = dayBounds(dayKey)
   if (!bounds) return null
-  const start = new Date(ev.iso)
-  const end = ev.endIso ? new Date(ev.endIso) : new Date(start.getTime() + 60_000)
+  const start = wallDate(ev.iso, zone)
+  const end = ev.endIso ? wallDate(ev.endIso, zone) : new Date(start.getTime() + 60_000)
   const visStart = new Date(bounds.start.getFullYear(), bounds.start.getMonth(), bounds.start.getDate(), startHour, 0, 0, 0)
   const visEnd = new Date(bounds.start.getFullYear(), bounds.start.getMonth(), bounds.start.getDate(), Math.min(endHour, 24), 0, 0, 0)
   const aMs = Math.max(start.getTime(), bounds.start.getTime(), visStart.getTime())
@@ -47,9 +48,9 @@ function blockOf(ev: CalEvent, dayKey: string, startHour: number, endHour: numbe
   return { top: Math.max(0, top), height }
 }
 
-function placeDay(events: CalEvent[], dayKey: string, startHour: number, endHour: number): Placed[] {
+function placeDay(events: CalEvent[], dayKey: string, startHour: number, endHour: number, zone?: string): Placed[] {
   const withBox = events
-    .map(ev => ({ ev, box: blockOf(ev, dayKey, startHour, endHour) }))
+    .map(ev => ({ ev, box: blockOf(ev, dayKey, startHour, endHour, zone) }))
     .filter((x): x is { ev: CalEvent; box: { top: number; height: number } } => !!x.box)
     .sort((a, b) => a.box.top - b.box.top || b.box.height - a.box.height)
   const laneEnds: number[] = []
@@ -68,21 +69,22 @@ function hourLabel(h: number): string {
   return `${n}${h < 12 ? 'a' : 'p'}`
 }
 
-function DayColumn({ day, startHour, endHour, recurringCount, onDay, compact }: {
+function DayColumn({ day, startHour, endHour, recurringCount, onDay, compact, zone }: {
   day: CalDay
   startHour: number
   endHour: number
   recurringCount: number
   onDay: (key: string) => void
   compact: boolean
+  zone?: string
 }) {
-  const placed = useMemo(() => placeDay(day.events, day.key, startHour, endHour), [day.events, day.key, startHour, endHour])
+  const placed = useMemo(() => placeDay(day.events, day.key, startHour, endHour, zone), [day.events, day.key, startHour, endHour, zone])
   const height = (endHour - startHour) * HOUR_PX
   const isToday = day.label === 'Today'
 
   return (
     <div className="min-w-0">
-      <button type="button" className="mb-1 flex w-full min-w-0 items-center justify-between gap-0.5 px-0.5 text-left" onClick={() => onDay(day.key)}>
+      <button type="button" data-slot="cal-day-heading" className="mb-1 flex w-full min-w-0 items-center justify-between gap-0.5 px-0.5 text-left" onClick={() => onDay(day.key)}>
         <span className={cn('truncate text-xs', isToday ? 'font-bold text-fg' : 'font-normal text-dim')}>
           {compact ? `${day.weekday.slice(0, 1)} ${day.day}` : `${day.weekday} ${day.day}`}
         </span>
@@ -113,16 +115,17 @@ function DayColumn({ day, startHour, endHour, recurringCount, onDay, compact }: 
   )
 }
 
-/** Hour rows for one day or a Sunday week. `onDay` opens that day. */
-export function TimeGrid({ days, recurring, mode, onDay }: {
+/** Hour rows for one day or a Sunday week, on the clock of `zone` (the computer's). `onDay` opens that day. */
+export function TimeGrid({ days, recurring, mode, onDay, zone }: {
   days: CalDay[]
   recurring: Recurring[]
   mode: 'day' | 'week'
   onDay: (key: string) => void
+  zone?: string
 }) {
   const span = days.flatMap(d => d.events.map(e => {
-    const start = new Date(e.iso)
-    const end = e.endIso ? new Date(e.endIso) : null
+    const start = wallDate(e.iso, zone)
+    const end = e.endIso ? wallDate(e.endIso, zone) : null
     const startH = e.continued ? 0 : start.getHours()
     const endH = !end ? startH + 1 : end.toDateString() !== start.toDateString() || e.continued ? 24 : end.getHours() + (end.getMinutes() > 0 ? 1 : 0)
     return [startH, Math.max(startH + 1, endH)] as const
@@ -142,7 +145,7 @@ export function TimeGrid({ days, recurring, mode, onDay }: {
         ))}
       </div>
       {days.map(d => (
-        <DayColumn key={d.key} day={d} startHour={startHour} endHour={endHour} recurringCount={recurringByDay(d.key)} onDay={onDay} compact={mode === 'week'} />
+        <DayColumn key={d.key} day={d} startHour={startHour} endHour={endHour} recurringCount={recurringByDay(d.key)} onDay={onDay} compact={mode === 'week'} zone={zone} />
       ))}
     </div>
   )

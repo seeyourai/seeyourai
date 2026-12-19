@@ -128,7 +128,7 @@ describe('the markup', () => {
   test('a paused schedule\'s page says so, in the title row and in When it runs, and shows no next time', () => {
     const m = draw(h(Detail, { d: detail({ paused: true }) }))
     expect(m).toContain('data-testid="paused-badge"')
-    expect(m).toContain('Every day at 07:00 (paused)')
+    expect(m).toContain('Every day at 7:00 AM (paused)')
     expect(m).toContain('None while it is paused')
     expect(draw(h(Detail, { d: detail() }))).not.toContain('paused-badge')
   })

@@ -84,6 +84,9 @@ export const scenes: Scene[] = [
   shot('schedule-detail-desktop', "One schedule's page: prompt, timing and runs (desktop)", 'schedule-runs', {
     motion: 'reduce', path: '/schedules/helperbot/tidy-notes', size: [1100, 1380], ready: DETAIL, trim: true,
   }),
+  shot('schedule-detail-other-zone-phone', "One schedule's page seen from a phone in another time zone: the repeat line and the next runs are on the computer's clock, and one quiet line says so and how far ahead the phone is", 'schedule-runs', {
+    motion: 'reduce', path: '/schedules/helperbot/tidy-notes', size: [390, 1740], ready: `${DETAIL} && !!document.querySelector('[data-prop=time]') && document.querySelector('[data-prop=time]').innerText.includes('Times are in')`, trim: true, timezone: 'Asia/Tokyo',
+  }),
   shot('schedule-detail-phone', "One schedule's page: prompt, timing and runs (phone)", 'schedule-runs', {
     motion: 'reduce', path: '/schedules/helperbot/tidy-notes', size: [390, 1740], ready: DETAIL, trim: true,
   }),

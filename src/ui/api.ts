@@ -453,6 +453,8 @@ export interface Calendar {
   recurring: Recurring[]
   unfinished?: { bot: string; schedule: string; at: string; text: string }[] // an older daemon has none
   generatedAt?: string
+  /** The IANA zone of the computer these times are on. An older computer sends none. */
+  zone?: string
 }
 
 /** GET /api/schedules/runs: did the schedules run (lib/bot/schedule-history.ts). */
@@ -481,6 +483,8 @@ export interface ScheduleRunHistory {
 }
 export interface ScheduleRuns {
   generatedAt: string
+  /** The IANA zone of the computer these schedules run on. An older computer sends none. */
+  zone?: string
   days: number
   lastDay: RunTally
   bots: { bot: string; running: boolean; schedules: ScheduleRunHistory[] }[]
@@ -525,6 +529,8 @@ export interface ScheduleCheckDetail {
 }
 export interface ScheduleDetail {
   generatedAt: string
+  /** The IANA zone of the computer this schedule runs on. An older computer sends none. */
+  zone?: string
   bot: string
   running: boolean
   name: string

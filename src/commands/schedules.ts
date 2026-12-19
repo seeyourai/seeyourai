@@ -24,6 +24,7 @@ import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatt
 import type { BotSchedules, ScheduleInfo } from '../lib/bot/schedule-view.ts'
 import { DREAMING_NAME, DREAMING_PROMPT } from '../lib/bot/built-in-dreaming.ts'
 import { dreamingPlan, dreamingSince } from './built-in-dreaming.ts'
+import { computerZone } from '../lib/jobs/local-time.ts'
 
 export interface GatherOpts extends RosterOpts {
   now?: Date
@@ -158,6 +159,8 @@ export interface ScheduleRunsOpts extends GatherOpts {
 
 export interface ScheduleRunsReport {
   generatedAt: string
+  /** The computer's IANA zone. */
+  zone: string
   days: number
   /** Every run and missed slot of the last 24 hours, of every bot. */
   lastDay: Tally
@@ -253,7 +256,7 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
       }),
     })
   }
-  return { generatedAt: now.toISOString(), days, lastDay: addTallies(out.flatMap(b => b.schedules.map(s => s.lastDay))), bots: out }
+  return { generatedAt: now.toISOString(), zone: computerZone(), days, lastDay: addTallies(out.flatMap(b => b.schedules.map(s => s.lastDay))), bots: out }
 }
 
 // --- one schedule ---------------------------------------------------------------------

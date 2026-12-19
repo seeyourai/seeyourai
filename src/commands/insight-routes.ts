@@ -58,6 +58,7 @@ import { join } from 'node:path'
 import { skillSourcesForBot } from '../lib/bot/skill-sources.ts'
 import { gatherUsage } from './usage.ts'
 import { gatherPlanMeter } from './plan-meter-run.ts'
+import { computerZone } from '../lib/jobs/local-time.ts'
 
 export interface InsightOpts {
   botsDir?: string
@@ -140,7 +141,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         const from = new Date(Math.min(now.getTime() + YEAR, Math.max(now.getTime() - YEAR, asked.getTime())))
         const cal = buildCalendar(bot ? data.filter(d => d.bot === bot) : data, from, days, now)
         if (ctx.access === 'host') for (const d of cal.days) for (const e of d.events) e.body = ''
-        return Response.json(cal, nostore)
+        return Response.json({ ...cal, zone: computerZone() }, nostore)
       }
       return Response.json(data, nostore)
     } catch (err) {

@@ -169,7 +169,8 @@ export function remoteCalendar(raw: unknown, bot: string, address: string) {
     return !mine(u) || !schedule || !at ? null : { bot: address, schedule, at, text: str(u.text, 500) ?? '' }
   })
   const generatedAt = str(o.generatedAt, 40)
-  return { days, recurring, unfinished, ...(generatedAt ? { generatedAt } : {}) }
+  const zone = str(o.zone, 80)
+  return { days, recurring, unfinished, ...(generatedAt ? { generatedAt } : {}), ...(zone ? { zone } : {}) }
 }
 
 const OUTCOMES = new Set(['ran', 'running', 'no-reply', 'error', 'missed'])
@@ -215,7 +216,8 @@ export function remoteScheduleRuns(raw: unknown, bot: string, address: string) {
   // The day's totals are that bot's own, not the other host's whole fleet's.
   const lastDay = tally({})
   for (const s of bots[0]?.schedules ?? []) for (const k of Object.keys(lastDay) as (keyof typeof lastDay)[]) lastDay[k] += s.lastDay[k]
-  return { generatedAt: str(o.generatedAt, 40) ?? '', days: num(o.days) ?? 7, lastDay, bots }
+  const zone = str(o.zone, 80)
+  return { generatedAt: str(o.generatedAt, 40) ?? '', ...(zone ? { zone } : {}), days: num(o.days) ?? 7, lastDay, bots }
 }
 
 // ---------------------------------------------------------------- activity

@@ -10,6 +10,7 @@
 // said to be unused.
 
 import { frontmatter } from './inspect.ts'
+import { computerZone } from '../jobs/local-time.ts'
 import { maskSecrets } from '../core/mask-secrets.ts'
 import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, scheduleBody } from './schedule-file.ts'
 import { describeTrigger, parseCountValue, parseRunsValue } from './schedule-when.ts'
@@ -60,6 +61,8 @@ export interface ScheduleCheckDetail {
 
 export interface ScheduleDetail {
   generatedAt: string
+  /** The IANA zone of the computer, so a viewer elsewhere can say which clock the times are on. */
+  zone: string
   bot: string
   /** Its session is running now. */
   running: boolean
@@ -162,6 +165,8 @@ export interface DetailInput {
   /** The whole file's size. */
   size: number
   now: Date
+  /** The computer's IANA zone (default: this computer's). */
+  zone?: string
   delivery: Delivery
   check?: ScheduleCheckDetail
   lastRun?: LastRun
@@ -194,6 +199,7 @@ export function buildScheduleDetail(i: DetailInput): ScheduleDetail {
   const lead = leadLine(body)
   return {
     generatedAt: i.now.toISOString(),
+    zone: i.zone ?? computerZone(),
     bot: i.bot,
     running: i.running,
     name: i.name,

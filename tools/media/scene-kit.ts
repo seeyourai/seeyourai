@@ -33,6 +33,8 @@ export interface PageOpts {
   clock: 'fixed' | 'paused' | 'running'
   /** prefers-reduced-motion. Default no-preference. */
   motion?: 'reduce'
+  /** The viewer's own time zone (IANA); the example computer's is UTC. Default: UTC too. */
+  timezone?: string
   /** Requests (URL globs) left unanswered: what is still coming when the picture is taken. */
   hold?: string[]
   /** Requests (URL globs) answered with this JSON instead of the dashboard. `{ __status, body }` answers with that HTTP status. A function gets the dashboard's real JSON and returns what the page sees instead. */
@@ -72,6 +74,7 @@ export interface Shot {
   storage?: Record<string, string>
   clock?: PageOpts['clock']
   motion?: PageOpts['motion']
+  timezone?: string
   hold?: string[]
   answer?: Record<string, unknown>
   /** See PageOpts.init. */
@@ -230,7 +233,7 @@ export async function takeShot(env: SceneEnv, s: Shot, stage?: StageName): Promi
   const paused = clock === 'paused'
   const page = await env.page({
     url: (s.onHost ? env.hostUrl : env.url) + s.path, width, height, scale: s.scale ?? 2, phone: s.phone ?? width < 500,
-    storage: s.storage, clock, motion: s.motion, hold: s.hold, answer: stage ? { ...(STAGES[stage] as StageDef).answer, ...s.answer } : s.answer, init: s.init,
+    storage: s.storage, clock, motion: s.motion, timezone: s.timezone, hold: s.hold, answer: stage ? { ...(STAGES[stage] as StageDef).answer, ...s.answer } : s.answer, init: s.init,
   })
   await until(page, s.ready, paused, 'the page')
   // Whatever sized itself to the window (a chat that fills it) measures again, now that the page is

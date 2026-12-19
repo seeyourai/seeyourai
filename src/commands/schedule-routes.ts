@@ -23,6 +23,7 @@ import { makeLogger } from '../lib/core/log.ts'
 import { messageBot } from './mail.ts'
 import { runSchedule } from './run-schedule.ts'
 import { errorText, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { computerZone } from '../lib/jobs/local-time.ts'
 
 export interface ScheduleRouteOpts {
   botsDir?: string
@@ -106,7 +107,7 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
       if (atParam !== null && cronParam !== null && repeatParam === null) return no('Give either cron or at, not both.', 400)
       if (repeatParam !== null && (atParam !== null || cronParam !== null)) return no('Give one of cron, at, or repeat, not more than one.', 400)
       const label = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
-      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+      const zone = computerZone()
       const untilParam = url.searchParams.get('until')
       let until: string | null = null
       if (untilParam !== null && untilParam.trim() !== '') {
