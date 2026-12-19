@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, readdir } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AGENT_SESSION_ENV, exitIfNotAgentSession, isAgentSession } from '../src/lib/bot/agent-session.ts'
@@ -53,6 +53,46 @@ describe('the agent session marker', () => {
       expect(out).toBe('')
     }
   })
+})
+
+describe('internal <command> --help', () => {
+  /** An agent's own session, and a notify command that leaves a mark when it is run. */
+  async function session() {
+    const dir = await mkdtemp(join(tmpdir(), 'sya-help-'))
+    const bot = join(dir, 'helperbot')
+    await mkdir(join(bot, '.watchdog'), { recursive: true })
+    const notify = join(dir, 'notify.sh')
+    await writeFile(notify, `#!/bin/sh\ntouch '${join(dir, 'told')}'\n`, { mode: 0o755 })
+    const env = join(dir, 'home', 'bots', 'helperbot.env')
+    await mkdir(join(dir, 'home', 'bots'), { recursive: true })
+    await writeFile(env, `BOT_DIR=${bot}\nNOTIFY_CMD=${notify}\n`)
+    const run = async (...args: string[]) => {
+      const p = Bun.spawn(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'internal', ...args], {
+        cwd: bot,
+        env: { PATH: process.env.PATH!, HOME: dir, SEEYOURAI_HOME: join(dir, 'home'), BOT_NAME: 'helperbot', [AGENT_SESSION_ENV]: 'helperbot', BOT_ENV: env },
+        stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
+      })
+      return { out: await new Response(p.stdout).text(), code: await p.exited }
+    }
+    return { run, told: () => Bun.file(join(dir, 'told')).exists(), state: () => readdir(join(bot, '.watchdog')) }
+  }
+
+  test('says what it is and does nothing: no restart message, no mark, no state', async () => {
+    const s = await session()
+    for (const args of [['notify-restart', '--help'], ['ready-to-restart', '--help'], ['ready-to-restart', '-h'], ['watchdog', '--help']]) {
+      const r = await s.run(...args)
+      expect([args, r.code]).toEqual([args, 0])
+      expect(r.out).toContain('Nothing was done.')
+    }
+    expect(await s.told()).toBe(false)
+    expect(await s.state()).toEqual([])
+  }, 30000)
+
+  test('without --help the restart message still goes out', async () => {
+    const s = await session()
+    expect((await s.run('notify-restart')).code).toBe(0)
+    expect(await s.told()).toBe(true)
+  }, 30000)
 })
 
 describe('channel servers outside the agent session', () => {

@@ -49,6 +49,7 @@ describe('the command table', () => {
     expect(leave.sort()).toEqual(['update', 'app', 'buzz', 'provision', 'version', '-v', '--version', '-h', '--help', 'help', 'inbox', 'admin', 'attach', 'tmux', 'instance', 'peek', 'answer', 'mail', 'maintainer', 'migrate', 'limits', 'daemon', 'journal', 'board', 'heartbeat', 'boards', 'skills', 'fleet', 'stop', 'disable', 'wake', 'sleep', 'service', 'doctor', 'backup', 'index', 'runtime', 'delivery', 'setup', 'speech', 'dashboard', 'background', 'install-cron', 'uninstall', 'worker', 'job', 'brain', 'learn', 'queue', 'tier', 'memory-inbox', 'credit-ai', 'dream', 'responsibility', 'picture', 'portal'].sort())
     for (const sub of ['daemon', 'journal', 'inject', 'reply-fallback', 'buzz-bridge']) expect(healsDaemon('internal', [sub])).toBe(false)
     for (const sub of ['watchdog', 'notify-restart', 'limits-context']) expect(healsDaemon('internal', [sub])).toBe(true)
+    expect(healsDaemon('internal', ['notify-restart', '--help'])).toBe(false) // only asked about
   })
 
   test('an unknown command does not start the dashboard service: it is a typo', () => {
