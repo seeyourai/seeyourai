@@ -47,6 +47,7 @@ import { senderOf } from '../lib/channels/sender-request.ts'
 import { createBrowserHub, matchBrowserWs, type BrowserSocketData } from './browser-ws.ts'
 import { createAgentBrowserManager, type AgentBrowserManagerOpts } from '../lib/browser/agent-browser.ts'
 import type { CdpConnector } from '../lib/browser/cdp-screencast.ts'
+import { createUntrustSweeper } from '../lib/jobs/trusted-sweep.ts'
 import { homeOf, knownBots, requireFullDevice } from './route-kit.ts'
 import { resolveBotRef } from '../lib/bot/bot-roster.ts'
 import { sessionHandleOf } from './session-handle.ts'
@@ -357,10 +358,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   })
   // The Host's proposals that restart an agent use the same restart as the Restart button; its trash is emptied daily.
   setAgentRestarter(restartAgentDefault({ seeyouraiHome: switchHome, harnessDir: opts.harnessDir ?? assets().root(), givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession }, switchHome))
+  const untrustSweeper = createUntrustSweeper({ home: switchHome, authDir: authDir(opts.seeyouraiHome), jobs, log: l => console.error(l) })
   const jobTimer = setInterval(() => {
     void sweepTrashDaily(switchHome).catch(e => console.error('daemon: trash sweep failed:', e))
     void switchWatch?.tick().catch(e => console.error('daemon: harness switch check failed:', e))
-    void jobs.sweepAll().catch(e => console.error('daemon: jobs: sweep failed:', e))
+    // The job sweep, then the copies on an unmarked computer still holding the trusted network (a save that stopped half way, a
+    // failed cancel): one sweep for both, and never two checks at once.
+    void untrustSweeper.tick()
     void workerCommands.sweep().catch(e => console.error('daemon: worker management: sweep failed:', e))
     void workQueue?.tick()
   }, opts.jobSweepMs ?? 15_000)

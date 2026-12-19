@@ -117,10 +117,18 @@ export interface JobService {
     afterCreate?: (job: Job) => Promise<void>
   }): Promise<Step>
   get(id: string): Promise<Job | null>
-  list(o?: { card?: string; worker?: string; agent?: string }): Promise<Job[]>
+  /** `sweep: false`: the records as they are, without settling them first (for a caller that has just run sweepAll). */
+  list(o?: { card?: string; worker?: string; agent?: string; sweep?: boolean }): Promise<Job[]>
   /** Events from number `after` on, waiting up to `waitMs` for one (or for the job to end). */
   events(id: string, after: number, waitMs?: number): Promise<{ job: Job; events: JobEvent[]; next: number } | null>
   cancel(id: string, reason?: string): Promise<Job | null>
+  /**
+   * Record, when the job is handed out, whether it was given a trusted computer's network. True only when the record says so
+   * now (saved, or already so); false when the job is gone, over, being cancelled, or the save failed. A copy is given the
+   * network only on true, so a grant is never without its record (lib/jobs/trusted-sweep.ts ends it on unmark).
+   * `onlyIfUnset`: write only on a job with no record yet (one handed out before the record existed); never over one.
+   */
+  noteNetwork?(id: string, trusted: boolean, o?: { onlyIfUnset?: boolean }): Promise<boolean>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
   claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean }): Promise<{ job: Job; jobKey: string } | null>
   /** Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full. */
@@ -677,7 +685,7 @@ export function createJobService(o: JobServiceOpts): JobService {
     },
     list: async (f = {}) => {
       // Time's effects (a lost worker, a timeout) as of at most LIST_SWEEP_FRESH_MS ago; every record is read as it is now.
-      if (now() - lastSweepAt > LIST_SWEEP_FRESH_MS || now() < lastSweepAt) await sharedSweep()
+      if (f.sweep !== false && (now() - lastSweepAt > LIST_SWEEP_FRESH_MS || now() < lastSweepAt)) await sharedSweep()
       return (await all()).filter(j => (!f.card || j.card?.id.toLowerCase() === f.card.toLowerCase()) && (!f.worker || j.worker === f.worker) && (!f.agent || withRunRecord(j).agent?.toLowerCase() === f.agent.toLowerCase()))
     },
     events: async (id, after, waitMs = 0) => {
@@ -701,6 +709,14 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (next !== job) { await save(next); wake() }
       return planNotice(await toCard(next))
     }),
+    noteNetwork: (id, trusted, opt = {}) => serial(async () => {
+      const job = await read(id)
+      if (!job || isFinal(job.status) || job.cancelRequested) return false
+      if (job.trustedNet === trusted) return true
+      if (opt.onlyIfUnset && job.trustedNet !== undefined) return false
+      await save({ ...job, trustedNet: trusted })
+      return true
+    }).catch(e => { log(`job ${id}: could not record its network: ${e instanceof Error ? e.message : String(e)}`); return false }),
     claimNext: (worker, waitMs = 0, cap = 1, features = {}) => waitUntil(waitMs, () => serial(async () => {
       const enrolled = await enrolledNow()
       if (!enrolled.has(worker)) return null
@@ -760,7 +776,10 @@ export function createJobService(o: JobServiceOpts): JobService {
         return null
       }
       // A worker that reads the inbox runs a Claude Code job so that `job say` reaches it at its next turn.
-      const claimed = features.steer === true && !step.job.instance && step.job.runner !== 'agent-sdk' && (step.job.harness ?? 'claude') === 'claude' ? { ...step.job, steerable: true as const } : step.job
+      // A copy is claimed as "not given the trusted network": the handout (job-routes.ts) raises it to true only when it grants
+      // it, so a copy whose own record then fails is known never to have had it (lib/jobs/trusted-sweep.ts never writes over false).
+      const claimed = features.steer === true && !step.job.instance && step.job.runner !== 'agent-sdk' && (step.job.harness ?? 'claude') === 'claude' ? { ...step.job, steerable: true as const }
+        : step.job.instance ? { ...step.job, trustedNet: false } : step.job
       await save(claimed)
       wake()
       return { job: await toCard(claimed), jobKey }

@@ -1637,7 +1637,7 @@ export const api = {
   setTrustedJobRepos: (repos: string[]) => postJSON<{ repos: string[] }>('/api/jobs/trusted-repos', { repos }),
   /** Install-wide: the computers the owner marked trusted (worker names, and this-computer). Only the owner's session changes it. */
   trustedComputers: () => getJSON<{ computers: string[] }>('/api/jobs/trusted-computers'),
-  setTrustedComputers: (computers: string[]) => postJSON<{ computers: string[] }>('/api/jobs/trusted-computers', { computers }),
+  setTrustedComputers: (computers: string[]) => postJSON<{ computers: string[]; ended?: string[]; failed?: { id: string; error: string }[] }>('/api/jobs/trusted-computers', { computers }),
   oldBuilds: () => getJSON<{ isOwner: boolean; total: number; count: number; bytes: number; keeping: { build: string; why: string }[] }>('/api/runtime/old-builds'),
   removeOldBuilds: () => postJSON<{ removed: number; bytes: number; words: string }>('/api/runtime/old-builds', { confirm: true }),
   modelTiers: () => getJSON<{ tiers: import('../lib/jobs/model-tiers.ts').TierInfo[] }>('/api/model-tiers'),

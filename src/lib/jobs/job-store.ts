@@ -231,6 +231,8 @@ export interface Job {
   instance?: string
   /** A CLONE on this computer (clones on job rails, slice 4): the job is the clone's only record. Absent for every other job. */
   clone?: JobClone
+  /** Set when the job was handed to its worker: true = it was given a trusted computer's network, false = it was not (lib/jobs/trusted-sweep.ts). Absent: handed out before this was recorded. */
+  trustedNet?: boolean
 }
 
 /**

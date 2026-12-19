@@ -45,11 +45,12 @@ export interface SetupGrant {
  * The grant for a repo job, decided on the computer that queued it, when the job is handed out (so the lists are current).
  * `enrollment` is the token hash of the worker taking it (a mark is bound to the enrollment it was made for).
  */
-export async function setupGrantFor(home: string, job: { repo?: string; setupRun?: string; worker?: string; outside?: string }, enrollment?: string): Promise<SetupGrant | undefined> {
+export async function setupGrantFor(home: string, job: { repo?: string; setupRun?: string; worker?: string; outside?: string }, enrollment?: string, computerTrusted?: boolean): Promise<SetupGrant | undefined> {
   if (!job.repo) return undefined
   // A trusted computer and a job the owner or the owner's agents started: the computer's trust is enough, whatever the repo.
-  // A job on outside input never gets it: the repo list decides, as on any computer.
-  if (await jobTrustedComputer(home, job, enrollment)) return { trusted: true, open: true, hosts: [], ...(job.setupRun ? { run: job.setupRun } : {}) }
+  // A job on outside input never gets it: the repo list decides, as on any computer. `computerTrusted`: the handout already
+  // made (and recorded) that decision, so the list is not read a second time (job-routes.ts).
+  if (computerTrusted ?? await jobTrustedComputer(home, job, enrollment)) return { trusted: true, open: true, hosts: [], ...(job.setupRun ? { run: job.setupRun } : {}) }
   if (!trustedForSetup(await loadTrustedRepos(home), job.repo)) return { trusted: false, hosts: [] }
   return { trusted: true, hosts: await loadAllowedHosts(home), ...(job.setupRun ? { run: job.setupRun } : {}) }
 }
