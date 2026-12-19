@@ -18,6 +18,7 @@ import { client as jobClient, runJobCli } from '../commands/job-cli.ts'
 import { sentLine } from '../lib/jobs/placement.ts'
 import { runTierCli } from '../commands/tier-cli.ts'
 import { runBrainCli } from '../commands/brain-changes-cli.ts'
+import { BRAIN_LINK_VERBS, runBrainLinkCli } from '../commands/brain-link-cli.ts'
 import { runLearnCli } from '../commands/learn-cli.ts'
 import { runQueueCli } from '../commands/queue-cli.ts'
 import { runInstanceCli } from '../commands/instance-cli.ts'
@@ -26,7 +27,7 @@ import type { QueueRun } from '../lib/jobs/work-queue.ts'
 import { asOwner, runWorkerCli, type WorkerServiceBridge } from '../commands/worker-cli.ts'
 import { detectJobSandbox } from '../lib/jobs/job-sandbox-apparmor.ts'
 import { DAEMON_PORT, SEEYOURAI_HOME, SELF_RUN } from './context.ts'
-import { askHidden } from './prompt.ts'
+import { askHidden, atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
 
 /** Bots' folders this computer has, under this home and the default one: a job may not read them, and cleanup never touches them. */
@@ -220,8 +221,15 @@ const brain: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai brain changes list|show <c-id>|accept <c-id>|decline <c-id> --reason "..."|quarantine|promote <c-id> (owner only, from the dashboard)|drop <c-id>  [--agent NAME]   what jobs proposed for the agent\'s brain: only the agent (or you) accepts; never from a job',
+    '  seeyourai brain link <agent> --to claude|openclaw|hermes|<skills folder> | unlink <agent> [--to ...] | links   use an agent\'s brain from another tool on this computer: one generated skill, no copy; off by default (docs/BRAIN.md)',
+    '  seeyourai brain search <agent> "<words>" [--json] | notes <agent> | read <agent> <note> | suggest <agent> --title NAME --text "..." [--why "..."]   what that skill runs: only for a linked agent; a suggestion is held for you to keep or drop',
   ],
   run: async args => {
+    if ((BRAIN_LINK_VERBS as readonly string[]).includes(args[0] ?? '')) {
+      const code = await runBrainLinkCli(args, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), atTerminal: atTerminal() })
+      if (code) process.exitCode = code
+      return
+    }
     const terminal = { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden }
     const code = await runBrainCli(args, {
       home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s),

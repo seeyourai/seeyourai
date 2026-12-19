@@ -35,7 +35,7 @@ const line = (r: ChangeRecord & { bytes?: number }) =>
 
 async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
   const [group, verb, ...rest] = args
-  if (group !== 'changes' || !verb) throw new Stop('usage: seeyourai brain changes list|show|accept|decline|quarantine|promote|flag|drop (see --help)')
+  if (group !== 'changes' || !verb) throw new Stop('usage: seeyourai brain changes list|show|accept|decline|quarantine|promote|flag|drop, or seeyourai brain link|unlink|links|search|notes|read|suggest (see --help)')
   const f = flags(rest, ['agent', 'reason', 'state'], ['force'])
   const agent = f.v.agent ?? d.env.BOT_NAME ?? (await boardBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
   const api = await client(d)
