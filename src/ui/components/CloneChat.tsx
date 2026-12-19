@@ -6,6 +6,7 @@ import { useMemo, useRef, useState } from 'react'
 import { EllipsisIcon, PencilIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
+import { useMayReadClones } from '../useClones.ts'
 import { useChatThread } from '../useChatThread.ts'
 import { useJumpTo } from '../useJumpTo.ts'
 import { botTabHref, taskHref } from '../bot-tabs.ts'
@@ -30,7 +31,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu.tsx'
 
 export function CloneChat({ bot, id }: { bot: string; id: string }) {
-  const q = usePoll(() => api.instances(bot), 5000, [bot, id])
+  // A device whose level does not read the clones list keeps the message box (a send to an ended clone says so).
+  const may = useMayReadClones()
+  const q = usePoll(() => api.instances(bot), 5000, [bot, id], may)
   const clone = q.data?.instances.find(i => i.id === id)
   const owner = q.data?.isOwner === true
   // Polls in a row that read the list but did not have this clone: the box goes only after it stays out (see cloneComposer).
@@ -38,7 +41,7 @@ export function CloneChat({ bot, id }: { bot: string; id: string }) {
   if (q.data !== seen.current.data) seen.current = { data: q.data, misses: q.data && !clone ? seen.current.misses + 1 : 0 }
   const composerState = cloneComposer({ loaded: !!q.data, clone, misses: seen.current.misses })
   // An ended clone is not in the running list: its record (and whether it was continued) comes from the archive.
-  const ended = usePoll(() => api.archivedClones(bot), 5000, [bot, id], composerState === 'ended')
+  const ended = usePoll(() => api.archivedClones(bot), 5000, [bot, id], composerState === 'ended' && may)
   const archived = composerState === 'ended' ? (clone ?? ended.data?.instances.find(i => i.id === id)) : undefined
   const t = useChatThread(bot, id, false)
   const { goTo, focus } = useJumpTo(t.loadUntil)

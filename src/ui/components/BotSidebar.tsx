@@ -26,6 +26,7 @@ import { useBotList } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { api, type InstanceBrief } from '../api.ts'
 import { computerLabel } from '../../lib/jobs/run-record.ts'
+import { useAllClones } from '../useClones.ts'
 import { CLONES_RETRYING, cloneHref, cloneLine, cloneName, groupClones } from '../clones.ts'
 import { jobListOf, jobsSummaryText, jobWhereLine, jobsByAgent, type AgentJob } from '../agent-jobs.ts'
 import { CloneRowMenu, JobRowMenu } from './RowMenu.tsx'
@@ -233,7 +234,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   const bg = useBotGroups()
   // The running clones, by agent: indented rows under it. A failed read keeps the last list it had (the store holds it),
   // says so in a small line, and is asked again on the next poll.
-  const cloneList = useSharedPoll('clones', api.allInstances, 5000)
+  const cloneList = useAllClones()
   // The running jobs (this computer's and workers'), by agent, polled slowly.
   const jobList = useSharedPoll('jobs-all', () => api.jobs({}), 15_000)
   const jobsOf = jobsByAgent(jobList.data?.jobs)

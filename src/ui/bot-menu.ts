@@ -23,6 +23,26 @@ export function botMenuItems(f: BotMenuFacts): BotMenuItem[][] {
   ]
 }
 
+/**
+ * The route an item calls, so a device whose level does not allow it is not offered it (ui/may-call.ts, the daemon's
+ * own table). Items not here open a page, copy, or change this device's own settings.
+ */
+export function menuRoute(id: BotMenuItem, bot: string): { method: string; path: string } | null {
+  const b = `/api/bot/${encodeURIComponent(bot)}`
+  switch (id) {
+    case 'start-clone': return { method: 'POST', path: '/api/instances' }
+    case 'move': return { method: 'PUT', path: '/api/bot-groups' }
+    case 'sleep': case 'wake': case 'restart': case 'disable': case 'enable': return { method: 'POST', path: `${b}/${id}` }
+    case 'notify': return { method: 'POST', path: '/api/notify/settings' }
+    default: return null
+  }
+}
+
+/** The sections with only the items `may` allows; a section left empty goes. */
+export function allowedItems(sections: BotMenuItem[][], may: (id: BotMenuItem) => boolean): BotMenuItem[][] {
+  return sections.map(s => s.filter(may)).filter(s => s.length > 0)
+}
+
 export const disableQuestion = (name: string): string => `What ${name} is doing is interrupted, and nothing starts it again, not a message, mail or a schedule, until you enable it. Its settings, folder and history stay.`
 
 /** Disable and Enable, with what Disable does in a few words (the item shows it under its name). */

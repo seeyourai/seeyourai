@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { api, type InstanceBrief } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
+import { useMayReadClones } from '../useClones.ts'
 import { Button } from './ui/button.tsx'
 import { Textarea } from './ui/textarea.tsx'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog.tsx'
@@ -116,9 +117,11 @@ export function CloneLinks({ bot, running, archivedCount }: { bot: string; runni
 }
 
 export function BotInstances({ bot, showLine, open, onOpenChange }: { bot: string; showLine: boolean; open: boolean; onOpenChange: (open: boolean) => void }) {
-  const q = usePoll(() => api.instances(bot), 5000, [bot], showLine)
+  // A device whose level does not read the clones list is not asked for it (lib/access/scope-policy).
+  const may = useMayReadClones()
+  const q = usePoll(() => api.instances(bot), 5000, [bot], showLine && may)
   const running = q.data?.instances.filter(i => i.agent === bot && i.state === 'running') ?? []
-  const recent = usePoll(() => api.archivedClones(bot), 5000, [bot], showLine || open)
+  const recent = usePoll(() => api.archivedClones(bot), 5000, [bot], (showLine || open) && may)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {showLine && <CloneLinks bot={bot} running={running} archivedCount={recent.data?.instances.length ?? 0} />}
