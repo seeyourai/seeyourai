@@ -567,6 +567,15 @@ export interface ScheduleDetail {
   runs: RunView[]
 }
 
+/** GET /api/bot/<name>/note-picker: the setting, why this agent cannot use it (or null), and its last 7 days. */
+export interface NotePickerState {
+  bot: string
+  mode: 'off' | 'log' | 'show'
+  unavailable: string | null
+  warnings: string[]
+  week: { looked: number; withNotes: number; nothingFitted: number; late: number; medianMs: number; top: { name: string; count: number }[] } | null
+}
+
 export interface BotSkills {
   bot: string
   /** The library folder, `<brain>/skills`. */
@@ -1527,6 +1536,8 @@ export const api = {
   /** The size of an agent's working-files folder (commands/data-folder-routes.ts); partial = "at least". */
   botDataFolder: (bot: string) =>
     getJSON<{ bot: string; path: string; exists: boolean; bytes: number; partial: boolean }>(`/api/bot/${encodeURIComponent(bot)}/data-folder`),
+  /** What the note picker did lately and whether this agent can use it (commands/note-picker-routes.ts). */
+  botNotePicker: (bot: string) => getJSON<NotePickerState>(`/api/bot/${encodeURIComponent(bot)}/note-picker`),
   /** The skills library and which skills this bot has on (commands/skills-routes.ts). */
   botSkills: (bot: string) => getJSON<BotSkills>(`/api/bot/${encodeURIComponent(bot)}/skills`),
   setBotSkill: (bot: string, skill: string, on: boolean) =>

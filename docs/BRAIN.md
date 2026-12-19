@@ -83,6 +83,14 @@ message. It is off until you turn it on, in one of two modes:
   the agent's own session, as the agent got it. A note shown once is not shown again for 20 minutes; when
   nothing fits, or every pick was shown lately, there is no block.
 
+**Where the switch is.** In the dashboard, on an agent's Settings page, the card **Reminders from its notes**
+has one choice: Off (the default), Remind it (`show`) or Only write down (`log`). It writes `NOTE_PICKER` in
+the agent's settings and leaves every other `NOTE_PICKER_*` setting as it is; it applies after the agent's
+next restart (use *Restart to apply* on the same page). Under the choice it shows the last 7 days: messages
+looked at, how many went with notes, how many had nothing that fitted, how many came too late, the usual
+time it took and the five notes picked most (names only, never your messages). An agent that cannot use the picker
+(it runs on another tool or model and has no key file) says why there, and the choice stays off.
+
 **Your message always arrives, once, in order, unchanged.** The block only ever comes after it. When the
 pick is slow (past 4 seconds), fails, is stopped at its limit, or finds nothing, the message goes exactly as
 it would with the picker off; a pick that comes after it went is written down as late and shown nowhere.

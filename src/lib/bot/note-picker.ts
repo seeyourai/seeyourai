@@ -328,7 +328,7 @@ function addToDay(path: string, now: number, add: Partial<Pick<Day, 'calls' | 'b
   writeOwnerOnly(path, JSON.stringify({ ...d, calls: d.calls + (add.calls ?? 0), busy: d.busy + (add.busy ?? 0), firstLoads: d.firstLoads + (add.firstLoads ?? 0), ...(stoppedSaid ? { stoppedSaid } : {}) }))
 }
 
-const median = (xs: number[]): number => {
+export const median = (xs: number[]): number => {
   if (!xs.length) return 0
   const s = [...xs].sort((a, b) => a - b)
   const h = s.length >> 1

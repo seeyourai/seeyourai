@@ -3,6 +3,7 @@
 // are thin IO around it.
 
 import { HEARTBEAT_KEY, heartbeatError } from '../lib/bot/heartbeat.ts'
+import { NOTE_PICKER_KEY, notePickerError } from '../lib/bot/note-picker-rules.ts'
 import { BOT_ID_KEY, newBotId } from '../lib/bot/bot-id.ts'
 import { CONTEXT_WINDOW_KEY, parseContextWindow } from '../lib/bot/context-window.ts'
 import { CLAUDEAI_CONNECTORS_KEY, parseClaudeaiConnectors } from '../lib/bot/claudeai-connectors.ts'
@@ -216,6 +217,7 @@ export function protectedWrite(before: Record<string, string>, key: string, valu
 export async function configSet(botsDir: string, name: string, key: string, value: string, byOwner = false): Promise<string> {
   if (key === CONTEXT_WINDOW_KEY) parseContextWindow(value) // throws on a value out of range: nothing is written
   if (key === CLAUDEAI_CONNECTORS_KEY) parseClaudeaiConnectors(value) // throws unless on or off
+  if (key === NOTE_PICKER_KEY) { const bad = notePickerError(value); if (bad) throw new Error(bad) } // nothing is written
   if (key === HEARTBEAT_KEY) { const bad = heartbeatError(value); if (bad) throw new Error(bad) } // nothing is written
   const f = botEnvPath(botsDir, name)
   let text = ''
