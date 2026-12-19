@@ -202,8 +202,8 @@ const INDEX_TITLES: Record<string, string> = {
   plotbook: 'plotbook: the project', 'plotbook-ops': 'plotbook: hosting, deploys, on-call', handoffs: 'Session handoffs',
 }
 
-export function generateBrain(seed = DEFAULT_SEED): Brain {
-  const anchors = loadAnchors()
+/** The anchors default to remembers' own; another suite (unasked) passes its notes to get the same filler around them. */
+export function generateBrain(seed = DEFAULT_SEED, anchors: Note[] = loadAnchors()): Brain {
   const filler = generateFiller(seed, anchors)
   // Anchors and filler interleave by a seeded order, so a list never puts the answers first.
   const r = rng(seed ^ 0x5eed)
@@ -232,8 +232,7 @@ export function generateBrain(seed = DEFAULT_SEED): Brain {
   return { files, notes }
 }
 
-export function writeBrain(dir: string, seed = DEFAULT_SEED): Brain {
-  const brain = generateBrain(seed)
+export function writeBrain(dir: string, seed = DEFAULT_SEED, brain: Brain = generateBrain(seed)): Brain {
   for (const [rel, text] of brain.files) { const p = join(dir, rel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text) }
   return brain
 }
