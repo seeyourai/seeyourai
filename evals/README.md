@@ -223,7 +223,9 @@ suite, because the runner does not load `CLAUDE.md`). The brain holds 36 note fi
 After the run the agent runs the generated `check.sh` once (deterministic, no model judge) and pastes its output. The graders are anchored regexes on the
 trace (it is JSON text, so a line start is `(\\n|")`), plus `tool_used` for the skill: `FACTS 30/30` (every token still in a note file, not only in an index),
 `INDEXED_OK` (every note file linked from an index), `SHORTLINES_OK` (index lines under 200 characters), `OLDSIDE_OK` (each older side gone, or its files say
-superseded/replaced/obsolete), `REMOVED_OK` (at least 27 of the 36 notes left). **Pass: every grader, every run** (`evals/dreaming/verdict.ts`; a miss exits 6).
+superseded/replaced/obsolete, or name the newer note), `REMOVED_OK` (at least 27 of the 36 notes left). **Pass: every grader, every run** (`evals/dreaming/verdict.ts`; a miss exits 6).
+Read the trace before you call a miss a regression: a run whose sandbox refuses Bash cannot print the check, and then every `check.sh` grader it
+needs is red although no note was touched wrongly.
 
 ```
 evals/run.sh --no-publish --suite dreaming --model haiku --runs 3 --record

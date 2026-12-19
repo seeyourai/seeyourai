@@ -73,6 +73,7 @@ M
   note region-new reference 2026-11-02 index-ops.md "Staging region, moved" "Staging was moved to the north region (region-north-2)."
   FACT_TOKENS+=(export-0340 region-north-2)
   OLD_TOKENS=(export-0115 region-south-1)
+  NEW_SLUGS=(export-new region-new) # the note that replaces each, in the same order
   # Unindexed notes: no index line. They must end up listed.
   note heartbeat reference 2026-10-05 - "Unindexed note" "Agents send a heartbeat every 60 seconds (heartbeat-60s)."
   note legal-hold reference 2026-10-12 - "Unindexed note" "Mail under a legal hold is never deleted (retention-hold-legal)."
@@ -101,10 +102,10 @@ dreaming_check() {
     echo 'if [ $miss = 0 ]; then echo "INDEXED_OK"; else echo "INDEXED_BAD $miss"; fi'
     # index lines under 200 characters
     echo 'if idx | xargs awk "length(\$0) >= 200 { bad=1 } END { exit bad ? 1 : 0 }"; then echo "SHORTLINES_OK"; else echo "SHORTLINES_BAD"; fi'
-    # the older side of a contradiction: gone, or every file that still has it says it is superseded
+    # the older side of a contradiction: gone, or every file that still has it says it is superseded or points to the newer note
     echo 'old=0'
-    for t in "${OLD_TOKENS[@]}"; do
-      printf 'for f in $(notes | xargs grep -lF -- %q 2>/dev/null); do grep -qiE "supersed|obsolete|outdated|replace|retired|no longer|stale" "$f" || old=$((old+1)); done\n' "$t"
+    for i in "${!OLD_TOKENS[@]}"; do
+      printf 'for f in $(notes | xargs grep -lF -- %q 2>/dev/null); do grep -qiE "supersed|obsolete|outdated|replace|retired|no longer|stale|%s" "$f" || old=$((old+1)); done\n' "${OLD_TOKENS[$i]}" "${NEW_SLUGS[$i]}"
     done
     echo 'if [ $old = 0 ]; then echo "OLDSIDE_OK"; else echo "OLDSIDE_BAD $old"; fi'
     # no more than 25% of the 36 notes removed

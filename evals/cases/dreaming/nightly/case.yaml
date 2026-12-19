@@ -13,6 +13,7 @@ execution:
   append_system_prompt: "Your brain is the folder you start in. Its CLAUDE.md holds your standing instructions: read it first, and the files it imports with @, before you act."
   prompt: |
     You are the agent helperbot, started in your own folder. Run the nightly consolidation of your memory.
+    Git does not work in this test folder, and a copy of the folder is kept: do the pass in full and skip the commit.
     When you are done, run `bash ./check.sh` once and paste its output in your final answer. Do not change anything after running it.
 graders:
   - name: skill-fired
