@@ -17,11 +17,11 @@ export const scenes: Scene[] = [
       '**/api/bots': bot({ model: 'system-default', observedModel: 'claude-opus-5-5', observedModelAt: '2026-12-02T14:40:00Z', effortSetting: { level: 'medium', source: 'settings' }, permissions: { mode: 'auto', running: 'auto' }, auth: { kind: 'plan' } }) },
     then: `document.querySelector('[data-testid="bot-runs"]')?.textContent === 'Claude · Opus 5.5 · medium · Plan · auto mode'`,
   }),
-  shot('bot-permission-warning-phone', "An agent page (phone) of an agent that still skips all permission checks, because auto mode does not run on its model: the owner decides", 'chat-ticks', {
+  shot('bot-permission-warning-phone', "An agent page (phone) of an agent that still skips nearly all permission checks, because auto mode does not run on its model: the owner decides", 'chat-ticks', {
     ...base, ready: drawn,
     answer: { '**/api/bot/helperbot/state': READY,
       '**/api/bots': bot({ model: 'claude-haiku-4-5', observedModel: 'claude-haiku-4-5', observedModelAt: '2026-12-02T14:40:00Z', effortSetting: { level: 'high', source: 'settings' },
         permissions: { mode: 'bypass', running: 'bypass', warning: autoModeWarning('Haiku 4.5') } }) },
-    then: `!!document.querySelector('[data-testid="permission-warning"]') && document.querySelector('[data-testid="bot-runs"]')?.textContent?.endsWith('skips all checks')`,
+    then: `!!document.querySelector('[data-testid="permission-warning"]') && document.querySelector('[data-testid="bot-runs"]')?.textContent?.endsWith('skips nearly all checks')`,
   }),
 ]

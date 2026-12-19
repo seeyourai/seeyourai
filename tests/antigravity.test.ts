@@ -724,7 +724,7 @@ describe('auto permission mode leaves an Antigravity bot alone', () => {
     await expect(setPermissions({ botsDir, bot: 'helperbot' }, 'auto')).rejects.toMatchObject({ status: 409 })
     expect(readFileSync(env, 'utf8')).toBe(before)
     expect(parseEnvFile(readFileSync(env, 'utf8')).BOT_CMD).toBe(cmd)
-    // no "· auto mode" / "· skips all checks" on its page or Home
+    // no "· auto mode" / "· skips nearly all checks" on its page or Home
     expect(await readPermissionSummary({ botsDir, bot: 'helperbot', home: dir, dir: join(dir, 'helperbot'), running: true, started: null })).toBeNull()
   })
 })

@@ -99,7 +99,7 @@ function permissionOf(cmd: string, mode: unknown): AgentExposure['permission'] {
   const m = permissionModeOf(cmd)
   const skipFlag = /--dangerously-skip-permissions(?![-\w])/.test(cmd)
   const fromSettings = typeof mode === 'string' ? mode : null
-  if (m.mode === 'bypass' || fromSettings === 'bypassPermissions') return { kind: 'skip-all-checks', label: 'skips all checks', skipFlag }
+  if (m.mode === 'bypass' || fromSettings === 'bypassPermissions') return { kind: 'skip-all-checks', label: 'skips nearly all checks', skipFlag }
   if (m.mode === 'auto' || fromSettings === 'auto') return { kind: 'auto', label: 'auto mode (a classifier checks risky steps)', skipFlag }
   if (m.mode === 'other') return { kind: m.value === 'default' ? 'default' : 'other', label: m.value === 'default' ? 'asks before each risky step' : `mode ${m.value}`, skipFlag }
   return { kind: 'unset', label: 'the tool\'s own default', skipFlag }
@@ -332,7 +332,7 @@ function biggestExposures(agents: AgentExposure[], noRemote: BrainBackup[], sign
   const names = (xs: AgentExposure[]) => xs.map(a => a.name)
   const list = (xs: string[]) => (xs.length > 3 ? `${xs.slice(0, 3).join(', ')} and ${xs.length - 3} more` : xs.join(', '))
   const skip = agents.filter(a => a.permission.kind === 'skip-all-checks')
-  for (const a of skip) out.push({ key: `skip:${a.name}`, text: `${a.name} runs with every permission check off (it can run any command without asking).`, agents: [a.name] })
+  for (const a of skip) out.push({ key: `skip:${a.name}`, text: `${a.name} runs with almost every permission check off (it can run any command, usually without asking).`, agents: [a.name] })
   const secret = agents.filter(a => a.env.some(e => e.secret))
   for (const a of secret) {
     const n = a.env.filter(e => e.secret).length

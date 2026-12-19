@@ -183,7 +183,7 @@ export function permissionItems(bots: readonly { bot: string; displayName?: stri
     .map(b => ({
       key: `perm:${b.bot}`,
       tone: 'warn' as const,
-      title: `${labelOf(b.bot, b.displayName)} skips all permission checks`,
+      title: `${labelOf(b.bot, b.displayName)} skips nearly all permission checks`,
       detail: b.permissions!.warning!,
       action: { label: 'Decide', href: settingsHref(b.bot) },
     }))

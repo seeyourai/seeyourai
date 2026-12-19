@@ -20,7 +20,7 @@ const CHOICES = [
   {
     mode: 'bypass' as const,
     title: 'Skip all permission checks (dangerous)',
-    note: 'Bypass: no checks at all, it can run any command and change any file your account can. Only you can choose it, from your signed-in session.',
+    note: 'Bypass: skips nearly all checks (Claude Code can still ask before a removal it can\'t rule out). It can run any command and change any file your account can. Only you can choose it, from your signed-in session.',
   },
 ]
 
@@ -40,7 +40,7 @@ export function PermissionModePanel({ bot, edits, onChanged }: {
   }, [bot, edits])
 
   const choose = async (mode: 'auto' | 'bypass') => {
-    if (mode === 'bypass' && !window.confirm(`Skip all permission checks for ${bot}? This is dangerous: after its next restart it can run any command and change any file your account can, with no check. It stays this way after updates until you choose Auto.`)) return
+    if (mode === 'bypass' && !window.confirm(`Skip all permission checks for ${bot}? This is dangerous: after its next restart it can run any command and change any file your account can, with almost no check. It stays this way after updates until you choose Auto.`)) return
     setBusy(true); setErr(null)
     try {
       const r = await api.setPermissionMode(bot, mode)

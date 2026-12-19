@@ -20,7 +20,7 @@ export function PermissionNotice({ permissions, settings }: {
       {permissions?.warning && (
         <AttentionCard
           tone="warn" testid="permission-warning"
-          title="Skips all permission checks" detail={permissions.warning}
+          title="Skips nearly all permission checks" detail={permissions.warning}
           action={settings && <Button asChild variant="outline" size="sm" className="flex-none"><Link to={settings}>Decide</Link></Button>}
         />
       )}

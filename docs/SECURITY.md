@@ -19,7 +19,7 @@ give an agent credentials it doesn't need. Who can send an agent a message at al
 
 **The `seeyourai` binary does not load files from the folder it is run in.** It is built with Bun's `bunfig.toml`, `.env`, `tsconfig.json` and `package.json` autoload off, so running it inside a cloned repo or a job's folder cannot run that folder's code or change its settings; a checkout is started with `--no-env-file` and its own bunfig.
 
-**Bypass is a choice per agent, never the default.** Settings → Permissions → "Skip all permission checks (dangerous)", in your own signed-in session, or `seeyourai agent permissions <agent> bypass` typed by you at a terminal, launches it with `--dangerously-skip-permissions`: no check and no question at all, it can read, change, delete and run anything your user account can. Agents made before auto mode was the default switch to auto mode at their next restart, unless auto mode cannot run on their model ([Existing agents](#existing-agents)).
+**Bypass is a choice per agent, never the default.** Settings → Permissions → "Skip all permission checks (dangerous)", in your own signed-in session, or `seeyourai agent permissions <agent> bypass` typed by you at a terminal, launches it with `--dangerously-skip-permissions`: it skips nearly all permission checks and questions, and can read, change, delete and run anything your user account can. Claude Code keeps one built-in check that can still ask: before a removal it cannot rule out as dangerous, which includes commands it cannot parse with certainty (a long heredoc or an inline script) even when they delete nothing. `ask` rules in `.claude/settings.json` can also prompt in this mode. The prompt does not say which it was: Claude Code sends no reason, so the chat card says so and does not guess. Agents made before auto mode was the default switch to auto mode at their next restart, unless auto mode cannot run on their model ([Existing agents](#existing-agents)).
 
 **The harness answers two of Claude Code's startup questions for the agent:** "do you trust this folder?", only for the agent's own folder (or the folder of a session you start from the dashboard's Terminal tab), and the development-channels warning, when the launch command asks for such channels. Nobody reviews the hooks and MCP servers in the agent's folder either, so treat that folder as code you run.
 
@@ -206,7 +206,7 @@ An agent answers Claude Code's permission prompts one of two ways, set per agent
 ```bash
 seeyourai agent permissions mybot          # which one it uses now
 seeyourai agent permissions mybot auto     # the default for a new agent
-seeyourai agent permissions mybot bypass   # no checks at all
+seeyourai agent permissions mybot bypass   # skips nearly all checks
 seeyourai agent restart mybot
 ```
 
@@ -226,7 +226,7 @@ Before auto mode, every new agent got `--dangerously-skip-permissions`, so an ex
 - **Left exactly as they are:** a locked-down agent; an agent on a local model (`BOT_PROVIDER`); and an agent whose launch command sets permissions its own way (`--settings`, `--permission-mode`, `--permission-prompt-tool`, `--allowedTools`, `--disallowedTools` or `--tools`).
 - **A model without auto mode.** Claude Code does not refuse auto mode on such a model: it starts in `default` mode and asks before nearly every command, and an agent nobody is watching then waits for answers. So an agent whose model is not known to have auto mode keeps skipping all checks, and its page and Home say so ("This agent can't use auto mode on Haiku 4.5, so it still skips all permission checks"). Change its model, or confirm with "Skip all permission checks" in Settings → Permissions. Known to have auto mode: no model named (Claude Code's default), the `opus`, `sonnet` and `fable` aliases, and Opus, Sonnet or Fable 5 and later, Haiku 5.5 and later. The model is read from `--model`, `ANTHROPIC_MODEL` in front of the command, and the `model` (or `env`) of the agent folder's `.claude/settings.local.json`, `.claude/settings.json` and your `~/.claude/settings.json`. An agent sent to another endpoint (`ANTHROPIC_BASE_URL`, Bedrock, Vertex) is kept too.
 
-![An agent page on a phone: this agent can't use auto mode on Haiku 4.5, so it still skips all permission checks, with a Decide button](media/bot-permission-warning-phone.webp)
+![An agent page on a phone: this agent can't use auto mode on Haiku 4.5, so it still skips nearly all permission checks, with a Decide button](media/bot-permission-warning-phone.webp)
 
 **What auto mode does.** Claude Code's own allow, ask and deny rules (the agent's `.claude/settings.json`) are applied first. Reading, and editing inside the agent's folder, go ahead. Everything else is shown to a classifier, which either lets it run or blocks it. A block goes back to the model only: no prompt opens, so the dashboard and Telegram see nothing unless the agent says so. The web and Telegram channels tell the agent to do exactly that: say in the same conversation what it tried and why it was stopped, ask, and try again only after you say yes. After 3 blocks in a row, or 20 in a session, Claude Code stops auto-approving and asks instead.
 
