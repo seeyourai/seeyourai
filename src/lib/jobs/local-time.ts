@@ -6,3 +6,8 @@ export function localTime(ms: number, tz?: string): string {
   const g = (t: string) => parts.find(p => p.type === t)?.value ?? ''
   return `${g('year')}-${g('month')}-${g('day')} ${g('hour')}:${g('minute')} ${g('timeZoneName')}`
 }
+
+/** This computer's IANA zone, e.g. "America/New_York"; what the dashboard sends so a phone elsewhere can say which clock a schedule uses. */
+export function computerZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone
+}

@@ -60,6 +60,8 @@ export interface View {
   storage?: Record<string, string>
   /** prefers-reduced-motion. Default no-preference. */
   motion?: 'reduce'
+  /** The viewer's own time zone (IANA). Default UTC, which is also the example computer's. */
+  timezone?: string
   /** A script run in the page before its own, after the stage's (a stand-in for what a native app around the page would offer). */
   init?: string
 }
@@ -82,7 +84,7 @@ export async function openPage(browser: Browser, v: View & { stillCss?: boolean 
     deviceScaleFactor: v.scale ?? 1,
     isMobile: !!v.phone,
     hasTouch: !!v.phone,
-    timezoneId: 'UTC',
+    timezoneId: v.timezone ?? 'UTC',
     locale: 'en-US',
     colorScheme: 'dark',
     reducedMotion: v.motion ?? 'no-preference',

@@ -15,6 +15,9 @@ export const scenes: Scene[] = [
   ...pair('calendar-week', 'The week: a 9-to-5 block, a monthly meeting, and an every-two-weeks run', 'calendar-events', {
     motion: 'reduce', path: '/schedules?view=week&date=2026-12-02', ready: weekReady, final: fits,
   }),
+  shot('calendar-week-other-zone-phone', "The week seen from a phone in another time zone: every run is at the computer's hour, and one quiet line says so", 'calendar-events', {
+    motion: 'reduce', path: '/schedules?view=week&date=2026-12-02', size: [390, 1100], timezone: 'Asia/Tokyo', ready: `${weekReady} && ${text('You are 9 hours ahead')}`, final: fits,
+  }),
   shot('calendar-day-phone', 'Tapping Wednesday opens that day (phone)', 'calendar-events', {
     motion: 'reduce', path: '/schedules?view=week&date=2026-12-02', size: [390, 844],
     ready: weekReady,

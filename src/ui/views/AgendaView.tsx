@@ -10,12 +10,14 @@
 
 import { useMemo, useState, type ReactNode } from 'react'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
-import { api, clock, clockRange, describeRunView, lastDayLine, relative, type CalDay, type Calendar, type Recurring, type ScheduleRuns } from '../api.ts'
+import { api, describeRunView, lastDayLine, relative, type CalDay, type Calendar, type Recurring, type ScheduleRuns } from '../api.ts'
 import { navigate, usePoll } from '../hooks.ts'
 import { Panel } from '../components/basics.tsx'
 import { BotPicture } from '../components/BotPicture.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { calendarWhere } from '../bot-calendar.ts'
+import { clockIn, clockRangeIn, repeatLine, viewerHour12 } from '../schedule-zone.ts'
+import { ZoneNote } from '../components/ZoneNote.tsx'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -113,7 +115,7 @@ export function RecurringCard({ r }: { r: Recurring }) {
   )
 }
 
-export function Day({ day, alwaysOn }: { day: CalDay; alwaysOn: Recurring[] }) {
+export function Day({ day, alwaysOn, zone }: { day: CalDay; alwaysOn: Recurring[]; zone?: string }) {
   // A frequent routine can still be day-restricted, so only count the ones
   // whose active-days list actually includes this day.
   const firingHere = alwaysOn.filter(r => r.daysActive.includes(day.key))
@@ -136,7 +138,7 @@ export function Day({ day, alwaysOn }: { day: CalDay; alwaysOn: Recurring[] }) {
           <RowList>
             {day.events.filter(e => !e.continued).map((e, i) => (
               <ScheduleLink bot={e.bot} schedule={e.schedule} className={ROW} key={`${e.iso}-${e.schedule}-${i}`}>
-                <span className={WHEN}>{clockRange(e.iso, e.endIso)}</span>
+                <span className={WHEN}>{clockRangeIn(e.iso, e.endIso, zone)}</span>
                 <BotPicture bot={e.bot} size="xs" />
                 <span>{e.schedule}</span>
                 <span className="ml-auto text-xs text-faint">{botLabel(e.bot)}</span>
@@ -151,13 +153,13 @@ export function Day({ day, alwaysOn }: { day: CalDay; alwaysOn: Recurring[] }) {
 }
 
 /** Runs that did not finish, newest first. */
-export function NotDone({ items }: { items: NonNullable<Calendar['unfinished']> }) {
+export function NotDone({ items, zone }: { items: NonNullable<Calendar['unfinished']>; zone?: string }) {
   return (
     <Section title="Not done">
       <RowList>
         {items.map(r => (
           <ScheduleLink bot={r.bot} schedule={r.schedule} className={ROW} key={`${r.bot}-${r.schedule}`}>
-            <span className={WHEN}>{clock(r.at)}</span>
+            <span className={WHEN}>{clockIn(r.at, zone)}</span>
             <BotPicture bot={r.bot} size="xs" />
             <span>
               {r.schedule} <span className="text-xs text-dim">{r.text}</span>
@@ -214,6 +216,7 @@ export function Filters({ rows, bot, prefs, query, onPrefs, onQuery }: {
 
 export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[] }) {
   const t = data.lastDay
+  const hour12 = viewerHour12()
   const problems = [
     t.missed && `${t.missed} missed`,
     t.noReply && `${t.noReply} no reply`,
@@ -229,7 +232,8 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
         </div>
         {rows.length === 0 && <div className="text-xs text-faint">No schedule matches.</div>}
         <ItemGroup className="-mx-4 w-auto gap-0">
-          {rows.map(({ bot, name, last, paused, at, ran, missed, ended, invalid, human, checkStatus, builtIn }) => {
+          {rows.map(({ bot, name, last, paused, at, ran, missed, ended, invalid, human: serverHuman, checkStatus, builtIn }) => {
+            const human = serverHuman === undefined ? undefined : repeatLine(serverHuman, hour12)
             const d = last && describeRunView(last)
             const tone = invalid || missed ? RUN_TONE.err : ran ? RUN_TONE.ok : paused || ended || !d ? 'text-faint' : d.tone && RUN_TONE[d.tone]
             return (
@@ -325,8 +329,9 @@ export function AgendaView({ bot, readOnly = false }: { bot?: string; readOnly?:
           const c = calendarWhere(c0, keep)
           return (
             <SectionStack>
+              <ZoneNote zone={c0.zone ?? runs.data?.zone} />
               {scoped && mine.length > 0 && <RunHistory data={scoped} rows={shown} />}
-              {!!c.unfinished?.length && <NotDone items={c.unfinished} />}
+              {!!c.unfinished?.length && <NotDone items={c.unfinished} zone={c0.zone} />}
               {c.recurring.length > 0 && (
                 <Section title="Always on">
                   <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-3">
@@ -335,7 +340,7 @@ export function AgendaView({ bot, readOnly = false }: { bot?: string; readOnly?:
                 </Section>
               )}
               <Section title="Next 7 days" className="gap-0">
-                {c.days.map(d => <Day key={d.key} day={d} alwaysOn={c.recurring} />)}
+                {c.days.map(d => <Day key={d.key} day={d} alwaysOn={c.recurring} zone={c0.zone} />)}
               </Section>
             </SectionStack>
           )
