@@ -139,6 +139,22 @@ edits pause for the agent to resolve.
 If the brain is git-crypt encrypted (recommended for a personal brain — see [PRIVACY.md](PRIVACY.md)),
 any backup machine also needs the key to read anything.
 
+**A brain with several agents: say which agent it is.** Each agent has its own folder, and the top of the repository has no
+instructions, so a session opened there starts as nobody, with no memory. Open the session in the agent's folder, or, where you
+can only open the whole repository (a cloud session), paste this as the first message, with your agent's name:
+
+```
+You are my agent helperbot, in a backup session. Read helperbot/CLAUDE.md, helperbot/memory/MEMORY.md
+and shared/memory/MEMORY.md, and act as helperbot from here on. Commit and push after every change.
+```
+
+Name the instructions file that is really in git: `AGENTS.md` for a newer agent, `CLAUDE.md` for an older one
+(`git ls-files helperbot`). A generated `AGENTS.md` is not committed. Leave out `shared/memory/` if your brain has none.
+
+A backup session has the files and nothing else: no schedules, no Telegram or dashboard chat, no mail from other agents, and
+git-crypt files stay unreadable without the key. Do not put a `CLAUDE.md` at the top of the repository to fix this: Claude
+Code also loads the files in parent folders, so every agent would load it at every start.
+
 ## State files (all under `.watchdog/`, gitignored)
 
 | File | Meaning |
