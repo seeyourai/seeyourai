@@ -153,6 +153,13 @@ export const WORKER_PATH = 'WORKER.md'
 const SKILL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const kb = (n: number) => (n < 1024 ? `${n} bytes` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`)
 
+/** Names for a warning, whole ones only: a list cut inside a name hides the very note someone looks for. */
+function nameList(names: readonly string[], max = 4000): string {
+  let n = 0
+  for (let len = 0; n < names.length && (len += names[n]!.length + 2) <= max; n++) { /* counted */ }
+  return names.slice(0, n).join(', ') + (n < names.length ? ` and ${names.length - n} more` : '')
+}
+
 /** Whether a note may never go in, whatever asked for it. */
 function barred(slug: string, fm: Record<string, string>): string | null {
   if (/^restart-handoff/i.test(slug)) return 'a restart handoff is never sent'
@@ -853,9 +860,10 @@ export async function buildAgentPackage(
     const idx = await readPlain(join(own, 'MEMORY.md'), PACKAGE_LIMITS.importBytes, 'memory/MEMORY.md').catch(() => null)
     const order: string[] = []
     const retiredSlugs = new Set<string>()
+    const byHeading = new Set<string>()
     const lineOf = new Map<string, string>()
-    for (const { slug, retired, line } of indexLinks(idx?.toString('utf8') ?? '')) {
-      if (slug !== 'MEMORY' && SLUG_RE.test(slug) && !/^shared-/i.test(slug) && !order.includes(slug)) { order.push(slug); lineOf.set(slug, line); if (retired) retiredSlugs.add(slug) }
+    for (const { slug, retired, byHeading: under, line } of indexLinks(idx?.toString('utf8') ?? '')) {
+      if (slug !== 'MEMORY' && SLUG_RE.test(slug) && !/^shared-/i.test(slug) && !order.includes(slug)) { order.push(slug); lineOf.set(slug, line); if (retired) retiredSlugs.add(slug); if (under) byHeading.add(slug) }
     }
     // A core MEMORY.md often names its topic indexes as plain paths in prose (`./memory/index-rules.md`), not as links: those count too.
     for (const m of (idx?.toString('utf8') ?? '').matchAll(/(?:^|[\s`'"(/])(index-[A-Za-z0-9._-]*?)\.md\b/g)) {
@@ -877,7 +885,7 @@ export async function buildAgentPackage(
       const boost = [...tokenize(`${ix.replace(/^index[-_]?/i, '').replace(/[-_.]/g, ' ')} ${title}`)].some(w => jobWords.has(w)) ? 1 : 0
       for (const l of indexLinks(text)) {
         if (l.slug === 'MEMORY' || !SLUG_RE.test(l.slug) || /^shared-/i.test(l.slug) || isIndexSlug(l.slug) || order.includes(l.slug) || indexed.includes(l.slug)) continue
-        indexed.push(l.slug); lineOf.set(l.slug, l.line); if (l.retired) retiredSlugs.add(l.slug); topicBoost.set(l.slug, boost)
+        indexed.push(l.slug); lineOf.set(l.slug, l.line); if (l.retired) retiredSlugs.add(l.slug); if (l.byHeading) byHeading.add(l.slug); topicBoost.set(l.slug, boost)
       }
     }
     // Priority: the always/card-linked notes first (MEMORY.md order, notes it does not list after, then user > feedback > project > reference), then the other linked notes.
@@ -914,10 +922,17 @@ export async function buildAgentPackage(
       picked.set(slug, note)
       used += add1
     }
-    if (retiredLeft.length) warnings.push(`${retiredLeft.length} memory note${retiredLeft.length === 1 ? '' : 's'} skipped as retired (the index marks ${retiredLeft.length === 1 ? 'it' : 'them'} retired or historical): ${retiredLeft.join(', ').slice(0, 200)}; name ${retiredLeft.length === 1 ? 'it' : 'them'} with --memory to include ${retiredLeft.length === 1 ? 'it' : 'them'}`)
+    if (retiredLeft.length) warnings.push(`${retiredLeft.length} memory note${retiredLeft.length === 1 ? '' : 's'} skipped as retired (the index marks ${retiredLeft.length === 1 ? 'it' : 'them'} retired or historical): ${nameList(retiredLeft)}; name ${retiredLeft.length === 1 ? 'it' : 'them'} with --memory to include ${retiredLeft.length === 1 ? 'it' : 'them'}`)
+    // A dropped rule costs more than a dropped fact: a note that only a heading retires is named apart (one its own line retires was meant).
+    const unsure: string[] = []
+    for (const slug of retiredLeft.filter(x => byHeading.has(x))) {
+      const n = await readNote(own, slug).catch(() => null)
+      if (n && !barred(slug, n.fm)) unsure.push(slug)
+    }
+    if (unsure.length) warnings.push(`check ${unsure.length === 1 ? 'this skipped note, it' : `these ${unsure.length} skipped notes, they`} may still be in force (only the heading above ${unsure.length === 1 ? 'it' : 'them'} in the index says retired): ${nameList(unsure)}; move a live one out of that section, or write RETIRED on the line of an old one`)
     if (tooBig.length) warnings.push(`${tooBig.join(', ').slice(0, 300)} left out: one note may be at most ${kb(PACKAGE_LIMITS.noteBytes)}; name ${tooBig.length === 1 ? 'it' : 'them'} with --memory to include ${tooBig.length === 1 ? 'it' : 'them'}`)
     if (queue.length && skipped.includes(queue[0]!)) warnings.push(`the highest-priority memory note '${queue[0]}' does not fit the memory limit even on its own (${kb(PACKAGE_LIMITS.memoryBytes)}); name what the job needs with --memory`)
-    if (skipped.length) warnings.push(`${skipped.length} memory note${skipped.length === 1 ? '' : 's'} left out to fit the memory limit (${kb(PACKAGE_LIMITS.memoryBytes)}, ${PACKAGE_LIMITS.memoryNotes} notes): ${skipped.join(', ').slice(0, 200)}; the job can ask for them`)
+    if (skipped.length) warnings.push(`${skipped.length} memory note${skipped.length === 1 ? '' : 's'} left out to fit the memory limit (${kb(PACKAGE_LIMITS.memoryBytes)}, ${PACKAGE_LIMITS.memoryNotes} notes): ${nameList(skipped)}; the job can ask for them`)
   }
   // In priority order (named, then the always/card-linked notes, then the relevance queue), the order the picks were made: MEMORY.md lists them so.
   const notes = [...picked.entries()]
