@@ -1892,8 +1892,8 @@ export const api = {
   workers: () => getJSON<WorkersResponse>('/api/workers'),
   /** What Run now would be billed with, before the press (GET /api/jobs/terms). */
   jobTerms: (bot: string, card: string, runner?: 'claude-code' | 'agent-sdk') => getJSON<JobTerms>(`/api/jobs/terms?${new URLSearchParams({ bot, card, ...(runner ? { runner } : {}) })}`),
-  /** Runs (job records) of an agent, a card or a computer. */
-  jobs: (f: { agent?: string; card?: string; worker?: string }) =>
+  /** Runs (job records) of an agent, a card or a computer. `live`: only the ones that have not ended; a poll that shows what runs now asks for that. */
+  jobs: (f: { agent?: string; card?: string; worker?: string; live?: '1' }) =>
     getJSON<{ jobs: Job[] }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
   /** Where a job would run, and why (lib/jobs/placement.ts): nothing is made. */

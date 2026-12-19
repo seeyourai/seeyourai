@@ -235,7 +235,7 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
   // says so in a small line, and is asked again on the next poll.
   const cloneList = useSharedPoll('clones', api.allInstances, 5000)
   // The running jobs (this computer's and workers'), by agent, polled slowly.
-  const jobList = useSharedPoll('jobs-all', () => api.jobs({}), 15_000)
+  const jobList = useSharedPoll('jobs-live', () => api.jobs({ live: '1' }), 15_000)
   const jobsOf = jobsByAgent(jobList.data?.jobs)
   // Sub-agents run inside an agent's session (not jobs): the fleet read counts them, shared with the other pages that poll it.
   const fleet = useSharedPoll('fleet', api.fleet, 60_000)

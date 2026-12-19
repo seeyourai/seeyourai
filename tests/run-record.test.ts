@@ -4,6 +4,7 @@
 
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
+import { readFileSync } from 'node:fs'
 import { rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -108,7 +109,20 @@ describe('the list route', () => {
     expect((await list('?card=task-9')).map(j => j.id)).toEqual(['j-old111'])
     expect((await list('?agent=HelperBot')).length).toBe(2)
     expect((await list('?agent=nobody')).length).toBe(0)
+    // live=1: only what has not ended, alone and with another filter; anything else keeps the whole list.
+    expect((await list('?live=1')).map(j => j.status)).toEqual(['queued', 'queued'])
+    expect((await list('?agent=helperbot&live=1')).map(j => j.worker)).toEqual(['demo-linux'])
+    expect((await list('?live=0')).length).toBe(3)
     for (const j of await list('')) expect('jobKeyHash' in j).toBe(false)
+  })
+
+  test('what every open page polls asks for running jobs only, never the whole history', () => {
+    const src = (f: string) => readFileSync(join(import.meta.dir, '../src/ui/components', f), 'utf8')
+    for (const f of ['BotSidebar.tsx', 'RightNow.tsx']) {
+      const calls = src(f).match(/api\.jobs\([^)]*\)/g) ?? []
+      expect(calls.length).toBeGreaterThan(0)
+      for (const c of calls) expect(c).toContain("live: '1'")
+    }
   })
 
   test('same access as the other job routes: full only, never a worker token, a bad billing is refused', async () => {

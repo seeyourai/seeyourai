@@ -266,7 +266,7 @@ function OpenPanel({ bot, board, onToggle }: { bot: string; board: Board | null;
   // A chat-only device may not read them, so it keeps the fleet's count.
   const chatOnly = useSessionScope() === 'chat'
   const helpers = useSharedPoll(chatOnly ? 'helpers-off' : `helpers:${bot}`, () => (chatOnly ? Promise.resolve(null) : api.helpers(bot)), 10_000)
-  const jobs = useSharedPoll(chatOnly ? 'jobs-off' : `jobs-running:${bot}`, () => (chatOnly ? Promise.resolve(null) : api.jobs({ agent: bot })), 15_000)
+  const jobs = useSharedPoll(chatOnly ? 'jobs-off' : `jobs-running:${bot}`, () => (chatOnly ? Promise.resolve(null) : api.jobs({ agent: bot, live: '1' })), 15_000)
   const items = runningOf(helpers.data?.helpers ?? null, jobs.data?.jobs ?? null)
   const data = rightNowOf(bot, board, now, { feed: feed.data?.events, agents, items })
   return <RightNowPanel bot={bot} data={data} now={now} collapsed={false} onToggle={onToggle} beside />

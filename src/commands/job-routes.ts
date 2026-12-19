@@ -12,7 +12,7 @@
 //
 // THIS computer's routes, for its own bots (loopback) and its signed-in owner; never a worker
 // token, never another computer:
-//   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=&agent=]  GET /api/jobs/<id>
+//   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=&agent=&live=1]  GET /api/jobs/<id>
 //   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
 //   POST /api/jobs/<id>/answer {text, question?, bot?}     answers a blocked job's question
 //   POST /api/jobs/<id>/fetch {into}                       owner session only: land a repo job's commits as branch job/<id> in that checkout (what `job fetch` does)
@@ -791,7 +791,9 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
   if (p === '/api/jobs') {
     if (req.method === 'GET') {
       const jobs = await o.jobs.list({ card: url.searchParams.get('card') ?? undefined, worker: url.searchParams.get('worker') ?? undefined, agent: url.searchParams.get('agent') ?? undefined })
-      return Response.json({ jobs: await withWorkerAway(jobs.map(jobView), o) }, nostore)
+      // live=1: only jobs that have not ended. Every open page polls this, and the whole history with its results and package lists is megabytes.
+      const wanted = url.searchParams.get('live') === '1' ? jobs.filter(j => !isFinal(j.status)) : jobs
+      return Response.json({ jobs: await withWorkerAway(wanted.map(jobView), o) }, nostore)
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
     return createJob(req, ctx, o, { clone })
