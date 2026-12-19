@@ -184,6 +184,8 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'chat', methods: ['POST'], match: /^\/api\/devices\/key\/remove$/, label: 'remove a fingerprint key' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/brain-changes\/c-[0-9a-f]{8}\/(?:accept|decline|promote)$/, label: 'the agent\'s brain changes' },
   { minScope: 'owner', methods: ['GET'], match: /^\/api\/brain-changes\/held$/, label: 'memory held for the owner' },
+  // A schedule's when: check runs as a shell command here once approved: approving or declining it is the owner's (the route also wants a signed-in Owner session).
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/schedules\/check-approval$/, label: 'approve a schedule\'s check' },
   { minScope: 'owner', methods: ['POST'], match: /^\/auth\/register\/(?:begin|finish)$/, label: 'passkey enrolment' },
   { minScope: 'full', methods: '*', match: /^\/mcp(?:\/.*)?$/, label: 'MCP endpoint' },
   { minScope: 'full', methods: '*', match: /^\/ws\/browser\/.+$/, label: 'agent browser live view websocket' },
@@ -216,7 +218,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:activity|usage|usage\/window|plan-meter|telemetry|capacity|capacity\/plan|links)$/, label: 'dashboard telemetry' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:harness\/releases|harness\/update|android\/latest|android\/apk)$/, label: 'release and app info' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:bot-files|bot-file|bot-asset)$/, label: 'read-only agent files' },
-  { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:schedules|calendar|schedules\/runs|schedules\/detail)$/, label: 'read-only schedules' },
+  { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:schedules|calendar|schedules\/runs|schedules\/detail|schedules\/checks-waiting)$/, label: 'read-only schedules' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:board\/waiting|board\/work|board\/usage|board\/feed|boards|boards\/[^/]+\/board)$/, label: 'read-only boards' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:mail|inbox|peers|mailgraph)$/, label: 'read-only mail and peers' },
   { minScope: 'chat', methods: ['GET'], match: /^\/api\/(?:push\/key|notify\/settings|notify\/feed)$/, label: 'read-only notifications' },

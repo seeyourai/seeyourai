@@ -18,7 +18,8 @@ import { PlusIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
-import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer } from '../api.ts'
+import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer, type WaitingScheduleCheck } from '../api.ts'
+import { CheckWaitingRow } from '../components/CheckWaiting.tsx'
 import { usePoll } from '../hooks.ts'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { Link } from '../components/bot-parts.tsx'
@@ -172,23 +173,53 @@ function NeedsYou({ items }: { items: NeedsYouItem[] }) {
   )
 }
 
-/** Tasks on the bots' boards that are assigned to you, so a bot that is stuck on you is not waiting unseen. */
-function WaitingOnYou({ peers }: { peers?: readonly Peer[] }) {
+/**
+ * Tasks on the bots' boards that are assigned to you, so a bot that is stuck on you is not waiting unseen, and the
+ * schedules that do not run until you approve their check. `cards` off (the Board view, which shows the cards itself):
+ * the schedules alone.
+ */
+function WaitingOnYou({ peers, cards = true }: { peers?: readonly Peer[]; cards?: boolean }) {
   const w = useBoardWaiting()
-  return <WaitingList items={w.data?.waiting ?? []} peers={peers} />
+  const checks = usePoll(() => api.checksWaiting(), 30_000)
+  return <WaitingList items={cards ? w.data?.waiting ?? [] : []} checks={checks.data?.waiting} refusal={checks.data?.refusal ?? null} onChecksDone={checks.reload} peers={peers} />
+}
+
+type WaitingBlock = { bot: string; host?: string; items: (BoardWaiting & { host?: string })[]; checks: WaitingScheduleCheck[] }
+
+/** One block per bot: its schedules waiting on a check first (they do not run at all), then its cards. */
+export function waitingBlocks(items: readonly (BoardWaiting & { host?: string })[], checks: readonly WaitingScheduleCheck[]): WaitingBlock[] {
+  const blocks: WaitingBlock[] = groupWaiting(items).map(g => ({ bot: g.bot, ...(g.host ? { host: g.host } : {}), items: g.items, checks: [] }))
+  for (const c of checks) {
+    // Schedules are this computer's: they join this computer's block for the bot, never one on another computer.
+    let b = blocks.find(x => !x.host && x.bot === c.bot)
+    if (!b) { b = { bot: c.bot, items: [], checks: [] }; blocks.push(b) }
+    b.checks.push(c)
+  }
+  return blocks.map((b, n) => ({ b, n })).sort((x, y) => Number(y.b.checks.length > 0) - Number(x.b.checks.length > 0) || x.n - y.n).map(e => e.b)
 }
 
 /** The list itself, folded to one line ("Waiting on you" and a count) until opened: one block per bot, shaped like "Working on now"; each line opens that task's page. */
-export function WaitingList({ items, peers, open }: { items: (BoardWaiting & { host?: string })[]; peers?: readonly PeerAddr[]; open?: boolean }) {
-  if (!items.length) return null
+export function WaitingList({ items, checks = [], refusal = null, onChecksDone, peers, open, now }: {
+  items: (BoardWaiting & { host?: string })[]
+  /** Schedules whose check waits for your OK (GET /api/schedules/checks-waiting). */
+  checks?: WaitingScheduleCheck[]
+  /** Why this device may not approve one (null: it may). */
+  refusal?: string | null
+  onChecksDone?: () => void
+  peers?: readonly PeerAddr[]
+  open?: boolean
+  now?: number
+}) {
+  if (!items.length && !checks.length) return null
   return (
     <section data-testid="waiting-on-you">
-      <Disclosure id="home-waiting" title="Waiting on you" count={items.length} alert defaultOpen={open}>
+      <Disclosure id="home-waiting" title="Waiting on you" count={items.length + checks.length} alert defaultOpen={open || checks.length > 0}>
       <div className="botlist">
-        {groupWaiting(items).map(g => (
+        {waitingBlocks(items, checks).map(g => (
           <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={`${g.host ?? ''}/${g.bot}`} data-testid="waiting-bot">
             <Head b={g} peers={peers} />
             <ul className="list-none m-0 mt-1.5 p-0">
+              {g.checks.map(c => <CheckWaitingRow key={`check/${c.name}`} c={c} refusal={refusal} onDone={() => onChecksDone?.()} now={now} />)}
               {g.items.map(i => {
                 const to = cardUrl(i, i.id, peers)
                 const body = (
@@ -297,8 +328,8 @@ export function HomeView() {
           <TabsTrigger value="board" className="px-4">Board</TabsTrigger>
         </TabsList>
       </Tabs>
-      {/* The board holds what Waiting on you and Working on now say, so only one of them is drawn. */}
-      {view === 'board' ? <FleetBoard peers={peers.data?.peers} /> : view === 'feed' ? (
+      {/* The board holds the cards Waiting on you and Working on now show, so only one of them is drawn; schedules waiting on a check are not on it. */}
+      {view === 'board' ? <><WaitingOnYou peers={peers.data?.peers} cards={false} /><FleetBoard peers={peers.data?.peers} /></> : view === 'feed' ? (
         <>
           <WaitingOnYou peers={peers.data?.peers} />
           <HomeFeed data={feed} />

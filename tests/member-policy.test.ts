@@ -205,7 +205,7 @@ describe("the 'member' level in scope-policy", () => {
     ['terminal API', '/api/terminal'], ['terminal access check', '/api/terminal-access'], ['terminal websocket', '/ws/terminal/x'],
     ['agent send-command (tmux)', '/api/bot/helperbot/send-command'], ['instances list', '/api/instances'], ['end an instance', '/api/instances/i-0123abcd/end'],
     ['computers let in', '/api/access/hosts'], ['people the owner lets in', '/api/people'], ['access trust settings', '/api/access/pin'], ['device management', '/api/devices/approve'], ['fingerprint key status', '/api/devices/key/status'], ['fingerprint key enrol and proof', '/api/devices/key/enroll/begin'], ['remove a fingerprint key', '/api/devices/key/remove'],
-    ["the agent's brain changes", '/api/brain-changes/c-0123abcd/accept'], ['memory held for the owner', '/api/brain-changes/held'], ['passkey enrolment', '/auth/register/begin'],
+    ["the agent's brain changes", '/api/brain-changes/c-0123abcd/accept'], ['memory held for the owner', '/api/brain-changes/held'], ["approve a schedule's check", '/api/schedules/check-approval'], ['passkey enrolment', '/auth/register/begin'],
     ['MCP endpoint', '/mcp'], ['agent browser live view websocket', '/ws/browser/x'], ['agent browser routes', '/api/bot/helperbot/browser'],
     ['agent context breakdown', '/api/bot/helperbot/context'], ['agent full history (chat, channels and work sessions)', '/api/bot/helperbot/history'],
     ['healthz', '/healthz'], ['auth state', '/auth/state'], ['logout', '/auth/logout'], ['sign-in credential checks', '/auth/pin'],

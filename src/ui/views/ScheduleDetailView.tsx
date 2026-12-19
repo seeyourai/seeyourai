@@ -3,7 +3,8 @@
 // edit, run now, pause, delete); `Detail` draws them only when it is given them, so the facts read the same without.
 
 import { useState } from 'react'
-import { api, type ScheduleDetail } from '../api.ts'
+import { api, ApiError, type ScheduleDetail } from '../api.ts'
+import { hasHiddenChars, visibleCommand } from '../check-command.ts'
 import { botTabHref } from '../bot-tabs.ts'
 import { endsWords, parseEnds } from '../../lib/bot/schedule-when.ts'
 import { copyText } from '../copy-text.ts'
@@ -60,6 +61,8 @@ function CheckApproval({ d, onChanged }: { d: ScheduleDetail; onChanged?: () => 
       onChanged?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
+      // The check changed since this page read it: nothing was approved; read it again so the new command shows.
+      if (e instanceof ApiError && e.status === 409) onChanged?.()
     } finally {
       setBusy(false)
     }
@@ -79,7 +82,8 @@ function CheckApproval({ d, onChanged }: { d: ScheduleDetail; onChanged?: () => 
         <div className="text-xs text-dim">
           Runs as a shell command in {d.bot}'s folder before waking the agent. Exit 0 wakes the agent; any other exit skips the run.
         </div>
-        <pre className="m-0 rounded-ctl border border-line-soft bg-surface p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-(--code-text)" data-testid="check-command">{c.command}</pre>
+        <pre className="m-0 rounded-ctl border border-line-soft bg-surface p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] text-(--code-text)" data-testid="check-command">{visibleCommand(c.command)}</pre>
+        {hasHiddenChars(c.command) && <div className="text-xs text-warn">It holds characters that draw nothing; each is shown as its code (⟨U+…⟩).</div>}
         {c.canApprove && (
           <div className="flex flex-wrap items-center gap-2" data-testid="check-approval-buttons">
             {c.status !== 'approved' && (
@@ -89,6 +93,12 @@ function CheckApproval({ d, onChanged }: { d: ScheduleDetail; onChanged?: () => 
               <Button variant="outline" size="sm" onClick={() => decide('declined')} disabled={busy} data-testid="decline-check">Decline</Button>
             )}
           </div>
+        )}
+        {!c.canApprove && c.status === 'pending' && (
+          <p className="m-0 text-sm" data-testid="check-approval-terminal">
+            Only the owner, signed in, can approve it here. Or in your own terminal:
+            <code className="mt-1 block break-all font-mono text-xs">seeyourai schedule approve {d.bot} {d.name}</code>
+          </p>
         )}
         {error && <ErrorBox error={error} />}
       </Card>
