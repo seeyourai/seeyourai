@@ -78,6 +78,7 @@ abspath() {
 BINDIR="${SEEYOURAI_BINDIR:-${SEEYOURAI_HOME:-$HOME/.seeyourai}/bin}"
 # A home with no agents yet is a new install (it gets "agents answer for themselves" on, below); an existing one keeps its setting.
 [ -d "${SEEYOURAI_HOME:-$HOME/.seeyourai}/bots" ] && NEW_INSTALL=0 || NEW_INSTALL=1
+[ -e "${SEEYOURAI_HOME:-$HOME/.seeyourai}/auth" ] && SIGN_IN_SEEN=1 || SIGN_IN_SEEN=0
 MODE=""
 DO_TICK=""
 DO_DAEMON=""
@@ -641,7 +642,11 @@ if [ "$WORKER" = 1 ]; then
     echo "(the primary's name or address and the code come from its Computers page, Add worker)"
   fi
 fi
-echo "next: in a new terminal, seeyourai setup. Or the dashboard, http://localhost:$PORT/setup"
+echo "next: open http://localhost:$PORT/setup (or, in a new terminal: seeyourai setup)"
+# The first page of a new install asks for a PIN that is chosen at a terminal here, so say so before it is opened.
+if [ "$NEW_INSTALL" = 1 ] && [ "$SIGN_IN_SEEN" = 0 ] && [ "$DAEMON_FAILED" = 0 ]; then
+  echo "  The page asks for a PIN. Choose one first, in a new terminal:  seeyourai auth pin"
+fi
 [ "$DAEMON_FAILED" = 0 ] || [ "$WORKER_EXIT" = 0 ] || echo "install: the dashboard did not start (see above). Try: seeyourai daemon start" >&2
 [ "$WORKER_EXIT" = 0 ] || { echo "install: installed, but joining the primary did not finish. Run: seeyourai worker join" >&2; exit 1; }
 [ "$DAEMON_FAILED" = 0 ] || { echo "install: done, except that the dashboard did not start (see above). Try: seeyourai daemon start" >&2; exit 1; }
