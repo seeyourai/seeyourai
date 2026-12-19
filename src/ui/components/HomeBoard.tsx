@@ -9,7 +9,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { BoardWork, Peer } from '../api.ts'
 import type { BoardTask } from '../../lib/bot/board-model.ts'
-import { botKey, botsOnBoard, cardsOf, homeLanes, hostNotes, LANE_TITLE, waitingCount, type BoardBot, type HomeCard, type Lane } from '../home-board.ts'
+import { botsOnBoard, cardsOf, homeLanes, hostNotes, LANE_TITLE, waitingTotals, type BoardBot, type HomeCard, type Lane } from '../home-board.ts'
 import { navigate } from '../hooks.ts'
 import { Link } from './bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
@@ -77,7 +77,7 @@ export function HomeBoardView({ work, peers, now = Date.now(), only: initialOnly
   // A filter on a bot that has gone is no filter.
   const picked = only && bots.some(b => b.key === only) ? only : null
   const lanes = homeLanes(all, { only: picked, open })
-  const waiting = waitingCount(cards.filter(c => !picked || botKey(c) === picked))
+  const waiting = waitingTotals(all, picked)
   const notes = hostNotes(work.hosts)
   const go = (c: HomeCard) => {
     const to = cardUrl(c, c.id, peers)
@@ -87,7 +87,7 @@ export function HomeBoardView({ work, peers, now = Date.now(), only: initialOnly
   }
   return (
     <section data-testid="home-board" className="mb-3">
-      {waiting > 0 && <p className="mb-2 mt-0 text-sm text-dim" data-testid="home-board-waiting"><b className="text-fg">{waiting}</b> waiting on you, first in their lanes.</p>}
+      {waiting.total > 0 && <p className="mb-2 mt-0 text-sm text-dim" data-testid="home-board-waiting"><b className="text-fg">{waiting.total}</b> waiting on you{waiting.listed < waiting.total ? `, ${waiting.listed} of them listed here` : ''}, first in their lanes.</p>}
       <BotChips bots={bots} only={picked} onPick={setOnly} />
       {!cards.length && (
         <UiCard className="mb-3 border border-dashed border-border px-3.5 py-3 leading-[1.45] ring-0" data-testid="home-board-empty">
