@@ -66,7 +66,7 @@ import { API_KEY_PLAN_ID, apiKeyPlan, parseApiKeyBudget, parsePlanCaps, parsePla
 import { loadGlobalConfig } from '../lib/channels/operator.ts'
 import type { AiSetup } from '../lib/ai-setup/types.ts'
 import { lowCreditReason, outOfCreditReason } from '../lib/ai-setup/credit.ts'
-import { placedWords } from '../lib/jobs/run-record.ts'
+import { placedWords, waitingQuestions } from '../lib/jobs/run-record.ts'
 import { HARNESS_NAMES, missingNeed, NEED_FIX, NEED_WORDS, pickPlacement, placedNote, type AutoPlacement, type Placement, type PlacementCandidate, type PlacementRequest } from '../lib/jobs/placement.ts'
 import { newJobId, type JobService } from '../lib/jobs/job-files.ts'
 import { typedMessage } from '../lib/jobs/instance.ts'
@@ -943,7 +943,7 @@ async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpt
     if (m[2] === 'say') {
       // The job reads the message at its next turn, labelled with who sent it (a Claude Code job on a worker that reads its inbox, or a
       // copy of an agent). A question the job is waiting on is answered through the same plumbing as `job answer`.
-      const open = (job.questions ?? []).some(q => q.answer === undefined)
+      const open = waitingQuestions(job).length > 0
       if (isFinal(job.status) || job.cancelRequested) return no(`${job.id} has ended`, 409)
       // A clone on this computer: typed into its pane when it is free, held until it is (the same path as its thread).
       if (job.clone && o.instances) {

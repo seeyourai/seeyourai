@@ -5,7 +5,8 @@ import { describe, expect, test } from 'bun:test'
 import { aheadOf, blockedLines, questionLines, durationWords, localTime, resultWithoutCommitsNote, runJobCli, statusLine } from '../src/commands/job-cli.ts'
 import { jobHeader } from '../src/lib/jobs/agent-package.ts'
 import { newJob, type Job } from '../src/lib/jobs/job-store.ts'
-import { placedWords } from '../src/lib/jobs/run-record.ts'
+import { openQuestions } from '../src/ui/job-detail.ts'
+import { placedWords, sameQuestion, supersededBy, waitingQuestions, withRunRecord } from '../src/lib/jobs/run-record.ts'
 
 const T0 = Date.UTC(2026, 11, 12, 19, 5, 0) // 14:05 in New York
 const TZ = 'America/New_York'
@@ -202,5 +203,56 @@ describe('the final result is printed once', () => {
     const ev = [{ type: 'text', text: 'working' }, { type: 'text', text: 'All good.' }, { type: 'tool', text: 'done: All good.' }, { type: 'error', text: 'All good.' }] as never[]
     expect(withoutResultEcho(ev, j).map(e => (e as { type: string }).type)).toEqual(['text', 'error'])
     expect(withoutResultEcho(ev, job({ status: 'running' }))).toHaveLength(4)
+  })
+})
+
+describe('a question the job asked again', () => {
+  const q = (id: string, text: string, answer?: string) => ({ id, text, askedAt: T0, ...(answer !== undefined ? { answer, answeredBy: 'helperbot' } : {}) }) as NonNullable<Job['questions']>[number]
+  const first = 'Card DEMO-7 catalog question: the card says list the new puzzle in the Winter row (public), but the registry says new games stay internalOnly until the free account wall ships. Public or internalOnly?'
+  const again = 'Card DEMO-7 catalog question: the card says list the new puzzle in the Winter row (public), but the registry says new games stay internalOnly until the free account wall ships. Which one, public or internalOnly?'
+
+  test('answered as a near-duplicate, the first ask no longer blocks the job', () => {
+    const j = job({ status: 'running', questions: [q('q1', first), q('q2', again, 'internalOnly')] })
+    expect(sameQuestion(first, again)).toBe(true)
+    expect(supersededBy(j.questions, j.questions![0]!)?.id).toBe('q2')
+    expect(waitingQuestions(j)).toEqual([])
+    expect(statusLine(j, { tz: TZ })).not.toContain('BLOCKED')
+    expect((withRunRecord(j) as Job & { blocked?: true }).blocked).toBeUndefined()
+    expect(blockedLines(j)).toEqual([])
+    // The record keeps it as it was, marked superseded.
+    expect(questionLines(j).join('\n')).toContain('(superseded: the job asked it again as q2, which is answered)')
+  })
+
+  test('an alarm is never superseded, however close the answered question that follows it', () => {
+    const j = job({ status: 'running', questions: [
+      { ...q('q1', 'What is the password for the staging database admin account?'), alarm: true },
+      q('q2', 'What is the name for the staging database admin account?', 'dbadmin'),
+    ] })
+    expect(supersededBy(j.questions, j.questions![0]!)).toBeUndefined()
+    expect(waitingQuestions(j).map(x => x.id)).toEqual(['q1'])
+    expect(openQuestions(j).map(x => x.id)).toEqual(['q1']) // still in "Waiting on you" on the dashboard
+    expect(statusLine(j, { tz: TZ })).toContain('BLOCKED on 1 question')
+    expect((withRunRecord(j) as Job & { blocked?: true }).blocked).toBe(true)
+    expect(questionLines(j).join('\n')).toContain('q1 ALARM (asked for a secret)')
+    expect(questionLines(j).join('\n')).toContain('    (open)')
+  })
+
+  test('a question that differs in one word that matters is not the same question', () => {
+    expect(sameQuestion('Should I delete the prod database? yes/no', 'Should I delete the staging database? yes/no')).toBe(false)
+    const j = job({ status: 'running', questions: [q('q1', 'Should I delete the prod database? yes/no'), q('q2', 'Should I delete the staging database? yes/no', 'yes')] })
+    expect(waitingQuestions(j).map(x => x.id)).toEqual(['q1'])
+    expect(statusLine(j, { tz: TZ })).toContain('BLOCKED on 1 question')
+  })
+
+  test('a different question answered later leaves the first one blocking', () => {
+    const j = job({ status: 'running', questions: [q('q1', first), q('q2', 'Should the button on the results screen be blue or green?', 'blue')] })
+    expect(waitingQuestions(j).map(x => x.id)).toEqual(['q1'])
+    expect(statusLine(j, { tz: TZ })).toContain('BLOCKED on 1 question')
+    expect((withRunRecord(j) as Job & { blocked?: true }).blocked).toBe(true)
+  })
+
+  test('an unanswered ask again supersedes nothing', () => {
+    const j = job({ status: 'running', questions: [q('q1', first), q('q2', again)] })
+    expect(statusLine(j, { tz: TZ })).toContain('BLOCKED on 2 questions')
   })
 })
