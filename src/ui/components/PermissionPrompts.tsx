@@ -23,6 +23,8 @@ import { Badge } from './ui/badge.tsx'
 import { Link } from './bot-parts.tsx'
 import { Section } from './Section.tsx'
 import { outcomeStore } from '../permission-outcomes.ts'
+import { permissionNow, type PermissionModeName } from '../../lib/bot/permission-label.ts'
+import { useBots } from '../useBotList.ts'
 
 /** How often the chat asks while it is open and visible (a stat on the daemon when nothing changed). startPolling
  *  stops it in a hidden tab, asks at once when the page is shown again, and backs off after a failed read. A
@@ -40,8 +42,15 @@ const KEEP_OUTCOMES = 3
 /** A prompt that ended this recently is shown as a line when the page opens. */
 const SEED_WITHIN_MS = 15 * 60_000
 
+/** Said on a Bash prompt of an agent that skips nearly all checks: Claude Code does not send a reason, so none is claimed. */
+export const BYPASS_ASKS_NOTE = "Claude Code can still ask here, mostly when it can't rule out a dangerous removal. It doesn't say why."
+/** Whether the note shows: only a Bash prompt, and only when the agent's running mode is bypass. */
+export const showBypassNote = (mode: PermissionModeName | null | undefined, tool: string): boolean => mode === 'bypass' && tool === 'Bash'
+
 export interface PermissionCardProps {
   bot: string
+  /** What the agent's running session does about permissions (permissionNow); absent = unknown. */
+  mode?: PermissionModeName | null
   prompt: PromptView
   /** Show all is open now. */
   seeMore: boolean
@@ -63,7 +72,7 @@ export interface PermissionCardProps {
  * screen: its body scrolls inside it and Deny / Allow sit below the body, always in view. The input
  * shows its first lines (a heredoc can run to a hundred) until Show all.
  */
-export function PermissionCard({ bot, prompt, seeMore, seen = seeMore, busy = false, error, onSeeMore, onAnswer, big = false, position }: PermissionCardProps) {
+export function PermissionCard({ bot, mode, prompt, seeMore, seen = seeMore, busy = false, error, onSeeMore, onAnswer, big = false, position }: PermissionCardProps) {
   const parts = inputParts(prompt.input_preview)
   const collapsed = collapsedMain(parts.main)
   const shown = seeMore ? shownMain(parts.main, true) : collapsed
@@ -140,8 +149,9 @@ export function PermissionCard({ bot, prompt, seeMore, seen = seeMore, busy = fa
         {prompt.elided ? (
           <p role="note" className="text-sm text-warn">Part of this was left out because it is long, so it cannot be allowed from here. Allow it in the terminal, or Deny.</p>
         ) : needsSeeMore(prompt) && !seen ? (
-          <p role="note" className="text-xs text-dim">Open Show all before allowing: not all of it is shown.</p>
+          <p role="note" className="m-0 text-xs text-dim">Open Show all before allowing: not all of it is shown.</p>
         ) : null}
+        {showBypassNote(mode, prompt.tool) && <p role="note" data-testid="permission-bypass-note" className="m-0 text-xs text-dim">{BYPASS_ASKS_NOTE}</p>}
         {error && <p role="alert" className="text-sm text-err">{error}</p>}
         {big && <p role="note" data-testid="permission-no-voice" className="text-sm text-dim">Tap to answer. Saying yes out loud does not allow it.</p>}
         <div className="flex w-full gap-2">
@@ -184,14 +194,17 @@ export function PermissionOutcome({ text }: { text: string }) {
 export function PermissionPrompts({ bot, big = false }: { bot: string; big?: boolean }) {
   const [waits, setWaits] = useState(false)
   const state = usePoll<BotPermissions>(() => api.permissions(bot), permissionPollMs(big, waits), [bot, big])
+  // The bot list is read by the page already (one shared poll), so the mode costs no new request.
+  const mode = permissionNow(useBots().data?.bots.find(b => b.bot === bot)?.permissions)
   const now = !!state.data?.available && state.data.pending.length > 0
   useEffect(() => { setWaits(now) }, [now])
-  return <PermissionStack bot={bot} big={big} data={state.data} reload={state.reload} answer={(pid, b) => api.answerPermission(bot, pid, b)} />
+  return <PermissionStack bot={bot} mode={mode} big={big} data={state.data} reload={state.reload} answer={(pid, b) => api.answerPermission(bot, pid, b)} />
 }
 
 /** The cards and their one-line outcomes, from one read of the API. Split out so the media scene and a test can feed it. */
-export function PermissionStack({ bot, data, reload, answer, big = false, nowMs }: {
+export function PermissionStack({ bot, mode, data, reload, answer, big = false, nowMs }: {
   bot: string
+  mode?: PermissionModeName | null
   big?: boolean
   /** The clock, for which finished prompts show when the page opens. Default: now. */
   nowMs?: number
@@ -278,6 +291,7 @@ export function PermissionStack({ bot, data, reload, answer, big = false, nowMs 
       <PermissionCard
         key={p.pid}
         bot={bot}
+        mode={mode}
         prompt={p}
         seeMore={open === p.pid}
         seen={opened.has(p.pid)}

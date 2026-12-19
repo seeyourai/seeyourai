@@ -40,7 +40,7 @@ next restart, unless its model has no auto mode (then it keeps bypass and its pa
 ```bash
 seeyourai agent permissions <agent>            # which one it uses
 seeyourai agent permissions <agent> auto       # switch to auto mode
-seeyourai agent permissions <agent> bypass     # no checks at all; the owner types the agent's name
+seeyourai agent permissions <agent> bypass     # skips nearly all checks; the owner types the agent's name
 seeyourai agent restart <agent>                # applies at the next launch
 ```
 

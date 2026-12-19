@@ -199,7 +199,7 @@ export async function readPermissionSummary(p: PermissionPaths & { dir: string; 
   } catch {
     return null
   }
-  // Claude Code's words ("auto mode", "skips all checks") would be wrong for another tool.
+  // Claude Code's words ("auto mode", "skips nearly all checks") would be wrong for another tool.
   if (otherTool(raw)) return null
   return permissionSummary({ raw, decision: await decideFor(p, raw), running: p.running, started: p.started, declarationMs: ms })
 }
@@ -219,7 +219,7 @@ export function cliBypassRefusal(env: Readonly<Record<string, string | undefined
 export function describeMode(s: Pick<PermissionState, 'mode' | 'value'>): string {
   switch (s.mode) {
     case 'auto': return 'auto: Claude Code approves routine work and blocks what looks risky'
-    case 'bypass': return 'bypass: skips all permission checks (--dangerously-skip-permissions)'
+    case 'bypass': return 'bypass: skips nearly all permission checks (--dangerously-skip-permissions)'
     case 'other': return `--permission-mode ${s.value}`
     case 'unset': return "no permission flag: Claude Code's own default (auto in a terminal session, unless a settings file says otherwise)"
   }

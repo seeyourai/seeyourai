@@ -16,13 +16,13 @@ const agent = (name: string, o: object) => ({
 const REPORT = {
   generatedAt: '2026-12-17T12:00:00.000Z', signature: 'demo',
   biggest: [
-    { key: 'skip:helperbot', text: 'helperbot runs with every permission check off (it can run any command without asking).', agents: ['helperbot'] },
+    { key: 'skip:helperbot', text: 'helperbot runs with almost every permission check off (it can run any command, usually without asking).', agents: ['helperbot'] },
     { key: 'secret:helperbot', text: 'helperbot has 1 secret-looking setting in its environment, so it can read it.', agents: ['helperbot'] },
     { key: 'browser:helperbot', text: 'helperbot can use a browser, with whatever you are signed in to there.', agents: ['helperbot'] },
     { key: 'unbacked-credentials', text: 'Sign-in files, agent tokens and settings, and job and worker credentials live only on this computer. Nothing backs them up unless you run a backup.', agents: [] },
   ],
   agents: [
-    agent('helperbot', { permission: { kind: 'skip-all-checks', label: 'skips all checks', skipFlag: true }, browser: { chrome: true, computerUse: false, via: ['the Claude in Chrome extension'] } }),
+    agent('helperbot', { permission: { kind: 'skip-all-checks', label: 'skips nearly all checks', skipFlag: true }, browser: { chrome: true, computerUse: false, via: ['the Claude in Chrome extension'] } }),
     agent('notesbot', {}),
   ],
   computer: {

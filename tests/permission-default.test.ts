@@ -14,7 +14,7 @@ import {
 import type { RouteCtx } from '../src/commands/route-kit.ts'
 import { parseEnvFile } from '../src/lib/bot/env-file.ts'
 import { autoModeWarning, decideDefault, launchTarget, modelHasAutoMode } from '../src/lib/bot/permission-default.ts'
-import { permissionPendingText, permissionWords } from '../src/lib/bot/permission-label.ts'
+import { permissionPendingText, permissionTitle, permissionWords } from '../src/lib/bot/permission-label.ts'
 import { parseStartedFrom, type StartedFrom } from '../src/lib/bot/started-from.ts'
 import { readStartedFrom, writeStartedFrom } from '../src/lib/bot/started-from-file.ts'
 import { permissionItems } from '../src/ui/home-list.ts'
@@ -270,7 +270,7 @@ describe('what the dashboard shows', () => {
     const old = new Date('2026-12-01T09:00:00.000Z')
     const s = await readPermissionSummary({ ...at('helperbot'), dir: join(home, 'helperbot'), running: true, started: started({ at: old.toISOString(), permissions: 'bypass' }) })
     expect(s).toEqual({ mode: 'auto', running: 'bypass', pending: true })
-    expect(permissionWords(s!)).toBe('skips all checks')
+    expect(permissionWords(s!)).toBe('skips nearly all checks')
     expect(permissionPendingText(s!)).toStartWith('Switches to auto mode at its next restart')
     expect(permissionWords({ mode: 'auto' })).toBe('auto mode')
     expect(permissionWords({ mode: 'unset' })).toBeNull()
@@ -279,7 +279,7 @@ describe('what the dashboard shows', () => {
   test('the line under its name ends with the mode', () => {
     const b = { model: 'claude-opus-5-5', effortSetting: { level: 'medium' }, observedModel: 'claude-opus-5-5', observedModelAt: new Date().toISOString() }
     expect(runNote({ ...b, permissions: { mode: 'auto', running: 'auto' } })!.text).toBe('Claude · Opus 5.5 · medium · auto mode')
-    expect(runNote({ ...b, permissions: { mode: 'bypass' } })!.text).toBe('Claude · Opus 5.5 · medium · skips all checks')
+    expect(runNote({ ...b, permissions: { mode: 'bypass' } })!.text).toBe('Claude · Opus 5.5 · medium · skips nearly all checks')
     expect(runNote(b)!.text).toBe('Claude · Opus 5.5 · medium')
   })
 
@@ -289,7 +289,7 @@ describe('what the dashboard shows', () => {
       { bot: 'helperbot', permissions: { mode: 'auto' } },
       { bot: 'farbot@other-host', remote: {}, permissions: { mode: 'bypass', warning: 'x' } },
     ], b => `/bot/${b}/settings`)
-    expect(items).toEqual([{ key: 'perm:oldbot', tone: 'warn', title: 'oldbot skips all permission checks', detail: autoModeWarning('Haiku 4.5'), action: { label: 'Decide', href: '/bot/oldbot/settings' } }])
+    expect(items).toEqual([{ key: 'perm:oldbot', tone: 'warn', title: 'oldbot skips nearly all permission checks', detail: autoModeWarning('Haiku 4.5'), action: { label: 'Decide', href: '/bot/oldbot/settings' } }])
   })
 
   test('the watchdog records the mode it launched with; an older record has none', () => {
@@ -299,5 +299,14 @@ describe('what the dashboard shows', () => {
     expect(readStartedFrom(dir)?.permissions).toBe('auto')
     expect(parseStartedFrom(JSON.stringify(started()))?.permissions).toBeUndefined()
     expect(parseStartedFrom(JSON.stringify({ ...started(), permissions: 'everything' }))?.permissions).toBeUndefined()
+  })
+})
+
+describe('bypass words say nearly all', () => {
+  test('the hover text tells that Claude Code can still ask', () => {
+    const t = permissionTitle({ mode: 'bypass', running: 'bypass' })
+    expect(t).toStartWith('Bypass: skips nearly all permission checks (--dangerously-skip-permissions)')
+    expect(t).toContain("can still ask before a removal it can't rule out as dangerous")
+    expect(t).not.toContain('no permission checks at all')
   })
 })

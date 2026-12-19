@@ -187,8 +187,8 @@ describe('on the page', () => {
     expect(chipLabel('@human', 'helperbot', botLabel)).toBe('needs input')
     expect(chipLabel('@helperbot', 'otherbot')).toBe('helperbot')
     const warn = { permissions: { warning: 'w' } } as unknown as { permissions: never }
-    expect(permissionItems([{ bot: 'helperbot', displayName: 'Garden helper', ...warn }], b => `/bot/${b}`)[0]!.title).toBe('Garden helper skips all permission checks')
-    expect(permissionItems([{ bot: 'helperbot', ...warn }], b => `/bot/${b}`)[0]!.title).toBe('helperbot skips all permission checks')
+    expect(permissionItems([{ bot: 'helperbot', displayName: 'Garden helper', ...warn }], b => `/bot/${b}`)[0]!.title).toBe('Garden helper skips nearly all permission checks')
+    expect(permissionItems([{ bot: 'helperbot', ...warn }], b => `/bot/${b}`)[0]!.title).toBe('helperbot skips nearly all permission checks')
     const tg = { source: 'telegram', direction: 'out' as const, text: 'hi', ts: '2026-01-01T00:00:00Z' }
     expect(newestTelegramEvents([{ bot: 'helperbot', displayName: 'Garden helper', lastActivity: tg }])[0]!.text).toBe('Garden helper → hi')
     expect(newestTelegramEvents([{ bot: 'helperbot', lastActivity: tg }])[0]!.text).toBe('helperbot → hi')

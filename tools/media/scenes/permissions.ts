@@ -43,6 +43,9 @@ const inTerminal = {
 /** Home's list read with helperbot asking: the real fleet answer, plus the count it sends when a prompt waits. */
 const ASKING = `(() => { const f = window.fetch; window.fetch = async (u, o) => { const r = await f(u, o); if (String(u).split('?')[0] !== '/api/bots') return r; const j = await r.json(); for (const b of j.bots || []) if (b.bot === 'helperbot') b.permissionsWaiting = 1; return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } }) } })()`
 
+/** The fleet answer with helperbot launched with the skip flag (bypass). */
+const BYPASS = `(() => { const f = window.fetch; window.fetch = async (u, o) => { const r = await f(u, o); if (String(u).split('?')[0] !== '/api/bots') return r; const j = await r.json(); for (const b of j.bots || []) if (b.bot === 'helperbot') b.permissions = { mode: 'bypass', running: 'bypass' }; return new Response(JSON.stringify(j), { status: 200, headers: { 'Content-Type': 'application/json' } }) } })()`
+
 /** A long heredoc (invented), the kind that used to push Allow and Deny off a phone's screen, and a second prompt behind it. */
 const HEREDOC = ['cd garden && python3 - <<\'EOF\'', 'import csv', "rows = list(csv.reader(open('garden/sensor-log.csv')))", ...Array.from({ length: 18 }, (_, i) => `print(rows[${i}][0], rows[${i}][2])  # moisture at hour ${i}`), 'EOF'].join('\n')
 const two = {
@@ -86,6 +89,13 @@ export const scenes: Scene[] = [
       && document.querySelector('[data-testid="permission-position"]').textContent.includes('1 of 2')
       && document.querySelector('[data-testid="permission-input"]').textContent.split('\\n').length === 4
       && document.body.innerText.includes('Show all') && ${inView}`,
+  }),
+  // An agent that skips nearly all checks is still asked sometimes: the card says why that can be, and the buttons stay in view.
+  ...pair('chat-permission-bypass', 'A permission prompt from an agent that skips nearly all checks: one line says Claude Code can still ask, with Deny and Allow in view', 'talk-open', {
+    path: '/bot/helperbot', motion: 'reduce', maxChanged: COMPOSER_NOISE, init: BYPASS,
+    answer: { '**/api/bot/helperbot/permissions': two },
+    ready: `${ready} && !!document.querySelector('[data-testid="permission-bypass-note"]')`,
+    final: inView,
   }),
   // Stuck on that question: the banner says it is an Allow or Deny and its button goes to the card, not Restart.
   ...pair('chat-permission-banner', 'An agent stuck on a permission prompt the chat shows: the needs-you banner says so and its button goes to the card; Restart is not offered', 'talk-open', {

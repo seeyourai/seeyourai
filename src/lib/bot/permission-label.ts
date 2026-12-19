@@ -15,7 +15,7 @@ export interface PermissionSummary {
   warning?: string
 }
 
-const WORDS: Partial<Record<PermissionModeName, string>> = { auto: 'auto mode', bypass: 'skips all checks' }
+const WORDS: Partial<Record<PermissionModeName, string>> = { auto: 'auto mode', bypass: 'skips nearly all checks' }
 
 /** What its running session does now: the mode it launched with, else the declared one unless that is still to come. */
 export function permissionNow(p: PermissionSummary | undefined): PermissionModeName | null {
@@ -23,7 +23,7 @@ export function permissionNow(p: PermissionSummary | undefined): PermissionModeN
   return p.running ?? (p.pending ? null : p.mode)
 }
 
-/** "auto mode" or "skips all checks" for the line under its name; null = nothing to say. */
+/** "auto mode" or "skips nearly all checks" for the line under its name; null = nothing to say. */
 export function permissionWords(p: PermissionSummary | undefined): string | null {
   const now = permissionNow(p)
   return now ? WORDS[now] ?? null : null
@@ -32,8 +32,8 @@ export function permissionWords(p: PermissionSummary | undefined): string | null
 /** The line that says a change waits for a restart; null when none does. */
 export function permissionPendingText(p: PermissionSummary | undefined): string | null {
   if (!p?.pending) return null
-  if (p.mode === 'auto') return 'Switches to auto mode at its next restart. Until then it skips all permission checks.'
-  if (p.mode === 'bypass') return 'Skips all permission checks from its next restart.'
+  if (p.mode === 'auto') return 'Switches to auto mode at its next restart. Until then it skips nearly all permission checks.'
+  if (p.mode === 'bypass') return 'Skips nearly all permission checks from its next restart.'
   return 'Its permission setting changes at its next restart.'
 }
 
@@ -41,6 +41,6 @@ export function permissionPendingText(p: PermissionSummary | undefined): string 
 export function permissionTitle(p: PermissionSummary | undefined): string {
   const now = permissionNow(p)
   if (now === 'auto') return 'Auto mode: Claude Code approves routine work and blocks what looks risky.'
-  if (now === 'bypass') return 'Bypass: no permission checks at all (--dangerously-skip-permissions).'
+  if (now === 'bypass') return 'Bypass: skips nearly all permission checks (--dangerously-skip-permissions). Claude Code can still ask before a removal it can\'t rule out as dangerous.'
   return ''
 }

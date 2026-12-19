@@ -57,7 +57,7 @@ export function InstallDefaultsCard({ defaults, isOwner, creditFromClaude, busy,
             {defaults.creditAi !== false && creditFromClaude && <span className="text-xs text-faint" data-testid="credit-from-claude">{creditFromClaude === 'off' ? "Already off in Claude Code's own settings on this computer." : "Claude Code's own settings on this computer already turn part of it off: commits or pull requests."}</span>}
           </div>
         </div>
-        {locked && <span className="text-xs text-warn">Every agent without its own setting skips all permission checks.</span>}
+        {locked && <span className="text-xs text-warn">Every agent without its own setting skips nearly all permission checks.</span>}
         {error && <ErrorBox error={error} />}
       </ItemContent>
     </Item>

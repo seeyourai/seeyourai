@@ -23,6 +23,21 @@ const buttons = (html: string) => [...html.matchAll(/<button([^>]*)>([^<]*)<\/bu
 /** Deny and Allow, minus Show all: their class lists, without `disabled:` (the one state that may differ). */
 const answerClasses = (html: string) => [...html.matchAll(/<button[^>]*class="([^"]*)"[^>]*>(Deny|Allow)<\/button>/g)].map(m => [m[2], m[1]])
 
+describe('the bypass note', () => {
+  const withMode = (mode: string | null | undefined, p = prompt()) => renderToStaticMarkup(createElement(PermissionCard, { bot: 'helperbot', mode, prompt: p, seeMore: false }))
+  test('shows for bypass + Bash, above the buttons, and does not push them out', () => {
+    const html = withMode('bypass')
+    expect(html).toContain('Claude Code can still ask here')
+    expect(html).toContain("It doesn&#x27;t say why.")
+    expect(html.indexOf('permission-bypass-note')).toBeLessThan(html.indexOf('>Deny<'))
+    expect(buttons(html).map(b => b.text)).toEqual(['Deny', 'Allow'])
+  })
+  test('not for auto, other, unset, unknown mode or another tool', () => {
+    for (const m of ['auto', 'other', 'unset', null, undefined]) expect(withMode(m)).not.toContain('permission-bypass-note')
+    expect(withMode('bypass', prompt({ tool: 'Write' }))).not.toContain('permission-bypass-note')
+  })
+})
+
 describe('a normal prompt', () => {
   test('title, the bot\'s own words labelled, the command in a monospace block, Deny then Allow, nothing focused', () => {
     const html = card(prompt())
