@@ -3,7 +3,8 @@
 // LaunchAgent is loaded, unloaded or restarted, and nothing outside the temp folder is read or written.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm, stat, writeFile, chmod } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { readFile, rm, stat, writeFile, chmod } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { getPriority, tmpdir } from 'node:os'

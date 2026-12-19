@@ -2,7 +2,8 @@
 // rows, labels, empty state and which api each button calls. Static markup, not a browser.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'

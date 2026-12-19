@@ -2,7 +2,8 @@
 // lists every command that has help once, and the bot verbs are the ones help lists under `bot`.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { usageOf } from '../src/lib/core/args.ts'

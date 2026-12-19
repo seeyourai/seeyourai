@@ -1,7 +1,8 @@
 // `agent brain-check` portable-brain checks. Invented agent, temp folders.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { homePathLines, portableChecks } from '../src/lib/bot/portable-checks.ts'

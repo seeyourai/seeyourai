@@ -2,7 +2,8 @@
 // a busy machine's ~2,000 cards were read and parsed again for every page and every compare.
 
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cardCacheSize, loadBoard, newTaskFile } from '../src/lib/bot/board.ts'

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {

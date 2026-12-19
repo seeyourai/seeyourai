@@ -2,7 +2,8 @@
 // lists a worker that is a computer it already knows as ONE card (matched by node id, never name).
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseTailscaleStatus } from '../src/commands/discover.ts'

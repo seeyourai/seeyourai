@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir, createSession, hashPassword, loadAuth, updateAuth } from '../src/lib/access/auth-store.ts'

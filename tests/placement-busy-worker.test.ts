@@ -2,7 +2,8 @@
 // must place a job on it (the job queues behind the running one), and a worker away for a moment gets the job queued,
 // not refused. Only a worker gone for long is refused, with how long. Invented names, injected clock, no sleeps.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

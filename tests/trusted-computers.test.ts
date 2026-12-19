@@ -3,8 +3,9 @@
 // each job, so a worker cannot grant it to itself. Unmarked computers keep today's rules. Invented names, temp homes, no network.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

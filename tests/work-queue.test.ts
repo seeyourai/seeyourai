@@ -5,7 +5,8 @@
 // Temp homes, an in-memory job service, a fake clock: no sleeps, no real claude, no daemon, no Telegram.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'

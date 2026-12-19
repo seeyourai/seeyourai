@@ -10,7 +10,8 @@
 // `bun test` from the repo root only.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInstanceService, type InstanceTmux } from '../src/commands/instances.ts'

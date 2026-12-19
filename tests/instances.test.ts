@@ -10,8 +10,9 @@
 // Temp homes, an injected clock, fake mail. `bun test` from the repo root only.
 
 import { afterAll, describe, expect, test } from 'bun:test'
+import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'

@@ -1,6 +1,7 @@
 // Repos trusted to install: the one-name rule, the stored list, the route (owner-only write) and the CLI.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

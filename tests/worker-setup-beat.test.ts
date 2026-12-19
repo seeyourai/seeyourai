@@ -2,7 +2,8 @@
 // Fake git, a hand-driven beat and clock: no real sleeps, no network.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runJob, type JobLink, type RunDeps, type WorkerJobPayload } from '../src/commands/worker-agent.ts'

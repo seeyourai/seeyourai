@@ -1,6 +1,7 @@
 // The remembers eval suite: the generated brain, the question file, the scoring and the search runner. No model is called.
 import { expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_SEED, generateBrain, noteTexts, writeBrain } from '../evals/remembers/brain.ts'

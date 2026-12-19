@@ -131,10 +131,10 @@ describe('presence', () => {
     expect(presenceNote('no-reader', 'b')).toContain('⚠️')
   })
 
-  test('freshness window is configurable', () => {
-    const home = tmpdir()
+  test('freshness window is configurable', async () => {
+    const home = await tmp()
     // a presence 30s old is live at 60s window, stale at 10s window
-    const mailRoot = join(home, `syai-presence-${process.pid}-${Date.now()}`)
+    const mailRoot = join(home, 'mail')
     writePresence(mailRoot, 'b', 'h')
     expect(presenceStatus(mailRoot, 'b', { nowMs: Date.now() + 30_000, freshMs: 60_000 })).toBe('live')
     expect(presenceStatus(mailRoot, 'b', { nowMs: Date.now() + 30_000, freshMs: 10_000 })).toBe('no-reader')

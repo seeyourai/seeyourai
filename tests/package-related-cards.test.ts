@@ -1,7 +1,8 @@
 // The cards a package carries besides its own: the cards of the agent's board that the task text names.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildAgentPackage, namedCards, PACKAGE_LIMITS, unpackPackage, unlockForRemoval, JOB_TOOL_NAMES } from '../src/lib/jobs/agent-package.ts'

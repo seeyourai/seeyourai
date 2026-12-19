@@ -2,8 +2,9 @@
 // migration of stored sessions, and who is never Owner. Temp homes, no clock waits.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'

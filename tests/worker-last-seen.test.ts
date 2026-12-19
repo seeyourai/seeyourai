@@ -2,7 +2,8 @@
 // the same time, which every authenticated poll refreshes (disk writes throttled). A queued job on a connected worker with free
 // slots says why it waits (Auto: memory, load or disk), not "behind" a job. Invented names, injected clock, no sleeps.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

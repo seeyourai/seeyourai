@@ -1,6 +1,7 @@
 // A local clone's plain text reaches its thread: the last turn's text out of a Claude Code transcript, the Stop hook, the cap.
 import { describe, expect, test } from 'bun:test'
-import { mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { capReply, lastTurnText, stopHookSettings, REPLY_MAX, readLastTurnText, TURN_CUT_NOTE, type TranscriptReader } from '../src/lib/jobs/clone-reply.ts'

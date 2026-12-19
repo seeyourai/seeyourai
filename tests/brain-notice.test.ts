@@ -3,7 +3,8 @@
 // a forged source get nothing. Temp home, a fake tmux, an injected clock, no sleeping. `bun test` from the root only.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

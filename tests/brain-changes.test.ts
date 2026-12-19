@@ -3,8 +3,8 @@
 // writes exactly one path built from the kind and slug. No real model, no real home: temp folders, an injected clock.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtempSync, mkdtemp } from './tmp.ts'
+import { lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 // Git aborts every command when $HOME/.gitconfig cannot be read. These tests pass the committer with -c, so they do not need that file.

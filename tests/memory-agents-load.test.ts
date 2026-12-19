@@ -1,7 +1,8 @@
 // brain-check: an agent whose harness reads the generated AGENTS.md is charged for that file once, and told when it is stale.
 
 import { afterAll, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { memoryChecks } from '../src/lib/bot/memory-checks.ts'

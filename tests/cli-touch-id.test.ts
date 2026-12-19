@@ -2,7 +2,8 @@
 // no test ever shows a real system sheet. Invented PIN only, temp home only.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir, hashPassword, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'

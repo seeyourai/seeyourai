@@ -2,7 +2,8 @@
 // places it only on a computer that reports a usable headless browser. Invented names, temp homes, no network, no ports.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

@@ -4,7 +4,8 @@
 // Invented threads (helperbot, Alex), temp homes, an injected clock and a fake tmux. `bun test` from the repo root only.
 
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readTarGz } from '../src/lib/jobs/package-tar.ts'

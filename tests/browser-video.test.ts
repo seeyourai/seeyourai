@@ -3,8 +3,9 @@
 // no ffmpeg, no Chrome, no real waiting.
 
 import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAgentBrowserManager } from '../src/lib/browser/agent-browser.ts'

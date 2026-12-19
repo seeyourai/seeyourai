@@ -216,7 +216,8 @@ describe('summary (thread list) with archives', () => {
 
 describe('on the real file system', () => {
   test('listThreads counts a threaded archive, and search and lastChat cross segments', async () => {
-    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs')
+    const { mkdtempSync } = await import('./tmp.ts')
+    const { mkdirSync, writeFileSync, rmSync } = await import('node:fs')
     const { tmpdir } = await import('node:os')
     const { join } = await import('node:path')
     const { lastChat } = await import('../src/commands/chat.ts')

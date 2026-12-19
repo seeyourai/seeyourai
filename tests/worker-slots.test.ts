@@ -3,7 +3,8 @@
 // the worker holds one lock per running job so that an update (which takes every lock) waits for all of them.
 // Invented names, injected clock, no sleeps.
 import { afterAll, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

@@ -1,6 +1,7 @@
 // Agent launches deny Claude Code's terminal question (lib/bot/no-terminal-question.ts). Temp home; no agent is started.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { resolveBotContext } from '../src/lib/bot/config.ts'

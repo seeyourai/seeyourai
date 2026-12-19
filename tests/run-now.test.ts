@@ -4,8 +4,9 @@
 // nothing sleeps and nothing is sent: the notifier is a fake.
 
 import { billedWords } from '../src/ui/run-now.ts'
+import { mkdtemp } from './tmp.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

@@ -3,7 +3,8 @@
 // to update instead of being left waiting. Invented names, an injected clock, no sleeps. The real worker's side
 // (runWorker answering it, the CLI printing it) is in workers.test.ts.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/lib/access/auth-store.ts'

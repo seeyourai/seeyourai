@@ -1,7 +1,8 @@
 // Continue on an ended clone (lib/jobs/clone-continue.ts, commands/instances.ts continue, the route and the CLI): a NEW clone seeded
 // with the ended one's chat, card, kind, repo and computer. Its session is gone, so nothing here reopens it.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp } from './tmp.ts'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInstanceService, removeInstanceFiles, type InstanceJobs, type InstanceTmux } from '../src/commands/instances.ts'

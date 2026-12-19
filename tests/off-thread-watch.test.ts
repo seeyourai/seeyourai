@@ -3,7 +3,8 @@
 // every request, a chat opening included, for over a minute (tools/perf/chat-open.ts).
 
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync } from './tmp.ts'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { offThreadWatchCount, watchOffThread } from '../src/lib/core/off-thread-watch.ts'
