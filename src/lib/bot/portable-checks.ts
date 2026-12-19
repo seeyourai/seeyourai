@@ -9,7 +9,17 @@ import { ignoredPaths, isInsideWorkTree } from '../system/git.ts'
 
 /** /Users/<name>/ or /home/<name>/ */
 const HOME_PATH = /\/(?:Users|home)\/[A-Za-z0-9._-]+\//
+/** Tool prefixes that look like a home but are not a person's: Homebrew on Linux and the macOS shared folder. */
+const NOT_A_HOME = /^\/(?:home\/linuxbrew|Users\/Shared)\//
 const MAX_FILES = 500
+
+/** Does this line name a person's absolute home path? Known tool prefixes (NOT_A_HOME) do not count. */
+function namesHomePath(line: string): boolean {
+  for (const m of line.matchAll(new RegExp(HOME_PATH.source, 'g'))) {
+    if (!NOT_A_HOME.test(m[0])) return true
+  }
+  return false
+}
 
 async function walkMd(dir: string, out: string[]): Promise<void> {
   for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
@@ -34,7 +44,7 @@ export function homePathLines(text: string): number[] {
   let fenced = false
   text.split('\n').forEach((raw, i) => {
     if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; return }
-    if (!fenced && HOME_PATH.test(raw)) lines.push(i + 1)
+    if (!fenced && namesHomePath(raw)) lines.push(i + 1)
   })
   return lines
 }
