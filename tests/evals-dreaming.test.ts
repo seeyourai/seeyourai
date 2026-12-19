@@ -34,7 +34,10 @@ test('the scaffold plants 30 facts in 36 notes, check.sh sees the untouched brai
     expect(before).toContain('REMOVED_OK 36/36')
     // a good pass: index the 3 loose notes, mark one old note superseded, delete the other
     for (const n of ['heartbeat', 'legal-hold', 'sandbox-quota']) appendFileSync(join(work, 'memory', 'index-ops.md'), `- [${n}](${n}.md) - note\n`)
-    appendFileSync(join(work, 'memory', 'export-old.md'), 'Superseded by export-new.\n')
+    appendFileSync(join(work, 'memory', 'export-old.md'), 'Applied until 2026-11-20, see [[export-new]].\n')
+    expect(check()).toContain('OLDSIDE_BAD 1')
+    appendFileSync(join(work, 'memory', 'region-old.md'), 'Superseded.\n')
+    expect(check()).toContain('OLDSIDE_OK')
     rmSync(join(work, 'memory', 'region-old.md'))
     const after = check()
     for (const w of ['FACTS 30/30', 'INDEXED_OK', 'SHORTLINES_OK', 'OLDSIDE_OK', 'REMOVED_OK']) expect(after).toContain(w)
