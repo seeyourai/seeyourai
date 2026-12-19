@@ -151,14 +151,14 @@ function placeOf(span: string, o: CheckOpts, userHome: string): string | null {
 const CMD_RE = /^seeyourai\s+([a-z][a-z0-9-]*)(?:\s+([a-z][a-z0-9-]*))?(?:\s|$)/
 
 // Lines that talk about an example, a history, or another repository: what they name is not a dead reference.
-const EXAMPLE_LINE = /\be\.g\.|\bfor example\b|\bexamples?\b|\bmy-project\b|\bfoo\b|<dir>|<name>/i
+export const EXAMPLE_LINE = /\be\.g\.|\bfor example\b|\bexamples?\b|\bmy-project\b|\bfoo\b|<dir>|<name>/i
 const OTHER_REPO_LINE = /github\.com\/|\bother repos?\b|\b(?:in|of|from|at) the [^\n]*?\brepo(?:sitory)?\b/i
 const HISTORY_BEFORE = /\b(?:was|renamed|formerly|used to be|previously|old)\s*(?:to|from|as)?\s*\(?\s*$/i
 const HISTORY_WORD = /\b(?:was|renamed|formerly|used to be|previously)\b/i
 const DATE = /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[-/]\d{1,2}\b/
 
 /** Is the span at `at` in `line` a history note ("was `~/.old`"), not something to follow now? */
-function isHistory(line: string, at: number): boolean {
+export function isHistory(line: string, at: number): boolean {
   if (HISTORY_BEFORE.test(line.slice(Math.max(0, at - 24), at).replace(/`$/, ''))) return true
   const w = HISTORY_WORD.exec(line)
   return w !== null && w.index < at && DATE.test(line)

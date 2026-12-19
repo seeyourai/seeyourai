@@ -179,6 +179,11 @@ Every night an agent that keeps a `memory/` folder tidies it (merges duplicates,
 commit). See [Dreaming](DREAMING.md). `seeyourai agent brain-check` warns when the start-of-session
 load or the index grows too large, and the built-in `brain-tidy` skill fixes what it finds.
 
+`agent brain-check` also reads the notes for three things that mislead an agent, and says nothing when unsure:
+- a `[[link]]` or relative link in a shared memory folder that other agents cannot follow (the note lives in one agent's own memory, or the link points at no file); a locked-down agent's memory is never read or named;
+- a `seeyourai <command>` in a code block or `How to apply` line of the agent's notes that the CLI no longer has;
+- a note marked SUPERSEDED, RESCOPED or REPLACED BY that the index still links as current and that still holds over 2 KB of the old text.
+
 ## Reviewing what an agent wants to learn
 
 The top of an agent's **Memory & learning** tab is a daily digest.
