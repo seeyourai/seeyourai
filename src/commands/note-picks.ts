@@ -19,6 +19,7 @@ export function formatSummary(s: PickSummary): string {
   const pct = (n: number) => `${Math.round((n / s.total) * 100)}%`
   const out = [
     `${s.total} message${s.total === 1 ? '' : 's'} looked at; picked nothing for ${s.empty} (${pct(s.empty)})`,
+    ...(s.shown || s.late ? [`Shown to the agent with the message: ${plural(s.shown, 'message')}; came too late to go with it: ${plural(s.late, 'pick')}`] : []),
     s.repeatedNotes.length ? `Picked more than once: ${s.repeatedNotes.map(r => `${r.name} x${r.count}`).join(', ')}` : 'No note was picked more than once',
     `This month's cost: $${s.monthUsd.toFixed(4)}`,
     ...todayLine,
@@ -30,7 +31,9 @@ export function formatSummary(s: PickSummary): string {
     '',
     'Last picks (time, way, message, notes, already picked this session, ms, $):',
     ...s.last.map(l => `${l.ts}  ${l.via ?? 'api'}  ${l.id}  ${l.picked.length ? l.picked.join(', ') : '(none)'}  repeat ${l.repeated}  ${l.ms}ms  $${l.usd.toFixed(5)}`
-      + (l.usdEstimate !== undefined ? ` (estimate $${l.usdEstimate.toFixed(5)})` : '')),
+      + (l.usdEstimate !== undefined ? ` (estimate $${l.usdEstimate.toFixed(5)})` : '')
+      + (l.shown?.length ? `  shown: ${l.shown.join(', ')}` : '')
+      + (l.late ? '  late' : '')),
   ]
   return out.join('\n')
 }

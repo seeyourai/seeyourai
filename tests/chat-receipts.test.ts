@@ -144,6 +144,14 @@ describe('the transcript reader', () => {
     ].join('\n')
     expect([...parsePickedUp(chunk, new Set(['side', 'quoted', 'web1', 'mine']), true)]).toEqual([['mine', at(4)]])
   })
+  test('a typed message long enough to be wrapped as a paste (the notes NOTE_PICKER=show adds) still counts', () => {
+    const typed = `<channel source="web" id="long1" ts="${at(1)}" thread="voice">\nhello\n\n--- added by seeyourai, not written by the person ---\nSaved notes\n- memory/a.md: one\n--- end of what seeyourai added ---\n</channel>`
+    const chunk = [
+      rec({ type: 'user', timestamp: at(4), message: { content: `<pasted_content id="p1">${typed}</pasted_content id="p1">` } }),
+      rec({ type: 'user', timestamp: at(5), message: { content: `please look at <pasted_content id="p2">${env('notfirst')}</pasted_content id="p2">` } }),
+    ].join('\n')
+    expect([...parsePickedUp(chunk, new Set(['long1', 'notfirst']))]).toEqual([['long1', at(4)]])
+  })
 })
 
 describe('the thread API and the live socket', () => {

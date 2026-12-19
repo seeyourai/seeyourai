@@ -265,7 +265,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
     if (name.startsWith('BOT_MAIL_')) childEnv[name] = value
   }
   childEnv.BOT_MAIL_DIR = botMailDir
-  // The note picker's settings (lib/bot/note-picker.ts): the web channel reads them. The key itself is never here, only the file's path.
+  // The note picker's settings (lib/bot/note-picker.ts; NOTE_PICKER=off|log|show): the web channel reads them. The key itself is never here, only the file's path.
   for (const name of ['NOTE_PICKER', 'NOTE_PICKER_VIA', 'NOTE_PICKER_MODEL', 'NOTE_PICKER_KEY_FILE', 'NOTE_PICKER_WORKSPACE', 'NOTE_PICKER_MONTHLY_USD', 'NOTE_PICKER_DAILY_CALLS',
     'NOTE_PICKER_OLLAMA_URL', 'NOTE_PICKER_OLLAMA_MODEL', 'NOTE_PICKER_OLLAMA_CONTEXT', 'NOTE_PICKER_OLLAMA_KEEP_ALIVE']) {
     if (raw[name] !== undefined) childEnv[name] = raw[name]

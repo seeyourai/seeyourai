@@ -124,9 +124,13 @@ if (existsSync(LEGACY) && !existsSync(MAIN) && !existsSync(join(OLD_THREADS_DIR,
   }
 }
 
-// ---- the note picker (log only; NOTE_PICKER=log, off by default) ---------------------------------
-// After a message from the owner is delivered, one small model call writes down which saved notes
+// ---- the note picker (NOTE_PICKER=off|log|show, off by default) ---------------------------------
+// log: after a message from the owner is delivered, one small model call writes down which saved notes
 // would fit it (lib/bot/note-picker.ts). Never awaited, never throws: delivery does not wait for it.
+// show: the owner's message waits for that call, SHOW_WAIT_MS at most, and goes with what it picked
+// added after its text (lib/bot/note-show.ts). While it waits it stays unread on disk (the cursor
+// stops before it), so a restart delivers it, once; nothing else is delivered meanwhile, so nothing
+// overtakes it. Anything wrong with the pick means only that the message goes without the block.
 const PICKER_ASKED = (process.env.NOTE_PICKER ?? '').trim().toLowerCase()
 // Loaded only when the setting is there: off (the default) costs nothing.
 const PICKER = PICKER_ASKED && PICKER_ASKED !== 'off' ? await import('../../src/lib/bot/note-picker.ts') : null
@@ -134,6 +138,27 @@ const PICKER_SETTINGS = PICKER?.parseSettings(process.env)
 const pickerWarn = PICKER ? PICKER.onceEach(s => process.stderr.write(`web channel: ${s}\n`)) : () => {}
 for (const w of PICKER_SETTINGS?.warnings ?? []) pickerWarn(w)
 const pickerSession = new Set<string>()
+const SHOW = PICKER && PICKER_SETTINGS?.mode === 'show' ? await import('../../src/lib/bot/note-show.ts') : null
+// The wait can be set shorter or longer for a test only; owners have no setting for it.
+const SHOW_WAIT = Number(process.env.BOT_NOTE_SHOW_WAIT_MS) || SHOW?.SHOW_WAIT_MS || 0
+const HOLDER = SHOW && PICKER && PICKER_SETTINGS ? new SHOW.NoteHolder({
+  waitMs: SHOW_WAIT,
+  now: Date.now,
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
+  pick: (meta, onPicked) => PICKER.runPick({ botDir: BOT_DIR_FOR_TRANSCRIPT, settings: PICKER_SETTINGS, fetch: (u, i) => fetch(u, i), threadTail, session: pickerSession, warn: pickerWarn, onPicked }, meta)
+    .then(line => {
+      if (line) process.stderr.write(`web channel: note pick for id=${meta.id || '?'} written down${line.late ? ' (late)' : ''}\n`)
+      return line
+    }),
+  wake: () => drainAll(),
+  log: s => process.stderr.write(`web channel: ${s}\n`),
+}) : null
+/** show: this message may wait for its pick (the owner's own typed message; never one spoken on a call). */
+function mayWait(meta: Record<string, string>, content: string): boolean {
+  return !!(SHOW && PICKER?.eligible(meta, content) && !SHOW.isSpoken(content))
+}
+const holdKey = (tid: string, id: string | undefined) => `${tid}\n${id ?? ''}`
 function threadTail(thread: string): string {
   try {
     const p = threadFile(thread)
@@ -147,8 +172,9 @@ function threadTail(thread: string): string {
     } finally { closeSync(fd) }
   } catch { return '' }
 }
+/** After a delivery, a pick for the log only (log; in show mode, a message that did not wait). */
 function pickNotesFor(meta: Record<string, string>): void {
-  if (!PICKER || PICKER_SETTINGS?.mode !== 'log') return
+  if (!PICKER || (PICKER_SETTINGS?.mode !== 'log' && PICKER_SETTINGS?.mode !== 'show')) return
   const run = PICKER.runPick
   setTimeout(() => {
     run({ botDir: BOT_DIR_FOR_TRANSCRIPT, settings: PICKER_SETTINGS, fetch: (u, i) => fetch(u, i), threadTail, session: pickerSession, warn: pickerWarn }, meta).catch(() => {})
@@ -509,9 +535,18 @@ const threadFiles = (): string[] => watchedThreadFiles(THREADS_DIR)
 const MORE_PASSES = 64
 
 function notifyAll(): void {
+  // show: a message waits for its note pick. Nothing goes before it; its end wakes this up again.
+  if (HOLDER?.waiting) return
   const state = readState()
   let moved = false
-  for (const f of threadFiles()) {
+  // show: a message whose wait ended has not gone yet. Its thread is read first, so it goes first.
+  const due = HOLDER?.due
+  const files = threadFiles()
+  if (due) files.sort((a, b) => Number(b === `${due.thread}.jsonl`) - Number(a === `${due.thread}.jsonl`))
+  let holding = ''
+  let leftOver = false
+  for (const f of files) {
+   if (holding) break
    // `more`: the live file rolled into an archive and this pass read the rest of it; the new live file is next.
    for (let again = true, passes = 0; again && passes < MORE_PASSES; passes++) {
     again = false
@@ -524,27 +559,45 @@ function notifyAll(): void {
     let off = got.end
     for (const { content, meta, start, key } of got.items) {
       const what = `${meta.kind ?? 'inbound'} id=${meta.id || '?'} thread=${tid}`
+      // show: the text to deliver (the message, then the notes picked for it), or null: it waits for its
+      // pick. Then it stays unread (the cursor stops at its start) and nothing after it goes this pass.
+      let text = content
+      let held = false
+      const hk = holdKey(tid, meta.id)
+      if (HOLDER) {
+        const t = HOLDER.take(hk, tid, content, meta, mayWait(meta, content))
+        if (!t) {
+          off = start
+          holding = what
+          break
+        }
+        text = t.text
+        held = t.held
+      }
       process.stderr.write(`web channel: delivering ${what} to ${SELF}\n`)
       if (AGENT_INBOX) {
         try {
-          dropForAgent(AGENT_INBOX, 'web', { content, meta }, Date.parse(meta.ts ?? '') || 0, JSON.stringify([tid, start, meta.id]))
+          dropForAgent(AGENT_INBOX, 'web', { content: text, meta }, Date.parse(meta.ts ?? '') || 0, JSON.stringify([tid, start, meta.id]))
         } catch (e) {
           off = start
+          leftOver = true
           process.stderr.write(`web channel: DELIVERY FAILED ${what} (will retry): ${e}\n`)
           break
         }
         process.stderr.write(`web channel: delivered ${what}\n`)
         remember(state, tid, key)
+        HOLDER?.delivered(hk)
         if (meta.kind !== 'reaction') noteReached(tid, meta.id!)
-        pickNotesFor(meta)
+        if (!held) pickNotesFor(meta)
         continue
       }
       remember(state, tid, key)
-      pushToAgent(mcp, 'web', { content, meta })
+      HOLDER?.delivered(hk)
+      pushToAgent(mcp, 'web', { content: text, meta })
         .then(() => {
           process.stderr.write(`web channel: delivered ${what}\n`)
           if (meta.kind !== 'reaction') noteReached(tid, meta.id!)
-          pickNotesFor(meta)
+          if (!held) pickNotesFor(meta)
         })
         .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
     }
@@ -553,6 +606,11 @@ function notifyAll(): void {
    }
   }
   if (moved) writeState(state)
+  // Said once its place is saved (before it): from here a restart delivers it.
+  if (holding) process.stderr.write(`web channel: holding ${holding} for its note pick\n`)
+  // Everything read has gone: the next message may wait for its own pick.
+  // (A delivery that failed is retried with what it had: its pick is not asked for again.)
+  if (!holding && !leftOver) HOLDER?.idle()
 }
 
 // Inject mode. At least once: a line counts as processed only after the harness
@@ -595,6 +653,7 @@ async function injectPass(): Promise<boolean> {
   for (;;) {
     // The oldest one of all threads: a busy thread must not hold up the others.
     let next: (Inbound & { file: string; tid: string; ino: number; got: NewInbound }) | null = null
+    const due = HOLDER?.due
     for (const file of threadFiles()) {
       const tid = file.replace(/\.jsonl$/, '')
       // `more`: the rest of an archive the live file rolled into was read; the new live file is next.
@@ -606,22 +665,44 @@ async function injectPass(): Promise<boolean> {
         const head = got?.items[0]
         if (got && !head) done(file, got, got.end)
         else if (c.changed) writeState(injectState)
-        if (got && head && (!next || head.meta.ts! < next.meta.ts!)) next = { ...head, file, tid, ino: got.ino, got }
+        // show: a message whose wait for its pick ended goes before any other.
+        const isDue = (h: Inbound, t: string) => !!due && due.key === holdKey(t, h.meta.id)
+        if (got && head && (!next || isDue(head, tid) || (!isDue(next, next.tid) && head.meta.ts! < next.meta.ts!))) next = { ...head, file, tid, ino: got.ino, got }
         again = !!got && !head && got.more === true
       }
     }
-    if (!next) return true
+    if (!next) {
+      // Everything has gone: the next message may wait for its own pick.
+      HOLDER?.idle()
+      return true
+    }
     const what = `id=${next.meta.id || '?'} thread=${next.tid}`
-    const r = await inject(channelEnvelope(next.content, next.meta))
+    // show: the text to type (the message, then the notes picked for it), or null: it waits for its
+    // pick. Nothing is committed meanwhile, and this pass is the only one typing, so nothing overtakes it.
+    let text = next.content
+    let held = false
+    const hk = holdKey(next.tid, next.meta.id)
+    if (HOLDER) {
+      const t = HOLDER.take(hk, next.tid, next.content, next.meta, mayWait(next.meta, next.content))
+      if (!t) {
+        process.stderr.write(`web channel: holding ${what} for its note pick\n`)
+        await HOLDER.settled()
+        continue
+      }
+      text = t.text
+      held = t.held
+    }
+    const r = await inject(channelEnvelope(text, next.meta))
     if (!r.ok) {
       noteStuck(next.file, what, next.meta.id!, r.reason, r.wait === true)
       return false
     }
     stuck = null
     done(next.file, next.got, next.end, next.key || undefined)
+    HOLDER?.delivered(hk)
     process.stderr.write(`web channel: typed ${what} into ${SELF}'s session\n`)
     if (next.meta.kind !== 'reaction') noteReached(next.tid, next.meta.id!)
-    pickNotesFor(next.meta)
+    if (!held) pickNotesFor(next.meta)
   }
 }
 

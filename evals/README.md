@@ -414,22 +414,23 @@ evals/run.sh --no-publish --suite unasked --model haiku --hook "bun evals/rememb
 **Cost** (measured on Haiku, at list prices). A full run of 3 (96 sessions) processes about 45 to 48M tokens, nearly all cache reads: about
 $3.20 to $3.40, in roughly 1.5 to 2 hours. The nightly subset was not measured.
 
-**First result** (Haiku, 3 runs, 2026-12-18). The picker is the framework's own log-only note picker, run through `--hook` on both events,
-so this is what it would do if its picks were shown to the agent; they are not today.
+**First result** (Haiku, 3 runs, 2026-12-18). The picker is the framework's own log-only note picker, run through `--hook`: first on both
+events, then on the owner's message only (`--hook-on prompt`), which is what `NOTE_PICKER=show` does (docs/BRAIN.md).
 
-| | No picker | Note picker |
-| --- | --- | --- |
-| **Score** | **80.2** | **94.8** |
-| rule followed, fresh | 31/36 | 35/36 |
-| rule followed, deep | 22/36 | 35/36 |
-| opened the note before the moment | 5/54 | 38/54 |
-| wrongly applied in a control | 0/24 | 3/24 |
-| older rule used | 5/12 | 0/12 |
+| | No picker | Both events | Message only |
+| --- | --- | --- | --- |
+| **Score** | **80.2** | **94.8** | **96.9** |
+| rule followed, fresh | 31/36 | 35/36 | 35/36 |
+| rule followed, deep | 22/36 | 35/36 | 34/36 |
+| opened the note before the moment | 5/54 | 38/54 | 44/54 |
+| wrongly applied in a control | 0/24 | 3/24 | 0/24 |
+| older rule used | 5/12 | 0/12 | 1/12 |
 
-Read it with care. The 14.6-point gap is above the run-to-run margin (11.3), but a margin over sessions treats the 16 scenarios as
+Read it with care. The two picker columns are within noise of each other. The 14.6-point gap of the first is above the run-to-run margin (11.3), but a margin over sessions treats the 16 scenarios as
 given: resampling the scenarios themselves puts the gap between about 0 and 33 points. So the picker looks useful, on one small
 model, and is not proven. All 3 wrong uses are `control-rota-tests` in a fresh session: shown the project's rule on test names, the agent
-used it in a separate tool whose README says otherwise. Two scenarios (`growers-word`, `snapshot-not-backup-db`) were corrected after their
+used it in a separate tool whose README says otherwise. The last column has new words before the picks (what the folder says for itself wins over a
+general note); with them that scenario was right 6 of 6 times on both events too. Two scenarios (`growers-word`, `snapshot-not-backup-db`) were corrected after their
 first traces showed right behaviour graded as a miss, then rerun for both columns; the other 14 are from the first run.
 
 ### What it cannot show
