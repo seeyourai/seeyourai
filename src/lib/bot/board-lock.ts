@@ -56,6 +56,23 @@ function ensureFolder(lock: string): void {
 }
 
 /**
+ * Run `fn`, which adds to the usage ledger of the board in `board`, one at a time between processes. A lock of its own,
+ * beside the board's, so counting usage never holds up a change to a card. When it cannot be had in time `fn` runs
+ * anyway: the ledger's reader counts a key once, so a line written twice does no harm and a line never written would.
+ */
+export async function withUsageLock<T>(board: string, fn: () => Promise<T>, waitMs = BOARD_LOCK_WAIT_MS): Promise<T> {
+  const lock = boardLockPath(board).replace(/\.lock$/, '.usage.lock')
+  let started = false
+  try {
+    ensureFolder(lock)
+    return await withMachineLock(lock, () => { started = true; return fn() }, waitMs)
+  } catch (e) {
+    if (started) throw e
+    return fn()
+  }
+}
+
+/**
  * Run `fn` holding the lock of the board that `whereNow()` names (read again once the lock is
  * held: a board that moved meanwhile, as `boards move` does, is locked where it is now).
  * Throws BoardBusyError when another process holds it longer than `waitMs`; `fn` then does not run.

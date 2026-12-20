@@ -5,12 +5,14 @@
 //
 // It is a separate file, not the card, so the hand-editable card files never churn. `key` is unique per source
 // (`job:<jobId>`): writing a key that is there adds nothing, so a job that is settled twice is counted once.
+// Writers take turns (board-lock.ts withUsageLock), and a key that is in the file twice all the same is read once.
 // A card's total is the sum of its lines. Cost is the runner's own number, else the tokens priced at list prices
 // (lib/claude/pricing.ts), else null ("n/a", never $0).
 
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { canonicalId } from './board-model.ts'
+import { withUsageLock } from './board-lock.ts'
 import { boardDir } from './board-spaces.ts'
 import { archiveFiles } from '../core/segments.ts'
 import { TranscriptCache, type TranscriptFold, type TranscriptFs } from '../claude/transcript-cache.ts'
@@ -97,7 +99,7 @@ const ledgerFold: TranscriptFold<LedgerFold> = {
   init: () => ({ lines: [], keys: new Set() }),
   line: (st, text) => {
     const l = parseUsageLine(text)
-    if (!l) return
+    if (!l || st.keys.has(l.key)) return
     st.lines.push(l)
     st.keys.add(l.key)
   },
@@ -129,10 +131,12 @@ async function ledgerParts(botDir: string): Promise<LedgerFold[]> {
 /** Is this key anywhere in the ledger (the archives included)? A set lookup in each part. */
 const hasKey = async (botDir: string, key: string): Promise<boolean> => (await ledgerParts(botDir)).some(p => p.keys.has(key))
 
-/** Every valid line of the board's ledger, oldest first. A copy: callers may keep or change it. */
+/** Every valid line of the board's ledger, oldest first, one per key. A copy: callers may keep or change it. */
 export async function readUsageLines(botDir: string): Promise<UsageLine[]> {
   const parts = await ledgerParts(botDir)
-  return parts.length === 1 ? parts[0]!.lines.slice() : parts.flatMap(p => p.lines)
+  if (parts.length === 1) return parts[0]!.lines.slice()
+  const seen = new Set<string>()
+  return parts.flatMap(p => p.lines).filter(l => !seen.has(l.key) && seen.add(l.key))
 }
 
 /** The ledger's lines split at the live file: finished months (read-only) and the live file's own, each oldest first. */
@@ -200,21 +204,25 @@ const isFinalStatus = (s: string): boolean => s === 'done' || s === 'failed' || 
 
 /** Add a slice to the board's ledger unless its key is there already. True when a line was written. */
 export async function appendUsage(botDir: string, line: UsageLine): Promise<boolean> {
-  if (await hasKey(botDir, line.key)) return false
-  await mkdir(boardDir(botDir), { recursive: true })
-  await appendFile(ledgerPath(botDir), `${JSON.stringify(line)}\n`)
-  return true
+  return withUsageLock(boardDir(botDir), async () => {
+    if (await hasKey(botDir, line.key)) return false
+    await mkdir(boardDir(botDir), { recursive: true })
+    await appendFile(ledgerPath(botDir), `${JSON.stringify(line)}\n`)
+    return true
+  })
 }
 
 /** Add many slices at once, skipping keys already there; the ledger is read once. Returns how many were written. */
 export async function appendUsageBatch(botDir: string, batch: UsageLine[]): Promise<number> {
   if (!batch.length) return 0
-  const have = new Set((await ledgerParts(botDir)).flatMap(p => [...p.keys]))
-  const fresh = batch.filter(l => !have.has(l.key) && have.add(l.key))
-  if (!fresh.length) return 0
-  await mkdir(boardDir(botDir), { recursive: true })
-  await appendFile(ledgerPath(botDir), fresh.map(l => `${JSON.stringify(l)}\n`).join(''))
-  return fresh.length
+  return withUsageLock(boardDir(botDir), async () => {
+    const have = new Set((await ledgerParts(botDir)).flatMap(p => [...p.keys]))
+    const fresh = batch.filter(l => !have.has(l.key) && have.add(l.key))
+    if (!fresh.length) return 0
+    await mkdir(boardDir(botDir), { recursive: true })
+    await appendFile(ledgerPath(botDir), fresh.map(l => `${JSON.stringify(l)}\n`).join(''))
+    return fresh.length
+  })
 }
 
 /** A finished job's slice on its card's board. False when it has none to write or it was written before. */
