@@ -405,7 +405,16 @@ const WORKTREE_DENY = [
 interface HookEntry {
   type: string
   command: string
+  /** Seconds before Claude Code gives up on the hook. */
+  timeout?: number
 }
+
+/** The app guard's own limit in the agent's settings, in seconds. The guard answers by itself (RESOLVE_BUDGET_MS
+ * for lookups, then at most AFTER_MS in all for its log lines and notices, about 4.5 s plus start-up), so this is
+ * only a backstop and must stay above that: as we read Claude Code's hooks documentation, a hook that runs out
+ * of time is a non-blocking error and the tool call goes ahead, so our own answer has to come first. Without a
+ * limit Claude Code waits 600 s, which is what left an agent silent for ten minutes on a disk that did not answer. */
+export const APP_GUARD_HOOK_TIMEOUT_S = 10
 
 interface SessionStartBlock {
   matcher?: string
@@ -499,7 +508,7 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
     .filter(block => !(block.hooks ?? []).some(h => (h.command ?? '').includes('internal app-guard')))
   preTool.push({
     matcher: 'Bash|Glob|Grep|Edit|Write|MultiEdit|NotebookEdit',
-    hooks: [{ type: 'command', command: `"${launcher}" internal app-guard --bot "${ctx.botName}" --log "${ctx.logFile}"` }],
+    hooks: [{ type: 'command', command: `"${launcher}" internal app-guard --bot "${ctx.botName}" --log "${ctx.logFile}"`, timeout: APP_GUARD_HOOK_TIMEOUT_S }],
   })
   hooks.PreToolUse = preTool
   const perms =

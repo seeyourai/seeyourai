@@ -7,8 +7,17 @@
 // Known gaps (a heuristic over shell text, not a sandbox): `ls /Applications | xargs rm`, paths
 // built from variables ($VAR, command substitution), and writes by interpreters (osascript,
 // python -c, node -e). The rule file telling the agent to ask the owner is the main defence.
+//
+// The disk can stall: a lookup on a drive that does not answer (a slow or sleeping external disk,
+// or macOS holding the open for a permission question nobody sees) never returns, and a blocked
+// synchronous call cannot be interrupted. So the hook never looks anything up on its own thread:
+// `decideToolCallTimed` resolves the paths a decision needs with async lookups (they run on other
+// threads), waits at most RESOLVE_BUDGET_MS, and then decides with what it has. A path the decision
+// needed but could not resolve takes the stricter reading: its written form is still checked, and
+// if that does not already block, the call is refused with "could not check <path>". Never allowed.
 
 import { realpathSync } from 'node:fs'
+import { realpath as realpathAsync } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 
@@ -16,7 +25,15 @@ export interface GuardEnv {
   home: string
   /** Protected application folders (resolved). */
   roots: string[]
+  /** The real path; throws when there is none, and throws `Unresolved` when the disk did not answer in time. */
   realpath: (p: string) => string
+  /** Told about each path a decision needed but could not resolve (set by decideToolCall). */
+  unresolved?: (p: string) => void
+}
+
+/** A path the disk did not answer for in time. The guard never reads this as "not there". */
+export class Unresolved extends Error {
+  constructor(readonly path: string) { super(`the disk did not answer for ${path}`) }
 }
 
 export function defaultGuardEnv(): GuardEnv {
@@ -24,11 +41,54 @@ export function defaultGuardEnv(): GuardEnv {
   return { home, roots: ['/Applications', '/System/Applications', join(home, 'Applications')], realpath: p => realpathSync(p) }
 }
 
+/** What the hook uses: the same folders, async lookups (off this thread) and a time limit. */
+export interface GuardDeps {
+  home: string
+  roots: string[]
+  /** An async realpath; it may never settle. */
+  resolve: (p: string) => Promise<string>
+  budgetMs: number
+}
+
+/** How long the hook waits for the disk before it decides with what it has. The hook's own limit
+ * in the agent's settings (APP_GUARD_HOOK_TIMEOUT_S, commands/bot-folder.ts) sits above it. */
+export const RESOLVE_BUDGET_MS = 2500
+
+export function defaultGuardDeps(): GuardDeps {
+  const { home, roots } = defaultGuardEnv()
+  return { home, roots, resolve: p => realpathAsync(p), budgetMs: RESOLVE_BUDGET_MS }
+}
+
+/** The sentence an agent sees when a path could not be checked in time. */
+export const unresolvedReason = (p: string): string =>
+  `could not check ${p}: the disk did not answer; try again, or tell the owner macOS may be showing a permission question`
+
+/** Run a check that may need a path the disk did not answer for: report the path and read this check as
+ * "no"; decideToolCall then refuses the call unless another check already blocked it. */
+function known(env: GuardEnv, check: () => boolean): boolean {
+  try {
+    return check()
+  } catch (err) {
+    if (!(err instanceof Unresolved) || !env.unresolved) throw err
+    env.unresolved(err.path)
+    return false
+  }
+}
+
+/** The real form of a path, or null when it does not exist (or cannot be read). `Unresolved` passes through. */
+function realOrNull(p: string, env: GuardEnv): string | null {
+  try { return env.realpath(p) } catch (err) { if (err instanceof Unresolved) throw err; return null }
+}
+
+const under = (p: string, roots: Iterable<string>): boolean => { for (const r of roots) if (p === r || p.startsWith(r + sep)) return true; return false }
+
 export interface GuardResult {
   block: boolean
   reason?: string
   /** A read-guard block: the message says what to do instead, not "ask the owner". */
   read?: boolean
+  /** Refused only because the disk did not answer for this path in time. */
+  unchecked?: string
 }
 
 /** Other apps' data folders, relative to the home. The one place the names live; everything else imports them. */
@@ -81,28 +141,33 @@ function globMatches(pattern: string, name: string): boolean {
   try { return new Bun.Glob(pattern).match(name) } catch { return true }
 }
 
-/** The folders a walk must never be rooted at (lexical and real): the home, every folder above it, ~/Library. */
-function broadRoots(env: GuardEnv): Set<string> {
-  const out = new Set<string>()
-  for (const h of new Set([env.home, (() => { try { return env.realpath(env.home) } catch { return env.home } })()])) {
-    out.add(join(h, 'Library'))
-    for (let d = h; ; d = dirname(d)) { out.add(d); if (d === dirname(d)) break }
-  }
+/** The folders a walk must never be rooted at, from one home: the home, every folder above it, ~/Library. */
+function broadRootsOf(h: string, out = new Set<string>()): Set<string> {
+  out.add(join(h, 'Library'))
+  for (let d = h; ; d = dirname(d)) { out.add(d); if (d === dirname(d)) break }
   return out
 }
 
-function containerRoots(env: GuardEnv): string[] {
-  const homes = new Set([env.home])
-  try { homes.add(env.realpath(env.home)) } catch { /* no such home */ }
-  return [...homes].flatMap(h => CONTAINER_DIRS.map(d => join(h, d)))
+/** The broad roots from the written home and the real one. Throws `Unresolved` when the home did not answer. */
+function broadRoots(env: GuardEnv): Set<string> {
+  const out = broadRootsOf(env.home)
+  const real = realOrNull(env.home, env)
+  return real && real !== env.home ? broadRootsOf(real, out) : out
 }
 
-const inContainer = (p: string, env: GuardEnv): boolean => containerRoots(env).some(r => p === r || p.startsWith(r + sep))
+const containerRootsOf = (h: string): string[] => CONTAINER_DIRS.map(d => join(h, d))
 
-/** A path (no glob) that is, or resolves under, another app's container. Lexical first, so a container is never touched. */
+function containerRoots(env: GuardEnv): string[] {
+  const real = realOrNull(env.home, env)
+  return [...new Set([env.home, ...(real ? [real] : [])])].flatMap(containerRootsOf)
+}
+
+/** A path (no glob) that is, or resolves under, another app's container. Lexical first, so a container is never
+ * touched and a written container path is refused without any lookup. */
 function isContainerPath(path: string, env: GuardEnv): boolean {
-  if (inContainer(path, env)) return true
-  return inContainer(resolveReal(path, env), env)
+  if (under(path, containerRootsOf(env.home))) return true
+  const roots = containerRoots(env)
+  return under(path, roots) || under(resolveReal(path, env), roots)
 }
 
 /** Split a glob path at its first wildcard: the folder before it, the component with it. */
@@ -122,11 +187,11 @@ function readProblem(word: string, cwd: string, env: GuardEnv, walk: boolean): s
   if (g) {
     const lib = join(env.home, 'Library')
     if (g.dir === lib && CONTAINER_DIRS.some(d => globMatches(g.comp, d.slice('Library/'.length)))) return `\`${word}\` would reach another app's container`
-    if (walk && broadRoots(env).has(g.dir)) return `\`${word}\` starts a walk over the home folder or ~/Library`
-    return isContainerPath(g.dir, env) ? `\`${word}\` is in another app's container` : null
+    if (walk && (broadRootsOf(env.home).has(g.dir) || known(env, () => broadRoots(env).has(g.dir)))) return `\`${word}\` starts a walk over the home folder or ~/Library`
+    return known(env, () => isContainerPath(g.dir, env)) ? `\`${word}\` is in another app's container` : null
   }
-  if (isContainerPath(abs, env)) return `\`${word}\` is another app's container`
-  if (walk && (broadRoots(env).has(abs) || broadRoots(env).has(resolveReal(abs, env)))) return `\`${word}\` is a walk over the home folder or ~/Library`
+  if (known(env, () => isContainerPath(abs, env))) return `\`${word}\` is another app's container`
+  if (walk && (broadRootsOf(env.home).has(abs) || known(env, () => { const b = broadRoots(env); return b.has(abs) || b.has(resolveReal(abs, env)) }))) return `\`${word}\` is a walk over the home folder or ~/Library`
   return null
 }
 
@@ -168,14 +233,21 @@ function readGuard(words: string[], cwd: string, env: GuardEnv): string | null {
 
 const ALLOW: GuardResult = { block: false }
 
-/** Realpath of the nearest existing ancestor, with the rest appended. */
+/** A name no file system accepts (a part over 255 bytes, a NUL, or longer than any PATH_MAX): no command can
+ * open it, so it is never looked up and its written form is its real form. */
+const unopenable = (p: string): boolean => p.includes('\0') || p.length > 4096 || p.split('/').some(c => Buffer.byteLength(c) > 255)
+
+/** Realpath of the nearest existing ancestor, with the rest appended. Throws `Unresolved` when the disk did not
+ * answer for one of them: that is never read as "not there". */
 function resolveReal(p: string, env: GuardEnv): string {
   let cur = p
   const rest: string[] = []
   for (let i = 0; i < 64; i++) {
     try {
+      if (unopenable(cur)) throw new Error('ENAMETOOLONG')
       return join(env.realpath(cur), ...rest.reverse())
-    } catch {
+    } catch (err) {
+      if (err instanceof Unresolved) throw err
       const parent = dirname(cur)
       if (parent === cur) break
       rest.push(cur.slice(parent.length).replace(/^\/+/, ''))
@@ -185,17 +257,14 @@ function resolveReal(p: string, env: GuardEnv): string {
   return p
 }
 
+/** Is this path, written or real, inside an application folder? The written form is checked first and needs no lookup. */
 function isProtected(path: string, env: GuardEnv): boolean {
-  const roots = new Set<string>()
-  for (const r of env.roots) {
-    roots.add(r)
-    try { roots.add(env.realpath(r)) } catch { /* not there */ }
-  }
-  const real = resolveReal(path, env)
-  for (const p of [path, real]) {
-    for (const r of roots) if (p === r || p.startsWith(r + sep)) return true
-  }
-  return false
+  if (under(path, env.roots)) return true
+  return known(env, () => {
+    const roots = new Set(env.roots)
+    for (const r of env.roots) { const real = realOrNull(r, env); if (real) roots.add(real) }
+    return under(path, roots) || under(resolveReal(path, env), roots)
+  })
 }
 
 function expand(token: string, cwd: string, env: GuardEnv): string {
@@ -336,7 +405,83 @@ export function decideBash(command: string, startCwd: string, env: GuardEnv, dep
   return ALLOW
 }
 
+/** Each distinct path is looked up once per decision (errors too); the home and the app folders once. */
+function memoized(realpath: (p: string) => string): (p: string) => string {
+  const seen = new Map<string, { ok: string } | { err: unknown }>()
+  return p => {
+    let e = seen.get(p)
+    if (!e) {
+      try { e = { ok: realpath(p) } } catch (err) { e = { err } }
+      seen.set(p, e)
+    }
+    if ('err' in e) throw e.err
+    return e.ok
+  }
+}
+
+/** The decision, plus the paths it needed but the disk did not answer for. Those refuse the call unless
+ * another check already did; they are never read as allowed. */
+export function decideWithUnresolved(input: unknown, env: GuardEnv): { result: GuardResult; unresolved: string[] } {
+  const unresolved: string[] = []
+  const e: GuardEnv = { ...env, realpath: memoized(env.realpath), unresolved: p => { if (!unresolved.includes(p)) unresolved.push(p) } }
+  const r = decide(input, e)
+  if (r.block || !unresolved.length) return { result: r, unresolved }
+  return { result: { block: true, unchecked: unresolved[0]!, reason: `Blocked by seeyourai: ${unresolvedReason(unresolved[0]!)}.` }, unresolved }
+}
+
 export function decideToolCall(input: unknown, env: GuardEnv = defaultGuardEnv()): GuardResult {
+  return decideWithUnresolved(input, env).result
+}
+
+/** The hook's decision with a time limit. It runs the (synchronous) decision against a cache of answers; each
+ * pass names the paths still missing, which are looked up together, off this thread, and the pass runs again.
+ * When the budget is spent, the last pass treats whatever is still missing as `Unresolved` (the stricter
+ * reading). A lookup that never settles is simply left behind: the hook process exits with its answer. */
+export async function decideToolCallTimed(input: unknown, deps: GuardDeps): Promise<{ result: GuardResult; unresolved: string[]; lookups: number }> {
+  type Entry = { ok: string } | { err: unknown } | { pending: Promise<void> }
+  const cache = new Map<string, Entry>()
+  const base = { home: deps.home, roots: deps.roots }
+  let late = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<void>(res => { timer = setTimeout(() => { late = true; res() }, deps.budgetMs) })
+  try {
+    for (let pass = 0; pass < 64 && !late; pass++) {
+      // A missing answer is read as "not there" in a gathering pass, so the parents it would need are gathered too.
+      const missing = new Set<string>()
+      const gather = (p: string): string => {
+        const e = cache.get(p)
+        if (e && 'ok' in e) return e.ok
+        if (e && 'err' in e) throw e.err
+        missing.add(p)
+        throw new Error('ENOENT')
+      }
+      try { decideWithUnresolved(input, { ...base, realpath: gather }) } catch { /* bad input: the final pass throws it */ }
+      if (!missing.size) break
+      const waits: Promise<void>[] = []
+      for (const p of missing) {
+        let e = cache.get(p)
+        if (!e) {
+          const pending = Promise.resolve().then(() => deps.resolve(p)).then(ok => { cache.set(p, { ok }) }, err => { cache.set(p, { err }) })
+          e = { pending }
+          cache.set(p, e)
+        }
+        if ('pending' in e) waits.push(e.pending)
+      }
+      await Promise.race([Promise.all(waits), deadline])
+    }
+  } finally {
+    clearTimeout(timer)
+  }
+  const final = (p: string): string => {
+    const e = cache.get(p)
+    if (e && 'ok' in e) return e.ok
+    if (e && 'err' in e) throw e.err
+    throw new Unresolved(p)
+  }
+  return { ...decideWithUnresolved(input, { ...base, realpath: final }), lookups: cache.size }
+}
+
+function decide(input: unknown, env: GuardEnv): GuardResult {
   if (!input || typeof input !== 'object') throw new Error('not an object')
   const i = input as { tool_name?: unknown; tool_input?: Record<string, unknown>; cwd?: unknown }
   const tool = typeof i.tool_name === 'string' ? i.tool_name : ''
@@ -367,22 +512,56 @@ export function decideToolCall(input: unknown, env: GuardEnv = defaultGuardEnv()
   return r.block ? { block: true, reason: `Blocked by seeyourai: ${r.reason}. ${ask}` } : ALLOW
 }
 
-/** The hook entry point: the tool call JSON on stdin. 2 = blocked (stderr tells the agent); anything unreadable fails open. */
-export async function runAppGuard(stdin: string, log: (m: string) => Promise<void>, env: GuardEnv = defaultGuardEnv(), bot = '', onReadBlock?: (target: string) => Promise<void>): Promise<{ code: number; stderr: string }> {
+/** How long the hook waits, in all, for its log lines and notices after it has decided. */
+export const AFTER_MS = 2000
+
+/** A waiter for side jobs that share one time limit; a side job's failure never changes the answer. */
+function boundedBy(until: number): (work: () => Promise<unknown>) => Promise<void> {
+  return async work => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([Promise.resolve().then(work).catch(() => {}), new Promise<void>(res => { timer = setTimeout(res, Math.max(0, until - Date.now())) })])
+    clearTimeout(timer)
+  }
+}
+
+/** The hook entry point: the tool call JSON on stdin. 2 = blocked (stderr tells the agent); a tool call that is not
+ * readable JSON fails open. A path the disk did not answer for never does: see decideToolCallTimed. `env` is a
+ * synchronous environment (tests) or, by default, the timed one. `onSlowDisk` hears the first such path. */
+export async function runAppGuard(stdin: string, log: (m: string) => Promise<void>, env: GuardEnv | GuardDeps = defaultGuardDeps(), bot = '', onReadBlock?: (target: string) => Promise<void>, onSlowDisk?: (path: string, target: string) => Promise<void>): Promise<{ code: number; stderr: string }> {
   let input: unknown
+  let bounded = boundedBy(Date.now() + AFTER_MS)
   try {
     input = JSON.parse(stdin)
-    const r = decideToolCall(input, env)
-    if (!r.block) return { code: 0, stderr: '' }
-    const tool = (input as { tool_name?: string }).tool_name ?? '?'
-    // Which agent, which tool, what (shortened): the owner asked to know who caused a block.
-    const ti = (input as { tool_input?: Record<string, unknown> }).tool_input ?? {}
-    const target = String(ti.command ?? ti.file_path ?? ti.path ?? ti.pattern ?? '').replace(/\s+/g, ' ').slice(0, 120)
-    await log(`app-guard: ${bot ? `agent ${bot}` : 'an agent'} was blocked on ${tool}${r.read ? ' (read guard)' : ''}: ${target}. ${r.reason}`).catch(() => {})
-    if (r.read && onReadBlock) await onReadBlock(target).catch(() => {})
-    return { code: 2, stderr: r.reason ?? 'Blocked by seeyourai.' }
   } catch (err) {
-    await log(`app-guard: could not read the tool call, allowing it (${err instanceof Error ? err.message : String(err)})`).catch(() => {})
+    await bounded(() => log(`app-guard: could not read the tool call, allowing it (${err instanceof Error ? err.message : String(err)})`))
     return { code: 0, stderr: '' }
   }
+  const who = bot ? `agent ${bot}` : 'an agent'
+  const tool = input && typeof input === 'object' ? String((input as { tool_name?: unknown }).tool_name ?? '?') : '?'
+  // Which agent, which tool, what (shortened): the owner asked to know who caused a block.
+  const ti = (input && typeof input === 'object' ? (input as { tool_input?: Record<string, unknown> }).tool_input : undefined) ?? {}
+  const target = String(ti.command ?? ti.file_path ?? ti.path ?? ti.pattern ?? '').replace(/\s+/g, ' ').slice(0, 120)
+  let r: GuardResult
+  let unresolved: string[]
+  try {
+    ({ result: r, unresolved } = 'resolve' in env ? await decideToolCallTimed(input, env) : decideWithUnresolved(input, env))
+  } catch (err) {
+    if (err instanceof Unresolved) {
+      // Not reachable through decideWithUnresolved; if it ever is, refuse rather than allow.
+      ({ result: r, unresolved } = { result: { block: true, unchecked: err.path, reason: `Blocked by seeyourai: ${unresolvedReason(err.path)}.` }, unresolved: [err.path] })
+    } else {
+      await bounded(() => log(`app-guard: could not read the tool call, allowing it (${err instanceof Error ? err.message : String(err)})`))
+      return { code: 0, stderr: '' }
+    }
+  }
+  bounded = boundedBy(Date.now() + AFTER_MS)
+  if (unresolved.length) {
+    const secs = 'budgetMs' in env ? ` within ${(env.budgetMs / 1000).toFixed(1)} s` : ''
+    await bounded(() => log(`app-guard: the disk did not answer${secs} for ${unresolved.slice(0, 3).join(', ')}${unresolved.length > 3 ? ` and ${unresolved.length - 3} more` : ''}; ${who} was ${r.unchecked ? 'refused' : 'blocked for another reason'} on ${tool}: ${target}. macOS may be showing a permission question for that drive.`))
+    if (onSlowDisk) await bounded(() => onSlowDisk(unresolved[0]!, target))
+  }
+  if (!r.block) return { code: 0, stderr: '' }
+  if (!r.unchecked) await bounded(() => log(`app-guard: ${who} was blocked on ${tool}${r.read ? ' (read guard)' : ''}: ${target}. ${r.reason}`))
+  if (r.read && onReadBlock) await bounded(() => onReadBlock(target))
+  return { code: 2, stderr: r.reason ?? 'Blocked by seeyourai.' }
 }
