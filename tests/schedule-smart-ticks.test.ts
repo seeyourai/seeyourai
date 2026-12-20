@@ -11,7 +11,8 @@ import { tickOne } from '../src/commands/tick.ts'
 import { deliveryOf, readRuns, schedulerDir } from '../src/lib/bot/schedule-runs.ts'
 import { jobWords, overlappingSchedules, wordOverlap } from '../src/lib/bot/schedule-overlap.ts'
 import { overlapScheduleChecks } from '../src/lib/bot/skill-checks.ts'
-import { HEARTBEAT_PROMPT } from '../src/lib/bot/heartbeat.ts'
+import { HEARTBEAT_PROMPT, heartbeatText } from '../src/lib/bot/heartbeat.ts'
+import { weeklyInsightText } from '../src/lib/bot/weekly-insight.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 
 const temps: string[] = []
@@ -98,6 +99,13 @@ describe('overlapping schedules', () => {
     expect(overlappingSchedules(setup({ 'work-the-queue.md': checked, 'heartbeat.md': heartbeat }), now)).toEqual([])
     const both = heartbeat.replace('---\n', '---\nwhen: test -f /tmp/demo-other\n')
     expect(overlappingSchedules(setup({ 'work-the-queue.md': checked, 'heartbeat.md': both }), now)).toHaveLength(1)
+  })
+  test('the built-in heartbeat and weekly insight, due in the same minute, are not the same job', () => {
+    const sunday = new Date(2026, 11, 20, 9, 0).getTime()
+    const files = { 'heartbeat.md': heartbeatText('10 * * * *'), 'weekly-insight.md': weeklyInsightText('10 18 * * 0') }
+    expect(overlappingSchedules(setup(files), sunday)).toEqual([])
+    // A managed heartbeat is still compared by what it asks for.
+    expect(overlappingSchedules(setup({ 'work-the-queue.md': nudge, 'heartbeat.md': files['heartbeat.md'] }), sunday)).toHaveLength(1)
   })
   test('one shared word is not enough', () => {
     const { shared, share } = wordOverlap(jobWords('a', 'queue'), jobWords('b', 'queue board memory notes'))

@@ -18,10 +18,10 @@ const MIN_SHARED = 3
 
 const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'your', 'you', 'are', 'not', 'from', 'then', 'have', 'has', 'will', 'what', 'when', 'into', 'out', 'any', 'one', 'all', 'but', 'its', 'it', 'is', 'to', 'of', 'in', 'on', 'a', 'an', 'or', 'be', 'if', 'do', 'at', 'as', 'by', 'so', 'no', 'yes', 'nobody', 'right', 'now', 'only', 'each', 'should', 'would', 'can', 'may', 'than', 'them', 'they', 'their', 'there', 'about', 'more', 'most', 'also', 'next'])
 
-/** The words that say what a schedule is for: its name and its instructions, lower case, without filler. */
+/** The words that say what a schedule is for: its name and its instructions, lower case, without filler or HTML comments (the header of a managed file says nothing about the job). */
 export function jobWords(name: string, body: string): Set<string> {
   const out = new Set<string>()
-  for (const w of `${name.replace(/[-_]+/g, ' ')} ${body}`.toLowerCase().split(/[^a-z0-9]+/)) {
+  for (const w of `${name.replace(/[-_]+/g, ' ')} ${body.replace(/<!--[\s\S]*?-->/g, ' ')}`.toLowerCase().split(/[^a-z0-9]+/)) {
     if (w.length >= 3 && !STOP.has(w)) out.add(w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w)
   }
   return out
