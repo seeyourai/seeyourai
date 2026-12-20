@@ -527,6 +527,19 @@ export interface ScheduleCheckDetail {
   status: 'pending' | 'approved' | 'declined'
   canApprove?: boolean
 }
+/** GET /api/schedules/checks-waiting: one schedule that does not run until the owner approves its check. */
+export interface WaitingScheduleCheck {
+  bot: string
+  name: string
+  /** The prompt's first line: what the schedule is for. */
+  purpose: string
+  /** The exact command approved, in full. */
+  command: string
+  timeoutSec: number
+  hash: string
+  /** Waiting since, epoch ms. */
+  since: number
+}
 export interface ScheduleDetail {
   generatedAt: string
   /** The IANA zone of the computer this schedule runs on. An older computer sends none. */
@@ -1489,6 +1502,8 @@ export const api = {
     getJSON<ScheduleDetail>(`/api/schedules/detail?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
   /** One change to a schedule file (commands/schedule-routes.ts); the bot is mailed a line about it. */
   scheduleChange: (c: ScheduleChange) => postJSON<ScheduleChanged>('/api/schedules/change', c),
+  /** Enabled schedules whose when: check waits for the owner's OK; `refusal` = why this device may not approve. */
+  checksWaiting: () => getJSON<{ waiting: WaitingScheduleCheck[]; refusal: string | null }>('/api/schedules/checks-waiting'),
   /** Approve or decline a schedule's `when:` check command (commands/schedule-routes.ts). */
   approveScheduleCheck: (b: { bot: string; name: string; hash: string; decision: 'approved' | 'declined' }) =>
     postJSON<{ ok: true; bot: string; name: string; hash: string; status: 'approved' | 'declined' }>('/api/schedules/check-approval', b),

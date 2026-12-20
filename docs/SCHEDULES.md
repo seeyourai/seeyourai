@@ -211,6 +211,14 @@ Run now does not run the check. It wakes the agent as written.
 
 Because a `when:` command runs as a shell command outside the agent's permission checks, it does not run until you approve that exact command and its timeout. Unapproved checks wait with "check waiting for your OK" and do not wake the agent. You can review and approve or decline a check on the schedule's page in the dashboard, or with `seeyourai schedule checks` and `seeyourai schedule approve <agent> <schedule>`. Changing the command or its timeout requires a new approval.
 
+A schedule whose check is waiting for your OK does not run at all, so it says so in three places:
+
+- **The agent is told at once.** When the tick first sees a new or changed check that is not approved, it mails the agent: saved, but NOT running until you approve it, and what to tell you. Once per version of the check, not every minute.
+- **Home, under Waiting on you.** Each waiting schedule shows its agent, what it is for, the exact command in full, and an **Approve** button. Characters that draw nothing (control characters, zero-width or direction marks) are shown as their codes, such as `⟨U+202E⟩`.
+- **`seeyourai agent brain-check`** warns when an enabled schedule has waited more than three hours, with its name and since when.
+
+Approving is yours alone. The button needs your own signed-in Owner session on a computer where sign-in is required. This computer on its own does not count, because every agent, job and clone runs on it too. Members, Full devices and other computers do not count either. With sign-in off, approve at your own terminal. `seeyourai schedule approve` refuses inside an agent's session. The button approves exactly the version you were shown: if the command or its time limit changed in between, nothing is approved and the new version is shown instead.
+
 ## The calendar
 
 The Schedules page opens on the week. **Day**, **Week**, **Month**, and **List** each have an address (`/schedules?view=day&date=2026-12-02`, and the same query on an agent's Schedules tab). **Today**, and the previous and next arrows, move that date. Tapping a day in the week or the month opens that day. A window is drawn as a block from its start to its end, and a repeat rule's runs show on the days they happen. On a phone, Day and Week fit the width, and Month puts a dot on each day that has a run. List is the agenda.

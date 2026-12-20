@@ -578,6 +578,25 @@ describe('owner approval gate for when: checks', () => {
     expect(after.code).toBe(0)
     expect(after.out).toContain('[approved] helperbot/pr-watch (45s)')
   })
+
+  test('CLI schedule approve refuses inside an agent session (an agent, a job or a clone), --yes or not', async () => {
+    const cmd = 'exit 0'
+    const { base, dir } = setupBot(cmd, 45)
+    mkdirSync(join(base, 'bots'), { recursive: true })
+    writeFileSync(join(base, 'bots', 'helperbot.env'), `BOT_DIR=${dir}\nBOT_CMD=true\n`)
+    const cli = join(process.cwd(), 'src', 'cli.ts')
+    for (const inside of [{ BOT_NAME: 'helperbot' }, { CLAUDECODE: '1' }]) {
+      const env: Record<string, string | undefined> = { ...process.env, SEEYOURAI_HOME: base, HOME: base }
+      delete env.BOT_NAME
+      delete env.CLAUDECODE
+      Object.assign(env, inside)
+      const p = Bun.spawn([process.execPath, cli, 'schedule', 'approve', 'helperbot', 'pr-watch', '--yes'], { env, stdout: 'pipe', stderr: 'pipe' })
+      const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited])
+      expect(code).not.toBe(0)
+      expect(err).toContain('not from inside an agent session')
+    }
+    expect(isCheckApproved(base, 'helperbot', 'pr-watch', cmd, 45)).toBe(false)
+  })
 })
 
 describe('when: together with one-time and count', () => {

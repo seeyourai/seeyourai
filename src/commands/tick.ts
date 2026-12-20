@@ -33,6 +33,8 @@ import { runSchedule, runWaitingSchedules, waitingCount, type PreparedRun } from
 import { newCheckId, recordWaitingCheck, upsertCheck, type WhenJob } from '../lib/bot/schedule-check.ts'
 import { isCheckApproved } from '../lib/bot/schedule-check-approval.ts'
 import { launchWhenCheck } from './schedule-check.ts'
+import { forgetGoneWaiting, markWaitingTold, noteWaitingCheck, waitingCheckNotice } from '../lib/bot/schedule-check-waiting.ts'
+import { messageBot } from './mail.ts'
 import { advanceRuns, alertsSent, runInFlight } from './schedule-channel.ts'
 import { mailOwnershipCheck } from './mail-ownership-check.ts'
 import { providerStateDir } from '../lib/bot/provider.ts'
@@ -97,6 +99,29 @@ async function awakeClaudeAgents(home: string): Promise<FleetAgent[]> {
   return out
 }
 
+/**
+ * A `when:` check that waits for the owner's OK means the schedule does not run at all. The agent is told at once,
+ * once per version of the check (the approval hash), so it never tells its owner something is set that is not.
+ * Never decides whether the check runs: that is isCheckApproved, below, alone.
+ */
+async function tellIfCheckWaits(ctx: BotContext, name: string, text: string, now: Date, log: Logger, tell?: (agent: string, text: string) => Promise<void>): Promise<void> {
+  const command = parseWhen(text)
+  if (!command) return
+  try {
+    const seen = noteWaitingCheck(ctx.seeyouraiHome, ctx.botName, name, command, whenTimeoutSec(text), now.getTime())
+    if (!seen?.tell) return
+    const send = tell ?? (async (agent: string, body: string) => {
+      await messageBot(ctx.seeyouraiHome, botsDirOf(ctx.seeyouraiHome), agent, body, { from: 'seeyourai', subject: 'Schedule not running yet' })
+    })
+    await send(ctx.botName, waitingCheckNotice(ctx.botName, name))
+    markWaitingTold(ctx.seeyouraiHome, ctx.botName, name, seen.hash, now.getTime())
+    await log(`schedule ${name}: told the agent its check waits for your OK`)
+  } catch (e) {
+    // Not marked told: the next tick tries again.
+    await log(`schedule ${name}: could not tell the agent its check waits for your OK: ${e instanceof Error ? e.message : String(e)}`)
+  }
+}
+
 export async function tickOne(
   ctx: BotContext,
   deps: {
@@ -122,6 +147,8 @@ export async function tickOne(
     gapFrom?: number | null
     /** Gathers the runs skipped and caught up in a gap of GAP_MIN_MS or more (lib/system/gap-notice.ts). Only with gapFrom. */
     gap?: GapCollector
+    /** Tell the agent that a schedule's check waits for the owner's OK. Absent = mail from seeyourai. */
+    tellWaiting?: (agent: string, text: string) => Promise<void>
   },
   now = new Date(),
   hooks?: TickHooks,
@@ -332,6 +359,11 @@ export async function tickOne(
   const today = localDateKey(now)
   const minutes = deps.minutes ?? [now]
   const late = (m: Date) => (m.getTime() < minuteOf(now).getTime() ? `, due ${tickStamp(m)}` : '')
+  try {
+    forgetGoneWaiting(ctx.seeyouraiHome, ctx.botName, new Set(files.map(f => basename(f, '.md'))))
+  } catch {
+    await log('waiting check list failed')
+  }
   for (const f of files) {
     const text = await Bun.file(join(ctx.schedulesDir, f)).text()
     if (isPaused(text)) continue
@@ -339,6 +371,7 @@ export async function tickOne(
     const atRaw = parseAtFrontmatter(text)
     const repeatRaw = parseRepeatFrontmatter(text)
     const name = basename(f, '.md')
+    await tellIfCheckWaits(ctx, name, text, now, log, deps.tellWaiting)
     const kinds = [cron, atRaw, repeatRaw].filter(Boolean)
     if (kinds.length > 1) {
       await log(cron && atRaw && !repeatRaw
