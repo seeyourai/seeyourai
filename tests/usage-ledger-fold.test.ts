@@ -2,12 +2,14 @@
 // appends cost only the new bytes. Invented data only.
 
 import { describe, expect, test } from 'bun:test'
-import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { appendUsage, appendUsageBatch, readUsageLines, readUsageParts, setUsageLedgerFs, type UsageLine } from '../src/lib/bot/board-usage.ts'
+import { appendUsage, appendUsageBatch, boardUsage, cardUsage, readUsageLines, readUsageParts, setUsageLedgerFs, type UsageLine } from '../src/lib/bot/board-usage.ts'
 import { rebuildTurnUsage } from '../src/lib/bot/board-usage-turns.ts'
 import { boardDir } from '../src/lib/bot/board-spaces.ts'
+import { boardLockPath } from '../src/lib/bot/board-lock.ts'
+import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
 import { nodeTranscriptFs, type TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
 import { mkdtemp } from './tmp'
 
@@ -111,4 +113,62 @@ describe('usage ledger with archives (usage.archive/)', () => {
     })
   })
 })
+})
+
+describe('a usage line counts once', () => {
+  const rowsOf = async (botDir: string) => (await readFile(join(boardDir(botDir), 'usage.jsonl'), 'utf8')).split('\n').filter(Boolean)
+
+  test('a ledger that already holds the same lines several times is read as one of each, the archives included', async () => {
+    await withDir(async botDir => {
+      const dir = boardDir(botDir)
+      const text = [1, 2, 3].map(i => `${JSON.stringify(line(i))}\n`).join('')
+      await writeFile(join(dir, 'usage.jsonl'), text.repeat(8))
+      expect((await readUsageLines(botDir)).map(l => l.key)).toEqual(['job:j-1', 'job:j-2', 'job:j-3'])
+      expect(await cardUsage(botDir, 'TASK-2')).toMatchObject({ slices: 1, costUsd: 0.02 })
+      expect((await boardUsage(botDir)).get('task-3')).toMatchObject({ slices: 1, costUsd: 0.03 })
+      await mkdir(join(dir, 'usage.archive'), { recursive: true })
+      await writeFile(join(dir, 'usage.archive', '2026-11.jsonl'), text)
+      expect((await readUsageLines(botDir)).map(l => l.key)).toEqual(['job:j-1', 'job:j-2', 'job:j-3'])
+    })
+  })
+
+  test('the same batch written many times at once in one process lands once', async () => {
+    await withDir(async botDir => {
+      const batch = Array.from({ length: 20 }, (_, i) => line(i))
+      const wrote = await Promise.all(Array.from({ length: 8 }, () => appendUsageBatch(botDir, batch)))
+      expect(wrote.reduce((a, b) => a + b, 0)).toBe(20)
+      expect(await rowsOf(botDir)).toHaveLength(20)
+    })
+  })
+
+  test('the same batch written by several processes at once lands once', async () => {
+    await withDir(async botDir => {
+      const script = join(botDir, 'child.ts')
+      await writeFile(script, `
+import { appendUsageBatch } from ${JSON.stringify(join(import.meta.dir, '..', 'src', 'lib', 'bot', 'board-usage.ts'))}
+const [dir, at, batch] = process.argv.slice(2)
+await new Promise(r => setTimeout(r, Number(at) - Date.now()))
+process.stdout.write(String(await appendUsageBatch(dir!, JSON.parse(batch!))))
+`)
+      const batch = JSON.stringify(Array.from({ length: 20 }, (_, i) => line(i)))
+      const at = String(Date.now() + 1500)
+      const wrote = await Promise.all(Array.from({ length: 6 }, async () => {
+        const p = Bun.spawn([process.execPath, script, botDir, at, batch], { stdout: 'pipe', stderr: 'inherit' })
+        const out = await new Response(p.stdout).text()
+        expect(await p.exited).toBe(0)
+        return Number(out)
+      }))
+      expect(wrote.reduce((a, b) => a + b, 0)).toBe(20)
+      expect(await rowsOf(botDir)).toHaveLength(20)
+    })
+  })
+
+  test('a lock that never comes free does not lose the line', async () => {
+    await withDir(async botDir => {
+      const release = tryMachineLock(boardLockPath(boardDir(botDir)).replace(/\.lock$/, '.usage.lock'))
+      expect(release).not.toBeNull()
+      try { expect(await appendUsage(botDir, line(1))).toBe(true) } finally { release!() }
+      expect((await readUsageLines(botDir)).map(l => l.key)).toEqual(['job:j-1'])
+    })
+  }, 15_000)
 })
