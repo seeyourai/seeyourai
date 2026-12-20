@@ -23,7 +23,7 @@ import { dreamMisses, feedDays as libDays, feedRows, taskChange, type DreamRun }
 import type { HomeFeed, HomeFeedRow } from '../src/lib/jobs/home-feed-types.ts'
 import { learningEvents, ownEditText } from '../src/commands/activity-learning.ts'
 import { dayCounts, dayGist, dayLabel, digestLines, feedDays, filterFeed, missLine, quietAgents, rowHref, heldGroups, heldGroupWords, needsOwner, rowWords, todayStats } from '../src/ui/home-feed.ts'
-import { HomeFeedView } from '../src/ui/components/HomeFeed.tsx'
+import { FEED_OWNER_ONLY, HomeFeed as HomeFeedTab, HomeFeedView } from '../src/ui/components/HomeFeed.tsx'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -312,5 +312,14 @@ describe('Home: held job notes, in plain words and grouped', () => {
       expect(out).not.toContain('test browser')
       expect(out).toContain('2 notes')
     }
+  })
+})
+
+describe('the Feed on a device below Owner', () => {
+  test('it says once, in plain words, that the feed is an Owner device\'s, and draws no error', () => {
+    const html = renderToStaticMarkup(createElement(HomeFeedTab, { data: { data: null, error: null, loading: true, reload: () => {} }, refused: true }))
+    expect(html).toContain('feed-owner-only')
+    expect(html).toContain(FEED_OWNER_ONLY)
+    expect(html).not.toMatch(/scope|Could not read/)
   })
 })

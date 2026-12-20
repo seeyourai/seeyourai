@@ -7,7 +7,8 @@
 
 import { useState } from 'react'
 import { api, type Inventory } from '../api.ts'
-import { usePoll } from '../hooks.ts'
+import { useAccess, usePoll } from '../hooks.ts'
+import { mayCall } from '../may-call.ts'
 import { shortenHomePath } from '../../lib/core/home-path.ts'
 import { isEmbed } from '../embed.ts'
 import { Panel } from '../components/basics.tsx'
@@ -91,15 +92,18 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   const [cloning, setCloning] = useState(false)
   const [archiveFor, setArchiveFor] = useState<string | null>(null)
   const [sleepErr, setSleepErr] = useState<string | null>(null)
+  // The menu offers only what this device's level may do (lib/access/scope-policy, ui/may-call.ts).
+  const access = useAccess()
+  const may = (method: string, path: string) => mayCall(access, method, path)
   const sleepKind = mine?.running ? (!mine.sleep ? 'sleep' as const : mine.sleep === 'asleep' ? 'wake' as const : undefined) : undefined
-  const sleepItem: BotMenuConfig['sleepItem'] = sleepKind
+  const sleepItem: BotMenuConfig['sleepItem'] = sleepKind && may('POST', `/api/bot/${encodeURIComponent(bot)}/${sleepKind}`)
     ? { kind: sleepKind, ...(sleepKind === 'sleep' && mine?.sleepRefusal ? { refusal: mine.sleepRefusal } : {}), ...(sleepKind === 'sleep' && mine?.sleepNote ? { note: mine.sleepNote } : {}), run: () => { setSleepErr(null); (sleepKind === 'sleep' ? api.sleepBot(bot) : api.wakeBot(bot)).then(() => list.reload(), e => setSleepErr(e instanceof Error ? e.message : String(e))) } }
     : undefined
   const menuConfig: BotMenuConfig = {
     bot,
     sleepItem,
-    onStartClone: () => setCloning(true),
-    onArchivedClones: () => setArchiveFor(bot),
+    ...(may('POST', '/api/instances') ? { onStartClone: () => setCloning(true) } : {}),
+    ...(may('GET', '/api/instances') ? { onArchivedClones: () => setArchiveFor(bot) } : {}),
     tab,
     terminalAllowed: !terminalAccess.error && terminalAccess.data?.allowed === true,
     chatSearch,
