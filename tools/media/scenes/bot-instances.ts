@@ -21,6 +21,16 @@ const INSTANCES_UPDATED = { ...INSTANCES, version: '2026.12.9', instances: INSTA
 // The first clone's login is out of plan: its row and its chat say so, with the reset time and a Restart.
 const INSTANCES_LIMITED = { ...INSTANCES, instances: INSTANCES.instances.map((i, n) => (n === 0 ? { ...i, planLimit: { resetsAt: NOW + 4 * 3_600_000 } } : i)) }
 
+// Three clones, three states: working, idle for 3 hours, and waiting on a prompt.
+const STATES = {
+  ...INSTANCES,
+  instances: [
+    { ...INSTANCES.instances[0]!, working: true, lastActivityAt: NOW - 20_000 },
+    { ...INSTANCES.instances[1]!, working: false, lastActivityAt: NOW - 3 * 3_600_000 },
+    { id: 'i-5a77d0e3', agent: 'helperbot', task: 'Order the rain barrel fittings', state: 'running', created: NOW - 5 * 3_600_000, address: 'helperbot+i-5a77d0e3', thread: 'i-5a77d0e3', card: 'HELP-11', working: false, waitingForAnswer: true, lastActivityAt: NOW - 40 * 60_000 },
+  ],
+}
+
 const ARCHIVED = {
   isOwner: true, now: NOW,
   instances: [
@@ -49,6 +59,27 @@ const PANE = [
 ].join('\n')
 
 export const scenes: Scene[] = [
+  shot('clone-row-states-desktop', 'The left list under helperbot (desktop): three clones, one working (green, "working"), one "idle 3h" (grey), one "needs you" (amber)', 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [1280, 800],
+    ready: `document.querySelectorAll('[data-testid="sidebar-clone-status"]').length === 3`,
+    answer: { '**/api/bot/helperbot/state': READY, '**/api/instances*': STATES },
+  }),
+  shot('home-clone-waiting-desktop', 'Home: "Waiting on you" lists the clone that waits for an answer; a tap opens its chat', 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/', size: [1280, 800],
+    ready: `!!document.querySelector('[data-testid="waiting-clone"]')`,
+    answer: { '**/api/instances*': STATES },
+  }),
+  shot('clone-waiting-chat-phone', 'The chat of a clone that waits on a prompt (phone): its "is waiting" line is a plain note, with no "Done in" header above it', 'chat-ticks', {
+    motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot/clone/i-5a77d0e3', size: [390, 844],
+    ready: `document.body.innerText.includes('is waiting on a')`,
+    answer: {
+      '**/api/bot/helperbot/state': READY, '**/api/instances*': STATES,
+      '**/api/chat/helperbot/threads/i-5a77d0e3*': { messages: [
+        { id: 'c1', direction: 'in', ts: '2026-12-02T09:50:00Z', text: 'Order the fittings when you have the sizes.' },
+        { id: 'c2', direction: 'out', ts: '2026-12-02T10:10:00Z', text: '[See Your AI] Clone i-5a77d0e3 is waiting on a permission prompt on its screen. Nothing answers it for the clone.' },
+      ] },
+    },
+  }),
   shot('clones-archived-phone', 'The agent\'s Archived clones list on a phone: ended clones, newest first, each with its task, when it ended and how, opening its saved chat', 'chat-ticks', {
     motion: 'reduce', clock: 'fixed', maxChanged: COMPOSER_NOISE, path: '/bot/helperbot', size: [390, 844], ready: drawn,
     // Playwright: the route added last wins, so the archived list answers its own query.

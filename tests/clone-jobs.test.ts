@@ -195,7 +195,7 @@ describe('the stall watchdog on each tick', () => {
     expect(f.tmux.sessions.has(r.instance.session)).toBe(false)
     expect(f.sent.some(m => /stalled on/.test(m.subject) && m.agent === 'helperbot')).toBe(true)
     const thread = (await readThread(f.home, 'helperbot', r.instance.thread)).map(m => m.text).join('\n')
-    expect(thread).toContain('is waiting on a')
+    expect(thread).toContain('[See Your AI] Clone ' + r.instance.id + ' is waiting on a')
     expect(thread).toContain('failed: stalled on')
     expect(f.tmux.typed).toEqual([])
   })

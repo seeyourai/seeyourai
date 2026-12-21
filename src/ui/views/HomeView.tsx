@@ -18,7 +18,7 @@ import { PlusIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
-import { api, computerState, type BoardWaiting, type BotBrief, type BotState, type Peer, type WaitingScheduleCheck } from '../api.ts'
+import { api, computerState, type BoardWaiting, type InstanceBrief, type BotBrief, type BotState, type Peer, type WaitingScheduleCheck } from '../api.ts'
 import { CheckWaitingRow } from '../components/CheckWaiting.tsx'
 import { usePoll, useAccess as useAccessState } from '../hooks.ts'
 import { mayCall } from '../may-call.ts'
@@ -57,6 +57,8 @@ import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
 import { isLead, rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
 import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, permissionItems, phoneLink, HTTPS_SETUP_PATH, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
+import { useAllClones } from '../useClones.ts'
+import { clonesNeedingYou, cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { useBoardWaiting, useBotList } from '../useBotList.ts'
 import { useBotLabel, useBotUsername } from '../useBotLabel.ts'
 
@@ -182,7 +184,8 @@ function NeedsYou({ items }: { items: NeedsYouItem[] }) {
 function WaitingOnYou({ peers, cards = true }: { peers?: readonly Peer[]; cards?: boolean }) {
   const w = useBoardWaiting()
   const checks = usePoll(() => api.checksWaiting(), 30_000)
-  return <WaitingList items={cards ? w.data?.waiting ?? [] : []} checks={checks.data?.waiting} refusal={checks.data?.refusal ?? null} onChecksDone={checks.reload} peers={peers} />
+  const clones = useAllClones(10_000).data?.instances ?? []
+  return <WaitingList clones={clonesNeedingYou(clones)} items={cards ? w.data?.waiting ?? [] : []} checks={checks.data?.waiting} refusal={checks.data?.refusal ?? null} onChecksDone={checks.reload} peers={peers} />
 }
 
 type WaitingBlock = { bot: string; host?: string; items: (BoardWaiting & { host?: string })[]; checks: WaitingScheduleCheck[] }
@@ -200,8 +203,10 @@ export function waitingBlocks(items: readonly (BoardWaiting & { host?: string })
 }
 
 /** The list itself, folded to one line ("Waiting on you" and a count) until opened: one block per bot, shaped like "Working on now"; each line opens that task's page. */
-export function WaitingList({ items, checks = [], refusal = null, onChecksDone, peers, open, now }: {
+export function WaitingList({ items, clones = [], checks = [], refusal = null, onChecksDone, peers, open, now }: {
   items: (BoardWaiting & { host?: string })[]
+  /** Running clones that wait for an answer to a prompt: a line each, opening that clone's chat. */
+  clones?: InstanceBrief[]
   /** Schedules whose check waits for your OK (GET /api/schedules/checks-waiting). */
   checks?: WaitingScheduleCheck[]
   /** Why this device may not approve one (null: it may). */
@@ -211,11 +216,19 @@ export function WaitingList({ items, checks = [], refusal = null, onChecksDone, 
   open?: boolean
   now?: number
 }) {
-  if (!items.length && !checks.length) return null
+  if (!items.length && !checks.length && !clones.length) return null
   return (
     <section data-testid="waiting-on-you">
-      <Disclosure id="home-waiting" title="Waiting on you" count={items.length + checks.length} alert defaultOpen={open || checks.length > 0}>
+      <Disclosure id="home-waiting" title="Waiting on you" count={items.length + checks.length + clones.length} alert defaultOpen={open || checks.length > 0 || clones.length > 0}>
       <div className="botlist">
+        {clones.map(c => (
+          <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={`clone/${c.id}`} data-testid="waiting-clone">
+            <Link className="flex flex-col min-h-11 justify-center text-inherit" to={cloneHref(c.agent, c.id)}>
+              <span className="text-base leading-snug text-fg">{cloneLine(c) || cloneName(c)}</span>
+              <span className="text-xs text-faint">{cloneName(c)} needs an answer to a prompt in its terminal</span>
+            </Link>
+          </div>
+        ))}
         {waitingBlocks(items, checks).map(g => (
           <div className="py-[11px] px-3.5 border-t border-line-soft first:border-t-0" key={`${g.host ?? ''}/${g.bot}`} data-testid="waiting-bot">
             <Head b={g} peers={peers} />
