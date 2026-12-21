@@ -2,7 +2,7 @@
 
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
-import { mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, realpath, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { formatGlance, glanceText, MAX_GLANCE_LINES, recordFired, scheduleGlance } from '../src/schedules/glance.ts'
@@ -103,6 +103,30 @@ describe('schedule glance', () => {
     expect(found).toHaveLength(1)
     expect(found[0]!.where).toBe('schedules/flights.md')
     expect(found[0]!.text).toContain('missed a run')
+  })
+
+  test('a time changed after the last fire: a slot of the new time before the change is not missed, a later one is', async () => {
+    const o = await setup({ 'daily.md': '---\ncron: 5 9 * * *\n---\nLook at the demo routes.\n' })
+    const local = (d: number, h: number, m: number) => new Date(2026, 11, d, h, m).getTime()
+    const file = join(o.botDir, 'schedules', 'daily.md')
+    const edited = new Date(local(21, 9, 25))
+    recordFired(o.home, o.agent, 'daily', local(21, 9, 0), '0 9 * * *')
+    await utimes(file, edited, edited)
+    expect(scheduleGlance({ ...o, now: local(21, 18, 28) })[0]!.missedSlot).toBeNull()
+    // The next day's run at the new time never came: that one is missed, and the words give both clock times.
+    const now = local(22, 12, 0)
+    expect(scheduleGlance({ ...o, now })[0]!.missedSlot).toBe(local(22, 9, 5))
+    const found = missedScheduleChecks({ home: o.home, botDir: o.botDir, builtIn: [], knows: () => true, now })
+    expect(found[0]!.text).toContain('last fired 2026-12-21 09:00, and the run due 2026-12-22 09:05')
+  })
+
+  test('the same time in a file with a new date (a moved folder) still shows its missed run', async () => {
+    const o = await setup({ 'daily.md': '---\ncron: 0 9 * * *\n---\nLook at the demo routes.\n' })
+    const fired = new Date(2026, 11, 18, 9, 0).getTime()
+    recordFired(o.home, o.agent, 'daily', fired, '0 9 * * *')
+    const moved = new Date(2026, 11, 21, 11, 0)
+    await utimes(join(o.botDir, 'schedules', 'daily.md'), moved, moved)
+    expect(scheduleGlance({ ...o, now: new Date(2026, 11, 21, 12, 0).getTime() })[0]!.missedSlot).toBe(new Date(2026, 11, 19, 9, 0).getTime())
   })
 
   const manual = (o: { home: string; agent: string }, state: RunState, queuedAt: string) =>
