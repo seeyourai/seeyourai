@@ -374,3 +374,132 @@ describe('brief and mail-notice', () => {
     expect(out).not.toMatch(/[\u202e\u001b]/)
   })
 })
+
+describe('the Codex adapter (--tool codex)', () => {
+  const HOOKS = () => join(project, '.codex', 'hooks.json')
+  const OWNER_HOOKS = '{\n  "hooks": { "SessionStart": [ { "matcher": "startup", "hooks": [ { "type": "command", "command": "echo mine" } ] } ] },\n "x":1\n}'
+
+  test('a bare folder: only .codex/hooks.json and the exclude line are written, and unlink puts it back', async () => {
+    const before = snapshot(project)
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+    expect(out).toContain('Codex loads project hooks only for trusted projects: trust this folder in Codex once.')
+    expect(out).toContain('when a session starts, resumes or is compacted')
+    expect(readdirSync(project).sort()).toEqual(['.codex', '.git'])
+    expect(existsSync(join(project, 'AGENTS.md'))).toBe(false)
+    expect(existsSync(join(project, 'AGENTS.override.md'))).toBe(false)
+    const h = JSON.parse(readFileSync(HOOKS(), 'utf8'))
+    expect(h.hooks.SessionStart[0].hooks[0]).toEqual({ type: 'command', command: 'seeyourai brain brief --agent helperbot --soul', timeout: 10, additionalContextLimit: 8000 })
+    expect(h.hooks.UserPromptSubmit[0].hooks[0].command).toBe('seeyourai brain mail-notice --agent helperbot')
+    expect((await readFolderLinks(home))[0]!.tool).toBe('codex')
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+    expect(snapshot(project)).toEqual(before)
+    expect(await readFolderLinks(home)).toEqual([])
+  })
+
+  test("an existing hooks.json keeps the owner's entries, and comes back byte for byte", async () => {
+    mkdirSync(join(project, '.codex'))
+    writeFileSync(HOOKS(), OWNER_HOOKS)
+    const before = snapshot(project)
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+    const h = JSON.parse(readFileSync(HOOKS(), 'utf8'))
+    expect(h.x).toBe(1)
+    expect(h.hooks.SessionStart[0].hooks[0].command).toBe('echo mine')
+    expect(h.hooks.SessionStart).toHaveLength(2)
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+    expect(snapshot(project)).toEqual(before)
+  })
+
+  test('edited by the owner since link: only our hooks go', async () => {
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+    const h = JSON.parse(readFileSync(HOOKS(), 'utf8'))
+    h.hooks.SessionStart.push({ hooks: [{ type: 'command', command: 'echo later' }] })
+    writeFileSync(HOOKS(), JSON.stringify(h))
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+    expect(JSON.parse(readFileSync(HOOKS(), 'utf8'))).toEqual({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo later' }] }] } })
+  })
+
+  test('a hooks.json that git tracks is refused and left alone', async () => {
+    mkdirSync(join(project, '.codex'))
+    writeFileSync(HOOKS(), OWNER_HOOKS)
+    spawnSync('git', ['add', '.codex/hooks.json'], { cwd: project })
+    const before = snapshot(project)
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(1)
+    expect(out).toContain('tracked in git')
+    expect(snapshot(project)).toEqual(before)
+    expect(await readFolderLinks(home)).toEqual([])
+  })
+
+  test('kept out of git, the exclude file put back, and a file git already ignores is not added', async () => {
+    const exclude = join(project, '.git', 'info', 'exclude')
+    const before = readFileSync(exclude, 'utf8')
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+    expect(readFileSync(exclude, 'utf8')).toContain('/.codex/hooks.json')
+    expect(spawnSync('git', ['status', '--porcelain'], { cwd: project, encoding: 'utf8' }).stdout).toBe('')
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+    expect(readFileSync(exclude, 'utf8')).toBe(before)
+    writeFileSync(join(project, '.gitignore'), '.codex/hooks.json\n')
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+    expect(readFileSync(exclude, 'utf8')).toBe(before)
+  })
+
+  test('switching between agents and between tools leaves one clean link', async () => {
+    writeFileSync(join(project, 'CLAUDE.local.md'), 'mine\n')
+    const before = snapshot(project)
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+    expect(await run(['link', 'otherbot', '--tool', 'codex'])).toBe(0)
+    expect(out).toContain('switched')
+    const h = JSON.parse(readFileSync(HOOKS(), 'utf8'))
+    expect(h.hooks.SessionStart).toHaveLength(1)
+    expect(h.hooks.SessionStart[0].hooks[0].command).toContain('otherbot')
+    expect(await run(['link', 'helperbot'])).toBe(0) // back to claude: the codex files go
+    expect(existsSync(join(project, '.codex'))).toBe(false)
+    expect(readFileSync(join(project, 'CLAUDE.local.md'), 'utf8')).toContain('brain link: helperbot')
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+    expect(snapshot(project)).toEqual(before)
+  })
+
+  test('refusals are the same: a job, a bad json file, an unknown tool, --tool with --to', async () => {
+    expect(await run(['link', 'helperbot', '--tool', 'codex'], { env: { ...env, SEEYOURAI_JOB: 'j-1' } })).toBe(1)
+    mkdirSync(join(project, '.codex'))
+    writeFileSync(HOOKS(), '{ nope')
+    const before = snapshot(project)
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(1)
+    expect(out).toContain('not valid JSON')
+    expect(snapshot(project)).toEqual(before)
+    expect(await run(['link', 'helperbot', '--tool', 'nonesuch'])).toBe(1)
+    expect(out).toContain('no folder link for nonesuch')
+    expect(await run(['link', 'helperbot', '--tool', 'codex', '--to', 'claude'])).toBe(1)
+  })
+
+  test('brief --soul: soul, then the rules (no second soul import), then the brief; size capped', async () => {
+    writeFileSync(join(agentDir, 'AGENTS.md'), '# helperbot\nthe deploy rules\n\n## Taught\n- Say it short.\n\n@SOUL.md\n')
+    await run(['link', 'helperbot', '--tool', 'codex'])
+    expect(await run(['brief', '--soul'])).toBe(0)
+    const b = out
+    expect(b.indexOf('I am a helper.')).toBeGreaterThanOrEqual(0)
+    expect(b.indexOf('I am a helper.')).toBeLessThan(b.indexOf('- Say it short.'))
+    expect(b.indexOf('- Say it short.')).toBeLessThan(b.indexOf("Brief from Helper Bot's brain"))
+    expect(b).not.toContain('@SOUL.md')
+    expect(b).toContain('deploy-steps')
+    // Without the flag the soul is not repeated (Claude Code imports it).
+    expect(await run(['brief'])).toBe(0)
+    expect(out).not.toContain('I am a helper.')
+    // Huge files: the rules and the soul are cut at their caps, the whole stays under about 6,000 tokens.
+    writeFileSync(join(agentDir, 'SOUL.md'), 'S'.repeat(50000))
+    writeFileSync(join(agentDir, 'AGENTS.md'), `${'R'.repeat(50000)}\n`)
+    for (let i = 0; i < 20; i++) note(`filler-${String(i).padStart(2, '0')}.md`, `${fm(`filler-${i}`, 'x'.repeat(80))}\nx\n`)
+    expect(await run(['brief', '--soul'])).toBe(0)
+    expect(out.length).toBeLessThan(24000)
+    expect(out).toContain('R'.repeat(1000))
+    expect(out).toContain("Brief from Helper Bot's brain")
+  })
+
+  test('a bare agent with neither soul nor rules gets just the brief', async () => {
+    rmSync(join(agentDir, 'SOUL.md'))
+    rmSync(join(agentDir, 'AGENTS.md'))
+    writeFileSync(join(agentDir, 'AGENTS.md'), '')
+    await run(['link', 'helperbot', '--tool', 'codex'])
+    expect(await run(['brief', '--soul'])).toBe(0)
+    expect(out.startsWith('Brief from')).toBe(true)
+  })
+})

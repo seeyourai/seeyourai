@@ -1,6 +1,6 @@
 // What a linked Claude Code session is told (link/claude-adapter.ts hooks): `seeyourai brain brief` once at the start,
 // `seeyourai brain mail-notice` before every turn. Both read the agent's own files and mailbox, never the network, and
-// say nothing about a part the agent has none of. The soul and rules are not repeated: the linked folder's block loads them.
+// say nothing about a part the agent has none of. The soul and rules are not repeated: the linked folder's block loads them (Claude Code); `soul` prints them first for a tool that cannot import (Codex).
 //
 //   const text = await brainBrief({ home, agent, dir, name, now })       // under about 1,200 tokens
 //   const line = await mailNotice({ home, agent, now })                 // '' when nothing new arrived since the last one
@@ -8,6 +8,8 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { displayNameOf } from '../agents/view.ts'
+import { instructionsFileIn } from '../brain/instructions-file.ts'
+import { SOUL_FILE, SOUL_IMPORT } from '../brain/soul.ts'
 import { boardOf, boardSpaces } from '../board/index.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import type { EnvRecord } from '../lib/core/env-file.ts'
@@ -34,6 +36,26 @@ export interface BriefOpts {
   agentDir: string
   raw: EnvRecord
   now?: Date
+  /** Put the agent's soul and rules first, for a tool that cannot import them (Codex): about 6,000 tokens in all. */
+  soul?: boolean
+}
+
+/** Characters of the soul and of the rules a brief with `soul` holds at most (the brief's own cap is on top). */
+export const SOUL_MAX_CHARS = 6000
+export const RULES_MAX_CHARS = 13000
+
+const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s)
+async function fileText(p: string): Promise<string> { try { return cleanText(await readFile(p, 'utf8')).trim() } catch { return '' } }
+
+/**
+ * The agent's soul, then its rules (its instructions file, without the line that imports the soul again), each under its
+ * own cap; the rules are cut last and only past their own cap. '' when the agent has neither.
+ */
+export async function soulAndRules(agentDir: string): Promise<string> {
+  const soul = await fileText(join(agentDir, SOUL_FILE))
+  const ins = instructionsFileIn(agentDir)
+  const rules = ins ? (await fileText(join(agentDir, ins))).split('\n').filter(l => l.trim() !== SOUL_IMPORT).join('\n').trim() : ''
+  return [soul && `## Soul\n\n${clip(soul, SOUL_MAX_CHARS)}`, rules && `## Rules\n\n${clip(rules, RULES_MAX_CHARS)}`].filter(Boolean).join('\n\n')
 }
 
 async function boardPart(o: BriefOpts): Promise<string[]> {
@@ -77,7 +99,11 @@ export async function brainBrief(o: BriefOpts): Promise<string> {
   if (mail.length) parts.push(mail)
   const head = `Brief from ${oneLine(name, 60)}'s brain${name === o.agent ? '' : ` (${o.agent})`}, as of ${now.toISOString().slice(0, 16).replace('T', ' ')} UTC. You are this agent here; what you save is proposed to its owner, never written straight in.`
   const text = [head, ...parts.map(p => p.join('\n'))].join('\n\n') + '\n'
-  return text.length > BRIEF_MAX_CHARS ? `${text.slice(0, BRIEF_MAX_CHARS - 1).trimEnd()}…\n` : text
+  const brief = text.length > BRIEF_MAX_CHARS ? `${text.slice(0, BRIEF_MAX_CHARS - 1).trimEnd()}…\n` : text
+  if (!o.soul) return brief
+  // The soul and rules come first and are never cut for the notes: only the brief's own cap trims what follows them.
+  const first = await soulAndRules(o.agentDir)
+  return first ? `${first}\n\n${brief}` : brief
 }
 
 // ---------------------------------------------------------------- the mail notice

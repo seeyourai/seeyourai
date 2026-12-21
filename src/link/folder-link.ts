@@ -14,6 +14,7 @@ import { brainRoot } from '../brain/brain-root.ts'
 import { botsDirOf, declaredBotDir, readDeclared } from '../lib/core/declared.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { claudeAdapter } from './claude-adapter.ts'
+import { codexAdapter } from './codex-adapter.ts'
 import { callerRefusal, linkAgent, ownerRefusal, restricted, type AgentIdOf } from './brain-link.ts'
 import { BrainLinkError, inside, realOr, type WhereOpts } from './link-place.ts'
 import { readFolderLinks, saveFolderLinks, type Changed, type FolderLink } from './folder-records.ts'
@@ -22,8 +23,8 @@ import type { ToolAdapter } from './tool-adapter.ts'
 export { folderLinkFor, readFolderLinks, type Changed, type FolderLink } from './folder-records.ts'
 export type { ToolAdapter } from './tool-adapter.ts'
 
-/** The tools a folder can be linked for. Codex and others come later, each as one more adapter. */
-export const ADAPTERS: Readonly<Record<string, ToolAdapter>> = { claude: claudeAdapter }
+/** The tools a folder can be linked for, each one adapter. */
+export const ADAPTERS: Readonly<Record<string, ToolAdapter>> = { claude: claudeAdapter, codex: codexAdapter }
 export const DEFAULT_FOLDER_TOOL = 'claude'
 
 /** The folder named (the current one when none), as it really is, or why not. */

@@ -1,4 +1,4 @@
-// What every tool's folder link implements (link/folder-link.ts). One adapter per tool; only `claude` exists.
+// What every tool's folder link implements (link/folder-link.ts). One adapter per tool: `claude`, `codex`.
 // An adapter writes only files that are never committed, returns what it changed (with what is needed to put each
 // change back), and removes exactly that again, leaving the owner's own text as it was.
 
@@ -29,6 +29,10 @@ export interface AdapterStatus {
 
 export interface ToolAdapter {
   tool: string
+  /** The tool's name for people ("Claude Code"). */
+  label: string
+  /** What link tells the owner once it is done: what a session started in `dir` now is, and anything they must do once. */
+  linkedLines(agent: string, dir: string): string[]
   /** Puts the link in the folder. Throws, with nothing left changed, when it cannot. */
   link(o: AdapterLinkOpts): Promise<Changed[]>
   /** Takes out what link put there. Returns what it undid; a part the owner has changed since is left as the owner has it. */

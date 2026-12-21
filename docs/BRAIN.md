@@ -344,7 +344,16 @@ A linked session is an *outside* caller: what it saves goes to the agent's memor
 proposals you keep or drop, never straight into the brain. Link and unlink are yours, at a terminal (link asks for
 the owner like `--to`); a job, a clone or an agent's session is refused. A folder is refused when an agent
 seeyourai runs would load it: inside seeyourai's own folders, above an agent's folder, or your home folder.
-Only Claude Code has a folder link so far.
+
+**Codex.** `seeyourai brain link helperbot --dir <folder> --tool codex` does the same for the official `codex`. Codex has no
+`@` imports and no local-only instructions file (and `AGENTS.override.md` would hide the team's `AGENTS.md`), so link never
+writes either. It writes only `.codex/hooks.json` (merged into yours, put back byte for byte on unlink) and a line in
+`.git/info/exclude`: a `SessionStart` hook running `seeyourai brain brief --agent helperbot --soul`, which prints the agent's
+soul and rules first and then the usual brief (about 6,000 tokens at most, with `additionalContextLimit` raised to fit), and a
+`UserPromptSubmit` hook running `brain mail-notice`. Codex loads project hooks only for a trusted project, so trust the folder
+in Codex once. The soul and rules arrive at session start, not every turn as with Claude Code, so a rule the agent is taught
+reaches the next session. A `.codex/hooks.json` that git tracks is your team's: link refuses it. Codex's own memories live
+only under `$CODEX_HOME` and are left alone.
 
 ## Not in the brain
 
