@@ -77,7 +77,7 @@ export async function fireSchedules(ctx: BotContext, turn: Turn, deps: FireDeps,
   const alertFn = deps.alert ?? (msg => ownerHere(ctx.seeyouraiHome, ctx.harnessDir).alert(msg, { dedupKey: `schedules_${ctx.botName}`, cooldownMs: 0, log }))
 
   // `at`: the minute it fell due. A minute the last tick could not reach is fired late, once (minutesToFire).
-  const due: { name: string; oneTime: boolean; countTarget?: number; windowed?: boolean; at: Date }[] = []
+  const due: { name: string; oneTime: boolean; cron?: string | null; countTarget?: number; windowed?: boolean; at: Date }[] = []
   const gated: { name: string; command: string; timeoutSec: number; oneTime: boolean; countTarget?: number; at: Date }[] = []
   const closes: { name: string; end: Date }[] = []
   const { now, minutes } = turn
@@ -130,7 +130,7 @@ export async function fireSchedules(ctx: BotContext, turn: Turn, deps: FireDeps,
       }
       if (m) {
         await log(`firing: ${name} (${repeatRaw}${late(m)}) for ${ctx.botName}`)
-        const item = { name, oneTime: false, countTarget: count !== null ? (runs ?? 0) + 1 : undefined, windowed: !!untilRaw, at: minuteOf(m) }
+        const item = { name, oneTime: false, cron, countTarget: count !== null ? (runs ?? 0) + 1 : undefined, windowed: !!untilRaw, at: minuteOf(m) }
         if (when) gated.push({ ...item, command: when, timeoutSec: whenTimeoutSec(text) })
         else due.push(item)
       }
@@ -157,7 +157,7 @@ export async function fireSchedules(ctx: BotContext, turn: Turn, deps: FireDeps,
       }
       if (m) {
         await log(`firing: ${name} (${cron}${late(m)}) for ${ctx.botName}`)
-        const item = { name, oneTime: false, countTarget: count !== null ? (runs ?? 0) + 1 : undefined, windowed: !!untilRaw, at: minuteOf(m) }
+        const item = { name, oneTime: false, cron, countTarget: count !== null ? (runs ?? 0) + 1 : undefined, windowed: !!untilRaw, at: minuteOf(m) }
         if (when) gated.push({ ...item, command: when, timeoutSec: whenTimeoutSec(text) })
         else due.push(item)
       }
@@ -224,7 +224,7 @@ export async function fireSchedules(ctx: BotContext, turn: Turn, deps: FireDeps,
   const ran = await Promise.allSettled(due.map(d => runFn(ctx, d.name, log)))
   for (const [i, r] of ran.entries()) {
     const d = due[i]!
-    if (r.status === 'fulfilled') recordFired(ctx.seeyouraiHome, ctx.botName, d.name, now.getTime())
+    if (r.status === 'fulfilled') recordFired(ctx.seeyouraiHome, ctx.botName, d.name, now.getTime(), d.cron)
     if (r.status === 'rejected') {
       await log(`schedule ${d.name} FAILED: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`)
       if (d.oneTime) await alertFn(`⚠️ ${ctx.botName}: one-time schedule "${d.name}" failed to run and will not run again`)

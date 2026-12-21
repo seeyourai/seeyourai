@@ -41,6 +41,13 @@ export function waitingCheckChecks(o: CheckOpts): Finding[] {
   }))
 }
 
+/** "2026-12-21 09:05", this computer's own time: two times on one day must not read as the same. */
+const clockWords = (ms: number): string => {
+  const d = new Date(ms)
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
 /** A schedule whose next slot after its last fire has long passed: it did not run (a move, a stopped scheduler). */
 export function missedScheduleChecks(o: CheckOpts): Finding[] {
   const agent = o.agent ?? basename(o.botDir)
@@ -48,7 +55,7 @@ export function missedScheduleChecks(o: CheckOpts): Finding[] {
     .filter(e => e.missedSlot !== null)
     .map(e => ({
       check: 'schedule' as const, where: `schedules/${e.name}.md`,
-      text: `missed a run: it is ${e.words}, last fired ${e.lastFired === null ? 'never' : new Date(e.lastFired).toISOString().slice(0, 10)}, and the run due ${new Date(e.missedSlot!).toISOString().slice(0, 10)} never happened.`,
+      text: `missed a run: it is ${e.words}, last fired ${e.lastFired === null ? 'never' : clockWords(e.lastFired)}, and the run due ${clockWords(e.missedSlot!)} never happened.`,
       fix: `Do the work now if it is still wanted (seeyourai schedule ${agent} ${e.name}), and check the scheduler is running (seeyourai status).`,
     }))
 }

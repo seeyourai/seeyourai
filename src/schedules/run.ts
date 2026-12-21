@@ -28,7 +28,7 @@ import { ownerHere } from '../owner/index.ts'
 import { typeWithCare, providerStateDir } from '../screen/session-notes.ts'
 import { agendaPrefix } from './heartbeat-run.ts'
 import { advanceRuns, followsRuns, queueRun } from './channel.ts'
-import { parseAtFrontmatter, parseUntilFrontmatter, scheduleBody } from './file.ts'
+import { parseAtFrontmatter, parseUntilFrontmatter, scheduleBody, parseCronFrontmatter } from './file.ts'
 import { tickStamp } from '../lib/core/dates.ts'
 import { triggerOf } from '../calendar/index.ts'
 import { recordFired } from './glance.ts'
@@ -211,7 +211,7 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
   // answers it. So it gets the prompt only at its input box, or not this time.
   if (typeWithCare(ctx)) {
     const r = await inputOf(ctx).type(keepImagePaths(prompt))
-    if (r.ok) recordFired(ctx.seeyouraiHome, ctx.botName, name, Date.now())
+    if (r.ok) recordFired(ctx.seeyouraiHome, ctx.botName, name, Date.now(), parseCronFrontmatter(text))
     if (r.ok && due) await log(`schedule ${name} delivered after a wait`)
     if (!r.ok && !due && r.wait && name === basename(name)) {
       parkSchedule(ctx, name, prepared)
@@ -259,6 +259,6 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
   }
   // Handed over by hand too: it counts as the last run, so a missed-run warning clears. A run that
   // was parked, refused or not delivered returned above and records nothing.
-  recordFired(ctx.seeyouraiHome, ctx.botName, name, Date.now())
+  recordFired(ctx.seeyouraiHome, ctx.botName, name, Date.now(), parseCronFrontmatter(text))
   return true
 }

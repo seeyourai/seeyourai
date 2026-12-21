@@ -3,7 +3,7 @@
 // stopped scheduler). Told to the agent at session start (`internal schedules-context`) and reported by
 // `agent brain-check`. Pure but for the reads; `now` is injected.
 
-import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomicSync } from '../lib/core/atomic-write.ts'
 import { triggerOf } from '../calendar/index.ts'
@@ -42,18 +42,37 @@ function readFired(home: string, agent: string): Record<string, number> {
   }
 }
 
+/** The `cron:` line each schedule last fired under: a time changed since then was not due before the change. */
+const firedCronFile = (home: string, agent: string) => join(schedulerDir(home, agent), 'fired-cron.json')
+
+function readFiredCron(home: string, agent: string): Record<string, string> {
+  try {
+    const raw = JSON.parse(readFileSync(firedCronFile(home, agent), 'utf8')) as Record<string, unknown>
+    return Object.fromEntries(Object.entries(raw ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'))
+  } catch {
+    return {}
+  }
+}
+
 /** When the tick last handed this schedule over (epoch ms), or null. */
 export function lastFiredAt(home: string, agent: string, name: string): number | null {
   return readFired(home, agent)[name] ?? null
 }
 
-/** The tick calls this when it hands a schedule over: the scheduler's own record of the last fire. Never throws. */
-export function recordFired(home: string, agent: string, name: string, at: number): void {
+/** The tick calls this when it hands a schedule over: the scheduler's own record of the last fire, and of
+ *  the `cron:` line it fired under. Never throws. */
+export function recordFired(home: string, agent: string, name: string, at: number, cron?: string | null): void {
   try {
     const all = readFired(home, agent)
     all[name] = at
     mkdirSync(schedulerDir(home, agent), { recursive: true, mode: 0o700 })
     writeFileAtomicSync(firedFile(home, agent), JSON.stringify(all, null, 1) + '\n', { mode: 0o600 })
+    const crons = readFiredCron(home, agent)
+    const line = cron?.trim()
+    if (crons[name] === line) return
+    if (line) crons[name] = line
+    else delete crons[name]
+    writeFileAtomicSync(firedCronFile(home, agent), JSON.stringify(crons, null, 1) + '\n', { mode: 0o600 })
   } catch {
     // a record that cannot be written must never stop a schedule
   }
@@ -68,6 +87,8 @@ export function purposeOf(text: string): string {
   return '(no instructions)'
 }
 
+const changedAt = (path: string): number => { try { return statSync(path).mtimeMs } catch { return 0 } }
+
 /** Every schedule file with a `cron:` line (paused ones too, but not flagged missed). */
 export function scheduleGlance(o: { home: string; agent: string; botDir: string; now: number }): GlanceEntry[] {
   const dir = join(o.botDir, 'schedules')
@@ -78,6 +99,7 @@ export function scheduleGlance(o: { home: string; agent: string; botDir: string;
     return []
   }
   const fired = readFired(o.home, o.agent)
+  const firedCron = readFiredCron(o.home, o.agent)
   let runs = new Map<string, { queuedAt: number; state: RunState }>()
   try { runs = lastRuns(schedulerDir(o.home, o.agent)) } catch { /* shown as none */ }
   // A `when:` check that ran and found nothing is a slot that was served: no run follows it, so only the check record shows it.
@@ -100,7 +122,10 @@ export function scheduleGlance(o: { home: string; agent: string; botDir: string;
     const lastFired = times.length ? Math.max(...times) : null
     let missedSlot: number | null = null
     if (lastFired !== null && !isPaused(text)) {
-      const slot = triggerOf({ cron }).next(new Date(lastFired), 1)[0]
+      // Its time was changed since it fired: a slot of the new time before the change was never due. Only then does the file's
+      // date count, since a moved or restored folder has new dates and may still have missed a run.
+      const changed = firedCron[name] !== undefined && firedCron[name] !== cron
+      const slot = triggerOf({ cron }).next(new Date(changed ? Math.max(lastFired, changedAt(join(dir, f))) : lastFired), 1)[0]
       if (slot && o.now - slot.getTime() > MISSED_GRACE_MS) missedSlot = slot.getTime()
     }
     out.push({ name, cron, words: triggerOf({ cron }).words(), purpose: purposeOf(text), lastFired, missedSlot })
