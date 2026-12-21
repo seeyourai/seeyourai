@@ -47,7 +47,7 @@ export interface ActivityEvent {
   cron?: string
   outcome?: 'delivered' | 'skipped' | 'failed'
   /** learning: what became of it (proposed, learned, declined, flagged, held, dream). */
-  change?: 'proposed' | 'learned' | 'declined' | 'flagged' | 'held' | 'dream' | 'edited'
+  change?: 'proposed' | 'learned' | 'declined' | 'withdrawn' | 'flagged' | 'held' | 'dream' | 'edited'
   /** Something went wrong: a short label ("Crashed", "Channel down", "Logged out"). */
   problem?: string
 }

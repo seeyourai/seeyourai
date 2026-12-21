@@ -21,7 +21,8 @@ const AGENT_RE = /^[A-Za-z0-9._-]{1,64}$/
 
 export type ChangeKind = 'note' | 'skill' | 'instructions'
 export type ChangeOp = 'add' | 'replace' | 'archive'
-export type ChangeState = 'queued' | 'accepted' | 'declined' | 'stale' | 'quarantined'
+/** `withdrawn`: taken back by whoever proposed it (or the owner) while it was still queued; kept, like a declined one. */
+export type ChangeState = 'queued' | 'accepted' | 'declined' | 'stale' | 'quarantined' | 'withdrawn'
 
 export const CHANGE_LIMITS = {
   /** Records waiting for the agent, per agent. */
@@ -66,6 +67,8 @@ export interface ChangeRecord {
   decidedAt?: number
   /** Why it was declined (or refused as stale). */
   reason?: string
+  /** Who withdrew it (state `withdrawn`): `owner` or `agent:<name>`, set by the server. */
+  withdrawnBy?: string
   /** What accept wrote (or, for a quarantined change, the file in the quarantine folder). */
   path?: string
   /** Decided from records when the change is made: 'untrusted' = it goes to quarantine (brain/quarantine.ts), never to the queue. Absent = a record from before this existed, treated as trusted. */
@@ -165,7 +168,7 @@ export async function listChanges(home: string, agent: string, now?: number): Pr
     const r = await readChange(home, agent, id)
     if (!r) continue
     if (now !== undefined && r.state === 'quarantined' && now - r.createdAt > CHANGE_LIMITS.keepQuarantinedMs) { await unlink(heldFile(home, agent, id)).catch(() => {}); if (r.generalizes) await noteOrphanCard(home, agent, r.generalizes); await deleteChange(home, agent, id); continue }
-    if (now !== undefined && (r.state === 'accepted' || r.state === 'declined') && r.decidedAt !== undefined && now - r.decidedAt > CHANGE_LIMITS.keepDecidedMs) { await deleteChange(home, agent, id); continue }
+    if (now !== undefined && (r.state === 'accepted' || r.state === 'declined' || r.state === 'withdrawn') && r.decidedAt !== undefined && now - r.decidedAt > CHANGE_LIMITS.keepDecidedMs) { await deleteChange(home, agent, id); continue }
     out.push(r)
   }
   return out.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
@@ -360,7 +363,7 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
     if (stale && !o.fromQuarantine && rec.state !== 'stale') { r = { ...rec, state: 'stale', reason: error }; await saveChange(o.home, r).catch(() => {}) }
     return { ok: false, error, status, rec: r }
   }
-  if (rec.state === 'accepted' || rec.state === 'declined') return fail(`${rec.id} is already ${rec.state}`, 409)
+  if (rec.state === 'accepted' || rec.state === 'declined' || rec.state === 'withdrawn') return fail(`${rec.id} is already ${rec.state}`, 409)
   if (rec.kind === 'instructions') return fail('a change to the agent\'s own instructions is accepted only by the owner, signed in, from the dashboard card', 403)
   if (!o.fromQuarantine && (rec.state === 'quarantined' || trustOf(rec) === 'untrusted')) return fail(`${rec.id} is quarantined (it came from outside input): look at it or drop it; only the owner can keep it, from the dashboard`, 409)
   try {
@@ -417,7 +420,7 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
 }
 
 export async function declineChange(home: string, rec: ChangeRecord, reason: string, now: number): Promise<{ ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }> {
-  if (rec.state === 'accepted' || rec.state === 'declined') return { ok: false, error: `${rec.id} is already ${rec.state}`, status: 409 }
+  if (rec.state === 'accepted' || rec.state === 'declined' || rec.state === 'withdrawn') return { ok: false, error: `${rec.id} is already ${rec.state}`, status: 409 }
   if (rec.state === 'quarantined') return { ok: false, error: `${rec.id} is quarantined: drop it instead`, status: 409 }
   const why = oneLine(reason)
   if (!why) return { ok: false, error: 'say why: --reason "..."', status: 400 }

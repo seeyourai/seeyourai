@@ -222,6 +222,11 @@ the fresh-context question, `skill-trigger`, the Taught list with undo, the Grow
   depend on git. `seeyourai learn history [--agent X] [--since DATE]` prints it.
 - **Undo:** `seeyourai learn undo <c-id>`, `/learn undo <c-id>` or the card's Undo propose the reverse as a new card
   (accepted the same way; refused when the rule is no longer there).
+- **Show and withdraw:** `seeyourai learn show <c-id>` prints one change (state, text, why, who proposed it, when).
+  `seeyourai learn withdraw <c-id>` takes back a proposal while it is still queued: only the agent that proposed it (as the
+  route knows the caller, `bot` at this computer) or the owner; the record stays as `withdrawn` and the growth log says so.
+  An accepted change is never withdrawn: propose its undo. Text like `show c-1234abcd` (an id alone or with one word, or a
+  command word then an id) is refused as a mistyped command, never filed as a rule.
 
 Left for the next slices: the fresh-context question, `soul` and `skill-trigger` targets, the Taught list with Check again,
 the Growth timeline view, protecting direct agent writes to `CLAUDE.md`/`AGENTS.md`/`SOUL.md` (the "no always allow" rule),

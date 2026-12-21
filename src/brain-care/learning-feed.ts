@@ -17,7 +17,7 @@ import type { ActivityEvent } from '../commands/activity.ts'
 import type { FeedEvent, LearningChange } from '../board/view.ts'
 
 /** What became of a change, for the row's badge. */
-export type LearningState = 'proposed' | 'learned' | 'declined' | 'flagged' | 'held' | 'dream' | 'edited'
+export type LearningState = 'proposed' | 'learned' | 'declined' | 'withdrawn' | 'flagged' | 'held' | 'dream' | 'edited'
 
 /** Dream-log lines read per agent (the newest). */
 const DREAM_LINES = 30
@@ -40,6 +40,7 @@ export async function learningEvents(home: string, bot: string): Promise<Activit
       if (r.state === 'quarantined') out.push(ev(bot, r.createdAt, 'held', 'A change is held for your review'))
       else if (r.state === 'queued') out.push(ev(bot, r.createdAt, 'proposed', r.kind === 'skill' && triggerOf(r) === 'dream-skill' ? `New skill proposed: ${title(r)}` : `Proposed ${what(r)} for review: ${title(r)}`, r.kind === 'skill' ? textOf(r) : undefined))
       else if (r.state === 'declined') out.push(ev(bot, r.decidedAt ?? r.createdAt, 'declined', `Declined ${what(r)}: ${title(r)}`))
+      else if (r.state === 'withdrawn') out.push(ev(bot, r.decidedAt ?? r.createdAt, 'withdrawn', `Withdrawn ${what(r)} (no longer waiting): ${title(r)}`))
       if (r.flagged) out.push(ev(bot, r.flagged.at, 'flagged', `Taken back with Flag: ${title(r)}`))
     }
     for (const l of learnedRows(records, growth)) {
@@ -103,6 +104,7 @@ export async function learningFeedEvents(home: string, bot: string): Promise<Fee
       if (r.state === 'quarantined') out.push(fe(bot, r.createdAt, 'held', ''))
       else if (r.state === 'queued') out.push(fe(bot, r.createdAt, 'proposed', title(r), { why: whyOf(r), from: triggerOf(r), text: r.source }))
       else if (r.state === 'declined') out.push(fe(bot, r.decidedAt ?? r.createdAt, 'declined', title(r), { why: whyOf(r) }))
+      else if (r.state === 'withdrawn') out.push(fe(bot, r.decidedAt ?? r.createdAt, 'withdrawn', title(r), { why: whyOf(r) }))
       if (r.flagged) out.push(fe(bot, r.flagged.at, 'flagged', title(r), { why: r.flagged.reason }))
       if (r.restored) out.push(fe(bot, r.restored.at, 'restored', title(r)))
     }

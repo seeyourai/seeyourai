@@ -6,7 +6,7 @@ export type FeedKind = 'added' | 'removed' | 'status' | 'title' | 'priority' | '
 export const FEED_KINDS: readonly FeedKind[] = ['added', 'removed', 'status', 'title', 'priority', 'assignee', 'labels', 'dependencies', 'reorder', 'note', 'description', 'idea', 'accepted', 'sent-back', 'learning']
 
 /** On a `learning` line: what became of it. Learning lines are not on the board's feed file; the feed route adds them (brain-care/learning-feed.ts). */
-export type LearningChange = 'learned' | 'auto' | 'kept' | 'undone' | 'proposed' | 'declined' | 'flagged' | 'restored' | 'held' | 'dream'
+export type LearningChange = 'learned' | 'auto' | 'kept' | 'undone' | 'proposed' | 'declined' | 'withdrawn' | 'flagged' | 'restored' | 'held' | 'dream'
 
 /** Who made the change: the bot (its CLI), the person (the dashboard), or not known (found by a compare with no hint). */
 export type FeedBy = 'bot' | 'person' | 'unknown'

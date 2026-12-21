@@ -90,6 +90,7 @@ export function rowWords(r: HomeFeedRow): RowWords {
       text: r.text, meta: [r.from ? `From ${fromLabel({ trigger: r.from, source: r.source ?? '' })}` : '', r.why ? `Why: ${r.why}` : ''].filter(Boolean).join(' · '), chip: learnedChip,
     }
     case 'declined': return { lead: 'Declined', text: r.text, meta: '', chip: learnedChip }
+    case 'withdrawn': return { lead: 'Withdrawn', text: r.text, meta: r.source === 'owner' ? 'You took it back before deciding' : 'Taken back by the agent: nothing to decide', chip: learnedChip }
     case 'added': case 'changed': case 'removed':
       return { lead: '', text: `${OP[r.change]} ${WHAT[r.kind] ?? ''}${r.name ?? ''}${r.text ? `: ${r.text}` : ''}`, meta: r.taken ? 'You undid this' : 'On its own, in its own brain', chip: { mark: '✎', tone: 'edit' } }
     case 'dream': return { lead: 'Nightly dream', text: r.text || 'It tidied its memory.', meta: '', chip: { mark: '☾', tone: 'dream' } }
