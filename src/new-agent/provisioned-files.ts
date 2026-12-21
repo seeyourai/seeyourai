@@ -469,6 +469,7 @@ export function renderProvisionedEnv(o: EnvOpts): string {
     `BOT_CMD='${o.profile.botCmd(o.paths)}'`,
     'GIT_SYNC=off',
     'IDLE_CLEAR_MINUTES=30',
+    'IDLE_SAVE_BEFORE_CLEAR=1',
     '# The plan-meter hook lives in project settings, which --restricted ignores anyway.',
     'PLAN_LIMIT_CONTEXT=off',
     '# Provenance: how `provision list|update|remove` find this agent. remove refuses an agent without these.',

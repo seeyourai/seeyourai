@@ -356,6 +356,7 @@ describe('create', () => {
   test('a new agent clears when idle after 30 minutes, by default', async () => {
     await createBot(req(), deps())
     expect(envOf().IDLE_CLEAR_MINUTES).toBe('30')
+    expect(envOf().IDLE_SAVE_BEFORE_CLEAR).toBe('1')
     expect(envOf().IDLE_COMPACT_TOKENS).toBeUndefined() // the default applies; the line is only a comment
   })
 

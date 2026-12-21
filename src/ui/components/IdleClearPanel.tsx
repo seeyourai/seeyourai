@@ -37,7 +37,7 @@ function Pick({ label, value, options, onChange, disabled }: {
   )
 }
 
-export function IdleClearPanel({ bot, minutes, tokens, window: windowRaw = '', claudeCode = true, onSaved }: {
+export function IdleClearPanel({ bot, minutes, tokens, window: windowRaw = '', claudeCode = true, save = '', onSaved }: {
   bot: string
   /** The .env values as they are now ('' = not set). */
   minutes: string
@@ -46,6 +46,8 @@ export function IdleClearPanel({ bot, minutes, tokens, window: windowRaw = '', c
   window?: string
   /** Only Claude Code agents take a context window. */
   claudeCode?: boolean
+  /** IDLE_SAVE_BEFORE_CLEAR from the .env; empty counts as on. */
+  save?: string
   /** A value was written: the config re-reads. No restart is due. */
   onSaved: () => void
 }) {
@@ -80,7 +82,7 @@ export function IdleClearPanel({ bot, minutes, tokens, window: windowRaw = '', c
   return (
     <Card className="mb-3 gap-2 p-3" data-testid="idle-clear">
       <div className="text-sm font-semibold">Clear when idle</div>
-      <div className="text-sm" data-testid="idle-clear-summary">{idleSummary(minutes, tokens)}</div>
+      <div className="text-sm" data-testid="idle-clear-summary">{idleSummary(minutes, tokens, claudeCode ? save : '0')}</div>
       {err && <ErrorBox error={err} />}
       <div className="flex flex-wrap gap-3">
         <Pick label="Idle for" disabled={busy} value={String(cur)}
