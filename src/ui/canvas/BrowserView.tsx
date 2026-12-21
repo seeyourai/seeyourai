@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input'
 import { browserPopoutHref, canPopOut, messagesForInput, paneHidden, pinnedLabel, POPOUT_CHANNEL, type PopoutMsg } from './browser-input.ts'
 import { browserPlayerEnv, createVideoPlayer, videoSupported } from './browser-video.ts'
 import { isPhoneLike, keyboardWanted, takeoverFullScreen, takeoverPageSize, typeBarWanted } from './browser-keyboard.ts'
-import { MAX_NOTE_CHARS, type PinView } from '../../lib/browser/page-notes.ts'
+import { MAX_NOTE_CHARS, type PinView } from '../../browser/index.ts'
 import { createSizeReporter, pageRect, requestedSize, RESIZE_DEBOUNCE_MS } from './browser-size.ts'
 
 interface BrowserStateMsg {

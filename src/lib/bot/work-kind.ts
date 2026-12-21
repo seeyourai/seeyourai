@@ -1,6 +1,6 @@
 // The kind of a piece of work: one word from a short fixed list. A card carries it as an ordinary label (the first label
 // that is a kind); jobs, clones and usage lines store it at the time of the work. No kind = unlabeled: always allowed, never guessed.
-// Usage groups by it (lib/bot/board-usage-report.ts, `board usage --by kind`).
+// Usage groups by it (board/usage-report.ts, `board usage --by kind`).
 
 export const WORK_KINDS = ['feature', 'bug', 'ui', 'design', 'review', 'upkeep', 'docs', 'chat'] as const
 export type WorkKind = (typeof WORK_KINDS)[number]

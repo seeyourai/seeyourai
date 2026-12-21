@@ -1,8 +1,8 @@
 // A clone's words reach its thread whole (line breaks, Markdown), and its message box shows while it runs, on this computer or a worker.
 import { describe, expect, test } from 'bun:test'
-import { capThreadText, THREAD_TEXT_MAX } from '../src/lib/jobs/clone-chat.ts'
-import { parseStreamLine } from '../src/lib/jobs/stream-events.ts'
-import { cleanEvent } from '../src/lib/jobs/job-store.ts'
+import { capThreadText, THREAD_TEXT_MAX } from '../src/instances/clone-chat.ts'
+import { parseStreamLine } from '../src/workers/stream-events.ts'
+import { cleanEvent } from '../src/workers/job-store.ts'
 import { CLONE_ENDED_NOTE, cloneComposer } from '../src/ui/clones.ts'
 
 describe('clone thread text', () => {

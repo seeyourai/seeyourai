@@ -1,12 +1,12 @@
-// The job store on a busy computer (lib/jobs/job-files.ts): a record is read again only after it changed, by the
+// The job store on a busy computer (workers/job-files.ts): a record is read again only after it changed, by the
 // service or by anything else; `list` sweeps at most every LIST_SWEEP_FRESH_MS, and says how old its time-based
 // part may be; sweeps asked for together are one. tools/perf/daemon-busy.ts measures what this saves.
 import { describe, expect, test } from 'bun:test'
 import { mkdir, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { createJobService, jobsDir, LIST_SWEEP_FRESH_MS } from '../src/lib/jobs/job-files.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { createJobService, jobsDir, LIST_SWEEP_FRESH_MS } from '../src/workers/job-files.ts'
 import { mkdtemp } from './tmp.ts'
 
 async function home() {

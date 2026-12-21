@@ -1,11 +1,11 @@
 // Tests for the per-project MCP allowlist that can silently drop a declared
-// plugin channel (see src/lib/channels/mcp-project-allowlist.ts).
+// plugin channel (see src/channels/project-allowlist.ts).
 
 import { describe, expect, test } from 'bun:test'
 import { readFile, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ensureChannelsAllowed, missingFromAllowlist } from '../src/lib/channels/mcp-project-allowlist.ts'
+import { ensureChannelsAllowed, missingFromAllowlist } from '../src/channels/project-allowlist.ts'
 import { mkdtemp } from './tmp'
 
 const PROJECT = '/Users/you/Development/my-bots'

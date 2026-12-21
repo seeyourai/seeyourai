@@ -28,7 +28,7 @@ import { showPictureNudge } from '../bot-picture.ts'
 import { useBots } from '../useBotList.ts'
 import { statusOfState } from '../bot-status.ts'
 import { useBotState } from '../components/bot-parts.tsx'
-import { botTabHref, type BotTab } from '../bot-tabs.ts'
+import { botTabHref, type BotTab } from '../../lib/core/bot-tabs.ts'
 import { ActivityView } from './ActivityView.tsx'
 import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
 import { ConnectedBotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
@@ -54,10 +54,11 @@ import { BotContextSection } from '../components/BotContext.tsx'
 import { InheritedSettings } from '../components/InheritedSettings.tsx'
 import { BotConfigPanel, BotLinksPanel, BotSkillsPanel, ChannelStatusPanel, SkillSourcesPanel, ModelEffortPanel, TerminalLink } from '../components/BotSettings.tsx'
 import { SchedulesPage } from './SchedulesPage.tsx'
-import type { CanvasView } from '../../lib/channels/canvas-navigation.ts'
+import type { CanvasView } from '../../canvas/index.ts'
 
 export { TerminalLink }
 import { RemoteBotPage } from './RemoteBotPage.tsx'
+import { aboutOf } from '../../harness/view.ts'
 
 /** A bot's page. A bot on another computer (`bot@host`) has what this computer can fetch for it (RemoteBotPage). */
 type BotPageProps = { bot: string; tab: BotTab; initialPath: string; openedView?: CanvasView }
@@ -92,7 +93,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
   const [cloning, setCloning] = useState(false)
   const [archiveFor, setArchiveFor] = useState<string | null>(null)
   const [sleepErr, setSleepErr] = useState<string | null>(null)
-  // The menu offers only what this device's level may do (lib/access/scope-policy, ui/may-call.ts).
+  // The menu offers only what this device's level may do (access/scope-policy, ui/may-call.ts).
   const access = useAccess()
   const may = (method: string, path: string) => mayCall(access, method, path)
   const sleepKind = mine?.running ? (!mine.sleep ? 'sleep' as const : mine.sleep === 'asleep' ? 'wake' as const : undefined) : undefined
@@ -181,7 +182,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
           <BotBuzzRow key={`buzz-${bot}`} bot={bot} />
           <BotSkillsPanel key={`skills-${bot}`} bot={bot} userHome={inv.userHome} />
           <SkillSourcesPanel key={`skill-sources-${bot}`} bot={bot} />
-          <div id="agent-config"><BotConfigPanel bot={bot} userHome={inv.userHome} sdk={!mine?.harness || mine.harness === 'claude-agent-sdk'} /></div>
+          <div id="agent-config"><BotConfigPanel bot={bot} userHome={inv.userHome} sdk={aboutOf(mine?.harness)?.account !== 'own' && !!aboutOf(mine?.harness)} /></div>
           <div className="mt-4.5 text-xs text-faint">
             Folder <span className="font-mono text-xs break-all">{shortenHomePath(inv.dir, inv.userHome)}</span>
           </div>

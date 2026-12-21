@@ -1,4 +1,4 @@
-// `seeyourai board` (commands/board-cli.ts): the verbs a bot changes its board with, the bot they
+// `seeyourai board` (board/cli.ts): the verbs a bot changes its board with, the bot they
 // find, and that what they write is still the Backlog.md format and is in the feed.
 // The clock, environment and directory are parameters: no process, no sleeping.
 
@@ -6,9 +6,9 @@ import { describe, expect, test } from 'bun:test'
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runBoard, type BoardCliDeps } from '../src/commands/board-cli.ts'
-import { loadBoard, parseTask } from '../src/lib/bot/board.ts'
-import { feedPath, type FeedEvent } from '../src/lib/bot/board-feed.ts'
+import { runBoard, type BoardCliDeps } from '../src/board/cli.ts'
+import { loadBoard, parseTask } from '../src/board/store.ts'
+import { feedPath, type FeedEvent } from '../src/board/feed.ts'
 import { mkdtemp } from './tmp'
 
 const FIX = join(import.meta.dir, 'fixtures', 'backlog-md')

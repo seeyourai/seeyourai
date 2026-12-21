@@ -5,7 +5,7 @@
 // OpenLink.kt) only opens the address if it is the dashboard it is connected to.
 
 import { isAndroidUa } from './app-notice.ts'
-import type { Surface } from '../lib/channels/surface.ts'
+import type { Surface } from '../chat/view.ts'
 
 /** The one localStorage key: the time (ms) the person hid the bar. */
 export const OPEN_IN_APP_KEY = 'sya:open-in-app-dismissed'

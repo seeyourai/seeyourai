@@ -7,7 +7,7 @@
 // ONE PAGE ANSWERS: once our question was answered, a question asked on another page ends it
 // for us.
 
-import { splitMarkers } from '../../../../src/lib/channels/chat-markers.ts'
+import { splitMarkers } from '../../../../src/chat/markers.ts'
 
 /** The one thread every talk page speaks on. */
 export const THREAD = 'voice'
@@ -15,7 +15,7 @@ export const THREAD = 'voice'
 /** A line of the thread as the chat API returns it. */
 export interface ChatLine {
   direction: 'in' | 'out'; text: string; ts: string; id: string
-  /** Emoji reactions (lib/channels/chat-reactions ReactionSummary). */
+  /** Emoji reactions (chat/reactions ReactionSummary). */
   reactions?: { emoji: string; by: ('human' | 'bot')[] }[]
 }
 

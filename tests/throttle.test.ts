@@ -1,8 +1,8 @@
 // The failed-guess throttle: per IP, shared across secrets, doubling.
 
 import { describe, expect, test } from 'bun:test'
-import { parseCookies } from '../src/commands/auth-routes.ts'
-import { createThrottle, lockoutMs, THROTTLE_BASE_LOCKOUT_MS, THROTTLE_FORGET_MS, THROTTLE_MAX_LOCKOUT_MS } from '../src/lib/access/throttle.ts'
+import { parseCookies } from '../src/access/cookie.ts'
+import { createThrottle, lockoutMs, THROTTLE_BASE_LOCKOUT_MS, THROTTLE_FORGET_MS, THROTTLE_MAX_LOCKOUT_MS } from '../src/access/throttle.ts'
 
 describe('throttle — per IP, shared across secrets, doubling', () => {
   const quiet = () => createThrottle({ log: () => {} })

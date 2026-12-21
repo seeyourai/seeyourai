@@ -1,4 +1,4 @@
-// The note picker (lib/bot/note-picker.ts), log-only part. No network, no model: fetch is a stand-in.
+// The note picker (reminders/picker.ts), log-only part. No network, no model: fetch is a stand-in.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync } from './tmp.ts'
 import { chmodSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -7,8 +7,8 @@ import { join } from 'node:path'
 import {
   CALL_LIMIT_MS, LOG_NAME, MAX_PICKS, costOf, costUnknown, eligible, noteList, numberNotes, parseSettings, pickerDir, pruneLog, readAnswer,
   readMonthUsd, readNotes, readPickLog, runPick, summarize, systemText, userText, buildRequest, type PickLine, type RunDeps,
-} from '../src/lib/bot/note-picker.ts'
-import { formatSummary } from '../src/commands/note-picks.ts'
+} from '../src/reminders/picker.ts'
+import { formatSummary } from '../src/reminders/cli.ts'
 
 const SECRET = 'sk-ant-test-0123456789-not-a-real-key'
 const MSG = 'please remember how we release the framework'

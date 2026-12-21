@@ -3,26 +3,27 @@
 // of seeyourai's own Telegram channel when BOT_CMD loads it. The relaunch loop itself is
 // watchdog.ts.
 
-import { hookTelegramToken } from '../lib/harness/hook-telegram.ts'
+import { hookTelegramToken } from '../harness/index.ts'
 import { existsSync } from 'node:fs'
 import { appendFile, lstat, mkdir, readFile, readdir, readlink, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import type { BotContext } from '../lib/bot/config.ts'
+import type { BotContext } from '../agents/index.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { stableHarnessDir } from '../lib/core/runtime-current.ts'
-import { ensureBotSkillsDir, harnessSkillsDir } from '../lib/bot/skills-dir.ts'
-import { librarySkillsDir, parseSkillList, SKILLS_KEY } from '../lib/bot/library-skills.ts'
-import { hasChannelFlag, isChannelServerSpec, mergeMcpServer, removeMcpServer, telegramServerSpec } from '../lib/channels/channel-setup.ts'
-import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
+import { ensureBotSkillsDir, harnessSkillsDir } from '../brain/skills-dir.ts'
+import { skillLibrary } from '../skills/index.ts'
+import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../channels/command.ts'
 import { CONTAINER_READ_DENY } from '../lib/bot/app-guard.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
-import { RESUME_REMINDER } from '../lib/bot/bot-templates.ts'
-import { replaceLegacyHostSteps } from '../lib/bot/host-steps.ts'
-import { aboutYouRuleText, actThenTellRuleText, hostRuleText, learningRuleText, RULE_MARKER, safetyRuleText, shapeSoulRuleText } from '../lib/bot/managed-rules.ts'
-import { instructionsFileIn } from '../lib/bot/instructions-file.ts'
-import { SOUL_FILE, withSoulImport } from '../lib/bot/soul.ts'
-import { AGENT_SESSION_ENV } from '../lib/bot/agent-session.ts'
+import { RESUME_REMINDER } from '../new-agent/view.ts'
+import { replaceLegacyHostSteps } from '../host/index.ts'
+import { aboutYouRuleText, actThenTellRuleText, hostRuleText, learningRuleText, safetyRuleText, shapeSoulRuleText } from '../lib/bot/managed-rules.ts'
+import { RULE_MARKER } from '../lib/core/agent-files.ts'
+import { instructionsFileIn } from '../brain/instructions-file.ts'
+import { SOUL_FILE, withSoulImport } from '../brain/soul.ts'
+import { AGENT_SESSION_ENV } from '../lib/core/agent-session.ts'
+import { channel, isChannelServerSpec } from '../channels/index.ts'
 
 async function ensureGitignoreLine(path: string, line: string): Promise<void> {
   let content = ''
@@ -39,17 +40,18 @@ async function ensureGitignoreLine(path: string, line: string): Promise<void> {
 // Harness skills as gitignored symlinks in the bot. A bot's own (non-symlink) skill of the
 // same name is never replaced. The harness's skills are in `.agents/skills/`; they land in the
 // bot's `.claude/skills`, which in a newer bot is itself a link to its `.agents/skills/`
-// (lib/bot/skills-dir.ts).
+// (brain/skills-dir.ts).
 export async function provisionSkills(ctx: BotContext): Promise<void> {
   // A binary's skills live in <home>/runtime/<build>/; the links go through <home>/runtime/current so an update moves them.
   const stable = stableHarnessDir(ctx.seeyouraiHome, ctx.harnessDir)
   const src = await harnessSkillsDir(stable)
-  const owned = [resolve(ctx.seeyouraiHome, 'runtime'), ctx.harnessDir, stable, librarySkillsDir(ctx.seeyouraiHome)]
+  const library = skillLibrary(ctx.seeyouraiHome)
+  const owned = [resolve(ctx.seeyouraiHome, 'runtime'), ctx.harnessDir, stable, library.dir]
   const harnessNames = src ? await skillFolders(src) : []
-  const lib = librarySkillsDir(ctx.seeyouraiHome)
+  const lib = library.dir
   const libNames = new Set(await skillFolders(lib))
   // The skills this bot switched on (BOT_SKILLS) that the library has; a harness skill of the same name wins.
-  const wanted = parseSkillList(ctx.raw[SKILLS_KEY]).filter(n => libNames.has(n) && !harnessNames.includes(n))
+  const wanted = library.on(ctx.raw).filter(n => libNames.has(n) && !harnessNames.includes(n))
   if (!src && !wanted.length && !(await isLinkedSomewhere(ctx.botDir))) return
   const destRoot = await ensureBotSkillsDir(ctx.botDir)
   const giti = join(destRoot, '.gitignore')
@@ -148,7 +150,7 @@ async function pruneRetiredSkillLinks(harnessDir: string, destRoot: string, giti
 // the token from `$TELEGRAM_STATE_DIR/.env` and exits without it. Its tools stay
 // registered, but nothing is received. So write it (0600) on every launch.
 export async function provisionTelegramEnv(ctx: BotContext): Promise<void> {
-  // An agent on Antigravity, Grok Build or Codex has no telegram in BOT_CMD: its token is its saved one (lib/harness/hook-telegram.ts).
+  // An agent on Antigravity, Grok Build or Codex has no telegram in BOT_CMD: its token is its saved one (harness/shared/hook-telegram.ts).
   const token = ctx.botCmd.includes('telegram') ? ctx.telegramBotToken : hookTelegramToken(ctx)
   if (!token) return
   await mkdir(ctx.telegramStateDir, { recursive: true, mode: 0o700 })
@@ -234,7 +236,7 @@ export const provisionActThenTellRule = (ctx: BotContext): Promise<void> => prov
 
 /**
  * The Host's commands and steps, a managed rule: only for the Host, kept current at every launch. Once the rule is
- * there, an untouched copy of the old steps in its instructions is replaced by the pointer (lib/bot/host-steps.ts).
+ * there, an untouched copy of the old steps in its instructions is replaced by the pointer (host/steps.ts).
  */
 export async function provisionHostRule(ctx: BotContext, log?: Logger): Promise<void> {
   const text = hostRuleText(ctx)
@@ -301,7 +303,7 @@ export async function provisionAboutYou(ctx: BotContext, log?: Logger): Promise<
 //  - it does not: OUR entry is taken out. Left behind, Claude Code would still start it as a
 //    plain tool server, which polls the token and swallows the messages the plugin should get.
 // A bot on a local model never gets it. A `telegram` entry someone wrote by hand is never touched, and an unreadable .mcp.json is
-// left alone (mergeMcpServer).
+// left alone (channels/setup.ts).
 export async function provisionTelegramServer(ctx: BotContext, log?: Logger): Promise<void> {
   // A bot on a local model gets no channels (Claude Code turns them off), and a tool server
   // would only poll and swallow.
@@ -315,14 +317,14 @@ export async function provisionTelegramServer(ctx: BotContext, log?: Logger): Pr
     if (wanted) await log?.(`server:telegram: ${file} is not valid JSON, so the telegram server was not added; fix it`)
     return
   }
-  if (own !== undefined && !isChannelServerSpec(own, 'telegram')) {
+  if (own !== undefined && !channel('telegram').isOurs(own)) {
     if (wanted) await log?.(`server:telegram: ${file} already has a "telegram" server that is not seeyourai's; left as it is`)
     return
   }
-  if (wanted && !hasChannelFlag(ctx.botCmd, 'telegram')) {
+  if (wanted && !channel('telegram').inCommand(ctx.botCmd)) {
     await log?.('server:telegram is not behind --dangerously-load-development-channels; Claude Code loads server: channels only from that flag')
   }
-  const next = wanted ? mergeMcpServer(before, 'telegram', telegramServerSpec(ctx.harnessDir)) : removeMcpServer(before, 'telegram')
+  const next = wanted ? channel('telegram').addTo(before, ctx.harnessDir) : channel('telegram').removeFrom(before)
   if (!next.changed) return
   await writeFile(file, next.json)
   await log?.(wanted ? `server:telegram: added the telegram server to ${file}` : `server:telegram: BOT_CMD no longer loads it, so its server was taken out of ${file}`)
@@ -495,7 +497,7 @@ export async function provisionHooks(ctx: BotContext): Promise<void> {
     matcher: 'startup|resume|clear|compact',
     hooks: [{ type: 'command', command: resumeReminderCommand() }],
   })
-  // Its own schedules, and which missed a run (lib/bot/schedule-glance.ts). Silent when it has none.
+  // Its own schedules, and which missed a run (schedules/glance.ts). Silent when it has none.
   sessionStart.push({
     matcher: 'startup|resume|clear|compact',
     hooks: [{ type: 'command', command: `"${launcher}" internal schedules-context --bot "${ctx.botName}" --dir "${ctx.botDir}" --home "${ctx.seeyouraiHome}"` }],

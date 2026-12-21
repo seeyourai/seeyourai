@@ -2,8 +2,8 @@
 // on opus is testable without touching the network or the keychain.
 
 import { test, expect, describe } from 'bun:test'
-import { planAdvice, resetsIn } from '../src/lib/claude/plan-advice.ts'
-import type { PlanLimitsResult, ScopedLimit } from '../src/lib/claude/plan-limits.ts'
+import { planAdvice, resetsIn } from '../src/plan/advice.ts'
+import type { PlanLimitsResult, ScopedLimit } from '../src/plan/limits.ts'
 
 function scoped(over: Partial<ScopedLimit> = {}): ScopedLimit {
   return {

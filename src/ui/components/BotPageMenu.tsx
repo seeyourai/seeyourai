@@ -10,7 +10,7 @@ import {
   LayoutPanelLeftIcon, MessageSquareIcon, MoonIcon, PanelRightIcon, ScrollTextIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
 } from 'lucide-react'
 import { useCanvas } from '../canvas/useCanvas.ts'
-import { BOT_TABS, boardViewHref, botTabHref, botTerminalHref, remoteTabs, type BotTab } from '../bot-tabs.ts'
+import { BOT_TABS, boardViewHref, botTabHref, botTerminalHref, remoteTabs, type BotTab } from '../../lib/core/bot-tabs.ts'
 import { SLEEP_LABEL, sleepReasonShort, WAKE_LABEL } from '../bot-menu.ts'
 import { FILTERS, filterLabel, parseFilter } from '../chat-timeline.ts'
 import type { ChatChannels } from './ChatChannels.tsx'

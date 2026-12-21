@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
-import type { BoardTask } from '../src/lib/bot/board-model.ts'
+import type { BoardTask } from '../src/lib/core/board-model.ts'
 import {
   cutLane, DEFAULT_SORT, dateLine, dateParts, DONE_SHOWN, followedDate, fullDate, fullDates, parseTaskDate, queueIndex, readSort, reorderable, SORT_KEY, sortLane, writeSort, type SortMode,
 } from '../src/ui/board-sort.ts'

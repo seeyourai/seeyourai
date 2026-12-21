@@ -1,7 +1,7 @@
-// Loudness envelope math on synthetic PCM (lib/voice/wav-envelope).
+// Loudness envelope math on synthetic PCM (voice/wav-envelope).
 
 import { describe, expect, test } from 'bun:test'
-import { NOISE_FLOOR, parseWav, WavError, wavEnvelope } from '../src/lib/voice/wav-envelope.ts'
+import { NOISE_FLOOR, parseWav, WavError, wavEnvelope } from '../src/voice/wav-envelope.ts'
 import { makeWav } from './fixtures/wav.ts'
 
 const tone = (n: number, sr: number, amp = 1, hz = 440) => Array.from({ length: n }, (_, i) => amp * Math.sin((2 * Math.PI * hz * i) / sr))

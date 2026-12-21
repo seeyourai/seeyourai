@@ -3,7 +3,7 @@ import { symlinkSync, lstatSync, chmodSync, readFileSync, readdirSync, statSync,
 import { tmpdir } from 'node:os'
 import { mkdtempSync } from './tmp.ts'
 import { join } from 'node:path'
-import { authCachePath, clearChannelFailures, describeFreshFailures, freshChannelFailures, keyMatchesChannel, AUTH_CACHE_TTL_MS } from '../src/lib/channels/mcp-auth-cache.ts'
+import { authCachePath, clearChannelFailures, describeFreshFailures, freshChannelFailures, keyMatchesChannel, AUTH_CACHE_TTL_MS } from '../src/channels/auth-cache.ts'
 
 const NOW = Date.parse('2030-01-01T12:00:00Z')
 const TG = 'plugin:telegram@claude-plugins-official'

@@ -1,5 +1,5 @@
 // A bot's newest message on ANY channel, for the Home list and the Activity page: web chat,
-// Telegram, Buzz, mail or a schedule. Web chat comes from its thread (commands/chat.ts lastChat); the
+// Telegram, Buzz, mail or a schedule. Web chat comes from its thread (chat/store.ts lastChat); the
 // others from channel-activity.ts (the Chat timeline source), so there is one reader of the
 // transcripts, not two.
 //

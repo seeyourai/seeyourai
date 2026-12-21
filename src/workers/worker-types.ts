@@ -1,0 +1,253 @@
+// The shapes the worker's pieces pass around: what it keeps of its primary, its dependencies, the job it is handed.
+
+import type { Tailnet } from '../access/index.ts'
+import { probeCert } from './worker-trust.ts'
+import { runOllamaTags } from '../harness/index.ts'
+import { type HostResolver } from './allow-hosts.ts'
+import { type SetupGrant } from './setup-phase.ts'
+import type { Dial } from './egress-proxy.ts'
+import type { JobTokens, RunnerChoice } from './job-runner.ts'
+import { type ToolResult } from './job-tools.ts'
+import { type JobEvent, type JobHarness, type JobNeed, type JobPackage } from './job-store.ts'
+import { findJobBrowser } from './browser-check.ts'
+import { browserPreflight } from './browser-preflight.ts'
+import { type SelfCheckRun } from './worker-self-check.ts'
+import { type WorkerInfo } from './worker-commands.ts'
+import { type BundleGit } from './job-bundle.ts'
+import type { DiffStat } from './diff-stat.ts'
+import { type GitExec } from './repo.ts'
+import type { InboxFile } from './job-files.ts'
+import { type OutputLeftOut } from './job-outputs.ts'
+import type { AiSetup } from '../ai-setup/view.ts'
+import { type JobSandboxChoice } from './job-sandbox-apparmor.ts'
+
+export interface PrimaryFile {
+  /** The primary's worker port, https, by tailnet address (never a name a resolver could move). */
+  url: string
+  /** `sha256-…` of the primary's certificate key, from the join link. */
+  pin: string
+  /** The primary's certificate, checked against the pin at join: the one certificate trusted. */
+  cert: string
+  token: string
+  /** This worker's own Ed25519 private key (PKCS#8 PEM): every call is signed with it. */
+  privateKey: string
+  /** The primary machine's stable Tailscale node id: this worker takes work from it alone. */
+  primaryNodeId: string
+  /** This worker's name there. */
+  name: string
+  joinedAt: number
+  /**
+   * Set when the primary is signed in to ANOTHER person's Tailscale account (docs/WORKERS.md): the person here said yes to it
+   * at join, and every later check accepts that one node (primaryNodeId) and nothing else of that account.
+   */
+  otherAccount?: { login: string }
+}
+
+export type Fetch = (url: string, init?: RequestInit) => Promise<Response>
+
+export interface JoinDeps {
+  home: string
+  tailnet: Tailnet
+  fetch?: Fetch
+  /** A host name to an address; default the system resolver. */
+  resolve?: (host: string) => Promise<string>
+  /** Fetch the primary's certificate and check it against the pin (default: a TLS connection). */
+  probe?: typeof probeCert
+  now?: () => number
+  /**
+   * The primary is signed in to another person's Tailscale account: ask the person at this computer (docs/WORKERS.md).
+   * true joins, false refuses, null: there is nobody to ask (no terminal). Absent = refused, as on the setup page.
+   */
+  confirmOtherAccount?: (p: { primary: string; login: string; localUser: string }) => Promise<boolean | null>
+  /** Said while the join waits for the owner's approval on the primary. */
+  say?: (line: string) => void
+  /** Wait between asking the primary again while its owner has not approved yet (tests: no wait). */
+  pause?: (ms: number) => Promise<void>
+  /** How long a join waits for the owner's approval before it gives up (default 15 minutes). */
+  approvalWaitMs?: number
+  /** This computer's user, named in the question (default: the user running this). */
+  localUser?: string
+}
+
+export interface RunDeps {
+  home: string
+  tailnet: Tailnet
+  resolve?: JoinDeps['resolve']
+  fetch?: Fetch
+  /** The `claude` to run (a test passes a fake script). */
+  claudeBin?: string
+  /** Override harness binaries (`null` = not installed, for tests). */
+  bins?: Partial<Record<'claude' | 'antigravity' | 'grok' | 'codex' | 'ollama', string | null>>
+  /** Override the worker's Ollama URL or model inventory probe. */
+  ollama?: { url?: string; tags?: typeof runOllamaTags }
+  /** Allow file:// / local repo paths (tests only; production refuses them). */
+  allowLocalRepo?: boolean
+  gitExec?: GitExec
+  /** Git for looking through a finished instance's folder for work to keep (tests only; production runs it in the sandbox, workers/unsaved-work.ts). */
+  scanGit?: BundleGit
+  /** Own limit for each clone or fetch of a job's repo (default 15 min). */
+  checkoutTimeoutMs?: number
+  /** The environment the worker was started with; a job gets only the allowlist of it (workers/job-command). */
+  env: Record<string, string | undefined>
+  /** The user's home, for the places a job may not read. */
+  userHome: string
+  /** Tests substitute discovery and the sandbox probe without starting a browser or Claude Code. */
+  findBrowser?: typeof findJobBrowser
+  /** Tests: look up a program on PATH, and the platform it is on (the Linux sandbox tools check). */
+  which?: (name: string, o?: { PATH?: string }) => string | null
+  platform?: NodeJS.Platform
+  /** Tests: which bwrap Claude Code gets on Linux (default: the real check, docs/WORKERS.md#linux-ubuntus-user-namespace-restriction). */
+  jobSandbox?: () => Promise<JobSandboxChoice>
+  browserPreflight?: typeof browserPreflight
+  /** Bots' folders on this computer: a job may not read them, and cleanup never touches them. */
+  botDirs: string[]
+  /** Where this job's folder goes (default `<home>/jobs`); the runner for this computer's own jobs gives each slot its own root. */
+  jobsRoot?: string
+  /** How hosts a job is allowed to reach are resolved before it starts (tests give their own). */
+  resolveHost?: HostResolver
+  /** How the setup step's proxy connects to an address it checked (tests point it at a local stand-in). */
+  setupDial?: Dial
+  /** The shared places setup may not read beyond the job's own list (default: setupDenyExtras). A test whose folders live in the shared temp folder leaves those out, to see the rest of the list at work. */
+  setupDenyExtras?: (userHome: string) => Promise<string[]>
+  /** The setup step's time limit: call `fn` once after `ms`; returns how to cancel. Tests fire it by hand. */
+  setupTimer?: (ms: number, fn: () => void) => () => void
+  /** More places the job may not read (the local runner: the job store and the other slots' folders). */
+  extraPrivate?: string[]
+  /** Only these harnesses may run (the local runner: claude and ollama); any other fails the job. */
+  onlyHarnesses?: readonly string[]
+  now?: () => number
+  /** Call `fn` every so often (default every 10 s); returns how to stop. A test calls it by hand. */
+  beat?: (fn: () => void) => () => void
+  /** The same, for the setup before the run starts (its own, so a test driving the run's beat is not caught by it). */
+  setupBeat?: (fn: () => void) => () => void
+  /** Wait before asking again after the primary could not be reached. */
+  pause?: (ms: number) => Promise<void>
+  log?: (line: string) => void
+  /** Told as a job moves along (tests wait on it instead of a clock). */
+  onState?: (s: { job: string; /** setup-started: the repo's setup step was spawned (its pid is its process group). */ state: 'setup-started' | 'started' | 'reported' | 'killed' | 'finished' | 'cleaned'; pid?: number; detail?: string; /** A live instance, not the machine's one job. */ instance?: boolean }) => void
+  /** Told each time the primary answers a poll (it is reachable and accepts this worker). */
+  onConnected?: () => void
+  /**
+   * Told how the job loop is doing: Tailscale asked who the primary is (before each poll), a poll sent, answered (any reply at all) or failed (no reply), and
+   * a claimed job begun and ended. The worker service watches it to tell a live loop from a stuck one.
+   */
+  onJobLoop?: (e: 'identity' | 'sent' | 'answered' | 'failed' | 'job-start' | 'job-end' | 'instance-start' | 'instance-end' | 'held') => void
+  /**
+   * A signal that fires once a poll has gone unanswered for `ms` (default AbortSignal.timeout). A
+   * connection can die without a word (this computer slept, the network moved, the primary
+   * restarted for an update): the long poll would then wait forever. Tests fire it by hand.
+   */
+  pollDeadline?: (ms: number) => AbortSignal
+  /** The same, for asking Tailscale who the primary is (IDENTITY_DEADLINE_MS): a lookup that hangs is taken as 'cannot say right now'. Tests fire it by hand. */
+  identityDeadline?: (ms: number) => AbortSignal
+  /** Stop after this many jobs (tests). */
+  maxJobs?: number
+  signal?: AbortSignal
+  /** Long-poll seconds (default 25; tests 0). */
+  waitS?: number
+  /** How long an instance may hear nothing from the primary before it ends itself (tests shorten it). */
+  instanceLostMs?: number
+  /** Management command handlers (executed outside the job sandbox). */
+  manage?: WorkerManageDeps
+  /** Call `fn` every so often to serve the job's tool calls (default every 200 ms); returns how to stop. A test calls it by hand. */
+  bridgeEvery?: (fn: () => void) => () => void
+  /** The argv that starts `seeyourai internal job-tools` (default: this seeyourai); `null` = give jobs no tool server (tests). */
+  toolServer?: readonly string[] | null
+  /** The argv that starts an Agent SDK job (default: this seeyourai; its `internal job-sdk` follows). Tests give a stand-in. */
+  jobSdk?: readonly string[]
+  /** The API key for an Agent SDK job, found on this computer (default: workers/job-key.ts); null = none. Tests give a fake. */
+  /** Tests: this computer's 10-minute equivalent-cost buckets (default: read from its own Claude Code transcripts). */
+  costBuckets?: () => Promise<Record<string, number>>
+  /** Tests: how this worker repeats its info report (cost buckets and meter samples) while it runs; default every 10 minutes. */
+  reportEvery?: (fn: () => void) => () => void
+  /** Tests: what a Claude Code job on this computer is paid with (default: read from the worker's own settings). */
+  authKind?: () => Promise<'plan' | 'api-key' | undefined>
+  apiKey?: (agent: string | undefined) => Promise<{ key: string; from: string; workspaceId?: string } | null>
+  /**
+   * Check a real job works on this release before claiming any (workers/worker-self-check.ts). Off unless
+   * given (the worker service gives `{}`); a test gives `run`, so no real Claude Code is started.
+   */
+  selfCheck?: { run?: SelfCheckRun }
+  /** The main computer this worker takes work from: an agent's own key is used only if the agent allows jobs from it (BOT_JOBS_FROM). */
+  primaryNodeId?: string
+  /** The jobs are this computer's own (local-jobs.ts): its agents' keys are theirs to use here. */
+  localJobs?: boolean
+  /** A job's end was kept to send later (workers/late-delivery.ts): the worker's delivery loop tries it now. */
+  lateKept?: () => void
+  /** lateEnrollment() of the primary this job came from: a kept end is for it alone. Without it nothing is kept. */
+  lateEnrollment?: string
+}
+
+export interface WorkerManageDeps {
+  version?: string
+  botsDir?: string
+  harnessDir?: string
+  hasSession?: (session: string) => Promise<boolean>
+  port?: number
+  selfRun?: readonly string[]
+  collectInfo?: () => Promise<WorkerInfo>
+  readAiSetup?: () => Promise<AiSetup>
+  runUpdate?: (version?: string) => Promise<{ ok: true; oldVersion: string; newVersion: string; updated: boolean; summary?: string } | { ok: false; error: string }>
+  restartService?: () => Promise<{ ok: true; summary?: string } | { ok: false; error: string }>
+  controlAgent?: (agent: string, action: 'start' | 'stop') => Promise<{ ok: true; did: string[] } | { ok: false; error: string }>
+}
+
+export type RunOutcome = { stopped: 'revoked' | 'signal' | 'done' } | { error: string }
+
+/**
+ * How a running job talks to the computer that owns it: events out (which is also the heartbeat),
+ * and the end. A worker does it over its pinned HTTPS; this computer's own runner (local-jobs.ts)
+ * calls the job service directly. The sandbox that runs the job is the same either way.
+ */
+export interface JobLink {
+  /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
+  report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
+  finish(body: { status: string; result: string; billing?: 'plan' | 'api-key'; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
+  /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
+  fetchPackage?(): Promise<Buffer | null>
+  /** A repo job's commits (a git bundle file, workers/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
+  sendBundle?(b: { file: string; commits: number }): Promise<{ ok: true } | { ok: false; error: string; /** Not refused: the primary could not take them now. */ retry?: true }>
+  /** One file the job brings back (workers/job-outputs.ts), sent before the end; the primary checks it again and keeps it with the job. */
+  sendFile?(f: { name: string; data: Buffer }): Promise<{ ok: true } | { ok: false; error: string }>
+  /** One call of the job's tool server (workers/job-tools.ts), sent to the primary with the job's key. */
+  tool?(call: unknown): Promise<ToolResult>
+  /** A live instance's inbox: messages after number `after` (waiting up to `waitS`), or `ended` when the primary says the instance is over. Only an instance job has one. */
+  inbox?(after: number, waitS: number, signal?: AbortSignal, turnDone?: boolean): Promise<{ messages: { n: number; text: string; files?: InboxFile[] }[]; ended: boolean } | 'revoked' | 'gone'>
+}
+
+export interface WorkerJobPayload {
+  id: string
+  prompt: string
+  timeoutSec: number
+  jobKey: string
+  repo?: string
+  ref?: string
+  /** Hosts the job's sandbox may reach; none when absent. */
+  allowHosts?: string[]
+  /** The owner's `job run --web`: the job has web search (WEB_TOOLS), a Claude Code job only. */
+  web?: boolean
+  needs?: JobNeed[]
+  /** A repo job: whether the computer that queued it trusts the repo to run a setup step, and with what (workers/setup-phase.ts). */
+  setup?: SetupGrant
+  /** The primary says the owner marked this computer trusted (workers/trusted-computers.ts): the agent gets normal network. Never decided here. */
+  trustedComputer?: true
+  harness?: JobHarness
+  model?: string
+  /** The runner the card or agent chose; absent = Claude Code (`claude -p`). */
+  runner?: RunnerChoice
+  /** An Agent SDK job's caps (spend and turns); the worker clamps them and falls back to the defaults. */
+  maxBudgetUsd?: number
+  maxTurns?: number
+  /** The agent the job is for (its key is looked up by this name, on this computer only). */
+  agent?: string
+  /** The agent package the job comes with: its hash is checked on arrival. */
+  package?: Pick<JobPackage, 'sha256' | 'files' | 'bytes'>
+  /** A live instance of the agent (not a job): run apart from the one job at a time, with stdin kept open and no timeout. */
+  instance?: string
+  /** An ordinary Claude Code job whose inbox the primary will fill (`job say`): its input stays open, and its end closes it. */
+  steerable?: boolean
+  /** The primary keeps files the job brings back (workers/job-outputs.ts): make the folder, tell the job, send them at the end. Absent (an older primary) = none. */
+  files?: true
+  /** The primary takes this job's end late, after a lost connection (workers/late-delivery.ts). Absent (an older primary) = an end that cannot be sent is lost, as before. */
+  late?: true
+}

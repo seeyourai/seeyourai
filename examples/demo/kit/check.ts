@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { hostname, networkInterfaces, release, userInfo } from 'node:os'
 import { join } from 'node:path'
 import { die, HOST, IP, realHome, REPO } from './env.ts'
-import { readDisk, readSpecs } from '../../../src/lib/insights/computer-insights.ts'
+import { readDisk, readSpecs } from '../../../src/insights/measure.ts'
 import { bytes } from '../../../src/ui/format.ts'
 import { uptimeText } from '../../../src/ui/insights-rows.ts'
 

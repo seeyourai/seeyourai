@@ -1,11 +1,11 @@
 // The board timeline's rules, with no React and no clock of its own: what one line of the board
-// feed says in plain words (a change to a card, from lib/bot/board-feed.ts), which lines are listed, how lines are grouped by day, where a line's card link goes, and how pages of the feed
+// feed says in plain words (a change to a card, from board/feed.ts), which lines are listed, how lines are grouped by day, where a line's card link goes, and how pages of the feed
 // are put together. components/Timeline.tsx draws it. The tests import this file directly.
 
-import { assigneeKind, isDone, isHuman, laneName } from '../lib/bot/board-model.ts'
-import type { FeedBy, FeedEvent, LearningChange } from '../lib/bot/board-feed-event.ts'
+import { assigneeKind, isDone, isHuman, laneName } from '../lib/core/board-model.ts'
+import type { FeedBy, FeedEvent, LearningChange } from '../board/view.ts'
 import { learnedFrom } from './learning-words.ts'
-import { botTabHref, taskHref } from './bot-tabs.ts'
+import { botTabHref, taskHref } from '../lib/core/bot-tabs.ts'
 
 /** The statuses a board starts with; used to name a lane when the board's own are not known (the all-bots timeline). */
 const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done']

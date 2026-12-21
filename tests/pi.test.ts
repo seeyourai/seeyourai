@@ -1,16 +1,17 @@
 // A bot on Pi (BOT_HARNESS=pi): which tool a declaration picks, the local-model config, the launch
 // command and environment, the instructions it reads, and the launch itself with an injected spawn.
 // No Pi binary and no model is used.
+import { START_LINE } from '../src/harness/shared/wake.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { harnessOf, launchCmdOf } from '../src/lib/harness/harness.ts'
-import { applyPiEnv, piAvailable, piLaunchCmd, piLocalModelOf, piModelOf, renderPiModels } from '../src/lib/harness/pi.ts'
-import { GENERATED_HEADER, provisionAssembledInstructions } from '../src/lib/harness/assemble-instructions.ts'
-import { START_LINE } from '../src/lib/harness/antigravity.ts'
-import { providePiFolder, runPiOnce } from '../src/commands/pi-watchdog.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
+import { harnessOf, launchCmdOf } from '../src/harness/which.ts'
+import { applyPiEnv, piAvailable, piLaunchCmd, piLocalModelOf, piModelOf, renderPiModels } from '../src/harness/pi/program.ts'
+import { provisionAssembledInstructions } from '../src/harness/shared/assemble-instructions.ts'
+import { GENERATED_HEADER } from '../src/lib/core/agent-files.ts'
+import { providePiFolder, runPiOnce } from '../src/harness/pi/run.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
 import { shellQuote } from '../src/lib/system/tmux-attach.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
@@ -156,7 +157,7 @@ describe('launch', () => {
 
 describe('jobs', () => {
   test('Pi is not a job harness', async () => {
-    const { normalizeJobHarness } = await import('../src/lib/jobs/job-command.ts')
+    const { normalizeJobHarness } = await import('../src/workers/job-command.ts')
     expect(normalizeJobHarness('pi')).toBeNull()
     expect(normalizeJobHarness('pi-coding-agent')).toBeNull()
   })

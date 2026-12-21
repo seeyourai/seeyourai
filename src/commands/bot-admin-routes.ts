@@ -1,83 +1,58 @@
 // The dashboard's routes for one bot: restart it, type a command into it, read and
 // write its .env, and what it runs on; and create / start / stop / remove, and
-// "This machine". Every decision is made in bot-new.ts, bot-lifecycle.ts,
-// bot-ready.ts, bot-provider.ts and machine-check.ts, which the CLI calls too.
+// "This machine". Every decision is made in new-agent/make.ts, bot-lifecycle.ts,
+// bot-ready.ts, agent-settings/provider.ts and machine-check.ts, which the CLI calls too.
 
-import { ACTS_KEY, actsOnItsOwn, isMaintainerEnv, MAINTAINER_FIXED } from '../lib/bot/maintainer-role.ts'
-import { readSleepWhy } from './idle-sleep.ts'
-import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
+import { ACTS_KEY, actsOnItsOwn, isMaintainerEnv, MAINTAINER_FIXED, maintainerWriteGate } from '../host/index.ts'
+import { clearSwitchRecord, fitThreshold, gapsForBotDir, newSwitchRecord, readSleepWhy, readSwitchRecord, switchStatusOf, writeSwitchRecord } from '../session/app.ts'
+import { agentControl, botNow, botTrouble, interruptBot, type LifecycleDeps, type ReadyDeps, RestartQueue, staleBots, useSharedRestartQueue } from '../session/control.ts'
+import { requestWake, SleepRefusedError, sleepStateOf } from '../session/index.ts'
+import { SLEEP_KEY, sleepMinutes } from '../session/view.ts'
 import { asleepRefusal } from './terminal-routes.ts'
-import { isDisabled } from '../lib/bot/disabled.ts'
-import { SLEEP_KEY, SleepRefusedError, sleepMinutes } from '../lib/bot/sleep-rules.ts'
-import { sleepBot, wakeBot } from './bot-lifecycle.ts'
+import { isDisabled, BotBusyError, botBusy, renameUsername, UsernameError, declaredBot, managedElsewhere, AGENT_TUNING_KEYS, configSet, configUnset, isSecretKey, protectedWrite, shortcutTarget } from '../agents/index.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
 import { readFile, realpath } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
-import { agentsDirOf, brainRoot, legacyBotsDirOf } from '../lib/core/brain-root.ts'
+import { agentsDirOf, brainRoot, legacyBotsDirOf } from '../brain/brain-root.ts'
 import { tildeify } from '../lib/core/paths.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
-import { BotBusyError, botBusy } from '../lib/bot/bot-lock.ts'
-import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
-import { declaredBotDir } from '../lib/bot/config.ts'
-import { harnessOf } from '../lib/harness/harness.ts'
-import { changesBilling, dropHandSettings, isBillingKey } from '../lib/bot/billing.ts'
-import { providerStateDir } from '../lib/bot/provider.ts'
+import { botEnvPath, botsDirOf, declaredBotDir } from '../lib/core/declared.ts'
+import { changesBilling, dropHandSettings, isBillingKey, permissionModeOf, turnsBypassOn, chosenBypass, decideDefault, PERMISSIONS_KEY } from '../agent-settings/launch.ts'
+import { providerStateDir } from '../screen/session-notes.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { hideCredentials } from '../lib/access/hide-credentials.ts'
-import { execCapture } from '../lib/system/proc.ts'
-import { DEFAULT_OLLAMA_URL } from '../lib/bot/provider.ts'
-import { decideSend } from '../lib/bot/send-command.ts'
-import { authDir } from '../lib/access/auth-store.ts'
-import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
-import { interruptBot } from './interrupt.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { hideCredentials } from '../lib/core/hide-credentials.ts'
+import { execCapture } from '../lib/core/proc.ts'
+import { hasFullAccess, isOwnerSession, ownerSessionRefusal, requireFreshProof, requireFull, requireFullScope, requireOwner, requireOwnerSession, requirePower, type RouteCtx, terminalRefusalResponse, accessAt } from '../access/index.ts'
+import { clearTrustGrant, DEFAULT_OLLAMA_URL, sdkAuthFileOf, sdkKeyConfigured, harnessNamed, stateInsideBotDir } from '../harness/index.ts'
+import { aboutOf, harnessOf, kindUnlessDefault } from '../harness/which.ts'
+import { decideSend } from '../screen/index.ts'
 import { capturePane, sendEnter, sendEscape, sendKeysLiteral } from '../lib/system/tmux.ts'
-import { renameUsername, UsernameError } from './bot-username.ts'
-import { botService, bringUp, declaredBot, disableBot, enableBot, managedElsewhere, setBotService, startBot, stopAndRemove, stopBot, type LifecycleDeps } from './bot-lifecycle.ts'
-import { channelsCheckRoute } from './channels-check-routes.ts'
-import { modelTierRoute } from './model-tier-routes.ts'
+import { channelsCheckRoute, type ProbeDeps } from '../channels/app.ts'
+import { modelTierRoute } from '../workers/app.ts'
 import { runtimeRoute } from './runtime-routes.ts'
-import { guardInheritedBypass, installDefaultsRoute, readDefaults, withKey } from './install-defaults.ts'
-import { maintainerRoute } from './maintainer-routes.ts'
-import { exposureRoute } from './exposure-routes.ts'
-import { ensureMaintainer, type EnsureDeps } from './maintainer.ts'
-import type { ProbeDeps } from './channels-check.ts'
+import { guardInheritedBypass, installDefaultsRoute, withKey } from '../agent-settings/app.ts'
+import { readDefaults } from '../agent-settings/defaults.ts'
+import { maintainerRoute, ensureMaintainer, type EnsureDeps } from '../host/app.ts'
+import { exposureRoute } from '../exposure/app.ts'
 import { OWN_RESPONSIBILITY_KEY } from '../lib/bot/own-responsibility.ts'
 import { ownResponsibilityRoute } from './own-responsibility-route.ts'
-import { daemonServiceInstalled, installDaemonService, type DaemonInstallOpts } from './daemon-service.ts'
-import { CONSENT, createBot, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from './bot-new.ts'
-import { listModels, listProviderModels, MIN_CONTEXT, ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice } from './bot-provider.ts'
-import type { AiSetup } from '../lib/ai-setup/types.ts'
-import { trustCodexWorkspace } from '../lib/harness/codex.ts'
-import { trustAgyWorkspace } from '../lib/harness/agy-trust.ts'
-import { clearSwitchRecord, newSwitchRecord, readSwitchRecord, switchStatusOf, writeSwitchRecord } from './harness-switch-watch.ts'
-import { clearTrustGrant, stateInsideBotDir, writeTrustGrant } from '../lib/harness/trust-grant.ts'
-import { codexModels } from '../lib/harness/codex-models.ts'
-import { sdkAuthFileOf, sdkKeyConfigured } from '../lib/harness/sdk-auth.ts'
-import { claudeImports, HarnessError, modelInCmd, PICKS, pickedOf, preflight, readHarnessState, realPreflightDeps, realProbe, switchHarness, type PreflightDeps, type Picked, type HarnessChoice, type HarnessProbe } from './bot-harness.ts'
-import { RestartQueue, useSharedRestartQueue } from './restart-queue.ts'
-import { fleetRequestRoutes } from './fleet-routes.ts'
-import { staleBots } from './stale-bots.ts'
-import { botNow, type ReadyDeps } from './bot-ready.ts'
-import { botTrouble } from './bot-trouble.ts'
-import { AGENT_TUNING_KEYS, configSet, configUnset, isSecretKey, protectedWrite } from './bots.ts'
-import { maintainerWriteGate } from './maintainer-gate.ts'
-import { gapsForBotDir } from './idle-fit.ts'
-import { fitThreshold } from '../lib/bot/idle-fit.ts'
-import { BillingError, readBilling, setBilling, type BillingChange } from './bot-billing.ts'
-import { changeTelegramAccess, readTelegramState, setTelegramEnabled, useBuiltInTelegram, TelegramError, testTelegram } from './bot-telegram.ts'
-import type { FetchLike } from '../lib/channels/telegram-bot-api.ts'
-import { BuzzError, buzzStatus, retryRestart, setBuzz, type BuzzChange, type BuzzDeps } from '../lib/buzz/apply.ts'
+import { daemonServiceInstalled, installDaemonService, type DaemonInstallOpts } from '../service/app.ts'
+import { CONSENT, createBot, isNewAgentProgram, nameError, NewBotError, NOT_SIGNED_IN_YET, planBot, type NewBotDeps, type NewBotRequest } from '../new-agent/index.ts'
+import { ProviderSaveError, REPLIES, readProviderState, saveProvider, type ProviderChoice, claudeImports, HarnessError, modelInCmd, PICKS, pickedOf, preflight, readHarnessState, realPreflightDeps, realProbe, switchHarness, type PreflightDeps, type Picked, type HarnessChoice, type HarnessProbe, BillingError, readBilling, setBilling, type BillingChange, PermissionsError, readPermissionState, setPermissions } from '../agent-settings/index.ts'
+import { listModels, listProviderModels, MIN_CONTEXT } from '../ai-setup/index.ts'
+import type { AiSetup } from '../ai-setup/view.ts'
+import { fleetRequestRoutes } from '../agents/app.ts'
+import { BuzzError, buzzStatus, retryRestart, setBuzz, type BuzzChange, type BuzzDeps } from '../buzz/index.ts'
 import { assets } from '../lib/core/assets.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
-import { shortcutTarget } from './bot-shortcut.ts'
-import { skillsRoutes } from './skills-routes.ts'
+import { skillsRoutes } from '../skills/app.ts'
 import { sdkRoutes } from './sdk-routes.ts'
 import { machineChecks, machineOk, type MachineCheck, type MachineDeps } from './machine-check.ts'
-import { botFromPath, errorText, failed, hasFullAccess, homeOf, isOwnerSession, no, nostore, ownerSessionRefusal, requireFreshProof, requireFull, requireOwner, requireFullScope, requireOwnerSession, requirePower, type RouteCtx } from './route-kit.ts'
-import { PermissionsError, readPermissionState, setPermissions } from './bot-permissions.ts'
-import { permissionModeOf, turnsBypassOn } from '../lib/bot/permission-mode.ts'
-import { chosenBypass, decideDefault, PERMISSIONS_KEY } from '../lib/bot/permission-default.ts'
+import { botFromPath, errorText, failed, homeOf } from './route-kit.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
+import { type FetchLike } from '../telegram/index.ts'
+import { changeTelegramAccess, readTelegramState, setTelegramEnabled, TelegramError, testTelegram, useBuiltInTelegram } from '../telegram/app.ts'
 
 export interface BotAdminDeps {
   lifecycle?: Partial<LifecycleDeps> & { watchdogCommand?: string[] }
@@ -161,7 +136,7 @@ async function run(key: string, name: string, what: What, fn: () => Promise<obje
 /** What the Host's switch needs to make one now: started like any agent, as the command does. */
 function hostEnsureDeps(o: BotAdminOpts): Omit<EnsureDeps, 'seeyouraiHome'> {
   const life = { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession, currentSession: async () => null, ...o.deps?.lifecycle }
-  return { harnessDir: o.harnessDir, lifecycle: life, newBotDeps: { hasSession: o.hasSession }, bringUp: (n, service, x) => bringUp(n, service, life, x) }
+  return { harnessDir: o.harnessDir, lifecycle: life, newBotDeps: { hasSession: o.hasSession }, bringUp: agentControl(life).bringUp }
 }
 
 const jobState = (key: string) => {
@@ -257,7 +232,7 @@ const idleQueue = (o: BotAdminOpts): RestartQueue => useSharedRestartQueue(() =>
   },
   claudeCode: async bot => {
     const raw = (await declaredBot(homeOf(o), bot))?.raw
-    return raw ? harnessOf(raw).harness.kind === 'claude-code' : true
+    return raw ? harnessOf(raw).harness.drawsInputBox : true
   },
   // Asleep: its agent is stopped, so no question can be open on it and nothing is typed. Restarted as it always was.
   asleep: async bot => {
@@ -327,7 +302,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
       return failed(err)
     }
   }
-  // Interrupt: Esc in the agent's pane, only while it works on a turn (commands/interrupt.ts). The owner's signed-in session only.
+  // Interrupt: Esc in the agent's pane, only while it works on a turn (session/interrupt.ts). The owner's signed-in session only.
   if (/^\/api\/bot\/[^/]+\/interrupt$/.test(url.pathname)) {
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
     const name = botFromPath(url.pathname, 'interrupt')
@@ -347,7 +322,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
     }
   }
   // Type a slash command into a bot's REPL (Telegram reserves `/`). decideSend
-  // (lib/bot/send-command.ts) refuses unless the empty input box is on screen, since a
+  // (screen/send-command.ts) refuses unless the empty input box is on screen, since a
   // stray Enter would answer whatever question took its place. A mid-turn pane is only a timing problem:
   // the command is typed and runs as the next message (`queued: true`). A refusal
   // is a 409 with a reason the UI shows.
@@ -355,8 +330,8 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
     const name = botFromPath(url.pathname, 'send-command')
     if (!name) return Response.json({ error: 'invalid agent name' }, { status: 400 })
-    // It types into the bot's REPL, so it follows the device's Terminal switch (commands/terminal-access).
-    const allowed = await terminalPermission(req, ctx, authDir(homeOf(o)))
+    // It types into the bot's REPL, so it follows the device's Terminal switch (access/terminal-access).
+    const allowed = await accessAt(homeOf(o)).terminalPermission(req, ctx)
     if (!allowed.ok) return terminalRefusalResponse(allowed)
     // The Host takes nothing typed into its session from a person's device or another computer.
     const closed = maintainerWriteGate(homeOf(o), name, ctx)
@@ -371,7 +346,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
       }
       const running = await o.hasSession(name)
       const pane = running ? await capturePane(name, { escapes: true }) : null
-      const claudeCode = declared ? harnessOf(declared.raw).harness.kind === 'claude-code' : true
+      const claudeCode = declared ? harnessOf(declared.raw).harness.drawsInputBox : true
       const decision = decideSend({ raw: String(body.command ?? ''), pane, running, claudeCode })
       if (!decision.send) {
         // `error` duplicates `detail` because the client helper only reads `error`.
@@ -486,7 +461,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         }
         await configSet(botsDir, name, key, body?.value ?? '', byOwner)
         // The owner turned bypass on in the launch command: recorded as their choice, so the switch
-        // from the old default (lib/bot/permission-default.ts) leaves it.
+        // from the old default (agent-settings/permission-default.ts) leaves it.
         if (ownerBypass && key === 'BOT_CMD') await configSet(botsDir, name, PERMISSIONS_KEY, 'bypass', true)
         return Response.json({ ok: true, path: f, key }, nostore)
       } catch (err) {
@@ -539,7 +514,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       return 'job' in job ? { bot: name, state: 'none', detail: 'There is no such agent.', channels: [], ...job } : null
     }
     const elsewhere = managedElsewhere(bot)
-    const service = await botService(name, life)
+    const service = await agentControl(life).service(name)
     // Disabled: nothing starts it, so it is not "stopped, start it": its own state, with Enable to say.
     if (isDisabled(bot.raw)) {
       return {
@@ -582,7 +557,10 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       return Response.json({ ok: machineOk(checks), checks }, nostore)
     }
     if (newPath === 'new-bot/models') {
-      if (url.searchParams.get('harness') === 'codex') return Response.json({ choices: await codexModels.get(true) }, nostore)
+      // A program whose new agent is made with a model chosen in the form lists its own; else Ollama's.
+      const asked = aboutOf(url.searchParams.get('harness'))
+      const models = asked?.page.newAgent === 'with-model' ? harnessNamed(asked.kind).models : undefined
+      if (models) return Response.json({ choices: await models.list(models.fresh) }, nostore)
       const l = await listModels(DEFAULT_OLLAMA_URL)
       // Not `error`: the page's fetch takes that for a failed request.
       return Response.json(l.ok ? { models: l.models } : { models: [], reason: l.reason }, nostore)
@@ -598,7 +576,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       if (!body) return no('that is not a request for an agent', 400)
       if (newPath === 'new-bot/plan') return Response.json(await planBot(body, create), nostore)
       // Another tool, a provider other than Claude, or a folder or repo of its own is launch control: Full's.
-      if ((body.harness && body.harness !== 'claude-code') || body.provider !== 'claude' || body.dir || body.repo) {
+      if ((body.harness && kindUnlessDefault(body.harness)) || body.provider !== 'claude' || body.dir || body.repo) {
         const lowScope = requireFullScope(ctx)
         if (lowScope) return lowScope
       }
@@ -609,10 +587,10 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
         const made = await createBot(body, create)
         // Made, not up: whether it is up, only /state says.
         // Not signed in to Claude: made (and its service written), but not started.
-        const up = await bringUp(made.name, body.service, life, made.notSignedIn ? { notNow: NOT_SIGNED_IN_YET } : {})
+        const up = await agentControl(life).bringUp(made.name, body.service, made.notSignedIn ? { notNow: NOT_SIGNED_IN_YET } : {})
         // This computer's Host, once it has an agent (docs/HOST.md): in the background, never this request's failure.
         // Not under the test sandbox: a test's agent must not grow a second one behind its back (tests/maintainer.test.ts covers it).
-        if (process.env.SEEYOURAI_TEST_SANDBOX !== '1') void ensureMaintainer({ seeyouraiHome: o.seeyouraiHome, harnessDir: create.harnessDir, newBotDeps: { ready: create.ready, signedIn: create.signedIn, hasSession: create.hasSession, probe: create.probe }, bringUp: (n, service, x) => bringUp(n, service, life, x) })
+        if (process.env.SEEYOURAI_TEST_SANDBOX !== '1') void ensureMaintainer({ seeyouraiHome: o.seeyouraiHome, harnessDir: create.harnessDir, newBotDeps: { ready: create.ready, signedIn: create.signedIn, hasSession: create.hasSession, probe: create.probe }, bringUp: agentControl(life).bringUp })
           .catch(e => process.stderr.write(`maintainer: not made: ${errorText(e)}\n`))
         return { made, ...up }
       }, within)
@@ -631,7 +609,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     if (what === 'service') {
       const enabled = body?.enabled
       if (typeof enabled !== 'boolean') return no('send { enabled: true or false }', 400)
-      return await run(jobKey(name), name, 'service', () => setBotService(name, enabled, life), within)
+      return await run(jobKey(name), name, 'service', () => agentControl(life).setAtLogin(name, enabled), within)
     }
     if (what === 'rename-id') {
       // The username only: instant, nothing restarts. `dryRun` lists what changes, for the page's confirmation.
@@ -648,7 +626,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
       const denied = requireOwner(ctx)
       if (denied) return denied
       try {
-        return Response.json({ ok: true, did: await sleepBot(name, life) }, nostore)
+        return Response.json({ ok: true, did: await agentControl(life).sleep(name) }, nostore)
       } catch (e) {
         if (e instanceof SleepRefusedError) return no(e.message, 409, { reason: 'sleep-refused' })
         throw e
@@ -657,7 +635,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     if (what === 'disable' || what === 'enable') {
       // The same people as Stop and Start (full access, checked above): disabling is a stop that stays.
       try {
-        const did = (what === 'disable' ? await disableBot(name, life) : await enableBot(name, life, { start: body?.start === true })).did
+        const did = (what === 'disable' ? await agentControl(life).disable(name) : await agentControl(life).enable(name, { start: body?.start === true })).did
         return Response.json({ ok: true, did }, nostore)
       } catch (e) {
         return no(errorText(e), 409)
@@ -665,11 +643,11 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
     }
     if (what === 'wake') {
       // Asleep (idle-sleep.ts): its watchdog launches it within seconds. Awake: nothing to do.
-      return Response.json({ ok: true, did: await wakeBot(name, life) }, nostore)
+      return Response.json({ ok: true, did: await agentControl(life).wake(name) }, nostore)
     }
     if (what === 'remove' && body?.confirm !== name) return no(`type its name (${name}) to remove it`, 400)
     return await run(jobKey(name), name, what as What, () =>
-      what === 'start' ? startBot(name, life) : what === 'stop' ? stopBot(name, life) : stopAndRemove(name, { ...life, bindir: create.shortcut?.bindir ?? null }), within)
+      what === 'start' ? agentControl(life).start(name) : what === 'stop' ? agentControl(life).stop(name) : agentControl(life).remove(name, create.shortcut?.bindir ?? null), within)
   } catch (e) {
     if (e instanceof NewBotError) return no(e.message, e.status, e.field ? { field: e.field } : {})
     return no(errorText(e), 500)
@@ -716,7 +694,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
   }
   const harnessPath = /^\/api\/bot\/([A-Za-z0-9._-]+)\/harness$/.exec(url.pathname)
   if (harnessPath) {
-    // Which tool the bot runs on: the ones this computer has, and a switch (bot-harness.ts). Full access only.
+    // Which tool the bot runs on: the ones this computer has, and a switch (agent-settings/runs-on.ts). Full access only.
     if (!hasFullAccess(ctx.access)) return Response.json({ error: 'not allowed from this device' }, { status: 403 })
     const home = homeOf(o)
     const bot = harnessPath[1]!
@@ -731,7 +709,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       const lowScope = requireFullScope(ctx)
       if (lowScope) return lowScope
       // A signed-in session below Owner may not; no session at all (this computer itself) is as before.
-      if (ctx.via === 'session' && typeof body?.harness === 'string' && SKIP_APPROVALS_HARNESSES.has(body.harness)) {
+      if (ctx.via === 'session' && typeof body?.harness === 'string' && skipsApprovals(body.harness)) {
         const notOwner = requireOwnerSession(ctx)
         if (notOwner) return notOwner
       }
@@ -742,13 +720,13 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       }
       const want = body as (HarnessChoice & { trust?: unknown; restart?: unknown }) | null
       const stateDir = providerStateDir(home, bot)
-      let wantTrust: 'antigravity' | 'codex' | 'grok' | null = null
+      let wantTrust: Exclude<Picked, 'ollama'> | null = null
       // Trusting a folder is the owner's own hand: a signed-in Owner session, like a tool that skips approvals.
       if (want?.trust === true) {
         const notOwner = requireOwnerSession(ctx)
         if (notOwner) return notOwner
         const to = PICKS.find(id => id === want.harness)
-        if (to !== 'antigravity' && to !== 'codex' && to !== 'grok') return Response.json({ error: 'trust: only for Antigravity, Codex or Grok Build' }, { status: 400 })
+        if (!to || to === 'ollama' || !harnessNamed(to).folderTrust) return Response.json({ error: 'trust: only for Antigravity, Codex or Grok Build' }, { status: 400 })
         wantTrust = to
       }
       const before = await readFile(envPath, 'utf8')
@@ -763,9 +741,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       if (wantTrust && r.changed && wantTrust !== was) {
         const dir = declaredBotDir(home, bot, raw)
         try {
-          if (wantTrust === 'antigravity') await trustAgyWorkspace(o.deps?.userHome ?? homedir(), dir)
-          else if (wantTrust === 'codex') await trustCodexWorkspace(o.deps?.userHome ?? homedir(), dir)
-          else writeTrustGrant(stateDir, dir, 'grok', (o.clock ?? Date.now)())
+          await harnessNamed(wantTrust).folderTrust!.grant({ userHome: o.deps?.userHome ?? homedir(), dir, stateDir, now: (o.clock ?? Date.now)() })
         } catch (e) {
           await writeFileAtomic(await realpath(envPath), before, { mode: 0o600 }).catch(() => {})
           throw e
@@ -776,7 +752,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
       let restartError: string | undefined
       if (want?.restart === true && r.changed) {
         // Kept so a tick can check the agent came up and switch it back if not (harness-switch-watch.ts).
-        const fromModel = was === 'ollama' ? raw.BOT_PROVIDER_MODEL ?? null : was === 'claude-agent-sdk' ? null : modelInCmd(was, raw.BOT_CMD)
+        const fromModel = was === 'ollama' ? raw.BOT_PROVIDER_MODEL ?? null : harnessNamed(was).model.setting ? null : modelInCmd(was, raw.BOT_CMD)
         writeSwitchRecord(stateDir, newSwitchRecord({ from: pending?.from ?? was, fromModel: pending ? pending.fromModel : fromModel, to: r.current, model: r.model }, (o.clock ?? Date.now)()))
         const did = await (o.deps?.restartAgent ?? restartAgentDefault(o, home))(bot).catch(e => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
         restarted = did.ok
@@ -820,7 +796,7 @@ async function providerRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
   return null
 }
 
-// Bill to (bot-billing.ts): GET what it shows, POST one change, a signed-in owner session's alone (requireOwnerSession,
+// Bill to (agent-settings/billing-change.ts): GET what it shows, POST one change, a signed-in owner session's alone (requireOwnerSession,
 // as the bypass switch: loopback is any local program, an agent included). The key goes in and never comes back: the state says only whether one is saved.
 const BILLING_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/billing$/
 async function billingRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
@@ -858,13 +834,13 @@ async function billingRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
   }
 }
 
-// The Telegram section (bot-telegram.ts): GET what it shows, POST one change. Full access only,
+// The Telegram section (telegram/settings.ts): GET what it shows, POST one change. Full access only,
 // as the provider routes. The token goes out of this machine only to Telegram's getMe, and
 // never back to the page.
-/** The keys a session below Full may write (bots.ts). */
+/** The keys a session below Full may write (agents/declaration.ts). */
 const SAFE_CONFIG_KEYS = AGENT_TUNING_KEYS
-/** Tools whose stock launch command skips approvals: switching to one turns bypass on, so it is the Owner's. */
-const SKIP_APPROVALS_HARNESSES = new Set(['antigravity', 'grok', 'codex'])
+/** A program whose stock launch command skips approvals: switching to one turns bypass on, so it is the Owner's. */
+const skipsApprovals = (kind: string): boolean => !!kind && aboutOf(kind)?.stockSkipsApprovals === true
 
 const TELEGRAM_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/telegram$/
 async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
@@ -912,7 +888,7 @@ async function telegramRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmin
 // {mode:'pick', agents?} or {agent, on}, or {retry: agent} to restart one again. It writes agents'
 // launch commands and the `buzz` app token's agent list, so reading is full access and changing
 // is the owner's. A running agent it changes is restarted in the background, once it is between
-// turns (lib/buzz/restart.ts); the answer lists them and GET says where each stands.
+// turns (buzz/restart.ts); the answer lists them and GET says where each stands.
 async function buzzRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts): Promise<Response | null> {
   if (url.pathname !== '/api/buzz') return null
   const refused = requireFull(ctx.access) ?? (req.method === 'POST' ? requireOwner(ctx) : null)
@@ -953,7 +929,7 @@ async function buzzRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts
 /** Would setting `key` to `value` turn permission checks off for this bot? */
 function bypassKey(key: string, value: string, before: Record<string, string>): boolean {
   if (key === 'BOT_CMD') return turnsBypassOn(before.BOT_CMD || 'claude', value) || escapesDefaultSwitch(before, value)
-  if (key === 'BOT_HARNESS') return SKIP_APPROVALS_HARNESSES.has(value.trim()) && !SKIP_APPROVALS_HARNESSES.has((before.BOT_HARNESS ?? '').trim())
+  if (key === 'BOT_HARNESS') return skipsApprovals(value.trim()) && !skipsApprovals((before.BOT_HARNESS ?? '').trim())
   if (key === 'BOT_PROVIDER_ALLOW_BYPASS') return value.trim() === '1' && before.BOT_PROVIDER_ALLOW_BYPASS !== '1'
   // The record that keeps bypass (PERMISSIONS=bypass): written only by the owner.
   if (key === PERMISSIONS_KEY) return value.trim().toLowerCase() === 'bypass' && !chosenBypass(before)
@@ -971,7 +947,7 @@ function escapesDefaultSwitch(before: Record<string, string>, botCmd: string): b
   return permissionModeOf(botCmd).mode === 'bypass' && decideDefault({ ...before, BOT_CMD: botCmd }).action === 'keep'
 }
 
-// How the bot answers permission prompts (bot-permissions.ts). GET: full access. POST auto: full
+// How the bot answers permission prompts (agent-settings/permissions.ts). GET: full access. POST auto: full
 // access (it only turns checks back on). POST bypass: the owner's own signed-in session only, as
 // answering a permission prompt is: never this machine's other processes (a bot included), the
 // network alone, or another computer.
@@ -1019,7 +995,7 @@ function request(v: unknown, fallback: { service: boolean }): NewBotRequest | nu
     ...(str('id') !== undefined ? { id: str('id') } : {}),
     purpose: str('purpose'), dir: str('dir'), repo: str('repo'),
     provider: provider === 'ollama' ? 'ollama' : 'claude',
-    ...(harness === 'antigravity' || harness === 'grok' || harness === 'codex' || harness === 'claude-code' ? { harness } : {}),
+    ...(isNewAgentProgram(harness) ? { harness } : {}),
     model: str('model'), effort: str('effort'), context: str('context'), replies: str('replies'),
     noThinking: b.noThinking === true,
     // Not said: follows the computer's setting (Computers → Defaults for every agent); only a choice made here is the agent's own.

@@ -4,18 +4,17 @@
 // nothing about the setup itself is stored. docs/SECURITY.md has what this allows.
 
 import { hostname } from 'node:os'
-import { declaredBots } from '../lib/bot/bot-roster.ts'
-import { describeBrainFolder } from '../lib/core/brain-folder.ts'
-import { providerStateDir } from '../lib/bot/provider.ts'
-import { botBusy } from '../lib/bot/bot-lock.ts'
+import { declaredBots, botBusy, declaredBot } from '../agents/index.ts'
+import { describeBrainFolder } from '../brain-care/app.ts'
+import { providerStateDir } from '../screen/session-notes.ts'
 import { assertSessionOurs, type OurHome } from '../lib/system/session-owner.ts'
-import { declaredBot } from './bot-lifecycle.ts'
-import { answerScreen, botScreen, ScreenError, type ScreenDeps } from './bot-screen.ts'
-import { ClaudeLogin, type AuthStatus } from './claude-login.ts'
-import { withInputLock } from './inject.ts'
+import { answerScreen, botScreen, type ScreenDeps, ScreenError } from '../session/control.ts'
+import { type AuthStatus, ClaudeLogin, DEFAULT_MODEL, memoryNotes, OLLAMA_DOWNLOAD, type OllamaDeps, ollamaNow, OllamaPull, prepareModel } from '../ai-setup/app.ts'
+import { holdInput } from '../screen/index.ts'
 import { blocking, machineChecks, noOllama, type MachineCheck, type MachineDeps } from './machine-check.ts'
-import { DEFAULT_MODEL, memoryNotes, OLLAMA_DOWNLOAD, ollamaNow, OllamaPull, prepareModel, type OllamaDeps } from './ollama-setup.ts'
-import { errorText, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { errorText } from './route-kit.ts'
+import { requireFull, type RouteCtx } from '../access/index.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
 
 export interface SetupDeps {
   login?: ClaudeLogin
@@ -129,7 +128,7 @@ export async function setupRoutes(req: Request, url: URL, ctx: RouteCtx, o: Setu
           const others = await assertSessionOurs(bot.session, bot.name, { seeyouraiHome: o.seeyouraiHome, ...d.owner }).then(() => null, e => errorText(e))
           if (others) return no(others, 409)
           // The lock everything that types into a bot takes, its watchdog's answers included.
-          await answerScreen(bot, body.id, body.choice, { ...deps, hold: fn => withInputLock(providerStateDir(o.seeyouraiHome, bot.name), fn, 2000) })
+          await answerScreen(bot, body.id, body.choice, { ...deps, hold: fn => holdInput(o.seeyouraiHome, bot.name, fn, 2000) })
           return ok({ ok: true })
         }
         return ok({ screen: await botScreen(bot, deps) })

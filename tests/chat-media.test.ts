@@ -1,7 +1,7 @@
 // What the viewer pages through, and how an album is laid out: the rules, with no browser.
 
 import { describe, expect, test } from 'bun:test'
-import { splitMarkers } from '../src/lib/channels/chat-markers.ts'
+import { splitMarkers } from '../src/chat/markers.ts'
 import { albumLayout, groupParts, mediaSequence, moveIndex } from '../src/ui/chat-media.ts'
 
 const DIR = '/h/channels/helperbot/web/attachments'

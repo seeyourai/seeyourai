@@ -6,14 +6,14 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp } from './tmp'
-import { deviceRoutes } from '../src/commands/device-routes.ts'
-import { isFullSession, isOwnerSession, type RouteCtx } from '../src/commands/route-kit.ts'
-import { authDir, loadAuth, saveAuth, sessionRecord, updateAuth } from '../src/lib/access/auth-store.ts'
-import { createDeviceRequestStore, grantOwnerByHandle, listSessions, mintPersonSession, personDeviceOfHandle, setScopeByHandle, type PublicDeviceRequest } from '../src/lib/access/device-requests.ts'
-import { createGate, type Admitted } from '../src/lib/access/gate.ts'
-import { addPerson, removePerson, updatePerson } from '../src/lib/access/people.ts'
-import { createThrottle } from '../src/lib/access/throttle.ts'
-import type { BotNames } from '../src/lib/bot/bot-resolve.ts'
+import { deviceRoutes } from '../src/access/device-routes.ts'
+import { isFullSession, isOwnerSession, type RouteCtx } from '../src/access/require.ts'
+import { authDir, loadAuth, saveAuth, sessionRecord, updateAuth } from '../src/access/auth-store.ts'
+import { createDeviceRequestStore, grantOwnerByHandle, listSessions, mintPersonSession, personDeviceOfHandle, setScopeByHandle, type PublicDeviceRequest } from '../src/access/device-requests.ts'
+import { createGate, type Admitted } from '../src/access/gate.ts'
+import { addPerson, removePerson, updatePerson } from '../src/access/people.ts'
+import { createThrottle } from '../src/access/throttle.ts'
+import type { BotNames } from '../src/agents/resolve.ts'
 
 const homes: string[] = []
 afterEach(async () => { for (const h of homes.splice(0)) await import('node:fs/promises').then(f => f.rm(h, { recursive: true, force: true })) })
@@ -186,7 +186,7 @@ describe('a person\'s device never changes level in place', () => {
   })
 })
 
-// A copy of what an older daemon accepts as a request status (lib/access/device-requests sanitizeFile, before people).
+// A copy of what an older daemon accepts as a request status (access/device-requests sanitizeFile, before people).
 describe('rollback: an older daemon reads the request file', () => {
   test("a request in 'approved-member' is dropped by the older parser, so the device asks again and never collects a default session", async () => {
     const { dir, alex } = await rig()

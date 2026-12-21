@@ -2,8 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { exhaustedPlanReset, normalizeUsage, formatPlanLimits, planFromProfile, planLabel, planLimits, readCredentials, type PlanLimits } from '../src/lib/claude/plan-limits.ts'
-import { SIGN_IN_COMMAND, SIGN_IN_LINE } from '../src/lib/claude/sign-in.ts'
+import { exhaustedPlanReset, normalizeUsage, formatPlanLimits, planFromProfile, planLabel, planLimits, readCredentials, type PlanLimits } from '../src/plan/limits.ts'
+import { SIGN_IN_COMMAND, SIGN_IN_LINE } from '../src/ai-setup/sign-in.ts'
 import { mkdtempSync } from './tmp'
 
 // A made-up payload in the shape `GET /api/oauth/usage` returns. The interesting

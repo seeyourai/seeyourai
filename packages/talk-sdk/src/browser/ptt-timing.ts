@@ -7,7 +7,7 @@ export const TAIL_MS = 350
 
 /**
  * A press shorter than this is an accidental tap, judged by how long the button was DOWN: the
- * tail makes every clip longer than the host's own floor (MIN_SPEECH_MS in lib/voice/voice.ts).
+ * tail makes every clip longer than the host's own floor (MIN_SPEECH_MS in voice/voice.ts).
  * Short, because a quick "no" is a real answer.
  */
 export const MIN_HOLD_MS = 300

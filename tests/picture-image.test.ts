@@ -1,4 +1,4 @@
-// An uploaded still as an agent's picture (lib/bot/picture-image.ts, POST /api/bot/<bot>/picture-image,
+// An uploaded still as an agent's picture (pictures/image.ts, POST /api/bot/<bot>/picture-image,
 // and GET /api/bot/<bot>/avatar-still when BOT_PICTURE is image). The type is the bytes. Example
 // bots in a throwaway home.
 
@@ -6,13 +6,14 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { avatarRoutes } from '../src/commands/avatar-routes.ts'
-import { gatherBriefs } from '../src/commands/fleet.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { scopeAllows } from '../src/lib/access/scope-policy.ts'
-import { AVATAR_ASIDE, AVATAR_FILE, STILL_FILES } from '../src/lib/bot/avatar.ts'
-import { MAX_PICTURE_IMAGE_BYTES } from '../src/lib/bot/picture.ts'
-import { imageProblem, imageType, PICTURE_IMAGE_FILES, pictureImage, savePictureImage } from '../src/lib/bot/picture-image.ts'
+import { avatarRoutes } from '../src/pictures/routes.ts'
+import { gatherBriefs } from '../src/agents/fleet.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { scopeAllows } from '../src/access/scope-policy.ts'
+import { AVATAR_ASIDE, STILL_FILES } from '../src/pictures/avatar.ts'
+import { AVATAR_FILE } from '../src/lib/core/agent-files.ts'
+import { MAX_PICTURE_IMAGE_BYTES } from '../src/pictures/view.ts'
+import { imageProblem, imageType, PICTURE_IMAGE_FILES, pictureImage, savePictureImage } from '../src/pictures/image.ts'
 import { mkdtempSync } from './tmp'
 
 function webp(size = 200, flags?: number): Uint8Array {

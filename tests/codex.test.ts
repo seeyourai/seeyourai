@@ -1,33 +1,32 @@
 // A bot on OpenAI Codex CLI (BOT_HARNESS=codex): install detection, launch command,
 // hooks & notify idle signal, message delivery, folder provisioning, and fake-codex execution.
 // Uses injected clocks and a fake `codex` binary in a temp dir; never sleeps or calls a model.
+import { AGENT_INBOX, readPending } from '../src/harness/shared/agent-inbox.ts'
+import { BUSY_BELIEVED_MS, parseTurnState } from '../src/harness/shared/turn-state.ts'
+import { START_LINE, WAKE_LINE } from '../src/harness/shared/wake.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { harnessOf } from '../src/lib/harness/harness.ts'
-import {
-  applyCodexEnv, CODEX_CONFIG_FILE, CODEX_HOOKS_FILE, CODEX_SCREEN_SAYS, CODEX_SKILLS_DIR, CODEX_STATE,
-  codexInputBox, codexModelOf, codexScreenOf, decideCodexHook, decideCodexNotify, renderCodexConfig, renderCodexFiles,
-} from '../src/lib/harness/codex.ts'
-import { readPending } from '../src/commands/agy-hook.ts'
-import { runCodexHook, runCodexNotify } from '../src/commands/codex-hook.ts'
-import { provisionCodexFolder, runCodexOnce } from '../src/commands/codex-watchdog.ts'
+import { harnessOf } from '../src/harness/which.ts'
+import { applyCodexEnv, CODEX_CONFIG_FILE, CODEX_HOOKS_FILE, CODEX_SCREEN_SAYS, CODEX_SKILLS_DIR, CODEX_STATE, codexInputBox, codexScreenOf, decideCodexHook, decideCodexNotify, renderCodexConfig, renderCodexFiles } from '../src/harness/codex/program.ts'
+import { runCodexHook, runCodexNotify } from '../src/harness/codex/hook.ts'
+import { provisionCodexFolder, runCodexOnce } from '../src/harness/codex/run.ts'
 import { dropForAgent } from '../channels/agent-inbox.ts'
-import { AGENT_INBOX, BUSY_BELIEVED_MS, parseAgyState, START_LINE, WAKE_LINE } from '../src/lib/harness/antigravity.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
 import { runParts } from '../src/ui/run-label.ts'
-import { OTHER_TOOL_CODEX, readPermissionState } from '../src/commands/bot-permissions.ts'
+import { OTHER_TOOL_CODEX, readPermissionState } from '../src/agent-settings/permissions.ts'
 import { insightRoutes } from '../src/commands/insight-routes.ts'
-import { codexLimits, parseCodexLimits } from '../src/lib/harness/codex-limits.ts'
-import { codexEffortOf, createCodexModelCache, withCodexEffort } from '../src/lib/harness/codex-models.ts'
+import { codexLimits, parseCodexLimits } from '../src/plan/codex-limits.ts'
+import { codexEffortOf, createCodexModelCache, withCodexEffort } from '../src/harness/codex/models.ts'
 import { CODEX_CATALOG, CODEX_STARTUP_SCREENS, CODEX_USAGE, writeFakeCodex } from './fake-codex.ts'
 import { shellQuote } from '../src/lib/system/tmux-attach.ts'
-import { readHarnessState } from '../src/commands/bot-harness.ts'
+import { readHarnessState } from '../src/agent-settings/runs-on.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
 import { startChannelServer } from './channel-server.ts'
-import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
+import { tryMachineLock } from '../src/lib/core/machine-lock.ts'
+import { shortModelOf } from '../src/harness/shared/model-choices.ts'
 
 let dir: string
 beforeEach(() => {
@@ -114,7 +113,7 @@ describe('runCodexHook & runCodexNotify', () => {
     expect(readPending(inbox)).toEqual([])
 
     expect(runCodexNotify(dir, JSON.stringify({ type: 'agent-turn-complete', 'thread-id': 'th-9' }), 200)).toBe(true)
-    expect(parseAgyState(readFileSync(join(dir, '.watchdog', CODEX_STATE), 'utf8'))).toEqual({
+    expect(parseTurnState(readFileSync(join(dir, '.watchdog', CODEX_STATE), 'utf8'))).toEqual({
       state: 'idle',
       at: 200,
       conversationId: 'th-9',
@@ -482,7 +481,7 @@ describe('launch, delivery, and idle signal with fake codex', () => {
     expect(JSON.parse(retried).reason).toContain('<channel source="mail" conversation_id="garden-thread">')
     expect(confirmed).toBe('{}')
     expect(readPending(inbox)).toHaveLength(0)
-    expect(codexModelOf(ctx.botCmd)).toBe('gpt-5.4')
+    expect(shortModelOf(ctx.botCmd)).toBe('gpt-5.4')
     expect(logs.some(l => l.includes('launching (Codex, experimental)'))).toBe(true)
   })
 

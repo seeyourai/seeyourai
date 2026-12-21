@@ -3,7 +3,7 @@ import { mkdtempSync } from './tmp.ts'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runBrowserCli } from '../src/commands/browser-cli.ts'
+import { runBrowserCli } from '../src/browser/cli.ts'
 
 const temps: string[] = []
 const makeTemp = () => {

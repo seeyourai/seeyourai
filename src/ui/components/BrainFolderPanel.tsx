@@ -1,6 +1,6 @@
 // "Brain folder" on the Computers page: where this computer's brain lives (new bots, boards and skills go
 // in it), how that was decided, whether it is there and backed up, and what is in it. Under that, where
-// agents already live. A full-access device can change it; that moves nothing (commands/brain-folder-routes.ts).
+// agents already live. A full-access device can change it; that moves nothing (brain-care/folder-routes.ts).
 // "Use … for new agents" is the same save as Change, with the same access rules.
 
 import { useCallback, useEffect, useState } from 'react'

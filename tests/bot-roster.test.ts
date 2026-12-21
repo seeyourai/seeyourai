@@ -1,4 +1,4 @@
-// The roster (src/lib/bot/bot-roster.ts): which files are declarations, in which order,
+// The roster (src/agents/roster.ts): which files are declarations, in which order,
 // what an unreadable folder or file becomes, and how declared bots and a folder of
 // brains make one list.
 
@@ -7,17 +7,12 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  botEnvPath,
   botRefs,
   botRoster,
-  botsDirOf,
-  declaredFiles,
-  declaredFilesIn,
-  readDeclared,
   resolveBotRef,
   sessionOf,
-  type RosterFs,
-} from '../src/lib/bot/bot-roster.ts'
+} from '../src/agents/roster.ts'
+import { botEnvPath, botsDirOf, declaredFiles, declaredFilesIn, readDeclared, type RosterFs } from '../src/lib/core/declared.ts'
 import { mkdtempSync } from './tmp'
 
 describe('one declaration', () => {

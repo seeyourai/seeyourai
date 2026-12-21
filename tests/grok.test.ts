@@ -2,25 +2,24 @@
 // what each launch is given (and kept from), the check before a launch, and, where a grok binary
 // is installed, `grok inspect --json` in a temporary home to prove the Claude Code setup is not
 // followed in. No model is called and no real home is read.
+import { AGENT_INBOX, readPending } from '../src/harness/shared/agent-inbox.ts'
+import { runHook } from '../src/harness/shared/hook.ts'
+import { parseTurnState } from '../src/harness/shared/turn-state.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { harnessOf } from '../src/lib/harness/harness.ts'
-import {
-  applyGrokEnv, COMPAT_ENV, decideGrokHook, GROK_HOOKS_FILE, GROK_CONFIG_FILE, grokLaunchCmd, grokModelOf, grokScreenOf, pluginsToDisable,
-  mcpJsonToBlock, renderGrokConfig, renderGrokFiles, renderGrokHooks, unexpectedExtensions,
-} from '../src/lib/harness/grok.ts'
-import { readPending, runHook } from '../src/commands/agy-hook.ts'
-import { runGrokHook } from '../src/commands/grok-hook.ts'
-import { inspectGrok, provisionGrokFolder, runGrokOnce } from '../src/commands/grok-watchdog.ts'
+import { harnessOf } from '../src/harness/which.ts'
+import { applyGrokEnv, COMPAT_ENV, decideGrokHook, GROK_HOOKS_FILE, GROK_CONFIG_FILE, grokLaunchCmd, grokScreenOf, pluginsToDisable, mcpJsonToBlock, renderGrokConfig, renderGrokFiles, renderGrokHooks, unexpectedExtensions } from '../src/harness/grok/program.ts'
+import { runGrokHook } from '../src/harness/grok/hook.ts'
+import { inspectGrok, provisionGrokFolder, runGrokOnce } from '../src/harness/grok/run.ts'
 import { dropForAgent } from '../channels/agent-inbox.ts'
-import { AGENT_INBOX, parseAgyState } from '../src/lib/harness/antigravity.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
 import { runLabel, runParts } from '../src/ui/run-label.ts'
-import { OTHER_TOOL_GROK, readPermissionState } from '../src/commands/bot-permissions.ts'
+import { OTHER_TOOL_GROK, readPermissionState } from '../src/agent-settings/permissions.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
+import { shortModelOf } from '../src/harness/shared/model-choices.ts'
 
 let dir: string
 beforeEach(() => {
@@ -64,7 +63,7 @@ describe('runGrokHook', () => {
     expect(out.reason).toContain('ping')
     expect(readPending(inbox)).toEqual([])
     expect(JSON.parse(runGrokHook('Stop', dir, 'not json'))).toEqual({})
-    expect(parseAgyState(readFileSync(join(dir, '.watchdog', 'grok-state.json'), 'utf8'))?.state).toBe('idle')
+    expect(parseTurnState(readFileSync(join(dir, '.watchdog', 'grok-state.json'), 'utf8'))?.state).toBe('idle')
     expect(runGrokHook('Mystery', dir, '')).toBe('{}')
   })
   test('the Antigravity hook is unchanged by the shared runner', () => {
@@ -114,9 +113,9 @@ describe('isolation: what each launch is given', () => {
   test('the launch gets its own leader socket unless one is named; a model is read from -m or --model', () => {
     expect(grokLaunchCmd('grok -m x', '/s')).toBe("grok -m x --leader-socket '/s/grok-leader.sock'")
     expect(grokLaunchCmd('grok --leader-socket /mine', '/s')).toBe('grok --leader-socket /mine')
-    expect(grokModelOf('grok -m grok-4 --no-alt-screen')).toBe('grok-4')
-    expect(grokModelOf('grok --model=grok-5')).toBe('grok-5')
-    expect(grokModelOf('grok --always-approve')).toBeNull()
+    expect(shortModelOf('grok -m grok-4 --no-alt-screen')).toBe('grok-4')
+    expect(shortModelOf('grok --model=grok-5')).toBe('grok-5')
+    expect(shortModelOf('grok --always-approve')).toBeNull()
   })
   test('unexpectedExtensions: ours pass; any other MCP server, a telegram one anywhere, or a plugin with servers or hooks does not', () => {
     const ours = (name: string) => ({ name, source: { type: 'configToml', path: `${dir}/.grok/config.toml` } })

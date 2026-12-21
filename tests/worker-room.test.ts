@@ -1,8 +1,10 @@
 // The worker's room check: may it ask the primary for another job now? Pure, with injected disk, machine and clock.
+import type { JobLink } from '../src/workers/worker-types.ts'
+import { trackAsking } from '../src/workers/worker-run-job.ts'
 import { describe, expect, test } from 'bun:test'
-import { roomForAnotherJob, trackAsking, type JobLink } from '../src/commands/worker-agent.ts'
-import type { ToolResult } from '../src/lib/jobs/job-tools.ts'
-import type { WorkerCapacity } from '../src/lib/jobs/worker-tokens.ts'
+import { roomForAnotherJob } from '../src/workers/worker-agent.ts'
+import type { ToolResult } from '../src/workers/job-tools.ts'
+import type { WorkerCapacity } from '../src/workers/worker-tokens.ts'
 
 const GB = 1024 ** 3
 const auto: WorkerCapacity = { auto: true, cap: 10, memoryPct: 70, cpuPct: 80, minFreeDiskGb: 10 }

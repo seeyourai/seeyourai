@@ -6,8 +6,8 @@
 // The agent's digest is untrusted text too: only its **bold** pairs become <strong>, nothing else is markup.
 
 import { Fragment, useState } from 'react'
-import { showHidden } from '../../lib/jobs/held-text.ts'
-import type { LearnedRow, LearningDigest, OwnEditRow, ReviewRow } from '../../lib/jobs/learning-review-types.ts'
+import { showHidden } from '../../brain/held-text.ts'
+import type { LearnedRow, LearningDigest, OwnEditRow, ReviewRow } from '../../brain/learning-review-types.ts'
 import { api } from '../api.ts'
 import { fromLabel, learnedFrom, sourceWords } from '../learning-words.ts'
 export { fromLabel, sourceWords }
@@ -20,7 +20,7 @@ import { Avatar, AvatarFallback } from './ui/avatar.tsx'
 import { Button } from './ui/button.tsx'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/collapsible.tsx'
 
-/** The trigger on a skill the nightly dream proposed from the agent's notes (commands/dream-skills.ts). */
+/** The trigger on a skill the nightly dream proposed from the agent's notes (brain-care/dream-skills.ts). */
 const DREAM_SKILL = 'dream-skill'
 
 export const kindLabel = (r: Pick<ReviewRow, 'kind' | 'state'> & { trigger?: string }): string =>

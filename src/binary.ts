@@ -6,7 +6,7 @@
 import { useEmbeddedAssets, type EmbeddedAssets } from './lib/core/assets.ts'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { botPath } from './lib/bot/config.ts'
+import { botPath } from './agents/index.ts'
 import { selfBinDirs } from './lib/system/tool-dirs.ts'
 
 export async function startBinary(embedded: EmbeddedAssets): Promise<void> {

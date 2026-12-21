@@ -17,8 +17,8 @@ import {
   verifyChannelsAfterLaunch,
   deafLaunchProblem,
   alertDeafLaunchOnce,
-} from '../src/lib/channels/channel-health.ts'
-import { descendantPids, type ProcRow } from '../src/lib/system/proc.ts'
+} from '../src/channels/health.ts'
+import { descendantPids, type ProcRow } from '../src/lib/core/proc.ts'
 import { claudeCacheRoot, cwdSlugs } from '../src/lib/claude/mcp-logs.ts'
 
 /** The columns these checks read. */

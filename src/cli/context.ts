@@ -1,77 +1,19 @@
 // What every CLI command shares: where this harness and its home are, how it runs itself,
 // and the few helpers that turn a bot name into a bot (or stop with a message).
 
-import { bunSafeFlags } from '../lib/core/dev-run.ts'
 import { basename, dirname, join } from 'node:path'
-import { existsSync } from 'node:fs'
-import { mkdir, stat } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
-import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import { mkdir } from 'node:fs/promises'
 import { expandTilde } from '../lib/core/paths.ts'
-import { isCompiledPath, resolveHarnessRoot } from '../lib/core/harness-root.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { botsDirOf } from '../lib/bot/bot-roster.ts'
-import { hideCredentials } from '../lib/access/hide-credentials.ts'
-import { setServerPrefixProvider } from '../lib/system/tmux.ts'
-import { readOwnResponsibility, serverStartPrefix } from '../lib/bot/own-responsibility.ts'
-import { checkoutQuiet, fetchTags } from '../lib/system/git.ts'
-import { repoVersion } from '../lib/core/release-version.ts'
-import { assets } from '../lib/core/assets.ts'
-import { declaredBotDir, resolveBotContext, strayBotFiles, type BotContext } from '../lib/bot/config.ts'
-import { daemonRunning, type EnsureDaemonOutcome } from '../commands/daemon-service.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { hideCredentials } from '../lib/core/hide-credentials.ts'
+import { checkoutQuiet, fetchTags } from '../lib/core/git.ts'
+import { resolveBotContext, strayBotFiles, type BotContext, shortcutTarget, declaredBot, managedElsewhere, type DeclaredBot } from '../agents/index.ts'
+import { declaredBotDir } from '../lib/core/declared.ts'
+import { daemonRunning } from '../service/index.ts'
 import { daemonStart } from '../commands/ask-daemon.ts'
-import { shortcutTarget } from '../commands/bot-shortcut.ts'
-import { declaredBot, managedElsewhere, type DeclaredBot } from '../commands/bot-lifecycle.ts'
-import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
+import { BOTS_DIR, DAEMON_PORT, die, pathIsDir, SEEYOURAI_HOME, SELF_HARNESS, WATCHDOG_COMMAND, type DaemonStart } from './home.ts'
 
-// src/cli.ts, the entry point. A compiled binary bundles every module into one virtual path.
-const HERE = fileURLToPath(import.meta.url)
-export const SELF_SCRIPT = isCompiledPath(HERE) ? HERE : fileURLToPath(new URL('../cli.ts', import.meta.url))
-/** argv prefix that re-invokes this CLI (a compiled binary is the CLI; under bun it is [bun, cli.ts]). */
-export const SELF_RUN = isCompiledPath(SELF_SCRIPT) ? [process.execPath] : [process.execPath, ...bunSafeFlags(dirname(dirname(SELF_SCRIPT))), SELF_SCRIPT]
-/** What a `<bot>` shortcut calls: the launcher, since bun's own path can name a version an upgrade deletes. */
-const LAUNCHER = join(dirname(SELF_SCRIPT), '..', 'bin', 'seeyourai')
-export const ALIAS_RUN = !isCompiledPath(SELF_SCRIPT) && existsSync(LAUNCHER) ? [LAUNCHER] : SELF_RUN
-/** single shell command that runs this CLI (for the crontab line). */
-export const SELF_SHELL = SELF_RUN.join(' ')
-
-export const SEEYOURAI_HOME = expandTilde(process.env.SEEYOURAI_HOME || defaultHarnessHome())
-// A tmux server started by seeyourai answers for itself in macOS warnings (own-responsibility.ts); read at each start.
-setServerPrefixProvider(() => process.env.SEEYOURAI_TEST_SANDBOX === '1' ? [] : serverStartPrefix({ computerOn: readOwnResponsibility(SEEYOURAI_HOME), selfRun: SELF_RUN }))
-export const BOTS_DIR = botsDirOf(SEEYOURAI_HOME)
-
-export const SELF_HARNESS = await resolveHarnessRoot({
-  scriptPath: SELF_SCRIPT, execPath: process.execPath, runtime: assets().build() ? () => assets().root() : undefined,
-})
-
-// Default daemon port; not 8787 (commonly taken). Override with --port or SEEYOURAI_PORT.
-export const DAEMON_PORT = Number(process.env.SEEYOURAI_PORT) || DEFAULT_PORT
-
-export const WATCHDOG_COMMAND = [...SELF_RUN, 'internal', 'watchdog']
-
-/** The thread Talk shows. */
-export const SAY_IN = 'voice'
-
-/** What starting the dashboard service did before the command ran; undefined = it was not tried. */
-export type DaemonStart = EnsureDaemonOutcome | undefined
-
-export function die(msg: string): never {
-  process.stderr.write(`seeyourai: ${msg}\n`)
-  process.exit(1)
-}
-
-export const say = (lines: string[]) => { for (const l of lines) process.stdout.write(l + '\n') }
-
-/** The release tag this checkout is on, or `<last tag>-dev+<sha>` (release-version.ts); a binary's, from when it was built. */
-export const harnessVersion = (): string => assets().build()?.version ?? repoVersion(SELF_HARNESS).version
-
-export async function pathIsDir(p: string): Promise<boolean> {
-  try {
-    return (await stat(p)).isDirectory()
-  } catch {
-    return false
-  }
-}
+export { ALIAS_RUN, BOTS_DIR, DAEMON_PORT, die, harnessVersion, pathIsDir, SAY_IN, say, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN, SELF_SCRIPT, SELF_SHELL, WATCHDOG_COMMAND, type DaemonStart } from './home.ts'
 
 // Declared SEEYOURAI_DIR wins; pinned to SEEYOURAI_VERSION when both are set.
 async function selectHarness(declared: Record<string, string>): Promise<string> {

@@ -1,7 +1,7 @@
 // The install pointer: one small JSON file per user, in a fixed place that does not depend on any
 // install's home folder, saying where each install of this program on the computer is. The Buzz
 // plugin (added from a git source, so it cannot carry a local path) reads it to find the command to
-// run (lib/buzz/plugin-manifest.ts).
+// run (buzz/plugin-manifest.ts).
 //
 //   macOS   ~/Library/Application Support/<pointerDir>/installs.json
 //   Linux   $XDG_CONFIG_HOME/<pointerDir>/installs.json (else ~/.config/...)

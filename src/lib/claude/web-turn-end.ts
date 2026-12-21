@@ -1,10 +1,10 @@
 // How did the turn that took up a web message end? Read from the bot's Claude Code transcript, by the
 // web channel server (channels/web/server.ts), which notes it in receipts.jsonl
-// (src/lib/channels/chat-receipts.ts, stage "ended").
+// (src/chat/receipts.ts, stage "ended").
 //
 // A watch starts when the message is seen picked up (./web-picked-up.ts): its record in the
 // transcript is where the turn is. From there, the first of these, in Claude Code's own records
-// (the same shapes lib/bot/schedule-runs.ts reads for a scheduled run):
+// (the same shapes schedules/runs.ts reads for a scheduled run):
 //   finished  an assistant record with stop_reason end_turn, or the turn's turn_duration after an answer
 //   stopped   a user record "[Request interrupted …": Esc, from the dashboard's Stop or the terminal
 //   failed    an assistant record with an error, then the turn is over (turn_duration, or the next turn)
@@ -16,9 +16,9 @@
 // Nothing of the text is kept: only times and one word.
 
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
-import { assistantTurnFromRecord } from './auth-health.ts'
+import { assistantTurnFromRecord } from './assistant-turn.ts'
 import { pickedUpId, PICKED_UP_TAIL_BYTES } from './web-picked-up.ts'
-import type { TurnEndStored } from '../channels/chat-receipts.ts'
+import type { TurnEndStored } from '../../chat/view.ts'
 
 /** A turn not ended this long after its start is let go, as `unknown`. */
 export const WATCH_MAX_MS = 4 * 3_600_000

@@ -2,7 +2,7 @@
 // enough that the run that wrote it is presumed dead (15 minutes).
 
 import { describe, expect, test } from 'bun:test'
-import { isInProgressFresh } from '../src/commands/reconcile-check.ts'
+import { isInProgressFresh } from '../src/session/reconcile-check.ts'
 
 describe('reconcileCheck staleness dedupe (isInProgressFresh)', () => {
   test('fresh in-progress marker (just now) blocks re-fire', () => {

@@ -1,7 +1,7 @@
-// The dashboard's half of the window key (lib/access/window-key): kept in localStorage, which is per origin (the port
+// The dashboard's half of the window key (access/window-key): kept in localStorage, which is per origin (the port
 // included), so a program on another localhost port that got the cookie cannot read it. Sent on every call, never in a URL.
 
-import { WINDOW_FIELD, WINDOW_HEADER, WINDOW_STORAGE, WINDOW_WS_PREFIX, WINDOW_WS_PROTOCOL } from '../lib/access/window-key.ts'
+import { WINDOW_FIELD, WINDOW_HEADER, WINDOW_STORAGE, WINDOW_WS_PREFIX, WINDOW_WS_PROTOCOL } from '../access/view.ts'
 
 export function getWindowKey(): string | null {
   try { return typeof localStorage === 'undefined' ? null : localStorage.getItem(WINDOW_STORAGE) } catch { return null }

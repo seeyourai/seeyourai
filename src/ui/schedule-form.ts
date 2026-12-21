@@ -2,40 +2,10 @@
 // optional `starts:` / `ends:` / `count:` the daemon is sent. Pure: the form
 // (components/ScheduleForm.tsx) draws it, and the tests drive it without a browser.
 
-import {
-  isLastWeekday,
-  monthOrdinal,
-  normalizeRepeat,
-  normalizeUntil,
-  ordinalWord,
-  parseRepeat,
-  repeatProblem,
-  repeatWords,
-  untilClockWords,
-  untilProblem,
-  windowEnd,
-} from '../lib/bot/schedule-repeat.ts'
-import {
-  DAY_NAMES,
-  MAX_PROMPT_BYTES_SAVED,
-  MINUTE_STEPS,
-  WARN_PROMPT_BYTES,
-  atProblem,
-  boundsProblem,
-  boundsWords,
-  cronProblem,
-  cronToWhen,
-  localDateKey,
-  normalizeAt,
-  onceWords,
-  parseAtDate,
-  parseEnds,
-  parseLocalDate,
-  whenProblem,
-  whenToCron,
-  whenWords,
-  type When,
-} from '../lib/bot/schedule-when.ts'
+import { triggerOf } from '../calendar/index.ts'
+import { MINUTE_STEPS, boundsWords, cronToWhen, isLastWeekday, monthOrdinal, ordinalWord, parseEnds, parseRepeat, untilClockWords, whenProblem, whenToCron, whenWords, type When } from '../calendar/form.ts'
+import { MAX_PROMPT_BYTES_SAVED, WARN_PROMPT_BYTES } from '../schedules/names.ts'
+import { DAY_NAMES, localDateKey, parseLocalDate } from '../lib/core/dates.ts'
 
 export type RepeatPreset = 'once' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | 'monthWeekday' | 'monthLast' | 'custom'
 export type CustomKind = 'weekly' | 'everyWeeks' | 'everyDays' | 'minutes' | 'hourly' | 'cron'
@@ -198,7 +168,7 @@ export function formFromSource(
 ): FormState {
   const until = src.until ?? ''
   if (src.at) {
-    const d = parseAtDate(src.at)
+    const d = triggerOf({ at: src.at }).at
     return {
       ...base,
       repeat: 'once',
@@ -346,7 +316,7 @@ export function formBounds(f: FormState): { starts?: string; ends?: string; coun
   const endsTime = wantEnds ? f.endsTime.trim() : ''
   const ends = wantEnds ? (endsTime ? `${f.ends.trim()}T${endsTime}` : f.ends.trim()) : undefined
   const count = wantCount ? f.count : undefined
-  const bad = boundsProblem({ starts, ends, count })
+  const bad = triggerOf({ starts, ends, count }).problem(undefined, 'bounds')
   if (bad) return { problem: bad }
   return { ...(starts ? { starts } : {}), ...(ends ? { ends } : {}), ...(count !== undefined ? { count } : {}) }
 }
@@ -355,7 +325,7 @@ export function formBounds(f: FormState): { starts?: string; ends?: string; coun
 export function formCron(f: FormState, now: Date = new Date()): { cron: string; words: string } | { problem: string } {
   if (f.repeat === 'custom' && f.customKind === 'cron') {
     const cron = f.cron.trim().replace(/\s+/g, ' ')
-    const bad = cronProblem(cron, now)
+    const bad = triggerOf({ cron }).problem(now, 'rule')
     if (bad) return { problem: bad }
     const w = cronToWhen(cron)
     return { cron, words: w ? whenWords(w) : cron }
@@ -380,27 +350,27 @@ type Saved = { words: string; until?: string }
 function withUntil<T extends Saved>(f: FormState, base: T): T | { problem: string } {
   const raw = f.until.trim()
   if (!raw) return base
-  const bad = untilProblem(raw)
+  const t = triggerOf({ until: raw })
+  const bad = t.problem(undefined, 'window')
   if (bad) return { problem: bad }
-  const until = normalizeUntil(raw)!
+  const until = t.saved().until!
   const parts = clockParts(f.time)
   if (parts) {
     const start = new Date(2026, 0, 1, parts.hour, parts.minute, 0, 0)
-    if (!windowEnd(start, until)) return { problem: 'That end time is the same as the start. A window is under 24 hours.' }
+    if (!t.window(start)) return { problem: 'That end time is the same as the start. A window is under 24 hours.' }
   }
   return { ...base, until, words: `${base.words}, until ${untilClockWords(until)}` }
 }
 
 /** A monthly weekday or every-N-weeks rule, plus the same bounds a cron schedule uses. */
 function repeatTarget(f: FormState, raw: string): { repeat: string; starts?: string; ends?: string; count?: number; until?: string; words: string } | { problem: string } {
-  const repeat = normalizeRepeat(raw)
-  if (!repeat) return { problem: 'That repeat rule is not one this calendar understands. Weekly or monthly, with a time: FREQ=MONTHLY;BYDAY=2TU;BYHOUR=09;BYMINUTE=00.' }
   const b = formBounds(f)
+  const rule = triggerOf({ repeat: raw, ...('problem' in b ? {} : b) })
+  if (!rule.recurs()) return { problem: 'That repeat rule is not one this calendar understands. Weekly or monthly, with a time: FREQ=MONTHLY;BYDAY=2TU;BYHOUR=09;BYMINUTE=00.' }
   if ('problem' in b) return b
-  const bad = repeatProblem(repeat, { starts: b.starts ?? null })
+  const bad = rule.problem(undefined, 'rule')
   if (bad) return { problem: bad }
-  const rule = parseRepeat(repeat)!
-  return withUntil(f, { repeat, ...b, words: `${repeatWords(rule)}${boundsWords(b)}` })
+  return withUntil(f, { repeat: rule.saved().repeat!, ...b, words: rule.words('say') })
 }
 
 function monthlyRepeat(f: FormState, ord: number, now: Date): { repeat: string; starts?: string; ends?: string; count?: number; until?: string; words: string } | { problem: string } {
@@ -422,10 +392,10 @@ export function formTarget(
   if (f.repeat === 'once') {
     if (!f.starts || !f.time) return { problem: 'Pick a date and time.' }
     const raw = `${f.starts}T${f.time}`
-    const bad = atProblem(raw, now)
+    const once = triggerOf({ at: raw })
+    const bad = once.problem(now, 'rule')
     if (bad) return { problem: bad }
-    const d = parseAtDate(raw)!
-    return withUntil(f, { at: normalizeAt(raw)!, words: onceWords(d) })
+    return withUntil(f, { at: once.saved().at!, words: once.words() })
   }
   if (f.repeat === 'monthWeekday') return monthlyRepeat(f, monthOrdinal(anchorDate(f.starts, now)), now)
   if (f.repeat === 'monthLast') return monthlyRepeat(f, -1, now)

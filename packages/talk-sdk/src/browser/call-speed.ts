@@ -107,7 +107,7 @@ export interface SpeedRecord extends TurnSpeed {
   surface: 'app-call' | 'browser'
 }
 
-/** One turn as the host keeps it (src/lib/voice/call-speed-log.ts). */
+/** One turn as the host keeps it (src/voice/call-speed-log.ts). */
 export interface KeptSpeed extends SpeedRecord {
   /** When it was kept (ISO). */
   ts: string

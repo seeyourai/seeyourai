@@ -65,8 +65,8 @@ mean the gateway's version:
 | --- | --- |
 | **plugin** (a gateway plugin) | a Claude Code plugin, such as `plugin:telegram@…` in an agent's launch command |
 | **ledger** (the gateway ledger) | the usage ledger that counts tokens and cost |
-| **Capability** | device access capabilities (`src/lib/access/capabilities.ts`) |
-| **Sender** | the web chat's sender record (`src/lib/channels/sender.ts`) |
+| **Capability** | device access capabilities (`src/access/capabilities.ts`) |
+| **Sender** | the web chat's sender record (`src/access/sender.ts`) |
 | **Message** | Telegram's Bot API `Message` type (`channels/telegram/bot-api.ts`) |
 | **Connection** | a Claude plan account, which this design never calls a connection |
 | **channel** (a Conversation `kind`) | seeyourai's channels (Telegram, mail, web), which this design calls sources |
@@ -478,15 +478,15 @@ the agent in its own way:
 
 | Source | Who takes a message in | Where it waits | How it wakes a sleeping agent |
 | --- | --- | --- | --- |
-| Telegram | the **session's** channel server (`channels/telegram/telegram.ts`) | nowhere; Telegram holds it | a daemon sleep watch (`src/lib/channels/telegram-sleep-watch.ts`, `src/commands/telegram-sleep-service.ts`, a 3 s timer in `src/commands/daemon.ts`) that shares `channels/telegram/poller-lock.ts` |
-| Buzz | Buzz's plugin host runs `src/commands/buzz-bridge.ts` | `buzz/agents/<agent>/inbox/`, or the web chat | none; it falls back to web chat |
-| Web chat | the daemon's chat route (`src/commands/chat.ts`) | `channels/<agent>/web/threads/*.jsonl` | the newest web line (`newestWebInMs` in `src/commands/idle-sleep.ts`) |
-| Scheduler | the minute tick (`src/commands/schedule-channel.ts`) | `scheduler/<agent>/inbox/` | waiting schedules |
+| Telegram | the **session's** channel server (`channels/telegram/telegram.ts`) | nowhere; Telegram holds it | a daemon sleep watch (`src/telegram/sleep-watch.ts`, `src/telegram/sleep-service.ts`, a 3 s timer in `src/commands/daemon.ts`) that shares `channels/telegram/poller-lock.ts` |
+| Buzz | Buzz's plugin host runs `src/buzz/bridge.ts` | `buzz/agents/<agent>/inbox/`, or the web chat | none; it falls back to web chat |
+| Web chat | the daemon's chat route (`src/chat/store.ts`) | `channels/<agent>/web/threads/*.jsonl` | the newest web line (`newestWebInMs` in `src/session/idle-sleep.ts`) |
+| Scheduler | the minute tick (`src/schedules/channel.ts`) | `scheduler/<agent>/inbox/` | waiting schedules |
 | Mail | `send_mail` and peer intake | `mail/<agent>/inbox/` | `inboxCount` |
 
 Every channel server also has its own copy of the delivery checks (`goingToSleep` and
 `whenClientReady` in `channels/delivery-gate.ts`), and `wakeReasonOf`
-(`src/lib/bot/sleep-state.ts`) combines four separate wake checks. Telegram is the odd
+(`src/session/sleep-state.ts`) combines four separate wake checks. Telegram is the odd
 one out: its intake lives in the session, so it stops when the session sleeps.
 
 ## The one wake rule

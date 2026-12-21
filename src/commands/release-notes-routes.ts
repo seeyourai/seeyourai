@@ -6,12 +6,12 @@
 // not an error: the answer is the version and its link with `notes: false`, and the page says so.
 // Never part of the Update button. Full access, from our own pages, like the update route.
 
-import { declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
+import { declaredHosts, isOwnOrigin, requireFull, type RouteCtx } from '../access/index.ts'
 import { releaseSource } from '../lib/core/binary-install.ts'
 import { RELEASE_TAG } from '../lib/core/release-version.ts'
 import { releasesBetween, versionOnly, type ReleaseNote } from '../lib/core/release-notes.ts'
-import { apiHeaders, githubToken } from './update-binary.ts'
-import { no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { apiHeaders, githubToken } from '../lib/core/github.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
 
 export interface ReleaseNotesDeps {
   fetch?: typeof fetch

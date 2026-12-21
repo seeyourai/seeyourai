@@ -1,5 +1,5 @@
 // A computer card's "Trusted" switch (worker cards and this computer's "Jobs on this computer"): the owner marks a computer
-// they own once, and its jobs get normal network (lib/jobs/trusted-computers.ts, docs/WORKERS.md "Trusted computers").
+// they own once, and its jobs get normal network (workers/trusted-computers.ts, docs/WORKERS.md "Trusted computers").
 // Anyone reads; only the owner's signed-in session changes it (the server refuses anyone else).
 
 import { useState } from 'react'

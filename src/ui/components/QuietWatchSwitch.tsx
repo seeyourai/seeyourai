@@ -1,4 +1,4 @@
-// "Tell me if it goes quiet" on another computer's page (lib/system/quiet-watch.ts): this computer watches that one and tells
+// "Tell me if it goes quiet" on another computer's page (computers/quiet-watch.ts): this computer watches that one and tells
 // the owner once when it stops answering, and once when it is back. Off by default. Only the owner at this dashboard sees it:
 // the server refuses everyone else, and then nothing is shown.
 

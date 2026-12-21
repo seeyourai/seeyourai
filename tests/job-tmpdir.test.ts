@@ -4,9 +4,9 @@ import { mkdtempSync } from './tmp.ts'
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildJobCommand, inside, JOB_TMP_NAME, jobSettings, jobTmpDir, withJobTmp } from '../src/lib/jobs/job-command.ts'
-import { sdkJobEnv } from '../src/lib/jobs/job-sdk.ts'
-import { makeJobTmpDir } from '../src/lib/jobs/workspace.ts'
+import { buildJobCommand, inside, JOB_TMP_NAME, jobSettings, jobTmpDir, withJobTmp } from '../src/workers/job-command.ts'
+import { sdkJobEnv } from '../src/workers/job-sdk.ts'
+import { makeJobTmpDir } from '../src/workers/workspace.ts'
 
 const ambient = { HOME: '/home/demo', PATH: '/usr/bin:/bin', TMPDIR: '/var/folders/demo/T/', TMP: '/tmp', TEMP: '/tmp', SECRET_TOKEN: 'x' }
 const JOB = '/w/jobs/j-demo1'

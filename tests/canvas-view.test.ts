@@ -1,10 +1,10 @@
 // The canvas's `view`: which pages a bot may put in the frame, and that it can never be pointed
-// off this dashboard (lib/channels/canvas-view.ts).
+// off this dashboard (canvas/view.ts).
 
 import { describe, expect, test } from 'bun:test'
-import { checkViewPath, embedSrc, MAX_VIEW_CHARS, viewablePages } from '../src/lib/channels/canvas-view.ts'
-import { PAGES } from '../src/ui/nav.ts'
-import { BOT_TABS } from '../src/ui/bot-tabs.ts'
+import { checkViewPath, embedSrc, MAX_VIEW_CHARS, viewablePages } from '../src/canvas/view.ts'
+import { PAGES } from '../src/lib/core/nav.ts'
+import { BOT_TABS } from '../src/lib/core/bot-tabs.ts'
 
 const path = (v: unknown): string => {
   const r = checkViewPath(v)

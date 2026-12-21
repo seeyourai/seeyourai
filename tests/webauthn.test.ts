@@ -10,8 +10,9 @@ import {
   rpIdFromOrigin,
   verifyAssertion,
   verifyClientData,
-} from '../src/lib/access/webauthn.ts'
-import { toB64Url, type StoredCredential } from '../src/lib/access/auth-store.ts'
+} from '../src/access/webauthn.ts'
+import { type StoredCredential } from '../src/access/auth-store.ts'
+import { toB64Url } from '../src/lib/core/secrets.ts'
 
 const RP_ID = 'host.example.ts.net'
 const ORIGIN = `https://${RP_ID}:4301`

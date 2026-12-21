@@ -15,8 +15,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { newTaskFile } from '../../src/lib/bot/board.ts'
-import { escapeCwd } from '../../src/lib/claude/transcript.ts'
+import { newTaskFile } from '../../src/board/app.ts'
+import { escapeCwd } from '../../src/lib/core/transcript.ts'
 import { writeExampleSession } from '../capacity/example-tree.ts'
 import { stageEnv, stagePaths, type StagePaths } from '../capacity/stage.ts'
 
@@ -135,8 +135,8 @@ async function child(root: string): Promise<void> {
   const fake = { port: 4300, requestIP: () => ({ address: '127.0.0.1', port: 50000 }), timeout() {}, upgrade: () => false }
   const { startDaemon } = await import('../../src/commands/daemon.ts')
   const { hasSession } = await import('../../src/lib/system/tmux.ts')
-  const { memoryInboxCheck } = await import('../../src/commands/memory-inbox-check.ts')
-  const { skillUsageCheck } = await import('../../src/commands/skill-usage-check.ts')
+  const { memoryInboxCheck } = await import('../../src/brain-care/inbox-check.ts')
+  const { skillUsageCheck } = await import('../../src/skills/usage-check.ts')
   const voice = { config: {}, pending: 0, availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, missing: [], voices: [] } }), transcribe: async () => ({ text: '', empty: true }), speak: async () => new Uint8Array(), close: async () => {} }
   const server = await startDaemon({
     port: 4300, hostname: '127.0.0.1', botsDir: p.botsDir, seeyouraiHome: p.home, hasSession, version: 'example', startedOn: null,

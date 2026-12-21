@@ -1,4 +1,4 @@
-// Short sign-ins (lib/access/short-signin): a listed device is signed out after two
+// Short sign-ins (access/short-signin): a listed device is signed out after two
 // hours however it signed in, and a missing or damaged list means SHORT for
 // everyone, never long.
 
@@ -9,14 +9,14 @@ import { join } from 'node:path'
 import {
   addShortSignIn, initShortSignIn, initShortSignInIfFresh, loadShortSignIn, checkShortSignIn,
   removeShortSignIn, saveShortSignIn, shortSignInFor, shortSignInPath,
-} from '../src/lib/access/short-signin.ts'
-import { authRoutes } from '../src/commands/auth-routes.ts'
-import { createPollLimiter, deviceRoutes } from '../src/commands/device-routes.ts'
-import { createDeviceRequestStore, deviceRequestsPath } from '../src/lib/access/device-requests.ts'
-import { noneNotifier } from '../src/lib/access/device-notifier.ts'
-import { authSetPassword, authShortSignIn, authStatus } from '../src/commands/auth.ts'
-import { createEnrollment, loadAuth, saveAuth, updateAuth } from '../src/lib/access/auth-store.ts'
-import { createThrottle } from '../src/lib/access/throttle.ts'
+} from '../src/access/short-signin.ts'
+import { authRoutes } from '../src/access/auth-routes.ts'
+import { createPollLimiter, deviceRoutes } from '../src/access/device-routes.ts'
+import { createDeviceRequestStore, deviceRequestsPath } from '../src/access/device-requests.ts'
+import { noneNotifier } from '../src/access/device-notifier.ts'
+import { authSetPassword, authShortSignIn, authStatus } from '../src/access/auth-cli.ts'
+import { createEnrollment, loadAuth, saveAuth, updateAuth } from '../src/access/auth-store.ts'
+import { createThrottle } from '../src/access/throttle.ts'
 import { mkdtemp } from './tmp'
 
 let home: string
@@ -224,7 +224,7 @@ describe('edits at the same time', () => {
 
   test('nor to an edit by another process', async () => {
     await saveShortSignIn(dir, [])
-    const mod = join(import.meta.dir, '../src/lib/access/short-signin.ts')
+    const mod = join(import.meta.dir, '../src/access/short-signin.ts')
     const run = (ip: string) => Bun.spawn(
       [process.execPath, '-e', `import { addShortSignIn } from ${JSON.stringify(mod)}; const e = await addShortSignIn(${JSON.stringify(dir)}, ${JSON.stringify(ip)}, ''); if (e) { console.error(e); process.exit(1) }`],
       { stdout: 'ignore', stderr: 'inherit' },

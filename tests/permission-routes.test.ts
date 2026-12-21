@@ -1,4 +1,4 @@
-// The dashboard's side of tool permission prompts (src/commands/permission-routes.ts): who may
+// The dashboard's side of tool permission prompts (src/permissions/routes.ts): who may
 // read and answer them (only a real signed-in session where sign-in is required), what a POST
 // must look like, and that an answer is taken once.
 
@@ -6,17 +6,17 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createPermissionRoutes } from '../src/commands/permission-routes.ts'
-import { ownerSessionRefusal, requireOwnerSession, type RouteCtx } from '../src/commands/route-kit.ts'
-import { appendPermissionLine, foldPermissions, readTail } from '../src/lib/channels/permission-log.ts'
-import { authDir, createSession } from '../src/lib/access/auth-store.ts'
+import { createPermissionRoutes } from '../src/permissions/routes.ts'
+import { ownerSessionRefusal, requireOwnerSession, type RouteCtx } from '../src/access/require.ts'
+import { appendPermissionLine, foldPermissions, readTail } from '../src/permissions/log.ts'
+import { authDir, createSession } from '../src/access/auth-store.ts'
 import { mkdtempSync } from './tmp'
 
 const AT = new Date('2026-12-02T14:53:00.000Z')
 const PID = '0123456789abcdef0123456789abcdef'
 const HOST = 'demo-host:4300'
 
-/** Every way the daemon's gate (lib/access/gate.ts) can admit a request, and none. */
+/** Every way the daemon's gate (access/gate.ts) can admit a request, and none. */
 const KINDS: Record<string, RouteCtx> = {
   owner: { access: 'full', via: 'session', signIn: true },
   perimeter: { access: 'full', via: 'perimeter', signIn: false },

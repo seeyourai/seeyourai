@@ -1,35 +1,35 @@
-// A Claude Agent SDK agent (BOT_HARNESS=claude-agent-sdk, lib/harness/sdk.ts): the runner's loop
+// A Claude Agent SDK agent (BOT_HARNESS=claude-agent-sdk, harness/claude-sdk/program.ts): the runner's loop
 // over a fake SDK stream (multi-turn streaming, one turn in flight), the durable queue's recovery
 // after a stop, reply routing, the watchdog's launch and crash backoff, the tool policy, and that
 // the API key never comes back from any API, log, status or transcript. The clock, timers, inbox
 // watch, child launcher and SDK stream are all injected: no sleeps, no network, no real key.
 
+import { AGENT_INBOX } from '../src/harness/shared/agent-inbox.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync } from './tmp'
-import { harnessOf } from '../src/lib/harness/harness.ts'
+import { harnessOf } from '../src/harness/which.ts'
 import { dropForAgent } from '../channels/agent-inbox.ts'
-import { AGENT_INBOX } from '../src/lib/harness/antigravity.ts'
-import {
-  applySdkEnv, classifySdkError, decideSdkTool, parseSdkStatus, projectSettingsProblem, redactSecrets, SDK_GENERATION_ENV,
-  SDK_QUEUE, SDK_STATUS, SDK_TRANSCRIPT, sdkProcessEnv, sdkWorking, withoutCredentials, type SdkStatus,
-} from '../src/lib/harness/sdk.ts'
-import { PromptFeed, SdkRunner, turnText, type QueryLike, type RunnerTimers, type SdkUserMessage } from '../src/lib/harness/sdk-runner.ts'
-import { readTranscript } from '../src/lib/harness/sdk-transcript.ts'
-import { readSdkKey, readSdkSettings, removeSdkKey, sdkAuthFileOf, setSdkKey, setSdkWorkspace } from '../src/lib/harness/sdk-auth.ts'
-import { sdkReadiness } from '../src/lib/harness/sdk-ready.ts'
-import { nextGeneration, runSdkOnce, sdkRunnerArgv } from '../src/commands/sdk-watchdog.ts'
-import { buildSdkOptions, previousRunnerAlive, sdkSetup, SDK_APPEND } from '../src/commands/sdk-runner.ts'
+import { applySdkEnv, classifySdkError, decideSdkTool, parseSdkStatus, projectSettingsProblem, SDK_GENERATION_ENV, SDK_QUEUE, SDK_STATUS, SDK_TRANSCRIPT, sdkProcessEnv, sdkWorking, withoutCredentials, type SdkStatus } from '../src/harness/claude-sdk/program.ts'
+import { redactSecrets } from '../src/lib/core/redact-secrets.ts'
+import { PromptFeed, SdkRunner, turnText, type QueryLike, type RunnerTimers, type SdkUserMessage } from '../src/harness/claude-sdk/runner.ts'
+import { readTranscript } from '../src/harness/claude-sdk/transcript.ts'
+import { readSdkKey, sdkAuthFileOf } from '../src/harness/claude-sdk/key.ts'
+import { readSdkSettings, removeSdkKey, setSdkWorkspace } from '../src/harness/claude-sdk/settings.ts'
+import { setSdkKey } from '../src/harness/claude-sdk/settings.ts'
+import { sdkReadiness } from '../src/harness/claude-sdk/ready.ts'
+import { nextGeneration, runSdkOnce, sdkRunnerArgv } from '../src/harness/claude-sdk/run.ts'
+import { buildSdkOptions, previousRunnerAlive, sdkSetup, SDK_APPEND } from '../src/harness/claude-sdk/runner-run.ts'
 import { sdkRoutes } from '../src/commands/sdk-routes.ts'
 import { botAdminRoutes } from '../src/commands/bot-admin-routes.ts'
-import { relaunchDelay, runWatchdogOnce } from '../src/commands/watchdog.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { renderConfigList } from '../src/commands/bots.ts'
-import { hideCredentials } from '../src/lib/access/hide-credentials.ts'
+import { relaunchDelay, runWatchdogOnce } from '../src/session/watchdog.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { renderConfigList } from '../src/agents/declaration.ts'
+import { hideCredentials } from '../src/lib/core/hide-credentials.ts'
 import { sdkConfig } from '../src/cli/sdk-config.ts'
-import { botNow } from '../src/commands/bot-ready.ts'
+import { botNow } from '../src/session/ready.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 
 /** An obvious fake: never a real key. */
@@ -635,7 +635,7 @@ describe('review fixes', () => {
     writeFileSync(join(botDir, 'a.md'), 'x')
     writeFileSync(join(dir, 'hook.sh'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 })
     git('config', 'core.fsmonitor', join(dir, 'hook.sh'))
-    const { addAll, hasLocalChanges } = await import('../src/lib/system/git.ts')
+    const { addAll, hasLocalChanges } = await import('../src/lib/core/git.ts')
     await hasLocalChanges(botDir)
     await addAll(botDir)
     expect(existsSync(marker)).toBe(false)

@@ -1,21 +1,21 @@
-// New bot. The checks, the words and the work are the server's (commands/bot-new.ts);
+// New bot. The checks, the words and the work are the server's (new-agent/make.ts);
 // this page asks it as you type and shows what it says.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { FIRST_AGENT_NAME, FIRST_AGENT_PURPOSE } from '../../lib/bot/bot-templates.ts'
-import { usernameFromName } from '../../lib/bot/display-name.ts'
+import { FIRST_AGENT_NAME, FIRST_AGENT_PURPOSE } from '../../new-agent/view.ts'
+import { usernameFromName } from '../../agents/view.ts'
 import { AGENT_SDK_HINT, agentSdkOptionLabel, CLAUDE_CODE_OPTION_LABEL } from '../harness-choices.ts'
 import { api, ApiError, type BotModelInfo, type BotState, type ModelList, type NewBotInfo, type NewBotPlan, type NewBotRequest, type NotSignedIn, type RunsOnId } from '../api.ts'
 import { navigate } from '../hooks.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { BotStatus, Command, Link, useBotState } from '../components/bot-parts.tsx'
-import { SIGN_IN_PAGE } from '../../lib/claude/sign-in.ts'
+import { SIGN_IN_PAGE } from '../../ai-setup/view.ts'
 import { MachinePanel } from '../components/MachinePanel.tsx'
-import { callHref, talkHref } from '../links.ts'
+import { callHref, talkHref } from '../../lib/core/links.ts'
 import { handOffMessage } from '../chat-handoff.ts'
 import { useBotLabel } from '../useBotLabel.ts'
 import { THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
-import { botTabHref } from '../bot-tabs.ts'
+import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { doubts, GIVES_UP, MIN_CONTEXT, modelLabel, NONE, REPLIES, Warn } from '../components/ProviderPanel.tsx'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -25,6 +25,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Section } from '@/components/Section'
 import { Field, FieldError, Pick, Toggle } from '../components/form-parts.tsx'
 import { cn } from '@/lib/utils'
+import { DEFAULT_HARNESS, aboutOf, jobNameOf } from '../../harness/view.ts'
 
 export function NewBotView({ made }: { made?: string }) {
   return (
@@ -41,13 +42,10 @@ const EMPTY: NewBotRequest = { name: '', purpose: '', where: 'new', dir: '', rep
 // What was typed survives a failed try; agreeing to it does not.
 let draft = EMPTY
 
-const RUNS_ON_HINT: Record<Exclude<RunsOnId, 'claude-agent-sdk'>, string> = {
-  'claude-code': 'your login',
-  antigravity: 'agy',
-  grok: 'grok',
-  codex: 'codex',
-  ollama: 'a local model',
-  pi: 'set by hand',
+/** Said beside a choice that is not paid by Claude: the program's command, or how it is set. */
+const runsOnHint = (id: RunsOnId): string => {
+  const program = aboutOf(id)
+  return !program ? 'a local model' : program.page.joins === 'by-hand' ? 'set by hand' : program.bin ?? ''
 }
 
 /** What was settled before the form (setup); the form then asks only for the rest. */
@@ -57,7 +55,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   const [r, setR] = useState<NewBotRequest>({ ...draft, ...(settled ? { ...settled, where: 'new' as const, repo: '', gitSync: undefined } : {}), consent: false })
   /** Once the username is edited by hand it is no longer filled in from the name. */
   const [userEdited, setUserEdited] = useState(false)
-  const [id] = useState(() => `agent_${crypto.randomUUID().replaceAll('-', '')}`) // the shape of lib/bot/bot-id.ts, which needs node:crypto
+  const [id] = useState(() => `agent_${crypto.randomUUID().replaceAll('-', '')}`) // the shape of agents/id.ts, which needs node:crypto
   const [info, setInfo] = useState<NewBotInfo | null>(null)
   /** The computer's Remote Control setting, which a new agent follows unless it is changed here. */
   const [rcDefault, setRcDefault] = useState(false)
@@ -115,21 +113,24 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   }
 
   const shown = (f: string) => (touched.has(f) && planned?.[f as keyof NewBotRequest] === r[f as keyof NewBotRequest] ? plan?.errors[f] : undefined)
-  const runsOn: RunsOnId = r.provider === 'ollama' ? 'ollama' : (r.harness === 'antigravity' || r.harness === 'grok' || r.harness === 'codex' ? r.harness : 'claude-code')
+  const runsOn: RunsOnId = r.provider === 'ollama' ? 'ollama' : (r.harness && aboutOf(r.harness)?.page.newAgent ? r.harness : DEFAULT_HARNESS.kind as RunsOnId)
   const ollama = runsOn === 'ollama'
-  const codex = runsOn === 'codex'
+  // Signed in with Claude: Remote Control and the sign-in step are for it.
+  const onClaudePlan = aboutOf(runsOn)?.account === 'claude-plan'
+  // Made with a model (and effort) chosen here: the program lists its own.
+  const codex = aboutOf(runsOn)?.page.newAgent === 'with-model' && !ollama
   useEffect(() => {
     if (!codex || settled) return
     let live = true
-    api.newBotCodexModels().then(
+    api.newBotProgramModels(runsOn).then(
       ({ choices }) => { if (live) setCodexList(choices) },
       e => { if (live) setCodexList({ models: [], at: null, error: e instanceof Error ? e.message : String(e) }) },
     )
     return () => { live = false }
-  }, [codex, settled])
+  }, [codex, settled]) // eslint-disable-line react-hooks/exhaustive-deps
   const codexEfforts = codexList?.models.find(m => m.id === r.model)?.efforts ?? []
-  const availableHarnesses = (info?.harnesses ?? [{ id: 'claude-code' as const, label: 'Claude Code', available: true, lacks: [] }]).filter(h => h.id === 'claude-code' || h.available)
-  const consentKey = runsOn === 'claude-code' ? 'claude' : runsOn
+  const availableHarnesses = (info?.harnesses ?? [{ id: DEFAULT_HARNESS.kind as RunsOnId, label: DEFAULT_HARNESS.label, available: true, lacks: [] }]).filter(h => h.id === DEFAULT_HARNESS.kind || h.available)
+  const consentKey = runsOn === 'ollama' ? runsOn : jobNameOf(runsOn)
   const models = list?.ok ? list.models : []
   const wrong = plan ? Object.entries(plan.errors) : []
   const canSend = !busy && !!plan && wrong.length === 0 && !!r.consent
@@ -197,14 +198,15 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
         <Section title="Runs on" className="mt-4">
           <div role="radiogroup" aria-label="Runs on">
             {availableHarnesses.map(h => (
-              <Pick key={h.id} name="nb-on" hint={h.id === 'claude-agent-sdk' ? AGENT_SDK_HINT : undefined} checked={runsOn === h.id} onChange={() => set({
+              <Pick key={h.id} name="nb-on" hint={aboutOf(h.id)?.account === 'api-key' ? AGENT_SDK_HINT : undefined} checked={runsOn === h.id} onChange={() => set({
                 provider: h.id === 'ollama' ? 'ollama' : 'claude',
-                harness: h.id === 'claude-code' || h.id === 'ollama' || h.id === 'claude-agent-sdk' || h.id === 'pi' ? undefined : h.id,
+                // Only a program of its own is named: the default one is no BOT_HARNESS, and the SDK and Pi are not made here.
+                harness: h.id !== 'ollama' && h.id !== DEFAULT_HARNESS.kind && aboutOf(h.id)?.page.newAgent ? h.id as NewBotRequest['harness'] : undefined,
                 consent: false,
-                ...(h.id !== runsOn && (h.id === 'codex' || codex) ? { model: '', effort: '' } : {}),
+                ...(h.id !== runsOn && (aboutOf(h.id)?.page.newAgent === 'with-model' || codex) ? { model: '', effort: '' } : {}),
               })}>
-                {h.id === 'claude-code' ? CLAUDE_CODE_OPTION_LABEL : h.id === 'claude-agent-sdk' ? agentSdkOptionLabel() : h.label}
-                {h.id !== 'claude-code' && h.id !== 'claude-agent-sdk' && <>{' '}<span className="text-xs text-faint">{RUNS_ON_HINT[h.id]}</span></>}
+                {aboutOf(h.id)?.account === 'claude-plan' ? CLAUDE_CODE_OPTION_LABEL : aboutOf(h.id)?.account === 'api-key' ? agentSdkOptionLabel() : h.label}
+                {(h.id === 'ollama' || aboutOf(h.id)?.account === 'own') && <>{' '}<span className="text-xs text-faint">{runsOnHint(h.id)}</span></>}
               </Pick>
             ))}
           </div>
@@ -285,7 +287,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
           <details className="mt-4">
             <summary className="small muted">Advanced</summary>
             {ollama && settled && <>{replies}{givesUp}</>}
-            {runsOn === 'claude-code' && (
+            {onClaudePlan && (
               <Toggle className="mt-2" hint="Also reach it from the Claude app. Needs a Claude subscription login." checked={r.remoteControl ?? rcDefault} onCheckedChange={on => set({ remoteControl: on })}>Remote Control</Toggle>
             )}
             <Toggle className="mt-2" hint="Installs a service that also starts it again when it ends." checked={r.service} onCheckedChange={on => set({ service: on })}>Start at login</Toggle>
@@ -298,7 +300,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
             ? <ol className="small muted wrap mt-1.5 mb-0 mx-0 pl-5">{plan.will.map(w => <li key={w}>{w}</li>)}</ol>
             : <div className="small faint mt-1">Give it a name to see.</div>}
           {plan?.warnings.map(w => <Warn key={w}>{w}</Warn>)}
-          {plan?.notSignedIn && runsOn === 'claude-code' && <SignIn why={plan.notSignedIn} lead="Claude is not signed in on this machine, so it is made but not started yet." />}
+          {plan?.notSignedIn && onClaudePlan && <SignIn why={plan.notSignedIn} lead="Claude is not signed in on this machine, so it is made but not started yet." />}
         </Card>
 
         <div className="mt-4 rounded-sm border border-warn/40 bg-warn/5 px-3.5" data-testid="consent">
@@ -307,7 +309,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
 
         {err && <div className="mt-3.5"><ErrorBox error={`Not made: ${err.text}`} /></div>}
         <div className="row mt-4 flex-wrap">
-          <Button size="lg" data-testid="create" disabled={!canSend} onClick={create}>{busy ? 'Making it…' : plan?.notSignedIn && runsOn === 'claude-code' ? 'Create (start after you sign in)' : 'Create and start'}</Button>
+          <Button size="lg" data-testid="create" disabled={!canSend} onClick={create}>{busy ? 'Making it…' : plan?.notSignedIn && onClaudePlan ? 'Create (start after you sign in)' : 'Create and start'}</Button>
           {!busy && !canSend && plan && <span className="small faint">{wrong.length ? missing(wrong) : 'Turn on the switch above first.'}</span>}
         </div>
       </Card>
@@ -315,7 +317,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   )
 }
 
-/** Not signed in to Claude: why we think so, and the one way to sign in (lib/claude/sign-in.ts). */
+/** Not signed in to Claude: why we think so, and the one way to sign in (ai-setup/sign-in.ts). */
 function SignIn({ why, lead, children }: { why: NotSignedIn; lead: string; children?: ReactNode }) {
   return (
     <div className="small mt-2.5 py-2.5 px-3 rounded-[8px] border border-[rgba(245,165,36,.35)] bg-[rgba(245,165,36,.05)] wrap-anywhere" data-testid="not-signed-in">

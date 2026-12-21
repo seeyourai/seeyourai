@@ -1,6 +1,6 @@
 # People and agent-scoped access
 
-Status: the first slice is built (people, member devices, the messenger). The user guide is docs/WHO-CAN-TALK.md#people; the member allowlist is src/lib/access/member-policy.ts.
+Status: the first slice is built (people, member devices, the messenger). The user guide is docs/WHO-CAN-TALK.md#people; the member allowlist is src/access/member-policy.ts.
 
 ### 2.3 Why person sessions are kept apart from `sessions`
 

@@ -2,9 +2,9 @@ import { expect, test } from 'bun:test'
 import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkLowDisk, diskNoticePath } from '../src/commands/low-disk-notice.ts'
-import { createInsightsCache, type UsageResult } from '../src/lib/insights/computer-insights.ts'
-import type { DiskInfo } from '../src/lib/insights/types.ts'
+import { checkLowDisk, diskNoticePath } from '../src/insights/low-disk.ts'
+import { createInsightsCache, type UsageResult } from '../src/insights/measure.ts'
+import type { DiskInfo } from '../src/insights/view.ts'
 import { mkdtemp } from './tmp.ts'
 
 const GB = 1024 ** 3

@@ -3,6 +3,8 @@
 // the code the terminal printed, so the person can see the two match, and nothing happens until they
 // press the button.
 
+import { brandName as defaultBrandName } from '../lib/core/brand.ts'
+
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
 const STYLE = `body{font:16px/1.5 system-ui,sans-serif;max-width:30rem;margin:12vh auto;padding:0 1rem;color:#1b1f24}
@@ -10,7 +12,7 @@ h1{font-size:1.3rem}.code{font:700 2rem ui-monospace,monospace;letter-spacing:.1
 button{font:inherit;padding:.7rem 1.1rem;border-radius:.5rem;border:0;background:#2563eb;color:#fff;cursor:pointer}button[disabled]{opacity:.5}
 .ok{color:#146c2e}.err{color:#b42318}.muted{color:#5b6573;font-size:.9rem}`
 
-export function localLinkPage(link: { code: string; token: string } | null, usedAt: string | null = null, brandName = 'See Your AI'): string {
+export function localLinkPage(link: { code: string; token: string } | null, usedAt: string | null = null, brandName = defaultBrandName()): string {
   if (!link) {
     if (usedAt) return `<!doctype html><meta charset="utf-8"><title>${esc(brandName)}</title><style>${STYLE}</style><h1>This link was already used at ${esc(usedAt)}</h1><p>If that was not you, revoke it on the Access page of the dashboard (it is listed under your signed-in devices), and run <code>seeyourai auth logout-all</code> in a terminal on this Mac.</p>`
     return `<!doctype html><meta charset="utf-8"><title>${esc(brandName)}</title><style>${STYLE}</style><h1>This link has been used or has expired</h1><p>It was good for 2 minutes, once. If you are already signed in to the dashboard here, you do not need a link: open Settings, Sign-in &amp; devices and press <b>Add a passkey</b>. Otherwise, in a terminal on this Mac, run <code>seeyourai auth browser</code> for a new link.</p>`

@@ -6,12 +6,14 @@ import { hostname } from 'node:os'
 import { assets, BUDDY_BUNDLE, CANVAS_BUNDLE, HIGHLIGHT_BUNDLE, UI_BUNDLE, UI_CSS, XTERM_BUNDLE } from '../lib/core/assets.ts'
 import { built } from './ui-built.ts'
 import { acceptsGzip } from './compress.ts'
-import { botRoster, type RosterOpts } from '../lib/bot/bot-roster.ts'
-import { knownBots, NO_STORE, type RouteCtx } from './route-kit.ts'
-import { talkHref } from '../ui/links.ts'
-import { brandCss, defaultBrand, getBrand, publicBrand, type Brand } from '../lib/core/brand.ts'
+import { botRoster, type RosterOpts } from '../agents/index.ts'
+import { knownBots } from './route-kit.ts'
+import type { RouteCtx } from '../access/index.ts'
+import { NO_STORE } from '../lib/core/refusal.ts'
+import { talkHref } from '../lib/core/links.ts'
+import { brandCss, brandSync, defaultBrand, getBrand, publicBrand, type Brand } from '../lib/core/brand.ts'
 import { BRAND_META } from '../lib/core/brand-meta.ts'
-import { THEME_BOOT_SCRIPT, THEME_COLORS } from '../ui/theme.ts'
+import { THEME_BOOT_SCRIPT, THEME_COLORS } from '../lib/core/theme.ts'
 
 export interface StaticOpts {
   botsDir?: string
@@ -59,13 +61,15 @@ async function uiFile(name: string): Promise<string> {
 /** This machine's short name, as the dashboard shows it elsewhere: no `.local`, no tailnet suffix. */
 export const shortHost = (h = hostname()): string => h.split('.')[0] || h
 
-const DEFAULT_MANIFEST_BRAND = { name: 'See Your AI', shortName: 'See Your AI', primary: { dark: '#f97316', light: '#c2410c' } }
+/** What sw.js carries in place of the brand's name, since it is plain JS with no way to ask. */
+export const SW_BRAND_TOKEN = '"__BRAND_NAME__"'
+export const swSource = (text: string, name: string): string => text.replace(SW_BRAND_TOKEN, () => JSON.stringify(name))
 
 // The PWA manifest. Shortcuts come from the live roster (running bots first, max
 // 4) so a long-press on the homescreen icon opens a bot's inbox thread. Named for its host,
 // so the dashboards of two machines install as two apps you can tell apart. The short name
 // (under the icon, where a launcher cuts it short) puts the host first.
-export function buildManifest(bots: { name: string; running: boolean }[], host = shortHost(), brand: Pick<Brand, 'name' | 'shortName' | 'primary'> & { iconSmallSvg?: string } = DEFAULT_MANIFEST_BRAND): string {
+export function buildManifest(bots: { name: string; running: boolean }[], host = shortHost(), brand: Pick<Brand, 'name' | 'shortName' | 'primary'> & { iconSmallSvg?: string } = brandSync()): string {
   const top = [...bots]
     .sort((a, b) => Number(b.running) - Number(a.running) || a.name.localeCompare(b.name))
     .slice(0, 4)
@@ -199,7 +203,7 @@ export async function staticRoutes(req: Request, url: URL, ctx: RouteCtx, o: Sta
     return new Response(buildManifest(shortcuts, undefined, await getBrand()), { headers: { 'content-type': 'application/manifest+json; charset=utf-8' } })
   }
   if (url.pathname === '/sw.js') {
-    return new Response(await uiFile('sw.js'), {
+    return new Response(swSource(await uiFile('sw.js'), (await getBrand()).name), {
       headers: { 'content-type': 'application/javascript; charset=utf-8', ...NO_STORE, 'service-worker-allowed': '/' },
     })
   }

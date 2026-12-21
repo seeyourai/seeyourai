@@ -1,6 +1,6 @@
 // A bot's Board tab: what it is doing and what it needs to do, as lanes of cards side by side
 // (a lane per status, each scrolling on its own; on a phone the lanes swipe). The files are
-// Backlog.md's, in the bot's backlog/ folder (lib/bot/board.ts); this is a rendering of them.
+// Backlog.md's, in the bot's backlog/ folder (board/store.ts); this is a rendering of them.
 // Each lane is ordered by the Sort control at the top (queue, priority, newest, oldest or title;
 // board-sort.ts), remembered on this device. The Queue is the order the work is done in: its first
 // lane numbers its cards, and a card is put in another place there by drag or from its sheet.
@@ -14,12 +14,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { MessageSquareIcon, PlusIcon } from 'lucide-react'
 import { api, type BotBoard } from '../api.ts'
-import { assigneeKind, isDone, isWaitingOnYou, laneName, type Board, type BoardAction, type BoardTask } from '../../lib/bot/board-model.ts'
+import { assigneeKind, isDone, isWaitingOnYou, laneName, type Board, type BoardAction, type BoardTask } from '../../lib/core/board-model.ts'
 import { cutLane, dateParts, DEFAULT_SORT, DONE_SHOWN, followedDate, readSort, reorderable, SORT_INFO, SORT_MODES, writeSort, type SortMode } from '../board-sort.ts'
 import { dropIndex, laneCards, moveFor, showsPosition } from '../board-view.ts'
 import { deviceKV } from '../chat-seen.ts'
 import { useTouchDrag } from '../use-touch-drag.ts'
-import { boardViewHref, boardViewOf, taskHref, type BoardViewId } from '../bot-tabs.ts'
+import { boardViewHref, boardViewOf, taskHref, type BoardViewId } from '../../lib/core/bot-tabs.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
 import { Button } from '@/components/ui/button'
 import { KIND_LABELS, normalizeKind, WORK_KINDS, type WorkKind } from '../../lib/bot/work-kind.ts'

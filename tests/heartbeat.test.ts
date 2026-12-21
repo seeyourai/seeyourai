@@ -4,15 +4,15 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { autoCadence, heartbeatAction, heartbeatCron, heartbeatError, heartbeatText, HEARTBEAT_MARKER, parseHeartbeat, planHeartbeat } from '../src/lib/bot/heartbeat.ts'
-import { SOUL_IMPORT, SOUL_UNSHAPED_MARKER, soulIsUnshaped, soulTemplate, withSoulImport } from '../src/lib/bot/soul.ts'
+import { autoCadence, heartbeatAction, heartbeatCron, heartbeatError, heartbeatText, HEARTBEAT_MARKER, parseHeartbeat, planHeartbeat } from '../src/schedules/heartbeat.ts'
+import { SOUL_IMPORT, SOUL_UNSHAPED_MARKER, soulIsUnshaped, soulTemplate, withSoulImport } from '../src/brain/soul.ts'
 import { ACT_THEN_TELL_RULE_TEXT, harnessRulesBlocks, SHAPE_SOUL_RULE_TEXT, shapeSoulRuleText } from '../src/lib/bot/managed-rules.ts'
 import { provisionActThenTellRule, provisionShapeSoulRule, provisionSoulImport } from '../src/commands/bot-folder.ts'
-import { WEEKLY_INSIGHT_MARKER } from '../src/lib/bot/weekly-insight.ts'
-import { provisionHeartbeat, provisionWeeklyInsight } from '../src/commands/heartbeat.ts'
-import { configSet } from '../src/commands/bots.ts'
-import { parseCronFrontmatter } from '../src/lib/bot/schedule-file.ts'
-import { cronMatches } from '../src/lib/bot/cron.ts'
+import { WEEKLY_INSIGHT_MARKER } from '../src/schedules/weekly-insight.ts'
+import { provisionHeartbeat, provisionWeeklyInsight } from '../src/schedules/heartbeat-run.ts'
+import { configSet } from '../src/agents/declaration.ts'
+import { parseCronFrontmatter } from '../src/schedules/file.ts'
+import { cronMatches } from '../src/calendar/cron.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
 
@@ -204,7 +204,7 @@ describe('first chat and weekly insight', () => {
 
 describe('the Host welcomes a new owner', () => {
   test('its instructions guide onboarding once, never ask for access up front, and do not split into many agents', async () => {
-    const { HOST_STEPS } = await import('../src/lib/bot/maintainer-role.ts')
+    const { HOST_STEPS } = await import('../src/host/role.ts')
     const t = HOST_STEPS
     expect(t).toContain('onboarding-done.md')
     expect(t).toContain('Never ask for calendar, email or any other access up front')

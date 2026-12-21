@@ -8,7 +8,7 @@
 // (that would detach everyone else) and never kill-session.
 //
 // Who may open one is decided before the upgrade (daemon.ts: the gate, an Origin from our own
-// page, then commands/terminal-access), and asked again by the daemon's socket sweep.
+// page, then access/terminal-access), and asked again by the daemon's socket sweep.
 //
 // Frames: browser → server, text JSON: {"t":"in","d":"<keys>"}, {"t":"size","cols":n,"rows":n} or
 // {"t":"interactive","on":bool}. It opens VIEW ONLY: keys are dropped until the page sends
@@ -24,14 +24,14 @@ export interface TerminalSocketData {
   session: string
   cols: number
   rows: number
-  /** The session handle that opened it (lib/access/device-requests sessionHandle), or null (sign-in off, this computer). */
+  /** The session handle that opened it (access/device-requests sessionHandle), or null (sign-in off, this computer). */
   handle: string | null
   /** Who, for the log: a session's label and handle, or how they were let in. */
   who: string
   ip: string | null
   /** Keys go through only while true: the page's "Start typing". */
   interactive?: boolean
-  /** True while the agent sleeps (commands/idle-sleep.ts): its pane is then the watchdog's, and keys are dropped. */
+  /** True while the agent sleeps (session/idle-sleep.ts): its pane is then the watchdog's, and keys are dropped. */
   asleep?: () => boolean
   proc?: Subprocess
   openedAt?: number

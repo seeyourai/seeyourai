@@ -1,6 +1,6 @@
 // The Telegram section of a bot's config: on or off, its bot token, a connection test, and who
 // may message it. Always shown, so a bot with no Telegram yet can be given it. The rules live
-// on the server (commands/bot-telegram.ts); this only shows what it says.
+// on the server (telegram/settings.ts); this only shows what it says.
 //
 // The token is never sent to this page unless "Reveal secrets" is on, as for every secret in
 // the config: a saved one is a blank field that a new one can be typed over.

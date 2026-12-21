@@ -4,8 +4,8 @@
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { telegramStateDirOf } from '../lib/bot/config.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
+import { telegramStateDirOf } from '../agents/index.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
 
 export const DM_POLICIES = ['pairing', 'allowlist', 'disabled'] as const
 export type DmPolicy = (typeof DM_POLICIES)[number]

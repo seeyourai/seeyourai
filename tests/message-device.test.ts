@@ -10,17 +10,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { authDir, checkSession, createSession, digest, loadAuth } from '../src/lib/access/auth-store.ts'
-import { cleanDeviceName, newDeviceId, removeDevice, renameDevice } from '../src/lib/access/devices.ts'
-import { createDeviceRequestStore, mintDeviceSession, revokeSessionByHandle, type PublicDeviceRequest } from '../src/lib/access/device-requests.ts'
-import { DEVICE_ID_RE, parseDeviceId, parseSender, readSenderHeader, senderHeader, senderLabel, shortDeviceId, SENDER_HEADER } from '../src/lib/channels/sender.ts'
-import { senderOf } from '../src/lib/channels/sender-request.ts'
-import { appendThreadLine, readThread } from '../src/commands/chat.ts'
-import { checkDecision, type Decision } from '../src/lib/channels/chat-decision.ts'
+import { authDir, checkSession, createSession, loadAuth } from '../src/access/auth-store.ts'
+import { digest } from '../src/lib/core/secrets.ts'
+import { cleanDeviceName, newDeviceId, removeDevice, renameDevice } from '../src/access/devices.ts'
+import { createDeviceRequestStore, mintDeviceSession, revokeSessionByHandle, type PublicDeviceRequest } from '../src/access/device-requests.ts'
+import { DEVICE_ID_RE, parseDeviceId, parseSender, readSenderHeader, senderHeader, senderLabel, shortDeviceId, SENDER_HEADER } from '../src/access/sender.ts'
+import { senderOf } from '../src/access/sender-request.ts'
+import { appendThreadLine, readThread } from '../src/chat/store.ts'
+import { checkDecision, type Decision } from '../src/chat/decision.ts'
 import { reactionDeliveries } from '../channels/web/reactions.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { findPeer, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
-import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
+import { findPeer, type RemotePeer } from '../src/computers/peers.ts'
+import { createRemoteChatProxy } from '../src/computers/chat-proxy.ts'
 import { channelEnvelope } from '../channels/web/inject.ts'
 
 const CHAT_THREAD = '../src/ui/components/' + 'ChatThread.tsx'
@@ -544,8 +545,8 @@ describe('a relayed call from a computer that is not a listed host', () => {
     expect(await senderOf(req({ 'user-agent': 'Bun/1.2.3' }), { via: 'perimeter' }, await state())).toEqual({ device: 'a program', via: 'this computer', auth: 'trusted network' })
   })
   test('the relay proxy sends a User-Agent that reads as a program', async () => {
-    const { summarizeUserAgent } = await import('../src/lib/access/device-requests.ts')
-    const { RELAY_USER_AGENT } = await import('../src/lib/channels/sender.ts')
+    const { summarizeUserAgent } = await import('../src/access/device-requests.ts')
+    const { RELAY_USER_AGENT } = await import('../src/access/sender.ts')
     expect(summarizeUserAgent(RELAY_USER_AGENT)).toBe('a program')
   })
 })

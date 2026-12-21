@@ -1,4 +1,4 @@
-// A bot's display name (lib/bot/display-name.ts): what it allows, how it is kept (BOT_DISPLAY_NAME in the
+// A bot's display name (agents/display-name.ts): what it allows, how it is kept (BOT_DISPLAY_NAME in the
 // bot's own .env, nothing else changes), the route the Settings tab saves with (full access only), the
 // CLI's `seeyourai bot rename`, what the lists and the phone feed carry, and how a page falls back to the
 // ID when there is none.
@@ -9,11 +9,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { createRemoteFleet } from '../src/lib/channels/remote-fleet.ts'
-import { checkDisplayName, DISPLAY_NAME_KEY, DISPLAY_NAME_MAX, displayNameOf, labelOf } from '../src/lib/bot/display-name.ts'
-import { botNameRoutes, renameBot } from '../src/commands/bot-rename.ts'
-import { declaredLabel } from '../src/commands/chat-feed.ts'
-import { gatherBriefs } from '../src/commands/fleet.ts'
+import { createRemoteFleet } from '../src/computers/fleet.ts'
+import { checkDisplayName, DISPLAY_NAME_KEY, DISPLAY_NAME_MAX, displayNameOf, labelOf } from '../src/agents/display-name.ts'
+import { renameBot } from '../src/agents/rename.ts'
+import { botNameRoutes } from '../src/agents/name-routes.ts'
+import { declaredLabel } from '../src/chat/feed.ts'
+import { gatherBriefs } from '../src/agents/fleet.ts'
 import { botDisplayName, botLabel, registerNames } from '../src/ui/bot-names.ts'
 import { chipLabel } from '../src/ui/board-view.ts'
 import { newestTelegramEvents } from '../src/ui/activity-rows.ts'

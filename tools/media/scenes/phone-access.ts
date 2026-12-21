@@ -1,4 +1,4 @@
-// An approved phone at the default level (No Terminal, lib/access/scope-policy): Home and the Menu offer only what it may
+// An approved phone at the default level (No Terminal, access/scope-policy): Home and the Menu offer only what it may
 // do. The scene answers GET /api/access as that phone; the agents, folders and the notice are the stages' invented data.
 
 import { shot, until, type Scene } from '../scene-kit.ts'

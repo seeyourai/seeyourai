@@ -1,7 +1,7 @@
 // Which surface this page is running on, stated with each web message (see
-// lib/channels/surface.ts: a hint, never an access decision). Pure, so the tests compile it.
+// chat/surface.ts: a hint, never an access decision). Pure, so the tests compile it.
 
-import type { Surface } from '../lib/channels/surface.ts'
+import type { Surface } from '../chat/view.ts'
 
 export interface SurfaceFacts {
   /** `window.seeyourai` is there: the page is inside the Android app (readAppFacts). */

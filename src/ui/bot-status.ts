@@ -1,6 +1,6 @@
 // How a bot is doing, in the words every page uses: Online, Needs you, Starting, Stopped
 // (and Offline, for a bot whose computer is not answering). Pure, no DOM. The verdict itself is
-// GET /api/bot/<name>/state (commands/bot-ready.ts); this only names it, and turns a stuck
+// GET /api/bot/<name>/state (session/ready.ts); this only names it, and turns a stuck
 // verdict into the one plain line the Home page's "Needs you" strip shows.
 
 // The shapes it reads are its own (api.ts's BotState and BotBrief fit them): api.ts is browser

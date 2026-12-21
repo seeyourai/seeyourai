@@ -1,5 +1,5 @@
 // "Runs on": Claude, or a local model served by Ollama (docs/OLLAMA.md). The rules
-// live on the server (commands/bot-provider.ts); this only shows what it says.
+// live on the server (agent-settings/provider.ts); this only shows what it says.
 
 import { useEffect, useState } from 'react'
 import { api, type ModelList, type OllamaModel, type ProviderState } from '../api.ts'

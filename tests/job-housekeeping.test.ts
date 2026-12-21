@@ -4,12 +4,12 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, readdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { ARCHIVE_AFTER_MS, createJobService, jobsArchiveDir, jobsDir } from '../src/lib/jobs/job-files.ts'
-import { sweepLeftovers } from '../src/commands/worker-agent.ts'
-import { tryAllJobSlots, tryJobSlot } from '../src/commands/worker-maintenance.ts'
-import { keepJobDir, keptRoot, pruneKept } from '../src/lib/jobs/workspace.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { ARCHIVE_AFTER_MS, createJobService, jobsArchiveDir, jobsDir } from '../src/workers/job-files.ts'
+import { tryAllJobSlots, tryJobSlot } from '../src/workers/worker-maintenance.ts'
+import { keepJobDir, keptRoot, pruneKept } from '../src/workers/workspace.ts'
 import { mkdtemp } from './tmp.ts'
+import { sweepLeftovers } from '../src/workers/worker-run-job.ts'
 
 const DAY = 24 * 60 * 60 * 1000
 const exists = (p: string) => stat(p).then(() => true, () => false)

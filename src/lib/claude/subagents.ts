@@ -26,9 +26,9 @@
 
 import { readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { readLines } from './agent-scan.ts'
+import { readLines } from '../core/read-lines.ts'
 import { stoppedTaskIds, TASK_TAG, type NotificationEntry } from './task-notification.ts'
-import { activeTranscript, projectsRoot } from './transcript.ts'
+import { activeTranscript, projectsRoot } from '../core/transcript.ts'
 
 /** An agent file untouched this long is a zombie, not a worker. */
 const FRESH_MS = 30 * 60_000
@@ -131,7 +131,7 @@ export async function countActiveSubagents(botDir: string, root = projectsRoot()
 }
 
 /** The newest write (ms) to any sub-agent transcript of `botDir`'s live session; null = none.
- *  Activity for sleeping agents (commands/idle-sleep.ts): a sub-agent at work writes there. */
+ *  Activity for sleeping agents (session/idle-sleep.ts): a sub-agent at work writes there. */
 export async function newestSubagentMs(botDir: string, root = projectsRoot()): Promise<number | null> {
   try {
     const transcript = activeTranscript(botDir, root)

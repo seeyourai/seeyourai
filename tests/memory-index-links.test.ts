@@ -1,7 +1,7 @@
 // Which notes a memory index marks retired: the marker must be about the note, not about something its line mentions.
 
 import { describe, expect, test } from 'bun:test'
-import { indexLinks } from '../src/lib/bot/memory-index-links.ts'
+import { indexLinks } from '../src/brain/memory-index-links.ts'
 
 const retired = (line: string) => indexLinks(line).map(l => l.retired)
 

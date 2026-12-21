@@ -1,10 +1,9 @@
 // "Sleep when idle" for one agent: SLEEP_AFTER_MINUTES in its .env, written through the config API.
-// Off by default. Refused for an agent on Claude Code's Telegram plugin (lib/bot/sleep-rules.ts); the server refuses it too.
+// Off by default. Refused for an agent on Claude Code's Telegram plugin (session/sleep-rules.ts); the server refuses it too.
 
 import { useState } from 'react'
 import { api } from '../api.ts'
-import { minutesLabel } from '../../lib/bot/idle-defaults.ts'
-import { SLEEP_KEY, sleepMinutes, sleepRefusal, sleepSummary } from '../../lib/bot/sleep-rules.ts'
+import { minutesLabel, SLEEP_KEY, sleepMinutes, sleepRefusal, sleepSummary } from '../../session/view.ts'
 import { ErrorBox } from './basics.tsx'
 import { Card } from './ui/card.tsx'
 import { Label } from './ui/label.tsx'

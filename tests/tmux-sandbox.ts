@@ -6,7 +6,7 @@
 
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 
 export function testSocket(sockDir: string): string {
   return join(sockDir, `tmux-${process.getuid?.() ?? 0}`, 'default')

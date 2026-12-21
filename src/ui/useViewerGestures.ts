@@ -7,7 +7,7 @@
 // takes the gesture for a page scroll or zoom.
 
 import { useEffect, useRef, type RefObject } from 'react'
-import { isDoubleTap, type Tap } from '../lib/channels/chat-reactions.ts'
+import { isDoubleTap, type Tap } from '../chat/view.ts'
 import {
   HOME, classifySwipe, clampView, distance, isZoomed, midpoint, pinchView, toggleZoom, transformOf, wheelScale, zoomAbout,
   type Point, type Size, type View,

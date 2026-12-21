@@ -20,7 +20,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from './ui/resiz
 import { CheckIcon, ChevronRightIcon, LoaderCircleIcon, PanelRightCloseIcon, PanelRightOpenIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { useSessionScope } from '../hooks.ts'
-import type { Board } from '../../lib/bot/board-model.ts'
+import type { Board } from '../../lib/core/board-model.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { useBotBoard } from '../useBotBoard.ts'
 import { useCanvas } from '../canvas/useCanvas.ts'

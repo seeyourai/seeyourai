@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { expandTilde } from './paths.ts'
 import { assets } from './assets.ts'
+import { DEFAULT_BRAND_FIELDS } from './brand-default.ts'
 
 export interface Brand {
   id: string
@@ -57,7 +58,7 @@ export function parseBrand(json: string, iconSvg: string, base: Brand | null = n
 
 /** Only used when the built-in pack's own files cannot be read (never in a good checkout or binary). */
 const FALLBACK: Brand = {
-  id: DEFAULT_BRAND_ID, name: 'See Your AI', shortName: 'See Your AI', tagline: 'your agents', command: 'seeyourai',
+  ...DEFAULT_BRAND_FIELDS, command: 'seeyourai',
   accent: { from: '#f97316', to: '#ec4899' }, primary: { dark: '#f97316', light: '#c2410c' },
   iconSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#f97316"/></svg>',
   iconSmallSvg: '',
@@ -132,3 +133,6 @@ export function brandSync(env: Record<string, string | undefined> = process.env)
     return FALLBACK
   }
 }
+
+/** The product's name as a person reads it, for text built without an await (notifications, prompts, CLI). */
+export const brandName = (env: Record<string, string | undefined> = process.env): string => brandSync(env).name

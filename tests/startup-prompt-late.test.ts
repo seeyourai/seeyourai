@@ -1,7 +1,7 @@
 // The development-channels question can show long after a launch (a relaunch on a loaded
 // machine): the poller keeps watching for it, and answers only that question.
 import { describe, expect, test } from 'bun:test'
-import { autoAcceptStartupPrompts, STARTUP_PROMPTS, type StartupPane } from '../src/commands/startup-prompts.ts'
+import { autoAcceptStartupPrompts, STARTUP_PROMPTS, type StartupPane } from '../src/screen/startup-prompts.ts'
 
 // A capture of the dialog from a live agent (Claude Code, 2026-12): lowercase footer.
 const REAL_DIALOG = ['  ❯ 1. I am using this for local development', '    2. Exit', '  enter to confirm · esc to cancel'].join('\n')

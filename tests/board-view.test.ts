@@ -5,7 +5,7 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { chipLabel, dropIndex, laneOf, parseLabels } from '../src/ui/board-view.ts'
 import type { SortMode } from '../src/ui/board-sort.ts'
-import type { Board, BoardTask } from '../src/lib/bot/board-model.ts'
+import type { Board, BoardTask } from '../src/lib/core/board-model.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { BoardView } = (await ui('components/BoardTab.tsx')) as { BoardView: (p: { bot: string; board: Board; act: () => Promise<boolean>; onOpen?: (id: string) => void; sort?: SortMode; now?: number }) => ReactElement }

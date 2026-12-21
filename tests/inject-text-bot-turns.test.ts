@@ -4,9 +4,9 @@ import { expect } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { suggestProviderCmd } from '../src/commands/bot-provider.ts'
-import { openTurn, readDropped, readOpenTurn } from '../src/lib/claude/turn.ts'
-import { dropTurn } from '../src/commands/inject.ts'
+import { suggestProviderCmd } from '../src/agent-settings/provider.ts'
+import { openTurn, readDropped, readOpenTurn } from '../src/screen/turn.ts'
+import { dropTurn } from '../src/screen/inject.ts'
 import { useInjectSandbox, ROOT, home, f, read, until, declare, TEXT, turns, outs, answers, at, upText, submitted } from './inject-sandbox.ts'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test, describe } = needs('listen', 'tmux')
@@ -71,7 +71,7 @@ describe('a bot that answers by its final text', () => {
     await dropTurn(dir)
     await dropTurn(dir)
     expect([answers(), readOpenTurn(dir), readDropped(dir)]).toEqual([['told a1'], null, { web: [{ id: 'a1', thread: 'main' }] }])
-    expect(read(join(ROOT, 'src/commands/watchdog.ts'))).toMatch(/await dropTurn\([^\n]*\n\s*noteRunning\(ctx\b/)
+    expect(read(join(ROOT, 'src/session/watchdog.ts'))).toMatch(/await dropTurn\([^\n]*\n\s*noteRunning\(ctx\b/)
   })
 
   test('starts even if those threads cannot be told', async () => {

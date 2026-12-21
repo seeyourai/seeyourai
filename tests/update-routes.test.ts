@@ -8,13 +8,13 @@ import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { updateRoutes, type UpdateRouteDeps } from '../src/commands/update-routes.ts'
-import { takeUpdateLocks, updateLockHolder } from '../src/commands/update-lock.ts'
-import type { PlanResult } from '../src/commands/update-plan.ts'
-import { readUpdateState, updateFiles, writeUpdateState, type UpdateState } from '../src/commands/update-state.ts'
-import { cleanUpUpdateJob, jobEnv, launchedHow, startUpdateJob, systemdRunArgs, updateJobLabel, updateJobPlist, updateJobPlistPath } from '../src/commands/update-job.ts'
+import { updateRoutes, type UpdateRouteDeps } from '../src/update/routes.ts'
+import { takeUpdateLocks, updateLockHolder } from '../src/update/lock.ts'
+import type { PlanResult } from '../src/update/plan.ts'
+import { readUpdateState, updateFiles, writeUpdateState, type UpdateState } from '../src/update/state.ts'
+import { cleanUpUpdateJob, jobEnv, launchedHow, startUpdateJob, systemdRunArgs, updateJobLabel, updateJobPlist, updateJobPlistPath } from '../src/update/job.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
 import { mkdtempSync } from './tmp'
 
@@ -319,7 +319,7 @@ needs('listen').describe('/healthz for the update', () => {
       const plain = (await (await fetch(`http://127.0.0.1:${server.port}/healthz`)).json()) as Record<string, unknown>
       expect(plain.pid).toBeUndefined()
       expect(plain.sha).toBeUndefined()
-      const { askDaemon } = await import('../src/commands/update-apply.ts')
+      const { askDaemon } = await import('../src/update/apply.ts')
       expect(await askDaemon(server.port, home)).toEqual({ ours: true, pid: process.pid, sha: NEW, version: 'test' })
       // Another home's key cannot be proven, so it is told nothing.
       const other = join(root, 'other-home')

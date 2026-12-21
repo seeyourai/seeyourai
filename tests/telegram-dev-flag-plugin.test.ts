@@ -1,8 +1,8 @@
 // Claude Code 2.1.346 never starts the Telegram plugin named in --dangerously-load-development-channels.
 // New agents get server:telegram; an old BOT_CMD is untouched; status explains the silent case.
 import { describe, expect, test } from 'bun:test'
-import { channelArgs, setTelegramChannel, TELEGRAM_CHANNEL as PLUGIN } from '../src/lib/bot/channel-flags.ts'
-import { declaredChannels, explainPluginDevFlag, resolveChannelStates, PLUGIN_DEV_FLAG_BROKEN_FROM } from '../src/lib/channels/channel-status.ts'
+import { channelArgs, setTelegramChannel, TELEGRAM_CHANNEL as PLUGIN } from '../src/channels/command.ts'
+import { declaredChannels, explainPluginDevFlag, resolveChannelStates, PLUGIN_DEV_FLAG_BROKEN_FROM } from '../src/channels/status.ts'
 
 const SAYS = (v: string) =>
   `Claude Code ${v} doesn't start the Telegram plugin from --dangerously-load-development-channels. ` +

@@ -1,11 +1,11 @@
-// Plan spend of jobs as cost buckets (lib/claude/plan-job-costs.ts). Invented data only.
+// Plan spend of jobs as cost buckets (plan/job-costs.ts). Invented data only.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { jobCostBuckets, mergeJobBuckets } from '../src/lib/claude/plan-job-costs.ts'
-import { gatherPlanMeter } from '../src/commands/plan-meter-run.ts'
-import { LOCAL_WORKER } from '../src/lib/jobs/run-record.ts'
+import { jobCostBuckets, mergeJobBuckets } from '../src/plan/job-costs.ts'
+import { gatherPlanMeter } from '../src/plan/meter-run.ts'
+import { LOCAL_WORKER } from '../src/lib/core/local-worker.ts'
 import { mkdtempSync } from './tmp'
 
 const B = 600_000

@@ -5,7 +5,7 @@
 // THE KEY IS A CONTRACT: sya:board-sort = 'queue' | 'priority' | 'newest' | 'oldest' | 'title'
 // (one choice for every bot's board on this device; anything else reads back as the default).
 
-import { byPosition, compareIds, isHuman, PRIORITIES, priorityOf, type BoardTask } from '../lib/bot/board-model.ts'
+import { byPosition, compareIds, isHuman, PRIORITIES, priorityOf, type BoardTask } from '../lib/core/board-model.ts'
 import { relative } from './format.ts'
 
 export const SORT_KEY = 'sya:board-sort'

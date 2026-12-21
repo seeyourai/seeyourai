@@ -1,6 +1,6 @@
 // A binary install: one `seeyourai` file from a GitHub release (install.sh --binary), no
 // checkout and no bun. `seeyourai update` replaces that file with another release's
-// (commands/update-binary.ts does the I/O); this file is the rules it follows, with no I/O:
+// (update/binary.ts does the I/O); this file is the rules it follows, with no I/O:
 //
 //   where releases come from    the GitHub repository, through its API; or, when
 //                               SEEYOURAI_RELEASE_URL is set, a folder of one release's files,

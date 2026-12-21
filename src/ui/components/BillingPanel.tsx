@@ -1,5 +1,5 @@
 // "Bill to" of a Claude Code agent: its plan (the signed-in Claude subscription) or an Anthropic
-// API key. The rules live on the server (commands/bot-billing.ts); this only shows what it says.
+// API key. The rules live on the server (agent-settings/billing-change.ts); this only shows what it says.
 // The key is never sent to this page: a saved one is a blank field a new one can be typed over,
 // and it shows only behind "Reveal secrets", as BOT_ANTHROPIC_API_KEY in the config below.
 

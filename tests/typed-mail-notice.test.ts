@@ -1,15 +1,15 @@
 // A bot on typed delivery is told, in a line of the harness's own, that mail waits
-// (src/commands/typed-mail-notice.ts). Never who from or what it says.
+// (src/mail/typed-notice.ts). Never who from or what it says.
 
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { mailNoticeText, typedMailNotice } from '../src/commands/typed-mail-notice.ts'
-import { noteRunning } from '../src/lib/bot/provider.ts'
+import { mailNoticeText, typedMailNotice } from '../src/mail/typed-notice.ts'
+import { noteRunning } from '../src/screen/session-notes.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
-import type { BotContext } from '../src/lib/bot/config.ts'
-import type { InjectResult } from '../src/commands/inject.ts'
+import type { BotContext } from '../src/agents/config.ts'
+import type { InjectResult } from '../src/screen/inject.ts'
 import { mkdtempSync } from './tmp'
 
 let home: string

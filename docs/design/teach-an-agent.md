@@ -18,7 +18,7 @@ All names below are examples (`helperbot`, `pr-tidy`, `demo-host`).
 
 ## How an agent's instructions load today
 
-What a new session reads, in order (`startLoad` in `src/lib/bot/memory-checks.ts` walks the same
+What a new session reads, in order (`startLoad` in `src/brain/memory-checks.ts` walks the same
 path):
 
 | Layer | File | Loaded at start? |
@@ -35,13 +35,13 @@ in the index line itself; a rule about *when to use a skill* belongs in that ski
 
 Other pieces this design reuses:
 
-- **The change queue** (`src/lib/jobs/brain-changes.ts`, `seeyourai brain changes`): typed
+- **The change queue** (`src/brain/brain-changes.ts`, `seeyourai brain changes`): typed
   records (`c-<hex>`, kind `note | skill`, op `add | replace | archive`) that a job proposes and its
   agent accepts. Accept writes one file at a path built from kind and slug, never from the content.
 - **Propose, then tap** (`docs/HOST.md`): a proposal saved by the daemon, a Yes/No
   decision card in the thread, and a tap that needs a signed-in Full or Owner session, so the agent
   cannot approve its own change.
-- **`send-command`** (`src/lib/bot/send-command.ts`, `POST /api/bot/<id>/send-command`, scope
+- **`send-command`** (`src/screen/send-command.ts`, `POST /api/bot/<id>/send-command`, scope
   `full`, Terminal switch on): types `/<name> args` into the agent's tmux pane, only when its input
   box is on screen. The Terminal view's command box uses it. The chat composer does not.
 - **Chat delivery** (`channels/web`): a chat message reaches the agent as a `<channel …>` envelope.
@@ -204,7 +204,7 @@ the fresh-context question, `skill-trigger`, the Taught list with undo, the Grow
 
 ### What shipped in the first slice
 
-- **Change queue kind `instructions`** (`src/lib/jobs/teach.ts`). Accept writes one bullet under `## Taught` in the
+- **Change queue kind `instructions`** (`src/brain/teach.ts`). Accept writes one bullet under `## Taught` in the
   root `CLAUDE.md` (else a hand-written `AGENTS.md`; a generated one is refused). The proposal pins the file's sha256;
   accept is refused as **stale** when the file no longer hashes to it, and after 24 hours. The generic
   `brain changes accept` path refuses this kind.

@@ -5,7 +5,7 @@
 // user records, so `isMeta` is not a reason to skip one.
 //
 // Used by the idle check after a `/compact`: whatever the compaction writes, assistant records
-// included, must not read as the agent being active again (commands/idle-clear.ts).
+// included, must not read as the agent being active again (session/idle-clear.ts).
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return content

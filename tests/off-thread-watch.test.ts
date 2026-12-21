@@ -58,7 +58,7 @@ describe('watchOffThread', () => {
 })
 
 test('the board watcher, the chat feed and the chat socket do not call fs.watch themselves', () => {
-  for (const f of ['src/commands/board-watch.ts', 'src/commands/chat-feed.ts', 'src/commands/chat-ws.ts']) {
+  for (const f of ['src/board/watch.ts', 'src/chat/feed.ts', 'src/chat/ws.ts']) {
     const src = readFileSync(join(ROOT, f), 'utf8')
     expect({ f, imports: /import\s*\{[^}]*\bwatch\b[^}]*\}\s*from\s*'node:fs'/.test(src) }).toEqual({ f, imports: false })
     expect(src).toContain('watchOffThread')

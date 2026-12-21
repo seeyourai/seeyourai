@@ -6,7 +6,7 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { memoryChecks } from '../src/lib/bot/memory-checks.ts'
+import { memoryChecks } from '../src/brain/memory-checks.ts'
 import { cliKnows } from '../src/cli.ts'
 
 const temps: string[] = []

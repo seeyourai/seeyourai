@@ -8,7 +8,7 @@
 //   - OUTBOUND: the `react` tool appends the bot's own reaction line.
 //
 // Self-contained (no import from ../../src) like the rest of this channel. The
-// line shape and the emoji rule mirror src/lib/channels/chat-reactions.ts — that file
+// line shape and the emoji rule mirror src/chat/reactions.ts — that file
 // explains why a reaction line has no `direction` and no `id` — keep them in
 // sync (tests/chat-reactions.test.ts checks the two emoji rules agree).
 

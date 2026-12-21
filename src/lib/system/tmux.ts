@@ -3,8 +3,9 @@
 // when there is no `foo`, so a plain name can kill, type into or read another bot.
 
 import { basename, dirname } from 'node:path'
-import { execCapture, commandExists } from './proc.ts'
+import { execCapture, commandExists } from '../core/proc.ts'
 import { TERMINAL_KEYS, type TerminalKey } from './terminal-keys.ts'
+import { type ProcRow, descendantPids } from '../core/proc.ts'
 
 export function tmuxAvailable(): boolean {
   return commandExists('tmux')
@@ -268,4 +269,10 @@ export async function attach(session: string): Promise<number> {
 export async function switchClient(session: string): Promise<number> {
   const proc = Bun.spawn(['tmux', 'switch-client', '-t', exactSession(session)], { stdio: ['inherit', 'inherit', 'inherit'], env: process.env })
   return proc.exited
+}
+
+/** Every pid under a bot's tmux session, including the pane roots themselves. */
+export async function botSubtreePids(tmuxSession: string, rows: readonly Pick<ProcRow, 'pid' | 'ppid'>[]): Promise<Set<number>> {
+  const roots = await panePids(tmuxSession)
+  return new Set([...roots, ...descendantPids(roots, rows)])
 }

@@ -1,6 +1,6 @@
-// The agent canvas, end to end but for the browser: the rules (lib/channels/canvas.ts), the bot's
+// The agent canvas, end to end but for the browser: the rules (canvas/canvas.ts), the bot's
 // tool (channels/web/canvas.ts, and over real stdio), the daemon's routes and store
-// (commands/canvas*.ts), the chat socket frame, and that a tap reaches the bot as a message.
+// (src/canvas), the chat socket frame, and that a tap reaches the bot as a message.
 // Time is a parameter everywhere: nothing here sleeps.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
@@ -10,18 +10,18 @@ import { join } from 'node:path'
 import {
   applyClear, applyShow, emptyCanvas, formatTap, isRepeatTap, MAX_TAPS, parseCanvas, parseTap, pushTap, readResult, staleTap, TAP_REPEAT_MS, tapsOnCanvas,
   type CanvasState, type Tap,
-} from '../src/lib/channels/canvas.ts'
-import { MAX_A2UI_BYTES } from '../src/lib/channels/canvas-a2ui.ts'
+} from '../src/canvas/canvas.ts'
+import { MAX_A2UI_BYTES } from '../src/canvas/a2ui.ts'
 import { runCanvas, readCanvasState } from '../channels/web/canvas.ts'
-import { canvasRoutes } from '../src/commands/canvas-routes.ts'
-import { parseCookies, SESSION_COOKIE } from '../src/commands/auth-routes.ts'
-import { canvasPath, loadCanvas, loadTaps, recordTap } from '../src/commands/canvas.ts'
-import { chatDir, readThread } from '../src/commands/chat.ts'
-import { chatWebSocketHandler, makeChatSocketData } from '../src/commands/chat-ws.ts'
+import { canvasRoutes } from '../src/canvas/routes.ts'
+import { parseCookies, SESSION_COOKIE } from '../src/access/cookie.ts'
+import { canvasPath, loadCanvas, loadTaps, recordTap } from '../src/canvas/push.ts'
+import { chatDir, readThread } from '../src/chat/store.ts'
+import { chatWebSocketHandler, makeChatSocketData } from '../src/chat/ws.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { authDir, createSession } from '../src/lib/access/auth-store.ts'
-import { createGate } from '../src/lib/access/gate.ts'
-import { hostRoute } from '../src/lib/access/host-credential.ts'
+import { authDir, createSession } from '../src/access/auth-store.ts'
+import { createGate } from '../src/access/gate.ts'
+import { hostRoute } from '../src/access/host-credential.ts'
 import { startChannelServer } from './channel-server.ts'
 import { Changes } from './wait.ts'
 import { mkdtemp } from './tmp'

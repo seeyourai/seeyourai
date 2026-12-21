@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { CALL_SPEED_KEY, readCallSpeedSetting, writeCallSpeedSetting } from '../src/ui/call-speed-setting.ts'
-import { appendSpeed, readSpeeds, speedFile } from '../src/lib/voice/call-speed-log.ts'
+import { appendSpeed, readSpeeds, speedFile } from '../src/voice/call-speed-log.ts'
 import { mkdtempSync } from './tmp'
 
 describe('Show call speed', () => {

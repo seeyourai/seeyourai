@@ -56,7 +56,7 @@ The same from a terminal: `seeyourai buzz on <agent>` (or `--all`), `seeyourai b
 - If the plugin cannot sync (for example no community is connected yet) it tries again after 5 s, 15 s and
   60 s, then every 5 minutes, and at once when a community connects.
 - The names (product, command, site, repository, pointer folder, plugin id) are in one module,
-  `src/lib/core/product.ts`. After changing them, run `bun src/lib/buzz/plugin-manifest.ts --write` to remake
+  `src/lib/core/product.ts`. After changing them, run `bun src/buzz/plugin-manifest.ts --write` to remake
   the plugin's `manifest.json`; a test fails until that is done. The plugin's id is `seeyourai.buzz` and stays
   the same.
 - The plugin's id is `seeyourai.buzz`. A plugin made by hand earlier under another id is a different plugin in Buzz,

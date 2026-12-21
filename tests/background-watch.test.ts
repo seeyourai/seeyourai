@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test'
 import { mkdir, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { backgroundRoutes } from '../src/commands/background-routes.ts'
-import { BACKGROUND_ALERT_EVERY_MS, createBackgroundWatch, describeBackground, isInstalledCopy } from '../src/commands/background-watch.ts'
-import { sameTogether } from '../src/commands/memory-doctor.ts'
+import { backgroundRoutes } from '../src/service/background-routes.ts'
+import { BACKGROUND_ALERT_EVERY_MS, createBackgroundWatch, describeBackground, isInstalledCopy } from '../src/service/background-watch.ts'
+import { sameTogether } from '../src/brain-care/inbox-doctor.ts'
 import type { MachineCheck } from '../src/commands/machine-check.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { mkdtemp } from './tmp.ts'
 
 const HOUR = 3_600_000
@@ -41,7 +41,7 @@ async function fixture(lastAgo: number | null) {
 
 test('the stamp the job leaves in a temp home is what the watch reads', async () => {
   const { home } = await fixture(27 * HOUR)
-  const { lastTickAt } = await import('../src/commands/ops-alert.ts')
+  const { lastTickAt } = await import('../src/lib/core/clock-stamp.ts')
   expect(T0 - lastTickAt(home)!).toBe(27 * HOUR)
 })
 
@@ -167,7 +167,7 @@ test('a repair that did not help is not repeated for an hour', async () => {
 })
 
 test('installedTickServes names the home the installed job serves', async () => {
-  const { installedTickServes } = await import('../src/commands/background-watch.ts')
+  const { installedTickServes } = await import('../src/service/background-watch.ts')
   const home = await mkdtemp('/tmp/sya-bg-')
   const mine = join(home, 'mine')
   const cron = (h: string | null) => async () => ['# >>> SEEYOURAI TICK (managed by seeyourai; do not edit) >>>', ...(h ? [`SEEYOURAI_HOME=${h}`] : []), '* * * * * /x/seeyourai tick', '# <<< SEEYOURAI TICK <<<'].join('\n')

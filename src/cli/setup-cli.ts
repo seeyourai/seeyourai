@@ -1,13 +1,12 @@
 // `seeyourai setup`: the setup page's steps at a terminal, with the same code. What
 // is done is read off the machine. Nobody there = it says what is missing.
 
-import { MIN_CONTEXT, type OllamaModel } from '../commands/bot-provider.ts'
-import type { ClaudeLogin } from '../commands/claude-login.ts'
+import { MIN_CONTEXT, type OllamaModel } from '../ai-setup/index.ts'
+import { type ClaudeLogin, DEFAULT_MODEL, memoryNotes, OLLAMA_DOWNLOAD, type OllamaDeps, ollamaNow, OllamaPull, prepareModel, sameModel } from '../ai-setup/app.ts'
+import { SIGN_IN_LINE } from '../ai-setup/view.ts'
 import type { MachineCheck } from '../commands/machine-check.ts'
-import { DEFAULT_MODEL, memoryNotes, OLLAMA_DOWNLOAD, ollamaNow, OllamaPull, prepareModel, sameModel, type OllamaDeps } from '../commands/ollama-setup.ts'
-import type { DeclaredBrief } from '../lib/bot/bot-roster.ts'
-import { SIGN_IN_LINE } from '../lib/claude/sign-in.ts'
-import { BrainFolderError, describeBrainFolder, setBrainFolder } from '../lib/core/brain-folder.ts'
+import type { DeclaredBrief } from '../agents/index.ts'
+import { BrainFolderError, describeBrainFolder, setBrainFolder } from '../brain-care/app.ts'
 
 export interface SetupCliIO {
   /** Rejects when they leave. */

@@ -10,8 +10,8 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync, statSync, utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { newTaskFile } from '../../src/lib/bot/board.ts'
-import { escapeCwd } from '../../src/lib/claude/transcript.ts'
+import { newTaskFile } from '../../src/board/app.ts'
+import { escapeCwd } from '../../src/lib/core/transcript.ts'
 import { writeExampleSession, type ExampleAgent } from '../capacity/example-tree.ts'
 import { freePort } from '../capacity/stage.ts'
 

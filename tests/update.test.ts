@@ -9,10 +9,10 @@ import { chmodSync, cpSync, existsSync, readdirSync, readFileSync, realpathSync,
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execCapture } from '../src/lib/system/proc.ts'
-import { daemonProof, ensureDaemonKey } from '../src/lib/access/daemon-proof.ts'
-import { EXIT, lockedOut, runUpdate, type RunDeps, type RunOpts } from '../src/commands/update.ts'
-import { healthWindowMs, pollHealthy, type DaemonControl, type HealthWant } from '../src/commands/update-apply.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
+import { daemonProof, ensureDaemonKey } from '../src/access/daemon-proof.ts'
+import { EXIT, lockedOut, runUpdate, type RunDeps, type RunOpts } from '../src/update/update.ts'
+import { healthWindowMs, pollHealthy, type DaemonControl, type HealthWant } from '../src/update/apply.ts'
 import {
   checkoutLockFile,
   HANDOFF_MS,
@@ -28,12 +28,12 @@ import {
   updateHolder,
   updateLockHolder,
   type UpdateLock,
-} from '../src/commands/update-lock.ts'
-import { planUpdate, type Exec } from '../src/commands/update-plan.ts'
-import { readUpdateState, updateFiles, writeUpdateState, type UpdateState } from '../src/commands/update-state.ts'
-import { parseLstartUtc, processStart } from '../src/lib/system/process-start.ts'
-import { commandRuns, daemonControl } from '../src/commands/update-daemon.ts'
-import { daemonPidFile, type BackgroundDeps } from '../src/commands/daemon-background.ts'
+} from '../src/update/lock.ts'
+import { planUpdate, type Exec } from '../src/update/plan.ts'
+import { readUpdateState, updateFiles, writeUpdateState, type UpdateState } from '../src/update/state.ts'
+import { parseLstartUtc, processStart } from '../src/service/process-start.ts'
+import { commandRuns, daemonControl } from '../src/update/daemon.ts'
+import { daemonPidFile, type BackgroundDeps } from '../src/service/daemon-background.ts'
 import { mkdtemp } from './tmp'
 
 /** This home's lock alone, through the public path: `home` is not a git checkout, so it has no checkout lock. */
@@ -624,8 +624,8 @@ describe('one at a time', () => {
 })
 
 describe("the holder's start time", () => {
-  const SRC = join(import.meta.dir, '..', 'src', 'commands', 'update-lock.ts')
-  const START = join(import.meta.dir, '..', 'src', 'lib', 'system', 'process-start.ts')
+  const SRC = join(import.meta.dir, '..', 'src', 'update', 'lock.ts')
+  const START = join(import.meta.dir, '..', 'src', 'service', 'process-start.ts')
 
   test('a lock written in one time zone and language is live when read in another (the job vs the dashboard)', async () => {
     // As in production: the dashboard (one environment) writes or reads the lock, the launchd job
@@ -752,7 +752,7 @@ describe('stopped part way (Ctrl-C, launchctl bootout, systemctl stop)', () => {
   test('a real SIGTERM to a running update: it rolls back and exits 2, it is not just killed', async () => {
     const before = await head()
     await release('src.ts', 'export const v = 2\n')
-    const SRC = join(import.meta.dir, '..', 'src', 'commands', 'update.ts')
+    const SRC = join(import.meta.dir, '..', 'src', 'update', 'update.ts')
     const script = join(base, 'run.ts')
     await writeFile(script, [
       `import { runUpdate } from ${JSON.stringify(SRC)}`,

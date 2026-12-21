@@ -1,14 +1,14 @@
-// The member allowlist (lib/access/member-policy): pure, so every row is a table entry.
+// The member allowlist (access/member-policy): pure, so every row is a table entry.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { MEMBER_RULES, memberAllows, memberDeniedResponse, type MemberCtx } from '../src/lib/access/member-policy.ts'
-import { classifyRoute, isGrantableScope, isSessionScope, ROUTE_SCOPE_RULES, scopeAllows, SESSION_SCOPES } from '../src/lib/access/scope-policy.ts'
-import { saveAttachment } from '../src/commands/chat.ts'
+import { MEMBER_RULES, memberAllows, memberDeniedResponse, type MemberCtx } from '../src/access/member-policy.ts'
+import { classifyRoute, isGrantableScope, isSessionScope, ROUTE_SCOPE_RULES, scopeAllows, SESSION_SCOPES } from '../src/access/scope-policy.ts'
+import { saveAttachment } from '../src/chat/attachments.ts'
 import { copyOutboundFiles } from '../channels/web/outbound.ts'
-import { cleanAttachmentId } from '../src/lib/channels/thread-id.ts'
+import { cleanAttachmentId } from '../src/chat/thread-id.ts'
 
 const ALEX = 'per_aaaaaaaaaaaaaaaaaaaaaaaaaa'
 const ROBIN = 'per_bbbbbbbbbbbbbbbbbbbbbbbbbb'

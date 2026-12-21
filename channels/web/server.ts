@@ -19,14 +19,14 @@
  *   - "out" = bot -> human. Appended by THIS server's `reply` tool.
  * Append-only; the files double as durable per-thread history the dashboard
  * reads back. This shape + layout is a cross-process contract with the
- * dashboard (src/commands/chat.ts) — keep the two in sync.
+ * dashboard (src/chat/store.ts) — keep the two in sync.
  *
  * Inbound: this server watches the threads dir and pushes each new "in" line as
  *   <channel source="web" thread="<id>" id="…" ts="…">text</channel>
  * Outbound: the `reply` tool, { text, thread } — reply INTO the thread the
  * message came from (pass its thread back).
  *
- * RECEIPTS (src/lib/channels/chat-receipts.ts). The ticks on a message of the human's: this server notes
+ * RECEIPTS (src/chat/receipts.ts). The ticks on a message of the human's: this server notes
  * in `receipts.jsonl`, beside the threads (never in one), when each message went into the bot's
  * session ("reached") and when the bot's transcript shows it took the message up ("started"), and then
  * when the turn that took it up ended, and how ("ended": finished, stopped, failed, lost;
@@ -44,7 +44,7 @@
  * shows it. A tap on it arrives like any message from the human.
  *
  * DECISION CARDS (./ask.ts). The `ask` tool puts a question with up to three lettered choices
- * INTO the thread, as an "out" line with a `decision` field (src/lib/channels/chat-decision.ts);
+ * INTO the thread, as an "out" line with a `decision` field (src/chat/decision.ts);
  * the dashboard draws it like a message, and a tap comes back as the human's "in" line replying to it.
  *
  * INJECT MODE (./inject.ts, BOT_CHANNEL_DELIVERY=inject): the same envelope typed
@@ -69,20 +69,20 @@ import { ASK_TOOL, runAsk } from './ask.ts'
 import { botReactionLine, isMessageId, isReactionEmoji } from './reactions.ts'
 import { commitCursor, cursorFor, emptyState, newInbound, parseState, realIo, remember, resetCursor, threadHasMessage, threadHasText, type Inbound, type InboundState, type NewInbound, type PlaceOpts } from './inbound.ts'
 
-import { isReplyTo } from '../../src/lib/channels/chat-reply.ts'
+import { isReplyTo } from '../../src/chat/reply.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { agentInboxOf, dropForAgent, pushToAgent } from '../agent-inbox.ts'
 import { SWEEP_MS, exitWhenOrphaned, followDir } from '../follow.ts'
-import { appendWhole, History, historyBotDir, importWebThreads, secretsFor, writeWebStore } from '../../src/lib/bot/history.ts'
-import { appendThreadChunk, threadsLockPath } from '../../src/lib/channels/thread-roll.ts'
-import { markThreadWriter } from '../../src/lib/channels/thread-writers.ts'
+import { appendWhole, historyFor, historyRoot, importWebThreads, writeWebStore } from '../../src/history/store.ts'
+import { appendThreadChunk, threadsLockPath } from '../../src/chat/thread-roll.ts'
+import { markThreadWriter } from '../../src/chat/thread-writers.ts'
 import { createPermissionRelay, PERMISSION_CAPABILITY, permissionsEnabled } from './permissions.ts'
-import { PERMISSIONS_FILE } from '../../src/lib/channels/permission-log.ts'
-import { endedLine, foldReceiptLines, openTurnsOf, RECEIPTS_FILE, receiptIdsOf, receiptLine, sinceLine, type ReceiptStage } from '../../src/lib/channels/chat-receipts.ts'
+import { PERMISSIONS_FILE } from '../../src/permissions/log.ts'
+import { endedLine, foldReceiptLines, openTurnsOf, RECEIPTS_FILE, receiptIdsOf, receiptLine, sinceLine, type ReceiptStage } from '../../src/chat/receipts.ts'
 import { readPickedUp } from '../../src/lib/claude/web-picked-up.ts'
-import { activeTranscript } from '../../src/lib/claude/transcript.ts'
+import { activeTranscript } from '../../src/lib/core/transcript.ts'
 import { fsWatchIo, lookAtWatch, newWatch, WATCH_MAX_MS, type EndWatch } from '../../src/lib/claude/web-turn-end.ts'
-import { exitIfNotAgentSession } from '../../src/lib/bot/agent-session.ts'
+import { exitIfNotAgentSession } from '../../src/lib/core/agent-session.ts'
 
 // Plain Claude Code in the agent's folder reads the same .mcp.json: it must not run the agent's chat.
 exitIfNotAgentSession('web')
@@ -93,10 +93,9 @@ const AGENT_INBOX = agentInboxOf(process.env)
 const CHAT_DIR = join(HOME_DIR, 'channels', SELF, 'web')
 const OLD_THREADS_DIR = join(CHAT_DIR, 'threads')
 // HISTORY_TO_REPO=on: the threads are the bot's history in its repo, written under its autosync lock.
-const HISTORY_BOT_DIR = historyBotDir(process.env)
-const HISTORY = HISTORY_BOT_DIR ? new History({ botDir: HISTORY_BOT_DIR, known: () => secretsFor(HOME_DIR, SELF, process.env) }) : null
-const THREADS_DIR = HISTORY_BOT_DIR ? join(HISTORY_BOT_DIR, 'history', 'web') : OLD_THREADS_DIR
-// Mirrors attachmentsDir() in src/commands/chat.ts — the dashboard serves files
+const HISTORY = historyFor(process.env, { home: HOME_DIR, bot: SELF })
+const THREADS_DIR = HISTORY ? join(historyRoot(HISTORY.botDir), 'web') : OLD_THREADS_DIR
+// Mirrors attachmentsDir() in src/chat/store.ts — the dashboard serves files
 // from here at /api/chat/<bot>/attachments/<name>.
 const ATTACHMENTS_DIR = join(CHAT_DIR, 'attachments')
 // What `reply { files }` may send: anything, or (a restricted bot) only its own
@@ -124,40 +123,20 @@ if (existsSync(LEGACY) && !existsSync(MAIN) && !existsSync(join(OLD_THREADS_DIR,
   }
 }
 
-// ---- the note picker (NOTE_PICKER=off|log|show, off by default) ---------------------------------
+// ---- reminders from its notes (NOTE_PICKER=off|log|show, off by default) ---------------------------------
 // log: after a message from the owner is delivered, one small model call writes down which saved notes
-// would fit it (lib/bot/note-picker.ts). Never awaited, never throws: delivery does not wait for it.
+// would fit it (reminders/picker.ts). Never awaited, never throws: delivery does not wait for it.
 // show: the owner's message waits for that call, SHOW_WAIT_MS at most, and goes with what it picked
-// added after its text (lib/bot/note-show.ts). While it waits it stays unread on disk (the cursor
+// added after its text (reminders/show.ts). While it waits it stays unread on disk (the cursor
 // stops before it), so a restart delivers it, once; nothing else is delivered meanwhile, so nothing
 // overtakes it. Anything wrong with the pick means only that the message goes without the block.
+const BOT_DIR_FOR_TRANSCRIPT = process.env.BOT_DIR || process.cwd()
 const PICKER_ASKED = (process.env.NOTE_PICKER ?? '').trim().toLowerCase()
 // Loaded only when the setting is there: off (the default) costs nothing.
-const PICKER = PICKER_ASKED && PICKER_ASKED !== 'off' ? await import('../../src/lib/bot/note-picker.ts') : null
-const PICKER_SETTINGS = PICKER?.parseSettings(process.env)
-const pickerWarn = PICKER ? PICKER.onceEach(s => process.stderr.write(`web channel: ${s}\n`)) : () => {}
-for (const w of PICKER_SETTINGS?.warnings ?? []) pickerWarn(w)
-const pickerSession = new Set<string>()
-const SHOW = PICKER && PICKER_SETTINGS?.mode === 'show' ? await import('../../src/lib/bot/note-show.ts') : null
-// The wait can be set shorter or longer for a test only; owners have no setting for it.
-const SHOW_WAIT = Number(process.env.BOT_NOTE_SHOW_WAIT_MS) || SHOW?.SHOW_WAIT_MS || 0
-const HOLDER = SHOW && PICKER && PICKER_SETTINGS ? new SHOW.NoteHolder({
-  waitMs: SHOW_WAIT,
-  now: Date.now,
-  setTimer: (fn, ms) => setTimeout(fn, ms),
-  clearTimer: t => clearTimeout(t as ReturnType<typeof setTimeout>),
-  pick: (meta, onPicked) => PICKER.runPick({ botDir: BOT_DIR_FOR_TRANSCRIPT, settings: PICKER_SETTINGS, fetch: (u, i) => fetch(u, i), threadTail, session: pickerSession, warn: pickerWarn, onPicked }, meta)
-    .then(line => {
-      if (line) process.stderr.write(`web channel: note pick for id=${meta.id || '?'} written down${line.late ? ' (late)' : ''}\n`)
-      return line
-    }),
-  wake: () => drainAll(),
-  log: s => process.stderr.write(`web channel: ${s}\n`),
-}) : null
-/** show: this message may wait for its pick (the owner's own typed message; never one spoken on a call). */
-function mayWait(meta: Record<string, string>, content: string): boolean {
-  return !!(SHOW && PICKER?.eligible(meta, content) && !SHOW.isSpoken(content))
-}
+const REMINDERS = PICKER_ASKED && PICKER_ASKED !== 'off'
+  ? (await import('../../src/reminders/index.ts')).remindersFor(process.env, { botDir: BOT_DIR_FOR_TRANSCRIPT, threadTail, say: s => process.stderr.write(`web channel: ${s}\n`) })
+  : null
+const HOLDER = REMINDERS?.holder(() => drainAll()) ?? null
 const holdKey = (tid: string, id: string | undefined) => `${tid}\n${id ?? ''}`
 function threadTail(thread: string): string {
   try {
@@ -172,22 +151,12 @@ function threadTail(thread: string): string {
     } finally { closeSync(fd) }
   } catch { return '' }
 }
-/** After a delivery, a pick for the log only (log; in show mode, a message that did not wait). */
-function pickNotesFor(meta: Record<string, string>): void {
-  if (!PICKER || (PICKER_SETTINGS?.mode !== 'log' && PICKER_SETTINGS?.mode !== 'show')) return
-  const run = PICKER.runPick
-  setTimeout(() => {
-    run({ botDir: BOT_DIR_FOR_TRANSCRIPT, settings: PICKER_SETTINGS, fetch: (u, i) => fetch(u, i), threadTail, session: pickerSession, warn: pickerWarn }, meta).catch(() => {})
-  }, 0)
-}
-
 // ---- receipts: the ticks on the human's messages ------------------------------------------------
 const RECEIPTS = join(CHAT_DIR, RECEIPTS_FILE)
 const RECEIPTS_KEEP = 2000
 const PICK_UP_POLL_MS = Number(process.env.BOT_RECEIPT_POLL_MS) || 1500
 /** A message not seen taken up this long after it reached is let go (the bot may be stuck; a reply still shows it). */
 const PICK_UP_GIVE_UP_MS = 20 * 60_000
-const BOT_DIR_FOR_TRANSCRIPT = process.env.BOT_DIR || process.cwd()
 
 function writeReceipt(line: string): void {
   try {
@@ -295,9 +264,9 @@ const threadFile = (tid: string) => join(THREADS_DIR, `${sanitizeId(tid)}.jsonl`
 
 /** Append one line to a thread file: in the repo, scanned, its files kept, under the lock. */
 // Every writer of a thread holds the threads lock; the first append of a month may roll the live file
-// into its archive first (src/lib/channels/thread-roll.ts, ROLL_THREADS / SEEYOURAI_ROLL_THREADS).
+// into its archive first (src/chat/thread-roll.ts, ROLL_THREADS / SEEYOURAI_ROLL_THREADS).
 const THREADS_LOCK = threadsLockPath(CHAT_DIR)
-// This process takes that lock and reads archives: say so, or no thread of this home rolls while it runs (src/lib/channels/thread-writers.ts).
+// This process takes that lock and reads archives: say so, or no thread of this home rolls while it runs (src/chat/thread-writers.ts).
 markThreadWriter(HOME_DIR, 'web-channel')
 const rollLog = (s: string) => process.stderr.write(`web channel: ${s}\n`)
 async function keepLine(file: string, rec: object): Promise<void> {
@@ -565,7 +534,7 @@ function notifyAll(): void {
       let held = false
       const hk = holdKey(tid, meta.id)
       if (HOLDER) {
-        const t = HOLDER.take(hk, tid, content, meta, mayWait(meta, content))
+        const t = HOLDER.take(hk, tid, content, meta, REMINDERS!.mayWait(meta, content))
         if (!t) {
           off = start
           holding = what
@@ -588,7 +557,7 @@ function notifyAll(): void {
         remember(state, tid, key)
         HOLDER?.delivered(hk)
         if (meta.kind !== 'reaction') noteReached(tid, meta.id!)
-        if (!held) pickNotesFor(meta)
+        if (!held) REMINDERS?.note(meta)
         continue
       }
       remember(state, tid, key)
@@ -597,7 +566,7 @@ function notifyAll(): void {
         .then(() => {
           process.stderr.write(`web channel: delivered ${what}\n`)
           if (meta.kind !== 'reaction') noteReached(tid, meta.id!)
-          if (!held) pickNotesFor(meta)
+          if (!held) REMINDERS?.note(meta)
         })
         .catch(e => process.stderr.write(`web channel: DELIVERY FAILED ${what}: ${e}\n`))
     }
@@ -683,7 +652,7 @@ async function injectPass(): Promise<boolean> {
     let held = false
     const hk = holdKey(next.tid, next.meta.id)
     if (HOLDER) {
-      const t = HOLDER.take(hk, next.tid, next.content, next.meta, mayWait(next.meta, next.content))
+      const t = HOLDER.take(hk, next.tid, next.content, next.meta, REMINDERS!.mayWait(next.meta, next.content))
       if (!t) {
         process.stderr.write(`web channel: holding ${what} for its note pick\n`)
         await HOLDER.settled()
@@ -702,7 +671,7 @@ async function injectPass(): Promise<boolean> {
     HOLDER?.delivered(hk)
     process.stderr.write(`web channel: typed ${what} into ${SELF}'s session\n`)
     if (next.meta.kind !== 'reaction') noteReached(next.tid, next.meta.id!)
-    if (!held) pickNotesFor(next.meta)
+    if (!held) REMINDERS?.note(next.meta)
   }
 }
 
@@ -746,11 +715,11 @@ if (HISTORY) {
   const take = async () => (await importWebThreads(OLD_THREADS_DIR, HISTORY)).merged.forEach(t => merged.add(t))
   try {
     await take()
-    writeWebStore(CHAT_DIR, HISTORY_BOT_DIR)
+    writeWebStore(CHAT_DIR, HISTORY?.botDir ?? null)
     await take()
   } catch (e) {
     process.stderr.write(`web channel: moving the threads into ${THREADS_DIR} failed: ${e}\n`)
-    writeWebStore(CHAT_DIR, HISTORY_BOT_DIR)
+    writeWebStore(CHAT_DIR, HISTORY?.botDir ?? null)
   }
   // Lines added on top of a thread that was already there are old: not delivered again.
   if (merged.size) {

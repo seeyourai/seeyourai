@@ -5,7 +5,7 @@
 
 import { mkdir, readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { brainRoot } from '../core/brain-root.ts'
+import { brainRoot } from '../../brain/brain-root.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 
 export const ABOUT_YOU_FILE = 'about-you.md'

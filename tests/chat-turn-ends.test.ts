@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   applyReceipts, cleanReceipt, endedLine, foldReceiptLines, openTurnsOf, receiptLine, receiptSig, sinceLine, type ChatReceipt,
-} from '../src/lib/channels/chat-receipts.ts'
+} from '../src/chat/receipts.ts'
 import { ADOPT_TAIL_BYTES, WATCH_MAX_MS, feedLines, lookAtWatch, newWatch, type WatchIo } from '../src/lib/claude/web-turn-end.ts'
 import { NEXT_ANSWER_GAP_MS, OPEN_GRACE_MS, STOP_LAG_MS, turnView, turnsOf, type TurnLine } from '../src/ui/chat-turns.ts'
 

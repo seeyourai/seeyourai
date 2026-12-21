@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
 import { buzzRowState } from '../buzz-state.ts'
 import { Link } from './bot-parts.tsx'
-import { pageOf } from '../nav.ts'
+import { pageOf } from '../../lib/core/nav.ts'
 
 export function BotBuzzRow({ bot }: { bot: string }) {
   const poll = usePoll(api.buzz, 15_000, [bot])

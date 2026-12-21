@@ -13,17 +13,20 @@
 //   - the service leaves behind a run that ignores its stop, and starts a new one (and `stop` returns).
 // No sleeps: deadlines, clocks and the watchdog are driven by hand. No real Tailscale, daemon, home or primary.
 
+import { IDENTITY_DEADLINE_MS, primaryPath } from '../src/workers/worker-primary.ts'
+import type { PrimaryFile } from '../src/workers/worker-types.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Tailnet, TailnetNode } from '../src/lib/access/host-credential.ts'
-import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
-import { execGroup } from '../src/lib/system/proc.ts'
-import { newWorkerKeys, spkiPin } from '../src/lib/jobs/worker-trust.ts'
-import { IDENTITY_DEADLINE_MS, primaryPath, runWorker, type PrimaryFile, type RunDeps } from '../src/commands/worker-agent.ts'
-import { createWorkerService, WORKER_ABANDON_MS, WORKER_STALL_MS } from '../src/commands/worker-service.ts'
+import type { Tailnet, TailnetNode } from '../src/access/host-credential.ts'
+import { generateSelfSignedCert } from '../src/lib/core/x509-self-signed.ts'
+import { execGroup } from '../src/lib/core/proc.ts'
+import { newWorkerKeys, spkiPin } from '../src/workers/worker-trust.ts'
+import { runWorker } from '../src/workers/worker-agent.ts'
+import type { RunDeps } from '../src/workers/worker-types'
+import { createWorkerService, WORKER_ABANDON_MS, WORKER_STALL_MS } from '../src/workers/worker-service.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

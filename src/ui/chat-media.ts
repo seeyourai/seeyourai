@@ -6,7 +6,7 @@
 //                   viewer pages through
 //   moveIndex       one step through that sequence, stopping at either end
 
-import { splitMarkers, type Attachment, type ChatPart } from '../lib/channels/chat-markers.ts'
+import { type Attachment, type ChatPart, splitMarkers } from '../chat/view.ts'
 
 export type ImagePart = Attachment<'image'>
 

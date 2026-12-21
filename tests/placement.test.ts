@@ -1,4 +1,4 @@
-// Automatic placement (lib/jobs/placement.ts): "go run this" finds the computer that fits. The pure rules, the same through
+// Automatic placement (workers/placement.ts): "go run this" finds the computer that fits. The pure rules, the same through
 // the Run now route and the placement preview, and `job run` with no --on. All invented (demo-linux, demo-mac, helperbot).
 
 import { afterAll, describe, expect, test } from 'bun:test'
@@ -6,15 +6,15 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
-import { TIER_ROUTES } from '../src/lib/jobs/model-tiers.ts'
-import { ladder, pickPlacement, placedNote, placementLine, type PlacementCandidate } from '../src/lib/jobs/placement.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { runJobCli } from '../src/commands/job-cli.ts'
-import { runTierCli } from '../src/commands/tier-cli.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
+import { TIER_ROUTES } from '../src/workers/model-tiers.ts'
+import { ladder, pickPlacement, placedNote, placementLine, type PlacementCandidate } from '../src/workers/placement.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { runJobCli } from '../src/workers/job-cli.ts'
+import { runTierCli } from '../src/workers/tier-cli.ts'
 import { placementWords } from '../src/ui/run-now.ts'
 
 const temps: string[] = []

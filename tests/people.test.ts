@@ -1,15 +1,16 @@
-// People (lib/access/people): the store, its limits, its cascades, and what an older daemon does with the file.
+// People (access/people): the store, its limits, its cascades, and what an older daemon does with the file.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtemp } from './tmp'
-import { allSessions, anySession, authDir, createSession, digest, loadAuth, revokeAllSessions, revokeSession, saveAuth, sessionRecord, updateAuth, type AuthState, type PersonSessionRecord } from '../src/lib/access/auth-store.ts'
-import { PERSON_NAME_MAX, addPerson, cleanPersonName, dropPushFor, findPerson, isPersonId, MAX_PEOPLE, MAX_PERSON_AGENTS, newPersonId, personAgentNamesNow, personAgentsNow, removePerson, updatePerson, whyNotRelaxSignIn } from '../src/lib/access/people.ts'
-import { DEVICE_NAME_MAX, removeDevice } from '../src/lib/access/devices.ts'
-import { listSessions, revokeSessionByHandle, sessionHandle } from '../src/lib/access/device-requests.ts'
-import { sessionScope } from '../src/lib/access/scope-policy.ts'
-import type { BotNames } from '../src/lib/bot/bot-resolve.ts'
+import { allSessions, anySession, authDir, createSession, loadAuth, revokeAllSessions, revokeSession, saveAuth, sessionRecord, updateAuth, type AuthState, type PersonSessionRecord } from '../src/access/auth-store.ts'
+import { digest } from '../src/lib/core/secrets.ts'
+import { PERSON_NAME_MAX, addPerson, cleanPersonName, dropPushFor, findPerson, isPersonId, MAX_PEOPLE, MAX_PERSON_AGENTS, newPersonId, personAgentNamesNow, personAgentsNow, removePerson, updatePerson, whyNotRelaxSignIn } from '../src/access/people.ts'
+import { DEVICE_NAME_MAX, removeDevice } from '../src/access/devices.ts'
+import { listSessions, revokeSessionByHandle, sessionHandle } from '../src/access/device-requests.ts'
+import { sessionScope } from '../src/access/scope-policy.ts'
+import type { BotNames } from '../src/agents/resolve.ts'
 
 const homes: string[] = []
 afterEach(async () => { for (const h of homes.splice(0)) await rm(h, { recursive: true, force: true }) })
@@ -274,7 +275,7 @@ describe('looksLikeState', () => {
   })
 })
 
-// A copy of what an older daemon checks (lib/access/auth-store looksLikeState and sessionScope, before people):
+// A copy of what an older daemon checks (access/auth-store looksLikeState and sessionScope, before people):
 // unknown top-level keys are kept and ignored, sessions are read from `sessions` only, a session with no scope is Full or Owner.
 describe('rollback: an older daemon reads this file', () => {
   const OLD_SCOPES = ['owner', 'full', 'no-terminal', 'chat']

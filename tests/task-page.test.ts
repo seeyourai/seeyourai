@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { Board, BoardAction, BoardTask } from '../src/lib/bot/board-model.ts'
+import type { Board, BoardAction, BoardTask } from '../src/lib/core/board-model.ts'
 import { applyAction, assigneeChoices, assigneeWords, criteriaProgress, saveChange, statusTone, waitingOnYou } from '../src/ui/task-page.ts'
 
 const STATUSES = ['To Do', 'In Progress', 'Done']

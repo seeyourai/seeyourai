@@ -6,7 +6,7 @@
 import { useBoardWaiting } from '../useBotList.ts'
 import { Disclosure } from './Disclosure.tsx'
 import { Link } from './bot-parts.tsx'
-import { taskHref } from '../bot-tabs.ts'
+import { taskHref } from '../../lib/core/bot-tabs.ts'
 import { deviceKV } from '../chat-seen.ts'
 import type { BoardWaiting } from '../api.ts'
 import type { OpenStore } from '../open-state.ts'

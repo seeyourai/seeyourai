@@ -10,8 +10,8 @@ import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon } from '../src/commands/daemon.ts'
-import { createRequestGuard, isOwnOrigin, isStateChanging } from '../src/lib/access/request-guard.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { createRequestGuard, isOwnOrigin, isStateChanging } from '../src/access/request-guard.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
 import { mkdtemp } from './tmp'
 
@@ -126,7 +126,7 @@ needs('listen').describe('sign-in off: another web page cannot act on the dashbo
 
 // These tests reach the daemon at 127.0.0.1 and send the Host another caller would. A request
 // at loopback that names another host can only have come through a proxy here, and with sign-in
-// off that is judged by the address the proxy says it came from (lib/access/gate): so these say
+// off that is judged by the address the proxy says it came from (access/gate): so these say
 // it came from the tailnet, as Tailscale Serve does.
 const FROM_TAILNET = { 'x-forwarded-for': '100.101.102.103' }
 const fromTailnet = (host: string): Record<string, string> => ({ host, ...FROM_TAILNET })
@@ -137,7 +137,7 @@ needs('listen').describe('sign-in off: everything that talks to it today keeps w
       // A state-changing POST from a phone or CLI through a proxy here (the dashboard's send).
       expect(await raw(h.port, { method: 'POST', path: '/api/mailgraph/send', headers: fromTailnet('100.101.102.103:4300'), body: MAIL })).toBe(200)
       expect((await inbox(h)).length).toBe(1)
-      // Mail delivery itself is another daemon's call, made directly: through a proxy it is no computer this one trusts (lib/access/mail-trust).
+      // Mail delivery itself is another daemon's call, made directly: through a proxy it is no computer this one trusts (access/mail-trust).
       expect(await raw(h.port, { method: 'POST', path: '/api/mail', headers: fromTailnet('100.101.102.103:4300'), body: MAIL })).toBe(403)
       expect((await inbox(h)).length).toBe(1)
       expect(await raw(h.tlsPort, { method: 'POST', path: '/api/applog', tls: true, body: JSON.stringify({ level: 'info', msg: 'hi' }) })).not.toBe(403)

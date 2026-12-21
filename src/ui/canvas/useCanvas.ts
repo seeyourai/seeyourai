@@ -4,7 +4,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
-import type { CanvasState } from '../../lib/channels/canvas.ts'
+import type { CanvasState } from '../../canvas/index.ts'
 import { canvasStore } from './store.ts'
 import { phoneLayer, type Layer } from './phone.ts'
 import { hasNew, type Snap } from './sheet.ts'

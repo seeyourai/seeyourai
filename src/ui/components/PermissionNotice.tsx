@@ -1,9 +1,8 @@
 // Under a bot's title on every tab of its page: a bot that still skips all permission checks only
 // because auto mode would not work on its model (the owner decides, in Settings → Permissions),
-// and a permission change that waits for its next restart (lib/bot/permission-label.ts).
+// and a permission change that waits for its next restart (agent-settings/permission-label.ts).
 
-import type { PermissionSummary } from '../../lib/bot/permission-label.ts'
-import { permissionPendingText } from '../../lib/bot/permission-label.ts'
+import { type PermissionSummary, permissionPendingText } from '../../agent-settings/view.ts'
 import { Link } from './bot-parts.tsx'
 import { AttentionCard } from './AttentionCard.tsx'
 import { Button } from './ui/button.tsx'

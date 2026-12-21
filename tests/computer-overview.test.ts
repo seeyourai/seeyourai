@@ -12,7 +12,7 @@ const { summarize, totals, runningWords, trendWords, weekTrend, WEEK_MS } = (awa
   weekTrend(j: R[], names: string[], now: number): { jobs: number; runMs: number } | null; WEEK_MS: number
 }
 const { SummaryCard } = (await ui('views/MachinesView.tsx')) as { SummaryCard: (p: R) => ReactElement }
-const { PAGES, OTHER_ITEMS, menuItems } = (await ui('nav.ts')) as { PAGES: R[]; OTHER_ITEMS: R[]; menuItems(r: R): { id: string; href: string; group: string }[] }
+const { PAGES, OTHER_ITEMS, menuItems } = (await import('../src/lib/core/nav.ts')) as unknown as { PAGES: R[]; OTHER_ITEMS: R[]; menuItems(r: R): { id: string; href: string; group: string }[] }
 
 const { withThisComputer } = (await ui('computer-overview.ts')) as { withThisComputer(p: R[], v?: string | null): R[] }
 

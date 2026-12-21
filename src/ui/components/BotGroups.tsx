@@ -1,4 +1,4 @@
-// The owner's bot groups in the bot list (ui/bot-groups.ts, lib/bot/bot-groups.ts): the one place that reads
+// The owner's bot groups in the bot list (ui/bot-groups.ts, agents/groups.ts): the one place that reads
 // and saves them, the label over a group (collapse, rename, delete), "New group", (a bot's "Move to group" is in its row's menu, BotRowMenu.tsx). Built from shadcn's dropdown, input and sidebar parts.
 
 import { useState } from 'react'
@@ -17,7 +17,7 @@ const KEY = 'bot-groups'
 
 /**
  * The groups, and one way to change them: `change` takes the next list from the current one, shows it at once and saves it
- * (a refusal puts the old list back and says why in `error`). Saving is an Owner device's (lib/access/scope-policy): on a
+ * (a refusal puts the old list back and says why in `error`). Saving is an Owner device's (access/scope-policy): on a
  * device below, `canChange` is false, New group, Rename, Delete and Move are not offered, and opening or closing a group
  * is kept on this page only.
  */

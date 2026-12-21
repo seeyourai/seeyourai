@@ -1,7 +1,9 @@
 // The names a person sees outside the dashboard, and the ones other programs look for, in ONE place,
-// so a rename is a change here (plus `bun src/lib/buzz/plugin-manifest.ts --write` for the Buzz
+// so a rename is a change here (plus `bun src/buzz/plugin-manifest.ts --write` for the Buzz
 // plugin's committed manifest). The dashboard's own name, icon and colours come from the brand pack
 // (brand.ts, brand/README.md); these are the constants that code outside the page needs synchronously.
+
+import { brandName } from './brand.ts'
 
 export interface Product {
   readonly name: string
@@ -15,7 +17,7 @@ export interface Product {
 
 export const PRODUCT: Product = {
   /** What a person calls it. */
-  name: 'See Your AI',
+  get name() { return brandName() },
   /** The command. */
   cli: 'seeyourai',
   /** Where to install it from. */

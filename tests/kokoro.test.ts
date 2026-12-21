@@ -1,5 +1,5 @@
-// lib/voice/kokoro (config, voice allowlist, the resident worker) and Kokoro inside
-// lib/voice/voice + /api/voice/speak. No test here starts python or loads a model: the
+// voice/kokoro (config, voice allowlist, the resident worker) and Kokoro inside
+// voice/voice + /api/voice/speak. No test here starts python or loads a model: the
 // worker is an in-memory fake, except one test that runs a tiny BUN script
 // speaking the same protocol, to prove a real child process is stopped.
 
@@ -20,10 +20,10 @@ import {
   type WorkerProc,
   type Timers,
   type WorkerSpawner,
-} from '../src/lib/voice/kokoro.ts'
-import { createVoiceService, type RunResult, type Runner, type VoiceConfig } from '../src/lib/voice/voice.ts'
+} from '../src/voice/kokoro.ts'
+import { createVoiceService, type RunResult, type Runner, type VoiceConfig } from '../src/voice/voice.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { voiceOf } from '../src/lib/voice/bot-voice.ts'
+import { voiceOf } from '../src/voice/bot-voice.ts'
 import { fakeClock, flush } from './talk-sdk-fakes.ts'
 import { Changes } from './wait.ts'
 import { mkdtemp } from './tmp'
@@ -85,7 +85,7 @@ describe('config', () => {
     expect(c.voicesFile).toEndWith('models/voices-v1.0.bin')
     expect(c.voice).toBe('af_heart')
     expect(c.idleMs).toBe(10 * 60_000)
-    expect(c.worker).toEndWith('src/lib/voice/kokoro-worker.py')
+    expect(c.worker).toEndWith('src/voice/kokoro-worker.py')
   })
   test('every path is overridable; off switches it off; a namespaced default voice is accepted', () => {
     const c = kokoroConfigFromEnv({

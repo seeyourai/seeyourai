@@ -1,4 +1,4 @@
-// The brain folder card's API (commands/brain-folder-routes.ts, lib/core/brain-folder.ts) and its render.
+// The brain folder card's API (brain-care/folder-routes.ts, brain-care/folder.ts) and its render.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { execCapture } from '../src/lib/system/proc.ts'
-import { brainFolderRoutes } from '../src/commands/brain-folder-routes.ts'
-import { stripCredentials } from '../src/lib/core/brain-folder.ts'
-import { classifyRoute, scopeAllows } from '../src/lib/access/scope-policy.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
+import { brainFolderRoutes } from '../src/brain-care/folder-routes.ts'
+import { stripCredentials } from '../src/brain-care/folder.ts'
+import { classifyRoute, scopeAllows } from '../src/access/scope-policy.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { mkdtempSync } from './tmp'
 
 const ui = (f: string) => import(`../src/ui/${f}`)

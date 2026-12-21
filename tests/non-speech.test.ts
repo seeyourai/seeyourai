@@ -1,7 +1,7 @@
-// lib/voice/non-speech: what whisper writes for a cough, a breath or silence is never sent.
+// voice/non-speech: what whisper writes for a cough, a breath or silence is never sent.
 
 import { describe, expect, test } from 'bun:test'
-import { isNonSpeech, stripAnnotations } from '../src/lib/voice/non-speech.ts'
+import { isNonSpeech, stripAnnotations } from '../src/voice/non-speech.ts'
 
 const dropped = (list: string[]) => {
   for (const t of list) expect({ t, nonSpeech: isNonSpeech(t) }).toEqual({ t, nonSpeech: true })

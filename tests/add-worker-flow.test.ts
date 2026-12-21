@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { accessRoutes } from '../src/commands/access-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { authDir, hashPassword, loadAuth, signInMode, updateAuth } from '../src/lib/access/auth-store.ts'
-import { workerEndpoint } from '../src/lib/jobs/worker-invite.ts'
+import { accessRoutes } from '../src/access/access-routes.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { authDir, hashPassword, loadAuth, signInMode, updateAuth } from '../src/access/auth-store.ts'
+import { workerEndpoint } from '../src/workers/worker-invite.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 // Browser files, imported by a computed name: they are outside the test tsconfig's libs.

@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BOT_ID_KEY, newBotId } from '../lib/bot/bot-id.ts'
-import { parseEnvFile, setLiveEnvLine } from '../lib/bot/env-file.ts'
+import { BOT_ID_KEY, newBotId } from '../agents/index.ts'
+import { parseEnvFile, setLiveEnvLine } from '../lib/core/env-file.ts'
 import type { Migration } from '../lib/core/migrations.ts'
 
 /** The declarations (bots/<name>.env) that have no BOT_ID yet. */

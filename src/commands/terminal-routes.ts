@@ -4,20 +4,20 @@
 // terminal's socket (terminal-ws); reading a pane does not. GET /api/terminal-access tells
 // the page which it is, and why not.
 
-import { requestWake, sleepStateOf } from '../lib/bot/sleep-state.ts'
+import { requestWake, sleepStateOf } from '../session/index.ts'
 import { randomBytes } from 'node:crypto'
 import { homedir, hostname } from 'node:os'
-import { botRoster, botsDirOf, readDeclared, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { botRoster, resolveBotRef, type RosterOpts } from '../agents/index.ts'
+import { botsDirOf, readDeclared } from '../lib/core/declared.ts'
 import { isTerminalKey } from '../lib/system/terminal-keys.ts'
 import { attachCommand } from '../lib/system/tmux-attach.ts'
 import { capturePane, hasSession, killSession, listSessions, newSession, sendEnter, sendKeysLiteral, sendTerminalKey } from '../lib/system/tmux.ts'
-import type { InstanceService } from './instances.ts'
-import { instanceSession } from '../lib/jobs/instance.ts'
-import { harnessOf } from '../lib/harness/harness.ts'
-import { authDir } from '../lib/access/auth-store.ts'
-import { failed, homeOf, knownBots, no, nostore, requirePower, type RouteCtx } from './route-kit.ts'
-import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
-import { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
+import { requirePower, type RouteCtx, terminalRefusalResponse, accessAt } from '../access/index.ts'
+import { failed, homeOf, knownBots } from './route-kit.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
+import { harnessOf } from '../harness/which.ts'
+import { autoAcceptStartupPrompts, tmuxStartupPane } from '../screen/index.ts'
+import { type InstanceService, instanceSession } from '../instances/index.ts'
 
 export interface TerminalOpts {
   botsDir?: string
@@ -41,7 +41,7 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
   }
   const bots = knownBots(o)
   const running = { ...bots, hasSession: o.hasSession }
-  const permission = () => terminalPermission(req, ctx, authDir(o.seeyouraiHome))
+  const permission = () => accessAt(o.seeyouraiHome).terminalPermission(req, ctx)
   // May this browser use the terminal? For the page, so it can say why not before trying.
   if (url.pathname === '/api/terminal-access') {
     const v = await permission()
@@ -52,8 +52,8 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
   if (url.pathname === '/api/terminal/sessions') {
     try {
       const known = await botRoster(running)
-      // Which agents run on the Claude Agent SDK: they have a transcript, not a terminal.
-      const sdk = new Set(((await readDeclared(botsDirOf(homeOf(o)), { sort: true, unreadable: 'empty' }).catch(() => null)) ?? []).filter(d => harnessOf(d.env).harness.kind === 'claude-agent-sdk').map(d => d.name))
+      // Which agents run a program seeyourai runs itself (the Claude Agent SDK): they have a transcript, not a terminal.
+      const sdk = new Set(((await readDeclared(botsDirOf(homeOf(o)), { sort: true, unreadable: 'empty' }).catch(() => null)) ?? []).filter(d => harnessOf(d.env).harness.bin === null).map(d => d.name))
       const adhoc = (await listSessions()).filter(s => s.name.startsWith('adhoc-'))
       return Response.json(
         { bots: known.map(b => ({ name: b.name, running: b.running, ...(sdk.has(b.name) ? { sdk: true as const } : {}) })), adhoc },

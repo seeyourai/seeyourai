@@ -1,4 +1,4 @@
-// THE JOB TOOLS (lib/jobs/job-tools.ts, job-files.ts, commands/job-tools-server.ts): a running job
+// THE JOB TOOLS (workers/job-tools.ts, job-files.ts, workers/job-tools-server.ts): a running job
 // can ask its agent a question and be blocked until it is answered, propose a skill or note, put
 // notes and links on its card, and end itself. What the tests prove, with no real model:
 //   - ask: the job is blocked, the question is on the card and mailed to the agent from `<agent>+<job id>`,
@@ -11,28 +11,29 @@
 //   - a job run by the local runner has the server in its MCP config and its calls reach the primary.
 // Temp homes, a fake `claude`, an injected clock; real mail files in the temp home, never a real mailbox.
 
+import { statusLine } from '../src/workers/job-words.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
-import type { Job } from '../src/lib/jobs/job-store.ts'
-import { withRunRecord as withRecord, type RunRecordJob } from '../src/lib/jobs/run-record.ts'
-import { ASK_REMINDER, asksForSecret, endsWithQuestion, jobAddress, parseJobAddress, parseToolCall, TOOL_LIMITS, withToolReminder } from '../src/lib/jobs/job-tools.ts'
-import { bridgeRunner } from '../src/lib/jobs/tool-bridge.ts'
-import { checkInit, localExtensionNames, localScanPlaces, noticeNewCommands, MAX_NEW_COMMANDS, MAX_SEEN_NAMES } from '../src/lib/jobs/init-guard.ts'
-import { buildJobCommand, jobSettings, toolServerCommand } from '../src/lib/jobs/job-command.ts'
-import { createJobMail } from '../src/commands/job-mail.ts'
-import { messageBot, readInbox, registerMailbox } from '../src/commands/mail.ts'
-import { createJobToolsServer, TOOLS } from '../src/commands/job-tools-server.ts'
-import { createLocalJobRunner } from '../src/commands/local-jobs.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { runJobCli, statusLine } from '../src/commands/job-cli.ts'
-import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
+import type { Job } from '../src/workers/job-store.ts'
+import { withRunRecord as withRecord, type RunRecordJob } from '../src/workers/run-record.ts'
+import { ASK_REMINDER, asksForSecret, endsWithQuestion, jobAddress, parseJobAddress, parseToolCall, TOOL_LIMITS, withToolReminder } from '../src/workers/job-tools.ts'
+import { bridgeRunner } from '../src/workers/tool-bridge.ts'
+import { checkInit, localExtensionNames, localScanPlaces, noticeNewCommands, MAX_NEW_COMMANDS, MAX_SEEN_NAMES } from '../src/workers/init-guard.ts'
+import { buildJobCommand, jobSettings, toolServerCommand } from '../src/workers/job-command.ts'
+import { createJobMail } from '../src/workers/job-mail.ts'
+import { messageBot, readInbox, registerMailbox } from '../src/mail/store.ts'
+import { createJobToolsServer, TOOLS } from '../src/workers/job-tools-server.ts'
+import { createLocalJobRunner } from '../src/workers/local-jobs-service.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { runJobCli } from '../src/workers/job-cli.ts'
+import { setBoardsRoot } from '../src/board/spaces.ts'
 
 const temps: string[] = []
 const temp = async (tag: string) => {

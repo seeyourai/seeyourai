@@ -86,7 +86,7 @@ chmod 755 "$HOME/.local/bin/claude"
 ok "built"
 
 # A PATH with tmux, git and python3, and no bun. A bot's PATH also gets the usual install
-# folders (src/lib/bot/config.ts), so bun is checked by what runs, not by this PATH alone.
+# folders (src/agents/config.ts), so bun is checked by what runs, not by this PATH alone.
 for t in tmux git python3; do ln -s "$(command -v "$t")" "$T/tools/$t"; done
 export PATH="$SEEYOURAI_HOME/bin:$HOME/.local/bin:$T/tools:/usr/bin:/bin:/usr/sbin:/sbin"
 sya() { (cd "$T/work" && "$BH" "$@"); }
@@ -109,7 +109,8 @@ step setup
 run "setup, nobody at the terminal: what is missing" 1 sya setup
 
 step new
-run "new" 0 sya new "$BOT" --dir "$T/bot" --purpose "A test bot." --yes --no-alias
+# No login service: launchd and systemd would start it with the account's real home, where there is no such agent.
+run "new" 0 sya new "$BOT" --dir "$T/bot" --purpose "A test bot." --yes --no-alias --no-service
 [ -f "$T/bot/AGENTS.md" ] || die "no bot folder"
 grep -q '"internal"' "$T/bot/.mcp.json" && ok ".mcp.json runs the binary" || bad ".mcp.json: $(cat "$T/bot/.mcp.json")"
 # Its channel servers report what they send (fake-mcp-log): restart with that on.

@@ -10,9 +10,9 @@ import {
   findHeadlessShell,
   launchHeadlessShell,
   type SpawnedBrowser,
-} from '../src/lib/browser/agent-browser.ts'
-import type { CdpTransport } from '../src/lib/browser/cdp-screencast.ts'
-import { OWNER_USING_BROWSER } from '../src/lib/browser/controls.ts'
+} from '../src/browser/agent-browser.ts'
+import type { CdpTransport } from '../src/browser/cdp-screencast.ts'
+import { OWNER_USING_BROWSER } from '../src/browser/controls.ts'
 
 const temps: string[] = []
 const makeTemp = () => {

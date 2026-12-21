@@ -5,7 +5,7 @@
 
 import { mkdirSync, utimesSync, writeFileSync, appendFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { escapeCwd } from '../../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../../src/lib/core/transcript.ts'
 
 export interface ExampleAgent {
   id: string

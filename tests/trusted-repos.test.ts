@@ -4,11 +4,11 @@ import { mkdtemp } from './tmp.ts'
 import { rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { isTrustedRepo, loadTrustedRepos, normalizeRepoUrl, saveTrustedRepos, validateTrustedRepos } from '../src/lib/jobs/trusted-repos.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { runJobCli } from '../src/commands/job-cli.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { isTrustedRepo, loadTrustedRepos, normalizeRepoUrl, saveTrustedRepos, validateTrustedRepos } from '../src/workers/trusted-repos.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { runJobCli } from '../src/workers/job-cli.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

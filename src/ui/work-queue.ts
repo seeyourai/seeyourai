@@ -1,7 +1,7 @@
 // The Work the queue panel on a board, as plain functions so the tests compile them: the choices the person sees, what a
-// press sends, and the words under the button. (The panel: components/WorkQueueBox.tsx; the rules: lib/jobs/work-queue-defaults.ts.)
+// press sends, and the words under the button. (The panel: components/WorkQueueBox.tsx; the rules: workers/work-queue-defaults.ts.)
 
-import { DEFAULT_MAX_JOBS, DEFAULT_MAX_USD, DEFAULT_SLOTS, DEFAULT_STOP_AT_PLAN, OVERNIGHT } from '../lib/jobs/work-queue-defaults.ts'
+import { DEFAULT_MAX_JOBS, DEFAULT_MAX_USD, DEFAULT_SLOTS, DEFAULT_STOP_AT_PLAN, OVERNIGHT } from '../workers/view.ts'
 
 export interface QueueForm { window: 'overnight' | 'now'; slots: string; maxJobs: string; maxUsd: string; stopAtPlan: string; runner?: '' | 'claude-code' | 'agent-sdk' }
 

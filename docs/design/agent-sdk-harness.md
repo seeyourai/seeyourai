@@ -8,7 +8,7 @@ identity, brain folder, `CLAUDE.md`, memory, channel state, schedules, and board
 ## Process and readiness
 
 Keep the existing tmux session as the lifecycle container. In
-[`runWatchdogOnce`](../../src/commands/watchdog.ts), add a branch like those for
+[`runWatchdogOnce`](../../src/session/watchdog.ts), add a branch like those for
 Antigravity, Grok, and Codex, after update and brain sync. Launch
 `seeyourai internal sdk-runner <bot>` as an argv-based child. The pane can show
 sanitized runner diagnostics. The runner uses `resolveBotContext` in both shared
@@ -28,7 +28,7 @@ require an explicit retry, since its tools may already have acted.
 
 Publish an atomic status snapshot under `.watchdog` with a launch generation,
 heartbeat, session ID when known, turn ID, and per-channel readiness. Extend
-[`bot-ready.ts`](../../src/commands/bot-ready.ts) to check `initializationResult()`
+[`ready.ts`](../../src/session/ready.ts) to check `initializationResult()`
 and adapter readiness via `mcpServerStatus()` and channel heartbeats without a
 synthetic prompt. Distinguish initialization from successful provider calls. Use the running generation
 and heartbeat to reject stale state. Let restart-when-idle and idle clear use
@@ -105,8 +105,8 @@ and keep secret files outside the brain and inaccessible to tools. [Claude Code 
 [SDK permission evaluation](https://code.claude.com/docs/en/agent-sdk/permissions)
 
 Bridge `canUseTool` to the existing owner-only chat cards via
-[`permission-log.ts`](../../src/lib/channels/permission-log.ts) and
-[`permission-routes.ts`](../../src/commands/permission-routes.ts). Extend the
+[`permission-log.ts`](../../src/permissions/log.ts) and
+[`permission-routes.ts`](../../src/permissions/routes.ts). Extend the
 log's request ID validation for SDK requests. Bind each card to an opaque card ID,
 the current run and the original tool input. Honor a single decision for that
 request. Deny on timeout, shutdown, missing owner access or an incomplete approval
@@ -135,7 +135,7 @@ saved launch profile and keep legacy `BOT_CMD` resolution for its active runs.
 and provider keys are today: a Settings panel beside the harness selector, served by
 `bot-admin-routes.ts` (full access only, like the
 [Telegram routes](../../src/commands/bot-admin-routes.ts)) and shown through the same
-secret-key masking as [`bots.ts`](../../src/commands/bots.ts) `isSecretKey` and
+secret-key masking as [`agents/declaration.ts`](../../src/agents/declaration.ts) `isSecretKey` and
 `renderConfigList`. Two settings differ in kind:
 
 - **Anthropic API key: a secret.** Pasted once, written to the private auth file

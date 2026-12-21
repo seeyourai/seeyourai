@@ -1,6 +1,6 @@
 // "Claude Code channels" on Computers (and in setup): whether Claude Code lets messages reach
 // agents on this computer, and how ALL agents here get them. One setting for the computer;
-// an agent that sets BOT_DELIVERY itself keeps its own. (commands/channels-check-routes.ts)
+// an agent that sets BOT_DELIVERY itself keeps its own. (channels/routes.ts)
 
 import { useEffect, useState } from 'react'
 import { api } from '../api.ts'
@@ -8,8 +8,8 @@ import { usePoll } from '../hooks.ts'
 import { Button } from '@/components/ui/button'
 import { Item, ItemContent } from '@/components/ui/item'
 import { cn } from '@/lib/utils'
-import type { ChannelsCheckState } from '../../lib/channels/channels-check.ts'
 import { ErrorBox } from './basics.tsx'
+import { type ChannelsCheckState } from '../../channels/view.ts'
 
 const CHOICES = [
   ['auto', 'Auto'],

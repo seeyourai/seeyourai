@@ -1,5 +1,5 @@
 // Idle sleep asks whether a web chat message came in lately (newestWebInMs). A thread that rolled into
-// its archive (src/lib/channels/thread-roll.ts) may have its newest message of the person's there:
+// its archive (src/chat/thread-roll.ts) may have its newest message of the person's there:
 // the line that rolled it was the agent's own, or a reaction.
 
 import { expect, test } from 'bun:test'
@@ -7,8 +7,8 @@ import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync } from './tmp'
-import { newestWebInMs } from '../src/commands/idle-sleep.ts'
-import { threadPath } from '../src/commands/chat.ts'
+import { newestWebInMs } from '../src/session/idle-sleep.ts'
+import { threadPath } from '../src/chat/store.ts'
 import { archiveDirOf } from '../src/lib/core/segments.ts'
 
 const BOT = 'helperbot'

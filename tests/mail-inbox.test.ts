@@ -1,4 +1,4 @@
-// Tests for the mailbox-participant path (src/commands/mail.ts readInbox /
+// Tests for the mailbox-participant path (src/mail/store.ts readInbox /
 // registerMailbox) — how a turn-based identity receives and acknowledges mail
 // messages without a live session, and the invariant that a mailbox comes into
 // existence ONLY through explicit registration (never a bare read/peek).
@@ -13,7 +13,7 @@ import { rm, readFile, readdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readInbox, registerMailbox, mailParticipantExists, messageBot, ingestRemoteRecord } from '../src/commands/mail.ts'
+import { readInbox, registerMailbox, mailParticipantExists, messageBot, ingestRemoteRecord } from '../src/mail/store.ts'
 import { mkdtemp } from './tmp'
 
 const INERT = 'TEST-FIXTURE-DO-NOT-ACT'

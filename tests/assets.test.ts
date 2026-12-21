@@ -63,17 +63,17 @@ describe('from a checkout', () => {
 
 describe('from a binary', () => {
   test('reads come from inside it; a real path writes everything out once, in the checkout\'s layout', async () => {
-    const e = embedded({ 'VERSION': 'x\n', 'src/lib/voice/kokoro-worker.py': 'print(1)\n', '.agents/skills/a/run.sh': '#!/bin/sh\n' }, ['.agents/skills/a/run.sh'])
+    const e = embedded({ 'VERSION': 'x\n', 'src/voice/kokoro-worker.py': 'print(1)\n', '.agents/skills/a/run.sh': '#!/bin/sh\n' }, ['.agents/skills/a/run.sh'])
     const home = join(dir, 'home')
     const a = createAssets({ embedded: e, home: () => home })
     expect(await a.read('VERSION')).toBe('x\n')
     expect(existsSync(home)).toBe(false) // reading needs no copy
-    expect(a.has('src/lib/voice/kokoro-worker.py')).toBe(true)
+    expect(a.has('src/voice/kokoro-worker.py')).toBe(true)
     expect(a.has('src/cli.ts')).toBe(false)
     await expect(a.read('nope')).rejects.toThrow('not in this build')
 
-    const worker = a.path('src/lib/voice/kokoro-worker.py')
-    expect(worker).toBe(join(home, 'runtime', '2026.12.1-abc', 'src/lib/voice/kokoro-worker.py'))
+    const worker = a.path('src/voice/kokoro-worker.py')
+    expect(worker).toBe(join(home, 'runtime', '2026.12.1-abc', 'src/voice/kokoro-worker.py'))
     expect(readFileSync(worker, 'utf8')).toBe('print(1)\n')
     expect(statSync(join(home, 'runtime', '2026.12.1-abc', '.agents/skills/a/run.sh')).mode & 0o111).not.toBe(0)
     expect(readdirSync(join(home, 'runtime')).sort()).toEqual(['2026.12.1-abc', 'current']) // no half-written folder left

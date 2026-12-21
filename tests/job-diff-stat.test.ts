@@ -1,4 +1,4 @@
-// What a repo job's commits changed (src/lib/jobs/diff-stat.ts): worked out on the worker from the commits it packs,
+// What a repo job's commits changed (src/workers/diff-stat.ts): worked out on the worker from the commits it packs,
 // kept (cleaned and capped) on the job record, and shown in `job status`, the job-ended notice and mail, and the card's
 // closing note. Counts and file names only, never contents. All invented (helperbot, demo-linux), in temp folders.
 // Run from the repo root: env -u TMUX -u TMUX_PANE -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u NOTIFY_CMD bun test tests/job-diff-stat.test.ts
@@ -7,14 +7,14 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cleanDiffStat, DIFF_STAT_MAX_BYTES, DIFF_STAT_TOP, diffStatBlock, diffStatSummary, parseNumstat, type DiffStat } from '../src/lib/jobs/diff-stat.ts'
-import { makeJobBundle, type BundleGit } from '../src/lib/jobs/job-bundle.ts'
-import { finish, type Job } from '../src/lib/jobs/job-store.ts'
-import { noticeKind, noticeText } from '../src/lib/jobs/job-notice.ts'
-import { planCard } from '../src/lib/jobs/job-card.ts'
-import { jobNotifier } from '../src/commands/job-notice-send.ts'
-import { runJobCli } from '../src/commands/job-cli.ts'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { cleanDiffStat, DIFF_STAT_MAX_BYTES, DIFF_STAT_TOP, diffStatBlock, diffStatSummary, parseNumstat, type DiffStat } from '../src/workers/diff-stat.ts'
+import { makeJobBundle, type BundleGit } from '../src/workers/job-bundle.ts'
+import { finish, type Job } from '../src/workers/job-store.ts'
+import { noticeKind, noticeText } from '../src/workers/job-notice.ts'
+import { planCard } from '../src/workers/job-card.ts'
+import { jobNotifier } from '../src/workers/job-notice-send.ts'
+import { runJobCli } from '../src/workers/job-cli.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { mkdtemp } from './tmp.ts'
 
 const temps: string[] = []

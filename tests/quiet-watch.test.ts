@@ -1,4 +1,4 @@
-// "Tell me if it goes quiet" (lib/system/quiet-watch.ts, commands/quiet-watch-routes.ts): another computer notices
+// "Tell me if it goes quiet" (computers/quiet-watch.ts, computers/quiet-watch-routes.ts): another computer notices
 // when one goes quiet and tells the owner once. A fake clock (`at`, minutes from a fixed noon in UTC) and a fake sender.
 // The numbers in the describe names are the points of the spec they pin. Names are invented.
 
@@ -7,14 +7,14 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   cleanName, createQuietWatch, FLAP_MS, NAME_MAX, readQuietWatchState, type QuietCheck,
-} from '../src/lib/system/quiet-watch.ts'
-import type { AlertClock } from '../src/lib/claude/auth-health.ts'
+} from '../src/computers/quiet-watch.ts'
+import type { AlertClock } from '../src/lib/core/alert-clock.ts'
 import { saveKnownComputers, setWatch, rememberSeen, type KnownComputer } from '../src/lib/system/known-computers.ts'
-import { createRemoteServices } from '../src/commands/remote-services.ts'
+import { createRemoteServices } from '../src/computers/services.ts'
 import type { PeerRecord } from '../src/commands/discover.ts'
-import { quietWatchRoutes, quietWatchTick } from '../src/commands/quiet-watch-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { ownerAlertSender, ownerReach } from '../src/commands/owner-notice-send.ts'
+import { quietWatchRoutes, quietWatchTick } from '../src/computers/quiet-watch-routes.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { ownerAlertSender, ownerReach } from '../src/owner/devices.ts'
 import { quietWatchWords } from '../src/ui/quiet-watch-words.ts'
 import { mkdtempSync } from './tmp'
 

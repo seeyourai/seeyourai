@@ -1,9 +1,9 @@
-// "Lead bot" in a bot's Settings: make this bot your main one, or stop it being (lib/bot/lead-bot.ts,
-// commands/bot-lead.ts). One at most on an install, so making this one the lead replaces another. The lead is
+// "Lead bot" in a bot's Settings: make this bot your main one, or stop it being (agents/lead.ts,
+// agents/lead-routes.ts). One at most on an install, so making this one the lead replaces another. The lead is
 // pinned first on the dashboard with a star; it is never a gate, every bot can still be talked to directly.
 // One decision, one button. The lead alone also shows the full-scope switch: the owner letting it ASK to change
-// every bot's model, effort and restart (commands/fleet-change.ts); each change still waits for their OK, and
-// only a signed-in session may turn it on (commands/bot-lead.ts).
+// every bot's model, effort and restart (agents/fleet-change.ts); each change still waits for their OK, and
+// only a signed-in session may turn it on (agents/lead-routes.ts).
 
 import { useState } from 'react'
 import { StarIcon } from 'lucide-react'

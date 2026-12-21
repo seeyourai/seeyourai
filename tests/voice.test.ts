@@ -1,4 +1,4 @@
-// lib/voice/voice (the /talk page's local whisper/piper service) and its routes.
+// voice/voice (the /talk page's local whisper/piper service) and its routes.
 // Every subprocess is a stub — no test here spawns ffmpeg, whisper or piper.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
@@ -30,7 +30,7 @@ import {
   type RunResult,
   type Runner,
   type VoiceConfig,
-} from '../src/lib/voice/voice.ts'
+} from '../src/voice/voice.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { mkdtemp } from './tmp'
 

@@ -1,9 +1,9 @@
-// A job's checkout kept when its commits could not be sent (src/lib/jobs/workspace.ts): moved, stamped, bounded.
+// A job's checkout kept when its commits could not be sent (src/workers/workspace.ts): moved, stamped, bounded.
 import { describe, expect, test } from 'bun:test'
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { keepJobDir, keptRoot, pruneKept } from '../src/lib/jobs/workspace.ts'
+import { keepJobDir, keptRoot, pruneKept } from '../src/workers/workspace.ts'
 import { mkdtemp } from './tmp.ts'
 
 const DAY = 24 * 60 * 60 * 1000

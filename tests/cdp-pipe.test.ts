@@ -5,9 +5,9 @@ import { spawn } from 'node:child_process'
 import { rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CDP_MESSAGE_TOO_LARGE, createCdpPipe, launchOnPipe } from '../src/lib/browser/cdp-pipe.ts'
-import { openCdpGate } from '../src/lib/browser/cdp-gate.ts'
-import { OWNER_USING_BROWSER } from '../src/lib/browser/controls.ts'
+import { CDP_MESSAGE_TOO_LARGE, createCdpPipe, launchOnPipe } from '../src/browser/cdp-pipe.ts'
+import { openCdpGate } from '../src/browser/cdp-gate.ts'
+import { OWNER_USING_BROWSER } from '../src/browser/controls.ts'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test, describe, afterEach } = needs('listen')
 

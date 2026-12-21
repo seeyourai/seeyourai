@@ -1,9 +1,9 @@
-// Every route the dashboard calls has an access rule (lib/access/scope-policy), or a written decision here that it is
+// Every route the dashboard calls has an access rule (access/scope-policy), or a written decision here that it is
 // the owner's alone. A route with neither is refused to every device below Owner (default deny), and the screen that
 // calls it shows "this device's access scope does not allow this" on an approved phone: this test fails first.
 
 import { describe, expect, test } from 'bun:test'
-import { classifyRoute, scopeAllows } from '../src/lib/access/scope-policy.ts'
+import { classifyRoute, scopeAllows } from '../src/access/scope-policy.ts'
 import { dashboardCalls, examplePath } from './fixtures/dashboard-calls.ts'
 import { mayCall } from '../src/ui/may-call.ts'
 import { allowedItems, botMenuItems, menuRoute } from '../src/ui/bot-menu.ts'
@@ -75,7 +75,7 @@ describe('every route the dashboard calls has a rule or a written decision', () 
 
   test('no call is left to default deny without a decision', () => {
     const missing = expanded.filter(c => classifyRoute(c.method, c.path) === null && !Object.hasOwn(OWNER_ONLY, `${c.method} ${c.path}`))
-    // A new route here: add a rule in lib/access/scope-policy.ts at the lowest level that already sees that data, or add it
+    // A new route here: add a rule in access/scope-policy.ts at the lowest level that already sees that data, or add it
     // to OWNER_ONLY with why, and make the screen hide what a lower device cannot do.
     expect(missing.map(c => `${c.method} ${c.path} (${c.file})`)).toEqual([])
   })

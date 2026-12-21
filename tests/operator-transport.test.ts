@@ -6,9 +6,9 @@ import { test, expect, describe, beforeEach, afterEach } from 'bun:test'
 import { rm, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveOperatorTransport, localTokenHolders } from '../src/lib/channels/operator.ts'
-import { resolveNotify } from '../src/commands/notify.ts'
-import type { BotContext } from '../src/lib/bot/config.ts'
+import { resolveOperatorTransport, localTokenHolders } from '../src/lib/core/operator.ts'
+import { resolveNotify } from '../src/owner/channel.ts'
+import type { BotContext } from '../src/agents/config.ts'
 import { mkdtemp } from './tmp'
 
 let home: string, botsDir: string

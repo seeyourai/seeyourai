@@ -4,12 +4,12 @@
 // status change is drawn stronger than a note or a field edit. Only the status changes are listed, and each
 // opens to the card's other lines since its last status change (one card's page lists every line).
 // The words are board-timeline.ts's. The list is shared by Board's Timeline and Activity's Tasks
-// view. The feed is lib/bot/board-feed.ts.
+// view. The feed is board/feed.ts.
 
 import { useEffect, useId, useState } from 'react'
 import { api, type BoardFeedPage } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import type { FeedEvent } from '../../lib/bot/board-feed-event.ts'
+import type { FeedEvent } from '../../board/view.ts'
 import { byLabel, cardHref, detailsOf, groupByDay, joinPages, olderCursor, sentenceOf, statusEvents } from '../board-timeline.ts'
 import { Empty, ErrorBox, Loading, ReadError, RemoteNote } from './basics.tsx'
 import { isRemoteBot } from '../chat-timeline.ts'

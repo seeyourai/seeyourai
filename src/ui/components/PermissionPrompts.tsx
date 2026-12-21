@@ -1,6 +1,6 @@
 // A bot's tool permission prompts in its chat, and its permission log on the bot's page.
 //
-// A prompt card is drawn ONLY from GET /api/bot/<bot>/permissions (commands/permission-routes.ts),
+// A prompt card is drawn ONLY from GET /api/bot/<bot>/permissions (permissions/routes.ts),
 // above the composer and outside the message list, so nothing a message, a bot's reply or its
 // markdown says can make one. Every field is the session's text and is shown as plain text
 // (permission-card.ts displayText): the input comes first, in a monospace block that wraps, its first
@@ -15,7 +15,8 @@ import { ChevronLeftIcon, ChevronRightIcon, LockKeyholeIcon } from 'lucide-react
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, type BotPermissions, type PromptView } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { allowDisabled, clock, collapsedMain, displayText, firstLine, hasMore, inputParts, needsSeeMore, outcomeLine, shownDescription, shownMain, verdictWord } from '../permission-card.ts'
+import { allowDisabled, clock, collapsedMain, firstLine, hasMore, needsSeeMore, outcomeLine, shownDescription, shownMain, verdictWord } from '../permission-card.ts'
+import { displayText, inputParts } from '../../lib/core/permission-text.ts'
 import { Button } from './ui/button.tsx'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from './ui/card.tsx'
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from './ui/item.tsx'
@@ -23,7 +24,7 @@ import { Badge } from './ui/badge.tsx'
 import { Link } from './bot-parts.tsx'
 import { Section } from './Section.tsx'
 import { outcomeStore } from '../permission-outcomes.ts'
-import { permissionNow, type PermissionModeName } from '../../lib/bot/permission-label.ts'
+import { permissionNow, type PermissionModeName } from '../../agent-settings/view.ts'
 import { useBots } from '../useBotList.ts'
 
 /** How often the chat asks while it is open and visible (a stat on the daemon when nothing changed). startPolling

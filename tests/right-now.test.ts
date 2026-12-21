@@ -5,9 +5,9 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { Board, BoardTask } from '../src/lib/bot/board-model.ts'
-import type { FeedEvent } from '../src/lib/bot/board-feed-event.ts'
-import { stamp } from '../src/lib/bot/board.ts'
+import type { Board, BoardTask } from '../src/lib/core/board-model.ts'
+import type { FeedEvent } from '../src/board/feed-event.ts'
+import { stamp } from '../src/board/store.ts'
 
 // Browser modules by a computed path: the server-side type check must not follow them.
 const ui = (f: string) => import(`../src/ui/${f}`)
@@ -137,8 +137,8 @@ describe('the panel', () => {
 
 const helper = (id: string, description: string | null, agentType: string | null, startedMinAgo: number, running = true) =>
   ({ id, description, agentType, startedAt: new Date(NOW - startedMinAgo * MIN).toISOString(), running })
-const job = (o: Partial<import('../src/lib/jobs/run-record.ts').RunRecordJob>) =>
-  ({ id: 'job-1', worker: 'demo-linux', status: 'running', createdAt: NOW - 30 * MIN, ...o }) as import('../src/lib/jobs/run-record.ts').RunRecordJob
+const job = (o: Partial<import('../src/workers/run-record.ts').RunRecordJob>) =>
+  ({ id: 'job-1', worker: 'demo-linux', status: 'running', createdAt: NOW - 30 * MIN, ...o }) as import('../src/workers/run-record.ts').RunRecordJob
 
 describe('Running now: the live list', () => {
   test('helpers and jobs that run, longest-running first; finished, queued and ended ones left out', () => {
@@ -288,7 +288,7 @@ describe('the Chat tab fills the window', () => {
 
 describe('Needs you tag', () => {
   test('isWaitingOnYou: assigned to the person, or labelled needs-you', async () => {
-    const { isWaitingOnYou } = await import('../src/lib/bot/board-model.ts')
+    const { isWaitingOnYou } = await import('../src/lib/core/board-model.ts')
     expect(isWaitingOnYou({ assignee: ['@human'], labels: [] })).toBe(true)
     expect(isWaitingOnYou({ assignee: ['@helperbot'], labels: ['Needs-You'] })).toBe(true)
     expect(isWaitingOnYou({ assignee: ['@helperbot'], labels: ['bug'] })).toBe(false)

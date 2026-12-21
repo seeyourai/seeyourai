@@ -1,4 +1,4 @@
-// A repo job's commits, brought back (src/lib/jobs/job-bundle.ts): packing, the size cap, what a bundle may hold, and the fetch.
+// A repo job's commits, brought back (src/workers/job-bundle.ts): packing, the size cap, what a bundle may hold, and the fetch.
 // Real git in throwaway folders; nothing touches a real home.
 // Run from the repo root: env -u TMUX -u TMUX_PANE -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u NOTIFY_CMD bun test tests/job-bundle.test.ts
 
@@ -8,15 +8,16 @@ import { generateKeyPairSync } from 'node:crypto'
 import { link, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir, digest } from '../src/lib/access/auth-store.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { BUNDLE_MAX_REFS, untrustedGitDir, bundleNote, checkBundleRefs, commitsReadyLine, fetchFromRemote, fetchJobBundle, headOf, inspectBundle, jobRefName, bundleLostWhy, makeJobBundle, repoKey, safeGitArgs, sandboxedGit, type BundleGit } from '../src/lib/jobs/job-bundle.ts'
-import { runSandboxed, sandboxKind } from '../src/lib/jobs/job-sandbox.ts'
-import { prepareJobWorktree } from '../src/lib/jobs/repo.ts'
-import { eventLine } from '../src/commands/job-cli.ts'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { digest } from '../src/lib/core/secrets.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { BUNDLE_MAX_REFS, untrustedGitDir, bundleNote, checkBundleRefs, commitsReadyLine, fetchFromRemote, fetchJobBundle, headOf, inspectBundle, jobRefName, bundleLostWhy, makeJobBundle, repoKey, safeGitArgs, sandboxedGit, type BundleGit } from '../src/workers/job-bundle.ts'
+import { runSandboxed, sandboxKind } from '../src/workers/job-sandbox.ts'
+import { prepareJobWorktree } from '../src/workers/repo.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { mkdtemp } from './tmp.ts'
+import { eventLine } from '../src/workers/job-words.ts'
 
 const ID = 'j-0123456789'
 const SHA = 'a'.repeat(40)

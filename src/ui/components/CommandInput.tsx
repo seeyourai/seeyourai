@@ -3,7 +3,7 @@
 
 import { useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { Command } from '../api.ts'
-import { MODEL_CHOICES } from '../botcmd.ts'
+import { MODEL_CHOICES } from '../../harness/view.ts'
 import { Card } from './ui/card.tsx'
 import { Input } from './ui/input.tsx'
 

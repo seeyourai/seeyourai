@@ -1,8 +1,8 @@
 // Frame pacing and encoder choice for the live browser video. Fakes and injected clocks only: no ffmpeg, no sleeps.
 
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { DEFAULT_MIN_FRAME_INTERVAL_MS, frameIntervalFor, VIDEO_MIN_FRAME_INTERVAL_MS } from '../src/lib/browser/cdp-screencast.ts'
-import { chooseEncoder, createVideoEncoder, ffmpegArgs, probeEncoders, resetEncoderChoice, type EncoderProc } from '../src/lib/browser/video-encoder.ts'
+import { DEFAULT_MIN_FRAME_INTERVAL_MS, frameIntervalFor, VIDEO_MIN_FRAME_INTERVAL_MS } from '../src/browser/cdp-screencast.ts'
+import { chooseEncoder, createVideoEncoder, ffmpegArgs, probeEncoders, resetEncoderChoice, type EncoderProc } from '../src/browser/video-encoder.ts'
 
 const size = { width: 1000, height: 700 }
 const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 2, 188, 3, 232, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9])

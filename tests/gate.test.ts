@@ -1,14 +1,14 @@
-// The one decision (lib/access/gate), with every kind of caller, at any address, and no
+// The one decision (access/gate), with every kind of caller, at any address, and no
 // daemon: who gets in, as what, and what the rest are told.
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createSession, enforceMarkerPath, loadAuth, markEnforced, pinProblem, saveAuth, signInMode, type AuthState } from '../src/lib/access/auth-store.ts'
-import { clientAddress, isDirectLocal, isLoopbackHost, wasForwarded } from '../src/lib/access/caller.ts'
-import { createGate, type GateDeps } from '../src/lib/access/gate.ts'
-import { HOST_CALL, type HostVerdict } from '../src/lib/access/host-credential.ts'
+import { createSession, enforceMarkerPath, loadAuth, markEnforced, pinProblem, saveAuth, signInMode, type AuthState } from '../src/access/auth-store.ts'
+import { clientAddress, isDirectLocal, isLoopbackHost, wasForwarded } from '../src/access/caller.ts'
+import { createGate, type GateDeps } from '../src/access/gate.ts'
+import { HOST_CALL, type HostVerdict } from '../src/access/host-credential.ts'
 import { mkdtemp } from './tmp'
 
 const LOCAL = '127.0.0.1'

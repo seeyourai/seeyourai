@@ -8,7 +8,7 @@ export interface QuietWatchInfo {
   afterMin: number
   /** This computer's own name, when it knows it. */
   self: string | null
-  /** How this computer can reach the owner (commands/owner-notice-send.ts ownerReach). */
+  /** How this computer can reach the owner (owner/devices.ts ownerReach). */
   reach: { telegram: boolean; pushDevices: number; problem?: string }
 }
 

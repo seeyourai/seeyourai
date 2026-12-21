@@ -1,13 +1,15 @@
 // A job's setup (clone, fetch, worktree, package) beats and speaks, so the primary never calls it disconnected.
 // Fake git, a hand-driven beat and clock: no real sleeps, no network.
 
+import type { JobLink, WorkerJobPayload } from '../src/workers/worker-types.ts'
+import { runJob } from '../src/workers/worker-run-job.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { chmod, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runJob, type JobLink, type RunDeps, type WorkerJobPayload } from '../src/commands/worker-agent.ts'
-import { gitEnv, hideUrlAuth, repoCloneDir, type GitExec } from '../src/lib/jobs/repo.ts'
+import type { RunDeps } from '../src/workers/worker-types'
+import { gitEnv, hideUrlAuth, repoCloneDir, type GitExec } from '../src/workers/repo.ts'
 
 const temps: string[] = []
 const temp = async (tag: string) => { const d = await mkdtemp(join(tmpdir(), `syai-setup-${tag}-`)); temps.push(d); return d }

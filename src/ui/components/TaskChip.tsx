@@ -1,7 +1,7 @@
 // "TASK-12 · Card title", a small link to the card's page: what a chat message about a card shows in
 // place of its first line (lib/channels/task-about.ts). Built from the Badge and our Link.
 
-import { taskHref } from '../bot-tabs.ts'
+import { taskHref } from '../../lib/core/bot-tabs.ts'
 import { Badge } from '@/components/ui/badge'
 import { Link } from './bot-parts.tsx'
 

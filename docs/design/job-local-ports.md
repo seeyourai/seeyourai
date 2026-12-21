@@ -21,11 +21,11 @@ What must stay true, whatever we choose:
 ## How the sandbox works today
 
 **The agent's commands** run in Claude Code's own sandbox, configured by `jobSettings()` in
-`src/lib/jobs/job-command.ts`:
+`src/workers/job-command.ts`:
 
 - Writes only in the job's folder; the private places, the seeyourai home and other jobs' folders unreadable.
 - No network, or, with `--allow-host` or on a trusted computer, HTTPS only through a per-job proxy the worker
-  runs on loopback (`sandbox.network.httpProxyPort`, `src/lib/jobs/egress-proxy.ts`). That proxy speaks
+  runs on loopback (`sandbox.network.httpProxyPort`, `src/workers/egress-proxy.ts`). That proxy speaks
   `CONNECT` to port 443 only and refuses any name that resolves to this computer or its network.
 - Unix sockets closed (this is what keeps a job away from the tmux socket and the agents in it).
 - `allowLocalBinding` is set only for a browser job on a trusted **Linux** computer. There Claude Code runs
@@ -37,7 +37,7 @@ What must stay true, whatever we choose:
 Claude Code's settings have no port-scoped form of the switch: it is all localhost or nothing.
 
 **A repo job's setup step** runs before the agent, outside Claude Code, in a profile the worker writes
-itself (`seatbeltProfile()` in `src/lib/jobs/job-sandbox.ts`, run by `src/lib/jobs/setup-phase.ts`):
+itself (`seatbeltProfile()` in `src/workers/job-sandbox.ts`, run by `src/workers/setup-phase.ts`):
 `sandbox-exec` with every write denied but the checkout (never its `.git`), the private places unreadable,
 no system services but a short list, no Apple events or Launch Services, no looking at or signalling other
 processes, and one network rule: connect to one loopback port, its proxy. It runs on macOS only; on Linux

@@ -1,5 +1,5 @@
 // The last N hours: what was done, in which categories and what each cost (GET /api/usage/window; design in
-// lib/bot/usage-window.ts). Every row has its cost and its share of the window. A card that shared a turn with
+// plan/usage-window.ts). Every row has its cost and its share of the window. A card that shared a turn with
 // others shows "shared with N", because the even split is an estimate.
 
 import { useState } from 'react'
@@ -7,7 +7,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { api, type WindowReport } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { money } from '../format.ts'
+import { money } from '../../lib/core/usage-words.ts'
 import { Panel } from './basics.tsx'
 
 export const WINDOW_CHOICES = [

@@ -3,7 +3,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react'
 import { deviceKV } from './chat-seen.ts'
-import { applyTheme, nextTheme, readChoice, resolveTheme, writeChoice, type Theme, type ThemeChoice } from './theme.ts'
+import { applyTheme, nextTheme, readChoice, resolveTheme, writeChoice, type Theme, type ThemeChoice } from '../lib/core/theme.ts'
 
 const EVENT = 'sya:theme-changed'
 const LIGHT_QUERY = '(prefers-color-scheme: light)'

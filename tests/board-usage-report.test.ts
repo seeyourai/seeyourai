@@ -1,13 +1,13 @@
-// Averages and outliers over the usage ledger (lib/bot/board-usage-report.ts), `board usage`, and its scope. Invented data only.
+// Averages and outliers over the usage ledger (board/usage-report.ts), `board usage`, and its scope. Invented data only.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runBoard } from '../src/commands/board-cli.ts'
-import { changeBoard } from '../src/lib/bot/board.ts'
-import { appendUsage, type UsageLine } from '../src/lib/bot/board-usage.ts'
-import { buildReport, percentile, scopeRefs, sinceMs } from '../src/lib/bot/board-usage-report.ts'
+import { runBoard } from '../src/board/cli.ts'
+import { changeBoard } from '../src/board/store.ts'
+import { appendUsage, type UsageLine } from '../src/board/usage.ts'
+import { buildReport, percentile, scopeRefs, sinceMs } from '../src/board/usage-report.ts'
 import { mkdtemp } from './tmp'
 
 const NOW = Date.UTC(2026, 11, 13, 12, 0)

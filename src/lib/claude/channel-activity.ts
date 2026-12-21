@@ -3,7 +3,7 @@
 //
 // In: a prompt that is one `<channel source="…" …>body</channel>` envelope — Telegram (the
 // plugin names itself `plugin:telegram:telegram`), Buzz, mail, or the scheduler — or a typed schedule
-// run (`[scheduled-tick …]`, commands/run-schedule.ts). Claude Code records the same message as a
+// run (`[scheduled-tick …]`, schedules/run.ts). Claude Code records the same message as a
 // queue-operation, a queued_command attachment (mid-turn) and/or a user record (idle): it
 // counts once, by its opening tag.
 // Out: the assistant's call of the Telegram or Buzz reply tool, or mail's send_mail.
@@ -12,7 +12,7 @@
 // marked (resolveTelegramPeople), so the page can tell "us" from everyone else. A Buzz message from
 // the owner (owner="true") is "us" the same way, and so is the bot's reply in that channel (resolveBuzzPeople).
 //
-// Web messages are left out: the thread already shows them. Attachments are named here; telegram-media.ts copies the viewable ones into the bot's chat store.
+// Web messages are left out: the thread already shows them. Attachments are named here; telegram/media.ts copies the viewable ones into the bot's chat store.
 // Text is as the channel delivered it, and untrusted: the page shows it as plain text. A text
 // longer than MAX_TEXT is cut with a note saying how much was left out.
 //
@@ -24,7 +24,7 @@
 import { readdirSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { withoutContext } from '../../../channels/buzz/buzz.ts'
-import { projectsRoot, readTailBytes, transcriptDir } from './transcript.ts'
+import { projectsRoot, readTailBytes, transcriptDir } from '../core/transcript.ts'
 
 export type ChannelSource = 'telegram' | 'buzz' | 'mail' | 'schedule'
 
@@ -46,10 +46,10 @@ export interface ChannelItem {
   files?: string[]
   /**
    * Telegram: the absolute paths of the attached files, as the transcript names them. Server-only:
-   * readChannelActivity drops it unless `keepPaths`, and telegram-media.ts turns it into `media`.
+   * readChannelActivity drops it unless `keepPaths`, and telegram/media.ts turns it into `media`.
    */
   paths?: string[]
-  /** Telegram: the attached files that were copied into the bot's chat store (telegram-media.ts), or why they were not. */
+  /** Telegram: the attached files that were copied into the bot's chat store (telegram/media.ts), or why they were not. */
   media?: ChannelMedia[]
   /** Telegram chat or Buzz channel, while parsing: where it was. Never in what a reader gets (see resolveTelegramPeople, resolveBuzzPeople). */
   chat?: string
@@ -360,7 +360,7 @@ export function resolveBuzzPeople(items: readonly ChannelItem[]): ChannelItem[] 
 }
 
 export interface ReadActivityOpts {
-  /** The operator's Telegram chat id (lib/channels/operator.ts): their direct chat is marked `operator`. */
+  /** The operator's Telegram chat id (lib/core/operator.ts): their direct chat is marked `operator`. */
   operatorChatId?: string
   /** Claude Code's projects folder (a provider bot has its own). */
   root?: string
@@ -368,7 +368,7 @@ export interface ReadActivityOpts {
   /** Bytes read in all. */
   budget?: number
   maxFiles?: number
-  /** Keep each item's `paths` (for telegram-media.ts, which copies the files and drops them). Default: dropped. */
+  /** Keep each item's `paths` (for telegram/media.ts, which copies the files and drops them). Default: dropped. */
   keepPaths?: boolean
 }
 

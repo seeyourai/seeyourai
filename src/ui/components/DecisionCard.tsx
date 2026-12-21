@@ -1,4 +1,4 @@
-// A decision card in the conversation (rules: lib/channels/chat-decision.ts): the bot's question as the
+// A decision card in the conversation (rules: chat/decision.ts): the bot's question as the
 // heading, an optional line of context, its lettered choices as buttons, and a quiet "Something else" that
 // only puts the cursor in the composer. It sits in the chat like the bot's message, so it stays next to
 // what it is about and in the history; on a phone it is as wide as a message can be.
@@ -10,7 +10,7 @@
 import { useState } from 'react'
 import { CheckIcon, LoaderCircleIcon } from 'lucide-react'
 import { cn } from 'cn'
-import { LETTERS, SOMETHING_ELSE, type CardState, type Decision } from '../../lib/channels/chat-decision.ts'
+import { type CardState, type Decision, LETTERS, SOMETHING_ELSE } from '../../chat/view.ts'
 import { Button } from './ui/button.tsx'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './ui/card.tsx'
 

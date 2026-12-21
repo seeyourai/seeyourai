@@ -5,40 +5,33 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { statusFromTurn, type AssistantTurn } from '../lib/claude/auth-health.ts'
-import { lastOutcome, mb, onlyOnThisPath, speechPlan, type SpeechDeps } from '../lib/voice/speech-setup.ts'
-import { botPath, declaredBotDir } from '../lib/bot/config.ts'
-import { botsDirOf, readDeclared } from '../lib/bot/bot-roster.ts'
-import { MIN_CLAUDE, olderThan, TESTED_CLAUDE } from '../lib/claude/claude-version.ts'
-import { daemonOwner, otherDaemon, type DaemonOwner } from '../lib/access/daemon-proof.ts'
+import { statusFromTurn } from '../ai-setup/index.ts'
+import { signInFix } from '../ai-setup/view.ts'
+import { type AssistantTurn } from '../lib/claude/assistant-turn.ts'
+import { lastOutcome, mb, onlyOnThisPath, speechPlan, type SpeechDeps } from '../voice/app.ts'
+import { botPath, defaultServiceDir } from '../agents/index.ts'
+import { declaredBotDir, botsDirOf, readDeclared } from '../lib/core/declared.ts'
+import { MIN_CLAUDE, olderThan, TESTED_CLAUDE, readClaudeVersion } from '../lib/claude/claude-version.ts'
+import { type DaemonOwner, daemonOwner, otherDaemon } from '../access/index.ts'
 import { serverPath } from '../lib/system/tmux.ts'
-import { execCapture, type ExecResult } from '../lib/system/proc.ts'
-import { DEFAULT_OLLAMA_URL } from '../lib/bot/provider.ts'
+import { execCapture, type ExecResult } from '../lib/core/proc.ts'
+import { DEFAULT_OLLAMA_URL } from '../harness/index.ts'
 import { overSsh } from './ask-daemon.ts'
-import { findNewestAssistantTurn } from './auth-health-check.ts'
-import { listModels } from './bot-provider.ts'
-import { INSTALL_CLAUDE } from './bot-ready.ts'
-import { defaultServiceDir } from './bot-service.ts'
-import { serviceFiles, serviceSays } from '../lib/system/service-file.ts'
-import { DAEMON_LABEL, DAEMON_UNIT, daemonUnit, daemonUnitPath, type DaemonUnit } from '../lib/system/daemon-unit.ts'
-import { NO_USER_SYSTEMD, userServicesUp } from '../lib/system/service-manager.ts'
+import { findNewestAssistantTurn } from '../lib/claude/newest-turn.ts'
+import { listModels } from '../ai-setup/index.ts'
+import { INSTALL_CLAUDE } from '../harness/which.ts'
+import { serviceFiles, serviceSays, DAEMON_LABEL, DAEMON_UNIT, daemonUnit, daemonUnitPath, type DaemonUnit, NO_USER_SYSTEMD, userServicesUp } from '../service/index.ts'
 import { howToInstall, toolDirs } from '../lib/system/tool-dirs.ts'
-import { lastTickAt, tickedBy, TICK_STALE_MS, tickIsRunning } from './ops-alert.ts'
-import { readClaudeVersion } from '../lib/claude/claude-version.ts'
-import { computerSide, readDeliveryRecord } from './delivery.ts'
-import { deliveryStatus } from '../lib/channels/delivery.ts'
-import { compiledBinary } from '../lib/core/assets.ts'
+import { lastTickAt, tickedBy, TICK_STALE_MS, tickIsRunning } from '../lib/core/clock-stamp.ts'
+import { compiledBinary, assets } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
-import { signInFix } from '../lib/claude/sign-in.ts'
-import { memoryInboxChecks, sameTogether } from './memory-doctor.ts'
-import { assets } from '../lib/core/assets.ts'
-import { loadGlobalConfig } from '../lib/channels/operator.ts'
-import { checkText } from '../lib/channels/channels-check.ts'
-import { readChannelsCheck, readComputerDelivery } from './channels-check.ts'
-import { describePortal, readPortalState, readPrivateKey } from '../lib/system/portal.ts'
-import { describeRegistry, readRecord, readRegistryConfig, readShare } from '../lib/system/registry-checkin.ts'
-import { sandboxStateLine, type SandboxState } from '../lib/jobs/job-sandbox-apparmor.ts'
-import { parseTelegramBase, telegramUpstreamNote, type TelegramBase } from './telegram-upstream-check.ts'
+import { memoryInboxChecks, sameTogether } from '../brain-care/app.ts'
+import { loadGlobalConfig } from '../lib/core/global-config.ts'
+import { describePortal, readPortalState, readPrivateKey, describeRegistry, readRecord, readRegistryConfig, readShare } from '../portal/index.ts'
+import { type SandboxState, sandboxStateLine } from '../workers/index.ts'
+import { parseTelegramBase, type TelegramBase, telegramUpstreamNote } from '../telegram/index.ts'
+import { channelsOn, deliveryOf } from '../channels/index.ts'
+import { ago } from '../lib/core/ago.ts'
 
 export interface MachineCheck {
   id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'job-sandbox' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'portal' | 'cli' | 'memory-inbox'
@@ -359,7 +352,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   }
   add('channels', 'Channel messages', false, () => channelDelivery(d.seeyouraiHome))
   add('channels-check', 'Claude Code channels', false, () => channelsCheckRow(d.seeyouraiHome, now))
-  // One row per Claude Code agent: where its auto memory goes (commands/memory-doctor.ts). Only when asked for.
+  // One row per Claude Code agent: where its auto memory goes (brain-care/inbox-doctor.ts). Only when asked for.
   if (wanted('memory-inbox') && !d.only) {
     const claudeDir = env.CLAUDE_CONFIG_DIR || join(home, '.claude')
     for (const r of sameTogether(await memoryInboxChecks({ seeyouraiHome: d.seeyouraiHome, claudeDir }).catch(() => []))) checks.push(Promise.resolve(r))
@@ -387,8 +380,9 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
 
 /** What the computer's own channels check (channels-check.ts) found, and what agents do about it. */
 function channelsCheckRow(seeyouraiHome: string, now: number): Found {
-  const c = readChannelsCheck(seeyouraiHome)
-  const detail = `${checkText(c, now)}. All agents on this computer: ${readComputerDelivery(seeyouraiHome)}.`
+  const here = channelsOn(seeyouraiHome)
+  const c = here.check()
+  const detail = `${here.text(now)}. All agents on this computer: ${here.delivery()}.`
   const fix = { text: 'Check again with: seeyourai delivery check', command: 'seeyourai delivery check' }
   if (!c) return { state: 'ok', detail: 'Not checked yet. Run: seeyourai delivery check' }
   if (c.state === 'off') return { state: 'warn', detail: `${detail} Agents get their messages typed into their session instead.`, fix }
@@ -397,7 +391,7 @@ function channelsCheckRow(seeyouraiHome: string, now: number): Found {
 
 /**
  * Do channel messages reach the bots? Each Claude bot's watchdog records it when Claude Code
- * says they can't (lib/channels/delivery.ts). Typed instead is a warning; lost is a failure.
+ * says they can't (channels/delivery.ts). Typed instead is a warning; lost is a failure.
  */
 async function channelDelivery(seeyouraiHome: string): Promise<Found> {
   const said: { bot: string; text: string; error?: boolean }[] = []
@@ -405,7 +399,7 @@ async function channelDelivery(seeyouraiHome: string): Promise<Found> {
   const claudeVersion = await readClaudeVersion(Bun.which('claude', { PATH: process.env.PATH ?? '' }) ?? 'claude').catch(() => undefined)
   for (const { name, env } of (await readDeclared(botsDirOf(seeyouraiHome), { sort: true, unreadable: 'empty' })) ?? []) {
     if (env.BOT_PROVIDER && env.BOT_PROVIDER !== 'claude') continue
-    const s = deliveryStatus({ raw: env, record: readDeliveryRecord(join(declaredBotDir(seeyouraiHome, name, env), '.watchdog')), ...computerSide(seeyouraiHome, { claudeVersion }) })
+    const s = deliveryOf({ raw: env, stateDir: join(declaredBotDir(seeyouraiHome, name, env), '.watchdog'), seeyouraiHome }, { claudeVersion })
     if (s.error || (s.mode === 'typed' && env.BOT_DELIVERY?.trim() !== 'typed')) said.push({ bot: name, ...s })
   }
   if (!said.length) return { state: 'ok', detail: 'No agent has found them off.' }
@@ -428,14 +422,6 @@ async function claudeBotDirs(seeyouraiHome: string): Promise<string[]> {
     out.push(declaredBotDir(seeyouraiHome, name, env))
   }
   return out
-}
-
-export function ago(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000))
-  if (s < 90) return `${s}s ago`
-  if (s < 90 * 60) return `${Math.round(s / 60)} min ago`
-  if (s < 36 * 3600) return `${Math.round(s / 3600)}h ago`
-  return `${Math.round(s / 86400)} days ago`
 }
 
 /**

@@ -14,7 +14,7 @@ import { COPY_TIER_CHOICES, EMPTY_COPY_FORM, copyFormProblem, copyPlaces, copyRe
 import { AGENT_SDK_HINT, claudeHarnessOptions } from '../harness-choices.ts'
 import { cloneFormText, cloneFormTitle, cloneHref, cloneLine, cloneName, clonesRunning } from '../clones.ts'
 import { cloneComputer, computerHref } from '../computer-page.ts'
-import { computerLabel } from '../../lib/jobs/run-record.ts'
+import { computerLabel } from '../../lib/core/local-worker.ts'
 import { ErrorBox } from './basics.tsx'
 
 // Radix Select cannot hold an empty value, so the "this computer" / "agent's own" choices go by a word.
@@ -117,7 +117,7 @@ export function CloneLinks({ bot, running, archivedCount }: { bot: string; runni
 }
 
 export function BotInstances({ bot, showLine, open, onOpenChange }: { bot: string; showLine: boolean; open: boolean; onOpenChange: (open: boolean) => void }) {
-  // A device whose level does not read the clones list is not asked for it (lib/access/scope-policy).
+  // A device whose level does not read the clones list is not asked for it (access/scope-policy).
   const may = useMayReadClones()
   const q = usePoll(() => api.instances(bot), 5000, [bot], showLine && may)
   const running = q.data?.instances.filter(i => i.agent === bot && i.state === 'running') ?? []

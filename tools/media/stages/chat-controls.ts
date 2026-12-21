@@ -4,8 +4,8 @@
 
 import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { markerLine } from '../../../src/lib/channels/chat-markers.ts'
-import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
+import { markerLine } from '../../../src/chat/markers.ts'
+import { escapeCwd } from '../../../src/lib/core/transcript.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
 import { gradientPng, type Rgb } from '../lib/placeholder-media.ts'
 import { MIN, hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'

@@ -4,7 +4,7 @@
 // to, so only the by-hand folder shows.
 
 import { shot, type Scene, type Shot } from '../scene-kit.ts'
-import { buzzInstallLink } from '../../../src/lib/buzz/install-link.ts'
+import { buzzInstallLink } from '../../../src/buzz/install-link.ts'
 
 const agent = (name: string, on: boolean) => ({
   agent: name, refusal: null, wanted: on, on, partly: false,

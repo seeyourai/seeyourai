@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { mkdtemp } from './tmp'
 

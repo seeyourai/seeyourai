@@ -5,10 +5,10 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildAgentPackage, namedCards, PACKAGE_LIMITS, unpackPackage, unlockForRemoval, JOB_TOOL_NAMES } from '../src/lib/jobs/agent-package.ts'
-import { relatedCardsOf } from '../src/lib/jobs/package-cards.ts'
-import { readTarGz } from '../src/lib/jobs/package-tar.ts'
-import type { BoardTask } from '../src/lib/bot/board-model.ts'
+import { buildAgentPackage, namedCards, PACKAGE_LIMITS, unpackPackage, unlockForRemoval, JOB_TOOL_NAMES } from '../src/link/agent-package.ts'
+import { relatedCardsOf } from '../src/workers/package-cards.ts'
+import { readTarGz } from '../src/link/package-tar.ts'
+import type { BoardTask } from '../src/lib/core/board-model.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) { await unlockForRemoval(d).catch(() => {}); await rm(d, { recursive: true, force: true }) } })

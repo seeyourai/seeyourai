@@ -1,5 +1,5 @@
 // Whether Claude Code's channels work on this computer, found out with no agent, and the one
-// delivery default for all agents here (lib/channels/channels-check.ts, commands/channels-check.ts).
+// delivery default for all agents here (channels/check.ts, channels/check-file.ts).
 // Claude Code is never run: the probe is injected.
 
 import { expect, test, setSystemTime } from 'bun:test'
@@ -7,14 +7,15 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { checkStands, checkText, classifyProbe, computerDefault, effectiveSetting, probeSettings, selfKilling, CHECK_STANDS_MS, type ProbeRun } from '../src/lib/channels/channels-check.ts'
-import { chooseDelivery } from '../src/lib/channels/delivery.ts'
-import { checkChannels, noteFromLaunch, readChannelsCheck, readComputerDelivery, standingOff, writeChannelsCheck, writeComputerDelivery } from '../src/commands/channels-check.ts'
-import { planLaunchDelivery } from '../src/commands/delivery.ts'
-import { botDelivery, computerSide } from '../src/commands/delivery.ts'
+import { checkStands, checkText, classifyProbe, computerDefault, effectiveSetting, probeSettings, selfKilling, CHECK_STANDS_MS, type ProbeRun } from '../src/channels/check.ts'
+import { chooseDelivery } from '../src/channels/delivery.ts'
+import { checkChannels } from '../src/channels/probe.ts'
+import { noteFromLaunch, readChannelsCheck, readComputerDelivery, standingOff, writeChannelsCheck, writeComputerDelivery } from '../src/channels/check-file.ts'
+import { planLaunchDelivery } from '../src/channels/delivery-record.ts'
+import { deliveryOf, computerSide } from '../src/channels/delivery-record.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { classifyRoute } from '../src/lib/access/scope-policy.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { classifyRoute } from '../src/access/scope-policy.ts'
 import { mkdtemp } from './tmp.ts'
 
 const line = (debug: string) => JSON.stringify({ debug })
@@ -158,9 +159,9 @@ test('Auto on a computer whose check says off starts typed from the first launch
   const h = await home()
   writeChannelsCheck(h, classify({ kind: 'lines', lines: [line('Channel notifications skipped: not enabled by org policy')] }))
   expect(await plan(h, {})).toMatchObject({ mode: 'typed', check: 'none' })
-  // botDelivery reads the real clock: pin it to the test's day, or the fixed check goes stale after a week.
+  // deliveryOf reads the real clock: pin it to the test's day, or the fixed check goes stale after a week.
   setSystemTime(new Date(now + 1000))
-  try { expect(botDelivery(agent(h)).text).toBe('delivery: typed — channels are off on this computer') } finally { setSystemTime() }
+  try { expect(deliveryOf(agent(h)).text).toBe('delivery: typed — channels are off on this computer') } finally { setSystemTime() }
   writeChannelsCheck(h, classify({ kind: 'lines', lines: [line('Channel notifications registered')] }))
   expect(await plan(h, {})).toMatchObject({ mode: 'channels', check: 'fallback' })
 })

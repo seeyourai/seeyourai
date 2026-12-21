@@ -1,6 +1,6 @@
 // A bot on Ollama beside a Claude Code one (docs/OLLAMA.md). On demo-host: helperbot runs Claude
 // Code, gardenbot runs on a stand-in Ollama that lists three invented models at /api/tags, for the
-// Model dropdown in its Settings (lib/harness/ollama-models.ts).
+// Model dropdown in its Settings (harness/shared/ollama-models.ts).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

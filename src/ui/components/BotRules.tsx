@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api.ts'
-import { botTabHref } from '../bot-tabs.ts'
+import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { applyEdit, GROUPS, groupRules, SOURCE_LABEL, type Rule, type RuleInputs } from '../rules.ts'
 import { Empty, ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'

@@ -1,4 +1,4 @@
-// Bill to (lib/bot/billing.ts, commands/bot-billing.ts): a Claude Code agent billed to its plan
+// Bill to (agent-settings/billing.ts, agent-settings/billing-change.ts): a Claude Code agent billed to its plan
 // or an API key. The launch command, the files it names, the routes and the CLI, and that the
 // key is never in what any of them says. Nothing is launched; no network.
 
@@ -6,15 +6,15 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { agentSettingsFile } from '../src/lib/bot/memory-inbox.ts'
-import { billingSettingsFile, changesBilling, dropHandSettings, handSettings, handSettingsLabel, syncBillingFiles } from '../src/lib/bot/billing.ts'
-import { readBilling, setBilling } from '../src/commands/bot-billing.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { agentSettingsFile } from '../src/brain-care/inbox.ts'
+import { billingSettingsFile, changesBilling, dropHandSettings, handSettings, handSettingsLabel, syncBillingFiles } from '../src/agent-settings/billing.ts'
+import { readBilling, setBilling } from '../src/agent-settings/billing-change.ts'
 import { botAdminRoutes, type BotAdminOpts } from '../src/commands/bot-admin-routes.ts'
-import { configList } from '../src/commands/bots.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { configList } from '../src/agents/declaration.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { mkdtempSync } from './tmp'
-const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (lib/bot/no-terminal-question.ts), tested in no-terminal-question.test.ts
+const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (agent-settings/no-terminal-question.ts), tested in no-terminal-question.test.ts
 
 const KEY = 'sk-ant-test-0000'
 const BOT = 'helperbot'

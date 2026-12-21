@@ -5,9 +5,9 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runBoard } from '../src/commands/board-cli.ts'
-import { loadBoard } from '../src/lib/bot/board.ts'
-import { CHECK_CACHE_MS, type GhRunner, type PrCheckOpts } from '../src/lib/bot/board-pr-checks.ts'
+import { runBoard } from '../src/board/cli.ts'
+import { loadBoard } from '../src/board/store.ts'
+import { CHECK_CACHE_MS, type GhRunner, type PrCheckOpts } from '../src/board/pr-checks.ts'
 import { mkdtemp } from './tmp'
 
 const PR = 'https://github.com/example-org/example-repo/pull/12'
@@ -37,12 +37,12 @@ const cardText = async (dir: string) => { const d = join(dir, 'backlog', 'tasks'
 
 describe('a gh that never answers', () => {
   test('is "checks unknown (gh timed out)": Done is still allowed', async () => {
-    const { checkCardPrs } = await import('../src/lib/bot/board-pr-checks.ts')
+    const { checkCardPrs } = await import('../src/board/pr-checks.ts')
     const v = await checkCardPrs([{ url: PR }], { gh: () => new Promise(() => {}), after: async () => {}, cache: new Map() })
     expect(v).toEqual({ state: 'unknown', note: 'PR #12 checks unknown (gh timed out)' })
   })
   test('the real gh is off under bun test', async () => {
-    const { realGh } = await import('../src/lib/bot/board-pr-checks.ts')
+    const { realGh } = await import('../src/board/pr-checks.ts')
     expect(await realGh(['--version'])).toBeNull()
   })
 })
@@ -101,7 +101,7 @@ describe('done needs a green pull request', () => {
   })
   test('an answer is kept for 60 seconds', async () => {
     let t = 0
-    const { checkCardPrs } = await import('../src/lib/bot/board-pr-checks.ts')
+    const { checkCardPrs } = await import('../src/board/pr-checks.ts')
     let n = 0
     const o: PrCheckOpts = { gh: async () => { n++; return green }, now: () => t, cache: new Map() }
     await checkCardPrs([{ url: PR }], o)

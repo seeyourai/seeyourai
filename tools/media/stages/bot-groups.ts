@@ -1,6 +1,6 @@
 // Bot groups: four bots on demo-host, all running. gardenbot is the lead (listed like any other; the owner put it in a "Lead agent" group at the top), the
 // owner's groups are "Lead agent" (gardenbot), "Home" (helperbot) and "Projects" (tripbot), and kitebot is in none, so it shows
-// under "Other bots". bot-groups.json is the real file (lib/bot/bot-groups.ts).
+// under "Other bots". bot-groups.json is the real file (agents/groups.ts).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

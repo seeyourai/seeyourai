@@ -148,7 +148,7 @@ export async function readBotFile(bot: string, botDir: string, rel: string): Pro
   }
 }
 
-// Images for a declared link (lib/bot/bot-links.ts). readBotFile() refuses binary, so this is a
+// Images for a declared link (agents/links.ts). readBotFile() refuses binary, so this is a
 // separate, narrow door: same containment and denylist, an extension allowlist and a size cap.
 const IMAGE_TYPES: Record<string, string> = {
   '.png': 'image/png',

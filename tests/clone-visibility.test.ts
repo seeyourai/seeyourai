@@ -1,18 +1,18 @@
 // A PARENT AGENT SEES ITS CLONES: it reads each clone's thread with the owner (`instance show`, `list --last`), and the
 // notice that a job a clone started has ended reaches that clone, with a marked copy to the agent. Invented data, temp homes.
 
+import type { InstanceService } from '../src/instances/instance-types.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cloneLastLine, cloneLog, cloneLogLine } from '../src/lib/jobs/clone-log.ts'
-import { runInstanceCli } from '../src/commands/instance-cli.ts'
-import { appendMessage, appendSide } from '../src/commands/chat.ts'
-import { jobNotifier } from '../src/commands/job-notice-send.ts'
-import type { Job } from '../src/lib/jobs/job-store.ts'
-import type { Instance } from '../src/lib/jobs/instance.ts'
-import type { InstanceService } from '../src/commands/instances.ts'
+import { cloneLastLine, cloneLog, cloneLogLine } from '../src/instances/clone-log.ts'
+import { runInstanceCli } from '../src/instances/instance-cli.ts'
+import { appendMessage, appendSide } from '../src/chat/store.ts'
+import { jobNotifier } from '../src/workers/job-notice-send.ts'
+import type { Job } from '../src/workers/job-store.ts'
+import type { Instance } from '../src/workers/instance.ts'
 
 const dirs: string[] = []
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }) })

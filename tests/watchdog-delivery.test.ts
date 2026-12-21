@@ -1,15 +1,15 @@
 // The watchdog finds out whether channels work for a launch and, with BOT_DELIVERY=auto, falls
-// back to typed delivery once when they are off (src/commands/delivery.ts). Claude is the fake
+// back to typed delivery once when they are off (src/channels/delivery-record.ts). Claude is the fake
 // of fixtures/fake-claude-bot.ts, writing its MCP log under this test's own cache folder.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveBotContext, type BotContext } from '../src/lib/bot/config.ts'
-import { runWatchdogOnce, tellCrashLoop, type WatchdogOnceOpts } from '../src/commands/watchdog.ts'
-import { deliveryRecordPath, readDeliveryRecord } from '../src/commands/delivery.ts'
-import { typeWithCare } from '../src/lib/bot/provider.ts'
+import { resolveBotContext, type BotContext } from '../src/agents/config.ts'
+import { runWatchdogOnce, tellCrashLoop, type WatchdogOnceOpts } from '../src/session/watchdog.ts'
+import { deliveryRecordPath, readDeliveryRecord } from '../src/channels/delivery-record.ts'
+import { typeWithCare } from '../src/screen/session-notes.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { SAFETY_MS } from './wait.ts'
 import { mkdtempSync } from './tmp'

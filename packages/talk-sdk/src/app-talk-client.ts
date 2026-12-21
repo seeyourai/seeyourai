@@ -11,7 +11,7 @@
 // against the real handler (tests/app-talk-client.test.ts), so it cannot drift from the API.
 
 import { randomUUID } from 'node:crypto'
-import { BOT_NAME_RE } from '../../../src/lib/bot/bot-name.ts'
+import { BOT_NAME_RE } from '../../../src/agents/name.ts'
 
 export const APP_TALK_BASE = 'http://127.0.0.1:4302/api/app/v1'
 /** A bot's name as the API takes it (the server's own rule). Checked before any URL is made. */

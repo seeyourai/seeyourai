@@ -1,7 +1,7 @@
 // The lead bot: three bots on demo-host, all running. gardenbot is the lead (LEAD_BOT in the install's
 // config), helperbot has the display name "Garden helper" and wears its letters (GH), tripbot is plain.
 // arg 'scope': gardenbot also has full scope (LEAD_BOT_FULL_SCOPE), and has asked to change the model of
-// Garden helper and tripbot to sonnet: a request waiting for the owner's OK (commands/fleet-change.ts).
+// Garden helper and tripbot to sonnet: a request waiting for the owner's OK (agents/fleet-change.ts).
 // arg 'maintainer': this computer's Host is there too, shown as maintainer@demo-host.
 // arg 'check': Garden helper has a low-disk schedule whose when: check waits for the owner's OK (it does not run).
 

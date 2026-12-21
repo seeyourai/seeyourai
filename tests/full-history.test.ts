@@ -9,15 +9,15 @@ import { join } from 'node:path'
 import {
   decodeCursor, encodeCursor, matchesQuery, mergeHistoryPage, normalizeQuery, olderThan, transcriptLineItems, transcriptLineWanted,
   webLineItem, HISTORY_TEXT_MAX, type HistoryCursor, type HistoryItem, type SourcePage,
-} from '../src/lib/bot/full-history.ts'
+} from '../src/history/timeline.ts'
 import {
   CHUNK_BYTES, gatherHistoryFilled, gatherHistoryPage, listSource, MAX_LINE_BYTES, readLinesBackward, transcriptFolders, transcriptSources, webThreadSources,
-} from '../src/lib/bot/full-history-read.ts'
-import { historyRoutes } from '../src/commands/history-routes.ts'
+} from '../src/history/timeline-read.ts'
+import { historyRoutes } from '../src/history/routes.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { classifyRoute, scopeAllows } from '../src/lib/access/scope-policy.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { classifyRoute, scopeAllows } from '../src/access/scope-policy.ts'
 import { mkdtemp } from './tmp'
 
 const at = (min: number) => new Date(Date.UTC(2026, 0, 2, 10, min)).toISOString()

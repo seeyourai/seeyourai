@@ -11,7 +11,7 @@
 // canvas raises `rev` past it and the canvas is up again.
 
 import { safeKV, type KV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
-import type { CanvasState } from '../../lib/channels/canvas.ts'
+import type { CanvasState } from '../../canvas/index.ts'
 import { presence, type Presence } from './presence.ts'
 import { moved, onPublish, type SheetMemo, type Snap } from './sheet.ts'
 

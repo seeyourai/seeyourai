@@ -2,110 +2,79 @@
 // check when no daemon gate stands in front, device approval, then each area's
 // routes in turn (the *-routes.ts files). The daemon serves it (daemon.ts).
 
+import { planLeft } from '../plan/index.ts'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
-import { memberAllows, memberDeniedResponse } from '../lib/access/member-policy.ts'
-import { anySession, authDir, checkSession, loadAuth, signInMode } from '../lib/access/auth-store.ts'
-import type { RosterOpts } from '../lib/bot/bot-roster.ts'
-import { clientAddress } from '../lib/access/caller.ts'
-import { notifierFromEnv, type DeviceNotifier } from '../lib/access/device-notifier.ts'
-import { sanitizeOwnerName, type SeenTracker } from '../lib/access/device-requests.ts'
-import { createPasswordGuard, type PasswordGuard } from '../lib/access/password-guard.ts'
-import { createPinGuard, type PinGuard } from '../lib/access/pin-guard.ts'
-import type { RemotePeer } from '../lib/channels/remote-bots.ts'
-import { safeNext } from '../lib/access/safe-next.ts'
-import type { SpeechDeps, SpeechSetup } from '../lib/voice/speech-setup.ts'
-import { createThrottle, type Throttle } from '../lib/access/throttle.ts'
-import { createVoiceService, type VoiceService } from '../lib/voice/voice.ts'
-import { authRoutes, parseCookies, SESSION_COOKIE } from './auth-routes.ts'
-import { localAiSetupReader } from './ai-setup.ts'
-import { aiSetupRoutes } from './ai-setup-routes.ts'
-import { computerInsightsRoutes } from './computer-insights-routes.ts'
-import { createInsightsCache, measureUsage, type InsightsCache } from '../lib/insights/computer-insights.ts'
-import type { AiSetup } from '../lib/ai-setup/types.ts'
+import {
+  accessRoutes, anySession, authRoutes, checkSession, createDeviceRequestStore, createPasswordGuard, createPinGuard, createPollLimiter, createThrottle, deviceKeyRoutes,
+  type DeviceNotifier, deviceRoutes, forwardedHttps, loginPage, memberRoutes, notifierFromEnv, type PasswordGuard, type PeerAccessOpts, peopleRoutes, type PinGuard,
+  safeNext, sanitizeOwnerName, type SeenTracker, type Throttle,
+} from '../access/app.ts'
+import {
+  accessSnapshot, authDir, clientAddress, createNodeIdentifier, type HostVerifier, loadAuth, memberAllows, memberDeniedResponse, type NodeIdentifier,
+  personAgentNamesNow, queueAccessRefusal, type RouteCtx, scopeDeniedResponse, sessionScope, sessionTokenOf, signInMode, accessIn,
+} from '../access/index.ts'
+import { scopeAllows } from '../access/view.ts'
+import { type RosterOpts, botRefs, resolveBotRef, shortcutTarget } from '../agents/index.ts'
+import type { RemotePeer, RemoteServices, RemoteServicesOpts } from '../computers/index.ts'
+import { botNames, dashboardSpeech, speechRoutes, voiceRoutes, type SpeechDeps, type SpeechSetup } from '../voice/app.ts'
+import { createVoiceService, type VoiceService } from '../voice/index.ts'
+import { aiSetupRoutes } from '../ai-setup/app.ts'
+import { localAiSetupReader } from '../ai-setup/index.ts'
+import type { AiSetup } from '../ai-setup/view.ts'
+import { computerInsightsRoutes } from '../insights/app.ts'
+import { createInsightsCache, measureUsage, type InsightsCache } from '../insights/index.ts'
 import { aboutRoutes } from './about-routes.ts'
 import { dataFolderRoutes } from './data-folder-routes.ts'
-import { notePickerRoutes } from './note-picker-routes.ts'
-import { heartbeatRoutes } from './heartbeat-routes.ts'
+import { notePickerRoutes } from '../reminders/app.ts'
+import { heartbeatRoutes, scheduleRoutes } from '../schedules/app.ts'
 import { contextRoutes } from './context-routes.ts'
-import { checksRoutes } from './checks-routes.ts'
+import { checksRoutes, brainFolderRoutes } from '../brain-care/app.ts'
 import { androidRoutes } from './android-routes.ts'
-import { avatarRoutes } from './avatar-routes.ts'
-import { botLeadRoutes } from './bot-lead.ts'
-import { brainFolderRoutes } from './brain-folder-routes.ts'
+import { avatarRoutes } from '../pictures/app.ts'
+import { botLeadRoutes, botGroupsRoutes, botNameRoutes } from '../agents/app.ts'
 import { aboutYouRoutes } from './about-you-routes.ts'
-import { botGroupsRoutes } from './bot-groups.ts'
-import { botNameRoutes } from './bot-rename.ts'
-import { boardRoutes } from './board-routes.ts'
-import { boardsRoutes } from './boards-routes.ts'
-import { canvasRoutes } from './canvas-routes.ts'
-import { browserRoutes } from './browser-routes.ts'
-import type { AgentBrowserManager } from '../lib/browser/agent-browser.ts'
-import type { BrowserHub } from './browser-ws.ts'
-import { createPermissionRoutes } from './permission-routes.ts'
+import { boardRoutes, boardsRoutes } from '../board/app.ts'
+import { canvasRoutes } from '../canvas/app.ts'
+import { type AgentBrowserManager, type BrowserHub, browserRoutes } from '../browser/app.ts'
+import { createPermissionRoutes } from '../permissions/app.ts'
 import { botAdminRoutes, type BotAdminDeps } from './bot-admin-routes.ts'
-import { shortcutTarget } from './bot-shortcut.ts'
-import { chatRoutes } from './chat-routes.ts'
-import { chatFeedFor, type ChatFeed } from './chat-feed.ts'
-import { notifyRoutes } from './notify-routes.ts'
-import { createPush, type PushDeps, type PushService } from './push.ts'
-import { sessionScope } from '../lib/access/scope-policy.ts'
-import { personAgentNamesNow } from '../lib/access/people.ts'
-import { memberRoutes } from './member-routes.ts'
-import { pushRoutes } from './push-routes.ts'
-import { sessionHandleOf } from './session-handle.ts'
-import { botEnvPath, botRefs, botsDirOf } from '../lib/bot/bot-roster.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { deviceKeyRoutes } from './device-key-routes.ts'
-import { createDeviceRequestStore, createPollLimiter, deviceRoutes } from './device-routes.ts'
-import { peopleRoutes } from './people-routes.ts'
+import type { ChatFeed } from '../chat/index.ts'
+import { chatFeedFor, chatRoutes } from '../chat/app.ts'
+import { notifyRoutes, pushRoutes } from '../notifications/app.ts'
+import { createPush, type PushDeps, type PushService } from '../notifications/index.ts'
+import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
 import { insightRoutes } from './insight-routes.ts'
-import { historyRoutes } from './history-routes.ts'
-import { loginPage } from './login-page.ts'
-import { mailRoutes } from './mail-routes.ts'
-import { quietWatchRoutes } from './quiet-watch-routes.ts'
-import { createRemoteServices, refuseHiddenCaller, type RemoteServices, type RemoteServicesOpts } from './remote-services.ts'
-import { homeOf, knownBots, NO_STORE, nostore, type RouteCtx } from './route-kit.ts'
+import { historyRoutes } from '../history/app.ts'
+import { mailRoutes } from '../mail/app.ts'
+import { quietWatchRoutes, createRemoteServices, refuseHiddenCaller } from '../computers/app.ts'
+import { homeOf, knownBots } from './route-kit.ts'
+import { NO_STORE, nostore } from '../lib/core/refusal.ts'
 import { setupRoutes, type SetupDeps } from './setup-routes.ts'
-import { speechRoutes } from './speech-routes.ts'
 import { staticRoutes } from './static-routes.ts'
-import { scheduleRoutes } from './schedule-routes.ts'
 import { terminalRoutes } from './terminal-routes.ts'
-import { updateRoutes, type UpdateRouteDeps } from './update-routes.ts'
+import { type UpdateRouteDeps, updateRoutes } from '../update/app.ts'
 import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-routes.ts'
-import { botNames, dashboardSpeech, voiceRoutes } from './voice-routes.ts'
-import { forwardedHttps } from '../lib/access/request-guard.ts'
-import { createNodeIdentifier, type NodeIdentifier } from '../lib/access/host-credential.ts'
-import { resolveBotRef } from '../lib/bot/bot-roster.ts'
-import { jobNotifier } from './job-notice-send.ts'
-import { createJobService, type JobService } from '../lib/jobs/job-files.ts'
-import { createJobMail } from './job-mail.ts'
-import { createWorkerCommandService, type WorkerCommandService } from '../lib/jobs/worker-commands.ts'
-import { loadLocalJobs } from '../lib/jobs/local-jobs.ts'
-import type { LocalJobRunner } from './local-jobs.ts'
-import { instanceRoutes } from './instance-routes.ts'
-import { createInstanceService, type InstanceService } from './instances.ts'
-import { jobRoutes, startQueuedJob, type JobRouteOpts, type WorkerServiceControl } from './job-routes.ts'
-import { readOwnerLimits } from '../lib/jobs/job-limits.ts'
-import { accessSnapshot, queueAccessRefusal } from './queue-access.ts'
 import { queueRoutes } from './queue-routes.ts'
 import { createWorkQueue, type WorkQueue } from './work-queue.ts'
-import { planLimits } from '../lib/claude/plan-limits.ts'
-import type { WorkerEndpoint } from '../lib/jobs/worker-invite.ts'
-import { accessRoutes } from './access-routes.ts'
-import { backgroundRoutes } from './background-routes.ts'
-import { gapNoticeRoutes } from './gap-notice-routes.ts'
-import type { BackgroundWatch } from './background-watch.ts'
-import type { PeerAccessOpts } from '../lib/access/peer-access.ts'
-import type { HostVerifier } from '../lib/access/host-credential.ts'
-import { scopeAllows, scopeDeniedResponse } from '../lib/access/scope-policy.ts'
+import {
+  createJobService, createWorkerCommandService, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, type WorkerCommandService,
+  type WorkerEndpoint, type WorkerServiceControl,
+} from '../workers/app.ts'
+import { createJobMail, type JobService, readOwnerLimits } from '../workers/index.ts'
+import { createInstanceService, instanceRoutes } from '../instances/app.ts'
+import type { InstanceService } from '../instances/index.ts'
+import { backgroundRoutes } from '../service/app.ts'
+import { gapNoticeRoutes } from '../clock/app.ts'
+import type { BackgroundWatch } from '../service/index.ts'
 import { getBrand } from '../lib/core/brand.ts'
 
 export interface DashboardOpts {
   /** The clock the worker routes use (invites, bucket ages); default the real one. A test passes a fixed one. */
   workerClock?: () => number
-  /** Network perimeter rules; defaults to the environment (see lib/access/peer-access). */
+  /** Network perimeter rules; defaults to the environment (see access/peer-access). */
   peerAccess?: PeerAccessOpts
   port: number
   /** interface to bind. Default 0.0.0.0 so it's reachable on the LAN/Tailscale. */
@@ -121,14 +90,14 @@ export interface DashboardOpts {
   harnessDir?: string
   /** Local speech (whisper/kokoro/piper) for /talk; injectable so tests never spawn binaries. */
   voice?: VoiceService
-  /** Login-only CIDRs (lib/access/login-only) — a sign-in from inside them is a short one. */
+  /** Login-only CIDRs (access/login-only) — a sign-in from inside them is a short one. */
   loginOnlyCidrs?: string[]
   /** The shared-secret guess throttle (password, recovery, enrollment, device secrets); one per server. */
   throttle?: Throttle
-  /** The PIN's own limits (lib/access/pin-guard); one per server. */
+  /** The PIN's own limits (access/pin-guard); one per server. */
   pinGuard?: PinGuard
   passwordGuard?: PasswordGuard
-  /** Who hears about a device-approval request; default from SEEYOURAI_APPROVER (lib/access/device-notifier). */
+  /** Who hears about a device-approval request; default from SEEYOURAI_APPROVER (access/device-notifier). */
   deviceNotifier?: DeviceNotifier
   /** Last-seen times for sessions, fed by the daemon's gates (in memory). */
   deviceSeen?: SeenTracker
@@ -140,7 +109,7 @@ export interface DashboardOpts {
   peerPort?: number
   /** Remote bots, prebuilt (the daemon shares one with its chat socket); default built from the options below. */
   remote?: RemoteServices
-  /** Which other computer an address is (lib/access/host-credential), shared with the daemon's gate: mail is taken only from trusted ones. */
+  /** Which other computer an address is (access/host-credential), shared with the daemon's gate: mail is taken only from trusted ones. */
   verifyHost?: HostVerifier
   /** The discovered peer list; injectable so tests never touch the tailnet. */
   remotePeers?: () => Promise<RemotePeer[]>
@@ -154,7 +123,7 @@ export interface DashboardOpts {
   insights?: InsightsCache
   /** What the setup page touches; the same. */
   setup?: SetupDeps
-  /** The Update button's plan and spawn (commands/update-routes.ts); injectable for tests. */
+  /** The Update button's plan and spawn (update/routes.ts); injectable for tests. */
   harnessUpdate?: UpdateRouteDeps
   /** Where "What's new" reads the releases (tests give a stub). */
   releaseNotes?: ReleaseNotesDeps
@@ -164,29 +133,29 @@ export interface DashboardOpts {
   speechSetup?: SpeechSetup
   /** fetch() for calls to peers; injectable for tests. */
   remoteFetch?: (input: string, init?: RequestInit) => Promise<Response>
-  /** The phone's message feed (commands/chat-feed.ts), one per server; the daemon passes its own so it can stop it. */
+  /** The phone's message feed (chat/feed.ts), one per server; the daemon passes its own so it can stop it. */
   chatFeed?: ChatFeed
-  /** Web Push (commands/push.ts), one per server; the daemon passes its own so it can start and stop it. */
+  /** Web Push (notifications/push.ts), one per server; the daemon passes its own so it can start and stop it. */
   push?: PushService
-  /** Instances you can talk to (commands/instances.ts); the daemon passes its own so it can tick it. */
+  /** Instances you can talk to (instances/instances.ts); the daemon passes its own so it can tick it. */
   instances?: InstanceService
-  /** Jobs on worker computers (lib/jobs/job-files.ts), one per server; the daemon passes its own so it can sweep them. */
+  /** Jobs on worker computers (workers/job-files.ts), one per server; the daemon passes its own so it can sweep them. */
   jobs?: JobService
   /** Work the queue (commands/work-queue.ts), one per server; the daemon passes its own so it can tick it. Absent = the routes say it is not available. */
   workQueue?: WorkQueue
-  /** Background running's watch (commands/background-watch.ts); the daemon passes its own so it can check it. Absent = the routes say it is not available. */
+  /** Background running's watch (service/background-watch.ts); the daemon passes its own so it can check it. Absent = the routes say it is not available. */
   background?: BackgroundWatch
-  /** Which machine a tailnet address is (lib/access/host-credential); injectable so tests never ask Tailscale. */
+  /** Which machine a tailnet address is (access/host-credential); injectable so tests never ask Tailscale. */
   identifyNode?: NodeIdentifier
   /** Enrolment from a machine on another person's Tailscale account (job-routes.ts); absent = refused. */
   identifyOtherAccount?: NodeIdentifier
   /** The daemon's open full terminals (commands/terminal-ws), so a switch turned off ends them at once. */
   terminals?: { closeHandle(handle: string, why: string): number }
-  /** The Owner-grant notices waiting to be told (lib/access/owner-notice): the daemon's sender, so a grant is told at once. */
+  /** The Owner-grant notices waiting to be told (access/owner-notice): the daemon's sender, so a grant is told at once. */
   ownerNotices?: { drain(): Promise<unknown> }
-  /** Background worker loop control (commands/worker-service.ts). */
+  /** Background worker loop control (workers/worker-service.ts). */
   workerService?: WorkerServiceControl
-  /** This computer's own job runner (commands/local-jobs.ts); the daemon passes its own so it can start and stop it. */
+  /** This computer's own job runner (workers/local-jobs-service.ts); the daemon passes its own so it can start and stop it. */
   localRunner?: LocalJobRunner
   /** Where workers reach this computer, for a join link (commands/daemon.ts: the worker port). */
   workerEndpoint?: WorkerEndpoint
@@ -196,7 +165,7 @@ export interface DashboardOpts {
   tlsServing?: () => boolean
   /** Per-agent headless browser manager (commands/daemon.ts). */
   browserManager?: AgentBrowserManager
-  /** Live-view WebSocket hub (commands/browser-ws.ts). */
+  /** Live-view WebSocket hub (browser/hub.ts). */
   browserHub?: BrowserHub
 }
 
@@ -277,13 +246,13 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     const authed = await authRoutes(req, url, ctx, { authDirPath: aDir, origin, peerIp: clientIp, loginOnlyCidrs: opts.loginOnlyCidrs, throttle, pinGuard, passwordGuard, placeIp: clientAddress(req, ctx.peerIp) })
     if (authed) return authed
 
-    // The daemon's gate has already decided (lib/access/gate). Used without it, this
+    // The daemon's gate has already decided (access/gate). Used without it, this
     // router asks for a session itself, and enforces limited session scopes as defense-in-depth.
     if (!ctx.access && signInMode(authState) === 'on' && !isLoginAsset(url.pathname)) {
-      const token = parseCookies(req.headers.get('cookie'))[SESSION_COOKIE]
+      const token = sessionTokenOf(req)
       if (!(await checkSession(authState, token ?? null))) return Response.json({ error: 'sign-in is required', login: '/login' }, { status: 401 })
     }
-    // A member is held to its own list (lib/access/member-policy): the person and their agents come from the gate, so
+    // A member is held to its own list (access/member-policy): the person and their agents come from the gate, so
     // without them (used with no gate) a member is refused everything.
     if (ctx.scope === 'member') {
       if (!ctx.person || !memberAllows({ personId: ctx.person.id, agents: ctx.person.agents }, req.method, url)) return memberDeniedResponse()
@@ -371,7 +340,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster, ...(opts.version ? { version: opts.version } : {}) })) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote, instances, jobs })) ??
       (await notifyRoutes(req, url, ctx, { feed, settings: { home: homeOf(opts), bots: async () => (await botRefs(knownBots(opts))).map(r => r.name) } })) ??
-      (await pushRoutes(req, url, ctx, { push, handleOf: r => sessionHandleOf(aDir, r) })) ??
+      (await pushRoutes(req, url, ctx, { push, handleOf: r => accessIn(aDir).sessionHandleOf(r) })) ??
       (await botAdminRoutes(req, url, ctx, {
         seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: { readAiSetup, ...opts.botAdmin },
       })) ??
@@ -416,7 +385,7 @@ export function localJobs(o: { botsDir?: string; seeyouraiHome?: string; localAc
     localEnabled: async () => (await loadLocalJobs(home)).enabled && (o.localActive?.() ?? true),
     // A job's questions and proposals reach its agent as mail from the job's own plus-address.
     mail: createJobMail({ home, botsDir: o.botsDir }),
-    // The owner is told once, at the end, through the agent's own channel (commands/job-notice-send.ts).
+    // The owner is told once, at the end, through the agent's own channel (workers/job-notice-send.ts).
     notifier: jobNotifier({ seeyouraiHome: home, botsDir: o.botsDir, log: l => console.error(`daemon: jobs: ${l}`) }),
     ...(o.loopMs ? { loopMs: o.loopMs } : {}),
   })
@@ -439,7 +408,7 @@ export function localWorkQueue(o: { botsDir?: string; seeyouraiHome?: string; jo
     botDir: async bot => (await resolveBotRef(bot, knownBots(o)))?.dir ?? null,
     decl,
     start: (bot, card, grant) => startQueuedJob(route, bot, card, grant),
-    plan: async () => { const r = await planLimits({ ttlMs: 300_000, home }); return r.ok ? r.sevenDay.pct : null },
+    plan: async () => { const r = await planLeft.claude({ ttlMs: 300_000, home }); return r.ok ? r.sevenDay.pct : null },
     notify: (bot, text) => notifier.tell(bot, text),
     ownerLimits: () => readOwnerLimits(home),
     access: run => (run.access ? queueAccessRefusal(o.seeyouraiHome, run.access) : Promise.resolve('no record of what the start had')),

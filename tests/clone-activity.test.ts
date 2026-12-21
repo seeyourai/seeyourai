@@ -1,14 +1,15 @@
 // A running clone's liveness on GET /api/instances (working, waitingForAnswer, lastActivityAt) and the thread line built on it.
 // Fake tmux, injected clock, injected events tail; temp homes. `bun test` from the repo root only.
 
+import type { InstanceTmux } from '../src/instances/instance-types.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInstanceService, type InstanceTmux } from '../src/commands/instances.ts'
-import { instanceRoutes } from '../src/commands/instance-routes.ts'
-import { paneActivity, readEventsTail, remoteActivity, type EventsTail } from '../src/lib/jobs/clone-activity.ts'
+import { createInstanceService } from '../src/instances/instances.ts'
+import { instanceRoutes } from '../src/instances/instance-routes.ts'
+import { paneActivity, readEventsTail, remoteActivity, type EventsTail } from '../src/instances/clone-activity.ts'
 import { cloneLiveLine } from '../src/ui/clone-live.ts'
 
 const dirs: string[] = []

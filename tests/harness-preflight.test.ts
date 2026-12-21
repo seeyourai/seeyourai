@@ -5,8 +5,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { preflight, readHarnessState, type HarnessProbe, type PreflightDeps } from '../src/commands/bot-harness.ts'
-import type { AiSetup, ToolSetup } from '../src/lib/ai-setup/types.ts'
+import { preflight, readHarnessState, type HarnessProbe, type PreflightDeps } from '../src/agent-settings/runs-on.ts'
+import type { AiSetup, ToolSetup } from '../src/ai-setup/types.ts'
 import { mkdtempSync } from './tmp'
 
 const NOW = Date.parse('2026-01-15T12:00:00Z')

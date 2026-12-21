@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
-import { isCanvasView, type CanvasView } from '../../lib/channels/canvas-navigation.ts'
-import { boardViewHref, botTabHref, BOT_TABS } from '../bot-tabs.ts'
+import { isCanvasView, type CanvasView } from '../../canvas/index.ts'
+import { boardViewHref, botTabHref, BOT_TABS } from '../../lib/core/bot-tabs.ts'
 import { isEmbed } from '../embed.ts'
 import { navigate, usePathname } from '../hooks.ts'
 

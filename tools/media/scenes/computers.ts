@@ -4,9 +4,9 @@
 
 import { createHash } from 'node:crypto'
 import { pair, shot, text, type Scene, type Shot } from '../scene-kit.ts'
-import { WORKER_BUSY } from '../../../src/lib/jobs/worker-commands.ts'
-import { commandErrorWords } from '../../../src/lib/jobs/worker-command-words.ts'
-import { formatJoinLink } from '../../../src/lib/jobs/worker-trust.ts'
+import { WORKER_BUSY } from '../../../src/workers/worker-commands.ts'
+import { commandErrorWords } from '../../../src/workers/worker-command-words.ts'
+import { formatJoinLink } from '../../../src/workers/worker-trust.ts'
 import { exampleAiSetup } from '../lib/ai-setup-example.ts'
 import { NOW } from '../lib/clock.ts'
 
@@ -167,7 +167,7 @@ const ownName: Omit<Shot, 'size'> = {
   clip: undefined,
 }
 
-// A computer on another person's Tailscale account presented a valid code: it waits for the owner's Approve (lib/jobs/worker-approvals.ts).
+// A computer on another person's Tailscale account presented a valid code: it waits for the owner's Approve (workers/worker-approvals.ts).
 const joinRequest: Omit<Shot, 'size'> = {
   ...still,
   path: '/machines',

@@ -1,5 +1,5 @@
-// Emoji reactions in the web chat: the fold (lib/channels/chat-reactions), the store and
-// route (commands/chat.ts + the dashboard), every thread READER staying safe
+// Emoji reactions in the web chat: the fold (chat/reactions), the store and
+// route (chat/store.ts + the dashboard), every thread READER staying safe
 // with reaction lines in the file, the live socket, the remote proxy, the page
 // SDK's capability gate, and the web channel delivering a human's 👍 to the bot
 // (run for real over stdio — no ports).
@@ -12,15 +12,14 @@ import { join } from 'node:path'
 import {
   DOUBLE_TAP_MS, foldMessages, foldThread, hasReaction, isDoubleTap, isMessageLine, isReactionEmoji, isReactionLine, reactionLine,
   reactionsSig, REACTION_PICKER, toggledReactions, withReactions, type ReactionSummary,
-} from '../src/lib/channels/chat-reactions.ts'
-import {
-  appendMessage, appendReaction, listThreads, ReactionError, readThread, replyAfter, threadPath, waitForReply, type ChatMessage,
-} from '../src/commands/chat.ts'
-import { framesFor, makeRemoteChatSocketData, remoteChatWebSocketHandler } from '../src/commands/chat-ws.ts'
+} from '../src/chat/reactions.ts'
+import { appendMessage, appendReaction, listThreads, ReactionError, readThread, threadPath, type ChatMessage } from '../src/chat/store.ts'
+import { replyAfter, waitForReply } from '../src/chat/wait.ts'
+import { framesFor, makeRemoteChatSocketData, remoteChatWebSocketHandler } from '../src/chat/ws.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { gatherActivity } from '../src/commands/activity.ts'
-import { findPeer, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
-import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
+import { findPeer, type RemotePeer } from '../src/computers/peers.ts'
+import { createRemoteChatProxy } from '../src/computers/chat-proxy.ts'
 import { createPageSDK } from '../packages/talk-sdk/src/browser/sdk.ts'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { fakeClock, fakeMic, fakeSpeech, fakeTransport } from './talk-sdk-fakes.ts'

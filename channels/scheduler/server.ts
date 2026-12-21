@@ -2,7 +2,7 @@
 /**
  * scheduler — a bot's due schedules, as channel messages.
  *
- * The harness (src/commands/schedule-channel.ts) writes one JSON file per run into
+ * The harness (src/schedules/channel.ts) writes one JSON file per run into
  * $SEEYOURAI_HOME/scheduler/<bot>/inbox/. This server claims it (inbox → seen) and
  * hands it to the session:
  *   <channel source="scheduler" schedule="…" id="…" attempt="1" ts="…">text</channel>
@@ -17,9 +17,9 @@ import { join } from 'path'
 import { isMailboxName, writePresence } from '../mail/mail.ts'
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { exitWhenOrphaned, followDir } from '../follow.ts'
-import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
+import { tryMachineLock } from '../../src/lib/core/machine-lock.ts'
 import { writeFileAtomicSync } from '../../src/lib/core/atomic-write.ts'
-import { exitIfNotAgentSession } from '../../src/lib/bot/agent-session.ts'
+import { exitIfNotAgentSession } from '../../src/lib/core/agent-session.ts'
 
 exitIfNotAgentSession('scheduler')
 

@@ -2,7 +2,7 @@
  * Where a channel server hands an inbound message to its agent.
  *
  * Claude Code takes a `notifications/claude/channel` notification. A tool without channel
- * notifications (Antigravity, src/lib/harness/antigravity.ts) is started with
+ * notifications (Antigravity, src/harness/antigravity/program.ts) is started with
  * BOT_CHANNEL_DELIVERY=hook and BOT_AGENT_INBOX=<dir>: each message is then written to that
  * directory as one JSON file, and the agent's own hooks take it from there. Written to a
  * temporary name and renamed, so a hook never reads half a message. Same content and meta

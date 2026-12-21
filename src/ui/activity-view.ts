@@ -1,4 +1,4 @@
-import { botTabHref } from './bot-tabs.ts'
+import { botTabHref } from '../lib/core/bot-tabs.ts'
 
 export type ActivityViewId = 'tasks' | 'messages'
 

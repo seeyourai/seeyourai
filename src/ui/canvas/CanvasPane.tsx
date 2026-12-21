@@ -1,4 +1,4 @@
-// The agent canvas: what the bot has put up with its `canvas` tool (lib/channels/canvas.ts), drawn with the
+// The agent canvas: what the bot has put up with its `canvas` tool (canvas/canvas.ts), drawn with the
 // dashboard's kit (shadcn/ui). Nothing is drawn while the canvas is empty or has been closed, so a page with
 // no canvas is exactly the page without this.
 //
@@ -24,9 +24,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { ChevronDownIcon, ChevronUpIcon, LayoutPanelLeftIcon, Loader2Icon, Maximize2Icon, Minimize2Icon, RefreshCwIcon, XIcon } from 'lucide-react'
 import { api } from '../api.ts'
 import { visibleViewportBox } from '../visible-viewport.ts'
-import { checkViewPath, embedSrc } from '../../lib/channels/canvas-view.ts'
-import { validateA2ui } from '../../lib/channels/canvas-a2ui.ts'
-import { BROWSER_CONTROL_EVENT, BROWSER_CONTROL_SURFACE, type CanvasState } from '../../lib/channels/canvas.ts'
+import { checkViewPath, embedSrc } from '../../canvas/index.ts'
+import { validateA2ui } from '../../canvas/index.ts'
+import { BROWSER_CONTROL_EVENT, BROWSER_CONTROL_SURFACE, type CanvasState } from '../../canvas/index.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'

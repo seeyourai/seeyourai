@@ -1,4 +1,4 @@
-// The release's Android app, fetched for the dashboard to offer (src/commands/update-app.ts):
+// The release's Android app, fetched for the dashboard to offer (src/update/phone-app.ts):
 // with injected responses for a release's API JSON and
 // a folder of its files, as SEEYOURAI_RELEASE_URL names one. A temp folder is the seeyourai home
 // and another the binary's; the "binaries" are shell scripts that print their version. Nothing
@@ -10,11 +10,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ANDROID_APK_ASSET, androidVersionCode } from '../src/lib/core/android-version.ts'
 import { androidBuild } from '../src/commands/android-routes.ts'
-import { describeAppOffer, offerCheckoutApp, offerReleaseApp, offeredApkFile, runAppFetch } from '../src/commands/update-app.ts'
-import { findRelease, runBinaryUpdate, type BinaryUpdateDeps, type FoundRelease } from '../src/commands/update-binary.ts'
+import { describeAppOffer, offerCheckoutApp, offerReleaseApp, offeredApkFile, runAppFetch } from '../src/update/phone-app.ts'
+import { findRelease, runBinaryUpdate, type BinaryUpdateDeps, type FoundRelease } from '../src/update/binary.ts'
 import { releaseSource } from '../src/lib/core/binary-install.ts'
-import { EXIT } from '../src/commands/update-run.ts'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { EXIT } from '../src/update/run.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { mkdtempSync } from './tmp'
 
 const sha = (b: string | Uint8Array) => new Bun.CryptoHasher('sha256').update(b).digest('hex')

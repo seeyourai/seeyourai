@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { CRASH_ALERT_AT, crashLoopAlert, exitLine, exitsIn, lastWords, NO_AGENT } from '../src/lib/bot/last-exit.ts'
+import { CRASH_ALERT_AT, crashLoopAlert, exitLine, exitsIn, lastWords, NO_AGENT } from '../src/session/last-exit.ts'
 
 const rule = '─'.repeat(40)
 

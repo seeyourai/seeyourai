@@ -1,0 +1,192 @@
+// Which computer a job runs on: what it needs, the computers that could take it, and the plan and sign-in facts placement reads.
+import { assets } from '../lib/core/assets.ts'
+import { repoVersion } from '../lib/core/release-version.ts'
+import { workerBehind, workerUnfit } from './worker-fit.ts'
+import { authDir } from '../access/index.ts'
+import { findJobApiKey } from './job-key.ts'
+import { normalizeJobHarness } from './job-command.ts'
+import { readAutoMode, readTierRoutes, TIER_ROUTES, type TierRoutes } from './model-tiers.ts'
+import { API_KEY_PLAN_ID, apiKeyPlan, parseApiKeyBudget, parsePlanCaps, parsePlanHardWork, parsePlanNames, parsePlanOrder, plansFromAiSetup, unmeteredPlanKey } from './plan-capacity.ts'
+import { loadGlobalConfig } from '../lib/core/global-config.ts'
+import type { AiSetup, AiToolId } from '../ai-setup/view.ts'
+import { pickPlacement, type AutoPlacement, type Placement, type PlacementCandidate, type PlacementRequest } from './placement.ts'
+import { ago, BRIEFLY_AWAY_MS } from './worker-list.ts'
+import { isFinal, JOB_HARNESSES, JOB_NEEDS, type JobHarness, type JobNeed } from './job-store.ts'
+import { hasUsableBrowser } from './browser-check.ts'
+import { homedir, platform } from 'node:os'
+import { LOCAL_HARNESSES, LOCAL_WORKER } from './local-jobs.ts'
+import { loadWorkers, workerSlots } from './worker-tokens.ts'
+import { homeOf } from '../commands/route-kit.ts'
+import { JobRouteOpts, configOf } from './job-route-kit.ts'
+import { creditOf, lowCreditOf, signedOutOf } from './placement-signals.ts'
+import { aboutOfJob, jobNameOf } from '../harness/which.ts'
+
+/** The owner's tier routes (install-wide, in the global config), or the defaults. */
+export function tierRoutesOf(o: JobRouteOpts): TierRoutes {
+  try { return readTierRoutes(loadGlobalConfig(homeOf(o))) } catch { return TIER_ROUTES }
+}
+
+/** What a job needs of its computer (`needs`: one name or a list, each one of JOB_NEEDS); none when absent. */
+export function needsOf(raw: unknown): { ok: true; needs: JobNeed[] } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, needs: [] }
+  const list = typeof raw === 'string' ? raw.split(',') : Array.isArray(raw) ? raw : null
+  if (!list || list.length > JOB_NEEDS.length * 2) return { ok: false, error: `needs must be one of ${JOB_NEEDS.join(', ')}, or a list of them` }
+  const out: JobNeed[] = []
+  for (const x of list) {
+    const n = typeof x === 'string' ? x.trim().toLowerCase() : ''
+    if (!(JOB_NEEDS as readonly string[]).includes(n)) return { ok: false, error: `unknown need '${typeof x === 'string' ? x.trim().slice(0, 40) : String(x)}' (${JOB_NEEDS.join(', ')})` }
+    if (!out.includes(n as JobNeed)) out.push(n as JobNeed)
+  }
+  return { ok: true, needs: out }
+}
+
+export function placementRequest(b: Record<string, unknown>): PlacementRequest {
+  const h = typeof b.harness === 'string' && b.harness.trim() ? normalizeJobHarness(b.harness) ?? b.harness.trim() : undefined
+  const vn = needsOf(b.needs)
+  return {
+    ...(vn.ok && vn.needs.length ? { needs: vn.needs } : {}),
+    ...(typeof b.tier === 'string' && b.tier.trim() ? { tier: b.tier.trim() } : {}),
+    ...(typeof b.model === 'string' && b.model.trim() ? { model: b.model.trim() } : {}),
+    ...(h ? { harness: h } : {}),
+  }
+}
+
+export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCandidate[]> {
+  return (await placementSnapshot(o, configOf(o))).candidates
+}
+
+export async function placeJob(o: JobRouteOpts, request: PlacementRequest, config: Record<string, string>, agent?: string): Promise<Placement> {
+  const snapshot = await placementSnapshot(o, config, !!request.tier, request.allowApiKey ? { agent } : undefined)
+  if (snapshot.error) return { ok: false, error: snapshot.error }
+  let routes: TierRoutes
+  try { routes = readTierRoutes(config) } catch { routes = TIER_ROUTES }
+  return pickPlacement(request, snapshot.candidates, routes, snapshot.auto)
+}
+
+async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>, tierPlacement = true, apiKey?: { agent?: string }): Promise<{
+  candidates: PlacementCandidate[]
+  auto?: AutoPlacement
+  error?: string
+}> {
+  const autoMode = tierPlacement && readAutoMode(config)
+  const budget = parseApiKeyBudget(autoMode ? config.API_KEY_BUDGET ?? '' : '')
+  const sdkComputers: string[] = []
+  const out: PlacementCandidate[] = []
+  const reports: AiSetup[] = []
+  const report = (candidate: PlacementCandidate, setup?: AiSetup | null) => {
+    if (!autoMode) return
+    const tools = (setup?.tools ?? []).filter(t => t.installed)
+    for (const h of candidate.harnesses) {
+      if (h === 'ollama') continue
+      const id = (aboutOfJob(h)?.kind ?? h) as AiToolId
+      // Older workers have no AI setup report. They still have a pool with an unknown meter.
+      if (!tools.some(t => t.id === id)) tools.push({ id, installed: { version: null }, signedIn: 'unknown', usage: null, models: [] })
+    }
+    reports.push({ computer: candidate.computer, readAt: setup?.readAt ?? '', tools })
+  }
+  const nowMs = (o.now ?? Date.now)()
+  const localVersion = (() => { try { return o.localVersion ? o.localVersion() : assets().build()?.version ?? repoVersion(assets().root()).version } catch { return null } })()
+  const localSetup = await o.readAiSetup?.().catch(() => null)
+  const localCredit = creditOf(localSetup, nowMs)
+  const withCredit = <T extends PlacementCandidate>(c: T, credit: Partial<Record<JobHarness, string>>, setup?: AiSetup | null): T => {
+    const low = lowCreditOf(setup, nowMs)
+    const out = signedOutOf(setup)
+    return { ...c, ...(Object.keys(credit).length ? { outOfCredit: credit } : {}), ...(Object.keys(low).length ? { lowCredit: low } : {}), ...(Object.keys(out).length ? { signedOut: out } : {}) }
+  }
+  const localBrowser = await (o.localBrowser ?? (() => hasUsableBrowser({ env: process.env, userHome: homedir(), platform: platform() })))().catch(() => false)
+  const open = await o.jobs.list()
+  // Job slots only: live instances and clones have their own limits (the same count claimNext uses).
+  const busyOn = (w: string) => open.filter(j => j.worker === w && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length
+  if (!o.localJobs) {
+    // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
+    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, browser: localBrowser }, localCredit, localSetup))
+  } else {
+    const st = await o.localJobs.status()
+    // Auto: room on the machine now (null: it could not be read, so one job at a time).
+    const free = st.room === null || st.room === undefined ? st.running.length === 0 : st.room > 0
+    out.push(withCredit({
+      computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length, browser: localBrowser,
+      available: st.enabled && free,
+      ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: 'has no room now (memory or CPU)' } : {}),
+    }, localCredit, localSetup))
+  }
+  report(out[0]!, localSetup)
+  const aDir = authDir(o.seeyouraiHome)
+  for (const w of (await loadWorkers(aDir)).workers) {
+    if (o.hidden?.({ name: w.name })) continue // a hidden computer takes no work from here, so it is never a candidate
+    const cached = o.workerCommands ? await o.workerCommands.cachedInfo(w.name, w.tokenHash) : { info: null, lastSeen: null, connected: false }
+    const hs = cached.info?.harnesses
+    const models: Partial<Record<JobHarness, string[]>> = {}
+    for (const t of cached.info?.aiSetup?.tools ?? []) {
+      const key = jobNameOf(t.id)
+      if (t.models.length && (JOB_HARNESSES as readonly string[]).includes(key)) models[key as JobHarness] = t.models.map(m => m.id)
+    }
+    // Not connected this moment: say for how long, and when it was heard from lately (or has a job of its own open) a job
+    // placed now waits in its queue for it rather than being refused.
+    const busy = busyOn(w.name)
+    const slots = workerSlots(w)
+    const away = cached.connected ? null : cached.lastSeen === null ? 'has not connected yet' : `is not connected (last seen ${ago(nowMs - cached.lastSeen)})`
+    const queueable = !cached.connected && (busy > 0 || (cached.lastSeen !== null && nowMs - cached.lastSeen < BRIEFLY_AWAY_MS))
+    // A worker that cannot run jobs (paused by a failed self-check, behind this version) is never picked, not even to queue.
+    const unfit = workerUnfit(cached.info, localVersion)
+    const onlyBehind = cached.connected && !!unfit && workerUnfit(cached.info) === null && workerBehind(cached.info, localVersion)
+    const known = cached.connected || queueable
+    // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
+    out.push(withCredit({
+      computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy, slots,
+      ...(cached.info?.browser === true ? { browser: true } : {}),
+      available: cached.connected && !unfit,
+      ...(onlyBehind ? { behind: true as const } : {}),
+      ...(unfit ? { unavailable: unfit, unfit: true as const } : away ? { unavailable: away } : {}), ...(queueable && !unfit ? { queueable: true } : {}),
+    }, known ? creditOf(cached.info?.aiSetup, nowMs) : {}, known ? cached.info?.aiSetup : null))
+    report(out[out.length - 1]!, cached.info?.aiSetup)
+    if (apiKey && known && hs?.claude && cached.info?.jobsApiKey === true) sdkComputers.push(w.name)
+  }
+  if (!autoMode) return { candidates: out }
+
+  const names = parsePlanNames(config.PLAN_NAMES ?? '')
+  const nameSettings = 'names' in names ? names : {}
+  const plans = await plansFromAiSetup(reports, nameSettings)
+  const caps = parsePlanCaps(config.PLAN_CAPS ?? '')
+  const hardWork = config.PLAN_HARD_WORK === undefined ? null : parsePlanHardWork(config.PLAN_HARD_WORK)
+  if ('error' in budget) return { candidates: out, error: budget.error }
+  if (budget.budget && budget.budget.startsAt === undefined) {
+    return { candidates: out, error: 'API_KEY_BUDGET needs a start date after the expiry field (amount in USD, expiry YYYY-MM-DD, start YYYY-MM-DD)' }
+  }
+  const keyPlan = budget.budget && apiKeyPlan(budget.budget, open, sdkComputers, nameSettings, nowMs)
+  if (keyPlan) {
+    const localKey = apiKey && await findJobApiKey({ home: homeOf(o), agent: apiKey.agent, local: true }).catch(() => null)
+    plans.push(localKey ? { ...keyPlan, computers: [...keyPlan.computers, LOCAL_WORKER] } : keyPlan)
+  }
+  // A plan named in the order but not seen now (its computer hidden, its tool signed out) is skipped here, never a refusal of every job.
+  const seen = new Set<string>(['*', ...plans.map(p => p.name), ...Object.values('names' in names ? names.names : {})])
+  const order = parsePlanOrder((config.PLAN_ORDER ?? '').split(/[,\n]/).map(n => n.trim()).filter(n => seen.has(n)).join(','), [...seen])
+  const byComputer = new Map(out.map(c => [c.computer, c]))
+  for (const plan of plans) {
+    if (plan.id === API_KEY_PLAN_ID) continue
+    const h = jobNameOf(plan.tool)
+    for (const computer of plan.computers) (byComputer.get(computer)!.planIds ??= {})[h] = plan.id
+  }
+  if ('error' in names) return { candidates: out, error: names.error }
+  if ('error' in order) return { candidates: out, error: order.error }
+  if ('error' in caps) return { candidates: out, error: caps.error }
+  if (hardWork && 'error' in hardWork) return { candidates: out, error: hardWork.error }
+
+  const openJobs = new Map<string, number>()
+  for (const job of open) {
+    if (isFinal(job.status)) continue
+    if (keyPlan && job.runner === 'agent-sdk') {
+      openJobs.set(keyPlan.id, (openJobs.get(keyPlan.id) ?? 0) + 1)
+      continue
+    }
+    const harness = job.harness ?? 'claude'
+    const id = byComputer.get(job.worker)?.planIds?.[harness]
+    if (id && job.runner === 'agent-sdk') continue
+    const key = id ?? unmeteredPlanKey(job.worker, harness)
+    openJobs.set(key, (openJobs.get(key) ?? 0) + 1)
+  }
+  return {
+    candidates: out,
+    auto: { plans: new Map(plans.map(p => [p.id, p])), openJobs, settings: { ...order, ...caps, ...hardWork }, now: nowMs },
+  }
+}

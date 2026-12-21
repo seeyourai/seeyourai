@@ -3,8 +3,8 @@
 
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { nextDreamState, parseDreamState } from '../src/lib/bot/dream-log.ts'
-import { appendDreamLog, dreamDir, dreamLogPath, dreamStatePath, readDreamState, writeDreamState } from '../src/lib/bot/dream-log-file.ts'
+import { nextDreamState, parseDreamState } from '../src/brain/dream-log.ts'
+import { appendDreamLog, dreamDir, dreamLogPath, dreamStatePath, readDreamState, writeDreamState } from '../src/brain/dream-log-file.ts'
 import { mkdtempSync } from './tmp'
 
 const T0 = Date.parse('2026-12-15T03:17:00Z')

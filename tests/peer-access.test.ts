@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
-import { inCidr, judgePeer, parseTrustedCidrs, peerAccessFromEnv } from '../src/lib/access/peer-access.ts'
+import { inCidr, judgePeer, parseTrustedCidrs, peerAccessFromEnv } from '../src/access/peer-access.ts'
 import { startDaemon, type DaemonServer } from '../src/commands/daemon.ts'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'

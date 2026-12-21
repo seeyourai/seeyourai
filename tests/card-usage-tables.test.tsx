@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { CardUsagePlace, CardUsageReport } from '../src/ui/api.ts'
-import { jobUsageReport } from '../src/lib/jobs/job-usage.ts'
+import { jobUsageReport } from '../src/workers/job-usage.ts'
 import { accountFor, CardUsageTables, JobUsageTables, SessionTables, WhereTables, weekShare } from '../src/ui/components/CardUsageTables.tsx'
 
 const tok = { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 }

@@ -33,7 +33,7 @@ describe('botMenuItems', () => {
 })
 
 import { sleepReasonShort } from '../src/ui/bot-menu.ts'
-import { sleepRefusal } from '../src/lib/bot/sleep-rules.ts'
+import { sleepRefusal } from '../src/session/sleep-rules.ts'
 
 test('a refused sleep says why in a few words (a phone shows no hover title)', () => {
   expect(sleepReasonShort(sleepRefusal('claude --channels plugin:telegram@claude-plugins-official')!)).toBe('Off with the Telegram plugin: use the built-in channel')

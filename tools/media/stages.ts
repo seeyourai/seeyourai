@@ -8,7 +8,7 @@
 // real dashboard's (4300-4302) nor the demo kit's (4390).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { findHeadlessShell } from '../../src/lib/browser/agent-browser.ts'
+import { findHeadlessShell } from '../../src/browser/agent-browser.ts'
 
 /**
  * The agent browser's chrome-headless-shell, found with the real home: the stage's own HOME is a

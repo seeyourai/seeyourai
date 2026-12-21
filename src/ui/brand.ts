@@ -1,7 +1,8 @@
 // The brand the page was served with (src/lib/core/brand.ts): the shell puts the pack's public
-// fields in a <meta>, and this reads it. With no meta (a test, an older shell) it is See Your AI.
+// fields in a <meta>, and this reads it. With no meta (a test, an older shell) it is the built-in pack's name (brand-default.ts).
 
 import { BRAND_META } from '../lib/core/brand-meta.ts'
+import { DEFAULT_BRAND_FIELDS } from '../lib/core/brand-default.ts'
 
 export interface UiBrand {
   id: string
@@ -10,7 +11,7 @@ export interface UiBrand {
   tagline: string
 }
 
-export const DEFAULT_UI_BRAND: UiBrand = { id: 'seeyourai', name: 'See Your AI', shortName: 'See Your AI', tagline: 'your agents' }
+export const DEFAULT_UI_BRAND: UiBrand = DEFAULT_BRAND_FIELDS
 
 /** A name this short leaves the sidebar header looking empty at the usual size, so its mark and name are drawn larger. */
 export const SHORT_BRAND_NAME_MAX = 10

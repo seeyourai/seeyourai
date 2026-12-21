@@ -5,9 +5,9 @@
 // linked: a link is never made up.
 
 import { botChat } from './bot-chat.ts'
-import { botTabHref, taskHref } from './bot-tabs.ts'
-import { peerDashboardUrl } from '../lib/access/peer-url.ts'
-import { callHref } from './links.ts'
+import { botTabHref, taskHref } from '../lib/core/bot-tabs.ts'
+import { peerDashboardUrl } from '../access/view.ts'
+import { callHref } from '../lib/core/links.ts'
 
 /** The part of a peer (GET /api/peers) an address is made from. */
 export interface PeerAddr {

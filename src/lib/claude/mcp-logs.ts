@@ -9,8 +9,8 @@
 import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { DeclaredChannel } from '../channels/channel-status.ts'
-import { escapeCwd } from './transcript.ts'
+import { escapeCwd } from '../core/transcript.ts'
+import { type DeclaredChannel } from '../../channels/index.ts'
 
 export function claudeCacheRoot(o: { platform?: NodeJS.Platform; env?: Readonly<Record<string, string | undefined>>; home?: string } = {}): string {
   const home = o.home ?? homedir()

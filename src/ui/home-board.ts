@@ -9,7 +9,7 @@
 // Now by priority, Queue by place in its bot's queue (every bot's next card before any bot's second,
 // so no bot's long queue buries the rest), Done newest first.
 
-import { priorityOf, type Priority } from '../lib/bot/board-model.ts'
+import { priorityOf, type Priority } from '../lib/core/board-model.ts'
 import { cutLane, parseTaskDate } from './board-sort.ts'
 
 /** What is read of one bot's work (api.ts BotWork, which the tests' compile cannot load): its cards in each lane and the true counts. */

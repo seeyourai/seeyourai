@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import {
   askToRestart, decideRestart, launchCanNeitherRunNorWrite, launchCannotMarkReady, launchHasNoShell, markReady, readPending, restartAfterUpdateOn, restartPendingStep,
   RESTART_GIVE_UP_MS, RESTART_GRACE_MS, RESTART_PENDING_FILE, RESTART_QUIET_MS,
-} from '../src/lib/bot/restart-after-update.ts'
+} from '../src/session/restart-after-update.ts'
 import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
 
 // Recorded screens, captured with escapes as the tick captures them: only the empty input box is idle.
@@ -102,7 +102,7 @@ describe('tick wiring', () => {
 
   test('no shell, through the tick: not between two messages of a chat; restarted once it was quiet for a while', async () => {
     const { tickOne } = await import('../src/commands/tick.ts')
-    const { threadsDir } = await import('../src/commands/chat.ts')
+    const { threadsDir } = await import('../src/chat/store.ts')
     const home = mkdtempSync(join(tmpdir(), 'rau-chat-'))
     const stateDir = join(home, 'state')
     const said = Date.now()
@@ -266,8 +266,8 @@ describe('tick wiring', () => {
   })
 
   test('the whole ask: a Read-only agent is recorded and named as not mailed; one with a shell is mailed', async () => {
-    const { askRunningAgents } = await import('../src/commands/restart-after-update.ts')
-    const { readInbox } = await import('../src/commands/mail.ts')
+    const { askRunningAgents } = await import('../src/session/restart-pending.ts')
+    const { readInbox } = await import('../src/mail/store.ts')
     const home = mkdtempSync(join(tmpdir(), 'rau-ask-'))
     const botsDir = join(home, 'bots')
     mkdirSync(botsDir, { recursive: true })

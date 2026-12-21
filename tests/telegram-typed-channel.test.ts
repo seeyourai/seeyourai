@@ -10,7 +10,7 @@ import { startTelegramChannel, type TelegramChannel } from '../channels/telegram
 import { typedEnvelope } from '../channels/telegram/typed.ts'
 import type { Update } from '../channels/telegram/bot-api.ts'
 import type { ProcessProbe } from '../channels/telegram/poller-lock.ts'
-import { parseEnvelope } from '../src/commands/reply-fallback.ts'
+import { parseEnvelope } from '../src/chat/unanswered.ts'
 import { mkdtempSync } from './tmp'
 
 const TOKEN = '123456:TEST-not-a-real-token'

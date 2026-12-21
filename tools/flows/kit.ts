@@ -3,7 +3,7 @@
 //
 // Nothing real is touched. The home is a temp folder; HOME-relative things (launchd, tmux, the
 // OS service) are stand-ins handed to the daemon; the ports are ephemeral (0) or from tests'
-// own range; the browser is chrome-headless-shell (found by lib/browser/agent-browser.ts), never Chrome.app.
+// own range; the browser is chrome-headless-shell (found by browser/agent-browser.ts), never Chrome.app.
 // Time: nothing sleeps. A sign-in "5 minutes ago" is made by moving the session's stamp back in
 // the auth file (ageSessions), which is what the daemon reads on the next request.
 //
@@ -14,11 +14,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Browser, BrowserContext, Page } from 'playwright-core'
 import { startDaemon, type DaemonOpts, type DaemonServer } from '../../src/commands/daemon.ts'
-import { hashPassword, loadAuth, saveAuth, updateAuth } from '../../src/lib/access/auth-store.ts'
-import { settleAccessProfile } from '../../src/lib/access/access-profile.ts'
-import { provisionSelfSigned } from '../../src/lib/access/tls-cert.ts'
+import { hashPassword, loadAuth, saveAuth, updateAuth } from '../../src/access/auth-store.ts'
+import { settleAccessProfile } from '../../src/access/access-profile.ts'
+import { provisionSelfSigned } from '../../src/access/tls-cert.ts'
 import { chromium } from 'playwright-core'
-import { findHeadlessShell } from '../../src/lib/browser/agent-browser.ts'
+import { findHeadlessShell } from '../../src/browser/agent-browser.ts'
 import { mkdtemp } from '../../tests/tmp.ts'
 import { tlsTestPort } from '../../tests/fixtures/tls-port.ts'
 

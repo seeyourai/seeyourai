@@ -5,7 +5,7 @@
 
 import { BotPicture, PictureImageFrame, usePictureLook } from './BotPicture.tsx'
 import { botLabel } from '../bot-identity.ts'
-import { nameSaysMaintainer } from '../../lib/bot/maintainer-name.ts'
+import { nameSaysMaintainer } from '../../host/view.ts'
 import { useBotLabel } from '../useBotLabel.ts'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { api, type BotBrief } from '../api.ts'

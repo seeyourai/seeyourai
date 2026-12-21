@@ -1,4 +1,4 @@
-// The board feed (lib/bot/board-feed.ts and its use in lib/bot/board.ts): one line for each
+// The board feed (board/feed.ts and its use in board/store.ts): one line for each
 // change to a card, found by comparing the cards with an index, whoever changed them.
 // Time is the test's: every call takes its clock, and nothing sleeps.
 
@@ -6,8 +6,8 @@ import { describe, expect, test } from 'bun:test'
 import { cp, mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { changeBoard, loadFeed, reconcileBoard } from '../src/lib/bot/board.ts'
-import { diffCards, feedPath, indexOf, indexPath, mergeFeeds, readFeed, textChange, type CardSnapshot, type FeedEvent } from '../src/lib/bot/board-feed.ts'
+import { changeBoard, loadFeed, reconcileBoard } from '../src/board/store.ts'
+import { diffCards, feedPath, indexOf, indexPath, mergeFeeds, readFeed, textChange, type CardSnapshot, type FeedEvent } from '../src/board/feed.ts'
 import { mkdtemp } from './tmp'
 
 const FIX = join(import.meta.dir, 'fixtures', 'backlog-md')

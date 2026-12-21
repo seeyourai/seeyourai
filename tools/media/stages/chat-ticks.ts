@@ -1,11 +1,11 @@
 // A short chat for the ticks on your messages and the working row: helperbot and Alex, a few lines
 // about a garden. The receipts file is written as the web channel would, so the real daemon folds
-// them (lib/channels/chat-receipts.ts): two ticks, one tick, and a message still waiting.
+// them (chat/receipts.ts): two ticks, one tick, and a message still waiting.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
-import { receiptLine, sinceLine } from '../../../src/lib/channels/chat-receipts.ts'
+import { receiptLine, sinceLine } from '../../../src/chat/receipts.ts'
 
 const BOT = 'helperbot'
 const MIN = 60_000

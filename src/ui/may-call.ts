@@ -1,7 +1,7 @@
-// May this browser call a route? Asked of the daemon's own table (lib/access/scope-policy), so a page offers only what
+// May this browser call a route? Asked of the daemon's own table (access/scope-policy), so a page offers only what
 // this device's level lets it do, and does not poll a read that would be refused. Pure, so the tests compile it.
 
-import { scopeAllows } from '../lib/access/scope-policy.ts'
+import { scopeAllows } from '../access/view.ts'
 import type { AccessState } from './access-state.ts'
 
 /**

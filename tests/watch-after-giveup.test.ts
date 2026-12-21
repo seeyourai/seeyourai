@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
-import { watchForLateChannels, POST_GIVEUP_WATCH_MS, POST_GIVEUP_POLL_MS, type PluginChannel } from '../src/lib/channels/channel-health.ts'
+import { watchForLateChannels, POST_GIVEUP_WATCH_MS, POST_GIVEUP_POLL_MS, type PluginChannel } from '../src/channels/health.ts'
 
 // Giving up must not end OBSERVATION as well as remediation: the channel check
 // only runs at launch, so a bot whose channel arrives late would never be seen

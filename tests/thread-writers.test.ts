@@ -1,4 +1,4 @@
-// Rolling waits while a thread writer of an older build may be running (src/lib/channels/thread-writers.ts).
+// Rolling waits while a thread writer of an older build may be running (src/chat/thread-writers.ts).
 // The process list and environments are injected: nothing here runs ps.
 
 import { beforeEach, describe, expect, onTestFinished, test } from 'bun:test'
@@ -6,13 +6,13 @@ import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync } from './tmp'
-import type { ProcRow } from '../src/lib/system/proc.ts'
+import type { ProcRow } from '../src/lib/core/proc.ts'
 import {
   forgetRollChecks, isOtherHome, lockOwner, markThreadWriter, readMarkers, rollWaitsFor, threadWriterKind, unmarkedWriters, writersDir, CHECK_MS, WRITER_LEVEL,
-} from '../src/lib/channels/thread-writers.ts'
-import { appendThreadLine, chatDir, threadPath } from '../src/commands/chat.ts'
+} from '../src/chat/thread-writers.ts'
+import { appendThreadLine, chatDir, threadPath } from '../src/chat/store.ts'
 import { archiveFilesSync } from '../src/lib/core/segments.ts'
-import { threadsLockPath } from '../src/lib/channels/thread-roll.ts'
+import { threadsLockPath } from '../src/chat/thread-roll.ts'
 
 const BOT = 'helperbot'
 const T0 = Date.parse('2031-01-10T10:00:00.000Z')

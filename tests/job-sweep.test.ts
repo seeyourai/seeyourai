@@ -6,7 +6,7 @@ import { needs } from './helpers/capabilities.ts'
 import { mkdir, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { trackJob } from '../src/lib/jobs/job-sweep.ts'
+import { trackJob } from '../src/workers/job-sweep.ts'
 import { mkdtemp } from './tmp.ts'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test, describe, afterAll } = needs('ps')

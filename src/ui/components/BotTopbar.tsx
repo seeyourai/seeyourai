@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from 'react'
 import { api, type BotBrief } from '../api.ts'
-import { remoteParts, remoteReachNote, type BotTab } from '../bot-tabs.ts'
+import { remoteParts, remoteReachNote, type BotTab } from '../../lib/core/bot-tabs.ts'
 import { hostMap } from '../bot-identity.ts'
 import { rowMark } from '../bot-list.ts'
 import { useBotList } from '../useBotList.ts'

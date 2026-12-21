@@ -1,22 +1,23 @@
-// BRAIN CHANGE NOTICES (lib/jobs/brain-notice.ts, commands/instances.ts brainNotices, brain-changes-routes.ts):
+// BRAIN CHANGE NOTICES (brain/brain-notice.ts, instances/instances.ts brainNotices, brain-changes-routes.ts):
 // accepting a proposal tells the agent's other live instances in one short line; the author, ended instances and
 // a forged source get nothing. Temp home, a fake tmux, an injected clock, no sleeping. `bun test` from the root only.
 
+import type { InstanceTmux } from '../src/instances/instance-types.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { callBridge } from '../src/lib/jobs/tool-bridge.ts'
-import { listChanges, makeChange, realGit, saveChange } from '../src/lib/jobs/brain-changes.ts'
-import { NOTICE_CAP, NOTICE_QUEUE_MAX, noticeFor, partOf, queueNotice, takeDueNotices, whoOf, type NoticeEvent } from '../src/lib/jobs/brain-notice.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { LOCAL_WORKER } from '../src/lib/jobs/local-jobs.ts'
-import { createJobMail } from '../src/commands/job-mail.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { messageBot, registerMailbox } from '../src/commands/mail.ts'
-import { createInstanceService, type InstanceTmux } from '../src/commands/instances.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { callBridge } from '../src/workers/tool-bridge.ts'
+import { listChanges, makeChange, realGit, saveChange } from '../src/brain/brain-changes.ts'
+import { NOTICE_CAP, NOTICE_QUEUE_MAX, noticeFor, partOf, queueNotice, takeDueNotices, whoOf, type NoticeEvent } from '../src/brain/brain-notice.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { LOCAL_WORKER } from '../src/workers/local-jobs.ts'
+import { createJobMail } from '../src/workers/job-mail.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { messageBot, registerMailbox } from '../src/mail/store.ts'
+import { createInstanceService } from '../src/instances/instances.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

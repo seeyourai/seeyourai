@@ -9,7 +9,7 @@
 //
 // Bounded: one tail of one file, only lines that mention a wanted id are parsed.
 
-import { readTailBytes, activeTranscript } from './transcript.ts'
+import { readTailBytes, activeTranscript } from '../core/transcript.ts'
 
 /** How much of the end of the transcript one look reads. */
 export const PICKED_UP_TAIL_BYTES = 1024 * 1024
@@ -31,7 +31,7 @@ function takenUp(r: Rec): string {
 
 const OPEN = /^\s*<channel source="web"((?:\s+[A-Za-z_][\w.:-]*="[^"]*")*)\s*>/
 // A message typed into the session (inject delivery) of over 800 characters or 3 lines is recorded inside
-// Claude Code's paste wrapper (2.1.333; commands/reply-fallback.ts reads it the same way). With the notes
+// Claude Code's paste wrapper (2.1.333; chat/reply-fallback.ts reads it the same way). With the notes
 // the note picker adds (NOTE_PICKER=show), most typed messages are.
 const PASTED = /^\s*<pasted_content id="[^"<>]*">\s*/
 

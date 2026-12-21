@@ -1,11 +1,11 @@
 // Shared info gathering for print-config, the restart ping and info.
 
-import { execCapture, commandExists } from './proc.ts'
-import { headSha } from './git.ts'
-import { parseEnvFile } from '../bot/env-file.ts'
-import { botEnvPath, botsDirOf } from '../bot/bot-roster.ts'
-import { modelOf } from '../bot/bot-cmd.ts'
-import { channelsOf } from '../bot/channel-flags.ts'
+import { execCapture, commandExists } from '../core/proc.ts'
+import { headSha } from '../core/git.ts'
+import { parseEnvFile } from '../core/env-file.ts'
+import { botEnvPath, botsDirOf } from '../core/declared.ts'
+import { modelOf } from '../../agent-settings/launch.ts'
+import { channelsOf } from '../../channels/command.ts'
 
 export interface SystemInfo {
   osName: string

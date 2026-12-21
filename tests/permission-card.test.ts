@@ -5,7 +5,8 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type FunctionComponent } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { allowDisabled, clock, collapsedMain, COLLAPSED_CHARS, COLLAPSED_LINES, displayText, firstLine, hasMore, inputParts, needsSeeMore, outcomeLine, shownDescription, shownMain, SHOWN_CHARS, SHOWN_DESCRIPTION, type PromptView } from '../src/ui/permission-card.ts'
+import { allowDisabled, clock, collapsedMain, COLLAPSED_CHARS, COLLAPSED_LINES, firstLine, hasMore, needsSeeMore, outcomeLine, shownDescription, shownMain, SHOWN_CHARS, SHOWN_DESCRIPTION, type PromptView } from '../src/ui/permission-card.ts'
+import { displayText, inputParts } from '../src/lib/core/permission-text.ts'
 
 // The components use browser types; this program has no DOM lib (tsconfig.json), so they are
 // loaded the way tests/task-page.test.ts loads its page, by a path tsc does not follow.

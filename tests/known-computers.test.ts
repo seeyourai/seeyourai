@@ -1,6 +1,6 @@
 // Remembering every seeyourai computer seen, so an offline one is listed instead of
 // vanishing, and hiding one so nothing here contacts it: the store
-// (lib/system/known-computers.ts), the daemon's list over it (commands/remote-services.ts),
+// (lib/system/known-computers.ts), the daemon's list over it (computers/services.ts),
 // GET /api/peers and POST /api/peers/forget|hide|unhide, discovery, the fleet and chat to
 // other computers, mail to `bot@host`, and the CLI's discover text. Discovery, fetch and
 // the clock are stubs: nothing touches the tailnet.
@@ -13,14 +13,14 @@ import {
   computersFile, forgetComputer, hiddenComputer, hiddenIn, LAST_SEEN_STEP_MS, notAnswering, readKnownComputers, rememberSeen, saveKnownComputers,
   setHidden, type SeenComputer,
 } from '../src/lib/system/known-computers.ts'
-import { createRemoteServices, type PeersResult } from '../src/commands/remote-services.ts'
+import { createRemoteServices, type PeersResult } from '../src/computers/services.ts'
 import { discover, formatDiscoverText, withRemembered, type DiscoverResult, type PeerRecord } from '../src/commands/discover.ts'
-import { routeMessage } from '../src/commands/mail.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import type { HostVerifier } from '../src/lib/access/host-credential.ts'
+import { routeMessage } from '../src/mail/store.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import type { HostVerifier } from '../src/access/host-credential.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { computerState } from '../src/ui/format.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { mkdtempSync } from './tmp'
 
 const T0 = Date.parse('2026-12-05T09:00:00Z')
@@ -103,7 +103,7 @@ describe('the store', () => {
 function dashboard(home: string, find: () => Promise<PeerRecord[]>, clock: { t: number }) {
   const voice = { availability: () => ({ transcribe: { ok: false, missing: [] }, speak: { ok: false, voices: [] } }), pending: 0, close: async () => {} } as unknown as VoiceService
   const remote = createRemoteServices({ port: 4300, seeyouraiHome: home, findComputers: find, now: () => clock.t, remotePeers: async () => [] })
-  // The computers this one trusts for mail (lib/access/mail-trust): demo-mac and demo-linux.
+  // The computers this one trusts for mail (access/mail-trust): demo-mac and demo-linux.
   const trusted: Record<string, string> = { '100.64.0.2': 'demo-mac', '100.64.0.3': 'demo-linux' }
   const verifyHost: HostVerifier = async ip => {
     const name = trusted[(ip ?? '').replace(/^::ffff:/, '')]

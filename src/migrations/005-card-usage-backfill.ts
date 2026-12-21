@@ -1,5 +1,5 @@
 import type { Migration } from '../lib/core/migrations.ts'
-import { backfillUsage } from '../lib/bot/board-usage-backfill.ts'
+import { backfillUsage } from '../board/app.ts'
 
 /**
  * Fill each board's usage ledger (usage.jsonl) from the finished jobs that came from a card and from the

@@ -1,4 +1,4 @@
-// Tests for commands/spawn-session.ts and commands/spawn-worktree.ts.
+// Tests for workers/spawn-session.ts and workers/spawn-worktree.ts.
 //
 // spawnWorktree is exercised against real temp git repos (no shims — git
 // itself is fast and side-effect-free in a tmpdir).
@@ -17,11 +17,11 @@ import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { killTestServer, signalWritten, untilWritten } from './tmux-sandbox.ts'
 import { hasSession, killSession } from '../src/lib/system/tmux.ts'
-import { spawnSession } from '../src/commands/spawn-session.ts'
-import { spawnWorktree } from '../src/commands/spawn-worktree.ts'
+import { spawnSession } from '../src/workers/spawn-session.ts'
+import { spawnWorktree } from '../src/workers/spawn-worktree.ts'
 import { mkdtemp } from './tmp'
 
 async function git(dir: string, args: string[]) {

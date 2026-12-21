@@ -2,8 +2,8 @@
 // error: this is the recovery path and the error is read under pressure. (The
 // interactive attach itself isn't unit-tested; the not-running gate is.)
 import { test, expect, describe } from 'bun:test'
-import { attachBot, NotRunningError } from '../src/commands/attach.ts'
-import type { BotContext } from '../src/lib/bot/config.ts'
+import { attachBot, NotRunningError } from '../src/session/attach.ts'
+import type { BotContext } from '../src/agents/config.ts'
 
 // A ctx whose tmux session is guaranteed not to exist.
 const deadCtx = () =>

@@ -4,9 +4,10 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from 'playwright-core'
-import { authDir, digest, loadAuth, saveAuth } from '../../../src/lib/access/auth-store.ts'
-import { NOTE_FILE } from '../../../src/lib/browser/page-notes.ts'
-import { applyShow, CANVAS_FILE, emptyCanvas } from '../../../src/lib/channels/canvas.ts'
+import { authDir, loadAuth, saveAuth } from '../../../src/access/auth-store.ts'
+import { digest } from '../../../src/lib/core/secrets.ts'
+import { NOTE_FILE } from '../../../src/browser/notes.ts'
+import { applyShow, CANVAS_FILE, emptyCanvas } from '../../../src/canvas/index.ts'
 import { startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 /** The example order page. The scene's ready check and the picture's address bar name it. */

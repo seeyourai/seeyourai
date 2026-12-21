@@ -1,5 +1,5 @@
-// Existing bots: bypass by default becomes auto mode (lib/bot/permission-default.ts and
-// commands/bot-permissions.ts), only the owner's choice keeps bypass, and the dashboard says what
+// Existing bots: bypass by default becomes auto mode (agent-settings/permission-default.ts and
+// agent-settings/permissions.ts), only the owner's choice keeps bypass, and the dashboard says what
 // it runs with now and what changes at its next restart.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
@@ -10,13 +10,13 @@ import { botAdminRoutes, type BotAdminOpts } from '../src/commands/bot-admin-rou
 import {
   cliBypassRefusal, permissionSummary, readPermissionState, readPermissionSummary, setPermissions,
   switchAllDefaultBypass, switchDefaultBypass, switchDefaultBypassAt,
-} from '../src/commands/bot-permissions.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import { autoModeWarning, decideDefault, launchTarget, modelHasAutoMode } from '../src/lib/bot/permission-default.ts'
-import { permissionPendingText, permissionTitle, permissionWords } from '../src/lib/bot/permission-label.ts'
-import { parseStartedFrom, type StartedFrom } from '../src/lib/bot/started-from.ts'
-import { readStartedFrom, writeStartedFrom } from '../src/lib/bot/started-from-file.ts'
+} from '../src/agent-settings/permissions.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import { autoModeWarning, decideDefault, launchTarget, modelHasAutoMode } from '../src/agent-settings/permission-default.ts'
+import { permissionPendingText, permissionTitle, permissionWords } from '../src/agent-settings/permission-label.ts'
+import { parseStartedFrom, type StartedFrom } from '../src/session/started-from.ts'
+import { readStartedFrom, writeStartedFrom } from '../src/session/started-from-file.ts'
 import { permissionItems } from '../src/ui/home-list.ts'
 import { runNote } from '../src/ui/run-label.ts'
 import { mkdtempSync } from './tmp'

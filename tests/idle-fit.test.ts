@@ -5,7 +5,7 @@
 // whole reason it exists is that a guessed threshold is wrong for most
 // workloads, so guessing quietly would reproduce the bug it replaces.
 import { test, expect, describe } from 'bun:test'
-import { fitThreshold } from '../src/lib/bot/idle-fit.ts'
+import { fitThreshold } from '../src/session/idle-fit.ts'
 
 /** Bimodal history: `bursts` sub-minute pauses plus `breaks` long gaps. */
 function synth(bursts: number, breaks: number, breakMin = 300): number[] {

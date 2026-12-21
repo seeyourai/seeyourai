@@ -1,17 +1,17 @@
-// Skill-use counting, archive/restore and tidy (lib/bot/skill-usage.ts, skill-archive.ts, `seeyourai skills tidy`).
+// Skill-use counting, archive/restore and tidy (skills/usage.ts, skill-archive.ts, `seeyourai skills tidy`).
 // Temp homes, invented transcripts, an injected clock.
 
 import { describe, expect, test } from 'bun:test'
 import { appendFileSync, mkdirSync, readdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runSkills } from '../src/commands/skills-cli.ts'
-import { skillUsageCheck } from '../src/commands/skill-usage-check.ts'
-import { archiveSkill, restoreSkill } from '../src/lib/bot/skill-archive.ts'
-import { skillSourcesOf } from '../src/lib/bot/skill-sources.ts'
-import { usageText } from '../src/lib/bot/skill-source-types.ts'
-import { countSkillUsage, readUsage } from '../src/lib/bot/skill-usage.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import { runSkills } from '../src/skills/command.ts'
+import { skillUsageCheck } from '../src/skills/usage-check.ts'
+import { archiveSkill, restoreSkill } from '../src/skills/archive.ts'
+import { skillSourcesOf } from '../src/skills/sources.ts'
+import { usageText } from '../src/skills/view.ts'
+import { countSkillUsage, readUsage } from '../src/skills/usage.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
 import { mkdtemp } from './tmp'
 
 const DAY = 86_400_000

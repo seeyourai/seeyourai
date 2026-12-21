@@ -1,4 +1,4 @@
-// The plan meter history and its maths (lib/claude/plan-meter.ts). Invented accounts, an injected clock.
+// The plan meter history and its maths (plan/meter.ts). Invented accounts, an injected clock.
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os'
 import {
   parseWireSamples, recordRemoteSamples, samplesToSend, MAX_WIRE_SAMPLES, burnAndPace, calibrate, downsample, formatHistory, meterFile, pruneFile, pruneSamples, dropForeignSamples, readSamples, recordSample, reportAccounts, shareOfWeek, shareText,
   type CostBuckets, type MeterSample,
-} from '../src/lib/claude/plan-meter.ts'
-import { recentUse, recentUseText } from '../src/lib/claude/plan-recent.ts'
-import { pacePerDay, pacePerDayWords } from '../src/lib/claude/plan-pace.ts'
-import { accountLabel, recordPlanMeter } from '../src/commands/plan-meter-record.ts'
+} from '../src/plan/meter.ts'
+import { recentUse, recentUseText } from '../src/plan/recent.ts'
+import { pacePerDay, pacePerDayWords } from '../src/plan/pace.ts'
+import { accountLabel, recordPlanMeter } from '../src/plan/meter-record.ts'
 import { mkdtempSync } from './tmp'
 
 const H = 3_600_000

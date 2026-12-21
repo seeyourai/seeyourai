@@ -1,4 +1,4 @@
-// The phone's message feed (commands/chat-feed.ts, commands/notify-routes.ts): only new bot→human
+// The phone's message feed (chat/feed.ts, notifications/notify-routes.ts): only new bot→human
 // lines, after a cursor, read from where the file was last read (never the whole thread), a held
 // read that answers the moment a bot writes, a backfill after a restart, and only for a device
 // with full access. Thread files in a throwaway home; fs.watch and the timers are the test's own,
@@ -9,10 +9,10 @@ import { needs } from './helpers/capabilities.ts'
 import { appendFileSync, mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cloneLabel, createChatFeed, FEED_HELD_SCAN_MS, FEED_RING, FEED_TEXT_CHARS, feedItemOf, parseCursor, type ChatFeed } from '../src/commands/chat-feed.ts'
-import { NOTIFY_FEED_PATH, notifyRoutes } from '../src/commands/notify-routes.ts'
-import { threadPath } from '../src/commands/chat.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { cloneLabel, createChatFeed, FEED_HELD_SCAN_MS, FEED_RING, FEED_TEXT_CHARS, feedItemOf, parseCursor, type ChatFeed } from '../src/chat/feed.ts'
+import { NOTIFY_FEED_PATH, notifyRoutes } from '../src/notifications/notify-routes.ts'
+import { threadPath } from '../src/chat/store.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { get, signIn, withDaemon } from './fixtures/live-daemon.ts'
 import { mkdtempSync } from './tmp'
 

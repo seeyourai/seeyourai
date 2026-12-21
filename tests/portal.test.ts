@@ -8,13 +8,13 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ownerAtTerminal } from '../src/commands/auth.ts'
+import { ownerAtTerminal } from '../src/access/auth-cli.ts'
 import { machineChecks } from '../src/commands/machine-check.ts'
-import { defaultDashboardUrl, portalCheckin, portalLeave, portalPair, portalStatus, normalCode, type CheckinPassDeps } from '../src/commands/portal.ts'
+import { defaultDashboardUrl, portalCheckin, portalLeave, portalPair, portalStatus, normalCode, type CheckinPassDeps } from '../src/portal/commands.ts'
 import {
   keyFile, keyIdOf, lockFile, withPortalLock, newKeyPair, portalDir, portalName, readPortalState, signedString, signString, stateFile, strictDashboardUrl,
   type AgentSeen,
-} from '../src/lib/system/portal.ts'
+} from '../src/portal/checkin.ts'
 import { mkdtemp } from './tmp'
 
 const BASE = 'https://portal.example.com'

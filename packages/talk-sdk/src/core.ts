@@ -52,4 +52,4 @@ export { countWordsInClip, heardSoFar, interruptionNote, MAX_HEARD_SNIPPET_WORDS
 export { playPieces, type PieceOutputs, type RenderedPiece } from './browser/pieces.ts'
 export { MAX_PIECE, MAX_REPLY, splitSpeech } from './browser/sentences.ts'
 export { createTurnNews, type TurnMode, type TurnNews, type TurnReason, type TurnStep } from './browser/turn-news.ts'
-export { speakable } from '../../../src/lib/voice/speech-text.ts'
+export { speakable } from '../../../src/voice/speech-text.ts'

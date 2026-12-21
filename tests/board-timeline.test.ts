@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { FEED_KINDS, type FeedEvent, type FeedKind } from '../src/lib/bot/board-feed-event.ts'
+import { FEED_KINDS, type FeedEvent, type FeedKind } from '../src/board/feed-event.ts'
 import { activityHref, activityViewOf } from '../src/ui/activity-view.ts'
 import { byLabel, cardHref, dayLabel, detailsOf, feedUrl, groupByDay, joinPages, olderCursor, sentenceOf, statusEvents } from '../src/ui/board-timeline.ts'
 

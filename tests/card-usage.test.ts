@@ -1,4 +1,4 @@
-// What a card cost in LLM use: the ledger beside the board (lib/bot/board-usage.ts), `board usage <id>`, and the chip.
+// What a card cost in LLM use: the ledger beside the board (board/usage.ts), `board usage <id>`, and the chip.
 // Invented data only.
 
 import { describe, expect, test } from 'bun:test'
@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { runBoard } from '../src/commands/board-cli.ts'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { boardDir } from '../src/lib/bot/board-spaces.ts'
-import { cardUsage, jobUsageLine, recordJobUsage, USAGE_LEDGER } from '../src/lib/bot/board-usage.ts'
-import type { Job } from '../src/lib/jobs/job-store.ts'
+import { runBoard } from '../src/board/cli.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { boardDir } from '../src/board/spaces.ts'
+import { cardUsage, jobUsageLine, recordJobUsage, USAGE_LEDGER } from '../src/board/usage.ts'
+import type { Job } from '../src/workers/job-store.ts'
 import { mkdtemp } from './tmp'
 
 const NOW = new Date(2026, 11, 5, 10, 30)

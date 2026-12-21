@@ -1,4 +1,4 @@
-// The Host in a one-repo brain (lib/bot/host-folder.ts, migration 006): a new one is made at
+// The Host in a one-repo brain (host/folder.ts, migration 006): a new one is made at
 // <top>/host-<computer> with the shared-memory import and GIT_SYNC on, and an older one at
 // <brain>/agents/<id> is moved there once. Real files and real git in temp homes; nothing is started.
 
@@ -7,12 +7,14 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync } from './tmp'
-import { execCapture } from '../src/lib/system/proc.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
-import { ensureMaintainer, type EnsureDeps } from '../src/commands/maintainer.ts'
-import type { NewBotDeps } from '../src/commands/bot-new.ts'
-import { HOST_MOVE_NOTE, HOST_MOVED_MARK, LAUNCH_LOCK_WAIT_SEC, hostMoveConflict, hostFolderFor, hostFolderSlug, moveHostAtLaunch, moveHostFolder, pendingHostMove } from '../src/lib/bot/host-folder.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
+import { ensureMaintainer, type EnsureDeps } from '../src/host/make.ts'
+import type { NewBotDeps } from '../src/new-agent/make.ts'
+import {
+  HOST_MOVE_NOTE, HOST_MOVED_MARK, LAUNCH_LOCK_WAIT_SEC, hostMoveConflict, hostFolderFor, hostFolderSlug, moveHostAtLaunch, moveHostFolder, pendingHostMove,
+} from '../src/host/folder.ts'
 import { computerIdOf } from '../src/lib/system/computer-id.ts'
 import { hostFolder, hostWaitingToMove } from '../src/migrations/006-host-folder.ts'
 import { MIGRATIONS } from '../src/migrations/index.ts'
@@ -70,7 +72,7 @@ function oldHost(brain = top): string {
   return dir
 }
 
-/** This computer's tag in a folder name (lib/bot/host-folder.ts computerTag). */
+/** This computer's tag in a folder name (host/folder.ts computerTag). */
 const tag = () => computerIdOf(bh).slice(5, 11)
 
 /** A Host folder another computer pushed to the brain's remote, not here: a bare remote that has it, top tracking it. */

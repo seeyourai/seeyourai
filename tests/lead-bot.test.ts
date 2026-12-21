@@ -1,4 +1,4 @@
-// The lead bot (lib/bot/lead-bot.ts): one named line in the install's config, never a gate. What it
+// The lead bot (agents/lead.ts): one named line in the install's config, never a gate. What it
 // allows, the route the Settings tab saves with (full access only), `seeyourai bot lead`, the `lead` flag on
 // the bot list, the pinned/first order, and the star and the letters a picture wears.
 
@@ -8,11 +8,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { botLeadRoutes } from '../src/commands/bot-lead.ts'
-import { leadBot, leadNamed, LEAD_KEY, setLeadBot } from '../src/lib/bot/lead-bot.ts'
-import { initialsOf, initialsOfName } from '../src/lib/bot/picture.ts'
+import { botLeadRoutes } from '../src/agents/lead-routes.ts'
+import { leadBot, leadNamed, LEAD_KEY, setLeadBot } from '../src/agents/lead.ts'
+import { initialsOf, initialsOfName } from '../src/pictures/view.ts'
 import { isLead, leadFirst } from '../src/ui/bot-list.ts'
 import { decidePicture } from '../src/ui/bot-picture.ts'
 import { registerNames } from '../src/ui/bot-names.ts'

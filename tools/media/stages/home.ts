@@ -18,12 +18,13 @@
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../../../src/lib/core/transcript.ts'
 import { aboutMessage } from '../../../src/lib/channels/task-about.ts'
-import { newTaskFile, patchTaskFile, stamp } from '../../../src/lib/bot/board.ts'
-import { toEvent, type FeedBy, type FeedKind } from '../../../src/lib/bot/board-feed.ts'
+import { newTaskFile, patchTaskFile, toEvent } from '../../../src/board/app.ts'
+import { stamp, type FeedBy } from '../../../src/board/index.ts'
+import type { FeedKind } from '../../../src/board/view.ts'
 import { timestamp } from '../../../src/lib/core/log.ts'
-import { applyShow, emptyCanvas, CANVAS_FILE } from '../../../src/lib/channels/canvas.ts'
+import { applyShow, emptyCanvas, CANVAS_FILE } from '../../../src/canvas/index.ts'
 import { decisionInput, throughputInput, workInput } from '../lib/canvas-examples.ts'
 import { LONG_CALL_REPLY } from '../lib/long-reply.ts'
 import { fence, HOUR, hostStandIns, loopbackFetch, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
@@ -56,7 +57,7 @@ const WORKING_SCREEN = [
 
 const TELEGRAM = 'plugin:telegram@claude-plugins-official'
 interface BotSpec { name: string; pane: number; emoji: string; picture?: string; displayName?: string; cmd: string; procs: ('telegram' | 'mail' | 'web')[]; token?: string }
-// One of each way a bot is drawn (lib/bot/picture.ts); codebot, on demo-mac, has chosen nothing and wears its letters.
+// One of each way a bot is drawn (pictures/view.ts); codebot, on demo-mac, has chosen nothing and wears its letters.
 const BOTS: BotSpec[] = [
   { name: 'helperbot', pane: 1000, emoji: '🧭', picture: 'avatar', cmd: `claude --permission-mode auto --channels ${TELEGRAM} --dangerously-load-development-channels server:mail server:web`, procs: ['telegram', 'mail', 'web'], token: '123456789:AAHexampleExampleExampleExample00' },
   { name: 'researchbot', pane: 2000, emoji: '🔎', picture: 'emoji:🔎:sky', displayName: 'Research', cmd: 'claude --dangerously-load-development-channels server:mail server:web', procs: ['mail', 'web'] },

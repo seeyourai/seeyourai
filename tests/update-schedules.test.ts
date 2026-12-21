@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { insideTick, scheduleCheck, SCHEDULES_NOT_RUNNING_FIX, type ScheduleCheckDeps } from '../src/commands/update-schedules.ts'
+import { insideTick, scheduleCheck, SCHEDULES_NOT_RUNNING_FIX, type ScheduleCheckDeps } from '../src/schedules/update-check.ts'
 
 // A fake clock: sleeping moves it, so nothing here waits.
 function world(over: Partial<ScheduleCheckDeps> & { tickAfter?: number | null; tickAfterReload?: boolean } = {}) {

@@ -1,11 +1,10 @@
 // `seeyourai app create|list|revoke` — manage the app talk API's tokens
-// (lib/access/app-tokens). The token is printed ONCE, by create; only its digest is
+// (access/app-tokens). The token is printed ONCE, by create; only its digest is
 // stored, so a lost token is replaced, not recovered.
 
-import { authDir } from '../lib/access/auth-store.ts'
-import { addBotToApp, createAppToken, loadAppTokens, removeBotFromApp, revokeAppToken } from '../lib/access/app-tokens.ts'
 import { APP_API_BASE, appApiPortFromEnv } from '../commands/app-api.ts'
-import { resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { resolveBotRef, type RosterOpts } from '../agents/index.ts'
+import { appsAt } from '../access/index.ts'
 
 export interface AppCliDeps {
   seeyouraiHome: string
@@ -14,7 +13,7 @@ export interface AppCliDeps {
 }
 
 export async function appCreate(name: string, bots: string[], deps: AppCliDeps): Promise<{ ok: boolean; text: string }> {
-  const r = await createAppToken(authDir(deps.seeyouraiHome), name, bots)
+  const r = await appsAt(deps.seeyouraiHome).create(name, bots)
   if (!r.ok) return { ok: false, text: `app: ${r.error}\n` }
   const warn: string[] = []
   if (deps.gather) {
@@ -42,7 +41,7 @@ export async function appCreate(name: string, bots: string[], deps: AppCliDeps):
 }
 
 export async function appList(deps: AppCliDeps): Promise<string> {
-  const { apps } = await loadAppTokens(authDir(deps.seeyouraiHome))
+  const { apps } = await appsAt(deps.seeyouraiHome).list()
   if (!apps.length) return 'no app tokens (create one: seeyourai app create <name> --bots <bot>[,<bot>…])\n'
   const w = Math.max(4, ...apps.map(a => a.name.length))
   const lines = apps.map(a => `${a.name.padEnd(w)}  ${a.createdAt ? new Date(a.createdAt).toISOString().slice(0, 10) : '?'.padEnd(10)}  ${a.bots.join(', ')}`)
@@ -50,7 +49,7 @@ export async function appList(deps: AppCliDeps): Promise<string> {
 }
 
 export async function appRevoke(name: string, deps: AppCliDeps): Promise<{ ok: boolean; text: string }> {
-  const removed = await revokeAppToken(authDir(deps.seeyouraiHome), name)
+  const removed = await appsAt(deps.seeyouraiHome).revoke(name)
   return removed
     ? { ok: true, text: `app '${name}' revoked — its token stops working on the next request\n` }
     : { ok: false, text: `app: no app named '${name}'\n` }
@@ -58,7 +57,7 @@ export async function appRevoke(name: string, deps: AppCliDeps): Promise<{ ok: b
 
 /** `app add-bot <app> <bot>` — widen an app's allowlist. Never touches or reprints the token. */
 export async function appAddBot(name: string, bot: string, deps: AppCliDeps): Promise<{ ok: boolean; text: string }> {
-  const r = await addBotToApp(authDir(deps.seeyouraiHome), name, bot)
+  const r = await appsAt(deps.seeyouraiHome).addBot(name, bot)
   if (!r.ok) return { ok: false, text: `app: ${r.error}\n` }
   const warn = deps.gather && !(await resolveBotRef(bot, deps.gather).catch(() => null))
     ? `  warning: no agent '${bot}' on this computer yet — calls for it answer 404 until it exists\n`
@@ -71,7 +70,7 @@ export async function appAddBot(name: string, bot: string, deps: AppCliDeps): Pr
 
 /** `app remove-bot <app> <bot>` — narrow an app's allowlist. Never touches the token. */
 export async function appRemoveBot(name: string, bot: string, deps: AppCliDeps): Promise<{ ok: boolean; text: string }> {
-  const r = await removeBotFromApp(authDir(deps.seeyouraiHome), name, bot)
+  const r = await appsAt(deps.seeyouraiHome).removeBot(name, bot)
   if (!r.ok) return { ok: false, text: `app: ${r.error}\n` }
   return {
     ok: true,

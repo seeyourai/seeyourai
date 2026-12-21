@@ -1,7 +1,7 @@
 // Reminders from its notes on an agent's Settings (stage `settings`): the card in four states, on a phone. The state is
 // given here (invented), so the pictures do not depend on the stage's .env.
 
-import { NO_LOGIN } from '../../../src/lib/bot/note-picker-view.ts'
+import { NO_LOGIN } from '../../../src/reminders/view.ts'
 import { takeShot, type Scene } from '../scene-kit.ts'
 
 const CONFIG = {

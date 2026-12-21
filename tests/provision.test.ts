@@ -1,41 +1,12 @@
-// Provisioned bots, the pure half (lib/bot/provision): names, the untrusted display
+// Provisioned bots, the pure half (new-agent/provisioned-files.ts): names, the untrusted display
 // name and about, the template fill, and every generated file.
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import {
-  ABOUT_END,
-  ABOUT_FRAME,
-  ABOUT_HEADING,
-  ABOUT_MAX,
-  ABOUT_START,
-  botNameCandidates,
-  DISPLAY_NAME_FALLBACK,
-  fillTemplate,
-  getAbout,
-  getProfile,
-  isProvisionedBotName,
-  isProvisionedEnv,
-  parseExternalId,
-  provisionPaths,
-  removalStamp,
-  renderClaudeMd,
-  renderProvisionedEnv,
-  renderProvisionedPlist,
-  renderRestrictedBotCmd,
-  renderRestrictedMcp,
-  renderRestrictedSettings,
-  rulePath,
-  RESTRICTED_PROFILE,
-  sanitizeAbout,
-  sanitizeDisplayName,
-  setAboutBlock,
-  TEMPLATE_PLACEHOLDERS,
-  validatePrefix,
-  validateTemplate,
-} from '../src/lib/bot/provision.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import { ABOUT_END, ABOUT_FRAME, ABOUT_HEADING, ABOUT_MAX, ABOUT_START, botNameCandidates, DISPLAY_NAME_FALLBACK, fillTemplate, getAbout, getProfile, isProvisionedBotName, provisionPaths, removalStamp, renderClaudeMd, renderProvisionedEnv, renderProvisionedPlist, renderRestrictedBotCmd, renderRestrictedMcp, renderRestrictedSettings, rulePath, RESTRICTED_PROFILE, sanitizeAbout, sanitizeDisplayName, setAboutBlock, TEMPLATE_PLACEHOLDERS, validatePrefix, validateTemplate } from '../src/new-agent/provisioned-files.ts'
+import { isProvisionedEnv, parseExternalId } from '../src/agents/provisioned.ts'
 
 const ID = 'a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
 const TEMPLATE = readFileSync(join(import.meta.dir, '..', 'examples', 'provisioned-bot', 'CLAUDE.md'), 'utf8')

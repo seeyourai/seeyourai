@@ -8,11 +8,11 @@ import { needs } from './helpers/capabilities.ts'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { accessRoutes } from '../src/commands/access-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { authDir, loadAuth, updateAuth } from '../src/lib/access/auth-store.ts'
+import { accessRoutes } from '../src/access/access-routes.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { authDir, loadAuth, updateAuth } from '../src/access/auth-store.ts'
 import { withDaemon, post } from './fixtures/live-daemon.ts'
-import type { Tailnet, TailnetNode } from '../src/lib/access/host-credential.ts'
+import type { Tailnet, TailnetNode } from '../src/access/host-credential.ts'
 
 const dirs: string[] = []
 afterEach(async () => { await Promise.all(dirs.splice(0).map(d => rm(d, { recursive: true, force: true }))) })

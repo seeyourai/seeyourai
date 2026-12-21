@@ -8,7 +8,7 @@ import { gatewayConversationId } from '../src/lib/gateway/conversation-id.ts'
 import { renderSourceMailEnvelope, sourceMailMeta } from '../src/lib/gateway/render.ts'
 import { parseGatewayConversation, parseGatewayMailSource, type GatewayMailSource } from '../src/lib/gateway/types.ts'
 import { buildGatewayMail, writeGatewayMail } from '../src/lib/gateway/write.ts'
-import { ingestRemoteRecord } from '../src/commands/mail.ts'
+import { ingestRemoteRecord } from '../src/mail/store.ts'
 import { mkdtemp } from './tmp'
 
 const base = (source: GatewayMailSource, body: string): MailRecord => ({

@@ -1,13 +1,14 @@
-// The owner closing a clone, and a clone's notes (commands/instances.ts end, the note tool, pullEvents).
+// The owner closing a clone, and a clone's notes (instances/instances.ts end, the note tool, pullEvents).
+import type { InstanceJobs, InstanceTmux } from '../src/instances/instance-types.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInstanceService, type InstanceJobs, type InstanceTmux } from '../src/commands/instances.ts'
-import { runInstanceCli } from '../src/commands/instance-cli.ts'
-import { readThread } from '../src/commands/chat.ts'
-import { callBridge } from '../src/lib/jobs/tool-bridge.ts'
+import { createInstanceService } from '../src/instances/instances.ts'
+import { runInstanceCli } from '../src/instances/instance-cli.ts'
+import { readThread } from '../src/chat/store.ts'
+import { callBridge } from '../src/workers/tool-bridge.ts'
 
 const dirs: string[] = []
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }) })

@@ -10,8 +10,8 @@ import { join } from 'node:path'
 import { createElement, type FunctionComponent, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { detailsHref, talkHref } from '../src/ui/links.ts'
-import { badgeText, DESTS, OTHER_ITEMS, OTHER_LABEL, PAGES, menuBadge, menuItems, pageAt, pageOf, type PageId } from '../src/ui/nav.ts'
+import { detailsHref, talkHref } from '../src/lib/core/links.ts'
+import { badgeText, DESTS, OTHER_ITEMS, OTHER_LABEL, PAGES, menuBadge, menuItems, pageAt, pageOf, type PageId } from '../src/lib/core/nav.ts'
 import { mkdtempSync } from './tmp'
 
 interface Route { kind: string; tab: string; to?: string; bot?: string; botTab?: string; unknown?: true }

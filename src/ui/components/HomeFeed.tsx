@@ -7,8 +7,8 @@
 
 import { useState, type ReactNode } from 'react'
 import { ChevronRightIcon, MoonIcon } from 'lucide-react'
-import type { HomeFeed as Feed, HomeFeedRow } from '../../lib/jobs/home-feed-types.ts'
-import type { ReviewRow } from '../../lib/jobs/learning-review-types.ts'
+import type { HomeFeed as Feed, HomeFeedRow } from '../../lib/bot/home-feed-types.ts'
+import type { ReviewRow } from '../../brain/learning-review-types.ts'
 import type { Async } from '../hooks.ts'
 import {
   DAY_SHOWN, dayCounts, feedIsEmpty, dayGist, dayLabel, dayOf, digestLines, feedDays, filterFeed, missLine, NO_FEED_FILTER, OPEN_DAYS, quietAgents,

@@ -1,4 +1,4 @@
-// JOBS ON THIS COMPUTER (lib/jobs/local-jobs.ts, commands/local-jobs.ts): the primary runs its own
+// JOBS ON THIS COMPUTER (workers/local-jobs.ts, workers/local-jobs-service.ts): the primary runs its own
 // jobs with no second computer. What the tests prove:
 //   - it is off until the owner turns it on, and only the owner (a signed-in session) can;
 //   - off, a job "on this computer" is refused; the name can never be enrolled as a worker;
@@ -14,24 +14,27 @@ import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { createJobService, type JobService } from '../src/lib/jobs/job-files.ts'
-import { autoRoom, availableFromMeminfo, cpuBusyBetween, cpuBusyFromTop, cpuTimesFromProcStat, availableFromVmStat, clampShare, computerLabel, DEFAULT_JOB_COST, loadLocalJobs, LOCAL_WORKER, MAX_LOCAL_AT_ONCE, saveLocalJobs, type MachineSample } from '../src/lib/jobs/local-jobs.ts'
-import { saveTrustedComputers } from '../src/lib/jobs/trusted-computers.ts'
-import { withRunRecord } from '../src/lib/jobs/job-store.ts'
-import { createInvite } from '../src/lib/jobs/worker-tokens.ts'
-import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'
-import { scopeAllows } from '../src/lib/access/scope-policy.ts'
+import { authDir, createSession, loadAuth, saveAuth } from '../src/access/auth-store.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { SESSION_COOKIE } from '../src/access/cookie.ts'
+import { scopeAllows } from '../src/access/scope-policy.ts'
 import { localJobs } from '../src/commands/web-routes.ts'
-import { runJobCli } from '../src/commands/job-cli.ts'
-import { createLocalJobRunner, defaultGroupMembers } from '../src/commands/local-jobs.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { authSetPassword } from '../src/commands/auth.ts'
-import { runWorkerCli } from '../src/commands/worker-cli.ts'
+import { authSetPassword } from '../src/access/auth-cli.ts'
+import { createJobService, type JobService } from '../src/workers/job-files.ts'
+import {
+  autoRoom, availableFromMeminfo, cpuBusyBetween, cpuBusyFromTop, cpuTimesFromProcStat, availableFromVmStat, clampShare, computerLabel, DEFAULT_JOB_COST, loadLocalJobs,
+  LOCAL_WORKER, MAX_LOCAL_AT_ONCE, saveLocalJobs, type MachineSample,
+} from '../src/workers/local-jobs.ts'
+import { saveTrustedComputers } from '../src/workers/trusted-computers.ts'
+import { withRunRecord } from '../src/workers/job-store.ts'
+import { createInvite } from '../src/workers/worker-tokens.ts'
+import { runJobCli } from '../src/workers/job-cli.ts'
+import { createLocalJobRunner, defaultGroupMembers } from '../src/workers/local-jobs-service.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { runWorkerCli } from '../src/workers/worker-cli.ts'
 import { runsOf, runWhat } from '../src/ui/run-rows.ts'
-import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
-import type { RunDeps } from '../src/commands/worker-agent.ts'
+import { setBoardsRoot } from '../src/board/spaces.ts'
+import type { RunDeps } from '../src/workers/worker-types'
 
 const temps: string[] = []
 const temp = async (tag: string) => {

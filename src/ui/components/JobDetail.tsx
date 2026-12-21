@@ -2,7 +2,7 @@
 // runs), the questions it asked (each with an Answer box), a Say box for a job that reads messages, Cancel, and
 // for a repo job whose commits came back the `seeyourai job fetch` command to copy, and the files it brought back (pictures and
 // videos shown, everything a download). The browser never writes
-// a checkout: fetching is the owner's own command at their terminal. Same routes the CLI uses (commands/job-routes.ts).
+// a checkout: fetching is the owner's own command at their terminal. Same routes the CLI uses (workers/job-routes.ts).
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, relative, type JobFull, type JobEventView } from '../api.ts'
@@ -11,11 +11,10 @@ import { Link } from './bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
 import { copyText } from '../copy-text.ts'
 import { canSay, cloneLastReply, commitsWords, eventText, fetchCommandFor, jobEnded, jobFileUrl, openQuestions } from '../job-detail.ts'
-import { filesFetchCommand, filesWords, shownKind, sizeWords } from '../../lib/jobs/job-output-words.ts'
-import { computerLabel, withRunRecord } from '../../lib/jobs/run-record.ts'
+import { filesFetchCommand, filesWords, manifestView, shownKind, sizeWords, withRunRecord } from '../../workers/view.ts'
+import { computerLabel } from '../../lib/core/local-worker.ts'
 import { cloneHref } from '../clones.ts'
 import { awayLine, runDuration, runLine, runState } from '../run-rows.ts'
-import { manifestView } from '../../lib/jobs/package-manifest.ts'
 import { PackageBody } from './BotPackage.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
@@ -76,7 +75,7 @@ function FetchCommand({ job, copy }: { job: JobFull; copy: JobDetailActions['cop
 }
 
 /**
- * The files a job brought back. Pictures and videos (the short list in lib/jobs/job-output-words.ts) are shown, each from the
+ * The files a job brought back. Pictures and videos (the short list in workers/job-output-words.ts) are shown, each from the
  * dashboard's own file route, which serves nothing else as itself; every file has a download link, and the command that copies
  * them all is there to copy. What was left out is said, with why.
  */

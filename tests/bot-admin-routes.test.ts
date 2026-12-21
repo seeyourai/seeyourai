@@ -8,9 +8,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, readdirSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { botAdminRoutes, type BotAdminDeps } from '../src/commands/bot-admin-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
 import { mkdtempSync } from './tmp'
 
@@ -381,7 +381,7 @@ needs('listen').describe('start, stop, remove', () => {
   })
 
   test('nor one a command line is at: Restart is refused too, before anything is ended', async () => {
-    const { withBotLock } = await import('../src/lib/bot/bot-lock.ts')
+    const { withBotLock } = await import('../src/agents/lock.ts')
     declare('one')
     sessions.add('one')
     const base = await up()
@@ -558,7 +558,7 @@ needs('listen').describe('telegram', () => {
     declare('one')
     const base = await up()
     expect((await tg(base, { action: 'policy', policy: 'everyone' })).status).toBe(400)
-    expect((await tg(base, { action: 'allow', id: '@sam' })).status).toBe(400)
+    expect((await tg(base, { action: 'allow', id: '@kim' })).status).toBe(400)
     expect((await tg(base, { action: 'nope' })).status).toBe(400)
     expect(existsSync(accessFile('one'))).toBe(false)
     expect((await call(`${base}/api/bot/ghost/telegram`)).status).toBe(404)

@@ -1,4 +1,4 @@
-// The routes that change a schedule (commands/schedule-routes.ts): who may, what is refused, what is
+// The routes that change a schedule (schedules/routes.ts): who may, what is refused, what is
 // written, and the one line the bot is told. Bots and folders are examples in a temp dir.
 
 import { describe, expect, test } from 'bun:test'
@@ -6,16 +6,16 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { scheduleNotice, scheduleRoutes, type ScheduleRouteOpts } from '../src/commands/schedule-routes.ts'
+import { scheduleNotice, scheduleRoutes, type ScheduleRouteOpts } from '../src/schedules/routes.ts'
 import { insightRoutes } from '../src/commands/insight-routes.ts'
-import { checkCommandHash, isCheckApproved } from '../src/lib/bot/schedule-check-approval.ts'
+import { checkCommandHash, isCheckApproved } from '../src/schedules/check-approval.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { authDir, enforceMarkerPath, saveAuth, type AuthState, loadAuth } from '../src/lib/access/auth-store.ts'
-import { gatherScheduleDetail, gatherSchedules } from '../src/commands/schedules.ts'
+import { authDir, enforceMarkerPath, saveAuth, type AuthState, loadAuth } from '../src/access/auth-store.ts'
+import { gatherScheduleDetail, gatherSchedules } from '../src/schedules/list.ts'
 import { mkdtemp } from './tmp'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { classifyRoute, scopeAllows } from '../src/lib/access/scope-policy.ts'
-import { markWaitingTold, readWaitingSeen } from '../src/lib/bot/schedule-check-waiting.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { classifyRoute, scopeAllows } from '../src/access/scope-policy.ts'
+import { markWaitingTold, readWaitingSeen } from '../src/schedules/check-waiting.ts'
 
 /** The owner's own signed-in session, where sign-in is required. */
 const OWNER: RouteCtx = { access: 'full', via: 'session', scope: 'owner', signIn: true }

@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createDaemonTick, everyMinute, spawnTick } from '../src/commands/daemon-tick.ts'
-import { stampTick, tickedBy } from '../src/commands/ops-alert.ts'
-import { describeBackground } from '../src/commands/background-watch.ts'
+import { createDaemonTick, everyMinute, spawnTick } from '../src/service/daemon-tick.ts'
+import { stampTick, tickedBy } from '../src/lib/core/clock-stamp.ts'
+import { describeBackground } from '../src/service/background-watch.ts'
 import { mkdtemp } from './tmp.ts'
 
 test('a tick that throws is logged and the next one still runs', async () => {
@@ -87,7 +87,7 @@ test('the spawned tick is killed at the timeout', async () => {
 })
 
 test('daemonTickedWithin: the job only falls back while the daemon ticked in the last 90 s', async () => {
-  const { daemonTickedWithin } = await import('../src/commands/ops-alert.ts')
+  const { daemonTickedWithin } = await import('../src/lib/core/clock-stamp.ts')
   const h = await mkdtemp('/tmp/sya-tickby-')
   expect(daemonTickedWithin(h, 90_000)).toBe(false)
   await stampTick(h, 'job')

@@ -3,12 +3,14 @@ import { test, expect, describe } from 'bun:test'
 import { mkdir, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execCapture } from '../src/lib/system/proc.ts'
-import { addAll, commitScoped } from '../src/lib/system/git.ts'
-import { autosync, watchdogSyncRepo } from '../src/commands/sync.ts'
-import { GENERATED_HEADER, provisionAssembledInstructions, untrackGenerated } from '../src/lib/harness/assemble-instructions.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
+import { addAll, commitScoped } from '../src/lib/core/git.ts'
+import { autosync, watchdogSyncRepo } from '../src/brain/sync.ts'
+import { provisionAssembledInstructions, untrackGenerated } from '../src/harness/shared/assemble-instructions.ts'
+import { GENERATED_HEADER } from '../src/lib/core/agent-files.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtemp } from './tmp'
+import { syncContext } from '../src/commands/sync-context.ts'
 
 const git = (dir: string, args: string[]) => execCapture(['git', '-C', dir, ...args])
 const log = async () => {}
@@ -50,13 +52,13 @@ describe('a generated AGENTS.md stays untracked after launch', () => {
       const d = dirOf('alpha')
       await provisionAssembledInstructions(d, 'agents', log)
       await writeFile(join(d, 'note.md'), 'changed')
-      await autosync(ctxOf('alpha'), log, () => NOW)
+      await autosync(syncContext(ctxOf('alpha')), log, () => NOW)
       expect(await inHead(repo, 'agents/alpha/AGENTS.md')).toBe(false)
       expect(await inHead(repo, 'agents/alpha/note.md')).toBe(true)
       expect((await readFile(join(d, 'AGENTS.md'), 'utf8')).startsWith(GENERATED_HEADER)).toBe(true)
       for (const n of ['b', 'c']) {
         await writeFile(join(d, 'note.md'), n)
-        await autosync(ctxOf('alpha'), log, () => NOW)
+        await autosync(syncContext(ctxOf('alpha')), log, () => NOW)
         expect(await inHead(repo, 'agents/alpha/AGENTS.md')).toBe(false)
       }
     } finally { await Bun.$`rm -rf ${root}`.quiet() }
@@ -66,7 +68,7 @@ describe('a generated AGENTS.md stays untracked after launch', () => {
     const { root, repo, dirOf, ctxOf } = await brain(['alpha'])
     try {
       await provisionAssembledInstructions(dirOf('alpha'), 'agents', log)
-      await autosync(ctxOf('alpha'), log, () => NOW)
+      await autosync(syncContext(ctxOf('alpha')), log, () => NOW)
       expect(await inHead(repo, 'agents/alpha/AGENTS.md')).toBe(false)
       expect((await git(repo, ['status', '--porcelain'])).stdout).toBe('')
     } finally { await Bun.$`rm -rf ${root}`.quiet() }
@@ -77,10 +79,10 @@ describe('a generated AGENTS.md stays untracked after launch', () => {
     try {
       await provisionAssembledInstructions(dirOf('alpha'), 'agents', log)
       await writeFile(join(dirOf('beta'), 'note.md'), 'changed')
-      await autosync(ctxOf('beta'), log, () => NOW)
+      await autosync(syncContext(ctxOf('beta')), log, () => NOW)
       await writeFile(join(dirOf('alpha'), 'note.md'), 'changed')
-      await autosync(ctxOf('alpha'), log, () => NOW)
-      await autosync(ctxOf('beta'), log, () => NOW)
+      await autosync(syncContext(ctxOf('alpha')), log, () => NOW)
+      await autosync(syncContext(ctxOf('beta')), log, () => NOW)
       expect(await inHead(repo, 'agents/alpha/AGENTS.md')).toBe(false)
       expect(await inHead(repo, 'agents/beta/AGENTS.md')).toBe(true) // beta has not launched: its file is still tracked
       expect((await readFile(join(dirOf('alpha'), 'AGENTS.md'), 'utf8')).startsWith(GENERATED_HEADER)).toBe(true)
@@ -92,7 +94,7 @@ describe('a generated AGENTS.md stays untracked after launch', () => {
     try {
       await provisionAssembledInstructions(dirOf('alpha'), 'agents', log)
       await writeFile(join(dirOf('alpha'), 'note.md'), 'changed')
-      await watchdogSyncRepo(ctxOf('alpha'), log, () => NOW)
+      await watchdogSyncRepo(syncContext(ctxOf('alpha')), log, () => NOW)
       expect(await inHead(repo, 'agents/alpha/AGENTS.md')).toBe(false)
     } finally { await Bun.$`rm -rf ${root}`.quiet() }
   })
@@ -104,7 +106,7 @@ describe('a generated AGENTS.md stays untracked after launch', () => {
       await git(repo, ['commit', '-qam', 'own'])
       await provisionAssembledInstructions(dirOf('alpha'), 'agents', log)
       await writeFile(join(dirOf('alpha'), 'note.md'), 'changed')
-      await autosync(ctxOf('alpha'), log, () => NOW)
+      await autosync(syncContext(ctxOf('alpha')), log, () => NOW)
       expect(await inHead(repo, 'agents/alpha/AGENTS.md')).toBe(true)
     } finally { await Bun.$`rm -rf ${root}`.quiet() }
   })
@@ -118,7 +120,7 @@ describe('launch and sync overlapping', () => {
         await provisionAssembledInstructions(dirOf(a), 'agents', log)
         await writeFile(join(dirOf(a), 'note.md'), 'changed')
       }
-      for (const a of ['alpha', 'beta', 'alpha', 'beta']) await autosync(ctxOf(a), log, () => NOW)
+      for (const a of ['alpha', 'beta', 'alpha', 'beta']) await autosync(syncContext(ctxOf(a)), log, () => NOW)
       for (const a of ['alpha', 'beta']) {
         expect(await inHead(repo, `agents/${a}/AGENTS.md`)).toBe(false)
         expect(await inHead(repo, `agents/${a}/note.md`)).toBe(true)

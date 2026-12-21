@@ -2,7 +2,7 @@
 // text (no hyperlink, no full hash), dashboards as full http:// URLs so Telegram
 // auto-links them, header as the <bot>@<host> mail address, no date/Model/Listening.
 import { test, expect, describe } from 'bun:test'
-import { buildBackOnlineMessage, operatorIdentity } from '../src/lib/channels/operator-message.ts'
+import { buildBackOnlineMessage, operatorIdentity } from '../src/session/back-online.ts'
 import { tildeify } from '../src/lib/core/paths.ts'
 import { homedir } from 'node:os'
 import { join } from 'node:path'

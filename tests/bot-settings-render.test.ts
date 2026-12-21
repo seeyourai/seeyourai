@@ -132,7 +132,7 @@ describe('an Antigravity bot on the Settings tab', async () => {
   })
   test('the panels pick the Antigravity versions by harness, and leave Claude and Ollama bots alone', async () => {
     const src = await Bun.file(new URL('../src/ui/components/BotSettings.tsx', import.meta.url)).text()
-    expect(src).toContain("me.harness === 'antigravity' ? (")
+    expect(src).toContain('aboutOf(me.harness)?.page.reach ? (')
     expect(src).toContain('<ProviderPanel bot={bot}')
     expect(src).toContain('No channels declared')
   })
@@ -195,7 +195,7 @@ describe('ModelPanel: one model dropdown for every tool', async () => {
     expect(h).not.toContain('>Effort<')
   })
   test('Ollama: x and x:latest are one model, so no extra "(current)" entry', async () => {
-    const { sameOllamaModel } = await import('../src/lib/harness/ollama-models.ts')
+    const { sameOllamaModel } = await import('../src/harness/shared/ollama-models.ts')
     expect(sameOllamaModel('demo-tiny', 'demo-tiny:latest')).toBe(true)
     expect(sameOllamaModel('demo-tiny:8b', 'demo-tiny:latest')).toBe(false)
     expect(html({ provider: true, configured: 'demo-tiny', observed: { model: 'demo-tiny:latest', at: '2026-01-01T00:00:00Z' } })).not.toContain('(current)')

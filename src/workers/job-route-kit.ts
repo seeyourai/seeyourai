@@ -1,0 +1,186 @@
+// What the job routes share: their options, the owner and caller checks, and the reads each side uses (job-routes.ts picks the side).
+
+import { authDir, fromThisComputer, type NodeIdentifier, ownerSessionRefusal, requireFullScope, requireOwner, type RouteCtx, type Tailnet, terminalRefusalResponse, accessAt } from '../access/index.ts'
+import { buildAgentPackage } from '../link/agent-package.ts'
+import { loadGlobalConfig } from '../lib/core/global-config.ts'
+import type { AiSetup } from '../ai-setup/view.ts'
+import type { JobService } from './job-files.ts'
+import { workerHoldWords } from './worker-list.ts'
+import { isFinal, withRunRecord, type Job } from './job-store.ts'
+import { hostname } from 'node:os'
+import type { WorkerCommandService } from './worker-commands.ts'
+import type { InstanceCallerDeps } from './job-caller.ts'
+import { LOCAL_WORKER } from './local-jobs.ts'
+import type { LocalJobRunner } from './local-jobs-service.ts'
+import { loadWorkers, workerCapacity } from './worker-tokens.ts'
+import type { WorkerEndpoint } from './worker-invite.ts'
+import type { BrainChangeOpts } from '../brain-care/index.ts'
+import { homeOf } from '../commands/route-kit.ts'
+
+export interface WorkerServiceStatus {
+  joined: { name: string; url: string } | null
+  paused: boolean
+  running: boolean
+  currentJob: string | null
+  /** Every job running now, when the worker runs several. Absent from an older worker. */
+  currentJobs?: string[]
+  /** Live instances running on this worker (apart from its jobs). */
+  instances?: number
+  lastError: string | null
+  /** The last run ended in an error (lastError) and the loop tries again at this time (ms). */
+  retryAt?: number
+  /** When the primary last answered a job poll (ms); null = not yet in this run of the dashboard. Absent from an older worker. */
+  lastPollAt?: number | null
+  /** Set while the service runs but its job loop has heard nothing from the primary for minutes, outside a job: it is not taking jobs. */
+  stuck?: string
+}
+
+export interface WorkerServiceControl {
+  status: () => Promise<WorkerServiceStatus>
+  start: () => Promise<{ ok: true } | { ok: false; error: string }>
+  stop: () => Promise<void>
+  /** Join the primary a join link names, then start taking work from it. */
+  join?: (link: string) => Promise<{ ok: true; name: string; url: string } | { ok: false; error: string }>
+}
+
+export interface JobRouteOpts {
+  botsDir?: string
+  seeyouraiHome?: string
+  jobs: JobService
+  /** Which machine a tailnet address is (access/host-credential), for enrolment. */
+  identify: NodeIdentifier
+  /**
+   * The same, but also answering a machine on ANOTHER person's Tailscale account in this tailnet (host-credential.ts
+   * otherAccountPeer), for enrolment only: such a join waits for the owner's approval (workers/worker-approvals.ts).
+   * Absent: such a computer is refused as before.
+   */
+  identifyOtherAccount?: NodeIdentifier
+  /** Is that computer hidden here (remote-services.ts)? Then its calls are refused. */
+  hidden?: (ref: { name?: string; ip?: string }) => { name: string } | undefined
+  workerService?: WorkerServiceControl
+  /** This computer's own AI tools and their meters (ai-setup/local.ts); absent = no meter known, nothing greyed out. */
+  readAiSetup?: () => Promise<AiSetup>
+  /** This computer's own job runner (workers/local-jobs-service.ts); absent = not available here. */
+  localJobs?: LocalJobRunner
+  workerCommands?: WorkerCommandService
+  /** Tell the owner (the operator channel of this computer's agents); false = no channel. Tests give a fake. */
+  ownerAlert?: (message: string) => Promise<boolean>
+  /** Where workers reach this computer and the certificate pin, for a join link; absent = no worker port here. */
+  workerEndpoint?: WorkerEndpoint
+  /** Tailscale, for the names Add worker suggests; tests pass a fake. */
+  tailnet?: Tailnet
+  log?: (line: string) => void
+  now?: () => number
+  /** Is this request made from inside a job (workers/job-caller.ts)? Tests pass a fake. */
+  fromJob?: (req: Request) => Promise<boolean>
+  /** Process and pane lookups for tracing a clone caller. */
+  instanceCaller?: InstanceCallerDeps
+  /** Is this request made from inside an instance (workers/job-caller.ts)? Tests pass a fake; the jobs guard prefers instanceCaller, which also names the clone. */
+  fromInstance?: (req: Request) => Promise<boolean>
+  /** git for the change queue's stale check; tests pass a fake. */
+  brainGit?: BrainChangeOpts['brainGit']
+  /** Does this computer have a usable browser (workers/browser-check.ts)? Tests pass a fake; absent = look. */
+  localBrowser?: () => Promise<boolean>
+  /** This computer's release version, to leave out workers behind it; tests pass a fake. Absent = read the build. */
+  localVersion?: () => string | null
+  /** This computer's clones (instances/instances.ts): `job say` on a clone job types into its pane, as the dashboard thread does. */
+  instances?: { say(id: string, from: string, text: string): Promise<boolean> }
+  /** Builds the agent package for a job start. Tests can pause the build. */
+  buildPackage?: typeof buildAgentPackage
+}
+
+/** The longest a long poll is held, in seconds. */
+export const MAX_WAIT_S = 25
+
+export const waitOf = (url: URL) => Math.max(0, Math.min(MAX_WAIT_S, Number(url.searchParams.get('wait')) || 0)) * 1000
+
+/** A job as this computer's own callers see it (no key hash). */
+export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'lost' | 'claimedBy' | 'tailKeyHash'> & { setup?: 'owner command'; lost?: { at: number } } {
+  // The owner's setup command goes to the worker only: whoever reads the job (agents too) sees that there is one, not its text.
+  // A lost job's kept key hash and enrollment stay here too: readers see only when it was lost.
+  const { jobKeyHash: _k, setupRun, lost, claimedBy: _c, tailKeyHash: _t, ...rest } = withRunRecord(j)
+  return { ...rest, ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
+}
+
+/**
+ * A queued job waits for its worker to ask for work. When that worker is not connected, say so on
+ * the job (and when it was last seen), so the run row explains why nothing happens: it runs once
+ * the worker is back. This computer's own runner is never away. A connected worker with free slots
+ * that does not ask (Auto: its memory or load is over the owner's share) says that, never "behind" a job.
+ */
+export async function withWorkerAway<T extends { worker: string; status: string }>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome' | 'localJobs' | 'jobs' | 'now'>): Promise<(T & { workerAway?: { lastSeen: number | null }; waiting?: string })[]> {
+  // A job waiting on this computer says why it has not started (Auto: no room yet).
+  if (o.localJobs && jobs.some(j => j.status === 'queued' && j.worker === LOCAL_WORKER)) {
+    const why = (await o.localJobs.status().catch(() => null))?.waiting
+    if (why) jobs = jobs.map(j => (j.status === 'queued' && j.worker === LOCAL_WORKER ? { ...j, waiting: why } : j))
+  }
+  const queued = new Set(jobs.filter(j => j.status === 'queued' && j.worker !== LOCAL_WORKER).map(j => j.worker))
+  if (!queued.size || !o.workerCommands) return jobs
+  const enrolled = (await loadWorkers(authDir(homeOf(o)))).workers
+  const away = new Map<string, { lastSeen: number | null }>()
+  const held = new Map<string, string>()
+  for (const name of queued) {
+    const w = enrolled.find(x => x.name === name)
+    if (!w) continue
+    const st = await o.workerCommands.cachedInfo(name, w.tokenHash)
+    if (!st.connected) { away.set(name, { lastSeen: st.lastSeen }); continue }
+    // Job slots only, as claimNext counts them: live instances and clones have their own limits.
+    const busy = (await o.jobs.list({ worker: name })).filter(j => !isFinal(j.status) && j.status !== 'queued' && !j.instance && !j.clone).length
+    const why = workerHoldWords({ worker: name, busy, capacity: workerCapacity(w), info: st.info, now: (o.now ?? Date.now)() })
+    if (why) held.set(name, why)
+  }
+  return jobs.map(j => (j.status !== 'queued' ? j : away.has(j.worker) ? { ...j, workerAway: away.get(j.worker)! } : held.has(j.worker) ? { ...j, waiting: held.get(j.worker)! } : j))
+}
+
+export async function body(req: Request): Promise<Record<string, unknown> | null> {
+  const b = await req.json().catch(() => null)
+  return b && typeof b === 'object' && !Array.isArray(b) ? (b as Record<string, unknown>) : null
+}
+
+/**
+ * Who may steer, answer or cancel a job: the owner's signed-in session, or the agent that started it (`bot`, self-declared like
+ * brain changes: it stops the wrong agent acting, not a hostile program on this computer) calling from this computer. Nobody else.
+ * A job nobody's agent started (the owner's own, from the terminal) is cancelled by a call that names no agent: an agent's CLI always names itself.
+ */
+export function dashboardHand(ctx: RouteCtx): boolean {
+  return ctx.via === 'session' || ctx.via === 'perimeter'
+}
+
+/**
+ * Who may steer, answer or cancel a job: the owner's signed-in session; the dashboard's other hands (a signed-in device, or the network with
+ * sign-in off), which name no agent and are recorded as what they are, not as the owner; or the agent that STARTED it (`bot`, self-declared like
+ * brain changes: it stops the wrong agent acting, not a hostile program on this computer) calling from this computer. The brain a job carries
+ * (`--bot`) is not who started it. `needsFull`: saying and answering take a Full device or better; cancelling may be done by any signed-in one.
+ */
+export function steerer(ctx: RouteCtx, job: Job, b: Record<string, unknown> | null, needsFull = false): { ok: true; by: string; owner: boolean } | { ok: false; error: string; status?: number } {
+  const owner = ownerSessionRefusal(ctx) === null
+  if (owner) return { ok: true, by: 'the owner', owner: true }
+  if (dashboardHand(ctx)) {
+    if (needsFull && requireFullScope(ctx)) return { ok: false, error: 'this device may look and cancel, but not talk to a job: it needs Full access to do that' }
+    return { ok: true, by: ctx.via === 'session' ? 'a signed-in device' : 'the network (sign-in is off)', owner: false }
+  }
+  const named = typeof b?.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : ''
+  // The starter, not the brain it carries (a job from before this was kept has only `agent`).
+  const starter = job.startedBy ?? (job.startedByOwner ? undefined : job.agent)
+  if (starter) {
+    if (named === starter && fromThisComputer(ctx)) return { ok: true, by: named, owner: false }
+    return { ok: false, error: `only the agent that started ${job.id} (${starter}) or the owner may steer, answer or cancel it` }
+  }
+  return { ok: false, error: `${job.id} was started by the owner: only the owner (signed in) may steer, answer or cancel it` }
+}
+
+/**
+ * The owner's hand AND the Terminal: a job on this computer is a shell here, so it follows the
+ * Terminal switch of the whole computer and of the device, like the terminal itself.
+ */
+export async function requireOwnerTerminal(req: Request, ctx: RouteCtx, o: JobRouteOpts): Promise<Response | null> {
+  const owner = requireOwner(ctx)
+  if (owner) return owner
+  const t = await accessAt(homeOf(o)).terminalPermission(req, ctx)
+  return t.ok ? null : terminalRefusalResponse(t)
+}
+
+export const configOf = (o: JobRouteOpts): Record<string, string> => { try { return loadGlobalConfig(homeOf(o)) } catch { return {} } }
+
+/** This computer's own name, for the words a job reads about where its agent lives. */
+export const primaryName = (): string => hostname().replace(/\.local$/i, '')

@@ -5,8 +5,8 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { packageBuilds, packageChecks, packageFindings } from '../src/lib/bot/package-checks.ts'
-import type { PackageView } from '../src/lib/jobs/package-view-types.ts'
+import { packageBuilds, packageChecks, packageFindings } from '../src/brain-care/package-checks.ts'
+import type { PackageView } from '../src/link/package-view-types.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

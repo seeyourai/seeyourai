@@ -4,16 +4,48 @@
 import { describe, expect, test } from 'bun:test'
 import { SPOKEN_SUFFIX } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { parseOneshotOutput, oneshotArgs, oneshotEnv } from '../src/lib/claude/claude-oneshot.ts'
-import { relation } from '../src/lib/talk/similar.ts'
-import { ACTIVITY_MAX_BYTES, addTold, isToldFile, parseTold, renderTold, TOLD_HEADER, TOLD_MAX_BYTES, type ToldItem } from '../src/lib/talk/talk-told.ts'
+import { relation } from '../src/journal/similar.ts'
+import { ACTIVITY_MAX_BYTES, addTold, parseTold, renderTold, TOLD_MAX_BYTES, type ToldItem } from '../src/journal/told.ts'
+import { isToldFile, TOLD_HEADER } from '../src/brain/talk-notes.ts'
 import {
-  addEntry as addEntryTo, contextBefore, MAX_CONVERSATION_TURNS, MAX_TOLD, type Journal, type Learned, expireOpen, learn, MAX_OPEN, nextExpiry, nothingLearned, OPEN_DAYS, emptyJournal, fitJournal, HEADER, isJournalFile, JOURNAL_MAX_BYTES, MAX_BULLET_CHARS, MAX_BULLETS, MAX_EARLIER,
-  MAX_FACTS, MAX_RECENT, MAX_TRANSCRIPT_CHARS, NOTHING_TOKEN, parseJournal, parseJournalConfig, parseSummary, renderJournal,
-  rowsAfter, splitConversations, spokenText, systemPrompt, toRows, userPrompt, worthSummarising,
-  type Entry, type Row,
-} from '../src/lib/talk/talk-journal.ts'
-import { sanitizeLine } from '../src/lib/talk/talk-clean.ts'
-import { MAX_TOLD_CHARS, TOLD_KINDS, type Told } from '../src/lib/talk/talk-told.ts'
+  addEntry as addEntryTo,
+  contextBefore,
+  MAX_CONVERSATION_TURNS,
+  MAX_TOLD,
+  type Journal,
+  type Learned,
+  expireOpen,
+  learn,
+  MAX_OPEN,
+  nextExpiry,
+  nothingLearned,
+  OPEN_DAYS,
+  emptyJournal,
+  fitJournal,
+  JOURNAL_MAX_BYTES,
+  MAX_BULLET_CHARS,
+  MAX_BULLETS,
+  MAX_EARLIER,
+  MAX_FACTS,
+  MAX_RECENT,
+  MAX_TRANSCRIPT_CHARS,
+  parseJournal,
+  parseJournalConfig,
+  parseSummary,
+  renderJournal,
+  rowsAfter,
+  splitConversations,
+  spokenText,
+  systemPrompt,
+  toRows,
+  userPrompt,
+  worthSummarising,
+  type Entry,
+  type Row,
+} from '../src/journal/notes.ts'
+import { HEADER, isJournalFile, NOTHING_TOKEN } from '../src/brain/talk-notes.ts'
+import { sanitizeLine } from '../src/brain/talk-clean.ts'
+import { MAX_TOLD_CHARS, TOLD_KINDS, type Told } from '../src/journal/told.ts'
 
 const addEntry = (j: Journal, e: Entry, learned: string[] | Partial<Learned>): Journal => addEntryTo(j, e, { ...nothingLearned(), ...(Array.isArray(learned) ? { facts: learned } : learned) })
 

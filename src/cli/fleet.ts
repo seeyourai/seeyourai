@@ -1,14 +1,14 @@
-// `seeyourai fleet`: model, effort and restart for the bots on this computer (commands/fleet-change.ts).
+// `seeyourai fleet`: model, effort and restart for the bots on this computer (agents/fleet-change.ts).
 // The lead bot with full scope runs it to change other bots: each change becomes a request the owner
 // approves on their dashboard (or here, at their own terminal). A bot changing only itself goes ahead, as
 // `bot config` always let it. --yes skips the owner's own "Apply?" question, never the approval a bot needs.
 
 import { parseArgs } from '../lib/core/args.ts'
-import { cliOwnerRefusal } from '../lib/bot/lead-bot.ts'
+import { cliOwnerRefusal } from '../agents/index.ts'
 import {
   answerRequest, applyChange, askerOf, decideChange, describeChange, FleetError, listRequests,
   type FleetAction, type FleetRequest, type Restarter,
-} from '../commands/fleet-change.ts'
+} from '../agents/app.ts'
 import { BOTS_DIR, DAEMON_PORT, die, say, SEEYOURAI_HOME } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import { restartOneBot } from './bot-manage.ts'
@@ -22,19 +22,8 @@ const USAGE = [
   '       seeyourai fleet approve <id> | decline <id>   (you, at your own terminal)',
 ].join('\n')
 
-const fleet: Command = {
-  name: 'fleet',
-  help: [
-    '  seeyourai fleet set-model <model> | set-effort <level> [--bots a,b] [--restart]',
-    '  seeyourai fleet restart <agent>[,<agent>...] | --all',
-    '                                       [whole computer] change the agents on this computer; from the lead agent (full scope);',
-    '                                       rewrites <agent>.env outside each folder (applies on next restart unless --restart); each change waits for your OK on the dashboard',
-    '  seeyourai fleet requests | approve <id> | decline <id>',
-    '                                       [whole computer] the changes waiting for your OK',
-  ],
-  startsDaemon: false,
-  run: cmdFleet,
-}
+/** What `fleet` does (its words and help: ./table/fleet.ts). */
+export const fleet: Command['run'] = cmdFleet
 
 /** The CLI restarts a bot at once (the dashboard waits for it to be idle). */
 const restartNow: Restarter = async bot => {
@@ -107,5 +96,3 @@ function changeInput(action: FleetAction, positionals: string[], values: Record<
   if (positionals.length !== 1) die(USAGE)
   return { asker, action, value: positionals[0], bots: list(values.bots), restart: !!bools.restart }
 }
-
-export const fleetCommands: Command[] = [fleet]

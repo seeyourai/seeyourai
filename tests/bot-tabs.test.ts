@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BOT_TABS, boardTaskOf, boardViewHref, boardViewOf, botTabHref, botTabOf, REMOTE_TABS, remoteParts, remoteReachNote, remoteTabNote, remoteTabs, taskHref, type BotTab } from '../src/ui/bot-tabs.ts'
+import { BOT_TABS, boardTaskOf, boardViewHref, boardViewOf, botTabHref, botTabOf, REMOTE_TABS, remoteParts, remoteReachNote, remoteTabNote, remoteTabs, taskHref, type BotTab } from '../src/lib/core/bot-tabs.ts'
 import { calendarFor } from '../src/ui/bot-calendar.ts'
 
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.

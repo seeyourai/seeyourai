@@ -1,15 +1,15 @@
 // Claude Code's startup question about a project's .mcp.json servers, and how a bot's own
-// channel servers are kept approved (src/lib/channels/mcp-json-approval.ts).
+// channel servers are kept approved (src/channels/json-approval.ts).
 
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { approveInSettings, ensureOwnServersApproved, ownServerNames, rejectedIn } from '../src/lib/channels/mcp-json-approval.ts'
-import { analyzePrompt, looksBlockedOnPrompt } from '../src/lib/bot/prompt-detect.ts'
-import { decideClear } from '../src/commands/idle-clear.ts'
-import { classify } from '../src/lib/bot/bot-readiness.ts'
-import { autoAcceptStartupPrompts, type StartupPane } from '../src/commands/startup-prompts.ts'
+import { approveInSettings, ensureOwnServersApproved, ownServerNames, rejectedIn } from '../src/channels/json-approval.ts'
+import { analyzePrompt, looksBlockedOnPrompt } from '../src/screen/prompt-detect.ts'
+import { decideClear } from '../src/session/idle-clear.ts'
+import { classify } from '../src/session/readiness.ts'
+import { autoAcceptStartupPrompts, type StartupPane } from '../src/screen/startup-prompts.ts'
 import { mkdtempSync } from './tmp'
 
 const ours = (name: string) => ({ command: '/opt/seeyourai/bin/seeyourai', args: ['internal', 'channel', name] })

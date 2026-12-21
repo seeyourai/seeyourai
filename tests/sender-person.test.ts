@@ -1,5 +1,5 @@
 // WHO a message is from, as a person: person_id, person and role come from the session's person record on the SERVER
-// (lib/channels/sender-request), never from the page or another computer's header (docs/WHO-CAN-TALK.md#people).
+// (access/sender-request), never from the page or another computer's header (docs/WHO-CAN-TALK.md#people).
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -7,14 +7,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { authDir, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
-import { peopleList, peopleMe } from '../src/commands/people.ts'
-import { createDeviceRequestStore, mintPersonSession } from '../src/lib/access/device-requests.ts'
-import { addPerson, ownerPerson, setOwnerPerson, updatePerson } from '../src/lib/access/people.ts'
-import type { BotNames } from '../src/lib/bot/bot-resolve.ts'
-import { parseSender, readSenderHeader, senderHeader, SENDER_HEADER } from '../src/lib/channels/sender.ts'
-import { senderOf } from '../src/lib/channels/sender-request.ts'
-import { appendMessage, readThread } from '../src/commands/chat.ts'
+import { authDir, createSession, loadAuth, saveAuth } from '../src/access/auth-store.ts'
+import { peopleList, peopleMe } from '../src/access/people-cli.ts'
+import { createDeviceRequestStore, mintPersonSession } from '../src/access/device-requests.ts'
+import { addPerson, ownerPerson, setOwnerPerson, updatePerson } from '../src/access/people.ts'
+import type { BotNames } from '../src/agents/resolve.ts'
+import { parseSender, readSenderHeader, senderHeader, SENDER_HEADER } from '../src/access/sender.ts'
+import { senderOf } from '../src/access/sender-request.ts'
+import { appendMessage, readThread } from '../src/chat/store.ts'
 import { channelEnvelope } from '../channels/web/inject.ts'
 import { mkdtemp } from './tmp'
 

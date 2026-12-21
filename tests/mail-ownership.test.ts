@@ -15,11 +15,11 @@
 //   2. Ancestry must terminate on a corrupt or racing process table. A health
 //      check that can hang is worse than no health check.
 import { test, expect, describe } from 'bun:test'
-import { classifyOwnership } from '../src/lib/channels/mail-ownership.ts'
-import { isDescendantOf } from '../src/lib/system/proc.ts'
-import { classifyProbe } from '../src/commands/mail-doctor.ts'
-import { logKey, logLine, mailOwnershipCheck, shouldAlert, shouldLog } from '../src/commands/mail-ownership-check.ts'
-import type { BotContext } from '../src/lib/bot/config.ts'
+import { classifyOwnership } from '../src/mail/ownership.ts'
+import { isDescendantOf } from '../src/lib/core/proc.ts'
+import { classifyProbe } from '../src/mail/doctor.ts'
+import { logKey, logLine, mailOwnershipCheck, shouldAlert, shouldLog } from '../src/mail/ownership-check.ts'
+import type { BotContext } from '../src/agents/config.ts'
 
 // pane 100 -> watchdog 200 -> claude 300 -> mail server 400; orphan 900 -> init
 const PARENTS = new Map<number, number>([[100, 1], [200, 100], [300, 200], [400, 300], [900, 1]])

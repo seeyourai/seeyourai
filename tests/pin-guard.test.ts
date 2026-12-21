@@ -1,7 +1,7 @@
-// How many times a PIN may be guessed (lib/access/pin-guard).
+// How many times a PIN may be guessed (access/pin-guard).
 
 import { describe, expect, test } from 'bun:test'
-import { createPinGuard, PIN_GLOBAL_FAILURES } from '../src/lib/access/pin-guard.ts'
+import { createPinGuard, PIN_GLOBAL_FAILURES } from '../src/access/pin-guard.ts'
 
 const MIN = 60_000
 const DAY = 24 * 60 * MIN

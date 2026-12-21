@@ -1,4 +1,4 @@
-// Telegram for an agent on Antigravity, Grok Build or Codex (src/lib/harness/hook-telegram.ts): the config
+// Telegram for an agent on Antigravity, Grok Build or Codex (src/harness/shared/hook-telegram.ts): the config
 // renders our telegram server only for an agent with its own token, the token goes to the 0600 state file and
 // never into the tool's config, a message from an allowed sender lands in the agent inbox (as mail and web do),
 // a stranger's does not, and one poller per token holds. A FAKE Bot API; no real token, no network.
@@ -9,13 +9,13 @@ import { join } from 'node:path'
 import { startTelegramChannel, type TelegramChannel } from '../channels/telegram/telegram.ts'
 import type { Update } from '../channels/telegram/bot-api.ts'
 import { tokenLockPath, tryTokenLock, type ProcessProbe } from '../channels/telegram/poller-lock.ts'
-import { hookChannels, hookServerEntry, hookTelegramOn } from '../src/lib/harness/hook-telegram.ts'
-import { provisionAgyFolder } from '../src/commands/agy-watchdog.ts'
-import { provisionCodexFolder } from '../src/commands/codex-watchdog.ts'
-import { provisionGrokFolder } from '../src/commands/grok-watchdog.ts'
+import { hookChannels, hookServerEntry, hookTelegramOn } from '../src/harness/shared/hook-telegram.ts'
+import { provisionAgyFolder } from '../src/harness/antigravity/run.ts'
+import { provisionCodexFolder } from '../src/harness/codex/run.ts'
+import { provisionGrokFolder } from '../src/harness/grok/run.ts'
 import { provisionTelegramEnv } from '../src/commands/bot-folder.ts'
-import { unexpectedExtensions } from '../src/lib/harness/grok.ts'
-import { PLUGIN_DIR } from '../src/lib/harness/antigravity.ts'
+import { unexpectedExtensions } from '../src/harness/grok/program.ts'
+import { PLUGIN_DIR } from '../src/harness/antigravity/program.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
 

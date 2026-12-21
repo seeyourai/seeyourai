@@ -1,16 +1,19 @@
 // Worker auto-update: the primary asks each enrolled worker behind its release to update to it.
+import { updateTargetCheck } from '../src/workers/worker-manage.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { createInvite, consumeInvite, loadWorkers } from '../src/lib/jobs/worker-tokens.ts'
-import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
-import { commandProof, createWorkerCommandService, parseCommandSpec, WORKER_BUSY, type WorkerCommandService, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
-import { autoUpdateWords, BUSY_RETRY_MS, cloneGraceMs, cloneMaxWaitMs, CLONE_WITHDRAWN_TEXT, createWorkerAutoUpdater, FAIL_RETRY_MS, MAX_ATTEMPTS, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from '../src/lib/jobs/worker-auto-update.ts'
-import { loadGlobalConfig } from '../src/lib/channels/operator.ts'
-import { updateTargetCheck } from '../src/commands/worker-agent.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { createInvite, consumeInvite, loadWorkers } from '../src/workers/worker-tokens.ts'
+import { newWorkerKeys } from '../src/workers/worker-trust.ts'
+import { commandProof, createWorkerCommandService, parseCommandSpec, WORKER_BUSY, type WorkerCommandService, type WorkerInfo } from '../src/workers/worker-commands.ts'
+import {
+  autoUpdateWords, BUSY_RETRY_MS, cloneGraceMs, cloneMaxWaitMs, CLONE_WITHDRAWN_TEXT, createWorkerAutoUpdater, FAIL_RETRY_MS, MAX_ATTEMPTS, readAutoUpdateState,
+  setWorkerAutoUpdate, workerAutoUpdateOn,
+} from '../src/workers/worker-auto-update.ts'
+import { loadGlobalConfig } from '../src/lib/core/global-config.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const t of temps) await rm(t, { recursive: true, force: true }) })

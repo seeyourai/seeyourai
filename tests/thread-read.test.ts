@@ -3,9 +3,10 @@
 // says what a page costs as well as what it answers.
 
 import { describe, expect, test } from 'bun:test'
-import { foldThread } from '../src/lib/channels/chat-reactions.ts'
-import { decodeCursor, encodeCursor, ThreadReader } from '../src/lib/channels/thread-read.ts'
-import { readThread, readThreadPage, readThreadSince, threadHasMessage, threadPath, waitForReply, type ChatMessage } from '../src/commands/chat.ts'
+import { foldThread } from '../src/chat/reactions.ts'
+import { decodeCursor, encodeCursor, ThreadReader } from '../src/chat/thread-read.ts'
+import { readThread, readThreadPage, readThreadSince, threadHasMessage, threadPath, type ChatMessage } from '../src/chat/store.ts'
+import { waitForReply } from '../src/chat/wait.ts'
 import type { TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
 
 const CHUNK = 256 * 1024

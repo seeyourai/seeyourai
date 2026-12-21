@@ -44,7 +44,7 @@ esac`)
     [b.pane + 2, b.pane + 1, 'seeyourai internal channel mail'], [b.pane + 3, b.pane + 1, 'seeyourai internal channel web'],
   ] as const), now - 3 * HOUR)
   hostStandIns(sh, host)
-  // `agy models` for the model chooser on researchbot's Settings (lib/harness/agy-models.ts).
+  // `agy models` for the model chooser on researchbot's Settings (harness/antigravity/models.ts).
   sh('agy', `case "$1" in models) printf '%s\\n' 'Fetching available models...' 'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)' 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)' 'gemini-4-neon-medium\tGemini 4 Neon (Medium)' 'gemini-4-carbon-low\tGemini 4 Carbon (Low)' ;; *) exit 1 ;; esac`)
 }
 

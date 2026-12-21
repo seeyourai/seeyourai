@@ -8,7 +8,7 @@
 
 import { botChat } from './bot-chat.ts'
 import { BOT_STATUS, statusOf, type BotStatusKind, type Verdict } from './bot-status.ts'
-import { botTabHref, type BotTab } from './bot-tabs.ts'
+import { botTabHref, type BotTab } from '../lib/core/bot-tabs.ts'
 import { byConversation, lastOf, type HomeBot, type HomeGroup, type HomeLast } from './home-list.ts'
 
 /** What is read of a bot (api.ts BotBrief). */
@@ -26,7 +26,7 @@ export interface WorkRef { bot: string; host?: string; now: readonly { title: st
 /** What is read of a card waiting on you (api.ts BoardWaiting). */
 export interface WaitRef { bot: string; host?: string; title: string }
 
-/** The lead bot: this computer's bot the owner chose as the main one (lib/bot/lead-bot.ts, `lead` on its row). A bot on another computer never is. */
+/** The lead bot: this computer's bot the owner chose as the main one (agents/lead.ts, `lead` on its row). A bot on another computer never is. */
 export const isLead = (b: { lead?: boolean; remote?: unknown }): boolean => b.lead === true && !b.remote
 
 /** This computer's Host (docs/HOST.md, `maintainer` on its row). Another computer's is shown as its own. */

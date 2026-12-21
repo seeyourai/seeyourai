@@ -9,7 +9,7 @@
 // With engine 'piper' the host voice comes first, sentence by sentence; whatever it cannot say
 // the browser voice says. Only speakable(text) is read out.
 
-import { speakable } from '../../../../src/lib/voice/speech-text.ts'
+import { speakable } from '../../../../src/voice/speech-text.ts'
 import { heardSoFar, type HeardSoFar } from './interruption.ts'
 import { playPieces, type RenderedPiece } from './pieces.ts'
 import type { Engine, VoicePrefs } from './prefs.ts'

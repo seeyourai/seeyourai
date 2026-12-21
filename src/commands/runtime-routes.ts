@@ -4,7 +4,9 @@
 
 import { planOldBuilds, removeOldBuilds } from './runtime-prune-run.ts'
 import { sizeWords } from '../lib/system/runtime-prune.ts'
-import { errorText, no, nostore, requireFull, requireOwnerSession, type RouteCtx } from './route-kit.ts'
+import { errorText } from './route-kit.ts'
+import { requireFull, requireOwnerSession, type RouteCtx } from '../access/index.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
 
 export async function runtimeRoute(req: Request, url: URL, ctx: RouteCtx, o: { seeyouraiHome: string; inUse?: ReadonlySet<string> }): Promise<Response | null> {
   if (url.pathname !== '/api/runtime/old-builds') return null

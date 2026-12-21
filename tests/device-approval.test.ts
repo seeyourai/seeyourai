@@ -24,14 +24,14 @@ import {
   sanitizeRequestName,
   summarizeUserAgent,
   type RequestInput,
-} from '../src/lib/access/device-requests.ts'
-import { botNotifier, deviceRequestMail, noneNotifier, notifierFromEnv, parseApprover, type DeviceNotifier } from '../src/lib/access/device-notifier.ts'
+} from '../src/access/device-requests.ts'
+import { botNotifier, deviceRequestMail, noneNotifier, notifierFromEnv, parseApprover, type DeviceNotifier } from '../src/access/device-notifier.ts'
 import { startDaemon } from '../src/commands/daemon.ts'
-import { authDeviceRevoke, authDevices, authSetPassword } from '../src/commands/auth.ts'
-import { checkSession, createSession, loadAuth } from '../src/lib/access/auth-store.ts'
-import { saveShortSignIn } from '../src/lib/access/short-signin.ts'
-import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { authDeviceRevoke, authDevices, authSetPassword } from '../src/access/auth-cli.ts'
+import { checkSession, createSession, loadAuth } from '../src/access/auth-store.ts'
+import { saveShortSignIn } from '../src/access/short-signin.ts'
+import { SESSION_COOKIE } from '../src/access/cookie.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { mkdtemp } from './tmp'
 
 const scratch = () => mkdtemp(join(tmpdir(), 'syai-devapprove-'))

@@ -23,7 +23,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { ErrorBox, Loading } from '../components/basics.tsx'
 import { refreshDeviceNames } from '../device-names.ts'
-import { shortDeviceId } from '../../lib/channels/sender.ts'
+import { shortDeviceId } from '../../access/view.ts'
 import { Section } from '../components/Section.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
@@ -187,7 +187,7 @@ function DevicesPanel() {
   const [targets, setTargets] = useState<Record<string, ApprovalTarget>>({})
   const people = usePoll(() => api.people(), 8000)
   const agentChoices = useAgentChoices()
-  // One of a session's capabilities (lib/access/capabilities), e.g. its Terminal switch.
+  // One of a session's capabilities (access/capabilities), e.g. its Terminal switch.
   const setCapability = async (id: string, name: string, on: boolean, label: string) => {
     setBusy(id); setNote(null)
     try {
@@ -367,7 +367,7 @@ export function ApprovalSelect({ request, target, people, agents, signIn, disabl
 /** A device approved for a person: its level is the person's, not a choice (no level, no Terminal switch, no Make Owner). */
 export const isPersonSession = (s: SessionInfo): boolean => !!s.person || (s.scope as string | undefined) === 'member'
 
-/** What the devices page calls each capability the server lists (lib/access/capabilities). */
+/** What the devices page calls each capability the server lists (access/capabilities). */
 const CAPABILITY_LABEL: Record<string, string> = { terminal: 'Terminal' }
 const SCOPE_LABEL: Record<SessionScope, string> = { owner: 'Owner', full: 'Full', 'no-terminal': 'No Terminal', chat: 'Chat only' }
 

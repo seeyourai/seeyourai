@@ -1,5 +1,5 @@
-// Notifications are only for what is ADDRESSED TO THE PERSON (commands/chat-feed.ts): a bot's own
-// message in one of their chat threads. The Android app and web push (commands/push.ts) both read
+// Notifications are only for what is ADDRESSED TO THE PERSON (chat/feed.ts): a bot's own
+// message in one of their chat threads. The Android app and web push (notifications/push.ts) both read
 // the same feed, so this checks the feed and then web push end to end over a real feed on a
 // temporary home: a bot's reply is pushed (one sent while it handles a schedule too); a schedule's
 // injection and run record, mail between bots, the person's own line, a reaction and the harness's
@@ -11,9 +11,9 @@ import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as webpush from 'web-push'
-import { createChatFeed, feedItemOf, isHarnessNotice, type ChatFeed } from '../src/commands/chat-feed.ts'
-import { readNotifyModes, writeNotifyMode } from '../src/commands/notify-settings.ts'
-import { createPush, type PushSender, type PushSubscription } from '../src/commands/push.ts'
+import { createChatFeed, feedItemOf, isHarnessNotice, type ChatFeed } from '../src/chat/feed.ts'
+import { readNotifyModes, writeNotifyMode } from '../src/notifications/settings.ts'
+import { createPush, type PushSender, type PushSubscription } from '../src/notifications/push.ts'
 import { mkdtempSync } from './tmp'
 
 let home = ''

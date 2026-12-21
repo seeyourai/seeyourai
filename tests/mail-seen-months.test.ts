@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gatherMail } from '../src/commands/mail.ts'
-import { seenMailSince } from '../src/commands/idle-sleep.ts'
-import { findSeen, seenDirs, seenFiles, seenMonthOf, seenMonths } from '../src/lib/channels/mail-seen.ts'
+import { gatherMail } from '../src/mail/store.ts'
+import { mailboxIn } from '../src/mail/mailbox.ts'
+import { findSeen, seenDirs, seenFiles, seenMonthOf, seenMonths } from '../src/mail/seen.ts'
 import { mkdtemp } from './tmp'
 
 let home: string
@@ -87,7 +87,7 @@ describe('seen/ with month folders', () => {
     expect(windowed.messages.every(m => ['m3', 'm4'].includes(m.id!))).toBe(true)
   })
 
-  test('seenMailSince looks in month folders that changed, and not at older ones', async () => {
+  test('takenSince looks in month folders that changed, and not at older ones', async () => {
     const s = seen('demo-bot')
     const ctx = { botMailDir: join(home, 'mail'), botName: 'demo-bot' }
     await mkdir(s, { recursive: true })
@@ -96,14 +96,14 @@ describe('seen/ with month folders', () => {
     await utimes(join(s, '2026-10', `${T('2026-10-05T00:00:00Z')}-old.json`), oldTime, oldTime)
     await utimes(join(s, '2026-10'), oldTime, oldTime)
     await utimes(s, oldTime, oldTime)
-    expect(seenMailSince(ctx, Date.parse('2026-11-01T00:00:00Z'))).toBe(false)
+    expect(mailboxIn(join(ctx.botMailDir, ctx.botName)).takenSince(Date.parse('2026-11-01T00:00:00Z'))).toBe(false)
     // Taken now, but filed by the month in its name (October): the folder's mtime says it changed.
     await put(join(s, '2026-10'), 'late', T('2026-10-30T00:00:00Z'))
-    expect(seenMailSince(ctx, Date.parse('2026-11-01T00:00:00Z'))).toBe(true)
+    expect(mailboxIn(join(ctx.botMailDir, ctx.botName)).takenSince(Date.parse('2026-11-01T00:00:00Z'))).toBe(true)
     // And a flat file (the oldest month) still counts.
     await rm(join(s, '2026-10'), { recursive: true })
-    expect(seenMailSince(ctx, 0)).toBe(false)
+    expect(mailboxIn(join(ctx.botMailDir, ctx.botName)).takenSince(0)).toBe(false)
     await put(s, 'flat', Date.now())
-    expect(seenMailSince(ctx, Date.now() - 60_000)).toBe(true)
+    expect(mailboxIn(join(ctx.botMailDir, ctx.botName)).takenSince(Date.now() - 60_000)).toBe(true)
   })
 })

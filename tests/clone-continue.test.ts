@@ -1,17 +1,19 @@
-// Continue on an ended clone (lib/jobs/clone-continue.ts, commands/instances.ts continue, the route and the CLI): a NEW clone seeded
+// Continue on an ended clone (instances/clone-continue.ts, instances/instances.ts continue, the route and the CLI): a NEW clone seeded
 // with the ended one's chat, card, kind, repo and computer. Its session is gone, so nothing here reopens it.
+import { removeInstanceFiles } from '../src/instances/instance-defaults.ts'
+import type { InstanceJobs, InstanceTmux } from '../src/instances/instance-types.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createInstanceService, removeInstanceFiles, type InstanceJobs, type InstanceTmux } from '../src/commands/instances.ts'
-import { instanceRoutes } from '../src/commands/instance-routes.ts'
-import { runInstanceCli } from '../src/commands/instance-cli.ts'
-import { appendMessage, readThread } from '../src/commands/chat.ts'
-import { CONTINUE_SEED, continueSeed, continueSeedSecret, type SeedLine } from '../src/lib/jobs/clone-continue.ts'
-import { RECENT_CHAT } from '../src/lib/jobs/recent-chat.ts'
-import { loadBoard } from '../src/lib/bot/board.ts'
+import { createInstanceService } from '../src/instances/instances.ts'
+import { instanceRoutes } from '../src/instances/instance-routes.ts'
+import { runInstanceCli } from '../src/instances/instance-cli.ts'
+import { appendMessage, readThread } from '../src/chat/store.ts'
+import { CONTINUE_SEED, continueSeed, continueSeedSecret, type SeedLine } from '../src/instances/clone-continue.ts'
+import { RECENT_CHAT } from '../src/link/package-names.ts'
+import { loadBoard } from '../src/board/store.ts'
 
 const dirs: string[] = []
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }) })

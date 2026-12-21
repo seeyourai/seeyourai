@@ -4,9 +4,9 @@
 // reads `location`).
 
 import type { ChannelItem } from './chat-activity.ts'
-import { botTabHref } from './bot-tabs.ts'
+import { botTabHref } from '../lib/core/bot-tabs.ts'
 import { clock, relative } from './format.ts'
-import { labelOf } from '../lib/bot/display-name.ts'
+import { labelOf } from '../agents/view.ts'
 
 /** One event (GET /api/activity, commands/activity.ts — by hand: no server import here). */
 export interface ActivityEvent {

@@ -7,10 +7,11 @@ import { existsSync } from 'node:fs'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join, relative, resolve, sep } from 'node:path'
 import { defaultClaudeProjects } from '../core/harness-home.ts'
-import { readLines } from '../claude/agent-scan.ts'
-import { escapeCwd, transcriptDir } from '../claude/transcript.ts'
-import { channelsOf } from './channel-flags.ts'
-import { instructionsFileIn } from './instructions-file.ts'
+import { readLines } from '../core/read-lines.ts'
+import { escapeCwd, transcriptDir } from '../core/transcript.ts'
+import { channelsOf } from '../../channels/command.ts'
+import { instructionsFileIn } from '../../brain/instructions-file.ts'
+import { aboutOf, CLAUDE_CODE } from '../../harness/which.ts'
 
 export type ContextPartKind = 'system' | 'mcp' | 'instruction' | 'memory'
 
@@ -467,7 +468,8 @@ function locateProjectDir(botDir: string, rootReal: string | null, projectsRoot:
 /** Measure an agent's context breakdown from its files and Claude Code transcripts on disk. */
 export async function measureBotContext(opts: MeasureContextOpts): Promise<BotContextBreakdown> {
   const harness = opts.harness?.trim() || 'claude-code'
-  if (harness !== 'claude' && harness !== 'claude-code') {
+  // Read from Claude Code's transcript: a program that writes none is not measured (`claude` is Claude Code's job name).
+  if (!(harness === CLAUDE_CODE.jobName || aboutOf(harness)?.writesClaudeTranscript)) {
     return {
       bot: opts.bot,
       harness,

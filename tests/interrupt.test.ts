@@ -1,15 +1,15 @@
-// Interrupt: Esc into a working agent's pane (lib/bot/interrupt.ts), the clone service, the owner-only
+// Interrupt: Esc into a working agent's pane (screen/interrupt.ts), the clone service, the owner-only
 // route, and the CLI. Fake tmux throughout: no key reaches a real session.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { interruptAgent } from '../src/lib/bot/interrupt.ts'
+import { interruptAgent } from '../src/screen/interrupt.ts'
 import { botAdminRoutes } from '../src/commands/bot-admin-routes.ts'
-import { interruptBot } from '../src/commands/interrupt.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { createInstanceService } from '../src/commands/instances.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { interruptBot } from '../src/session/interrupt.ts'
+import { createInstanceService } from '../src/instances/instances.ts'
 import { mkdtempSync } from './tmp'
 
 // Claude Code's screen: what is above its input box, the box (two rules around the ❯ line), the footer.
@@ -200,10 +200,10 @@ describe('POST /api/instances/<id>/interrupt', () => {
   const noTerm: RouteCtx = { access: 'full', via: 'session', scope: 'no-terminal', profile: 'home' }
   const owner: RouteCtx = { ...noTerm, scope: 'owner', signIn: true }
   const send = async (ctx: RouteCtx) => {
-    const { instanceRoutes } = await import('../src/commands/instance-routes.ts')
+    const { instanceRoutes } = await import('../src/instances/instance-routes.ts')
     declare('helperbot')
     const calls: string[] = []
-    const instances = { interrupt: async (id: string) => { calls.push(id); return { ok: true, state: 'interrupted' as const, detail: 'sent', agent: 'helperbot' } } } as unknown as import('../src/commands/instances.ts').InstanceService
+    const instances = { interrupt: async (id: string) => { calls.push(id); return { ok: true, state: 'interrupted' as const, detail: 'sent', agent: 'helperbot' } } } as unknown as import('../src/instances/instance-types.ts').InstanceService
     const url = new URL('http://localhost/api/instances/i-00000001/interrupt')
     const res = await instanceRoutes(new Request(url.href, { method: 'POST' }), url, ctx, { instances, home: root })
     return { res, calls }

@@ -1,21 +1,21 @@
 // Did the schedules run: the header line of a run, what a transcript says after it, and the
-// missed slots of a cron (lib/bot/schedule-history.ts). Transcripts are example JSONL in temp
+// missed slots of a cron (schedules/history.ts). Transcripts are example JSONL in temp
 // folders; the clock is passed in.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { appendFileSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildSchedulePrompt } from '../src/commands/run-schedule.ts'
-import { gatherScheduleRuns } from '../src/commands/schedules.ts'
+import { buildSchedulePrompt } from '../src/schedules/run.ts'
+import { gatherScheduleRuns } from '../src/schedules/list.ts'
 import { insightRoutes } from '../src/commands/insight-routes.ts'
-import { tickStamp } from '../src/lib/bot/schedule-file.ts'
+import { tickStamp } from '../src/lib/core/dates.ts'
 import {
   emptyFileRuns, foldRecord, historyFold, HISTORY_CACHE_BYTES, HISTORY_DAYS, MISSED_GRACE_MS, NO_REPLY_MS, outcomeOf, parseRunMarker, QUIET_MS, readRuns, runsOf, scheduleHistory, stampTime,
   type FileRun,
-} from '../src/lib/bot/schedule-history.ts'
+} from '../src/schedules/history.ts'
 import { nodeTranscriptFs, TranscriptCache, type TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
 import { describeRunView, lastDayLine, took } from '../src/ui/format.ts'
 import { mkdtempSync } from './tmp'
 

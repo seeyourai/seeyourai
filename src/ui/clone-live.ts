@@ -3,7 +3,7 @@
 // that computer's connection, plus the server's liveness fields when it sends them (working, waitingForAnswer, lastActivityAt: all optional, so an
 // older server just leaves them out). "thinking" without a server signal needs a message to the clone it has not answered yet.
 
-import { limitWords } from '../lib/jobs/clone-limit-words.ts'
+import { limitWords } from '../instances/view.ts'
 
 /** "5m ago", "2h 10m ago", "under a minute ago". */
 const seenWords = (ms: number): string => {

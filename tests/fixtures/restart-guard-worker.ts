@@ -4,7 +4,7 @@
 // when the process actually runs inside a tmux client, so this can't be
 // verified from the outer (non-tmux) test process itself.
 
-import { restartService } from '../../src/commands/restart.ts'
+import { restartService } from '../../src/session/restart.ts'
 import { makeLogger } from '../../src/lib/core/log.ts'
 import { makeTestCtx } from './test-ctx.ts'
 

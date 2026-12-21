@@ -7,10 +7,10 @@
 
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
-import { runsBetween } from '../../../src/lib/bot/cron.ts'
-import { tickStamp } from '../../../src/lib/bot/schedule-file.ts'
-import { writeChecks } from '../../../src/lib/bot/schedule-check.ts'
+import { escapeCwd } from '../../../src/lib/core/transcript.ts'
+import { triggerOf } from '../../../src/calendar/index.ts'
+import { tickStamp } from '../../../src/lib/core/dates.ts'
+import { writeChecks } from '../../../src/schedules/check.ts'
 import { hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const DAY = 86_400_000
@@ -18,7 +18,7 @@ const DAY = 86_400_000
 /** A daily cron `hoursAgo` hours before `now`, on the minute `minute`. */
 const daily = (now: number, hoursAgo: number, minute = 0) => `${minute} ${new Date(now - hoursAgo * 3600_000).getHours()} * * *`
 /** Its latest slot before `now`. */
-const lastSlot = (cron: string, now: number) => runsBetween(cron, new Date(now - DAY), new Date(now), 2000).at(-1)!.getTime()
+const lastSlot = (cron: string, now: number) => triggerOf({ cron }).between(new Date(now - DAY), new Date(now), 2000).at(-1)!.getTime()
 
 
 /** The prompt of helperbot's tidy-notes: made up, long enough to read as a real one. */

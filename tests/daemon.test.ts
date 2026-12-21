@@ -8,7 +8,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonServer } from '../src/commands/daemon.ts'
-import { daemonRunning } from '../src/commands/daemon-service.ts'
+import { daemonRunning } from '../src/service/daemon-service.ts'
 import { mkdtemp } from './tmp'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test, describe, afterEach, beforeEach } = needs('listen')

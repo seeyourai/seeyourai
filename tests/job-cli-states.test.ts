@@ -1,11 +1,13 @@
 // What `job status`, `job list` and a live `job run` say about a job's state: who can answer a blocked job, what a queued
 // one waits for, local time with a zone, no doubled or generic reasons, the commits line once. Invented names; the zone is
 // passed in and no test sleeps.
+import { aheadOf, blockedLines, questionLines, resultWithoutCommitsNote, statusLine } from '../src/workers/job-words.ts'
 import { describe, expect, test } from 'bun:test'
-import { aheadOf, blockedLines, questionLines, durationWords, localTime, resultWithoutCommitsNote, runJobCli, statusLine } from '../src/commands/job-cli.ts'
-import { jobHeader } from '../src/lib/jobs/agent-package.ts'
-import { newJob, type Job } from '../src/lib/jobs/job-store.ts'
-import { placedWords } from '../src/lib/jobs/run-record.ts'
+import { localTime, runJobCli } from '../src/workers/job-cli.ts'
+import { durationWords } from '../src/workers/job-words'
+import { jobHeader } from '../src/link/agent-package.ts'
+import { newJob, type Job } from '../src/workers/job-store.ts'
+import { placedWords } from '../src/workers/run-record.ts'
 
 const T0 = Date.UTC(2026, 11, 12, 19, 5, 0) // 14:05 in New York
 const TZ = 'America/New_York'
@@ -176,7 +178,7 @@ describe('questions when a job ends', () => {
 describe('a job that reported it could not finish', () => {
   const blockedJob = () => job({ status: 'done', outcome: 'blocked', result: 'Could not reach the repo.', endedAt: T0 })
   test('shows as blocked, and exits non-zero', async () => {
-    const { exitCodeFor } = await import('../src/lib/jobs/job-store.ts')
+    const { exitCodeFor } = await import('../src/workers/job-store.ts')
     expect(statusLine(blockedJob(), { tz: TZ })).toContain('j-abc123  blocked  on demo-linux')
     expect(exitCodeFor('done', 'blocked')).toBe(1)
     expect(exitCodeFor('done', 'done')).toBe(0)
@@ -186,7 +188,7 @@ describe('a job that reported it could not finish', () => {
     expect(statusLine(job({ status: 'done', result: 'I could not do it.' }), { tz: TZ })).toContain('j-abc123  done  on')
   })
   test('the card note says it ended blocked', async () => {
-    const { planCard } = await import('../src/lib/jobs/job-card.ts')
+    const { planCard } = await import('../src/workers/job-card.ts')
     const j = job({ status: 'done', outcome: 'blocked', result: 'Could not reach the repo.', card: { id: 'HELP-1', bot: 'helperbot' } } as Partial<Job>)
     const plan = planCard(j, [], T0)
     const text = plan?.actions.map(x => ('text' in x ? x.text : '')).join('\n') ?? ''
@@ -197,7 +199,7 @@ describe('a job that reported it could not finish', () => {
 
 describe('the final result is printed once', () => {
   test('events that only repeat the result are dropped', async () => {
-    const { withoutResultEcho } = await import('../src/commands/job-cli.ts')
+    const { withoutResultEcho } = await import('../src/workers/job-words.ts')
     const j = job({ status: 'done', result: 'All good.\n' })
     const ev = [{ type: 'text', text: 'working' }, { type: 'text', text: 'All good.' }, { type: 'tool', text: 'done: All good.' }, { type: 'error', text: 'All good.' }] as never[]
     expect(withoutResultEcho(ev, j).map(e => (e as { type: string }).type)).toEqual(['text', 'error'])

@@ -10,7 +10,7 @@ import { BotHelp } from './BotHelp.tsx'
 import { OLD_VERSION_TEXT, UpdateReadyTag } from './bot-badges.tsx'
 import { usePoll } from '../hooks.ts'
 import { usePeers } from '../useBotList.ts'
-import { oldVersionFor } from '../../lib/bot/started-from.ts'
+import { oldVersionFor } from '../../session/view.ts'
 import { shortenHomePath } from '../../lib/core/home-path.ts'
 import { Badge } from './ui/badge.tsx'
 import { Button } from '@/components/ui/button'
@@ -92,7 +92,7 @@ async function outcome(bot: string, what: string): Promise<{ did?: string[] }> {
 /** "Running" / "Stopped" / "Stuck", in a word. */
 export const stateWord = (state: string | undefined, disabled?: boolean): string => (!state ? 'Looking…' : disabled ? 'Disabled' : state === 'stopped' ? 'Stopped' : state === 'stuck' ? 'Stuck' : state === 'asleep' ? 'Sleeping' : 'Running')
 
-/** Lets a disabled agent start again (commands/bot-lifecycle.ts enableBot). It does not start it: Start does. */
+/** Lets a disabled agent start again (session/lifecycle.ts enableBot). It does not start it: Start does. */
 export function EnableButton({ bot, reload }: { bot: string; reload: () => unknown }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -109,7 +109,7 @@ export function EnableButton({ bot, reload }: { bot: string; reload: () => unkno
   )
 }
 
-/** Wake an agent that sleeps when idle (commands/idle-sleep.ts). Its page shows it waking, then ready. */
+/** Wake an agent that sleeps when idle (session/idle-sleep.ts). Its page shows it waking, then ready. */
 export function WakeButton({ bot, reload, size }: { bot: string; reload: () => unknown; size?: 'sm' }) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { showBlock, withBlock } from '../src/lib/bot/note-show.ts'
+import { showBlock, withBlock } from '../src/reminders/show.ts'
 import { startChannelServer, type ChannelServer } from './channel-server.ts'
 import { mkdtempSync } from './tmp'
 
@@ -36,7 +36,7 @@ beforeEach(() => {
   // The fake picker: waits for $HOME/go (or $HOME/stop, which ends it with no answer), then picks note 2.
   writeFileSync(join(bin, 'claude'), `#!/bin/sh
 cat > /dev/null
-while [ ! -e "$HOME/go" ]; do [ -e "$HOME/stop" ] && exit 1; sleep 0.02; done
+while [ ! -e "$HOME/go" ]; do [ -e "$HOME/stop" ] || [ ! -d "$HOME" ] && exit 1; sleep 0.02; done
 echo '{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":{"notes":[2]},"usage":{"input_tokens":12,"output_tokens":7},"total_cost_usd":0.0001}'
 `)
   chmodSync(join(bin, 'claude'), 0o755)

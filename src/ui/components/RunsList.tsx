@@ -1,4 +1,4 @@
-// Runs: what ran, where and what it cost, one row per job record (lib/jobs/job-store.ts), for an
+// Runs: what ran, where and what it cost, one row per job record (workers/job-store.ts), for an
 // agent, a card or a computer. Shows only what the record has: an unknown cost says so. The list
 // is the same everywhere; `hide` leaves out the one fact the page already names.
 
@@ -12,7 +12,7 @@ import { JobDetail } from './JobDetail.tsx'
 import { useState } from 'react'
 import { Link } from './bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
-import { placedWords } from '../../lib/jobs/run-record.ts'
+import { placedWords } from '../../workers/view.ts'
 
 const SHOWN = 20
 export type RunsFilter = { agent: string; card?: string } | { worker: string }

@@ -1,6 +1,6 @@
-// The read-only activity feed of a clone on a worker (src/lib/jobs/clone-feed.ts): pure, no clock, no files.
+// The read-only activity feed of a clone on a worker (src/instances/clone-feed.ts): pure, no clock, no files.
 import { describe, expect, test } from 'bun:test'
-import { appendFeed, feedState, feedText, feedView, remoteWakeWords, FEED_LINE_MAX, FEED_MAX_CHARS, FEED_MAX_LINES, FEED_WORKING_MS } from '../src/lib/jobs/clone-feed.ts'
+import { appendFeed, feedState, feedText, feedView, remoteWakeWords, FEED_LINE_MAX, FEED_MAX_CHARS, FEED_MAX_LINES, FEED_WORKING_MS } from '../src/instances/clone-feed.ts'
 
 describe('clone feed', () => {
   test('an entry is one plain line, cut', () => {

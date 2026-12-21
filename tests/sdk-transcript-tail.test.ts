@@ -1,7 +1,7 @@
 // the SDK transcript's last entries are read from the file's end, not the whole file.
 
 import { describe, expect, test } from 'bun:test'
-import { readTranscript, type TailFs, type TranscriptEntry } from '../src/lib/harness/sdk-transcript.ts'
+import { readTranscript, type TailFs, type TranscriptEntry } from '../src/harness/claude-sdk/transcript.ts'
 
 function countingFs(text: string) {
   const b = Buffer.from(text)

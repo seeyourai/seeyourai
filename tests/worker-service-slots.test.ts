@@ -1,14 +1,16 @@
 // A worker running several jobs: the stuck-loop watchdog must count every job, not just the last one.
 // Injected clock and hand-driven watchdog; no sleeps, no real primary.
+import type { RunDeps } from '../src/workers/worker-types.ts'
 import { afterAll, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
-import { newWorkerKeys, spkiPin } from '../src/lib/jobs/worker-trust.ts'
-import { primaryPath, type PrimaryFile, type RunDeps } from '../src/commands/worker-agent.ts'
-import { createWorkerService, WORKER_STALL_MS } from '../src/commands/worker-service.ts'
+import { generateSelfSignedCert } from '../src/lib/core/x509-self-signed.ts'
+import { newWorkerKeys, spkiPin } from '../src/workers/worker-trust.ts'
+import { createWorkerService, WORKER_STALL_MS } from '../src/workers/worker-service.ts'
+import { primaryPath } from '../src/workers/worker-primary.ts'
+import type { PrimaryFile } from '../src/workers/worker-types.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

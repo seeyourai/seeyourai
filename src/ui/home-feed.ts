@@ -1,12 +1,12 @@
 // Home's feed in words, with no React and no clock of its own: which rows a filter keeps, how they group by day, what a
 // row says and where it leads, a day's counts, its quiet agents and missed dreams, and the lines of "What we learned
 // today". components/HomeFeed.tsx draws it; the tests import this file directly. The rows come from
-// GET /api/brain-changes/feed (lib/jobs/home-feed.ts).
+// GET /api/brain-changes/feed (lib/bot/home-feed.ts).
 
-import type { DreamMiss, HomeFeedRow } from '../lib/jobs/home-feed-types.ts'
-import type { LearningDigest, ReviewRow } from '../lib/jobs/learning-review-types.ts'
+import type { DreamMiss, HomeFeedRow } from '../lib/bot/home-feed-types.ts'
+import type { LearningDigest, ReviewRow } from '../brain/learning-review-types.ts'
 import { fromLabel, learnedFrom, heldWho } from './learning-words.ts'
-import { botTabHref, taskHref } from './bot-tabs.ts'
+import { botTabHref, taskHref } from '../lib/core/bot-tabs.ts'
 
 export type FeedKindFilter = 'all' | 'learned' | 'tasks'
 export interface FeedFilter { agent: string | null; kind: FeedKindFilter }

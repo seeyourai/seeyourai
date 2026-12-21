@@ -3,8 +3,8 @@
 
 import { Card, CardContent } from '@/components/ui/card'
 import type { CardUsageGroup, CardUsageReport, JobUsageReport, JobUsageRow, JobUsageTotals, PlanMeterAccount } from '../api.ts'
-import { compact, money, unattributedSplit } from '../format.ts'
-import { taskHref } from '../bot-tabs.ts'
+import { compact, money, unattributedSplit } from '../../lib/core/usage-words.ts'
+import { taskHref } from '../../lib/core/bot-tabs.ts'
 import { Section } from './Section.tsx'
 import { Link } from './bot-parts.tsx'
 

@@ -3,8 +3,8 @@ import { mkdtempSync } from './tmp.ts'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cloneNoteWithFiles } from '../src/lib/jobs/clone-files.ts'
-import { instanceArgs, instanceHeader } from '../src/lib/jobs/instance.ts'
+import { cloneNoteWithFiles } from '../src/instances/clone-files.ts'
+import { instanceArgs, instanceHeader } from '../src/workers/instance.ts'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
 
@@ -45,6 +45,6 @@ describe('clone outbox', () => {
     expect(merged.permissions).toEqual({ deny: ['Bash'], additionalDirectories: ['/demo/shared', '/demo/i-aaaaaaaa.outbox'] })
     expect(merged.hooks.Stop).toHaveLength(1)
     expect(own.filter(x => x === '--settings')).toHaveLength(1)
-    expect(await Bun.file(join(import.meta.dir, '../src/commands/job-tools-server.ts')).text()).toContain('saved in your outbox folder')
+    expect(await Bun.file(join(import.meta.dir, '../src/workers/job-tools-server.ts')).text()).toContain('saved in your outbox folder')
   })
 })

@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { CREDIT_READING_MAX_AGE_MS } from '../src/lib/ai-setup/credit.ts'
-import type { AiSetup } from '../src/lib/ai-setup/types.ts'
-import type { ProviderLimitWindow } from '../src/lib/harness/provider-limit-window.ts'
+import { CREDIT_READING_MAX_AGE_MS } from '../src/ai-setup/credit.ts'
+import type { AiSetup } from '../src/ai-setup/types.ts'
+import type { ProviderLimitWindow } from '../src/plan/provider-limit-window.ts'
 import {
   parseApiKeyBudget, parsePlanCaps, parsePlanHardWork, parsePlanNames, parsePlanOrder,
   plansFromAiSetup, planSize, planStanding, type Plan,
-} from '../src/lib/jobs/plan-capacity.ts'
+} from '../src/workers/plan-capacity.ts'
 
 const NOW = Date.parse('2026-12-11T12:00:00Z')
 const HOUR = 3_600_000

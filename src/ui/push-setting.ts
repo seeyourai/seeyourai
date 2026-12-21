@@ -1,4 +1,4 @@
-// "Notify me when a bot replies": Web Push from this browser (the daemon's side is commands/push.ts, the
+// "Notify me when a bot replies": Web Push from this browser (the daemon's side is notifications/push.ts, the
 // worker's is sw.js, the switch is components/PushRow.tsx). Pure and DOM-free, so the tests compile it.
 //
 // What the switch can do on this device, from what the browser offers:
@@ -18,7 +18,7 @@
 //     own (notify-row.ts).
 //   - Once the browser allows notifications for this site, this device is subscribed by itself, with
 //     no prompt (autoSubscribeDue): every bot, every message addressed to the person (the daemon's
-//     feed and the per-bot settings decide which, commands/chat-feed.ts).
+//     feed and the per-bot settings decide which, chat/feed.ts).
 //   - Turning it off on Notifications is remembered on this device (PUSH_OFF_KEY), so it stays off until it
 //     is turned on again there or from the offer.
 

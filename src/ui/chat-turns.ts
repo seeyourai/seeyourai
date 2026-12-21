@@ -19,7 +19,7 @@
 //   working  the chat's one live word: the bot list's `working` (useBotWorking), or a clone's own
 //            liveness, plus the grace after a send (chat-status.ts showsWorking). No second detector.
 //   stopped  the computer noted it stopped (a person pressed Stop or Esc), failed or lost its session;
-//            or a harness line in the thread that the turn failed (commands/reply-fallback.ts); or a
+//            or a harness line in the thread that the turn failed (chat/reply-fallback.ts); or a
 //            Stop pressed on this device, for the few seconds before the computer notes it (or for
 //            good, on a computer that notes nothing). A Stop the computer does not see stop the turn
 //            is dropped once those seconds are over.
@@ -30,8 +30,8 @@
 //
 // Pure (no DOM, no clock of its own: the time is passed in), so the tests compile it.
 
-import { splitMarkers } from '../lib/channels/chat-markers.ts'
-import type { TurnEnd } from '../lib/channels/chat-receipts.ts'
+import { splitMarkers, type TurnEnd } from '../chat/view.ts'
+import { HARNESS_PREFIX } from '../lib/core/harness-line.ts'
 
 /** The least of a line this module reads. */
 export interface TurnLine {
@@ -109,12 +109,12 @@ const ms = (iso: string | undefined): number | null => {
   return Number.isFinite(t) ? t : null
 }
 
-// What commands/reply-fallback.ts writes in a thread when a turn ended without an answer (a test keeps them the same).
-const HARNESS = '[See Your AI] '
+// What chat/reply-fallback.ts writes in a thread when a turn ended without an answer (a test keeps them the same).
+const HARNESS = HARNESS_PREFIX
 const FAILURES: readonly { text: string; reason: string }[] = [
-  { text: '[See Your AI] The model failed on this. Please send it again.', reason: 'The model failed on this message. Please send it again.' },
-  { text: '[See Your AI] No answer came back for this. Please send it again.', reason: 'No answer came back for this message. Please send it again.' },
-  { text: "[See Your AI] I couldn't match an answer to this. Please send it again.", reason: 'Its answer could not be matched to this message. Please send it again.' },
+  { text: HARNESS + 'The model failed on this. Please send it again.', reason: 'The model failed on this message. Please send it again.' },
+  { text: HARNESS + 'No answer came back for this. Please send it again.', reason: 'No answer came back for this message. Please send it again.' },
+  { text: HARNESS + "I couldn't match an answer to this. Please send it again.", reason: 'Its answer could not be matched to this message. Please send it again.' },
 ]
 
 /** Why a harness line says a turn ended without an answer, or null for any other line. */

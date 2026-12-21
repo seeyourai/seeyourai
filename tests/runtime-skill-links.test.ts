@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { provisionSkills } from '../src/commands/bot-folder.ts'
 import { markCurrent } from '../src/lib/core/runtime-current.ts'
-import { formatStaleLinks, staleRuntimeLinks } from '../src/lib/bot/skill-links-check.ts'
+import { formatStaleLinks, staleRuntimeLinks } from '../src/brain-care/skill-links.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtemp } from './tmp'
 

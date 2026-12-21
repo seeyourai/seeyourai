@@ -4,7 +4,7 @@
 
 import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { markerLine } from '../../../src/lib/channels/chat-markers.ts'
+import { markerLine } from '../../../src/chat/markers.ts'
 import { colourVideo, examplePdf, gradientPng, type Rgb } from '../lib/placeholder-media.ts'
 import { MIN, hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 

@@ -10,7 +10,7 @@ import type { ChannelItem } from '../src/lib/claude/channel-activity.ts'
 import {
   createLastActivityCache, fromChannelItem, LAST_ACTIVITY_CHARS, newestActivity, parseLastActivity, readNewestChannelItem,
 } from '../src/lib/claude/last-activity.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
 import { mkdtempSync } from './tmp'
 
 const T0 = Date.parse('2026-12-04T15:00:00Z')

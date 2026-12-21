@@ -1,5 +1,6 @@
 // What a CLI command is: the words that run it, its lines in the help, and what it does.
-// Each group file in src/cli exports a list of these; src/cli.ts routes to them.
+// Each table in src/cli/table (and a module's commands.ts) exports a list of these; src/cli.ts routes to them. A table
+// stays light: its `run` loads the group's code with a literal import() (tests/cli-load.test.ts).
 
 import type { DaemonStart } from './context.ts'
 

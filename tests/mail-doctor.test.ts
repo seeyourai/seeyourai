@@ -8,7 +8,7 @@
 //   2. Only assert "swallowed" from CONFIG (no channel flag ⇒ physically can't
 //      inject). Transcript/pane silence must never cry wolf on a healthy bot.
 import { test, expect, describe } from 'bun:test'
-import { classifyProbe, cmdLoadsMailChannel, paneHasPendingInput, formatDoctor, type DoctorResult } from '../src/commands/mail-doctor.ts'
+import { classifyProbe, cmdLoadsMailChannel, paneHasPendingInput, formatDoctor, type DoctorResult } from '../src/mail/doctor.ts'
 
 const base = { running: true, channel: true, presenceFresh: true, drained: true, injected: false, busy: false }
 

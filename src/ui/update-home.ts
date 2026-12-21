@@ -1,6 +1,6 @@
 // Home's update line: what to say, and which button, about this computer's seeyourai and the
 // other computers'. Pure, so the tests compile it. The facts come from GET /api/harness/update
-// (commands/update-routes.ts: it asks for the latest release at most every 10 minutes; a lookup
+// (update/routes.ts: it asks for the latest release at most every 10 minutes; a lookup
 // that fails is "no news", never an error here) and from the computers' versions (GET /api/peers).
 // One computer never orders another to update: another's line links to ITS dashboard.
 

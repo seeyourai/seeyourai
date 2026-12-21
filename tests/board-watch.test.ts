@@ -1,4 +1,4 @@
-// The daemon's board watcher (commands/board-watch.ts): which folders it watches, that a burst of
+// The daemon's board watcher (board/watch.ts): which folders it watches, that a burst of
 // events is one compare, that two compares of a bot never overlap, and that it lets go when told.
 // The watch function, the timers and the compare are fakes the test drives: nothing sleeps.
 // The last test uses the real fs.watch on a temp folder, with a timer that runs at once.
@@ -7,9 +7,9 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { realWatch, startBoardWatch, type BoardWatchDeps } from '../src/commands/board-watch.ts'
-import { loadFeed, reconcileBoard } from '../src/lib/bot/board.ts'
-import { readFeed } from '../src/lib/bot/board-feed.ts'
+import { realWatch, startBoardWatch, type BoardWatchDeps } from '../src/board/watch.ts'
+import { loadFeed, reconcileBoard } from '../src/board/store.ts'
+import { readFeed } from '../src/board/feed.ts'
 import { mkdtemp } from './tmp'
 
 interface Fake {

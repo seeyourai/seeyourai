@@ -1,14 +1,14 @@
-// An agent's own turns split among the cards In Progress (lib/bot/board-usage-turns.ts). Invented data only.
+// An agent's own turns split among the cards In Progress (board/usage-turns.ts). Invented data only.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BUCKET_MS, createScanCache } from '../src/lib/claude/agent-scan.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
-import type { FeedEvent } from '../src/lib/bot/board-feed-event.ts'
-import { appendUsageBatch, placesOf, readUsageLines } from '../src/lib/bot/board-usage.ts'
-import { boardView, openCards, rebuildTurnUsage, recordTurnUsage, turnSlices, workIntervals } from '../src/lib/bot/board-usage-turns.ts'
+import { BUCKET_MS, createScanCache } from '../src/plan/agent-scan.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
+import type { FeedEvent } from '../src/board/feed-event.ts'
+import { appendUsageBatch, placesOf, readUsageLines } from '../src/board/usage.ts'
+import { boardView, openCards, rebuildTurnUsage, recordTurnUsage, turnSlices, workIntervals } from '../src/board/usage-turns.ts'
 import { mkdtemp } from './tmp'
 
 const T0 = Date.UTC(2026, 11, 5, 10, 0)

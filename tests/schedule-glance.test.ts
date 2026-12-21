@@ -5,10 +5,10 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { formatGlance, glanceText, MAX_GLANCE_LINES, recordFired, scheduleGlance } from '../src/lib/bot/schedule-glance.ts'
-import { upsertCheck } from '../src/lib/bot/schedule-check.ts'
-import { schedulerDir, writeStore, type RunState } from '../src/lib/bot/schedule-runs.ts'
-import { missedScheduleChecks } from '../src/lib/bot/skill-checks.ts'
+import { formatGlance, glanceText, MAX_GLANCE_LINES, recordFired, scheduleGlance } from '../src/schedules/glance.ts'
+import { upsertCheck } from '../src/schedules/check.ts'
+import { schedulerDir, writeStore, type RunState } from '../src/schedules/runs.ts'
+import { missedScheduleChecks } from '../src/brain-care/checks.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

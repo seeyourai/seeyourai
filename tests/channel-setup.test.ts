@@ -3,16 +3,16 @@
 // servers or launch flags. That safety is what lets the always-on rollout run it
 // freely (and, later, at launch) without fear.
 import { test, expect, describe } from 'bun:test'
-import { mailServerSpec, mergeMcpServer, ensureChannelFlag } from '../src/lib/channels/channel-setup.ts'
+import { channelServerSpec, mergeMcpServer, ensureChannelFlag } from '../src/channels/setup.ts'
 
-describe('mailServerSpec', () => {
+describe('channelServerSpec', () => {
   test('points bun at THIS harness mail server', () => {
-    expect(mailServerSpec('/opt/harness')).toEqual({ command: 'bun', args: ['--no-env-file', '--config=/dev/null', '/opt/harness/channels/mail/server.ts'] })
+    expect(channelServerSpec('mail', '/opt/harness')).toEqual({ command: 'bun', args: ['--no-env-file', '--config=/dev/null', '/opt/harness/channels/mail/server.ts'] })
   })
 })
 
 describe('mergeMcpServer', () => {
-  const spec = mailServerSpec('/opt/harness')
+  const spec = channelServerSpec('mail', '/opt/harness')
 
   test('adds mail to an empty/absent config', () => {
     const { json, changed } = mergeMcpServer(null, 'mail', spec)

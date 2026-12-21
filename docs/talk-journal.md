@@ -146,7 +146,7 @@ The journal holds the newest 8 conversations in full, up to 45 older ones as one
 
 The log has one file per local month of the conversation, oldest entry first, with every note, fact (and the one it replaced), and everything opened, settled or said. It rolls to `YYYY-MM-2.md` before a file gets too big. **The log grows without limit**: the harness never removes anything from it.
 
-Reads and writes go through `MemoryStore` (`src/lib/bot/memory-store.ts`), which refuses a file too big to read whole instead of returning part of it. `BOT_DIR` does not have to be a git repository.
+Reads and writes go through `MemoryStore` (`src/brain/memory-store.ts`), which refuses a file too big to read whole instead of returning part of it. `BOT_DIR` does not have to be a git repository.
 
 ## What is known, and what is open
 

@@ -4,9 +4,9 @@
 
 import { describe, expect, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
-import { requireOwner, requireOwnerSession } from '../src/commands/route-kit.ts'
-import { ownerAsk } from '../src/commands/auth.ts'
-import { signInHave } from '../src/lib/access/sign-in-have.ts'
+import { requireOwner, requireOwnerSession } from '../src/access/require.ts'
+import { ownerAsk } from '../src/access/auth-cli.ts'
+import { signInHave } from '../src/access/sign-in-have.ts'
 import { actionFor, askOwnerSignIn, finishOwnerSignIn, offeredMethods, ownerRefusalOf, pageIsLocal, pinOnlyAtComputer, refusalFromAccess, sheetNote, signInWith } from '../src/ui/owner-signin.ts'
 import { get, post, signIn, withDaemon, PIN } from './fixtures/live-daemon.ts'
 

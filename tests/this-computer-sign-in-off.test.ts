@@ -1,5 +1,5 @@
 // THE AGENT AT THIS COMPUTER, WITH SIGN-IN OFF (a fresh install, no PIN yet). The gate admits everyone the network
-// lets in as `perimeter` then, and marks only a direct loopback call `atComputer` (lib/access/gate). The routes that
+// lets in as `perimeter` then, and marks only a direct loopback call `atComputer` (access/gate). The routes that
 // are "the agent on this computer or the owner" (brain changes accept/decline, mail to an instance) must read that the
 // same way they read `loopback` with sign-in on, and nothing more: a LAN or tailnet caller, or a proxy's caller here,
 // is still refused, and an instance is refused at accept/decline whichever way sign-in is set.
@@ -10,18 +10,18 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir, createSession, loadAuth, saveAuth, type AuthState } from '../src/lib/access/auth-store.ts'
-import { createGate, type Admitted } from '../src/lib/access/gate.ts'
-import { realGit } from '../src/lib/jobs/brain-changes.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { callerIsInstance, callerKind, notePeerPort, pidFromLsof, runningInstanceRoots } from '../src/lib/jobs/job-caller.ts'
-import { LOCAL_WORKER } from '../src/lib/jobs/local-jobs.ts'
-import { createJobMail } from '../src/commands/job-mail.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { mailRoutes } from '../src/commands/mail-routes.ts'
-import { createRemoteServices } from '../src/commands/remote-services.ts'
-import { registerMailbox } from '../src/commands/mail.ts'
-import { fromThisComputer } from '../src/commands/route-kit.ts'
+import { authDir, createSession, loadAuth, saveAuth, type AuthState } from '../src/access/auth-store.ts'
+import { createGate, type Admitted } from '../src/access/gate.ts'
+import { realGit } from '../src/brain/brain-changes.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { callerIsInstance, callerKind, notePeerPort, pidFromLsof, runningInstanceRoots } from '../src/workers/job-caller.ts'
+import { LOCAL_WORKER } from '../src/workers/local-jobs.ts'
+import { createJobMail } from '../src/workers/job-mail.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { mailRoutes } from '../src/mail/routes.ts'
+import { createRemoteServices } from '../src/computers/services.ts'
+import { registerMailbox } from '../src/mail/store.ts'
+import { fromThisComputer } from '../src/access/require.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

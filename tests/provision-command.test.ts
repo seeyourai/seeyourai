@@ -1,4 +1,4 @@
-// `seeyourai provision add|list|update|remove` (commands/provision) against a
+// `seeyourai provision add|list|update|remove` (new-agent/provision) against a
 // temp HOME. Never touches the real ~/.seeyourai, launchd or tmux: exec/tmux
 // are injected fakes.
 
@@ -8,26 +8,21 @@ import { realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  formatProvisionPlan,
-  formatProvisionList,
-  formatProvisionUpdate,
-  provisionAdd,
-  provisionList,
-  provisionRemove,
-  provisionUpdate,
-  type ProvisionAddOpts,
+  formatProvisionPlan, formatProvisionList, formatProvisionUpdate, provisionAdd, provisionList, provisionRemove, provisionUpdate, type ProvisionAddOpts,
   type ProvisionDeps,
-} from '../src/commands/provision.ts'
-import { ABOUT_END, ABOUT_FRAME, ABOUT_START, TEMPLATE_MAX_BYTES } from '../src/lib/bot/provision.ts'
-import { withBotLock } from '../src/lib/bot/bot-lock.ts'
-import { createAppToken, loadAppTokens } from '../src/lib/access/app-tokens.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import { GUIDANCE_MAX_BYTES, parseJournalFlag } from '../src/lib/talk/journal-provision.ts'
-import { guidancePath, journalStatePath } from '../src/commands/talk-journal.ts'
-import { JOURNAL_IMPORT, MAX_GUIDANCE_CHARS } from '../src/lib/talk/talk-journal.ts'
-import { TOLD_IMPORT } from '../src/lib/talk/talk-told.ts'
-import { TOPICS_IMPORT } from '../src/lib/talk/talk-topics.ts'
-import { botIsGit, resolveBotContext } from '../src/lib/bot/config.ts'
+} from '../src/new-agent/provision.ts'
+import { ABOUT_END, ABOUT_FRAME, ABOUT_START, TEMPLATE_MAX_BYTES } from '../src/new-agent/provisioned-files.ts'
+import { withBotLock } from '../src/agents/lock.ts'
+import { createAppToken, loadAppTokens } from '../src/access/app-tokens.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import { GUIDANCE_MAX_BYTES, parseJournalFlag } from '../src/journal/setting.ts'
+import { guidancePath, journalStatePath } from '../src/journal/worker.ts'
+import { JOURNAL_IMPORT } from '../src/journal/notes.ts'
+import { MAX_GUIDANCE_CHARS } from '../src/brain/talk-notes.ts'
+import { TOLD_IMPORT } from '../src/journal/told.ts'
+import { TOPICS_IMPORT } from '../src/journal/topics.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { botIsGit } from '../src/brain/sync.ts'
 import { mkdtemp } from './tmp'
 
 const ID = 'a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d'

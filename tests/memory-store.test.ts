@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { link, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { FsMemoryStore, MemoryPathError, MAX_MEMORY_READ_BYTES, memorySegments, MemoryTooLargeError } from '../src/lib/bot/memory-store.ts'
-import { machineLockFree, tryMachineLock } from '../src/lib/system/machine-lock.ts'
+import { FsMemoryStore, MemoryPathError, MAX_MEMORY_READ_BYTES, memorySegments, MemoryTooLargeError } from '../src/brain/memory-store.ts'
+import { machineLockFree, tryMachineLock } from '../src/lib/core/machine-lock.ts'
 import { parseMeminfo, parseMemoryPressure } from '../src/lib/system/free-memory.ts'
 import { mkdtemp } from './tmp'
 
@@ -123,7 +123,7 @@ describe('machine lock', () => {
 
   test('another process holding it blocks us, and SIGKILL frees it (no stale lock)', async () => {
     const p = join(tmp, 'x.lock')
-    const mod = join(import.meta.dir, '..', 'src', 'lib', 'system', 'machine-lock.ts')
+    const mod = join(import.meta.dir, '..', 'src', 'lib', 'core', 'machine-lock.ts')
     const child = Bun.spawn(
       [process.execPath, '-e', `import { tryMachineLock } from ${JSON.stringify(mod)}; console.log(tryMachineLock(${JSON.stringify(p)}) ? 'held' : 'no'); setInterval(() => {}, 1000)`],
       { stdout: 'pipe', stderr: 'ignore' },

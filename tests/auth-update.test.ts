@@ -1,14 +1,14 @@
-// auth.json has many writers in more than one process (lib/access/auth-store updateAuth):
+// auth.json has many writers in more than one process (access/auth-store updateAuth):
 // nothing one of them wrote may be undone by another.
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { readdir, readFile, rm, stat, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authRoutes } from '../src/commands/auth-routes.ts'
-import { authLogoutAll, authSetPassword } from '../src/commands/auth.ts'
-import { authDir, consumeEnrollment, createEnrollment, createSession, loadAuth, updateAuth, verifyPassword } from '../src/lib/access/auth-store.ts'
-import { createThrottle } from '../src/lib/access/throttle.ts'
+import { authRoutes } from '../src/access/auth-routes.ts'
+import { authLogoutAll, authSetPassword } from '../src/access/auth-cli.ts'
+import { authDir, consumeEnrollment, createEnrollment, createSession, loadAuth, updateAuth, verifyPassword } from '../src/access/auth-store.ts'
+import { createThrottle } from '../src/access/throttle.ts'
 import { mkdtemp } from './tmp'
 
 const SRC = join(import.meta.dir, '..', 'src')
@@ -23,7 +23,7 @@ async function rig() {
   return { home, dir: authDir(home), logout }
 }
 /** The CLI's own function, in a process of its own. */
-const other = (code: string) => Bun.spawn([process.execPath, '-e', `import * as cli from ${JSON.stringify(join(SRC, 'commands/auth.ts'))}; import * as store from ${JSON.stringify(join(SRC, 'lib/access/auth-store.ts'))}; ${code}`], { stdout: 'pipe', stderr: 'inherit' })
+const other = (code: string) => Bun.spawn([process.execPath, '-e', `import * as cli from ${JSON.stringify(join(SRC, 'access/auth-cli.ts'))}; import * as store from ${JSON.stringify(join(SRC, 'access/auth-store.ts'))}; ${code}`], { stdout: 'pipe', stderr: 'inherit' })
 
 describe('two processes', () => {
   test('a storm of sign-outs does not undo logout-all or a new password', async () => {
@@ -102,7 +102,7 @@ describe('one process', () => {
 
 test('nothing else in src/ writes auth.json', async () => {
   for (const f of await readdir(SRC, { recursive: true })) {
-    if (!/\.tsx?$/.test(f) || f === join('lib', 'access', 'auth-store.ts')) continue
+    if (!/\.tsx?$/.test(f) || f === join('access', 'auth-store.ts')) continue
     expect([f, (await readFile(join(SRC, f), 'utf8')).includes('saveAuth')]).toEqual([f, false])
   }
 })

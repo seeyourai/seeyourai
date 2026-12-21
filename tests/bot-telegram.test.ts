@@ -1,13 +1,13 @@
-// The Telegram section's rules (commands/bot-telegram.ts) and its one call to Telegram
-// (lib/channels/telegram-bot-api.ts). Telegram is never reached: every fetch is the test's.
+// The Telegram section's rules (telegram/settings.ts) and its one call to Telegram
+// (telegram/bot-api.ts). Telegram is never reached: every fetch is the test's.
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { botsSharingToken, readTelegramState, runsLocalModel, setTelegramEnabled } from '../src/commands/bot-telegram.ts'
-import { botEnvPath } from '../src/lib/bot/bot-roster.ts'
-import { telegramGetMe, type FetchLike } from '../src/lib/channels/telegram-bot-api.ts'
+import { botsSharingToken, readTelegramState, runsLocalModel, setTelegramEnabled } from '../src/telegram/settings.ts'
+import { botEnvPath } from '../src/lib/core/declared.ts'
+import { telegramGetMe, type FetchLike } from '../src/telegram/bot-api.ts'
 import { mkdtempSync } from './tmp'
 
 const TOKEN = '123456789:AAHsecretSECRETsecret_-x'

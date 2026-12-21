@@ -3,46 +3,23 @@
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from '../lib/core/args.ts'
 import { makeLogger } from '../lib/core/log.ts'
-import { resolveBotContext } from '../lib/bot/config.ts'
-import { cmdInject } from '../commands/inject.ts'
-import { cmdReplyFallback } from '../commands/reply-fallback.ts'
-import { cmdAgyHook } from '../commands/agy-hook.ts'
-import { cmdCodexHook, cmdCodexNotify } from '../commands/codex-hook.ts'
-import { cmdGrokHook } from '../commands/grok-hook.ts'
-import { runWatchdogLoop } from '../commands/watchdog.ts'
-import { switchDefaultBypassAt } from '../commands/bot-permissions.ts'
-import { migrateHostInstructions, repairMaintainerLaunchFile } from '../commands/maintainer.ts'
-import { notifyRestart } from '../commands/notify.ts'
-import { cmdNotePicks } from '../commands/note-picks.ts'
-import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
+import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN, type DaemonStart } from './home.ts'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import type { Command } from './command.ts'
-import type { DaemonStart } from './context.ts'
-import { hostStartsDaemon, runHost } from './maintainer-cli.ts'
-import { runLimitsContext } from './plan.ts'
-import { runJournalWorker } from './schedules.ts'
-import { runWhenWorker } from '../commands/schedule-check.ts'
-import { runDaemon } from './dashboard.ts'
+import { asksHelp } from './table/internal.ts'
 import { assets, compiledBinary } from '../lib/core/assets.ts'
-import { CHANNEL_SERVERS } from '../lib/channels/channel-setup.ts'
-import { daemonUnit } from '../lib/system/daemon-unit.ts'
-import { isAgentSession } from '../lib/bot/agent-session.ts'
+import { daemonUnit } from '../service/index.ts'
+import { isAgentSession } from '../lib/core/agent-session.ts'
 
-/** `internal <command> --help`: asked about, so nothing runs. `internal host` has its own help. */
-const asksHelp = (args: readonly string[]): boolean => args[0] !== 'host' && (args[1] === '--help' || args[1] === '-h')
-
-const internal: Command = {
-  name: 'internal',
-  startsDaemon: args => asksHelp(args) ? false : args[0] === 'host' ? hostStartsDaemon(args.slice(1)) : !['app-guard', 'daemon', 'journal', 'note-picks', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure'].includes(args[0] ?? ''),
-  unattended: true,
-  run: (args, daemon) => cmdInternal(args, daemon),
-}
+/** What `internal` does (its words and help: ./table/internal.ts). */
+export const internal: Command['run'] = (args, daemon) => cmdInternal(args, daemon)
 
 // What the harness runs itself: the dashboard service (daemon), the plan hook (limits-context),
 // a channel's inject, a provider bot's Stop hook (reply-fallback), an Antigravity bot's hooks
 // (agy-hook), the talk-journal worker (journal), a bot's watchdog loop (watchdog) and its
 // restart message (notify-restart). A bot's channel servers (channel), and for install.sh a
 // file of the harness's (asset) and whose the dashboard service is (daemon-unit).
+// Agents run several of these on every message: each loads only its own code.
 async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   const sub = args[0]
   // Before anything else: several of these act at once (a restart, a message to the owner), whatever flag comes after them.
@@ -51,50 +28,50 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     return
   }
   // The Host's own tools (not in the help): `internal host <verb>`.
-  if (sub === 'host') return runHost(args.slice(1), daemon)
+  if (sub === 'host') return (await import('./maintainer-cli.ts')).runHost(args.slice(1), daemon)
   if (sub === 'job-browser-probe') {
     const [, executable, tmpDir, marker, bind] = args
     if (!executable || !tmpDir || !marker) die('job browser probe: missing executable, temp folder or marker')
-    const { probeJobBrowser } = await import('../lib/jobs/browser-preflight.ts')
+    const { probeJobBrowser } = await import('../workers/app.ts')
     await probeJobBrowser(executable, tmpDir, marker, bind ?? '1')
     return
   }
-  // What the bundled Buzz plugin starts: text between Buzz and the agents (commands/buzz-bridge.ts).
+  // What the bundled Buzz plugin starts: text between Buzz and the agents (buzz/bridge.ts).
   // The exposure report, for the Host and other agents to read (not in the help): `internal exposure [--agent NAME] [--json] [--verbose]`.
   if (sub === 'exposure') {
-    const { collectExposure, exposureText } = await import('../lib/system/exposure.ts')
+    const { collectExposure, exposureText } = await import('../exposure/index.ts')
     const { values, bools } = parseArgs(args.slice(1), { valueFlags: ['agent'], boolFlags: ['json', 'verbose'] })
     const report = await collectExposure({ home: SEEYOURAI_HOME, agent: values.agent, names: !!bools.verbose })
     process.stdout.write((bools.json ? JSON.stringify(report, null, 2) : exposureText(report)) + '\n')
     return
   }
   if (sub === 'buzz-bridge') {
-    const { cmdBuzzBridge } = await import('../commands/buzz-bridge.ts')
+    const { cmdBuzzBridge } = await import('../buzz/app.ts')
     await cmdBuzzBridge(args.slice(1), SEEYOURAI_HOME)
     return
   }
   if (sub === 'worker-maintenance') {
-    const { parseMaintenance, runWorkerMaintenance } = await import('../commands/worker-maintenance.ts')
+    const { parseMaintenance, runWorkerMaintenance } = await import('../workers/app.ts')
     const task = parseMaintenance(args[1])
     if (!task) die('worker maintenance: missing command delivery')
     await runWorkerMaintenance({ home: SEEYOURAI_HOME, task, runner: SELF_RUN, harnessDir: SELF_HARNESS, binary: !!compiledBinary(), port: DAEMON_PORT })
     return
   }
 
-  // A job's tool server, on stdio, as the job's Claude Code starts it (lib/jobs/job-command.ts).
+  // A job's tool server, on stdio, as the job's Claude Code starts it (workers/job-command.ts).
   if (sub === 'job-tools') {
     const dir = args[1] === '--dir' ? args[2] : undefined
     if (!dir) die('usage: seeyourai internal job-tools --dir <folder>')
-    const { runJobTools } = await import('../commands/job-tools-server.ts')
+    const { runJobTools } = await import('../workers/app.ts')
     await runJobTools(dir)
     return
   }
 
-  // A local clone's Stop hook: the text of the turn that ended goes to its chat thread (lib/jobs/clone-reply.ts). Never fails the turn.
+  // A local clone's Stop hook: the text of the turn that ended goes to its chat thread (workers/clone-reply.ts). Never fails the turn.
   if (sub === 'clone-reply') {
     const dir = args[1] === '--dir' ? args[2] : undefined
     if (!dir) return
-    const { runCloneReply } = await import('../commands/job-tools-server.ts')
+    const { runCloneReply } = await import('../workers/app.ts')
     await runCloneReply(dir, await new Response(Bun.stdin.stream()).text())
     return
   }
@@ -103,16 +80,16 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   if (sub === 'job-call') {
     const dir = args[1] === '--dir' ? args[2] : undefined
     if (!dir) die('usage: seeyourai internal job-call --dir <folder>  (the call as JSON on standard input)')
-    const { runJobCall } = await import('../commands/job-tools-server.ts')
+    const { runJobCall } = await import('../workers/app.ts')
     const r = await runJobCall(dir, await new Response(Bun.stdin.stream()).text())
     process.stdout.write(`${r.out}\n`)
     if (r.code) process.exitCode = r.code
     return
   }
 
-  // One job on the Claude Agent SDK, as the worker starts it (commands/job-sdk-run.ts): the prompt on stdin, stream-json lines out.
+  // One job on the Claude Agent SDK, as the worker starts it (workers/job-sdk-run.ts): the prompt on stdin, stream-json lines out.
   if (sub === 'job-sdk') {
-    const { runJobSdk } = await import('../commands/job-sdk-run.ts')
+    const { runJobSdk } = await import('../workers/app.ts')
     const code = await runJobSdk(args.slice(1), {
       stdin: () => new Response(Bun.stdin.stream()).text(),
       write: l => { process.stdout.write(`${l}\n`) },
@@ -134,7 +111,7 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     else if (name === 'telegram') await import('../../channels/telegram/server.ts')
     else if (name === 'probe') await import('../../channels/probe/server.ts')
     else if (name === 'buzz') await import('../../channels/buzz/server.ts')
-    else die(`usage: seeyourai internal channel ${CHANNEL_SERVERS.join('|')}`)
+    else die(`usage: seeyourai internal channel ${(await import('../channels/index.ts')).CHANNEL_SERVERS.join('|')}`)
     return
   }
 
@@ -163,12 +140,14 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   // Machine-level, not bot-scoped: handled before resolving a bot. The launchd/systemd unit runs this.
   if (sub === 'daemon') {
     const { values, bools } = parseArgs(args.slice(1), { valueFlags: ['port', 'bots-dir'], boolFlags: ['background'] })
+    const { runDaemon } = await import('./dashboard.ts')
     await runDaemon(values.port ? Number(values.port) : DAEMON_PORT, values['bots-dir'], { background: bools.background })
     return
   }
 
   // Machine-level (reports the operator's plan): answers before a bot context, so it works with BOT_ENV unset.
   if (sub === 'limits-context') {
+    const { runLimitsContext } = await import('../plan/app.ts')
     await runLimitsContext(args.slice(1))
     return
   }
@@ -176,8 +155,8 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   // A SessionStart hook: the agent's own schedules, and any that missed a run. Silent on any failure.
   if (sub === 'schedules-context') {
     const flag = (n: string) => { const i = args.indexOf(n); return i >= 0 ? (args[i + 1] ?? '') : '' }
-    const { glanceText } = await import('../lib/bot/schedule-glance.ts')
-    const text = glanceText({ home: flag('--home'), agent: flag('--bot'), botDir: flag('--dir') })
+    const { schedulesOf } = await import('../schedules/index.ts')
+    const text = schedulesOf({ home: flag('--home'), agent: flag('--bot'), dir: flag('--dir') }).glanceText()
     if (text) process.stdout.write(text + '\n')
     return
   }
@@ -186,6 +165,7 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   // It answers within a few seconds whatever the disk does; a lookup left stuck is dropped by process.exit.
   if (sub === 'app-guard') {
     const { runAppGuard } = await import('../lib/bot/app-guard.ts')
+    const { resolveBotContext } = await import('../agents/index.ts')
     const i = args.indexOf('--log')
     const logFile = i >= 0 ? args[i + 1] : undefined
     const bi = args.indexOf('--bot')
@@ -194,15 +174,14 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     // Tell the agent (once per day) what happened; the owner too only when GUARD_OWNER_NOTICES is on. Any failure here must never change the answer.
     const notice = async (send: (name: string, n: typeof import('../lib/bot/app-guard-notice.ts'), d: import('../lib/bot/app-guard-notice.ts').GuardNoticeDeps) => Promise<boolean>, subject: string) => {
       const n = await import('../lib/bot/app-guard-notice.ts')
-      const { notify } = await import('../commands/notify.ts')
-      const { messageBot, registerMailbox } = await import('../commands/mail.ts')
-      const { botsDirOf } = await import('../lib/bot/bot-roster.ts')
+      const { ownerOf } = await import('../owner/index.ts')
+      const { mailAt } = await import('../mail/index.ts')
       const nctx = await resolveBotContext({ selfHarnessDir: SELF_HARNESS, botEnvPath: process.env.BOT_ENV, botDirArg: process.env.BOT_ENV ? undefined : process.cwd(), botNameOverride: bot || process.env.BOT_NAME })
       const name = bot || nctx.botName
       await send(name, n, {
         stateDir: nctx.stateDir, now: Date.now,
-        sendAgent: async m => { await registerMailbox(nctx.seeyouraiHome, 'seeyourai'); await messageBot(nctx.seeyouraiHome, botsDirOf(nctx.seeyouraiHome), name, m, { from: 'seeyourai', subject }); return true },
-        sendOwner: m => notify(nctx, m),
+        sendAgent: async m => { await mailAt(nctx.seeyouraiHome).tellAgent(name, m, { from: 'seeyourai', subject, answers: true }); return true },
+        sendOwner: m => ownerOf(nctx).tell(m),
         ownerNotices: n.guardOwnerNoticesOn(nctx.raw),
       })
     }
@@ -216,7 +195,8 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   // An agent says it is ready to be restarted onto new code: only writes the mark for the
   // calling agent; the tick restarts it when it is idle (an agent cannot restart itself).
   if (sub === 'ready-to-restart') {
-    const { markReady } = await import('../lib/bot/restart-after-update.ts')
+    const { markReady } = await import('../session/app.ts')
+    const { resolveBotContext } = await import('../agents/index.ts')
     const nctx = await resolveBotContext({ selfHarnessDir: SELF_HARNESS, botEnvPath: process.env.BOT_ENV, botDirArg: process.env.BOT_ENV ? undefined : process.cwd(), botNameOverride: process.env.BOT_NAME })
     process.stdout.write((await markReady(nctx.stateDir, Date.now()))
       ? `Marked ${nctx.botName} ready: it will be restarted onto the new code once it is idle.\n`
@@ -225,45 +205,46 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   }
 
   // Run by a channel server inside its bot's own pane; names the tmux session.
-  if (sub === 'inject') process.exit(await cmdInject(args[1]))
+  if (sub === 'inject') process.exit(await (await import('../screen/app.ts')).cmdInject(args[1]))
 
   // A provider bot's Stop hook: silent, and never a failure.
   if (sub === 'reply-fallback') {
-    await cmdReplyFallback()
+    await (await import('../chat/reply-fallback.ts')).cmdReplyFallback()
     process.exit(0)
   }
 
   // An Antigravity bot's lifecycle hook (PreInvocation, Stop): answers agy, never fails.
   if (sub === 'agy-hook') {
-    await cmdAgyHook(args.slice(1))
+    await (await import('../harness/app.ts')).cmdAgyHook(args.slice(1))
     process.exit(0)
   }
 
   // A Grok Build bot's lifecycle hook (Stop and friends): answers grok, never fails.
   if (sub === 'grok-hook') {
-    await cmdGrokHook(args.slice(1))
+    await (await import('../harness/app.ts')).cmdGrokHook(args.slice(1))
     process.exit(0)
   }
 
   // A Codex bot's lifecycle hook (Stop and friends) and `notify` command: never fail.
   if (sub === 'codex-hook') {
-    await cmdCodexHook(args.slice(1))
+    await (await import('../harness/app.ts')).cmdCodexHook(args.slice(1))
     process.exit(0)
   }
   if (sub === 'codex-notify') {
-    await cmdCodexNotify(args.slice(1))
+    await (await import('../harness/app.ts')).cmdCodexNotify(args.slice(1))
     process.exit(0)
   }
 
   // The detached talk-journal worker the tick starts; names its bot explicitly.
   if (sub === 'journal') {
-    await runJournalWorker(args[1] ?? die('usage: seeyourai internal journal <bot>'))
+    const bot = args[1] ?? die('usage: seeyourai internal journal <bot>')
+    await (await import('./journal-cli.ts')).runJournalWorker(bot)
     return
   }
 
   // What the note picker wrote down for an agent (internal; not in the main help).
   if (sub === 'note-picks') {
-    await cmdNotePicks(args.slice(1), SEEYOURAI_HOME, BOTS_DIR, die)
+    await (await import('../reminders/app.ts')).cmdNotePicks(args.slice(1), SEEYOURAI_HOME, BOTS_DIR, die)
     return
   }
 
@@ -271,15 +252,20 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   if (sub === 'schedule-check') {
     const bot = args[1] ?? die('usage: seeyourai internal schedule-check <bot> <run-id>')
     const runId = args[2] ?? die('usage: seeyourai internal schedule-check <bot> <run-id>')
-    await runWhenWorker(SEEYOURAI_HOME, SELF_HARNESS, bot, runId)
+    await (await import('../schedules/app.ts')).runWhenWorker(SEEYOURAI_HOME, SELF_HARNESS, bot, runId)
     return
   }
 
   // Session-start hooks that announce or steer: only in the agent's own session, never in plain Claude Code in its folder.
   if ((sub === 'notify-restart' || sub === 'schedules-context') && !isAgentSession(process.env)) return
 
+  // The rest run in an agent's context: the watchdog (for the agent's life), its SDK runner, its restart message.
+  const { resolveBotContext } = await import('../agents/index.ts')
+  const { switchDefaultBypassAt } = await import('../agent-settings/index.ts')
+  const { migrateHostInstructions, repairMaintainerLaunchFile } = await import('../host/launch-file.ts')
+  const { notifyRestart, runWatchdogLoop } = await import('../session/app.ts')
   const botEnvPath = process.env.BOT_ENV
-  // Before its launch command is read: bypass by default becomes auto mode, once (bot-permissions.ts).
+  // Before its launch command is read: bypass by default becomes auto mode, once (agent-settings/permissions.ts).
   const permSwitch = sub === 'watchdog' && botEnvPath ? await switchDefaultBypassAt(botEnvPath) : null
   // An existing Host pinned to default (or bypass / acceptEdits) is rewritten to auto before this launch.
   const maintainerMode = sub === 'watchdog' && botEnvPath ? repairMaintainerLaunchFile(botEnvPath) : null
@@ -318,7 +304,7 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     }
     // A Claude Agent SDK agent's runner, started by its watchdog (sdk-watchdog.ts) in its pane.
     case 'sdk-runner': {
-      const { runSdkRunner } = await import('../commands/sdk-runner.ts')
+      const { runSdkRunner } = await import('../harness/app.ts')
       const binary = isCompiledPath(fileURLToPath(import.meta.url))
       process.exit(await runSdkRunner(ctx, makeLogger(ctx.logFile, true), { binary: binary ? process.execPath : null }))
     }
@@ -329,5 +315,3 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
       die(`internal: unknown subcommand '${sub}'`)
   }
 }
-
-export const internalCommands: Command[] = [internal]

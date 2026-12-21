@@ -1,33 +1,24 @@
-// `seeyourai chat|message|inbox|mail|discover`: talking to bots, and the mail between them.
+// `seeyourai chat|message|discover`: talking to bots, and finding other computers. `inbox` and `mail` are ./mail-cli.ts.
 
 import { parseArgs } from '../lib/core/args.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { hasSession } from '../lib/system/tmux.ts'
-import { parseBotAddress } from '../lib/channels/mail-address.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
-import { routeMessage, mailLog, readInbox, mailParticipantExists, isRegisteredSender, bodyOf, subjectOf } from '../commands/mail.ts'
-import { mailDoctor, formatDoctor } from '../commands/mail-doctor.ts'
-import { mailSetup, formatMailSetup } from '../commands/mail-setup.ts'
+import { parseBotAddress } from '../mail/index.ts'
+import { isRegisteredSender, routeMessage } from '../mail/app.ts'
 import { discover, formatDiscoverText, withRemembered } from '../commands/discover.ts'
 import { readKnownComputers } from '../lib/system/known-computers.ts'
-import { declaredBot } from '../commands/bot-lifecycle.ts'
-import { hasWebServer } from '../lib/channels/channel-status.ts'
-import { sanitizeId } from '../commands/chat.ts'
-import { BOTS_DIR, DAEMON_PORT, die, SAY_IN, say, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
+import { declaredBot } from '../agents/index.ts'
+import { chatSend, chatShow, chatThreads } from '../chat/app.ts'
+import { sanitizeId } from '../chat/index.ts'
+import { BOTS_DIR, DAEMON_PORT, die, SAY_IN, say, SEEYOURAI_HOME } from './context.ts'
 import type { Command } from './command.ts'
-import { createInstanceService } from '../commands/instances.ts'
-import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
-import { chatSend, chatShow, chatThreads } from './chat-cli.ts'
+import { createInstanceService } from '../instances/app.ts'
+import { INSTANCE_ID_RE } from '../instances/index.ts'
+import { hasWebServer } from '../channels/index.ts'
 
-const chat: Command = {
-  name: 'chat',
-  help: [
-    "  seeyourai chat <agent> [\"text\"] [--thread ID] [--wait SECONDS] [--limit N]   [this agent's config] talk to it as in the dashboard's Talk tab and print its answer (exit 2 = none yet); without text: the last messages",
-    '                                       --file PATH sends a picture or file with it',
-    "  seeyourai chat <agent> --threads     [this agent's config] its conversations",
-  ],
-  run: cmdChat,
-}
+/** What `chat` does (its words and help: ./table/talk.ts). */
+export const chat: Command['run'] = cmdChat
 
 async function cmdChat(args: string[]): Promise<void> {
   const { positionals, values, bools } = parseArgs(args, { valueFlags: ['thread', 'wait', 'limit', 'file'], boolFlags: ['threads'] })
@@ -51,11 +42,8 @@ async function cmdChat(args: string[]): Promise<void> {
   if (wait) process.exitCode = 2
 }
 
-const message: Command = {
-  name: 'message',
-  help: ['  seeyourai message <agent>[@computer] "<body>"   [this agent\'s config] send mail to an agent [--subject S]; @computer or --host NAME delivers to a peer daemon [whole computer] [--from REGISTERED] [--conversation ID] [--port N]'],
-  run: cmdMessage,
-}
+/** What `message` does (its words and help: ./table/talk.ts). */
+export const message: Command['run'] = cmdMessage
 
 async function cmdMessage(args: string[]): Promise<void> {
   const { positionals, values } = parseArgs(args, { valueFlags: ['from', 'conversation', 'host', 'port', 'subject'] })
@@ -100,99 +88,8 @@ async function cmdMessage(args: string[]): Promise<void> {
   }
 }
 
-const inbox: Command = {
-  name: 'inbox',
-  startsDaemon: false,
-  help: ['  seeyourai inbox <name> [--register] [--drain] [--json]   [this agent\'s config] read a mailbox; --register creates it (e.g. myscript), --drain marks seen'],
-  run: cmdInbox,
-}
-
-// Read (and with --drain, acknowledge) a participant's inbox. A turn-based participant
-// with no session (claude_dispatch) drains its mail this way.
-async function cmdInbox(args: string[]): Promise<void> {
-  const { positionals, values, bools } = parseArgs(args, { valueFlags: ['limit'], boolFlags: ['drain', 'json', 'register'] })
-  const name = positionals[0]
-  if (!name) die('usage: seeyourai inbox <name> [--register] [--drain] [--json] [--limit N]')
-
-  // Only --register creates a mailbox: a typo'd name must not mint one that shadows a real participant.
-  if (!bools.register && !mailParticipantExists(SEEYOURAI_HOME, name)) {
-    die(
-      `no mail participant '${name}'. If you meant to create its (turn-based) mailbox, ` +
-        `run: seeyourai inbox ${name} --register`,
-    )
-  }
-  const msgs = await readInbox(SEEYOURAI_HOME, name, { drain: bools.drain, register: bools.register })
-  const limited = values.limit ? msgs.slice(-Number(values.limit)) : msgs
-
-  if (bools.json) {
-    process.stdout.write(JSON.stringify(limited, null, 2) + '\n')
-    return
-  }
-  if (!limited.length) {
-    process.stdout.write(`no pending messages for ${name}\n`)
-    return
-  }
-  for (const m of limited) {
-    const subject = subjectOf(m)
-    const subj = subject ? `[${subject}] ` : ''
-    process.stdout.write(`[${m.ts}] ${m.from} (conv:${m.conversation_id} hops:${m.hops} id:${m.id}): ${subj}${bodyOf(m)}\n`)
-  }
-  if (bools.drain) process.stdout.write(`\n${limited.length} message(s) marked seen.\n`)
-}
-
-const mail: Command = {
-  name: 'mail',
-  startsDaemon: false,
-  help: [
-    '  seeyourai mail doctor [agent]        [whole computer] self-test real-time mail delivery per agent (probe → transcript, with real latency)',
-    '  seeyourai mail setup <agent>         [this agent\'s config] give an agent the mail channel (.mcp.json in its folder + BOT_CMD in <agent>.env outside its folder), idempotent; needs a restart',
-    '  seeyourai mail log [--bot NAME] [--conversation ID] [--limit N]   [whole computer] audit mail traffic',
-  ],
-  run: cmdMail,
-}
-
-// `seeyourai mail doctor|setup|log`: self-test delivery, give a bot the channel, audit traffic.
-async function cmdMail(args: string[]): Promise<void> {
-  const sub = args[0]
-  if (sub === 'doctor') {
-    const { positionals } = parseArgs(args.slice(1), {})
-    process.stdout.write('probing real-time mail delivery (injects one inert MAIL-PROBE per live session, confirmed from the session transcript)…\n\n')
-    const results = await mailDoctor(SEEYOURAI_HOME, BOTS_DIR, { bot: positionals[0] })
-    process.stdout.write((results.length ? formatDoctor(results) : 'no agents declared') + '\n')
-    // Exit nonzero if any bot genuinely can't receive, so it's scriptable.
-    const broken = results.some(
-      r => r.verdict === 'not-draining' || r.verdict === 'no-reader' || r.verdict === 'swallowed' || r.verdict === 'foreign-reader',
-    )
-    if (broken) process.exitCode = 1
-    return
-  }
-  if (sub === 'setup') {
-    const { positionals } = parseArgs(args.slice(1), {})
-    const bot = positionals[0]
-    if (!bot) die('mail setup: needs an agent name (seeyourai mail setup <agent>)')
-    const report = await mailSetup(BOTS_DIR, bot!, SELF_HARNESS)
-    process.stdout.write(formatMailSetup(report) + '\n')
-    return
-  }
-  if (sub === 'log') return cmdMailLog(args.slice(1))
-  die(`mail: unknown subcommand '${sub ?? ''}' (doctor [agent] | setup <bot> | log)`)
-}
-
-async function cmdMailLog(args: string[]): Promise<void> {
-  const { values } = parseArgs(args, { valueFlags: ['bot', 'conversation', 'limit'] })
-  const lines = await mailLog(SEEYOURAI_HOME, {
-    bot: values.bot,
-    conversationId: values.conversation,
-    limit: values.limit ? Number(values.limit) : undefined,
-  })
-  process.stdout.write((lines.length ? lines.join('\n') : 'no matching mail messages') + '\n')
-}
-
-const discoverDaemons: Command = {
-  name: 'discover',
-  help: ['  seeyourai discover [--port N] [--all] [--json]  [whole computer] find other seeyourai computers on the tailnet, and the ones seen before that are offline'],
-  run: cmdDiscover,
-}
+/** What `discoverDaemons` does (its words and help: ./table/talk.ts). */
+export const discoverDaemons: Command['run'] = cmdDiscover
 
 async function cmdDiscover(args: string[]): Promise<void> {
   const { values, bools } = parseArgs(args, { valueFlags: ['port'], boolFlags: ['all', 'json'] })
@@ -205,5 +102,3 @@ async function cmdDiscover(args: string[]): Promise<void> {
     bools.json ? JSON.stringify(results, null, 2) + '\n' : formatDiscoverText(results, port, Date.now(), hidden),
   )
 }
-
-export const talkCommands: Command[] = [chat, message, inbox, mail, discoverDaemons]

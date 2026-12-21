@@ -1,5 +1,5 @@
-import { outOfCreditReason } from '../lib/ai-setup/credit.ts'
-import { AI_TOOLS, type AiSetup, type AiToolId, type ToolSetup, type WorkerHarnessInfo } from '../lib/ai-setup/types.ts'
+import { AI_TOOLS, type AiSetup, type AiToolId, outOfCreditReason, type ToolSetup, type WorkerHarnessInfo } from '../ai-setup/view.ts'
+import { jobNameOf } from '../harness/view.ts'
 
 const labels: Record<AiToolId, string> = {
   'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', ollama: 'Ollama', grok: 'Grok Build',
@@ -56,7 +56,7 @@ export function aiSetupRows(setup: AiSetup | null | undefined, legacy?: WorkerHa
     const tool = setup?.tools.find(t => t.id === id)
     if (tool) return [formatTool(tool, setup!.readAt, now)]
     if (!legacy) return []
-    const installed = legacy[id === 'claude-code' ? 'claude' : id]
+    const installed = legacy[jobNameOf(id) as keyof WorkerHarnessInfo]
     return [{
       id, label: labels[id], installed: !!installed, legacy: true, status: installed ? 'installed' : 'not installed',
       tone: 'outline',

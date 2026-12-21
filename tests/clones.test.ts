@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { isCloneDiagnostic, presentCloneThread, type CloneChatLine, type ClonePlacement } from '../src/lib/jobs/clone-chat.ts'
-import { cloneTitle, deriveTitle, cloneStartedLine } from '../src/lib/jobs/instance-title.ts'
-import { instanceHeader } from '../src/lib/jobs/instance.ts'
+import { isCloneDiagnostic, presentCloneThread, type CloneChatLine, type ClonePlacement } from '../src/instances/clone-chat.ts'
+import { cloneTitle, deriveTitle, cloneStartedLine } from '../src/workers/instance-title.ts'
+import { instanceHeader } from '../src/workers/instance.ts'
 import { cloneFormText, cloneFormTitle, cloneHref, cloneLine, cloneName, cloneSpeaker, clonesRunning, groupClones, shortId } from '../src/ui/clones.ts'
 
 describe('clones in the sidebar', () => {
@@ -124,7 +124,7 @@ describe('saved clone chats', () => {
 
 describe('clone thread side rows', () => {
   test('labels name both parties and never say the job', async () => {
-    const { sideLabel, sidePreview, waitingOnOriginal } = await import('../src/lib/jobs/clone-chat.ts')
+    const { sideLabel, sidePreview, waitingOnOriginal } = await import('../src/instances/clone-chat.ts')
     expect(sideLabel('to-original', 'helperbot', true)).toBe('Asked helperbot ↗')
     expect(sideLabel('to-original', 'helperbot')).toBe('Wrote to helperbot ↗')
     expect(sideLabel('from-original', 'helperbot')).toBe('helperbot answered ↘')
@@ -159,7 +159,7 @@ describe('clone thread side rows', () => {
   })
 })
 
-import { sideFromJobNote } from '../src/lib/jobs/clone-chat.ts'
+import { sideFromJobNote } from '../src/instances/clone-chat.ts'
 
 const see = (p: ClonePlacement) => p.kind === 'bubble' ? `${p.author} ${p.place}: ${p.text}` : p.kind === 'side' ? `side ${p.side}: ${p.text}` : `system: ${p.text}`
 

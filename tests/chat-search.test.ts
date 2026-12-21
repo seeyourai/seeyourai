@@ -1,4 +1,4 @@
-// Searching inside one chat: the shared rules (lib/channels/chat-search.ts), the server scan
+// Searching inside one chat: the shared rules (chat/search.ts), the server scan
 // (searchThread and GET …/threads/<tid>/search), the remote proxy, and the page's rules
 // (ui/chat-search.ts).
 
@@ -7,14 +7,15 @@ import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { searchThread, SEARCH_CHUNK_BYTES, SEARCH_LINE_MAX_BYTES, threadPath } from '../src/commands/chat.ts'
+import { threadPath } from '../src/chat/store.ts'
+import { searchThread, SEARCH_CHUNK_BYTES, SEARCH_LINE_MAX_BYTES } from '../src/chat/search-threads.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { markerLine } from '../src/lib/channels/chat-markers.ts'
+import { markerLine } from '../src/chat/markers.ts'
 import {
   matchIndex, normalizeQuery, SEARCH_LIMIT, SEARCH_Q_MAX, searchableText, snippetOf, splitSnippet, worthSearching,
-} from '../src/lib/channels/chat-search.ts'
-import { findPeer, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
-import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
+} from '../src/chat/search.ts'
+import { findPeer, type RemotePeer } from '../src/computers/peers.ts'
+import { createRemoteChatProxy } from '../src/computers/chat-proxy.ts'
 import { debounce, hitLabel, queryToSend, reachHit, stepIndex, type Timers } from '../src/ui/chat-search.ts'
 import { mkdtemp } from './tmp'
 

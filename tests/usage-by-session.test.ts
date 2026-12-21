@@ -1,9 +1,9 @@
-// `--by session` (lib/bot/board-usage-report.ts sessionUsages, board-usage.ts sessionsOf). Invented data only.
+// `--by session` (board/usage-report.ts sessionUsages, board-usage.ts sessionsOf). Invented data only.
 
 import { describe, expect, test } from 'bun:test'
-import { buildReport, scopeRefs } from '../src/lib/bot/board-usage-report.ts'
-import { sessionIdOf, sessionsOf, type UsageLine } from '../src/lib/bot/board-usage.ts'
-import { reportText } from '../src/commands/board-usage-text.ts'
+import { buildReport, scopeRefs } from '../src/board/usage-report.ts'
+import { sessionIdOf, sessionsOf, type UsageLine } from '../src/board/usage.ts'
+import { reportText } from '../src/board/usage-text.ts'
 
 const D = (day: number, h = 0) => new Date(Date.UTC(2026, 11, day, h)).toISOString()
 const NOW = Date.UTC(2026, 11, 13, 12)

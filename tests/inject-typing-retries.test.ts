@@ -5,10 +5,10 @@ import { needs } from './helpers/capabilities.ts'
 import { appendFileSync, mkdirSync, rmdirSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sendEnter } from '../src/lib/system/tmux.ts'
-import { endTurn, hash, openTurn, readOpenTurn } from '../src/lib/claude/turn.ts'
-import { inputBox } from '../src/lib/bot/prompt-detect.ts'
-import { lockClock } from '../src/commands/reply-fallback.ts'
-import { boxHolds, injectText, withInputLock } from '../src/commands/inject.ts'
+import { endTurn, hash, openTurn, readOpenTurn } from '../src/screen/turn.ts'
+import { inputBox } from '../src/screen/prompt-detect.ts'
+import { lockClock } from '../src/chat/unanswered.ts'
+import { boxHolds, injectText, withInputLock } from '../src/screen/inject.ts'
 import { useInjectSandbox, ROOT, home, f, read, submitted, thread, say, until, cliEnv, dir, MSG, screen, start, SHORT, toldOf, unsureOf } from './inject-sandbox.ts'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test, describe } = needs('listen', 'tmux')
@@ -186,7 +186,7 @@ describe('typing into a session', () => {
 
   test('so is one whose run was killed before Enter', async () => {
     await start()
-    const p = Bun.spawn(['bun', '-e', `import { injectText } from '${ROOT}/src/commands/inject.ts'; await injectText('pip', ${JSON.stringify(MSG)}, '${dir()}')`], { env: cliEnv() })
+    const p = Bun.spawn(['bun', '-e', `import { injectText } from '${ROOT}/src/screen/inject.ts'; await injectText('pip', ${JSON.stringify(MSG)}, '${dir()}')`], { env: cliEnv() })
     writeFileSync(f('slow'), '1200')
     await until(() => read(f('pastes')).includes('arrived'), 'the paste') // in the pane; it shows 1.2s later
     p.kill('SIGKILL') // the lock goes with it

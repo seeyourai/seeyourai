@@ -6,8 +6,9 @@
 
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { isSecretKey } from '../../commands/bots.ts'
-import { botEnvPath, botsDirOf } from './bot-roster.ts'
+import { isSecretKey } from '../../agents/index.ts'
+import { botEnvPath, botsDirOf } from '../core/declared.ts'
+import { frontmatter } from '../core/frontmatter.ts'
 
 export interface SkillInfo {
   name: string
@@ -60,24 +61,6 @@ export interface BotInventory {
   // not declared in any file here, so they cannot be enumerated locally.
   note: string
   errors: string[] // non-fatal scan problems, surfaced rather than swallowed
-}
-
-// Minimal YAML-frontmatter reader: we only need scalar `key: value` pairs from
-// the top block, which is all SKILL.md and memory files use. Avoids pulling a
-// YAML dependency into the daemon for three fields.
-export function frontmatter(text: string): Record<string, string> {
-  if (!text.startsWith('---')) return {}
-  const end = text.indexOf('\n---', 3)
-  if (end === -1) return {}
-  const out: Record<string, string> = {}
-  for (const line of text.slice(3, end).split('\n')) {
-    const m = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line.trim())
-    if (!m) continue
-    let v = m[2]!.trim()
-    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1)
-    out[m[1]!] = v
-  }
-  return out
 }
 
 async function readDirSafe(dir: string): Promise<string[]> {

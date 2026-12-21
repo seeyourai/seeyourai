@@ -90,7 +90,7 @@ for (const name of ['spawn', 'spawnSync'] as const) {
 // Claude Code jobs on Linux check for seeyourai's bwrap copy; here that is always fine unless a test gives its own check
 // (a Linux CI host with Ubuntu's restriction on would otherwise refuse every job).
 // (Imported late, after the environment above is cleaned.)
-const { setJobSandboxCheckForTests } = await import('../src/commands/worker-agent.ts')
+const { setJobSandboxCheckForTests } = await import('../src/workers/worker-run-job.ts')
 setJobSandboxCheckForTests(async () => ({ ok: true }))
 
 // Temp folders: tests make theirs through ./tmp.ts. Bun (1.4) runs this preload's afterAll after

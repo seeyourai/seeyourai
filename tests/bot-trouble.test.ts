@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { lastErrorIn, promptWords, restartsIn, shortQuote, troubleOf, troubleWords, type BotTrouble, type TroubleInput } from '../src/lib/bot/bot-trouble.ts'
-import { botTrouble, deadLetterTimes } from '../src/commands/bot-trouble.ts'
+import { lastErrorIn, promptWords, restartsIn, shortQuote, troubleOf, troubleWords, type BotTrouble, type TroubleInput } from '../src/session/trouble-words.ts'
+import { botTrouble } from '../src/session/trouble.ts'
+import { mailboxIn } from '../src/mail/mailbox.ts'
 import { botAdminRoutes } from '../src/commands/bot-admin-routes.ts'
 import { timestamp } from '../src/lib/core/log.ts'
-import type { BotNow } from '../src/commands/bot-ready.ts'
-import type { DeclaredBot } from '../src/commands/bot-lifecycle.ts'
+import type { BotNow } from '../src/session/ready.ts'
+import type { DeclaredBot } from '../src/agents/declared.ts'
 import { mkdtempSync } from './tmp'
 
 const MIN = 60_000
@@ -259,8 +260,8 @@ describe('read from the harness, never whole', () => {
     mail('failed', 'e5f6a7b8.json', 3 * MIN)
     mail('failed', `${NOW - MIN}-a1b2c3d4.dup.json`)
     mail('failed', '.tmp.json')
-    expect(deadLetterTimes(join(home, 'mail', 'helperbot', 'failed')).sort()).toEqual([NOW - 5 * MIN, Math.floor((NOW - 3 * MIN) / 1000) * 1000].sort())
-    expect(deadLetterTimes(join(root, 'none'))).toEqual([])
+    expect(mailboxIn(join(home, 'mail', 'helperbot')).failedAt().sort()).toEqual([NOW - 5 * MIN, Math.floor((NOW - 3 * MIN) / 1000) * 1000].sort())
+    expect(mailboxIn(join(root, 'none')).failedAt()).toEqual([])
   })
 
   test('only the end of a long log is read, and only since its session started', () => {

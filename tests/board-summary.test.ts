@@ -1,13 +1,13 @@
-// `seeyourai board summary`: what is going on across every bot's board (commands/board-summary.ts).
+// `seeyourai board summary`: what is going on across every bot's board (board/summary.ts).
 // A throwaway home with example bots; the clock and the other computers' answer are parameters.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runBoard } from '../src/commands/board-cli.ts'
-import { SUMMARY_CAP, type RemoteWork } from '../src/commands/board-summary.ts'
-import { changeBoard } from '../src/lib/bot/board.ts'
+import { runBoard } from '../src/board/cli.ts'
+import { SUMMARY_CAP, type RemoteWork } from '../src/board/summary.ts'
+import { changeBoard } from '../src/board/store.ts'
 import { mkdtemp } from './tmp'
 
 const NOW = new Date(2026, 11, 5, 10, 30)

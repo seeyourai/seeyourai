@@ -13,8 +13,8 @@
 import { open, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { maskSecrets } from '../core/mask-secrets.ts'
-import { gatherCapacityInput, type CapacityBot } from './capacity.ts'
-import type { ScanCache } from './agent-scan.ts'
+import type { ScanCache } from '../../plan/cost.ts'
+import { type CapacityBot, planUsage } from '../../plan/index.ts'
 
 /** Finished helpers stay in the list this long. */
 export const FINISHED_KEEP_MS = 2 * 3_600_000
@@ -189,7 +189,7 @@ export interface HelperOpts {
 
 async function gather(bot: CapacityBot, o: HelperOpts) {
   const now = o.now ?? Date.now()
-  const input = await gatherCapacityInput({ bots: [bot], window: 'now', now, root: o.root, cache: o.cache, since: now - FINISHED_KEEP_MS })
+  const input = await planUsage.capacityInput({ bots: [bot], window: 'now', now, root: o.root, cache: o.cache, since: now - FINISHED_KEEP_MS })
   const live = input.sessions.find(s => s.live)?.session
   const agents = input.agents.filter(a => a.session === live && (a.running || a.lastAt >= now - FINISHED_KEEP_MS))
   agents.sort((a, b) => Number(b.running) - Number(a.running) || b.lastAt - a.lastAt)

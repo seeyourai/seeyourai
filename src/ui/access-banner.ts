@@ -1,7 +1,7 @@
 // What the "lock it down" banner and its confirm say (components/AccessBanner.tsx draws them).
 // Pure, so tests can hold every case: from GET /api/access (api.ts AccessInfo).
 
-/** How locked this computer is (GET /api/access, commands/access-routes.ts). `owner` = this browser is signed in and may use the switches. */
+/** How locked this computer is (GET /api/access, access/access-routes.ts). `owner` = this browser is signed in and may use the switches. */
 export interface AccessInfo {
   profile: 'locked' | 'home'
   signIn: 'off' | 'watch' | 'on'

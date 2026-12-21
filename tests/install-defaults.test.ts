@@ -1,18 +1,18 @@
 // Settings kept once per install that every agent follows unless it sets its own
-// (lib/bot/install-defaults.ts, commands/install-defaults.ts): the order (own, then the
+// (agent-settings/install-defaults.ts, agent-settings/install-defaults-routes.ts): the order (own, then the
 // install default, then Claude's own), who may change them, and that a launch picks them up.
 
 import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { inheritanceOf, inheritsPermissionMode, installDefaultsLaunchCmd, startsInheritingBypass, NO_DEFAULTS, parseDefaultsPatch, readInstallDefaults, withoutOwn, type InstallDefaults } from '../src/lib/bot/install-defaults.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { readDefaults, writeDefaults } from '../src/commands/install-defaults.ts'
+import { inheritanceOf, inheritsPermissionMode, installDefaultsLaunchCmd, startsInheritingBypass, NO_DEFAULTS, parseDefaultsPatch, readInstallDefaults, withoutOwn, type InstallDefaults } from '../src/agent-settings/install-defaults.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { readDefaults, writeDefaults } from '../src/agent-settings/install-defaults.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { classifyRoute } from '../src/lib/access/scope-policy.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { classifyRoute } from '../src/access/scope-policy.ts'
 import { mkdtemp } from './tmp.ts'
-const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (lib/bot/no-terminal-question.ts), tested in no-terminal-question.test.ts
+const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (agent-settings/no-terminal-question.ts), tested in no-terminal-question.test.ts
 /** The launch command without the per-agent auto-memory settings flag seeyourai adds (memory-inbox.ts). */
 const noInbox = (cmd: string): string => cmd.replace(/ --settings '[^']*claude-settings\.json'/, '')
 

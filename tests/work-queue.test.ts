@@ -1,4 +1,4 @@
-// Step 9 of the delegation plan: work the queue (lib/jobs/work-queue.ts, commands/work-queue.ts, queue-routes.ts,
+// Step 9 of the delegation plan: work the queue (workers/work-queue.ts, commands/work-queue.ts, queue-routes.ts,
 // queue-cli.ts). What the tests prove: which cards are ready and in what order; the limits (jobs, money, hours, window,
 // plan); slots refill from the top and skip a card that has a job; no per-card notice and ONE summary (held for the
 // morning); starting is the owner's hand, an API-key job only from an owner session; a run survives a restart.
@@ -9,27 +9,24 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { newJob, isFinal, type Job } from '../src/lib/jobs/job-store.ts'
-import type { JobService } from '../src/lib/jobs/job-files.ts'
-import {
-  deadlineFor, notReady, parseQueueOptions, parseWindow, readyCards, statusWords, stopNow, summaryText, usdCommitted, windowAt,
-  type QueueRun,
-} from '../src/lib/jobs/work-queue.ts'
-import { authDir, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
-import { authPin, authSetPassword } from '../src/commands/auth.ts'
-import { revokeAllSessions, revokeSession } from '../src/lib/access/auth-store.ts'
-import { revokeOwnerSessions } from '../src/lib/access/device-requests.ts'
-import { accessSnapshot, queueAccessRefusal } from '../src/commands/queue-access.ts'
-import { validQueueOptions } from '../src/lib/jobs/work-queue.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { startQueuedJob } from '../src/commands/job-routes.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { newJob, isFinal, type Job } from '../src/workers/job-store.ts'
+import type { JobService } from '../src/workers/job-files.ts'
+import { deadlineFor, notReady, parseQueueOptions, parseWindow, readyCards, statusWords, stopNow, summaryText, usdCommitted, windowAt, type QueueRun } from '../src/workers/work-queue.ts'
+import { authDir, createSession, loadAuth, saveAuth } from '../src/access/auth-store.ts'
+import { authPin, authSetPassword } from '../src/access/auth-cli.ts'
+import { revokeAllSessions, revokeSession } from '../src/access/auth-store.ts'
+import { revokeOwnerSessions } from '../src/access/device-requests.ts'
+import { accessSnapshot, queueAccessRefusal } from '../src/access/queue-access.ts'
+import { validQueueOptions } from '../src/workers/work-queue.ts'
+import { createJobService } from '../src/workers/job-files.ts'
 import { createWorkQueue, loadRun, queuePath, type WorkQueue } from '../src/commands/work-queue.ts'
 import { queueRoutes } from '../src/commands/queue-routes.ts'
 import { queueBody, runQueueCli } from '../src/commands/queue-cli.ts'
-import { scopeAllows } from '../src/lib/access/scope-policy.ts'
+import { scopeAllows } from '../src/access/scope-policy.ts'
 import { DEFAULT_FORM, queueRequest, readyWords } from '../src/ui/work-queue.ts'
-import type { BoardTask } from '../src/lib/bot/board-model.ts'
+import type { BoardTask } from '../src/lib/core/board-model.ts'
+import { startQueuedJob } from '../src/workers/job-start.ts'
 
 const temps: string[] = []
 const temp = async (tag: string) => { const d = await mkdtemp(join(tmpdir(), `syai-queue-${tag}-`)); temps.push(d); return d }

@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { createBackup, restoreBackup, verifyBackup, type Manifest } from '../src/lib/system/backup.ts'
+import { createBackup, restoreBackup, verifyBackup, type Manifest } from '../src/backup/index.ts'
 import { mkdtempSync } from './tmp.ts'
 
 const T0 = new Date('2026-12-01T02:03:04.000Z')

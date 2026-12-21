@@ -10,10 +10,10 @@ import { join } from 'node:path'
 import {
   BREW_ENV, createSpeechSetup, DISK_MARGIN, runSpeechSetup, speechPlan, SPEECH_MODEL, speechSetupRunning, SpeechSetupError, spawnLines, testTone,
   type ModelSpec, type SpeechDeps, type SpeechEvent,
-} from '../src/lib/voice/speech-setup.ts'
-import { speechSetup, speechStatus } from '../src/cli/speech-cli.ts'
-import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
-import { findTool, voiceAvailability, voiceConfigFromEnv, VoiceError } from '../src/lib/voice/voice.ts'
+} from '../src/voice/speech-setup.ts'
+import { speechSetup, speechStatus } from '../src/voice/cli.ts'
+import { tryMachineLock } from '../src/lib/core/machine-lock.ts'
+import { findTool, voiceAvailability, voiceConfigFromEnv, VoiceError } from '../src/voice/voice.ts'
 import { mkdtempSync } from './tmp'
 
 const BODY = new Uint8Array(50_000).map((_, i) => (i < 4 ? 'lmgg'.charCodeAt(i) : (i * 31) % 251))
@@ -318,7 +318,7 @@ describe('the run', () => {
   test('a run that died leaves nothing in the way', async () => {
     tools()
     const lock = join(dir, '.speech-setup.lock')
-    const p = Bun.spawn([process.execPath, '-e', `import { tryMachineLock } from ${JSON.stringify(join(import.meta.dir, '../src/lib/system/machine-lock.ts'))}; globalThis.kept = tryMachineLock(${JSON.stringify(lock)}); console.log('held'); setInterval(() => {}, 1000)`], { stdout: 'pipe', stderr: 'ignore' })
+    const p = Bun.spawn([process.execPath, '-e', `import { tryMachineLock } from ${JSON.stringify(join(import.meta.dir, '../src/lib/core/machine-lock.ts'))}; globalThis.kept = tryMachineLock(${JSON.stringify(lock)}); console.log('held'); setInterval(() => {}, 1000)`], { stdout: 'pipe', stderr: 'ignore' })
     try {
       await p.stdout.getReader().read()
       expect((await fails(deps())).why).toBe('busy')

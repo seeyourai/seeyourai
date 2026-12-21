@@ -1,10 +1,10 @@
-// Tests for the mail graph aggregator (src/commands/mailgraph.ts).
+// Tests for the mail graph aggregator (src/mail/graph.ts).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gatherMailGraph } from '../src/commands/mailgraph.ts'
+import { gatherMailGraph } from '../src/mail/graph.ts'
 import { mkdtemp } from './tmp'
 
 let home: string

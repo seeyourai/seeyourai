@@ -60,24 +60,24 @@ flowchart LR
 
 What exists today, by file:
 
-- **The package.** `src/lib/jobs/agent-package.ts` (header comment) builds it: `AGENTS.md` (the agent's
+- **The package.** `src/link/agent-package.ts` (header comment) builds it: `AGENTS.md` (the agent's
   `CLAUDE.md` and `AGENTS.md` merged), an optional `WORKER.md` (the agent's `jobs/WORKER.md`, standing worker
   instructions), `skills/<name>/`, `memory/` chosen by rules, a redacted `mcp.json` that is listed but never
   started, `card.md`. The worker unpacks it into a read-only folder outside the job's own (files 0400, folders
   0500) and gives it to Claude Code with `--append-system-prompt-file` and `--plugin-dir`, so each skill is live
   as `/agent-skills:<name>`.
-- **The launch.** `src/lib/jobs/job-command.ts` (`jobArgs`) starts Claude Code with `--setting-sources ''`,
+- **The launch.** `src/workers/job-command.ts` (`jobArgs`) starts Claude Code with `--setting-sources ''`,
   `--strict-mcp-config` and an `--mcp-config` holding only the job tool server. So **today a job loads none of
   the repo's skills, `CLAUDE.md`, MCP servers or hooks**, even when it runs in a checkout of that repo
   (`--repo URL [--ref BRANCH]`, [WORKERS.md](../WORKERS.md)). The environment is an allowlist (`jobEnv`).
-- **The seed of the brain link.** `src/commands/job-tools-server.ts` is a stdio MCP server with `ask`,
-  `propose`, `note`, `link`, `done`, and `mail` (clones only). `src/lib/jobs/job-tools.ts` holds the rules and
-  limits. `src/lib/jobs/tool-bridge.ts` carries each call as files in the runner's own run folder; the job never
-  holds a key or an address, and the primary answers only for that job's key (`src/lib/jobs/job-files.ts`).
-- **The agent session's shape.** `src/lib/bot/provision.ts` starts an agent with `--add-dir <BOT_DIR>` and
+- **The seed of the brain link.** `src/workers/job-tools-server.ts` is a stdio MCP server with `ask`,
+  `propose`, `note`, `link`, `done`, and `mail` (clones only). `src/workers/job-tools.ts` holds the rules and
+  limits. `src/workers/tool-bridge.ts` carries each call as files in the runner's own run folder; the job never
+  holds a key or an address, and the primary answers only for that job's key (`src/workers/job-files.ts`).
+- **The agent session's shape.** `src/new-agent/provisioned-files.ts` starts an agent with `--add-dir <BOT_DIR>` and
   `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`: the same pair this design uses to add the brain to a
   session that starts somewhere else.
-- **Repos trusted to install.** `src/lib/jobs/trusted-repos.ts` keeps an owner-only list of repos whose
+- **Repos trusted to install.** `src/workers/trusted-repos.ts` keeps an owner-only list of repos whose
   `.seeyourai/job.json` setup may run. The trusted-repo level below extends that list; it does not invent a
   second one.
 

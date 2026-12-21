@@ -1,7 +1,7 @@
 // Activity timeline — a unified, chronological "what have my bots been up to"
 // feed, reconstructed entirely from state already on disk. No new instrumentation:
-//   - mail   : bot↔bot messages, read by gatherMail (src/commands/mail.ts)
-//   - chat   : human↔bot web-chat threads (src/commands/chat.ts)
+//   - mail   : bot↔bot messages, read by gatherMail (src/mail/store.ts)
+//   - chat   : human↔bot web-chat threads (src/chat/store.ts)
 //   - schedule: each fire of a schedule, from the tick log (.watchdog/tick.log in the home)
 //   - system : the tail of each bot's watchdog log (.watchdog/harness.log) — launches,
 //              restarts, crashes, channel failures, git sync, auto-accepted prompts,
@@ -9,23 +9,23 @@
 //   - tool   : a tool call that failed (the tool and the first line of its error), from the transcripts
 //   - learning: what an agent learned and how its memory changed (activity-learning.ts)
 //   - fleet  : a model / effort / restart change the lead bot asked for and the owner answered
-//              (commands/fleet-change.ts), shown as a system line on each bot it touched
+//              (agents/fleet-change.ts), shown as a system line on each bot it touched
 // Merged and sorted newest-first so you can watch the fleet live. An event that is
 // something going wrong carries `problem`, a short label; its text says what happened.
 
+import { planUsage } from '../plan/index.ts'
 import { readdir, readFile } from 'node:fs/promises'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { join } from 'node:path'
-import { botRefs, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { botRefs, type RosterOpts } from '../agents/index.ts'
 import { oneLine } from '../lib/core/one-line.ts'
-import { readTail } from '../lib/claude/transcript.ts'
-import { listThreads, readThread } from './chat.ts'
-import { bodyOf, gatherMail, MAIL_WINDOW_MS, subjectOf } from './mail.ts'
-import { fleetChangeEvents } from './fleet-change.ts'
-import { learningEvents } from './activity-learning.ts'
-import { gatherTelemetry } from '../lib/claude/telemetry.ts'
-import { skippedGaps } from '../lib/system/gap-notice.ts'
-import { gapText } from '../lib/system/gap-text.ts'
+import { readTail } from '../lib/core/transcript.ts'
+import { chatOf } from '../chat/index.ts'
+import { bodyOf, mailAt, subjectOf } from '../mail/index.ts'
+import { fleetChangeEvents } from '../agents/app.ts'
+import { learningEvents } from '../brain-care/index.ts'
+import { skippedGaps } from '../clock/app.ts'
+import { gapText } from '../clock/gap-text.ts'
 
 /** Where an event came from. A new source adds its kind here, and its look in the dashboard's
  *  src/ui/activity-rows.ts (an unknown kind still shows, under its own name). */
@@ -80,7 +80,7 @@ export const MAIL_STALE_MS = 30 * 60_000
 // deduped by id). Only mail to a bot on this computer can be "not picked up": an operator's inbox
 // waits for a person.
 async function mailEvents(home: string, now: number, local: Set<string>, only?: string): Promise<ActivityEvent[]> {
-  const { messages } = await gatherMail(home, { limit: 0, windowMs: MAIL_WINDOW_MS })
+  const messages = await mailAt(home).history()
   return messages
     .filter(m => m.ts && (!only || m.from === only || m.to === only))
     .map(m => {
@@ -102,9 +102,9 @@ async function mailEvents(home: string, now: number, local: Set<string>, only?: 
 
 async function chatEvents(home: string, bot: string): Promise<ActivityEvent[]> {
   const out: ActivityEvent[] = []
-  const threads = await listThreads(home, bot).catch(() => [])
+  const threads = await chatOf(home, bot).threads().catch(() => [])
   for (const t of threads) {
-    const msgs = await readThread(home, bot, t.id, 60).catch(() => [])
+    const msgs = await chatOf(home, bot).read(t.id, 60).catch(() => [])
     for (const m of msgs) {
       out.push({
         ts: m.ts,
@@ -124,8 +124,8 @@ const LOG_LINE = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]\s+(.*)$/
 const INTERESTING =
   /^(launching:|started session|session '|rebased|auto-accepted|auto_accept:|push |\[scheduled|non-git|agent exited|channel check:|delivery: (CHANNEL|channels unavailable|trying channels)|harness auto-updated|restarting its service|interrupt:)|\bFAILED\b|GIVING UP/i
 
-// What went wrong, by the watchdog's own wording (commands/watchdog.ts,
-// lib/channels/channel-health.ts, commands/delivery.ts). First match wins.
+// What went wrong, by the watchdog's own wording (session/watchdog.ts,
+// channels/health.ts, channels/delivery-record.ts). First match wins.
 const PROBLEMS: [RegExp, string | null][] = [
   // "…came up on its own after we gave up — recovered. …the FAILED TO SPAWN alert above is now stale."
   [/\brecovered\b/i, null],
@@ -167,7 +167,7 @@ export function parseHarnessLog(text: string, bot: string, cut = false): Activit
   return out
 }
 
-// The tick log (commands/tick.ts, run-schedule.ts, schedule-channel.ts) is one file for every bot.
+// The tick log (commands/tick.ts, schedules/run.ts, schedules/channel.ts) is one file for every bot.
 // A fire is its `firing:` line; the lines after it that name the same schedule say what became of
 // it. Variants (each handled in parseTickLog):
 //   firing: NAME (CRON) for BOT          one fire (older logs: no ` for BOT`)
@@ -275,7 +275,7 @@ function systemEvents(dir: string, bot: string): ActivityEvent[] {
   return tail ? parseHarnessLog(tail.text, bot, tail.truncated) : []
 }
 
-// The auth watch (commands/auth-health-check.ts) keeps the outage it is in, if any, in a
+// The auth watch (ai-setup/answering-check.ts) keeps the outage it is in, if any, in a
 // small file: Claude answering every turn with an error (logged out, rate-limited) while the
 // process looks healthy.
 const AUTH_LABEL: Record<string, string> = { authentication_failed: 'Logged out', rate_limit: 'Rate limited' }
@@ -306,7 +306,7 @@ export const TOOL_FAILURE_LIMIT = 40
 // "Bash failed: command not found". A failure looks into the last 24 hours unless a window is asked for.
 async function toolFailureEvents(bots: { name: string; dir: string }[], now: Date, sinceHours: number, claudeProjectsDir?: string): Promise<ActivityEvent[]> {
   try {
-    const t = await gatherTelemetry({ bots, now, sinceHours, maxEvents: 100_000, ...(claudeProjectsDir ? { claudeProjectsDir } : {}) })
+    const t = await planUsage.events({ bots, now, sinceHours, maxEvents: 100_000, ...(claudeProjectsDir ? { claudeProjectsDir } : {}) })
     return t.events
       .filter(e => e.ok === false)
       .slice(0, TOOL_FAILURE_LIMIT * Math.max(1, bots.length))
@@ -338,7 +338,7 @@ export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
     scheduleEvents(home, all.map(b => ({ name: b.name, dir: b.dir })), opts.bot),
     fleetChangeEvents(home, opts.bot).filter(e => local.has(e.bot)),
     ...bots.map(b => learningEvents(home, b.name)),
-    // The computer's own long gaps (lib/system/gap-notice.ts): not any one agent's, so not in an agent's own list.
+    // The computer's own long gaps (clock/gap-notice.ts): not any one agent's, so not in an agent's own list.
     opts.bot ? [] : skippedGaps(home).map((g): ActivityEvent => ({ ts: new Date(g.to).toISOString(), bot: '', kind: 'system', text: gapText(g) })),
     toolFailureEvents(bots.map(b => ({ name: b.name, dir: b.dir })), now, opts.sinceHours ?? 24, opts.claudeProjectsDir),
   ])

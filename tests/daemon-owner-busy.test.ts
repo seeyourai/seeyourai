@@ -1,8 +1,8 @@
-// "Is this home's dashboard running?" when it is up but slow (lib/access/daemon-proof.ts daemonOwner): a refused
+// "Is this home's dashboard running?" when it is up but slow (access/daemon-proof.ts daemonOwner): a refused
 // connection is "none" at once; no answer in the short time gets a second, longer look, and no answer then is "busy",
 // never "none" (a busy dashboard was once reported as not running while it answered in 3.5 s).
 import { afterEach, describe, expect, test } from 'bun:test'
-import { callBroke, daemonOwner } from '../src/lib/access/daemon-proof.ts'
+import { callBroke, daemonOwner } from '../src/access/daemon-proof.ts'
 
 const realFetch = globalThis.fetch
 afterEach(() => { globalThis.fetch = realFetch })

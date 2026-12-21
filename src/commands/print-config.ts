@@ -1,7 +1,8 @@
 // The startup banner shown on every fresh launch.
 
-import type { BotContext } from '../lib/bot/config.ts'
+import type { BotContext } from '../agents/index.ts'
 import { bhBotHeadModelChannels, bhNetworkInfo, bhSystemInfo } from '../lib/system/system-info.ts'
+import { brandName } from '../lib/core/brand.ts'
 
 export async function printConfigBanner(ctx: BotContext): Promise<string> {
   const { headSha, model, channels } = await bhBotHeadModelChannels(ctx.botDir, ctx.botName, ctx.seeyouraiHome, ctx.provider?.model)
@@ -10,7 +11,7 @@ export async function printConfigBanner(ctx: BotContext): Promise<string> {
 
   return `
 ┌─────────────────────────────────────────────────────────────────┐
-│  🤖 See Your AI: ${ctx.botName}                                       │
+│  🤖 ${brandName()}: ${ctx.botName}                                       │
 ├─────────────────────────────────────────────────────────────────┤
 │  📍 Directory:    ${ctx.botDir}
 │  📦 Git HEAD:     ${headSha}

@@ -5,13 +5,13 @@ import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { changeBoard } from '../src/lib/bot/board.ts'
-import { registryCheckin } from '../src/commands/registry-checkin.ts'
-import { isSecretKey } from '../src/commands/bots.ts'
+import { changeBoard } from '../src/board/store.ts'
+import { registryCheckin } from '../src/portal/registry-pass.ts'
+import { isSecretKey } from '../src/agents/declaration.ts'
 import { machineChecks } from '../src/commands/machine-check.ts'
 import {
   backoffMs, buildCheckin, dashboardUrl, describeRegistry, readRecord, readRegistryConfig, sendCheckin, MAX_REPLY_BYTES,
-} from '../src/lib/system/registry-checkin.ts'
+} from '../src/portal/registry.ts'
 import { mkdtemp } from './tmp'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test, describe, afterEach, beforeEach } = needs('listen')

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { findAgent } from '../src/commands/status.ts'
+import { findAgent } from '../src/agents/status.ts'
 import { claudeBinFromBotCmd } from '../src/lib/claude/claude-version.ts'
 
 // `ps -ax -o pid=,etime=,comm=` as a bot's pane would show it.

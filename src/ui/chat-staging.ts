@@ -26,7 +26,7 @@ export function stagedViewerItems(list: readonly Staged[]): { key: string; url: 
   return list.flatMap(x => (x.kind === 'file' || !x.url ? [] : [{ key: x.key, url: x.url, kind: x.kind, name: x.file.name }]))
 }
 
-/** Same cap as the daemon's /attach (MAX_BYTES in commands/chat-routes.ts). */
+/** Same cap as the daemon's /attach (MAX_BYTES in chat/routes.ts). */
 const STAGE_MAX_BYTES = 25 * 1024 * 1024
 const STAGE_MAX_FILES = 10
 

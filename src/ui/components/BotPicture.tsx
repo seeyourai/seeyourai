@@ -14,7 +14,7 @@ import { Avatar, AvatarBadge, AvatarFallback, AvatarImage } from './ui/avatar.ts
 import { avatarColors } from '../avatar/avatar-color.ts'
 import { botDisplayName, botPictureOf, namesVersion, picturesVersion, qualify, subscribeNames, subscribePictures } from '../bot-identity.ts'
 import { decidePicture, STILL_FRAMES, STILLS_URL, type PictureLook } from '../bot-picture.ts'
-import { initialsOfName, PICTURE_INK, pictureBg, pictureColorOf } from '../../lib/bot/picture.ts'
+import { initialsOfName, PICTURE_INK, pictureBg, pictureColorOf } from '../../pictures/view.ts'
 import type { BotStatusKind } from '../bot-status.ts'
 import { StarIcon } from 'lucide-react'
 import { cn } from 'cn'

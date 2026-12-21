@@ -1,9 +1,9 @@
-// Tests for the operator-inbox projection (src/commands/mail.ts
+// Tests for the operator-inbox projection (src/mail/store.ts
 // operatorThreads / operatorConversation) — the read side of the dashboard's
 // Mail view. Pure functions over a mail snapshot, so no I/O here.
 
 import { describe, expect, test } from 'bun:test'
-import { operatorConversation, operatorThreads, type MailMessage } from '../src/commands/mail.ts'
+import { operatorConversation, operatorThreads, type MailMessage } from '../src/mail/store.ts'
 
 const ME = 'claude_dispatch'
 

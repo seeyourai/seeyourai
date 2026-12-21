@@ -20,7 +20,7 @@
 //                  to fake-mcp-<name>.log: a channel's notifications show there
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { escapeCwd } from '../../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../../src/lib/core/transcript.ts'
 
 if (process.argv.includes('--version')) {
   console.log('0.0.0 (fake)')

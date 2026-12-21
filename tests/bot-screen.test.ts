@@ -1,8 +1,8 @@
 // Claude Code's startup questions, answered from the dashboard.
 
 import { describe, expect, test } from 'bun:test'
-import { answerScreen, botScreen, type Hold, type ScreenDeps } from '../src/commands/bot-screen.ts'
-import type { DeclaredBot } from '../src/commands/bot-lifecycle.ts'
+import { answerScreen, botScreen, type Hold, type ScreenDeps } from '../src/session/open-question.ts'
+import type { DeclaredBot } from '../src/agents/declared.ts'
 import { parseMenu } from '../src/lib/bot/menu.ts'
 
 const bot = { name: 'scout', session: 'scout', botCmd: 'claude', dir: '/nowhere', envPath: '/nowhere.env', raw: {}, provisioned: false } as DeclaredBot

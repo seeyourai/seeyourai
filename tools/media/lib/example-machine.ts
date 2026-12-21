@@ -3,8 +3,8 @@
 // computer's own disk space, OS version or uptime. A stage that wants other figures passes its own
 // `insights` in `extra`.
 
-import { createInsightsCache, type InsightsCache, type UsageResult } from '../../../src/lib/insights/computer-insights.ts'
-import type { AgentUsage, ComputerSpecs, DiskInfo, UsageCategory } from '../../../src/lib/insights/types.ts'
+import { createInsightsCache, type InsightsCache, type UsageResult } from '../../../src/insights/index.ts'
+import type { AgentUsage, ComputerSpecs, DiskInfo, UsageCategory } from '../../../src/insights/view.ts'
 
 const GB = 1024 ** 3
 

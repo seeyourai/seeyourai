@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { bringUp, stopAndRemove, stopAndRetire, type LifecycleDeps } from '../src/commands/bot-lifecycle.ts'
-import { addService, removeOwnService, renderService } from '../src/commands/bot-service.ts'
-import { serviceSays } from '../src/lib/system/service-file.ts'
+import { bringUp, stopAndRemove, stopAndRetire, type LifecycleDeps } from '../src/session/lifecycle.ts'
+import { addService, removeOwnService, renderService } from '../src/agents/os-service.ts'
+import { serviceSays } from '../src/service/service-file.ts'
 import { mkdtempSync } from './tmp'
 
 let root: string

@@ -7,7 +7,7 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { loadGlobalConfig } from '../channels/operator.ts'
+import { loadGlobalConfig } from '../core/global-config.ts'
 
 export const CREDIT_AI_KEY = 'DEFAULT_CREDIT_AI'
 

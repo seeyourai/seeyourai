@@ -7,8 +7,9 @@ import { test, expect, describe, beforeEach, afterEach } from 'bun:test'
 import { rm, readFile, writeFile, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { decideOnlinePing, launchFastExitsPath, readLaunchFastExits } from '../src/commands/notify.ts'
-import type { BotContext } from '../src/lib/bot/config.ts'
+import { decideOnlinePing } from '../src/session/back-online.ts'
+import { launchFastExitsPath, readLaunchFastExits } from '../src/session/fast-exits.ts'
+import type { BotContext } from '../src/agents/config.ts'
 import { mkdtemp } from './tmp'
 
 let dir: string

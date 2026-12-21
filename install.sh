@@ -340,7 +340,7 @@ refuse_to_switch() {
 refuse_other_home() {
   local why alone
   if [ "$MODE" = binary ]; then why="$("$SYA_BIN" internal daemon-unit 2>/dev/null)" || why=""
-  else why="$(bun "$ROOT/src/lib/system/daemon-unit.ts" 2>/dev/null)" || why=""; fi
+  else why="$(bun "$ROOT/src/service/daemon-unit.ts" 2>/dev/null)" || why=""; fi
   [ -n "$why" ] || return 0
   echo "install: $why Nothing was changed." >&2
   echo "install: if you are updating that one, set its SEEYOURAI_HOME and run this again." >&2
@@ -522,7 +522,7 @@ start_background() {   # $1 = why
 }
 
 # Can systemd --user be asked at all? Not in a container, WSL without systemd, or a minimal
-# VM: there is no user bus. The same question as userServicesUp in src/lib/system/service-manager.ts.
+# VM: there is no user bus. The same question as userServicesUp in src/service/service-manager.ts.
 user_systemd_up() {
   command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1
 }

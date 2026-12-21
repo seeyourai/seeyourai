@@ -12,7 +12,7 @@ import { computerHref, resolveComputer, clonesOn, dashboardOffer, runningJobWord
 import { cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { newestKnown } from '../update-home.ts'
 import { runsOf } from '../run-rows.ts'
-import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
+import { LOCAL_WORKER } from '../../lib/core/local-worker.ts'
 import { withThisComputer } from '../computer-overview.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { JobDetail } from '../components/JobDetail.tsx'

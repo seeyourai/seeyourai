@@ -1,4 +1,4 @@
-// The skills library in the brain (lib/bot/library-skills.ts), switched on per bot: linked at launch
+// The skills library in the brain (skills/library.ts), switched on per bot: linked at launch
 // (commands/bot-folder.ts), the `seeyourai skills` verbs and the dashboard route. Temp homes only.
 
 import { describe, expect, test } from 'bun:test'
@@ -6,10 +6,10 @@ import { lstat, mkdir, readFile, readlink, symlink, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { provisionSkills } from '../src/commands/bot-folder.ts'
-import { runSkills } from '../src/commands/skills-cli.ts'
-import { skillsRoutes } from '../src/commands/skills-routes.ts'
-import { brainRoot } from '../src/lib/core/brain-root.ts'
-import { listLibrarySkills, parseSkillList, setBotSkill } from '../src/lib/bot/library-skills.ts'
+import { runSkills } from '../src/skills/command.ts'
+import { skillsRoutes } from '../src/skills/routes.ts'
+import { brainRoot } from '../src/brain/brain-root.ts'
+import { listLibrarySkills, parseSkillList, setBotSkill } from '../src/skills/library.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtemp } from './tmp'
 

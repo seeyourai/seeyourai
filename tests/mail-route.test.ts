@@ -1,4 +1,4 @@
-// Tests for routeMessage (src/commands/mail.ts) — the one decision point for
+// Tests for routeMessage (src/mail/store.ts) — the one decision point for
 // local vs cross-host mail delivery. Exercises the REAL remote path against a
 // live receiver (a tiny Bun.serve running the daemon's /api/mail ingest), not a
 // mock, so we prove the wire behaviour: origin stamping, hop bump, and — the bug
@@ -11,7 +11,7 @@ import { mkdir, rm, readdir, readFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { routeMessage, ingestRemoteRecord, type MailRecord } from '../src/commands/mail.ts'
+import { routeMessage, ingestRemoteRecord, type MailRecord } from '../src/mail/store.ts'
 import { mkdtemp } from './tmp'
 
 let senderHome: string

@@ -71,7 +71,7 @@ describe('a message that queued while the bot was down', () => {
 
 // The web channel's sweep reads a thread file again only when it changed (size, mtime) or its
 // read position was moved by someone else: the harness puts positions back after a launch whose
-// messages Claude Code dropped (src/commands/delivery.ts, returnUndelivered).
+// messages Claude Code dropped (src/channels/delivery-record.ts, returnUndelivered).
 describe('web: what the sweep reads again', () => {
   test('a read position put back from outside is honoured, though the file did not change', async () => {
     const web = join(home, 'channels', 'pip', 'web')

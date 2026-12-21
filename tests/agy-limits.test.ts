@@ -4,8 +4,8 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { insightRoutes } from '../src/commands/insight-routes.ts'
-import { agyLimits, agyUsageEnv, formatAgyLimits, parseAgyUsage, type AgyPlanLimits } from '../src/lib/harness/agy-limits.ts'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { agyLimits, agyUsageEnv, formatAgyLimits, parseAgyUsage, type AgyPlanLimits } from '../src/plan/agy-limits.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { mkdtempSync } from './tmp'
 
 const SAMPLE_RESPONSE = [

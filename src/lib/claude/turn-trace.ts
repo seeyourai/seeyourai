@@ -6,7 +6,7 @@
 // name, a sender name). Each transcript is folded once and then only its appended bytes (lib/claude/transcript-cache.ts).
 
 import { hasAny, TranscriptCache, type TranscriptFold } from './transcript-cache.ts'
-import { costParts, breakTotal } from './pricing.ts'
+import { breakTotal, costParts } from '../../plan/cost.ts'
 
 import type { TriggerKind } from './trigger-kind.ts'
 export type { TriggerKind }

@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test'
 import { writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { tlsSetup, tlsStatus } from '../src/commands/tls.ts'
+import { tlsSetup, tlsStatus } from '../src/access/tls-cli.ts'
 import { mkdtemp } from './tmp'
 
 const home = async () => {

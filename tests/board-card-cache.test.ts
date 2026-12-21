@@ -1,4 +1,4 @@
-// Board reads parse a card file only when it changed (readTasks' card cache in lib/bot/board.ts):
+// Board reads parse a card file only when it changed (readTasks' card cache in board/store.ts):
 // a busy machine's ~2,000 cards were read and parsed again for every page and every compare.
 
 import { expect, test } from 'bun:test'
@@ -6,7 +6,7 @@ import { mkdtempSync } from './tmp.ts'
 import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cardCacheSize, loadBoard, newTaskFile } from '../src/lib/bot/board.ts'
+import { cardCacheSize, loadBoard, newTaskFile } from '../src/board/store.ts'
 
 test('an unchanged card is not parsed again; a changed, added or removed one is seen at once', async () => {
   const bot = mkdtempSync(join(tmpdir(), 'syai-cards-'))

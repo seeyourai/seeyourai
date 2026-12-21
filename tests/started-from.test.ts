@@ -1,16 +1,16 @@
-// What a watchdog started from (lib/bot/started-from.ts): the record, the compare rule, the
+// What a watchdog started from (session/started-from.ts): the record, the compare rule, the
 // watchdog writing it, and the routes: the version and kind go to other computers, the path never.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { recordWatchdogStart } from '../src/commands/watchdog.ts'
+import { recordWatchdogStart } from '../src/session/watchdog.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { createRemoteServices } from '../src/commands/remote-services.ts'
-import { oldVersionFor, oldVersionText, parseStartedFrom, STARTED_FROM_FILE, type StartedFrom } from '../src/lib/bot/started-from.ts'
-import { readStartedFrom, startedFromPath, writeStartedFrom } from '../src/lib/bot/started-from-file.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { createRemoteServices } from '../src/computers/services.ts'
+import { oldVersionFor, oldVersionText, parseStartedFrom, STARTED_FROM_FILE, type StartedFrom } from '../src/session/started-from.ts'
+import { readStartedFrom, startedFromPath, writeStartedFrom } from '../src/session/started-from-file.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { mkdtempSync } from './tmp'
 
 const REC: StartedFrom = { version: '2026.12.20', kind: 'binary', path: '/opt/demo/seeyourai', at: '2026-12-01T10:00:00.000Z' }

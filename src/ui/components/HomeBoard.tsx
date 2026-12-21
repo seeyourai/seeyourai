@@ -8,7 +8,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { BoardWork, Peer } from '../api.ts'
-import type { BoardTask } from '../../lib/bot/board-model.ts'
+import type { BoardTask } from '../../lib/core/board-model.ts'
 import { botsOnBoard, cardsOf, homeLanes, hostNotes, LANE_TITLE, waitingTotals, type BoardBot, type HomeCard, type Lane } from '../home-board.ts'
 import { navigate } from '../hooks.ts'
 import { Link } from './bot-parts.tsx'

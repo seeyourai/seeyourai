@@ -1,0 +1,41 @@
+// What an AI setup says about each tool, as placement reads it: credit left, under 10% left, not signed in.
+
+import { lowCreditReason } from '../ai-setup/view.ts'
+import { type AiSetup, outOfCreditReason } from '../ai-setup/view.ts'
+import { JOB_HARNESSES, type JobHarness } from './job-store.ts'
+import { jobNameOf } from '../harness/which.ts'
+
+/** The computers a job could run on now: this one (when jobs here are on and a slot is free) and each enrolled worker (when connected). */
+/** The tools of a computer's AI setup whose meter shows no credit, by job harness. Unknown or old readings name nothing. */
+export function creditOf(setup: AiSetup | null | undefined, now: number): Partial<Record<JobHarness, string>> {
+  const out: Partial<Record<JobHarness, string>> = {}
+  for (const t of setup?.tools ?? []) {
+    const key = jobNameOf(t.id)
+    if (!(JOB_HARNESSES as readonly string[]).includes(key)) continue
+    const why = t.installed ? outOfCreditReason(t.usage, now, setup!.readAt) : null
+    if (why) out[key as JobHarness] = why
+  }
+  return out
+}
+
+/** The tools of a computer's AI setup with under 10% of their plan left, by job harness ("7% left"). */
+export function lowCreditOf(setup: AiSetup | null | undefined, now: number): Partial<Record<JobHarness, string>> {
+  const out: Partial<Record<JobHarness, string>> = {}
+  for (const t of setup?.tools ?? []) {
+    const key = jobNameOf(t.id)
+    if (!(JOB_HARNESSES as readonly string[]).includes(key) || !t.installed) continue
+    const why = lowCreditReason(t.usage, now, setup!.readAt)
+    if (why) out[key as JobHarness] = why
+  }
+  return out
+}
+
+/** The installed tools of a computer's AI setup that say they are not signed in (an unknown state names nothing). */
+export function signedOutOf(setup: AiSetup | null | undefined): Partial<Record<JobHarness, true>> {
+  const out: Partial<Record<JobHarness, true>> = {}
+  for (const t of setup?.tools ?? []) {
+    const key = jobNameOf(t.id)
+    if ((JOB_HARNESSES as readonly string[]).includes(key) && t.installed && t.signedIn === null) out[key as JobHarness] = true
+  }
+  return out
+}

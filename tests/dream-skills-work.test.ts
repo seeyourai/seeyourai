@@ -5,16 +5,19 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { areaOf, briefTitle, dayList, findWorkClusters, jobUnits, pathWords, pickWorkCluster, readWorkLog, recordSessionWork, relatedNotes, sessionPaths, sessionUnits, workLogPath, type WorkUnit } from '../src/lib/bot/work-clusters.ts'
-import { DREAM_SKILL_TRIGGER, NOT_A_SKILL, parseSkillAnswer, proposeSkillStep, readSkillLedger } from '../src/commands/dream-skills.ts'
-import { declineChange, listChanges } from '../src/lib/jobs/brain-changes.ts'
-import { reviewRows } from '../src/lib/jobs/learning-review.ts'
-import { learningEvents } from '../src/commands/activity-learning.ts'
+import {
+  areaOf, briefTitle, dayList, findWorkClusters, jobUnits, pathWords, pickWorkCluster, readWorkLog, recordSessionWork, relatedNotes, sessionPaths, sessionUnits,
+  workLogPath, type WorkUnit,
+} from '../src/brain/work-clusters.ts'
+import { DREAM_SKILL_TRIGGER, NOT_A_SKILL, parseSkillAnswer, proposeSkillStep, readSkillLedger } from '../src/brain-care/dream-skills.ts'
+import { declineChange, listChanges } from '../src/brain/brain-changes.ts'
+import { reviewRows } from '../src/brain/learning-review.ts'
+import { learningEvents } from '../src/brain-care/learning-feed.ts'
 import { fromLabel, learnedFrom } from '../src/ui/learning-words.ts'
-import { parseJournalConfig } from '../src/lib/talk/talk-journal.ts'
-import type { DreamItem } from '../src/lib/bot/dream-read.ts'
-import type { MemNote } from '../src/lib/bot/skill-clusters.ts'
-import type { Run } from '../src/commands/journal-run.ts'
+import { parseJournalConfig } from '../src/journal/notes.ts'
+import type { DreamItem } from '../src/brain/dream-items.ts'
+import type { MemNote } from '../src/brain/skill-clusters.ts'
+import type { Run } from '../src/journal/run.ts'
 import type { OneshotRequest, OneshotResult } from '../src/lib/claude/claude-oneshot.ts'
 import { mkdtempSync } from './tmp'
 

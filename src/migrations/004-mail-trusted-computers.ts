@@ -1,46 +1,14 @@
-import { readdir, readFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { gatherMail, readOutbound, resolveMailDir } from '../commands/mail.ts'
-import { authDir } from '../lib/access/auth-store.ts'
-import { localTailnet, type Tailnet } from '../lib/access/host-credential.ts'
-import { trustComputersAlreadyInUse, type MailHistory } from '../lib/access/mail-trust.ts'
+import { mailHistory } from '../mail/index.ts'
+import { authDir, localTailnet, type Tailnet, trustComputersAlreadyInUse } from '../access/index.ts'
 import { readBrain, runMigrations, type Migration, type MigrationContext, type MigrationResult } from '../lib/core/migrations.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { assets } from '../lib/core/assets.ts'
-import { notify } from '../commands/notify.ts'
-import { resolveAlertContext } from '../commands/ops-alert.ts'
-import { commandExists } from '../lib/system/proc.ts'
-import { readKnownComputers } from '../lib/system/known-computers.ts'
+import { ownerHere, ownerOf } from '../owner/index.ts'
+import { commandExists } from '../lib/core/proc.ts'
 
-const hostOf = (addr: unknown): string | null => {
-  if (typeof addr !== 'string') return null
-  const at = addr.lastIndexOf('@')
-  return at > 0 ? addr.slice(at + 1) : null
-}
-
-/** The computers seen here and the ones mail went to or came from, as this install kept them. */
-export async function mailHistory(home: string): Promise<MailHistory> {
-  const known = readKnownComputers(home)
-  const mailed = new Set<string>()
-  for (const m of (await gatherMail(home, { limit: 0 })).messages) {
-    // Mail marked unverified came from a computer nobody could name: it vouches for nothing.
-    if (m.unverified) continue
-    // Only the hop this daemon stamped when the mail crossed in names a computer. Every other
-    // field (from, to, earlier hops) was written by a sender, so it counts for nothing here.
-    const last = Array.isArray(m.received) ? m.received.at(-1) : undefined
-    const h = last?.host
-    if (typeof h === 'string' && h && last?.by === `daemon@${h}`) mailed.add(h)
-  }
-  // Mail this computer sent to another one: the outbox under sent/ is written only by this install.
-  for (const bot of await readdir(resolveMailDir(home)).catch(() => [] as string[])) {
-    for (const m of await readOutbound(home, bot).catch(() => [])) { const h = hostOf(m.to); if (h) mailed.add(h) }
-  }
-  return {
-    seen: known.filter(c => !c.hidden).map(c => ({ name: c.name, ...(c.hostname ? { hostname: c.hostname } : {}), ip: c.ip })),
-    mailed: [...mailed],
-    hidden: known.filter(c => c.hidden).map(c => c.name),
-  }
-}
+export { mailHistory } from '../mail/index.ts'
 
 const ID = '004-mail-trusted-computers'
 const ALERTED = 'mail-trust-alerted.json'
@@ -49,9 +17,9 @@ const ALERTED = 'mail-trust-alerted.json'
 export type OwnerAlert = (home: string, message: string) => Promise<boolean>
 
 const operatorAlert: OwnerAlert = async (home, message) => {
-  const ctx = await resolveAlertContext(home, assets().root())
+  const ctx = await ownerHere(home, assets().root()).speaker()
   if (!ctx) return false
-  await notify(ctx, message)
+  await ownerOf(ctx).tell(message)
   return true
 }
 
@@ -88,7 +56,7 @@ export function mailTrustedComputersWith(tailnet: Tailnet, tailscaleHere: () => 
 }
 
 /**
- * From this version, a computer takes mail from another only when it trusts it (lib/access/mail-trust).
+ * From this version, a computer takes mail from another only when it trusts it (access/mail-trust).
  * So a fleet keeps working: every one of the owner's own computers (same Tailscale user, untagged) that
  * was already seen here or named in mail here is put on the list of trusted computers, once. With sign-in
  * required the list already decided mail, and nothing is added. Safe to run again: nothing is added twice.

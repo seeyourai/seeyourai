@@ -5,7 +5,7 @@ import { existsSync, readFileSync, appendFileSync, mkdirSync, writeFileSync } fr
 import { join, basename } from 'node:path'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { TESTED_CLAUDE } from '../../../src/lib/claude/claude-version.ts'
-import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../../../src/lib/core/transcript.ts'
 const argv = process.argv.slice(2)
 if (argv.includes('--version') || argv.includes('-v')) { console.log(`${TESTED_CLAUDE} (Claude Code)`); process.exit(0) }
 const D = process.env.SEEYOURAI_DEMO_DIR ?? '/tmp/demo'

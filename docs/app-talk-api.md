@@ -8,7 +8,7 @@ voice. The app owns its own users, profiles and PINs; the harness
 knows none of that. **The harness trusts exactly one thing: the bearer token.**
 
 Implementation: `src/commands/app-api.ts` (keep this file in step with it).
-Tokens: `src/lib/access/app-tokens.ts`. Envelope math: `src/lib/voice/wav-envelope.ts`.
+Tokens: `src/access/app-tokens.ts`. Envelope math: `src/voice/wav-envelope.ts`.
 
 ## Where it listens
 

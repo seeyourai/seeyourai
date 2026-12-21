@@ -1,11 +1,11 @@
 // "Reminders from its notes" for one agent: NOTE_PICKER (off | log | show) in its .env, written through the config API
-// like the other settings here, and what the picker did in the last 7 days (commands/note-picker-routes.ts).
+// like the other settings here, and what the picker did in the last 7 days (reminders/routes.ts).
 // The running session keeps the old setting until it restarts: the card says so for as long as that is true, with a button.
 
 import { useState } from 'react'
 import { api, type NotePickerState } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { NOTE_PICKER_KEY } from '../../lib/bot/note-picker-rules.ts'
+import { NOTE_PICKER_KEY } from '../../reminders/view.ts'
 import { ErrorBox } from './basics.tsx'
 import { Button } from './ui/button.tsx'
 import { Card } from './ui/card.tsx'

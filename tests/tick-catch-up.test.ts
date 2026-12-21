@@ -5,7 +5,8 @@ import { describe, expect, setSystemTime, test } from 'bun:test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { catchUpSlot, tickAll } from '../src/commands/tick.ts'
+import { tickAll } from '../src/commands/tick.ts'
+import { catchUpSlot } from '../src/schedules/fire.ts'
 import { mkdtemp } from './tmp'
 
 const at = (h: number, m = 0, s = 1) => new Date(2030, 0, 2, h, m, s)

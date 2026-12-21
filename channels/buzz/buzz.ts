@@ -7,7 +7,7 @@
  *   <home>/buzz/agents/<agent>/presence  Date.now() every few seconds while the channel is live
  *   <home>/buzz/listener                 Date.now() every few seconds while the Buzz side is open
  *
- * The bundled plugin's bridge (src/commands/buzz-bridge.ts) writes and reads the same files.
+ * The bundled plugin's bridge (src/buzz/bridge.ts) writes and reads the same files.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

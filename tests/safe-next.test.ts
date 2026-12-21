@@ -1,8 +1,8 @@
 // After signing in, a page goes to an address on its own origin or to `/`.
 
 import { expect, test } from 'bun:test'
-import { loginPage } from '../src/commands/login-page.ts'
-import { safeNext } from '../src/lib/access/safe-next.ts'
+import { loginPage } from '../src/access/login-page.ts'
+import { safeNext } from '../src/access/safe-next.ts'
 
 const O = 'http://homebot.example:4300'
 const BAD = ['//evil.example', '/\\evil.example', '\\\\evil.example', '/\t/evil.example', '/\n/evil.example', '\t//evil.example', 'https://evil.example/', 'javascript:alert(1)', 'evil.example', ' //evil.example', '']

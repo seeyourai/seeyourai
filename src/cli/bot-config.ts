@@ -1,55 +1,40 @@
 // `seeyourai bot status|info|config|provider|access` and `idle-fit`: how a bot is set up, and
 // changing it.
 
-import { formatStaleLinks, staleRuntimeLinks } from '../lib/bot/skill-links-check.ts'
-import { agentChecks, builtInSkills, formatFindings } from '../lib/bot/skill-checks.ts'
-import { harnessSkillsDir } from '../lib/bot/skills-dir.ts'
+import { formatStaleLinks, staleRuntimeLinks, agentChecks, builtInSkills, formatFindings } from '../brain-care/app.ts'
+import { harnessSkillsDir } from '../brain/skills-dir.ts'
 import { stableHarnessDir } from '../lib/core/runtime-current.ts'
-import { SleepRefusedError } from '../lib/bot/sleep-rules.ts'
+import { fitThreshold, formatFit, gapsForBotDir } from '../session/app.ts'
+import { SleepRefusedError } from '../session/index.ts'
 import { readFile } from 'node:fs/promises'
-import { trackedGenerated } from '../lib/harness/assemble-instructions.ts'
+import { trackedGenerated } from '../harness/run.ts'
 import { join, relative } from 'node:path'
 import { parseArgs } from '../lib/core/args.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { botEnvPath } from '../lib/bot/bot-roster.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { botEnvPath, declaredBotDir } from '../lib/core/declared.ts'
 import { hasSession } from '../lib/system/tmux.ts'
-import { declaredBotDir } from '../lib/bot/config.ts'
-import { providerProjectsRoot } from '../lib/bot/provider.ts'
-import { botDelivery } from '../commands/delivery.ts'
-import { FsMemoryStore } from '../lib/bot/memory-store.ts'
-import { parseJournalConfig } from '../lib/talk/talk-journal.ts'
-import { collectBotStatus, formatFleetStatus } from '../commands/status.ts'
-import { webOverMcp } from '../lib/channels/channel-status.ts'
-import { gapsForBotDir } from '../commands/idle-fit.ts'
-import { fitThreshold, formatFit } from '../lib/bot/idle-fit.ts'
-import { enableHint, missingImports } from '../commands/talk-journal.ts'
-import { formatHeld } from '../lib/bot/brain-guard.ts'
-import { folderNotSaved, topLevel } from '../lib/system/git.ts'
-import { botIsGit } from '../lib/bot/config.ts'
-import { currentHeld, formatStaleRoot, staleRootFiles } from '../commands/sync.ts'
-import { infoReport } from '../commands/info.ts'
+import { providerProjectsRoot } from '../harness/index.ts'
+import { FsMemoryStore } from '../brain/memory-store.ts'
+import { parseJournalConfig } from '../journal/index.ts'
+import { collectBotStatus, formatFleetStatus, infoReport } from '../agents/app.ts'
+import { enableHint, missingImports } from '../journal/app.ts'
+import { formatHeld } from '../brain/brain-guard.ts'
+import { folderNotSaved, topLevel } from '../lib/core/git.ts'
+import { botIsGit, currentHeld, formatStaleRoot, staleRootFiles } from '../brain/sync.ts'
 import { accessBot, accessFileOf, botStateDir, type AccessSub } from '../commands/access.ts'
-import { configGet, configList, configSet, configUnset, listBots, RoleProtectedError } from '../commands/bots.ts'
+import { configGet, configList, configSet, configUnset, listBots, RoleProtectedError, RenameError, renameBot, renameUsername, cliOwnerRefusal, leadNamed, leadBot, LeadError, leadHasFullScope, setLeadBot, setLeadFullScope, isDisabled } from '../agents/index.ts'
 import { BOTS_DIR, die, managedHere, resolveBot, say, SEEYOURAI_HOME, SELF_HARNESS } from './context.ts'
 import type { Command } from './command.ts'
 import { PROVIDER_USAGE, setProvider, showModels, showProvider } from './provider-cli.ts'
-import { cliBypassRefusal, describeMode, PermissionsError, readPermissionState, setPermissions } from '../commands/bot-permissions.ts'
+import { cliBypassRefusal, describeMode, PermissionsError, readPermissionState, setPermissions, BillingError, describeBilling, readBilling, setBilling } from '../agent-settings/index.ts'
 import { askHidden, askOnce, atTerminal } from './prompt.ts'
-import { SDK_CONFIG_USAGE, sdkConfig } from './sdk-config.ts'
-import { BillingError, describeBilling, readBilling, setBilling } from '../commands/bot-billing.ts'
-import { changesBilling, isBillingKey, type BillTo } from '../lib/bot/billing.ts'
-import { RenameError, renameBot } from '../commands/bot-rename.ts'
-import { renameUsername } from '../commands/bot-username.ts'
-import { cliOwnerRefusal, leadNamed, leadBot, LeadError, leadHasFullScope, setLeadBot, setLeadFullScope } from '../lib/bot/lead-bot.ts'
+import { sdkConfig } from './sdk-config.ts'
+import { changesBilling, isBillingKey, type BillTo } from '../agent-settings/launch.ts'
 
-import { isDisabled } from '../lib/bot/disabled.ts'
+import { deliveryOf, webOverMcp } from '../channels/index.ts'
 
-const status: Command = {
-  name: 'status',
-  botVerb: true,
-  help: ['  seeyourai agent status [agent] [--json]  [this agent\'s config] per-agent, per-channel connection state (declared vs actually connected)'],
-  run: cmdStatus,
-}
+/** What `status` does (its words and help: ./table/bot-config.ts). */
+export const status: Command['run'] = cmdStatus
 
 // Declared-in-config and actually-connected are reported separately; otherwise a deaf bot reads RUNNING.
 async function cmdStatus(args: string[]): Promise<void> {
@@ -60,7 +45,7 @@ async function cmdStatus(args: string[]): Promise<void> {
   const rows = []
   for (const name of names) {
     const ctx = await resolveBot(name)
-    const delivery = botDelivery(ctx)
+    const delivery = deliveryOf(ctx)
     rows.push(
       await collectBotStatus({
         botName: ctx.botName,
@@ -92,58 +77,46 @@ async function syncNote(ctx: { botDir: string; gitSync: string; botName: string 
   return unsaved ? NOT_SAVED(ctx.botName) : null
 }
 
-const brainCheck: Command = {
-  name: 'brain-check',
-  botVerb: true,
-  help: ['  seeyourai agent brain-check [agent]  [this agent\'s folder] check brain sync, start load, memory indexes, skills and references'],
-  async run(args) {
-    const names = args[0] ? [args[0]] : (await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)).map(e => e.name)
-    for (const name of names) {
-      const ctx = await resolveBot(name)
-      const tracked = await trackedGenerated(ctx.botDir)
-      const warn = tracked.map(f => `${f} is generated at each launch but git still tracks it, so it churns every sync. It is untracked at the next launch, or run: git rm --cached ${f}\n`).join('')
-      const stale = formatStaleLinks(await staleRuntimeLinks(ctx.seeyouraiHome, ctx.botDir))
-      const { cliKnows } = await import('../cli.ts')
-      const heldNow = await currentHeld(ctx)
-      const top = heldNow.length ? await topLevel(ctx.botDir) : null
-      const checks = formatFindings(await agentChecks({
-        held: top ? heldNow.map(h => relative(ctx.botDir, join(top, h.path))) : [],
-        home: ctx.seeyouraiHome,
-        botDir: ctx.botDir,
-        harness: ctx.harness,
-        agent: ctx.botName,
-        builtIn: await builtInSkills(await harnessSkillsDir(stableHarnessDir(ctx.seeyouraiHome, ctx.harnessDir))),
-        knows: cliKnows,
-        gitSync: ctx.gitSync,
-      }))
-      const reach = await (await import('../lib/bot/package-checks.ts')).memoryReachLine(ctx.botDir, ctx.botName, ctx.seeyouraiHome)
-      const note = await syncNote(ctx)
-      const root = note ? '' : formatStaleRoot(await staleRootFiles(ctx))
-      const held = note ?? formatHeld(heldNow)
-      // Never "nothing is held back" next to files that are not being backed up.
-      const report = root && held.startsWith('Nothing is held back') ? root : held + root
-      process.stdout.write((names.length > 1 ? `${name}\n` : '') + report + warn + stale + checks + (reach ?? ''))
-    }
-  },
+/** What `brainCheck` does (its words and help: ./table/bot-config.ts). */
+export const brainCheck: Command['run'] = async (args) => {
+  const names = args[0] ? [args[0]] : (await listBots(BOTS_DIR, SEEYOURAI_HOME, hasSession)).map(e => e.name)
+  for (const name of names) {
+    const ctx = await resolveBot(name)
+    const tracked = await trackedGenerated(ctx.botDir)
+    const warn = tracked.map(f => `${f} is generated at each launch but git still tracks it, so it churns every sync. It is untracked at the next launch, or run: git rm --cached ${f}\n`).join('')
+    const stale = formatStaleLinks(await staleRuntimeLinks(ctx.seeyouraiHome, ctx.botDir))
+    const { cliKnows } = await import('../cli.ts')
+    const heldNow = await currentHeld(ctx)
+    const top = heldNow.length ? await topLevel(ctx.botDir) : null
+    const checks = formatFindings(await agentChecks({
+      held: top ? heldNow.map(h => relative(ctx.botDir, join(top, h.path))) : [],
+      home: ctx.seeyouraiHome,
+      botDir: ctx.botDir,
+      harness: ctx.harness,
+      agent: ctx.botName,
+      builtIn: await builtInSkills(await harnessSkillsDir(stableHarnessDir(ctx.seeyouraiHome, ctx.harnessDir))),
+      knows: cliKnows,
+      gitSync: ctx.gitSync,
+    }))
+    const reach = await (await import('../brain-care/app.ts')).memoryReachLine(ctx.botDir, ctx.botName, ctx.seeyouraiHome)
+    const note = await syncNote(ctx)
+    const root = note ? '' : formatStaleRoot(await staleRootFiles(ctx))
+    const held = note ?? formatHeld(heldNow)
+    // Never "nothing is held back" next to files that are not being backed up.
+    const report = root && held.startsWith('Nothing is held back') ? root : held + root
+    process.stdout.write((names.length > 1 ? `${name}\n` : '') + report + warn + stale + checks + (reach ?? ''))
+  }
 }
 
-const info: Command = {
-  name: 'info',
-  botVerb: true,
-  help: ['  seeyourai agent info [agent]         [whole computer] show system + network info, and one/all agent configs'],
-  run: cmdInfo,
-}
+/** What `info` does (its words and help: ./table/bot-config.ts). */
+export const info: Command['run'] = cmdInfo
 
 async function cmdInfo(args: string[]): Promise<void> {
   process.stdout.write(await infoReport(SEEYOURAI_HOME, SELF_HARNESS, args[0]))
 }
 
-const config: Command = {
-  name: 'config',
-  botVerb: true,
-  help: ['  seeyourai agent config <agent> [list|get KEY|set KEY=VAL|unset KEY]  [this agent\'s config] rewrites <agent>.env outside its folder; most keys apply on next restart', ...SDK_CONFIG_USAGE],
-  run: cmdConfig,
-}
+/** What `config` does (its words and help: ./table/bot-config.ts). */
+export const config: Command['run'] = cmdConfig
 
 const inAgentSession = (): boolean => Boolean(process.env.BOT_NAME || process.env.CLAUDECODE)
 const BILLING_REFUSAL = "This runs inside an agent's session, and only you can read or change what an agent bills. Do it on your signed-in dashboard, or in your own terminal."
@@ -214,16 +187,8 @@ async function cmdConfig(args: string[]): Promise<void> {
 
 const RENAME_USAGE = 'usage: seeyourai agent rename <agent> "<New name>"   (or "" to show its ID again)'
 
-const rename: Command = {
-  name: 'rename',
-  botVerb: true,
-  help: [
-    '  seeyourai agent rename <agent> "<New name>"',
-    '                                       [this agent\'s config] rewrites BOT_DISPLAY_NAME in <agent>.env outside its folder; its ID, folder and mail',
-    '                                       address stay the same, nothing restarts; "" shows the ID again',
-  ],
-  run: cmdRename,
-}
+/** What `rename` does (its words and help: ./table/bot-config.ts). */
+export const rename: Command['run'] = cmdRename
 
 async function cmdRename(args: string[]): Promise<void> {
   const id = args[0] ?? die(RENAME_USAGE)
@@ -240,16 +205,8 @@ const RENAME_ID_USAGE = 'usage: seeyourai agent rename-id <agent> <new username>
 
 // Not `rename` (the display name, what people read): this is what people @ and mail. The bot's ID, folder and
 // session do not change and nothing restarts; the old username is dropped and mail to it bounces.
-const renameId: Command = {
-  name: 'rename-id',
-  botVerb: true,
-  help: [
-    '  seeyourai agent rename-id <agent> <new username> [--dry-run] [--reuse-retired-id]',
-    '                                       [this agent\'s config] rewrites <agent>.env outside its folder; change the username (what people @ and mail);',
-    '                                       its ID, folder and session stay, and the old username is dropped (mail to it bounces). --dry-run lists what would change',
-  ],
-  run: cmdRenameId,
-}
+/** What `renameId` does (its words and help: ./table/bot-config.ts). */
+export const renameId: Command['run'] = cmdRenameId
 
 async function cmdRenameId(args: string[]): Promise<void> {
   const { positionals, bools } = parseArgs(args, { boolFlags: ['dry-run', 'reuse-retired-id'] })
@@ -265,19 +222,8 @@ async function cmdRenameId(args: string[]): Promise<void> {
 
 const LEAD_USAGE = 'usage: seeyourai agent lead [<agent> | --clear]   or   seeyourai agent lead <agent> --full-scope | --no-full-scope'
 
-const lead: Command = {
-  name: 'lead',
-  botVerb: true,
-  help: [
-    '  seeyourai agent lead [<agent> | --clear]',
-    '                                       [whole computer] your main agent: pinned first on the dashboard; one at most, never a gate.',
-    '                                       No argument shows it; --clear removes it',
-    '  seeyourai agent lead <agent> --full-scope | --no-full-scope',
-    '                                       [whole computer] let the lead agent ask to change every agent\'s model, effort and restart',
-    '                                       (each change waits for your OK); only you, at your own terminal',
-  ],
-  run: cmdLead,
-}
+/** What `lead` does (its words and help: ./table/bot-config.ts). */
+export const lead: Command['run'] = cmdLead
 
 async function cmdLead(args: string[]): Promise<void> {
   const flags = args.filter(a => a.startsWith('-'))
@@ -315,17 +261,8 @@ async function cmdLead(args: string[]): Promise<void> {
   }
 }
 
-const provider: Command = {
-  name: 'provider',
-  botVerb: true,
-  help: [
-    '  seeyourai agent provider <agent> [claude | ollama [--model NAME] [--context N] [--replies tool|fallback|text]] [--fix-cmd]',
-    '                                       [this agent\'s config] rewrites <agent>.env outside its folder; what it runs on, and changing that',
-    '                                       (what is left out stays; --fix-cmd also changes BOT_CMD to suit); needs a restart',
-    '  seeyourai agent provider <agent> models  [this agent\'s config] the models it could use',
-  ],
-  run: cmdProvider,
-}
+/** What `provider` does (its words and help: ./table/bot-config.ts). */
+export const provider: Command['run'] = cmdProvider
 
 async function cmdProvider(args: string[]): Promise<void> {
   const { positionals, values, bools } = parseArgs(args, { valueFlags: ['model', 'context', 'replies'], boolFlags: ['fix-cmd'] })
@@ -348,12 +285,8 @@ async function cmdProvider(args: string[]): Promise<void> {
   }
 }
 
-const access: Command = {
-  name: 'access',
-  botVerb: true,
-  help: ['  seeyourai agent access <agent> [list|pair <code>|deny <code>|add <id>|remove <id>|policy <mode>]  [this agent\'s config] Telegram pairing state'],
-  run: cmdAccess,
-}
+/** What `access` does (its words and help: ./table/bot-config.ts). */
+export const access: Command['run'] = cmdAccess
 
 async function cmdAccess(args: string[]): Promise<void> {
   const name = args[0] ?? die('usage: seeyourai agent access <agent> [list|pair|deny|add|remove|policy]')
@@ -367,17 +300,8 @@ async function cmdAccess(args: string[]): Promise<void> {
 
 const PERMISSIONS_USAGE = 'usage: seeyourai agent permissions <agent> [auto|bypass]'
 
-const permissions: Command = {
-  name: 'permissions',
-  botVerb: true,
-  help: [
-    '  seeyourai agent permissions <agent> [auto|bypass]',
-    '                                       [this agent\'s config] rewrites PERMISSIONS in <agent>.env outside its folder; how it answers permission prompts:',
-    '                                       auto (risky actions checked) or bypass (nothing checked; you type the agent\'s name, an agent cannot);',
-    '                                       applies on its next restart',
-  ],
-  run: cmdPermissions,
-}
+/** What `permissions` does (its words and help: ./table/bot-config.ts). */
+export const permissions: Command['run'] = cmdPermissions
 
 async function cmdPermissions(args: string[]): Promise<void> {
   const name = args[0] ?? die(PERMISSIONS_USAGE)
@@ -410,17 +334,8 @@ async function cmdPermissions(args: string[]): Promise<void> {
 
 const BILLING_USAGE = 'usage: seeyourai agent billing <agent> [plan | api-key [--workspace ID]] [--key-stdin] [--remove-key] [--drop-hand-settings]'
 
-const billing: Command = {
-  name: 'billing',
-  botVerb: true,
-  help: [
-    '  seeyourai agent billing <agent> [plan | api-key [--workspace ID]] [--key-stdin] [--remove-key] [--drop-hand-settings]',
-    '                                       [this agent\'s config] what a Claude Code agent bills: its plan (default) or an Anthropic API key;',
-    '                                       --key-stdin reads the key from stdin (never an argument); --workspace \'\' clears it;',
-    '                                       --drop-hand-settings takes a hand-written --settings out of BOT_CMD; applies on its next restart',
-  ],
-  run: cmdBilling,
-}
+/** What `billing` does (its words and help: ./table/bot-config.ts). */
+export const billing: Command['run'] = cmdBilling
 
 async function cmdBilling(args: string[]): Promise<void> {
   const { positionals, values, bools } = parseArgs(args, { valueFlags: ['workspace'], boolFlags: ['key-stdin', 'remove-key', 'drop-hand-settings'] })
@@ -441,10 +356,8 @@ async function cmdBilling(args: string[]): Promise<void> {
   }
 }
 
-const idleFit: Command = {
-  name: 'idle-fit',
-  run: cmdIdleFit,
-}
+/** What `idleFit` does (its words and help: ./table/bot-config.ts). */
+export const idleFit: Command['run'] = cmdIdleFit
 
 // Compute IDLE_CLEAR_MINUTES from a bot's own activity history; idle distributions
 // differ per bot, so no constant fits.
@@ -474,5 +387,3 @@ async function cmdIdleFit(args: string[]): Promise<void> {
     process.stdout.write(`  applied: ${name} IDLE_CLEAR_MINUTES ${current || '(unset)'} -> ${fit.recommended}\n`)
   }
 }
-
-export const botConfigCommands: Command[] = [status, brainCheck, info, config, rename, renameId, lead, provider, permissions, billing, access, idleFit]

@@ -7,7 +7,7 @@ import {
   ASK_JOIN_MS, FIRST_ANSWER_MAX_MS, NEXT_ANSWER_GAP_MS, canDrawTurns, duration, failureOf, madeCount, madeOf, madeRows,
   noteStopped, readStopped, stoppedKey, turnView, turnsOf, type TurnLine,
 } from '../src/ui/chat-turns.ts'
-import { FAILED, NO_ANSWER, UNMATCHED, UNSURE } from '../src/commands/reply-fallback.ts'
+import { FAILED, NO_ANSWER, UNMATCHED, UNSURE } from '../src/chat/unanswered.ts'
 
 const T0 = Date.UTC(2026, 10, 2, 9, 0, 0)
 const MIN = 60_000

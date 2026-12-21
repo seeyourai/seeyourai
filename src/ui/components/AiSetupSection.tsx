@@ -1,4 +1,4 @@
-import type { AiSetup, WorkerHarnessInfo } from '../../lib/ai-setup/types.ts'
+import type { AiSetup, WorkerHarnessInfo } from '../../ai-setup/view.ts'
 import { aiSetupRows, aiSetupView } from '../ai-setup-rows.ts'
 import { Fragment } from 'react'
 import { api } from '../api.ts'

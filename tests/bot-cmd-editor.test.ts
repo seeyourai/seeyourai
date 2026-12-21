@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { buildBotCmd, KNOWN_CHANNELS, parseBotCmd } from '../src/ui/botcmd.ts'
-import { declaredPluginChannels } from '../src/lib/channels/channel-health.ts'
+import { declaredPluginChannels } from '../src/channels/health.ts'
 
 const TELEGRAM = 'plugin:telegram@claude-plugins-official'
 const CHANNELS = [TELEGRAM, 'server:mail', 'server:web']

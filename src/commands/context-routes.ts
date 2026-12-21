@@ -2,11 +2,14 @@
 //   GET /api/bot/<name>/context   what the agent sends to the model per turn, split by part
 
 import { readFile } from 'node:fs/promises'
-import { botEnvPath, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
+import { resolveBotRef } from '../agents/index.ts'
+import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
 import { measureBotContext } from '../lib/bot/context-breakdown.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { currentOf } from './bot-harness.ts'
-import { botFromPath, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { currentOf } from '../agent-settings/index.ts'
+import { botFromPath, homeOf, knownBots } from './route-kit.ts'
+import { requireFull, type RouteCtx } from '../access/index.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
 
 export interface ContextRouteOpts {
   botsDir?: string

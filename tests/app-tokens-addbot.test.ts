@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { addBotToApp, appsForBot, appTokensPath, createAppToken, loadAppTokens, removeBotFromApp, verifyAppToken } from '../src/lib/access/app-tokens.ts'
+import { addBotToApp, appsForBot, appTokensPath, createAppToken, loadAppTokens, removeBotFromApp, verifyAppToken } from '../src/access/app-tokens.ts'
 import { appAddBot, appRemoveBot } from '../src/cli/app-tokens-cli.ts'
 import { mkdtemp } from './tmp'
 

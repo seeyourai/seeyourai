@@ -6,20 +6,22 @@ import { rm } from 'node:fs/promises'
 import { mkdtemp } from './tmp.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authRoutes, SESSION_COOKIE, type AuthRouteDeps } from '../src/commands/auth-routes.ts'
-import { deviceRoutes } from '../src/commands/device-routes.ts'
-import { authBrowser, ownerAtTerminal } from '../src/commands/auth.ts'
+import { authRoutes, type AuthRouteDeps } from '../src/access/auth-routes.ts'
+import { SESSION_COOKIE } from '../src/access/cookie.ts'
+import { deviceRoutes } from '../src/access/device-routes.ts'
+import { authBrowser, ownerAtTerminal } from '../src/access/auth-cli.ts'
 import { touchIdActionFor } from '../src/cli/auth.ts'
-import { authDir, digest, loadAuth, saveAuth, sessionRecord, toB64Url, updateAuth } from '../src/lib/access/auth-store.ts'
-import { createLocalLink, consumeLocalLink, isThisMacBrowser, LOCAL_LINK_TTL_MS, peekLocalLink } from '../src/lib/access/local-link.ts'
-import { drainOwnerNotices } from '../src/lib/access/owner-notice.ts'
-import { createDeviceRequestStore } from '../src/lib/access/device-requests.ts'
-import { sessionScope } from '../src/lib/access/scope-policy.ts'
-import { signInHave } from '../src/lib/access/sign-in-have.ts'
-import { createGate } from '../src/lib/access/gate.ts'
-import { isFullSession, isOwnerSession, type RouteCtx } from '../src/commands/route-kit.ts'
-import { authRemove, authSetPassword } from '../src/commands/auth.ts'
-import { hashPassword } from '../src/lib/access/auth-store.ts'
+import { authDir, loadAuth, saveAuth, sessionRecord, updateAuth } from '../src/access/auth-store.ts'
+import { digest, toB64Url } from '../src/lib/core/secrets.ts'
+import { createLocalLink, consumeLocalLink, isThisMacBrowser, LOCAL_LINK_TTL_MS, peekLocalLink } from '../src/access/local-link.ts'
+import { drainOwnerNotices } from '../src/access/owner-notice.ts'
+import { createDeviceRequestStore } from '../src/access/device-requests.ts'
+import { sessionScope } from '../src/access/scope-policy.ts'
+import { signInHave } from '../src/access/sign-in-have.ts'
+import { createGate } from '../src/access/gate.ts'
+import { isFullSession, isOwnerSession, type RouteCtx } from '../src/access/require.ts'
+import { authRemove, authSetPassword } from '../src/access/auth-cli.ts'
+import { hashPassword } from '../src/access/auth-store.ts'
 
 const dirs: string[] = []
 const home = async () => { const d = await mkdtemp(join(tmpdir(), 'sya-localpk-')); dirs.push(d); return d }
@@ -222,7 +224,7 @@ describe('signing in with the link, then a localhost passkey', () => {
   test('the passkey steps need the link session: no cookie, or an ordinary session, is refused', async () => {
     const dir = await home()
     expect((await send(dir, '/auth/local/passkey/begin', { body: {} })).status).toBe(403)
-    const { createSession } = await import('../src/lib/access/auth-store.ts')
+    const { createSession } = await import('../src/access/auth-store.ts')
     // A PIN sign-in is Owner, but only a FRESH one adds a passkey from the dashboard (tests/add-passkey.test.ts): this one is an hour old.
     const plain = (await createSession(dir, 'PIN', { now: Date.now() - 60 * 60_000, ttlMs: 86_400_000, meta: { method: 'PIN' } }))!
     expect((await send(dir, '/auth/local/passkey/begin', { cookie: plain, body: {} })).status).toBe(403)
@@ -373,7 +375,7 @@ describe('at the terminal', () => {
 
   test('with no Touch ID (Linux) it falls back to the PIN, password or recovery code', async () => {
     const h = await home()
-    const { hashPassword } = await import('../src/lib/access/auth-store.ts')
+    const { hashPassword } = await import('../src/access/auth-store.ts')
     await saveAuth(authDir(h), { ...(await loadAuth(authDir(h))), pinHash: await hashPassword('482913') })
     expect(await ownerAtTerminal({ seeyouraiHome: h }, t({ ask: async () => '482913' }), "set up sign-in for this Mac's browser", { sheetAlways: true })).toBeNull()
     expect(await ownerAtTerminal({ seeyouraiHome: h }, t({ ask: async () => '000000' }), 'x', { sheetAlways: true })).toContain('Not changed')
@@ -467,7 +469,7 @@ describe('review fixes', () => {
   test('the terminal permission refuses a stale localhost session and allows a fresh one', async () => {
     const dir = await home()
     const { cookie } = await setUp(dir)
-    const { terminalPermission } = await import('../src/commands/terminal-access.ts')
+    const { terminalPermission } = await import('../src/access/terminal-access.ts')
     const ctx: RouteCtx = { access: 'full', via: 'session', signIn: true, scope: 'owner' }
     const ask = () => terminalPermission(new Request('http://localhost:4300/x', { headers: { cookie: `${SESSION_COOKIE}=${cookie}` } }), ctx, dir)
     await updateAuth(dir, s => ({ ...s, enforce: true, pinHash: 'x' as never }))
@@ -479,7 +481,7 @@ describe('review fixes', () => {
   test('every sign-in at any loopback Host is marked and lasts 12 hours at most, the PIN included', async () => {
     const dir = await home()
     await saveAuth(dir, { ...(await loadAuth(dir)), pinHash: await hashPassword('482913'), passwordHash: await hashPassword('correct horse battery') })
-    const pinGuard = (await import('../src/lib/access/pin-guard.ts')).createPinGuard()
+    const pinGuard = (await import('../src/access/pin-guard.ts')).createPinGuard()
     for (const host of ['localhost:4300', '127.0.0.1:4300', '[::1]:4300']) {
       const withPin = await send(dir, '/auth/pin', { host, body: { pin: '482913' } }, { pinGuard })
       const pw = await send(dir, '/auth/password', { host, body: { password: 'correct horse battery' } })
@@ -573,7 +575,7 @@ describe('review fixes', () => {
   test('it does not make sign-in "configured", so Locked is still refused with only a localhost passkey', async () => {
     const dir = await home()
     await setUp(dir)
-    const { isConfigured } = await import('../src/lib/access/auth-store.ts')
+    const { isConfigured } = await import('../src/access/auth-store.ts')
     expect(isConfigured(await loadAuth(dir))).toBe(false)
   })
 

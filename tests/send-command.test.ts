@@ -3,8 +3,8 @@
 // an unreviewed yes.
 
 import { test, expect } from 'bun:test'
-import { normalizeCommand, decideSend } from '../src/lib/bot/send-command.ts'
-import { showsTurn } from '../src/lib/claude/turn.ts'
+import { normalizeCommand, decideSend } from '../src/screen/send-command.ts'
+import { showsTurn } from '../src/screen/turn-lines.ts'
 import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
 
 // Captured with escapes, as the dashboard captures it: only the empty input box lets it type.

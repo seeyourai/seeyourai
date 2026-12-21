@@ -7,12 +7,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement as h, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { buildSchedulePrompt, runSchedule } from '../src/commands/run-schedule.ts'
-import { addScheduleCommand } from '../src/commands/schedule-add.ts'
+import { buildSchedulePrompt, runSchedule } from '../src/schedules/run.ts'
+import { addScheduleCommand } from '../src/schedules/add.ts'
 import { tickOne } from '../src/commands/tick.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { markWindowStart, setPaused, updateSchedule } from '../src/lib/bot/schedule-edit.ts'
-import { parseRanFrontmatter, parseRunsFrontmatter, parseWindowEndedFrontmatter, tickStamp } from '../src/lib/bot/schedule-file.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { markWindowStart, setPaused, updateSchedule } from '../src/schedules/edit.ts'
+import { parseRanFrontmatter, parseRunsFrontmatter, parseWindowEndedFrontmatter } from '../src/schedules/file.ts'
+import { tickStamp } from '../src/lib/core/dates.ts'
 import {
   clock12,
   normalizeRepeat,
@@ -30,9 +31,9 @@ import {
   windowEndPrompt,
   windowNote,
   windowStartNote,
-} from '../src/lib/bot/schedule-repeat.ts'
-import { buildCalendar, eventDays, type ScheduleInfo } from '../src/lib/bot/schedule-view.ts'
-import { describeTrigger } from '../src/lib/bot/schedule-when.ts'
+} from '../src/calendar/repeat.ts'
+import { buildCalendar, eventDays, type ScheduleInfo } from '../src/schedules/view.ts'
+import { describeTrigger } from '../src/calendar/index.ts'
 import { blankForm, formFromSource, formTarget, repeatLabels } from '../src/ui/schedule-form.ts'
 import { mkdtemp } from './tmp'
 
@@ -536,7 +537,7 @@ describe('the calendar shows windows and the new rules', () => {
 describe('daylight saving, in America/New_York', () => {
   test('a spring-forward gap is skipped, and 9-to-5 still ends at 17:00', async () => {
     const home = await mkdtemp(join(tmpdir(), 'syai-dst-'))
-    const src = join(import.meta.dir, '..', 'src', 'lib', 'bot', 'schedule-repeat.ts')
+    const src = join(import.meta.dir, '..', 'src', 'calendar', 'repeat.ts')
     const script = join(home, 'dst.ts')
     await writeFile(script, `
       import { windowEnd, repeatRunsBetween } from ${JSON.stringify(src)}

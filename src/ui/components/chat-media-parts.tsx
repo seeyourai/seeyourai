@@ -6,8 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { ExternalLinkIcon, FileCodeIcon, PanelRightIcon, XIcon } from 'lucide-react'
-import type { Attachment } from '../../lib/channels/chat-markers.ts'
-import { HTML_ATTACHMENT_QUERY, HTML_ATTACHMENT_SANDBOX, htmlAttachmentWarning, htmlAttachmentWindowDoc, isHtmlAttachment } from '../../lib/channels/html-attachment.ts'
+import { type Attachment, HTML_ATTACHMENT_QUERY, HTML_ATTACHMENT_SANDBOX, htmlAttachmentWarning, htmlAttachmentWindowDoc, isHtmlAttachment } from '../../chat/view.ts'
 import { albumLayout, type ImagePart } from '../chat-media.ts'
 import { attachmentDownloadUrl, capText, codeLang, collapsedText, extLabel, fileIcon, looksBinary, PREVIEW_MAX_BYTES, previewKind, safeDownloadName, type PreviewKind } from '../chat-files.ts'
 import { Button } from '@/components/ui/button'

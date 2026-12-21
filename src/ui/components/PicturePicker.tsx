@@ -3,19 +3,19 @@
 // palette. A preview at every size shows what it will look like, and Save makes it so (BOT_PICTURE in the bot's
 // declaration; no restart). Under Avatar: Eye-bot, the bot's own model when it has one, "Your image" when one
 // has been uploaded, "Add your own (.vrm)" and "Add an image". The server checks both files
-// (commands/avatar-routes.ts). Taking the own model off moves it aside (avatar.vrm.bak). Also the "Give <bot>
+// (pictures/routes.ts). Taking the own model off moves it aside (avatar.vrm.bak). Also the "Give <bot>
 // a face" nudge on a bot's page, which leads here until a picture is chosen.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
 import { botPictureOf, picturesVersion, subscribePictures } from '../bot-identity.ts'
-import { botTabHref } from '../bot-tabs.ts'
+import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { ASK_HOLD_MS, avatarTiles, chooseState, letItChooseMessage, nudgeKey, removeOwnPrompt, SUGGESTED_EMOJI, WAY_HINTS } from '../bot-picture.ts'
 import { hasOwn } from '../avatar/BotAvatar.tsx'
 import { ensureOwnStill } from '../avatar/own-still.ts'
 import { refreshBots } from '../useBotList.ts'
 import { useBotLabel } from '../useBotLabel.ts'
-import { cleanPictureText, initialsOfName, isOneEmoji, MAX_PICTURE_IMAGE_BYTES, parsePicture, PICTURE_COLORS, pictureColorOf, type PictureColorId } from '../../lib/bot/picture.ts'
+import { cleanPictureText, initialsOfName, isOneEmoji, MAX_PICTURE_IMAGE_BYTES, parsePicture, PICTURE_COLORS, pictureColorOf, type PictureColorId } from '../../pictures/view.ts'
 import { hasPictureImage, pictureImageUrl, preparePictureImage } from '../picture-image.ts'
 import { BotPicture, type PictureSize } from './BotPicture.tsx'
 import { ErrorBox } from './basics.tsx'

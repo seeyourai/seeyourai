@@ -2,7 +2,7 @@
 // Pure, so a test can move the date without a browser. Week starts on Sunday.
 // The list still reads "from now"; its address only moves the title and the arrows.
 
-import { localDateKey, parseLocalDate } from '../lib/bot/schedule-when.ts'
+import { localDateKey, parseLocalDate } from '../lib/core/dates.ts'
 
 export type CalView = 'day' | 'week' | 'month' | 'list'
 

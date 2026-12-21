@@ -1,4 +1,4 @@
-// Touch ID at the CLI owner check (commands/auth ownerAtTerminal). The authenticator is injected:
+// Touch ID at the CLI owner check (access/auth-cli ownerAtTerminal). The authenticator is injected:
 // no test ever shows a real system sheet. Invented PIN only, temp home only.
 
 import { afterEach, describe, expect, test } from 'bun:test'
@@ -6,9 +6,9 @@ import { mkdtemp } from './tmp.ts'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir, hashPassword, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
-import { ownerAsk, ownerAtTerminal } from '../src/commands/auth.ts'
-import { agentAbove, touchIdAvailable } from '../src/lib/system/touch-id.ts'
+import { authDir, hashPassword, loadAuth, saveAuth } from '../src/access/auth-store.ts'
+import { ownerAsk, ownerAtTerminal } from '../src/access/auth-cli.ts'
+import { agentAbove, touchIdAvailable } from '../src/access/touch-id.ts'
 
 const dirs: string[] = []
 afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }) })
@@ -121,7 +121,7 @@ describe('ownerAtTerminal with Touch ID', () => {
   })
 
   test('the sheet names the scope before the self-declared name', async () => {
-    const { createDeviceRequestStore } = await import('../src/lib/access/device-requests.ts')
+    const { createDeviceRequestStore } = await import('../src/access/device-requests.ts')
     const h = await home('482913')
     const store = createDeviceRequestStore(authDir(h))
     const made = await store.request({ ip: '192.0.2.5', userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/120', name: 'full access' } as never)

@@ -1,7 +1,7 @@
 // What a bot's picture shows, worked out from its settings: one pure function, so every page
 // draws a bot the same way (components/BotPicture.tsx draws it). No DOM.
 //
-//   a chosen avatar        the still of its own model, when it has one (lib/bot/avatar.ts ownStill), with
+//   a chosen avatar        the still of its own model, when it has one (pictures/avatar.ts ownStill), with
 //                          the still Eye-bot of its colour (assets/eyebot-stills.webp) under it until that
 //                          loads, and for good if it cannot; without one, that Eye-bot
 //   a chosen image         the uploaded still (the same avatar-still address), or letters until it is known
@@ -10,13 +10,13 @@
 //                          else its first two letters on a colour from its name
 
 import { avatarHue, EYEBOT_HUE } from './avatar/avatar-color.ts'
-import { initialsOfName, parsePicture, pictureBg, pictureColorOf, type PictureColorId } from '../lib/bot/picture.ts'
+import { initialsOfName, parsePicture, pictureBg, pictureColorOf, type PictureColorId } from '../pictures/view.ts'
 
 /** The stills are Eye-bot turned round the colour wheel in this many steps (tools/media/bot-stills.ts makes them). */
 export const STILL_FRAMES = 24
 /** One still's width and height, in pixels (the sheet is STILL_FRAMES of them side by side). */
 export const STILL_PX = 128
-/** Where the daemon serves the sheet (commands/avatar-routes.ts). */
+/** Where the daemon serves the sheet (pictures/routes.ts). */
 export const STILLS_URL = '/api/avatar/eyebot-stills.webp'
 
 /** Hue (OKLCH degrees) of still `i`: the sheet's script and the page agree on it here. */
@@ -30,7 +30,7 @@ export function stillFor(bot: string): number {
   return Math.round(avatarHue(bot) / step) % STILL_FRAMES
 }
 
-/** Where the still of a bot's own avatar is (commands/avatar-routes.ts): `version` makes a new still a new address. A bot on another computer (`name@host`) is read through this one. */
+/** Where the still of a bot's own avatar is (pictures/routes.ts): `version` makes a new still a new address. A bot on another computer (`name@host`) is read through this one. */
 export const ownStillUrl = (bot: string, version: string): string =>
   `/api/bot/${encodeURIComponent(bot)}/avatar-still?v=${encodeURIComponent(version)}`
 

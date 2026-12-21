@@ -5,7 +5,7 @@
 
 import { cloneKey, markSeen, readSeen } from './chat-seen.ts'
 import type { KV } from '../../packages/talk-sdk/src/browser/prefs.ts'
-import { splitMarkers } from '../lib/channels/chat-markers.ts'
+import { splitMarkers } from '../chat/view.ts'
 
 /** How many recent lines of an agent's chat are read to find its unread ones. */
 export const GLANCE_READ = 20

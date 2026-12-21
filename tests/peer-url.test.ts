@@ -1,12 +1,12 @@
 // The https address a computer reports for its dashboard is accepted in one shape only
-// (lib/access/peer-url.ts), and a bad one is dropped on the way through discovery.
+// (access/peer-url.ts), and a bad one is dropped on the way through discovery.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { PEER_URL_MAX, peerDashboardUrl, peerUrlFor } from '../src/lib/access/peer-url.ts'
+import { PEER_URL_MAX, peerDashboardUrl, peerUrlFor } from '../src/access/peer-url.ts'
 import { discoverPeers, parseTailscaleStatus, type PeerRecord } from '../src/commands/discover.ts'
-import { createRemoteServices } from '../src/commands/remote-services.ts'
+import { createRemoteServices } from '../src/computers/services.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

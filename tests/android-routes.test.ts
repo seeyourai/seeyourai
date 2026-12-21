@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ANDROID_APK_PATH, ANDROID_LATEST_PATH, androidRoutes, MAX_APK_BYTES, readAndroidBuild } from '../src/commands/android-routes.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { mkdtempSync } from './tmp'
 
 let home = ''

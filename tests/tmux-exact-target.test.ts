@@ -5,7 +5,7 @@ import { expect } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { rmSync } from 'node:fs'
 import { capturePane, hasSession, killSession, newSession, paneInMode, panePids, pasteBlock, sendEnter, sendKey, sendKeysLiteral, sendTerminalKey, sessionCreated } from '../src/lib/system/tmux.ts'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.

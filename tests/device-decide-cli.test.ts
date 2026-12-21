@@ -2,10 +2,12 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDeviceDecide, authDeviceRevoke, authDevices, authLogoutAll } from '../src/commands/auth.ts'
-import { authRoutes, SESSION_COOKIE } from '../src/commands/auth-routes.ts'
-import { authDir, createSession, loadAuth, revokeSession, toB64Url, updateAuth } from '../src/lib/access/auth-store.ts'
-import { createDeviceRequestStore, deviceRequestsPath, mintDeviceSession } from '../src/lib/access/device-requests.ts'
+import { authDeviceDecide, authDeviceRevoke, authDevices, authLogoutAll } from '../src/access/auth-cli.ts'
+import { authRoutes } from '../src/access/auth-routes.ts'
+import { SESSION_COOKIE } from '../src/access/cookie.ts'
+import { authDir, createSession, loadAuth, revokeSession, updateAuth } from '../src/access/auth-store.ts'
+import { toB64Url } from '../src/lib/core/secrets.ts'
+import { createDeviceRequestStore, deviceRequestsPath, mintDeviceSession } from '../src/access/device-requests.ts'
 import { mkdtemp } from './tmp'
 
 let home: string
@@ -44,7 +46,7 @@ test('deny, unknown, expired', async () => {
 test('two processes deciding and asking at once lose nothing', async () => {
   const dir = authDir(home)
   const one = (n: number) => Bun.spawn(['bun', '-e', `
-    const { createDeviceRequestStore } = await import('${join(import.meta.dir, '..', 'src/lib/access/device-requests.ts')}')
+    const { createDeviceRequestStore } = await import('${join(import.meta.dir, '..', 'src/access/device-requests.ts')}')
     const s = createDeviceRequestStore(${JSON.stringify(dir)})
     for (let i = 0; i < 4; i++) await s.request({ ip: '192.0.2.' + (${n} * 10 + i), name: '', device: 'x', shortSignIn: null })
   `], { stdout: 'ignore', stderr: 'pipe' })

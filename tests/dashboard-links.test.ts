@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { Glob } from 'bun'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { boardViewOf } from '../src/ui/bot-tabs.ts'
-import { detailsHref, detailsMenu, movedTo, talkHref } from '../src/ui/links.ts'
+import { boardViewOf } from '../src/lib/core/bot-tabs.ts'
+import { detailsHref, detailsMenu, movedTo, talkHref } from '../src/lib/core/links.ts'
 import { mkdtempSync } from './tmp'
 
 interface Route { kind: string; tab: string; bot?: string; botTab?: string; to?: string; unknown?: true }
@@ -88,7 +88,7 @@ describe('links in the code', () => {
 describe('routes', () => {
   test('agent-opened views resolve to tabs of the agent who requested them', async () => {
     const { canvasViewHref } = (await ui('canvas/navigation.ts')) as {
-      canvasViewHref(bot: string, view: import('../src/lib/channels/canvas-navigation.ts').CanvasView): string
+      canvasViewHref(bot: string, view: import('../src/canvas/navigation.ts').CanvasView): string
     }
     for (const tab of ['board', 'schedules', 'activity'] as const) {
       expect(parseRoute(canvasViewHref('helperbot', tab))).toMatchObject({ bot: 'helperbot', botTab: tab })

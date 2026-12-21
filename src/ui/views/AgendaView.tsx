@@ -28,7 +28,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Section, SectionStack } from '../components/Section.tsx'
 import { ScheduleFormModal, startForm, type FormTarget } from '../components/ScheduleForm.tsx'
-import { scheduleHref } from '../links.ts'
+import { scheduleHref } from '../../lib/core/links.ts'
 import { isRemoteBot } from '../chat-timeline.ts'
 import { botChips, botStillThere, listRows, nameMatches, readPrefs, rowIsProblem, runsOfBot, visibleRows, writePrefs, type ListFilter, type ListPrefs, type ListRow } from '../schedule-list.ts'
 

@@ -1,10 +1,10 @@
 // Which launch command an agent gets when BOT_HARNESS names another tool than Claude Code.
 // Pure: no agent is started and no home is read.
 import { describe, expect, test } from 'bun:test'
-import { renderBotEnvScaffold } from '../src/commands/bots.ts'
-import { applyHarnessToEnv } from '../src/commands/bot-harness.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import { ANTIGRAVITY, CLAUDE_CODE, CODEX, harnessOf, isStockClaudeCmd, launchCmdOf } from '../src/lib/harness/harness.ts'
+import { renderBotEnvScaffold } from '../src/agents/declaration.ts'
+import { applyHarnessToEnv } from '../src/agent-settings/runs-on.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import { ANTIGRAVITY, CLAUDE_CODE, CODEX, harnessOf, isStockClaudeCmd, launchCmdOf } from '../src/harness/which.ts'
 
 const launch = (env: Record<string, string>) => launchCmdOf(env, harnessOf(env).harness)
 

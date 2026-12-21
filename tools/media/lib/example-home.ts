@@ -6,8 +6,8 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { copyFolderSync } from '../../../src/lib/bot/copy-folder.ts'
-import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
+import { copyFolderSync } from '../../../src/lib/core/copy-folder.ts'
+import { escapeCwd } from '../../../src/lib/core/transcript.ts'
 import { ago } from './clock.ts'
 
 /** What a failed call of each tool says, in the example transcripts. */

@@ -16,12 +16,12 @@ import {
   removeBot,
   renderBotEnvScaffold,
   renderConfigList,
-} from '../src/commands/bots.ts'
-import { aliasBot, removeAlias, renderAliasWrapper } from '../src/commands/bot-shortcut.ts'
+} from '../src/agents/declaration.ts'
+import { aliasBot, removeAlias, renderAliasWrapper } from '../src/agents/shortcut.ts'
 import { mkdtemp } from './tmp'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import { idleClear } from '../src/commands/idle-clear.ts'
-import type { BotContext } from '../src/lib/bot/config.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import { idleClear } from '../src/session/idle-clear.ts'
+import type { BotContext } from '../src/agents/config.ts'
 
 describe('pure helpers', () => {
   test('isSecretKey flags token/secret/password/apikey/_KEY', () => {

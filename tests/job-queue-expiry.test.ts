@@ -1,12 +1,13 @@
 // A queued job does not wait for ever; a question in plain text is not "done"; Ctrl-C detaches; a sleeping worker is
 // warned about at submit; one displayStatus reads old and new records the same. Invented names, an injected clock,
 // no sleeps.
+import { awayWarning, detachedLine, statusLine } from '../src/workers/job-words.ts'
 import { describe, expect, test } from 'bun:test'
-import { awayWarning, detachedLine, runJobCli, statusLine } from '../src/commands/job-cli.ts'
-import { noticeKind } from '../src/lib/jobs/job-notice.ts'
-import { PACKAGE_TTL_MS } from '../src/lib/jobs/agent-package.ts'
-import { claim, finish, newJob, QUEUE_TTL_MS, seenLine, sweep, type Job } from '../src/lib/jobs/job-store.ts'
-import { displayStatus, endsWithQuestion, statusWords, withRunRecord } from '../src/lib/jobs/run-record.ts'
+import { runJobCli } from '../src/workers/job-cli.ts'
+import { noticeKind } from '../src/workers/job-notice.ts'
+import { PACKAGE_TTL_MS } from '../src/link/agent-package.ts'
+import { claim, finish, newJob, QUEUE_TTL_MS, seenLine, sweep, type Job } from '../src/workers/job-store.ts'
+import { displayStatus, endsWithQuestion, statusWords, withRunRecord } from '../src/workers/run-record.ts'
 import { jobWords } from '../src/ui/run-now.ts'
 import { runState } from '../src/ui/run-rows.ts'
 

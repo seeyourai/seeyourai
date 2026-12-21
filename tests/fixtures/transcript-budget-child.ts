@@ -6,8 +6,8 @@
 import { join } from 'node:path'
 
 const [what, projectsDir, botDir, nowIso, root = join(import.meta.dir, '..', '..')] = process.argv.slice(2)
-const { gatherTelemetry } = await import(join(root, 'src/lib/claude/telemetry.ts'))
-const { gatherUsage, encodeProjectDir } = await import(join(root, 'src/commands/usage.ts'))
+const { gatherTelemetry } = await import(join(root, 'src/plan/telemetry.ts'))
+const { gatherUsage, encodeProjectDir } = await import(join(root, 'src/plan/usage.ts'))
 const now = new Date(nowIso!)
 const bots = [{ name: 'bigbot', dir: botDir! }]
 
@@ -17,7 +17,7 @@ if (what === 'telemetry') {
   const t = await gatherTelemetry({ claudeProjectsDir: projectsDir, bots, now, sinceHours: 24, maxEvents: 1_000_000 })
   count = t.summary.totalCalls
 } else if (what === 'schedules') {
-  const { readRuns, scheduleHistory } = await import(join(root, 'src/lib/bot/schedule-history.ts'))
+  const { readRuns, scheduleHistory } = await import(join(root, 'src/schedules/history.ts'))
   for (let poll = 0; poll < 5; poll++) {
     const runs = await readRuns(join(projectsDir!, encodeProjectDir(botDir!)), now.getTime())
     scheduleHistory([{ name: 'brief', cron: '0 * * * *' }], runs, now.getTime())

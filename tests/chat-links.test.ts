@@ -188,7 +188,7 @@ describe('splitLinks: bare host names (bare = true)', () => {
       expect(bareTexts(t)).toEqual([])
   })
   test('emails stay plain; a full URL links once, whole', () => {
-    expect(bareTexts('mail me@example.com or me@mail.example.com or sam.io@example.org')).toEqual([])
+    expect(bareTexts('mail me@example.com or me@mail.example.com or kim.io@example.org')).toEqual([])
     expect(bareLinks('go https://example.com/a and example.org')).toEqual([
       { kind: 'link', text: 'https://example.com/a', href: 'https://example.com/a' },
       { kind: 'link', text: 'example.org', href: 'https://example.org/' },

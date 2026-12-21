@@ -10,17 +10,17 @@
 // by reading the file backwards in chunks until that message is found (`contextFor`).
 //
 // The file system is a parameter (`Io`), so a test can count the bytes read. Self-contained on
-// purpose, like the thread layout in src/commands/chat.ts: it re-implements it, it imports none of it.
+// purpose, like the thread layout in src/chat/store.ts: it re-implements it, it imports none of it.
 
 import { createHash } from 'node:crypto'
 import { closeSync, openSync, readdirSync, readSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { applyEditsToRecords, deleteNote, editNote, isDelete, isEdit } from './edits.ts'
 import { fromHost, hostNote, reactionDeliveries } from './reactions.ts'
-import { readSource, sourceMeta } from '../../src/lib/channels/message-source.ts'
-import { parseSurface } from '../../src/lib/channels/surface.ts'
-import { parseSender, type Sender } from '../../src/lib/channels/sender.ts'
-import { replyNoteFor } from '../../src/lib/channels/chat-reply.ts'
+import { readSource, sourceMeta } from '../../src/chat/message-source.ts'
+import { parseSurface } from '../../src/chat/surface.ts'
+import { parseSender, type Sender } from '../../src/access/sender.ts'
+import { replyNoteFor } from '../../src/chat/reply.ts'
 
 export interface Io {
   stat(path: string): { ino: number; size: number } | null
@@ -311,7 +311,7 @@ export function cursorFor(io: Io, dir: string, f: string, state: InboundState, o
 /**
  * Runs `fn`, which reads the thread file `path` by its path, and gives its answer only when the path
  * named the same file (inode) before and after, and nothing was gone meanwhile. A roll renames the live
- * file and starts a new one (src/lib/channels/thread-roll.ts): a stat of the old file followed by a read
+ * file and starts a new one (src/chat/thread-roll.ts): a stat of the old file followed by a read
  * of the new one would take the new file's bytes for the old one's. Null = try again on the next pass.
  */
 function sameFile<T>(io: Io, path: string, fn: () => T): T | null {
@@ -926,7 +926,7 @@ function newInboundIn(
     if (rec?.direction !== 'in') continue // "out" lines are our own replies; reaction/edit/delete lines have no direction
     const host = fromHost(rec)
     const surface = parseSurface(rec.surface)
-    // Who sent it, as the server worked it out when the line was stored (lib/channels/sender.ts); cleaned again here.
+    // Who sent it, as the server worked it out when the line was stored (access/sender.ts); cleaned again here.
     // Where an outside app said it was written: claimed by that app, cleaned again here, kept apart from the sender's attributes.
     const source = readSource(rec.source)
     const sender = parseSender({ device: rec.device, via: rec.via, auth: rec.auth, device_id: rec.device_id, person_id: rec.person_id, person: rec.person, role: rec.role, trust: rec.trust, agents: rec.agents })

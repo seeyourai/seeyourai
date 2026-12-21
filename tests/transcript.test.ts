@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { rm, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { escapeCwd, transcriptDir, activeTranscript, fileSize, scanInjection } from '../src/lib/claude/transcript.ts'
+import { escapeCwd, transcriptDir, activeTranscript, fileSize, scanInjection } from '../src/lib/core/transcript.ts'
 import { mkdtemp } from './tmp'
 
 describe('escapeCwd', () => {

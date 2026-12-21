@@ -10,9 +10,9 @@ Four kinds of process do all the work. The CLI starts in `cli.ts`, the others in
 | Process | Started by | What it does | Start reading at |
 | --- | --- | --- | --- |
 | The CLI | you, as `seeyourai …` | Every command: make, start, stop and inspect agents, mail, setup | [`cli.ts`](cli.ts) (the table of commands and the help), then [`cli/`](cli) |
-| An agent's watchdog | its OS service (launchd or systemd), in the agent's own tmux session | Keeps Claude Code running, and relaunches it when it exits | [`commands/launch.ts`](commands/launch.ts), [`commands/watchdog.ts`](commands/watchdog.ts) |
+| An agent's watchdog | its OS service (launchd or systemd), in the agent's own tmux session | Keeps Claude Code running, and relaunches it when it exits | [`session/launch.ts`](session/launch.ts), [`session/watchdog.ts`](session/watchdog.ts) |
 | The tick | cron, once a minute | For every agent: due schedules, git sync, idle `/clear`, health checks | [`commands/tick.ts`](commands/tick.ts) |
-| The dashboard | its OS service | One HTTP server: the web pages, the JSON API, `/mcp` and the app talk API | [`commands/daemon.ts`](commands/daemon.ts); its service control is [`commands/daemon-service.ts`](commands/daemon-service.ts) |
+| The dashboard | its OS service | One HTTP server: the web pages, the JSON API, `/mcp` and the app talk API | [`commands/daemon.ts`](commands/daemon.ts); its service control is [`service/daemon-service.ts`](service/daemon-service.ts) |
 
 How a message reaches a running agent is in [`../channels`](../channels).
 
@@ -31,27 +31,30 @@ How a message reaches a running agent is in [`../channels`](../channels).
   `static`). Every route function has the same shape, `(req, url, ctx, opts)`, and answers
   null for a path that is not its own. What they share (no-store, errors, the full-access
   check, the agent in a path) is in [`route-kit.ts`](commands/route-kit.ts). The agents a home
-  has are read through one roster, [`lib/bot/bot-roster.ts`](lib/bot/bot-roster.ts).
+  has are read through one roster, [`agents/roster.ts`](agents/roster.ts).
 - [`lib/`](lib): shared pieces. About half are pure (rules, parsers, file formats); the other
   half read and write files, run processes or talk HTTP, usually taking that as a parameter
   (see Conventions). A feature is often split in two: the pure half in `lib/` and the I/O half
-  in `commands/`, with the same name (`lib/talk/talk-journal.ts` and `commands/talk-journal.ts`).
+  in `commands/`, with the same name (`journal/notes.ts` and `journal/worker.ts`).
   Grouped by subject, one folder each:
   - `access/`: who may do what (tokens, sign-in, gates, throttles, TLS, WebAuthn).
-  - `bot/`: an agent as a thing on disk (config, env, roster, provisioning, schedules, memory store, prompt detection).
+  - `bot/`: pieces about agents that are no module yet (the app guard, the owner profile, managed rules, the Home feed, `/why`).
   - `channels/`: Telegram, web chat and mail plumbing, channel health, remote hosts.
   - `claude/`: reading Claude Code (transcripts, telemetry, pricing, plan limits, auth health).
   - `core/`: small base pieces (args, paths, log, atomic writes, harness home and root, release version).
   - `system/`: the machine (processes, tmux, services, locks, memory, git).
   - `talk/`: the talk journal, its log and topics.
   - `voice/`: speech in and out (whisper setup, Kokoro, speech text, voice allowlists).
+- [`agents/`](agents) (what an agent is: its declaration, context, roster, names, groups, lead),
+  [`agent-settings/`](agent-settings) (changing one: permissions, billing, what it runs on, install defaults) and
+  [`new-agent/`](new-agent) (making one): modules, each used through its `index.ts` and the doors its header names.
 - [`ui/`](ui): the dashboard, in React. [`main.tsx`](ui/main.tsx) is the browser entry;
   the dashboard bundles it with `Bun.build` the first time a page is asked for, and
   [`App.tsx`](ui/App.tsx) picks the page.
   - [`views/`](ui/views): one file per page, and nothing else.
   - [`components/AppLayout.tsx`](ui/components/AppLayout.tsx) is the one layout every page is drawn inside: the sidebar on a
     desktop, on a phone the header with its Menu ([`NavMenu.tsx`](ui/components/NavMenu.tsx)), the way back, and the footer. A page
-    draws no navigation of its own; where things are is [`nav.ts`](ui/nav.ts).
+    draws no navigation of its own; where things are is [`nav.ts`](lib/core/nav.ts).
   - [`components/`](ui/components): the pieces pages are made of. [`basics.tsx`](ui/components/basics.tsx)
     (a stat, a section, loading and error states) and [`bot-badges.tsx`](ui/components/bot-badges.tsx)
     (an agent's dot, name, channels and links) are used everywhere; the rest belong to one or two

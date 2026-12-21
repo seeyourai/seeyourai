@@ -1,4 +1,4 @@
-// A worker on ANOTHER person's Tailscale account in the same tailnet (lib/jobs/worker-approvals.ts, docs/WORKERS.md).
+// A worker on ANOTHER person's Tailscale account in the same tailnet (workers/worker-approvals.ts, docs/WORKERS.md).
 // What the tests prove:
 //   - trust is per machine: the owner approves one node id; another computer of that account, a tagged machine and a
 //     machine shared in from another tailnet are still refused, on both sides;
@@ -14,18 +14,21 @@ import { describe, expect, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
-import { createNodeIdentifier, nodeFromStatus, nodeFromWhois, otherAccountPeer, type Tailnet, type TailnetNode } from '../src/lib/access/host-credential.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { approvalFor, approvalsPath, approveWorker, declineRequest, loadApprovals, openRequests, REQUEST_TTL_MS, requestApproval, revokeApproval, sanitizeApprovals } from '../src/lib/jobs/worker-approvals.ts'
-import { createWorkerVerifier } from '../src/lib/jobs/worker-auth.ts'
-import { createInvite, loadWorkers, revokeWorker } from '../src/lib/jobs/worker-tokens.ts'
-import { inviteWorker } from '../src/lib/jobs/worker-invite.ts'
-import { ensureWorkerCert, newWorkerKeys, pinFingerprint, signWorkerRequest } from '../src/lib/jobs/worker-trust.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { runWorkerCli } from '../src/commands/worker-cli.ts'
-import { joinPrimaryWithCode, loadPrimary, pinPrimary } from '../src/commands/worker-agent.ts'
+import { authDir, loadAuth, saveAuth } from '../src/access/auth-store.ts'
+import { createNodeIdentifier, nodeFromStatus, nodeFromWhois, otherAccountPeer, type Tailnet, type TailnetNode } from '../src/access/host-credential.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import {
+  approvalFor, approvalsPath, approveWorker, declineRequest, loadApprovals, openRequests, REQUEST_TTL_MS, requestApproval, revokeApproval, sanitizeApprovals,
+} from '../src/workers/worker-approvals.ts'
+import { createWorkerVerifier } from '../src/workers/worker-auth.ts'
+import { createInvite, loadWorkers, revokeWorker } from '../src/workers/worker-tokens.ts'
+import { inviteWorker } from '../src/workers/worker-invite.ts'
+import { ensureWorkerCert, newWorkerKeys, pinFingerprint, signWorkerRequest } from '../src/workers/worker-trust.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { runWorkerCli } from '../src/workers/worker-cli.ts'
 import { mkdtemp } from './tmp'
+import { joinPrimaryWithCode } from '../src/workers/worker-join.ts'
+import { loadPrimary, pinPrimary } from '../src/workers/worker-primary.ts'
 
 const node = (o: Partial<TailnetNode>): TailnetNode => ({ nodeId: 'n?', userId: 'u1', tagged: false, name: 'x', hostname: 'x', ips: [], ...o })
 // The owner's account is u1; another person's is u2.

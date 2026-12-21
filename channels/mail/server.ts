@@ -33,12 +33,12 @@ import { loadGuardConfig, makeGuards, classifyInbound, VerbatimForwardGuard, bou
 import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { exitWhenOrphaned, followDir } from '../follow.ts'
 import { agentInboxOf, clientDropsChannels, dropForAgent, pushToAgent } from '../agent-inbox.ts'
-import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
-import { pastUsernameHint, resolveBot } from '../../src/lib/bot/bot-username.ts'
-import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
+import { historyFor } from '../../src/history/store.ts'
+import { pastUsernameHint, resolveBot } from '../../src/agents/names.ts'
+import { tryMachineLock } from '../../src/lib/core/machine-lock.ts'
 import { sourceMailMeta } from '../../src/lib/gateway/render.ts'
-import { findSeen } from '../../src/lib/channels/mail-seen.ts'
-import { exitIfNotAgentSession } from '../../src/lib/bot/agent-session.ts'
+import { findSeen } from '../../src/mail/seen.ts'
+import { exitIfNotAgentSession } from '../../src/lib/core/agent-session.ts'
 
 // Plain Claude Code in the agent's folder reads the same .mcp.json: it must not claim this agent's mail.
 exitIfNotAgentSession('mail')
@@ -52,8 +52,7 @@ const AGENT_INBOX = agentInboxOf(process.env)
 
 // HISTORY_TO_REPO=on: each mail sent or delivered is also written to the bot's repo,
 // history/mail/<conversation>.jsonl (docs/SYNC.md). Never in the way of delivery: a failure is logged.
-const HISTORY_BOT_DIR = historyBotDir(process.env)
-const HISTORY = HISTORY_BOT_DIR ? new History({ botDir: HISTORY_BOT_DIR, known: () => secretsFor(HOME_DIR, SELF, process.env) }) : null
+const HISTORY = historyFor(process.env, { home: HOME_DIR, bot: SELF })
 function keepMail(rec: Partial<MailRecord> & { conversation_id: string }): void {
   HISTORY?.record('mail', rec.conversation_id, rec).catch(e => process.stderr.write(`mail[${SELF}] history: could not keep ${rec.id ?? '?'}: ${e}\n`))
 }

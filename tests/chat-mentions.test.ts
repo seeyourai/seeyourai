@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createElement, type ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { BotNames } from '../src/lib/bot/bot-resolve.ts'
+import type { BotNames } from '../src/agents/resolve.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 

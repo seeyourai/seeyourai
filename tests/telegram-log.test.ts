@@ -1,11 +1,11 @@
-// The Telegram log our channel keeps for agents off Claude Code (src/lib/channels/telegram-log.ts),
+// The Telegram log our channel keeps for agents off Claude Code (src/telegram/log.ts),
 // and how the Chat timeline route reads it instead of a transcript.
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { logTelegramLine, readTelegramLog, telegramLogPath, MAX_LOG_BYTES } from '../src/lib/channels/telegram-log.ts'
+import { logTelegramLine, readTelegramLog, telegramLogPath, MAX_LOG_BYTES } from '../src/telegram/log.ts'
 import { mkdtempSync } from './tmp'
 
 const dirs: string[] = []
@@ -20,13 +20,13 @@ describe('telegram chat log reader', () => {
     logTelegramLine(d, { ts: T(2), dir: 'out', kind: 'reply', chat: '5550001', id: 9, text: 'on it' })
     logTelegramLine(d, { ts: T(1), dir: 'in', chat: '5550001', id: 8, name: 'alex', text: 'can you check the garden?', files: ['/tmp/demo/photo.jpg'] })
     logTelegramLine(d, { ts: T(3), dir: 'out', kind: 'react', chat: '5550001', id: 8, text: '👍' })
-    logTelegramLine(d, { ts: T(4), dir: 'in', chat: '5550002', name: 'sam', text: 'other chat' })
+    logTelegramLine(d, { ts: T(4), dir: 'in', chat: '5550002', name: 'kim', text: 'other chat' })
     const items = readTelegramLog(d, { operatorChatId: '5550001' })
     expect(items.map(i => [i.direction, i.from ?? i.to ?? null, i.text, i.operator ?? false])).toEqual([
       ['in', 'alex', 'can you check the garden?', true],
       ['out', 'alex', 'on it', true],
       ['out', 'alex', 'reacted 👍', true],
-      ['in', 'sam', 'other chat', false],
+      ['in', 'kim', 'other chat', false],
     ])
     expect(items[0]!.source).toBe('telegram')
     expect(items[0]!.paths).toEqual(['/tmp/demo/photo.jpg'])

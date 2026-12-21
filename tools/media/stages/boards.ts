@@ -1,11 +1,11 @@
 // Boards: three bots on demo-host and the install's boards in the brain: the shared default board (prefix HOME,
 // helperbot works on it), a board "code" (prefix CODE) that codebot was given, and researchbot, still on its own
 // old backlog/ folder (prefix RES). The "code" board is restricted to codebot (agents: [codebot] in its config.yml), which the overview shows as a board of its own.
-// bot-spaces.json is the real file (lib/bot/board-spaces.ts); the cards are Backlog.md files made the way the board makes them.
+// bot-spaces.json is the real file (board/spaces.ts); the cards are Backlog.md files made the way the board makes them.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { newTaskFile } from '../../../src/lib/bot/board.ts'
+import { newTaskFile } from '../../../src/board/app.ts'
 import { hostStandIns, standIns, startExample, HOUR, type StageCtx } from '../lib/serve-kit.ts'
 
 const MIN = 60_000

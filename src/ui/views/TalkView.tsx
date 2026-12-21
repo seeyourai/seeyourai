@@ -28,8 +28,8 @@ import { setTalkBot } from '../useReplyAlert.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { stripSuffix, THREAD } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { safeKV } from '../../../packages/talk-sdk/src/browser/prefs.ts'
-import { botTabHref } from '../bot-tabs.ts'
-import { detailsHref, wantsCall, withoutCall } from '../links.ts'
+import { botTabHref } from '../../lib/core/bot-tabs.ts'
+import { detailsHref, wantsCall, withoutCall } from '../../lib/core/links.ts'
 import { autoCallStep, CALL_LAYOUT_KEY, callCaption, callPlace, readCallLayout, type CallLayout, type CallMic } from '../talk-chat.ts'
 import { useCallSession } from '../CallSession.tsx'
 import {
@@ -48,7 +48,7 @@ import { CallBar, CallInChat, HearingRow, useHearingShown } from '../components/
 import { avatarStyle } from '../avatar/BotAvatar.tsx'
 import { ChatAvatar } from '../avatar/StillAvatar.tsx'
 import { BotName } from '../components/bot-badges.tsx'
-import { stripMarkers } from '../../lib/channels/chat-markers.ts'
+import { stripMarkers } from '../../chat/view.ts'
 
 /** Page-level prefs (the voice prefs live in the SDK — the SDK's prefs.ts has every key). */
 const kv = safeKV(() => (typeof localStorage === 'undefined' ? null : localStorage))
@@ -430,7 +430,7 @@ export function TalkView() {
         <div className="talk-note warn">{botInfo.bot}'s web channel isn't connected, so it may not hear this.</div>
       )}
       {/* From what is observed, never from the launch command alone: a bot whose command does not
-          name the web channel can still get these messages typed in (lib/channels/delivery.ts). */}
+          name the web channel can still get these messages typed in (channels/delivery.ts). */}
       {botInfo?.running && botInfo.webServer === false && (
         <div className="talk-note warn">{botInfo.bot} has no web server in its .mcp.json, so it won't receive these messages.</div>
       )}

@@ -11,7 +11,7 @@
 //                                           checkout. That folder is then the harness folder.
 //
 // The binary also starts what a checkout starts with bun: its channel servers and its own
-// commands (see channelServerSpec in lib/channels/channel-setup.ts, and launcherOf below).
+// commands (see channelServerSpec in channels/setup.ts, and launcherOf below).
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -62,14 +62,14 @@ export const EMBEDDED_PATHS: readonly string[] = [
   'VERSION',
   '.agents/skills', // copied into every bot
   'src/templates/services', // a bot's launchd/systemd file; install.sh's dashboard service
-  'src/lib/voice/kokoro-worker.py', // run by python
+  'src/voice/kokoro-worker.py', // run by python
   'src/ui/styles.css',
   'src/ui/sw.js',
   'brand/seeyourai', // the default brand pack: name, colours, icon (src/lib/core/brand.ts)
   'src/ui/qr.ts',
   'src/ui/assets/eyebot-stills.webp', // the small pictures of a bot's avatar (EYEBOT_STILLS)
   'packages/talk-sdk/src/react/ui.css',
-  'channels/buzz/plugin', // the Buzz plugin seeyourai writes for Buzz to add, and its picture renderer (lib/buzz/plugin.ts)
+  'channels/buzz/plugin', // the Buzz plugin seeyourai writes for Buzz to add, and its picture renderer (buzz/plugin.ts)
   'channels/telegram/UPSTREAM.md', // doctor compares Claude Code's copy of the plugin with our base
 ]
 

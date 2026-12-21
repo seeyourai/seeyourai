@@ -1,11 +1,11 @@
-// The setup proxy's TLS server-name check (lib/jobs/egress-proxy.ts): the ClientHello parser on hand-built bytes, and the
+// The setup proxy's TLS server-name check (workers/egress-proxy.ts): the ClientHello parser on hand-built bytes, and the
 // proxy itself with a stand-in upstream that records every byte it is sent. Invented names, loopback only, no real network.
 
 import { describe, expect, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { connect, createServer, type Server, type Socket } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
-import { helloRefusal, MAX_HELLO, readClientHello, startEgressProxy, type Dial } from '../src/lib/jobs/egress-proxy.ts'
+import { helloRefusal, MAX_HELLO, readClientHello, startEgressProxy, type Dial } from '../src/workers/egress-proxy.ts'
 
 // ------------------------------------------------------------------ building a ClientHello by hand
 

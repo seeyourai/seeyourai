@@ -6,8 +6,8 @@
 // (a RollStep), the process ends right there with no cleanup at all, as a crash would. It says
 // "ready" once loaded and starts when a line comes on stdin.
 
-import { appendThreadLine } from '../../src/commands/chat.ts'
-import type { RollStep } from '../../src/lib/channels/thread-roll.ts'
+import { appendThreadLine } from '../../src/chat/store.ts'
+import type { RollStep } from '../../src/chat/thread-roll.ts'
 
 const [home, bot, thread, writer, count, switchAt, nowBefore, nowAfter, crashAt] = process.argv.slice(2) as [string, string, string, string, string, string, string, string, string | undefined]
 // Ready: wait for the word to start (a line on stdin), so two writers begin at the same moment.

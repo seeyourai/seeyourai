@@ -5,12 +5,12 @@
 // Starting is the same gate as Run now (an owner session, and the Terminal switch because jobs here are a shell). An API-key
 // job is allowed in the run only when the starting session is a full owner session with sign-in required.
 
-import { authDir } from '../lib/access/auth-store.ts'
-import { botsDirOf } from '../lib/bot/bot-roster.ts'
-import { leadBot } from '../lib/bot/lead-bot.ts'
-import { parseQueueOptions } from '../lib/jobs/work-queue.ts'
-import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
-import { homeOf, no, nostore, ownerSessionRefusal, requireFull, requireOwner, type RouteCtx } from './route-kit.ts'
+import { ownerSessionRefusal, requireFull, requireOwner, type RouteCtx, terminalRefusalResponse, accessAt } from '../access/index.ts'
+import { botsDirOf } from '../lib/core/declared.ts'
+import { leadBot } from '../agents/index.ts'
+import { homeOf } from './route-kit.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
+import { parseQueueOptions } from '../workers/index.ts'
 import type { WorkQueue } from './work-queue.ts'
 
 export interface QueueRouteOpts {
@@ -42,7 +42,7 @@ export async function queueRoutes(req: Request, url: URL, ctx: RouteCtx, o: Queu
     const owner = requireOwner(ctx)
     if (owner) return owner
     // Jobs on this computer are a shell here, so the Terminal switch of the computer and of the device counts, as for Run now.
-    const t = await terminalPermission(req, ctx, authDir(homeOf(o)))
+    const t = await accessAt(homeOf(o)).terminalPermission(req, ctx)
     if (!t.ok) return terminalRefusalResponse(t)
     const b = (await req.json().catch(() => null)) as Record<string, unknown> | null
     if (!b || typeof b !== 'object' || Array.isArray(b)) return no('expected a JSON body', 400)

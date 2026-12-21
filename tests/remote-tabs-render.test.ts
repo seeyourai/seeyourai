@@ -5,8 +5,8 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { Board, BoardAction, BoardTask } from '../src/lib/bot/board-model.ts'
-import { assigneeKind } from '../src/lib/bot/board-model.ts'
+import type { Board, BoardAction, BoardTask } from '../src/lib/core/board-model.ts'
+import { assigneeKind } from '../src/lib/core/board-model.ts'
 import { listRows } from '../src/ui/schedule-list.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)

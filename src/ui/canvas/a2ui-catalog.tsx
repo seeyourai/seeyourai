@@ -3,7 +3,7 @@
 // components, so what a bot shows looks like the rest of the dashboard and no spacing is written by hand;
 // plus seven of our own (Metric, Bars, Badge, Item, Link, Section, Markdown), and Text and Card widened (headings; a
 // Card's title). What a bot may use is decided by
-// lib/channels/canvas-a2ui.ts (CANVAS_COMPONENTS); this builds the matching catalog for the renderer, so
+// canvas/a2ui.ts (CANVAS_COMPONENTS); this builds the matching catalog for the renderer, so
 // the two lists are one (tests/canvas-a2ui.test.ts checks that they agree).
 //
 // Everything a bot sends is DATA: text is drawn as text (never HTML, never Markdown), an Image is an `<img>`
@@ -33,7 +33,7 @@ import { Progress } from '@/components/ui/progress'
 import { Separator } from '@/components/ui/separator'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Markdown } from '../components/Markdown.tsx'
-import { CANVAS_CATALOG_ID, CANVAS_COMPONENTS, DELTA_TONES, linkParts, safeLinkUrl, TEXT_VARIANTS, TRENDS } from '../../lib/channels/canvas-a2ui.ts'
+import { CANVAS_CATALOG_ID, CANVAS_COMPONENTS, DELTA_TONES, linkParts, safeLinkUrl, TEXT_VARIANTS, TRENDS } from '../../canvas/index.ts'
 
 type Child = string | { id: string; basePath: string }
 type Build = (id: string, basePath?: string) => ReactNode

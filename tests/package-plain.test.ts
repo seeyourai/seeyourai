@@ -1,7 +1,7 @@
 // The plain words on the Package page (src/ui/package-plain.ts): pure text in, text out. All invented.
 
 import { describe, expect, test } from 'bun:test'
-import { CLAUDE_MD_POINTER } from '../src/lib/jobs/agent-package.ts'
+import { CLAUDE_MD_POINTER } from '../src/link/agent-package.ts'
 import { count, instructionsLine, instructionsSummary, plainLeftOut, plainSkillNote, plainWarning } from '../src/ui/package-plain.ts'
 
 describe('instructionsSummary', () => {

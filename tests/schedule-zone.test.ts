@@ -6,7 +6,7 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { clockIn, clockRangeIn, offsetMinutes, repeatLine, runWhenIn, wallDate, whenIn, zoneCity, zoneNote } from '../src/ui/schedule-zone.ts'
 import { listRows } from '../src/ui/schedule-list.ts'
-import { remoteCalendar, remoteScheduleRuns } from '../src/lib/channels/remote-reads.ts'
+import { remoteCalendar, remoteScheduleRuns } from '../src/computers/reads.ts'
 
 // Loaded by a computed path: the view is checked by tsconfig.ui.json, not by this DOM-free program.
 const view = (f: string) => import(`../src/ui/views/${f}`)

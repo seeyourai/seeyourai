@@ -1,7 +1,7 @@
 // One computer's page (/machines/<name>): its address, and which listed computer, worker, jobs and clones
 // a name on that address means. Pure, so the tests compile it. Every "on <computer>" in the dashboard links here.
 
-import { LOCAL_WORKER } from '../lib/jobs/run-record.ts'
+import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import type { InstanceBrief, Peer, WorkerInstance } from './api.ts'
 import { dashboardUrl, type PeerAddr } from './work-links.ts'
 import { relative } from './format.ts'

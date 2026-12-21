@@ -1,12 +1,11 @@
-import type { GapRecord } from '../lib/system/gap-text.ts'
-import type { ExposureReport } from '../lib/system/exposure-types.ts'
+import type { GapRecord } from '../clock/gap-text.ts'
+import type { ExposureReport } from '../exposure/view.ts'
 export type { ExposureReport }
-import type { PackageView } from '../lib/jobs/package-view-types.ts'
-import type { AiSetup } from '../lib/ai-setup/types.ts'
-import type { PreflightResult } from '../lib/harness/preflight-types.ts'
-import type { HarnessSwitchStatus } from '../lib/harness/switch-status.ts'
+import type { PackageView } from '../link/package-view-types.ts'
+import type { AiSetup, AuthInfo } from '../ai-setup/view.ts'
+import type { HarnessSwitchStatus, PreflightResult } from '../harness/view.ts'
 import { deadlineFor, fetchWithin, READ_DEADLINE_MS } from './fetch-deadline.ts'
-import type { ComputerInsights } from '../lib/insights/types.ts'
+import type { ComputerInsights } from '../insights/view.ts'
 import type { QuietWatchInfo } from './quiet-watch-words.ts'
 // Typed client for the dashboard's own JSON API. Add no endpoint just for the UI:
 // trusted addresses get no sign-in by default, so every endpoint is attack surface.
@@ -16,32 +15,28 @@ import type { QuietWatchInfo } from './quiet-watch-words.ts'
 // Pure formatting lives in ./format.ts (no DOM) so server-side tests can import it;
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
-import type { RunRecordJob as Job, JobFull, JobEventView } from '../lib/jobs/run-record.ts'
+export * from '../lib/core/usage-words.ts'
+import type { QueueRun, QueueStatus, JobEventView, JobFull, RunRecordJob as Job } from '../workers/view.ts'
 export type { JobFull, JobEventView }
-import type { QueueRun, QueueStatus } from '../lib/jobs/work-queue-defaults.ts'
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
-import type { Surface } from '../lib/channels/surface.ts'
+import type { ChatReceipt, ReactionSummary, SearchHit, Surface } from '../chat/view.ts'
 import { currentSurface } from './surface.ts'
 import { withWindowKey } from './window-key-store.ts'
 export { windowSocketProtocols as terminalSocketProtocols } from './window-key-store.ts'
 import { actionFor, CONFIRM_READ_TEXT, hasOwnerSignInHost, noteRefusedRead, retryAfterSignIn } from './owner-signin.ts'
-import type { ReactionSummary } from '../lib/channels/chat-reactions.ts'
-import type { ChatReceipt } from '../lib/channels/chat-receipts.ts'
-import type { SearchHit } from '../lib/channels/chat-search.ts'
-import type { CanvasState } from '../lib/channels/canvas.ts'
+import type { CanvasState } from '../canvas/index.ts'
 import { registerBots, registerComputer, registerNames, registerPictures } from './bot-identity.ts'
 import type { ChannelItem } from './chat-activity.ts'
 export type { ChannelItem }
 import type { ActivityEvent } from './activity-rows.ts'
-import type { SkillSourcesReport } from '../lib/bot/skill-source-types.ts'
-import type { Board, BoardAction, Priority } from '../lib/bot/board-model.ts'
-import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
+import type { SkillSourcesReport } from '../skills/view.ts'
+import type { Board, BoardAction, Priority } from '../lib/core/board-model.ts'
+import type { FeedEvent } from '../board/view.ts'
 import { feedUrl } from './board-timeline.ts'
 import type { PromptView } from './permission-card.ts'
-import type { BotGroup } from '../lib/bot/bot-groups-shape.ts'
+import type { BotGroup } from '../agents/view.ts'
 import type { SpeedRecord, SpeedReport } from '../../packages/talk-sdk/src/browser/call-speed.ts'
-import type { AuthInfo } from '../lib/claude/auth-kind.ts'
-import type { PermissionModeName, PermissionSummary } from '../lib/bot/permission-label.ts'
+import type { PermissionModeName, PermissionSummary } from '../agent-settings/view.ts'
 export type { ActivityEvent }
 
 export type ChannelHealth = 'connected' | 'not-connected' | 'unknown'
@@ -80,7 +75,7 @@ export interface FleetBot {
   uptimeSince: string | null
   costToday: number
   costMonth?: number
-  /** Its picture setting (BOT_PICTURE: `avatar`, `emoji:🦊:amber`, `text:GB:teal`); '' = none chosen (lib/bot/picture.ts). */
+  /** Its picture setting (BOT_PICTURE: `avatar`, `emoji:🦊:amber`, `text:GB:teal`); '' = none chosen (pictures/view.ts). */
   picture?: string
   /** The version of the still of its own avatar (`/api/bot/<bot>/avatar-still?v=`), when it has one; absent: Eye-bot. */
   avatarStill?: string
@@ -92,11 +87,11 @@ export interface FleetBot {
   description?: string
   /** What people @ and mail it; absent = its name. */
   username?: string
-  /** The lead bot: the owner's main one (lib/bot/lead-bot.ts). At most one bot on this computer has it; absent otherwise. */
+  /** The lead bot: the owner's main one (agents/lead.ts). At most one bot on this computer has it; absent otherwise. */
   lead?: boolean
-  /** The lead bot has full scope from the owner: it may ask to change every bot's model, effort and restart (commands/fleet-change.ts). */
+  /** The lead bot has full scope from the owner: it may ask to change every bot's model, effort and restart (agents/fleet-change.ts). */
   leadFullScope?: boolean
-  /** This computer's Host (lib/bot/maintainer-role.ts): looks after this computer, talked to by its owner only. Absent otherwise. */
+  /** This computer's Host (host/role.ts): looks after this computer, talked to by its owner only. Absent otherwise. */
   maintainer?: boolean
   /** Started before the last update: runs the old code until it restarts. */
   updateReady?: boolean
@@ -105,9 +100,9 @@ export interface FleetBot {
   startedKind?: 'binary' | 'source'
   /** Where that is on this computer; only on this computer's own bots, for a signed-in device. */
   startedPath?: string
-  /** How it answers permission prompts (commands/bot-permissions.ts PermissionSummary). Absent: an older computer. */
+  /** How it answers permission prompts (agent-settings/permissions.ts PermissionSummary). Absent: an older computer. */
   permissions?: PermissionSummary
-  /** How its Claude Code pays (lib/claude/auth-kind.ts): a label only. Absent: unknown or another tool. */
+  /** How its Claude Code pays (ai-setup/auth-kind.ts): a label only. Absent: unknown or another tool. */
   auth?: AuthInfo
   /** "Restart when idle" is asked for: waiting for it to go idle, or restarting now. */
   restartWhenIdle?: 'waiting' | 'restarting'
@@ -117,15 +112,15 @@ export interface FleetBot {
   harness?: 'antigravity' | 'grok' | 'codex' | 'pi' | 'claude-agent-sdk'
   /** On a turn right now, as its host saw it; only ever true, absent otherwise (idle, unknown or an older host). */
   working?: true
-  /** Put to sleep when idle: 'asleep' | 'sleeping' | 'waking'; absent = awake (commands/idle-sleep.ts). */
+  /** Put to sleep when idle: 'asleep' | 'sleeping' | 'waking'; absent = awake (session/idle-sleep.ts). */
   sleep?: 'asleep' | 'sleeping' | 'waking'
-  /** Disabled: declared and kept, nothing starts it (lib/bot/disabled.ts); absent = enabled. */
+  /** Disabled: declared and kept, nothing starts it (agents/disabled.ts); absent = enabled. */
   disabled?: true
   /** Why it may not be put to sleep by hand (Telegram, Remote Control); absent = it may. */
   sleepRefusal?: string
   /** A caution for a sleep that is allowed (Remote Control); absent = none. */
   sleepNote?: string
-  /** Tool permission prompts waiting for an answer (commands/fleet.ts). Absent: none, or an older host. */
+  /** Tool permission prompts waiting for an answer (agents/fleet.ts). Absent: none, or an older host. */
   permissionsWaiting?: number
   /** Sub-agents running in the live session (in-process, so not in the process table). Absent = not reported. */
   activeAgents?: number
@@ -135,7 +130,7 @@ export interface FleetBot {
   observedModelAt?: string
   /** Today's spend by model, biggest first, with the sub-agent share. Absent if the host does not send it. */
   modelsToday?: FleetModelUse[]
-  /** The newest message of its web chat (commands/chat.ts lastChat): one cleaned line, and how many
+  /** The newest message of its web chat (chat/store.ts lastChat): one cleaned line, and how many
    *  bot messages end the thread. Absent: no chat, a bot on another computer, or no full access. */
   lastChat?: { direction: 'in' | 'out'; text: string; ts: string; replies: number }
   /** Its newest message on ANY channel (web, Telegram, mail, schedule; lib/claude/last-activity.ts).
@@ -155,14 +150,14 @@ export interface BotModelInfo {
   harness?: 'antigravity' | 'grok' | 'codex' | 'pi' | 'claude-agent-sdk'
   /** A bot on a provider (Ollama): `configured` is its BOT_PROVIDER_MODEL, and the list is what its Ollama has installed. */
   provider?: boolean
-  /** With ?choices=1: the models its tool lists (lib/harness/model-choices.ts); error when the tool could not be run. */
-  choices?: import('../lib/harness/model-choices.ts').ModelList
+  /** With ?choices=1: the models its tool lists (harness/shared/model-choices.ts); error when the tool could not be run. */
+  choices?: import('../harness/view.ts').ModelList
 }
 
 /** The terms of an Agent SDK job before it starts: the caps and where its key comes from. */
 export interface JobTerms { billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: 'agent' | 'jobs' | 'none' | 'worker'; worker?: string; problem?: string }
 
-/** Which tool a bot runs on, and which this computer can run (GET /api/bot/<name>/harness; commands/bot-harness.ts). */
+/** Which tool a bot runs on, and which this computer can run (GET /api/bot/<name>/harness; agent-settings/runs-on.ts). */
 export type RunsOnId = 'claude-code' | 'claude-agent-sdk' | 'antigravity' | 'grok' | 'codex' | 'ollama' | 'pi'
 export interface BotHarnessState {
   bot: string
@@ -173,7 +168,7 @@ export interface BotHarnessState {
   previous: Partial<Record<RunsOnId, { model: string | null; effort?: string }>>
 }
 
-// What a bot says it is serving, declared in its links.json. Mirrors lib/bot/bot-links.ts.
+// What a bot says it is serving, declared in its links.json. Mirrors agents/links.ts.
 export interface BotLink {
   label: string
   url: string
@@ -235,7 +230,7 @@ export interface Fleet {
   remote?: { hosts: { host: string; reachable: boolean; bots: number; version?: string; seenAt: string | null; error?: string }[] }
 }
 
-/** GET /api/bots: the fleet list without cost, uptime or the live transcript (commands/fleet.ts
+/** GET /api/bots: the fleet list without cost, uptime or the live transcript (agents/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
 /** GET /api/maintainer, as the Host's switch in Settings reads it. */
@@ -243,7 +238,7 @@ export interface HostSwitchState { state: 'on' | 'off' | 'removed'; isOwner: boo
 
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'maintainer' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'schedulesHeld' | 'working' | 'sleep' | 'disabled' | 'sleepRefusal' | 'sleepNote' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'auth' | 'harness'>>
-/** A fleet change the lead bot asked for (commands/fleet-change.ts FleetRequest). */
+/** A fleet change the lead bot asked for (agents/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
   id: string
   createdAt: string
@@ -279,7 +274,7 @@ export interface Peer {
   hostname: string
   /** The port its dashboard answered on. */
   port: number
-  /** Its dashboard's https address, when it reports one (see lib/access/peer-url.ts). */
+  /** Its dashboard's https address, when it reports one (see access/peer-url.ts). */
   url?: string
   bots: PeerBotRef[]
   /** ISO time it last answered. An offline computer (seen before, not answering now) has
@@ -290,7 +285,7 @@ export interface Peer {
 /** A computer hidden here: kept on the list, never contacted, until it is un-hidden. */
 export interface HiddenComputer { name: string; ip: string; os?: string; lastSeen: string }
 
-/** A computer whose mail this one refused lately (not on its list of trusted computers; lib/access/mail-trust). */
+/** A computer whose mail this one refused lately (not on its list of trusted computers; access/mail-trust). */
 export interface RefusedMailSender { name: string; ip: string; count: number; firstAt: number; lastAt: number; lastTo: string }
 
 export interface Activity {
@@ -355,7 +350,7 @@ export interface BotContextPart {
   pct: number
 }
 
-/** What `seeyourai agent brain-check` finds (lib/bot/skill-checks.ts). */
+/** What `seeyourai agent brain-check` finds (brain-care/checks.ts). */
 export interface BotCheckFinding { check: 'shadow' | 'overlap' | 'dead-ref' | 'schedule' | 'machine' | 'unsaved' | 'load' | 'index' | 'fact' | 'package'; where: string; text: string; fix: string; link?: 'package' }
 export interface BotChecks { agent: string; findings: BotCheckFinding[] }
 
@@ -457,7 +452,7 @@ export interface Calendar {
   zone?: string
 }
 
-/** GET /api/schedules/runs: did the schedules run (lib/bot/schedule-history.ts). */
+/** GET /api/schedules/runs: did the schedules run (schedules/history.ts). */
 export interface ScheduleRunHistory {
   name: string
   cron: string | null
@@ -490,7 +485,7 @@ export interface ScheduleRuns {
   bots: { bot: string; running: boolean; schedules: ScheduleRunHistory[] }[]
 }
 
-/** POST /api/schedules/change (commands/schedule-routes.ts). */
+/** POST /api/schedules/change (schedules/routes.ts). */
 export type ScheduleChange =
   | { bot: string; action: 'create'; title: string; cron?: string; at?: string; repeat?: string; until?: string; starts?: string; ends?: string; count?: number; prompt: string }
   | { bot: string; action: 'update'; name: string; cron?: string; at?: string; repeat?: string; until?: string | null; starts?: string | null; ends?: string | null; count?: number | null; prompt?: string }
@@ -512,7 +507,7 @@ export interface ScheduleSource {
 }
 export interface SchedulePreview { cron?: string; at?: string; repeat?: string; until?: string; starts?: string; ends?: string; count?: number; human: string; next: { iso: string; label: string }[]; zone: string }
 
-/** GET /api/schedules/detail: one schedule in full (lib/bot/schedule-detail.ts). */
+/** GET /api/schedules/detail: one schedule in full (schedules/detail.ts). */
 export interface ScheduleSetting {
   key: string
   label: string
@@ -606,7 +601,7 @@ export interface ConfigEntry {
   secret: boolean // key name looks like a secret (TOKEN/SECRET/KEY)
   masked: boolean // value withheld until ?reveal=1
 }
-// Mirrors commands/bot-provider.ts.
+// Mirrors agent-settings/provider.ts.
 export interface ProviderState {
   bot: string
   provider: 'claude' | 'ollama'
@@ -701,7 +696,7 @@ export interface NewBotInfo {
   consent: { claude: string; ollama: string; antigravity?: string; grok?: string; codex?: string }
   harnesses?: BotHarnessState['harnesses']
 }
-/** Claude is not signed in on this machine (commands/bot-new.ts): a new bot is made, not started. */
+/** Claude is not signed in on this machine (new-agent/make.ts): a new bot is made, not started. */
 export interface NotSignedIn { detail: string; fix: { text: string; command: string } }
 export interface NewBotPlan { name: string; dir: string; errors: Record<string, string>; warnings: string[]; will: string[]; instructionsFile: string | null; notSignedIn?: NotSignedIn }
 /** An action that was slow is `pending`: its outcome is in botState().job. */
@@ -711,7 +706,7 @@ export interface BotState {
   /** none = not declared (yet). */
   state: 'none' | 'stopped' | 'starting' | 'ready' | 'stuck' | 'asleep'
   stuck?: string
-  /** Disabled (lib/bot/disabled.ts): state is 'stopped'; nothing starts it until it is enabled. */
+  /** Disabled (agents/disabled.ts): state is 'stopped'; nothing starts it until it is enabled. */
   disabled?: true
   detail: string
   fix?: { text: string; command?: string }
@@ -722,9 +717,9 @@ export interface BotState {
   canSetService?: boolean
   service?: { manager: string; id: string; file: string; loaded: boolean }
   job?: { what: 'create' | 'start' | 'stop' | 'remove' | 'service'; running: boolean; result?: ActionResult; failed?: { error: string; field?: string } }
-  /** What is wrong, when it is not fine (lib/bot/bot-trouble.ts). */
-  trouble?: import('../lib/bot/bot-trouble.ts').BotTrouble
-  /** Sleep when idle is on and it is awake: why it has not gone to sleep (commands/idle-sleep.ts). */
+  /** What is wrong, when it is not fine (session/view.ts). */
+  trouble?: import('../session/view.ts').BotTrouble
+  /** Sleep when idle is on and it is awake: why it has not gone to sleep (session/idle-sleep.ts). */
   sleepWhy?: string
 }
 export interface MachineCheck {
@@ -736,7 +731,7 @@ export interface MachineCheck {
   fix?: { text: string; command?: string }
 }
 
-/** This harness checkout and its last update run (commands/update-routes.ts). */
+/** This harness checkout and its last update run (update/routes.ts). */
 export interface HarnessUpdateRun {
   id: string
   state: 'running' | 'done'
@@ -835,7 +830,7 @@ export type AboutSaveBody =
 
 export interface BotConfig { bot: string; path: string; entries: ConfigEntry[] }
 
-// Mirrors commands/bot-permissions.ts and its route (commands/bot-admin-routes.ts).
+// Mirrors agent-settings/permissions.ts and its route (commands/bot-admin-routes.ts).
 export type { PermissionModeName, PermissionSummary }
 export interface PermissionModeState {
   bot: string
@@ -850,10 +845,10 @@ export interface PermissionModeState {
   bypassRefusal: 'sign-in-off' | 'no-session' | 'needs-owner' | null
 }
 
-// Mirrors commands/bot-telegram.ts. The token itself never comes back.
+// Mirrors telegram/settings.ts. The token itself never comes back.
 export type DmPolicy = 'pairing' | 'allowlist' | 'disabled'
 export interface TelegramAccess { file: string; dmPolicy: DmPolicy; allowFrom: string[]; pending: number }
-/** Bill to (commands/bot-billing.ts). Says whether a key is saved, never the key. */
+/** Bill to (agent-settings/billing-change.ts). Says whether a key is saved, never the key. */
 export interface BillingState { bot: string; applies: boolean; to: 'plan' | 'api-key'; hasKey: boolean; workspace: string; handSettings: string | null; restricted: boolean }
 export interface BillingChange { to?: 'plan' | 'api-key'; key?: string; removeKey?: boolean; workspace?: string; dropHandSettings?: boolean }
 export interface TelegramState { bot: string; enabled: boolean; hasToken: boolean; sharedWith: string[]; localModel: boolean; stockPlugin?: boolean; access: TelegramAccess }
@@ -1016,12 +1011,12 @@ export interface BotPermissions {
 }
 export type { PromptView }
 
-/** One group of the card usage report (lib/bot/board-usage-report.ts). */
+/** One group of the card usage report (board/usage-report.ts). */
 export interface CardUsageGroup { key: string; cards: number; meanUsd: number; medianUsd: number; p90Usd: number; totalUsd: number; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } }
 export interface CardUsagePlace { where: { kind: 'session' | 'clone' | 'job'; host: string; clone?: string; worker?: string }; label: string; slices: number; costUsd: number | null; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }; /** Part of costUsd that sub-agents spent. */ subagentUsd?: number; /** Part of costUsd that is a list-price equivalent (shown ≈). */ approxUsd?: number }
 export interface CardUsageAgent { agent: string; costUsd: number | null; totalTokens: number; places: CardUsagePlace[] }
-export type { WindowReport } from '../lib/bot/usage-window.ts'
-import type { WindowReport } from '../lib/bot/usage-window.ts'
+export type { WindowReport } from '../plan/view.ts'
+import type { PacePerDay, WindowReport } from '../plan/view.ts'
 
 export interface CardUsageReport {
   since: string | null
@@ -1045,7 +1040,7 @@ export interface CardUsageSession {
   offCardUsd: number
 }
 
-/** What jobs and clones cost (GET /api/jobs/usage, lib/jobs/job-usage.ts). `approx` = a list-price equivalent, not a reported cost. */
+/** What jobs and clones cost (GET /api/jobs/usage, workers/job-usage.ts). `approx` = a list-price equivalent, not a reported cost. */
 export interface JobUsageTotals { jobs: number; costUsd: number; approxUsd: number; unpriced: number; tokens: { input: number; output: number; cacheRead: number; cacheWrite: number } }
 export interface JobUsageRow { id: string; kind: 'job' | 'clone'; computer: string; agent: string; card?: string; costUsd: number | null; approxUsd: number; approx: boolean; tokens: JobUsageTotals['tokens']; model: string | null; at: string }
 export interface JobUsageReport {
@@ -1057,9 +1052,8 @@ export interface JobUsageReport {
   noCard: JobUsageTotals
 }
 
-import type { PacePerDay } from '../lib/claude/plan-pace.ts'
 
-/** One Claude account's plan meter history (GET /api/plan-meter, lib/claude/plan-meter.ts). Every derived number is an estimate. */
+/** One Claude account's plan meter history (GET /api/plan-meter, plan/meter.ts). Every derived number is an estimate. */
 export interface PlanMeterAccount {
   account: string
   /** Computers signed in to this account now. */
@@ -1089,7 +1083,7 @@ export interface PlanMeterReport { computer: string; generatedAt: string; accoun
 export type BotBoard = Board & { bot: string }
 export interface BoardWaiting { bot: string; id: string; title: string; status: string; priority: Priority; blocks: number; updated: string }
 
-/** One board of the install (GET /api/boards, lib/bot/board-manage.ts): its prefix, card counts and the bots on it. */
+/** One board of the install (GET /api/boards, board/manage.ts): its prefix, card counts and the bots on it. */
 export interface BoardSpace { space: string; prefix: string; open: number; done: number; ideas: number; todo: number; doing: number; needsYou: number; bots: string[]; /** The agents it is restricted to; empty (or absent from an older computer): open to every agent. */ agents?: string[]; exists: boolean }
 /** A bot still on its own old backlog/ folder, shown as a board of its own. */
 export interface OldBoard { bot: string; prefix: string; todo: number; doing: number; needsYou: number }
@@ -1126,8 +1120,8 @@ export interface MailMessage {
 }
 
 
-// Agents and sub-agents by model and depth, beside the plan meter. Mirrors lib/claude/capacity.ts
-// and lib/claude/plan-limits.ts.
+// Agents and sub-agents by model and depth, beside the plan meter. Mirrors plan/capacity.ts
+// and plan/limits.ts.
 export type CapacityWindow = 'now' | 'hour' | 'today' | 'week'
 export interface CapacityTokens { input: number; output: number; cacheRead: number; cacheWrite: number }
 export interface HelperStep { at: string; tool: string; text: string }
@@ -1180,7 +1174,7 @@ export interface Capacity {
   codexPlan?: ProviderPlanMeter
 }
 
-/** One line of GET /api/bot/<name>/history (lib/bot/full-history.ts HistoryItem). */
+/** One line of GET /api/bot/<name>/history (history/timeline.ts HistoryItem). */
 export interface HistoryLine {
   key: string; ts: string
   source: 'web' | 'telegram' | 'mail' | 'schedule' | 'session'
@@ -1197,32 +1191,32 @@ export interface HistoryLine {
 export interface HistoryPage { bot: string; items: HistoryLine[]; cursor: string | null; more: boolean; partial: boolean }
 /** GET /api/bot/<name>/activity: what it did on Telegram, mail and schedules, oldest first. */
 export interface BotActivity { bot: string; items: ChannelItem[] }
-/** One line of a bot's web-chat thread — mirrors ChatMessage in commands/chat.ts. */
+/** One line of a bot's web-chat thread — mirrors ChatMessage in chat/store.ts. */
 export interface ChatLine {
   direction: 'in' | 'out'; text: string; ts: string; id: string
-  /** Emoji reactions on it, folded on the host (lib/channels/chat-reactions). Absent = none. */
+  /** Emoji reactions on it, folded on the host (chat/reactions). Absent = none. */
   reactions?: ReactionSummary[]
   /** The other host it was sent through. */
   from_host?: string
-  /** Which surface it was typed on (lib/channels/surface.ts). Absent = unknown. */
+  /** Which surface it was typed on (chat/surface.ts). Absent = unknown. */
   surface?: Surface
-  /** Who sent it, as the server worked it out (lib/channels/sender.ts). Absent = not known. */
+  /** Who sent it, as the server worked it out (access/sender.ts). Absent = not known. */
   device?: string
   via?: string
   auth?: string
   /** The approved device's id; absent = not an approved device. */
   device_id?: string
-  /** The id of the message this one answers (lib/channels/chat-reply.ts). */
+  /** The id of the message this one answers (chat/reply.ts). */
   replyTo?: string
-  /** Has the bot got it: queued, reached it, or picked up (lib/channels/chat-receipts.ts). Absent = the host does not say. */
+  /** Has the bot got it: queued, reached it, or picked up (chat/receipts.ts). Absent = the host does not say. */
   receipt?: ChatReceipt
-  /** A decision card the bot asked (lib/channels/chat-decision.ts), on an "out" line. */
+  /** A decision card the bot asked (chat/decision.ts), on an "out" line. */
   decision?: unknown
   /** The person's tap on a decision card (the choice's index), on an "in" line replying to the card. */
   choice?: number
   /** Timestamp of the latest edit, when the person edited their message. Absent = never edited. */
   edited?: string
-  /** A clone thread's side message between the clone and its original (see lib/jobs/clone-chat.ts). */
+  /** A clone thread's side message between the clone and its original (see instances/clone-chat.ts). */
   side?: 'to-original' | 'from-original' | 'note'
   /** On a 'to-original' line: a question the clone is blocked on. */
   ask?: true
@@ -1248,7 +1242,7 @@ export interface VoiceAvailability {
   maxBytes: number
   pending: number
 }
-/** lib/voice/speech-setup SpeechStatus, and the machine it is about. */
+/** voice/speech-setup SpeechStatus, and the machine it is about. */
 export interface SpeechStatus {
   host: string
   plan: {
@@ -1285,7 +1279,7 @@ export function browserSocketUrl(bot: string): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws'
   return `${scheme}://${location.host}/ws/browser/${encodeURIComponent(bot)}`
 }
-/** May this browser use the terminal (commands/terminal-access), and if not, why. */
+/** May this browser use the terminal (access/terminal-access), and if not, why. */
 export type TermAccess = { allowed: true } | { allowed: false; reason: 'no-session' | 'device-off'; error: string }
 
 /** Device approval (GET /api/devices). */
@@ -1301,15 +1295,15 @@ export interface DeviceRequestInfo {
   /** The owner's optional words with the answer. */
   reason?: string
   /** The request came from a browser that already holds a person's session (design 7, re-approval). */
-  /** The person whose session this browser holds (`per_…`): lib/access/device-requests. */
+  /** The person whose session this browser holds (`per_…`): access/device-requests. */
   heldPerson?: string
 }
 export interface SessionInfo {
   id: string; kind: 'device' | 'login'; label: string; createdAt: number; expiresAt: number
   ip: string | null; hostname: string | null; device: string | null; lastSeenAt: number | null
-  /** What this browser may do (lib/access/capabilities), defaults filled in. Absent from an older daemon. */
+  /** What this browser may do (access/capabilities), defaults filled in. Absent from an older daemon. */
   capabilities?: Record<string, boolean>
-  /** What this session is allowed to do (lib/access/scope-policy). */
+  /** What this session is allowed to do (access/scope-policy). */
   scope?: SessionScope
   /** An approved device raised to Owner: when its Owner ends (then Full until it signs in again). */
   ownerUntil?: number
@@ -1479,7 +1473,7 @@ export const api = {
   jobUsage: () => getJSON<JobUsageReport>('/api/jobs/usage'),
   /** What cards cost in LLM use, grouped by label, agent or model (GET /api/board/usage). */
   boardUsage: (by: 'label' | 'agent' | 'kind' | 'model' | 'where' | 'session') => getJSON<CardUsageReport>(`/api/board/usage?by=${by}`),
-  /** Which of this computer's bots notify the person (commands/notify-settings.ts); changing one needs the owner's own signed-in session. */
+  /** Which of this computer's bots notify the person (notifications/settings.ts); changing one needs the owner's own signed-in session. */
   notifySettings: () => getJSON<NotifySettings>('/api/notify/settings'),
   setNotifyMode: (bot: string, mode: NotifyMode) => postJSON<NotifySettings>('/api/notify/settings', { bot, mode }),
   /** What each sub-agent of the bot's live session is doing (lib/claude/helpers.ts). */
@@ -1500,11 +1494,11 @@ export const api = {
   scheduleRuns: (days = 7, bot?: string) => getJSON<ScheduleRuns>(`/api/schedules/runs?days=${days}${bot ? `&bot=${encodeURIComponent(bot)}` : ''}`),
   scheduleDetail: (bot: string, name: string) =>
     getJSON<ScheduleDetail>(`/api/schedules/detail?bot=${encodeURIComponent(bot)}&name=${encodeURIComponent(name)}`),
-  /** One change to a schedule file (commands/schedule-routes.ts); the bot is mailed a line about it. */
+  /** One change to a schedule file (schedules/routes.ts); the bot is mailed a line about it. */
   scheduleChange: (c: ScheduleChange) => postJSON<ScheduleChanged>('/api/schedules/change', c),
   /** Enabled schedules whose when: check waits for the owner's OK; `refusal` = why this device may not approve. */
   checksWaiting: () => getJSON<{ waiting: WaitingScheduleCheck[]; refusal: string | null }>('/api/schedules/checks-waiting'),
-  /** Approve or decline a schedule's `when:` check command (commands/schedule-routes.ts). */
+  /** Approve or decline a schedule's `when:` check command (schedules/routes.ts). */
   approveScheduleCheck: (b: { bot: string; name: string; hash: string; decision: 'approved' | 'declined' }) =>
     postJSON<{ ok: true; bot: string; name: string; hash: string; status: 'approved' | 'declined' }>('/api/schedules/check-approval', b),
   /** The file as written (unmasked), for the edit form. */
@@ -1541,21 +1535,21 @@ export const api = {
     const q = [probe ? 'probe=1' : '', fleet ? 'fleet=1' : ''].filter(Boolean).join('&')
     return getJSON<FleetLinks>(`/api/links${q ? `?${q}` : ''}`)
   },
-  /** What each agent can reach and what to back up (commands/exposure-routes.ts). */
+  /** What each agent can reach and what to back up (exposure/routes.ts). */
   exposure: () => getJSON<ExposureReport>('/api/exposure'),
   /** Asks the Host to review the exposure report in its thread. */
   askExposureReview: () => postJSON<{ ok: true; maintainer: string }>('/api/exposure/review', {}),
   botConfig: (bot: string, reveal = false) =>
     getJSON<BotConfig>(`/api/bot/${encodeURIComponent(bot)}/config${reveal ? '?reveal=1' : ''}`),
-  /** The heartbeat setting and what Auto picked (commands/heartbeat-routes.ts). */
+  /** The heartbeat setting and what Auto picked (schedules/heartbeat-routes.ts). */
   botHeartbeat: (bot: string) =>
     getJSON<{ bot: string; setting: string; cadence: string | null; count?: number; why: string; ownFile: boolean; agenda?: string[]; warnings?: string[]; next?: string[] }>(`/api/bot/${encodeURIComponent(bot)}/heartbeat`),
   /** The size of an agent's working-files folder (commands/data-folder-routes.ts); partial = "at least". */
   botDataFolder: (bot: string) =>
     getJSON<{ bot: string; path: string; exists: boolean; bytes: number; partial: boolean }>(`/api/bot/${encodeURIComponent(bot)}/data-folder`),
-  /** What the note picker did lately and whether this agent can use it (commands/note-picker-routes.ts). */
+  /** What the note picker did lately and whether this agent can use it (reminders/routes.ts). */
   botNotePicker: (bot: string) => getJSON<NotePickerState>(`/api/bot/${encodeURIComponent(bot)}/note-picker`),
-  /** The skills library and which skills this bot has on (commands/skills-routes.ts). */
+  /** The skills library and which skills this bot has on (skills/routes.ts). */
   botSkills: (bot: string) => getJSON<BotSkills>(`/api/bot/${encodeURIComponent(bot)}/skills`),
   setBotSkill: (bot: string, skill: string, on: boolean) =>
     postJSON<{ ok: true; on: string[]; applies: string }>(`/api/bot/${encodeURIComponent(bot)}/skills`, { skill, on }),
@@ -1563,7 +1557,7 @@ export const api = {
     postJSON<{ ok: true; path: string; key: string }>(`/api/bot/${encodeURIComponent(bot)}/config`, { key, value }),
   unsetConfig: (bot: string, key: string) =>
     postJSON<{ ok: true; path: string; unset: string }>(`/api/bot/${encodeURIComponent(bot)}/config`, { key, unset: true }),
-  /** Set the bot's own avatar: the .vrm file is the body (commands/avatar-routes.ts). */
+  /** Set the bot's own avatar: the .vrm file is the body (pictures/routes.ts). */
   setAvatar: (bot: string, file: File) =>
     requestJSON<{ ok: true; size: number }>(`/api/bot/${encodeURIComponent(bot)}/avatar`, { method: 'POST', body: file, type: 'model/gltf-binary' }),
   /** Keep a still of the bot's own avatar (a WebP or PNG the page drew from it): every page then draws that for it. */
@@ -1577,7 +1571,7 @@ export const api = {
   /** Store a still JPG, PNG or WebP as the bot's image picture. The body is the file; the server reads the type from the bytes. */
   setPictureImage: (bot: string, picture: Blob) =>
     requestJSON<{ ok: true; version: string; type: string; size: number }>(`/api/bot/${encodeURIComponent(bot)}/picture-image`, { method: 'POST', body: picture, type: picture.type || 'application/octet-stream' }),
-  /** The name every page shows for the bot (BOT_DISPLAY_NAME; commands/bot-rename.ts); '' = its ID again. Its ID, folder and mail address stay. */
+  /** The name every page shows for the bot (BOT_DISPLAY_NAME; agents/rename.ts); '' = its ID again. Its ID, folder and mail address stay. */
   setDisplayName: (bot: string, name: string) =>
     postJSON<{ ok: true; bot: string; displayName: string }>(`/api/bot/${encodeURIComponent(bot)}/display-name`, { name }),
   /** An agent's About state: description + instruction file sections & full text (commands/about-routes.ts). */
@@ -1585,17 +1579,17 @@ export const api = {
   /** Save one field or section of an agent's About state. */
   saveBotAbout: (bot: string, body: AboutSaveBody) =>
     postJSON<AboutState & { ok: true }>(`/api/bot/${encodeURIComponent(bot)}/about`, body),
-  /** The owner's bot groups (commands/bot-groups.ts): none = []. */
+  /** The owner's bot groups (agents/groups-routes.ts): none = []. */
   botGroups: () => getJSON<{ groups: BotGroup[] }>('/api/bot-groups'),
   /** Replace the bot groups (full access); answers what was saved. */
   setBotGroups: (groups: BotGroup[]) => requestJSON<{ groups: BotGroup[] }>('/api/bot-groups', { method: 'PUT', json: { groups } }),
-  /** Make this the lead bot (`lead: true`, replacing any other) or stop it being one; answers the lead bot now (commands/bot-lead.ts). */
+  /** Make this the lead bot (`lead: true`, replacing any other) or stop it being one; answers the lead bot now (agents/lead-routes.ts). */
   setLead: (bot: string, lead: boolean) =>
     postJSON<{ ok: true; bot: string; lead: string | null; fullScope: boolean }>(`/api/bot/${encodeURIComponent(bot)}/lead`, { lead }),
-  /** Give the lead bot full scope, or take it away (commands/bot-lead.ts). Giving it needs the owner's signed-in session. */
+  /** Give the lead bot full scope, or take it away (agents/lead-routes.ts). Giving it needs the owner's signed-in session. */
   setLeadFullScope: (bot: string, fullScope: boolean) =>
     postJSON<{ ok: true; bot: string; lead: string | null; fullScope: boolean }>(`/api/bot/${encodeURIComponent(bot)}/lead`, { fullScope }),
-  /** Fleet changes waiting for the owner's OK (commands/fleet-routes.ts); `refusal` = why this device may not answer. */
+  /** Fleet changes waiting for the owner's OK (agents/fleet-routes.ts); `refusal` = why this device may not answer. */
   fleetRequests: () => getJSON<{ requests: FleetRequestView[]; refusal: null | 'sign-in-off' | 'no-session' | 'needs-owner' }>('/api/fleet/requests'),
   answerFleetRequest: (id: string, approve: boolean) =>
     postJSON<{ ok: true; request: FleetRequestView }>(`/api/fleet/requests/${encodeURIComponent(id)}`, { approve }),
@@ -1634,7 +1628,8 @@ export const api = {
     postJSON<{ ok: true; changed: boolean; keys: string[] }>(`/api/bot/${encodeURIComponent(bot)}/provider`, choice),
   newBot: () => getJSON<NewBotInfo>('/api/new-bot'),
   newBotModels: () => getJSON<{ models: OllamaModel[]; reason?: string }>('/api/new-bot/models'),
-  newBotCodexModels: () => getJSON<{ choices: NonNullable<BotModelInfo['choices']> }>('/api/new-bot/models?harness=codex'),
+  /** The models a program offers a new agent made on it with a model (harness/adapter.ts page.newAgent). */
+  newBotProgramModels: (kind: string) => getJSON<{ choices: NonNullable<BotModelInfo['choices']> }>(`/api/new-bot/models?harness=${encodeURIComponent(kind)}`),
   newBotPlan: (r: NewBotRequest) => postJSON<NewBotPlan>('/api/new-bot/plan', r),
   createBot: (r: NewBotRequest) => postJSON<ActionResult>('/api/new-bot', r),
   aiSetup: (computer?: string, signal?: AbortSignal) => requestJSON<AiSetup>(computer ? `/api/ai-setup?computer=${encodeURIComponent(computer)}` : '/api/ai-setup', { signal }),
@@ -1642,10 +1637,10 @@ export const api = {
   refreshInsights: () => postJSON<{ ok: true }>('/api/computer/insights/refresh', {}),
   machine: () => getJSON<{ ok: boolean; checks: MachineCheck[] }>('/api/machine'),
   daemonService: () => getJSON<{ installed: boolean; isOwner: boolean }>('/api/daemon-service'),
-  channelsCheck: () => getJSON<import('../lib/channels/channels-check.ts').ChannelsCheckState>('/api/channels-check'),
+  channelsCheck: () => getJSON<import('../channels/view.ts').ChannelsCheckState>('/api/channels-check'),
   runChannelsCheck: () => postJSON<unknown>('/api/channels-check', { check: true }),
   setChannelsDelivery: (delivery: 'auto' | 'channels' | 'typed') => postJSON<unknown>('/api/channels-check', { delivery }),
-  installDefaults: () => getJSON<import('../lib/bot/install-defaults-types.ts').InstallDefaultsState>('/api/install-defaults'),
+  installDefaults: () => getJSON<import('../agent-settings/view.ts').InstallDefaultsState>('/api/install-defaults'),
   /** The five model tiers, each with its one-line note (GET), and the notes changed (PUT; null puts a default back). */
   /** Install-wide: the hosts any agent may ask a job to reach. Anyone signed in reads it; only the owner's session changes it (the server refuses a name it will not allow, with the reason). */
   allowedJobHosts: () => getJSON<{ hosts: string[] }>('/api/jobs/allowed-hosts'),
@@ -1657,11 +1652,11 @@ export const api = {
   setTrustedComputers: (computers: string[]) => postJSON<{ computers: string[] }>('/api/jobs/trusted-computers', { computers }),
   oldBuilds: () => getJSON<{ isOwner: boolean; total: number; count: number; bytes: number; keeping: { build: string; why: string }[] }>('/api/runtime/old-builds'),
   removeOldBuilds: () => postJSON<{ removed: number; bytes: number; words: string }>('/api/runtime/old-builds', { confirm: true }),
-  modelTiers: () => getJSON<{ tiers: import('../lib/jobs/model-tiers.ts').TierInfo[] }>('/api/model-tiers'),
-  setModelTiers: (patch: Partial<Record<import('../lib/jobs/model-tiers.ts').Tier, string | null>> & { routes?: Partial<Record<import('../lib/jobs/model-tiers.ts').Tier, string | null>> }) => requestJSON<{ tiers: import('../lib/jobs/model-tiers.ts').TierInfo[] }>('/api/model-tiers', { method: 'PUT', json: patch }),
-  setInstallDefaults: (patch: Partial<import('../lib/bot/install-defaults-types.ts').InstallDefaults>) => requestJSON<import('../lib/bot/install-defaults-types.ts').InstallDefaultsState>('/api/install-defaults', { method: 'PUT', json: patch }),
-  botInheritance: (bot: string) => getJSON<{ bot: string; defaults: import('../lib/bot/install-defaults-types.ts').InstallDefaults; fields: import('../lib/bot/install-defaults-types.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/inheritance`),
-  useComputerDefault: (bot: string, field: import('../lib/bot/install-defaults-types.ts').InheritField) => postJSON<{ ok: boolean; restart: boolean; fields: import('../lib/bot/install-defaults-types.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/use-default`, { field }),
+  modelTiers: () => getJSON<{ tiers: import('../workers/view.ts').TierInfo[] }>('/api/model-tiers'),
+  setModelTiers: (patch: Partial<Record<import('../workers/view.ts').Tier, string | null>> & { routes?: Partial<Record<import('../workers/view.ts').Tier, string | null>> }) => requestJSON<{ tiers: import('../workers/view.ts').TierInfo[] }>('/api/model-tiers', { method: 'PUT', json: patch }),
+  setInstallDefaults: (patch: Partial<import('../agent-settings/view.ts').InstallDefaults>) => requestJSON<import('../agent-settings/view.ts').InstallDefaultsState>('/api/install-defaults', { method: 'PUT', json: patch }),
+  botInheritance: (bot: string) => getJSON<{ bot: string; defaults: import('../agent-settings/view.ts').InstallDefaults; fields: import('../agent-settings/view.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/inheritance`),
+  useComputerDefault: (bot: string, field: import('../agent-settings/view.ts').InheritField) => postJSON<{ ok: boolean; restart: boolean; fields: import('../agent-settings/view.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/use-default`, { field }),
   hostSwitch: () => getJSON<HostSwitchState>('/api/maintainer'),
   setHostSwitch: (on: boolean) => postJSON<{ ok: true; state: HostSwitchState['state']; lines: string[]; notStarted?: string }>('/api/maintainer/switch', { on }),
   ownResponsibility: () => getJSON<{ enabled: boolean; supported: boolean; isOwner: boolean }>('/api/own-responsibility'),
@@ -1683,10 +1678,10 @@ export const api = {
   },
   acceptTaught: (bot: string, id: string, hashes: { contentHash: string; fileHash: string }) => postJSON<{ check?: { loads: boolean; text: string } }>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot, contentHash: hashes.contentHash, fileHash: hashes.fileHash }),
   declineTaught: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/decline`, { bot, reason: 'the owner said no' }),
-  /** Everything waiting on the owner, and what the agent has learned (lib/jobs/learning-review.ts). */
+  /** Everything waiting on the owner, and what the agent has learned (brain/learning-review.ts). */
   /** Home's feed: every agent's learning and started / finished cards (GET /api/brain-changes/feed). */
-  homeFeed: (days?: number) => getJSON<import('../lib/jobs/home-feed-types.ts').HomeFeed>(`/api/brain-changes/feed${days ? `?days=${days}` : ''}`),
-  learningReview: (bot: string) => getJSON<{ agent: string; canReadHeld: boolean; auto?: boolean; review: import('../lib/jobs/learning-review-types.ts').ReviewRow[]; ownEdits?: import('../lib/jobs/learning-review-types.ts').OwnEditRow[]; learned: import('../lib/jobs/learning-review-types.ts').LearnedRow[]; digest?: import('../lib/jobs/learning-review-types.ts').LearningDigest | null; digests?: import('../lib/jobs/learning-review-types.ts').LearningDigest[] }>(`/api/brain-changes/review?bot=${encodeURIComponent(bot)}`),
+  homeFeed: (days?: number) => getJSON<import('../lib/bot/home-feed-types.ts').HomeFeed>(`/api/brain-changes/feed${days ? `?days=${days}` : ''}`),
+  learningReview: (bot: string) => getJSON<{ agent: string; canReadHeld: boolean; auto?: boolean; review: import('../brain/learning-review-types.ts').ReviewRow[]; ownEdits?: import('../brain/learning-review-types.ts').OwnEditRow[]; learned: import('../brain/learning-review-types.ts').LearnedRow[]; digest?: import('../brain/learning-review-types.ts').LearningDigest | null; digests?: import('../brain/learning-review-types.ts').LearningDigest[] }>(`/api/brain-changes/review?bot=${encodeURIComponent(bot)}`),
   /** One change with its content and hashes (for a rule's accept). */
   changeOf: (bot: string, id: string) => getJSON<{ change: { id: string; content: string; fileHash?: string } }>(`/api/brain-changes/${encodeURIComponent(id)}?bot=${encodeURIComponent(bot)}`),
   acceptNote: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot }),
@@ -1734,14 +1729,14 @@ export const api = {
   /** Queue every bot that runs old code; they restart one at a time. */
   restartStaleWhenIdle: () => postJSON<{ ok: boolean; queued: string[] }>('/api/bots/restart-stale-when-idle', {}),
   restartBot: (bot: string) => postJSON<{ ok: boolean; code: number; log: string[] }>(`/api/bot/${encodeURIComponent(bot)}/restart`, {}),
-  /** Change the bot's username (commands/bot-username.ts): what people @ and mail. Its ID and folder stay. dryRun lists what changes and changes nothing. */
+  /** Change the bot's username (agents/username-change.ts): what people @ and mail. Its ID and folder stay. dryRun lists what changes and changes nothing. */
   renameUsername: (bot: string, to: string, dryRun = false) =>
     postJSON<{ ok: true; from: string; to: string; changes: string[] }>(`/api/bot/${encodeURIComponent(bot)}/rename-id`, { to, dryRun }),
-  /** Wake an agent that is asleep (commands/idle-sleep.ts). */
+  /** Wake an agent that is asleep (session/idle-sleep.ts). */
   wakeBot: (bot: string) => postJSON<{ ok: true; did: string[] }>(`/api/bot/${encodeURIComponent(bot)}/wake`, {}),
   /** Put an awake agent to sleep by hand (owner only); a message wakes it, unlike Stop. */
   sleepBot: (bot: string) => postJSON<{ ok: true; did: string[] }>(`/api/bot/${encodeURIComponent(bot)}/sleep`, {}),
-  /** Stop it and keep it off (commands/bot-lifecycle.ts disableBot): nothing starts it until it is enabled. */
+  /** Stop it and keep it off (session/lifecycle.ts disableBot): nothing starts it until it is enabled. */
   disableBot: (bot: string) => postJSON<{ ok: true; did: string[] }>(`/api/bot/${encodeURIComponent(bot)}/disable`, {}),
   /** Take the disabled mark off; `start` also starts it. */
   enableBot: (bot: string, start = false) => postJSON<{ ok: true; did: string[] }>(`/api/bot/${encodeURIComponent(bot)}/enable`, { start }),
@@ -1764,7 +1759,7 @@ export const api = {
   termKill: (name: string) => postJSON<{ ok: true }>(`/api/terminal/${encodeURIComponent(name)}/kill`, {}),
   termAccess: (o?: ConfirmFresh) => requestJSON<TermAccess>('/api/terminal-access', { ...o, action: 'open Terminal' }),
 
-  // The agent canvas (lib/channels/canvas.ts): what the bot has put up, and a tap on it.
+  // The agent canvas (canvas/canvas.ts): what the bot has put up, and a tap on it.
   canvas: (bot: string) => getJSON<{ bot: string; canvas: CanvasState }>(`/api/bot/${encodeURIComponent(bot)}/canvas`),
   canvasTap: (bot: string, tap: { name: string; surfaceId: string; sourceComponentId: string; context?: Record<string, unknown>; epoch: number; thread: string }) =>
     postJSON<{ ok: true; dropped: boolean }>(`/api/bot/${encodeURIComponent(bot)}/canvas/action`, tap),
@@ -1891,7 +1886,7 @@ export const api = {
     const res = await request('/api/voice/speak', { method: 'POST', json: { text, ...opts }, signal })
     return { clip: await res.blob(), engine: res.headers.get('x-voice-engine'), fellBack: res.headers.has('x-voice-fallback') }
   },
-  /** How fast this bot's Live turns were answered on this computer (lib/voice/call-speed-log.ts). */
+  /** How fast this bot's Live turns were answered on this computer (voice/call-speed-log.ts). */
   callSpeed: (bot: string) => getJSON<SpeedReport>(`/api/voice/speed?bot=${encodeURIComponent(bot)}`),
   saveSpeed: (bot: string, rec: SpeedRecord) => postJSON<{ ok: true }>(`/api/voice/speed?bot=${encodeURIComponent(bot)}`, rec),
   // The mail bots have sent each other, as the dashboard's mail log has it.
@@ -1911,7 +1906,7 @@ export const api = {
   jobs: (f: { agent?: string; card?: string; worker?: string; live?: '1' }) =>
     getJSON<{ jobs: Job[] }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
-  /** Where a job would run, and why (lib/jobs/placement.ts): nothing is made. */
+  /** Where a job would run, and why (workers/placement.ts): nothing is made. */
   jobPlacement: (bot: string, card: string, asked: { tier?: string; model?: string }) =>
     postJSON<{ ok: true; computer: string; local?: boolean; label?: boolean; harness?: string; model?: string | null; tier?: string | null; reason: string } | { ok: false; why: string }>('/api/jobs/placement', { bot, card, ...asked }),
   /** Which tool is out of credit on which computer, from the meters already read (GET /api/jobs/credit). */
@@ -1981,7 +1976,7 @@ export interface WorkerInviteResult {
   fingerprint: string
 }
 
-// Mirrors lib/buzz/apply.ts: Buzz, the chat app, for the whole computer.
+// Mirrors buzz/apply.ts: Buzz, the chat app, for the whole computer.
 export interface BuzzAgentState {
   agent: string
   /** Why Buzz cannot be given to it, or null. */
@@ -2085,7 +2080,7 @@ export interface WorkerInstance {
   autoUpdate?: { status: 'queued' | 'waiting' | 'done' | 'failed' | 'held'; target: string; at: number; text: string | null } | null
 }
 
-/** A worker's read-only health (lib/jobs/worker-inspect.ts WorkerInspect): redacted and capped by both computers. */
+/** A worker's read-only health (workers/worker-inspect.ts WorkerInspect): redacted and capped by both computers. */
 export interface WorkerInspectResult {
   version: string
   selfCheck?: { status: 'running' | 'passed' | 'failed'; version: string; reason?: string }
@@ -2122,7 +2117,7 @@ export interface WorkersResponse {
   autoUpdate?: boolean
   workers: WorkerInstance[]
   invites: { name: string; expiresAt: number }[]
-  /** Owner only: computers on another person's Tailscale account waiting for the owner's approval to join (lib/jobs/worker-approvals.ts). */
+  /** Owner only: computers on another person's Tailscale account waiting for the owner's approval to join (workers/worker-approvals.ts). */
   requests?: WorkerJoinRequest[]
 }
 
