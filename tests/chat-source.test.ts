@@ -154,3 +154,9 @@ needs('listen').describe('another host\'s chat (proxy)', () => {
     expect(seen).toEqual([])
   }))
 })
+
+test('the web channel tells the agent that a channel, thread or call has other readers, so nothing private goes there', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(import.meta.dir, '..', 'channels', 'web', 'server.ts'), 'utf8') as string
+  expect(src).toContain('In a `channel`, a `thread` or a `call`, other people can read or hear your reply')
+  expect(src).toContain('unless your owner asks for it in a `dm`')
+})
