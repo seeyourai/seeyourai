@@ -75,6 +75,7 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 
 ## Reference
 
+- [How the code fits together](ARCHITECTURE.md): the sections of the code, how a message and a job travel, and their sizes
 - [The code in layers](LAYERS.md): the modules, their doors, and which may use which
 - [Channel status](status-api.md): is each channel actually connected right now
 - [links.json](LINKS.md): what an agent is serving
