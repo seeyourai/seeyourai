@@ -359,6 +359,19 @@ Turn it on only for a computer that is always on. A laptop that sleeps would set
 
 ![The Computers page's list, with a hidden computer](media/machines-computers-hidden.webp)
 
+### When the disk runs low
+
+The computer that runs the dashboard tells you when its disk runs low, the same way as the Owner notices:
+
+- **Low disk:** once, when less than 10% or 10 GB is free.
+- **Disk almost full:** once more, when less than 3 GB is free. It can come again only after twice that much has been free.
+
+To move the second limit, put the number of GB in `~/.seeyourai/disk-notice.json` on that computer, or ask an agent to do it. `0` turns the second notice off. It counts from the next check, with no restart:
+
+```json
+{ "almostFullGb": 20 }
+```
+
 ## When your organization turns channels off
 
 Messages reach an agent over Claude Code's *channels*: the web Talk tab, mail, Telegram. An organization can turn channels off for its members (managed settings, `channelsEnabled`). Claude Code then still starts the channel servers, but drops every message they push: the agent is up and hears nothing.

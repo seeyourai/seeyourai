@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkLowDisk } from '../src/commands/low-disk-notice.ts'
+import { checkLowDisk, diskNoticePath } from '../src/commands/low-disk-notice.ts'
 import { createInsightsCache, type UsageResult } from '../src/lib/insights/computer-insights.ts'
 import type { DiskInfo } from '../src/lib/insights/types.ts'
 import { mkdtemp } from './tmp.ts'
@@ -27,6 +27,7 @@ async function fixture(measure: () => Promise<UsageResult> = async () => emptyUs
     sent, tick, cache,
     setDisk: (next: DiskInfo | null) => { reading = next },
     nextDay: () => { day++ },
+    setLimit: (text: string) => writeFile(diskNoticePath(home), text),
     state: async () => JSON.parse(await readFile(join(home, '.watchdog', 'low-disk-notice.json'), 'utf8')),
   }
 }
@@ -75,6 +76,114 @@ test('stays quiet across days until a healthy reading and a new drop', async () 
   await f.tick()
   expect(f.sent).toHaveLength(2)
   expect(await f.state()).toEqual({ lastNoticeDate: '2026-12-11', notifiedWhileLow: true })
+})
+
+test('a disk that stays low for days gets a second notice when it is nearly full, once', async () => {
+  const f = await fixture()
+  await f.tick()
+  f.nextDay()
+  f.setDisk(disk(3)) // At the limit, not under it.
+  await f.tick()
+  expect(f.sent).toHaveLength(1)
+  f.setDisk(disk(2.9))
+  await f.tick()
+  f.setDisk(disk(0.1))
+  await f.tick()
+  expect(f.sent).toHaveLength(2)
+  expect(f.sent[1]).toStartWith('Disk almost full on demo-host: 2.9 GB free (1%).')
+  expect(await f.state()).toEqual({ lastNoticeDate: '2026-12-11', notifiedWhileLow: true, notifiedNearlyFull: true })
+})
+
+test('the nearly-full notice goes out even on a day that had a low-disk notice', async () => {
+  const f = await fixture()
+  await f.tick()
+  f.setDisk(disk(1))
+  await f.tick()
+  expect(f.sent).toHaveLength(2)
+})
+
+test('a disk first seen nearly full gets that notice only', async () => {
+  const f = await fixture()
+  f.setDisk(disk(1))
+  await f.tick()
+  f.setDisk(disk(8.2))
+  f.nextDay()
+  await f.tick()
+  expect(f.sent).toHaveLength(1)
+  expect(f.sent[0]).toStartWith('Disk almost full')
+})
+
+test('hovering around the nearly-full limit does not repeat it; a real recovery arms it again', async () => {
+  const f = await fixture()
+  f.setDisk(disk(2.9))
+  await f.tick()
+  for (const free of [3.5, 2.9, 5.9, 2.9]) { f.setDisk(disk(free)); await f.tick() }
+  expect(f.sent).toHaveLength(1)
+  f.setDisk(disk(6))
+  await f.tick()
+  f.setDisk(disk(2.9))
+  await f.tick()
+  expect(f.sent).toHaveLength(2)
+  f.setDisk(disk(50))
+  await f.tick()
+  expect(await f.state()).toEqual({ lastNoticeDate: '2026-12-10', notifiedWhileLow: false })
+})
+
+test('a nearly-full notice that could not be sent is tried again', async () => {
+  const f = await fixture()
+  await f.tick()
+  f.setDisk(disk(1))
+  await f.tick(async () => false)
+  expect(f.sent).toHaveLength(1)
+  await f.tick()
+  expect(f.sent).toHaveLength(2)
+})
+
+test('the owner chooses the limit, and a change counts at the next check', async () => {
+  const f = await fixture()
+  await f.setLimit('{ "almostFullGb": 1 }')
+  f.setDisk(disk(2.9))
+  await f.tick()
+  expect(f.sent[0]).toStartWith('Low disk')
+  await f.setLimit('{ "almostFullGb": 5 }')
+  await f.tick()
+  expect(f.sent).toHaveLength(2)
+  expect(f.sent[1]).toStartWith('Disk almost full')
+})
+
+test('a limit above the low one works too: one notice, armed again at twice the limit', async () => {
+  const f = await fixture()
+  await f.setLimit('{ "almostFullGb": 40 }') // 200 GB disk: "low" is under 20
+  for (const free of [39, 41, 39, 79, 39]) { f.setDisk(disk(free)); await f.tick() }
+  expect(f.sent).toHaveLength(1)
+  expect(f.sent[0]).toStartWith('Disk almost full on demo-host: 39.0 GB free')
+  for (const free of [80, 39]) { f.setDisk(disk(free)); await f.tick() }
+  expect(f.sent).toHaveLength(2)
+})
+
+test('with a limit above the low one, the low notice still follows when the disk keeps filling', async () => {
+  const f = await fixture()
+  await f.setLimit('{ "almostFullGb": 40 }')
+  for (const free of [39, 15, 1]) { f.setDisk(disk(free)); await f.tick() }
+  expect(f.sent.map(m => m.split(':')[0])).toEqual(['Disk almost full on demo-host', 'Low disk on demo-host'])
+})
+
+test('0 turns the second notice off; the first still goes out', async () => {
+  const f = await fixture()
+  await f.setLimit('{ "almostFullGb": 0 }')
+  await f.tick()
+  f.setDisk(disk(0))
+  await f.tick()
+  expect(f.sent).toHaveLength(1)
+  expect(f.sent[0]).toStartWith('Low disk')
+})
+
+test.each(['not json', 'null', '{}', '{ "almostFullGb": "20" }', '{ "almostFullGb": -1 }'])('a limit that cannot be read keeps the default: %s', async text => {
+  const f = await fixture()
+  await f.setLimit(text)
+  f.setDisk(disk(2.9))
+  await f.tick()
+  expect(f.sent[0]).toStartWith('Disk almost full')
 })
 
 test('uses the cached total and biggest agent category in the notice', async () => {
