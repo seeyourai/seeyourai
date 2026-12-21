@@ -101,7 +101,7 @@ export async function linkAgent(home: string, name: string): Promise<LinkAgent> 
   return { name, dir: declaredBotDir(home, name, raw), raw }
 }
 
-const restricted = (a: LinkAgent): boolean => isRestrictedBot(a.raw, a.raw.BOT_CMD || 'claude')
+export const restricted = (a: LinkAgent): boolean => isRestrictedBot(a.raw, a.raw.BOT_CMD || 'claude')
 
 /**
  * Why the caller may not use the brain link at all, or null. A job or a clone has its own package and propose

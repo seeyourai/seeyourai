@@ -20,7 +20,7 @@ import { overlappingSchedules, type OverlapFinding } from './overlap.ts'
 import { longWaitingChecks, waitedWords, type WaitingCheck } from './check-waiting.ts'
 import { firedPayload, readChecks, type StoredCheck } from './check.ts'
 import { provisionHeartbeat, provisionWeeklyInsight } from './heartbeat-run.ts'
-import { gatherScheduleDetail, gatherScheduleRuns, gatherSchedules, type GatherOpts, type ScheduleDetailResult, type ScheduleRunsOpts, type ScheduleRunsReport } from './list.ts'
+import { gatherScheduleDetail, gatherScheduleRuns, gatherSchedules, readSchedules, type GatherOpts, type ScheduleDetailResult, type ScheduleRunsOpts, type ScheduleRunsReport } from './list.ts'
 import { buildCalendar, type BotSchedules, type Calendar } from './view.ts'
 import { schedulerDir, waitingCount } from './runs.ts'
 
@@ -43,6 +43,8 @@ export interface AgentSchedules {
   glance(now?: number): GlanceEntry[]
   /** The glance as the text a session starts with; '' when there is nothing to say or it cannot be read. */
   glanceText(now?: number): string
+  /** The next `count` runs of this agent's own schedule files, soonest first; paused and ended ones have none. Reads only this agent's folder. */
+  upcoming(now: Date, count: number): Promise<{ name: string; at: string }[]>
   /** Pairs of schedules that fire in the same hour and ask for mostly the same job. */
   overlaps(now?: number): OverlapFinding[]
   /** The `when:` checks that have waited for the owner's OK for hours. */
@@ -63,6 +65,10 @@ export function schedulesOf(o: { home: string; agent: string; dir: string }): Ag
     waiting: () => waitingCount({ seeyouraiHome: home, botName: agent }),
     glance: now => scheduleGlance({ home, agent, botDir: dir, now: now ?? Date.now() }),
     glanceText: now => glanceText({ home, agent, botDir: dir, now }),
+    async upcoming(now, count) {
+      const all = await readSchedules(dir, now, count)
+      return all.flatMap(s => s.next.map(at => ({ name: s.name, at }))).sort((a, b) => a.at.localeCompare(b.at)).slice(0, count)
+    },
     overlaps: now => overlappingSchedules(dir, now ?? Date.now()),
     waitingForOk: now => longWaitingChecks(home, agent, dir, now).map(w => ({ ...w, waited: waitedWords(now - w.since) })),
     checks: () => readChecks(home, agent),

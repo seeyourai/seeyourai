@@ -1,0 +1,376 @@
+// The folder link (link/folder-link.ts, link/claude-adapter.ts, commands/brain-brief.ts): `seeyourai brain link <agent>
+// [--dir <folder>]`, `unlink --dir`, `brief`, `mail-notice`. A folder comes back byte for byte after link and unlink.
+// All names are invented (helperbot, otherbot).
+
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
+import { runBrainLinkCli } from '../src/commands/brain-link-cli.ts'
+import { boardOf } from '../src/board/index.ts'
+import { setBoardsRoot } from '../src/board/spaces.ts'
+import { mailAt } from '../src/mail/index.ts'
+import { memoryInboxDir } from '../src/agent-settings/inbox-settings.ts'
+import { readFolderLinks } from '../src/link/folder-link.ts'
+import { readLinks } from '../src/link/brain-link.ts'
+import { mkdtempSync } from './tmp'
+
+let root = ''
+let home = ''
+let agentDir = ''
+let otherDir = ''
+let project = ''
+let userHome = ''
+let env: Record<string, string | undefined> = {}
+let out = ''
+const NOW = Date.UTC(2026, 11, 21, 12, 0, 0)
+const HELPER_ID = `agent_${'1'.repeat(32)}`
+const OTHER_ID = `agent_${'2'.repeat(32)}`
+const yes = async () => null
+
+async function run(args: string[], o: { cwd?: string; env?: Record<string, string | undefined>; atTerminal?: boolean } = {}): Promise<number> {
+  out = ''
+  return runBrainLinkCli(args, { home, env: o.env ?? env, cwd: o.cwd ?? project, write: s => { out += s }, now: () => NOW, userHome, atTerminal: o.atTerminal ?? true, ownerCheck: yes })
+}
+
+/** Every file under a folder (and the folder's own empty subfolders), as path -> text: the folder's whole state. */
+function snapshot(dir: string): Record<string, string> {
+  const s: Record<string, string> = {}
+  const walk = (d: string) => {
+    for (const name of readdirSync(d).sort()) {
+      const p = join(d, name)
+      const rel = relative(dir, p)
+      if (rel.startsWith(join('.git', 'objects')) || rel.startsWith(join('.git', 'hooks')) || rel.startsWith(join('.git', 'refs')) || rel === join('.git', 'HEAD') || rel === join('.git', 'config') || rel === join('.git', 'description')) continue
+      if (statSync(p).isDirectory()) { s[`${rel}/`] = ''; walk(p) } else s[rel] = readFileSync(p, 'utf8')
+    }
+  }
+  walk(dir)
+  return s
+}
+
+const note = (name: string, text: string) => writeFileSync(join(agentDir, 'memory', name), text)
+const fm = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\nmetadata:\n  type: project\n---\n`
+
+beforeEach(() => {
+  setBoardsRoot(null)
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'folderlink-')))
+  home = join(root, 'home')
+  agentDir = join(root, 'brain', 'agents', 'helperbot')
+  otherDir = join(root, 'brain', 'agents', 'otherbot')
+  project = join(root, 'work', 'demo-project')
+  userHome = join(root, 'user')
+  for (const d of [join(home, 'bots'), join(root, 'brain', '.git'), join(agentDir, 'memory'), join(agentDir, 'schedules'), otherDir, project, userHome]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${agentDir}\nBOT_CMD=claude\nBOT_ID=${HELPER_ID}\nBOT_DISPLAY_NAME=Helper Bot\n`)
+  writeFileSync(join(home, 'bots', 'otherbot.env'), `BOT_DIR=${otherDir}\nBOT_CMD=claude\nBOT_ID=${OTHER_ID}\n`)
+  writeFileSync(join(home, 'bots', 'lockedbot.env'), `BOT_DIR=${join(root, 'brain', 'agents', 'lockedbot')}\nBOT_CMD=claude\nPROVISIONED_PROFILE=family\n`)
+  env = { SEEYOURAI_BRAIN_ROOT: join(root, 'brain') }
+  writeFileSync(join(agentDir, 'AGENTS.md'), '# helperbot\nthe deploy rules\n\n## Taught\n- Say it short.\n')
+  writeFileSync(join(agentDir, 'SOUL.md'), 'I am a helper.\n')
+  writeFileSync(join(otherDir, 'AGENTS.md'), '# otherbot\n')
+  note('MEMORY.md', '- [deploy](deploy-steps.md)\n')
+  note('deploy-steps.md', `${fm('deploy-steps', 'How a deploy is done on demo-host')}\nRun it.\n`)
+  spawnSync('git', ['init', '-q'], { cwd: project })
+})
+afterEach(() => { setBoardsRoot(null); rmSync(root, { recursive: true, force: true }) })
+
+const OWNER_SETTINGS = '{\n    "permissions": { "allow": ["Bash(ls)"] },\n  "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "echo mine" } ] } ] },\n "autoDreamEnabled":true\n}'
+
+describe('link and unlink put the folder back exactly', () => {
+  test('a bare folder', async () => {
+    const before = snapshot(project)
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    expect(existsSync(join(project, 'CLAUDE.local.md'))).toBe(true)
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+    expect(snapshot(project)).toEqual(before)
+    expect(await readFolderLinks(home)).toEqual([])
+  })
+
+  for (const [label, md] of [['a CLAUDE.local.md with a trailing newline', 'my own notes\n'], ['one without a trailing newline', 'my own notes'], ['an empty one', ''], ['one ending in a blank line', 'a\n\n']] as const) {
+    test(`with ${label} and the owner's settings`, async () => {
+      writeFileSync(join(project, 'CLAUDE.local.md'), md)
+      mkdirSync(join(project, '.claude'))
+      writeFileSync(join(project, '.claude', 'settings.local.json'), OWNER_SETTINGS)
+      const before = snapshot(project)
+      expect(await run(['link', 'helperbot', '--dir', project])).toBe(0)
+      const mid = readFileSync(join(project, 'CLAUDE.local.md'), 'utf8')
+      expect(mid.startsWith(md)).toBe(true)
+      expect(mid).toContain('<!-- seeyourai brain link: helperbot -->')
+      const settings = JSON.parse(readFileSync(join(project, '.claude', 'settings.local.json'), 'utf8'))
+      expect(settings.permissions).toEqual({ allow: ['Bash(ls)'] })
+      expect(settings.hooks.SessionStart[0].hooks[0].command).toBe('echo mine')
+      expect(await run(['unlink', '--dir', project])).toBe(0)
+      expect(snapshot(project)).toEqual(before)
+    })
+  }
+
+  test('after the owner edited both files since, only our parts go', async () => {
+    writeFileSync(join(project, 'CLAUDE.local.md'), 'mine\n')
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    const md = join(project, 'CLAUDE.local.md')
+    writeFileSync(md, `top\n${readFileSync(md, 'utf8')}bottom\n`)
+    const sp = join(project, '.claude', 'settings.local.json')
+    const s = JSON.parse(readFileSync(sp, 'utf8'))
+    s.model = 'sonnet'
+    s.hooks.SessionStart.push({ hooks: [{ type: 'command', command: 'echo added later' }] })
+    writeFileSync(sp, JSON.stringify(s))
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+    expect(readFileSync(md, 'utf8')).toBe('top\nmine\nbottom\n')
+    expect(JSON.parse(readFileSync(sp, 'utf8'))).toEqual({ model: 'sonnet', hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo added later' }] }] } })
+  })
+
+  test('a setting the owner had comes back as they had it', async () => {
+    mkdirSync(join(project, '.claude'))
+    writeFileSync(join(project, '.claude', 'settings.local.json'), '{"autoMemoryDirectory":"/somewhere/mine","autoDreamEnabled":true}\n')
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    const sp = join(project, '.claude', 'settings.local.json')
+    const s = JSON.parse(readFileSync(sp, 'utf8'))
+    s.extra = 1
+    writeFileSync(sp, JSON.stringify(s)) // edited, so the byte copy no longer applies
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+    expect(JSON.parse(readFileSync(sp, 'utf8'))).toEqual({ autoMemoryDirectory: '/somewhere/mine', autoDreamEnabled: true, extra: 1 })
+  })
+
+  test('a folder inside a git repo is kept out of git, and the exclude file is put back', async () => {
+    const exclude = join(project, '.git', 'info', 'exclude')
+    const before = readFileSync(exclude, 'utf8')
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    const mid = readFileSync(exclude, 'utf8')
+    // Each file is in the exclude list, unless git already ignored it (a global ignore file on this computer can).
+    for (const f of ['CLAUDE.local.md', '.claude/settings.local.json']) {
+      const ignoredElsewhere = mid.includes(`/${f}`) || spawnSync('git', ['check-ignore', '-q', '--no-index', '--', f], { cwd: project, env: { ...process.env, GIT_DIR: join(project, '.git'), GIT_WORK_TREE: project }, stdio: 'ignore' }).status === 0
+      expect(ignoredElsewhere).toBe(true)
+    }
+    expect(spawnSync('git', ['status', '--porcelain'], { cwd: project, encoding: 'utf8' }).stdout).toBe('')
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+    expect(readFileSync(exclude, 'utf8')).toBe(before)
+  })
+
+  test('a file already ignored is not added to the exclude list', async () => {
+    writeFileSync(join(project, '.gitignore'), 'CLAUDE.local.md\n.claude/settings.local.json\n')
+    const before = readFileSync(join(project, '.git', 'info', 'exclude'), 'utf8')
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    expect(readFileSync(join(project, '.git', 'info', 'exclude'), 'utf8')).toBe(before)
+  })
+})
+
+describe('what link writes', () => {
+  test('the block imports the soul and the instructions by full path; the hooks and the memory inbox are set', async () => {
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    const md = readFileSync(join(project, 'CLAUDE.local.md'), 'utf8')
+    expect(md).toContain(`@${join(agentDir, 'SOUL.md')}\n`)
+    expect(md).toContain(`@${join(agentDir, 'AGENTS.md')}\n`)
+    expect(md.trimEnd().endsWith('<!-- end seeyourai brain link -->')).toBe(true)
+    const s = JSON.parse(readFileSync(join(project, '.claude', 'settings.local.json'), 'utf8'))
+    expect(s.hooks.SessionStart[0].hooks[0].command).toBe('seeyourai brain brief --agent helperbot')
+    expect(s.hooks.UserPromptSubmit[0].hooks[0].command).toBe('seeyourai brain mail-notice --agent helperbot')
+    expect(s.autoMemoryDirectory).toBe(memoryInboxDir(home, 'helperbot'))
+    expect(s.autoDreamEnabled).toBe(false)
+    expect(out).toContain('is linked to helperbot')
+    expect(readdirSync(project).sort()).toEqual(['.claude', '.git', 'CLAUDE.local.md'])
+  })
+
+  test('an instructions file that already pulls the soul in is not read twice', async () => {
+    writeFileSync(join(agentDir, 'CLAUDE.md'), '@SOUL.md\nrules\n')
+    rmSync(join(agentDir, 'AGENTS.md'))
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    const md = readFileSync(join(project, 'CLAUDE.local.md'), 'utf8')
+    expect(md).not.toContain(`@${join(agentDir, 'SOUL.md')}`)
+    expect(md).toContain(`@${join(agentDir, 'CLAUDE.md')}`)
+  })
+
+  test('the default folder is the current one, and a settings file that is not JSON stops it with nothing written', async () => {
+    mkdirSync(join(project, '.claude'))
+    writeFileSync(join(project, '.claude', 'settings.local.json'), '{ not json')
+    const before = snapshot(project)
+    expect(await run(['link', 'helperbot'])).toBe(1)
+    expect(out).toContain('not valid JSON')
+    expect(snapshot(project)).toEqual(before)
+    expect(await readFolderLinks(home)).toEqual([])
+  })
+
+  test('the skill link and the folder link live in one records file, each kept when the other is saved', async () => {
+    expect(await run(['link', 'helperbot', '--to', 'claude'])).toBe(0)
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    expect((await readLinks(home)).length).toBe(1)
+    expect((await readFolderLinks(home)).length).toBe(1)
+    expect(await run(['unlink', 'helperbot', '--to', 'claude'])).toBe(0)
+    expect((await readFolderLinks(home)).length).toBe(1)
+    expect(await run(['links'])).toBe(0)
+    expect(out).toContain('folder')
+  })
+
+  test('linking again to another agent switches cleanly', async () => {
+    writeFileSync(join(project, 'CLAUDE.local.md'), 'mine\n')
+    const before = snapshot(project)
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    expect(await run(['link', 'otherbot'])).toBe(0)
+    expect(out).toContain('switched')
+    const md = readFileSync(join(project, 'CLAUDE.local.md'), 'utf8')
+    expect(md).toContain('brain link: otherbot')
+    expect(md).not.toContain('helperbot')
+    expect(md.match(/seeyourai brain link:/g)?.length).toBe(1)
+    const s = JSON.parse(readFileSync(join(project, '.claude', 'settings.local.json'), 'utf8'))
+    expect(s.hooks.SessionStart).toHaveLength(1)
+    expect(s.hooks.SessionStart[0].hooks[0].command).toContain('otherbot')
+    expect(s.autoMemoryDirectory).toBe(memoryInboxDir(home, 'otherbot'))
+    expect((await readFolderLinks(home)).map(l => l.agent)).toEqual(['otherbot'])
+    expect(await run(['unlink', 'helperbot', '--dir', project])).toBe(1) // linked to otherbot, not helperbot
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+    expect(snapshot(project)).toEqual(before)
+  })
+})
+
+describe('who may, and where', () => {
+  test('refused for a job, a clone, an agent session, and away from a terminal; nothing written', async () => {
+    const before = snapshot(project)
+    for (const [e, tty] of [[{ ...env, SEEYOURAI_JOB: 'j-1' }, true], [{ ...env, SEEYOURAI_INSTANCE: 'i-1' }, true], [{ ...env, BOT_NAME: 'otherbot' }, true], [{ ...env, CLAUDECODE: '1' }, true], [env, false]] as const) {
+      expect(await run(['link', 'helperbot'], { env: e, atTerminal: tty })).toBe(1)
+      expect(out).toContain('refused')
+    }
+    expect(snapshot(project)).toEqual(before)
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    expect(await run(['unlink', '--dir', project], { env: { ...env, SEEYOURAI_JOB: 'j-1' } })).toBe(1)
+    expect(existsSync(join(project, 'CLAUDE.local.md'))).toBe(true)
+  })
+
+  test('refused: a locked-down agent, a missing agent, no ID, a missing folder, a file, the home folder, seeyourai\'s own folders, a folder above an agent', async () => {
+    expect(await run(['link', 'lockedbot'])).toBe(1)
+    expect(await run(['link', 'nobody'])).toBe(1)
+    expect(await run(['link'])).toBe(1)
+    expect(out).toContain('which agent')
+    expect(await run(['link', 'helperbot', '--dir', join(root, 'nope')])).toBe(1)
+    writeFileSync(join(root, 'afile'), 'x')
+    expect(await run(['link', 'helperbot', '--dir', join(root, 'afile')])).toBe(1)
+    expect(await run(['link', 'helperbot', '--dir', userHome])).toBe(1)
+    expect(out).toContain('home folder')
+    expect(await run(['link', 'helperbot', '--dir', agentDir])).toBe(1)
+    expect(out).toContain('own folders')
+    expect(await run(['link', 'helperbot', '--dir', join(root, 'brain')])).toBe(1)
+    expect(await run(['link', 'helperbot', '--dir', root])).toBe(1)
+    expect(out).toContain('holds an agent')
+    writeFileSync(join(home, 'bots', 'noid.env'), `BOT_DIR=${join(root, 'brain', 'agents', 'noid')}\nBOT_CMD=claude\n`)
+    expect(await run(['link', 'noid'])).toBe(1)
+    expect(out).toContain('no lasting ID')
+    expect(await readFolderLinks(home)).toEqual([])
+  })
+
+  test('a folder reached through a symlink is linked where it really is', async () => {
+    const via = join(root, 'via')
+    symlinkSync(project, via)
+    expect(await run(['link', 'helperbot', '--dir', via])).toBe(0)
+    expect((await readFolderLinks(home))[0]!.dir).toBe(project)
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+  })
+
+  test('unlink of a folder that is not linked says so', async () => {
+    expect(await run(['unlink', '--dir', project])).toBe(1)
+    expect(out).toContain('not linked')
+  })
+
+  test('a settings or CLAUDE.local.md that is a link is refused', async () => {
+    writeFileSync(join(root, 'elsewhere.md'), 'x')
+    symlinkSync(join(root, 'elsewhere.md'), join(project, 'CLAUDE.local.md'))
+    expect(await run(['link', 'helperbot'])).toBe(1)
+    expect(readFileSync(join(root, 'elsewhere.md'), 'utf8')).toBe('x')
+  })
+})
+
+describe('brief and mail-notice', () => {
+  async function fixture() {
+    note('zeta.md', `${fm('zeta', 'The newest note')}\nx\n`)
+    for (let i = 0; i < 20; i++) note(`filler-${String(i).padStart(2, '0')}.md`, `${fm(`filler-${i}`, `filler ${i}`)}\nx\n`)
+    setBoardsRoot(null)
+    const board = boardOf({ dir: agentDir, name: 'helperbot' })
+    const t = new Date(NOW)
+    for (const title of ['Ship the docs', 'Fix the login', 'Plan the week', 'Tidy the notes', 'Not shown, fifth']) await board.change({ action: 'add', title }, { now: t })
+    await board.change({ action: 'move', id: (await board.read()).tasks[0]!.id, status: 'In Progress' }, { now: t })
+    writeFileSync(join(agentDir, 'schedules', 'morning.md'), '---\ncron: "0 9 * * *"\n---\nSay good morning.\n')
+    setBoardsRoot(null)
+  }
+
+  test('the brief: name, 15 newest notes, board, next runs, mail; short and quiet about what is absent', async () => {
+    await run(['link', 'helperbot'])
+    // bare agent: only the head, the notes it has
+    expect(await run(['brief'])).toBe(0)
+    expect(out).toContain("Helper Bot's brain (helperbot)")
+    expect(out).toContain('deploy-steps')
+    expect(out).not.toContain('Doing:')
+    expect(out).not.toContain('Unread mail')
+    expect(out).not.toContain('Next scheduled runs')
+    await fixture()
+    await mailAt(home).tellAgent('helperbot', 'The build is green.\nmore lines', { from: 'otherbot', subject: 'Build result' })
+    expect(await run(['brief'], { cwd: join(project) })).toBe(0)
+    const b = out
+    expect(b.length).toBeLessThan(4800)
+    expect((b.match(/^- (zeta|filler-|deploy-steps)/gm) ?? []).length).toBe(15)
+    expect(b).toContain('Doing:')
+    expect(b).toContain('Ship the docs')
+    expect(b).toContain('To do next:')
+    expect(b).toContain('Fix the login')
+    expect(b).toContain('Tidy the notes')
+    expect(b).not.toContain('Not shown, fifth')
+    expect(b).toContain('Next scheduled runs:')
+    expect(b).toContain('morning at 2026-12-22 09:00')
+    expect(b).toContain('Unread mail: 1')
+    expect(b).toContain('from otherbot: Build result')
+    expect(b).not.toContain('The build is green')
+    expect(b).not.toContain('SOUL')
+  })
+
+  test('the agent comes from --agent, else the folder the session is in (a subfolder too), else BOT_NAME; else which_agent', async () => {
+    await run(['link', 'helperbot'])
+    const sub = join(project, 'src', 'deep')
+    mkdirSync(sub, { recursive: true })
+    expect(await run(['brief'], { cwd: sub })).toBe(0)
+    expect(out).toContain('helperbot')
+    expect(await run(['brief', '--agent', 'helperbot'], { cwd: root })).toBe(0)
+    expect(await run(['brief'], { cwd: root })).toBe(1)
+    expect(out).toContain('which_agent')
+    expect(out).toContain('helperbot')
+    expect(out).toContain('otherbot')
+    expect(await run(['brief'], { cwd: root, env: { ...env, BOT_NAME: 'otherbot' } })).toBe(0)
+    expect(out).toContain('Brief from')
+  })
+
+  test('refused for an agent no folder is linked to, for a job, and for a record of another agent of that name', async () => {
+    expect(await run(['brief', '--agent', 'helperbot'])).toBe(1)
+    expect(out).toContain('not linked')
+    await run(['link', 'helperbot'])
+    expect(await run(['brief', '--agent', 'helperbot'], { env: { ...env, SEEYOURAI_JOB: 'j-1' } })).toBe(1)
+    expect(await run(['mail-notice', '--agent', 'lockedbot'])).toBe(1)
+    writeFileSync(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${agentDir}\nBOT_CMD=claude\nBOT_ID=${OTHER_ID}\n`)
+    expect(await run(['brief', '--agent', 'helperbot'])).toBe(1)
+    expect(out).toContain('must link it again')
+    expect(await run(['mail-notice', '--agent', 'helperbot'])).toBe(1)
+  })
+
+  test('mail-notice: silent at first, one line for new mail once, then silent again', async () => {
+    await run(['link', 'helperbot'])
+    expect(await run(['mail-notice'])).toBe(0)
+    expect(out).toBe('')
+    await mailAt(home).tellAgent('helperbot', 'hello', { from: 'otherbot', subject: 'Hi' })
+    expect(await run(['mail-notice'])).toBe(0)
+    expect(out).toBe('1 new message from otherbot; read it with: seeyourai inbox helperbot\n')
+    expect(await run(['mail-notice'])).toBe(0)
+    expect(out).toBe('')
+    await mailAt(home).tellAgent('helperbot', 'a', { from: 'otherbot', subject: 'A' })
+    await mailAt(home).tellAgent('helperbot', 'b', { from: 'demo-peer', subject: 'B' })
+    expect(await run(['mail-notice'])).toBe(0)
+    expect(out).toBe('2 new messages from demo-peer, otherbot; read them with: seeyourai inbox helperbot\n')
+    // Mail the brief already listed is not announced again.
+    await mailAt(home).tellAgent('helperbot', 'c', { from: 'otherbot', subject: 'C' })
+    expect(await run(['brief'])).toBe(0)
+    expect(out).toContain('Unread mail: 4')
+    expect(await run(['mail-notice'])).toBe(0)
+    expect(out).toBe('')
+  })
+
+  test('a sender name cannot smuggle control characters into the line', async () => {
+    await run(['link', 'helperbot'])
+    await run(['mail-notice'])
+    await mailAt(home).tellAgent('helperbot', 'x', { from: 'otherbot\u202e\u001b[31m', subject: 's' })
+    await run(['mail-notice'])
+    expect(out).not.toMatch(/[\u202e\u001b]/)
+  })
+})

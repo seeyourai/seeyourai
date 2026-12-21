@@ -111,6 +111,8 @@ const brain: Command = {
     '  seeyourai brain changes list|show <c-id>|accept <c-id>|decline <c-id> --reason "..."|quarantine|promote <c-id> (owner only, from the dashboard)|drop <c-id>  [--agent NAME]   what jobs proposed for the agent\'s brain: only the agent (or you) accepts; never from a job',
     '  seeyourai brain link <agent> --to claude|openclaw|hermes|<skills folder> | unlink <agent> [--to ...] | links   use an agent\'s brain from another tool on this computer: one generated skill, no copy; off by default (docs/BRAIN.md)',
     '  seeyourai brain find note|rule [--words "..."] [--since DATE] [--limit N] [--cursor C] | read note|rule <id> | remember <name> --text "..." --why "..." | learn <rule> --why "..." | list-agents | get-agent <agent>   [--agent NAME] [--json]   the brain\'s functions (docs/BRAIN.md#the-brain-functions); each says what to do next when it refuses',
+    '  seeyourai brain link <agent> [--dir <folder>] | unlink --dir <folder>   make a plain `claude` started in that folder (the current one) the agent: its soul and rules every turn, a brief at the start, a notice for new mail; unlink puts the folder back. Owner only, at a terminal',
+    '  seeyourai brain brief|mail-notice [--agent NAME]   what that folder\'s Claude Code hooks run (the agent comes from the folder\'s link)',
     '  seeyourai brain search <agent> "<words>" [--json] | notes <agent> | read <agent> <note> | suggest <agent> --title NAME --text "..." [--why "..."]   what that skill runs: only for a linked agent; a suggestion is held for you to keep or drop',
   ],
   run: (args, daemon) => code().then(m => m.brain(args, daemon)),

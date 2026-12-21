@@ -41,7 +41,7 @@ async function scheduleFiles(dir: string): Promise<string[]> {
   }
 }
 
-async function readSchedules(dir: string, now: Date, nextCount: number, runs?: Map<string, ScheduleRun>, home?: { dir: string; bot: string }): Promise<ScheduleInfo[]> {
+export async function readSchedules(dir: string, now: Date, nextCount: number, runs?: Map<string, ScheduleRun>, home?: { dir: string; bot: string }): Promise<ScheduleInfo[]> {
   const schedDir = join(dir, 'schedules')
   const checks = home ? readChecks(home.dir, home.bot) : []
   const nowMs = now.getTime()

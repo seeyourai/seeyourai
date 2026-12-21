@@ -6,6 +6,8 @@ import { randomBytes } from 'node:crypto'
 import { parseArgs } from '../lib/core/args.ts'
 import type { EnvRecord } from '../lib/core/env-file.ts'
 import { BOT_ID_KEY, BOT_ID_RE } from '../agents/index.ts'
+import { runFolderVerb } from './brain-folder-cli.ts'
+import { readFolderLinks } from '../link/folder-link.ts'
 import {
   ageOf, BrainLinkError, cleanText, instructionsLine, linkAgent, linkBrain, linkedAgent, linkFits, LINK_LIMITS, listNotes, readLinks, readNote, searchNotes, suggestNote, unlinkAll, unlinkBrain,
   type AgentIdOf,
@@ -17,7 +19,7 @@ export const agentIdOf: AgentIdOf = (raw: EnvRecord) => {
   return BOT_ID_RE.test(id) ? id : null
 }
 
-export const BRAIN_LINK_VERBS = ['link', 'unlink', 'links', 'search', 'notes', 'read', 'suggest'] as const
+export const BRAIN_LINK_VERBS = ['link', 'unlink', 'links', 'search', 'notes', 'read', 'suggest', 'brief', 'mail-notice'] as const
 
 export interface BrainLinkCliDeps {
   home: string
@@ -38,6 +40,8 @@ export interface BrainLinkCliDeps {
 
 const USAGE = [
   'usage: seeyourai brain link <agent> --to claude|openclaw|hermes|<skills folder>   turn the link on and write one skill there',
+  '       seeyourai brain link <agent> [--dir <folder>]                 a plain `claude` started in the folder (the current one) is the agent; unlink --dir puts it back',
+  '       seeyourai brain brief|mail-notice [--agent X]                 what that folder\'s session hooks print',
   '       seeyourai brain unlink <agent> [--to claude|openclaw|hermes|<folder>]       remove what link wrote; the link is off when none is left',
   '       seeyourai brain unlink --all                                  every link of every agent (asks for the owner)',
   '       seeyourai brain links                                         what is linked, and where',
@@ -59,7 +63,7 @@ export async function runBrainLinkCli(args: string[], d: BrainLinkCliDeps): Prom
   const id = randomBytes(6).toString('hex')
   const [verb, ...rest] = args
   // A flag it does not know is thrown, as in every other command: src/cli.ts says it, with where the help is.
-  const p = parseArgs(rest, { valueFlags: ['to', 'title', 'text', 'why'], boolFlags: ['json', 'all'] })
+  const p = parseArgs(rest, { valueFlags: ['to', 'title', 'text', 'why', 'dir', 'agent'], boolFlags: ['json', 'all'] })
   const v: Record<string, string | undefined> = p.values
   const json = p.bools.json === true
   const now = d.now?.() ?? Date.now()
@@ -74,10 +78,12 @@ export async function runBrainLinkCli(args: string[], d: BrainLinkCliDeps): Prom
     const why = await d.ownerCheck(action)
     if (why) throw new BrainLinkError(why.trimEnd())
   }
+  const folderVerb = (which: 'link' | 'unlink' | 'brief' | 'mail-notice'): Promise<number> =>
+    runFolderVerb(which, { ...(agent ? { agent } : {}), ...(v.dir !== undefined ? { dir: v.dir } : {}), ...(v.agent ? { flagAgent: v.agent } : {}) }, { ...d, write: d.write, idOf: agentIdOf })
   try {
     switch (verb) {
       case 'link': {
-        if (!v.to) throw new BrainLinkError('say where: --to claude (this project folder\'s .claude/skills), --to openclaw, --to hermes, or --to <a skills folder>')
+        if (v.dir !== undefined || !v.to) return await folderVerb('link')
         const name = needAgent()
         await asOwner(`link ${name}'s brain to ${v.to.slice(0, 80)}, so another tool can read its notes`)
         const r = await linkBrain({ ...where, agent: name, to: v.to, idOf: agentIdOf, now })
@@ -86,7 +92,11 @@ export async function runBrainLinkCli(args: string[], d: BrainLinkCliDeps): Prom
         if (r.link.tool === 'openclaw') out(`\nOpenClaw seldom looks there by itself. Add this line to AGENTS.md in its workspace:\n\n${instructionsLine(agent!)}`)
         return 0
       }
+      case 'brief':
+      case 'mail-notice':
+        return await folderVerb(verb)
       case 'unlink': {
+        if (v.dir !== undefined) return await folderVerb('unlink')
         if (p.bools.all === true) {
           if (agent || v.to !== undefined) throw new BrainLinkError('unlink --all takes no agent and no --to: it removes every link')
           await asOwner('remove every brain link on this computer')
@@ -108,8 +118,10 @@ export async function runBrainLinkCli(args: string[], d: BrainLinkCliDeps): Prom
       }
       case 'links': {
         const links = await readLinks(d.home)
-        if (json) { out(JSON.stringify({ links }, null, 2)); return 0 }
-        if (!links.length) { out('no brain is linked (every agent starts unlinked)'); return 0 }
+        const folders = await readFolderLinks(d.home)
+        if (json) { out(JSON.stringify({ links, folders: folders.map(({ changed: _c, ...f }) => f) }, null, 2)); return 0 }
+        if (!links.length && !folders.length) { out('no brain is linked (every agent starts unlinked)'); return 0 }
+        for (const f of folders) out(`${f.agent}  ${f.tool}  folder ${f.dir}  since ${new Date(f.at).toISOString().slice(0, 16).replace('T', ' ')}`)
         for (const l of links) {
           const a = await linkAgent(d.home, l.agent).catch(() => null)
           const fits = a !== null && await linkFits(l, a, agentIdOf)
