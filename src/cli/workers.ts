@@ -10,13 +10,14 @@ import { client as jobClient, type Job, type QueueRun } from '../workers/index.t
 import { type Instance } from '../instances/index.ts'
 import { botRefs } from '../agents/index.ts'
 import { ownerAtTerminal } from '../access/app.ts'
-import { cliOwnerTerminal } from './owner-terminal.ts'
+import { cliOwnerTerminal, ownerCheckAt } from './owner-terminal.ts'
 import { ensureDaemonRunning } from '../service/app.ts'
 import { runBrainCli, runLearnCli } from '../brain-care/app.ts'
+import { BRAIN_LINK_VERBS, runBrainLinkCli } from '../commands/brain-link-cli.ts'
 import { runQueueCli } from '../commands/queue-cli.ts'
 import { createInstanceService, runInstanceCli } from '../instances/app.ts'
 import { DAEMON_PORT, SEEYOURAI_HOME, SELF_RUN } from './context.ts'
-import { askHidden } from './prompt.ts'
+import { askHidden, atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
 
 /** Bots' folders this computer has, under this home and the default one: a job may not read them, and cleanup never touches them. */
@@ -114,6 +115,11 @@ export const job: Command['run'] = async args => {
 
 /** What `brain` does (its words and help: ./table/workers.ts). */
 export const brain: Command['run'] = async args => {
+  if ((BRAIN_LINK_VERBS as readonly string[]).includes(args[0] ?? '')) {
+    const code = await runBrainLinkCli(args, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), atTerminal: atTerminal(), ownerCheck: ownerCheckAt(SEEYOURAI_HOME, cliOwnerTerminal()) })
+    if (code) process.exitCode = code
+    return
+  }
   const terminal = { isTTY: process.stdin.isTTY === true && process.stdout.isTTY === true, ask: askHidden }
   const code = await runBrainCli(args, {
     home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s),

@@ -28,6 +28,7 @@ import { assertSessionOurs, sessionHome } from '../lib/system/session-owner.ts'
 import { currentSessionName, hasSession, killSession, newSession, serverPath, tmuxAvailable } from '../lib/system/tmux.ts'
 import { missingProgram, missingProgramSays, type ReadyDeps } from './ready.ts'
 import { overSsh } from '../commands/ask-daemon.ts'
+import { forgetAgentLinksSaid } from '../link/link-records.ts'
 
 export interface LifecycleDeps {
   seeyouraiHome: string
@@ -444,16 +445,18 @@ export interface RemoveResult extends LifecycleResult {
   dir: string
 }
 
-/** The declaration and the shortcut. Shared by `seeyourai bot remove` and the dashboard.
- *  `bindir` is where a shortcut is looked for that no one noted down. */
-export async function removeDeclaration(botsDir: string, name: string, bindir: string | null): Promise<{ envPath: string; alias: string | null }> {
+/** The declaration and the shortcut, and its brain links. Shared by `seeyourai bot remove` and the dashboard.
+ *  `bindir` is where a shortcut is looked for that no one noted down. `links` says what happened to its brain
+ *  links, one line each: they never stop a removal. */
+export async function removeDeclaration(botsDir: string, name: string, bindir: string | null): Promise<{ envPath: string; alias: string | null; links: string[] }> {
   const envPath = await removeBot(botsDir, name)
   const home = dirname(botsDir)
   await retireBotId(home, name) // this ID is never given to a new bot
   const alias = await removeShortcut(home, name, bindir)
   if (!name.includes('/')) rmSync(runsFolder(home, name), { recursive: true, force: true }) // its schedule runs are none of a later bot of that name
   if (!name.includes('/')) rmSync(billingDir(home, name), { recursive: true, force: true }) // its API key file: not for a later agent of that name
-  return { envPath, alias }
+  const links = await forgetAgentLinksSaid(home, name) // a later agent of that name is not linked
+  return { envPath, alias, links }
 }
 
 /** Unloads what launches a bot that is being removed, and puts the files away: left
@@ -503,9 +506,10 @@ export async function stopAndRemove(name: string, deps: LifecycleDeps & { bindir
   const bot = await mustBe(name, deps)
   return withBotLock(deps.seeyouraiHome, name, 'remove', async () => {
     const did = await stopRetired(name, deps)
-    const { envPath, alias } = await removeDeclaration(botsDirOf(deps.seeyouraiHome), name, deps.bindir)
+    const { envPath, alias, links } = await removeDeclaration(botsDirOf(deps.seeyouraiHome), name, deps.bindir)
     did.push(`Removed ${envPath}.`)
     if (alias) did.push(`Removed the '${name}' command (${alias}).`)
+    did.push(...links)
     did.push(`Its folder stays: ${bot.dir}`)
     return { ok: true, did, dir: bot.dir }
   })

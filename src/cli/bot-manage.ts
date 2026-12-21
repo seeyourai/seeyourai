@@ -183,12 +183,13 @@ async function cmdRemove(args: string[], daemon: DaemonStart): Promise<void> {
   // Or it would launch a bot that is not there, over and over.
   const bot = await declaredBot(SEEYOURAI_HOME, name)
   const remove = () => removeDeclaration(BOTS_DIR, name, defaultBindir())
-  const { envPath, alias } = !bot || bot.provisioned ? await remove() : await withBotLock(SEEYOURAI_HOME, name, 'remove', async () => {
+  const { envPath, alias, links } = !bot || bot.provisioned ? await remove() : await withBotLock(SEEYOURAI_HOME, name, 'remove', async () => {
     say(await agentControl(lifecycle(daemon)).retireServices(name))
     return remove()
   })
   process.stdout.write(`removed ${envPath} (the agent's folder is left in place)\n`)
   if (alias) process.stdout.write(`removed ${alias}\n`)
+  for (const l of links) process.stdout.write(`${l}\n`)
   if (await hasSession(session).catch(() => false)) {
     process.stdout.write(`warning: ${name} is still running. Stop it:  tmux kill-session -t '=${session}'\n`)
   }

@@ -3,14 +3,13 @@
 // its instructions file, its SOUL.md, its memory notes and its skills. Nothing else in the folder (config, .env, mail,
 // data, chats, schedules, .git) is readable, a path that leaves the brain is refused, and a link is never followed: any
 // link on the way, or as the file itself, refuses. The rules a job package keeps hold here too: a note marked
-// `private: true` and a restart handoff are never read, and anything shaped like a secret is masked in what is shown.
+// marked private (note-rules.ts notePrivacy) and a restart handoff are never read, and anything shaped like a secret is masked in what is shown.
 
 import { constants } from 'node:fs'
 import { lstat, open, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { INSTRUCTIONS_FILES } from './instructions-file.ts'
 import { SOUL_FILE } from './soul.ts'
-import { frontmatter } from '../lib/core/frontmatter.ts'
 import { noteBarred } from './note-rules.ts'
 import { maskSecrets, secretKinds } from '../lib/core/mask-secrets.ts'
 
@@ -52,11 +51,11 @@ export function brainPathParts(rel: string): string[] {
   throw new BrainReadError(`${rel}: only the instructions file, ${SOUL_FILE}, memory/ and skills are read`)
 }
 
-/** Why a memory note is never read, from its name and frontmatter (the job package's rule), or null. */
+/** Why a memory note is never read, from its name and raw text (the job package's rule), or null. */
 function barredNote(parts: string[], text: string): string | null {
   if (parts[0] !== 'memory') return null
   const slug = parts[parts.length - 1]!.replace(/\.md$/, '')
-  return noteBarred(slug, frontmatter(text))
+  return noteBarred(slug, text)
 }
 
 /** Every folder on the way must be a plain folder, and the file a plain file: a link anywhere refuses. */
