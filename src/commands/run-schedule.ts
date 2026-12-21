@@ -22,12 +22,13 @@ import { basename, join } from 'node:path'
 import type { BotContext } from '../lib/bot/config.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { tmuxAvailable, hasSession, sendKeysLiteral, sendEnter, pasteBlock, capturePane } from '../lib/system/tmux.ts'
-import { inputBoxState } from '../lib/bot/prompt-detect.ts'
+import { inputBox, type InputBox } from '../lib/bot/prompt-detect.ts'
 import { runsClaudeCode } from '../lib/bot/pane-free.ts'
 import { noBoxOver, noteNoBox, schedulesHeldForBox } from '../lib/bot/no-input-box.ts'
 import { opsAlert } from './ops-alert.ts'
 import { providerStateDir, sessionConfigDir, typeWithCare } from '../lib/bot/provider.ts'
-import { injectText } from './inject.ts'
+import { injectText, withInputLock } from './inject.ts'
+import { typeAndSubmit } from '../lib/bot/type-and-submit.ts'
 import { agendaPrefix } from './heartbeat.ts'
 import { advanceRuns, followsRuns, queueRun } from './schedule-channel.ts'
 import { parseAtFrontmatter, parseUntilFrontmatter, scheduleBody, tickStamp } from '../lib/bot/schedule-file.ts'
@@ -173,9 +174,9 @@ function parkSchedule(ctx: BotContext, name: string, prepared?: PreparedRun): vo
 }
 
 /** Claude Code's input box on the agent's screen now (prompt-detect.ts); unreadable counts as absent. */
-async function boxNow(session: string): Promise<'ready' | 'draft' | 'absent'> {
+async function boxNow(session: string): Promise<Pick<InputBox, 'state' | 'text'>> {
   const screen = await capturePane(session, { escapes: true })
-  return screen === null ? 'absent' : inputBoxState(screen)
+  return screen === null ? { state: 'absent', text: '' } : inputBox(screen)
 }
 
 /** A check that already ran, or a window wrap-up: wake the agent with this prompt. */
@@ -267,13 +268,27 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
   // the prompt would join it. Not now = it waits, said once, and runWaitingSchedules hands it
   // over at a later tick (and drops it, logged, after an hour).
   // Another agent tool (BOT_HARNESS) draws no such box: typed as before.
-  const box = runsClaudeCode(ctx) ? await boxNow(ctx.tmuxSession) : 'ready'
+  // One typist at a time: two schedules due in the same minute both saw the empty box and pasted into it, and neither was submitted.
+  const paste = () => (prompt.includes('\n') ? pasteBlock(ctx.tmuxSession, prompt) : sendKeysLiteral(ctx.tmuxSession, prompt))
+  const enter = () => sendEnter(ctx.tmuxSession)
+  const box = await withInputLock(providerStateDir(ctx.seeyouraiHome, ctx.botName), async () => {
+    if (runsClaudeCode(ctx)) return typeAndSubmit(prompt, { box: () => boxNow(ctx.tmuxSession), paste, enter })
+    await paste()
+    await enter()
+    return 'sent' as const
+  })
   // No box at all (not a draft): the tick tells the owner if that lasts on a still screen (no-input-box.ts).
   if (box === 'absent') noteNoBox(ctx.stateDir, 'schedules', Date.now())
-  else if (box === 'ready' && runsClaudeCode(ctx)) noBoxOver(ctx.stateDir)
-  if (box !== 'ready') {
+  else if (box === 'sent' && runsClaudeCode(ctx)) noBoxOver(ctx.stateDir)
+  if (box === 'stuck') {
+    const line = `schedule ${name} was typed into its input box but not submitted: it has NOT run, and the text there holds back what comes after it`
+    await log(line)
+    await tellDropped(ctx, log, [line])
+    return true
+  }
+  if (box !== 'sent') {
     if (due) return false
-    const why = box === 'draft' ? 'there is unsent text in its input box' : 'it is not at its input box (a question is open, maybe one in words seeyourai does not know, or it is still starting)'
+    const why = box === 'draft' ? 'there is unsent text in its input box' : box === null ? 'something else is being typed into its session' : 'it is not at its input box (a question is open, maybe one in words seeyourai does not know, or it is still starting)'
     if (name === basename(name)) {
       parkSchedule(ctx, name, prepared)
       await log(`schedule ${name} waits: ${why}`)
@@ -284,16 +299,6 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     }
     return true
   }
-
-  // Single-line prompts (empty-body schedules) keep the proven send-keys path;
-  // anything with a newline goes through bracketed paste so it isn't submitted
-  // line-by-line.
-  if (prompt.includes('\n')) {
-    await pasteBlock(ctx.tmuxSession, prompt)
-  } else {
-    await sendKeysLiteral(ctx.tmuxSession, prompt)
-  }
-  await sendEnter(ctx.tmuxSession)
   // Handed over by hand too: it counts as the last run, so a missed-run warning clears. A run that
   // was parked, refused or not delivered returned above and records nothing.
   recordFired(ctx.seeyouraiHome, ctx.botName, name, Date.now())
