@@ -14,4 +14,4 @@ export { backgroundRoutes } from './background-routes.ts'
 export {
   type BotHere, declaredBotsHere, type Exec, execRaw, INSTALLED, PATH_MARKER, pathLines, realFs, uninstall, type UninstallDeps, type UninstallFs,
 } from './uninstall.ts'
-export { backgroundOn, retireTickJob } from './retire-tick-job.ts'
+export { backgroundOn, CRON_WAITS, retireTickJob } from './retire-tick-job.ts'

@@ -92,7 +92,7 @@ async function cmdInstallCron(args: string[]): Promise<void> {
       background: backgroundDeps(DAEMON_PORT, SEEYOURAI_HOME),
       home: SEEYOURAI_HOME, selfRun: SELF_RUN, port: DAEMON_PORT,
     }),
-    retire: () => retireTickJob(service),
+    retire: () => retireTickJob({ ...service, crontabOk: true }),
   })
   if (!r.ok) die(r.lines.join('\n'))
   process.stdout.write(r.lines.join('\n') + '\n')

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { backgroundOn, retireTickJob } from '../src/service/retire-tick-job.ts'
+import { backgroundOn, CRON_WAITS, retireTickJob } from '../src/service/retire-tick-job.ts'
 import { stampTick } from '../src/lib/core/clock-stamp.ts'
 import { registerTick, removeTickJob, renderTickPlist, TICK_LABEL } from '../src/service/register-cron.ts'
 import type { ExecResult } from '../src/lib/core/proc.ts'
@@ -181,4 +181,43 @@ test('2. on Linux the crontab line stays where a logout ends the dashboard servi
     expect(f.s.crontab!.includes('SEEYOURAI TICK')).toBe(!gone)
     expect(f.s.crontab).toContain('/opt/demo/other')
   }
+})
+
+test('7. on macOS the daemon never changes the crontab (the system would ask the person); only `background on` does', async () => {
+  const tab = ['0 9 * * * /opt/demo/other', ...block()].join('\n')
+  const f = fakes({ crontab: tab })
+  const o = { ...base(f, 'darwin'), serviceInstalled: async () => true, daemonTicked: () => true }
+  const line = await retireTickJob(o)
+  expect(line).toContain(CRON_WAITS)
+  expect(line).toContain('seeyourai background on')
+  expect(f.s.crontab).toBe(tab)
+  expect(f.s.calls.some(c => c === 'crontab -' || c === 'crontab -r')).toBe(false)
+  // The person runs `background on`: now it goes.
+  expect(await retireTickJob({ ...o, crontabOk: true })).toContain('removed')
+  expect(f.s.crontab).toBe('0 9 * * * /opt/demo/other')
+})
+
+test('7. on macOS a LaunchAgent still goes by itself while the crontab line waits for the person', async () => {
+  writeAgent(syHome)
+  const tab = block().join('\n')
+  const f = fakes({ crontab: tab, loaded: true })
+  const line = await retireTickJob({ ...base(f, 'darwin'), serviceInstalled: async () => true, daemonTicked: () => true })
+  expect(line).toContain('was removed')
+  expect(line).toContain(CRON_WAITS)
+  expect(existsSync(agentFile())).toBe(false)
+  expect(f.s.crontab).toBe(tab)
+})
+
+test('7. on Linux the crontab is changed without asking (no system question there)', async () => {
+  const f = fakes({ crontab: block().join('\n') })
+  const line = await retireTickJob({ ...base(f, 'linux'), serviceInstalled: async () => true, outlivesLogout: async () => true, daemonTicked: () => true })
+  expect(line).toContain('removed')
+  expect(f.s.crontab).toBe(null)
+})
+
+test('7. the daemon stops asking once the crontab line waits or the removal failed (no question every 10 minutes)', () => {
+  const src = readFileSync(join(import.meta.dir, '..', 'src', 'commands', 'daemon.ts'), 'utf8')
+  expect(src).toMatch(/line\.includes\(CRON_WAITS\)/)
+  expect(src).toMatch(/line\.startsWith\('The background job was left as it is'\)/)
+  expect(src).not.toMatch(/retireTickJob\(\{[^}]*crontabOk/)
 })
