@@ -9,7 +9,7 @@ export type EnsureOutcome = 'running' | 'started' | 'spawned-detached' | 'left-t
 
 export interface BrainClientOpts {
   home: string
-  /** The environment the call is made in: only the narrowing claims in it are sent, and only to take access away. */
+  /** The environment the call is made in: sent from it are the agent whose session this is (BOT_NAME), and the claims that take access away. */
   env: Readonly<Record<string, string | undefined>>
   /** Starts the daemon when it is down. */
   ensure: () => Promise<EnsureOutcome>
@@ -54,10 +54,9 @@ export async function callBrain(name: string, args: Record<string, unknown>, o: 
   const sleep = o.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)))
   // A claim narrows only when it is on, as the brain link reads it: BOT_RESTRICTED is set at every launch, to '0' or '1'.
   const limits = NARROWING_CLAIMS.filter(k => (k === 'BOT_RESTRICTED' ? o.env[k] === '1' : !!o.env[k]))
-  // Inside an agent's session the agent it names is the default. That only says WHICH brain: the daemon still treats the call as an
-  // unverified tool (no private notes, and the brain must be linked) until per-session tokens exist.
+  // Inside an agent's session its own brain is the default, and `as` says whose session it is: it needs no link for that brain.
   const asked = !args.agent && o.env.BOT_NAME && (name === 'find' || name === 'read') ? { ...args, agent: o.env.BOT_NAME } : args
-  const envelope: Envelope = { v: BRAIN_WIRE_VERSION, fn: name, args: asked, ...(limits.length ? { limits } : {}) }
+  const envelope: Envelope = { v: BRAIN_WIRE_VERSION, fn: name, args: asked, ...(o.env.BOT_NAME ? { as: o.env.BOT_NAME } : {}), ...(limits.length ? { limits } : {}) }
   const body = JSON.stringify(envelope)
   const once = async (): Promise<Outcome | null> => {
     try {

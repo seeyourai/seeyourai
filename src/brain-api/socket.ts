@@ -3,10 +3,11 @@
 // gives framing, a size cap and the same Origin/Host refusals the other loopback listener uses. It is its own listener: the
 // dashboard's TCP routes and /mcp never see these functions.
 //
-// Wire (v1): request { v, fn, args, token?, limits? } -> response { v, ok: true, result } | { v, ok: false, error: { code, message, next } }.
-// `token` is for per-link tokens in a later change: today it is neither issued nor checked, and every caller is an unverified
-// linked tool (the brain link's rules; private notes stay hidden). `limits` can only NARROW a caller (a job, a clone, a
-// locked-down agent says so); nothing a request carries can widen what it may do.
+// Wire (v1): request { v, fn, args, as?, limits? } -> response { v, ok: true, result } | { v, ok: false, error: { code, message, next } }.
+// There is no sign-in here: reaching the socket already means this computer and this user, who can read the brain's files anyway.
+// `as` is the agent whose session is calling, in its own words: it reads its own brain with no link, private notes hidden. Anyone
+// else, and an agent asking for another's brain, follows the brain link's rules. `limits` can only NARROW a caller (a job, a
+// clone, a locked-down agent says so) and wins over `as`. A caller on another computer would need a real sign-in; none can connect.
 //
 // Only the read functions are served here. remember and learn stay in the calling process.
 
@@ -31,16 +32,16 @@ const MAX_PATH_BYTES = 100
 
 export const brainSocketPath = (home: string): string => join(home, 'run', 'brain.sock')
 
-export interface Envelope { v: string; fn: string; args: Record<string, unknown>; token?: string; limits?: string[] }
+export interface Envelope { v: string; fn: string; args: Record<string, unknown>; as?: string; limits?: string[] }
 export type Reply = { v: string; ok: true; result: unknown } | { v: string; ok: false; error: ApiError }
 
 const fail = (code: string, message: string, next: string): Reply => ({ v: BRAIN_WIRE_VERSION, ok: false, error: { code, message, next } })
 const asReply = (o: Outcome): Reply => ({ v: BRAIN_WIRE_VERSION, ...o })
 const json = (r: Reply, status = 200): Response => new Response(JSON.stringify(r), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 
-/** The caller a request stands for: an unverified tool, narrowed by whatever it says it is. */
-export function callerFor(home: string, limits: readonly string[] | undefined): Caller {
-  const env: Record<string, string> = {}
+/** The caller a request stands for: the agent it says it is (or a tool, when it names none), narrowed by its limits. */
+export function callerFor(home: string, limits: readonly string[] | undefined, as?: string): Caller {
+  const env: Record<string, string> = as ? { BOT_NAME: as } : {}
   for (const k of limits ?? []) if (NARROWING_CLAIMS.includes(k)) env[k] = '1'
   return { home, env }
 }
@@ -68,13 +69,14 @@ export function brainSocketHandler(home: string): (req: Request) => Promise<Resp
     if (typeof env.fn !== 'string') return json(fail('bad_request', 'fn is needed', 'send { v, fn, args }'), 400)
     const args = env.args ?? {}
     if (typeof args !== 'object' || args === null || Array.isArray(args)) return json(fail('bad_request', 'args must be an object', 'send { v, fn, args }'), 400)
+    if (env.as !== undefined && typeof env.as !== 'string') return json(fail('bad_request', 'as must be an agent name', 'send { v, fn, args }'), 400)
     if (env.limits !== undefined && (!Array.isArray(env.limits) || env.limits.some(x => typeof x !== 'string'))) return json(fail('bad_request', 'limits must be a list of names', 'send { v, fn, args }'), 400)
     if (!SOCKET_FUNCTIONS.includes(env.fn)) {
       return json(functionNamed(env.fn)
         ? fail('not_on_socket', `'${env.fn}' is not served over the brain socket`, `the socket serves: ${SOCKET_FUNCTIONS.join(', ')}`)
         : fail('no_function', `no brain function '${env.fn.slice(0, 40)}'`, `the socket serves: ${SOCKET_FUNCTIONS.join(', ')}`), 200)
     }
-    return json(asReply(await invoke(env.fn, args as Record<string, unknown>, callerFor(home, env.limits))))
+    return json(asReply(await invoke(env.fn, args as Record<string, unknown>, callerFor(home, env.limits, env.as))))
   }
 }
 
