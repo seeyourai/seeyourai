@@ -109,6 +109,8 @@ export function renderBotEnvScaffold(name: string, opts: BotEnvScaffoldOpts = {}
   // Clear (or compact) the session after this many idle minutes: a cold prompt cache re-sends
   // the whole history at full price (session/idle-clear.ts). 0 turns it off.
   lines.push(`IDLE_CLEAR_MINUTES=${DEFAULT_IDLE_CLEAR_MINUTES}`)
+  lines.push('# The agent writes notes to memory before the clear or compact (0 = clear without).')
+  lines.push('IDLE_SAVE_BEFORE_CLEAR=1')
   lines.push(`# IDLE_COMPACT_TOKENS=${DEFAULT_COMPACT_TOKENS}   (compact instead of clear when the context is at least this big)`)
   return lines.join('\n') + '\n'
 }
@@ -200,7 +202,7 @@ export async function configGet(botsDir: string, name: string, key: string): Pro
 }
 
 /** The keys a session below Full may write, and the Host may propose: display and tuning only, none of which runs anything or points at a file. */
-export const AGENT_TUNING_KEYS: ReadonlySet<string> = new Set(['BOT_DISPLAY_NAME', 'BOT_DESCRIPTION', 'BOT_EMOJI', 'IDLE_CLEAR_MINUTES', 'IDLE_COMPACT_TOKENS', 'BOT_TURN_LOOKS_RUNNING_MS', 'BOT_WEB_REPLIES', 'CONTEXT_WINDOW_TOKENS', 'GIT_SYNC_EVERY'])
+export const AGENT_TUNING_KEYS: ReadonlySet<string> = new Set(['BOT_DISPLAY_NAME', 'BOT_DESCRIPTION', 'BOT_EMOJI', 'IDLE_CLEAR_MINUTES', 'IDLE_COMPACT_TOKENS', 'IDLE_SAVE_BEFORE_CLEAR', 'GIT_SYNC_EVERY', 'BOT_TURN_LOOKS_RUNNING_MS', 'BOT_WEB_REPLIES', 'CONTEXT_WINDOW_TOKENS'])
 
 /** Raised when a write would set or drop BOT_ROLE, or loosen the Host's permissions. Only ensureMaintainer makes the role. */
 export class RoleProtectedError extends Error {}

@@ -24,11 +24,16 @@
 // the cache-write price on its next message. A small session is cleared; one holding at least
 // IDLE_COMPACT_TOKENS (default 100000) is compacted instead, so it keeps its thread.
 //
+// Notes first: when the agent has a memory/ folder, the first free tick past the idle time types one
+// short save prompt instead (IDLE_SAVE_BEFORE_CLEAR, on unless 0; session/save-before-clear.ts) and
+// the clear follows on a later free tick. The save turn does not restart the idle clock.
+//
 // ONE clear per quiet spell. The clear restarts the idle clock like any activity, so without a
 // memory of it a bot nobody talks to was cleared again every IDLE_CLEAR_MINUTES, all day, on a
 // session that was already empty. The time of the last clear is kept, and a clear is sent
 // only when the transcript has a turn newer than it.
 
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import type { BotContext } from '../agents/index.ts'
@@ -43,9 +48,10 @@ import { projectsRoot } from '../lib/core/transcript.ts'
 import { DEFAULT_COMPACT_TOKENS } from './idle-defaults.ts'
 import { findNewestAssistantTurn, findNewestInboundMs } from '../lib/claude/newest-turn.ts'
 import { markerPath, touchMarker } from './idle-active.ts'
+import { SAVE_PROMPT, saveBeforeClearOn, savePending, saveRanLong, saveStep } from './save-before-clear.ts'
 
 export type ClearDecision =
-  | { clear: false; reason: 'disabled' | 'busy' | 'blocked' | 'draft' | 'not-idle-yet' | 'already-clear' }
+  | { clear: false; reason: 'disabled' | 'busy' | 'blocked' | 'draft' | 'not-idle-yet' | 'already-clear' | 'saving' }
   | { clear: true; reason: 'idle'; action: IdleAction }
 
 export type IdleAction = 'clear' | 'compact'
@@ -131,6 +137,11 @@ function clearedPath(ctx: BotContext): string {
   return join(ctx.botDir, '.watchdog', 'idle-cleared')
 }
 
+/** When the save prompt was last sent, in ms, as its content. */
+function savedPath(ctx: BotContext): string {
+  return join(ctx.botDir, '.watchdog', 'idle-saved')
+}
+
 /** Holds the reason idle-clear last held back for, so it is logged once (type-held.ts). */
 function heldPath(ctx: BotContext): string {
   return join(ctx.botDir, '.watchdog', 'idle-clear-held')
@@ -184,6 +195,12 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
     return { clear: false, reason: 'not-idle-yet' }
   }
 
+  const saveOn = saveBeforeClearOn(ctx.raw.IDLE_SAVE_BEFORE_CLEAR)
+  const savedMs = saveOn ? (await readCleared(savedPath(ctx)))?.ms ?? null : null
+  const clearedAt = (await readCleared(clearedPath(ctx)))?.ms ?? null
+  // A save sent and no real activity since: the save turn is not activity, so it must not restart the idle clock.
+  const pending = savePending({ savedMs, clearedMs: clearedAt, markerMs })
+
   let idleMs = now - markerMs
   let size = ''
   const claudeCode = drawsInputBox(ctx)
@@ -200,7 +217,7 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
       quietSinceCompact = !a.turnSinceClear
     }
     // Nothing real since a compact: its own records are not activity, and there is nothing to compact again.
-    const facts = { ...idleFacts({ now, markerMs, lastTurnMs: turn.ms, clearedMs: cleared?.ms ?? null }), ...(quietSinceCompact ? { turnSinceClear: false } : {}) }
+    const facts = { ...idleFacts({ now, markerMs, lastTurnMs: pending ? null : turn.ms, clearedMs: cleared?.ms ?? null }), ...(quietSinceCompact ? { turnSinceClear: false } : {}) }
     idleMs = facts.idleMs
     decision = decideClear({ pane, thresholdMs, claudeCode, turnOpen, ...facts })
     if (decision.clear) {
@@ -213,7 +230,8 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
   if (!decision.clear) {
     // Busy, blocked or a draft means the session is doing something: reset the clock so
     // the idle window is measured from the END of activity, not its start.
-    if (decision.reason === 'busy' || decision.reason === 'blocked' || decision.reason === 'draft') await touchMarker(path)
+    // (Not while the save turn runs: that would start the idle clock over.)
+    if (!pending && (decision.reason === 'busy' || decision.reason === 'blocked' || decision.reason === 'draft')) await touchMarker(path)
     // Not at its input box: said once, not every minute. Nothing is typed; the next tick looks again.
     if (decision.reason === 'blocked' && firstHold(heldPath(ctx), 'blocked')) await log(`idle-clear held, nothing typed: ${whyNotTypable('blocked')}`)
     // Held for no input box: the tick tells the owner if it lasts on a still screen (no-input-box.ts).
@@ -224,12 +242,17 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
   holdOver(heldPath(ctx))
 
   const action = decision.action
+  const step = saveStep({ enabled: saveOn, hasMemory: existsSync(ctx.memoryDir), claudeCode, pending, paneFree: true, now, savedMs })
+  const saving = step === 'save'
   // A provider bot runs with permission prompts on (as in schedules/run.ts): only
   // its empty input box is safe to type at, and not every dialog is a known one.
   const clear = async () => {
     const idleMin = Math.round(idleMs / 60_000)
-    const cmd = `/${action}`
-    await log(`idle ${idleMin}m ≥ ${minutes}m (${size}) — sending ${cmd} to tmux(${ctx.tmuxSession})`)
+    const cmd = saving ? SAVE_PROMPT : `/${action}`
+    const ran = pending && saveRanLong(savedMs, now) ? ', save turn ran over 10m' : ''
+    await log(saving
+      ? `idle ${idleMin}m ≥ ${minutes}m (${size}) — asking the agent to save notes before /${action}, tmux(${ctx.tmuxSession})`
+      : `idle ${idleMin}m ≥ ${minutes}m (${size}${ran}) — sending ${cmd} to tmux(${ctx.tmuxSession})`)
     await sendKeysLiteral(ctx.tmuxSession, cmd)
     await sendEnter(ctx.tmuxSession)
   }
@@ -242,17 +265,22 @@ export async function idleClear(ctx: BotContext, log: Logger, now = Date.now()):
       return true
     })
     if (!sent) {
-      await touchMarker(path)
+      if (!pending) await touchMarker(path)
       return { clear: false, reason: 'blocked' }
     }
   } else {
     // Look again right before typing: reading the transcript took a moment, and a question can open at any time.
     const again = lookAt(await capturePane(ctx.tmuxSession, { escapes: true })).typable({ claudeCode, turnOpen: turnOpenNow(providerStateDir(ctx.seeyouraiHome, ctx.botName)) })
     if (again !== 'free') {
-      await touchMarker(path)
+      if (!pending) await touchMarker(path)
       return { clear: false, reason: again }
     }
     await clear()
+  }
+  if (saving) {
+    // The marker stays: the save is not activity, and the clear follows on a later free tick.
+    await writeFile(savedPath(ctx), `${now}\n`).catch(() => {})
+    return { clear: false, reason: 'saving' }
   }
   await touchMarker(path)
   await writeFile(clearedPath(ctx), `${now}${action === 'compact' ? ' compact' : ''}\n`).catch(() => {})
