@@ -290,8 +290,24 @@ picks the new one. The older `search`, `notes`, `read` and `suggest` verbs keep 
 `remember`.
 
 `brainTools()` and `callBrainTool(name, args, caller)` (`src/brain-api/index.ts`) give the same functions as MCP tool schemas
-and a dispatcher. They are not served by the dashboard's `/mcp` endpoint yet: exposing the brain over a network needs its own
-security design.
+and a dispatcher. They are never served by the dashboard's `/mcp` endpoint or any network port; the daemon's private socket (below) is the way in.
+
+### The daemon answers (reads)
+
+`find`, `read`, `list-agents` and `get-agent` are answered by the dashboard's daemon over a private socket,
+`<seeyourai home>/run/brain.sock`: the folder is `0700` and the socket `0600`, so only your own user can connect. It is not a
+network port, no other computer can reach it, and a web page cannot (a request with an `Origin` header is refused). The
+dashboard's `/mcp` and every other TCP route do not have these functions, and a test keeps it so.
+
+The commands are thin clients. If the daemon is down, the command starts it and waits up to about 10 seconds; if it cannot
+(for example its service manager owns the start), the command says why and exits 1. It never does the work itself instead. A
+daemon older than the command is named ("restart it: seeyourai daemon restart"), not used.
+
+Today every caller is an **unverified tool**, whatever the environment says: it reads only what the brain link allows, private
+notes stay hidden, and the brain must be linked even for the agent itself (inside an agent's session the agent is only the
+default for `--agent`). A job or a clone says so through its environment and is refused. Same-user programs can still read the
+brain folder directly: the socket keeps other users and other computers out, and does not claim more. `remember` and `learn` still run in the
+command's own process and are not on the socket. Per-agent tokens, writes over the socket and owner-only verbs come later.
 
 ### Be the agent: link a whole folder
 

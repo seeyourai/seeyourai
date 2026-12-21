@@ -13,7 +13,7 @@ import { ownerAtTerminal } from '../access/app.ts'
 import { cliOwnerTerminal, ownerCheckAt } from './owner-terminal.ts'
 import { ensureDaemonRunning } from '../service/app.ts'
 import { runBrainCli, runLearnCli } from '../brain-care/app.ts'
-import { isApiCall, runBrainApiCli } from '../brain-api/index.ts'
+import { callBrain, isApiCall, runBrainApiCli } from '../brain-api/index.ts'
 import { BRAIN_LINK_VERBS, runBrainLinkCli } from '../commands/brain-link-cli.ts'
 import { runQueueCli } from '../commands/queue-cli.ts'
 import { createInstanceService, runInstanceCli } from '../instances/app.ts'
@@ -117,7 +117,11 @@ export const job: Command['run'] = async args => {
 /** What `brain` does (its words and help: ./table/workers.ts). */
 export const brain: Command['run'] = async args => {
   if (isApiCall(args)) {
-    const code = await runBrainApiCli(args, { caller: { home: SEEYOURAI_HOME, env: process.env }, write: s => process.stdout.write(s) })
+    // The read functions are the daemon's: started if it is down, an error with the reason if it cannot be. remember and learn run here.
+    const code = await runBrainApiCli(args, {
+      caller: { home: SEEYOURAI_HOME, env: process.env }, write: s => process.stdout.write(s),
+      remote: (name, raw) => callBrain(name, raw, { home: SEEYOURAI_HOME, env: process.env, ensure: () => ensureDaemonRunning({ port: DAEMON_PORT, selfRun: SELF_RUN, home: SEEYOURAI_HOME }) }),
+    })
     if (code) process.exitCode = code
     return
   }
