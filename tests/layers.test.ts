@@ -192,7 +192,7 @@ describe('layers', () => {
     backup: { wiring: [] },
     pictures: { wiring: ['src/cli/picture-cli.ts', 'src/commands/web-routes.ts'], doors: ['view.ts'] },
     service: { wiring: ['src/cli.ts', 'src/cli/bot-manage.ts', 'src/cli/context.ts', 'src/cli/dashboard.ts', 'src/cli/machine.ts', 'src/cli/setup.ts', 'src/cli/tick-cli.ts', 'src/cli/workers.ts', 'src/commands/bot-admin-routes.ts', 'src/commands/daemon.ts', 'src/commands/web-routes.ts', 'src/update/daemon.ts'], doors: ['ask-daemon.ts'] },
-    agents: { wiring: ['src/cli/bot-config.ts', 'src/cli/fleet.ts', 'src/commands/activity.ts', 'src/commands/bot-admin-routes.ts', 'src/commands/insight-routes.ts', 'src/commands/web-routes.ts'], doors: ['names.ts', 'view.ts'] },
+    agents: { wiring: ['src/cli/bot-config.ts', 'src/cli/fleet.ts', 'src/commands/activity.ts', 'src/commands/bot-admin-routes.ts', 'src/commands/insight-routes.ts', 'src/commands/web-routes.ts'], doors: ['names.ts', 'view.ts', 'keys.ts'] },
     'agent-settings': { wiring: ['src/commands/bot-admin-routes.ts'], doors: ['defaults.ts', 'launch.ts', 'view.ts'] },
     'new-agent': { wiring: ['src/cli/apps.ts'], doors: ['view.ts'] },
     host: { wiring: ['src/cli/maintainer-cli.ts', 'src/cli/internal.ts', 'src/cli/machine.ts', 'src/cli/setup.ts', 'src/commands/bot-admin-routes.ts', 'src/commands/daemon.ts'], doors: ['view.ts', 'folder.ts', 'proposals.ts', 'launch-file.ts'] },

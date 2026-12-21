@@ -258,6 +258,41 @@ first, then removes only the files `link` wrote, at the path it writes, that are
 edited is left, and named; one it could not remove is named too), and from then on search, read and suggest are
 refused.
 
+## The brain functions
+
+Six functions are the brain's front door: `find`, `read`, `remember`, `learn`, `list_agents`, `get_agent`. Each is defined
+once (`src/brain-api/functions.ts`); the `seeyourai brain <verb>` command, its help and an MCP tool schema are all made from
+that one definition, so they cannot drift apart. Files are only what is behind the door today.
+
+```
+seeyourai brain find note|rule [--words "deploy"] [--since 2026-12-01] [--until DATE] [--limit 8] [--cursor C]
+seeyourai brain read note|rule <id>
+seeyourai brain remember <name> --text "..." --why "..."     held until the owner keeps it
+seeyourai brain learn "<rule>" --why "..."                   proposed; the owner accepts it
+seeyourai brain list-agents
+seeyourai brain get-agent <agent>                            soul, taught rules, tuning settings (never a secret)
+```
+
+Every function takes an optional `--agent` (a name or an ID). Without it the agent is `BOT_NAME` (the agent itself); outside an
+agent's session the call stops with the error `which_agent`, which lists the declared agents. It never guesses. `--json`
+prints the result record; the default is plain text. Results are plain records of strings, numbers, booleans and lists.
+
+Errors are values, `{ code, message, next }`: the command prints the message and what to do next, and exits 1. Codes:
+`which_agent`, `no_agent`, `refused`, `bad_args`, `not_found`, `not_yet`, `rejected`, `no_function`, `failed`. A note marked
+private (or a secret, or an index) answers `read` exactly like a missing note.
+
+Who may call is today's rule: the agent itself, or a tool its owner linked (above); never a job or a clone. `learn` is the
+agent's own only. `remember` and `learn` write nothing: they reuse the suggestion and teaching paths, so the owner still
+keeps or drops. `find` supports `note` and `rule`; other kinds, and `--from` and `--status`, answer `not_yet`.
+
+`brain read note <id>` and the older `brain read <agent> <note>` share a verb: a first word of `note` or `rule`, or `--agent`,
+picks the new one. The older `search`, `notes`, `read` and `suggest` verbs keep working and overlap with `find`, `read` and
+`remember`.
+
+`brainTools()` and `callBrainTool(name, args, caller)` (`src/brain-api/index.ts`) give the same functions as MCP tool schemas
+and a dispatcher. They are not served by the dashboard's `/mcp` endpoint yet: exposing the brain over a network needs its own
+security design.
+
 ## Not in the brain
 
 These belong outside it on purpose.

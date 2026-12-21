@@ -12,7 +12,7 @@ import { join } from 'node:path'
 /** The sections of docs/ARCHITECTURE.md, in its order, and the folders of src/ in each. `.` is the loose files in src/. */
 export const SECTIONS: ReadonlyArray<{ name: string; folders: readonly string[] }> = [
   { name: 'Brain and its care', folders: ['brain', 'brain-care', 'reminders', 'skills', 'backup'] },
-  { name: 'Link', folders: ['link'] },
+  { name: 'Link', folders: ['link', 'brain-api'] },
   { name: 'AI programs', folders: ['harness', 'ai-setup', 'plan', 'lib/claude'] },
   { name: 'Keeping agents on', folders: ['agents', 'agent-settings', 'new-agent', 'session', 'screen', 'service', 'clock', 'update', 'host', 'lib/bot'] },
   { name: 'Reaching the owner', folders: ['chat', 'channels', 'mail', 'telegram', 'buzz', 'voice', 'journal', 'notifications', 'owner', 'history', 'canvas', 'pictures', 'lib/gateway', 'lib/channels'] },
