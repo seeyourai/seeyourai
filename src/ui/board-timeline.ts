@@ -83,7 +83,7 @@ export function sentenceOf(e: FeedEvent, statuses: readonly string[] = []): Sent
 
 const LEARNING_LEADS: Record<LearningChange, string> = {
   learned: 'Learned: ', auto: 'Learned on its own: ', kept: 'Kept after review: ', undone: 'An undo: ', proposed: 'Proposed (to review): ',
-  declined: 'Declined: ', flagged: 'Taken back: ', restored: 'Restored: ', held: 'A change is held for your review. ', dream: 'Nightly dream: ',
+  declined: 'Declined: ', withdrawn: 'Withdrawn by whoever proposed it: ', flagged: 'Taken back: ', restored: 'Restored: ', held: 'A change is held for your review. ', dream: 'Nightly dream: ',
 }
 
 /** What an agent learned, in the same shape as a card line: green when it was saved; its Why in the Memory tab's words. */

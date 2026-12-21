@@ -66,6 +66,7 @@ export function feedRows(a: AgentInput): HomeFeedRow[] {
     if (r.state === 'quarantined') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'held', text: '', from: triggerOf(r), ...(r.outside ? { outside: r.outside } : {}) })
     else if (r.state === 'queued') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'proposed', text: line(textOf(r)), from: triggerOf(r), source: r.source, ...(whyOf(r) ? { why: line(whyOf(r)) } : {}) })
     else if (r.state === 'declined') push({ id: r.id, at: r.decidedAt ?? r.createdAt, kind: kindOf(r.kind), change: 'declined', text: line(textOf(r)) })
+    else if (r.state === 'withdrawn') push({ id: r.id, at: r.decidedAt ?? r.createdAt, kind: kindOf(r.kind), change: 'withdrawn', text: line(textOf(r)), ...(r.withdrawnBy ? { source: r.withdrawnBy } : {}) })
   }
   for (const l of a.learned) {
     const change: HomeFeedChange = l.how === 'undone' ? 'undone' : l.how === 'promoted' ? 'kept' : l.auto ? 'auto' : 'learned'

@@ -3,13 +3,15 @@
 //
 //   learn <rule> [--agent X] [--why "..."]   propose a rule for the agent's root instructions file (## Taught)
 //   learn undo <c-id> [--agent X]            propose the reverse of an accepted change, as a new card
+//   learn show <c-id> [--agent X]            one change in the agent's queue: state, text, why, who proposed it, when
+//   learn withdraw <c-id> [--agent X]        take back a proposal of the agent's own while it is still queued (kept as withdrawn)
 //   learn generalize-result <agent> <c-id> --card <card> --nonce <n> --file <path>   the Host's rewrite of a line the owner asked to make general; it waits on the owner as a before/after; for a revision the owner asked for (Change it…) it replaces the waiting rewrite on the same card
 //   learn history [--agent X] [--since DATE] every proposal and decision, from the agent's own growth log
 
 import { readFile } from 'node:fs/promises'
 import { thisBot } from '../agents/index.ts'
 import { client, flags, type JobCliDeps, Stop } from '../workers/index.ts'
-import { growthLine, type GrowthEntry } from '../brain/teach.ts'
+import { commandLike, growthLine, visible, type GrowthEntry } from '../brain/teach.ts'
 import type { ChangeRecord } from '../brain/brain-changes.ts'
 
 export async function runLearnCli(args: string[], d: JobCliDeps): Promise<number> {
@@ -25,6 +27,38 @@ const show = (r: { change: ChangeRecord; diff?: { file: string; before: string; 
   d.write(`proposed ${r.change.id}: ${r.change.op === 'add' ? 'add' : 'remove'} one rule ${r.change.op === 'add' ? 'under' : 'from'} ## Taught in ${r.diff?.file ?? 'the instructions'}\n`)
   if (r.diff) d.write(`--- before ---\n${r.diff.before || '(no ## Taught section yet)'}\n--- after ---\n${r.diff.after}\n---\n`)
   d.write('Nothing is written yet. The owner accepts it on the agent\'s card in the dashboard (signed in); you cannot accept your own change.\n')
+}
+
+export const LEARN_USAGE = [
+  'usage: seeyourai learn <rule> [--why "..."]     propose a rule',
+  '       seeyourai learn show <c-id>             one change: state, text, why, who proposed it, when',
+  '       seeyourai learn withdraw <c-id>         take back your own proposal while it is still queued',
+  '       seeyourai learn undo <c-id>             propose the reverse of an accepted change',
+  '       seeyourai learn history [--since DATE]  every proposal and decision',
+  '       (each takes --agent NAME)',
+].join('\n')
+
+const when = (t: number | undefined): string => t === undefined ? '' : new Date(t).toISOString().replace('T', ' ').slice(0, 16) + ' UTC'
+
+/** What `learn show` prints: one field a line, control characters dropped. */
+export function changeLines(c: ChangeRecord): string {
+  const who = (s: string): string => s === 'owner' ? 'the owner' : s
+  const rows: [string, string | undefined][] = [
+    ['change', c.id], ['state', c.state],
+    ['what', c.kind === 'instructions' ? `${c.op === 'add' ? 'add' : 'remove'} one rule ${c.op === 'add' ? 'under' : 'from'} ## Taught in ${c.file ?? 'the instructions'}` : `${c.op} ${c.kind} '${c.name}'`],
+    ['text', c.state === 'quarantined' ? '(held outside input: the owner reads it in the dashboard)' : c.content],
+    ['why', c.why], ['proposed by', who(c.source)], ['proposed', when(c.createdAt)],
+    ['undoes', c.undoes],
+    [c.state === 'withdrawn' ? 'withdrawn' : 'decided', when(c.decidedAt)],
+    ['withdrawn by', c.withdrawnBy ? who(c.withdrawnBy) : undefined],
+    ['reason', c.reason],
+  ]
+  return rows.filter(([, v]) => v).map(([k, v]) => `${(k + ':').padEnd(14)}${visible(v!)}`).join('\n') + '\n'
+}
+
+const changeId = (verb: string, id: string | undefined): string => {
+  if (!id || !/^c-[0-9a-f]{8}$/.test(id)) throw new Stop(`which change? seeyourai learn ${verb} <c-id> (like c-1234abcd)`)
+  return id
 }
 
 async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
@@ -49,6 +83,18 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     d.write(list.length ? list.map(growthLine).join('\n') + '\n' : `no growth recorded for ${agent}\n`)
     return 0
   }
+  if (first === 'show') {
+    const id = changeId('show', rest[0])
+    const r = await api('GET', `/api/brain-changes/${encodeURIComponent(id)}?bot=${encodeURIComponent(agent)}`) as { change: ChangeRecord }
+    d.write(changeLines(r.change))
+    return 0
+  }
+  if (first === 'withdraw') {
+    const id = changeId('withdraw', rest[0])
+    const r = await api('POST', `/api/brain-changes/${encodeURIComponent(id)}/withdraw`, { bot: agent }) as { change: ChangeRecord }
+    d.write(`withdrew ${r.change.id}. It stays in ${agent}'s history as withdrawn; the owner no longer sees it as waiting.\n`)
+    return 0
+  }
   if (first === 'undo') {
     const id = rest[0]
     if (!id) throw new Stop('which change? seeyourai learn undo <c-id>')
@@ -56,7 +102,10 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     return 0
   }
   const rule = f.pos.join(' ').trim()
-  if (!rule) throw new Stop('usage: seeyourai learn <rule> [--why "..."] | learn undo <c-id> | learn history [--since DATE]  [--agent NAME]')
+  if (!rule) throw new Stop(LEARN_USAGE)
+  // `learn shwo c-1234abcd` is a mistyped command: refuse it here, before it becomes a card the owner has to decline.
+  const cmd = commandLike(rule)
+  if (cmd !== null) throw new Stop(`"${visible(cmd)}" is not a learn command, and not a rule: nothing was proposed.\n${LEARN_USAGE}`)
   show(await api('POST', '/api/brain-changes/learn', { bot: agent, rule, ...(f.v.why ? { why: f.v.why } : {}) }) as never, d)
   return 0
 }

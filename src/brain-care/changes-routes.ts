@@ -11,6 +11,7 @@
 //   POST /api/brain-changes/<c-id>/generalize-revise {bot, ask}   OWNER'S signed-in session only, from this dashboard: <c-id> is a waiting rewrite; ask the Host for a new revision of it (it gets the ORIGINAL, the proposed text and every request so far); the answer replaces the same card
 //   POST /api/brain-changes/<c-id>/generalize-result {bot, card, nonce, text}   the Host's answer (the nonce is on its card only), from this computer: a before/after rewrite waiting on the owner (accept / decline as for any change); for a revision it replaces the waiting rewrite in place
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
+//   POST /api/brain-changes/<c-id>/withdraw {bot}         a QUEUED taught rule taken back by whoever proposed it: the agent named by `bot` (its own only) or the owner; kept as withdrawn
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
 //   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
 //   GET  /api/brain-changes/review?bot=<agent>           everything waiting on the owner (queued + held) with why and from, and what was learned (brain/learning-review.ts)
@@ -33,7 +34,7 @@ import { botsDirOf } from '../lib/core/declared.ts'
 import { readHomeFeed } from '../lib/bot/home-feed.ts'
 import { partOf, queueNotice, whoOf } from '../brain/brain-notice.ts'
 import { dropChange, promoteChange } from '../brain/quarantine.ts'
-import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth } from '../brain/teach.ts'
+import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, withdrawTaught } from '../brain/teach.ts'
 import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
 import { mailAt } from '../mail/index.ts'
 import { declaredHosts, fromThisComputer, isOwnerSession, isOwnOrigin, ownerSessionRefusal, requireOwnerSession, type RouteCtx } from '../access/index.ts'
@@ -120,7 +121,7 @@ const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
 
 export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
-  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop|undo|flag|restore|generalize|generalize-revise|generalize-result))?)?$/.exec(url.pathname)
+  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop|undo|flag|restore|generalize|generalize-revise|generalize-result|withdraw))?)?$/.exec(url.pathname)
   if (!m) return no('not found', 404)
   const [, id, verb] = m
   const post = req.method === 'POST'
@@ -233,6 +234,16 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (!owner && await (o.fromInstance ?? (r => callerIsInstance(r, home, { log })))(req)) {
     log(`daemon: brain change ${id} ${verb} refused: from inside an instance (or a caller that could not be traced while one runs)`)
     return no('an instance cannot accept or decline the agent\'s brain changes: the agent does', 403, { reason: 'from-instance' })
+  }
+  if (verb === 'withdraw') {
+    // Who asks is what this route already knows: the owner's session, else the agent named by `bot` at this computer.
+    const by = owner ? 'owner' : `agent:${ref.name}`
+    const r = await o.jobs.exclusive(async () => { const rec = await readChange(home, ref.name, id); return rec ? withdrawTaught(home, rec, by, now) : null })
+    if (!r) return no(`no change ${id} for ${ref.name}`, 404)
+    if (!r.ok) return no(r.error, r.status)
+    await prunePending(ref.name)
+    log(`daemon: taught change ${r.rec.id} withdrawn for ${ref.name} by ${by}`)
+    return Response.json({ change: view(r.rec, true) }, nostore)
   }
   // The owner's tap from this dashboard: a browser sends Origin, it is one of our own pages, and the session is the owner's. The command line sends no Origin.
   const dashboardOwner = (only: string): Response | null => {

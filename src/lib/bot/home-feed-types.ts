@@ -7,11 +7,11 @@ export type HomeFeedKind = 'rule' | 'note' | 'skill' | 'soul' | 'instructions' |
 
 /**
  * What happened. Learning: proposed, held (outside text, never shown here), learned, auto (saved on its own from the owner's
- * words), kept (held text the owner kept), undone, declined. The agent's own edits: added, changed, removed. The dream: dream,
+ * words), kept (held text the owner kept), undone, declined, withdrawn (taken back while it waited). The agent's own edits: added, changed, removed. The dream: dream,
  * dream-failed, dream-deferred. The board: started, finished.
  */
 export type HomeFeedChange =
-  | 'proposed' | 'held' | 'learned' | 'auto' | 'kept' | 'undone' | 'declined'
+  | 'proposed' | 'held' | 'learned' | 'auto' | 'kept' | 'undone' | 'declined' | 'withdrawn'
   | 'added' | 'changed' | 'removed'
   | 'dream' | 'dream-failed' | 'dream-deferred'
   | 'started' | 'finished'

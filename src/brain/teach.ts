@@ -6,6 +6,7 @@
 //   accept   -> refused as stale when the file no longer hashes to that; the owner's session only (the route checks);
 //               writes the bullet, then checks the rule is in what loads at the start of a session
 //   undo     -> a NEW proposal that does the reverse (add <-> remove), accepted the same way
+//   withdraw -> a queued proposal taken back by whoever proposed it (or the owner): state withdrawn, kept, never erased
 //
 // The GROWTH LOG, `<home>/data/<agent>/growth/log.jsonl`, is append-only, one JSON line per proposal and per decision. It
 // lives in the agent's data folder, not its brain: `seeyourai backup` carries that folder whole (brains are left to their git
@@ -131,7 +132,7 @@ export interface GrowthEntry {
   kind: string
   file: string
   change: string
-  event: 'proposed' | 'accepted' | 'declined' | 'refused' | 'stale' | 'flagged' | 'restored' | 'generalized' | 'generalize-declined'
+  event: 'proposed' | 'accepted' | 'declined' | 'refused' | 'stale' | 'flagged' | 'restored' | 'generalized' | 'generalize-declined' | 'withdrawn'
   /** The `## Taught` section before and after (what the card showed). */
   before: string
   after: string
@@ -170,7 +171,7 @@ export async function readGrowth(home: string, agent: string, o: { since?: numbe
 }
 
 /** Drop bytes that would move the cursor or start a new line when `learn history` prints a record. */
-const visible = (s: string): string => s.replace(/[\u0000-\u001f\u007f]/g, '')
+export const visible = (s: string): string => s.replace(/[\u0000-\u001f\u007f]/g, '')
 
 /** One line per entry, oldest first. Control characters in any field are stripped. */
 export const growthLine = (e: GrowthEntry): string => visible(
@@ -262,8 +263,27 @@ async function make(o: ProposeOpts, rule: string, op: 'add' | 'archive', extra: 
   return rec
 }
 
+const ID_WORD = /^c-[0-9a-f]{8}$/
+/** Words a command line would start with. A rule may still start with one, as long as a change id is not the next word. */
+const COMMAND_WORDS = new Set(['show', 'view', 'get', 'cat', 'info', 'status', 'describe', 'inspect', 'diff', 'list', 'ls', 'history', 'log', 'help',
+  'withdraw', 'retract', 'cancel', 'revoke', 'delete', 'del', 'remove', 'rm', 'drop', 'undo', 'redo', 'accept', 'approve', 'decline', 'reject', 'edit', 'open', 'close'])
+
+/**
+ * Text that reads as a mistyped command, not a rule: a change id alone or with one word (`show c-1234abcd`), or a command-like word
+ * followed by a change id (`withdraw c-1234abcd please`). Returns that command's words, or null for a real rule
+ * (a rule that only mentions an id somewhere, like `never reopen c-1234abcd`, is a rule).
+ */
+export function commandLike(text: string): string | null {
+  const words = oneLine(text).split(' ').filter(Boolean)
+  if (words.length <= 2 && words.some(w => ID_WORD.test(w))) return words.join(' ')
+  if (words.length >= 2 && ID_WORD.test(words[1]!) && COMMAND_WORDS.has(words[0]!.toLowerCase())) return `${words[0]} ${words[1]}`
+  return null
+}
+
 /** A new rule to add. Nothing is written to the agent's files. */
 export async function proposeRule(o: ProposeOpts & { rule: string }): Promise<ChangeRecord> {
+  const cmd = commandLike(o.rule)
+  if (cmd !== null) throw new ChangeError(`"${visible(cmd)}" reads as a command, not a rule: nothing was proposed. Say the rule as a sentence`)
   return make(o, checkRule(o.rule), 'add', {})
 }
 
@@ -272,7 +292,7 @@ export async function proposeUndo(o: ProposeOpts & { id: string }): Promise<Chan
   const prev = await readChange(o.home, o.agent, o.id)
   if (!prev || prev.kind !== 'instructions') throw new ChangeError(`no taught change ${o.id} for ${o.agent}`, 404)
   if (prev.state !== 'accepted') throw new ChangeError(`${o.id} is ${prev.state}: only an accepted change can be undone`, 409)
-  const done = (await listChanges(o.home, o.agent)).find(r => r.undoes === o.id && r.state !== 'declined' && r.state !== 'stale')
+  const done = (await listChanges(o.home, o.agent)).find(r => r.undoes === o.id && r.state !== 'declined' && r.state !== 'stale' && r.state !== 'withdrawn')
   if (done) throw new ChangeError(`${o.id} already has an undo, ${done.id}`, 409)
   if (typeof prev.taughtBefore !== 'string' || typeof prev.taughtAfter !== 'string') throw new ChangeError(`${o.id} has no stored before/after to undo`, 409)
   // Undoing an add restores that add's before. Undoing an undo adds the rule again, from the file as it is.
@@ -387,4 +407,20 @@ export async function logRefused(home: string, rec: ChangeRecord, by: string, wh
 /** Log a decline. */
 export async function logDeclined(home: string, rec: ChangeRecord, by: string, now: number): Promise<void> {
   await appendGrowth(home, { t: now, agent: rec.agent, kind: rec.kind, file: rec.file ?? 'CLAUDE.md', change: rec.id, event: 'declined', before: '', after: '', source: rec.source, trigger: rec.trigger ?? 'agent', decision: rec.reason ?? 'declined', by }).catch(() => {})
+}
+
+/**
+ * Take back a queued teach proposal. `by` is who asks, as the route knows it: `owner` (the owner's session) or `agent:<name>`
+ * (the agent named in the request). An agent may withdraw only what it proposed itself (`source` is `agent:<name>`), never
+ * the owner's; the owner may withdraw any. Only a queued one: an accepted change is undone with a new proposal instead.
+ * The record stays, as state withdrawn, and the growth log says so.
+ */
+export async function withdrawTaught(home: string, rec: ChangeRecord, by: string, now: number): Promise<{ ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }> {
+  if (rec.kind !== 'instructions') return { ok: false, error: `${rec.id} is not a taught change: only a rule proposed with learn can be withdrawn`, status: 400 }
+  if (by !== 'owner' && rec.source !== by) return { ok: false, error: `${rec.id} was proposed by ${rec.source === 'owner' ? 'the owner' : rec.source}: only whoever proposed it (or the owner) can withdraw it`, status: 403 }
+  if (rec.state !== 'queued') return { ok: false, error: `${rec.id} is ${rec.state}: only a queued proposal can be withdrawn${rec.state === 'accepted' ? ' (to take back an accepted rule, propose its undo: seeyourai learn undo ' + rec.id + ')' : ''}`, status: 409 }
+  const done: ChangeRecord = { ...rec, state: 'withdrawn', decidedAt: now, withdrawnBy: by }
+  await saveChange(home, done)
+  await appendGrowth(home, { t: now, agent: rec.agent, kind: rec.kind, file: rec.file ?? 'CLAUDE.md', change: rec.id, event: 'withdrawn', before: '', after: '', source: rec.source, trigger: rec.trigger ?? 'agent', decision: 'withdrawn', by }).catch(() => {})
+  return { ok: true, rec: done }
 }

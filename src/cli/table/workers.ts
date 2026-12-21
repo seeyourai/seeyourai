@@ -118,6 +118,9 @@ const learn: Command = {
   startsDaemon: false,
   help: [
     '  seeyourai learn <rule> [--why "..."] | undo <c-id> | history [--since DATE]  [--agent NAME]   teach an agent one rule: it becomes a card the owner accepts in the dashboard (a bullet under ## Taught in CLAUDE.md); history lists every proposal and decision',
+    '  seeyourai learn show <c-id> [--agent NAME]       one change: its state, text, why, who proposed it and when',
+    '  seeyourai learn withdraw <c-id> [--agent NAME]   take back your own proposal while it is still queued; it stays in the history as withdrawn',
+    '  seeyourai learn generalize-result <agent> <c-id> --card <card> --nonce <n> --file <path>   the Host\'s rewrite of a learned line (run by the Host, from its card)',
   ],
   run: (args, daemon) => code().then(m => m.learn(args, daemon)),
 }

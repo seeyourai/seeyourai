@@ -397,6 +397,7 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'remove a fingerprint key': 'refused: owner',
   "the agent's brain changes": 'refused: owner',
   'memory held for the owner': 'refused: owner',
+  'withdraw a proposed rule': 'refused: owner',
   "approve a schedule's check": 'refused: owner',
   'passkey enrolment': 'refused: owner',
   'MCP endpoint': 'refused: Full and above',

@@ -6,7 +6,7 @@ import { resolveBotRef } from '../agents/index.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
 import { ChangeError, readChange } from '../brain/brain-changes.ts'
 import { autoAcceptRule, learnAutoFor } from './learn-auto.ts'
-import { diffOf, proposeRule, proposeUndo } from '../brain/teach.ts'
+import { commandLike, diffOf, proposeRule, proposeUndo } from '../brain/teach.ts'
 import { knownBots } from '../commands/route-kit.ts'
 
 export const LEARN_RE = /^\/learn(?:\s|$)/
@@ -16,6 +16,9 @@ export async function learnFromChat(home: string, bot: string, text: string, bot
   if (!ref) return null
   const rest = text.replace(LEARN_RE, '').trim()
   const undo = /^undo\s+(c-[0-9a-f]{8})\s*$/.exec(rest)
+  // `/learn show c-1234abcd` is not a rule: say what can be typed here instead of making a card of it.
+  const cmd = undo ? null : commandLike(rest)
+  if (cmd !== null) return { id: 'none', card: `Could not propose that: "${cmd}" is not a /learn command, and not a rule. Type /learn <rule> to teach a rule, or /learn undo <c-id> to undo an accepted one. (show and withdraw are on the command line: seeyourai learn show|withdraw <c-id>.)` }
   const now = Date.now()
   const o = { home, agent: ref.name, agentDir: ref.dir, now, trigger: undo ? 'undo' : 'owner:/learn', source: 'owner' }
   try {
