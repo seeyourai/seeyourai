@@ -154,7 +154,7 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
   }
   if (r.provider === 'ollama' && r.replies === undefined && ask) r.replies = await chooseReplies(ask, say)
 
-  if (ask && r.where !== 'new' && r.gitSync === undefined && !r.consent) r.gitSync = /^y(es)?$/i.test((await ask('Commit and push everything in this folder every minute? (y/N) ')).trim())
+  if (ask && r.where !== 'new' && r.gitSync === undefined && !r.consent) r.gitSync = /^y(es)?$/i.test((await ask('Commit and push everything in this folder every hour? (y/N) ')).trim())
   if (ask && r.service && !r.consent) r.service = !/^no?$/i.test((await ask('Start it at login too? (Y/n) ')).trim())
 
   const plan = await planBot(r, d)

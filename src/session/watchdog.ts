@@ -26,7 +26,7 @@ import { ownerOf } from '../owner/index.ts'
 import { launchFastExitsPath } from './fast-exits.ts'
 import { syncContext } from '../commands/sync-context.ts'
 import { descendantPids, pidAlive, readProcTable, sleep, type ProcRow } from '../lib/core/proc.ts'
-import { watchdogSyncRepo } from '../brain/sync.ts'
+import { syncNow } from '../brain/sync.ts'
 import { schedulesOf } from '../schedules/index.ts'
 import { provisionAboutYou, provisionActThenTellRule, provisionAgentFolder, provisionHostRule, provisionLearningRule, provisionSoulImport, provisionShapeSoulRule, provisionSafetyRule, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from '../commands/bot-folder.ts'
 import { markAwakeWhenReady, newsSince, noteSleepActive, settleExit, stillBusy, waitForWake, watchForSleep } from './idle-sleep.ts'
@@ -117,7 +117,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
     else await log('its folder moved; this launch reaches it through the link at the old path, the next one uses the new path')
   }
   await maybeAutoUpdate(ctx, log)
-  await watchdogSyncRepo(syncContext(ctx), log)
+  await syncNow(syncContext(ctx), log)
   // Another agent tool: none of the Claude Code steps below apply (harness/run.ts).
   const other = runHarness(ctx, log, fastExits, { ...o, answerTrust: () => answerGrantedTrust(ctx.seeyouraiHome, ctx.botName) })
   if (other) return other

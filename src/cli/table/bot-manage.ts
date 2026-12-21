@@ -106,6 +106,13 @@ const restart: Command = {
   run: (args, daemon) => code().then(m => m.restart(args, daemon)),
 }
 
+const syncCmd: Command = {
+  name: 'sync',
+  botVerb: true,
+  help: ['  seeyourai agent sync <agent>         [this agent\'s config] save its brain to GitHub now, whatever GIT_SYNC_EVERY says'],
+  run: (args, daemon) => code().then(m => m.sync(args, daemon)),
+}
+
 const alias: Command = {
   name: 'alias',
   botVerb: true,
@@ -113,4 +120,4 @@ const alias: Command = {
   run: (args, daemon) => code().then(m => m.alias(args, daemon)),
 }
 
-export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, sleepCmd, stop, disable, enable, service, restart, alias]
+export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, sleepCmd, stop, disable, enable, service, restart, syncCmd, alias]

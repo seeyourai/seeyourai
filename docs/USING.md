@@ -34,7 +34,7 @@ agent may do. `seeyourai agent new --template list` lists them; an unknown name 
 
 A new agent gets a board of its own, with its own card prefix (the dashboard's New agent page can put it on the shared board instead). It writes the declaration and the channels for Agent Mail and Talk, starts the agent in the background, and waits until it can be reached. Exit 0 = it can, 1 = nothing was made, 2 = made, but not up (it says why). A folder that another agent uses, or that is inside the harness checkout, is refused; an `AGENTS.md` or `CLAUDE.md` that is there is kept.
 
-In an existing folder or a cloned repository nothing is committed unless you say so (`--git-sync on`, or the box in the form): then everything in the folder is committed and pushed every minute. In a new folder that happens once it is in a git repository; `--git-sync off` prevents it. Both are `GIT_SYNC` in the agent's config.
+In an existing folder or a cloned repository nothing is committed unless you say so (`--git-sync on`, or the box in the form): then everything in the folder is committed and pushed every hour (`GIT_SYNC_EVERY` changes that). In a new folder that happens once it is in a git repository; `--git-sync off` prevents it. Both are `GIT_SYNC` in the agent's config.
 
 Then, on its dashboard page or here:
 ```bash
@@ -116,6 +116,7 @@ Common fields (see [`examples/config/bot.env.example`](https://github.com/seeyou
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | see [TELEGRAM.md](TELEGRAM.md) |
 | `PLAN_LIMIT_CONTEXT` | `session` (default) / `on` / `off`: tell the agent how much of the Claude plan is left |
 | `GIT_SYNC` | `auto` (default) or `off` |
+| `GIT_SYNC_EVERY` | How often the brain is saved to GitHub: `1m` (every minute), `1h` (default), `1d`, or plain minutes such as `15`. `GIT_SYNC=off` wins. A restart or `seeyourai agent sync <agent>` saves at once, whatever this says |
 | `BOT_DELIVERY` | `auto` (default) / `channels` / `typed`: how messages reach the session ([below](#when-your-organization-turns-channels-off)) |
 | `SEEYOURAI_AUTO_UPDATE` | `off` (default) / `notify` / `latest` |
 

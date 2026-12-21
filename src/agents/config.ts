@@ -51,6 +51,8 @@ export interface BotContext {
   notifyCmd?: string
   botMailDir: string
   gitSync: string
+  /** GIT_SYNC_EVERY as written (`1m`, `1h`, `1d`, minutes); unset = hourly (lib/core/sync-interval.ts). */
+  gitSyncEvery?: string
   harnessAutoUpdate: string
   botEnvPath?: string
   /** Launched locked down (`--restricted` / a provisioning profile). See lib/core/restricted.ts. */
@@ -229,6 +231,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   await mkdir(join(botMailDir, botName, 'inbox'), { recursive: true }).catch(() => {})
 
   const gitSync = raw.GIT_SYNC || 'auto'
+  const gitSyncEvery = raw.GIT_SYNC_EVERY || undefined
   const harnessAutoUpdate = raw.SEEYOURAI_AUTO_UPDATE || 'off'
 
   // --- PATH ---------------------------------------------------------------------
@@ -299,6 +302,7 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
     notifyCmd,
     botMailDir,
     gitSync,
+    ...(gitSyncEvery ? { gitSyncEvery } : {}),
     harnessAutoUpdate,
     botEnvPath,
     restricted,

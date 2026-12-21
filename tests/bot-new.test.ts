@@ -535,7 +535,7 @@ describe('create', () => {
     test('asked for', async () => {
       put()
       const r = req({ where: 'existing', dir: join(home, 'mine'), gitSync: true })
-      expect(await said(r)).toContain('Commit and push everything in this folder, every minute')
+      expect(await said(r)).toContain('Commit and push everything in this folder, every hour')
       await createBot(r, deps())
       expect(envOf().GIT_SYNC).toBe('auto')
     })

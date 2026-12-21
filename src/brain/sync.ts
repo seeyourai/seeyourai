@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { writeFile, rm } from 'node:fs/promises'
 import type { Logger } from '../lib/core/log.ts'
 import { timestamp } from '../lib/core/log.ts'
+import { syncDue } from '../lib/core/sync-interval.ts'
 import { withRepoLock } from '../lib/core/repo-lock.ts'
 import {
   addAll,
@@ -53,6 +54,8 @@ export interface SyncContext {
   botName: string
   stateDir: string
   gitSync: string
+  /** GIT_SYNC_EVERY as written (`1m`, `1h`, `1d`, minutes); unset = hourly (lib/core/sync-interval.ts). */
+  gitSyncEvery?: string
 }
 
 /** What saving the brain needs: also how to reach the owner. Required, so no caller can forget it and lose an alarm (commands/sync-context.ts syncContext adds it). */
@@ -379,6 +382,30 @@ export async function autosync<C extends SyncRun>(ctx: C, log: Logger, now: () =
     },
     log,
   )
+}
+
+const LAST_SYNC_OK = 'last-sync-ok'
+const SYNC_TROUBLE = ['PUSH_FAILED', 'RECONCILE_NEEDED', 'RECONCILE_INPROGRESS']
+
+async function readLastOk(ctx: SyncContext): Promise<number | null> {
+  const n = Number((await Bun.file(join(ctx.stateDir, LAST_SYNC_OK)).text().catch(() => '')).trim())
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
+/** The tick's save: `autosync` once the last good one is older than GIT_SYNC_EVERY (default an hour). A failed or held one is tried again next tick. */
+export async function autosyncIfDue<C extends SyncRun>(ctx: C, log: Logger, now: () => number = Date.now): Promise<void> {
+  const nowMs = now()
+  if (!syncDue({ off: ctx.gitSync === 'off', every: ctx.gitSyncEvery, lastOkMs: await readLastOk(ctx), nowMs })) return
+  await autosync(ctx, log, now)
+  for (const f of SYNC_TROUBLE) if (await Bun.file(join(ctx.stateDir, f)).exists()) return
+  await writeFile(join(ctx.stateDir, LAST_SYNC_OK), String(nowMs)).catch(() => {})
+}
+
+/** A save right now, whatever the interval (a restart, `seeyourai agent sync`): same as the restart's save, and it counts as the last good one. */
+export async function syncNow<C extends SyncRun>(ctx: C, log: Logger, now: () => number = Date.now): Promise<void> {
+  await watchdogSyncRepo(ctx, log, now)
+  for (const f of SYNC_TROUBLE) if (await Bun.file(join(ctx.stateDir, f)).exists()) return
+  await writeFile(join(ctx.stateDir, LAST_SYNC_OK), String(now())).catch(() => {})
 }
 
 export async function watchdogSyncRepo<C extends SyncRun>(ctx: C, log: Logger, now: () => number = Date.now): Promise<void> {
