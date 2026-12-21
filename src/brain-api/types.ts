@@ -13,6 +13,8 @@ export interface Caller {
   home: string
   env: Readonly<Record<string, string | undefined>>
   now?: number
+  /** The agent whose session this call was VERIFIED to come from (a valid session token). Set only by the daemon, never by a request. */
+  session?: string
 }
 
 /** An error is a value: what went wrong, and what the caller should do about it. */

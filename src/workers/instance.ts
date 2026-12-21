@@ -368,7 +368,7 @@ export function mergedSettings(flags: readonly string[], hook?: string, outbox?:
 /** The only variables of the launching process a copy gets. No provider key, GitHub token, mail folder or Telegram value comes through. */
 const COPY_ENV = ['HOME', 'PATH', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'https_proxy', 'http_proxy', 'no_proxy', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN'] as const
 /** The agent's own declared variables a copy does not get: channels, mail and tokens that belong to the agent itself. */
-const DECLARED_DENY = /TELEGRAM|NOTIFY|MAIL|GH_TOKEN|GITHUB|BOT_CMD|BOT_ENV|TMUX|^BOT_(NAME|DIR)$/i
+const DECLARED_DENY = /TELEGRAM|NOTIFY|MAIL|GH_TOKEN|GITHUB|BOT_CMD|BOT_ENV|TMUX|^BOT_(NAME|DIR)$|^SEEYOURAI_BRAIN_TOKEN_FILE$/i
 /** Provider keys: kept only for an agent that declares a provider of its own (BOT_PROVIDER), whose launch needs them. */
 const KEY_LIKE = /(_API_KEY|_KEY|_SECRET|_TOKEN)$|^(ANTHROPIC|OPENAI|XAI|GEMINI|GOOGLE|AWS|AZURE)_/i
 

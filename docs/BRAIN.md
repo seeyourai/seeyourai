@@ -303,11 +303,28 @@ The commands are thin clients. If the daemon is down, the command starts it and 
 (for example its service manager owns the start), the command says why and exits 1. It never does the work itself instead. A
 daemon older than the command is named ("restart it: seeyourai daemon restart"), not used.
 
-Today every caller is an **unverified tool**, whatever the environment says: it reads only what the brain link allows, private
-notes stay hidden, and the brain must be linked even for the agent itself (inside an agent's session the agent is only the
-default for `--agent`). A job or a clone says so through its environment and is refused. Same-user programs can still read the
-brain folder directly: the socket keeps other users and other computers out, and does not claim more. `remember` and `learn` still run in the
-command's own process and are not on the socket. Per-agent tokens, writes over the socket and owner-only verbs come later.
+A caller is one of two things. By default it is an **unverified tool**: it reads only what the brain link allows, private
+notes stay hidden, and the brain must be linked. A job or a clone says so through its environment and is refused. The other
+is an **agent's own session** (below), which reads its own brain with no link. Same-user programs can still read the brain
+folder directly: the socket keeps other users and other computers out, and does not claim more. `remember` and `learn` still
+run in the command's own process and are not on the socket. Per-link tokens, writes over the socket and owner-only verbs come later.
+
+#### Session tokens: an agent reads its own brain
+
+Every time an agent's session is launched (not an Agent SDK agent, which has no shell to run these commands), seeyourai makes a fresh random token for it in
+`<seeyourai home>/run/sessions/<agent>` (folder `0700`, file `0600`) and gives the session only the file's **path**, in
+`SEEYOURAI_BRAIN_TOKEN_FILE`. `brain find`, `read` and `get-agent` read that file and send its text to the daemon, which
+checks it. A valid token makes the call that agent's session: it may read its own brain without a link. It still sees no
+private notes; for another agent's brain it needs that agent's link, as any tool does; a locked-down agent is refused; and a
+job or a clone (which never get the variable) stay refused even if they somehow held a token. A missing or wrong token is just
+the unverified tool above. A new launch replaces the old token, removing the agent deletes it, it
+is tied to the agent's lasting ID (a later agent of the same name never inherits it), and backups leave it out. So a session that started before this existed, or whose
+token is gone, is refused with a line that says to restart the agent (`seeyourai agent restart NAME`). If the token cannot be
+written, the launch goes on without one and the agent's log says so.
+
+What it proves: the caller could read a file only your user can read, which was handed to that agent's session. What it does
+not: any program running as the same user can read that file (and the brain folder itself), so it stops mistakes, such as a
+tool or another agent naming the wrong agent, and not a hostile program.
 
 ### Be the agent: link a whole folder
 

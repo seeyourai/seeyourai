@@ -2,6 +2,7 @@
 // the work itself: if the daemon cannot be reached or started, the answer is an error that says why.
 
 import { BRAIN_WIRE_VERSION, NARROWING_CLAIMS, brainSocketPath, wireMajor, type Envelope } from './socket.ts'
+import { TOKEN_FILE_ENV, readTokenFile } from './session-token.ts'
 import type { ApiError, Outcome } from './types.ts'
 
 /** What starting the daemon came to (service/daemon-service.ts EnsureDaemonOutcome). */
@@ -54,10 +55,12 @@ export async function callBrain(name: string, args: Record<string, unknown>, o: 
   const sleep = o.sleep ?? (ms => new Promise<void>(r => setTimeout(r, ms)))
   // A claim narrows only when it is on, as the brain link reads it: BOT_RESTRICTED is set at every launch, to '0' or '1'.
   const limits = NARROWING_CLAIMS.filter(k => (k === 'BOT_RESTRICTED' ? o.env[k] === '1' : !!o.env[k]))
-  // Inside an agent's session the agent it names is the default. That only says WHICH brain: the daemon still treats the call as an
-  // unverified tool (no private notes, and the brain must be linked) until per-session tokens exist.
+  // Inside an agent's session the agent it names is the default. That only says WHICH brain: the daemon trusts it only with the
+  // session token (the file named by SEEYOURAI_BRAIN_TOKEN_FILE, read here, sent as `token`); without a valid one the call is an
+  // unverified tool (no private notes, and the brain must be linked).
   const asked = !args.agent && o.env.BOT_NAME && (name === 'find' || name === 'read') ? { ...args, agent: o.env.BOT_NAME } : args
-  const envelope: Envelope = { v: BRAIN_WIRE_VERSION, fn: name, args: asked, ...(limits.length ? { limits } : {}) }
+  const token = readTokenFile(o.env[TOKEN_FILE_ENV])
+  const envelope: Envelope = { v: BRAIN_WIRE_VERSION, fn: name, args: asked, ...(token ? { token } : {}), ...(limits.length ? { limits } : {}) }
   const body = JSON.stringify(envelope)
   const once = async (): Promise<Outcome | null> => {
     try {

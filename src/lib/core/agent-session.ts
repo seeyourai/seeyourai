@@ -4,6 +4,8 @@
 // agent's channel servers and its session-start hooks stay quiet there: that session is not the agent's.
 
 export const AGENT_SESSION_ENV = 'SEEYOURAI_AGENT_SESSION'
+/** The path of the file holding this session's brain token (brain-api/session-token.ts); the token itself is never in the environment. */
+export const BRAIN_TOKEN_FILE_ENV = 'SEEYOURAI_BRAIN_TOKEN_FILE'
 
 type Env = Record<string, string | undefined>
 

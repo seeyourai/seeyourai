@@ -28,6 +28,7 @@ import { assertSessionOurs, sessionHome } from '../lib/system/session-owner.ts'
 import { currentSessionName, hasSession, killSession, newSession, serverPath, tmuxAvailable } from '../lib/system/tmux.ts'
 import { missingProgram, missingProgramSays, type ReadyDeps } from './ready.ts'
 import { overSsh } from '../commands/ask-daemon.ts'
+import { dropSessionToken } from '../brain-api/session-token.ts'
 import { forgetAgentLinksSaid } from '../link/link-records.ts'
 
 export interface LifecycleDeps {
@@ -455,6 +456,7 @@ export async function removeDeclaration(botsDir: string, name: string, bindir: s
   const alias = await removeShortcut(home, name, bindir)
   if (!name.includes('/')) rmSync(runsFolder(home, name), { recursive: true, force: true }) // its schedule runs are none of a later bot of that name
   if (!name.includes('/')) rmSync(billingDir(home, name), { recursive: true, force: true }) // its API key file: not for a later agent of that name
+  if (!name.includes('/')) dropSessionToken(home, name) // a session still open after the removal is nobody's now
   const links = await forgetAgentLinksSaid(home, name) // a later agent of that name is not linked
   return { envPath, alias, links }
 }

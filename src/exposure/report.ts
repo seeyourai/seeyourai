@@ -222,6 +222,7 @@ const HOME_SECRETS: readonly { path: string; kind: string }[] = [
   { path: 'worker', kind: 'worker enrollment tokens' },
   { path: 'providers', kind: 'AI account sign-ins the framework uses' },
   { path: 'jobs', kind: 'job credentials and job output' },
+  { path: 'run', kind: 'the brain socket, and each running agent\'s session token' },
   { path: 'brain.json', kind: 'where the brain repository is, and its remote' },
   { path: 'computers.json', kind: 'the other computers this one trusts' },
 ]

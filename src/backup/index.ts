@@ -30,6 +30,7 @@ const TOP_LEVEL_SKIPS: Record<string, string> = {
   bin: 'the installed command (reinstall it)',
   checkouts: 'agent brain clones (listed under brains; they have their own remote)',
   backups: 'earlier backups',
+  run: 'the local socket and session tokens (made again at each launch)',
   index: 'the history index (a rebuildable copy; `seeyourai index rebuild` makes it again)',
 }
 const RUNTIME_FILE_RE = /\.(pid|sock|lock|stamp)$|^\.launch-gate\./

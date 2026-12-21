@@ -23,7 +23,7 @@ import { applyProviderEnv, type BotProvider, dropLeakedProviderEnv, harnessNamed
 import { HARNESS_KEY, harnessOf, kindUnlessDefault, launchCmdOf } from '../harness/which.ts'
 import { type HarnessKind } from '../lib/core/harness-kinds.ts'
 import { installDefaultsLaunchCmd, readDefaults } from '../agent-settings/defaults.ts'
-import { AGENT_SESSION_ENV } from '../lib/core/agent-session.ts'
+import { AGENT_SESSION_ENV, BRAIN_TOKEN_FILE_ENV } from '../lib/core/agent-session.ts'
 import { declaredBotDir, cloneDir } from '../lib/core/declared.ts'
 import { machineHostname } from '../lib/core/machine-hostname.ts'
 
@@ -239,6 +239,8 @@ export async function resolveBotContext(opts: ResolveOpts): Promise<BotContext> 
   const childEnv: Record<string, string> = { ...cleanEnv(ambient) }
   if (provider) applyProviderEnv(childEnv, provider, { tmuxSession, harnessDir, logFile })
   else dropLeakedProviderEnv(childEnv)
+  // One agent's session never hands its own brain token file to another: the launch adds this agent's own (session/watchdog.ts).
+  delete childEnv[BRAIN_TOKEN_FILE_ENV]
   delete (childEnv as any).TELEGRAM_BOT_TOKEN
   delete (childEnv as any).TELEGRAM_STATE_DIR
   delete (childEnv as any).TELEGRAM_CHAT_ID

@@ -4,8 +4,9 @@
 // dashboard's TCP routes and /mcp never see these functions.
 //
 // Wire (v1): request { v, fn, args, token?, limits? } -> response { v, ok: true, result } | { v, ok: false, error: { code, message, next } }.
-// `token` is for per-link tokens in a later change: today it is neither issued nor checked, and every caller is an unverified
-// linked tool (the brain link's rules; private notes stay hidden). `limits` can only NARROW a caller (a job, a clone, a
+// `token` is a SESSION token (session-token.ts): made when an agent's session is launched, and when it is valid the caller is
+// that agent's session and may read its own brain without a link. No token, or a wrong one, is an unverified linked tool (the
+// brain link's rules; private notes stay hidden) with no error of its own. `limits` can only NARROW a caller (a job, a clone, a
 // locked-down agent says so); nothing a request carries can widen what it may do.
 //
 // Only the read functions are served here. remember and learn stay in the calling process.
@@ -13,6 +14,7 @@
 import { chmodSync, lstatSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { functionNamed, invoke } from './call.ts'
+import { verify } from './session-token.ts'
 import type { ApiError, Caller, Outcome } from './types.ts'
 
 /** The wire's MAJOR version: a client and a daemon that differ here do not talk. */
@@ -39,10 +41,12 @@ const asReply = (o: Outcome): Reply => ({ v: BRAIN_WIRE_VERSION, ...o })
 const json = (r: Reply, status = 200): Response => new Response(JSON.stringify(r), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 
 /** The caller a request stands for: an unverified tool, narrowed by whatever it says it is. */
-export function callerFor(home: string, limits: readonly string[] | undefined): Caller {
+export function callerFor(home: string, limits: readonly string[] | undefined, token?: unknown): Caller {
   const env: Record<string, string> = {}
   for (const k of limits ?? []) if (NARROWING_CLAIMS.includes(k)) env[k] = '1'
-  return { home, env }
+  // Only the daemon sets `session`, from a token it checked itself; the narrowing claims above still win over it.
+  const session = verify(home, token)
+  return session ? { home, env, session } : { home, env }
 }
 
 /** The request handler, apart from the listener so it can be tried without a socket. */
@@ -74,7 +78,7 @@ export function brainSocketHandler(home: string): (req: Request) => Promise<Resp
         ? fail('not_on_socket', `'${env.fn}' is not served over the brain socket`, `the socket serves: ${SOCKET_FUNCTIONS.join(', ')}`)
         : fail('no_function', `no brain function '${env.fn.slice(0, 40)}'`, `the socket serves: ${SOCKET_FUNCTIONS.join(', ')}`), 200)
     }
-    return json(asReply(await invoke(env.fn, args as Record<string, unknown>, callerFor(home, env.limits))))
+    return json(asReply(await invoke(env.fn, args as Record<string, unknown>, callerFor(home, env.limits, env.token))))
   }
 }
 

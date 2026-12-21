@@ -14,7 +14,7 @@ import { proposeRule, rootInstructions, taughtOf } from '../brain/teach.ts'
 import { withMachineLock } from '../lib/core/machine-lock.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { ageOf, BrainLinkError, callerRefusal, cleanText, listNotes, readNote, searchNotes, suggestNote, LINK_LIMITS } from '../link/brain-link.ts'
-import { agentFor, isSelf } from './agent.ts'
+import { agentFor, isSelf, rulesEnv } from './agent.ts'
 import { Fail, type Args, type BrainFn, type Caller, type Json, type Rec } from './types.ts'
 
 const AGENT_PARAM = { name: 'agent', type: 'string', required: false, description: 'the agent, by name or ID (default: the agent this runs as)' } as const
@@ -204,7 +204,7 @@ const list_agents: BrainFn = {
   who: 'any agent or tool on this computer; never a job or a clone',
   params: [],
   async run(_args, c) {
-    const why = await callerRefusal(c.env, c.home)
+    const why = await callerRefusal(rulesEnv(c), c.home)
     if (why) throw new Fail('refused', `refused: ${why}`, 'a job or a clone uses its own package')
     const rows = (await readDeclared(botsDirOf(c.home), { sort: true, unreadable: 'skip' })) ?? []
     return { agents: rows.map(({ name, env }) => ({ id: env[BOT_ID_KEY] ?? '', name, display_name: displayNameOf(env), purpose: oneLine(env[DESCRIPTION_KEY] ?? '') })) }

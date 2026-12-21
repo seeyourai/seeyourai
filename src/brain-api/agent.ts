@@ -34,24 +34,38 @@ export async function whichAgent(args: Args, c: Caller): Promise<string> {
   return hit.name
 }
 
+/** What the access rules judge: a session the daemon VERIFIED is that agent (the locked-down check reads BOT_NAME); a request never sets it. */
+export const rulesEnv = (c: Caller): Caller['env'] => (c.session ? { ...c.env, BOT_NAME: c.session } : c.env)
+
 /**
- * The agent, once this caller may use its brain: a job or a clone is refused as the brain link refuses it; the agent itself
- * (BOT_NAME) needs no link; anyone else needs the link its owner turned on (link/brain-link.ts linkedAgent).
+ * The agent, once this caller may use its brain: a job or a clone is refused as the brain link refuses it (a narrowing claim
+ * wins over everything, a valid session token included); the agent itself (BOT_NAME in its own process, or a session the daemon
+ * VERIFIED by its token) needs no link for its own brain; anyone else, and anyone reading ANOTHER agent's brain, needs the link its
+ * owner turned on (link/brain-link.ts linkedAgent). A locked-down agent is refused as callerRefusal refuses it.
  */
 export async function agentFor(args: Args, c: Caller): Promise<LinkAgent> {
   const name = await whichAgent(args, c)
+  const env = rulesEnv(c)
+  const refusedNext = 'a job or a clone uses its own package, and an agent reads only its own brain unless its owner linked the other'
   try {
-    if (c.env.BOT_NAME && c.env.BOT_NAME === name) {
-      const why = await callerRefusal(c.env, c.home)
+    if (env.BOT_NAME && env.BOT_NAME === name) {
+      const why = await callerRefusal(env, c.home)
       if (why) throw new BrainLinkError(`refused: ${why}`)
       return await linkAgent(c.home, name)
     }
-    return await linkedAgent(c.home, name, c.env, agentIdOf)
+    return await linkedAgent(c.home, name, env, agentIdOf)
   } catch (e) {
-    if (e instanceof BrainLinkError) throw new Fail('refused', e.message, 'only the agent itself, or a tool its owner linked, may use its brain; a job or a clone uses its own package')
+    if (e instanceof BrainLinkError) {
+      const narrowed = !!(c.env.SEEYOURAI_JOB || c.env.SEEYOURAI_INSTANCE || c.env.BOT_RESTRICTED === '1')
+      // No verified session and not narrowed: this may be the agent's own session with no (or a gone) token.
+      const next = !c.session && !narrowed && !c.env.BOT_NAME
+        ? `if this is ${name}'s own session, it started before session tokens existed or its token is gone: restart the agent (seeyourai agent restart ${name}). Otherwise only the agent itself, or a tool its owner linked, may use its brain`
+        : refusedNext
+      throw new Fail('refused', e.message, next)
+    }
     throw e
   }
 }
 
 /** True when the caller is the agent itself. */
-export const isSelf = (a: LinkAgent, c: Caller): boolean => !!c.env.BOT_NAME && c.env.BOT_NAME === a.name
+export const isSelf = (a: LinkAgent, c: Caller): boolean => (!!c.env.BOT_NAME && c.env.BOT_NAME === a.name) || c.session === a.name

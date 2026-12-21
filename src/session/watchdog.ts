@@ -3,6 +3,7 @@
 // launch shows are answered by startup-prompts.ts.
 
 import { disabledSays, isDisabled, type BotContext, moveAtLaunch } from '../agents/index.ts'
+import { giveSessionToken } from '../brain-api/session-token.ts'
 import { launchCommand, readOwnResponsibility } from '../lib/bot/own-responsibility.ts'
 import { SELF_RUN } from '../cli/home.ts'
 import { readFile, writeFile } from 'node:fs/promises'
@@ -118,6 +119,10 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   }
   await maybeAutoUpdate(ctx, log)
   await syncNow(syncContext(ctx), log)
+  // The one place a session really starts: it gets a brain token of its own (a new launch replaces the old one),
+  // and its environment carries only the token file's PATH. If that fails the launch goes on without one, and the log says so.
+  // (An Agent SDK agent's runner builds its own environment and has no shell, so it carries none.)
+  await giveSessionToken(ctx.seeyouraiHome, ctx.botName, ctx.childEnv, log)
   // Another agent tool: none of the Claude Code steps below apply (harness/run.ts).
   const other = runHarness(ctx, log, fastExits, { ...o, answerTrust: () => answerGrantedTrust(ctx.seeyouraiHome, ctx.botName) })
   if (other) return other

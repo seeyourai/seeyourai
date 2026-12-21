@@ -69,7 +69,7 @@ describe('the handler', () => {
     for (const fn of ['remember', 'learn']) expect((await (await h()(post(env(fn, { name: 'x', text: 'y', why: 'z' })))).json() as any).error.code).toBe('not_on_socket')
     expect((await (await h()(post(env('nothing')))).json() as any).error.code).toBe('no_function')
   })
-  test('a token field is accepted and ignored (not issued or checked yet): it gives no more access', async () => {
+  test('a token that is not a valid session token is accepted and ignored: it gives no more access', async () => {
     const r = await (await h()(post(env('find', { kind: 'note', agent: 'helperbot' }, { token: 'anything' })))).json() as any
     expect(r.ok).toBe(true)
     expect(JSON.stringify(r)).not.toContain('family-plans')
