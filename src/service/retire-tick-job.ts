@@ -20,7 +20,15 @@ export interface RetireDeps extends RemoveTickOpts {
   outlivesLogout?: () => Promise<boolean>
   /** Did the daemon tick itself within `ms`? Default: read its stamp. */
   daemonTicked?: (ms: number) => boolean
+  /**
+   * May the crontab be changed? On macOS any change to it makes the system ask the person ("would like to administer your
+   * computer"), so only a command they run themselves passes true; the daemon and updates never do. Elsewhere it is always allowed.
+   */
+  crontabOk?: boolean
 }
+
+/** The line when our crontab line has to wait for the person (macOS); the daemon stops asking once it has said it. */
+export const CRON_WAITS = 'The old every-minute line in your crontab stays for now'
 
 /** Unknown counts as no: the job then stays. */
 async function servicesOutliveLogout(d: Pick<RetireDeps, 'platform' | 'env' | 'exec'>): Promise<boolean> {
@@ -42,7 +50,10 @@ export async function retireTickJob(d: RetireDeps): Promise<string | null> {
     // Without linger systemd ends the user's services at logout, and cron does not: there the crontab line is what runs schedules.
     if (found.cron && !(await (d.outlivesLogout ?? (() => servicesOutliveLogout(d)))().catch(() => false))) return 'The background job stays: this computer stops the dashboard when you log out, and the job keeps schedules running then. To run without it: sudo loginctl enable-linger $USER'
     if (!(d.daemonTicked ?? (ms => daemonTickedWithin(d.seeyouraiHome, ms)))(DAEMON_TICK_FRESH_MS)) return 'The background job stays until the dashboard has run schedules itself for a minute; it is removed then.'
-    await removeTickJob(d)
+    const cronWaits = found.cron && !d.crontabOk && (d.platform ?? process.platform) === 'darwin'
+    await removeTickJob({ ...d, skipCron: cronWaits })
+    const waits = `${CRON_WAITS}: macOS asks you before any program changes the crontab, so it is removed only when you run: seeyourai background on. It does no harm meanwhile.`
+    if (cronWaits) return found.agent ? `The old every-minute background job was removed. ${waits}` : waits
     return 'The dashboard runs schedules itself now, so the old every-minute background job was removed.'
   } catch (e) {
     return `The background job was left as it is: ${e instanceof Error ? e.message : String(e)}`

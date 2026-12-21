@@ -14,7 +14,7 @@ import { localAiSetupReader } from '../ai-setup/index.ts'
 import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
-import { daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
+import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
 import { readFile } from 'node:fs/promises'
 import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt } from '../workers/index.ts'
@@ -940,7 +940,9 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     retireAfter = Date.now() + 10 * 60_000
     const line = await retireTickJob({ seeyouraiHome: opts.seeyouraiHome, harnessDir: tickRoot, port: opts.port })
     if (line && line !== saidRetire) { saidRetire = line; console.error(`daemon: ${line}`) }
-    if (line === null || line.startsWith('The dashboard runs schedules itself')) retired = true
+    // Done, or it waits for the person (macOS asks before the crontab changes), or it failed: asking again would only bring the
+    // system's question back every 10 minutes. The next start of the daemon tries once more.
+    if (line === null || line.startsWith('The dashboard runs schedules itself') || line.includes(CRON_WAITS) || line.startsWith('The background job was left as it is')) retired = true
   }
   const stopDaemonTick = daemonTick ? everyMinute(() => { void daemonTick.tick().then(ok => ok ? retireOldJob() : undefined).catch(() => {}) }) : undefined
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null

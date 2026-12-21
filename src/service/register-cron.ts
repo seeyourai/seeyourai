@@ -284,6 +284,8 @@ export interface RemoveTickOpts {
   home?: string
   exec?: Exec
   uid?: number
+  /** Leave the crontab alone even when our line is in it (macOS asks the person before any program changes it). */
+  skipCron?: boolean
 }
 
 /** What was found and done: `removed` names what went; `kept` says in plain words what was left alone and why. */
@@ -331,7 +333,7 @@ export async function removeTickJob(o: RemoveTickOpts): Promise<RemoveTickResult
     await rm(found.agent, { force: true })
     removed.push(found.agent)
   }
-  if (found.cron) {
+  if (found.cron && !o.skipCron) {
     const tab = await readCrontab(exec)
     const left = withoutCronBlock(tab)
     if (left.trim() === '') {
