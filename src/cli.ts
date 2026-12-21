@@ -191,6 +191,8 @@ function fail(err: unknown, path: readonly string[]): never {
 
 /** Runs one command line (`argv` without the program). src/binary.ts calls it in a compiled binary. */
 export async function main(argv: string[]): Promise<void> {
+  // Started by a test: refuse to bind the real dashboard's port (lib/core/test-port-guard).
+  if (process.env.SEEYOURAI_TEST_SANDBOX === '1') (await import('./lib/core/test-port-guard.ts')).armTestPortGuard()
   if (!argv.length) {
     usage()
     process.exit(1)

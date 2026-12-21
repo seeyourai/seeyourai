@@ -250,7 +250,8 @@ describe('skill and instruction checks', () => {
     g(join(root, 'links'), 'init', '-q'); g(join(root, 'links'), 'add', 'linkbot'); g(join(root, 'links'), 'commit', '-qm', 'x')
     await writeFile(join(home, 'bots', 'linkbot.env'), `BOT_DIR=${join(root, 'links', 'linkbot')}\n`)
     await writeFile(join(home, 'bots', 'viabot.env'), `BOT_DIR=${join(root, 'brain-link', 'loosebot')}\n`)
-    const env = { PATH: process.env.PATH!, HOME: root, SEEYOURAI_HOME: home }
+    // The test sandbox flag: without it the CLI starts the dashboard on the default port when none answers.
+    const env = { PATH: process.env.PATH!, HOME: root, SEEYOURAI_HOME: home, SEEYOURAI_TEST_SANDBOX: '1' }
     const check = (n: string) => new TextDecoder().decode(Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'src', 'cli.ts'), 'agent', 'brain-check', n], { env }).stdout)
     await mkdir(join(root, 'brain', 'offbot'), { recursive: true })
     await writeFile(join(root, 'brain', 'offbot', 'AGENTS.md'), 'x\n')
@@ -331,7 +332,7 @@ describe('skill and instruction checks', () => {
         await r.put('CLAUDE.md', 'Small Claude instructions.\n')
         await mkdir(join(r.home, 'bots'), { recursive: true })
         await writeFile(join(r.home, 'bots', 'helperbot.env'), `BOT_DIR=${r.botDir}\nBOT_HARNESS=codex\nGIT_SYNC=off\n`)
-        const env = { PATH: process.env.PATH!, HOME: r.user, SEEYOURAI_HOME: r.home }
+        const env = { PATH: process.env.PATH!, HOME: r.user, SEEYOURAI_HOME: r.home, SEEYOURAI_TEST_SANDBOX: '1' }
         const cli = Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'src', 'cli.ts'), 'agent', 'brain-check', 'helperbot'], { env })
         expect(cli.exitCode).toBe(0)
         expect(cli.stdout.toString()).toContain('AGENTS.md: reads 51.0 KB')
