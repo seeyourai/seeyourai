@@ -13,6 +13,7 @@ import { ownerAtTerminal } from '../access/app.ts'
 import { cliOwnerTerminal, ownerCheckAt } from './owner-terminal.ts'
 import { ensureDaemonRunning } from '../service/app.ts'
 import { runBrainCli, runLearnCli } from '../brain-care/app.ts'
+import { isApiCall, runBrainApiCli } from '../brain-api/index.ts'
 import { BRAIN_LINK_VERBS, runBrainLinkCli } from '../commands/brain-link-cli.ts'
 import { runQueueCli } from '../commands/queue-cli.ts'
 import { createInstanceService, runInstanceCli } from '../instances/app.ts'
@@ -115,6 +116,11 @@ export const job: Command['run'] = async args => {
 
 /** What `brain` does (its words and help: ./table/workers.ts). */
 export const brain: Command['run'] = async args => {
+  if (isApiCall(args)) {
+    const code = await runBrainApiCli(args, { caller: { home: SEEYOURAI_HOME, env: process.env }, write: s => process.stdout.write(s) })
+    if (code) process.exitCode = code
+    return
+  }
   if ((BRAIN_LINK_VERBS as readonly string[]).includes(args[0] ?? '')) {
     const code = await runBrainLinkCli(args, { home: SEEYOURAI_HOME, env: process.env, cwd: process.cwd(), write: s => process.stdout.write(s), atTerminal: atTerminal(), ownerCheck: ownerCheckAt(SEEYOURAI_HOME, cliOwnerTerminal()) })
     if (code) process.exitCode = code

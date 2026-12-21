@@ -356,7 +356,7 @@ const bodyOf = (text: string): string => text.replace(/^---\n[\s\S]*?\n---\n?/, 
  * Best notes first, at most LINK_LIMITS.results. Ranked with BM25 (brain/bm25.ts: rare words count more, long notes
  * are normalised), the name and description counting HEAD_WEIGHT times the text, and a mild boost for a recent note.
  */
-export async function searchNotes(agentDir: string, words: string, now = Date.now()): Promise<SearchHit[]> {
+export async function searchNotes(agentDir: string, words: string, now = Date.now(), limit: number = LINK_LIMITS.results): Promise<SearchHit[]> {
   const want = [...new Set(words1(words))]
   if (!want.length) throw new BrainLinkError('give a few words to search for')
   const all = await noteFiles(agentDir)
@@ -388,7 +388,7 @@ export async function searchNotes(agentDir: string, words: string, now = Date.no
     const why = [inHead.length ? `name or description: ${inHead.join(', ')}` : '', inBody.length ? `text: ${inBody.join(', ')}` : ''].filter(Boolean).join('; ')
     hits.push({ name: d.n.name, description: d.n.description, why, score, changed: d.n.changed })
   })
-  return hits.sort((a, b) => b.score - a.score || b.changed - a.changed || a.name.localeCompare(b.name)).slice(0, LINK_LIMITS.results)
+  return hits.sort((a, b) => b.score - a.score || b.changed - a.changed || a.name.localeCompare(b.name)).slice(0, limit)
 }
 
 /** One note by name (`x`, `x.md` or `memory/x.md`), spelled as the folder spells it, cut at LINK_LIMITS.readBytes on a line. */
