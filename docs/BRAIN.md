@@ -293,6 +293,43 @@ picks the new one. The older `search`, `notes`, `read` and `suggest` verbs keep 
 and a dispatcher. They are not served by the dashboard's `/mcp` endpoint yet: exposing the brain over a network needs its own
 security design.
 
+### Be the agent: link a whole folder
+
+The skill above lets a tool *look things up*. A **folder link** goes further: a plain `claude` (the official
+Claude Code, no wrapper) started in that folder *is* the agent, with its soul and rules every turn, a short brief
+at the start, and a one-line notice when new mail arrives.
+
+```
+seeyourai brain link helperbot --dir ~/Projects/demo-project     # --dir defaults to the current folder
+seeyourai brain unlink --dir ~/Projects/demo-project             # puts the folder back exactly
+```
+
+Only files that are never committed are written, all in that folder:
+
+| File | What link adds |
+|---|---|
+| `CLAUDE.local.md` | A block between `<!-- seeyourai brain link: helperbot -->` and `<!-- end seeyourai brain link -->` that imports the agent's `SOUL.md` and its instructions file by full path (`@/path/SOUL.md`). Claude Code reads `CLAUDE.local.md` like `CLAUDE.md`, and follows imports in it, so the agent's own files stay the one copy: a rule it is taught reaches the next session. The first time, Claude Code may ask you to approve imports from outside the project. |
+| `.claude/settings.local.json` | Merged into what is there, never replacing a key of yours: a `SessionStart` hook running `seeyourai brain brief --agent helperbot`, a `UserPromptSubmit` hook running `seeyourai brain mail-notice --agent helperbot`, and Claude Code's own memory pointed at the agent's memory inbox (`autoMemoryDirectory`, `autoDreamEnabled: false`), as for an agent seeyourai runs. |
+| `.git/info/exclude` | `CLAUDE.local.md` and `settings.local.json`, only when the folder is in a git repo and git does not already ignore them. Never `.gitignore`. |
+
+`brain brief` prints under about 1,200 tokens, with no network and each part left out when the agent has none:
+its name, its 15 newest notes, the cards in progress and the next 3 to do, the next 3 scheduled runs, and
+the unread mail (count, sender and subject of up to 3, framed as data). `brain mail-notice` prints one line only
+for mail that arrived since its last notice. `--agent` falls back to the agent the folder is linked to
+(the nearest folder up that has a link), then to `BOT_NAME`.
+
+`unlink --dir` takes out exactly what link added. The block goes with the one separator link put before it; a
+settings file nobody edited since is put back as it was, and one you edited loses only our two hooks and two
+keys (each back to your value, if you had one). A file link created is deleted when nothing else is in it.
+Linking the folder again to another agent switches it. The folder link is a record next to the skill links
+(`brain links` lists both).
+
+A linked session is an *outside* caller: what it saves goes to the agent's memory inbox and its change queue as
+proposals you keep or drop, never straight into the brain. Link and unlink are yours, at a terminal (link asks for
+the owner like `--to`); a job, a clone or an agent's session is refused. A folder is refused when an agent
+seeyourai runs would load it: inside seeyourai's own folders, above an agent's folder, or your home folder.
+Only Claude Code has a folder link so far.
+
 ## Not in the brain
 
 These belong outside it on purpose.

@@ -61,9 +61,26 @@ export async function readLinks(home: string): Promise<BrainLink[]> {
   } catch { return [] }
 }
 
+/** The file as a plain object, or {} when missing or damaged. The other record kinds in it (folder-records.ts) are read from here. */
+export async function readLinksFile(home: string): Promise<Record<string, unknown>> {
+  try {
+    const v = JSON.parse(await readFile(linksPath(home), 'utf8')) as unknown
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
+  } catch { return {} }
+}
+
+/** Saves the skill links; every other key in the file (the folder links) is kept as it is. */
 export async function saveLinks(home: string, links: BrainLink[]): Promise<void> {
   await mkdir(home, { recursive: true })
-  await writeFileAtomic(linksPath(home), JSON.stringify({ links }, null, 2) + '\n', { mode: 0o600 })
+  const rest = await readLinksFile(home)
+  await writeFileAtomic(linksPath(home), JSON.stringify({ ...rest, links }, null, 2) + '\n', { mode: 0o600 })
+}
+
+/** Replaces one other key of the file (the folder links), keeping the skill links. */
+export async function saveLinksKey(home: string, key: string, value: unknown): Promise<void> {
+  await mkdir(home, { recursive: true })
+  const rest = await readLinksFile(home)
+  await writeFileAtomic(linksPath(home), JSON.stringify({ links: [], ...rest, [key]: value }, null, 2) + '\n', { mode: 0o600 })
 }
 
 export interface DropResult {
