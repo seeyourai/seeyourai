@@ -17,7 +17,7 @@
 //   3. unless `--memory none`: the notes the agent's MEMORY.md links (and, one hop further, the notes its linked `index-*.md` topic indexes link) (not the ones it marks retired), the most relevant to the job first
 //      (word overlap with the brief and the card; feedback notes get a small boost; ties keep index order), while they fit the memory limits
 //   4. a note named when the job is made (`--memory slug,slug`; `shared:slug` for the shared tier)
-// Never in: a restart handoff, a note marked `private: true`, anything outside the agent's folder
+// Never in: a restart handoff, a note marked private (brain/note-rules.ts), anything outside the agent's folder
 // (the shared tier only when named), a link. The one exception: a SKILL is followed when it is a link to a skill folder
 // inside the brain folder and not in another agent's folder; links inside a skill stay inside that skill. Over a cap, or a file that looks like a secret: no
 // package, and the job does not start; the error names the part or file, never the secret.
@@ -55,7 +55,7 @@ import type { JobPackage } from './package-view-types.ts'
 import type { PackagePart, PackageSkillView, PackageView } from './package-view-types.ts'
 import { isUtf8 } from 'node:buffer'
 import { badPackagePath, readTarGz, writeTarGz, type TarFile } from './package-tar.ts'
-import { noteBarred } from '../brain/note-rules.ts'
+import { noteBarred, UNCLOSED_FRONTMATTER } from '../brain/note-rules.ts'
 
 export const PACKAGE_LIMITS = {
   /** All files together, bytes. */
@@ -579,7 +579,7 @@ async function skillsOf(root: string, warnings: string[], o: { brainRoot?: strin
 }
 
 /** `big` is set (the original size) for a note over the single-file limit: `text` is then only its head plus a marker line. */
-interface Note { slug: string; text: string; fm: Record<string, string>; big?: number; kept?: number }
+interface Note { slug: string; text: string; fm: Record<string, string>; big?: number; kept?: number; /** The text as read from disk (the head of a big note), for the private check. */ raw: string }
 
 async function readNote(dir: string, slug: string): Promise<Note | null> {
   const path = join(dir, `${slug}.md`)
@@ -594,13 +594,14 @@ async function readNote(dir: string, slug: string): Promise<Note | null> {
       const nl = head.lastIndexOf(0x0a)
       if (nl > 0) head = head.subarray(0, nl + 1)
       const text = `${head.toString('utf8').trimEnd()}\n\n[cut here: this note is ${kb(st.size)}, over the ${kb(PACKAGE_LIMITS.noteBytes)} limit, so only the first ${kb(head.length)} is included; the rest stays on the primary]\n`
-      return { slug, text, fm: frontmatter(head.toString('utf8')), big: st.size, kept: head.length }
+      const raw = head.toString('utf8')
+      return { slug, text, fm: frontmatter(raw), big: st.size, kept: head.length, raw }
     } finally { await fh.close() }
   }
   const body = await readPlain(path, PACKAGE_LIMITS.noteBytes, `memory note '${slug}'`)
   if (body === null) return null
   const text = body.toString('utf8')
-  return { slug, text, fm: frontmatter(text) }
+  return { slug, text, fm: frontmatter(text), raw: text }
 }
 
 const isIndexSlug = (slug: string): boolean => /^index-/i.test(slug)
@@ -771,7 +772,7 @@ export async function buildAgentPackage(
     const dir = shared ? (o.sharedMemoryDir ? await realpath(o.sharedMemoryDir).catch(() => null) : null) : own
     const note = dir ? await readNote(dir, slug) : null
     if (!note) throw new PackageError(`memory note '${n}' is not there${shared && !dir ? ' (this computer has no shared tier)' : ''}`)
-    const why = noteBarred(slug, note.fm)
+    const why = noteBarred(slug, note.raw)
     if (why) throw new PackageError(`memory note '${n}' cannot go in: ${why}`)
     picked.set(shared ? n : slug, note)
   }
@@ -792,7 +793,7 @@ export async function buildAgentPackage(
         if (picked.has(key)) out = `memory/shared-${slug}.md`
         else {
           const n = await readNote(sd, slug).catch(() => null)
-          if (n && !noteBarred(slug, n.fm) && (n.big ?? 0) === 0 && picked.size < PACKAGE_LIMITS.memoryNotes && memoryBytesOf([...picked.entries(), [key, n]], null) <= PACKAGE_LIMITS.memoryBytes) { picked.set(key, n); out = `memory/shared-${slug}.md` }
+          if (n && !noteBarred(slug, n.raw) && (n.big ?? 0) === 0 && picked.size < PACKAGE_LIMITS.memoryNotes && memoryBytesOf([...picked.entries(), [key, n]], null) <= PACKAGE_LIMITS.memoryBytes) { picked.set(key, n); out = `memory/shared-${slug}.md` }
         }
       }
       if (out === NOT_IN_PACKAGE) dangling.push(full)
@@ -819,7 +820,7 @@ export async function buildAgentPackage(
       const st = await lstat(join(own, f)).catch(() => null)
       if (!st?.isFile()) continue
       const note = await readNote(own, slug)
-      if (!note || noteBarred(slug, note.fm)) continue
+      if (!note || noteBarred(slug, note.raw)) continue
       if (/^always$/i.test((note.fm.package ?? '').trim()) || wanted.has(slug)) wantedNotes.set(slug, note)
     }
   }
@@ -837,7 +838,7 @@ export async function buildAgentPackage(
       if (link && SLUG_RE.test(basename(link[1]!))) {
         const slug = basename(link[1]!)
         const nb = await readPlain(join(sd, `${slug}.md`), PACKAGE_LIMITS.noteBytes, `shared note '${slug}'`).catch(() => null)
-        if (nb && noteBarred(slug, frontmatter(nb.toString('utf8')))) { dropped++; continue }
+        if (nb && noteBarred(slug, nb.toString('utf8'))) { dropped++; continue }
         if (!nb && /^restart-handoff/i.test(slug)) { dropped++; continue }
       }
       kept.push(line)
@@ -903,7 +904,11 @@ export async function buildAgentPackage(
     for (const slug of queue) {
       if (picked.has(slug)) continue
       const note = wantedNotes.get(slug) ?? await readNote(own, slug).catch(() => null)
-      if (!note || noteBarred(slug, note.fm)) continue
+      if (!note) continue
+      const why = noteBarred(slug, note.raw)
+      // A broken header is a mistake to fix, not a choice: say it. A note marked private stays out quietly.
+      if (why === UNCLOSED_FRONTMATTER) warnings.push(`memory note '${slug}' was left out: ${why}`)
+      if (why) continue
       if (!retiredLeft.includes(slug)) reachableCount++
       const own1 = note.big ?? Buffer.byteLength(note.text, 'utf8')
       if (own1 > PACKAGE_LIMITS.noteBytes) { tooBig.push(`${slug} (${kb(own1)})`); continue }
@@ -917,7 +922,7 @@ export async function buildAgentPackage(
     const unsure: string[] = []
     for (const slug of retiredLeft.filter(x => byHeading.has(x))) {
       const n = await readNote(own, slug).catch(() => null)
-      if (n && !noteBarred(slug, n.fm)) unsure.push(slug)
+      if (n && !noteBarred(slug, n.raw)) unsure.push(slug)
     }
     if (unsure.length) warnings.push(`check ${unsure.length === 1 ? 'this skipped note, it' : `these ${unsure.length} skipped notes, they`} may still be in force (only the heading above ${unsure.length === 1 ? 'it' : 'them'} in the index says retired): ${nameList(unsure)}; move a live one out of that section, or write RETIRED on the line of an old one`)
     if (tooBig.length) warnings.push(`${tooBig.join(', ').slice(0, 300)} left out: one note may be at most ${kb(PACKAGE_LIMITS.noteBytes)}; name ${tooBig.length === 1 ? 'it' : 'them'} with --memory to include ${tooBig.length === 1 ? 'it' : 'them'}`)
@@ -971,7 +976,7 @@ export async function buildAgentPackage(
       const m = /^(.+)\.md$/.exec(f)
       if (!m || m[1] === 'MEMORY' || isIndexSlug(m[1]!) || /^shared-/i.test(m[1]!) || !SLUG_RE.test(m[1]!)) continue
       const n = await readNote(own, m[1]!).catch(() => null)
-      if (n && !noteBarred(m[1]!, n.fm)) onDisk++
+      if (n && !noteBarred(m[1]!, n.raw)) onDisk++
     }
     memoryReach = { onDisk, reachable: Math.max(reachableCount, notes.length), carried: notes.length }
     const w = memoryReachWarning(memoryReach)

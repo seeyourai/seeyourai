@@ -121,8 +121,8 @@ const oneLine = (s: string): string => s.replace(/\s+/g, ' ').trim()
 export function noteList(files: { file: string; head: string }[]): NoteEntry[] {
   const out: NoteEntry[] = []
   for (const { file, head } of files) {
+    if (whyLeftOut(file, head)) continue
     const fm = frontmatter(head)
-    if (whyLeftOut(file, fm)) continue
     const slug = file.slice(0, -3)
     out.push({ slug, name: oneLine(fm.name ?? '') || slug, description: oneLine(fm.description ?? '').slice(0, DESCRIPTION_CUT) })
   }

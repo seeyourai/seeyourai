@@ -2,6 +2,8 @@
 // it apart from the brain (brain/quarantine.ts); the page only shows it, as plain text, and the owner keeps or drops it.
 // No DOM here, so tests can run it.
 
+import { linkedWho } from './learning-words.ts'
+
 export interface HeldItem {
   id: string
   kind: 'note' | 'skill'
@@ -26,6 +28,8 @@ export const partLabel = (h: Pick<HeldItem, 'kind'>): string => (h.kind === 'ski
 
 /** Where it came from: the proposer, and the outside input it worked on when the record says so. */
 export function sourceLabel(h: Pick<HeldItem, 'source' | 'outside'>): string {
+  const linked = linkedWho(h.outside)
+  if (linked) return linked.charAt(0).toUpperCase() + linked.slice(1)
   const who = h.source.startsWith('job:') ? `job ${h.source.slice(4)}` : h.source
   return h.outside ? `${who}, from outside input (${h.outside})` : who
 }

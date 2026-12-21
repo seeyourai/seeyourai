@@ -87,6 +87,18 @@ describe('readBrainFile', () => {
     await expect(readBrainFile(brain, 'memory/family.md')).rejects.toThrow('private')
     await expect(readBrainFile(brain, 'memory/restart-handoff-1.md')).rejects.toThrow('handoff')
   })
+  test('a private mark in another spelling, or frontmatter that never closes, is not read or listed', async () => {
+    writeFileSync(join(brain, 'memory', 'kids.md'), '\uFEFF---\nname: kids\nPrivate : true # family\n---\nnot for reading\n')
+    writeFileSync(join(brain, 'memory', 'tagged.md'), '---\nname: tagged\nmetadata: {type: user, private: on}\n---\nnot for reading\n')
+    writeFileSync(join(brain, 'memory', 'open.md'), '---\nname: open\nnot for reading\n')
+    writeFileSync(join(brain, 'memory', 'howto.md'), '---\nname: howto\n---\nWrite private: true in a note to keep it home.\n')
+    for (const n of ['kids', 'tagged']) await expect(readBrainFile(brain, `memory/${n}.md`)).rejects.toThrow('marked private')
+    await expect(readBrainFile(brain, 'memory/open.md')).rejects.toThrow('does not close')
+    expect((await readBrainFile(brain, 'memory/howto.md')).text).toContain('private: true')
+    const listed = await listBrainFiles(brain)
+    for (const n of ['kids', 'tagged', 'open']) expect(listed).not.toContain(`memory/${n}.md`)
+    expect(listed).toContain('memory/howto.md')
+  })
   test('a secret in a note is masked, and says so', async () => {
     writeFileSync(join(brain, 'memory', 'api.md'), 'the key is sk-ant-abcdefghijklmnopqrstuvwxyz0123\n')
     const r = await readBrainFile(brain, 'memory/api.md')

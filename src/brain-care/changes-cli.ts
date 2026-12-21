@@ -31,11 +31,11 @@ export async function runBrainCli(args: string[], d: BrainCliDeps): Promise<numb
 }
 
 const line = (r: ChangeRecord & { bytes?: number }) =>
-  `${r.id}  ${r.state.padEnd(8)} ${r.kind} ${r.op} ${r.name}  from ${r.source} on ${r.worker}  ${new Date(r.createdAt).toISOString().replace('T', ' ').slice(0, 16)}`
+  `${r.id}  ${r.state.padEnd(8)} ${r.kind} ${r.op} ${r.name}  from ${r.source}${r.outside ? ` (${r.outside})` : ''} on ${r.worker}  ${new Date(r.createdAt).toISOString().replace('T', ' ').slice(0, 16)}`
 
 async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
   const [group, verb, ...rest] = args
-  if (group !== 'changes' || !verb) throw new Stop('usage: seeyourai brain changes list|show|accept|decline|quarantine|promote|flag|drop (see --help)')
+  if (group !== 'changes' || !verb) throw new Stop('usage: seeyourai brain changes list|show|accept|decline|quarantine|promote|flag|drop, or seeyourai brain link|unlink|links|search|notes|read|suggest (see --help)')
   const f = flags(rest, ['agent', 'reason', 'state'], ['force'])
   const agent = f.v.agent ?? d.env.BOT_NAME ?? (await thisBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
   const api = await client(d)

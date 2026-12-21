@@ -13,8 +13,24 @@ export function sourceWords(source: string): string {
   return `${what}${day ? `, ${day[2]}-${day[3]}` : ''}${more}`
 }
 
-/** Who wrote a held change, in plain words, never its text: the agent's own job, or one that read something first. No label counts as outside text. */
+/**
+ * A suggestion from a tool linked to the brain (link/brain-link.ts claimLabel): which tool it says it is, always marked
+ * unverified, because any program can say it. Older records read `brain link (claude)`. null when it is not one.
+ */
+export function linkedWho(outside: string | null | undefined): string | null {
+  if (!outside) return null
+  if (outside.startsWith('brain link, ')) return `a linked tool that ${outside.slice('brain link, '.length)}`
+  const old = /^brain link \((.*)\)$/.exec(outside)
+  if (!old) return null
+  return old[1] === 'another tool' || !old[1] ? 'a linked tool that does not say which tool, unverified' : `a linked tool that says it is ${old[1]}, unverified`
+}
+
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** Who wrote a held change, in plain words, never its text: the agent's own job, one that read something first, or a linked tool. No label counts as outside text. */
 export function heldWho(outside: string | null | undefined, what: string): string {
+  const linked = linkedWho(outside)
+  if (linked) return `${cap(linked)} suggested ${what}`
   if (outside === 'agent') return `A job wrote ${what} for its agent`
   return `A job that read ${outside === 'mail' ? 'a mail' : 'outside text'} first wrote ${what}`
 }
