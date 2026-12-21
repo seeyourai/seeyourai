@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { execCapture } from '../src/lib/system/proc.ts'
@@ -18,6 +18,13 @@ const { BrainFolderCard } = (await ui('components/BrainFolderPanel.tsx')) as { B
 
 let root: string
 let user: string
+/** The code looks for `.git` in every parent, so "not a git repo" cannot be set up when the temp folder is inside a checkout (a job sandbox). */
+const tmpInCheckout = (() => {
+  for (let d = realpathSync(tmpdir()); ; d = dirname(d)) {
+    if (existsSync(join(d, '.git'))) return true
+    if (dirname(d) === d) return false
+  }
+})()
 const config = () => { try { return readFileSync(join(root, 'config'), 'utf8') } catch { return '' } }
 const FULL: RouteCtx = { access: 'full' }
 const LOGIN: RouteCtx = { access: 'login' }
@@ -86,14 +93,14 @@ describe('GET', () => {
     expect(JSON.stringify(json)).not.toContain('example-token')
   })
 
-  test('a plain folder groups at the parent, and is not a git repo', async () => {
+  test.skipIf(tmpInCheckout)('a plain folder groups at the parent, and is not a git repo', async () => {
     declare('helperbot', join(user, 'notes', 'helperbot'))
     declare('notesbot', join(user, 'notes', 'notesbot'))
     const { json } = await call('GET', FULL)
     expect(json.homes).toEqual([{ path: '~/notes', count: 2, isGitRepo: false, agents: ['helperbot', 'notesbot'] }])
   })
 
-  test('a mix stays apart: the git repo at its top, the plain folder at its parent', async () => {
+  test.skipIf(tmpInCheckout)('a mix stays apart: the git repo at its top, the plain folder at its parent', async () => {
     const brain = join(user, 'Development', 'example-brain')
     gitAt(brain)
     declare('helperbot', join(brain, 'agents', 'helperbot'))

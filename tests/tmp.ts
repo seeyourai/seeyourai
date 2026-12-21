@@ -3,7 +3,8 @@
 // test run no longer leaves thousands of folders in the OS temp dir.
 
 import { mkdtempSync as nodeMkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
 import { mkdtemp as nodeMkdtemp } from 'node:fs/promises'
 import { registerOwnDir, stopOwnServerSync } from './own-tmux.ts'
 
@@ -14,6 +15,8 @@ let lastFile = ''
 
 /** A prefix under /tmp is made under $TMPDIR instead when that is set (a job sandbox only lets that folder be written). */
 export function underTmpdir(prefix: string): string {
+  // A bare prefix would make the folder in the current directory (the repo): put it in the system temp dir.
+  if (!isAbsolute(prefix)) return join(tmpdir(), prefix)
   const t = process.env.TMPDIR
   if (!t || !prefix.startsWith('/tmp/') || prefix.startsWith(t)) return prefix
   return join(t, prefix.slice('/tmp/'.length))
