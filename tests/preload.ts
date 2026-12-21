@@ -48,6 +48,11 @@ process.env.SEEYOURAI_APP_PORT = 'off'
 // Arm the backstop. resolveMailDir() throws if it would resolve to any path in
 // this list while the flag is set — a no-op in production (only tests set it).
 process.env.SEEYOURAI_TEST_SANDBOX = '1'
+// No test may bind the dashboard's default port 4300 either: a test's daemon once took it from the
+// real dashboard while that was restarting. Bun.serve, Bun.listen and node's listen throw a clear
+// error on it here; every `seeyourai` a test starts arms the same guard from this flag (src/cli.ts main).
+const { armTestPortGuard } = await import('../src/lib/core/test-port-guard.ts')
+armTestPortGuard()
 // Where "no home given" goes (lib/core/harness-home), here and in any child that inherits this env.
 // Short /tmp paths first (unix socket paths have a length limit); a sandboxed job cannot write /tmp, so then its own TMPDIR.
 const shortTemp = (prefix: string): string => { try { return mkdtempSync(`/tmp/${prefix}`) } catch { return mkdtempSync(join(tmpdir(), prefix)) } }

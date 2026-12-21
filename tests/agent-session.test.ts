@@ -46,7 +46,8 @@ describe('the agent session marker', () => {
       const dir = await mkdtemp(join(tmpdir(), 'sya-plain-'))
       const p = Bun.spawn(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'internal', sub], {
         cwd: dir,
-        env: { PATH: process.env.PATH!, HOME: dir, SEEYOURAI_HOME: join(dir, 'home'), BOT_NAME: 'helperbot' },
+        // The test sandbox flag: without it the CLI starts the dashboard on the default port when none answers.
+        env: { PATH: process.env.PATH!, HOME: dir, SEEYOURAI_HOME: join(dir, 'home'), BOT_NAME: 'helperbot', SEEYOURAI_TEST_SANDBOX: '1' },
         stdout: 'pipe', stderr: 'pipe',
       })
       const out = await new Response(p.stdout).text()
@@ -70,7 +71,7 @@ describe('internal <command> --help', () => {
     const run = async (...args: string[]) => {
       const p = Bun.spawn(['bun', join(import.meta.dir, '..', 'src', 'cli.ts'), 'internal', ...args], {
         cwd: bot,
-        env: { PATH: process.env.PATH!, HOME: dir, SEEYOURAI_HOME: join(dir, 'home'), BOT_NAME: 'helperbot', [AGENT_SESSION_ENV]: 'helperbot', BOT_ENV: env },
+        env: { PATH: process.env.PATH!, HOME: dir, SEEYOURAI_HOME: join(dir, 'home'), BOT_NAME: 'helperbot', [AGENT_SESSION_ENV]: 'helperbot', BOT_ENV: env, SEEYOURAI_TEST_SANDBOX: '1' },
         stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
       })
       return { out: await new Response(p.stdout).text(), code: await p.exited }
