@@ -204,8 +204,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     const age = now - at
     if (age < TICK_STALE_MS) {
       const by = tickedBy(d.seeyouraiHome, now)
-      if (by === 'daemon') return { state: 'warn', detail: `Last ran ${ago(age)}, run by the dashboard daemon. The background job (LaunchAgent or crontab line) is not running, so nothing runs schedules if the daemon stops or after a restart.`, fix }
-      return { state: 'ok', detail: `Last ran ${ago(age)}${by === 'job' ? ', run by the background job' : by === 'both' ? ', run by the dashboard daemon, with the background job as the fallback' : ''}.` }
+      return { state: 'ok', detail: `Last ran ${ago(age)}${by === 'daemon' ? ', run by the dashboard daemon' : by === 'job' ? ', run by an older background job (the dashboard daemon is not ticking)' : by === 'both' ? ', run by the dashboard daemon, with an older background job also ticking' : ''}.` }
     }
     return { state: 'fail', detail: `Last ran ${ago(age)}; it should be every minute, so schedules and updates are paused.`, fix: { ...fix, text: `If this machine was just asleep, wait a minute. Otherwise: ${fix.text}` } }
   }

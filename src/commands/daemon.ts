@@ -13,8 +13,8 @@ import { setAgentRestarter, sweepTrashDaily } from '../host/app.ts'
 import { localAiSetupReader } from '../ai-setup/index.ts'
 import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
-import { existsSync } from 'node:fs'
-import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch, registerTick } from '../service/index.ts'
+import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
+import { daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
 import { readFile } from 'node:fs/promises'
 import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt } from '../workers/index.ts'
@@ -396,9 +396,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     seeyouraiHome: backgroundHome,
     // A source checkout (a dev worktree, bun src/cli.ts) never repairs the machine's job by itself.
     launcherInstalled: isInstalledCopy(opts.harnessDir ?? assets().root(), compiledBinary()),
+    // The Fix button: schedules run from this daemon, so what keeps them going is its service.
     repair: async () => {
-      const launcher = launcherOf(opts.harnessDir ?? assets().root())
-      return registerTick(existsSync(launcher) ? launcher : process.execPath, { reload: true })
+      const service = { harnessDir: opts.harnessDir ?? assets().root(), seeyouraiHome: backgroundHome, port: opts.port }
+      if (await daemonServiceInstalled(service)) return 'the dashboard is already installed as a service'
+      await installDaemonService(service, { fromWeb: true })
+      return 'installed the dashboard as a service'
     },
     alert: async message => (await ownerHere(backgroundHome, opts.harnessDir ?? assets().root()).tell(message)) ?? false,
     log: line => console.error(`daemon: ${line}`),
@@ -927,7 +930,19 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     : (opts.daemonTick ?? (opts.seeyouraiHome && isInstalledCopy(tickRoot, compiledBinary())
       ? createDaemonTick({ run: spawnTick([launcherOf(tickRoot), 'tick'], process.env, opts.seeyouraiHome), log: line => console.error(line) })
       : undefined))
-  const stopDaemonTick = daemonTick ? everyMinute(() => { void daemonTick.tick().catch(() => {}) }) : undefined
+  // After a tick of its own has worked, the old every-minute job of the system goes (only when the service is installed; retire-tick-job.ts).
+  // Asked again every 10 minutes while the job has to stay, once nothing is left to retire, never again.
+  let retireAfter = 0
+  let retired = false
+  let saidRetire = ''
+  const retireOldJob = async () => {
+    if (retired || !opts.seeyouraiHome || Date.now() < retireAfter) return
+    retireAfter = Date.now() + 10 * 60_000
+    const line = await retireTickJob({ seeyouraiHome: opts.seeyouraiHome, harnessDir: tickRoot, port: opts.port })
+    if (line && line !== saidRetire) { saidRetire = line; console.error(`daemon: ${line}`) }
+    if (line === null || line.startsWith('The dashboard runs schedules itself')) retired = true
+  }
+  const stopDaemonTick = daemonTick ? everyMinute(() => { void daemonTick.tick().then(ok => ok ? retireOldJob() : undefined).catch(() => {}) }) : undefined
   const stopJournal = opts.journalCheck ? startPeriodic(opts.journalCheck, opts.journalEveryMs ?? 60_000, undefined, opts.journalClock) : null
   const stopRegistry = opts.registryCheck ? startPeriodic(opts.registryCheck, opts.registryEveryMs ?? 60_000, undefined, opts.registryClock) : null
   const stopPortal = opts.portalCheck ? startPeriodic(opts.portalCheck, opts.portalEveryMs ?? 20_000, undefined, opts.portalClock) : null

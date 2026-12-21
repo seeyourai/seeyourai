@@ -21,5 +21,5 @@ export async function backgroundRoutes(req: Request, url: URL, ctx: RouteCtx, o:
   const denied = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.now ?? Date.now)(), 'start background running again')
   if (denied) return denied
   const r = await o.watch.fix()
-  return Response.json({ ok: !r.error && r.running, ...r }, { ...nostore, status: r.error ? 500 : 200 })
+  return Response.json({ ok: !r.error, ...r }, { ...nostore, status: r.error ? 500 : 200 })
 }

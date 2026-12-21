@@ -316,10 +316,10 @@ seeyourai agent list
 seeyourai agent restart devbot
 ```
 
-Scheduling is machine-wide: one tick (`seeyourai tick`, installed by the one-line install,
-or from a checkout by `./install.sh --with-tick` or `seeyourai install-cron`) walks every
-declared agent each minute and fires its due schedules. On macOS it is a LaunchAgent, on
-Linux a crontab line. Adding/removing agents never touches it.
+Scheduling is machine-wide: one tick (`seeyourai tick`, run every minute by the dashboard daemon; the one-line
+install, or from a checkout `./install.sh --with-tick` or `seeyourai background on`, installs
+the daemon as a service) walks every declared agent each minute and fires its due
+schedules. Adding/removing agents never touches it.
 
 ## Agents on more than one computer
 

@@ -15,9 +15,9 @@ const tick: Command = {
 const installCron: Command = {
   name: 'background',
   aliases: ['install-cron'],
-  // Writing a crontab line or a LaunchAgent needs no dashboard; the first tick starts it.
+  // It installs the dashboard service and starts it itself; no dashboard is needed to run it.
   startsDaemon: false,
-  help: ['  seeyourai background on|status       [whole computer] turn background running on: schedules and updates (macOS: a LaunchAgent; Linux: a crontab line), or say what is ticking now; install-cron is the old name'],
+  help: ['  seeyourai background on|status       [whole computer] turn background running on: schedules run from the dashboard, kept alive as a service (and an old every-minute job is removed); or say what is ticking now; install-cron is the old name'],
   run: (args, daemon) => code().then(m => m.installCron(args, daemon)),
 }
 

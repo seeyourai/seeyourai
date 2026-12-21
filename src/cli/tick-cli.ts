@@ -6,11 +6,10 @@ import { makeLogger } from '../lib/core/log.ts'
 import { autosync } from '../brain/sync.ts'
 import { syncContext } from '../commands/sync-context.ts'
 import { tickAll } from '../commands/tick.ts'
-import { registerTick } from '../service/index.ts'
 import { checkTickLiveness } from '../clock/app.ts'
 import { stampTick } from '../lib/core/clock-stamp.ts'
 import { ownerHere } from '../owner/index.ts'
-import { BOTS_DIR, WATCHDOG_COMMAND, die, pathIsDir, resolveBot, SEEYOURAI_HOME, SELF_HARNESS, SELF_SCRIPT, SELF_SHELL } from './context.ts'
+import { BOTS_DIR, WATCHDOG_COMMAND, die, pathIsDir, resolveBot, DAEMON_PORT, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN, SELF_SCRIPT, SELF_SHELL } from './context.ts'
 import type { Command } from './command.ts'
 
 /** What `tick` does (its words and help: ./table/tick-cli.ts). */
@@ -68,17 +67,33 @@ async function cmdInstallCron(args: string[]): Promise<void> {
     const by = tickedBy(SEEYOURAI_HOME)
     const legacy = by === null && lastTickAt(SEEYOURAI_HOME) !== null && Date.now() - lastTickAt(SEEYOURAI_HOME)! < TICK_STALE_MS
     const says = legacy ? 'ticking (which one is not recorded yet)'
-      : by === 'both' ? 'ticking now: the dashboard daemon, with the background job as the fallback'
-      : by === 'daemon' ? 'ticking now: the dashboard daemon only; the background job is not running (seeyourai background on)'
-      : by === 'job' ? 'ticking now: the background job (the dashboard daemon is not running or not ticking)'
+      : by === 'both' ? 'ticking now: the dashboard daemon, with an older background job also ticking (it is removed once the dashboard runs as a service)'
+      : by === 'daemon' ? 'ticking now: the dashboard daemon'
+      : by === 'job' ? 'ticking now: an older background job (the dashboard daemon is not ticking; seeyourai background on)'
       : lastTickAt(SEEYOURAI_HOME) === null ? 'not ticking: it has never run, so schedules do not fire (seeyourai background on)' : 'not ticking: schedules are paused (seeyourai background on)'
-    process.stdout.write(`Schedules need the dashboard daemon or the background job. ${says}\n`)
+    process.stdout.write(`Schedules run from the dashboard daemon. ${says}\n`)
     return
   }
-  // Use the stable launcher so the tick survives a dev-to-compiled swap.
-  const tickBin = isCompiledPath(SELF_SCRIPT) ? SELF_SHELL : join(SELF_HARNESS, 'bin', 'seeyourai')
-  // Not ticking although it is installed: load it again, its file being current is not enough.
-  const { tickedBy } = await import('../lib/core/clock-stamp.ts')
-  const by = tickedBy(SEEYOURAI_HOME)
-  process.stdout.write((await registerTick(tickBin, { reload: by !== 'job' && by !== 'both' }).catch(e => die(e instanceof Error ? e.message : String(e)))) + '\n')
+  // The dashboard daemon fires schedules, and its service keeps it alive and starts it at login (retire-tick-job.ts).
+  const { backgroundDeps, backgroundOn, daemonAction, daemonHow, daemonServiceAction, daemonServiceInstalled, installDaemonService, retireTickJob } = await import('../service/app.ts')
+  const { daemonUnit, registerTick, userServicesUp } = await import('../service/index.ts')
+  const service = { seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, port: DAEMON_PORT }
+  const r = await backgroundOn({
+    installed: () => daemonServiceInstalled(service),
+    blocked: async () => daemonUnit().whose !== 'ours' ? "another account's or home's dashboard service is in the way." : (await userServicesUp()) ? null : 'the system cannot run user services in this session.',
+    withoutServices: async () => {
+      if (process.platform !== 'linux' || (await userServicesUp())) return null
+      return registerTick(isCompiledPath(SELF_SCRIPT) ? SELF_SHELL : join(SELF_HARNESS, 'bin', 'seeyourai'))
+    },
+    install: () => installDaemonService(service),
+    start: () => daemonAction('start', {
+      how: () => daemonHow(),
+      service: action => daemonServiceAction(action, { bootstrapIfUnloaded: action === 'start' }),
+      background: backgroundDeps(DAEMON_PORT, SEEYOURAI_HOME),
+      home: SEEYOURAI_HOME, selfRun: SELF_RUN, port: DAEMON_PORT,
+    }),
+    retire: () => retireTickJob(service),
+  })
+  if (!r.ok) die(r.lines.join('\n'))
+  process.stdout.write(r.lines.join('\n') + '\n')
 }

@@ -1,6 +1,11 @@
 // The machine-level tick: `seeyourai tick` every minute. `tick` walks every declared bot,
 // so what runs it does not change when bots do.
 //
+// The dashboard daemon fires schedules from its own timer, so this job is written in one case
+// only: a Linux without user services (a container, WSL), where nothing else starts the
+// dashboard. Everywhere else OUR old job is found and removed (removeTickJob), which
+// retire-tick-job.ts does once the daemon has proved itself.
+//
 // On macOS it is a LaunchAgent (registerTick): writing the crontab there opens the
 // "administer your computer" prompt, which a piped installer cannot answer, and it hangs.
 // An install that had the crontab line loses it when the agent goes in, so the tick never
@@ -9,7 +14,7 @@
 // and a user's units stop at logout unless linger is on; cron has neither problem.
 
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { xmlEscape as xml } from '../lib/core/xml.ts'
@@ -269,4 +274,71 @@ export async function registerTick(bin: string, o: TickOpts = {}): Promise<strin
   }
   if (r.code !== 0) throw new Error(`launchctl bootstrap ${domain} ${file} failed${r.stderr ? `: ${r.stderr}` : ` (exit ${r.code})`}; the tick is not running`)
   return `LaunchAgent loaded (machine tick: ${bin} tick, every minute; ${file})${moved}`
+}
+
+export interface RemoveTickOpts {
+  /** The harness home whose job this is; another home's job is never touched. */
+  seeyouraiHome: string
+  platform?: NodeJS.Platform
+  env?: Record<string, string | undefined>
+  home?: string
+  exec?: Exec
+  uid?: number
+}
+
+/** What was found and done: `removed` names what went; `kept` says in plain words what was left alone and why. */
+export interface RemoveTickResult { removed: string[]; kept: string[] }
+
+/** Is there a job of this home's here (LaunchAgent file, or crontab block)? Never changes anything. */
+export async function ourTickJob(o: RemoveTickOpts): Promise<{ agent: string | null; cron: boolean; kept: string[] }> {
+  const env = o.env ?? process.env
+  const exec = o.exec ?? defaultExec
+  const home = o.home ?? homedir()
+  const mine = real(o.seeyouraiHome)
+  const usual = join(home, '.seeyourai')
+  const kept: string[] = []
+  const named = (says: string | null) => real(says === null ? usual : expand(says, home)) === mine
+  const out = { agent: null as string | null, cron: false, kept }
+  // Tests never reach the account's own LaunchAgents or crontab.
+  if (process.env.SEEYOURAI_TEST_SANDBOX === '1' && (!o.exec || !env.SEEYOURAI_LAUNCHAGENTS)) return out
+  if ((o.platform ?? process.platform) === 'darwin') {
+    const file = tickAgentPath(env, home)
+    if (existsSync(file)) {
+      const says = serviceSays(file, 'SEEYOURAI_HOME', home)
+      if (says !== undefined && named(says)) out.agent = file
+      else kept.push(`${file} belongs to another home, so it stays.`)
+    }
+  }
+  const tab = await readCrontab(exec).catch(() => null)
+  if (tab === null) { kept.push('Your crontab could not be read, so a background job in it, if any, was left alone.'); return out }
+  const block = cronTickBlock(tab)
+  if (block === 'unterminated') kept.push('Your crontab has the SEEYOURAI TICK start marker without its end marker, so it was left alone.')
+  else if (block !== null) {
+    if (named(block.seeyouraiHome)) out.cron = true
+    else kept.push("The background job in your crontab belongs to another home, so it stays.")
+  }
+  return out
+}
+
+/** Removes this home's own job (LaunchAgent and/or crontab block), nothing else: not another home's, not any other crontab line. */
+export async function removeTickJob(o: RemoveTickOpts): Promise<RemoveTickResult> {
+  const exec = o.exec ?? defaultExec
+  const found = await ourTickJob(o)
+  const removed: string[] = []
+  if (found.agent) {
+    const uid = o.uid ?? process.getuid?.() ?? 0
+    if (await serviceLoaded({ manager: 'launchd', id: TICK_LABEL }, { uid, exec })) await exec(['launchctl', 'bootout', `gui/${uid}/${TICK_LABEL}`])
+    await rm(found.agent, { force: true })
+    removed.push(found.agent)
+  }
+  if (found.cron) {
+    const tab = await readCrontab(exec)
+    const left = withoutCronBlock(tab)
+    if (left.trim() === '') {
+      const r = await exec(['crontab', '-r'])
+      if (r.code !== 0) throw new Error(`the crontab was not changed (exit ${r.code})${r.stderr.trim() ? `: ${r.stderr.trim()}` : ''}`)
+    } else await writeCrontab(left, exec)
+    removed.push('the background job line in your crontab')
+  }
+  return { removed, kept: found.kept }
 }
