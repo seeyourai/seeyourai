@@ -43,6 +43,7 @@ import { resolveFilePolicy } from '../../channels/web/file-policy.ts'
 import { noticeFor, partOf, takeDueNotices, queueNotice, wasAnnounced } from '../brain/brain-notice.ts'
 import { CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, readChange, realGit, saveChange } from '../brain/brain-changes.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
+import { HARNESS_PREFIX } from '../lib/core/harness-line.ts'
 import { interruptAgent } from '../screen/index.ts'
 import { appendFeed, feedState, feedView, remoteWakeWords, type FeedLine } from './clone-feed.ts'
 import { paneActivity, readEventsTail, remoteActivity, type CloneActivity } from './clone-activity.ts'
@@ -840,7 +841,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   /** Said loudly, three ways: a note on the card, a line in the thread, mail to the original. */
   async function stallSay(inst: Instance, subject: string, text: string): Promise<void> {
     await cardNote(inst, text)
-    await say1(inst, text)
+    // Marked as the harness's own line: the chat never counts it as the clone's answer (no "Done in …" for that turn).
+    await say1(inst, `${HARNESS_PREFIX}${text}`)
     await mail.send({ agent: inst.agent, jobId: inst.id, subject, body: text }).catch(e => log(`${inst.id}: mail: ${e instanceof Error ? e.message : String(e)}`))
   }
   /** The stall watchdog (instances/stall-watchdog.ts) for a clone job's pane. It only reads the pane, never answers a prompt. True = the clone failed. */

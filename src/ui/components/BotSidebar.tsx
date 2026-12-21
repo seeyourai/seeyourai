@@ -26,7 +26,7 @@ import { useBotList } from '../useBotList.ts'
 import { useSharedPoll } from '../shared-poll.ts'
 import { computerLabel } from '../../lib/core/local-worker.ts'
 import { useAllClones } from '../useClones.ts'
-import { CLONES_RETRYING, cloneHref, cloneLine, cloneName, groupClones } from '../clones.ts'
+import { CLONES_RETRYING, cloneHref, cloneLine, cloneName, cloneStatus, groupClones } from '../clones.ts'
 import { jobListOf, jobsSummaryText, jobWhereLine, jobsByAgent, type AgentJob } from '../agent-jobs.ts'
 import { CloneRowMenu, JobRowMenu } from './RowMenu.tsx'
 import { JobDetail } from './JobDetail.tsx'
@@ -67,15 +67,17 @@ function CloneItem({ c, route, isOwner, onPick, unread = 0 }: { c: InstanceBrief
   const title = cloneLine(c) || name
   const where = c.on ? computerLabel(c.on) : ''
   const current = route.kind === 'clone' && route.bot === c.agent && route.clone === c.id
+  const st = cloneStatus(c, Date.now())
   return (
     <CloneRowMenu c={c} isOwner={isOwner} onPick={onPick}>
     <SidebarMenuItem data-testid="sidebar-clone" data-clone={c.id} className="group-data-[collapsible=icon]:hidden">
       <SidebarMenuButton asChild isActive={current} tooltip={`${name}${where ? ` on ${where}` : ''}: ${title}`} className="ml-6 h-auto min-h-11 w-auto gap-2 py-1.5 data-active:shadow-[inset_2px_0_0_var(--brand)]">
-        <Link to={cloneHref(c.agent, c.id)} current={current} aria-label={`${name}, running${where ? ` on ${where}` : ''}${unread ? `, ${unread} unread` : ''}`} onClick={onPick}>
-          {/* The indented row is always a clone: its copy icon is its mark, green while it runs (the status dot's job). */}
-          <CopyIcon aria-hidden className="size-3.5 flex-none text-ok" data-testid="sidebar-clone-dot" />
+        <Link to={cloneHref(c.agent, c.id)} current={current} aria-label={`${name}, ${st.label || 'running'}${where ? ` on ${where}` : ''}${unread ? `, ${unread} unread` : ''}`} onClick={onPick}>
+          {/* The indented row is always a clone: its copy icon is its mark, green only while it works (the status dot's job). */}
+          <CopyIcon aria-hidden className={`size-3.5 flex-none ${st.kind === 'working' ? 'text-ok' : st.kind === 'needs-you' ? 'text-warn' : 'text-faint'}`} data-testid="sidebar-clone-dot" data-status={st.kind} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm font-medium text-fg">{title}<span className="sr-only">, clone</span></span>
+            {st.label && <span className={`truncate text-xs ${st.kind === 'needs-you' ? 'font-medium text-warn' : st.kind === 'working' ? 'text-ok' : 'text-dim'}`} data-testid="sidebar-clone-status">{st.label}</span>}
             {isOwner && c.planLimit && <span className="truncate text-xs text-warn" data-testid="sidebar-clone-limit">Plan limit</span>}
             {/* Only a clone on another computer says where; the clone's own page links to that computer. */}
             {where && (

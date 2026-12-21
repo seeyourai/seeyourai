@@ -65,3 +65,26 @@ export const CLONE_ENDED_NOTE = 'This clone has ended, so it can no longer be me
 
 /** What the Continue button is, said plainly beside it: a new clone that has read the old chat, not the old session. */
 export const CLONE_CONTINUE_NOTE = 'Starts a new clone on the same computer and gives it this chat and its card to read. It is a new clone, not this session, which is gone.'
+
+export interface CloneStatus { kind: 'working' | 'idle' | 'needs-you' | 'unknown'; label: string }
+
+/** "3h", "25m", "2d": how long ago, in one short unit pair. */
+const agoWords = (ms: number): string => {
+  const m = Math.max(0, Math.floor(ms / 60_000))
+  return m < 1 ? '<1m' : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`
+}
+
+/** What a running clone's row says it is doing: working, "needs you" (a prompt waits for an answer), "idle 3h" (since its last activity), or nothing known (an older server sends no liveness). Green is only for working. */
+export function cloneStatus(c: { working?: boolean; waitingForAnswer?: boolean; lastActivityAt?: number; lastChat?: { ts: string }; created: number }, now: number): CloneStatus {
+  if (c.waitingForAnswer) return { kind: 'needs-you', label: 'needs you' }
+  if (c.working === true) return { kind: 'working', label: 'working' }
+  if (c.working === false) {
+    const chat = c.lastChat ? Date.parse(c.lastChat.ts) : NaN
+    const at = Math.max(c.lastActivityAt ?? 0, Number.isFinite(chat) ? chat : 0) || c.created
+    return { kind: 'idle', label: `idle ${agoWords(now - at)}` }
+  }
+  return { kind: 'unknown', label: '' }
+}
+
+/** The running clones that wait for an answer, for Home's "Waiting on you". */
+export const clonesNeedingYou = <C extends { state: string; waitingForAnswer?: boolean }>(cs: readonly C[]): C[] => cs.filter(c => c.state === 'running' && c.waitingForAnswer === true)

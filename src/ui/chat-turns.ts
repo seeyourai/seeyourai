@@ -172,9 +172,10 @@ export function turnsOf(lines: readonly TurnLine[]): { turns: Turn[]; of: Map<st
       : at - cur.lastAnswer <= NEXT_ANSWER_GAP_MS)
     if (!cur || !fits || at === null) { cur = null; trailing = true; continue }
     cur.answers.push(l.id)
-    cur.lastAnswer = at
     of.set(l.id, cur)
     const why = failureOf(l.text)
+    // A harness line that is not a failure (a clone "is waiting" note) is no answer: it never moves the turn's end.
+    if (why || !isHarnessLine(l.text)) cur.lastAnswer = at
     if (why) cur.failure = { reason: why, at, id: l.id }
     else if (!isHarnessLine(l.text)) { cur.replies++; delete cur.failure }
   }
