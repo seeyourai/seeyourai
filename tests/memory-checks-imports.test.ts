@@ -6,11 +6,11 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { memoryChecks } from '../src/lib/bot/memory-checks.ts'
-import { renderTold } from '../src/lib/talk/talk-told.ts'
-import { emptyJournal, renderJournal } from '../src/lib/talk/talk-journal.ts'
-import { renderIndex } from '../src/lib/talk/talk-topics.ts'
-import { findHeld, formatHeld } from '../src/lib/bot/brain-guard.ts'
+import { memoryChecks } from '../src/brain/memory-checks.ts'
+import { renderTold } from '../src/journal/told.ts'
+import { emptyJournal, renderJournal } from '../src/journal/notes.ts'
+import { renderIndex } from '../src/journal/topics.ts'
+import { findHeld, formatHeld } from '../src/brain/brain-guard.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

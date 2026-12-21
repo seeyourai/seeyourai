@@ -5,7 +5,7 @@
 // (The trust-folder dialog has its own suite: trust-dialog.test.ts.)
 
 import { describe, expect, test } from 'bun:test'
-import { STARTUP_PROMPTS } from '../src/commands/startup-prompts.ts'
+import { STARTUP_PROMPTS } from '../src/screen/startup-prompts.ts'
 
 function prompt(name: string) {
   const p = STARTUP_PROMPTS.find(x => x.name === name)
@@ -60,7 +60,7 @@ describe('warnIfMissing gating', () => {
   })
 })
 
-import { crashStreak, relaunchDelay, RELAUNCH_BASE_MS, RELAUNCH_MAX_MS, HEALTHY_UPTIME_MS } from '../src/commands/watchdog.ts'
+import { crashStreak, relaunchDelay, RELAUNCH_BASE_MS, RELAUNCH_MAX_MS, HEALTHY_UPTIME_MS } from '../src/session/watchdog.ts'
 
 describe('relaunchDelay (crash-loop backoff)', () => {
   test('a healthy-length session relaunches at the base delay and resets the counter', () => {

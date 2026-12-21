@@ -1,6 +1,6 @@
 // The two quiet signs of a web chat that say whether the bot has you.
 //
-// Ticks, in the meta line of your own message (words and state machine: lib/channels/chat-receipts.ts):
+// Ticks, in the meta line of your own message (words and state machine: chat/receipts.ts):
 //   a clock          saved, and not in the bot's session yet ("waiting for <bot>")
 //   one tick         the web channel put it into the bot's session
 //   two ticks        the bot picked it up (its transcript shows it, or it answered)
@@ -13,7 +13,7 @@
 import { useState } from 'react'
 import { ClockIcon } from 'lucide-react'
 import { api, type BotPermissions } from '../api.ts'
-import { tickWords, type ChatReceipt } from '../../lib/channels/chat-receipts.ts'
+import { type ChatReceipt, tickWords } from '../../chat/view.ts'
 import { workRow, type WorkRow as WorkRowWords } from '../chat-ticks.ts'
 import { useBotWorking } from '../useBotWorking.ts'
 import { useSharedPoll } from '../shared-poll.ts'

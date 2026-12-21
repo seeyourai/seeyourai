@@ -1,11 +1,11 @@
-// Agent launches deny Claude Code's terminal question (lib/bot/no-terminal-question.ts). Temp home; no agent is started.
+// Agent launches deny Claude Code's terminal question (agent-settings/no-terminal-question.ts). Temp home; no agent is started.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { noTerminalQuestionLaunchCmd } from '../src/lib/bot/no-terminal-question.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { noTerminalQuestionLaunchCmd } from '../src/agent-settings/no-terminal-question.ts'
 
 let dir = ''
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'noask-')) })
@@ -42,7 +42,7 @@ describe('an agent launch', () => {
 
 describe('a clone', () => {
   test('a clone denies it too, and keeps the agent\'s own denied tools', async () => {
-    const { instanceArgs } = await import('../src/lib/jobs/instance.ts')
+    const { instanceArgs } = await import('../src/workers/instance.ts')
     const base = { bin: 'claude', headerFile: '/demo/h.md', toolServer: { command: 'x', args: [] } } as never
     const a = instanceArgs({ ...(base as object), botCmd: 'claude --disallowedTools Bash' } as never)
     expect(a.join(' ')).toContain('--disallowedTools Bash --disallowedTools AskUserQuestion')

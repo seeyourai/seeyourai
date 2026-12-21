@@ -1,6 +1,6 @@
-// Decision cards in the conversation: the pure rules (lib/channels/chat-decision.ts), the bot's `ask`
+// Decision cards in the conversation: the pure rules (chat/decision.ts), the bot's `ask`
 // tool (channels/web/ask.ts, and the web channel server run for real), the daemon's answer route
-// (commands/chat.ts answerCard), the remote proxy, and the card as the page draws it.
+// (chat/store.ts answerCard), the remote proxy, and the card as the page draws it.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
@@ -11,15 +11,15 @@ import { createElement, type FunctionComponent } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   ANSWER_HINT, answerText, answerWords, cardState, checkDecision, decisionText, openCard, parseDecision, tappedChoice, type CardLine, type Decision,
-} from '../src/lib/channels/chat-decision.ts'
-import { appendMessage, appendThreadLine, readThread, threadPath } from '../src/commands/chat.ts'
+} from '../src/chat/decision.ts'
+import { appendMessage, appendThreadLine, readThread, threadPath } from '../src/chat/store.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { findPeer, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
-import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
+import { findPeer, type RemotePeer } from '../src/computers/peers.ts'
+import { createRemoteChatProxy } from '../src/computers/chat-proxy.ts'
 import { ASK_TOOL, runAsk } from '../channels/web/ask.ts'
 import { CANVAS_TOOL } from '../channels/web/canvas.ts'
 import { startChannelServer } from './channel-server.ts'
-import { spokenText } from '../src/lib/talk/talk-journal.ts'
+import { spokenText } from '../src/journal/notes.ts'
 import { mkdtemp } from './tmp'
 
 // The components use browser types; loaded by a path tsc does not follow (as tests/permission-card.test.ts does).

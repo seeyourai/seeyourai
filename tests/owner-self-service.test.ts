@@ -7,11 +7,11 @@ import { mkdtemp } from './tmp.ts'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { accessRoutes } from '../src/commands/access-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { authDir, loadAuth, updateAuth, verifyRecovery } from '../src/lib/access/auth-store.ts'
-import { sessionHandle } from '../src/lib/access/device-requests.ts'
-import { classifyRoute, scopeAllows } from '../src/lib/access/scope-policy.ts'
+import { accessRoutes } from '../src/access/access-routes.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { authDir, loadAuth, updateAuth, verifyRecovery } from '../src/access/auth-store.ts'
+import { sessionHandle } from '../src/access/device-requests.ts'
+import { classifyRoute, scopeAllows } from '../src/access/scope-policy.ts'
 
 const dirs: string[] = []
 afterEach(async () => { await Promise.all(dirs.splice(0).map(d => rm(d, { recursive: true, force: true }))) })

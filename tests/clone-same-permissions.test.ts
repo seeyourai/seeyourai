@@ -3,9 +3,9 @@ import { mkdtempSync } from './tmp.ts'
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cloneNoteWithFiles } from '../src/lib/jobs/clone-files.ts'
-import { channelsOf } from '../src/lib/bot/channel-flags.ts'
-import { channelServerNames, cloneMcpConfig, instanceArgs, INSTANCE_TOOLS, keptLaunch, splitTools } from '../src/lib/jobs/instance.ts'
+import { cloneNoteWithFiles } from '../src/instances/clone-files.ts'
+import { channelsOf } from '../src/channels/command.ts'
+import { channelServerNames, cloneMcpConfig, instanceArgs, INSTANCE_TOOLS, keptLaunch, splitTools } from '../src/workers/instance.ts'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
 const toolServer = { command: 'run', args: ['job-tools'] }
@@ -148,7 +148,7 @@ describe('allowed tool rules with spaces', () => {
 
 describe('a restricted agent', () => {
   test('is refused a clone', async () => {
-    const { createInstanceService } = await import('../src/commands/instances.ts')
+    const { createInstanceService } = await import('../src/instances/instances.ts')
     const svc = createInstanceService({ home: dir(), tmux: { has: async () => false, kill: async () => {}, type: async () => {} } as never, mail: { send: async () => {}, replies: async () => [] }, claudeBin: 'claude', selfRun: ['seeyourai'], log: () => {}, botInfo: async () => ({ dir: dir(), botCmd: 'claude --restricted', restricted: true }), brainHead: async () => 'abc' })
     const r = await svc.start({ agent: 'helperbot', task: 'x' })
     expect(r.ok).toBe(false)
@@ -158,7 +158,7 @@ describe('a restricted agent', () => {
 
 describe('a clone\'s files are removed with it', () => {
   test('removeInstanceFiles takes the MCP config and the outbox', async () => {
-    const { removeInstanceFiles } = await import('../src/commands/instances.ts')
+    const { removeInstanceFiles } = await import('../src/instances/instance-defaults.ts')
     const { existsSync } = await import('node:fs')
     const home = dir(); const idir = join(home, 'instances'); mkdirSync(join(idir, 'i-aaaaaaaa.outbox'), { recursive: true })
     writeFileSync(join(idir, 'i-aaaaaaaa.mcp.json'), '{}'); writeFileSync(join(idir, 'i-aaaaaaaa.outbox', 'a.png'), PNG)

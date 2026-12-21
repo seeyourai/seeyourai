@@ -1,10 +1,10 @@
 // The permanent log: format, time order, rolling, crash order, hostile re-reading.
 
 import { describe, expect, test } from 'bun:test'
-import { MAX_MEMORY_READ_BYTES, type MemoryStore } from '../src/lib/bot/memory-store.ts'
-import { appendLog, findLogEntry, LOG_HEADER, LOG_PART_MAX_BYTES, type LogEntry, logIds, logSummary, parseLog, renderLog, TalkLogError } from '../src/lib/talk/talk-log.ts'
-import { MAX_BULLET_CHARS, MAX_TOLD } from '../src/lib/talk/talk-journal.ts'
-import { MAX_TOLD_CHARS, type Told } from '../src/lib/talk/talk-told.ts'
+import { MAX_MEMORY_READ_BYTES, type MemoryStore } from '../src/brain/memory-store.ts'
+import { appendLog, findLogEntry, LOG_HEADER, LOG_PART_MAX_BYTES, type LogEntry, logIds, logSummary, parseLog, renderLog, TalkLogError } from '../src/journal/log.ts'
+import { MAX_BULLET_CHARS, MAX_TOLD } from '../src/journal/notes.ts'
+import { MAX_TOLD_CHARS, type Told } from '../src/journal/told.ts'
 
 class Mem implements MemoryStore {
   files = new Map<string, string>()

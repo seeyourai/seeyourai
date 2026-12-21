@@ -3,11 +3,11 @@
 
 import { describe, expect, test } from 'bun:test'
 import { AGENT_SDK_HINT, agentSdkOptionLabel, CLAUDE_CODE_OPTION_LABEL, claudeHarnessOptions } from '../src/ui/harness-choices.ts'
-import { harnessBillingLabel } from '../src/lib/jobs/run-record.ts'
+import { harnessBillingLabel } from '../src/workers/run-record.ts'
 import { runLine } from '../src/ui/run-rows.ts'
-import { noticeText } from '../src/lib/jobs/job-notice.ts'
-import { planCard } from '../src/lib/jobs/job-card.ts'
-import type { Job } from '../src/lib/jobs/job-store.ts'
+import { noticeText } from '../src/workers/job-notice.ts'
+import { planCard } from '../src/workers/job-card.ts'
+import type { Job } from '../src/workers/job-store.ts'
 
 const baseJob = (o: Partial<Job> = {}): Job => ({
   id: 'j-abc123',

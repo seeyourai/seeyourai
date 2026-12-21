@@ -1,13 +1,14 @@
 // The agent-package cases run the way a worker starts a job: `claude -p` with the argv and the settings the worker itself builds
-// (jobArgs + jobSettings from lib/jobs/job-command.ts), the package unpacked with live skills (--plugin-dir, the Skill tool,
+// (jobArgs + jobSettings from workers/job-command.ts), the package unpacked with live skills (--plugin-dir, the Skill tool,
 // Skill(agent-skills:*)), and the system prompt given as --append-system-prompt-file. Nothing points the model at a file by prose.
 // Usage: bun evals/agent-package/live.ts --out <dir> --evals <dir with agent-package/<case>/ and pkg-build> [--model haiku] [--runs 3] [--case <part>]
 // Writes <out>/result-agent-package-live.json in the plugin runner's result shape (evals/summarize.ts reads it), plus one trace per run.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { unlockForRemoval } from '../../src/lib/jobs/agent-package.ts'
-import { jobArgs, jobEnv, jobSettings, SKILLS_PLUGIN_NAME } from '../../src/lib/jobs/job-command.ts'
+import { unlockForRemoval } from '../../src/link/agent-package.ts'
+import { jobArgs, jobEnv, jobSettings } from '../../src/workers/job-command.ts'
+import { SKILLS_PLUGIN_NAME } from '../../src/link/package-names.ts'
 import { flagValue } from '../ledger.ts'
 import { costOf, loadSpecs, type CaseSpec, type Grader, type RunResult } from '../session-start/run.ts'
 

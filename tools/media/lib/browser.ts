@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright-core'
-import { findHeadlessShell } from '../../../src/lib/browser/agent-browser.ts'
+import { findHeadlessShell } from '../../../src/browser/agent-browser.ts'
 
 // The made-up host names of the example machines resolve to this machine in this browser only: a
 // page opened by name is plain http on a name that is not loopback, so no secure context.

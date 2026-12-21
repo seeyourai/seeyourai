@@ -1,11 +1,11 @@
-// The dashboard's theme (src/ui/theme.ts): Dark until chosen, System follows the device, the page
+// The dashboard's theme (src/lib/core/theme.ts): Dark until chosen, System follows the device, the page
 // is themed before its first paint, and no hard-coded dark colour is left in the dashboard's sources.
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { assets } from '../src/lib/core/assets.ts'
 import { staticRoutes } from '../src/commands/static-routes.ts'
-import { applyTheme, nextTheme, parseChoice, readChoice, resolveTheme, THEME_BOOT_SCRIPT, THEME_KEY, writeChoice } from '../src/ui/theme.ts'
+import { applyTheme, nextTheme, parseChoice, readChoice, resolveTheme, THEME_BOOT_SCRIPT, THEME_KEY, writeChoice } from '../src/lib/core/theme.ts'
 
 test('Dark is the default, and an unknown stored value is the default too', () => {
   expect(parseChoice(null)).toBe('dark')

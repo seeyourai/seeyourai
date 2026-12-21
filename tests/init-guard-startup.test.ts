@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { describeFirstEvent, missingSandboxTool } from '../src/lib/jobs/init-guard.ts'
+import { describeFirstEvent, missingSandboxTool } from '../src/workers/init-guard.ts'
 
 describe('missingSandboxTool', () => {
   const only = (...have: string[]) => (n: string) => (have.includes(n) ? `/usr/bin/${n}` : null)

@@ -1,9 +1,9 @@
 // A tool that is installed but out of credit is greyed out and skipped. Unknown is not empty. All invented.
 import { describe, expect, test } from 'bun:test'
-import { lowCreditReason, outOfCreditReason } from '../src/lib/ai-setup/credit.ts'
-import { creditOf, lowCreditOf } from '../src/commands/job-routes.ts'
-import { pickPlacement, type PlacementCandidate } from '../src/lib/jobs/placement.ts'
-import type { AiSetup } from '../src/lib/ai-setup/types.ts'
+import { lowCreditReason, outOfCreditReason } from '../src/ai-setup/credit.ts'
+import type { AiSetup } from '../src/ai-setup/types.ts'
+import { pickPlacement, type PlacementCandidate } from '../src/workers/placement.ts'
+import { creditOf, lowCreditOf } from '../src/workers/placement-signals.ts'
 
 const NOW = Date.parse('2026-12-11T12:00:00Z')
 const win = (remainingPct: number, resetsAt: string | null = null, group = '') =>

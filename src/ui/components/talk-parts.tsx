@@ -5,7 +5,7 @@ import { useId, useState, type PointerEvent as RPointerEvent, type ReactNode } f
 import type { ChatLine, VoiceAvailability } from '../api.ts'
 import { BotName } from './bot-badges.tsx'
 import { Link } from './bot-parts.tsx'
-import { stripMarkers } from '../../lib/channels/chat-markers.ts'
+import { stripMarkers } from '../../chat/view.ts'
 import { parseAbout } from '../../lib/channels/task-about.ts'
 import { stripSuffix } from '../../../packages/talk-sdk/src/browser/conversation.ts'
 import { FEATURED_VOICES, isKokoro, HIGH_PITCH, prettyVoice, speechEngineSentence } from '../../../packages/talk-sdk/src/browser/prefs.ts'

@@ -1,20 +1,20 @@
-// The dashboard's routes for a Claude Agent SDK agent (lib/harness/sdk.ts): its settings, its
+// The dashboard's routes for a Claude Agent SDK agent (harness/claude-sdk/program.ts): its settings, its
 // status, and its transcript. Full access only, as the Telegram routes; a change needs the same
 // power as writing the .env. The API key goes in (set-key) and never comes out: every answer
 // says only whether one is configured, and every string in an answer is redacted.
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
-import { declaredBotDir } from '../lib/bot/config.ts'
-import { parseEnvFile, type EnvRecord } from '../lib/bot/env-file.ts'
-import { harnessOf } from '../lib/harness/harness.ts'
-import { AGENT_INBOX } from '../lib/harness/antigravity.ts'
-import { parseSdkStatus, redactSecrets, SDK_GENERATION, SDK_QUEUE, SDK_STATUS, SDK_TRANSCRIPT, sdkStatusCurrent, type SdkStatus } from '../lib/harness/sdk.ts'
-import { readSdkSettings, removeSdkKey, SdkSettingsError, setSdkKey, setSdkWorkspace, type SdkPaths } from '../lib/harness/sdk-auth.ts'
-import { SdkQueue } from '../lib/harness/sdk-queue.ts'
-import { readTranscript } from '../lib/harness/sdk-transcript.ts'
-import { errorText, homeOf, no, nostore, requireFull, requirePower, type RouteCtx } from './route-kit.ts'
+import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
+import { declaredBotDir } from '../lib/core/declared.ts'
+import { parseEnvFile, type EnvRecord } from '../lib/core/env-file.ts'
+import { readSdkSettings, readTranscript, removeSdkKey, SDK_QUEUE, SDK_TRANSCRIPT, type SdkPaths, SdkQueue, SdkSettingsError, setSdkKey, setSdkWorkspace } from '../harness/app.ts'
+import { AGENT_INBOX, parseSdkStatus, SDK_GENERATION, SDK_STATUS, type SdkStatus, sdkStatusCurrent } from '../harness/index.ts'
+import { harnessOf } from '../harness/which.ts'
+import { redactSecrets } from '../lib/core/redact-secrets.ts'
+import { errorText, homeOf } from './route-kit.ts'
+import { requireFull, requirePower, type RouteCtx } from '../access/index.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
 
 const SDK_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(sdk|sdk-transcript)$/
 

@@ -4,38 +4,27 @@
 import { existsSync } from 'node:fs'
 import { parseArgs } from '../lib/core/args.ts'
 import { expandTilde } from '../lib/core/paths.ts'
-import { withBotLock } from '../lib/bot/bot-lock.ts'
+import { withBotLock, leadBot, declaredBot, type DeclaredBot, addBot, configGet, listBots, addShortcut, readRetired } from '../agents/index.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { hasSession } from '../lib/system/tmux.ts'
-import { daemonOwner, otherDaemon } from '../lib/access/daemon-proof.ts'
-import { freshly, restartService, restartFleet, formatFleetResults } from '../commands/restart.ts'
-import { daemonServiceAction } from '../commands/daemon-service.ts'
-import { addOllamaBot } from '../commands/bot-create.ts'
-import { SleepRefusedError, sleepPermission } from '../lib/bot/sleep-rules.ts'
-import { leadBot } from '../lib/bot/lead-bot.ts'
-import { bringUp, declaredBot, removeDeclaration, retireServices, setBotService, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, disableBot, enableBot, sleepBot, wakeBot, type DeclaredBot } from '../commands/bot-lifecycle.ts'
-import { cloneQuietly, createBot, NOT_SIGNED_IN_YET, type NewBotDeps } from '../commands/bot-new.ts'
+import { agentAbove } from '../access/app.ts'
+import { daemonOwner, otherDaemon } from '../access/index.ts'
+import { agentControl, formatFleetResults, freshly, removeDeclaration, restartFleet, restartService, STAYS_MS, waitUntilReady } from '../session/control.ts'
+import { sleepPermission, SleepRefusedError } from '../session/index.ts'
+import { daemonServiceAction } from '../service/app.ts'
+import { addOllamaBot, cloneQuietly, createBot, NOT_SIGNED_IN_YET, type NewBotDeps } from '../new-agent/index.ts'
 import { loginCheck, type MachineCheck } from '../commands/machine-check.ts'
 import { daemonMachine } from '../commands/ask-daemon.ts'
-import { SIGN_IN_LINE } from '../lib/claude/sign-in.ts'
-import { waitUntilReady } from '../commands/bot-ready.ts'
-import { addBot, configGet, listBots } from '../commands/bots.ts'
-import { aliasBot, noteShortcut } from '../commands/bot-shortcut.ts'
+import { SIGN_IN_LINE } from '../ai-setup/view.ts'
 import { ALIAS_RUN, BOTS_DIR, DAEMON_PORT, defaultBindir, die, lifecycle, managedHere, noteStrayBotFiles, resolveBot, say, SEEYOURAI_HOME, SELF_HARNESS, WATCHDOG_COMMAND, type DaemonStart } from './context.ts'
 import { atTerminal, openPrompt } from './prompt.ts'
 import type { Command } from './command.ts'
-import { readRetired } from '../lib/bot/retired-bots.ts'
 import { newBotRequest } from './bot-new-cli.ts'
-import { templateList } from '../lib/bot/bot-templates.ts'
-import { inAgentSession } from '../lib/bot/lead-bot.ts'
-import { agentAbove } from '../lib/system/touch-id.ts'
+import { templateList } from '../new-agent/view.ts'
+import { inAgentSession } from '../lib/core/agent-session.ts'
 
-const list: Command = {
-  name: 'list',
-  botVerb: true,
-  help: ['  seeyourai agent list                 [whole computer] list declared agents (+ running?)'],
-  run: cmdList,
-}
+/** What `list` does (its words and help: ./table/bot-manage.ts). */
+export const list: Command['run'] = cmdList
 
 async function cmdList(): Promise<void> {
   process.stdout.write(`agents dir: ${BOTS_DIR}\n`)
@@ -49,21 +38,11 @@ async function cmdList(): Promise<void> {
   }
 }
 
-const newBot: Command = {
-  name: 'new',
-  botVerb: true,
-  help: [
-    '  seeyourai agent new [name]           [whole computer] make an agent and start it; asks for what is left out (at a terminal)',
-    '                   [--dir PATH] [--template NAME|list] [--purpose TEXT | --purpose-file PATH|-] [--yes] [--git-sync on|off] [--no-service] [--no-alias] [--no-remote-control]',
-    '                   [--provider claude|antigravity|grok|codex|ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text] [--no-thinking]]',
-    '                   [--reuse-retired-id]   take the name of an agent you removed (its leftovers come back with it)',
-    '                                       exit 0 = it can be reached, 1 = nothing was made, 2 = made, but not up (and why)',
-  ],
-  run: async (args, daemon) => {
-    const at = args.indexOf('--template')
-    if (at >= 0 && args[at + 1] === 'list') return printTemplates()
-    await makeBot(args, daemon)
-  },
+/** What `newBot` does (its words and help: ./table/bot-manage.ts). */
+export const newBot: Command['run'] = async (args, daemon) => {
+  const at = args.indexOf('--template')
+  if (at >= 0 && args[at + 1] === 'list') return printTemplates()
+  await makeBot(args, daemon)
 }
 
 function printTemplates(): void {
@@ -99,7 +78,7 @@ export async function makeBot(args: string[], daemon: DaemonStart): Promise<{ na
       }
     } })
     say([`created ${made.envPath}`, 'link' in made.shortcut ? `alias: ${made.shortcut.link}  →  seeyourai agent run ${made.name}` : `no \`${made.name}\` shortcut: ${made.shortcut.why}`])
-    const up = await bringUp(made.name, r.service, lifecycle(daemon), made.notSignedIn ? { notNow: NOT_SIGNED_IN_YET } : {})
+    const up = await agentControl(lifecycle(daemon)).bringUp(made.name, r.service, made.notSignedIn ? { notNow: NOT_SIGNED_IN_YET } : {})
     say(up.did)
     if (made.notSignedIn) {
       say([`${made.name} is made, but not started: ${made.notSignedIn.detail}`, `To sign in, ${SIGN_IN_LINE}.`, `Then start it:  seeyourai agent start ${made.name}`])
@@ -117,16 +96,8 @@ export async function makeBot(args: string[], daemon: DaemonStart): Promise<{ na
   }
 }
 
-const add: Command = {
-  name: 'add',
-  botVerb: true,
-  help: [
-    '  seeyourai agent add <name> [--repo URL] [--dir PATH] [--harness PATH] [--no-alias]',
-    '                   [--provider ollama [--model NAME] [--context N] [--ollama-url URL] [--replies tool|fallback|text]]',
-    "                                       declare an agent without starting it, and on Claude without channels ('new' does it all). On a local Ollama model it asks for what is left out (docs/OLLAMA.md)",
-  ],
-  run: cmdAdd,
-}
+/** What `add` does (its words and help: ./table/bot-manage.ts). */
+export const add: Command['run'] = cmdAdd
 
 async function cmdAdd(args: string[]): Promise<void> {
   const { positionals, values, bools } = parseArgs(args, {
@@ -149,9 +120,8 @@ async function cmdAdd(args: string[]): Promise<void> {
   let alias = false
   if (!bools['no-alias']) {
     try {
-      const link = await aliasBot(ALIAS_RUN, defaultBindir(), name)
+      const link = await addShortcut(SEEYOURAI_HOME, ALIAS_RUN, defaultBindir(), name)
       process.stdout.write(`alias: ${link}  →  seeyourai agent run ${name}\n`)
-      await noteShortcut(SEEYOURAI_HOME, name, link).catch(() => {})
       alias = true
     } catch (err) {
       process.stdout.write(`no \`${name}\` shortcut: ${err instanceof Error ? err.message : String(err)}\n`)
@@ -198,19 +168,15 @@ async function addOnOllama(name: string, values: Record<string, string>): Promis
   }
 }
 
-const remove: Command = {
-  name: 'remove',
-  botVerb: true,
-  help: ['  seeyourai agent remove <name> [--stop]  [whole computer] remove the declaration (and stop the agent); its folder stays'],
-  run: cmdRemove,
-}
+/** What `remove` does (its words and help: ./table/bot-manage.ts). */
+export const remove: Command['run'] = cmdRemove
 
 async function cmdRemove(args: string[], daemon: DaemonStart): Promise<void> {
   const { positionals, bools } = parseArgs(args, { boolFlags: ['stop'] })
   const name = positionals[0] ?? die('usage: seeyourai agent remove <name> [--stop]')
   if (bools.stop) {
     await managedHere(name)
-    say((await stopAndRemove(name, { ...lifecycle(daemon), bindir: defaultBindir() })).did)
+    say((await agentControl(lifecycle(daemon)).remove(name, defaultBindir())).did)
     return
   }
   const session = (await configGet(BOTS_DIR, name, 'TMUX_SESSION').catch(() => '')) || name
@@ -218,7 +184,7 @@ async function cmdRemove(args: string[], daemon: DaemonStart): Promise<void> {
   const bot = await declaredBot(SEEYOURAI_HOME, name)
   const remove = () => removeDeclaration(BOTS_DIR, name, defaultBindir())
   const { envPath, alias } = !bot || bot.provisioned ? await remove() : await withBotLock(SEEYOURAI_HOME, name, 'remove', async () => {
-    say(await retireServices(name, lifecycle(daemon)))
+    say(await agentControl(lifecycle(daemon)).retireServices(name))
     return remove()
   })
   process.stdout.write(`removed ${envPath} (the agent's folder is left in place)\n`)
@@ -228,126 +194,87 @@ async function cmdRemove(args: string[], daemon: DaemonStart): Promise<void> {
   }
 }
 
-const start: Command = {
-  name: 'start',
-  botVerb: true,
-  help: [
-    '  seeyourai agent start <agent>|--all  [this agent\'s config] start it in the background and wait until it can be reached (exit 2 = not up, and why); --all = [whole computer] each stopped local agent in turn (exit 1 if any fails)',
-  ],
-  run: cmdStart,
-}
+/** What `start` does (its words and help: ./table/bot-manage.ts). */
+export const start: Command['run'] = cmdStart
 
 async function cmdStart(args: string[], daemon: DaemonStart): Promise<void> {
   const { positionals, bools } = parseArgs(args, { boolFlags: ['all'] })
   if (bools.all && !positionals.length) {
-    process.exitCode = await startFleet(lifecycle(daemon), line => say([line]))
+    process.exitCode = await agentControl(lifecycle(daemon)).startAll(line => say([line]))
     return
   }
   const name = positionals[0]
   if (bools.all || !name || positionals.length !== 1) die('usage: seeyourai agent start <agent> | --all')
   const bot = (await declaredBot(SEEYOURAI_HOME, name)) ?? die(`no such agent: ${name} (seeyourai agent list)`)
-  say((await startBot(name, lifecycle(daemon))).did)
+  say((await agentControl(lifecycle(daemon)).start(name)).did)
   await reportReady(bot)
 }
 
-const wake: Command = {
-  name: 'wake',
-  botVerb: true,
-  startsDaemon: false,
-  help: ['  seeyourai agent wake <agent>         [this agent\'s config] wake an agent that is asleep (SLEEP_AFTER_MINUTES)'],
-  run: async (args, daemon) => say(await wakeBot(args[0] ?? die('usage: seeyourai agent wake <agent>'), lifecycle(daemon))),
+/** What `wake` does (its words and help: ./table/bot-manage.ts). */
+export const wake: Command['run'] = async (args, daemon) => say(await agentControl(lifecycle(daemon)).wake(args[0] ?? die('usage: seeyourai agent wake <agent>')))
+
+/** What `sleepCmd` does (its words and help: ./table/bot-manage.ts). */
+export const sleepCmd: Command['run'] = async (args, daemon) => {
+  // Inside an agent's session the caller is that agent (BOT_NAME): it may sleep itself, the lead may sleep others.
+  const caller = process.env.BOT_NAME || null
+  if (!caller && process.env.CLAUDECODE) die("This runs inside an agent's session, but not which agent. Run it from the agent's own session, or ask your owner.")
+  const name = args[0] ?? caller ?? die('usage: seeyourai agent sleep [<agent>]')
+  const allowed = sleepPermission(caller, name, caller ? leadBot(SEEYOURAI_HOME, BOTS_DIR) : null)
+  if (!allowed.ok) die(allowed.reason)
+  try {
+    say(await agentControl(lifecycle(daemon)).sleep(name, allowed.self ? { afterTurn: true } : {}))
+  } catch (e) {
+    if (e instanceof SleepRefusedError) die(e.message)
+    throw e
+  }
 }
 
-const sleepCmd: Command = {
-  name: 'sleep',
-  botVerb: true,
-  startsDaemon: false,
-  help: ['  seeyourai agent sleep [<agent>]      [this agent\'s config] put it to sleep (yourself: when this turn ends; others: the lead only); a message, mail or schedule wakes it'],
-  run: async (args, daemon) => {
-    // Inside an agent's session the caller is that agent (BOT_NAME): it may sleep itself, the lead may sleep others.
-    const caller = process.env.BOT_NAME || null
-    if (!caller && process.env.CLAUDECODE) die("This runs inside an agent's session, but not which agent. Run it from the agent's own session, or ask your owner.")
-    const name = args[0] ?? caller ?? die('usage: seeyourai agent sleep [<agent>]')
-    const allowed = sleepPermission(caller, name, caller ? leadBot(SEEYOURAI_HOME, BOTS_DIR) : null)
-    if (!allowed.ok) die(allowed.reason)
-    try {
-      say(await sleepBot(name, lifecycle(daemon), allowed.self ? { afterTurn: true } : {}))
-    } catch (e) {
-      if (e instanceof SleepRefusedError) die(e.message)
-      throw e
-    }
-  },
-}
+/** What `stop` does (its words and help: ./table/bot-manage.ts). */
+export const stop: Command['run'] = cmdStop
 
-const stop: Command = {
-  name: 'stop',
-  botVerb: true,
-  startsDaemon: false,
-  help: ['  seeyourai agent stop <agent>         [this agent\'s config] stop it, and its OS service when it has one'],
-  run: cmdStop,
-}
-
-const service: Command = {
-  name: 'service',
-  botVerb: true,
-  startsDaemon: false,
-  help: ['  seeyourai agent service <agent> on|off  [this agent\'s config] set whether it starts at login'],
-  run: async (args, daemon) => {
-    const [name, mode] = args
-    if (!name || (mode !== 'on' && mode !== 'off') || args.length !== 2) die('usage: seeyourai agent service <agent> on|off')
-    await managedHere(name)
-    const { did, enabled } = await setBotService(name, mode === 'on', lifecycle(daemon))
-    say([...did, `Start at login for ${name}: ${enabled ? 'on' : 'off'}.`])
-  },
+/** What `service` does (its words and help: ./table/bot-manage.ts). */
+export const service: Command['run'] = async (args, daemon) => {
+  const [name, mode] = args
+  if (!name || (mode !== 'on' && mode !== 'off') || args.length !== 2) die('usage: seeyourai agent service <agent> on|off')
+  await managedHere(name)
+  const { did, enabled } = await agentControl(lifecycle(daemon)).setAtLogin(name, mode === 'on')
+  say([...did, `Start at login for ${name}: ${enabled ? 'on' : 'off'}.`])
 }
 
 async function cmdStop(args: string[], daemon: DaemonStart): Promise<void> {
   const name = args[0] ?? die('usage: seeyourai agent stop <agent>')
   await managedHere(name)
-  say((await stopBot(name, lifecycle(daemon))).did)
+  say((await agentControl(lifecycle(daemon)).stop(name)).did)
   // Something that was not found may start it again.
   // SEEYOURAI_STOP_WATCH_MS: shorter, where a test has nothing to bring it back.
   const watch = Number(process.env.SEEYOURAI_STOP_WATCH_MS) || STAYS_MS
   say([`Watching for ${Math.round(watch / 1000)} seconds that it stays stopped (Ctrl-C does no harm).`])
-  if (await stayedStopped(name, lifecycle(daemon), watch)) return
+  if (await agentControl(lifecycle(daemon)).stayedStopped(name, watch)) return
   say([`${name} is running again. If nobody started it (the dashboard, another terminal), something that is not one of its services in the usual place did: look for what runs  seeyourai agent launch ${name}`])
   process.exitCode = 2
 }
 
-const disable: Command = {
-  name: 'disable',
-  botVerb: true,
-  startsDaemon: false,
-  help: ['  seeyourai agent disable <agent>      [this agent\'s config] stop it and keep it off: nothing starts it (not the tick, its service, a message, mail or a schedule) until `agent enable`; its settings and folder stay'],
-  run: async (args, daemon) => {
-    const name = args[0] ?? die('usage: seeyourai agent disable <agent>')
-    await managedHere(name)
-    say((await disableBot(name, lifecycle(daemon))).did)
-  },
+/** What `disable` does (its words and help: ./table/bot-manage.ts). */
+export const disable: Command['run'] = async (args, daemon) => {
+  const name = args[0] ?? die('usage: seeyourai agent disable <agent>')
+  await managedHere(name)
+  say((await agentControl(lifecycle(daemon)).disable(name)).did)
 }
 
-const enable: Command = {
-  name: 'enable',
-  botVerb: true,
-  help: ['  seeyourai agent enable <agent> [--start]  [this agent\'s config] undo `agent disable`; it is started only with --start'],
-  run: async (args, daemon) => {
-    const { positionals, bools } = parseArgs(args, { boolFlags: ['start'] })
-    const name = positionals[0] ?? die('usage: seeyourai agent enable <agent> [--start]')
-    await managedHere(name)
-    say((await enableBot(name, lifecycle(daemon), { start: bools.start })).did)
-    if (bools.start) {
-      const bot = await declaredBot(SEEYOURAI_HOME, name)
-      if (bot) await reportReady(bot)
-    }
-  },
+/** What `enable` does (its words and help: ./table/bot-manage.ts). */
+export const enable: Command['run'] = async (args, daemon) => {
+  const { positionals, bools } = parseArgs(args, { boolFlags: ['start'] })
+  const name = positionals[0] ?? die('usage: seeyourai agent enable <agent> [--start]')
+  await managedHere(name)
+  say((await agentControl(lifecycle(daemon)).enable(name, { start: bools.start })).did)
+  if (bools.start) {
+    const bot = await declaredBot(SEEYOURAI_HOME, name)
+    if (bot) await reportReady(bot)
+  }
 }
 
-const restart: Command = {
-  name: 'restart',
-  botVerb: true,
-  help: ['  seeyourai agent restart <agent>      [this agent\'s config] restart the agent (through its OS service when it has one); --all or daemon = [whole computer]'],
-  run: cmdRestart,
-}
+/** What `restart` does (its words and help: ./table/bot-manage.ts). */
+export const restart: Command['run'] = cmdRestart
 
 // Scopes: one bot (its tmux session is killed to reload), the daemon (no session), or
 // --all (every bot and the daemon).
@@ -404,19 +331,14 @@ export async function restartOneBot(name: string): Promise<void> {
   await restartService(ctx, { fresh: freshly(ctx, name.includes('/') ? undefined : resolveBot), watchdogCommand: WATCHDOG_COMMAND }, log)
 }
 
-const alias: Command = {
-  name: 'alias',
-  botVerb: true,
-  help: ['  seeyourai agent alias <name> [--bindir DIR]  [whole computer] make a `<name>` shortcut on PATH'],
-  run: cmdAlias,
-}
+/** What `alias` does (its words and help: ./table/bot-manage.ts). */
+export const alias: Command['run'] = cmdAlias
 
 async function cmdAlias(args: string[]): Promise<void> {
   const { positionals, values } = parseArgs(args, { valueFlags: ['bindir'] })
   const name = positionals[0] ?? die('usage: seeyourai agent alias <name> [--bindir DIR]')
-  const link = await aliasBot(ALIAS_RUN, values.bindir || defaultBindir(), name)
+  const link = await addShortcut(SEEYOURAI_HOME, ALIAS_RUN, values.bindir || defaultBindir(), name)
   process.stdout.write(`alias: ${link}  →  seeyourai agent run ${name}\n`)
-  await noteShortcut(SEEYOURAI_HOME, name, link).catch(() => {})
 }
 
 /** Waits until it can be reached, and says what it is stuck on. Exit 2 = it is not up. */
@@ -431,5 +353,3 @@ export async function reportReady(bot: DeclaredBot): Promise<boolean> {
   process.exitCode = 2
   return false
 }
-
-export const botManageCommands: Command[] = [list, newBot, add, remove, start, wake, sleepCmd, stop, disable, enable, service, restart, alias]

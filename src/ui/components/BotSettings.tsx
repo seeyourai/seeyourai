@@ -5,12 +5,10 @@ import { BotIcon, CheckIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, modelMix, modelNotes, money, relative, shortModel, type BotHarnessState, type BotModelInfo, type ConfigEntry, type RunsOnId } from '../api.ts'
 import { agyModel } from '../run-label.ts'
-import { botTerminalHref } from '../bot-tabs.ts'
-import type { PreflightItem, PreflightResult } from '../../lib/harness/preflight-types.ts'
-import { switchStatusLine, type HarnessSwitchStatus } from '../../lib/harness/switch-status.ts'
+import { botTerminalHref } from '../../lib/core/bot-tabs.ts'
+import { aboutOf, HARNESSES, type HarnessSwitchStatus, type PreflightItem, type PreflightResult, sameOllamaModel, switchStatusLine } from '../../harness/view.ts'
 import { AGENT_SDK_HINT, agentSdkOptionLabel, CLAUDE_CODE_OPTION_LABEL } from '../harness-choices.ts'
 import { choicesFor, choicesKey, modelAfterSwitch, received, type Loaded } from '../model-choices-state.ts'
-import { sameOllamaModel } from '../../lib/harness/ollama-models.ts'
 import { usePoll } from '../hooks.ts'
 import { bytes as sizeText } from '../format.ts'
 import { friendlyModel } from '../../lib/claude/model-name.ts'
@@ -18,7 +16,7 @@ import { expandHomePath, shortenHomePath } from '../../lib/core/home-path.ts'
 import { ErrorBox, Loading } from './basics.tsx'
 import { ChannelChips, LinksSection } from './bot-badges.tsx'
 import { BOOL_FLAGS, buildBotCmd, EFFORT_CHOICES, KNOWN_CHANNELS, parseBotCmd } from '../botcmd.ts'
-import { isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../../lib/bot/channel-flags.ts'
+import { isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../../channels/command.ts'
 import { BillingPanel } from './BillingPanel.tsx'
 import { ProviderPanel } from './ProviderPanel.tsx'
 import { TelegramPanel } from './TelegramPanel.tsx'
@@ -32,7 +30,7 @@ import { PermissionModePanel } from './PermissionModePanel.tsx'
 import { ActsOnItsOwnPanel, ACTS_KEY } from './ActsOnItsOwnPanel.tsx'
 import { Link } from './bot-parts.tsx'
 import { HelpersSheet } from './HelpersSheet.tsx'
-import { agentWrittenText, SOURCE_LABEL, usageText } from '../../lib/bot/skill-source-types.ts'
+import { agentWrittenText, SOURCE_LABEL, usageText } from '../../skills/view.ts'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'
 import { Card } from './ui/card.tsx'
@@ -120,7 +118,7 @@ function Toggle({ id, checked, onChange, children }: { id: string; checked: bool
   )
 }
 
-function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; busy: boolean; onSave: (v: string) => void; ollama?: boolean; agy?: 'antigravity' | 'grok' | 'codex' | null }) {
+function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; busy: boolean; onSave: (v: string) => void; ollama?: boolean; agy?: string | null }) {
   const [base, setBase] = useState('claude')
   const [model, setModel] = useState('')
   const [effort, setEffort] = useState('')
@@ -173,12 +171,8 @@ function BotCmdEditor({ value, busy, onSave, ollama, agy }: { value: string; bus
           This agent runs on Ollama: its model is chosen above, and channels and --remote-control do nothing.
         </div>
       )}
-      {agy === 'grok' ? (
-        <div className={NOTE}>This agent runs on Grok Build: its launch command is set in its .env (BOT_CMD), and its model is chosen in Model above.</div>
-      ) : agy === 'codex' ? (
-        <div className={NOTE}>This agent runs on Codex: its launch command is set in its .env (BOT_CMD), and its model is chosen in Model above.</div>
-      ) : agy ? (
-        <div className={NOTE}>This agent runs on Antigravity: its model is chosen in Model &amp; effort above.</div>
+      {agy ? (
+        <div className={NOTE}>{aboutOf(agy)?.page.cmdNote}</div>
       ) : (<>
       <div className="flex flex-wrap gap-x-3 gap-y-2.5">
         <Choice label="Effort" value={effort} options={effortOpts} onChange={v => { setEffort(v); setDirty(true) }} />
@@ -276,19 +270,26 @@ export function ModelEffortPanel({ bot }: { bot: string }) {
 // The model chooser, one for every tool: Claude Code's aliases, `agy models` or `grok models`
 // (read once when the page opens; no model call), saved as the tool's model flag in its launch
 // command, which applies when it restarts. "System default" takes the flag out. If the tool cannot
-// be run here, the list holds its current model only and says why.
-const TOOLS = {
-  'claude-code': { name: 'Claude Code', title: 'Model & effort', none: 'System default (no --model)', show: (id: string) => friendlyModel(id) },
-  // Runs on an API key with its own model setting (Agent SDK panel), so no model list here.
-  'claude-agent-sdk': { name: 'Agent SDK', title: 'Runs on', none: null, show: (id: string) => id },
-  antigravity: { name: 'agy', title: 'Model & effort', none: 'System default (agy chooses)', show: (id: string) => agyModel(id).model || id },
-  grok: { name: 'Grok Build', title: 'Model', none: 'System default (no -m)', show: (id: string) => id },
-  codex: { name: 'Codex', title: 'Model & effort', none: 'System default (no -m)', show: (id: string) => id },
-  // A bot on Ollama has no default: launch needs a model.
-  ollama: { name: 'Ollama', title: 'Model', none: null, show: (id: string) => id },
-  // Set by hand (BOT_HARNESS=pi): shown, never a switch target.
-  pi: { name: 'Pi (experimental)', title: 'Model', none: null, show: (id: string) => id },
-} as const
+// be run here, the list holds its current model only and says why. Each program says its own words
+// (harness/adapter.ts page); Ollama is the one choice that is no program.
+interface ToolWords { name: string; title: string; none: string | null; show: (id: string) => string }
+// A bot on Ollama has no default: launch needs a model.
+const OLLAMA_TOOL: ToolWords = { name: 'Ollama', title: 'Model', none: null, show: id => id }
+function toolOf(id: RunsOnId): ToolWords {
+  const page = aboutOf(id)?.page
+  if (!page) return OLLAMA_TOOL
+  const show = page.modelIds === 'friendly' ? (m: string) => friendlyModel(m) : page.modelIds === 'with-effort' ? (m: string) => agyModel(m).model || m : (m: string) => m
+  return { name: page.asked, title: page.title, none: page.noModel, show }
+}
+/** Its entry in the Runs on dropdown: the two Claude choices say how they are paid for (harness-choices.ts). */
+function optionLabel(id: RunsOnId, name: string): string {
+  const account = aboutOf(id)?.account
+  return account === 'claude-plan' ? CLAUDE_CODE_OPTION_LABEL : account === 'api-key' ? agentSdkOptionLabel() : name
+}
+/** It takes a reasoning effort chosen beside each model. */
+const effortChoice = (id: string): boolean => aboutOf(id)?.page.effort === 'choice'
+/** The panel lists its models (Ollama's too); the Agent SDK's model is in its own setting. */
+const listsModels = (id: string): boolean => aboutOf(id)?.page.modelList ?? true
 
 /** The checklist before a switch: one line each, with an icon that is not only a colour. `items` null while the checks run. */
 export function PreflightList({ label, items, error }: { label: string; items: PreflightItem[] | null; error?: string }) {
@@ -312,7 +313,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const [target, setTarget] = useState<RunsOnId>(started)
   const [hs, setHs] = useState<BotHarnessState | null>(null)
   const switching = target !== current
-  const tool = TOOLS[target]
+  const tool = toolOf(target)
   type Choices = NonNullable<BotModelInfo['choices']>
   // One list per harness, each stored with the key it was asked for (model-choices-state.ts): a late answer for a
   // harness or "current" that is no longer true is never read.
@@ -324,7 +325,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const choices = loading ? null : answer
   const [pick, setPick] = useState(m.configured ?? '')
   const [saved, setSaved] = useState(m.configured ?? '')
-  const [savedEffort, setSavedEffort] = useState(started === 'codex' ? m.effort.level : '')
+  const [savedEffort, setSavedEffort] = useState(effortChoice(started) ? m.effort.level : '')
   const [effort, setEffort] = useState(savedEffort)
   const [busy, setBusy] = useState(false)
   const [restartDue, setRestartDue] = useState(false)
@@ -350,7 +351,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   }, [bot, current])
   // The harnesses that go in the dropdown: every one this computer has (and the current one, always).
   const offered = (hs?.harnesses ?? []).filter(h => h.available || h.id === current).map(h => h.id)
-  const askFor = [...new Set([current, target, ...offered])].filter(id => id !== 'claude-agent-sdk').join(',')
+  const askFor = [...new Set([current, target, ...offered])].filter(listsModels).join(',')
   useEffect(() => {
     let live = true
     for (const id of askFor.split(',') as RunsOnId[]) {
@@ -372,7 +373,7 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const choose = (id: RunsOnId) => {
     setTarget(id); setErr(null); setTrustBox(false)
     setPick(modelAfterSwitch(id, current, saved))
-    setEffort(id === 'codex' && id === current ? savedEffort : '')
+    setEffort(effortChoice(id) && id === current ? savedEffort : '')
   }
   const listed = choices?.models ?? []
   const levels = listed.find(c => c.id === pick)?.efforts ?? []
@@ -383,12 +384,12 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   // The one dropdown: "harness · model", every model of every tool this computer has.
   const entries: { value: string; label: string; disabled?: boolean }[] = []
   for (const h of hs ? offered : [current]) {
-    if (h === 'claude-agent-sdk') {
-      entries.push({ value: `${h}${SEP}`, label: agentSdkOptionLabel() })
+    if (!listsModels(h)) {
+      entries.push({ value: `${h}${SEP}`, label: optionLabel(h, hs?.harnesses.find(x => x.id === h)?.label ?? toolOf(h).name) })
       continue
     }
-    const t = TOOLS[h]
-    const name = h === 'claude-code' ? CLAUDE_CODE_OPTION_LABEL : (hs?.harnesses.find(x => x.id === h)?.label ?? t.name)
+    const t = toolOf(h)
+    const name = optionLabel(h, hs?.harnesses.find(x => x.id === h)?.label ?? t.name)
     const list = choicesFor(lists[choicesKey(h, current)] ?? null, choicesKey(h, current))
     if (list === undefined) { entries.push({ value: `${h}${SEP}`, label: `${name} · Loading models…`, disabled: h !== target }); continue }
     const models = list?.models ?? []
@@ -403,22 +404,22 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
   const pfError = pf?.key === pfKey ? pf.error : undefined
   const blocked = switching && checked && pf!.result!.blocked
   // The folder is not trusted yet by a tool that can be told here: the owner's one tick writes it before the restart.
-  const trustMissing = switching && checked && (target === 'antigravity' || target === 'codex' || target === 'grok') && pf!.result!.items.some(i => i.key === 'trust' && i.level !== 'ok')
+  const trustMissing = switching && checked && !!aboutOf(target)?.trust && pf!.result!.items.some(i => i.key === 'trust' && i.level !== 'ok')
   const [trustBox, setTrustBox] = useState(false)
-  const label = (id: RunsOnId) => hs?.harnesses.find(h => h.id === id)?.label ?? TOOLS[id].name
+  const label = (id: RunsOnId) => hs?.harnesses.find(h => h.id === id)?.label ?? toolOf(id).name
   const save = async () => {
     setBusy(true); setErr(null)
     try {
       if (switching) {
         if (!window.confirm(`Switch "${bot}" to ${label(target)}${trustMissing && trustBox ? ` and trust its folder in ${label(target)}` : ''}, and restart it now? This interrupts its work.`)) return
-        const r = await api.setBotHarness(bot, target, pick, target === 'codex' && (!effort || levels.includes(effort)) ? effort : undefined, { trust: trustMissing && trustBox, restart: true })
+        const r = await api.setBotHarness(bot, target, pick, effortChoice(target) && (!effort || levels.includes(effort)) ? effort : undefined, { trust: trustMissing && trustBox, restart: true })
         setCurrent(target); setSaved(r.model ?? ''); setPick(r.model ?? '')
         if (r.restartError) setErr(`Switched, but it did not restart: ${r.restartError}`)
-        if (r.restarted) { setWatchSwitch(true); setSw({ status: 'starting', to: target, deadline: 0 }); setRestartDue(false); setSavedEffort(target === 'codex' ? effort : ''); return }
+        if (r.restarted) { setWatchSwitch(true); setSw({ status: 'starting', to: target, deadline: 0 }); setRestartDue(false); setSavedEffort(effortChoice(target) ? effort : ''); return }
       } else {
-        const r = await api.setBotModel(bot, pick, target === 'codex' && effort !== savedEffort ? effort : undefined); setSaved(r.configured ?? '')
+        const r = await api.setBotModel(bot, pick, effortChoice(target) && effort !== savedEffort ? effort : undefined); setSaved(r.configured ?? '')
       }
-      setSavedEffort(target === 'codex' ? effort : '')
+      setSavedEffort(effortChoice(target) ? effort : '')
       setRestartDue(true)
     }
     catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
@@ -435,9 +436,9 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
     <Card className={BOX}>
       <div className={`${MONO} mb-2`} id={tool.title === 'Runs on' ? `runs-on-${bot}` : undefined}>{tool.title}</div>
       {m.observed
-        ? row('Running on', <><b title={m.observed.model}>{TOOLS[started].show(m.observed.model)}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>, `last seen ${relative(m.observed.at)}`)
+        ? row('Running on', <><b title={m.observed.model}>{toolOf(started).show(m.observed.model)}</b> <span className={`${NOTE} whitespace-nowrap`}>{m.observed.model}</span></>, `last seen ${relative(m.observed.at)}`)
         : <div className={`${NOTE} mb-1`}>Running on: not seen yet</div>}
-      {current === 'claude-code' && !switching && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
+      {aboutOf(current)?.page.effort === 'flag' && !switching && row('Effort', <b>{m.effort.level}</b>, m.effort.source)}
       <div className="mt-1 flex flex-wrap items-end gap-2">
         <div data-testid="runs-on" className="min-w-0">
           <Choice label="Runs on" value={shown} options={entries} disabled={busy} onChange={v => {
@@ -446,17 +447,17 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
             const model = v.slice(at + 1)
             if (id !== target) choose(id)
             setPick(model)
-            if (id === 'codex' && !(choicesFor(lists[choicesKey('codex', current)] ?? null, choicesKey('codex', current))?.models.find(c => c.id === model)?.efforts?.includes(effort))) setEffort('')
+            if (effortChoice(id) && !(choicesFor(lists[choicesKey(id, current)] ?? null, choicesKey(id, current))?.models.find(c => c.id === model)?.efforts?.includes(effort))) setEffort('')
           }} />
         </div>
-        {target === 'codex' && <Choice label="Reasoning effort" value={effort} options={effortOptions} onChange={setEffort} />}
-        {(switching || target !== 'claude-agent-sdk') && <Button disabled={busy || (loading && target !== 'claude-agent-sdk') || blocked || (switching && !checked) || (!switching && same(pick, saved) && (target !== 'codex' || effort === savedEffort)) || (!pick && tool.none === null && target !== 'claude-agent-sdk')} onClick={save}>{busy ? '…' : switching ? 'Switch & restart' : 'Save'}</Button>}
+        {effortChoice(target) && <Choice label="Reasoning effort" value={effort} options={effortOptions} onChange={setEffort} />}
+        {(switching || listsModels(target)) && <Button disabled={busy || (loading && listsModels(target)) || blocked || (switching && !checked) || (!switching && same(pick, saved) && (!effortChoice(target) || effort === savedEffort)) || (!pick && tool.none === null && listsModels(target))} onClick={save}>{busy ? '…' : switching ? 'Switch & restart' : 'Save'}</Button>}
       </div>
-      {target === 'claude-agent-sdk' && <div className={`${NOTE} mt-1`} data-testid="runs-on-sdk-hint">{AGENT_SDK_HINT}</div>}
-      {unavailable.length > 0 && <div className={`${NOTE} mt-1`}>Not on this computer: {unavailable.map(h => `${h.id === 'claude-agent-sdk' ? agentSdkOptionLabel() : h.label} (${h.reason ?? 'not available'})`).join('; ')}</div>}
+      {aboutOf(target)?.account === 'api-key' && <div className={`${NOTE} mt-1`} data-testid="runs-on-sdk-hint">{AGENT_SDK_HINT}</div>}
+      {unavailable.length > 0 && <div className={`${NOTE} mt-1`}>Not on this computer: {unavailable.map(h => `${aboutOf(h.id)?.account === 'api-key' ? agentSdkOptionLabel() : h.label} (${h.reason ?? 'not available'})`).join('; ')}</div>}
       {trustMissing && <label className={`${NOTE} mt-1.5 flex items-center gap-2`}><input type="checkbox" data-testid="trust-folder" checked={trustBox} disabled={busy} onChange={e => setTrustBox(e.target.checked)} />Trust this folder in {label(target)}</label>}
       {switching && <PreflightList label={label(target)} items={pf?.key === pfKey ? pf.result?.items ?? null : null} error={pfError} />}
-      {switching && <div className={`${NOTE} mt-1.5`}>{target === 'ollama' ? 'Web chat and schedules keep working.' : target === 'claude-code' ? 'Every channel works again.' : 'Web chat, Talk, mail and schedules keep working.'} Switching back later restores the model it had here.</div>}
+      {switching && <div className={`${NOTE} mt-1.5`}>{target === 'ollama' ? 'Web chat and schedules keep working.' : aboutOf(target)?.messages === 'channels' ? 'Every channel works again.' : 'Web chat, Talk, mail and schedules keep working.'} Switching back later restores the model it had here.</div>}
       {err && <ErrorBox error={err} />}
       {switchStatusLine(sw) && <div data-testid="switch-status" role="status" className={`${sw?.status === 'switched-back' ? 'text-warn' : NOTE} mt-1.5 text-sm`}>{switchStatusLine(sw)}</div>}
       {restartDue && (
@@ -466,10 +467,8 @@ export function ModelPanel({ bot, m, row }: { bot: string; m: BotModelInfo; row:
         </div>
       )}
       <div className={`${NOTE} mt-1.5`}>
-        {loading && target !== 'claude-agent-sdk' ? `Asking ${tool.name} which models it has…` : choices?.error && !listed.length && target !== 'claude-agent-sdk' ? `${tool.name} could not list its models here (${choices.error}).` : switching ? '' : 'Takes effect at the next restart.'}
-        {target === 'grok' && ' Third-party models inside Grok Build are billed separately.'}
-        {target === 'antigravity' && ' The effort is part of each model.'}
-        {target === 'claude-code' && ' Claude does not record effort, so that is the configured setting, unless changed in the session with /effort.'}
+        {loading && listsModels(target) ? `Asking ${tool.name} which models it has…` : choices?.error && !listed.length && listsModels(target) ? `${tool.name} could not list its models here (${choices.error}).` : switching ? '' : 'Takes effect at the next restart.'}
+        {aboutOf(target)?.page.modelNote}
       </div>
     </Card>
   )
@@ -721,10 +720,11 @@ export function BotConfigPanel({ bot, sdk, userHome }: { bot: string; sdk?: bool
   )
 }
 
-/** Which other agent tool the .env's BOT_HARNESS names (lib/harness/harness.ts), if any. */
-export function otherToolIn(entries: { key: string; value: string }[]): 'antigravity' | 'grok' | 'codex' | null {
+/** Which other agent tool the .env's BOT_HARNESS names (harness/which.ts), if any. */
+export function otherToolIn(entries: { key: string; value: string }[]): string | null {
   const v = entries.find(x => x.key === 'BOT_HARNESS')?.value.trim().toLowerCase() ?? ''
-  return /^(antigravity|agy)$/.test(v) ? 'antigravity' : /^(grok|grok-build)$/.test(v) ? 'grok' : /^(codex|openai-codex)$/.test(v) ? 'codex' : null
+  // One whose launch command is not edited here: it says so instead.
+  return HARNESSES.find(h => (h.kind === v || h.aliases.includes(v)) && h.page.cmdNote)?.kind ?? null
 }
 
 /** The config groups Settings shows. Telegram reaches Claude Code bots only (through its channel
@@ -735,41 +735,20 @@ export function shownGroups(entries: ConfigEntry[]) {
   return groupConfig(entries).filter(g => !(other && g.title === TELEGRAM_GROUP))
 }
 
-/** How a Codex bot is reached: the same inbox and hooks/notify as Antigravity and Grok Build, through its project's `.codex/`. */
-export function CodexReach({ channels }: { channels: string[] }) {
+/** How a bot is reached when its program's hooks hand messages over (Antigravity, Grok Build, Codex): its words, and nothing in BOT_CMD. */
+export function HooksReach({ kind, channels }: { kind: string; channels: string[] }) {
+  const reach = aboutOf(kind)?.page.reach
+  if (!reach) return null
   return (
-    <div data-testid="codex-reach">
+    <div data-testid={reach.id}>
       <div className="chips">{channels.map(c => <Badge key={c} variant="outline">{c}</Badge>)}</div>
-      <div className="mt-2 text-xs">
-        Reached through its seeyourai setup in .codex/: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach a Codex agent.
-      </div>
+      <div className="mt-2 text-xs">{reach.text}</div>
     </div>
   )
 }
-
-/** How a Grok Build bot is reached: the same inbox and hooks as Antigravity's, through its project's `.grok/`. */
-export function GrokReach({ channels }: { channels: string[] }) {
-  return (
-    <div data-testid="grok-reach">
-      <div className="chips">{channels.map(c => <Badge key={c} variant="outline">{c}</Badge>)}</div>
-      <div className="mt-2 text-xs">
-        Reached through its seeyourai setup in .grok/: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach a Grok Build agent.
-      </div>
-    </div>
-  )
-}
-
-/** How an Antigravity bot is reached: its plugin's channel servers drop each message in its inbox, and its hooks hand it over. Nothing in BOT_CMD. */
-export function AgyReach({ channels }: { channels: string[] }) {
-  return (
-    <div data-testid="agy-reach">
-      <div className="chips">{channels.map(c => <Badge key={c} variant="outline">{c}</Badge>)}</div>
-      <div className="mt-2 text-xs">
-        Reached through its seeyourai plugin: web chat and mail are put in its inbox and handed over by its hooks, so it needs no channel in BOT_CMD. Telegram does not reach an Antigravity agent yet.
-      </div>
-    </div>
-  )
-}
+export const CodexReach = ({ channels }: { channels: string[] }) => <HooksReach kind="codex" channels={channels} />
+export const GrokReach = ({ channels }: { channels: string[] }) => <HooksReach kind="grok" channels={channels} />
+export const AgyReach = ({ channels }: { channels: string[] }) => <HooksReach kind="antigravity" channels={channels} />
 
 // Is it actually on Telegram right now? Observed, from /api/fleet (local host only). Polled
 // slowly: each read spawns a `ps`.
@@ -788,9 +767,9 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
           {/* `model` is only the --model flag BOT_CMD declares (almost never set, and stale the
               instant a `/model` switch happens in the REPL). observedModel is read off the live
               transcript's newest turn: shown as primary, with the declared flag when it disagrees. */}
-          {me.harness === 'antigravity' ? (
+          {aboutOf(me.harness)?.page.modelIds === 'with-effort' ? (
             me.observedModel && <Badge variant="outline" className="font-mono" title={me.observedModel}>{agyModel(me.observedModel).model}</Badge>
-          ) : me.harness === 'grok' || me.harness === 'codex' ? (
+          ) : aboutOf(me.harness)?.messages === 'hooks' ? (
             me.observedModel && <Badge variant="outline" className="font-mono" title={me.observedModel}>{me.observedModel}</Badge>
           ) : me.observedModel ? (
             <Badge variant="outline" className="font-mono"
@@ -838,12 +817,8 @@ export function ChannelStatusPanel({ bot }: { bot: string }) {
             ? 'Runs on a local model: web chat is typed into its session. No other channel works.'
             : 'Runs on a local model and its .mcp.json has no web server: nothing reaches it but schedules.'}
         </div>
-      ) : me.harness === 'antigravity' ? (
-        <AgyReach channels={me.channels} />
-      ) : me.harness === 'grok' ? (
-        <GrokReach channels={me.channels} />
-      ) : me.harness === 'codex' ? (
-        <CodexReach channels={me.channels} />
+      ) : aboutOf(me.harness)?.page.reach ? (
+        <HooksReach kind={me.harness!} channels={me.channels} />
       ) : states.length === 0 ? (
         <div className="text-xs text-warn">
           No channels declared — this agent will start, report healthy, and be unreachable on every surface.

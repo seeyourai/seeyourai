@@ -3,7 +3,7 @@
 //      one tap turns it on, behind the owner's own sign-in (add-worker.ts: addWorkerStep);
 //   2. name the worker, get ONE command to run on it (install first if it is missing there) and a QR of it;
 //   3. "Waiting for the worker" turns into the worker's card the moment it joins.
-// The link inside is single-use and short-lived (lib/jobs/worker-invite.ts); nothing here stores it.
+// The link inside is single-use and short-lived (workers/worker-invite.ts); nothing here stores it.
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, type WorkerInviteResult } from '../api.ts'

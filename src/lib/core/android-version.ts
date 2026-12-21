@@ -23,7 +23,7 @@
 //
 // ONE implementation, used by everything: the release workflow and local builds get the Gradle
 // properties from scripts/android-version.ts, and `seeyourai update` writes the offered build's
-// latest.json from the same function (commands/update-app.ts).
+// latest.json from the same function (update/phone-app.ts).
 
 import { RELEASE_TAG } from './release-version.ts'
 

@@ -23,7 +23,7 @@ export const scenes: Scene[] = [
     ...base, answer: { '**/api/access': { ...ACCESS, pin: false, password: true } },
     then: `!!document.querySelector('[data-testid=owner-signin]')`,
   }),
-  // The Mac's own browser (lib/access/local-link): at localhost, with a Touch ID passkey set up, the sheet says so.
+  // The Mac's own browser (access/local-link): at localhost, with a Touch ID passkey set up, the sheet says so.
   shot('owner-signin-touch-id-local-phone', "The same sheet in the browser on the computer itself, once a Touch ID passkey is set up for localhost: the button reads Sign in here with Touch ID", 'home-channels', {
     ...base, answer: { '**/api/access': { ...ACCESS, pin: false, passkeys: 1 } },
     then: `!!document.querySelector('[data-testid=owner-signin]')`,

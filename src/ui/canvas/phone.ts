@@ -1,11 +1,11 @@
 // The canvas on a phone, as pure rules (no DOM, no store), so tests read them directly:
 //   which layer is up (the canvas, or the conversation with a chip back to the canvas)
 //   the chip's words
-//   a canvas tap in the chat: parsed from the exact message the bot is sent (lib/channels/canvas.ts
+//   a canvas tap in the chat: parsed from the exact message the bot is sent (canvas/canvas.ts
 //   formatTap), and the slim row's words.
 // Only the layer is a phone matter; a wide screen shows the canvas beside the chat whatever it says.
 
-import { BROWSER_CONTROL_EVENT } from '../../lib/channels/canvas.ts'
+import { BROWSER_CONTROL_EVENT } from '../../canvas/index.ts'
 
 export type Layer = 'none' | 'canvas' | 'chat'
 
@@ -74,7 +74,7 @@ export function parseTap(text: string): TapMessage | null {
 
 const NOTE = /^\[canvas note #(\d+): ("(?:[^"\\]|\\.)*")\]\n\[page data for note #(\d+), quoted from a website [^\n]+\]$/
 
-/** The note in a message that is EXACTLY what the live browser view sends (lib/browser/page-notes.ts formatNote): its number and the person's words. */
+/** The note in a message that is EXACTLY what the live browser view sends (browser/notes.ts formatNote): its number and the person's words. */
 export function parseNote(text: string): { n: number; text: string } | null {
   const m = NOTE.exec(text)
   if (!m || m[1] !== m[3]) return null

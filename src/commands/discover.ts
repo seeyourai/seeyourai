@@ -12,13 +12,12 @@
 // (see daemon.ts). Everything network-touching lives in discover(); the parsing
 // (parseTailscaleStatus) is pure so it can be unit-tested without a tailnet.
 
-import { HOST_CALL } from '../lib/access/host-credential.ts'
-import { execCapture, commandExists } from '../lib/system/proc.ts'
-import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
+import { HOST_CALL, peerUrlFor } from '../access/index.ts'
+import { execCapture, commandExists } from '../lib/core/proc.ts'
+import { DEFAULT_PORT } from '../service/index.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { hiddenIn, notAnswering, readKnownComputers, type KnownComputer } from '../lib/system/known-computers.ts'
-import { ago } from './machine-check.ts'
-import { peerUrlFor } from '../lib/access/peer-url.ts'
+import { ago } from '../lib/core/ago.ts'
 import { COMPUTER_ID_RE } from '../lib/system/computer-id.ts'
 
 /** A candidate host to probe, before we know if it runs seeyourai. */

@@ -1,14 +1,14 @@
 // A relayed prompt answered in the terminal in a way the transcript did not show
-// (lib/channels/permission-screen.ts): closed only when the agent's screen POSITIVELY shows no
+// (permissions/screen.ts): closed only when the agent's screen POSITIVELY shows no
 // question, twice running, and never a prompt younger than the grace or one answered here.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { noQuestionOpen } from '../src/lib/bot/pane-prompt.ts'
-import { appendPermissionLine, foldedFile, PERMISSIONS_FILE } from '../src/lib/channels/permission-log.ts'
-import { CLEAR_PANE_MS, closeIfScreenClear, PROMPT_GRACE_MS, resetScreenCounts } from '../src/lib/channels/permission-screen.ts'
+import { noQuestionOpen } from '../src/screen/pane-prompt.ts'
+import { appendPermissionLine, foldedFile, PERMISSIONS_FILE } from '../src/permissions/log.ts'
+import { CLEAR_PANE_MS, closeIfScreenClear, PROMPT_GRACE_MS, resetScreenCounts } from '../src/permissions/screen.ts'
 import { mkdtempSync } from './tmp'
 
 const RULE = '─'.repeat(60)

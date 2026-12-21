@@ -1,8 +1,8 @@
-// The process table (lib/system/proc.ts): one reader, one walk, for every caller that needs to know
+// The process table (lib/core/proc.ts): one reader, one walk, for every caller that needs to know
 // what a process started.
 import { describe, expect, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
-import { descendantPids, isDescendantOf, processParents, readProcTable, readProcTableSync } from '../src/lib/system/proc.ts'
+import { descendantPids, isDescendantOf, processParents, readProcTable, readProcTableSync } from '../src/lib/core/proc.ts'
 
 needs('ps').describe('readProcTable', () => {
   test('reads this process with its parent, group, start and command', async () => {

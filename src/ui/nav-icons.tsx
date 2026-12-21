@@ -6,7 +6,7 @@ import {
   LinkIcon, MonitorIcon, SettingsIcon, ShieldAlertIcon, SquareKanbanIcon, SquareTerminalIcon, SunMoonIcon, UserRoundIcon, WrenchIcon,
   type LucideIcon,
 } from 'lucide-react'
-import type { NavIcon as NavIconName } from './nav.ts'
+import type { NavIcon as NavIconName } from '../lib/core/nav.ts'
 
 const ICONS: Record<NavIconName, LucideIcon> = {
   home: HouseIcon,

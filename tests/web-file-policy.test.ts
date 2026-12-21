@@ -10,9 +10,9 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { allowsPath, declarationRestricted, describePolicy, resolveFilePolicy, RESTRICTED_FLAG_RE, type FilePolicy } from '../channels/web/file-policy.ts'
 import { copyOutboundFiles } from '../channels/web/outbound.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { isRestrictedBot, RESTRICTED_FLAG_RE as SRC_FLAG_RE } from '../src/lib/bot/restricted.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { isRestrictedBot, RESTRICTED_FLAG_RE as SRC_FLAG_RE } from '../src/lib/core/restricted.ts'
 import { mkdtempSync } from './tmp'
 
 let root: string

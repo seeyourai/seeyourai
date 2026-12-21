@@ -1,6 +1,6 @@
 // One quiet line on Home after the computer was off, asleep or not ticking for a long time: what was skipped
-// because of it (lib/system/gap-text.ts says it). A × hides it; it goes by itself after 24 hours. No modal, no sound.
-// Hiding it for every device is an Owner device's (lib/access/scope-policy): a device below hides it on itself only.
+// because of it (clock/gap-text.ts says it). A × hides it; it goes by itself after 24 hours. No modal, no sound.
+// Hiding it for every device is an Owner device's (access/scope-policy): a device below hides it on itself only.
 
 import { MoonIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -9,7 +9,7 @@ import { api } from '../api.ts'
 import { deviceKV } from '../chat-seen.ts'
 import { useAccess } from '../hooks.ts'
 import { mayCall } from '../may-call.ts'
-import { gapText, type GapRecord } from '../../lib/system/gap-text.ts'
+import { gapText, type GapRecord } from '../../clock/gap-text.ts'
 
 /** The notice this device hid on itself (a device that may not hide it for everyone). */
 const HIDDEN_KEY = 'sya:gap-hidden'

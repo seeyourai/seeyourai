@@ -6,7 +6,7 @@
 // Every method is async, but its synchronous PREFIX runs inside the caller's gesture: talk.start()
 // and chat.send() prime speech before their first await, which lets Android speak the answer.
 
-import { isMessageId, isReactionEmoji, type ReactionSummary } from '../../../../src/lib/channels/chat-reactions.ts'
+import { isMessageId, isReactionEmoji, type ReactionSummary } from '../../../../src/chat/reactions.ts'
 import { turnSpeed, type SpeedRecord, type TurnSpeed } from './call-speed.ts'
 import { elapsed, freshReplies, shouldSpeakReply, spokenNote, THREAD, toSdkLine, type ChatLine, type SdkLine, type SpokenMode } from './conversation.ts'
 import {

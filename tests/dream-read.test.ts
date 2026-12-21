@@ -1,14 +1,17 @@
 // Reading the day, counting only: each source forwards from a cursor, gaps, same-millisecond ties, the
 // chunk and day caps, and the dry run. Temp homes and invented agents.
 
+import { mailboxIn } from '../src/mail/mailbox.ts'
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { formatDreamPlan, gatherDreamPlan, soloOwnerOf } from '../src/commands/dream.ts'
-import { authDir, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
-import { nextDreamState } from '../src/lib/bot/dream-log.ts'
-import { writeDreamState } from '../src/lib/bot/dream-log-file.ts'
-import { cutChunks, dreamCaps, gapOf, isAfter, planDreamRead, readBoardSince, readJobsSince, readMailSince, readTelegramSince, readWebThreads, type DreamItem } from '../src/lib/bot/dream-read.ts'
+import { formatDreamPlan, gatherDreamPlan, soloOwnerOf } from '../src/brain-care/dream-plan.ts'
+import { authDir, loadAuth, saveAuth } from '../src/access/auth-store.ts'
+import { nextDreamState } from '../src/brain/dream-log.ts'
+import { writeDreamState } from '../src/brain/dream-log-file.ts'
+import { boardOf } from '../src/board/index.ts'
+import { cutChunks, dreamCaps, gapOf, isAfter, planDreamRead, readBoardSince, readJobsSince, readMailSince, readTelegramSince, readWebThreads } from '../src/brain-care/dream-read.ts'
+import { type DreamItem } from '../src/brain/dream-items.ts'
 import { mkdtempSync } from './tmp'
 
 const NOW = Date.parse('2026-12-15T03:17:00Z')
@@ -68,12 +71,12 @@ describe('mail', () => {
     put(join(box, 'seen'), 1_764_000_000_000, 'a', 'old, in seen/')
     put(join(box, 'seen', '2026-12'), 1_765_000_000_000, 'b', 'in a month folder')
     put(join(box, 'inbox'), 1_765_700_000_000, 'c', 'still in the inbox')
-    const all = readMailSince(box, undefined)
+    const all = readMailSince(mailboxIn(box), undefined)
     expect(all.items.map(i => i.id)).toEqual(['1764000000000-a.json', '1765000000000-b.json', '1765700000000-c.json'])
-    const after = readMailSince(box, { file: '1765000000000-b.json' })
+    const after = readMailSince(mailboxIn(box), { file: '1765000000000-b.json' })
     expect(after.items.map(i => i.id)).toEqual(['1765700000000-c.json'])
     expect(after.holdsCursor).toBe(true)
-    expect(readMailSince(join(box, 'nothing'), undefined).items).toEqual([])
+    expect(readMailSince(mailboxIn(join(box, 'nothing')), undefined).items).toEqual([])
   })
 
   test('files named by id alone are ordered by the ts inside them, and the cursor compares by that time', () => {
@@ -87,15 +90,15 @@ describe('mail', () => {
     put(join(box, 'seen', '2026-12'), 'later01.json', { ts: Date.parse('2026-12-14T11:00:00Z') })
     put(join(box, 'seen'), 'zz-old.json', { ts: '2026-12-01T00:00:00Z' })
     put(join(box, 'seen'), 'no-ts.json', { received: '2026-12-02T00:00:00Z' })
-    const all = readMailSince(box, undefined)
+    const all = readMailSince(mailboxIn(box), undefined)
     expect(all.items.map(i => i.id)).toEqual(['zz-old.json', 'no-ts.json', '7c3e91ab.json', 'later01.json'])
     expect(all.items.every(i => !Number.isNaN(Date.parse(i.ts)))).toBe(true)
-    const after = readMailSince(box, { file: '7c3e91ab.json' })
+    const after = readMailSince(mailboxIn(box), { file: '7c3e91ab.json' })
     expect(after.items.map(i => i.id)).toEqual(['later01.json'])
     expect(after.holdsCursor).toBe(true)
-    expect(readMailSince(box, { file: 'later01.json' }).items).toEqual([])
+    expect(readMailSince(mailboxIn(box), { file: 'later01.json' }).items).toEqual([])
     // a cursor on a file that is gone: not held, so a gap can be told; an epoch name still places it
-    expect(readMailSince(box, { file: 'gone.json', ts: '2026-12-14T10:30:00.000Z' }).items.map(i => i.id)).toEqual(['later01.json'])
+    expect(readMailSince(mailboxIn(box), { file: 'gone.json', ts: '2026-12-14T10:30:00.000Z' }).items.map(i => i.id)).toEqual(['later01.json'])
   })
 
   test('old epoch-named files and id-named files mix, ordered by time', () => {
@@ -104,9 +107,9 @@ describe('mail', () => {
     writeFileSync(join(box, 'inbox', '1765000000000-a.json'), JSON.stringify({ subject: 'epoch name' })) // 2025-12-06 no ts
     writeFileSync(join(box, 'inbox', 'b0001.json'), JSON.stringify({ subject: 'by ts', ts: '2026-12-10T00:00:00Z' }))
     writeFileSync(join(box, 'inbox', '1765700000000-c.json'), JSON.stringify({ subject: 'epoch + ts', ts: '2026-12-14T09:00:00Z' }))
-    const all = readMailSince(box, undefined)
+    const all = readMailSince(mailboxIn(box), undefined)
     expect(all.items.map(i => i.id)).toEqual(['1765000000000-a.json', 'b0001.json', '1765700000000-c.json'])
-    expect(readMailSince(box, { file: '1765000000000-a.json' }).items.map(i => i.id)).toEqual(['b0001.json', '1765700000000-c.json'])
+    expect(readMailSince(mailboxIn(box), { file: '1765000000000-a.json' }).items.map(i => i.id)).toEqual(['b0001.json', '1765700000000-c.json'])
   })
 })
 
@@ -174,7 +177,7 @@ describe('telegram, jobs, board', () => {
   test('a board feed that was trimmed past the cursor gives a gap, not silence', async () => {
     const botDir = botWithFeed([feedLine('2026-12-12T10:00:00.000Z', 't-9'), feedLine('2026-12-13T10:00:00.000Z', 't-10')])
     const cursor = { ts: '2026-12-10T10:00:00.000Z' }
-    const r = await readBoardSince(botDir, cursor)
+    const r = await readBoardSince(boardOf({ dir: botDir, name: 'helperbot' }), cursor)
     expect(r.items.length).toBe(2) // all of what is held is new
     expect(gapOf('board', cursor, r)).toBe('board 2026-12-10..2026-12-12')
   })
@@ -182,7 +185,7 @@ describe('telegram, jobs, board', () => {
   test('a board feed that still holds the cursor has no gap', async () => {
     const botDir = botWithFeed([feedLine('2026-12-10T10:00:00.000Z', 't-1'), feedLine('2026-12-13T10:00:00.000Z', 't-2')])
     const cursor = { ts: '2026-12-10T10:00:00.000Z', id: 't-1:status' }
-    const r = await readBoardSince(botDir, cursor)
+    const r = await readBoardSince(boardOf({ dir: botDir, name: 'helperbot' }), cursor)
     expect(r.items.map(i => i.id)).toEqual(['t-2:status'])
     expect(gapOf('board', cursor, r)).toBeNull()
   })

@@ -7,38 +7,43 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync } from './tmp'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import { findTemplate, templateNames } from '../src/lib/bot/bot-templates.ts'
-import { installDefaultsLaunchCmd, inheritsPermissionMode } from '../src/lib/bot/install-defaults.ts'
-import { configSet, configUnset } from '../src/commands/bots.ts'
-import { setPermissions } from '../src/commands/bot-permissions.ts'
-import { applyChange } from '../src/commands/fleet-change.ts'
-import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
-import { maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, maintainerNameFor, maintainerSettingsJson, maintainerWriteRefusal, actsOnItsOwn } from '../src/lib/bot/maintainer-role.ts'
-import { HOST_POINTER, HOST_SECTION, HOST_STEPS } from '../src/lib/bot/maintainer-role.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import { findTemplate, templateNames } from '../src/new-agent/templates.ts'
+import { installDefaultsLaunchCmd, inheritsPermissionMode } from '../src/agent-settings/install-defaults.ts'
+import { configSet, configUnset } from '../src/agents/declaration.ts'
+import { setPermissions } from '../src/agent-settings/permissions.ts'
+import { applyChange } from '../src/agents/fleet-change.ts'
+import { withFlagValue } from '../src/agent-settings/command.ts'
+import {
+  maintainerCmdLoosens, maintainerLaunchCmd, maintainerDeny, MAINTAINER_ALLOW, MAINTAINER_READ_ALLOW, MAINTAINER_FIND_DENY, maintainerNameFor, maintainerSettingsJson,
+  maintainerWriteRefusal, actsOnItsOwn, HOST_POINTER, HOST_SECTION, HOST_STEPS,
+} from '../src/host/role.ts'
 import { provisionHostRule } from '../src/commands/bot-folder.ts'
 import { harnessRulesBlocks, HOST_RULE_TEXT } from '../src/lib/bot/managed-rules.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
-import { sessionOf } from '../src/lib/bot/bot-roster.ts'
-import { maintainerOf, readMaintainerRecord } from '../src/lib/bot/maintainer-store.ts'
-import { createBot, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
-import { ensureMaintainer, hostSwitchState, setHostSwitch, migrateHostInstructions, MAINTAINER_ALLOW_ADDED, MAINTAINER_DENY_ADDED, refreshMaintainerSettings, repairMaintainerLaunch, repairMaintainerLaunchFile, type EnsureDeps } from '../src/commands/maintainer.ts'
-import { actsEnabled, doNow, changeText, propose, PROPOSAL_TTL_MS, PROPOSALS_FILE, proposalCard, readProposals, settleProposal } from '../src/commands/maintainer-proposals.ts'
-import { readDefaults, writeDefaults } from '../src/commands/install-defaults.ts'
-import { readThread } from '../src/commands/chat.ts'
-import { personAgentsNow, resolvePersonAgents } from '../src/lib/access/people.ts'
-import { readBotNames } from '../src/lib/bot/bot-username.ts'
-import { leadNamed, setLeadBot } from '../src/lib/bot/lead-bot.ts'
-import { mailSetup } from '../src/commands/mail-setup.ts'
+import { sessionOf } from '../src/agents/roster.ts'
+import { maintainerOf, readMaintainerRecord } from '../src/host/store.ts'
+import { createBot, type NewBotDeps, type NewBotRequest } from '../src/new-agent/make.ts'
+import {
+  ensureMaintainer, hostSwitchState, setHostSwitch, migrateHostInstructions, MAINTAINER_ALLOW_ADDED, MAINTAINER_DENY_ADDED, refreshMaintainerSettings,
+  repairMaintainerLaunch, repairMaintainerLaunchFile, type EnsureDeps,
+} from '../src/host/make.ts'
+import { actsEnabled, doNow, changeText, propose, PROPOSAL_TTL_MS, PROPOSALS_FILE, proposalCard, readProposals, settleProposal } from '../src/host/proposals.ts'
+import { readDefaults, writeDefaults } from '../src/agent-settings/install-defaults.ts'
+import { readThread } from '../src/chat/store.ts'
+import { personAgentsNow, resolvePersonAgents } from '../src/access/people.ts'
+import { readBotNames } from '../src/agents/username.ts'
+import { leadNamed, setLeadBot } from '../src/agents/lead.ts'
+import { mailSetup } from '../src/mail/setup.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { createAppApi } from '../src/commands/app-api.ts'
-import { createAppToken } from '../src/lib/access/app-tokens.ts'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { classifyRoute } from '../src/lib/access/scope-policy.ts'
+import { createAppToken } from '../src/access/app-tokens.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { classifyRoute } from '../src/access/scope-policy.ts'
 import { parseAction, parseSets } from '../src/cli/maintainer-cli.ts'
-import { readDecisions, sweepTrash } from '../src/commands/maintainer-actions.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import type { LifecycleDeps } from '../src/commands/bot-lifecycle.ts'
+import { readDecisions, sweepTrash } from '../src/host/actions.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import type { LifecycleDeps } from '../src/session/lifecycle.ts'
 
 let root: string
 let home: string
@@ -562,10 +567,10 @@ describe('the Host cannot be moved off its pinned launch', () => {
     for (const harness of ['codex', 'antigravity', 'grok', 'claude-code', 'ollama']) {
       expect((await call(ctxOwner, 'POST', '/api/bot/host/harness', { harness })).status).toBe(403)
     }
-    const { switchHarness } = await import('../src/commands/bot-harness.ts')
+    const { switchHarness } = await import('../src/agent-settings/runs-on.ts')
     const p = { envPath: join(bots(), 'host.env'), bot: 'host', seeyouraiHome: bh, harnessDir: harness }
     await expect(switchHarness(p, { harness: 'codex' }, { which: () => '/usr/bin/codex' } as any)).rejects.toThrow(/cannot be changed/)
-    const { saveProvider } = await import('../src/commands/bot-provider.ts')
+    const { saveProvider } = await import('../src/agent-settings/provider.ts')
     expect(() => saveProvider(p, { provider: 'ollama', model: 'm', rev: 'x' } as any)).toThrow(/cannot be changed/)
     expect(readFileSync(join(bots(), 'host.env'), 'utf8')).toBe(before)
     expect((await call(ctxOwner, 'GET', '/api/bot/helperbot/harness')).status).toBe(200)
@@ -1516,7 +1521,7 @@ describe('the Host switch turns the real Host off and on', () => {
 
   test('a disabled Host is never started by the framework\'s own start', async () => {
     await setHostSwitch(false, deps())
-    const { startBot } = await import('../src/commands/bot-lifecycle.ts')
+    const { startBot } = await import('../src/session/lifecycle.ts')
     await expect(startBot('host', life())).rejects.toThrow(/disabled/)
     expect(calls.some(c => c.startsWith('new '))).toBe(false)
   })

@@ -1,9 +1,8 @@
 // The Run now part of a card's page: which job is the card's, what to say about it, and where a press will run.
-// Pure, so the tests compile it. (The button and the job: components/RunNowBox.tsx, commands/job-routes.ts.)
+// Pure, so the tests compile it. (The button and the job: components/RunNowBox.tsx, workers/job-routes.ts.)
 
-import { cardWorker } from '../lib/jobs/card-where.ts'
-import { computerLabel, displayStatus, withRunRecord, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
-import { TIER_NAMES, type Tier } from '../lib/jobs/model-tiers.ts'
+import { cardWorker, displayStatus, type RunRecordJob as Job, type Tier, TIER_NAMES, withRunRecord } from '../workers/view.ts'
+import { computerLabel } from '../lib/core/local-worker.ts'
 import { durationWords } from './run-rows.ts'
 
 const ENDED = ['done', 'failed', 'cancelled']

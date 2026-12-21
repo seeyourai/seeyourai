@@ -2,7 +2,9 @@
 // byte for byte, since pages and clients read them.
 
 import { describe, expect, test } from 'bun:test'
-import { botFromPath, errorText, failed, hasFullAccess, no, NO_STORE, nostore, requireFull } from '../src/commands/route-kit.ts'
+import { botFromPath, errorText, failed } from '../src/commands/route-kit.ts'
+import { hasFullAccess, requireFull } from '../src/access/require.ts'
+import { no, NO_STORE, nostore } from '../src/lib/core/refusal.ts'
 
 const read = async (r: Response) => ({ status: r.status, headers: Object.fromEntries(r.headers), body: await r.text() })
 

@@ -1,21 +1,21 @@
-// Where the work ran (lib/bot/usage-where.ts, board-usage.ts, board-usage-turns.ts, board-usage-report.ts). Invented data only.
+// Where the work ran (plan/usage-where.ts, board-usage.ts, board-usage-turns.ts, board-usage-report.ts). Invented data only.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdir, readFile, rm, appendFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { placesText } from '../src/ui/format.ts'
-import { BUCKET_MS, createScanCache } from '../src/lib/claude/agent-scan.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
-import type { FeedEvent } from '../src/lib/bot/board-feed-event.ts'
-import { boardDir } from '../src/lib/bot/board-spaces.ts'
-import { appendUsageBatch, cardUsage, jobUsageLine, readUsageLines, USAGE_LEDGER, type UsageLine } from '../src/lib/bot/board-usage.ts'
-import { buildReport } from '../src/lib/bot/board-usage-report.ts'
-import { recordTurnUsage, turnSlices, workIntervals } from '../src/lib/bot/board-usage-turns.ts'
-import { whereLabel, whereOf } from '../src/lib/bot/usage-where.ts'
-import { usageText, whereText } from '../src/commands/board-usage-text.ts'
-import type { Job } from '../src/lib/jobs/job-store.ts'
-import { LOCAL_WORKER } from '../src/lib/jobs/run-record.ts'
+import { BUCKET_MS, createScanCache } from '../src/plan/agent-scan.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
+import type { FeedEvent } from '../src/board/feed-event.ts'
+import { boardDir } from '../src/board/spaces.ts'
+import { appendUsageBatch, cardUsage, jobUsageLine, readUsageLines, USAGE_LEDGER, type UsageLine } from '../src/board/usage.ts'
+import { buildReport } from '../src/board/usage-report.ts'
+import { recordTurnUsage, turnSlices, workIntervals } from '../src/board/usage-turns.ts'
+import { whereLabel, whereOf } from '../src/plan/usage-where.ts'
+import { usageText, whereText } from '../src/board/usage-text.ts'
+import type { Job } from '../src/workers/job-store.ts'
+import { LOCAL_WORKER } from '../src/lib/core/local-worker.ts'
 import { mkdtemp } from './tmp'
 
 const T0 = Date.UTC(2026, 11, 5, 10, 0)

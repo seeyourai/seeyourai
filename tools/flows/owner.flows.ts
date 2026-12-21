@@ -9,10 +9,10 @@
 import { expect } from 'bun:test'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
-import { updateAuth } from '../../src/lib/access/auth-store.ts'
+import { updateAuth } from '../../src/access/auth-store.ts'
 import { ageSessions, PIN, setPin, until } from './kit.ts'
 import { flow, todo, type Journey } from './flow.ts'
-import { LOCAL_WINDOW_MS } from '../../src/lib/access/scope-policy.ts'
+import { LOCAL_WINDOW_MS } from '../../src/access/scope-policy.ts'
 
 const SHEET_SECRET = '[data-testid="owner-signin-secret"]'
 const settle = async (p: Page) => { await p.waitForLoadState('networkidle'); await p.waitForTimeout(400) }

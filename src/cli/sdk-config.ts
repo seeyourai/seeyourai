@@ -1,27 +1,16 @@
 // `seeyourai agent config <agent> sdk | sdk-key | sdk-workspace | sdk-retry`: a Claude Agent SDK
-// agent's settings (lib/harness/sdk-auth.ts), through the same write path as the dashboard. The
+// agent's settings (harness/claude-sdk/key.ts), through the same write path as the dashboard. The
 // key is read from stdin or a hidden prompt, never from argv, and is never printed.
 
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { botEnvPath } from '../lib/bot/bot-roster.ts'
-import { declaredBotDir } from '../lib/bot/config.ts'
-import { harnessOf } from '../lib/harness/harness.ts'
-import { AGENT_INBOX } from '../lib/harness/antigravity.ts'
-import { parseSdkStatus, redactSecrets, SDK_QUEUE, SDK_STATUS } from '../lib/harness/sdk.ts'
-import { readSdkSettings, removeSdkKey, setSdkKey, setSdkWorkspace, type SdkPaths } from '../lib/harness/sdk-auth.ts'
-import { SdkQueue } from '../lib/harness/sdk-queue.ts'
-
-export const SDK_CONFIG_USAGE = [
-  '  seeyourai agent config <agent> sdk          [this agent\'s config] its Claude Agent SDK settings (whether a key is set, never the key)',
-  '  seeyourai agent config <agent> sdk-key [--remove]',
-  '                                       set its Anthropic API key from stdin or a hidden prompt (never on the command line), or remove it',
-  '  seeyourai agent config <agent> sdk-workspace <id> | --clear',
-  '                                       the anthropic-workspace-id it sends (only for an organization-scoped key)',
-  '  seeyourai agent config <agent> sdk-retry [--discard]',
-  '                                       resend the turns a stop cut off (their tools may already have acted), or drop them',
-]
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { botEnvPath } from '../lib/core/declared.ts'
+import { declaredBotDir } from '../lib/core/declared.ts'
+import { readSdkSettings, removeSdkKey, SDK_QUEUE, type SdkPaths, SdkQueue, setSdkKey, setSdkWorkspace } from '../harness/app.ts'
+import { AGENT_INBOX, parseSdkStatus, SDK_STATUS } from '../harness/index.ts'
+import { harnessOf } from '../harness/which.ts'
+import { redactSecrets } from '../lib/core/redact-secrets.ts'
 
 export interface SdkCliDeps {
   home: string

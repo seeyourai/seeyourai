@@ -14,8 +14,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { deflateSync } from 'node:zlib'
 import { join } from 'node:path'
-import { writeStartedFrom } from '../../../src/lib/bot/started-from-file.ts'
-import { AVATAR_FILE } from '../../../src/lib/bot/avatar.ts'
+import { writeStartedFrom } from '../../../src/session/started-from-file.ts'
+import { AVATAR_FILE } from '../../../src/lib/core/agent-files.ts'
 import { HOUR, hostStandIns, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const TOKEN = 'TELEGRAM_BOT_TOKEN=123456789:AAHexampleExampleExampleExample00'

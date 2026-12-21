@@ -3,12 +3,12 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ClaudeLogin } from '../src/commands/claude-login.ts'
+import { ClaudeLogin } from '../src/ai-setup/claude-login.ts'
 import {
   codexAccount, grokAccount, jwtClaims, maskAccount, mergeSignIn, readCodexAccount, readGrokAccount,
-} from '../src/lib/ai-setup/accounts.ts'
-import type { AiSetup } from '../src/lib/ai-setup/types.ts'
-import { parseAiSetup, withoutAccounts } from '../src/lib/ai-setup/validate.ts'
+} from '../src/ai-setup/accounts.ts'
+import type { AiSetup } from '../src/ai-setup/types.ts'
+import { parseAiSetup, withoutAccounts } from '../src/ai-setup/validate.ts'
 import { mkdtempSync } from './tmp'
 
 // Made-up sign-ins. The token strings are markers: no result may ever contain one.
@@ -94,9 +94,9 @@ describe('AI tool accounts', () => {
 
   test('masks an account by local-part length, plus a fingerprint', () => {
     const fp = (v: string) => createHash('sha256').update(v.toLowerCase().trim()).digest('hex').slice(0, 4)
-    expect(maskAccount('sammy@example.com')).toBe(`s•••y@example.com · ${fp('sammy@example.com')}`)
+    expect(maskAccount('kimmy@example.com')).toBe(`k•••y@example.com · ${fp('kimmy@example.com')}`)
     expect(maskAccount('person@example.com')).toBe(`pe•••on@example.com · ${fp('person@example.com')}`)
-    expect(maskAccount('sam@example.com')).toBe(`s•••m@example.com · ${fp('sam@example.com')}`)
+    expect(maskAccount('kim@example.com')).toBe(`k•••m@example.com · ${fp('kim@example.com')}`)
     expect(maskAccount('ab@example.com')).toBe(`a•••@example.com · ${fp('ab@example.com')}`)
     expect(maskAccount('a@example.com')).toBe(`a•••@example.com · ${fp('a@example.com')}`)
     expect(maskAccount('Example Person')).toBe(`E••• · ${fp('Example Person')}`)
@@ -106,7 +106,7 @@ describe('AI tool accounts', () => {
   test('the fingerprint ignores case and spaces, and tells look-alikes apart', () => {
     expect(maskAccount(' Person@Example.com ').split(' · ')[1]).toBe(maskAccount('person@example.com').split(' · ')[1])
     expect(maskAccount('sa1my@example.com')).not.toBe(maskAccount('sa2my@example.com'))
-    expect(maskAccount('sammy@example.com')).not.toBe(maskAccount('sam@example.com'))
+    expect(maskAccount('kimmy@example.com')).not.toBe(maskAccount('kim@example.com'))
   })
 
   test('the file and the usage lookup together decide the sign-in', () => {

@@ -1,7 +1,8 @@
-// Files a job brings back besides its commits (src/lib/jobs/job-outputs.ts): what the worker reads from the job's folder, what
+// Files a job brings back besides its commits (src/workers/job-outputs.ts): what the worker reads from the job's folder, what
 // the primary keeps and serves, the CLI, the card, the notice and the job's page. Example jobs and files only; no real home.
 // Run from the repo root: env -u TMUX -u TMUX_PANE -u TELEGRAM_BOT_TOKEN -u TELEGRAM_CHAT_ID -u NOTIFY_CMD bun test tests/job-outputs.test.ts
 
+import type { RunDeps } from '../src/workers/worker-types.ts'
 import { describe, expect, test } from 'bun:test'
 import { generateKeyPairSync } from 'node:crypto'
 import { chmod, link, mkdir, readdir, readFile, stat, symlink, writeFile } from 'node:fs/promises'
@@ -10,18 +11,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement as h, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { authDir, digest } from '../src/lib/access/auth-store.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { checkOutputName, cleanLeftOut, collectOutputs, jobOutputsDir, kindsWords, makeOutputDir, OUTPUT_DIR_NAME, outputDir, outputsTaskLine, outputType, servedType, shownKind } from '../src/lib/jobs/job-outputs.ts'
-import { copyJobFiles, filesLines } from '../src/commands/job-cli.ts'
-import { noticeText } from '../src/lib/jobs/job-notice.ts'
-import { planCard } from '../src/lib/jobs/job-card.ts'
-import { finish, newJob, type Job } from '../src/lib/jobs/job-store.ts'
-import { workerBodyLimit, WORKER_BODY_MAX } from '../src/lib/jobs/worker-auth.ts'
-import { runJob, type JobLink, type RunDeps, type WorkerJobPayload } from '../src/commands/worker-agent.ts'
-import type { JobFull } from '../src/lib/jobs/run-record.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { digest } from '../src/lib/core/secrets.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { checkOutputName, cleanLeftOut, collectOutputs, jobOutputsDir, kindsWords, makeOutputDir, OUTPUT_DIR_NAME, outputDir, outputsTaskLine, outputType, servedType, shownKind } from '../src/workers/job-outputs.ts'
+import { noticeText } from '../src/workers/job-notice.ts'
+import { planCard } from '../src/workers/job-card.ts'
+import { finish, newJob, type Job } from '../src/workers/job-store.ts'
+import { workerBodyLimit, WORKER_BODY_MAX } from '../src/workers/worker-auth.ts'
+import type { JobFull } from '../src/workers/run-record.ts'
 import { mkdtemp } from './tmp.ts'
+import { copyJobFiles, filesLines } from '../src/workers/job-words.ts'
+import { runJob } from '../src/workers/worker-run-job.ts'
+import type { JobLink, WorkerJobPayload } from '../src/workers/worker-types.ts'
 
 const temp = (tag: string) => mkdtemp(join(tmpdir(), `syai-outputs-${tag}-`))
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')

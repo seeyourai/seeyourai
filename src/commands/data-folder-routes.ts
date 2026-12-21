@@ -4,9 +4,11 @@
 //     and remembered for 30 seconds. Same access as the config read.
 
 import { existsSync } from 'node:fs'
-import { resolveBotRef } from '../lib/bot/bot-roster.ts'
-import { agentDataDir, cachedDataSize } from '../lib/bot/data-dir.ts'
-import { botFromPath, homeOf, knownBots, no, nostore, type RouteCtx } from './route-kit.ts'
+import { resolveBotRef } from '../agents/index.ts'
+import { agentDataDir, cachedDataSize } from '../lib/core/data-dir.ts'
+import { botFromPath, homeOf, knownBots } from './route-kit.ts'
+import type { RouteCtx } from '../access/index.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
 
 const RE = /^\/api\/bot\/[^/]+\/data-folder$/
 

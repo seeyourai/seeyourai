@@ -1,4 +1,4 @@
-// WORK THE QUEUE, the service (lib/jobs/work-queue.ts holds the rules): one run at a time, started by the owner, that
+// WORK THE QUEUE, the service (workers/work-queue.ts holds the rules): one run at a time, started by the owner, that
 // takes the next ready card from the top of an agent's board whenever a slot is free, as a normal Run now job, until
 // its budget, window or the weekly plan says stop; then it lets the running jobs finish and sends ONE summary.
 //
@@ -9,18 +9,10 @@
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
-import { loadBoard } from '../lib/bot/board.ts'
-import type { BoardTask } from '../lib/bot/board-model.ts'
-import { chooseRunner, jobLimits } from '../lib/jobs/job-runner.ts'
-import type { JobService } from '../lib/jobs/job-files.ts'
-import { inQuietHours } from '../lib/jobs/job-notice.ts'
-import { isFinal, type Job } from '../lib/jobs/job-store.ts'
-import {
-  deadlineFor, isOpenRun, validQueueOptions, type QueueStatus, readyCards, statusWords, stopNow, summaryText, usdCommitted, windowAt,
-  type QueueOptions, type QueueRun, type StopReason, type SummaryJob,
-} from '../lib/jobs/work-queue.ts'
-import type { QueueAccess } from '../lib/jobs/work-queue-defaults.ts'
-import type { QueueGrant } from './job-routes.ts'
+import { boardOf } from '../board/index.ts'
+import type { BoardTask } from '../lib/core/board-model.ts'
+import { chooseRunner, deadlineFor, inQuietHours, isOpenRun, type QueueGrant, type QueueOptions, readyCards, statusWords, stopNow, type StopReason, type SummaryJob, summaryText, usdCommitted, validQueueOptions, windowAt } from '../workers/app.ts'
+import { isFinal, type Job, jobLimits, type JobService, type QueueAccess, type QueueRun, type QueueStatus } from '../workers/index.ts'
 export type { QueueStatus }
 
 export interface WorkQueueDeps {
@@ -126,7 +118,7 @@ export function createWorkQueue(d: WorkQueueDeps): WorkQueue {
       if (open >= o.slots) return null
       const stop = stopNow(run, now(), { committedUsd: usdCommitted(mine), plan: null })
       if (stop) return stop
-      const board = await loadBoard(dir, o.bot)
+      const board = await boardOf({ dir, name: o.bot }).read()
       const skip = new Set<string>([...run.jobs.map(j => j.card), ...run.skipped.map(s => s.card)].map(s => s.toLowerCase()))
       for (const j of await d.jobs.list()) if (j.card && !isFinal(j.status)) skip.add(j.card.id.toLowerCase())
       const next = readyCards(board.tasks, board.statuses, skip)[0]
@@ -209,7 +201,7 @@ export function createWorkQueue(d: WorkQueueDeps): WorkQueue {
         let ready: number | undefined
         const name = bot ?? run?.options.bot
         const dir = name ? await d.botDir(name) : null
-        if (dir && name) { const b = await loadBoard(dir, name).catch(() => null); if (b) ready = readyCards(b.tasks, b.statuses).length }
+        if (dir && name) { const b = await boardOf({ dir, name }).read().catch(() => null); if (b) ready = readyCards(b.tasks, b.statuses).length }
         return { run, words: statusWords(run, now(), { open, committedUsd, plan }), open, committedUsd, plan, ...(ready !== undefined ? { ready } : {}) }
       })
     },

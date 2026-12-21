@@ -50,7 +50,7 @@ export function removeEarlierFilesTempDirs(running: string = Bun.main): void {
   removeWhere(file => file !== running)
 }
 
-/** Files written beside a folder rather than in it (src/lib/access/auth-store.ts). */
+/** Files written beside a folder rather than in it (src/access/auth-store.ts). */
 const SIDE_FILES = ['.enforced', '.profile']
 
 function removeWhere(remove: (file: string) => boolean): void {

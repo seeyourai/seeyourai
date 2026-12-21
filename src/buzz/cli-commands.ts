@@ -1,0 +1,99 @@
+// `seeyourai buzz status | on | off`: which agents the Buzz chat app may reach (lib/buzz).
+
+import { parseArgs } from '../lib/core/args.ts'
+import { readFile } from 'node:fs/promises'
+import { capturePane, hasSession } from '../lib/system/tmux.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { sessionOf } from '../agents/index.ts'
+import { botEnvPath } from '../lib/core/declared.ts'
+import { restartOneBot } from '../cli/bot-manage.ts'
+import { buzzStatus, setBuzz, type ApplyResult, type BuzzDeps, type BuzzStatus, type RestartMode } from './apply.ts'
+import { BOTS_DIR, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS } from '../cli/home.ts'
+import type { Command } from '../cli/command.ts'
+
+/** What `buzz` does (its words and help: ./commands.ts). */
+export const buzz: Command['run'] = cmdBuzz
+
+export const buzzDeps = (): BuzzDeps => ({ home: SEEYOURAI_HOME, botsDir: BOTS_DIR, harnessDir: SELF_HARNESS, hasSession, version: harnessVersion() })
+
+const sessionFor = async (agent: string): Promise<string> => sessionOf(agent, parseEnvFile(await readFile(botEnvPath(BOTS_DIR, agent), 'utf8')))
+
+/** The deps for a change that restarts the agents it changes, one at a time, waiting up to two minutes for each to finish its turn. */
+const restartingDeps = (): BuzzDeps => ({
+  ...buzzDeps(),
+  idleWaitMs: 120_000,
+  restart: async agent => {
+    try {
+      await restartOneBot(agent)
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  },
+  running: async agent => hasSession(await sessionFor(agent)),
+  paneOf: async agent => capturePane(await sessionFor(agent)),
+  beforeRestart: agent => process.stdout.write(`${agent}: restarting for the Buzz channel…\n`),
+})
+
+export function formatStatus(st: BuzzStatus): string {
+  const who = st.config.agents === 'all' ? 'all agents' : st.config.agents.length ? st.config.agents.join(', ') : 'none'
+  const w = Math.max(5, ...st.agents.map(a => a.agent.length))
+  const rows = st.agents.map(a => {
+    const state = a.refusal && a.wanted ? `not possible: ${a.refusal}` : a.on ? (a.listening ? 'on, channel running' : a.restartNeeded ? 'on, restart needed' : 'on') : a.wanted ? 'wanted, not applied (seeyourai buzz on)' : a.partly ? 'partly on (seeyourai buzz off)' : 'off'
+    return `  ${a.agent.padEnd(w)}  ${state}`
+  })
+  const mode = st.config.agents === 'all' ? 'all agents (every agent here, and any made later)' : st.config.agents.length ? 'picked agents only' : 'no agents (none picked yet)'
+  return [`Buzz mode: ${mode}`, `Buzz may reach: ${who}`, `Plugin: ${st.listener ? 'connected (listening)' : 'not connected'}`, ...rows, ''].join('\n')
+}
+
+export function formatResults(results: readonly ApplyResult[]): string {
+  const out: string[] = []
+  for (const r of results) {
+    if (r.skipped) out.push(`${r.agent}: skipped, ${r.skipped}`)
+    else out.push(`${r.agent}: Buzz ${r.on ? 'on' : 'off'}${r.changed ? '' : ' (already so)'}${r.restarted ? ', restarted' : ''}`, ...r.lines.map(l => `  ${l}`))
+    if (r.restartError) out.push(`  not restarted: ${r.restartError}`)
+  }
+  const restart = results.filter(r => r.restartNeeded).map(r => r.agent)
+  if (restart.length) out.push('', `Restart to load the channel: ${restart.map(a => `seeyourai agent restart ${a}`).join('; ')}`)
+  return out.length ? out.join('\n') + '\n' : 'nothing to change\n'
+}
+
+async function cmdBuzz(args: string[]): Promise<void> {
+  const { positionals, bools } = parseArgs(args, { boolFlags: ['all', 'no-restart'] })
+  const sub = positionals[0] ?? 'status'
+  const agents = positionals.slice(1)
+  const mode: RestartMode = bools['no-restart'] ? 'none' : 'wait'
+  const deps = mode === 'none' ? buzzDeps() : restartingDeps()
+  try {
+    switch (sub) {
+      case 'status': case 'list':
+        process.stdout.write(formatStatus(await buzzStatus(deps)))
+        return
+      case 'on': {
+        if (bools.all && agents.length) die('buzz on: pass --all or agent names, not both')
+        if (!bools.all && !agents.length) die('usage: seeyourai buzz on --all | <agent>…')
+        if (bools.all) {
+          process.stdout.write(formatResults((await setBuzz(deps, { mode: 'all' }, { restart: mode })).results))
+          return
+        }
+        const all: ApplyResult[] = []
+        for (const agent of agents) all.push(...(await setBuzz(deps, { agent, on: true }, { restart: mode })).results)
+        process.stdout.write(formatResults(all))
+        return
+      }
+      case 'off': {
+        if (!agents.length) die('usage: seeyourai buzz off <agent>…')
+        const all: ApplyResult[] = []
+        if ((await buzzStatus(deps)).config.agents === 'all') {
+          process.stdout.write('Buzz was set to all agents: switching to picked agents, with every other agent kept on.\n')
+        }
+        for (const agent of agents) all.push(...(await setBuzz(deps, { agent, on: false }, { restart: mode })).results)
+        process.stdout.write(formatResults(all))
+        return
+      }
+    }
+  } catch (e) {
+    die(e instanceof Error ? e.message : String(e))
+  }
+  die(`buzz: unknown subcommand '${sub}' (status|on|off)`)
+}

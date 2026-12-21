@@ -17,7 +17,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { writeFileAtomicSync } from '../core/atomic-write.ts'
-import { words } from './provider.ts'
+import { words } from '../core/command-words.ts'
 
 export const OWN_RESPONSIBILITY_KEY = 'BOT_OWN_RESPONSIBILITY'
 export const computerSettingsPath = (home: string) => join(home, 'computer-settings.json')

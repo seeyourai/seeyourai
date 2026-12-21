@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { mkdtempSync } from '../tmp.ts'
-import type { BotContext } from '../../src/lib/bot/config.ts'
+import type { BotContext } from '../../src/agents/config.ts'
 
 /**
  * Every call gets its OWN empty scratch folder (removed after the test file by the preload),

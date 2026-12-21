@@ -1,7 +1,7 @@
 // A clone's full terminal target (cloneTerminalTarget): found from the server's own record, never from a name in the request.
+import type { InstanceService } from '../src/instances/instance-types.ts'
 import { describe, expect, test } from 'bun:test'
 import { cloneTerminalTarget } from '../src/commands/terminal-routes.ts'
-import type { InstanceService } from '../src/commands/instances.ts'
 
 type Rec = Record<string, unknown>
 const rec = (id: string, more: Rec = {}) => ({ id, agent: 'helperbot', session: `helperbot--${id}`, state: 'running', ...more })

@@ -162,7 +162,8 @@ describe('install.sh', () => {
   })
 
   test("another harness home's service is not rewritten unasked", () => {
-    cpSync(join(REPO, 'src', 'lib'), join(root, 'src', 'lib'), { recursive: true })
+    // install.sh asks src/service/daemon-unit.ts, which uses src/lib.
+    for (const d of ['lib', 'service']) cpSync(join(REPO, 'src', d), join(root, 'src', d), { recursive: true })
     stub('bun', `echo "bun $*" >> "${dir}/calls"; case "$1" in */daemon-unit.ts) exec "${process.execPath}" "$1";; esac`)
     expect(install(['--with-daemon']).code).toBe(0)
     const first = service()

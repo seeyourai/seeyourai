@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { mkdtempSync } from './tmp'
-import { clientAddress, isDirectLocal } from '../src/lib/access/caller.ts'
-import { forwardedHttps, isLoopback, isOwnOrigin } from '../src/lib/access/request-guard.ts'
-import { judgePeer } from '../src/lib/access/peer-access.ts'
+import { clientAddress, isDirectLocal } from '../src/access/caller.ts'
+import { forwardedHttps, isLoopback, isOwnOrigin } from '../src/access/request-guard.ts'
+import { judgePeer } from '../src/access/peer-access.ts'
 
 const req = (h: Record<string, string> = {}) => new Request('http://demo-host:4300/api/x', { headers: h })
 
@@ -76,7 +76,7 @@ describe('mail ingest: who a POST came from', () => {
   const botsDir = join(home, 'bots')
   mkdirSync(botsDir, { recursive: true })
   writeFileSync(join(botsDir, 'helperbot.env'), '')
-  // Tailscale knows nobody here: no computer is trusted for mail (lib/access/mail-trust).
+  // Tailscale knows nobody here: no computer is trusted for mail (access/mail-trust).
   const route = webRoute({ port: 0, seeyouraiHome: home, botsDir, hasSession: async () => false, remotePeers: async () => [], verifyHost: async () => ({ kind: 'unknown' }), mailTrustMigration: async () => {} } as Parameters<typeof webRoute>[0])
   const send = (ctx: Record<string, unknown>, headers: Record<string, string> = {}) =>
     route(new Request('http://127.0.0.1/api/mail', {

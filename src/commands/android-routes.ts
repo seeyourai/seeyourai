@@ -18,7 +18,9 @@
 
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { homeOf, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { homeOf } from './route-kit.ts'
+import { requireFull, type RouteCtx } from '../access/index.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
 
 export const ANDROID_LATEST_PATH = '/api/android/latest'
 export const ANDROID_APK_PATH = '/api/android/apk'

@@ -8,11 +8,10 @@
 // just what BOT_CMD contains. See examples/config/bot.env.example.
 
 import { existsSync } from 'node:fs'
-import { withBotLock } from '../lib/bot/bot-lock.ts'
-import type { BotContext } from '../lib/bot/config.ts'
-import { assertProviderLaunchable } from '../lib/bot/provider.ts'
+import { withBotLock, type BotContext } from '../agents/index.ts'
+import { assertProviderLaunchable } from '../harness/run.ts'
 import { tmuxAvailable, hasSession, attach, switchClient } from '../lib/system/tmux.ts'
-import { startDetached } from './bot-lifecycle.ts'
+import { startDetached } from '../session/control.ts'
 
 /** `fresh` reads the bot's declaration again. */
 export async function attachOrStart(ctx: BotContext, watchdogCommand: string[], fresh?: () => Promise<BotContext>): Promise<number> {

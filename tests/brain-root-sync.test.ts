@@ -2,10 +2,11 @@ import { test, expect, describe } from 'bun:test'
 import { rm, mkdir, writeFile, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execCapture } from '../src/lib/system/proc.ts'
-import { autosync, formatStaleRoot, staleRootFiles } from '../src/commands/sync.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
+import { autosync, formatStaleRoot, staleRootFiles } from '../src/brain/sync.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtemp } from './tmp'
+import { syncContext } from '../src/commands/sync-context.ts'
 
 const git = (dir: string, args: string[]) => execCapture(['git', '-C', dir, ...args])
 const NOW = 1_800_000_000_000
@@ -45,9 +46,9 @@ describe('brain-root files are synced by whichever agent syncs first', () => {
       await writeFile(join(repo, 'boards', 'mac', 'task.md'), 't2')
       await writeFile(join(repo, 'boards', 'mac', 'new.md'), 'n')
       expect(await commits(repo)).toBe(1)
-      await autosync(ctxOf('beta'), log, () => NOW) // alpha may be stopped: beta saves them
+      await autosync(syncContext(ctxOf('beta')), log, () => NOW) // alpha may be stopped: beta saves them
       expect(await commits(repo)).toBe(2)
-      await autosync(ctxOf('alpha'), log, () => NOW)
+      await autosync(syncContext(ctxOf('alpha')), log, () => NOW)
       expect(await commits(repo)).toBe(2)
       const shown = (await git(repo, ['show', '--name-only', '--format=', 'HEAD'])).stdout
       expect(shown).toContain('about-you.md')
@@ -60,7 +61,7 @@ describe('brain-root files are synced by whichever agent syncs first', () => {
     const { root, repo, ctxOf } = await brain()
     try {
       await writeFile(join(repo, 'about-you.md'), 'v2')
-      await Promise.all([autosync(ctxOf('alpha'), log, () => NOW), autosync(ctxOf('beta'), log, () => NOW)])
+      await Promise.all([autosync(syncContext(ctxOf('alpha')), log, () => NOW), autosync(syncContext(ctxOf('beta')), log, () => NOW)])
       expect(await commits(repo)).toBe(2)
     } finally { await rm(root, { recursive: true, force: true }) }
   })
@@ -72,7 +73,7 @@ describe('brain-root files are synced by whichever agent syncs first', () => {
       await writeFile(join(repo, 'stray.txt'), 'x')
       await mkdir(join(repo, 'other'), { recursive: true })
       await writeFile(join(repo, 'other', 'f.md'), 'x')
-      await autosync(ctxOf('alpha'), log, () => NOW)
+      await autosync(syncContext(ctxOf('alpha')), log, () => NOW)
       expect((await git(repo, ['show', '--name-only', '--format=', 'HEAD'])).stdout.trim()).toBe('about-you.md')
       const status = (await git(repo, ['status', '--porcelain'])).stdout
       expect(status).toContain('?? stray.txt')
@@ -86,7 +87,7 @@ describe('brain-root files are synced by whichever agent syncs first', () => {
       await writeFile(join(repo, 'boards', 'mac', 'shot.png'), 'x')
       await writeFile(join(repo, 'boards', 'mac', 'big.md'), Buffer.alloc(6 * 1024 * 1024))
       await writeFile(join(repo, 'boards', 'mac', 'ok.md'), 'ok')
-      await autosync(ctxOf('alpha'), log, () => NOW)
+      await autosync(syncContext(ctxOf('alpha')), log, () => NOW)
       const shown = (await git(repo, ['show', '--name-only', '--format=', 'HEAD'])).stdout
       expect(shown).toContain('boards/mac/ok.md')
       expect(shown).not.toContain('shot.png')

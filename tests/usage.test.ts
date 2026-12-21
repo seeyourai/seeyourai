@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { encodeProjectDir, gatherUsage } from '../src/commands/usage.ts'
+import { encodeProjectDir, gatherUsage } from '../src/plan/usage.ts'
 import { mkdtemp } from './tmp'
 
 const costTimelineFile = '../src/ui/components/' + 'CostTimeline.tsx'

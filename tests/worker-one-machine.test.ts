@@ -7,9 +7,9 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseTailscaleStatus } from '../src/commands/discover.ts'
-import { runWorkerCli } from '../src/commands/worker-cli.ts'
-import type { TailnetNode, Tailnet } from '../src/lib/access/host-credential.ts'
-import { suggestWorkerNames } from '../src/lib/jobs/worker-name.ts'
+import type { TailnetNode, Tailnet } from '../src/access/host-credential.ts'
+import { runWorkerCli } from '../src/workers/worker-cli.ts'
+import { suggestWorkerNames } from '../src/workers/worker-name.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { mergeWorkers, workerAlias, defaultWorkerName } = (await ui('computer-merge.ts')) as {

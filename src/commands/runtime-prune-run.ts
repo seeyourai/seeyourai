@@ -2,10 +2,10 @@
 // running processes, then asks lib/system/runtime-prune.ts.
 
 import { join } from 'node:path'
-import { botsDirOf } from '../lib/bot/bot-roster.ts'
+import { botsDirOf } from '../lib/core/declared.ts'
 import { assets } from '../lib/core/assets.ts'
 import { applyPrune, buildsInUseByProcesses, buildsLinkedFrom, planPrune, type PrunePlan } from '../lib/system/runtime-prune.ts'
-import { listBots } from './bots.ts'
+import { listBots } from '../agents/index.ts'
 
 export async function planOldBuilds(home: string, o: { inUse?: ReadonlySet<string> } = {}): Promise<PrunePlan> {
   const bots = await listBots(botsDirOf(home), home, async () => false).catch(() => [])

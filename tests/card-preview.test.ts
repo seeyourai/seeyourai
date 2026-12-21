@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { BoardTask } from '../src/lib/bot/board-model.ts'
+import type { BoardTask } from '../src/lib/core/board-model.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 type Ev = { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; button: number; preventDefault: () => void }
@@ -138,7 +138,7 @@ describe('an HTML attachment beside the chat', () => {
   test('the pane and the overlay use the same sandbox, and the window page repeats it', async () => {
     const { HtmlPage } = (await ui('components/HtmlPagePane.tsx')) as { HtmlPage: (x: { page: typeof page; onClose: () => void }) => ReactElement }
     const { HtmlAttachmentFrame } = (await ui('components/chat-media-parts.tsx')) as { HtmlAttachmentFrame: (x: { part: unknown }) => ReactElement }
-    const { HTML_ATTACHMENT_SANDBOX, htmlAttachmentWarning, htmlAttachmentWindowDoc } = await import('../src/lib/channels/html-attachment.ts')
+    const { HTML_ATTACHMENT_SANDBOX, htmlAttachmentWarning, htmlAttachmentWindowDoc } = await import('../src/chat/html-attachment.ts')
     const pane = renderToStaticMarkup(createElement(HtmlPage, { page, onClose: () => {} }))
     const overlay = renderToStaticMarkup(createElement(HtmlAttachmentFrame, { part: { kind: 'file', path: '', name: page.title, url: page.url, label: page.title } }))
     const attrs = (h: string, a: string) => h.match(new RegExp(`<iframe[^>]*? ${a}="([^"]*)"`))?.[1]

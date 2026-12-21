@@ -1,4 +1,4 @@
-// Bot groups (lib/bot/bot-groups.ts): the file, the route and its access rule, the edits, and the list drawn
+// Bot groups (agents/groups.ts): the file, the route and its access rule, the edits, and the list drawn
 // with groups, the lead listed like any other agent, and the bots in none under "Other bots".
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { botGroupsPath, normalizeBotGroups, readBotGroups, writeBotGroups } from '../src/lib/bot/bot-groups.ts'
-import { botGroupsRoutes } from '../src/commands/bot-groups.ts'
+import { botGroupsPath, normalizeBotGroups, readBotGroups, writeBotGroups } from '../src/agents/groups.ts'
+import { botGroupsRoutes } from '../src/agents/groups-routes.ts'
 import { addGroup, deleteGroup, groupSections, moveBot, renameGroup, toggleGroup, type BotGroup } from '../src/ui/bot-groups.ts'
 import { mkdtempSync } from './tmp'
 

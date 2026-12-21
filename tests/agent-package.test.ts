@@ -1,7 +1,8 @@
-// The agent package (lib/jobs/agent-package.ts): what goes in and what never does, the caps, the
+// The agent package (link/agent-package.ts): what goes in and what never does, the caps, the
 // secret stop, the strict unpacking, and a job that runs from it on this computer.
 // Everything is invented (helperbot, demo notes), in temp folders; no real claude runs.
 
+import { sweepLeftovers } from '../src/workers/worker-run-job.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
@@ -9,20 +10,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { defaultHarnessHome } from '../src/lib/core/harness-home.ts'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { packageView, buildAgentPackage, composeSystemPrompt, WORKER_FILE, JOB_TOOL_NAMES, isSkillFile, redactMcpConfig, sanitizeSkillMd, SkillRefused, describePackage, linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage, type PackageAgent } from '../src/lib/jobs/agent-package.ts'
-import { GENERATED_HEADER } from '../src/lib/harness/assemble-instructions.ts'
-import { withKeyHelper } from '../src/lib/jobs/job-sdk.ts'
-import { checkInit } from '../src/lib/jobs/init-guard.ts'
-import { buildJobCommand, gitWriteDeny, jobArgs, jobSettings } from '../src/lib/jobs/job-command.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { badPackagePath, readTarGz, TarError, writeTarGz } from '../src/lib/jobs/package-tar.ts'
-import { loadLocalJobs, LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
-import { sweepLeftovers } from '../src/commands/worker-agent.ts'
-import { createLocalJobRunner } from '../src/commands/local-jobs.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { runJobCli } from '../src/commands/job-cli.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import {
+  packageView, buildAgentPackage, composeSystemPrompt, WORKER_FILE, JOB_TOOL_NAMES, isSkillFile, redactMcpConfig, sanitizeSkillMd, SkillRefused, describePackage,
+  linkedSlugs, neutraliseImports, PACKAGE_LIMITS, PackageError, packageWords, parseMemoryList, sha256, unlockForRemoval, unpackPackage, type BuiltPackage,
+  type PackageAgent,
+} from '../src/link/agent-package.ts'
+import { GENERATED_HEADER } from '../src/lib/core/agent-files.ts'
+import { withKeyHelper } from '../src/workers/job-sdk.ts'
+import { checkInit } from '../src/workers/init-guard.ts'
+import { buildJobCommand, gitWriteDeny, jobArgs, jobSettings } from '../src/workers/job-command.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { badPackagePath, readTarGz, TarError, writeTarGz } from '../src/link/package-tar.ts'
+import { loadLocalJobs, LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
+import { createLocalJobRunner } from '../src/workers/local-jobs-service.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { runJobCli } from '../src/workers/job-cli.ts'
 import { packageLine } from '../src/ui/run-rows.ts'
 import { secretKinds } from '../src/lib/core/mask-secrets.ts'
 
@@ -1326,7 +1330,7 @@ describe('memory by default, skills in the wrong place', () => {
     const b = await build(agent)
     expect(paths(b).some(p => p.startsWith('skills/'))).toBe(false)
     expect(b.warnings).toContain('skills/greet is not where skills are loaded from; move it to .claude/skills/greet')
-    const { packageChecks } = await import('../src/lib/bot/package-checks.ts')
+    const { packageChecks } = await import('../src/brain-care/package-checks.ts')
     const found = await packageChecks(dir, 'helperbot')
     expect(found.find(f => f.where === 'skills/greet')).toMatchObject({ check: 'package', fix: 'Move it to .claude/skills/greet.' })
   })
@@ -1631,7 +1635,7 @@ describe('memory order and pointers', () => {
     const { agent } = await makeAgent()
     await writeFile(join(agent.dir, 'CLAUDE.md'), '# helperbot\nSee ../shared/memory/gone.md.\n')
     const home = await temp('home')
-    const { checkAgentPackage } = await import('../src/commands/package-check.ts')
+    const { checkAgentPackage } = await import('../src/brain-care/package-check.ts')
     const r = await checkAgentPackage(home, 'helperbot', agent.dir, NOW)
     expect(r.lines.join('\n')).toContain('Pointers not in this package')
     expect(r.lines.join('\n')).toContain('../shared/memory/gone.md')

@@ -7,7 +7,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type ScheduleChanged, type SchedulePreview } from '../api.ts'
-import { DAY_SHORT } from '../../lib/bot/schedule-when.ts'
+import { DAY_SHORT } from '../../lib/core/dates.ts'
 import {
   CUSTOM_LABELS,
   MINUTE_STEPS,

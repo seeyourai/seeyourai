@@ -1,27 +1,13 @@
-// `seeyourai people`: who the owner lets talk with which agents (lib/access/people).
+// `seeyourai people`: who the owner lets talk with which agents (access/people).
 
 import { parseArgs } from '../lib/core/args.ts'
-import { ownerAtTerminal } from '../commands/auth.ts'
-import { peopleAdd, peopleMe, peopleAgents, peopleList, peopleRemove, peopleRename, peopleTrust, type Said } from '../commands/people.ts'
+import { ownerAtTerminal, peopleAdd, peopleAgents, peopleList, peopleMe, peopleRemove, peopleRename, peopleTrust, type Said } from '../access/app.ts'
 import { die, SEEYOURAI_HOME } from './context.ts'
 import { cliOwnerTerminal } from './owner-terminal.ts'
 import type { Command } from './command.ts'
 
-const people: Command = {
-  name: 'people',
-  help: [
-    '  seeyourai people                                    [whole computer] who may talk with which agents, and from which devices',
-    '  seeyourai people add NAME --agents A[,B] [--trust talk|full]   make a person who talks with those agents and nothing else (prints its id)',
-    '  seeyourai people trust PERSON talk|full             full: the agents act on their requests as on yours (browser, working alone). Never opens more to their phone',
-    '  seeyourai people agents PERSON [--add A,B] [--remove C]   change their agents; their devices follow at once',
-    '  seeyourai people rename PERSON NAME',
-    '  seeyourai people me NAME                            name yourself (the owner) to agents: messages typed after an Owner sign-in carry it',
-    '  seeyourai people remove PERSON                      ends their devices, sign-ins and notification subscriptions',
-    '                                                      PERSON is the id or the exact name. Changes ask for the PIN or password, at a terminal',
-    '                                                      Let a device in for a person: seeyourai auth devices approve CODE --person PERSON',
-  ],
-  run: cmdPeople,
-}
+/** What `people` does (its words and help: ./table/people.ts). */
+export const people: Command['run'] = cmdPeople
 
 async function cmdPeople(args: string[]): Promise<void> {
   const { positionals, values } = parseArgs(args, { valueFlags: ['agents', 'add', 'remove', 'trust'] })
@@ -42,5 +28,3 @@ async function cmdPeople(args: string[]): Promise<void> {
     case 'remove': return done(await peopleRemove(positionals[1] ?? die('usage: seeyourai people remove PERSON'), deps))
   }
 }
-
-export const peopleCommands: Command[] = [people]

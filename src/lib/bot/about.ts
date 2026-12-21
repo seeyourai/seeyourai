@@ -7,14 +7,14 @@ import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../core/atomic-write.ts'
-import { INSTRUCTIONS_FILE, instructionsFileIn } from './instructions-file.ts'
+import { INSTRUCTIONS_FILE, instructionsFileIn } from '../../brain/instructions-file.ts'
 export {
   checkDescription,
   DESCRIPTION_KEY,
   DESCRIPTION_MAX,
   descriptionOf,
   type DescriptionCheck,
-} from './about-description.ts'
+} from '../../agents/view.ts'
 
 export const INSTRUCTIONS_MAX_BYTES = 256 * 1024
 

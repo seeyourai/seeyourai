@@ -4,7 +4,7 @@ import { needs } from './helpers/capabilities.ts'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createAgentBrowserManager } from '../src/lib/browser/agent-browser.ts'
+import { createAgentBrowserManager } from '../src/browser/agent-browser.ts'
 import {
   BROWSER_NOT_RUNNING,
   checkNavigateUrl,
@@ -20,15 +20,16 @@ import {
   POINT_OUTSIDE,
   WAITING_FOR_FRAME,
   type ViewportFrame,
-} from '../src/lib/browser/controls.ts'
-import { CDP_CALL_TIMEOUT_MS, NOT_A_WEB_PAGE, startScreencastSession, type CdpTransport, type ScreencastSession } from '../src/lib/browser/cdp-screencast.ts'
-import { createBrowserHub, type BrowserViewer } from '../src/commands/browser-ws.ts'
-import { browserRoutes } from '../src/commands/browser-routes.ts'
-import { requireOwner } from '../src/commands/route-kit.ts'
-import type { SessionScope } from '../src/lib/access/scope-policy.ts'
+} from '../src/browser/controls.ts'
+import { CDP_CALL_TIMEOUT_MS, NOT_A_WEB_PAGE, startScreencastSession, type CdpTransport, type ScreencastSession } from '../src/browser/cdp-screencast.ts'
+import { createBrowserHub, type BrowserViewer } from '../src/browser/hub.ts'
+import { browserRoutes } from '../src/browser/routes.ts'
+import { requireOwner } from '../src/access/require.ts'
+import type { SessionScope } from '../src/access/scope-policy.ts'
 import { startDaemon } from '../src/commands/daemon.ts'
-import { authDir, createSession, digest, updateAuth } from '../src/lib/access/auth-store.ts'
-import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'
+import { authDir, createSession, updateAuth } from '../src/access/auth-store.ts'
+import { digest } from '../src/lib/core/secrets.ts'
+import { SESSION_COOKIE } from '../src/access/cookie.ts'
 
 const temps: string[] = []
 const makeTemp = () => {
@@ -627,7 +628,7 @@ describe('owner take-over', () => {
     const h = harness()
     await h.manager.ensure('helperbot')
     const owner = h.viewer('Alex')
-    const other = h.viewer('Sam')
+    const other = h.viewer('Kim')
     await h.hub.open(owner.v)
     await h.hub.open(other.v)
     h.showFrame(phone)

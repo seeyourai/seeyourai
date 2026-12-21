@@ -1,6 +1,6 @@
 // The parser for a repo's .seeyourai/job.json: pure over the file text.
 import { describe, expect, test } from 'bun:test'
-import { DEFAULT_SETUP_TIMEOUT_S, MAX_JOB_JSON_BYTES, parseJobSetup } from '../src/lib/jobs/job-setup.ts'
+import { DEFAULT_SETUP_TIMEOUT_S, MAX_JOB_JSON_BYTES, parseJobSetup } from '../src/workers/job-setup.ts'
 
 const ok = (o: unknown) => parseJobSetup(JSON.stringify(o))
 const err = (o: unknown) => { const r = typeof o === 'string' ? parseJobSetup(o) : ok(o); if (r.ok) throw new Error('expected a refusal'); return r.error }

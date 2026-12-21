@@ -46,11 +46,11 @@ const DIR = join(import.meta.dir, '../packages/talk-sdk/src')
 describe('what may import what', () => {
   /** What still ties the core (browser/) to this repo: the harness's own shared rules. */
   const OUTSIDE = new Map([
-    ['browser/sdk.ts', ['../../../../src/lib/channels/chat-reactions.ts']],
-    ['browser/conversation.ts', ['../../../../src/lib/channels/chat-markers.ts']],
-    ['browser/speaker.ts', ['../../../../src/lib/voice/speech-text.ts']],
-    ['browser/converse.ts', ['../../../../src/lib/voice/speech-text.ts']],
-    ['browser/dom-base.ts', ['../../../../src/lib/voice/speech-text.ts']],
+    ['browser/sdk.ts', ['../../../../src/chat/reactions.ts']],
+    ['browser/conversation.ts', ['../../../../src/chat/markers.ts']],
+    ['browser/speaker.ts', ['../../../../src/voice/speech-text.ts']],
+    ['browser/converse.ts', ['../../../../src/voice/speech-text.ts']],
+    ['browser/dom-base.ts', ['../../../../src/voice/speech-text.ts']],
   ])
   const imports = (file: string) => {
     const src = readFileSync(join(DIR, file), 'utf8')

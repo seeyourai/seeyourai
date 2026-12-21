@@ -2,7 +2,7 @@
 // shell access, so the KIND (a desktop-control grant vs a folder-trust) and the
 // options must be identified correctly, and a non-prompt must never read as one.
 import { test, expect, describe } from 'bun:test'
-import { analyzePrompt, parsePromptOptions, looksBlockedOnPrompt, inputBoxState } from '../src/lib/bot/prompt-detect.ts'
+import { analyzePrompt, parsePromptOptions, looksBlockedOnPrompt, inputBoxState } from '../src/screen/prompt-detect.ts'
 
 const FOLDER_TRUST = `
 Do you trust the files in this folder?

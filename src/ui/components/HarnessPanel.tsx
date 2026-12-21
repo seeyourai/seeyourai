@@ -1,5 +1,5 @@
 // "This harness": its version, whether its remote has more (or, in a binary install, whether
-// there is a newer release), and an Update button. commands/update-routes.ts answers;
+// there is a newer release), and an Update button. update/routes.ts answers;
 // `seeyourai update` does the work, and restarts the dashboard that serves this page, so the
 // page waits for it to come back.
 

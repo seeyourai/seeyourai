@@ -4,7 +4,7 @@
 
 import { join } from 'node:path'
 import { readFile, writeFile } from 'node:fs/promises'
-import { execCapture } from '../system/proc.ts'
+import { execCapture } from '../core/proc.ts'
 
 const LAST_GOOD_FILE = 'last_good_claude_version'
 

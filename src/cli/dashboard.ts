@@ -2,45 +2,29 @@
 
 import { parseArgs } from '../lib/core/args.ts'
 import { hasSession, leaveTmux } from '../lib/system/tmux.ts'
-import { daemonOwner } from '../lib/access/daemon-proof.ts'
-import { registryCheckin } from '../commands/registry-checkin.ts'
-import { portalCheckinPass } from '../commands/portal.ts'
-import { skillUsageCheck } from '../commands/skill-usage-check.ts'
-import { memoryInboxCheck } from '../commands/memory-inbox-check.ts'
-import { journalTickAll } from '../commands/journal-timer.ts'
-import { tlsSetup, tlsStatus } from '../commands/tls.ts'
+import { daemonOwner, localTailnet } from '../access/index.ts'
+import { registryCheckin, portalCheckinPass } from '../portal/app.ts'
+import { skillUsageCheck } from '../skills/app.ts'
+import { memoryInboxCheck } from '../brain-care/app.ts'
+import { journalTickAll } from '../journal/app.ts'
+import { tlsSetup, tlsStatus } from '../access/app.ts'
 import { writeInstallPointer } from '../lib/core/install-pointer.ts'
 import { launcherOf } from '../lib/core/assets.ts'
 import { startDaemon } from '../commands/daemon.ts'
-import { switchAllDefaultBypass } from '../commands/bot-permissions.ts'
-import { botsDirOf } from '../lib/bot/bot-roster.ts'
-import { alreadyAnswering, daemonAction, daemonHow, daemonRunning, daemonServiceAction, daemonServiceInstalled, describePortHolder, foregroundAppApi, foregroundRefusal, installDaemonService } from '../commands/daemon-service.ts'
-import { backgroundDeps, claimBackground } from '../commands/daemon-background.ts'
+import { switchAllDefaultBypass } from '../agent-settings/index.ts'
+import { botsDirOf } from '../lib/core/declared.ts'
+import { alreadyAnswering, daemonAction, daemonHow, daemonRunning, daemonServiceAction, daemonServiceInstalled, describePortHolder, foregroundAppApi, foregroundRefusal, installDaemonService, backgroundDeps, claimBackground } from '../service/app.ts'
 import { daemonStatus, machineChecks } from '../commands/machine-check.ts'
-import { daemonUnit, DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
-import { localTailnet } from '../lib/access/host-credential.ts'
-import { userServicesUp } from '../lib/system/service-manager.ts'
+import { daemonUnit, DEFAULT_PORT, userServicesUp } from '../service/index.ts'
 import { DAEMON_PORT, die, harnessVersion, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import type { Command } from './command.ts'
-import { spawnJournalWorker } from './schedules.ts'
-import { threadReader } from '../lib/channels/thread-read.ts'
-import { HistoryIndex } from '../lib/channels/history-index.ts'
-import { workerPortFromEnv } from '../lib/jobs/worker-trust.ts'
-import { workerBindHost } from '../lib/jobs/worker-invite.ts'
-import { commandExists } from '../lib/system/proc.ts'
-import { markThreadWriter } from '../lib/channels/thread-writers.ts'
+import { spawnJournalWorker } from './journal-cli.ts'
+import { HistoryIndex, markThreadWriter, threadReader } from '../chat/app.ts'
+import { workerBindHost, workerPortFromEnv } from '../workers/app.ts'
+import { commandExists } from '../lib/core/proc.ts'
 
-const dashboard: Command = {
-  name: 'dashboard',
-  startsDaemon: false,
-  help: [
-    '  seeyourai dashboard [--port N] [--bots-dir DIR] [whole computer] run the daemon (dashboard + /api + /mcp) in this terminal',
-    '                                       never starts the dashboard service; when that is installed and down on this',
-    '                                       port, says how to start it. The app API (4302) only on the default port and',
-    '                                       only when it is free, unless SEEYOURAI_APP_PORT asks for it',
-  ],
-  run: cmdDashboard,
-}
+/** What `dashboard` does (its words and help: ./table/dashboard.ts). */
+export const dashboard: Command['run'] = cmdDashboard
 
 async function cmdDashboard(args: string[]): Promise<void> {
   const { values } = parseArgs(args, { valueFlags: ['port', 'bots-dir'] })
@@ -61,16 +45,8 @@ async function cmdDashboard(args: string[]): Promise<void> {
   await runDaemon(port, values['bots-dir'], { appApiPort: app.appApiPort })
 }
 
-const daemon: Command = {
-  name: 'daemon',
-  startsDaemon: false,
-  help: [
-    '  seeyourai daemon [status|start|stop|restart]   [whole computer] the always-on dashboard: as a service, or as a background',
-    '                                       process where a service cannot be installed. Start installs a missing service.',
-    '                                       status exits 3 when it is not running',
-  ],
-  run: cmdDaemon,
-}
+/** What `daemon` does (its words and help: ./table/dashboard.ts). */
+export const daemon: Command['run'] = cmdDaemon
 
 async function cmdDaemon(args: string[]): Promise<void> {
   const { positionals, values } = parseArgs(args, { valueFlags: ['port'] })
@@ -108,16 +84,8 @@ async function cmdDaemon(args: string[]): Promise<void> {
   die(`daemon: unknown subcommand '${sub}' (status|start|stop|restart)`)
 }
 
-const tls: Command = {
-  name: 'tls',
-  help: [
-    '  seeyourai tls [status|setup] [--self-signed] [--force]   [whole computer] enable HTTPS',
-    '                                       default uses Tailscale (verified cert, passkeys + installable app).',
-    '                                       --self-signed: LAN fallback without Tailscale — encrypted on the network,',
-    '                                       but the device cannot verify the server (warns once, no passkeys); Tailscale is better',
-  ],
-  run: cmdTls,
-}
+/** What `tls` does (its words and help: ./table/dashboard.ts). */
+export const tls: Command['run'] = cmdTls
 
 // HTTPS on the tailnet DNS name (or a self-signed LAN fallback when asked).
 async function cmdTls(args: string[]): Promise<void> {
@@ -163,14 +131,14 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
   }
   // Started from a bot's pane, it is not in that bot.
   leaveTmux(process.env)
-  // It writes thread files under the threads lock and reads archives: say so, or no thread rolls while it runs (lib/channels/thread-writers.ts).
+  // It writes thread files under the threads lock and reads archives: say so, or no thread rolls while it runs (chat/thread-writers.ts).
   markThreadWriter(SEEYOURAI_HOME, 'dashboard', { version: harnessVersion() })
   // Chat threads start from the history index after a restart (a rebuildable copy; the files stay the truth).
   if (process.env.SEEYOURAI_NO_HISTORY_INDEX !== '1') threadReader.useIndex(new HistoryIndex(SEEYOURAI_HOME))
   let server
   try {
     server = await startDaemon({ port, botsDir, seeyouraiHome: SEEYOURAI_HOME, hasSession, version: harnessVersion(), harnessDir: SELF_HARNESS, appApiPort: o.appApiPort, workerPort: port === DEFAULT_PORT || process.env.SEEYOURAI_WORKER_PORT ? workerPortFromEnv() : null, workerPortWhen: 'needed', workerHost: workerBindHost({ env: process.env, tailnet: localTailnet, installed: () => commandExists('tailscale') }),
-      // A new install starts Locked; one used before keeps working as it did (lib/access/access-profile).
+      // A new install starts Locked; one used before keeps working as it did (access/access-profile).
       freshInstallProfile: 'locked',
       journalCheck: () => journalTickAll({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, deps: { spawn: spawnJournalWorker } }),
       registryCheck: () => registryCheckin({ seeyouraiHome: SEEYOURAI_HOME, botsDir, hasSession, version: harnessVersion(), port }),
@@ -198,5 +166,3 @@ function reportDefaultSwitch(r: Awaited<ReturnType<typeof switchAllDefaultBypass
   for (const w of r.warned) process.stderr.write(`daemon: permissions: ${w.bot} kept on bypass, auto mode does not work on ${w.on}\n`)
   for (const f of r.failed) process.stderr.write(`daemon: permissions: ${f.bot}: could not check (${f.error})\n`)
 }
-
-export const dashboardCommands: Command[] = [dashboard, daemon, tls]

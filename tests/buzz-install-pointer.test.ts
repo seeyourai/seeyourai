@@ -1,14 +1,14 @@
 // The install pointer (lib/core/install-pointer.ts), the Buzz plugin's launcher that reads it
-// (lib/buzz/plugin-manifest.ts, run for real with sh), the "Add Buzz Plugin" link and the status wording.
+// (buzz/plugin-manifest.ts, run for real with sh), the "Add Buzz Plugin" link and the status wording.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { formatInstalls, installPointerPath, parseInstalls, readInstalls, writeInstallPointer, type InstallEntry } from '../src/lib/core/install-pointer.ts'
 import { PRODUCT, notInstalledMessage } from '../src/lib/core/product.ts'
-import { manifestText, pluginManifest, NOT_INSTALLED_EXIT } from '../src/lib/buzz/plugin-manifest.ts'
-import { buzzInstallLink } from '../src/lib/buzz/install-link.ts'
-import { formatStatus } from '../src/cli/buzz.ts'
+import { manifestText, pluginManifest, NOT_INSTALLED_EXIT } from '../src/buzz/plugin-manifest.ts'
+import { buzzInstallLink } from '../src/buzz/install-link.ts'
+import { formatStatus } from '../src/buzz/cli-commands.ts'
 import { mkdtempSync } from './tmp.ts'
 
 let root = ''

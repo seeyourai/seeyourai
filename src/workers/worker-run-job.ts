@@ -1,0 +1,994 @@
+// Running one job on a worker: the setup phase, the sandbox, the program, its events, the bundle and the files it brings back.
+
+import { providerUrl } from '../harness/index.ts'
+import { readAuth } from '../ai-setup/index.ts'
+import { processLauncher } from './launcher.ts'
+import { constants, readdirSync } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir } from 'node:fs/promises'
+import { hostname, platform } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { compiledBinary } from '../lib/core/assets.ts'
+import { sameOllamaModel } from '../harness/view.ts'
+import {
+  buildJobCommand, withJobTmp, homeDenyEntries, inside, privatePlaces, tmuxSocketDirs, claudeSharedTmp, claudeProjectDir, openOwnDirs, jobSettings, REPO_HARNESSES, repoHarnessRefusal,
+  toolServerCommand, type JobToolServer,
+} from './job-command.ts'
+import { findHarnessBin, parseOllamaTags, runOllamaTags } from '../harness/index.ts'
+import { refusedHosts } from './allow-hosts.ts'
+import { startEgressProxy, type EgressProxy } from './egress-proxy.ts'
+import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras } from './setup-phase.ts'
+import { bridgeRunner } from './tool-bridge.ts'
+import { checkInit, describeFirstEvent, missingSandboxTool, sandboxExceptionRefusal, noticeNewCommands, localExtensionNames, localScanPlaces } from './init-guard.ts'
+import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS, type JobTokens } from './job-runner.ts'
+import { findJobApiKey, KeyFileError, WorkspaceIdError, KeyRuleError, noKeyMessage } from './job-key.ts'
+import { sdkJobArgs, sdkJobEnv, withKeyHelper } from './job-sdk.ts'
+import { redactSecrets } from '../lib/core/redact-secrets.ts'
+import { withToolReminder, type ToolResult } from './job-tools.ts'
+import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from './job-store.ts'
+import { PackageError, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../link/agent-package.ts'
+import { browserJobNote, findJobBrowser } from './browser-check.ts'
+import { browserPreflight } from './browser-preflight.ts'
+import { bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle, type KeptCheckout, type MadeBundle } from './job-bundle.ts'
+import type { DiffStat } from './diff-stat.ts'
+import { prepareJobWorktree, pruneJobWorktree } from './repo.ts'
+import { parseStreamLine } from './stream-events.ts'
+import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from './grok-home.ts'
+import { saveInboxFiles } from './inbox-files.ts'
+import { findUnsavedWork, unsavedWorkWords } from './unsaved-work.ts'
+import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from './workspace.ts'
+import { keepForLater, outboxBundle, outboxDir } from './late-delivery.ts'
+import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTaskLine, type OutputLeftOut } from './job-outputs.ts'
+import { trackJob, JOB_TAG_ENV } from './job-sweep.ts'
+import { chooseJobSandbox, pathWithSandbox, type JobSandboxChoice } from './job-sandbox-apparmor.ts'
+import { JobLink, RunDeps, WorkerJobPayload } from './worker-types.ts'
+import { HEARTBEAT_MS, INIT_WAIT_MS, INSTANCE_LOST_MS, allowHostsOf, defaultSelfRun, oneLine, retry, runDir } from './worker-kit.ts'
+import { aboutOfJob } from '../harness/which.ts'
+
+/** What a worker keeps about the primary it joined: <home>/worker/primary.json, 0600. */
+/** The real check, unless a test replaced it with setJobSandboxCheckForTests (the test preload does, so a Linux CI host with the restriction on does not refuse every job). */
+let defaultJobSandbox: () => Promise<JobSandboxChoice> = () => chooseJobSandbox()
+
+export function setJobSandboxCheckForTests(f: (() => Promise<JobSandboxChoice>) | undefined): void { defaultJobSandbox = f ?? (() => chooseJobSandbox()) }
+
+/**
+ * The job's link, telling `onAsking` when the job waits on a question: from an `ask` the primary took until a `wait` comes back
+ * answered (or the job ended), or the job makes any other tool call (it is working again). A job waiting on a question is
+ * idle, so the room check leaves it out of the CPU decision.
+ */
+export function trackAsking(link: JobLink, onAsking: (asking: boolean) => void): JobLink {
+  if (!link.tool) return link
+  const tool = link.tool.bind(link)
+  return {
+    ...link,
+    tool: async call => {
+      const name = call && typeof call === 'object' ? (call as { tool?: unknown }).tool : undefined
+      if (name !== 'ask' && name !== 'wait') onAsking(false)
+      const r = await tool(call)
+      const res = r as ToolResult & { question?: unknown; answered?: unknown; ended?: unknown }
+      if (name === 'ask' && r.ok && typeof res.question === 'string') onAsking(true)
+      if (name === 'wait' && (!r.ok || res.answered === true || res.ended === true)) onAsking(false)
+      return r
+    },
+  }
+}
+
+async function resolveJobHarness(harness: JobHarness, d: RunDeps, model?: string): Promise<{ ok: true; bin: string; ollama?: { url: string; model: string } } | { ok: false; error: string }> {
+  const claudeBin = d.bins && 'claude' in d.bins ? d.bins.claude : (d.claudeBin ?? findHarnessBin('claude', d.env.PATH, d.userHome))
+  switch (harness) {
+    case 'claude':
+      return claudeBin ? { ok: true, bin: claudeBin } : { ok: false, error: 'Claude Code (claude) is not installed on this worker' }
+    case 'ollama': {
+      const { url, error } = providerUrl({ BOT_PROVIDER_URL: d.ollama?.url ?? d.env.BOT_PROVIDER_URL ?? '' })
+      if (error) return { ok: false, error }
+      // Check the current list: a worker's last AI Setup report may predate a stop, pull or removal.
+      const models = await (d.ollama?.tags ?? runOllamaTags)(url).then(tags => parseOllamaTags(tags, true)).catch(() => null)
+      if (!models) return { ok: false, error: 'Ollama is not running or could not list models on this worker. Start Ollama and check BOT_PROVIDER_URL.' }
+      if (!claudeBin) return { ok: false, error: 'Claude Code (claude) is not installed on this worker (needed for Ollama)' }
+      if (!models.length) return { ok: false, error: 'Ollama has no local models installed on this worker. Pull a local model first.' }
+      const picked = model ? models.find(m => sameOllamaModel(m.id, model)) : models[0]
+      if (!picked) return { ok: false, error: `Ollama model ${JSON.stringify(model)} is not installed locally on this worker. Available models: ${models.map(m => m.id).join(', ')}` }
+      return { ok: true, bin: claudeBin, ollama: { url, model: picked.id } }
+    }
+    default: {
+      // A program with jobs of its own (harness/adapter.ts job): its command, as this worker has it.
+      const program = aboutOfJob(harness)!
+      const bin = d.bins && harness in d.bins ? d.bins[harness] : findHarnessBin(program.bin!, d.env.PATH, d.userHome)
+      return bin ? { ok: true, bin } : { ok: false, error: `${program.label} (${program.bin}) is not installed on this worker` }
+    }
+  }
+}
+
+/** The package fields of a job as the primary sent them, or undefined. */
+export function packageOf(raw: unknown): WorkerJobPayload['package'] | undefined {
+  const p = raw as Record<string, unknown> | null
+  if (!p || typeof p.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(p.sha256)) return undefined
+  return { sha256: p.sha256, files: Number(p.files) || 0, bytes: Number(p.bytes) || 0 }
+}
+
+/** Where agent packages are unpacked: `.package/` in the jobs root (a name no job id can have). */
+export const packageRoot = (d: Pick<RunDeps, 'home' | 'jobsRoot'>): string => join(d.jobsRoot ?? workerJobsRoot(d.home), '.package')
+
+/** Remove one unpacked package (read-only, so unlocked first), by the same exact-folder rules as a job's folder. */
+async function removePackageDir(d: RunDeps, id: string, log: (l: string) => void): Promise<void> {
+  const root = packageRoot(d)
+  if (await refuseRemoval(d.home, id, d.botDirs, root)) return
+  await unlockForRemoval(join(root, id)).catch(() => {})
+  const r = await removeJobDir(d.home, id, d.botDirs, root)
+  if (!r.removed && r.why !== 'not there') log(`job ${id}: left its package folder in place: ${r.why}`)
+  await rmdir(root).catch(() => {}) // only when empty
+}
+
+/**
+ * Folders (and packages, and settings files) a worker that was stopped hard left behind: nothing
+ * runs yet, so every job-id folder in the jobs root is old. Skipped while another run holds the
+ * machine's job lock.
+ */
+export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Promise<void> {
+  const root = d.jobsRoot ?? workerJobsRoot(d.home)
+  for (const id of await pruneKept(d.home, d.botDirs, { rootDir: root }).catch(() => [] as string[])) log(`removed a kept checkout that was past its time: ${id}`)
+  for (const [base, isPkg] of [[root, false], [join(root, '.package'), true]] as const) {
+    for (const name of await readdir(base).catch(() => [] as string[])) {
+      const g = !isPkg && /^(j-[a-z0-9]+)\.grok$/.exec(name)
+      if (g) {
+        const r = await removeGrokHome(base, g[1]!)
+        if (r.removed) log(`removed a Grok home left by an earlier run: ${join(base, name)}`)
+        else log(`could not remove ${join(base, name)}: ${r.why}`)
+        continue
+      }
+      if (!JOB_ID_RE.test(name)) continue
+      if (isPkg) await unlockForRemoval(join(base, name)).catch(() => {})
+      // A folder a stopped worker left may hold an instance's git work that exists nowhere else: keep it (3 days, at most 5), never delete it.
+      if (!isPkg && !await refuseRemoval(d.home, name, d.botDirs, base)) {
+        const w = await findUnsavedWork(join(base, name), d.scanGit ? { git: d.scanGit } : {})
+        if (w.keep) {
+          const k = await keepJobDir(d.home, name, d.botDirs, base)
+          log(k.kept ? `kept a folder left by an earlier run, it holds git work (${w.why}): ${k.dir}, for ${KEEP_DAYS} days` : `left a folder from an earlier run in place, it holds git work (${w.why}) and could not be moved aside: ${k.why}`)
+          continue
+        }
+      }
+      const r = await removeJobDir(d.home, name, d.botDirs, base)
+      if (r.removed) log(`removed a folder left by an earlier run: ${join(base, name)}`)
+      else if (r.why !== 'not there') log(`could not remove ${join(base, name)}: ${r.why}`)
+    }
+  }
+  for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
+    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+/** Run one job in its own folder, sandboxed, and report through `link`. Returns 'revoked' when the link says the worker is no longer accepted. */
+/** The caps an Agent SDK job runs under here: what the primary sent, never above the caps, else the defaults. */
+const clampBudget = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(CAP_MAX_BUDGET_USD, v) : DEFAULT_MAX_BUDGET_USD)
+
+const clampTurns = (v: number | undefined): number => (typeof v === 'number' && Number.isFinite(v) && v >= 1 ? Math.min(CAP_MAX_TURNS, Math.floor(v)) : DEFAULT_MAX_TURNS)
+
+/**
+ * Setup (folder, clone or fetch, worktree, package) can take longer than the primary waits for a
+ * sign of life, so the job beats from the moment it is claimed and says each step in its log; the
+ * run's own beat takes over when the child starts. `stopped` is set when the primary no longer
+ * wants the job (gone, worker revoked, or cancelled): setup stops and cleans up.
+ */
+interface Setup {
+  /** The next batch number; the run goes on from here. Take it only after stop(): a setup report still queued
+   *  numbers itself when it is sent, and the primary drops a batch numbered below one it already has. */
+  nextSeq(): number
+  step(text: string): void
+  stopped: null | 'gone' | 'revoked' | 'cancel'
+  signal: AbortSignal
+  stop(): Promise<void>
+}
+
+function startSetup(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Setup {
+  let seq = 0
+  let chain: Promise<void> = Promise.resolve()
+  const ac = new AbortController()
+  const st: Setup = { nextSeq: () => ++seq, step: () => {}, stopped: null, signal: ac.signal, stop: async () => {} }
+  const send = (events: JobEvent[]) => {
+    chain = chain.then(async () => {
+      if (st.stopped) return
+      try {
+        const res = await link.report({ seq: ++seq, events })
+        if (res === 'revoked') st.stopped = 'revoked'
+        else if (res === 'gone') st.stopped = 'gone'
+        else if (res.cancel) st.stopped = 'cancel'
+      } catch (e) {
+        log(`job ${job.id}: could not report (${e instanceof Error ? e.message : String(e)}); will try again`)
+      }
+      if (st.stopped) ac.abort()
+    })
+  }
+  st.step = text => { log(`job ${job.id}: ${oneLine(text, 200)}`); send([{ type: 'progress', text: text.slice(0, 500) }]) }
+  const stopBeat = (d.setupBeat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => send([]))
+  // The claim itself is the first beat; the first report would also mark the job running before its child exists.
+  // Every caller waits for the reports already queued: the run numbers its batches after them (see nextSeq).
+  let stopping: Promise<void> | null = null
+  st.stop = () => (stopping ??= (async () => { stopBeat(); await chain })())
+  return st
+}
+
+/**
+ * The places a job (or its setup step) may not read: the worker's private places, other jobs' folders and packages, and with
+ * `net` the rest of the user's home but toolchains (homeDenyEntries). Real paths, as the sandboxes match them.
+ */
+async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: string, net: boolean, /** The Claude Code config folder the job's Claude Code runs with: its own session folder in it stays readable (claudeProjectDir). */ claudeConfigDir?: string): Promise<{ privateDirs: string[]; otherJobSet: Set<string>; closedRoots: string[]; denyGlobs: string[]; ownReadDirs: string[] }> {
+  // The run folder exists before the places a job may not read are listed from the home, so it is always among them.
+  await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
+  const real = async (p: string) => realpath(p).catch(() => p)
+  // Other jobs' folders (their checkouts) are private to them: a job reads only its own.
+  const jobsRootReal = await real(d.jobsRoot ?? workerJobsRoot(d.home))
+  const otherJobs = (await readdir(jobsRootReal).catch(() => [] as string[])).filter(n => !n.startsWith('.') && !n.startsWith(jobId))
+  // Other jobs' agent packages too (this job's own is read through its own folder name).
+  const pkgRootReal = await real(pkgRoot)
+  const otherPackages = (await readdir(pkgRootReal).catch(() => [] as string[])).filter(n => n !== jobId)
+  // Checkouts kept after their commits could not be sent are other jobs' folders too (named even before the first one is there).
+  const otherJobPaths = [...otherJobs.map(n => join(jobsRootReal, n)), keptRoot(d.home, jobsRootReal), ...otherPackages.map(n => join(pkgRootReal, n))]
+  const userReal = await real(d.userHome)
+  const homeLs = net ? await readdir(userReal).catch(() => [] as string[]) : []
+  const homeKids: Record<string, string[]> = {}
+  if (net) for (const k of ['.local', '.cargo']) if (homeLs.includes(k)) homeKids[k] = await readdir(join(userReal, k)).catch(() => [] as string[])
+  const claudeTmp = claudeSharedTmp({ uid: process.getuid?.() ?? 0, platform: process.platform, user: d.env.USER ?? d.env.LOGNAME })
+  const listed = privatePlaces({ jobDir: dir, otherJobDirs: otherJobPaths, claudeDirs: await Promise.all(claudeTmp.dirs.map(real)), ...(net ? { extraDirs: homeDenyEntries({ userHome: userReal, entries: homeLs, children: homeKids }) } : {}), userHome: userReal, seeyouraiHome: await real(d.home), homeEntries: await readdir(d.home).catch(() => []), botDirs: [...d.botDirs, ...(d.extraPrivate ?? []), join(await real(d.home), 'worker')], tmuxDirs: await Promise.all(tmuxSocketDirs({ uid: process.getuid?.() ?? 0, platform: process.platform, tmuxTmpdir: d.env.TMUX_TMPDIR }).map(real)) })
+  await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
+  // The seeyourai home and the jobs folder hold this job's own folder, so the list above cannot name them, and a job started
+  // later is not on it. Claude Code jobs get them closed whole, with the job's own folder and package opened again (jobSettings).
+  // Never the user's home or a folder above it (a seeyourai home set to the user's home would close the toolchains too).
+  // The job's own Claude Code session folder (where a large command output is saved for it to read back) is inside the worker's
+  // ~/.claude, which is private: that place leaves the list for everything beside the way down to the folder, and is closed whole.
+  // A real path, as the sandbox matches: an Ollama job's config folder is made only after this, so its parent is resolved.
+  const realConfig = claudeConfigDir ? await realpath(claudeConfigDir).catch(async () => join(await real(dirname(claudeConfigDir)), basename(claudeConfigDir))) : null
+  let own = realConfig ? claudeProjectDir(realConfig, dir) : null
+  // Fail closed: a folder that already holds files is not the job's alone (another working folder whose name Claude Code writes the
+  // same way would share it), and the sandbox's allowRead wins over denyRead, so those files could not be kept closed. Leave it
+  // closed with the rest of ~/.claude: that job just cannot read back large output.
+  if (own) { try { if (readdirSync(own).length) own = null } catch { /* absent: nothing in it */ } }
+  const opened = openOwnDirs({ privateDirs: listed, own: own ? [own] : [], list: p => { try { return readdirSync(p) } catch { return [] } } })
+  const privateDirs = opened.privateDirs
+  const closedRoots = [...new Set([await real(d.home), jobsRootReal, pkgRootReal, await real(join(d.userHome, '.seeyourai')), ...opened.closed])].filter(r => !inside(userReal, r))
+  return { privateDirs, otherJobSet: new Set(otherJobPaths), closedRoots, denyGlobs: claudeTmp.globs, ownReadDirs: own ? [own] : [] }
+}
+
+export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
+  const setup = startSetup(job, link, d, log)
+  try { return await runJobInner(job, link, d, log, setup) } finally { await setup.stop() }
+}
+
+async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void, setup: Setup): Promise<'ok' | 'revoked'> {
+  const now = d.now ?? Date.now
+  const settingsFile = join(runDir(d.home), `${job.id}.settings.json`)
+  const ollamaConfigDir = join(runDir(d.home), `${job.id}.claude`)
+  const grokRoot = d.jobsRoot ?? workerJobsRoot(d.home)
+  let grokMade = false
+  const harness: JobHarness = job.harness ?? 'claude'
+  const needsBrowser = job.needs?.includes('browser') === true
+  const sdk = job.runner === 'agent-sdk'
+  const keyFile = join(runDir(d.home), `${job.id}.key`)
+  let secret = ''
+  let workspaceId: string | undefined
+
+  log(`job ${job.id}: started — ${oneLine(job.prompt, 120)}`)
+
+  const failEarly = async (msg: string, reason?: string) => {
+    log(`job ${job.id}: failed — ${oneLine(msg, 160)}`)
+    if (setup.stopped === 'gone' || setup.stopped === 'revoked') { d.onState?.({ job: job.id, state: 'finished', detail: setup.stopped }); return }
+    await link.finish({ status: 'failed', result: msg, ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: null }).catch(() => {})
+    d.onState?.({ job: job.id, state: 'finished', detail: 'failed' })
+  }
+  const failBrowser = async (why: string) => {
+    const reason = `Browser preflight failed: ${why}`
+    await failEarly(`${reason}. The agent did not start.`, reason)
+  }
+
+  if (d.onlyHarnesses && !d.onlyHarnesses.includes(harness)) {
+    await failEarly(`${harness} jobs require a worker computer (only ${d.onlyHarnesses.join(' or ')} run here)`)
+    return 'ok'
+  }
+  // Checked again here (the primary refuses it too): a repo is untrusted content, never run by a tool with its sandbox off.
+  if (job.repo && !REPO_HARNESSES.includes(harness)) {
+    await failEarly(repoHarnessRefusal(harness))
+    return 'ok'
+  }
+  // The Agent SDK runs Claude Code underneath: no other harness, and a refusal (never a looser run) for anything it cannot hold to.
+  if (sdk && harness !== 'claude') {
+    await failEarly(`the Agent SDK runner only runs Claude Code jobs, not ${harness}`)
+    return 'ok'
+  }
+  // Claude Code's Bash sandbox under Ubuntu's AppArmor user-namespace restriction: seeyourai's own bwrap copy, or a refusal here, before any model call.
+  let sandboxFirst: string | undefined
+  if ((harness === 'claude' || harness === 'ollama') && (d.platform ?? platform()) === 'linux') {
+    const c = await (d.jobSandbox ?? defaultJobSandbox)()
+    if (!c.ok) { await failEarly(sandboxExceptionRefusal(c.state)); return 'ok' }
+    sandboxFirst = c.pathFirst
+  }
+  const persistent = !!job.instance
+  // A steerable job takes `job say` messages as further turns while it works; it is still a job: it has its timeout and ends with its result.
+  const steer = !persistent && job.steerable === true && harness === 'claude' && !sdk && !!link.inbox
+  if (persistent && (harness !== 'claude' || sdk)) {
+    await failEarly('a live instance runs on Claude Code from an agent package only (no API-key runner)')
+    return 'ok'
+  }
+  // Web search is a tool of Anthropic's API, given to Claude Code by `claude -p` only: never dropped without a word.
+  if (job.web && (harness !== 'claude' || sdk)) {
+    await failEarly('web search (--web) is for Claude Code jobs only (not the API-key runner or another tool)')
+    return 'ok'
+  }
+  if (persistent && !link.inbox) {
+    await failEarly('a live instance needs an inbox to be sent messages through')
+    return 'ok'
+  }
+  if (needsBrowser && harness !== 'claude' && harness !== 'ollama') {
+    await failBrowser(`${harness} does not use Claude Code's Bash sandbox`)
+    return 'ok'
+  }
+  const browser = needsBrowser
+    ? await (d.findBrowser ?? findJobBrowser)({ env: d.env, userHome: d.userHome, platform: platform() })
+    : null
+  if (needsBrowser && !browser) {
+    await failBrowser('the headless browser reported by this computer is no longer available')
+    return 'ok'
+  }
+  const browserNote = browserJobNote({ browser, trusted: job.trustedComputer === true, platform: platform() })
+  const resolved = await resolveJobHarness(harness, d, job.model)
+  if (!resolved.ok) {
+    await failEarly(resolved.error)
+    return 'ok'
+  }
+  if (sdk) {
+    let found: { key: string; from: string; workspaceId?: string } | null = null
+    try { found = await (d.apiKey ?? (a => findJobApiKey({ home: d.home, agent: a, ...(d.localJobs ? { local: true } : {}), ...(d.primaryNodeId ? { primaryNodeId: d.primaryNodeId } : {}) })))(job.agent) }
+    catch (e) {
+      // A key file that is refused is said as that, never as "no key" and never replaced by another key.
+      await failEarly(e instanceof KeyRuleError ? e.message : e instanceof WorkspaceIdError ? `the workspace id was refused: ${e.message}` : e instanceof KeyFileError ? `the API key file was refused: ${e.message}` : noKeyMessage(job.agent))
+      return 'ok'
+    }
+    if (!found) {
+      await failEarly(noKeyMessage(job.agent))
+      return 'ok'
+    }
+    secret = found.key
+    workspaceId = found.workspaceId
+    log(`job ${job.id}: runner Agent SDK, billed to the API key from ${found.from}`)
+  }
+
+  // Hosts the job may reach must not lead to this computer or its private network: resolved now, before anything is set up.
+  const wantHosts = allowHostsOf(job.allowHosts)
+  if (wantHosts.length) {
+    const bad = await refusedHosts(wantHosts, d.resolveHost)
+    if (bad.length) {
+      for (const b of bad) log(`job ${job.id}: refused host ${b.host}: ${b.why}`)
+      await failEarly(`the job asked for network hosts this worker refuses: ${bad.map(b => `${b.host} (${b.why})`).join('; ')}`)
+      return 'ok'
+    }
+  }
+
+  let dir: string
+  try {
+    dir = await makeJobDir(d.home, job.id, d.jobsRoot)
+  } catch (e) {
+    await failEarly(`the worker could not make the job's folder: ${e instanceof Error ? e.message : String(e)}`)
+    return 'ok'
+  }
+
+  let cloneDir: string | null = null
+  /** When a setup step began (wall clock): the agent's own sweep counts the job's processes from there. */
+  let setupStartedAt: number | undefined
+  /** The commit a repo job was given: what its own commits are counted from. */
+  let baseSha: string | null = null
+  /** What the job could not read (set once known): the sandbox the folder's git work is looked at in hides the same places. */
+  let scanDeny: string[] = []
+  /** A live instance's folder has been looked through for git work, and kept when it held some (never twice). */
+  let unsavedChecked: { kept: KeptCheckout | null; why: string } | null = null
+  let revoked = false
+  // The primary no longer wants this job: nothing further is set up, and the folders go in the finally below.
+  const stoppedInSetup = async (): Promise<'ok' | 'revoked'> => {
+    log(`job ${job.id}: stopped during setup (${setup.stopped}); cleaning up`)
+    if (setup.stopped === 'cancel') await link.finish({ status: 'cancelled', result: '', reason: 'cancelled', exitCode: null }).catch(() => {})
+    d.onState?.({ job: job.id, state: 'finished', detail: setup.stopped ?? 'stopped' })
+    return setup.stopped === 'revoked' ? 'revoked' : 'ok'
+  }
+  // Where an agent package is unpacked: read-only, beside the jobs' folders and never inside one.
+  const pkgRoot = packageRoot(d)
+  let pkgDir: string | null = null
+  /** Look through a live instance's folder (no repo of its own) for git work found nowhere else, and keep the folder if there is some. Once. */
+  const keepUnsavedWork = async (): Promise<{ kept: KeptCheckout | null; why: string } | null> => {
+    if (!persistent || job.repo) return null
+    if (unsavedChecked) return unsavedChecked
+    const w = await findUnsavedWork(dir, { readDeny: scanDeny, ...(d.scanGit ? { git: d.scanGit } : {}) })
+    if (!w.keep) return (unsavedChecked = { kept: null, why: '' })
+    const k = await keepJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
+    if (k.kept) log(`job ${job.id}: its folder held git work (${w.why}); kept at ${k.dir} for ${KEEP_DAYS} days`)
+    else log(`job ${job.id}: its folder held git work (${w.why}) but could not be kept: ${k.why}`)
+    return (unsavedChecked = { why: w.why, kept: k.kept ? { computer: hostname(), dir: k.dir, days: KEEP_DAYS } : null })
+  }
+  /** A trusted computer's agent network: the worker's own any-host proxy, for the job's life. */
+  let openProxy: EgressProxy | null = null
+  try {
+    if (job.repo) {
+      try {
+        const wt = await prepareJobWorktree({ home: d.home, jobDir: dir, repo: job.repo, ref: job.ref, allowLocal: d.allowLocalRepo, exec: d.gitExec, onStep: setup.step, signal: setup.signal, now, ...(d.checkoutTimeoutMs ? { checkoutTimeoutMs: d.checkoutTimeoutMs } : {}) })
+        cloneDir = wt.cloneDir
+        baseSha = await headOf(dir)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        if (setup.stopped) return await stoppedInSetup()
+        await failEarly(msg, msg)
+        return 'ok'
+      }
+      if (setup.stopped) return await stoppedInSetup()
+      // The repo's setup step (workers/setup-phase.ts): only for a repo the computer that queued the job trusts, before
+      // anything else is given to the job. A failed setup ends the job here: the agent never starts on a half-installed tree.
+      const plan = planSetup({ grant: job.setup, jobJson: await readJobJson(dir), allowHosts: allowHostsOf(job.allowHosts) })
+      if (plan.kind === 'skip') setup.step(plan.note)
+      else if (plan.kind === 'fail') {
+        await failEarly(plan.reason, plan.reason)
+        return 'ok'
+      } else if (plan.kind === 'run') {
+        for (const n of plan.notes) setup.step(n)
+        // The owner's own command is not repeated where agents read the log; the repo's is the repo's.
+        setup.step(`Setup: ${plan.from === 'owner' ? 'the owner\'s command (--setup)' : `${plan.run.slice(0, 300)} (${JOB_JSON_PATH})`}; network: ${plan.open ? 'any public host over HTTPS (trusted computer)' : plan.hosts.length ? plan.hosts.join(', ') : 'none'}; limit ${Math.round(plan.timeoutSec / 60) || 1} min`)
+        // Its read limits: the job's, the whole home but toolchains, shared temp folders and volumes, and every agent package
+        // (this job's is unpacked only after setup and its leftovers are gone).
+        const { privateDirs: jobDeny } = await jobOffLimits(d, dir, job.id, pkgRoot, true)
+        // The job list drops any place that holds the checkout (Claude Code's deny would win over the job's own folder). The setup
+        // sandbox re-opens the checkout itself after its deny list, so it gets those whole: the seeyourai home and the jobs root,
+        // which also covers every other job's checkout, including one made after this list is.
+        const holders = await Promise.all([d.home, d.jobsRoot ?? workerJobsRoot(d.home), join(d.userHome, '.seeyourai')].map(p => realpath(p).catch(() => p)))
+        const setupDeny = [...new Set([...jobDeny, ...holders, ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
+        let shown = 0
+        const out = await runSetupStep({
+          jobId: job.id, jobDir: dir, run: plan.run, hosts: plan.hosts, ...(plan.open ? { open: true } : {}), timeoutSec: plan.timeoutSec, readDeny: setupDeny,
+          path: d.env.PATH ?? '/usr/bin:/bin', signal: setup.signal, now, log,
+          // Its process group is recorded as a job's, as the agent's is (local jobs: the daemon refuses a call from inside a job).
+          onStarted: pid => d.onState?.({ job: job.id, state: 'setup-started', pid }),
+          ...(d.resolveHost ? { resolve: d.resolveHost } : {}), ...(d.setupDial ? { dial: d.setupDial } : {}), ...(d.setupTimer ? { timer: d.setupTimer } : {}),
+          onLine: l => {
+            if (shown < MAX_SETUP_EVENT_LINES) setup.step(`setup | ${l}`)
+            else if (shown === MAX_SETUP_EVENT_LINES) setup.step(`setup | (more output in ${SETUP_DIR_NAME}/${SETUP_LOG_NAME} in the checkout)`)
+            shown++
+          },
+        })
+        if (!out.ok) {
+          if (out.stopped || setup.stopped) return await stoppedInSetup()
+          await failEarly(`${out.reason}. The agent did not start.\n\nLast lines of the setup log:\n${out.tail.join('\n')}`, out.reason)
+          return 'ok'
+        }
+        setupStartedAt = out.startedAt
+        setup.step(`Setup done in ${out.seconds}s; its log is ${SETUP_DIR_NAME}/${SETUP_LOG_NAME} in the checkout`)
+      }
+      if (setup.stopped) return await stoppedInSetup()
+    }
+
+    // The agent package: fetched over the same link, its hash checked, then written into a
+    // READ-ONLY folder outside the job's own and given to Claude Code as extra system prompt.
+    let promptFile: string | undefined
+    let pluginDir: string | undefined
+    let pkgSkills: string[] = []
+    if (job.package) {
+      if (harness !== 'claude' && harness !== 'ollama') {
+        await failEarly('an agent package is only sent to jobs run by Claude Code or Ollama')
+        return 'ok'
+      }
+      try {
+        const gz = await link.fetchPackage?.()
+        if (!gz) throw new PackageError('the package could not be fetched from the primary')
+        pkgDir = await makeJobDir(d.home, job.id, pkgRoot)
+        const done = await unpackPackage(gz, { sha256: job.package.sha256, jobId: job.id, destDir: pkgDir, now: now(), liveSkills: true, browserNote })
+        promptFile = done.promptFile
+        pluginDir = done.pluginDir
+        pkgSkills = done.skills
+        for (const t of done.stripped) setup.step(`Skill file cleaned: ${t}`)
+        pkgDir = done.dest
+        log(`job ${job.id}: package ${done.files} files, ${done.bytes} bytes, ${job.package.sha256.slice(0, 12)}`)
+        setup.step(`Unpacked the agent package (${done.files} files)`)
+        // What the job got, in the job log: the size by part, and how the skills and the MCP list reach it.
+        setup.step(`Package size: ${done.bytes} bytes (${Object.entries(done.parts).map(([k, n]) => `${k} ${n}`).join(', ')}), read-only, outside ${job.repo ? 'the repo checkout' : 'the job folder'}`)
+        setup.step(done.pluginDir ? `Skills live (loaded with --plugin-dir): ${done.skills.join(', ')}` : 'No skills in the package')
+        setup.step(done.mcp.length ? `The agent's MCP servers are listed with secrets removed and NOT started in this job: ${done.mcp.join(', ')}` : 'No MCP servers listed')
+      } catch (e) {
+        await failEarly(`the agent package was refused: ${e instanceof Error ? e.message : String(e)}`)
+        return 'ok'
+      }
+    } else if (job.agent && harness !== 'claude' && harness !== 'ollama') setup.step(`Skills, notes and instructions are not sent to ${harness} jobs (only Claude Code reads the package): this job has the prompt alone`)
+
+    if (setup.stopped) return await stoppedInSetup()
+    // The job's tool server (ask, propose, note, link, done), for Claude Code and Ollama jobs: it talks to the runner
+    // through a folder inside the job folder, and the runner sends its calls to the primary with the job's key.
+    let toolServer: JobToolServer | undefined
+    let bridge: ReturnType<typeof bridgeRunner> | undefined
+    if ((harness === 'claude' || harness === 'ollama') && link.tool && d.toolServer !== null) {
+      const argv = d.toolServer ?? [...defaultSelfRun(d), 'internal', 'job-tools']
+      await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
+      // The bridge is in the run folder too: the job's sandbox cannot write there, so it cannot forge a request or an answer.
+      const bdir = join(runDir(d.home), `${job.id}.bridge`)
+      await rm(bdir, { recursive: true, force: true }).catch(() => {})
+      await mkdir(bdir, { recursive: true, mode: 0o700 })
+      toolServer = toolServerCommand({ runDir: runDir(d.home), argv, bridgeDir: bdir, ...(d.toolServer ? {} : { emptyConfig: '/dev/null' }) })
+      bridge = bridgeRunner(bdir, call => link.tool!(call))
+    }
+
+    const real = async (p: string) => realpath(p).catch(() => p)
+    // A trusted computer (the primary's word, sent with the job): normal network for the agent, through the worker's own proxy
+    // (any public host over HTTPS, never this computer or its network). Only Claude Code's sandbox (Claude Code, Ollama) is
+    // pointed at it; other tools keep their own closed network.
+    if (job.trustedComputer === true && (harness === 'claude' || harness === 'ollama')) {
+      // No proxy, no network: never a looser run than asked for.
+      openProxy = await startEgressProxy({ hosts: [], anyHost: true, ...(d.resolveHost ? { resolve: d.resolveHost } : {}), ...(d.setupDial ? { dial: d.setupDial } : {}) })
+        .catch((e: unknown) => { setup.step(`Trusted computer, but its network proxy could not start (${e instanceof Error ? e.message : String(e)}): this job has no network`); return null })
+      if (openProxy) setup.step('Network: normal for this job (trusted computer): any public host over HTTPS, nothing on this computer or its network')
+    } else if (job.trustedComputer === true) setup.step(`Trusted computer, but ${harness} jobs keep a closed network (only Claude Code's sandbox can be opened)`)
+    // A job that may reach the network gets the rest of the user's home closed too (homeDenyEntries).
+    // So does a job with web search: what it reads could go out in a search, so it reads as little of the home as one with network.
+    // A clone (instance) on a trusted computer gets web search too, by default (it is a Claude Code run; an untrusted computer's clone stays without).
+    const web = job.web === true || (persistent && job.trustedComputer === true && harness === 'claude' && !sdk)
+    const allowHosts = allowHostsOf(job.allowHosts)
+    // The config folder the job's Claude Code runs with (Claude Code, Ollama's Claude Code and the Agent SDK's): as jobEnv passes it.
+    const claudeConfigDir = harness === 'ollama' ? ollamaConfigDir : harness === 'claude' ? (d.env.CLAUDE_CONFIG_DIR || join(d.env.HOME || d.userHome, '.claude')) : undefined
+    const { privateDirs, otherJobSet, closedRoots, denyGlobs, ownReadDirs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null || web, claudeConfigDir)
+    scanDeny = privateDirs
+    if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
+    if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
+    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined, ownReadDirs })
+    // The job's own temp folder lives in the checkout. The probe uses the job sandbox settings,
+    // before adding the SDK's API-key helper.
+    const tmpDir = await makeJobTmpDir(dir)
+    // The folder for files the job brings back, when the primary keeps them (an older one does not say so, and the job is not told).
+    const outputs = job.files === true && !persistent && !!link.sendFile
+    if (outputs) await makeOutputDir(dir)
+    // Only a trusted computer's browser job got anything widened, so only it is checked; elsewhere the job runs as before.
+    if (browser && job.trustedComputer === true) {
+      await writeFileAtomic(settingsFile, JSON.stringify(settings, null, 2), { mode: 0o600 })
+      let probeDir: string | undefined
+      let why: string | null
+      try {
+        // The installed binary can live under the closed seeyourai home. Stage a temporary copy in the job's
+        // writable area so compiled installs can probe without opening another sandbox read path.
+        const binary = compiledBinary()
+        let compiled: string | undefined
+        if (binary) {
+          probeDir = await mkdtemp(join(tmpDir, 'probe-launcher-'))
+          compiled = join(probeDir, 'seeyourai')
+          await copyFile(binary, compiled, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
+        }
+        why = await (d.browserPreflight ?? browserPreflight)({
+          claudeBin: resolved.bin, settingsFile, cwd: dir, tmpDir, executable: browser.executable, ambient: d.env,
+          signal: setup.signal, compiled, bind: platform() === 'linux',
+        })
+      } catch (e) {
+        why = e instanceof Error ? e.message : String(e)
+      } finally {
+        if (probeDir) await rm(probeDir, { recursive: true, force: true }).catch(() => {})
+      }
+      if (setup.stopped) return await stoppedInSetup()
+      if (why !== null) {
+        await failBrowser(why)
+        return 'ok'
+      }
+      setup.step(`Browser preflight passed. Headless browser: ${browser.executable}`)
+    }
+    // The key: a file in the run folder (the job's sandbox may not read it), named by the key helper, gone with the job.
+    if (sdk) await writeFileAtomic(keyFile, `${secret}\n`, { mode: 0o600 })
+    if (!browser || sdk) await writeFileAtomic(settingsFile, JSON.stringify(sdk ? withKeyHelper(settings, keyFile, workspaceId) : settings, null, 2), { mode: 0o600 })
+    if (harness === 'ollama') await mkdir(ollamaConfigDir, { recursive: true, mode: 0o700 })
+
+    // A Grok job gets its own Grok home (sign-in copy + its sandbox profile with the private places denied), gone with the job.
+    let grok: { home: string; profile: string } | undefined
+    if (harness === 'grok') {
+      const userReal = await real(d.userHome)
+      const grokDirs = realGrokDirs({ userHome: userReal, grokHome: d.env.GROK_HOME ? await real(d.env.GROK_HOME) : undefined })
+      // The private places for Claude include the whole ~/.grok; a Grok job gets each entry of it but the one holding the grok program.
+      const wholeGrok = new Set(grokDirs)
+      const grokEntries = await grokDenyEntries({ dirs: grokDirs, binary: resolved.bin })
+      const gh = await makeGrokHome({
+        root: grokRoot, id: job.id,
+        authSource: join(d.env.GROK_HOME || join(d.userHome, '.grok'), 'auth.json'),
+        deny: [
+          ...[...new Set([...privateDirs.filter(p => !wholeGrok.has(p)), ...grokEntries])].filter(p => !inside(dir, p) && (!inside(grokRoot, p) || otherJobSet.has(p)) && !inside(p, grokRoot)),
+          // The checkout's hooks and pointers elsewhere, closed (Grok's profile cannot make a file read-only, only closed;
+          // git runs without these). Its config and .gitmodules must stay readable for git, so they are not on the list.
+          ...GROK_GIT_DENY.map(f => join(dir, f)),
+        ],
+        denyGlobs: [...grokClosedGlobs({ closedRoots, own: [dir, join(await real(grokRoot), `${job.id}.grok`)] }), ...denyGlobs.filter(grokGlobOk)],
+      })
+      grokMade = true
+      if (!gh.signedIn) log(`job ${job.id}: no Grok sign-in found to copy; Grok will report being signed out`)
+      grok = { home: gh.dir, profile: GROK_JOB_PROFILE }
+    }
+
+    // The job has the ask tool: its task ends with one line saying a question written in the reply is lost (an instance keeps its own header).
+    // A web job with no agent package (whose instructions say it) is told in its task that what the web returns is data.
+    // So is a clone that has web search from its computer's trust: its package was built without --web, so it does not say it.
+    const prompt = [web && (!pkgDir || job.web !== true) ? WEB_UNTRUSTED_LINE : undefined, !pkgDir ? browserNote : undefined, outputs ? outputsTaskLine() : undefined, job.prompt]
+      .filter((part): part is string => part !== undefined).join('\n\n')
+    const taskText = toolServer && !persistent ? withToolReminder(prompt) : prompt
+    if (sdk && pluginDir) setup.step('The API-key runner reads skills as text (the Agent SDK is not given the skills plugin): they stay listed in the prompt')
+    const cmd = sdk
+      ? {
+          args: sdkJobArgs({ selfRun: d.jobSdk ?? defaultSelfRun(d), claudeBin: resolved.bin, settingsFile, cwd: dir, maxBudgetUsd: clampBudget(job.maxBudgetUsd), maxTurns: clampTurns(job.maxTurns), model: job.model, promptFile, toolServer }),
+          env: withJobTmp(sdkJobEnv(d.env), tmpDir),
+          stdin: taskText,
+        }
+      : buildJobCommand({
+          harness,
+          bin: resolved.bin,
+          prompt: taskText,
+          settingsFile,
+          model: resolved.ollama?.model ?? job.model,
+          ambient: d.env,
+          promptFile,
+          ...(pluginDir ? { pluginDir } : {}),
+          ...(persistent || steer ? { streamInput: true } : {}),
+          ...(web ? { web: true } : {}),
+          ...(toolServer ? { toolServer } : {}),
+          ...(grok ? { grok } : {}),
+          tmpDir,
+          ollama: resolved.ollama ? { url: resolved.ollama.url, configDir: ollamaConfigDir } : undefined,
+        })
+    // Only the Claude Code a job starts gets seeyourai's own bwrap copy first on PATH; everything else keeps /usr/bin/bwrap.
+    if (sandboxFirst) cmd.env.PATH = pathWithSandbox(cmd.env.PATH, sandboxFirst)
+    // The Agent SDK child starts in the run folder, which the job cannot write: a repo's own bunfig.toml or .env never meets it. Claude Code itself gets the job's folder as its working folder (--cwd).
+    // Scanned before the child starts and again when its report arrives; a file made in between counts, and either scan failing stops the job.
+    const scanPlaces = localScanPlaces({ jobDir: dir, userHome: d.userHome, ...(cmd.env.HOME ? { ambientHome: cmd.env.HOME } : {}), ...(cmd.env.CLAUDE_CONFIG_DIR ? { configDir: cmd.env.CLAUDE_CONFIG_DIR } : {}) })
+    const syncedNames = new Set<string>()
+    const syncRoots = new Set([join(d.userHome, '.claude', 'skills'), ...(cmd.env.HOME ? [join(cmd.env.HOME, '.claude', 'skills')] : []), ...(cmd.env.CLAUDE_CONFIG_DIR ? [join(cmd.env.CLAUDE_CONFIG_DIR, 'skills')] : [])])
+    const namesBefore = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots)
+    // Looked up before the child starts: nothing may be awaited between the spawn and the readers below, or a fast child's output can be gone before they attach.
+    // What paid for it, when this computer knows: the key it injected, or a plan sign-in. Nothing when unknown.
+    const jobBilling: 'plan' | 'api-key' | undefined = sdk ? 'api-key'
+      : harness !== 'claude' || resolved.ollama ? undefined
+        : await (d.authKind ?? (async () => (await readAuth({ botDir: join(d.home, 'worker'), env: cmd.env, home: d.home, claudeHome: cmd.env.CLAUDE_CONFIG_DIR || join(d.userHome, '.claude') }).catch(() => null))?.kind))().catch(() => undefined)
+    const child = processLauncher.start({ argv: cmd.args, cwd: sdk ? runDir(d.home) : dir, env: { ...cmd.env, [JOB_TAG_ENV]: job.id } })
+    // Everything that stands in the job's folder or came from the harness is found again at the end: a process that left the group (setsid) is killed too.
+    const sweeper = child.pid ? trackJob({ rootPid: child.pid, dir, id: job.id, log, ...(setupStartedAt !== undefined ? { since: setupStartedAt } : {}) }) : null
+    // When the child exits, anything it left running in its group goes too; then the pipes close.
+    const closed = new Promise<void>(r => { child.on('close', () => r()); child.on('error', () => r()) })
+    const exited = new Promise<number | null>(r => { child.on('exit', code => r(code)); child.on('error', () => r(null)) })
+      .then(async code => {
+        try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { /* none left */ }
+        const left = await sweeper?.sweep().catch(() => 0) ?? 0
+        if (left) log(`job ${job.id}: ${left} process${left === 1 ? '' : 'es'} had left the job's process group and ${left === 1 ? 'was' : 'were'} killed`)
+        await closed
+        return code
+      })
+    child.stdin.on('error', () => {})
+    // An instance keeps its stdin open for the rest of its life: its first turn is the prompt, the rest come from its inbox.
+    const userTurn = (text: string): string => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`
+    if (persistent || steer) child.stdin.write(userTurn(taskText))
+    else if (cmd.stdin !== undefined) child.stdin.end(cmd.stdin)
+    else child.stdin.end()
+    d.onState?.({ job: job.id, state: 'started', pid: child.pid })
+    let workerStopped = false
+    let killedFor: 'cancel' | 'revoked' | 'timeout' | 'guard' | 'lost' | null = null
+    const kill = (why: 'cancel' | 'revoked' | 'timeout' | 'guard' | 'lost') => {
+      if (killedFor) return
+      killedFor = why
+      // The whole process group: the harness and anything it started.
+      try { if (child.pid) process.kill(-child.pid, 'SIGKILL') } catch { try { child.kill('SIGKILL') } catch { /* gone */ } }
+      d.onState?.({ job: job.id, state: 'killed', detail: why })
+    }
+
+    // Events go back in numbered batches; a batch that did not get through is sent again as it was.
+    const queue: JobEvent[] = []
+    // An instance that has not heard from the primary for this long ends itself: never a copy left running with no one to answer to.
+    let lastHeard = now()
+    let batch: { seq: number; events: JobEvent[] } | null = null
+    let inFlight: Promise<void> | null = null
+    const send = async (): Promise<void> => {
+      // The child can print before setup's last steps are sent: those go first, or a step would be lost.
+      if (!batch) { await setup.stop(); batch = { seq: setup.nextSeq(), events: queue.splice(0, 200) } }
+      try {
+        const res = await link.report(batch)
+        lastHeard = now()
+        if (res === 'revoked') { revoked = true; kill('revoked'); return }
+        if (res === 'gone') { kill('cancel'); batch = null; return }
+        batch = null
+        d.onState?.({ job: job.id, state: 'reported' })
+        if (res.cancel) kill('cancel')
+      } catch (e) {
+        log(`job ${job.id}: could not report (${e instanceof Error ? e.message : String(e)}); will send again`)
+      }
+    }
+    const flush = (): Promise<void> => {
+      if (!inFlight) inFlight = send().finally(() => { inFlight = null; if (queue.length && !killedFor) void flush() })
+      return inFlight
+    }
+
+    let resultText = ''
+    let resultOk: boolean | null = null
+    let costUsd: number | undefined
+    let tokens: JobTokens | undefined
+    let limitHit: 'budget' | 'turns' | undefined
+    let modelUsed = resolved.ollama?.model
+    const plainOut: string[] = []
+    let initSeen = false
+    let guardWhy = ''
+    let initNotice: Promise<void> = Promise.resolve()
+    const guardStop = (why: string, plain = false) => {
+      // The first reason stands: lines the dying child still wrote (already in the same read, or written before the kill landed) must not replace it.
+      if (guardWhy) return
+      guardWhy = plain ? `stopped: ${why}` : `stopped: Claude Code loaded more than it was asked to (${why})`
+      log(`job ${job.id}: ${guardWhy}`)
+      kill('guard')
+    }
+    const handleLine = (line: string): boolean => {
+      // The first start-up report is checked against what we asked for; anything else loaded stops the job.
+      // Nothing but system notices may come before it (a real run starts with a UI notice), and it must come.
+      if ((harness === 'claude' || harness === 'ollama') && !initSeen) {
+        let o: Record<string, unknown> | null = null
+        try { const v = JSON.parse(line); if (v && typeof v === 'object') o = v as Record<string, unknown> } catch { /* not JSON */ }
+        if (o) {
+          if (o.type === 'system' && o.subtype === 'init') {
+            initSeen = true
+            // Scanned now, when the report arrives (after start-up), so a file made since the job began is seen; an unreadable folder gives undefined and stops the job.
+            const namesNow = localExtensionNames(scanPlaces.roots, scanPlaces.direct, syncedNames, syncRoots)
+            const localNames = namesBefore && namesNow ? [...new Set([...namesBefore, ...namesNow])] : undefined
+            if (!localNames) { guardStop('a skill, agent or command folder could not be read, so user files could not be ruled out'); return false }
+            const c = checkInit(o, { withTools: !!toolServer, localNames, syncedNames: [...syncedNames], ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}), ...(web ? { web: true } : {}) })
+            if (typeof o.model === 'string') modelUsed = o.model.slice(0, 120)
+            if (!persistent && typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
+            if (!c.ok) { guardStop(c.why); return false }
+            // A new bare command with nothing else unexpected is taken as Claude Code's own; say so once per name.
+            // The owner sees it in the job's transcript (the same path as the Claude Code version line); the names told
+            // so far are kept under the worker's own folder so a restart does not tell them again.
+            const cmds = [...(c.newCommands ?? []).map(n => `/${n}`), ...(c.newSkills ?? []).map(n => `skill ${n}`), ...(c.newAgents ?? []).map(n => `agent ${n}`)]
+            if (cmds.length) {
+              initNotice = noticeNewCommands(cmds, join(d.home, 'worker', 'seen-commands.json')).then(fresh => {
+                if (!fresh.length) return
+                const msg = `Claude Code ${oneLine(String(o.claude_code_version ?? '?'), 40)} has slash commands, skills or agents not on the built-in list, let through as its own (no plugin, MCP server or user file came with them): ${fresh.slice(0, 6).join(', ')}; add them to init-guard.ts`
+                log(`job ${job.id}: ${msg}`)
+                queue.push({ type: 'text', text: msg })
+              }).catch(() => {})
+            }
+          } else if (o.type === 'result' && o.is_error === true) {
+            // Claude Code failed to start (sign-in, sandbox, a missing tool): say what it said, not that it loaded too much.
+            const text = typeof o.result === 'string' ? o.result : ''
+            guardStop(missingSandboxTool(n => (d.which ?? Bun.which)(n, { PATH: d.env.PATH ?? '' }), d.platform ?? platform()) ??
+              `Claude Code did not start: ${oneLine(redactSecrets(text, [secret]), 200) || 'it reported an error'}`, true)
+            return false
+          } else if (o.type !== 'system') {
+            guardStop(missingSandboxTool(n => (d.which ?? Bun.which)(n, { PATH: d.env.PATH ?? '' }), d.platform ?? platform()) ?? describeFirstEvent(o), true)
+            return false
+          }
+        }
+      }
+      const p = parseStreamLine(line)
+      if (p.kind !== 'none') {
+        // A steerable job is done when its turn is: closing its input lets Claude Code exit (a message after this is too late, and says so by the job ending).
+        if (steer && p.kind === 'result') {
+          try { child.stdin.end() } catch { /* gone */ }
+          // Tell the primary the turn is over, so `job say` says so instead of queueing a message nobody will read.
+          void Promise.resolve(link.inbox!(0, 0, undefined, true)).catch(() => {})
+        }
+        if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultOk = p.ok; costUsd = p.costUsd; tokens = p.tokens; limitHit = p.limit }
+        for (const ev of p.events) {
+          if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
+          else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
+        }
+        // Whatever the job printed goes through the key's redaction before it is queued, logged or sent anywhere.
+        const redacted = secret ? p.events.map(ev => ('text' in ev && typeof ev.text === 'string' ? { ...ev, text: redactSecrets(ev.text, [secret]) } : ev)) : p.events
+        // A live instance's own words are its answer to the owner: sent as `text` events, which the primary posts to the
+        // instance's thread as the clone's messages. As `progress` they became compact note rows the owner did not see.
+        const safe = persistent ? redacted.map((ev): JobEvent => (ev.type === 'progress' ? { type: 'text', text: ev.text } : ev)) : redacted
+        queue.push(...safe)
+        return safe.length > 0
+      }
+      if (harness !== 'claude' && harness !== 'ollama' && line.trim() && !line.trimStart().startsWith('{')) {
+        plainOut.push(line)
+        log(`job ${job.id}: ${oneLine(line, 200)}`)
+        queue.push({ type: 'progress', text: line.slice(0, 6000) })
+        return true
+      }
+      return false
+    }
+    let partial = ''
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      partial += chunk
+      if (partial.length > 4 * 1024 * 1024) partial = partial.slice(-1024 * 1024)
+      let nl: number
+      let got = false
+      while ((nl = partial.indexOf('\n')) >= 0) {
+        const line = partial.slice(0, nl)
+        partial = partial.slice(nl + 1)
+        if (handleLine(line)) got = true
+      }
+      if (got) void flush()
+    })
+    let stderrTail = ''
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (c: string) => { stderrTail = (stderrTail + c).slice(-2000) })
+
+    // Told to stop (Ctrl-C, the service stopping): the job goes first, never left running.
+    const onAbort = () => { if (!killedFor) workerStopped = true; kill('cancel') }
+    d.signal?.addEventListener('abort', onAbort)
+    if (d.signal?.aborted) onAbort()
+    const started = now()
+    await setup.stop() // the run's own beat takes over
+    const stopBeat = (d.beat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => {
+      if (!persistent && now() - started > job.timeoutSec * 1000) kill('timeout')
+      if (persistent && now() - lastHeard > (d.instanceLostMs ?? INSTANCE_LOST_MS)) kill('lost')
+      if (!initSeen && (harness === 'claude' || harness === 'ollama') && now() - started > INIT_WAIT_MS) guardStop('no start-up report within 45 seconds')
+      void flush()
+    })
+    // The instance's inbox: what the owner and the agent say to it becomes its next turns; `ended` is the primary's word to stop.
+    const inboxAc = new AbortController()
+    const inboxLoop = persistent || steer ? (async () => {
+      let after = 0
+      while (!killedFor && !inboxAc.signal.aborted) {
+        try {
+          const r = await link.inbox!(after, d.waitS ?? 25, inboxAc.signal)
+          lastHeard = now()
+          if (r === 'revoked') { revoked = true; kill('revoked'); return }
+          if (r === 'gone') { kill('cancel'); return }
+          for (const m of r.messages) {
+            after = Math.max(after, m.n)
+            // Files that came with it are saved in the job's folder; the clone is told the paths like a chat attachment is.
+            const saved = m.files?.length ? await saveInboxFiles(dir, m.n, m.files).catch(() => []) : []
+            try { child.stdin.write(userTurn([m.text, ...saved].filter(Boolean).join('\n'))) } catch { /* it is going away */ }
+          }
+          if (r.ended) { kill('cancel'); return }
+          if (!r.messages.length && (d.waitS ?? 25) === 0) await retry(200, inboxAc.signal, d.pause)
+        } catch (e) {
+          if (inboxAc.signal.aborted || killedFor) return
+          log(`instance ${job.instance}: the inbox did not answer (${e instanceof Error ? e.message : String(e)}); trying again`)
+          await retry(2_000, inboxAc.signal, d.pause)
+        }
+      }
+    })() : Promise.resolve()
+    const stopBridge = bridge ? (d.bridgeEvery ?? ((fn: () => void) => { const t = setInterval(fn, 200); return () => clearInterval(t) }))(() => { void bridge!.tick() }) : () => {}
+    const code = await exited
+    inboxAc.abort()
+    await inboxLoop.catch(() => {})
+    stopBridge()
+    await bridge?.idle(10_000)
+    stopBeat()
+    d.signal?.removeEventListener('abort', onAbort)
+    if (partial) {
+      handleLine(partial)
+      partial = ''
+    }
+    await initNotice
+    if (inFlight) await inFlight
+    if (!revoked && (queue.length || batch)) await flush()
+    if (!revoked) {
+      const text = resultText || (plainOut.length ? plainOut.join('\n').slice(0, MAX_RESULT_BYTES) : '')
+      const hasOutput = text.trim().length > 0
+      const ok = !killedFor && (resultOk !== null ? resultOk && code === 0 : code === 0) && hasOutput
+      // An instance is not judged by output: ended on purpose = cancelled, lost or crashed = failed, a clean exit = done.
+      const status = persistent
+        ? (killedFor ? (killedFor === 'lost' || killedFor === 'guard' ? 'failed' : 'cancelled') : code === 0 ? 'done' : 'failed')
+        // The worker itself stopped: nobody cancelled this job, so it failed, and whoever asked is told.
+        : killedFor ? (killedFor === 'timeout' || killedFor === 'guard' || workerStopped ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
+      const tail = redactSecrets(stderrTail.trim().slice(-500), [secret])
+      const failMsg = code !== 0
+        ? `${harness} exited ${code ?? 'abnormally'}${tail ? `: ${tail}` : ''}`
+        : tail
+          ? `${harness} printed nothing: ${tail}`
+          : `${harness} printed nothing; is it signed in / installed?`
+      const limitWhy = limitHit === 'budget' ? `stopped at its spending cap of $${clampBudget(job.maxBudgetUsd)}` : limitHit === 'turns' ? `stopped at its cap of ${clampTurns(job.maxTurns)} turns` : ''
+      // A repo job's commits die with its checkout: pack them here (outside the sandbox, the job is over) and send them first, so the result can say where they are.
+      let commitsNote = ''
+      let commitsLost: string | undefined
+      // The commits did not get away: keep the checkout (3 days, at most 5, oldest first) instead of deleting it, and say where.
+      const keepCheckout = async (): Promise<KeptCheckout | null> => {
+        const k = await keepJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
+        if (!k.kept) { log(`job ${job.id}: could not keep its checkout: ${k.why}`); return null }
+        log(`job ${job.id}: its checkout is kept at ${k.dir} for ${KEEP_DAYS} days`)
+        return { computer: hostname(), dir: k.dir, days: KEEP_DAYS }
+      }
+      let diffStat: DiffStat | undefined
+      /** Commits that could not reach the primary now, moved to the outbox to go with the end, late (workers/late-delivery.ts). */
+      let lateBundle: { commits: number } | null = null
+      // A live instance without a repo may have cloned and committed in its own folder: keep that folder when it holds work that exists nowhere else.
+      if (persistent && !job.repo) {
+        const u = await keepUnsavedWork()
+        if (u?.kept || u?.why) {
+          commitsLost = unsavedWorkWords(u.why, u.kept)
+          commitsNote = `\n\n[${commitsLost}]`
+        }
+      }
+      if (job.repo && !baseSha) {
+        // Without the commit it started from, nothing can be counted: say so, never stay silent.
+        const made: MadeBundle = { kind: 'failed', why: 'the worker never learned which commit the job started from' }
+        const kept = await keepCheckout()
+        commitsLost = bundleLostWhy(made, null, [secret], kept) ?? undefined
+        commitsNote = bundleNote(made, null, job.id, kept)
+      }
+      if (job.repo && baseSha) {
+        const file = join(runDir(d.home), `${job.id}.bundle`)
+        let made: MadeBundle = { kind: 'none' }
+        let sent: { ok: true } | { ok: false; error: string; retry?: true } | null = null
+        try {
+          await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
+          made = await makeJobBundle({ jobDir: dir, jobId: job.id, baseSha, outFile: file, readDeny: privateDirs })
+          if (made.kind === 'ok') {
+            sent = link.sendBundle ? await link.sendBundle({ file, commits: made.commits }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e), retry: true as const })) : { ok: false, error: 'this link cannot carry them' }
+            log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${sent.error})`}`)
+            // The primary did not answer (or answered that it could not take them now), and it takes ends late: the bundle waits in the outbox.
+            if (!sent.ok && sent.retry && job.late && d.lateEnrollment) {
+              await mkdir(outboxDir(d.home), { recursive: true, mode: 0o700 })
+              await rename(file, outboxBundle(d.home, job.id))
+              lateBundle = { commits: made.commits }
+            }
+          } else if (made.kind !== 'none') log(`job ${job.id}: commits not sent: ${made.kind === 'failed' ? made.why : `bundle ${made.bytes} bytes is over the limit`}`)
+        } catch (e) { made = { kind: 'failed', why: e instanceof Error ? e.message : String(e) } } finally { await rm(file, { force: true }).catch(() => {}) }
+        const lost = made.kind === 'failed' || made.kind === 'toobig' || (made.kind === 'ok' && !!sent && !sent.ok)
+        // Commits that wait to be delivered late are kept here too, until the primary has them: the report says they came back.
+        const kept = lost ? await keepCheckout() : null
+        if (lateBundle) sent = { ok: true }
+        commitsNote = bundleNote(made, sent, job.id, kept)
+        commitsLost = bundleLostWhy(made, sent, [secret], kept) ?? undefined
+        // What the commits changed, only for commits that came back (workers/diff-stat.ts).
+        if (made.kind === 'ok' && sent?.ok && made.stat) diffStat = made.stat
+      }
+      if (commitsLost) { log(`job ${job.id}: ${commitsLost}`); queue.push({ type: 'progress', text: commitsLost.slice(0, 500) }); await flush() }
+      // The files it left in its files folder: read here (outside the sandbox, the job is over), each sent before the end.
+      let filesLeft: OutputLeftOut[] | undefined
+      if (outputs) {
+        const got = await collectOutputs(dir).catch(e => ({ files: [], left: [{ name: OUTPUT_DIR_NAME, why: `it could not be read (${e instanceof Error ? e.message : String(e)})` }] }))
+        const left = [...got.left]
+        let sent = 0
+        for (const f of got.files) {
+          const r = await link.sendFile!({ name: f.name, data: f.data }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }))
+          if (r.ok) sent++
+          else left.push({ name: f.name, why: `the primary did not take it: ${r.error}` })
+        }
+        if (sent || left.length) log(`job ${job.id}: ${sent} file(s) sent${left.length ? `, ${left.length} left out` : ''}`)
+        if (left.length) filesLeft = left.slice(0, MAX_LEFT_OUT).map(l => ({ name: l.name, why: redactSecrets(l.why, [secret]).slice(0, 200) }))
+      }
+      const result = redactSecrets((persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' && !killedFor ? failMsg : '')) + commitsNote, [secret])
+      // The reason shown on the run row: only our own words (never what the model wrote), one short line.
+      const stderrLine = oneLine(redactSecrets(tail.split('\n').filter(l => l.trim()).at(-1) ?? '', [secret]), 100)
+      const reason = status === 'done' ? undefined
+        : persistent && killedFor === 'lost' ? 'the instance lost its connection to the primary'
+        : persistent && workerStopped ? 'the worker stopped, so the instance ended'
+        : workerStopped ? 'the worker stopped while the job ran (nobody cancelled it)'
+        : killedFor === 'guard' ? guardWhy
+        : killedFor === 'timeout' ? `timed out after ${job.timeoutSec}s`
+        : killedFor ? undefined
+        : limitWhy && !hasOutput ? limitWhy
+        : code !== 0 ? `${harness} exited ${code ?? 'abnormally'}${stderrLine ? `: ${stderrLine}` : ''}`
+        : hasOutput ? `${harness} reported that the job failed`
+        : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
+      log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
+      const endBody = { status, result, ...(jobBilling ? { billing: jobBilling } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) }
+      // A primary that takes ends late: an end that does not get through (or whose commits wait) is kept and sent again, never lost.
+      const keepLate = async (why: string) => {
+        try {
+          if (!d.lateEnrollment) throw new Error('no primary to keep it for')
+          await keepForLater(d.home, { id: job.id, jobKey: job.jobKey, enrollment: d.lateEnrollment, at: now(), body: endBody, ...(lateBundle ? { bundle: lateBundle } : {}) })
+          log(`job ${job.id}: its end is kept to be delivered when the primary answers (${why})`)
+          d.lateKept?.()
+        } catch (e) { log(`job ${job.id}: could not keep its end to send later (${e instanceof Error ? e.message : String(e)})`) }
+      }
+      if (lateBundle) await keepLate('its commits did not get through')
+      else await link.finish(endBody).catch(async e => {
+        const why = e instanceof Error ? e.message : String(e)
+        if (job.late && !persistent && d.lateEnrollment) await keepLate(why)
+        else log(`job ${job.id}: could not report the end (${why})`)
+      })
+      d.onState?.({ job: job.id, state: 'finished', detail: status })
+    }
+  } finally {
+    await openProxy?.close().catch(() => {})
+    await rm(settingsFile, { force: true }).catch(() => {})
+    if (sdk) await rm(keyFile, { force: true }).catch(() => {})
+    await rm(join(runDir(d.home), `${job.id}.bridge`), { recursive: true, force: true }).catch(() => {})
+    if (harness === 'ollama') await rm(ollamaConfigDir, { recursive: true, force: true }).catch(() => {})
+    if (harness === 'grok' || grokMade) {
+      const g = await removeGrokHome(grokRoot, job.id).catch(e => ({ removed: false, why: e instanceof Error ? e.message : String(e) }))
+      if (!g.removed) log(`job ${job.id}: left its Grok home in place: ${g.why}`)
+    }
+    if (pkgDir) await removePackageDir(d, job.id, log)
+    // However the instance ended (revoked, a failure, the worker stopping), a folder with git work in it is kept, not deleted.
+    await keepUnsavedWork().catch(e => log(`job ${job.id}: could not check its folder for git work: ${e instanceof Error ? e.message : String(e)}`))
+    // Git work that could not be kept is not deleted either: it stays where it is, and the log says so.
+    const uc = unsavedChecked as { kept: KeptCheckout | null; why: string } | null // set inside keepUnsavedWork, which TypeScript cannot see
+    const r = uc && uc.why && !uc.kept
+      ? { removed: false as const, why: `it holds git work that could not be moved aside (${uc.why.slice(0, 120)})` }
+      : await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
+    if (!r.removed && r.why !== 'not there') log(`job ${job.id}: left its folder in place: ${r.why}`)
+    if (cloneDir) await pruneJobWorktree(cloneDir, d.gitExec)
+    d.onState?.({ job: job.id, state: 'cleaned', detail: r.removed ? 'removed' : r.why })
+  }
+  return revoked ? 'revoked' : 'ok'
+}

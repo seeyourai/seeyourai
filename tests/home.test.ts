@@ -1,7 +1,7 @@
 // Home (`/`): bots as a list of conversations, grouped by computer, with a "Needs you" strip
 // above and a welcome when there is no bot yet. The pure parts (home-list.ts, bot-status.ts,
 // chat-seen.ts), the routes they lead to, and the one field the server adds for them: each
-// bot's last chat line (commands/chat.ts lastChat), read from the end of the file only.
+// bot's last chat line (chat/store.ts lastChat), read from the end of the file only.
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { LAST_CHAT_BYTES, LAST_CHAT_CHARS, LAST_CHAT_MAX_BYTES, lastChat, threadPath } from '../src/commands/chat.ts'
+import { threadPath } from '../src/chat/store.ts'
+import { LAST_CHAT_BYTES, LAST_CHAT_CHARS, LAST_CHAT_MAX_BYTES, lastChat } from '../src/chat/last-chat.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { SPOKEN_SUFFIX, THREAD } from '../packages/talk-sdk/src/browser/conversation.ts'
@@ -17,8 +18,8 @@ import { BOT_STATUS, needsYouHeadline, needsYouItems, statusOf, type Verdict } f
 import { markSeen, NEVER_SEEN, readSeen, seedSeen, SEEN_KEY, unreadCount } from '../src/ui/chat-seen.ts'
 import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneLink, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
 import { readOpen, writeOpen } from '../src/ui/open-state.ts'
-import { botTabHref } from '../src/ui/bot-tabs.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { botTabHref } from '../src/lib/core/bot-tabs.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { mkdtempSync } from './tmp'
 
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.

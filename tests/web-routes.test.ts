@@ -10,7 +10,7 @@ import { homedir, hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { buildManifest, shortHost } from '../src/commands/static-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { mkdtempSync } from './tmp'
 
 let home = ''

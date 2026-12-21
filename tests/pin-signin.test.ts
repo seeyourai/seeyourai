@@ -10,8 +10,8 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
-import { authDir, createSession, loadAuth, saveAuth, updateAuth } from '../src/lib/access/auth-store.ts'
-import type { PinGuard } from '../src/lib/access/pin-guard.ts'
+import { authDir, createSession, loadAuth, saveAuth, updateAuth } from '../src/access/auth-store.ts'
+import type { PinGuard } from '../src/access/pin-guard.ts'
 import { cookieOf, DEVICE, get, PIN, post, PW, said, signIn, withDaemon } from './fixtures/live-daemon.ts'
 import { mkdtemp } from './tmp'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
@@ -26,8 +26,12 @@ const opens = (url: string, headers: Record<string, string> = {}) => new Promise
 
 async function routes(): Promise<string[]> {
   const paths = new Set<string>()
-  for (const f of ['daemon.ts', 'web-routes.ts', 'insight-routes.ts', 'mail-routes.ts', 'terminal-routes.ts', 'voice-routes.ts', 'chat-routes.ts', 'static-routes.ts', 'bot-admin-routes.ts', 'board-routes.ts', 'device-routes.ts', 'auth-routes.ts', 'notify-routes.ts']) {
-    const text = await readFile(join(import.meta.dir, '..', 'src', 'commands', f), 'utf8')
+  // Found, not listed: a route file that is new or moved is checked without anyone remembering to add it here.
+  const src = join(import.meta.dir, '..', 'src')
+  const files = ['commands/daemon.ts', ...[...new Bun.Glob('**/*routes.ts').scanSync(src)].sort()]
+  expect(files.length).toBeGreaterThan(50)
+  for (const f of files) {
+    const text = await readFile(join(src, f), 'utf8')
     for (const m of text.matchAll(/(['"`])(\/[A-Za-z][^'"`\s<>{}$\\]*)\1/g)) paths.add(m[2]!)
   }
   for (const p of ['/', '/bot/alphabot', '/fleet', '/api/terminal/alphabot', '/api/terminal/alphabot/send', '/api/chat/alphabot/threads', '/api/bot/alphabot/config', '/api/bot/alphabot/board', '/api/bot/alphabot/start', '/ws/chat/alphabot/voice', '/mcp', '/healthz/x', '/anything']) paths.add(p)

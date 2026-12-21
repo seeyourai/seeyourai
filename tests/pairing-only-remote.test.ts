@@ -4,19 +4,20 @@ import { needs } from './helpers/capabilities.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir, createSession, hashPassword, loadAuth, updateAuth } from '../src/lib/access/auth-store.ts'
-import { createDeviceRequestStore, mintDeviceSession, listSessions } from '../src/lib/access/device-requests.ts'
-import { createGate } from '../src/lib/access/gate.ts'
-import { classifyRoute, DEFAULT_DEVICE_SCOPE, scopeAllows } from '../src/lib/access/scope-policy.ts'
-import { createPinGuard } from '../src/lib/access/pin-guard.ts'
-import { createPasswordGuard } from '../src/lib/access/password-guard.ts'
-import { createThrottle } from '../src/lib/access/throttle.ts'
-import { authRoutes, parseCookies, SESSION_COOKIE } from '../src/commands/auth-routes.ts'
-import { accessRoutes } from '../src/commands/access-routes.ts'
-import { deviceRoutes } from '../src/commands/device-routes.ts'
-import { authDeviceDecide, authRemoteSignIn } from '../src/commands/auth.ts'
+import { authDir, createSession, hashPassword, loadAuth, updateAuth } from '../src/access/auth-store.ts'
+import { createDeviceRequestStore, mintDeviceSession, listSessions } from '../src/access/device-requests.ts'
+import { createGate } from '../src/access/gate.ts'
+import { classifyRoute, DEFAULT_DEVICE_SCOPE, scopeAllows } from '../src/access/scope-policy.ts'
+import { createPinGuard } from '../src/access/pin-guard.ts'
+import { createPasswordGuard } from '../src/access/password-guard.ts'
+import { createThrottle } from '../src/access/throttle.ts'
+import { authRoutes } from '../src/access/auth-routes.ts'
+import { parseCookies, SESSION_COOKIE } from '../src/access/cookie.ts'
+import { accessRoutes } from '../src/access/access-routes.ts'
+import { deviceRoutes } from '../src/access/device-routes.ts'
+import { authDeviceDecide, authRemoteSignIn } from '../src/access/auth-cli.ts'
 import { startDaemon } from '../src/commands/daemon.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 
 const dirs: string[] = []
 async function makeHome(prefix = 'sya-remote-'): Promise<string> {
@@ -377,16 +378,16 @@ describe('scoped device pairing and enforcement', () => {
     const src = join(import.meta.dir, '..', 'src')
     const files = [
       'commands/daemon.ts', 'commands/web-routes.ts', 'commands/insight-routes.ts',
-      'commands/mail-routes.ts', 'commands/terminal-routes.ts', 'commands/voice-routes.ts',
-      'commands/chat-routes.ts', 'commands/static-routes.ts', 'commands/bot-admin-routes.ts',
-      'commands/board-routes.ts', 'commands/boards-routes.ts', 'commands/auth-routes.ts',
-      'commands/device-routes.ts', 'commands/access-routes.ts', 'commands/chat-ws.ts',
-      'commands/schedule-routes.ts', 'commands/canvas-routes.ts', 'commands/about-routes.ts',
-      'commands/avatar-routes.ts', 'commands/skills-routes.ts', 'commands/fleet-routes.ts',
-      'commands/permission-routes.ts', 'commands/notify-routes.ts', 'commands/push-routes.ts',
-      'commands/speech-routes.ts', 'commands/update-routes.ts', 'commands/release-notes-routes.ts',
-      'commands/brain-folder-routes.ts', 'commands/setup-routes.ts', 'commands/bot-lead.ts',
-      'commands/job-routes.ts', 'commands/android-routes.ts',
+      'mail/routes.ts', 'commands/terminal-routes.ts', 'voice/routes.ts',
+      'chat/routes.ts', 'commands/static-routes.ts', 'commands/bot-admin-routes.ts',
+      'board/routes.ts', 'board/spaces-routes.ts', 'access/auth-routes.ts',
+      'access/device-routes.ts', 'access/access-routes.ts', 'chat/ws.ts',
+      'schedules/routes.ts', 'canvas/routes.ts', 'commands/about-routes.ts',
+      'pictures/routes.ts', 'skills/routes.ts', 'agents/fleet-routes.ts',
+      'permissions/routes.ts', 'notifications/notify-routes.ts', 'notifications/push-routes.ts',
+      'voice/speech-routes.ts', 'update/routes.ts', 'commands/release-notes-routes.ts',
+      'brain-care/folder-routes.ts', 'commands/setup-routes.ts', 'agents/lead-routes.ts',
+      'workers/job-routes.ts', 'commands/android-routes.ts',
     ]
     const literalPaths = new Set<string>()
     for (const f of files) {

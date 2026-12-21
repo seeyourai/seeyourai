@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { HEARTBEAT_LABELS, HEARTBEAT_SETTINGS, parseHeartbeat } from '../../lib/bot/heartbeat.ts'
+import { HEARTBEAT_LABELS, HEARTBEAT_SETTINGS, parseHeartbeat } from '../../schedules/names.ts'
 import { ErrorBox } from './basics.tsx'
 import { Card } from './ui/card.tsx'
 import { Label } from './ui/label.tsx'

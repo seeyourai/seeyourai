@@ -1,0 +1,582 @@
+// `seeyourai worker <verb>` (docs/WORKERS.md). Two sides:
+//
+//   on the primary, by the owner:  invite [<name>] [--address <host>] | list | slots <name> [N] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | approve <name> | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent>
+//   on the worker computer:        join [<primary> <code> | '<link>'] | status | start | stop | run | leave
+//
+// Management uses a signed-in dashboard session obtained at the local terminal.
+
+import type { WorkerServiceStatus } from './job-route-kit.ts'
+import { joinPrimary, joinPrimaryWithCode, leavePrimary } from './worker-join.ts'
+import { isWorkerPaused, setWorkerPaused } from './worker-kit.ts'
+import { hasLegacyPrimary, LEGACY_PRIMARY_NOTE, loadPrimary } from './worker-primary.ts'
+import { authDir, busyDaemon, type DaemonOwner, daemonOwner, loadAuth, SESSION_COOKIE, type Tailnet } from '../access/index.ts'
+import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from './worker-auto-update.ts'
+import { loadGlobalConfig } from '../lib/core/global-config.ts'
+import { COMMAND_TIMEOUT_MS, commandErrorWords, isCommandFinal, type WorkerCommand, type WorkerCommandSpec, type WorkerInfo } from './worker-commands.ts'
+import { inspectLines, parseWorkerInspect } from './worker-inspect.ts'
+import { inviteWorker, INVITE_MINUTES, probedEndpoint, workerEndpoint } from './worker-invite.ts'
+import { probeCert, workerPortFromEnv } from './worker-trust.ts'
+import { planMeterAt } from '../plan/index.ts'
+import {
+  countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, capacityWords, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity,
+  type WorkerCapacity,
+} from './worker-tokens.ts'
+import { LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT, loadLocalJobs } from './local-jobs.ts'
+import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from './trusted-computers.ts'
+import { cliOwnerRefusal } from '../agents/index.ts'
+import { inAgentSession } from '../lib/core/agent-session.ts'
+import { ago, workerLines } from './worker-list.ts'
+import { suggestWorkerNames } from './worker-name.ts'
+import { approveWorker, loadApprovals, openRequests, otherAccountWords, revokeApproval } from './worker-approvals.ts'
+import { runSandboxCli } from './worker-sandbox-cli.ts'
+import { sandboxStateLine, UNINSTALL_COMMAND, SANDBOX_PROFILE, type SandboxState } from './job-sandbox-apparmor.ts'
+import { existsSync } from 'node:fs'
+import { runWorker } from './worker-agent.ts'
+import type { RunDeps } from './worker-types'
+import { aboutOfJob } from '../harness/which.ts'
+
+export interface WorkerServiceBridge {
+  start: () => Promise<{ ok: true } | { ok: false; error: string }>
+  stop: () => Promise<void>
+  status: () => Promise<WorkerServiceStatus | null>
+}
+
+export interface WorkerCliDeps {
+  home: string
+  port?: number
+  tailnet: Tailnet
+  write: (s: string) => void
+  now?: () => number
+  /** For `run`: everything else it needs (claude, environment, bots' folders…). */
+  run?: Omit<RunDeps, 'home' | 'tailnet'>
+  /** Background daemon worker service bridge (join, start, stop, status, leave). */
+  service?: WorkerServiceBridge
+  fetch?: (url: string, init?: RequestInit) => Promise<Response>
+  owner?: (port: number, home: string) => Promise<DaemonOwner>
+  env?: NodeJS.ProcessEnv
+  terminal?: { isTTY: boolean; ask: (question: string) => Promise<string> }
+  /** The job sandbox state on this computer (join and start say what to do about it). Not asked when not given. */
+  sandboxState?: () => Promise<SandboxState>
+  /** `sandbox install|uninstall`: for tests (a fake root script runner and detection). */
+  sandbox?: Partial<Omit<Parameters<typeof runSandboxCli>[1], 'write' | 'isTTY'>>
+  /** Owner check for creating an invite. */
+  /** `action` is the sheet's phrase: it names the worker. */
+  ownerCheck?: (action: string) => Promise<string | null>
+  /** Join: the wait between asking a primary on another person's account again while its owner has not approved (tests: none). */
+  joinPause?: (ms: number) => Promise<void>
+  /** Join: this computer's user, as the question names it (default: the user running this). */
+  localUser?: string
+  /** The primary's worker port, for the join link (default SEEYOURAI_WORKER_PORT, else 4303). */
+  workerPort?: number
+  /** Join: check the primary's certificate against the pin (tests: a fake network). */
+  probe?: Parameters<typeof joinPrimary>[1]['probe']
+  /** Join by code: read the primary's certificate before trusting it (tests: a fake network). */
+  peek?: Parameters<typeof joinPrimaryWithCode>[1]['peek']
+}
+
+const USAGE = "usage: seeyourai worker local [status|on|off] | auto-update [status|on|off] | invite <name> [--address <host>] | list | slots <worker> [1-10] | trust <name>|--this-computer | untrust <name>|--this-computer | trusted | revoke <name> | info <name> | inspect <name> | update <name> | restart <name> | agent <name> stop|start <agent> | join [<primary> <code> | '<link>'] | status | start | stop | run | leave | sandbox install|uninstall\n"
+
+function fmtBytes(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} MB`
+  return `${Math.round(bytes / 1024)} KB`
+}
+
+function fmtUptime(sec: number): string {
+  const d = Math.floor(sec / 86400)
+  const h = Math.floor((sec % 86400) / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  if (d > 0) return `${d}d ${h}h`
+  if (h > 0) return `${h}h ${m}m`
+  return `${m}m`
+}
+
+type OwnerCall = (path: string, data?: object, timeout?: number) => Promise<Response>
+
+/** Sign in to this computer's own dashboard at the terminal (PIN, password or recovery code), run `act` with a caller for it, and sign out. */
+export async function asOwner<T>(
+  d: WorkerCliDeps, aDir: string, what: string, act: (call: OwnerCall) => Promise<T>,
+): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
+  const refused = cliOwnerRefusal(d.env ?? process.env, d.terminal?.isTTY === true, what)
+  if (refused) return { ok: false, error: refused }
+  const port = d.port ?? 4300
+  const own = await (d.owner ?? daemonOwner)(port, d.home)
+  if (own === 'none') return { ok: false, error: `the dashboard service is not running on port ${port} (run: seeyourai daemon start)` }
+  if (own === 'busy') return { ok: false, error: busyDaemon(port) }
+  if (own === 'other') return { ok: false, error: `the dashboard on port ${port} belongs to another harness home` }
+  const auth = await loadAuth(aDir)
+  if (!auth.pinHash && !auth.passwordHash && !auth.recoveryHash) {
+    return { ok: false, error: 'this needs a dashboard PIN, password or recovery code. You can also do it in the signed-in dashboard.' }
+  }
+  const secret = (await d.terminal!.ask('Your dashboard PIN, password or recovery code: ')).trim()
+  if (!secret) return { ok: false, error: 'sign-in cancelled' }
+  const base = `http://127.0.0.1:${port}`
+  let cookie: string | undefined
+  const call: OwnerCall = (path, data, timeout = 10_000) => (d.fetch ?? fetch)(base + path, {
+    redirect: 'error', signal: AbortSignal.timeout(timeout),
+    ...(data === undefined ? {} : { method: 'POST', body: JSON.stringify(data) }),
+    headers: { ...(cookie ? { cookie } : {}), ...(data === undefined ? {} : { 'content-type': 'application/json' }) },
+  })
+  try {
+    const usePin = auth.pinHash && /^\d{6,}$/.test(secret)
+    let login = usePin ? await call('/auth/pin', { pin: secret }) : null
+    if (!login?.ok && (auth.passwordHash || auth.recoveryHash)) login = await call('/auth/password', { password: secret, recovery: secret })
+    cookie = login?.headers.get('set-cookie')?.split(';')[0]
+    if (!login?.ok || !cookie?.startsWith(`${SESSION_COOKIE}=`)) return { ok: false, error: 'dashboard sign-in was refused' }
+    return { ok: true, value: await act(call) }
+  } catch {
+    return { ok: false, error: 'could not reach the local dashboard' }
+  } finally {
+    if (cookie?.startsWith(`${SESSION_COOKIE}=`)) await call('/auth/logout', {}).catch(() => {})
+  }
+}
+
+async function runPrimaryCommand(
+  d: WorkerCliDeps, aDir: string, now: () => number, worker: string, spec: WorkerCommandSpec,
+): Promise<{ ok: true; command: WorkerCommand } | { ok: false; error: string }> {
+  const r = await asOwner<{ ok: true; command: WorkerCommand } | { ok: false; error: string }>(d, aDir, 'manage workers', async call => {
+    const path = `/api/workers/${encodeURIComponent(worker)}`
+    const reply = await call(`${path}/${spec.kind}`, spec, spec.kind === 'info' || spec.kind === 'inspect' ? 20_000 : 10_000)
+    const queued = await reply.json().catch(() => null) as { command?: WorkerCommand; error?: string; connected?: boolean } | null
+    if (!reply.ok || !queued?.command) return { ok: false, error: queued?.error ?? 'could not queue worker command' }
+    const deadline = now() + COMMAND_TIMEOUT_MS
+    let command = queued.command
+    let warned = false
+    const reportAudit = () => {
+      if (warned || !command.auditWriteFailed) return
+      warned = true
+      d.write('Warning: worker command audit write failed.\n')
+    }
+    reportAudit()
+    let saidWaiting = false
+    const sayWaiting = (connected: boolean | undefined) => {
+      if (saidWaiting || command.status !== 'queued' || connected !== false) return
+      saidWaiting = true
+      d.write(`Waiting for ${worker} to connect (it runs when it does, or fails after ${COMMAND_TIMEOUT_MS / 60_000} minutes)…\n`)
+    }
+    sayWaiting(queued.connected)
+    while (!isCommandFinal(command.status)) {
+      if (now() >= deadline + 60_000) return { ok: false, error: `timed out waiting for worker '${worker}'` }
+      const polled = await call(`${path}/commands/${command.id}?wait=5`)
+      const result = await polled.json().catch(() => null) as { command?: WorkerCommand; error?: string; connected?: boolean } | null
+      if (!polled.ok || !result?.command) return { ok: false, error: result?.error ?? 'could not read worker command' }
+      command = result.command
+      reportAudit()
+      sayWaiting(result.connected)
+    }
+    return { ok: true, command }
+  })
+  return r.ok ? r.value : r
+}
+
+/** "2 of up to 10 running" for a worker that takes several jobs at once; null for one that takes one (its line names the job). */
+export const slotsWords = (busy: number, c: WorkerCapacity): string | null => c.auto || c.cap > 1 ? `${busy} of ${c.auto ? 'up to ' : ''}${c.cap} running` : null
+
+export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<number> {
+  const [verb, ...rest] = args
+  const aDir = authDir(d.home)
+  const now = d.now ?? Date.now
+  const env = d.env ?? process.env
+  if (inAgentSession(env) && verb && (['invite', 'join', 'leave', 'approve', 'revoke', 'remove', 'rm', 'trust', 'untrust'].includes(verb) || (verb === 'slots' && rest.length > 1) || (verb === 'sandbox' && (rest[0] === 'install' || rest[0] === 'uninstall')) || (verb === 'local' && rest[0] !== undefined && rest[0] !== 'status') || (verb === 'auto-update' && (rest[0] === 'on' || rest[0] === 'off')))) {
+    d.write(`${cliOwnerRefusal(env, true, 'change worker enrollment')}\n`)
+    return 1
+  }
+  /** One or two lines about the job sandbox when it needs the owner. */
+  const sandboxNote = async (): Promise<string> => {
+    const line = d.sandboxState ? sandboxStateLine(await d.sandboxState().catch(() => 'not-needed' as SandboxState)) : null
+    return line && line.level !== 'ok' ? `${line.text}${line.fix ? ` Fix: ${line.fix}` : ''}\n` : ''
+  }
+  switch (verb) {
+    case 'sandbox':
+      return await runSandboxCli(rest, { write: d.write, isTTY: d.terminal?.isTTY === true, ...(d.sandbox ?? {}) })
+    case 'invite': {
+      const ai = rest.indexOf('--address')
+      const address = ai >= 0 ? rest[ai + 1] : undefined
+      const pos = rest.filter((_, k) => ai < 0 || (k !== ai && k !== ai + 1))
+      if (pos.length > 1 || (ai >= 0 && !address)) { d.write(USAGE); return 1 }
+      let name = pos[0]
+      if (!name) {
+        // No name given: the computer's own tailnet name, when exactly one of the owner's computers is not a worker yet.
+        const names = suggestWorkerNames(await d.tailnet.status().catch(() => null), (await loadWorkers(aDir)).workers)
+        if (names.length !== 1) { d.write(USAGE + (names.length ? `Your computers that are not workers yet: ${names.join(', ')} (name one, as in: seeyourai worker invite ${names[0]})\n` : '')); return 1 }
+        name = names[0]!
+        d.write(`Naming the worker after its computer: ${name} (to use another name: seeyourai worker invite <name>)\n`)
+      }
+      const why = d.ownerCheck ? await d.ownerCheck(`create a join link for the worker "${name.slice(0, 60)}"`) : 'the owner must run this at a terminal'
+      if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
+      const base = workerEndpoint({ authDirPath: aDir, tailnet: d.tailnet, port: d.workerPort ?? workerPortFromEnv(env), address })
+      // A link is only handed out if the running dashboard really answers there with this certificate.
+      const endpoint = probedEndpoint(base, d.probe ?? probeCert, "Next step: open the dashboard's Computers page and choose Add worker once (that opens the worker port), then run this again")
+      const r = await inviteWorker({ authDirPath: aDir, name, endpoint, now: now() })
+      if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      d.write([
+        `Join link for the worker '${r.name}' (one use, ${INVITE_MINUTES} minutes; revoke it with: seeyourai worker revoke ${r.name}):`,
+        '',
+        `    ${r.link}`,
+        '',
+        `On that computer, paste it into its dashboard's setup page, or run:`,
+        `    ${r.command}`,
+        `or, at that computer's own keyboard, just: seeyourai worker join`,
+        `    it asks for ${r.address} and the code ${r.code}; then compare the fingerprint it shows with ${r.fingerprint}`,
+        `then check: seeyourai worker status`,
+        ...r.warnings.map(w => `\nWarning: ${w}`),
+        '',
+      ].join('\n'))
+      return 0
+    }
+    case 'list': case 'ls': case undefined: {
+      const f = await loadWorkers(aDir)
+      const mine = await loadPrimary(d.home)
+      const lines: string[] = []
+      const legacy = await countLegacyWorkers(aDir)
+      if (legacy) lines.push(LEGACY_WORKERS_NOTE)
+      if (!mine && await hasLegacyPrimary(d.home)) lines.push(LEGACY_PRIMARY_NOTE)
+      if (mine) lines.push(`This computer is worker '${mine.name}' of ${mine.url}.`)
+      if (f.workers.length) {
+        const auto = await readAutoUpdateState(d.home)
+        const live = await workerLines(d.home, f.workers, now())
+        lines.push('Workers of this computer:', ...f.workers.map(w => {
+          const l = live.get(w.name)
+          const state = !l || l.lastSeen === null ? 'not heard from yet' : l.connected ? 'connected' : `last seen ${ago(now() - l.lastSeen)}`
+          const slots = slotsWords(l?.busy ?? 0, workerCapacity(w))
+          const bits = [state, slots ? (l?.jobId ? `${slots} (job ${l.jobId})` : slots) : (l?.jobId ? `job ${l.jobId}` : 'no job'), l?.usage ?? null, l?.version ? `v${l.version}` : null, l?.harnesses.length ? `harnesses: ${l.harnesses.join(', ')}` : null].filter(Boolean)
+          const a = auto[w.name]?.enrollment === w.tokenHash ? autoUpdateWords(auto[w.name], e => commandErrorWords(e, w.name)) : null
+          return `  ${w.name}  ${bits.join(' · ')}  · since ${new Date(w.createdAt).toISOString().slice(0, 16).replace('T', ' ')}${a ? `  · auto-update: ${a}` : ''}${l?.selfCheck ? `  · ${l.selfCheck}` : ''}`
+        }))
+        lines.push(workerAutoUpdateOn(loadGlobalConfig(d.home))
+          ? 'Auto-update: on. A worker behind this computer\'s release is updated to it once no job is running (turn off: seeyourai worker auto-update off).'
+          : 'Auto-update: off. Update a worker by hand: seeyourai worker update <name> (turn on: seeyourai worker auto-update on).')
+      }
+      const requests = openRequests(await loadApprovals(aDir), now())
+      if (requests.length) lines.push('Waiting for your approval (a computer on another person\'s Tailscale account):', ...requests.map(r => `  ${r.name}  ${otherAccountWords(r)}  · approve: seeyourai worker approve ${r.name}  · decline: seeyourai worker revoke ${r.name}`))
+      const open = f.invites.filter(i => i.expiresAt > now())
+      if (open.length) lines.push('Open invites (revoke with: seeyourai worker revoke <name>):', ...open.map(i => `  ${i.name}  until ${new Date(i.expiresAt).toISOString().slice(11, 16)} UTC`))
+      d.write((lines.length ? lines.join('\n') : 'No workers. Add one: seeyourai worker invite <name>') + '\n')
+      return 0
+    }
+    case 'auto-update': {
+      // Install-wide: do enrolled workers follow this computer's release? (workers/worker-auto-update.ts)
+      const [action, ...more] = rest
+      if ((action !== undefined && action !== 'status' && action !== 'on' && action !== 'off') || more.length) {
+        d.write('usage: seeyourai worker auto-update [status | on | off]\n')
+        return 1
+      }
+      if (action === 'on' || action === 'off') {
+        const why = d.ownerCheck ? await d.ownerCheck(`turn worker auto-update ${action}`) : 'the owner must run this at a terminal'
+        if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
+        await setWorkerAutoUpdate(d.home, action === 'on')
+      }
+      d.write(workerAutoUpdateOn(loadGlobalConfig(d.home))
+        ? 'Worker auto-update: ON. When this computer updates, each enrolled worker on an older release is updated to the same one, once no job is running there.\n'
+        : 'Worker auto-update: OFF. Workers stay on their release until you update them: seeyourai worker update <name>\n')
+      return 0
+    }
+    case 'trusted': {
+      // Anyone on this computer may read the list (the file, no sign-in).
+      if (rest.length) { d.write('usage: seeyourai worker trusted\n'); return 1 }
+      const list = await trustedComputersNow(d.home, aDir)
+      d.write(list.length ? `${list.map(n => n === LOCAL_WORKER ? `${n} (this computer)` : n).join('\n')}\n` : 'No computer is marked trusted: every job runs with the strict network rules.\n')
+      return 0
+    }
+    case 'trust': case 'untrust': {
+      // Marking a computer trusted gives its jobs normal network (setup and agent): the owner's own hand, signed in at the terminal.
+      const raw = rest.length === 1 ? (rest[0] === '--this-computer' ? LOCAL_WORKER : rest[0]) : undefined
+      const name = normalizeComputerName(raw)
+      if (!name) { d.write(`usage: seeyourai worker ${verb} <worker> | --this-computer\n`); return 1 }
+      const r = await asOwner(d, aDir, verb === 'trust' ? 'mark a computer trusted' : 'remove a computer\'s trusted mark', async call => {
+        const cur = await call('/api/jobs/trusted-computers')
+        const had = ((await cur.json().catch(() => null)) as { computers?: string[] } | null)?.computers ?? []
+        const next = verb === 'trust' ? (had.includes(name) ? had : [...had, name]) : had.filter(c => c !== name)
+        const reply = await call('/api/jobs/trusted-computers', { computers: next })
+        const b = await reply.json().catch(() => null) as { computers?: string[]; error?: string } | null
+        return reply.ok && b?.computers ? { ok: true as const } : { ok: false as const, error: b?.error ?? `the dashboard answered ${reply.status}` }
+      })
+      const res = r.ok ? r.value : r
+      if (!res.ok) { d.write(`seeyourai: ${res.error}\n`); return 1 }
+      const label = name === LOCAL_WORKER ? 'This computer' : `'${name}'`
+      d.write(verb === 'trust'
+        ? `${label} is trusted: its jobs get normal network (setup with no lists, setup and agent any public host over HTTPS, never this computer or its network). Jobs on outside input keep the strict rules. Mark only computers you own.\n`
+        : `${label} is no longer trusted: its jobs run with the strict network rules again.\n`)
+      return 0
+    }
+    case 'slots': {
+      // How a worker takes jobs: Auto (by memory, CPU and free disk, up to a cap) or a fixed number, 1 to MAX_WORKER_SLOTS.
+      // No setting given: show it. A setting: the owner, at a terminal.
+      const name = rest[0]?.trim().toLowerCase()
+      const bad = () => { d.write(`usage: seeyourai worker slots <worker> [N | auto] [--cap 1-${MAX_WORKER_SLOTS}] [--memory PCT] [--cpu PCT] [--disk GB]\n`); return 1 }
+      if (!name) return bad()
+      const patch: Partial<WorkerCapacity> = {}
+      const flags: Record<string, keyof WorkerCapacity> = { '--cap': 'cap', '--memory': 'memoryPct', '--cpu': 'cpuPct', '--disk': 'minFreeDiskGb' }
+      for (let i = 1; i < rest.length; i++) {
+        const t = rest[i]!
+        if (t === 'auto') patch.auto = true
+        else if (/^\d{1,3}$/.test(t) && i === 1) { patch.auto = false; patch.cap = Number(t) }
+        else if (flags[t] && /^\d+(\.\d+)?$/.test(rest[i + 1] ?? '')) { (patch as Record<string, number>)[flags[t]!] = Number(rest[++i]) }
+        else return bad()
+      }
+      const w = (await loadWorkers(aDir)).workers.find(x => x.name === name)
+      if (!w) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
+      if (!Object.keys(patch).length) { d.write(`${name} takes jobs: ${capacityWords(workerCapacity(w))}.\n`); return 0 }
+      const why = d.ownerCheck ? await d.ownerCheck(`change how many jobs ${name.slice(0, 60)} runs at once`) : 'the owner must run this at a terminal'
+      if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
+      const kept = await setWorkerCapacity(aDir, name, patch)
+      if (!kept) { d.write(`seeyourai: no worker called '${name}' (seeyourai worker list)\n`); return 1 }
+      d.write(`${name} takes jobs: ${capacityWords(kept)}. It takes effect on the worker's next poll.\n`)
+      return 0
+    }
+    case 'approve': {
+      // A computer on another person's Tailscale account asked to join as <name> (docs/WORKERS.md): the owner's yes, for that one machine.
+      const name = rest[0]?.trim().toLowerCase()
+      if (!name || rest.length > 1 || !WORKER_NAME_RE.test(name)) { d.write('usage: seeyourai worker approve <name>   (a computer waiting to join: seeyourai worker list)\n'); return 1 }
+      const req = openRequests(await loadApprovals(aDir), now()).find(p => p.name === name)
+      if (!req) { d.write(`seeyourai: no computer is waiting to join as '${name}' (seeyourai worker list)\n`); return 1 }
+      const why = d.ownerCheck ? await d.ownerCheck(`let ${req.machine.slice(0, 40) || 'a computer'} (signed in to ${req.login.slice(0, 60) || 'another Tailscale account'}) on another person's Tailscale account join as the worker "${name.slice(0, 60)}"`) : 'the owner must run this at a terminal'
+      if (why) { d.write(why.endsWith('\n') ? why : `${why}\n`); return 1 }
+      // Exactly the machine shown above: if another one is waiting by now, nothing is approved.
+      const r = await approveWorker(aDir, name, req.identity.nodeId, now())
+      if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      d.write(`Approved: ${otherAccountWords(r.approval)} may join as the worker '${name}'. Only this machine: another computer of that account still cannot. Its join completes on its next try. Take it back with: seeyourai worker revoke ${name}\n`)
+      return 0
+    }
+    case 'revoke': case 'remove': case 'rm': {
+      const name = rest[0]
+      if (!name || rest.length > 1) { d.write(USAGE); return 1 }
+      const enrolled = await revokeWorker(aDir, name.trim().toLowerCase())
+      // An approval for a computer on another person's account goes too, and an open request is declined.
+      const approval = await revokeApproval(aDir, name)
+      if (!enrolled && !approval) { d.write(`seeyourai: no worker or invite called '${name}' (seeyourai worker list)\n`); return 1 }
+      // Its trusted mark goes with it: enrolled again under this name, it is strict until the owner marks it again.
+      planMeterAt(d.home).forget(name.trim().toLowerCase())
+      if (await forgetTrustedComputer(d.home, name)) d.write(`'${name.trim().toLowerCase()}' is no longer marked trusted.\n`)
+      d.write(`Revoked '${name}'. Its next call is refused and it stops; a job it was running ends as failed (worker revoked).\n`)
+      return 0
+    }
+    case 'local': {
+      // Jobs on THIS computer, with no worker enrolled: status, or on|off [--memory PCT] [--cpu PCT] (the owner, signed in).
+      const [action, ...more] = rest
+      const opts: Record<string, number> = {}
+      let bad = action !== undefined && action !== 'status' && action !== 'on' && action !== 'off'
+      for (let i = 0; i < more.length && !bad; i += 2) {
+        const k = more[i] === '--memory' ? 'memoryPct' : more[i] === '--cpu' ? 'cpuPct' : null
+        const v = Number(more[i + 1])
+        if (!k || action !== 'on' || !Number.isInteger(v) || v < MIN_SHARE_PCT || v > MAX_SHARE_PCT) bad = true
+        else opts[k] = v
+      }
+      if (bad) {
+        d.write(`usage: seeyourai worker local [status | on [--memory ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}] [--cpu ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}] | off]\n`)
+        return 1
+      }
+      const autoWords = (c: { memoryPct: number; cpuPct: number; room?: number | null }) =>
+        `Auto: up to ${c.memoryPct}% memory, ${c.cpuPct}% CPU${typeof c.room === 'number' ? ` (room for ${c.room} now)` : ''}`
+      // Reading is for anyone on this computer (an agent too): the file, no sign-in. Changing it is the owner's.
+      if (action !== 'on' && action !== 'off') {
+        const cfg = await loadLocalJobs(d.home)
+        d.write(cfg.enabled
+          ? `Jobs on this computer: ON, ${autoWords(cfg)}. Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
+          : 'Jobs on this computer: OFF. Turn them on (the owner, at the terminal): seeyourai worker local on\n')
+        return 0
+      }
+      const r = await asOwner(d, aDir, 'change jobs on this computer', async call => {
+        const reply = await call('/api/local-jobs', { enabled: action === 'on', ...opts })
+        const b = await reply.json().catch(() => null) as ({ enabled?: boolean; memoryPct?: number; cpuPct?: number; room?: number | null; running?: string[]; error?: string }) | null
+        return reply.ok && b ? { ok: true as const, b } : { ok: false as const, error: b?.error ?? `the dashboard answered ${reply.status}` }
+      })
+      const res = r.ok ? r.value : r
+      if (!res.ok) { d.write(`seeyourai: ${res.error}\n`); return 1 }
+      const b = res.b
+      d.write(b.enabled
+        ? `Jobs on this computer: ON, ${autoWords({ memoryPct: b.memoryPct ?? 80, cpuPct: b.cpuPct ?? 80, room: b.room ?? null })} (${b.running?.length ? `running ${b.running.join(', ')}` : 'none running'}). Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
+        : 'Jobs on this computer: OFF. Turn them on: seeyourai worker local on\n')
+      return 0
+    }
+    case 'info': {
+      const raw = rest[0]
+      if (!raw || rest.length > 1) { d.write('usage: seeyourai worker info <name>\n'); return 1 }
+      const name = raw.trim().toLowerCase()
+      if (!WORKER_NAME_RE.test(name)) { d.write(`seeyourai: bad worker name '${raw}'\n`); return 1 }
+      const r = await runPrimaryCommand(d, aDir, now, name, { kind: 'info' })
+      if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      if (r.command.status === 'failed') { d.write(`seeyourai: ${commandErrorWords(r.command.error, name)}\n`); return 1 }
+      const i = r.command.result as WorkerInfo
+      const harnesses = (Object.entries(i.harnesses) as [string, boolean][]).filter(([, ok]) => ok).map(([k]) => aboutOfJob(k)?.bin ?? k)
+      const ollama = i.aiSetup?.tools.find(t => t.id === 'ollama')
+      const agents = i.agents.map(a => `${a.name} (${a.status.toLowerCase()})`)
+      d.write([
+        `Worker: ${name}`,
+        `Version: v${i.version}`,
+        `OS: ${i.os.platform} ${i.os.release} (${i.os.arch})`,
+        `CPU: ${i.cpuCores} cores`,
+        `Memory: ${fmtBytes(i.memory.freeBytes)} free / ${fmtBytes(i.memory.totalBytes)} total`,
+        `Disk: ${i.disk ? `${fmtBytes(i.disk.freeBytes)} free / ${fmtBytes(i.disk.totalBytes)} total` : 'unknown'}`,
+        `Uptime: ${fmtUptime(i.uptimeSec)}`,
+        `Harnesses: ${harnesses.length ? harnesses.join(', ') : 'none'}`,
+        ...(ollama?.installed ? [`Ollama models: ${ollama.models.map(m => m.id).join(', ') || 'none reported'}`] : []),
+        `Agents: ${agents.length ? agents.join(', ') : 'none'}`,
+        '',
+      ].join('\n'))
+      return 0
+    }
+    case 'inspect': {
+      // Read-only health, the same owner sign-in as info. No path or option: the worker answers with a fixed set of facts.
+      const raw = rest[0]
+      if (!raw || rest.length > 1) { d.write('usage: seeyourai worker inspect <name>\n'); return 1 }
+      const name = raw.trim().toLowerCase()
+      if (!WORKER_NAME_RE.test(name)) { d.write(`seeyourai: bad worker name '${raw}'\n`); return 1 }
+      const r = await runPrimaryCommand(d, aDir, now, name, { kind: 'inspect' })
+      if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      if (r.command.status === 'failed') { d.write(`seeyourai: ${commandErrorWords(r.command.error, name)}\n`); return 1 }
+      const i = parseWorkerInspect(r.command.result)
+      if (!i) { d.write(`seeyourai: ${commandErrorWords('invalid_info', name)}\n`); return 1 }
+      d.write(`${inspectLines(name, i).join('\n')}\n`)
+      return 0
+    }
+    case 'update': {
+      const raw = rest[0]
+      if (!raw || rest.length > 1) { d.write('usage: seeyourai worker update <name>\n'); return 1 }
+      const name = raw.trim().toLowerCase()
+      const r = await runPrimaryCommand(d, aDir, now, name, { kind: 'update' })
+      if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      if (r.command.status === 'failed') { d.write(`seeyourai: update on '${name}' failed: ${commandErrorWords(r.command.error, name)}\n`); return 1 }
+      const res = (r.command.result ?? {}) as { oldVersion?: string; newVersion?: string; updated?: boolean; summary?: string }
+      if (res.oldVersion && res.newVersion) {
+        d.write(res.updated === false
+          ? `${name}: already up to date (v${res.newVersion}).\n`
+          : `Updated ${name}: v${res.oldVersion} → v${res.newVersion}.\n`)
+      } else {
+        d.write(`Updated ${name}: ${res.summary ?? 'done'}.\n`)
+      }
+      return 0
+    }
+    case 'restart': {
+      const raw = rest[0]
+      if (!raw || rest.length > 1) { d.write('usage: seeyourai worker restart <name>\n'); return 1 }
+      const name = raw.trim().toLowerCase()
+      const r = await runPrimaryCommand(d, aDir, now, name, { kind: 'restart' })
+      if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      if (r.command.status === 'failed') { d.write(`seeyourai: restart on '${name}' failed: ${commandErrorWords(r.command.error, name)}\n`); return 1 }
+      d.write(`Restarted dashboard service on '${name}'.\n`)
+      return 0
+    }
+    case 'agent': {
+      const [raw, action, agent] = rest
+      if (!raw || (action !== 'start' && action !== 'stop') || !agent || rest.length !== 3) {
+        d.write('usage: seeyourai worker agent <name> stop|start <agent>\n')
+        return 1
+      }
+      const name = raw.trim().toLowerCase()
+      const r = await runPrimaryCommand(d, aDir, now, name, { kind: 'agent', agent, action })
+      if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      if (r.command.status === 'failed') { d.write(`seeyourai: ${action} '${agent}' on '${name}' failed: ${commandErrorWords(r.command.error, name)}\n`); return 1 }
+      const res = (r.command.result ?? {}) as { did?: string[] }
+      d.write((res.did?.length ? res.did.join('\n') : `${action} '${agent}' on '${name}': done.`) + '\n')
+      return 0
+    }
+    case 'join': {
+      const fi = rest.indexOf('--fingerprint')
+      const given = fi >= 0 ? rest[fi + 1] : undefined
+      const pos = rest.filter((_, k) => fi < 0 || (k !== fi && k !== fi + 1))
+      const JOIN_USAGE = "usage: seeyourai worker join              (asks for the primary and the code its Add worker dialog shows)\n       seeyourai worker join <primary>      (asks for the code)\n       seeyourai worker join <primary> <code> [--fingerprint <12345-ABCDE>]   (the one-line command Add worker shows)\n       seeyourai worker join '<link>'   (the link from Add worker; quote it)\n"
+      if (pos.length > 2 || (fi >= 0 && !given) || pos.some(a => a.startsWith('--'))) { d.write(JOIN_USAGE); return 1 }
+      let r: Awaited<ReturnType<typeof joinPrimary>>
+      // The primary is on another person's Tailscale account: the person here says yes, at this terminal, knowing what it means. No terminal: no.
+      const confirmOtherAccount = async (p: { primary: string; login: string; localUser: string }): Promise<boolean | null> => {
+        if (!d.terminal?.isTTY) return null
+        d.write(`\n  The primary computer (${p.primary}) is signed in to another Tailscale account${p.login ? ` (${p.login})` : ''}.\n  It will be able to run jobs on this computer as ${p.localUser}.\n\n`)
+        return /^y(es)?$/i.test((await d.terminal.ask('Join it as a worker? [y/N] ')).trim())
+      }
+      const otherAccount = { confirmOtherAccount, say: (l: string) => d.write(l), ...(d.joinPause ? { pause: d.joinPause } : {}), ...(d.localUser ? { localUser: d.localUser } : {}) }
+      if (pos.length === 1 && pos[0]!.includes('://')) {
+        r = await joinPrimary(pos[0]!, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, probe: d.probe, now, ...otherAccount })
+      } else {
+        let primary = pos[0], code = pos[1]
+        if (!primary || !code) {
+          if (!d.terminal?.isTTY) { d.write(JOIN_USAGE); return 1 }
+          primary = primary ?? (await d.terminal.ask('Primary computer (the name or address Add worker shows): ')).trim()
+          code = (await d.terminal.ask('Code (like K7P-4QX): ')).trim()
+        }
+        const confirm = async (fp: string): Promise<boolean | null> => {
+          if (given) return given.trim().toUpperCase() === fp
+          if (!d.terminal?.isTTY) { d.write('seeyourai: no terminal to confirm on; pass --fingerprint <the one shown in the Add worker dialog>\n'); return null }
+          d.write([
+            '',
+            `  Fingerprint of the computer answering here:  ${fp}`,
+            '  Fingerprint in the Add worker dialog:        look at it: it must read the same',
+            '',
+          ].join('\n') + '\n')
+          return /^y(es)?$/i.test((await d.terminal.ask('Do they match? [y/N] ')).trim())
+        }
+        r = await joinPrimaryWithCode({ primary, code, confirm, port: d.workerPort }, { home: d.home, tailnet: d.tailnet, fetch: d.fetch, now, ...(d.peek ? { peek: d.peek } : {}), ...otherAccount })
+      }
+      if (!r.ok) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      d.write(r.text)
+      if (d.service) {
+        const s = await d.service.start()
+        if (s.ok) d.write('Worker service started (taking jobs in the background).\n')
+        else d.write(`Warning: ${s.error}\n`)
+      }
+      d.write(await sandboxNote())
+      return 0
+    }
+    case 'status': {
+      const primary = await loadPrimary(d.home)
+      if (!primary) {
+        d.write(`Not joined to a primary.${await hasLegacyPrimary(d.home) ? ` ${LEGACY_PRIMARY_NOTE}` : ''} Join one: seeyourai worker join '<link>'\n`)
+        return 0
+      }
+      const paused = await isWorkerPaused(d.home)
+      const svc = d.service ? await d.service.status() : null
+      const state = svc
+        ? (svc.running && svc.retryAt !== undefined
+          ? `reconnecting (${svc.lastError ?? 'the last try failed'}; next try in ${Math.max(0, Math.round((svc.retryAt - now()) / 1000))} s)`
+          : (svc.running ? (paused ? 'paused (taking no jobs; seeyourai worker start resumes it)' : 'running') : paused ? 'paused' : 'stopped') + (svc.lastError ? ` (${svc.lastError})` : ''))
+        : (paused ? 'paused (dashboard service is not running)' : 'not running (dashboard service is not running)')
+      const lastPoll = svc && 'lastPollAt' in svc
+        ? [`Last answer from the primary: ${svc.lastPollAt ? `${Math.max(0, Math.round((now() - svc.lastPollAt) / 1000))} s ago` : 'none yet'}`]
+        : []
+      d.write([
+        `Joined to: ${primary.url} as '${primary.name}'`,
+        `Service: ${svc?.stuck ? `STUCK, NOT taking jobs (${svc.stuck}; it restarts itself)` : state}`,
+        ...lastPoll,
+        `${svc?.currentJobs && svc.currentJobs.length > 1 ? `Current jobs: ${svc.currentJobs.join(', ')}` : `Current job: ${svc?.currentJob ?? 'none'}`}${svc?.instances ? ` (and ${svc.instances} live instance${svc.instances === 1 ? '' : 's'})` : ''}`,
+        '',
+      ].join('\n'))
+      return 0
+    }
+    case 'stop': {
+      const primary = await loadPrimary(d.home)
+      if (!primary) { d.write('This computer has not joined a primary.\n'); return 0 }
+      await setWorkerPaused(d.home, true)
+      await d.service?.stop()
+      d.write('Paused. This computer will not take new jobs until: seeyourai worker start\n')
+      return 0
+    }
+    case 'start': {
+      const primary = await loadPrimary(d.home)
+      if (!primary) { d.write("seeyourai: this computer has not joined a primary: seeyourai worker join '<link>'\n"); return 1 }
+      await setWorkerPaused(d.home, false)
+      if (d.service) {
+        const s = await d.service.start()
+        if (!s.ok) { d.write(`seeyourai: ${s.error}\n`); return 1 }
+      }
+      d.write(`Started worker '${primary.name}' (taking jobs from ${primary.url}).\n`)
+      d.write(await sandboxNote())
+      return 0
+    }
+    case 'leave': {
+      const left = await leavePrimary(d.home)
+      await d.service?.stop()
+      d.write(left ? 'Left. This computer takes no more jobs (on the primary, also run: seeyourai worker revoke <name>).\n' : 'This computer has not joined a primary.\n')
+      if (existsSync(SANDBOX_PROFILE)) d.write(`The job sandbox exception is still installed (it needs root to remove). To remove it: ${UNINSTALL_COMMAND}\n`)
+      return 0
+    }
+    case 'run': {
+      if (!d.run) { d.write('seeyourai: worker run is not available here\n'); return 1 }
+      const r = await runWorker({ ...d.run, home: d.home, tailnet: d.tailnet })
+      if ('error' in r) { d.write(`seeyourai: ${r.error}\n`); return 1 }
+      d.write(r.stopped === 'revoked' ? 'This worker was revoked by its primary; stopped.\n' : 'Stopped.\n')
+      return r.stopped === 'revoked' ? 3 : 0
+    }
+  }
+  d.write(USAGE)
+  return 1
+}

@@ -5,9 +5,9 @@
 
 import { useState } from 'react'
 import { api, type Calendar } from '../api.ts'
-import { botTabHref } from '../bot-tabs.ts'
+import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { navigate, usePathname, usePoll } from '../hooks.ts'
-import { localDateKey } from '../../lib/bot/schedule-when.ts'
+import { localDateKey } from '../../lib/core/dates.ts'
 import { parseScheduleQuery, scheduleAddress, shiftDate, viewRange, viewTitle, type CalView } from '../schedule-address.ts'
 import { useBots } from '../useBotList.ts'
 import { Panel } from '../components/basics.tsx'

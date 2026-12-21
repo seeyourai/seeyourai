@@ -1,26 +1,31 @@
 // A bot on the Antigravity CLI (BOT_HARNESS=antigravity): which tool a declaration picks, what the
 // hooks answer, the channel servers' hook delivery, when the watchdog wakes it, its plugin folder,
 // what Home says it runs, and a fake agy playing the hook protocol end to end. No real agy runs.
+import { AGENT_INBOX, envelope, type Pending, readPending } from '../src/harness/shared/agent-inbox.ts'
+import { linksNeeded } from '../src/harness/shared/brain-files.ts'
+import { decideStart, decideWake, runWakeLoop, START_AFTER_MS, START_LINE, START_RETRY_MS, START_TRIES, WAKE_EVERY_MS, WAKE_FALLBACK_POLL_MS, WAKE_LINE } from '../src/harness/shared/wake.ts'
+import { BUSY_BELIEVED_MS, parseTurnState, type TurnState, turnWorking } from '../src/harness/shared/turn-state.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLAUDE_CODE, harnessOf } from '../src/lib/harness/harness.ts'
-import { AGENT_INBOX, AGY_STATE, agyLinksNeeded, PLUGIN_DIR, WAKE_EVERY_MS, BUSY_BELIEVED_MS, START_AFTER_MS, START_LINE, START_RETRY_MS, START_TRIES, WAKE_LINE, agyScreenOf, agyWorking, applyAgyEnv, decideAgyHook, decideStart, decideWake, envelope, parseAgyState, renderAgyPlugin, type AgyState, type Pending } from '../src/lib/harness/antigravity.ts'
+import { CLAUDE_CODE, harnessOf } from '../src/harness/which.ts'
+import { AGY_STATE, PLUGIN_DIR, agyScreenOf, applyAgyEnv, decideAgyHook, renderAgyPlugin } from '../src/harness/antigravity/program.ts'
 import { agentInboxOf, dropForAgent, pushToAgent } from '../channels/agent-inbox.ts'
-import { readPending, runAgyHook } from '../src/commands/agy-hook.ts'
-import { WAKE_FALLBACK_POLL_MS, provisionAgyFolder, runAgyOnce, runWakeLoop } from '../src/commands/agy-watchdog.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
+import { runAgyHook } from '../src/harness/antigravity/hook.ts'
+import { provisionAgyFolder, runAgyOnce } from '../src/harness/antigravity/run.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
 import { agyModel, runLabel, runParts } from '../src/ui/run-label.ts'
-import { gatherFleet } from '../src/commands/fleet.ts'
-import { AGY_MODELS_EVERY_MS, createAgyModelCache, parseAgyModels, withAgyModel } from '../src/lib/harness/agy-models.ts'
+import { gatherFleet } from '../src/agents/fleet.ts'
+import { AGY_MODELS_EVERY_MS, createAgyModelCache, parseAgyModels, withAgyModel } from '../src/harness/antigravity/models.ts'
 import { insightRoutes } from '../src/commands/insight-routes.ts'
-import { classifyOtherTool } from '../src/lib/bot/bot-readiness.ts'
+import { classifyOtherTool } from '../src/session/readiness.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
-import { decideDefault, switchCandidate } from '../src/lib/bot/permission-default.ts'
-import { OTHER_TOOL, readPermissionState, readPermissionSummary, setPermissions, switchAllDefaultBypass, switchDefaultBypassAt } from '../src/commands/bot-permissions.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { decideDefault, switchCandidate } from '../src/agent-settings/permission-default.ts'
+import { OTHER_TOOL, readPermissionState, readPermissionSummary, setPermissions, switchAllDefaultBypass, switchDefaultBypassAt } from '../src/agent-settings/permissions.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
 import { mkdtempSync } from './tmp'
+import { AGY_TOOL } from '../src/harness/antigravity/run.ts'
 const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny, tested in no-terminal-question.test.ts
 
 let dir: string
@@ -73,26 +78,26 @@ describe('decideAgyHook', () => {
 })
 
 describe('busy and idle', () => {
-  const st = (state: AgyState['state'], at: number): AgyState => ({ state, at })
+  const st = (state: TurnState['state'], at: number): TurnState => ({ state, at })
   test('busy is believed for a while, then is unknown', () => {
-    expect(agyWorking(st('busy', 0), BUSY_BELIEVED_MS)).toBe(true)
-    expect(agyWorking(st('busy', 0), BUSY_BELIEVED_MS + 1)).toBeUndefined()
+    expect(turnWorking(st('busy', 0), BUSY_BELIEVED_MS)).toBe(true)
+    expect(turnWorking(st('busy', 0), BUSY_BELIEVED_MS + 1)).toBeUndefined()
   })
   test('idle is not working, waiting is', () => {
-    expect(agyWorking(st('idle', 0), 1)).toBe(false)
-    expect(agyWorking(st('waiting', 0), 1)).toBe(true)
-    expect(agyWorking(undefined, 1)).toBeUndefined()
+    expect(turnWorking(st('idle', 0), 1)).toBe(false)
+    expect(turnWorking(st('waiting', 0), 1)).toBe(true)
+    expect(turnWorking(undefined, 1)).toBeUndefined()
   })
-  test('parseAgyState refuses what is not a state', () => {
-    expect(parseAgyState(null)).toBeUndefined()
-    expect(parseAgyState('{"state":"asleep","at":1}')).toBeUndefined()
-    expect(parseAgyState('nope')).toBeUndefined()
-    expect(parseAgyState('{"state":"idle","at":3}')).toEqual({ state: 'idle', at: 3 })
+  test('parseTurnState refuses what is not a state', () => {
+    expect(parseTurnState(null)).toBeUndefined()
+    expect(parseTurnState('{"state":"asleep","at":1}')).toBeUndefined()
+    expect(parseTurnState('nope')).toBeUndefined()
+    expect(parseTurnState('{"state":"idle","at":3}')).toEqual({ state: 'idle', at: 3 })
   })
 })
 
 describe('decideWake', () => {
-  const idle = (at: number): AgyState => ({ state: 'idle', at })
+  const idle = (at: number): TurnState => ({ state: 'idle', at })
   test('wakes only when idle since this launch, with messages waiting, and not too often', () => {
     const base = { launchedAt: 100, now: 1000 }
     expect(decideWake({ ...base, state: idle(200), pending: 1, lastWakeAt: null })).toBe(true)
@@ -112,7 +117,7 @@ describe('decideWake', () => {
   })
 
   test('a busy that no Stop hook ended (a turn stopped with Esc) is believed only for a while', () => {
-    const busy: AgyState = { state: 'busy', at: 200 }
+    const busy: TurnState = { state: 'busy', at: 200 }
     expect(decideWake({ launchedAt: 100, now: 200 + BUSY_BELIEVED_MS, state: busy, pending: 1, lastWakeAt: null })).toBe(false)
     expect(decideWake({ launchedAt: 100, now: 201 + BUSY_BELIEVED_MS, state: busy, pending: 1, lastWakeAt: null })).toBe(true)
   })
@@ -140,7 +145,7 @@ describe('decideWake', () => {
     let polls = 0
     const typed: string[] = []
     let state: string | null = null
-    await runWakeLoop({
+    await runWakeLoop({ tool: AGY_TOOL,
       alive: () => polls < 4,
       now: () => now,
       readState: async () => state,
@@ -162,7 +167,7 @@ describe('decideWake', () => {
     let now = 1000
     let polls = 0
     let woke = 0
-    const n = await runWakeLoop({
+    const n = await runWakeLoop({ tool: AGY_TOOL,
       alive: () => polls < 6,
       now: () => now,
       readState: async () => JSON.stringify(idle(1000)),
@@ -189,7 +194,7 @@ describe('decideWake', () => {
     let pending = 0
     let sleeps = 0
     let alive = true
-    const done = runWakeLoop({
+    const done = runWakeLoop({ tool: AGY_TOOL,
       alive: () => alive,
       now: () => now,
       readState: async () => state,
@@ -242,7 +247,7 @@ describe('decideWake', () => {
     let state = JSON.stringify(idle(1000))
     let pending = 0
     let alive = true
-    const done = runWakeLoop({
+    const done = runWakeLoop({ tool: AGY_TOOL,
       alive: () => alive,
       now: () => now,
       readState: async () => state,
@@ -299,7 +304,7 @@ describe('decideWake', () => {
     let pending = 0
     const typed: number[] = []
     let sleeps: Array<number> = []
-    const done = runWakeLoop({
+    const done = runWakeLoop({ tool: AGY_TOOL,
       alive: () => alive,
       now: () => now,
       readState: async () => JSON.stringify(idle(1000)),
@@ -339,7 +344,7 @@ describe("agy's own screens", () => {
     const typed: string[] = []
     const logs: string[] = []
     let screen: string | null = trust
-    await runWakeLoop({
+    await runWakeLoop({ tool: AGY_TOOL,
       alive: () => polls < 5,
       now: () => now,
       readState: async () => null,
@@ -456,15 +461,15 @@ describe('plugin folder', () => {
 describe('instructions and skills agy can find', () => {
   const has = (...names: string[]) => (n: string) => names.includes(n)
   test('CLAUDE.md alone gets an AGENTS.md link; AGENTS.md or GEMINI.md already there gets nothing', () => {
-    expect(agyLinksNeeded(has('CLAUDE.md'), false)).toEqual([['AGENTS.md', 'CLAUDE.md']])
-    expect(agyLinksNeeded(has('CLAUDE.md', 'AGENTS.md'), false)).toEqual([])
-    expect(agyLinksNeeded(has('CLAUDE.md', 'GEMINI.md'), false)).toEqual([])
-    expect(agyLinksNeeded(has('AGENTS.md'), false)).toEqual([])
-    expect(agyLinksNeeded(has(), false)).toEqual([])
+    expect(linksNeeded(has('CLAUDE.md'), false)).toEqual([['AGENTS.md', 'CLAUDE.md']])
+    expect(linksNeeded(has('CLAUDE.md', 'AGENTS.md'), false)).toEqual([])
+    expect(linksNeeded(has('CLAUDE.md', 'GEMINI.md'), false)).toEqual([])
+    expect(linksNeeded(has('AGENTS.md'), false)).toEqual([])
+    expect(linksNeeded(has(), false)).toEqual([])
   })
   test('a real .claude/skills folder gets an .agents/skills link, unless .agents/skills is there', () => {
-    expect(agyLinksNeeded(has(), true)).toEqual([['.agents/skills', '../.claude/skills']])
-    expect(agyLinksNeeded(has('.agents/skills'), true)).toEqual([])
+    expect(linksNeeded(has(), true)).toEqual([['.agents/skills', '../.claude/skills']])
+    expect(linksNeeded(has('.agents/skills'), true)).toEqual([])
   })
   test('an older bot: AGENTS.md is made from CLAUDE.md with the managed rules, .agents/skills is linked, CLAUDE.md is untouched, and a second launch changes nothing', async () => {
     const bot = join(dir, 'bot')
@@ -593,7 +598,7 @@ describe('fake agy plays the hook protocol', () => {
     expect(r.exitCode).toBe(0)
     const saw = readFileSync(record, 'utf8').trim().split('\n').map(l => JSON.parse(l))
     expect(saw).toEqual([{ kind: 'user', text: '<channel source="web" thread="voice" id="m1">\nare you there?\n</channel>' }])
-    const st = parseAgyState(readFileSync(join(dir, '.watchdog', AGY_STATE), 'utf8'))
+    const st = parseTurnState(readFileSync(join(dir, '.watchdog', AGY_STATE), 'utf8'))
     expect([st?.state, st?.model, st?.conversationId]).toEqual(['idle', 'fake-model-low', 'conv-1'])
     expect(readPending(inbox)).toEqual([])
   })

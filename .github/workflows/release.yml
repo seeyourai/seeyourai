@@ -70,7 +70,7 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "seeyourai $VERSION" --generate-notes $prerelease
           gh release upload "$GITHUB_REF_NAME" out/* --clobber
 
-  # The chat app's plugin install link names the branch `buzz-plugin` (src/lib/buzz/install-link.ts), not a
+  # The chat app's plugin install link names the branch `buzz-plugin` (src/buzz/install-link.ts), not a
   # tag, so its "Check for updates" can find newer plugin code. Each real release (vYYYY.M.N, not a beta)
   # moves that branch to the tag's commit, after the binaries are attached. Force: it only ever moves forward
   # to a release, and nothing else commits to it.

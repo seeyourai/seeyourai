@@ -1,22 +1,22 @@
 // Run now: one button on a card's page that hands the card to a job, and the card's job beside it once there is
 // one (queued, running on a computer, ended), with the way to its run record below on the same page. It moves the
-// card to In Progress; the owner is told once when the job ends, by the harness (lib/jobs/job-notice.ts).
+// card to In Progress; the owner is told once when the job ends, by the harness (workers/job-notice.ts).
 // Only the owner's signed-in hand starts a job: for anyone else the daemon says so, and that is shown as it is.
 
 import { useState } from 'react'
-import { placedWords } from '../../lib/jobs/run-record.ts'
+import { placedWords } from '../../workers/view.ts'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { billedWords, jobOfCard, jobWords, isOpenJob, placementWords } from '../run-now.ts'
 import { AGENT_SDK_HINT, claudeHarnessOptions } from '../harness-choices.ts'
 import { runLine } from '../run-rows.ts'
 import { runState } from '../run-rows.ts'
-import { isHuman, type BoardTask } from '../../lib/bot/board-model.ts'
+import { isHuman, type BoardTask } from '../../lib/core/board-model.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ErrorBox } from './basics.tsx'
 import { Choice } from './BotSettings.tsx'
-import { MODEL_CHOICES } from '../botcmd.ts'
+import { MODEL_CHOICES } from '../../harness/view.ts'
 
 export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
   const poll = usePoll(() => api.jobs({ agent: bot, card: task.id }), 8_000, [bot, task.id])

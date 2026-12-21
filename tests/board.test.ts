@@ -1,4 +1,4 @@
-// The board: Backlog.md files in a bot's backlog/ folder, read and written by lib/bot/board.ts.
+// The board: Backlog.md files in a bot's backlog/ folder, read and written by board/store.ts.
 // The fixtures are real files Backlog.md's own CLI wrote (tests/fixtures/backlog-md/README.md).
 
 import { describe, expect, test } from 'bun:test'
@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import {
   assigneeKind, byPosition, changeBoard, compareWaiting, countBlocked, getComments, getCriteria, setCriterion, isDone, loadBoard, parseDoc, parseTask, patchTaskFile, stamp,
   priorityOf, taskKey, waitingOnHuman, writeDoc, yamlScalar, type BoardTask,
-} from '../src/lib/bot/board.ts'
+} from '../src/board/store.ts'
 import { queueIndex, type QueueStep } from '../src/ui/board-sort.ts'
 import { mkdtemp } from './tmp'
 

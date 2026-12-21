@@ -13,9 +13,9 @@ import {
   resolveChannelStates,
   webOverMcp,
   type BotChannelStatus,
-} from '../src/lib/channels/channel-status.ts'
+} from '../src/channels/status.ts'
 import { describeDrift, claudeBinFromBotCmd } from '../src/lib/claude/claude-version.ts'
-import type { ProcRow } from '../src/lib/system/proc.ts'
+import type { ProcRow } from '../src/lib/core/proc.ts'
 import { mkdtempSync } from './tmp'
 
 /** The columns these checks read. */

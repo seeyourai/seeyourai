@@ -1,7 +1,7 @@
 // The "Start a copy" form on an agent's Instances panel: what the owner typed, and the request it becomes.
 // Pure, so the rules (task required, a tier only for a copy on this computer) are tested without a browser.
 
-import { TIERS, TIER_NAMES, type Tier } from '../lib/jobs/model-tiers.ts'
+import { isRunnerChoice, type Tier, TIER_NAMES, TIERS } from '../workers/view.ts'
 
 export const THIS_COMPUTER = ''
 export interface CopyForm { task: string; where: string; tier: string; harness?: '' | 'claude-code' | 'agent-sdk' }
@@ -21,7 +21,7 @@ export function copyFormProblem(f: CopyForm): string | null {
 /** The request body. A tier only applies to a copy on this computer with Claude Code, so choosing a worker or Agent SDK drops it. */
 export function copyRequest(agent: string, f: CopyForm): { agent: string; task: string; on?: string; tier?: string; runner?: 'claude-code' | 'agent-sdk' } {
   const on = f.where.trim()
-  const runner = f.harness === 'agent-sdk' ? 'agent-sdk' : f.harness === 'claude-code' ? 'claude-code' : undefined
+  const runner = isRunnerChoice(f.harness) ? f.harness : undefined
   return {
     agent,
     task: f.task.trim(),

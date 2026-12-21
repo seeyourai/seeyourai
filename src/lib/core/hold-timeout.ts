@@ -8,7 +8,8 @@
 //
 // One table, one function: a route that holds a request adds a line here.
 
-import { MAX_WAIT_MS } from '../../commands/chat.ts'
+/** Longest a single chat request may be held. A client asking for more gets this. */
+export const MAX_WAIT_MS = 60_000
 
 /** Bun's ceiling for a per-request timeout, in seconds. */
 export const BUN_MAX_IDLE_S = 255
@@ -22,7 +23,7 @@ export const SPEECH_HOLD_S = BUN_MAX_IDLE_S
 const REMOTE_WRITE_HOLD_S = 70
 /**
  * A call to the job store (`job list`, a job's status, a worker's events, commits and end report) is answered inside its
- * one-at-a-time chain (lib/jobs/job-files.ts): behind a sweep or a big upload on a busy computer it can take more
+ * one-at-a-time chain (workers/job-files.ts): behind a sweep or a big upload on a busy computer it can take more
  * than 10 s before a byte goes out, and a call cut then is lost (`job list` saw ECONNRESET; a worker's finished work
  * was refused). It is given a minute.
  */
@@ -47,7 +48,7 @@ export function holdSeconds(method: string, url: URL): number | null {
   }
   // A cold AI inventory can wait for a local CLI or another computer.
   if (m === 'GET' && p === '/api/ai-setup') return cap(30 + HOLD_MARGIN_S)
-  // A worker waiting for work, and `job run` waiting for a job's events (commands/job-routes.ts, at most 25 s).
+  // A worker waiting for work, and `job run` waiting for a job's events (workers/job-routes.ts, at most 25 s).
   if (m === 'POST' && /^\/api\/workers\/[^/]+\/info$/.test(p) && url.searchParams.get('cached') !== '1') return cap(25 + HOLD_MARGIN_S)
   if ((m === 'GET' && (p === '/api/worker/next' || p === '/api/worker/commands/next' ||
       /^\/api\/(jobs\/[^/]+\/events|workers\/[^/]+\/commands\/[^/]+)$/.test(p))) ||

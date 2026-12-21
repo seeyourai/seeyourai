@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { appendFile, rm, mkdir, writeFile, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
 import { countActiveSubagents, stopTimes } from '../src/lib/claude/subagents.ts'
 import { mkdtemp } from './tmp'
 

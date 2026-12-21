@@ -4,22 +4,18 @@
 // per rule there. Antigravity, Codex and Grok Build do not read that folder (Antigravity reads
 // AGENTS.md and GEMINI.md, Codex AGENTS.override.md / AGENTS.md, Grok AGENTS.md and CLAUDE.md:
 // docs/AGENT-TOOLS.md; grok's own import of Claude rules is switched
-// off, lib/harness/grok.ts COMPAT_ENV). They get the same texts as one marked block in AGENTS.md
-// (lib/harness/assemble-instructions.ts). A Claude Code agent never gets the block, so nothing loads twice.
+// off, harness/grok/program.ts COMPAT_ENV). They get the same texts as one marked block in AGENTS.md
+// (harness/shared/assemble-instructions.ts). A Claude Code agent never gets the block, so nothing loads twice.
 // The Telegram rule names Claude Code's reply tool, so it stays a Claude Code rule.
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { BotContext } from './config.ts'
+import type { BotContext } from '../../agents/index.ts'
 import type { Logger } from '../core/log.ts'
-import { SOUL_FILE, soulIsUnshaped } from './soul.ts'
-import { HOST_STEPS, isMaintainerEnv } from './maintainer-role.ts'
+import { SOUL_FILE, soulIsUnshaped } from '../../brain/soul.ts'
+import { HOST_STEPS, isMaintainerEnv } from '../../host/index.ts'
 import { ABOUT_YOU_MAX_BYTES, aboutYouPath, loadAboutYouForAgents } from './about-you.ts'
-
-/** The first line of every managed rule file under .claude/rules: a file that starts with it is ours to update. */
-export const RULE_MARKER = '<!-- Managed by seeyourai -->'
-export const RULES_BEGIN = '<!-- seeyourai:rules begin (managed by seeyourai, rewritten at each launch; change the rules in seeyourai, not here) -->'
-export const RULES_END = '<!-- seeyourai:rules end -->'
+import { RULE_MARKER, RULES_BEGIN, RULES_END } from '../core/agent-files.ts'
 
 export const SAFETY_RULE_TEXT = `${RULE_MARKER}
 

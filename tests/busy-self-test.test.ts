@@ -2,7 +2,7 @@
 // When TESTED_CLAUDE moves, record that version's busy screen here (and in the fixtures) first.
 
 import { describe, expect, test } from 'bun:test'
-import { readScreen } from '../src/lib/claude/turn.ts'
+import { readScreen } from '../src/screen/turn-lines.ts'
 import { TESTED_CLAUDE } from '../src/lib/claude/claude-version.ts'
 import { CLAUDE_CODE_SCREENS as S } from './fixtures/claude-code-screens.ts'
 

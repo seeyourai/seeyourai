@@ -6,6 +6,8 @@
 //
 // Plain service-worker JS (not bundled): it runs in the SW global scope.
 
+// The shell serves this file with the brand's name put in place of the token (static-routes.ts swSource).
+const BRAND_NAME = "__BRAND_NAME__"
 const SHELL_CACHE = 'sya-shell-v3'
 // How long a page open waits for the network before the kept shell is shown instead: the app paints at
 // once and its data fills in when the dashboard answers. The network answer is still kept for next time.
@@ -95,7 +97,7 @@ function raceShell(network, lookup, ms) {
 
 // ---- Web Push: a bot's reply, when the page is closed or in the background.
 //
-// The daemon pushes { title, body, bot, url, priority? } (commands/push.ts). What is decided HERE, where the
+// The daemon pushes { title, body, bot, url, priority? } (notifications/push.ts). What is decided HERE, where the
 // truth is: no notification when a page of this device is visible and showing that bot's chat (the
 // person is reading it), or when any page of it says a call is running (the bot is speaking
 // there). A page answers the worker's `sya-state?` question over a message port; one that does not
@@ -157,7 +159,7 @@ async function onPush(event) {
     })
     return
   }
-  await self.registration.showNotification(String(msg.title || 'See Your AI'), {
+  await self.registration.showNotification(String(msg.title || BRAND_NAME), {
     body: String(msg.body || 'New reply'),
     // One per chat (a bot's, or one of its clones'): a second reply replaces the first and sounds again.
     tag: bot ? `bot-${clonePath(url) ?? bot}` : 'reply',

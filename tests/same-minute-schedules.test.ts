@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { runSchedule } from '../src/commands/run-schedule.ts'
+import { runSchedule } from '../src/schedules/run.ts'
 import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
 import { mkdtempSync } from './tmp'
 

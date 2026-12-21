@@ -1,7 +1,7 @@
 // Slash-command autocomplete for the chat box: `/` at the start of a line or after a space opens a list of what the agent can run.
 // Pure helpers, like chat-mentions.ts.
 
-import type { ChatCommand } from '../lib/bot/chat-commands.ts'
+import type { ChatCommand } from '../chat/view.ts'
 
 const SLASH_RE = /(?:^|\s)\/([^\s/`]*)$/
 

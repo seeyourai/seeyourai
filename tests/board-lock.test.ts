@@ -1,23 +1,23 @@
-// One change at a time per board between processes (lib/bot/board-lock.ts): real separate bun
+// One change at a time per board between processes (board/lock.ts): real separate bun
 // processes change one board at once, as `seeyourai board` commands and the daemon do.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { machineLockFree } from '../src/lib/system/machine-lock.ts'
-import { boardLockPath, withBoardLock } from '../src/lib/bot/board-lock.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { machineLockFree } from '../src/lib/core/machine-lock.ts'
+import { boardLockPath, withBoardLock } from '../src/board/lock.ts'
 import { mkdtemp } from './tmp'
 
-const SRC = join(import.meta.dir, '..', 'src', 'lib', 'bot')
+const SRC = join(import.meta.dir, '..', 'src', 'board')
 
 // The child: one board change, run when the shared start time comes, so they all go at once.
 const SCRIPT = `
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { changeBoard } from ${JSON.stringify(join(SRC, 'board.ts'))}
-import { withBoardLock } from ${JSON.stringify(join(SRC, 'board-lock.ts'))}
+import { changeBoard } from ${JSON.stringify(join(SRC, 'store.ts'))}
+import { withBoardLock } from ${JSON.stringify(join(SRC, 'lock.ts'))}
 const [mode, dir, startAt, a = '', b = '', c = ''] = process.argv.slice(2)
 const wait = Number(startAt) - Date.now()
 if (wait > 0) await new Promise(r => setTimeout(r, wait))

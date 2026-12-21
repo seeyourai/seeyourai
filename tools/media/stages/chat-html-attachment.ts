@@ -2,7 +2,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { markerLine } from '../../../src/lib/channels/chat-markers.ts'
+import { markerLine } from '../../../src/chat/markers.ts'
 import { hostStandIns, MIN, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const BOT = 'helperbot'

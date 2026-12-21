@@ -1,10 +1,11 @@
 // `seeyourai bot provider`: what a bot runs on, as on its page in the dashboard.
 
 import { readFileSync } from 'node:fs'
-import { deniesReply } from '../lib/bot/provider.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { plain } from './chat-cli.ts'
-import { DEFAULT_REPLIES, listProviderModels, readProviderState, saveProvider, type ProviderPaths } from '../commands/bot-provider.ts'
+import { deniesReply } from '../harness/index.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { plain } from '../lib/core/plain.ts'
+import { DEFAULT_REPLIES, readProviderState, saveProvider, type ProviderPaths } from '../agent-settings/index.ts'
+import { listProviderModels } from '../ai-setup/index.ts'
 
 export const PROVIDER_USAGE = 'usage: seeyourai agent provider <agent> [claude | ollama [--model NAME] [--context N] [--replies tool|fallback|text]] [--fix-cmd] | <agent> models'
 

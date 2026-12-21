@@ -4,7 +4,7 @@
 
 import { api, type BotCheckFinding } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { botTabHref } from '../bot-tabs.ts'
+import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { Link } from './bot-parts.tsx'
 import { Section } from './Section.tsx'
 import { Badge } from './ui/badge.tsx'

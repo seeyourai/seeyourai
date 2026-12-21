@@ -1,7 +1,7 @@
 // Every "confirm it is you" refusal opens the sign-in sheet and the call is retried once (ui/owner-signin retryAfterSignIn).
 import { describe, expect, test } from 'bun:test'
 import { confirmedNote, passkeyNeedsSecureAddress, retryAfterSignIn, secureAddresses, sheetNote, ownerRefusalOf, offeredMethods } from '../src/ui/owner-signin.ts'
-import { FRESH_PROOF_MS } from '../src/lib/access/scope-policy.ts'
+import { FRESH_PROOF_MS } from '../src/access/scope-policy.ts'
 
 const confirmBody = { error: 'confirm it is you', reason: 'confirm-it-is-you', signIn: { methods: ['pin'], setUp: { pin: true, password: false, passkeys: 0 }, text: 'Use your PIN.' } }
 

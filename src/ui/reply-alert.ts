@@ -5,7 +5,7 @@
 //
 // THE KEY IS A CONTRACT: sya:reply-sound = '1' (play a short sound) | anything else (off, the default).
 
-import { badgeText } from './nav.ts'
+import { badgeText } from '../lib/core/nav.ts'
 
 interface KVLike { get(key: string): string | null; set(key: string, value: string): void }
 

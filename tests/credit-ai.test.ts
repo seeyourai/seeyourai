@@ -4,11 +4,11 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CREDIT_AI_KEY, NO_CREDIT_ATTRIBUTION, claudeSettingsCredit, claudeSettingsPath, creditsAi } from '../src/lib/bot/attribution.ts'
-import { DEFAULT_KEYS, parseDefaultsPatch, readInstallDefaults } from '../src/lib/bot/install-defaults.ts'
-import { agentSettingsFile, syncMemoryInbox } from '../src/lib/bot/memory-inbox.ts'
-import { instanceArgs, mergedSettings } from '../src/lib/jobs/instance.ts'
-import { checkProposedPatch } from '../src/commands/maintainer-proposals.ts'
-import { writeDefaults } from '../src/commands/install-defaults.ts'
+import { DEFAULT_KEYS, parseDefaultsPatch, readInstallDefaults } from '../src/agent-settings/install-defaults.ts'
+import { agentSettingsFile, syncMemoryInbox } from '../src/brain-care/inbox.ts'
+import { instanceArgs, mergedSettings } from '../src/workers/instance.ts'
+import { checkProposedPatch } from '../src/host/proposals.ts'
+import { writeDefaults } from '../src/agent-settings/install-defaults.ts'
 import { agentsKeepingOwnSettings, creditAiLines } from '../src/cli/credit-ai.ts'
 import { mkdtempSync } from './tmp.ts'
 
@@ -80,7 +80,7 @@ test('a clone keeps an attribution its agent sets itself', () => {
 })
 
 test('a job in a repo is told in words too: a model copies the credit lines it sees in older commits', () => {
-  expect(readFileSync(join(import.meta.dir, '..', 'src', 'lib', 'jobs', 'agent-package.ts'), 'utf8')).toContain('Never add a Co-Authored-By line')
+  expect(readFileSync(join(import.meta.dir, '..', 'src', 'link', 'agent-package.ts'), 'utf8')).toContain('Never add a Co-Authored-By line')
 })
 
 // ---- Claude Code's own settings file already turns the credit off ----------------------------

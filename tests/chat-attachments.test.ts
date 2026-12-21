@@ -11,15 +11,8 @@ import { test, expect, describe } from 'bun:test'
 import { rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  attachmentExt,
-  attachmentMessage,
-  attachmentPath,
-  attachmentsDir,
-  parseRange,
-  saveAttachment,
-  sniffAudioType,
-} from '../src/commands/chat.ts'
+import { parseRange } from '../src/lib/core/http-file.ts'
+import { attachmentExt, attachmentMessage, attachmentPath, attachmentsDir, saveAttachment, sniffAudioType } from '../src/chat/attachments.ts'
 import { mkdtemp } from './tmp'
 
 describe('attachmentExt', () => {

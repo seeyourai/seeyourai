@@ -2,8 +2,8 @@
 // and the canvas accepts them.
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { validateA2ui } from '../src/lib/channels/canvas-a2ui.ts'
-import { applyShow, emptyCanvas } from '../src/lib/channels/canvas.ts'
+import { validateA2ui } from '../src/canvas/a2ui.ts'
+import { applyShow, emptyCanvas } from '../src/canvas/canvas.ts'
 import { decisionInput, throughputInput, workInput } from '../tools/media/lib/canvas-examples.ts'
 
 const docs = readFileSync('docs/CANVAS.md', 'utf8')

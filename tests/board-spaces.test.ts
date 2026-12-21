@@ -1,4 +1,4 @@
-// Boards in spaces (lib/bot/board-spaces.ts) and `seeyourai boards move` (commands/boards-move.ts):
+// Boards in spaces (board/spaces.ts) and `seeyourai boards move` (board/move.ts):
 // nothing is lost, the old folder is never changed, and a bot not yet moved still reads its own board.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
@@ -6,14 +6,14 @@ import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { moveBoards } from '../src/commands/boards-move.ts'
-import { runBoard } from '../src/commands/board-cli.ts'
-import { BoardError, changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { renameBoardPrefix } from '../src/lib/bot/board-prefix.ts'
-import { loadSpaces, workByBot } from '../src/lib/bot/board-all.ts'
-import { boardDir, boardsRootOf, forgetBots, setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
-import { botRefs } from '../src/lib/bot/bot-roster.ts'
-import { brainRoot } from '../src/lib/core/brain-root.ts'
+import { moveBoards } from '../src/board/move.ts'
+import { runBoard } from '../src/board/cli.ts'
+import { BoardError, changeBoard, loadBoard } from '../src/board/store.ts'
+import { renameBoardPrefix } from '../src/board/prefix.ts'
+import { loadSpaces, workByBot } from '../src/board/all.ts'
+import { boardDir, boardsRootOf, forgetBots, setBoardsRoot } from '../src/board/spaces.ts'
+import { botRefs } from '../src/agents/roster.ts'
+import { brainRoot } from '../src/brain/brain-root.ts'
 import { MIGRATIONS } from '../src/migrations/index.ts'
 import { mkdtemp } from './tmp'
 

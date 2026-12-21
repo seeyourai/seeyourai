@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { loadAllowedHosts } from '../src/lib/jobs/allow-hosts.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { offListText } from '../src/commands/job-cli.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { loadAllowedHosts } from '../src/workers/allow-hosts.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { offListText } from '../src/workers/job-words.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const owner = { access: 'full', via: 'session', signIn: true, scope: 'owner' } as const

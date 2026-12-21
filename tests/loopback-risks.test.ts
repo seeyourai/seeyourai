@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { risksFrom } from '../src/lib/access/loopback-risks.ts'
+import { risksFrom } from '../src/access/loopback-risks.ts'
 
 test('what Tailscale says that lets others look like this machine', () => {
   const P = [4300, 4301]

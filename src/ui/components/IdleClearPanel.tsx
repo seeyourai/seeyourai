@@ -1,10 +1,10 @@
 // "Clear when idle" for one agent: IDLE_CLEAR_MINUTES and IDLE_COMPACT_TOKENS in its .env, written
-// through the config API. Applies at the next minute's check, no restart (commands/idle-clear.ts).
+// through the config API. Applies at the next minute's check, no restart (session/idle-clear.ts).
 
 import { useEffect, useState } from 'react'
 import { api } from '../api.ts'
-import { BIG_WINDOW_IDLE_MINUTES, bigWindowHint, CONTEXT_WINDOW_KEY, contextWindowOf, windowLabel } from '../../lib/bot/context-window.ts'
-import { DEFAULT_COMPACT_TOKENS, idleSummary, minutesLabel } from '../../lib/bot/idle-defaults.ts'
+import { BIG_WINDOW_IDLE_MINUTES, bigWindowHint, CONTEXT_WINDOW_KEY, contextWindowOf, windowLabel } from '../../agent-settings/view.ts'
+import { DEFAULT_COMPACT_TOKENS, idleSummary, minutesLabel } from '../../session/view.ts'
 import { Button } from './ui/button.tsx'
 import { ErrorBox } from './basics.tsx'
 import { Card } from './ui/card.tsx'

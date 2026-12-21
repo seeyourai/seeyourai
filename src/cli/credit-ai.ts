@@ -2,13 +2,13 @@
 
 import { readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { botEnvPath, botsDirOf } from '../lib/bot/bot-roster.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { cliOwnerRefusal } from '../lib/bot/lead-bot.ts'
+import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { cliOwnerRefusal } from '../agents/index.ts'
 import { claudeSettingsCredit, claudeSettingsPath, creditsAi, type ClaudeCredit } from '../lib/bot/attribution.ts'
-import { usesMemoryInbox } from '../lib/bot/memory-inbox.ts'
-import { harnessOf } from '../lib/harness/harness.ts'
-import { writeDefaults } from '../commands/install-defaults.ts'
+import { usesMemoryInbox } from '../brain-care/inbox.ts'
+import { harnessOf } from '../harness/which.ts'
+import { writeDefaults } from '../agent-settings/defaults.ts'
 import { die, say, SEEYOURAI_HOME } from './context.ts'
 import { atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
@@ -23,7 +23,7 @@ export function agentsKeepingOwnSettings(home: string): string[] {
     const name = f.slice(0, -'.env'.length)
     try {
       const raw = parseEnvFile(readFileSync(botEnvPath(dir, name), 'utf8')) as Record<string, string>
-      if (harnessOf(raw).harness.kind !== 'claude-code' || (raw.BOT_PROVIDER ?? '').trim()) continue
+      if (!harnessOf(raw).harness.takesClaudeSettings || (raw.BOT_PROVIDER ?? '').trim()) continue
       if (!usesMemoryInbox(raw, raw.BOT_CMD || 'claude')) out.push(name)
     } catch { /* unreadable: skipped */ }
   }
@@ -47,22 +47,14 @@ export function creditAiLines(home: string, sub: string, file: string, userHome:
   ]
 }
 
-const creditAi: Command = {
-  name: 'credit-ai',
-  startsDaemon: false,
-  help: [
-    '  seeyourai credit-ai [on|off]         [whole computer] credit the AI in commits and pull requests? off = no Co-Authored-By line or session link from any Claude Code agent, clone or job; applies at an agent\'s next restart',
-  ],
-  async run(args) {
-    if (args.length > 1 || (args[0] !== undefined && !['status', 'on', 'off'].includes(args[0]))) die('usage: seeyourai credit-ai [on | off]')
-    const sub = args[0] ?? 'status'
-    if (sub === 'on' || sub === 'off') {
-      const refused = cliOwnerRefusal(process.env, atTerminal(), 'change whether commits credit the AI')
-      if (refused) die(refused)
-      await writeDefaults(SEEYOURAI_HOME, { creditAi: sub === 'on' ? null : false })
-    }
-    say(creditAiLines(SEEYOURAI_HOME, sub, claudeSettingsPath(), homedir()))
-  },
+/** What `creditAi` does (its words and help: ./table/credit-ai.ts). */
+export const creditAi: Command['run'] = async (args) => {
+  if (args.length > 1 || (args[0] !== undefined && !['status', 'on', 'off'].includes(args[0]))) die('usage: seeyourai credit-ai [on | off]')
+  const sub = args[0] ?? 'status'
+  if (sub === 'on' || sub === 'off') {
+    const refused = cliOwnerRefusal(process.env, atTerminal(), 'change whether commits credit the AI')
+    if (refused) die(refused)
+    await writeDefaults(SEEYOURAI_HOME, { creditAi: sub === 'on' ? null : false })
+  }
+  say(creditAiLines(SEEYOURAI_HOME, sub, claudeSettingsPath(), homedir()))
 }
-
-export const creditAiCommands: readonly Command[] = [creditAi]

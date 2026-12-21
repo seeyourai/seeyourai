@@ -1,4 +1,4 @@
-// The Buzz plugin seeyourai writes for Buzz to add (lib/buzz/plugin.ts), and what Buzz starts as its
+// The Buzz plugin seeyourai writes for Buzz to add (buzz/plugin.ts), and what Buzz starts as its
 // bridge: `seeyourai internal buzz-bridge` through the real dispatcher, in a temp home.
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { realpathSync } from 'node:fs'
@@ -6,9 +6,9 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buzzAgentDir } from '../channels/buzz/buzz.ts'
-import { buzzStatus } from '../src/lib/buzz/apply.ts'
-import { BUZZ_PLUGIN_ID, buzzPluginDir, installBuzzPlugin } from '../src/lib/buzz/plugin.ts'
-import { pluginManifest } from '../src/lib/buzz/plugin-manifest.ts'
+import { buzzStatus } from '../src/buzz/apply.ts'
+import { BUZZ_PLUGIN_ID, buzzPluginDir, installBuzzPlugin } from '../src/buzz/plugin.ts'
+import { pluginManifest } from '../src/buzz/plugin-manifest.ts'
 import { mkdtemp } from './tmp.ts'
 
 const HARNESS = join(import.meta.dir, '..')
@@ -184,8 +184,8 @@ describe('the bridge Buzz starts', () => {
 
 describe('an upgrade from a hand-made plugin and no setting', () => {
   test('a token that lists every agent but no setting file reaches nobody; only the owner\'s choice opens one', async () => {
-    const { createAppToken } = await import('../src/lib/access/app-tokens.ts')
-    const { authDir } = await import('../src/lib/access/auth-store.ts').catch(() => import('../src/lib/access/app-tokens.ts') as any)
+    const { createAppToken } = await import('../src/access/app-tokens.ts')
+    const { authDir } = await import('../src/access/auth-store.ts').catch(() => import('../src/access/app-tokens.ts') as any)
     const made = await createAppToken(authDir(home()), 'buzz', ['helperbot', 'otherbot'])
     expect(made.ok).toBe(true)
     await mkdir(join(home(), 'buzz'), { recursive: true })

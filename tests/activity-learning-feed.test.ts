@@ -6,10 +6,10 @@ import { mkdtempSync } from './tmp.ts'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { learningFeed, learningFeedEvents } from '../src/commands/activity-learning.ts'
-import { mergeFeeds } from '../src/lib/bot/board-feed.ts'
-import { dreamLogPath } from '../src/lib/bot/dream-log-file.ts'
-import type { FeedEvent } from '../src/lib/bot/board-feed-event.ts'
+import { learningFeed, learningFeedEvents } from '../src/brain-care/learning-feed.ts'
+import { mergeFeeds } from '../src/board/feed.ts'
+import { dreamLogPath } from '../src/brain/dream-log-file.ts'
+import type { FeedEvent } from '../src/board/feed-event.ts'
 
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })

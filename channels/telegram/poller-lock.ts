@@ -55,7 +55,7 @@ export const realProbe: ProcessProbe = {
 /** Is this command line a Telegram channel server: ours from a checkout or a binary, or
  *  upstream's plugin (`bun server.ts` in its plugin folder)? */
 export function isTelegramServerCommand(cmd: string): boolean {
-  // PATCH(seeyourai): the service's sleep watch also polls for an asleep agent, for the length of one poll (src/lib/channels/telegram-sleep-watch.ts).
+  // PATCH(seeyourai): the service's sleep watch also polls for an asleep agent, for the length of one poll (src/telegram/sleep-watch.ts).
   return /\/channels\/telegram\/server\.ts\b/.test(cmd) || /(^|\s)internal channel telegram(\s|$)/.test(cmd) || /\bserver\.ts\b/.test(cmd) || /(^|\s)internal daemon(\s|$)/.test(cmd)
 }
 

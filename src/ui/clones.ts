@@ -1,10 +1,10 @@
-// A CLONE is the owner's word for an instance (commands/instances.ts): a live copy of an agent, sharing its living brain, started for one
+// A CLONE is the owner's word for an instance (instances/instances.ts): a live copy of an agent, sharing its living brain, started for one
 // task. Everywhere one shows it is marked a clone and is never the agent itself; the original is in charge.
 // Pure, so the tests compile it. Internal names (instance, routes) stay.
 
-import { cloneTitle } from '../lib/jobs/instance-title.ts'
+import { cloneTitle } from '../instances/view.ts'
 
-export { cloneHref } from '../lib/jobs/clone-chat.ts'
+export { cloneHref } from '../instances/view.ts'
 
 export interface CloneFacts { id: string; agent: string; task: string; title?: string; card?: string; state?: string }
 
@@ -58,7 +58,7 @@ export function cloneComposer(o: { loaded: boolean; clone?: { state?: string } |
 /** The clone's header words when your message has waited too long for its terminal (see cloneUnseen). */
 export const CLONE_UNSEEN_NOTE = "hasn't seen your message"
 
-export { UNSEEN_AFTER_MS, cloneUnseen } from '../lib/jobs/clone-unseen.ts'
+export { UNSEEN_AFTER_MS, cloneUnseen } from '../instances/view.ts'
 
 /** The one line shown instead of the box once a clone has ended. */
 export const CLONE_ENDED_NOTE = 'This clone has ended, so it can no longer be messaged. Its messages are below.'

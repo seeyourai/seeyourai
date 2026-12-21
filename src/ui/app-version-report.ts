@@ -2,7 +2,7 @@
 // inside the Android app, the app's own version (window.seeyourai.shellVersion); in a browser, the
 // dashboard build it was served by. Pure, so the tests compile it. The server decides whether to keep it.
 
-import { APP_VERSION_RE, type AppReport } from '../lib/access/app-version-shape.ts'
+import { APP_VERSION_RE, type AppReport } from '../access/view.ts'
 import { readAppFacts } from './app-notice.ts'
 
 /** The report to send, or null when there is nothing safe to say (an app that gives no version, a build that is unknown). */

@@ -4,7 +4,7 @@
 import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { othersServiceFiles } from './service-file.ts'
+import { othersServiceFiles } from '../../service/index.ts'
 import { sessionEnv } from './tmux.ts'
 
 /** The harness home a session was started with, or null when it does not say. */

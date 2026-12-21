@@ -1,7 +1,7 @@
 // The main pages, on the made-up bots of examples/demo/seed (stages/demo.ts): the same bots as the
 // demo recordings. Desktop pictures are 1280 wide at 1.5x; phones 390 at 2x.
 
-import { pacePerDay } from '../../../src/lib/claude/plan-pace.ts'
+import { pacePerDay } from '../../../src/plan/pace.ts'
 import { COMPOSER_NOISE, shot, text, type Scene, type Shot } from '../scene-kit.ts'
 
 const talk = (mode: 'talk' | 'chat', bot = 'gardenbot') => ({ 'sya:talk-bot': bot, 'sya:talk-mode': mode, 'sya:talk-full': '0' })

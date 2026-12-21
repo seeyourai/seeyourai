@@ -1,6 +1,6 @@
 // How a file shows in the chat: its icon, and the name it is saved under (its size is format.ts's `bytes`). Pure.
 
-import { markerName } from '../lib/channels/chat-markers.ts'
+import { markerName } from '../chat/view.ts'
 
 /** An icon for a file name, by its extension: a hint at a glance, never a promise about the contents. */
 export function fileIcon(name: string): string {

@@ -1,21 +1,22 @@
 // Claude Code's Bash sandbox under Ubuntu's AppArmor user-namespace restriction (docs/WORKERS.md#linux-ubuntus-user-namespace-restriction).
 // No root, no AppArmor, no bwrap: every check of the machine is a fake. Invented names (demo-linux, demo).
 
+import type { JobLink } from '../src/workers/worker-types.ts'
+import { runJob } from '../src/workers/worker-run-job.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { sandboxExceptionRefusal } from '../src/lib/jobs/init-guard.ts'
-import { jobEnv } from '../src/lib/jobs/job-command.ts'
+import { sandboxExceptionRefusal } from '../src/workers/init-guard.ts'
+import { jobEnv } from '../src/workers/job-command.ts'
 import {
-  cachedProbe, chooseJobSandbox, detectJobSandbox, type JobSandboxChoice, installScript, pathWithSandbox, probeArgv, sandboxStateLine, uninstallScript,
-  SANDBOX_BWRAP, SANDBOX_DIR, SANDBOX_PATHS, SYSTEM_BWRAP, type SandboxDeps,
-} from '../src/lib/jobs/job-sandbox-apparmor.ts'
-import { runSandboxCli } from '../src/commands/worker-sandbox-cli.ts'
-import { runWorkerCli } from '../src/commands/worker-cli.ts'
+  cachedProbe, chooseJobSandbox, detectJobSandbox, type JobSandboxChoice, installScript, pathWithSandbox, probeArgv, sandboxStateLine, uninstallScript, SANDBOX_BWRAP,
+  SANDBOX_DIR, SANDBOX_PATHS, SYSTEM_BWRAP, type SandboxDeps,
+} from '../src/workers/job-sandbox-apparmor.ts'
+import { runSandboxCli } from '../src/workers/worker-sandbox-cli.ts'
+import { runWorkerCli } from '../src/workers/worker-cli.ts'
 import { machineChecks } from '../src/commands/machine-check.ts'
-import { runJob, type JobLink } from '../src/commands/worker-agent.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -138,7 +139,7 @@ describe('what a job does about it', () => {
     expect(finished[0]!.result).toBe(sandboxExceptionRefusal('missing'))
   })
   test('the injected default check (not NODE_ENV) decides when a job gives none', async () => {
-    const { setJobSandboxCheckForTests, runJob } = await import('../src/commands/worker-agent.ts')
+    const { setJobSandboxCheckForTests, runJob } = await import('../src/workers/worker-run-job.ts')
     const home = await realpath(await mkdtemp(join(tmpdir(), 'syai-apparmor-')))
     temps.push(home)
     const finished: Parameters<JobLink['finish']>[0][] = []
@@ -251,7 +252,7 @@ describe('seeyourai worker sandbox', () => {
     expect(out.join('')).toContain(installScript('demo'))
   })
   test('a shared primary group: refused by name count unless --allow-shared-group', async () => {
-    const sharedGroup = async () => ({ group: 'users', others: ['alex', 'sam'] })
+    const sharedGroup = async () => ({ group: 'users', others: ['alex', 'kim'] })
     const a = base(); let ran = 0
     const run = async (args: string[], w = a.write) => runSandboxCli(args, { write: w, isTTY: true, platform: 'linux', user: () => 'demo', isRoot: () => false, detect: async () => 'missing', sharedGroup, runScript: async () => { ran++; return 0 } })
     expect(await run(['install'])).toBe(1)

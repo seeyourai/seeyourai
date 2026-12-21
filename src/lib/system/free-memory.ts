@@ -3,7 +3,7 @@
 // free-page count, which is near zero on any healthy machine.
 
 import { readFile } from 'node:fs/promises'
-import { execCapture } from './proc.ts'
+import { execCapture } from '../core/proc.ts'
 
 /** `memory_pressure -Q` (macOS). */
 export function parseMemoryPressure(text: string): number | null {

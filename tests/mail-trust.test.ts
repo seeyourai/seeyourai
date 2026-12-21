@@ -1,4 +1,4 @@
-// Mail from another computer is taken only from one this computer trusts (lib/access/mail-trust), checked
+// Mail from another computer is taken only from one this computer trusts (access/mail-trust), checked
 // here, on the receiving computer. Tailscale is made up: the real host-credential verifier runs against it.
 
 import { afterEach, describe, expect, test } from 'bun:test'
@@ -7,13 +7,13 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { ownerAtTerminal } from '../src/commands/auth.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { authDir, loadAuth, updateAuth } from '../src/lib/access/auth-store.ts'
-import { createHostVerifier, HOST_CALL, type Tailnet, type TailnetNode } from '../src/lib/access/host-credential.ts'
-import { flushRefusedMail, judgeMailSender, recordRefusedMail, refusedMail, refusedMailFile, trustComputersAlreadyInUse } from '../src/lib/access/mail-trust.ts'
-import { consumeInvite, createInvite } from '../src/lib/jobs/worker-tokens.ts'
-import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
+import { ownerAtTerminal } from '../src/access/auth-cli.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { authDir, loadAuth, updateAuth } from '../src/access/auth-store.ts'
+import { createHostVerifier, HOST_CALL, type Tailnet, type TailnetNode } from '../src/access/host-credential.ts'
+import { flushRefusedMail, judgeMailSender, recordRefusedMail, refusedMail, refusedMailFile, trustComputersAlreadyInUse } from '../src/access/mail-trust.ts'
+import { consumeInvite, createInvite } from '../src/workers/worker-tokens.ts'
+import { newWorkerKeys } from '../src/workers/worker-trust.ts'
 import { alertUntrusted, mailHistory, mailTrustedComputersWith, runMailTrustMigration } from '../src/migrations/004-mail-trusted-computers.ts'
 import { migrationLockFile, runMigrations } from '../src/lib/core/migrations.ts'
 import { post, withDaemon } from './fixtures/live-daemon.ts'

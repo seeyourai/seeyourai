@@ -1,7 +1,7 @@
 // The Claude Agent SDK section of an agent's config (experimental): its Anthropic API key, shown
 // only as set or not set (it is never sent to this page, revealed or not), its optional workspace
 // ID, and how its runner is doing. The rules live on the server (commands/sdk-routes.ts,
-// lib/harness/sdk-auth.ts). The choice between Claude Code and the SDK
+// harness/claude-sdk/key.ts). The choice between Claude Code and the SDK
 // is the Runs on list in the Model panel (BotSettings.tsx).
 
 import { useEffect, useState } from 'react'

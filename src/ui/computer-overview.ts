@@ -2,7 +2,8 @@
 // them, and a "last 7 days" line from the job records already listed. Pure, so the tests compile it. Nothing here is
 // measured anew: a number that is not known is left out, never made up.
 
-import { LOCAL_WORKER, type RunRecordJob } from '../lib/jobs/run-record.ts'
+import type { RunRecordJob } from '../workers/view.ts'
+import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { mergeWorkers } from './computer-merge.ts'
 import { clonesOn } from './computer-page.ts'
 import type { InstanceBrief, Peer, WorkerInstance } from './api.ts'

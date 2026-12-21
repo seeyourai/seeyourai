@@ -1,15 +1,15 @@
 // Claude Code's auto memory goes to a private inbox folder in the agent's data folder
-// (lib/bot/memory-inbox.ts). Temp home only; nothing is launched.
+// (brain-care/inbox.ts). Temp home only; nothing is launched.
 
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { billingSettingsFile, syncBillingFiles } from '../src/lib/bot/billing.ts'
-import { agentSettingsFile, memoryInboxDir, syncMemoryInbox } from '../src/lib/bot/memory-inbox.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { billingSettingsFile, syncBillingFiles } from '../src/agent-settings/billing.ts'
+import { agentSettingsFile, memoryInboxDir, syncMemoryInbox } from '../src/brain-care/inbox.ts'
 import { mkdtempSync } from './tmp'
-const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (lib/bot/no-terminal-question.ts), tested in no-terminal-question.test.ts
+const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (agent-settings/no-terminal-question.ts), tested in no-terminal-question.test.ts
 
 const BOT = 'helperbot'
 let home: string

@@ -4,8 +4,10 @@
 //     out to (src/lib/core/assets.ts).
 //   - any other compiled binary: import.meta.url is a virtual `/$bunfs/...` path, so walk up
 //     from the REAL executable, which then has to sit inside a checkout.
+// Synchronous, because it is read while the program loads: a file that awaits at its top level makes every file that imports it
+// wait too, and the bundler then builds a binary that does not start (tests/layers.test.ts).
 
-import { realpath } from 'node:fs/promises'
+import { realpathSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { expandTilde } from './paths.ts'
 
@@ -14,10 +16,10 @@ const BUNFS_MARKER = '/$bunfs'
 
 /** Walk up from `startDir` (inclusive) for a directory containing a VERSION
  *  file. Returns that directory, or null if none is found within `maxDepth`. */
-export async function findHarnessRootFrom(startDir: string, maxDepth = 8): Promise<string | null> {
+export function findHarnessRootFrom(startDir: string, maxDepth = 8): string | null {
   let dir = startDir
   for (let i = 0; i < maxDepth; i++) {
-    if (await Bun.file(join(dir, 'VERSION')).exists()) return dir
+    if (statSync(join(dir, 'VERSION'), { throwIfNoEntry: false })?.isFile()) return dir
     const parent = dirname(dir)
     if (parent === dir) break // reached filesystem root
     dir = parent
@@ -39,7 +41,9 @@ export function isCompiledPath(scriptPath: string): boolean {
   return scriptPath.startsWith(BUNFS_MARKER)
 }
 
-export async function resolveHarnessRoot(opts: HarnessRootOpts): Promise<string> {
+const realOr = (p: string): string => { try { return realpathSync(p) } catch { return p } }
+
+export function resolveHarnessRoot(opts: HarnessRootOpts): string {
   const env = opts.env ?? process.env
   if (env.SEEYOURAI_ROOT) return expandTilde(env.SEEYOURAI_ROOT)
   if (opts.runtime && isCompiledPath(opts.scriptPath)) return opts.runtime()
@@ -48,10 +52,10 @@ export async function resolveHarnessRoot(opts: HarnessRootOpts): Promise<string>
   // from the real executable (installed inside the asset tree). In dev, resolve
   // from the on-disk script.
   const start = isCompiledPath(opts.scriptPath)
-    ? dirname(await realpath(opts.execPath).catch(() => opts.execPath))
+    ? dirname(realOr(opts.execPath))
     : dirname(opts.scriptPath)
 
-  const found = await findHarnessRootFrom(start)
+  const found = findHarnessRootFrom(start)
   if (found) return found
 
   // Last resort (source layout: …/src/cli.ts → the checkout above src/).

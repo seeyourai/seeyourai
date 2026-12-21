@@ -7,8 +7,8 @@ import { test, expect, describe, beforeEach, afterEach } from 'bun:test'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveService } from '../src/commands/restart.ts'
-import { serviceFiles } from '../src/lib/system/service-file.ts'
+import { resolveService } from '../src/session/restart.ts'
+import { serviceFiles } from '../src/service/service-file.ts'
 import { mkdtemp } from './tmp'
 
 let dir: string
@@ -124,7 +124,7 @@ esac`
     await mkdir(join(dir, 'home', 'bots'), { recursive: true })
     if (!o.gone) await writeFile(join(dir, 'home', 'bots', 'ghostbot.env'), '')
     const src = `
-      import { restartFleet, restartService } from '${join(import.meta.dir, '../src/commands/restart.ts')}'
+      import { restartFleet, restartService } from '${join(import.meta.dir, '../src/session/restart.ts')}'
       const ctx = { seeyouraiHome: '${dir}/home', botEnvPath: '${dir}/home/bots/ghostbot.env', botName: 'ghostbot', tmuxSession: 'ghostbot', botDir: '${dir}', stateDir: '${dir}', logFile: 'LOG' }
       const opts = { ${o.service ? `launchdLabel: 'bot.ghost', launchdFile: '/x/bot.ghost.plist', systemdUnit: 'ghost',` : ''} watchdogCommand: ['WATCHDOG'], waitMs: 0, ${o.killMode === undefined ? `platform: 'darwin',` : `platform: 'linux', systemdUnit: 'ghost', exec: async c => (console.log(c.join(' ')), { code: 0, stdout: c.includes('show') ? 'ActiveState=active\\nKillMode=${o.killMode}' : '', stderr: '' }),`} ${o.fresh ?? ''} }
       await restartService(ctx, opts, async m => console.log(m)).then(() => console.log('OK'), e => console.log('THREW ' + e.message))

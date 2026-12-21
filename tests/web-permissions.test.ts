@@ -8,7 +8,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createPermissionRelay, COMPACT_AT_BYTES, permissionsEnabled } from '../channels/web/permissions.ts'
-import { foldPermissions, readTail, type PermissionLine } from '../src/lib/channels/permission-log.ts'
+import { foldPermissions, readTail, type PermissionLine } from '../src/permissions/log.ts'
 import { startChannelServer, type ChannelServer } from './channel-server.ts'
 import { mkdtempSync } from './tmp'
 

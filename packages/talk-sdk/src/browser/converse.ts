@@ -20,7 +20,7 @@
 // or answered, another is refused; once its answer is here (being said, or its first piece
 // readied), a new one cuts it off.
 
-import { speakable } from '../../../../src/lib/voice/speech-text.ts'
+import { speakable } from '../../../../src/voice/speech-text.ts'
 import { END_PAUSE_MS, endpointOf } from './endpoint.ts'
 import type { Level } from './level.ts'
 import { createLive, type ClapNews, type Live, type LiveDeps, type LiveEnd, type LiveOptions, type LiveTurn } from './live.ts'

@@ -1,37 +1,17 @@
 // `seeyourai auth|admin`: signing in to the dashboard, and who gets the operator's alerts.
 
 import { parseArgs } from '../lib/core/args.ts'
-import { publicDashboardUrl } from '../lib/access/tls-cert.ts'
+import { authDir, daemonTlsServing, findPerson, isSessionScope, loadAuth, publicDashboardUrl } from '../access/index.ts'
+import { DEFAULT_DEVICE_SCOPE, SCOPE_LABELS } from '../access/view.ts'
 import { adminEnroll, adminShow } from '../commands/admin.ts'
-import { authBrowser, authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authOwner, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, ownerAtTerminal } from '../commands/auth.ts'
-import { daemonTlsServing } from '../lib/access/daemon-proof.ts'
-import { DEFAULT_DEVICE_SCOPE, isSessionScope, SCOPE_LABELS } from '../lib/access/scope-policy.ts'
-import { authDir, loadAuth } from '../lib/access/auth-store.ts'
-import { findPerson } from '../lib/access/people.ts'
-import { createDeviceRequestStore } from '../lib/access/device-requests.ts'
+import { authBrowser, authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authOwner, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, createDeviceRequestStore, ownerAtTerminal } from '../access/app.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME } from './context.ts'
 import { askHidden } from './prompt.ts'
 import { cliOwnerTerminal } from './owner-terminal.ts'
 import type { Command } from './command.ts'
 
-const auth: Command = {
-  name: 'auth',
-  help: [
-    '  seeyourai auth [status|pin [--off]|require on|off|watch|enroll|password|recovery|remove NAME|logout-all]  [whole computer]',
-    '  seeyourai auth hosts [add NAME [--chat] | remove NAME]   other computers that may mail (with --chat: also chat with) the agents here when sign-in is required',
-    '  seeyourai auth devices [approve CODE [--scope owner|full|no-terminal|chat | --person PERSON] | deny CODE | revoke ID]   device-approval requests + signed-in sessions; decide one, or sign one out',
-    '  seeyourai auth owner [grant ID | revoke ID | revoke --all]   who is Owner; make a device Owner (30 days, https only); sign Owner devices out at once',
-    "  seeyourai auth browser   a one-time link (2 minutes) to sign in this Mac's own browser and add a Touch ID passkey for localhost",
-    '  seeyourai auth short-signin [add IP [LABEL] | remove IP | init]   devices whose sign-ins last 2 hours',
-    '  seeyourai auth profile [locked|home]   Locked: every browser signs in, this one too (the default for a new install)',
-    '  seeyourai auth terminal [on|off]       the dashboard\'s Terminal tab (a shell as you)',
-    '  seeyourai auth remote-signin [pin,password|none]   allow PIN/password sign-in from other devices (off by default)',
-    '  seeyourai auth https-only [on|off]   require HTTPS for other devices (on by default for new installs)',
-    '                                       Every change asks for the PIN or password, at a terminal: never from a script or an agent',
-    '                                       PIN / passkey / password login for the dashboard',
-  ],
-  run: cmdAuth,
-}
+/** What `auth` does (its words and help: ./table/auth.ts). */
+export const auth: Command['run'] = cmdAuth
 
 // Dashboard login: passkeys first, password fallback. `enroll` bootstraps: with no
 // credential yet, a shell on this computer is the only voucher.
@@ -189,15 +169,8 @@ async function cmdAuth(args: string[]): Promise<void> {
   die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|owner|short-signin|profile|terminal|remote-signin|https-only)`)
 }
 
-const admin: Command = {
-  name: 'admin',
-  startsDaemon: false,
-  help: [
-    '  seeyourai admin enroll [--bot NAME]  [whole computer] enroll the operator (DM a one-time code to your agent) for framework alerts',
-    '  seeyourai admin show                 [whole computer] show who receives framework/status notifications (admin-only)',
-  ],
-  run: cmdAdmin,
-}
+/** What `admin` does (its words and help: ./table/auth.ts). */
+export const admin: Command['run'] = cmdAdmin
 
 // Enroll / show the OPERATOR (admin) who receives framework/status notifications.
 async function cmdAdmin(args: string[]): Promise<void> {
@@ -213,5 +186,3 @@ async function cmdAdmin(args: string[]): Promise<void> {
   }
   die(`admin: unknown subcommand '${sub}' (enroll [--bot NAME] | show)`)
 }
-
-export const authCommands: Command[] = [auth, admin]

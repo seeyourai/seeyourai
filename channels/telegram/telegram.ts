@@ -40,8 +40,8 @@ import { createTypedDelivery, typedDeliveryOn, type TypedDelivery } from './type
 // PATCH(seeyourai): an agent on Antigravity, Grok Build or Codex takes messages from its agent inbox (../agent-inbox.ts), as mail and web do.
 import { pushToAgent } from '../agent-inbox.ts'
 // PATCH(seeyourai): HISTORY_TO_REPO, messages kept in the bot's repo (docs/SYNC.md).
-import { History, historyBotDir, secretsFor } from '../../src/lib/bot/history.ts'
-import { logTelegramLine } from '../../src/lib/channels/telegram-log.ts'
+import { historyFor } from '../../src/history/store.ts'
+import { logTelegramLine } from '../../src/telegram/log.ts'
 import { randomBytes } from 'crypto'
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, rmSync, statSync, renameSync, realpathSync, chmodSync } from 'fs'
 import { homedir } from 'os'
@@ -295,12 +295,9 @@ export async function startTelegramChannel(o: TelegramChannelOptions = {}): Prom
   // PATCH(seeyourai): HISTORY_TO_REPO=on writes every message in and out to the bot's repo,
   // history/telegram/<chat_id>.jsonl, in the Bot API's message shape (docs/SYNC.md). Never in
   // the way of a message: a failure is logged.
-  const HISTORY_BOT_DIR = historyBotDir(env)
-  const history = HISTORY_BOT_DIR
-    ? new History({ botDir: HISTORY_BOT_DIR, known: () => secretsFor(env.SEEYOURAI_HOME ?? join(homedir(), '.seeyourai'), BOT_NAME ?? '', env) })
-    : null
+  const history = historyFor(env, { home: env.SEEYOURAI_HOME ?? join(homedir(), '.seeyourai'), bot: BOT_NAME ?? '' })
   // PATCH(seeyourai): an agent on Antigravity, Grok Build or Codex has no transcript the Chat timeline can read, so in hook
-  // mode each allowed message in and each reply, edit and reaction out is noted in <state dir>/chat-log.jsonl (lib/channels/telegram-log.ts).
+  // mode each allowed message in and each reply, edit and reaction out is noted in <state dir>/chat-log.jsonl (telegram/log.ts).
   const noteChat = (l: { dir: 'in' | 'out'; chat: string; id?: number; name?: string; text: string; files?: string[]; kind?: 'reply' | 'edit' | 'react' }): void => {
     if (env.BOT_CHANNEL_DELIVERY !== 'hook') return
     logTelegramLine(STATE_DIR, { ts: new Date(now()).toISOString(), ...l })

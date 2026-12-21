@@ -4,7 +4,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { checkDecision, decisionText, type Decision } from '../../../src/lib/channels/chat-decision.ts'
+import { checkDecision, decisionText, type Decision } from '../../../src/chat/decision.ts'
 import { hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const MIN = 60_000

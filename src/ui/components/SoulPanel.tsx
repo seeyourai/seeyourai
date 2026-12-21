@@ -3,7 +3,7 @@
 
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { SOUL_FILE, soulIsUnshaped } from '../../lib/bot/soul.ts'
+import { SOUL_FILE, soulIsUnshaped } from '../../brain/soul.ts'
 import { Card } from './ui/card.tsx'
 
 export function SoulPanel({ bot }: { bot: string }) {

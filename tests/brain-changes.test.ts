@@ -1,4 +1,4 @@
-// THE CHANGE QUEUE (lib/jobs/brain-changes.ts, commands/brain-changes-routes.ts, the `brain changes` CLI): a job's
+// THE CHANGE QUEUE (brain/brain-changes.ts, brain-care/changes-routes.ts, the `brain changes` CLI): a job's
 // propose becomes a record `c-<hex>` in the agent's data folder; only the agent (or the owner) accepts it, and accept
 // writes exactly one path built from the kind and slug. No real model, no real home: temp folders, an injected clock.
 
@@ -9,14 +9,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 // Git aborts every command when $HOME/.gitconfig cannot be read. These tests pass the committer with -c, so they do not need that file.
 process.env.HOME = mkdtempSync(join(tmpdir(), 'syai-githome-'))
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { acceptChange, CHANGE_LIMITS, ChangeError, fileText, listChanges, makeChange, readChange, realGit, saveChange, targetOf, TEACH_TTL_MS, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { LOCAL_WORKER } from '../src/lib/jobs/local-jobs.ts'
-import { createJobMail } from '../src/commands/job-mail.ts'
-import { readInbox } from '../src/commands/mail.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { runBrainCli } from '../src/commands/brain-changes-cli.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { acceptChange, CHANGE_LIMITS, ChangeError, fileText, listChanges, makeChange, readChange, realGit, saveChange, targetOf, TEACH_TTL_MS, type ChangeRecord } from '../src/brain/brain-changes.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { LOCAL_WORKER } from '../src/workers/local-jobs.ts'
+import { createJobMail } from '../src/workers/job-mail.ts'
+import { readInbox } from '../src/mail/store.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { runBrainCli } from '../src/brain-care/changes-cli.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -212,7 +212,7 @@ describe('review fixes', () => {
   })
 
   test('the accept and decline routes need the owner scope for a signed-in session', async () => {
-    const { scopeAllows } = await import('../src/lib/access/scope-policy.ts')
+    const { scopeAllows } = await import('../src/access/scope-policy.ts')
     expect(scopeAllows('full', 'POST', '/api/brain-changes/c-0123abcd/accept')).toBe(false)
     expect(scopeAllows('owner', 'POST', '/api/brain-changes/c-0123abcd/decline')).toBe(true)
   })
@@ -428,7 +428,7 @@ describe('quarantine: memory from outside input is kept, never loaded', () => {
   })
 
   test('through the scope table: a Chat, No-Terminal or Full session gets owner-only on promote and on the held reads', async () => {
-    const { scopeAllows, classifyRoute } = await import('../src/lib/access/scope-policy.ts')
+    const { scopeAllows, classifyRoute } = await import('../src/access/scope-policy.ts')
     for (const [m, path] of [['POST', '/api/brain-changes/c-0123abcd/promote'], ['GET', '/api/brain-changes/held']] as const) {
       expect(classifyRoute(m, path)).toBe('owner')
       for (const sc of ['chat', 'no-terminal', 'full'] as const) expect(scopeAllows(sc, m, path)).toBe(false)
@@ -457,7 +457,7 @@ describe('quarantine: memory from outside input is kept, never loaded', () => {
   })
 
   test('the mail for a held note says only the owner keeps it, from the dashboard; the agent may look or drop; no promote command', async () => {
-    const { proposalMail } = await import('../src/lib/jobs/job-tools.ts')
+    const { proposalMail } = await import('../src/workers/job-tools.ts')
     const m = proposalMail({ id: 'j-1', worker: 'demo-host' }, { kind: 'note', name: 'tip', content: 'x', change: 'c-0123abcd' }, true)
     expect(m.body).toContain('Only the owner can keep it')
     expect(m.body).toContain('dashboard (Held for you)')
@@ -527,14 +527,14 @@ describe('quarantine: memory from outside input is kept, never loaded', () => {
 
   test('a slug that is not a slug is refused and nothing is written', async () => {
     const t = await setup()
-    const { quarantineChange } = await import('../src/lib/jobs/quarantine.ts')
+    const { quarantineChange } = await import('../src/brain/quarantine.ts')
     const bad = makeChange({ id: 'c-deadbeef', agent: 'helperbot', kind: 'note', name: '../escape', op: 'add', content: 'x', job: { id: 'j-1', worker: LOCAL_WORKER, outside: 'mail' }, now: 1 })
     expect(await quarantineChange(bad, { home: t.home })).toMatchObject({ ok: false })
     expect(await lstat(join(t.home, 'data', 'helperbot', 'quarantine')).catch(() => null)).toBeNull()
   })
 
   test('a job made without the owner session is outside by default; the owner session, an owner queue run and a label work', async () => {
-    const { outsideOf } = await import('../src/commands/job-routes.ts')
+    const { outsideOf } = await import('../src/workers/job-start.ts')
     expect(outsideOf({ access: 'full', via: 'loopback' } as never, false)).toBe('agent')
     expect(outsideOf({ access: 'full', via: 'session', scope: 'full', signIn: true } as never, false)).toBe('agent')
     expect(outsideOf(owner, false)).toBeUndefined()
@@ -543,7 +543,7 @@ describe('quarantine: memory from outside input is kept, never loaded', () => {
   })
 
   test('a record with no trust field is trusted only if made before the change', async () => {
-    const { trustOf, TRUST_STAMPED_FROM } = await import('../src/lib/jobs/brain-changes.ts')
+    const { trustOf, TRUST_STAMPED_FROM } = await import('../src/brain/brain-changes.ts')
     expect(trustOf({ createdAt: TRUST_STAMPED_FROM - 1 })).toBe('trusted')
     expect(trustOf({ createdAt: TRUST_STAMPED_FROM + 1 })).toBe('untrusted')
     expect(trustOf({ createdAt: TRUST_STAMPED_FROM + 1, trust: 'trusted' })).toBe('trusted')

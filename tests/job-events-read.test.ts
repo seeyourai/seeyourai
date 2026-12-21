@@ -1,7 +1,7 @@
 // "events after N" reads from a remembered byte offset, not the whole events file.
 
 import { describe, expect, test } from 'bun:test'
-import { JobEventReader } from '../src/lib/jobs/job-events-read.ts'
+import { JobEventReader } from '../src/workers/job-events-read.ts'
 import type { TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
 
 function memFs() {

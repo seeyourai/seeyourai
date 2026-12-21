@@ -1,4 +1,4 @@
-// TEACH AN AGENT, first slice (lib/jobs/teach.ts, `learn` CLI, brain-changes routes): propose -> card -> owner accept writes one
+// TEACH AN AGENT, first slice (brain/teach.ts, `learn` CLI, brain-changes routes): propose -> card -> owner accept writes one
 // bullet under ## Taught; stale refused; an agent cannot accept its own change; undo; the growth log; history. Temp homes, invented agent.
 
 import { afterAll, describe, expect, test } from 'bun:test'
@@ -6,17 +6,17 @@ import { mkdtemp } from './tmp.ts'
 import { appendFile, chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { createJobMail } from '../src/commands/job-mail.ts'
-import { brainChangeRoutes } from '../src/commands/brain-changes-routes.ts'
-import { chatRoutes } from '../src/commands/chat-routes.ts'
-import { readThread } from '../src/commands/chat.ts'
-import { createRemoteServices } from '../src/commands/remote-services.ts'
-import { runLearnCli } from '../src/commands/learn-cli.ts'
-import { learnFromChat } from '../src/commands/learn-chat.ts'
-import { CHANGE_LIMITS, listChanges, readChange, saveChange, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
-import { checkRule, growthLine, readGrowth, sectionSlice, sha256, taughtOf, TEACH_TTL_MS, withoutRule, withRule, type GrowthEntry } from '../src/lib/jobs/teach.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { createJobMail } from '../src/workers/job-mail.ts'
+import { brainChangeRoutes } from '../src/brain-care/changes-routes.ts'
+import { chatRoutes } from '../src/chat/routes.ts'
+import { readThread } from '../src/chat/store.ts'
+import { createRemoteServices } from '../src/computers/services.ts'
+import { runLearnCli } from '../src/brain-care/learn-cli.ts'
+import { learnFromChat } from '../src/brain-care/learn-chat.ts'
+import { CHANGE_LIMITS, listChanges, readChange, saveChange, type ChangeRecord } from '../src/brain/brain-changes.ts'
+import { checkRule, growthLine, readGrowth, sectionSlice, sha256, taughtOf, TEACH_TTL_MS, withoutRule, withRule, type GrowthEntry } from '../src/brain/teach.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

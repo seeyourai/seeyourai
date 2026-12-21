@@ -3,8 +3,8 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { rankByRelevance, tokenize } from '../src/lib/jobs/memory-relevance.ts'
-import { buildAgentPackage } from '../src/lib/jobs/agent-package.ts'
+import { rankByRelevance, tokenize } from '../src/brain/memory-relevance.ts'
+import { buildAgentPackage } from '../src/link/agent-package.ts'
 
 describe('rankByRelevance', () => {
   test('tokenizer drops stop words and short words', () => {

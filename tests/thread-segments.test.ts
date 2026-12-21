@@ -3,9 +3,10 @@
 // fixtures here are made by hand.
 
 import { describe, expect, test } from 'bun:test'
-import { foldThread } from '../src/lib/channels/chat-reactions.ts'
-import { decodeCursor, encodeCursor, ThreadReader } from '../src/lib/channels/thread-read.ts'
-import { listThreads, readThread, readThreadPage, readThreadSince, searchThread, threadHasMessage, threadPath, type ChatMessage } from '../src/commands/chat.ts'
+import { foldThread } from '../src/chat/reactions.ts'
+import { decodeCursor, encodeCursor, ThreadReader } from '../src/chat/thread-read.ts'
+import { listThreads, readThread, readThreadPage, readThreadSince, threadHasMessage, threadPath, type ChatMessage } from '../src/chat/store.ts'
+import { searchThread } from '../src/chat/search-threads.ts'
 import { archiveDirOf, archiveFiles, listSegments } from '../src/lib/core/segments.ts'
 import type { TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
 
@@ -220,7 +221,7 @@ describe('on the real file system', () => {
     const { mkdirSync, writeFileSync, rmSync } = await import('node:fs')
     const { tmpdir } = await import('node:os')
     const { join } = await import('node:path')
-    const { lastChat } = await import('../src/commands/chat.ts')
+    const { lastChat } = await import('../src/chat/last-chat.ts')
     const home = mkdtempSync(join(tmpdir(), 'sya-seg-'))
     try {
       const live = threadPath(home, BOT, 'main')

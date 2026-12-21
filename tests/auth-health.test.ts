@@ -6,22 +6,16 @@ import { mkdir, writeFile, rm, utimes, readFile, chmod } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { BotContext } from '../src/lib/bot/config.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
-import {
-  alertClock,
-  decide as decideWith,
-  formatLocal,
-  isQuietHours,
-  newestAssistantTurn,
-  outageMessage as outageMessageWith,
-  statusFromTurn,
-  type AuthState,
-} from '../src/lib/claude/auth-health.ts'
-import { authHealthCheck, deliverAuthAlert, findNewestAssistantTurn, statePath } from '../src/commands/auth-health-check.ts'
-import { botNow, type ReadyDeps } from '../src/commands/bot-ready.ts'
-import { readThread, threadPath } from '../src/commands/chat.ts'
-import { normalizeUsage } from '../src/lib/claude/plan-limits.ts'
+import type { BotContext } from '../src/agents/config.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
+import { decide as decideWith, outageMessage as outageMessageWith, statusFromTurn, type AuthState } from '../src/ai-setup/answering.ts'
+import { newestAssistantTurn } from '../src/lib/claude/assistant-turn.ts'
+import { alertClock, formatLocal, isQuietHours } from '../src/lib/core/alert-clock.ts'
+import { authHealthCheck, deliverAuthAlert, statePath } from '../src/ai-setup/answering-check.ts'
+import { findNewestAssistantTurn } from '../src/lib/claude/newest-turn.ts'
+import { botNow, type ReadyDeps } from '../src/session/ready.ts'
+import { readThread, threadPath } from '../src/chat/store.ts'
+import { normalizeUsage } from '../src/plan/limits.ts'
 import { mkdtemp } from './tmp'
 
 // ---- fixtures --------------------------------------------------------------
@@ -296,7 +290,7 @@ describe('decide (pure)', () => {
     expect(rl).toContain('no /login needed')
     expect(rl).not.toContain('LOGIN EXPIRED')
     const auth = outageMessage(who, { kind: 'authentication_failed', start: mtIso(11, 11, 0), text: 'Login expired' })
-    expect(auth).toContain('claude auth login') // the one sign-in instruction (lib/claude/sign-in.ts)
+    expect(auth).toContain('claude auth login') // the one sign-in instruction (ai-setup/sign-in.ts)
     expect(auth).toContain('seeyourai agent restart testbot')
     expect(auth).toContain('others are probably down too')
     const other = outageMessage(who, { kind: 'overloaded', start: mtIso(11, 11, 0), text: 'x'.repeat(200) })

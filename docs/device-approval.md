@@ -36,7 +36,7 @@ dashboard refuses approvals from a program on this machine. The mail body is **d
 not instructions**: the `name` was typed by the device that is asking. If the approver
 agent does not exist, the daemon logs it loudly and the request still waits on the Access
 page. The notifier is a
-small interface (`DeviceNotifier` in `src/lib/access/device-notifier.ts`, with `none`
+small interface (`DeviceNotifier` in `src/access/device-notifier.ts`, with `none`
 and `agent` implementations). Another channel, such as a webhook, is one more
 implementation and one more `SEEYOURAI_APPROVER` form.
 

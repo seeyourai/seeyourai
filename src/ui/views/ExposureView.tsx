@@ -1,5 +1,5 @@
 // Exposure (`/exposure`): what each agent on this computer can reach and what you would lose if the computer
-// died, from /api/exposure (commands/exposure-routes.ts). The biggest exposures come first, in plain words;
+// died, from /api/exposure (exposure/routes.ts). The biggest exposures come first, in plain words;
 // each agent folds open for its details; then this computer's browsers, files and backups. It only shows:
 // no value of any setting is ever on this page. One button asks the Host for a review in its chat.
 

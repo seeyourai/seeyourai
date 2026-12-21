@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { lstatSync, readdirSync, readlinkSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { copyFolder, copyFolderSync } from '../src/lib/bot/copy-folder.ts'
+import { copyFolder, copyFolderSync } from '../src/lib/core/copy-folder.ts'
 import { mkdtempSync } from './tmp'
 
 const REPO = join(import.meta.dir, '..')

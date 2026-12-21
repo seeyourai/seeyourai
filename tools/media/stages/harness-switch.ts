@@ -47,7 +47,7 @@ esac`)
     [b.pane + 2, b.pane + 1, 'seeyourai internal channel mail'], [b.pane + 3, b.pane + 1, 'seeyourai internal channel web'],
   ] as const), now - 3 * HOUR)
   hostStandIns(sh, host)
-  // `grok models` for the model chooser on scoutbot's Settings (lib/harness/grok-models.ts).
+  // `grok models` for the model chooser on scoutbot's Settings (harness/grok/models.ts).
   sh('claude', 'exit 0')
   sh('agy', `case "$1" in models) printf '%s\\n' 'Fetching available models...' 'gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)' 'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)' ;; *) exit 1 ;; esac`)
   sh('grok', `case "$1" in models) printf '%s\\n' 'Default model: grok-9.1' '' 'Available models:' '  * grok-9.1 (default)' '  - grok-9.0' '  - grok-9.0-mini' ;; *) exit 1 ;; esac`)

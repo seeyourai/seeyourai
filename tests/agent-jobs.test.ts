@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { jobsByAgent, jobsSummaryText, titleOf, jobListOf, jobsRunningText, jobWhereLine, runningJobsByAgent } from '../src/ui/agent-jobs.ts'
-import type { RunRecordJob } from '../src/lib/jobs/run-record.ts'
+import type { RunRecordJob } from '../src/workers/run-record.ts'
 
 const job = (o: Partial<RunRecordJob>): RunRecordJob => ({ id: 'j-1', worker: 'demo-host', status: 'running', createdAt: 1000, agent: 'helperbot', ...o })
 

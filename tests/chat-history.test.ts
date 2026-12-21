@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PAGE_MAX } from '../src/lib/channels/chat-page.ts'
-import { readThread, readThreadPage, threadPath, type ChatMessage } from '../src/commands/chat.ts'
-import { framesFor } from '../src/commands/chat-ws.ts'
+import { PAGE_MAX } from '../src/chat/page.ts'
+import { readThread, readThreadPage, threadPath, type ChatMessage } from '../src/chat/store.ts'
+import { framesFor } from '../src/chat/ws.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import {
   arrivals, dayKey, dayLabel, firstUnread, jumpCount, moreAfterLook, moreAfterPage, prependPage, showsJump, withDayLines,

@@ -1,4 +1,4 @@
-// Fleet changes waiting for the owner's OK (commands/fleet-change.ts, fleet-routes.ts): the lead bot asked to
+// Fleet changes waiting for the owner's OK (agents/fleet-change.ts, fleet-routes.ts): the lead bot asked to
 // change the model, effort or restart of other bots, and nothing changes until they approve. One card per
 // request, one decision per card. Shown on Home and on the asking bot's page. A device that may not answer
 // (no signed-in session, or sign-in off) is told how to answer from the terminal instead.

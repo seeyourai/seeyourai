@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { refreshContext } from '../src/commands/watchdog.ts'
+import { refreshContext } from '../src/session/watchdog.ts'
 
 const ctx = (botCmd: string) => ({ botCmd, botName: 'helperbot' }) as any
 

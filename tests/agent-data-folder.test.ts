@@ -1,4 +1,4 @@
-// An agent's data folder (lib/bot/data-dir.ts): made on create and on launch, handed to the
+// An agent's data folder (lib/core/data-dir.ts): made on create and on launch, handed to the
 // session as SEEYOURAI_DATA_DIR, measured for Settings, and named in the built-in skill.
 // Temp homes only; the clock is injected.
 
@@ -7,11 +7,11 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync 
 import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveBotContext, watchdogEnv } from '../src/lib/bot/config.ts'
-import { agentDataDir, cachedDataSize, clearDataSizeCache, ensureAgentDataDir, measureDataDir, SIZE_TTL_MS } from '../src/lib/bot/data-dir.ts'
+import { resolveBotContext, watchdogEnv } from '../src/agents/config.ts'
+import { agentDataDir, cachedDataSize, clearDataSizeCache, ensureAgentDataDir, measureDataDir, SIZE_TTL_MS } from '../src/lib/core/data-dir.ts'
 import { dataFolderRoutes } from '../src/commands/data-folder-routes.ts'
-import { provisionAdd, type ProvisionDeps } from '../src/commands/provision.ts'
-import { createAppToken } from '../src/lib/access/app-tokens.ts'
+import { provisionAdd, type ProvisionDeps } from '../src/new-agent/provision.ts'
+import { createAppToken } from '../src/access/app-tokens.ts'
 import { mkdtemp } from './tmp'
 
 let root = ''
@@ -139,7 +139,7 @@ describe('picking up where you left off', () => {
   test('the skill, the new-agent instructions and the start hook all say to read recent messages first', async () => {
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
-    const { renderAgentsMd } = await import('../src/commands/bot-new.ts')
+    const { renderAgentsMd } = await import('../src/new-agent/make.ts')
     const skill = readFileSync(join(import.meta.dir, '..', '.agents', 'skills', 'seeyourai', 'SKILL.md'), 'utf8')
     expect(skill).toContain('## When you start fresh')
     expect(skill).toContain('history/telegram')

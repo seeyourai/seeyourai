@@ -18,7 +18,7 @@ const alex: PersonInfo = {
   agents: [{ id: 'bot_1', name: 'helperbot', displayName: 'Helper' }],
   devices: [{ id: 'dev_1', name: 'demo-phone', lastSeen: Date.UTC(2026, 11, 12) }],
 }
-const empty: PersonInfo = { ...alex, id: 'per_z2y3x4w5v6u7t2s3r4q5p6o7n2', name: 'Sam B', agents: [], devices: [] }
+const empty: PersonInfo = { ...alex, id: 'per_z2y3x4w5v6u7t2s3r4q5p6o7n2', name: 'Kim B', agents: [], devices: [] }
 const agents = [{ name: 'helperbot', displayName: 'Helper' }, { name: 'gardenbot', displayName: 'Garden' }]
 const html = (el: Parameters<typeof renderToStaticMarkup>[0]) => renderToStaticMarkup(el)
 
@@ -148,7 +148,7 @@ describe('the approval row', () => {
     const h = sel({ kind: 'level', scope: 'no-terminal' }, 'off')
     expect(h).toContain('data-testid="person-needs-signin"')
     expect(h).toContain('Turn on Require sign-in first')
-    expect((h.match(/<option[^>]*disabled=""/g) ?? []).length).toBe(3) // Alex, Sam B, New person
+    expect((h.match(/<option[^>]*disabled=""/g) ?? []).length).toBe(3) // Alex, Kim B, New person
   })
   test('New person… shows a name and the agent checkboxes', () => {
     const h = sel({ kind: 'new', name: 'Alex', agents: ['helperbot'] }, 'on')

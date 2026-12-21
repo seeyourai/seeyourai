@@ -4,12 +4,13 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checksRoutes } from '../src/commands/checks-routes.ts'
+import { checksRoutes } from '../src/brain-care/checks-routes.ts'
 import { cliKnows } from '../src/cli.ts'
-import { agentChecks, builtInSkills, machineFacts, triggerWords, type Finding } from '../src/lib/bot/skill-checks.ts'
-import type { HarnessKind } from '../src/lib/harness/harness.ts'
+import { agentChecks, builtInSkills, machineFacts, triggerWords } from '../src/brain-care/checks.ts'
+import { type Finding } from '../src/brain/checks.ts'
+import type { HarnessKind } from '../src/lib/core/harness-kinds.ts'
 import { saveKnownComputers } from '../src/lib/system/known-computers.ts'
-import { folderNotSaved } from '../src/lib/system/git.ts'
+import { folderNotSaved } from '../src/lib/core/git.ts'
 import { mkdtemp } from './tmp'
 
 interface Rig { home: string; botDir: string; user: string; run: (harness?: HarnessKind) => Promise<Finding[]>; withHost: (h: string) => Promise<Finding[]>; skill: (name: string, desc: string, body?: string) => Promise<void>; put: (rel: string, text: string) => Promise<void> }
@@ -528,7 +529,7 @@ describe('a path is called gone only when git shows it was once there', () => {
       G(r.botDir, 'init', '-q')
       await r.put('memory/kept.md', 'x\n')
       commit(r.botDir, 'one')
-      const { everInHistory } = await import('../src/lib/system/git.ts')
+      const { everInHistory } = await import('../src/lib/core/git.ts')
       const outside = join(r.botDir, '..', 'elsewhere', 'gone.md'), never = join(r.botDir, 'never.md')
       expect([...(await everInHistory(r.botDir, [outside, never]))!]).toEqual([outside])
     })
@@ -565,7 +566,7 @@ describe('a path is called gone only when git shows it was once there', () => {
       await rm(join(r.botDir, 'memory', 'plain.md'))
       commit(r.botDir, 'two')
       // Direct: a pattern that would match plain.md must not.
-      const { everInHistory } = await import('../src/lib/system/git.ts')
+      const { everInHistory } = await import('../src/lib/core/git.ts')
       const had = await everInHistory(r.botDir, [join(r.botDir, 'memory', 'a[1].md'), join(r.botDir, 'memory', '*.md'), join(r.botDir, 'memory', 'a[0-9].md'), join(r.botDir, 'memory', 'plain.md')])
       expect([...had!].map(p => p.split('/').pop()).sort()).toEqual(['a[1].md', 'plain.md'])
     })

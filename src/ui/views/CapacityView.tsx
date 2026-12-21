@@ -1,6 +1,6 @@
 // Capacity — how many agents and sub-agents ran on this machine, on which models, how deep, and
 // what they used, beside the plan meter, so a big batch can be read against the plan.
-// Everything comes from /api/capacity (lib/claude/capacity.ts), the sentences included: they
+// Everything comes from /api/capacity (plan/capacity.ts), the sentences included: they
 // are computed there from the numbers, never written by a model.
 //
 // A cheap model spawning a dear one (fable → opus) is normal, and is shown as a hand-off, not

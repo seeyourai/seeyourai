@@ -1,6 +1,7 @@
+import type { RunDeps } from '../src/workers/worker-types.ts'
 import { shortHostName } from '../src/lib/system/system-info.ts'
 import { mkdtemp } from './tmp.ts'
-import { AI_TOOLS, type AiSetup } from '../src/lib/ai-setup/types.ts'
+import { AI_TOOLS, type AiSetup } from '../src/ai-setup/types.ts'
 // WORKERS (docs/WORKERS.md): another of the owner's computers runs one-off jobs for this one.
 // What the tests prove, from the design's threat model:
 //   - enrolment: a one-time code, ten minutes, one use, bound to the machine Tailscale says is calling;
@@ -19,39 +20,47 @@ import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir, digest, createSession, loadAuth, saveAuth } from '../src/lib/access/auth-store.ts'
-import { createGate } from '../src/lib/access/gate.ts'
-import { createNodeIdentifier, type Tailnet, type TailnetNode } from '../src/lib/access/host-credential.ts'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { buildJobCommand, jobArgs, jobEnv, jobSettings, JOB_TOOLS, normalizeJobHarness, privatePlaces, tmuxSocketDirs, validateAllowHosts, validateJobModel } from '../src/lib/jobs/job-command.ts'
-import { createJobService, type JobService } from '../src/lib/jobs/job-files.ts'
-import { NOTE_EVERY_MS } from '../src/lib/jobs/job-card.ts'
-import { cardUsage } from '../src/lib/bot/board-usage.ts'
-import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, urlWithoutPassword, validateRepoRef, validateRepoUrl } from '../src/lib/jobs/repo.ts'
-import { commandAuditPath, commandProof, commandsDir, COMMAND_TIMEOUT_MS, createWorkerCommandService, WORKER_BUSY, type WorkerCommand, type WorkerCommandClaim, type WorkerInfo } from '../src/lib/jobs/worker-commands.ts'
-import type { WorkerInspect } from '../src/lib/jobs/worker-inspect.ts'
-import { createWorkerVerifier } from '../src/lib/jobs/worker-auth.ts'
-import { inviteWorker, workerBindHost, workerEndpoint, type WorkerEndpoint } from '../src/lib/jobs/worker-invite.ts'
-import { cancelInvite, consumeInvite, countLegacyWorkers, createInvite, INVITE_TTL_MS, loadWorkers, revokeWorker, verifyWorkerToken, WORKER_TOKEN_PREFIX } from '../src/lib/jobs/worker-tokens.ts'
-import { createNonceCache, ensureWorkerCert, formatJoinLink, newWorkerKeys, parseJoinLink, pinFingerprint, pinnedTls, probeCert, signWorkerRequest, spkiPin, verifyWorkerSignature, workerUrl } from '../src/lib/jobs/worker-trust.ts'
-import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
-import { makeJobDir, removeJobDir } from '../src/lib/jobs/workspace.ts'
-import { botServices } from '../src/commands/bot-lifecycle.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { runJobCli } from '../src/commands/job-cli.ts'
-import { runWorkerCli, type WorkerServiceBridge } from '../src/commands/worker-cli.ts'
-import { ensureSelfCheck, readSelfCheck } from '../src/lib/jobs/worker-self-check.ts'
-import { authorizeWorkerCommand, collectWorkerInfo, isWorkerPaused, joinPrimary, joinPrimaryWithCode, leavePrimary, workerManageLogPath, loadPrimary, primaryFetch, runJob, runWorker, setWorkerPaused, type JobLink, type PrimaryFile, type RunDeps } from '../src/commands/worker-agent.ts'
-import { fetchOfficialCommit, officialUpdateArgs, runWorkerMaintenance, workerJobLockPath, type Maintenance } from '../src/commands/worker-maintenance.ts'
-import { createWorkerService } from '../src/commands/worker-service.ts'
-import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
-import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { authDir, createSession, loadAuth, saveAuth } from '../src/access/auth-store.ts'
+import { digest } from '../src/lib/core/secrets.ts'
+import { createGate } from '../src/access/gate.ts'
+import { createNodeIdentifier, type Tailnet, type TailnetNode } from '../src/access/host-credential.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { buildJobCommand, jobArgs, jobEnv, jobSettings, JOB_TOOLS, normalizeJobHarness, privatePlaces, tmuxSocketDirs, validateAllowHosts, validateJobModel } from '../src/workers/job-command.ts'
+import { createJobService, type JobService } from '../src/workers/job-files.ts'
+import { NOTE_EVERY_MS } from '../src/workers/job-card.ts'
+import { cardUsage } from '../src/board/usage.ts'
+import { generateSelfSignedCert } from '../src/lib/core/x509-self-signed.ts'
+import { botServices } from '../src/session/lifecycle.ts'
+import { prepareJobWorktree, pruneJobWorktree, repoCloneDir, urlWithoutPassword, validateRepoRef, validateRepoUrl } from '../src/workers/repo.ts'
+import { commandAuditPath, commandProof, commandsDir, COMMAND_TIMEOUT_MS, createWorkerCommandService, WORKER_BUSY, type WorkerCommand, type WorkerCommandClaim, type WorkerInfo } from '../src/workers/worker-commands.ts'
+import type { WorkerInspect } from '../src/workers/worker-inspect.ts'
+import { createWorkerVerifier } from '../src/workers/worker-auth.ts'
+import { inviteWorker, workerBindHost, workerEndpoint, type WorkerEndpoint } from '../src/workers/worker-invite.ts'
+import { cancelInvite, consumeInvite, countLegacyWorkers, createInvite, INVITE_TTL_MS, loadWorkers, revokeWorker, verifyWorkerToken, WORKER_TOKEN_PREFIX } from '../src/workers/worker-tokens.ts'
+import { createNonceCache, ensureWorkerCert, formatJoinLink, newWorkerKeys, parseJoinLink, pinFingerprint, pinnedTls, probeCert, signWorkerRequest, spkiPin, verifyWorkerSignature, workerUrl } from '../src/workers/worker-trust.ts'
+import { makeJobDir, removeJobDir } from '../src/workers/workspace.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { runJobCli } from '../src/workers/job-cli.ts'
+import { runWorkerCli, type WorkerServiceBridge } from '../src/workers/worker-cli.ts'
+import { ensureSelfCheck, readSelfCheck } from '../src/workers/worker-self-check.ts'
+import { runWorker } from '../src/workers/worker-agent.ts'
+import { runWorkerMaintenance, workerJobLockPath, type Maintenance } from '../src/workers/worker-maintenance.ts'
+import { createWorkerService } from '../src/workers/worker-service.ts'
+import { setBoardsRoot } from '../src/board/spaces.ts'
+import { tryMachineLock } from '../src/lib/core/machine-lock.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { hasSession, killSession, newSession } from '../src/lib/system/tmux.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
-import { authSetPassword } from '../src/commands/auth.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { authSetPassword } from '../src/access/auth-cli.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { holdSeconds } from '../src/lib/core/hold-timeout.ts'
+import { fetchOfficialCommit, officialUpdateArgs } from '../src/workers/official-release.ts'
+import { joinPrimary, joinPrimaryWithCode, leavePrimary } from '../src/workers/worker-join.ts'
+import { isWorkerPaused, setWorkerPaused, workerManageLogPath } from '../src/workers/worker-kit.ts'
+import { authorizeWorkerCommand, collectWorkerInfo } from '../src/workers/worker-manage.ts'
+import { loadPrimary, primaryFetch } from '../src/workers/worker-primary.ts'
+import { runJob } from '../src/workers/worker-run-job.ts'
+import type { JobLink, PrimaryFile } from '../src/workers/worker-types.ts'
 
 const temps: string[] = []
 const temp = async (tag: string) => {
@@ -1721,7 +1730,7 @@ describe('the primary instance manages its worker instances', () => {
     expect(await consumeInvite(dir, invite.token, { nodeId: 'nw', publicKey: KEY.publicKey })).toMatchObject({ ok: true })
     const unlock = tryMachineLock(join(dir, 'workers.lock'))!
     const child = Bun.spawn([process.execPath, '-e', `
-      import { createInvite } from './src/lib/jobs/worker-tokens.ts'
+      import { createInvite } from './src/workers/worker-tokens.ts'
       process.stdout.write('starting')
       if (!(await createInvite(process.argv[1], 'demo-host')).ok) process.exitCode = 1
     `, dir], { stdout: 'pipe', stderr: 'inherit' })
@@ -3014,7 +3023,7 @@ describe('a signed call is not accepted from before this process began', () => {
 })
 
 describe('workerBindHost', () => {
-  const net = (ips: string[] | null): import('../src/lib/access/host-credential.ts').Tailnet => ({ whois: async () => null, status: async () => (ips ? { self: { ...PRIMARY, ips }, peers: [] } : null) })
+  const net = (ips: string[] | null): import('../src/access/host-credential.ts').Tailnet => ({ whois: async () => null, status: async () => (ips ? { self: { ...PRIMARY, ips }, peers: [] } : null) })
   test('never loopback: waits while Tailscale is down, says so when it is not installed, binds the tailnet address when up', async () => {
     const ask = async (o: Parameters<typeof workerBindHost>[0]) => { const h = workerBindHost(o); return typeof h === 'function' ? h() : h }
     expect(await ask({ env: {}, tailnet: net(null), installed: () => true })).toBeNull()

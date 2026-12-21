@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { extractShared, linkHost, type SharedSourceLine } from '../src/ui/chat-shared.ts'
-import { markerLine } from '../src/lib/channels/chat-markers.ts'
+import { markerLine } from '../src/chat/markers.ts'
 import { SPOKEN_SUFFIX } from '../packages/talk-sdk/src/browser/conversation.ts'
 
 const BOT = 'helperbot'

@@ -6,7 +6,7 @@ import { Card } from '@/components/ui/card'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
 import { cn } from '@/lib/utils'
 import { MoonIcon, SunDimIcon, SunIcon, SunMoonIcon } from 'lucide-react'
-import { nextTheme, THEME_CHOICES, type ThemeChoice } from '../theme.ts'
+import { nextTheme, THEME_CHOICES, type ThemeChoice } from '../../lib/core/theme.ts'
 import { useTheme } from '../useTheme.ts'
 
 const LABEL: Record<ThemeChoice, string> = { system: 'System', light: 'Light', dark: 'Dark', dim: 'Dim' }

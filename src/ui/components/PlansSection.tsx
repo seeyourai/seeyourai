@@ -1,14 +1,13 @@
 // One card per Claude account: the 7-day meter now, burn rate, where it lands at the reset, what 1% is
 // worth in dollars, and a week of the meter. The history comes from the tick's samples
-// (lib/claude/plan-meter.ts). Everything derived is an estimate and says what it rests on.
+// (plan/meter.ts). Everything derived is an estimate and says what it rests on.
 
 import { useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { ChevronRightIcon } from 'lucide-react'
 import type { PlanMeterAccount } from '../api.ts'
-import { recentUseText } from '../../lib/claude/plan-recent.ts'
-import { pacePerDayWords, STEADY_WEEK } from '../../lib/claude/plan-pace.ts'
-import { money } from '../format.ts'
+import { pacePerDayWords, recentUseText, STEADY_WEEK } from '../../plan/view.ts'
+import { money } from '../../lib/core/usage-words.ts'
 import { chartLabel, dayTicks, evenPace, hourAt, hourBars, hourlyLabel, hourReadout, HOUR_MS, nearest, projection, timeWindow, xFor, yFor, Y_GRID, Y_TICKS, type ChartBox, type Hourly, type MeterPoint } from '../plan-chart.ts'
 
 const pct = (n: number): string => `${Math.round(n * 10) / 10}%`

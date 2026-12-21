@@ -1,7 +1,7 @@
 // The four access levels as the pages show them: our name, GitHub's name in grey, one line on what it means.
-// The words live in lib/access/scope-policy so the CLI and the pages agree.
+// The words live in access/scope-policy so the CLI and the pages agree.
 
-import { SCOPE_GITHUB_NAMES, SCOPE_LABELS, SCOPE_MEANINGS, type SessionScope } from '../lib/access/scope-policy.ts'
+import { SCOPE_GITHUB_NAMES, SCOPE_LABELS, SCOPE_MEANINGS, type SessionScope } from '../access/view.ts'
 
 export interface LevelInfo { value: SessionScope; label: string; github: string; about: string }
 

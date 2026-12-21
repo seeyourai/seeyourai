@@ -18,8 +18,8 @@ type Step =
   | 'restart' | 'start' | 'end' | 'up' | 'running' | 'launch' | 'exit' | 'crash'
   | 'prompt' | 'sync' | 'delivery' | 'channels-ok' | 'channel-fail' | 'recovered' | 'update' | 'schedule' | 'other'
 
-/** The words of commands/launch.ts, restart.ts, watchdog.ts, sync.ts, delivery.ts and
- *  lib/channels/channel-health.ts. First match wins. */
+/** The words of session/launch.ts, restart.ts, watchdog.ts, sync.ts, delivery.ts and
+ *  channels/health.ts. First match wins. */
 const STEPS: [RegExp, Step][] = [
   [/^restarting its service/, 'restart'],
   [/^started session/, 'start'],

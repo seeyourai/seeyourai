@@ -10,8 +10,8 @@
 // Everything here is invented. Compiled by evals/run.sh into evals/pkg-build.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildAgentPackage, unpackPackage } from '../../src/lib/jobs/agent-package.ts'
-import type { BoardTask } from '../../src/lib/bot/board-model.ts'
+import { buildAgentPackage, unpackPackage } from '../../src/link/agent-package.ts'
+import type { BoardTask } from '../../src/lib/core/board-model.ts'
 
 const [home, caseName] = process.argv.slice(2)
 if (!home || !caseName) { console.error('usage: pkg-build <home> <case>'); process.exit(2) }

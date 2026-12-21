@@ -2,7 +2,7 @@
 // it is with) so a name can be placed without leaving the message. A click still opens the side pane.
 
 import type { ReactNode } from 'react'
-import { assigneeKind, findCard, laneName } from '../../lib/bot/board-model.ts'
+import { assigneeKind, findCard, laneName } from '../../lib/core/board-model.ts'
 import { assigneeWords, statusTone } from '../task-page.ts'
 import { useBotBoard } from '../useBotBoard.ts'
 import { Badge } from '@/components/ui/badge'

@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { boardCounts } from '../src/lib/bot/board-model.ts'
+import { boardCounts } from '../src/lib/core/board-model.ts'
 import { boardRows, countsText } from '../src/ui/board-choice.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)

@@ -24,20 +24,20 @@ green (see the testing convention below — real behavior, not syntax-only).
 
 ## Architecture (the essentials)
 
-- **Two directories** (`src/lib/bot/config.ts` `resolveBotContext` resolves both):
+- **Two directories** (`src/agents/config.ts` `resolveBotContext` resolves both):
   `SEEYOURAI_DIR` = this engine (read-only to a bot); `BOT_DIR` = the bot's own repo
   (its config/memory/schedules/`.watchdog` state). Standalone → equal. Shared
   install (N separate bots, the default) → `BOT_DIR` is set per bot. Submodule inside
   a bot's repo → auto-detected via the git superproject.
-- **watchdog** (`src/commands/watchdog.ts`, run as `seeyourai internal watchdog`)
+- **watchdog** (`src/session/watchdog.ts`, run as `seeyourai internal watchdog`)
   — relaunch loop: commit/push/rebase the bot's brain, provision skills/hooks,
-  auto-accept startup prompts, then run `BOT_CMD`. `src/commands/launch.ts`
+  auto-accept startup prompts, then run `BOT_CMD`. `src/session/launch.ts`
   (`seeyourai bot launch`) runs it inside tmux (the service entrypoint).
 - **Scheduler** — ONE machine-wide tick runs **`seeyourai tick`** every minute
   (macOS: the `ai.seeyour.tick` LaunchAgent; Linux: a crontab line,
-  `src/commands/register-cron.ts`); it walks every declared bot and runs each one's tick (`src/commands/tick.ts`:
-  autosync + fire `schedules/*.md` whose `cron:` matches via `src/lib/bot/cron.ts`,
-  injecting a prompt into that bot's tmux session via `src/commands/run-schedule.ts`).
+  `src/service/register-cron.ts`); it walks every declared bot and runs each one's tick (`src/commands/tick.ts`:
+  autosync + fire `schedules/*.md` whose `cron:` matches via `src/calendar/cron.ts`,
+  injecting a prompt into that bot's tmux session via `src/schedules/run.ts`).
   The tick never changes as bots are added/removed.
 - **`seeyourai` CLI** (`src/cli.ts`) — noun-first: per-bot verbs are under `bot`
   (`seeyourai bot run|launch|restart|logs|list|add|remove|alias|config|access …`);
@@ -62,7 +62,7 @@ green (see the testing convention below — real behavior, not syntax-only).
 - **TypeScript on Bun, cross-platform.** Code is TS in `src/`, run with Bun;
   keep it portable across macOS and Linux. Prefer Bun/Node APIs over shelling
   out, but subprocess calls (git, tmux, launchctl/systemctl) go through
-  `src/lib/system/proc.ts`'s argv-array `execCapture` — never a shell string. `bun run
+  `src/lib/core/proc.ts`'s argv-array `execCapture` — never a shell string. `bun run
   typecheck` clean. Any leftover bash (the `bin/seeyourai` launcher, installer)
   stays `bash -n` clean and portable.
 - **Lightweight.** This sits on top of stock Claude Code — don't reinvent the
@@ -156,6 +156,6 @@ suffix) and its versionCode comes from it (`src/lib/core/android-version.ts`:
 versionName or signing certificate is not what it should be. A failed `android` job does not
 touch the binaries' release: that release just has no app until **Re-run failed jobs**. A
 binary install's `seeyourai update` (and install.sh) fetches the same release's APK for the
-dashboard to offer the phone (`src/commands/update-app.ts`; `seeyourai update --app` on its
+dashboard to offer the phone (`src/update/phone-app.ts`; `seeyourai update --app` on its
 own). Keep N under 100 and K under 99 within a month: past that the scheme has no
 versionCode and the `android` job fails on purpose.

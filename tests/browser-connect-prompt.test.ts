@@ -1,10 +1,10 @@
 // Claude Code's startup offer to use the person's own Chrome must never leave a bot waiting:
 // new bots launch with --no-chrome, and if the question shows anyway it is answered No.
 import { describe, expect, test } from 'bun:test'
-import { analyzePrompt, looksBlockedOnPrompt, safeAnswerKeys } from '../src/lib/bot/prompt-detect.ts'
-import { autoAcceptStartupPrompts, type StartupPane } from '../src/commands/startup-prompts.ts'
-import { renderBotEnvScaffold } from '../src/commands/bots.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { analyzePrompt, looksBlockedOnPrompt, safeAnswerKeys } from '../src/screen/prompt-detect.ts'
+import { autoAcceptStartupPrompts, type StartupPane } from '../src/screen/startup-prompts.ts'
+import { renderBotEnvScaffold } from '../src/agents/declaration.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
 
 // Invented, in the shape of Claude Code's numbered dialogs.
 const OFFER = [

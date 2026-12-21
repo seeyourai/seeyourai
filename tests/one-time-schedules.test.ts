@@ -5,14 +5,16 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { addScheduleCommand } from '../src/commands/schedule-add.ts'
-import { gatherSchedules } from '../src/commands/schedules.ts'
-import { scheduleRoutes, type ScheduleRouteOpts } from '../src/commands/schedule-routes.ts'
-import { ONE_TIME_GRACE_MS, tickOne } from '../src/commands/tick.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { parseAtFrontmatter, parseMissedFrontmatter, parseRanFrontmatter } from '../src/lib/bot/schedule-file.ts'
-import { formatSchedulesText } from '../src/lib/bot/schedule-view.ts'
-import { atProblem, describeTrigger, normalizeAt, onceWords, parseAtDate } from '../src/lib/bot/schedule-when.ts'
+import { addScheduleCommand } from '../src/schedules/add.ts'
+import { gatherSchedules } from '../src/schedules/list.ts'
+import { scheduleRoutes, type ScheduleRouteOpts } from '../src/schedules/routes.ts'
+import { tickOne } from '../src/commands/tick.ts'
+import { ONE_TIME_GRACE_MS } from '../src/schedules/fire.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { parseAtFrontmatter, parseMissedFrontmatter, parseRanFrontmatter } from '../src/schedules/file.ts'
+import { formatSchedulesText } from '../src/schedules/view.ts'
+import { atProblem, normalizeAt, onceWords, parseAtDate } from '../src/calendar/when.ts'
+import { describeTrigger } from '../src/calendar/index.ts'
 import { blankForm, formFromSource, formProblem, formTarget } from '../src/ui/schedule-form.ts'
 import { mkdtemp } from './tmp'
 
@@ -192,14 +194,14 @@ describe('CLI add and list for one-time schedules', () => {
       expect(parseAtFrontmatter(await readFile(join(bot, 'schedules', 'dentist.md'), 'utf8'))).toBe('2026-12-10T08:00')
 
       // Add a done and a missed schedule to check listing text
-      await writeFile(join(bot, 'schedules', 'call-sam.md'), '---\nat: "2026-12-07T15:00"\nran: "2026-12-07T15:00:02.000Z"\n---\nCall.\n')
+      await writeFile(join(bot, 'schedules', 'call-kim.md'), '---\nat: "2026-12-07T15:00"\nran: "2026-12-07T15:00:02.000Z"\n---\nCall.\n')
       await writeFile(join(bot, 'schedules', 'late-check.md'), '---\nat: "2026-12-06T09:00"\nmissed: "2026-12-06T22:00:00.000Z"\n---\nCheck.\n')
 
       const data = await gatherSchedules({ botsDir, seeyouraiHome: home, includeDeclared: true, hasSession: async () => true, now: NOW })
       const text = formatSchedulesText(data, NOW)
       expect(text).toContain('dentist')
       expect(text).toContain('once, Thu Dec 10 8:00 AM')
-      expect(text).toContain('call-sam')
+      expect(text).toContain('call-kim')
       expect(text).toContain('done')
       expect(text).toContain('late-check')
       expect(text).toContain('missed')

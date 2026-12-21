@@ -5,7 +5,7 @@
  * When the session opens an Allow / Deny prompt, Claude Code sends every channel that declared
  * `claude/channel/permission` a `notifications/claude/channel/permission_request`. This server
  * appends it as an `asked` line to permissions.jsonl in the bot's web folder
- * (src/lib/channels/permission-log.ts); the dashboard shows it to the signed-in owner and appends
+ * (src/permissions/log.ts); the dashboard shows it to the signed-in owner and appends
  * their `answer`; this server sees that line, sends the verdict
  * (`notifications/claude/channel/permission`) once, and appends `sent`. The terminal, Telegram
  * and this all stay live: the first answer wins, and Claude Code drops later ones without a word.
@@ -24,7 +24,7 @@ import { randomBytes } from 'crypto'
 import { botRestricted } from './file-policy.ts'
 import {
   appendPermissionLine, askedLine, foldPermissions, linesOf, readTail, type PermissionLine,
-} from '../../src/lib/channels/permission-log.ts'
+} from '../../src/permissions/log.ts'
 
 export const PERMISSION_CAPABILITY = 'claude/channel/permission'
 /** Past this size the file is rewritten at start, keeping the newest prompts. */

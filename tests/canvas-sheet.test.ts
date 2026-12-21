@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
-import { applyShow, emptyCanvas, type CanvasState } from '../src/lib/channels/canvas.ts'
+import { applyShow, emptyCanvas, type CanvasState } from '../src/canvas/canvas.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const S = (await ui('canvas/sheet.ts')) as typeof import('../src/ui/canvas/sheet.ts')

@@ -1,7 +1,7 @@
 // The full terminal's on-screen key row: the bytes each key sends, and the sticky Ctrl.
 import { expect, test } from 'bun:test'
 import { keyBytes, withCtrl } from '../src/ui/terminal-key-row.ts'
-import { capabilitiesOf, capabilityOn, CAPABILITIES } from '../src/lib/access/capabilities.ts'
+import { capabilitiesOf, capabilityOn, CAPABILITIES } from '../src/access/capabilities.ts'
 
 test('each key of the row sends what a terminal sends', () => {
   expect(keyBytes('Esc')).toBe('\x1b')

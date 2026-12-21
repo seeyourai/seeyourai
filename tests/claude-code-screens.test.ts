@@ -4,14 +4,14 @@
 // reading, and the wording it depends on. Inventory: docs/design/claude-code-dependencies.md.
 
 import { describe, expect, test } from 'bun:test'
-import { classify } from '../src/lib/bot/bot-readiness.ts'
-import { paneFree, paneShowsBackground, paneTypable } from '../src/lib/bot/pane-free.ts'
-import { analyzePrompt, inputBox } from '../src/lib/bot/prompt-detect.ts'
-import { parseTrustDialog } from '../src/lib/bot/trust-dialog.ts'
-import { readScreen } from '../src/lib/claude/turn.ts'
-import { classifyPane } from '../src/lib/jobs/stall-watchdog.ts'
-import { STARTUP_PROMPTS } from '../src/commands/startup-prompts.ts'
-import { boxHolds } from '../src/commands/inject.ts'
+import { classify } from '../src/session/readiness.ts'
+import { paneFree, paneShowsBackground, paneTypable } from '../src/screen/pane-free.ts'
+import { analyzePrompt, inputBox } from '../src/screen/prompt-detect.ts'
+import { parseTrustDialog } from '../src/screen/trust-dialog.ts'
+import { readScreen } from '../src/screen/turn-lines.ts'
+import { STARTUP_PROMPTS } from '../src/screen/startup-prompts.ts'
+import { boxHolds } from '../src/screen/inject.ts'
+import { classifyPane } from '../src/instances/stall-watchdog.ts'
 import { CLAUDE_CODE_SCREENS as S, CLAUDE_CODE_WORDINGS, type ScreenName, type Wording } from './fixtures/claude-code-screens.ts'
 
 const plain = (s: string) => s.replace(/\x1b\[[0-9;:]*m/g, '')

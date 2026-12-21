@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { describeCron, nextRuns } from '../src/lib/bot/cron.ts'
+import { describeCron, nextRuns } from '../src/calendar/cron.ts'
 
 describe('describeCron', () => {
   const cases: [string, string][] = [

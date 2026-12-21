@@ -1,6 +1,6 @@
 // The web channel's `canvas` tool: the bot puts something in the pane beside the human's
 // conversation, reads back what is showing and what was tapped, or clears it. The rules are
-// src/lib/channels/canvas.ts (this is their I/O); the state is two files in the bot's web
+// src/canvas/canvas.ts (this is their I/O); the state is two files in the bot's web
 // folder, `canvas.json` (written HERE, by the bot's own channel server) and `canvas-taps.json`
 // (written by the daemon, read here). The dashboard's daemon watches canvas.json and sends the
 // page what changed on the chat socket it already has.
@@ -14,11 +14,11 @@ import {
   applyClear, applyShow, CANVAS_FILE, CANVAS_TAPS_FILE, emptyCanvas, parseCanvas, readResult,
   BROWSER_CONTROL_EVENT, BROWSER_CONTROL_ID_PATTERN, BROWSER_CONTROL_VARIANTS, MAX_BROWSER_CONTROL_LABEL, MAX_BROWSER_CONTROLS,
   type CanvasState, type ShowInput, type Tap,
-} from '../../src/lib/channels/canvas.ts'
-import { NOTE_FILE, NOTE_RESOLVED_FILE, parseNoteLog, parseResolved, withResolved } from '../../src/lib/browser/page-notes.ts'
-import { CANVAS_COMPONENTS, MAX_A2UI_BYTES } from '../../src/lib/channels/canvas-a2ui.ts'
-import { viewablePages } from '../../src/lib/channels/canvas-view.ts'
-import { CANVAS_VIEWS, isCanvasView } from '../../src/lib/channels/canvas-navigation.ts'
+} from '../../src/canvas/canvas.ts'
+import { NOTE_FILE, NOTE_RESOLVED_FILE, parseNoteLog, parseResolved, withResolved } from '../../src/browser/notes.ts'
+import { CANVAS_COMPONENTS, MAX_A2UI_BYTES } from '../../src/canvas/a2ui.ts'
+import { viewablePages } from '../../src/canvas/view.ts'
+import { CANVAS_VIEWS, isCanvasView } from '../../src/canvas/navigation.ts'
 
 export const CANVAS_TOOL = {
   name: 'canvas',

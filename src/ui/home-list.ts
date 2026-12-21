@@ -4,9 +4,9 @@
 
 import { stripMarkdown } from './chat-code.ts'
 import type { NeedsYouItem } from './bot-status.ts'
-import type { PermissionSummary } from '../lib/bot/permission-label.ts'
-import { labelOf } from '../lib/bot/display-name.ts'
-import { peerDashboardUrl } from '../lib/access/peer-url.ts'
+import type { PermissionSummary } from '../agent-settings/view.ts'
+import { labelOf } from '../agents/view.ts'
+import { peerDashboardUrl } from '../access/view.ts'
 
 // The shapes it reads are its own (api.ts's BotBrief, BotList, Peer and MachineCheck fit them):
 // api.ts is browser code, and this module is tested without a DOM.
@@ -17,14 +17,14 @@ export interface HomeBot {
   /** The name people see (BOT_DISPLAY_NAME); absent = its ID. */
   displayName?: string
   running: boolean
-  /** Disabled (commands/fleet.ts): nothing starts it. Absent: enabled. */
+  /** Disabled (agents/fleet.ts): nothing starts it. Absent: enabled. */
   disabled?: boolean
   remote?: { host: string; bot: string; reachable: boolean; seenAt: string }
   lastChat?: { ts: string }
   lastActivity?: { ts: string }
   /** On a turn right now, as its host saw it. Absent: idle, or a host that does not say. */
   working?: boolean
-  /** Tool permission prompts waiting for an answer here (commands/fleet.ts). Absent: none, or a host that does not say. */
+  /** Tool permission prompts waiting for an answer here (agents/fleet.ts). Absent: none, or a host that does not say. */
   permissionsWaiting?: number
 }
 /** What is read of the list (api.ts BotList). */

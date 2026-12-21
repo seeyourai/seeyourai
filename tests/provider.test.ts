@@ -1,21 +1,23 @@
-// A bot on a non-Anthropic endpoint (lib/bot/provider.ts): what its Claude Code is
+// A bot on a non-Anthropic endpoint (harness/claude-code/local-model.ts): what its Claude Code is
 // launched with, and that every bad declaration stops the launch.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { assertProviderLaunchable, declaredProjectsRoot, seedProviderConfig } from '../src/lib/bot/provider.ts'
-import { launchOrWait, runWatchdogOnce } from '../src/commands/watchdog.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { declaredProjectsRoot } from '../src/harness/claude-code/local-model.ts'
+import { seedProviderConfig } from '../src/harness/claude-code/local-model-launch.ts'
+import { assertProviderLaunchable } from '../src/harness/claude-code/local-model-launch.ts'
+import { launchOrWait, runWatchdogOnce } from '../src/session/watchdog.ts'
 import { provisionHooks } from '../src/commands/bot-folder.ts'
-import { launchService } from '../src/commands/launch.ts'
+import { launchService } from '../src/session/launch.ts'
 import { attachOrStart } from '../src/commands/bot.ts'
-import { authHealthCheck } from '../src/commands/auth-health-check.ts'
-import { gapsForBotDir } from '../src/commands/idle-fit.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import { authHealthCheck } from '../src/ai-setup/answering-check.ts'
+import { gapsForBotDir } from '../src/session/idle-gaps.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'
-const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (lib/bot/no-terminal-question.ts), tested in no-terminal-question.test.ts
+const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (agent-settings/no-terminal-question.ts), tested in no-terminal-question.test.ts
 
 let home: string
 let botDir: string
@@ -359,7 +361,7 @@ describe('readers that would otherwise look in ~/.claude', () => {
     expect(sent.length).toBe(1)
     expect(sent[0]).toContain('model endpoint http://127.0.0.1:11434')
     expect(sent[0]).not.toContain('/login')
-    const { recoveryMessage } = await import('../src/lib/claude/auth-health.ts')
+    const { recoveryMessage } = await import('../src/ai-setup/answering.ts')
     const who = { botName: 'pip', tmuxSession: 'pip', endpoint: ctx.provider!.url }
     expect(recoveryMessage(who, { kind: 'authentication_failed', start: '2030-01-01T00:00:00Z', recoveredAt: '2030-01-01T00:00:00Z' } as never)).not.toContain('login')
   })

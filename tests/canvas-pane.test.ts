@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
-import { applyClear, applyShow, emptyCanvas, type CanvasState } from '../src/lib/channels/canvas.ts'
+import { applyClear, applyShow, emptyCanvas, type CanvasState } from '../src/canvas/canvas.ts'
 
 // Browser modules are loaded by a computed path: the server-side type check (tsconfig.json has no
 // DOM lib) must not follow them, and tsconfig.ui.json does not include tests.

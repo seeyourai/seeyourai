@@ -3,7 +3,7 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gitErrorLines, isLockError, prepareJobWorktree, repoCloneDir, withCloneLock, type GitExec } from '../src/lib/jobs/repo.ts'
+import { gitErrorLines, isLockError, prepareJobWorktree, repoCloneDir, withCloneLock, type GitExec } from '../src/workers/repo.ts'
 
 let dir = ''
 let src = ''
@@ -35,7 +35,7 @@ describe('jobs that start together on one repo', () => {
 
   test('a lock whose holder was killed does not block', async () => {
     const copy = join(dir, 'copies', 'a')
-    const mod = new URL('../src/lib/system/machine-lock.ts', import.meta.url).pathname
+    const mod = new URL('../src/lib/core/machine-lock.ts', import.meta.url).pathname
     const p = Bun.spawn([process.execPath, '-e', `const { tryMachineLock } = await import(${JSON.stringify(mod)}); if (!tryMachineLock(${JSON.stringify(`${copy}.lock`)})) process.exit(1); console.log('held'); await new Promise(r => setTimeout(r, 60000))`], { stdout: 'pipe', stderr: 'inherit' })
     const first = await p.stdout.getReader().read()
     expect(new TextDecoder().decode(first.value)).toContain('held')

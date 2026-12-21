@@ -6,8 +6,8 @@
 // Starting is the owner's hand (it signs in at this terminal, like starting a job on this computer); status and stop go
 // straight to this home's own dashboard on loopback. It never starts a daemon.
 
-import { busyDaemon, callBroke, daemonOwner, type DaemonOwner } from '../lib/access/daemon-proof.ts'
-import { windowWords, type QueueRun, type QueueStatus } from '../lib/jobs/work-queue.ts'
+import { busyDaemon, callBroke, type DaemonOwner, daemonOwner } from '../access/index.ts'
+import { type QueueRun, type QueueStatus, windowWords } from '../workers/index.ts'
 
 export interface QueueCliDeps {
   home: string

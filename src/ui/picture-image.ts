@@ -2,7 +2,7 @@
 // (POST /api/bot/<bot>/picture-image). The server checks the bytes again. This file is the page's:
 // it uses the canvas, and nothing here reads the disk.
 
-import { MAX_PICTURE_IMAGE_BYTES } from '../lib/bot/picture.ts'
+import { MAX_PICTURE_IMAGE_BYTES } from '../pictures/view.ts'
 
 /** The square the page sends: sharp at the largest picture on a 3x screen, and still small. */
 export const PICTURE_IMAGE_PX = 256

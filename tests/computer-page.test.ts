@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement as h, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { JobFull } from '../src/lib/jobs/run-record.ts'
+import type { JobFull } from '../src/workers/run-record.ts'
 import { runWhat, runWhatParts } from '../src/ui/run-rows.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)

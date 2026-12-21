@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { botService, botServices, declaredBot, managedElsewhere, removeDeclaration, retireServices, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, type LifecycleDeps } from '../src/commands/bot-lifecycle.ts'
-import { aliasBot, noteShortcut } from '../src/commands/bot-shortcut.ts'
-import { BotBusyError, withBotLock } from '../src/lib/bot/bot-lock.ts'
+import { botService, botServices, removeDeclaration, retireServices, startBot, startFleet, stayedStopped, STAYS_MS, stopAndRemove, stopBot, type LifecycleDeps } from '../src/session/lifecycle.ts'
+import { declaredBot, managedElsewhere } from '../src/agents/declared.ts'
+import { aliasBot, noteShortcut } from '../src/agents/shortcut.ts'
+import { BotBusyError, withBotLock } from '../src/agents/lock.ts'
 import { mkdtempSync } from './tmp'
 
 let root: string

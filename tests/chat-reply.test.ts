@@ -1,5 +1,5 @@
-// Reply to a message in the web chat: the pure rules (lib/channels/chat-reply), the store and
-// routes (commands/chat.ts + the dashboard), the remote proxy, and the web channel server run
+// Reply to a message in the web chat: the pure rules (chat/reply), the store and
+// routes (chat/store.ts + the dashboard), the remote proxy, and the web channel server run
 // for real over stdio (what the bot is told, and its `reply_to`).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
@@ -7,11 +7,11 @@ import { needs } from './helpers/capabilities.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { isReplyTo, replyNote, replyNoteFor, replySnippet, validReplyTo } from '../src/lib/channels/chat-reply.ts'
-import { appendMessage, readThread, threadPath } from '../src/commands/chat.ts'
+import { isReplyTo, replyNote, replyNoteFor, replySnippet, validReplyTo } from '../src/chat/reply.ts'
+import { appendMessage, readThread, threadPath } from '../src/chat/store.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { findPeer, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
-import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
+import { findPeer, type RemotePeer } from '../src/computers/peers.ts'
+import { createRemoteChatProxy } from '../src/computers/chat-proxy.ts'
 import { startChannelServer } from './channel-server.ts'
 import { mkdtemp } from './tmp'
 

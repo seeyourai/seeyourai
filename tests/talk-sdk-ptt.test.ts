@@ -7,7 +7,7 @@ import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { MIN_HOLD_MS, pressAction, RELEASE_MIC_AFTER_MS, releaseOutcome, START_SIGNAL_MS, streamUsable, TAIL_MS } from '../packages/talk-sdk/src/browser/ptt-timing.ts'
 import { createRecorder, HIDDEN_HINT, NOT_READY_HINT, TAP_HINT, type RecPhase } from '../packages/talk-sdk/src/browser/recorder.ts'
 import { createPageSDK } from '../packages/talk-sdk/src/browser/sdk.ts'
-import { MIN_SPEECH_MS } from '../src/lib/voice/voice.ts'
+import { MIN_SPEECH_MS } from '../src/voice/voice.ts'
 import { fakeClock, fakeMic, fakeSpeech, fakeTransport, flush } from './talk-sdk-fakes.ts'
 
 type MicOptions = Parameters<typeof fakeMic>[1]

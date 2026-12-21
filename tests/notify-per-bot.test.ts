@@ -1,4 +1,4 @@
-// Per-bot notification settings and message priority (commands/notify-settings.ts, chat-feed.ts,
+// Per-bot notification settings and message priority (notifications/settings.ts, chat-feed.ts,
 // notify-routes.ts, the web channel's `reply { priority }`): a muted bot or a bot set to urgent
 // only is skipped by the feed for every reader; a priority is stored on the chat line and carried
 // to the feed; the settings can be read by any device with full access but written only by the
@@ -8,11 +8,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createChatFeed, feedItemOf, type ChatFeed } from '../src/commands/chat-feed.ts'
-import { notifyRoutes, NOTIFY_SETTINGS_PATH } from '../src/commands/notify-routes.ts'
-import { notifySettingsPath, passesMode, priorityOf, readNotifyModes, writeNotifyMode } from '../src/commands/notify-settings.ts'
-import { appendMessage, readThread } from '../src/commands/chat.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { createChatFeed, feedItemOf, type ChatFeed } from '../src/chat/feed.ts'
+import { notifyRoutes, NOTIFY_SETTINGS_PATH } from '../src/notifications/notify-routes.ts'
+import { notifySettingsPath, passesMode, priorityOf, readNotifyModes, writeNotifyMode } from '../src/notifications/settings.ts'
+import { appendMessage, readThread } from '../src/chat/store.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { startChannelServer } from './channel-server.ts'
 import { mkdtempSync } from './tmp'
 

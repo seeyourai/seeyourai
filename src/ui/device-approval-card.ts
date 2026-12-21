@@ -1,12 +1,13 @@
 // What a device sign-in approval card in the approver agent's chat shows and does
 // (components/DeviceApprovals.tsx), worked out without a DOM so a test can check it. The request's
-// fields are server-observed or sanitized by the daemon (lib/access/device-requests); the typed
+// fields are server-observed or sanitized by the daemon (access/device-requests); the typed
 // name is the device's own word and is shown as plain text, labelled. The card is drawn only from
 // GET /api/devices, never from a message, so nothing a chat message says can make one.
 
 import type { DeviceRequestInfo } from './api.ts'
-import { displayText, clock } from './permission-card.ts'
-import { DEFAULT_DEVICE_SCOPE, SCOPE_LABELS } from '../lib/access/scope-policy.ts'
+import { clock } from './permission-card.ts'
+import { displayText } from '../lib/core/permission-text.ts'
+import { DEFAULT_DEVICE_SCOPE, SCOPE_LABELS } from '../access/view.ts'
 
 /** How often the chat asks while it could show a card. */
 export const DEVICE_POLL_MS = 10_000

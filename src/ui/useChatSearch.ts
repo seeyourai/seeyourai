@@ -5,7 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, api } from './api.ts'
-import type { SearchHit } from '../lib/channels/chat-search.ts'
+import type { SearchHit } from '../chat/view.ts'
 import { debounce, queryToSend, SEARCH_DELAY_MS, stepIndex, type Timers } from './chat-search.ts'
 
 export type SearchScope = 'thread' | 'all'

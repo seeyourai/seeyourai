@@ -1,13 +1,13 @@
-// The one-time backfill of the usage ledger (lib/bot/board-usage-backfill.ts, migration 005). Invented data only.
+// The one-time backfill of the usage ledger (board/usage-backfill.ts, migration 005). Invented data only.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { backfillUsage } from '../src/lib/bot/board-usage-backfill.ts'
-import { readUsageLines } from '../src/lib/bot/board-usage.ts'
+import { backfillUsage } from '../src/board/usage-backfill.ts'
+import { readUsageLines } from '../src/board/usage.ts'
 import { cardUsageBackfill } from '../src/migrations/005-card-usage-backfill.ts'
-import type { Job } from '../src/lib/jobs/job-store.ts'
+import type { Job } from '../src/workers/job-store.ts'
 import { mkdtemp } from './tmp'
 
 const T = Date.UTC(2026, 11, 5, 10, 0)

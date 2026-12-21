@@ -1,12 +1,12 @@
 // The username, folded under "Advanced" in a bot's Name setting (BotNameField): what people @ and mail it (BOT_USERNAME,
-// commands/bot-username.ts). The display name (BotNameField) is only what pages show; the username is an
+// agents/username-change.ts). The display name (BotNameField) is only what pages show; the username is an
 // address, so changing it asks first: the new one is previewed (a dry run lists what changes and what does not),
 // then confirmed. Nothing restarts and nothing moves: the ID, folder and session stay, and the old username
 // is dropped right away (mail to it bounces).
 
 import { useState } from 'react'
 import { api } from '../api.ts'
-import { BOT_NAME_RE } from '../../lib/bot/bot-name.ts'
+import { BOT_NAME_RE } from '../../agents/view.ts'
 import { ErrorBox } from './basics.tsx'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'

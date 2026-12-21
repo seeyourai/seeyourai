@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSy
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { gzipSync } from 'node:zlib'
-import { createBackup, refuseTarget, restoreBackup, stripCredentials, unsafeName, verifyBackup } from '../src/lib/system/backup.ts'
+import { createBackup, refuseTarget, restoreBackup, stripCredentials, unsafeName, verifyBackup } from '../src/backup/index.ts'
 import { mkdtempSync } from './tmp.ts'
 
 const T0 = new Date('2026-01-02T03:04:05.000Z')

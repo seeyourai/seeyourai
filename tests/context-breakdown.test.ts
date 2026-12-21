@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { classifyRoute } from '../src/lib/access/scope-policy.ts'
+import { classifyRoute } from '../src/access/scope-policy.ts'
 import { _cachedOffsetForTest, _cachedRecentIdsCountForTest, capMemoryIndex, measureBotContext, type BotContextBreakdown } from '../src/lib/bot/context-breakdown.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
 import { contextRoutes } from '../src/commands/context-routes.ts'
 
 const temps: string[] = []

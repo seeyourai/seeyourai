@@ -1,4 +1,4 @@
-// "Working right now" on Home: the cached busy look (lib/bot/working-cache.ts), the field it adds to
+// "Working right now" on Home: the cached busy look (session/working-cache.ts), the field it adds to
 // a bot's brief, how a peer's answer passes through, and what a row and a computer's header say.
 
 import { describe, expect, test } from 'bun:test'
@@ -7,9 +7,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { createWorkingCache, screenWorking } from '../src/lib/bot/working-cache.ts'
-import { createRemoteFleet } from '../src/lib/channels/remote-fleet.ts'
-import { gatherBriefs } from '../src/commands/fleet.ts'
+import { createWorkingCache, screenWorking } from '../src/session/working-cache.ts'
+import { createRemoteFleet } from '../src/computers/fleet.ts'
+import { gatherBriefs } from '../src/agents/fleet.ts'
 import { isWorking, workingText } from '../src/ui/home-list.ts'
 import { mkdtemp } from './tmp'
 

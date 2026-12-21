@@ -6,8 +6,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { HOST_CALL, hostRoute } from '../src/lib/access/host-credential.ts'
-import { createPeerLinks, parsePeerLinks, pointLinkAtHost } from '../src/lib/bot/peer-links.ts'
+import { HOST_CALL, hostRoute } from '../src/access/host-credential.ts'
+import { createPeerLinks, parsePeerLinks, pointLinkAtHost } from '../src/computers/links.ts'
 import { mkdtempSync } from './tmp'
 
 const peer = (name: string, ip: string) => ({ name, ip, port: 4300, reachable: true, self: false, bots: [] })

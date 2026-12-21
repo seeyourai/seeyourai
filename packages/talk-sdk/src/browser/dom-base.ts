@@ -2,7 +2,7 @@
 // voices and localStorage. The host's voice and the HTTP calls are the page's (`render`,
 // `transport`): src/ui/talk-dom.ts wires the dashboard's, an app wires its own server (docs/talk-sdk.md).
 
-import { chunkForSpeech } from '../../../../src/lib/voice/speech-text.ts'
+import { chunkForSpeech } from '../../../../src/voice/speech-text.ts'
 import { domAwake } from './dom-awake.ts'
 import { domRecorder, micSupported } from './dom-mic.ts'
 import { safeKV } from './prefs.ts'

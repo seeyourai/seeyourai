@@ -1,7 +1,8 @@
 // What the "This computer" card shows, worked out from the insights answer: plain text, no DOM.
 
 import { bytes, relative } from './format.ts'
-import { biggestDiskUser, diskSpace, USAGE_CATEGORIES, type AgentUsage, type ComputerInsights, type UsageCategory } from '../lib/insights/types.ts'
+import { biggestDiskUser, diskSpace, USAGE_CATEGORIES, type AgentUsage, type ComputerInsights, type UsageCategory } from '../insights/view.ts'
+import { brand } from './brand.ts'
 
 export const CATEGORY_LABEL: Record<UsageCategory, string> = {
   messages: 'Messages', media: 'Media', logs: 'Logs', transcripts: 'Transcripts', brain: 'Brain',
@@ -57,7 +58,7 @@ export function agentRow(a: AgentUsage, now = Date.now()): AgentRow {
 export const agentRows = (i: ComputerInsights, now = Date.now()): AgentRow[] => i.usage.agents.map(a => agentRow(a, now))
 
 /** "Low disk: 8.2 GB free, See Your AI uses 3.1 GB (biggest: helperbot messages)" when free space is under 10% or 10 GB; else null. */
-export function lowDiskLine(i: ComputerInsights, product = 'See Your AI'): string | null {
+export function lowDiskLine(i: ComputerInsights, product = brand().name): string | null {
   const d = i.disk
   if (!d || !diskSpace(d)?.low) return null
   const gb = (n: number) => (n / 1024 ** 3).toFixed(1) + ' GB'

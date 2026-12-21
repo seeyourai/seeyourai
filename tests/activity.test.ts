@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { encodeProjectDir } from '../src/commands/usage.ts'
+import { encodeProjectDir } from '../src/plan/usage.ts'
 import { gatherActivity, LOG_TAIL_BYTES, MAIL_STALE_MS, parseHarnessLog, parseTickLog, problemOf } from '../src/commands/activity.ts'
 import { mkdtemp } from './tmp'
 
@@ -91,8 +91,8 @@ describe('gatherActivity', () => {
 })
 
 describe('problems', () => {
-  // Each line as the watchdog writes it (commands/watchdog.ts, lib/channels/channel-health.ts,
-  // commands/delivery.ts), and what it is.
+  // Each line as the watchdog writes it (session/watchdog.ts, channels/health.ts,
+  // channels/delivery-record.ts), and what it is.
   const cases: [string, string | null][] = [
     ['launching: claude --model x  (cwd=/tmp/x)', null],
     ['agent exited with code 0', null],
@@ -318,7 +318,7 @@ describe('learning events', () => {
 
   test('one row per event: proposed, declined, learned, flagged, held, dream; a held change shows no text', async () => {
     await setup()
-    const { makeChange, saveChange } = await import('../src/lib/jobs/brain-changes.ts')
+    const { makeChange, saveChange } = await import('../src/brain/brain-changes.ts')
     const rec = (id: string, name: string, now: number, content: string, outside?: string) => makeChange({ id, agent: BOT, kind: 'note', name, op: 'add', content, job: { ...job, ...(outside ? { outside } : {}) }, now })
     await saveChange(home, rec('c-00000001', 'pantry-list', T, 'Pantry list body'))
     await saveChange(home, { ...rec('c-00000002', 'old-idea', T + 1000, 'Old idea body'), state: 'declined', decidedAt: T + 2000 })

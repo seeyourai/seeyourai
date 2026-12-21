@@ -1,8 +1,8 @@
-import { moveAgentFolders, pendingAgentMoves } from '../lib/bot/agent-folder.ts'
+import { moveAgentFolders, pendingAgentMoves } from '../agents/index.ts'
 import type { Migration } from '../lib/core/migrations.ts'
 
 /**
- * An agent's folder moves from `<brain>/bots/<id>` to `<brain>/agents/<id>` (lib/bot/agent-folder.ts): a link
+ * An agent's folder moves from `<brain>/bots/<id>` to `<brain>/agents/<id>` (agents/folder-move.ts): a link
  * stays at the old path, BOT_DIR points at the new one, and its Claude Code sessions move with it. Only folders
  * at exactly that place move; a folder the owner chose is not touched. Nothing is copied or deleted.
  * An agent that is running is left, and the watchdog moves it at its next start. This never fails on a state only

@@ -2,7 +2,7 @@
 // Runs on, Start a copy): Claude Code on your plan vs Claude Agent SDK on an Anthropic API key.
 // Pure, so the tests compile it without React or Node.
 
-import { DEFAULT_MAX_BUDGET_USD } from '../lib/jobs/job-runner.ts'
+import { DEFAULT_MAX_BUDGET_USD } from '../workers/view.ts'
 
 export const CLAUDE_CODE_OPTION_LABEL = 'Claude Code — your plan'
 export const AGENT_SDK_HINT = 'It uses an Anthropic API key and its credit, not your plan.'

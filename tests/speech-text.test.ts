@@ -3,7 +3,7 @@
 // "slash Users slash you slash dot seeyourai…".
 
 import { test, expect, describe } from 'bun:test'
-import { chunkForSpeech, speakable } from '../src/lib/voice/speech-text.ts'
+import { chunkForSpeech, speakable } from '../src/voice/speech-text.ts'
 
 const DIR = '/Users/you/.seeyourai/channels/alexbot/web/attachments'
 

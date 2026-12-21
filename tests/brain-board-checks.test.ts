@@ -5,7 +5,7 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { agentChecks } from '../src/lib/bot/skill-checks.ts'
+import { agentChecks } from '../src/brain-care/checks.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

@@ -9,10 +9,10 @@
  * (docs/BUZZ.md has the format. An older message with none of the new fields arrives as it always did.)
  * and the agent answers with the `reply` tool, which queues a file in outbox/ for the plugin to
  * post. Folder contract and helpers: ./buzz.ts. Turned on per agent from Settings or
- * `seeyourai buzz on` (src/lib/buzz).
+ * `seeyourai buzz on` (src/buzz).
  *
  * TYPED DELIVERY: on some computers an organization switches Claude Code's channels off, and
- * seeyourai then types messages into the session instead (src/lib/channels/delivery.ts; the
+ * seeyourai then types messages into the session instead (src/channels/delivery.ts; the
  * launch sets BOT_CHANNEL_DELIVERY=inject), because Claude Code drops every channel
  * notification. Then each inbox message is typed, in the same <channel source="buzz"> envelope
  * and escaping as the web channel's, by `seeyourai internal inject` (../web/inject.ts). In
@@ -27,9 +27,9 @@ import { goingToSleep, whenClientReady } from '../delivery-gate.ts'
 import { exitWhenOrphaned, followDir } from '../follow.ts'
 import { pushToAgent } from '../agent-inbox.ts'
 import { channelEnvelope, inject as injectText, type InjectResult } from '../web/inject.ts'
-import { tryMachineLock } from '../../src/lib/system/machine-lock.ts'
-import { BOT_NAME_RE } from '../../src/lib/bot/bot-name.ts'
-import { exitIfNotAgentSession } from '../../src/lib/bot/agent-session.ts'
+import { tryMachineLock } from '../../src/lib/core/machine-lock.ts'
+import { BOT_NAME_RE } from '../../src/agents/view.ts'
+import { exitIfNotAgentSession } from '../../src/lib/core/agent-session.ts'
 import { buzzAgentDir, cleanInbound, deliverable, envelope, listenerLive, presenceFile, queueReply, ReplyMemory, type Inbound } from './buzz.ts'
 
 exitIfNotAgentSession('buzz')

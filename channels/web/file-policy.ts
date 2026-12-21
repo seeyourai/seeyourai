@@ -5,7 +5,7 @@
 // only send files from inside its own folder (BOT_DIR), nothing under a dot-name there.
 //
 // How this process knows:
-//   - BOT_RESTRICTED=1|0   set by the harness at launch (src/lib/bot/config.ts). The declaration's
+//   - BOT_RESTRICTED=1|0   set by the harness at launch (src/agents/config.ts). The declaration's
 //                          own keys (PROVISIONED_PROFILE, BOT_CMD) are NOT exported.
 //   - BOT_ENV              path of the declaration, readable here: covers a bot whose watchdog
 //                          predates BOT_RESTRICTED.
@@ -16,7 +16,7 @@
 // Restricted if EITHER says so; unrestricted only if one positively says so; neither readable:
 // restricted.
 //
-// Self-contained; mirrors src/lib/bot/restricted.ts (tests/web-file-policy.test.ts compares them).
+// Self-contained; mirrors src/lib/core/restricted.ts (tests/web-file-policy.test.ts compares them).
 
 import { readFileSync, realpathSync, statSync } from 'fs'
 import { homedir } from 'os'

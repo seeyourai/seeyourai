@@ -2,6 +2,7 @@
 // tap on it goes. The real file runs against stand-ins for the browser's clients and registration;
 // the worker's wait for a page's answer uses a timer the test fires itself.
 
+import { swSource } from '../src/commands/static-routes.ts'
 import { describe, expect, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -48,7 +49,7 @@ async function worker(clients: FakeClient[]) {
       getNotifications: async (q: { tag: string }) => (active.has(q.tag) ? [{ close: () => { active.delete(q.tag); closedByWorker.push(q.tag) } }] : []),
     },
   }
-  const src = await readFile(join(import.meta.dir, '..', 'src', 'ui', 'sw.js'), 'utf8')
+  const src = swSource(await readFile(join(import.meta.dir, '..', 'src', 'ui', 'sw.js'), 'utf8'), 'See Your AI')
   const fakeTimeout = (fn: () => void) => { timers.push(fn); return timers.length }
   new Function('self', 'caches', 'fetch', 'setTimeout', 'clearTimeout', src)(self, {}, async () => new Response(''), fakeTimeout, () => {})
   const push = async (data: unknown, fireTimers = false) => {

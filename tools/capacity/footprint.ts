@@ -10,7 +10,7 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { escapeCwd } from '../../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../../src/lib/core/transcript.ts'
 import { writeExampleSession, type ExampleAgent } from './example-tree.ts'
 import { freePort, stageEnv, stagePaths, startStageDaemon } from './stage.ts'
 

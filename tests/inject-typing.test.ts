@@ -1,12 +1,12 @@
 // Typing into a session: the paste and its Enter, against a stand-in for Claude Code
 // in a private tmux server (the sandbox: inject-sandbox.ts).
+import { WAKE_LINE } from '../src/harness/shared/wake.ts'
 import { expect } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { injectText, pasteMayStillCome } from '../src/commands/inject.ts'
-import { inputBox } from '../src/lib/bot/prompt-detect.ts'
-import { WAKE_LINE } from '../src/lib/harness/antigravity.ts'
+import { injectText, pasteMayStillCome } from '../src/screen/inject.ts'
+import { inputBox } from '../src/screen/prompt-detect.ts'
 import { useInjectSandbox, f, read, submitted, until, dir, MSG, screen, start, unseen } from './inject-sandbox.ts'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test, describe } = needs('listen', 'tmux')

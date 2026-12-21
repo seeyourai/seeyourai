@@ -4,8 +4,8 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { insightRoutes } from '../src/commands/insight-routes.ts'
-import { formatGrokLimits, grokLimits, grokUsageEnv, parseGrokUsage, type GrokPlanLimits } from '../src/lib/harness/grok-limits.ts'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { formatGrokLimits, grokLimits, grokUsageEnv, parseGrokUsage, type GrokPlanLimits } from '../src/plan/grok-limits.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { mkdtempSync } from './tmp'
 
 // The shape Grok's `_x.ai/billing` lookup answers with. `creditUsagePercent` is what is USED

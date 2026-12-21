@@ -1,0 +1,19 @@
+// `seeyourai internal …`: what the harness runs itself, not people.
+// What the commands are: their words, help and checks. What they do is loaded when one runs.
+
+import type { Command } from '../command.ts'
+import { hostStartsDaemon } from './maintainer-cli.ts'
+
+const code = () => import('../internal.ts')
+
+/** `internal <command> --help`: asked about, so nothing runs. `internal host` has its own help. */
+export const asksHelp = (args: readonly string[]): boolean => args[0] !== 'host' && (args[1] === '--help' || args[1] === '-h')
+
+const internal: Command = {
+  name: 'internal',
+  startsDaemon: args => asksHelp(args) ? false : args[0] === 'host' ? hostStartsDaemon(args.slice(1)) : !['app-guard', 'daemon', 'journal', 'note-picks', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure'].includes(args[0] ?? ''),
+  unattended: true,
+  run: (args, daemon) => code().then(m => m.internal(args, daemon)),
+}
+
+export const internalCommands: Command[] = [internal]

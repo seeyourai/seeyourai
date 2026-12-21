@@ -1,10 +1,9 @@
 // A run (a job's record) as the Runs lists draw it, from the data only: the runner, what it was
 // billed to, what it cost, how long it took. A fact the record does not have is said to be unknown,
-// never filled in. Pure, so the tests compile it. (The record: lib/jobs/job-store.ts.)
+// never filled in. Pure, so the tests compile it. (The record: workers/job-store.ts.)
 
-import { TIER_NAMES, type Tier } from '../lib/jobs/model-tiers.ts'
-import { tokenWords } from '../lib/jobs/job-runner.ts'
-import { BILLING_NAMES, computerLabel, RUNNER_NAMES, withRunRecord, type JobOutcome, type RunRecordJob as Job } from '../lib/jobs/run-record.ts'
+import { BILLING_NAMES, type JobOutcome, RUNNER_NAMES, type RunRecordJob as Job, type Tier, TIER_NAMES, tokenWords, withRunRecord } from '../workers/view.ts'
+import { computerLabel } from '../lib/core/local-worker.ts'
 
 export { RUNNER_NAMES }
 

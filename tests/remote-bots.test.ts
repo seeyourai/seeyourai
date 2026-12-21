@@ -1,4 +1,4 @@
-// Remote bots (lib/channels/remote-bots, remote-fleet, remote-chat-proxy): `<bot>@<host>` addresses, the chat proxy to a
+// Remote bots (computers/peers, remote-fleet, remote-chat-proxy): `<bot>@<host>` addresses, the chat proxy to a
 // peer's own /api/chat, the fleet merge, and the refusals around them. Every
 // "remote host" here is a local stub server on a spare port — nothing leaves
 // this machine.
@@ -8,14 +8,14 @@ import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { findPeer, parseRemoteBot, RemoteAddressError, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
-import { createRemoteChatProxy, PROXY_LIMITS } from '../src/lib/channels/remote-chat-proxy.ts'
-import { createRemoteFleet, mergeRemoteFleet } from '../src/lib/channels/remote-fleet.ts'
+import { findPeer, parseRemoteBot, RemoteAddressError, type RemotePeer } from '../src/computers/peers.ts'
+import { createRemoteChatProxy, PROXY_LIMITS } from '../src/computers/chat-proxy.ts'
+import { createRemoteFleet, mergeRemoteFleet } from '../src/computers/fleet.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { makeRemoteChatSocketData, remoteChatWebSocketHandler } from '../src/commands/chat-ws.ts'
-import type { ChatMessage } from '../src/commands/chat.ts'
+import { makeRemoteChatSocketData, remoteChatWebSocketHandler } from '../src/chat/ws.ts'
+import type { ChatMessage } from '../src/chat/store.ts'
 import { Changes } from './wait.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { mkdtemp } from './tmp'
 
 // ---------------------------------------------------------------- a stub peer

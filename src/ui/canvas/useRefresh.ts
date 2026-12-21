@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from 'react'
 import { api } from '../api.ts'
-import type { CanvasState } from '../../lib/channels/canvas.ts'
+import type { CanvasState } from '../../canvas/index.ts'
 import { AGE_TICK_MS, REFRESH_WAIT_MS, refreshMessage, refreshPhase, type Asked, type RefreshPhase } from './fresh.ts'
 
 /** The time, re-read every AGE_TICK_MS while the pane is open (and `extra` ms steps while waiting are covered by the tick). */

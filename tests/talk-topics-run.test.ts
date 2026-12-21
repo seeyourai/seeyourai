@@ -5,19 +5,20 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { appendFile, mkdir, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { BotContext } from '../src/lib/bot/config.ts'
+import type { BotContext } from '../src/agents/config.ts'
 import type { OneshotRequest, OneshotResult } from '../src/lib/claude/claude-oneshot.ts'
-import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
-import { FsMemoryStore } from '../src/lib/bot/memory-store.ts'
-import { addEntry, emptyJournal, nothingLearned, NOTHING_TOKEN, renderJournal } from '../src/lib/talk/talk-journal.ts'
-import { appendLog, type LogEntry } from '../src/lib/talk/talk-log.ts'
-import { renderTopic } from '../src/lib/talk/talk-topics.ts'
+import { tryMachineLock } from '../src/lib/core/machine-lock.ts'
+import { FsMemoryStore } from '../src/brain/memory-store.ts'
+import { addEntry, emptyJournal, nothingLearned, renderJournal } from '../src/journal/notes.ts'
+import { NOTHING_TOKEN } from '../src/brain/talk-notes.ts'
+import { appendLog, type LogEntry } from '../src/journal/log.ts'
+import { renderTopic } from '../src/journal/topics.ts'
 import {
-  enableHint, guidancePath, journalCommand, journalLockPath, journalStatePath, journalTick, journalWorker, MAX_OUTPUT_FAILURES, missingImports, readJournalState, storeFor,
-  type JournalRunDeps,
-} from '../src/commands/talk-journal.ts'
-import { lastBoundary } from '../src/commands/talk-topics.ts'
-import { threadPath, threadsDir } from '../src/commands/chat.ts'
+  enableHint, guidancePath, journalCommand, journalLockPath, journalStatePath, journalTick, journalWorker, MAX_OUTPUT_FAILURES, missingImports, readJournalState,
+  storeFor, type JournalRunDeps,
+} from '../src/journal/worker.ts'
+import { lastBoundary } from '../src/journal/topics-worker.ts'
+import { threadPath, threadsDir } from '../src/chat/store.ts'
 import { mkdtemp } from './tmp'
 
 const MIN = 60_000

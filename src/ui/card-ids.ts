@@ -6,7 +6,7 @@
 // not part of it ("see HELP-12." links HELP-12). Web addresses are split off first (chat-links.ts),
 // so an id inside one never reaches this.
 
-import { canonicalId, findCard } from '../lib/bot/board-model.ts'
+import { canonicalId, findCard } from '../lib/core/board-model.ts'
 
 export type CardPart = { kind: 'text'; text: string } | { kind: 'card'; text: string; id: string }
 

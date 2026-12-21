@@ -8,11 +8,13 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authRoutes, SESSION_COOKIE } from '../src/commands/auth-routes.ts'
-import { createEnrollment, createSession, loadAuth, toB64Url, updateAuth, digest } from '../src/lib/access/auth-store.ts'
-import { createLocalLink } from '../src/lib/access/local-link.ts'
-import { FRESH_PROOF_MS } from '../src/lib/access/scope-policy.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { authRoutes } from '../src/access/auth-routes.ts'
+import { SESSION_COOKIE } from '../src/access/cookie.ts'
+import { createEnrollment, createSession, loadAuth, updateAuth } from '../src/access/auth-store.ts'
+import { toB64Url, digest } from '../src/lib/core/secrets.ts'
+import { createLocalLink } from '../src/access/local-link.ts'
+import { FRESH_PROOF_MS } from '../src/access/scope-policy.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 
 const dirs: string[] = []
 const home = async () => { const d = await mkdtemp(join(tmpdir(), 'sya-addpk-')); dirs.push(d); return d }

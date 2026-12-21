@@ -5,11 +5,11 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { appendUsage, appendUsageBatch, boardUsage, cardUsage, readUsageLines, readUsageParts, setUsageLedgerFs, type UsageLine } from '../src/lib/bot/board-usage.ts'
-import { rebuildTurnUsage } from '../src/lib/bot/board-usage-turns.ts'
-import { boardDir } from '../src/lib/bot/board-spaces.ts'
-import { boardLockPath } from '../src/lib/bot/board-lock.ts'
-import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
+import { appendUsage, appendUsageBatch, boardUsage, cardUsage, readUsageLines, readUsageParts, setUsageLedgerFs, type UsageLine } from '../src/board/usage.ts'
+import { rebuildTurnUsage } from '../src/board/usage-turns.ts'
+import { boardDir } from '../src/board/spaces.ts'
+import { boardLockPath } from '../src/board/lock.ts'
+import { tryMachineLock } from '../src/lib/core/machine-lock.ts'
 import { nodeTranscriptFs, type TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
 import { mkdtemp } from './tmp'
 
@@ -145,7 +145,7 @@ describe('a usage line counts once', () => {
     await withDir(async botDir => {
       const script = join(botDir, 'child.ts')
       await writeFile(script, `
-import { appendUsageBatch } from ${JSON.stringify(join(import.meta.dir, '..', 'src', 'lib', 'bot', 'board-usage.ts'))}
+import { appendUsageBatch } from ${JSON.stringify(join(import.meta.dir, '..', 'src', 'board', 'usage.ts'))}
 const [dir, at, batch] = process.argv.slice(2)
 await new Promise(r => setTimeout(r, Number(at) - Date.now()))
 process.stdout.write(String(await appendUsageBatch(dir!, JSON.parse(batch!))))

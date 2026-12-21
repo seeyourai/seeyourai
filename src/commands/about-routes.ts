@@ -14,10 +14,12 @@ import {
   writeInstructions,
   type AboutSectionKey,
 } from '../lib/bot/about.ts'
-import { botEnvPath, botsDirOf, resolveBotRef } from '../lib/bot/bot-roster.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { configSet, configUnset } from './bots.ts'
-import { botFromPath, errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { resolveBotRef, configSet, configUnset } from '../agents/index.ts'
+import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { botFromPath, errorText, failed, homeOf, knownBots } from './route-kit.ts'
+import { hasFullAccess, requireFull, type RouteCtx } from '../access/index.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
 
 export interface AboutRouteOpts {
   botsDir?: string

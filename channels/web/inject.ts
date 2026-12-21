@@ -7,7 +7,7 @@
 
 /** `wait`: nothing is wrong, the bot is still on an earlier message. */
 export type InjectResult = { ok: true } | { ok: false; reason: string; wait?: boolean }
-/** Of the harness's src/commands/inject.ts. */
+/** Of the harness's src/screen/inject.ts. */
 const EX_TEMPFAIL = 75
 const EX_WAIT = 79
 

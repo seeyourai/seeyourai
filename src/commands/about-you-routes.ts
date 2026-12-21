@@ -5,7 +5,9 @@
 //                                                  and answers like GET. Agents pick it up at their next start.
 
 import { AboutYouError, aboutYouPath, readAboutYou, writeAboutYou } from '../lib/bot/about-you.ts'
-import { errorText, homeOf, no, nostore, requireFull, type RouteCtx } from './route-kit.ts'
+import { errorText, homeOf } from './route-kit.ts'
+import { requireFull, type RouteCtx } from '../access/index.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
 
 export async function aboutYouRoutes(req: Request, url: URL, ctx: RouteCtx, o: { seeyouraiHome?: string; env?: Record<string, string | undefined> }): Promise<Response | null> {
   if (url.pathname !== '/api/about-you') return null

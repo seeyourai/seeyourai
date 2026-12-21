@@ -1,5 +1,5 @@
 import { buildMail, type MailRecord } from '../../../channels/mail/mail.ts'
-import { deliverRecord } from '../../commands/mail.ts'
+import { mailAt, type MailRecord as StoredRecord } from '../../mail/index.ts'
 import { gatewayConversationId } from './conversation-id.ts'
 import { parseGatewayMailSource, type GatewayMailSource } from './types.ts'
 
@@ -33,8 +33,8 @@ export async function writeGatewayMail(
   deliver: { botsDir?: string; requireKnown?: boolean } = {},
 ): Promise<MailRecord> {
   const rec = buildGatewayMail(opts)
-  // The commands layer keeps its own looser MailRecord (it has no source block); deliverRecord only
+  // The commands layer keeps its own looser MailRecord (it has no source block); deliver only
   // reads to/id and writes the JSON as given.
-  await deliverRecord(seeyouraiHome, rec as unknown as Parameters<typeof deliverRecord>[1], deliver)
+  await mailAt(seeyouraiHome).deliver(rec as unknown as StoredRecord, deliver)
   return rec
 }

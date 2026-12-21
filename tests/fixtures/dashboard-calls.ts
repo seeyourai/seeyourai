@@ -1,5 +1,5 @@
 // Every daemon route the dashboard's own code calls (src/ui), with its method, read out of the source. Used by
-// tests/dashboard-route-rules.test.ts so a screen that calls a route with no access rule (lib/access/scope-policy) fails
+// tests/dashboard-route-rules.test.ts so a screen that calls a route with no access rule (access/scope-policy) fails
 // a test instead of showing "this device's access scope does not allow this" on a phone.
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'

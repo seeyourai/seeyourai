@@ -1,4 +1,4 @@
-// The lead bot's full scope (lib/bot/lead-bot.ts) and fleet changes (commands/fleet-change.ts): the grant is the
+// The lead bot's full scope (agents/lead.ts) and fleet changes (agents/fleet-change.ts): the grant is the
 // owner's alone and never moves to another bot; what scope allows is model, effort and restart for this
 // computer's bots, each a pending request until the owner approves; a bot without it changes only itself;
 // every applied change is in Activity; the first bot on an install is the lead.
@@ -7,14 +7,14 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cliOwnerRefusal, leadBot, leadHasFullScope, LEAD_SCOPE_KEY, setLeadBot, setLeadFullScope } from '../src/lib/bot/lead-bot.ts'
-import { botLeadRoutes } from '../src/commands/bot-lead.ts'
-import { answerRequest, applyChange, askerOf, decideChange, FleetError, fleetChangeEvents, listRequests, type Asker } from '../src/commands/fleet-change.ts'
-import { fleetRequestRoutes } from '../src/commands/fleet-routes.ts'
+import { cliOwnerRefusal, leadBot, leadHasFullScope, LEAD_SCOPE_KEY, setLeadBot, setLeadFullScope } from '../src/agents/lead.ts'
+import { botLeadRoutes } from '../src/agents/lead-routes.ts'
+import { answerRequest, applyChange, askerOf, decideChange, FleetError, fleetChangeEvents, listRequests, type Asker } from '../src/agents/fleet-change.ts'
+import { fleetRequestRoutes } from '../src/agents/fleet-routes.ts'
 import { gatherActivity } from '../src/commands/activity.ts'
-import { withFlagValue } from '../src/lib/bot/bot-cmd.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { withFlagValue } from '../src/agent-settings/command.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { mkdtempSync } from './tmp'
 
 const CLI = join(import.meta.dir, '..', 'src', 'cli.ts')
@@ -301,7 +301,7 @@ describe('the launch command edit', () => {
 
 describe('the first bot', () => {
   test('a new install\'s first bot becomes the lead, without full scope; the second does not', async () => {
-    const { createBot } = await import('../src/commands/bot-new.ts')
+    const { createBot } = await import('../src/new-agent/make.ts')
     const home = join(root, 'home')
     const bh = join(home, '.seeyourai')
     const harness = join(root, 'harness')

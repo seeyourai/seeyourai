@@ -5,8 +5,8 @@ import { mkdtempSync } from './tmp.ts'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadBoard, newTaskFile } from '../src/lib/bot/board.ts'
-import { agentChecks } from '../src/lib/bot/skill-checks.ts'
+import { loadBoard, newTaskFile } from '../src/board/store.ts'
+import { agentChecks } from '../src/brain-care/checks.ts'
 
 const make = () => {
   const bot = mkdtempSync(join(tmpdir(), 'syai-cap-'))

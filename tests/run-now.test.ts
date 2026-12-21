@@ -9,19 +9,19 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { createJobService, type JobNotifier, type JobService } from '../src/lib/jobs/job-files.ts'
-import { inQuietHours, minutesWords, noticeKind, noticeText, prOf, repoKey, summaryText } from '../src/lib/jobs/job-notice.ts'
-import { cardWorker, inProgressLane } from '../src/lib/jobs/card-where.ts'
-import type { Job, JobEvent } from '../src/lib/jobs/job-store.ts'
-import { LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
-import { consumeInvite, createInvite } from '../src/lib/jobs/worker-tokens.ts'
-import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
-import { readThread } from '../src/commands/chat.ts'
-import { jobNotifier } from '../src/commands/job-notice-send.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { runJobCli } from '../src/commands/job-cli.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { createJobService, type JobNotifier, type JobService } from '../src/workers/job-files.ts'
+import { inQuietHours, minutesWords, noticeKind, noticeText, prOf, repoKey, summaryText } from '../src/workers/job-notice.ts'
+import { cardWorker, inProgressLane } from '../src/workers/card-where.ts'
+import type { Job, JobEvent } from '../src/workers/job-store.ts'
+import { LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
+import { consumeInvite, createInvite } from '../src/workers/worker-tokens.ts'
+import { newWorkerKeys } from '../src/workers/worker-trust.ts'
+import { readThread } from '../src/chat/store.ts'
+import { jobNotifier } from '../src/workers/job-notice-send.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { runJobCli } from '../src/workers/job-cli.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
 import { jobOfCard, jobWords, runsOnWords } from '../src/ui/run-now.ts'
 
@@ -453,7 +453,7 @@ describe('told once, at the end, by the harness', () => {
   })
 })
 
-describe('how it is sent (commands/job-notice-send.ts)', () => {
+describe('how it is sent (workers/job-notice-send.ts)', () => {
   test('a line in the agent\'s web chat, Telegram when it has a token and the owner chat is set, and mail from agent+job', async () => {
     const home = await mkdtemp(join(tmpdir(), 'syai-runnow-send-'))
     temps.push(home)

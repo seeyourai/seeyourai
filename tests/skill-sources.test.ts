@@ -1,12 +1,12 @@
-// Which skills an agent loads and where each comes from (lib/bot/skill-sources.ts, `seeyourai skills list --bot`).
+// Which skills an agent loads and where each comes from (skills/sources.ts, `seeyourai skills list --bot`).
 // Temp homes only: nothing outside them is read.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { runSkills } from '../src/commands/skills-cli.ts'
-import { skillSourcesOf } from '../src/lib/bot/skill-sources.ts'
+import { runSkills } from '../src/skills/command.ts'
+import { skillSourcesOf } from '../src/skills/sources.ts'
 import { mkdtemp } from './tmp'
 
 async function skill(dir: string, name: string, description = `${name} skill`): Promise<void> {

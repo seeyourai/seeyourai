@@ -1,4 +1,4 @@
-// Tests for the canonical mail address parser (src/lib/channels/mail-address.ts) —
+// Tests for the canonical mail address parser (src/mail/address.ts) —
 // the single place `<bot>` vs `<bot>@<host>` is interpreted.
 
 import { describe, expect, test } from 'bun:test'
@@ -6,8 +6,8 @@ import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { isMailboxName as channelIsMailboxName, parseAddr } from '../channels/mail/mail.ts'
-import { deliverRecord } from '../src/commands/mail.ts'
-import { parseBotAddress, isMailboxName } from '../src/lib/channels/mail-address.ts'
+import { deliverRecord } from '../src/mail/store.ts'
+import { parseBotAddress, isMailboxName } from '../src/mail/address.ts'
 import { mkdtempSync } from './tmp'
 
 describe('parseBotAddress', () => {

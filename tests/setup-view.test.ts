@@ -40,7 +40,7 @@ test('/setup is a page, with what was chosen', () => {
 })
 
 test('the sign-in link every page gives opens setup at Log in with Claude', async () => {
-  const { SIGN_IN_PAGE } = await import('../src/lib/claude/sign-in.ts')
+  const { SIGN_IN_PAGE } = await import('../src/ai-setup/sign-in.ts')
   expect(parseRoute(SIGN_IN_PAGE)).toMatchObject({ kind: 'setup', on: 'claude' })
 })
 

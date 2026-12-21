@@ -2,7 +2,7 @@
 // address it asks the server for. Invented data only: the person Alex, the agents helperbot and gardenbot.
 //
 // The NETWORK AUDIT is the access-control check of the UI half: a member's session is refused every route not on the
-// member allowlist (src/lib/access/member-policy.ts), so a reused component that quietly calls an
+// member allowlist (src/access/member-policy.ts), so a reused component that quietly calls an
 // admin route would show up as a broken page. The allowlist below is written out from that table (member-policy.ts is
 // the server's copy of it) and every request the messenger makes must pass it.
 //
@@ -11,7 +11,7 @@
 // a list the test itself keeps honest by reading those files.
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { memberAllows } from '../src/lib/access/member-policy.ts'
+import { memberAllows } from '../src/access/member-policy.ts'
 import { readFileSync } from 'node:fs'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -155,7 +155,7 @@ function memberAllowed(personId: string, agents: readonly string[], method: stri
   if (r) return (m === 'GET' || m === 'HEAD') && A(r[1])
   return false
 }
-// Both the table copy and the real gate policy (lib/access/member-policy.ts) must allow it.
+// Both the table copy and the real gate policy (access/member-policy.ts) must allow it.
 const allowed = (r: Req) => memberAllowed(PERSON, ['helperbot'], r.method, r.url) && memberAllows({ personId: PERSON, agents: ['helperbot'] }, r.method, r.url)
 
 describe('the allowlist written from the table (checks the checker)', () => {

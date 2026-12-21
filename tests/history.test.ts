@@ -1,5 +1,5 @@
 // Conversation history in the bot's own repo (docs/SYNC.md): the shared layout and writer
-// (src/lib/bot/history.ts), the Chat view's thread store moving into history/web, and the web
+// (src/history/store.ts), the Chat view's thread store moving into history/web, and the web
 // and mail channel servers writing it, run for real. Temp homes and temp bot folders only.
 
 import { describe, expect, spyOn, test } from 'bun:test'
@@ -10,9 +10,9 @@ import { join } from 'node:path'
 import {
   appendWhole, ATTACHMENT_MAX_BYTES, History, historyBotDir, historyEnabled, historyFile, importWebThreads, knownSecrets,
   markerFiles, readWebStore, scanSecrets, secretsFor, storeAttachment, writeWebStore, type Lock,
-} from '../src/lib/bot/history.ts'
-import { appendMessage, appendReaction, chatDir, createThread, listThreads, readThread, threadPath, threadsDir } from '../src/commands/chat.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
+} from '../src/history/store.ts'
+import { appendMessage, appendReaction, chatDir, createThread, listThreads, readThread, threadPath, threadsDir } from '../src/chat/store.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
 import { startChannelServer } from './channel-server.ts'
 import { mkdtempSync } from './tmp'
 

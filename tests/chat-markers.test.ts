@@ -6,8 +6,8 @@
 import { test, expect, describe } from 'bun:test'
 import {
   MARKER_NAME_MAX, attachmentUrl, isVideoName, markerLine, markerName, parseMarkerBody, splitMarkers, stripMarkers,
-} from '../src/lib/channels/chat-markers.ts'
-import { attachmentMessage } from '../src/commands/chat.ts'
+} from '../src/chat/markers.ts'
+import { attachmentMessage } from '../src/chat/attachments.ts'
 
 const DIR = '/Users/you/.seeyourai/channels/alexbot/web/attachments'
 

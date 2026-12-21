@@ -7,22 +7,24 @@
 //   - the primary side (`instance start --on`) opens the job, pulls its events into the thread, forwards typed text, ends it.
 // Temp homes, an injected clock. `bun test` from the repo root only.
 
+import type { JobLink, WorkerJobPayload } from '../src/workers/worker-types.ts'
+import { runJob } from '../src/workers/worker-run-job.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { createInvite, consumeInvite } from '../src/lib/jobs/worker-tokens.ts'
-import { newWorkerKeys } from '../src/lib/jobs/worker-trust.ts'
-import { jobArgs } from '../src/lib/jobs/job-command.ts'
-import { saveInboxFiles } from '../src/lib/jobs/inbox-files.ts'
-import { createInstanceService, type InstanceTmux } from '../src/commands/instances.ts'
-import { readThread } from '../src/commands/chat.ts'
-import { instanceRoutes } from '../src/commands/instance-routes.ts'
-import type { JobMail } from '../src/commands/job-mail.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { createInvite, consumeInvite } from '../src/workers/worker-tokens.ts'
+import { newWorkerKeys, spkiPin } from '../src/workers/worker-trust.ts'
+import { jobArgs } from '../src/workers/job-command.ts'
+import { saveInboxFiles } from '../src/workers/inbox-files.ts'
+import { createInstanceService } from '../src/instances/instances.ts'
+import { readThread } from '../src/chat/store.ts'
+import { instanceRoutes } from '../src/instances/instance-routes.ts'
+import type { JobMail } from '../src/workers/job-mail.ts'
 
 const dirs: string[] = []
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }) })
@@ -172,7 +174,7 @@ describe('instance start --on', () => {
     // The owner is told, in its thread and in the clone's own instructions, what the sandbox hides.
     expect((await readThread(p.home, 'helperbot', r.instance.thread)).map(m => m.text).join('\n')).toContain('cannot read the seeyourai home folders')
     expect(job?.prompt).toContain('You cannot read the seeyourai home folder')
-    const board = await (await import('../src/lib/bot/board.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot')
+    const board = await (await import('../src/board/store.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot')
     expect(board.tasks[0]?.comments.some(c => c.body.includes('/bot/helperbot/clone/i-00000001'))).toBe(true)
   })
 
@@ -231,7 +233,7 @@ describe('instance start --on', () => {
     const jobId = inst.remote!.job
     const c = (await p.jobs.claimNext('worker-box', 0, 1, NEW))!
     expect(c.job.id).toBe(jobId)
-    expect(await p.svc.say(inst.id, 'sam', 'hello there')).toBe(true)
+    expect(await p.svc.say(inst.id, 'kim', 'hello there')).toBe(true)
     const inbox = await p.jobs.inbox(jobId, 'worker-box', c.jobKey, 0)
     expect(inbox.ok && inbox.job.messages[0]!.text).toContain('hello there')
     // The copy speaks: its words show in the instance's own thread after a tick.
@@ -271,7 +273,7 @@ describe('instance start --on', () => {
 // ------------------------------------------------------------------ the worker's loop
 
 import { chmod } from 'node:fs/promises'
-import { runJob, type JobLink, type RunDeps, type WorkerJobPayload } from '../src/commands/worker-agent.ts'
+import type { RunDeps } from '../src/workers/worker-types'
 
 /** A stand-in for Claude Code in stream-json mode: says each turn it is sent, and ends when its stdin closes. */
 async function fakeClaude(dir: string): Promise<string> {
@@ -394,11 +396,11 @@ done
 
 // ------------------------------------------------------------------ lifecycle (review fixes)
 
-import { createWorkerService } from '../src/commands/worker-service.ts'
-import { primaryPath } from '../src/commands/worker-agent.ts'
-import { generateSelfSignedCert } from '../src/lib/access/x509-self-signed.ts'
-import { spkiPin } from '../src/lib/jobs/worker-trust.ts'
-import { QUEUED_INSTANCE_MS } from '../src/lib/jobs/job-store.ts'
+import { generateSelfSignedCert } from '../src/lib/core/x509-self-signed.ts'
+import { createWorkerService } from '../src/workers/worker-service.ts'
+import { QUEUED_INSTANCE_MS } from '../src/workers/job-store.ts'
+import type { InstanceTmux } from '../src/instances/instance-types.ts'
+import { primaryPath } from '../src/workers/worker-primary.ts'
 
 describe('no zombie job', () => {
   test('a failure after the job was made leaves no open job: the record is gone and the next tick cancels it', async () => {
@@ -523,7 +525,7 @@ describe('events reach the instance in full, with the job card rules', () => {
     const thread = JSON.stringify(await readThread(p.home, 'helperbot', inst.thread))
     expect(thread).toContain('said 129')
     expect(thread).toContain('said 0')
-    const board = JSON.stringify(await (await import('../src/lib/bot/board.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot'))
+    const board = JSON.stringify(await (await import('../src/board/store.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot'))
     expect(board).toContain('step one done')
     expect(board).not.toContain('sk-ant-api03')
     expect(board).toContain('looked like it held a secret')
@@ -640,7 +642,7 @@ describe('events reach the instance in full, with the job card rules', () => {
     expect(texts).toContain(md.trim())
     expect(texts).toContain('Update\n- a\n- b')
     expect(texts).toContain(long.trim())
-    const board = JSON.stringify(await (await import('../src/lib/bot/board.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot'))
+    const board = JSON.stringify(await (await import('../src/board/store.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot'))
     expect(board).toContain('## Merged since noon - first item')
   })
 
@@ -696,7 +698,7 @@ describe('what became of an instance\'s git work', () => {
     const inst = await p.svc.get(id)
     expect(inst?.work).toContain('kept on demo-host at /demo/jobs/.kept/j-1')
     expect(JSON.stringify(await readThread(p.home, 'helperbot', inst!.thread))).toContain('kept on demo-host at /demo/jobs/.kept/j-1')
-    const board = await (await import('../src/lib/bot/board.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot')
+    const board = await (await import('../src/board/store.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot')
     expect(board.tasks[0]?.comments.some(c => c.body.includes('/demo/jobs/.kept/j-1'))).toBe(true)
     // said once
     await p.svc.tick(); await p.svc.tick()
@@ -723,8 +725,8 @@ while IFS= read -r line; do echo '{"type":"assistant","message":{"content":[{"ty
     return p
   }
   const gitHere = async (args: string[], o: { cwd?: string; isolate?: boolean }) => {
-    const { execCapture } = await import('../src/lib/system/proc.ts')
-    const { safeGitArgs } = await import('../src/lib/jobs/job-bundle.ts')
+    const { execCapture } = await import('../src/lib/core/proc.ts')
+    const { safeGitArgs } = await import('../src/workers/job-bundle.ts')
     return execCapture(['git', ...safeGitArgs({ fileOk: false }), ...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...(o.isolate && o.cwd ? { GIT_DIR: join(o.cwd, '.git') } : {}) } })
   }
   async function run(commitIt: boolean) {
@@ -760,9 +762,9 @@ while IFS= read -r line; do echo '{"type":"assistant","message":{"content":[{"ty
 
 describe('a folder a stopped worker left behind', () => {
   test('is kept when it holds a commit, and removed when it holds none', async () => {
-    const { execCapture } = await import('../src/lib/system/proc.ts')
-    const { safeGitArgs } = await import('../src/lib/jobs/job-bundle.ts')
-    const { sweepLeftovers } = await import('../src/commands/worker-agent.ts')
+    const { execCapture } = await import('../src/lib/core/proc.ts')
+    const { safeGitArgs } = await import('../src/workers/job-bundle.ts')
+    const { sweepLeftovers } = await import('../src/workers/worker-run-job.ts')
     const home = await temp()
     const mk = async (id: string, commit: boolean) => {
       const repo = join(home, 'jobs', id, 'demo-repo')

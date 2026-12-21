@@ -5,8 +5,8 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { memoryChecks } from '../src/lib/bot/memory-checks.ts'
-import { GENERATED_HEADER } from '../src/lib/harness/assemble-instructions.ts'
+import { memoryChecks } from '../src/brain/memory-checks.ts'
+import { GENERATED_HEADER } from '../src/lib/core/agent-files.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

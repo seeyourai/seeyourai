@@ -156,7 +156,7 @@ export function planBounce(opts: {
   return { ndr, sender: from, dedupeKey: `${from}:${opts.reason}` }
 }
 
-// ---- addressing (mirrors src/lib/channels/mail-address.ts; inlined for self-containment)
+// ---- addressing (mirrors src/mail/address.ts; inlined for self-containment)
 export interface Addr {
   bot: string
   host: string | null

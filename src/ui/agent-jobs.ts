@@ -2,9 +2,10 @@
 // Pure, with no React in it. A job runs while it is claimed or running and has no outcome, on a worker or this computer; it waits while it is queued.
 // Only work jobs ("go do this work"): clones and the agent's own session are not counted here.
 
-import { computerLabel, type RunRecordJob } from '../lib/jobs/run-record.ts'
+import type { RunRecordJob } from '../workers/view.ts'
+import { computerLabel } from '../lib/core/local-worker.ts'
 import { durationWords } from './run-rows.ts'
-import { botTabHref } from './bot-tabs.ts'
+import { botTabHref } from '../lib/core/bot-tabs.ts'
 
 /** Lines the list shows before "and N more". */
 export const JOB_LIST_MAX = 20

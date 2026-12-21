@@ -4,9 +4,9 @@ import { mkdtemp } from './tmp.ts'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { capReply, lastTurnText, stopHookSettings, REPLY_MAX, readLastTurnText, TURN_CUT_NOTE, type TranscriptReader } from '../src/lib/jobs/clone-reply.ts'
-import { runCloneReply } from '../src/commands/job-tools-server.ts'
-import { instanceArgs, instanceHeader } from '../src/lib/jobs/instance.ts'
+import { capReply, lastTurnText, stopHookSettings, REPLY_MAX, readLastTurnText, TURN_CUT_NOTE, type TranscriptReader } from '../src/workers/clone-reply.ts'
+import { runCloneReply } from '../src/workers/job-tools-server.ts'
+import { instanceArgs, instanceHeader } from '../src/workers/instance.ts'
 
 const L = (o: unknown) => JSON.stringify(o)
 const user = (text: string) => L({ type: 'user', message: { role: 'user', content: text } })
@@ -64,7 +64,7 @@ describe('the Stop hook', () => {
     const bridge = { pollMs: 5 }
     const bdir = join(dir, 'bridge')
     // The real runner side of the bridge answers it, as the instance service does.
-    const { bridgeRunner } = await import('../src/lib/jobs/tool-bridge.ts')
+    const { bridgeRunner } = await import('../src/workers/tool-bridge.ts')
     const { mkdir } = await import('node:fs/promises')
     await mkdir(bdir, { recursive: true })
     const runner = bridgeRunner(bdir, async c => { sent.push(c); return { ok: true } })
@@ -83,7 +83,7 @@ describe('the Stop hook', () => {
   async function withRunner<T>(answer: (c: unknown) => { ok: boolean; error?: string }, fn: (bdir: string, sent: unknown[]) => Promise<T>): Promise<T> {
     const dir = await mkdtemp(join(tmpdir(), 'clone-reply-'))
     const bdir = join(dir, 'bridge')
-    const { bridgeRunner } = await import('../src/lib/jobs/tool-bridge.ts')
+    const { bridgeRunner } = await import('../src/workers/tool-bridge.ts')
     const { mkdir } = await import('node:fs/promises')
     await mkdir(bdir, { recursive: true })
     const sent: unknown[] = []
@@ -137,7 +137,7 @@ describe('the Stop hook', () => {
   })
 })
 
-import { mergedSettings } from '../src/lib/jobs/instance.ts'
+import { mergedSettings } from '../src/workers/instance.ts'
 describe('the clone hook joins the agent\'s own settings (Claude Code takes one --settings)', () => {
   const hook = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'reply' }] }] } })
   test('inline agent settings keep their rules and gain the Stop hook; one --settings in the launch', () => {

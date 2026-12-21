@@ -1,5 +1,5 @@
 // Channels off for an organization: reading Claude Code's MCP log lines, the setting, the
-// record of a fallback, and the words shown for it (src/lib/channels/delivery.ts), and finding
+// record of a fallback, and the words shown for it (src/channels/delivery.ts), and finding
 // a launch's logs on disk (src/lib/claude/mcp-logs.ts).
 
 import { afterEach, describe, expect, test } from 'bun:test'
@@ -14,7 +14,7 @@ import {
   deliveryStatus,
   recordStands,
   type DeliveryRecord,
-} from '../src/lib/channels/delivery.ts'
+} from '../src/channels/delivery.ts'
 import { claudeCacheRoot, cwdSlugs, launchLogs, logDirIsChannel, logStartedAt } from '../src/lib/claude/mcp-logs.ts'
 import { mkdtempSync } from './tmp'
 
@@ -156,7 +156,7 @@ describe('finding a launch’s MCP logs', () => {
 })
 
 describe('seeyourai bot status', async () => {
-  const { formatFleetStatus } = await import('../src/commands/status.ts')
+  const { formatFleetStatus } = await import('../src/agents/status.ts')
   const row = (delivery: object) => ({ bot: 'pip', agent: { up: true, pid: 1, uptime: '01:00' }, channels: [], versionDrifted: false, delivery }) as never
   test('the delivery line, and an error in the summary', () => {
     const typed = formatFleetStatus([row({ mode: 'typed', text: 'delivery: typed — channels off for your organization (set channelsEnabled: true in managed settings)' })])

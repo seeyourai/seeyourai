@@ -1,6 +1,6 @@
 // How fast a Live turn is answered (packages/talk-sdk call-speed.ts): the arithmetic, the marks a
 // turn takes as it goes (turns.ts, live.ts, live-chat.ts, speaker.ts, sdk.ts), and how the host
-// keeps them (src/lib/voice/call-speed-log.ts, /api/voice/speed). Injected clocks only: nothing sleeps.
+// keeps them (src/voice/call-speed-log.ts, /api/voice/speed). Injected clocks only: nothing sleeps.
 
 import { describe, expect, test } from 'bun:test'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,9 +14,9 @@ import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { createPageSDK } from '../packages/talk-sdk/src/browser/sdk.ts'
 import { createSpeaker, type SpeechOutputs } from '../packages/talk-sdk/src/browser/speaker.ts'
 import { createTurnDetector, type TurnEvent } from '../packages/talk-sdk/src/browser/turns.ts'
-import { appendSpeed, cleanSpeed, readSpeeds, speedFile } from '../src/lib/voice/call-speed-log.ts'
-import { voiceRoutes } from '../src/commands/voice-routes.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { appendSpeed, cleanSpeed, readSpeeds, speedFile } from '../src/voice/call-speed-log.ts'
+import { voiceRoutes } from '../src/voice/routes.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { fakeClock, fakeMic, fakeSpeech, fakeTransport, flush } from './talk-sdk-fakes.ts'
 import { mkdtempSync } from './tmp'
 

@@ -1,5 +1,5 @@
 // Memory held for the owner: a note or skill an agent's job proposed after working on outside input. The server keeps
-// it apart from the brain (lib/jobs/quarantine.ts); the page only shows it, as plain text, and the owner keeps or drops it.
+// it apart from the brain (brain/quarantine.ts); the page only shows it, as plain text, and the owner keeps or drops it.
 // No DOM here, so tests can run it.
 
 export interface HeldItem {

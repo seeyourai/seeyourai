@@ -3,7 +3,7 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { GROK_JOB_PROFILE, grokDenyEntries, grokHomeFiles, grokSandboxToml, makeGrokHome, realGrokDirs, removeGrokHome } from '../src/lib/jobs/grok-home.ts'
+import { GROK_JOB_PROFILE, grokDenyEntries, grokHomeFiles, grokSandboxToml, makeGrokHome, realGrokDirs, removeGrokHome } from '../src/workers/grok-home.ts'
 
 const made: string[] = []
 const temp = async () => { const d = await realpath(await mkdtemp(join(tmpdir(), 'grok-home-'))); made.push(d); return d }

@@ -1,6 +1,6 @@
 // The still of a bot's own avatar: one picture of its model, head and shoulders, made in this
 // browser with the same renderer the Talk page uses (Buddy SDK), and kept by the daemon
-// beside the model (PUT /api/bot/<bot>/avatar-still, lib/bot/avatar.ts). Every page then draws
+// beside the model (PUT /api/bot/<bot>/avatar-still, pictures/avatar.ts). Every page then draws
 // it for the bot (BotPicture) instead of Eye-bot. Made once: right after a model is uploaded
 // (PicturePicker), and the first time a page shows a model that has none (BotAvatar).
 //

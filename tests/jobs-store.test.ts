@@ -6,10 +6,10 @@ import { describe, expect, test } from 'bun:test'
 import {
   CANCEL_GRACE_MS, claim, cleanEvent, dialsOf, exitCodeFor, finish, HEARTBEAT_LOST_MS, MAX_EVENT_BYTES, MAX_JOB_EVENT_BYTES, newJob,
   requestCancel, sweep, takeEvents, type Job, type JobEvent,
-} from '../src/lib/jobs/job-store.ts'
-import { cardBrief, NOTE_EVERY_MS, planCard } from '../src/lib/jobs/job-card.ts'
+} from '../src/workers/job-store.ts'
+import { cardBrief, NOTE_EVERY_MS, planCard } from '../src/workers/job-card.ts'
 import { runLine } from '../src/ui/run-rows.ts'
-import { linksIn, parseStreamLine } from '../src/lib/jobs/stream-events.ts'
+import { linksIn, parseStreamLine } from '../src/workers/stream-events.ts'
 
 const T0 = 1_700_000_000_000
 const W = 'worker-box'

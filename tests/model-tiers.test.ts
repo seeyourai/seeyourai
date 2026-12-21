@@ -1,20 +1,20 @@
-// Model tiers (lib/jobs/model-tiers.ts): what a tier means for a tool, the owner's one-line notes and where they are
+// Model tiers (workers/model-tiers.ts): what a tier means for a tool, the owner's one-line notes and where they are
 // kept (/api/model-tiers), `job run --tier`, and a job that records the tier and model it was asked for.
 // All invented (helperbot), in temp folders; nothing runs.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { classifyRoute } from '../src/lib/access/scope-policy.ts'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { LOCAL_WORKER, saveLocalJobs } from '../src/lib/jobs/local-jobs.ts'
-import { DEFAULT_TIER_NOTES, harnessForTier, MAX_TIER_NOTE, modelForTier, parseTier, parseTierNotesPatch, parseTierRoutesPatch, readTierNotes, readTierRoutes, resolveTier, tierInfos, tierOfModel, TIER_ROUTES, TIERS } from '../src/lib/jobs/model-tiers.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { classifyRoute } from '../src/access/scope-policy.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { LOCAL_WORKER, saveLocalJobs } from '../src/workers/local-jobs.ts'
+import { DEFAULT_TIER_NOTES, harnessForTier, MAX_TIER_NOTE, modelForTier, parseTier, parseTierNotesPatch, parseTierRoutesPatch, readTierNotes, readTierRoutes, resolveTier, tierInfos, tierOfModel, TIER_ROUTES, TIERS } from '../src/workers/model-tiers.ts'
 import { modelWords, runLine } from '../src/ui/run-rows.ts'
-import { modelTierRoute } from '../src/commands/model-tier-routes.ts'
-import { jobRoutes } from '../src/commands/job-routes.ts'
-import { runJobCli } from '../src/commands/job-cli.ts'
+import { modelTierRoute } from '../src/workers/model-tier-routes.ts'
+import { jobRoutes } from '../src/workers/job-routes.ts'
+import { runJobCli } from '../src/workers/job-cli.ts'
 import { mkdtemp } from './tmp.ts'
 
 const owner = { access: 'full', via: 'session', signIn: true } as const

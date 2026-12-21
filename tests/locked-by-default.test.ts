@@ -1,4 +1,4 @@
-// Locked by default (lib/access/access-profile, gate, route-kit requireOwner): a new install is
+// Locked by default (access/access-profile, gate, route-kit requireOwner): a new install is
 // Locked, an old one stays Home with a banner, and in both what changes trust needs the signed-in
 // owner, never a program on this machine (a bot). Every case with invented callers only.
 
@@ -8,19 +8,19 @@ import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { mkdtemp } from './tmp.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { accessProfile, authDir, createSession, enforceMarkerPath, loadAuth, lockedTo, saveAuth, signInMode, terminalOn, updateAuth, type AuthState } from '../src/lib/access/auth-store.ts'
-import { homeWasUsed, ignoredWideningNote, looksLikeBrowser, peerAccessFor, settleAccessProfile } from '../src/lib/access/access-profile.ts'
-import { createGate, type GateDeps } from '../src/lib/access/gate.ts'
-import { HOST_CALL, type HostVerdict } from '../src/lib/access/host-credential.ts'
+import { accessProfile, authDir, createSession, enforceMarkerPath, loadAuth, lockedTo, saveAuth, signInMode, terminalOn, updateAuth, type AuthState } from '../src/access/auth-store.ts'
+import { homeWasUsed, ignoredWideningNote, looksLikeBrowser, peerAccessFor, settleAccessProfile } from '../src/access/access-profile.ts'
+import { createGate, type GateDeps } from '../src/access/gate.ts'
+import { HOST_CALL, type HostVerdict } from '../src/access/host-credential.ts'
 import { startDaemon } from '../src/commands/daemon.ts'
-import { requireOwner, requirePower, type RouteCtx } from '../src/commands/route-kit.ts'
+import { requireOwner, requirePower, type RouteCtx } from '../src/access/require.ts'
 import { terminalRefusal } from '../src/commands/terminal-routes.ts'
-import { authProfile, authRequire, authTerminal, ownerAtTerminal } from '../src/commands/auth.ts'
-import { hashPassword } from '../src/lib/access/auth-store.ts'
-import { deviceRequestMail } from '../src/lib/access/device-notifier.ts'
+import { authProfile, authRequire, authTerminal, ownerAtTerminal } from '../src/access/auth-cli.ts'
+import { hashPassword } from '../src/access/auth-store.ts'
+import { deviceRequestMail } from '../src/access/device-notifier.ts'
 import { bannerLine, lockStep } from '../src/ui/access-banner.ts'
 import type { AccessInfo } from '../src/ui/access-banner.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
 
 const LOCAL = '127.0.0.1'

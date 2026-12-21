@@ -65,7 +65,7 @@ export function whenClientReady(
 
 /**
  * True while the harness is putting this bot to sleep (see
- * src/commands/idle-sleep.ts). Reads `<BOT_DIR>/.watchdog/idle-state.json`; any
+ * src/session/idle-sleep.ts). Reads `<BOT_DIR>/.watchdog/idle-state.json`; any
  * failure → false (deliver).
  */
 export function goingToSleep(botDir = process.env.BOT_DIR): boolean {

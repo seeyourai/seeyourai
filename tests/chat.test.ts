@@ -1,23 +1,13 @@
-// Tests for the web-chat thread store (src/commands/chat.ts) — the shared core
+// Tests for the web-chat thread store (src/chat/store.ts) — the shared core
 // behind the dashboard's Talk tab and channels/web/server.ts.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  appendMessage,
-  createThread,
-  listThreads,
-  migrateLegacy,
-  readThread,
-  sanitizeId,
-  threadPath,
-  threadsDir,
-  waitForReply,
-  replyAfter,
-  MAX_WAIT_MS,
-} from '../src/commands/chat.ts'
+import { appendMessage, createThread, listThreads, migrateLegacy, readThread, sanitizeId, threadPath, threadsDir } from '../src/chat/store.ts'
+import { waitForReply, replyAfter } from '../src/chat/wait.ts'
+import { MAX_WAIT_MS } from '../src/lib/core/hold-timeout.ts'
 import { mkdtemp } from './tmp'
 
 let home: string

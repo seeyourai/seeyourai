@@ -1,15 +1,15 @@
-// A prompt answered in the terminal or another channel (lib/channels/permission-reconcile.ts):
+// A prompt answered in the terminal or another channel (permissions/reconcile.ts):
 // read from the session's transcript, never guessed, and a late Allow is refused.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createPermissionRoutes } from '../src/commands/permission-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { appendPermissionLine, foldPermissions, readTail } from '../src/lib/channels/permission-log.ts'
-import { reconcilePermissions, resolutionIn, resolutions } from '../src/lib/channels/permission-reconcile.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
+import { createPermissionRoutes } from '../src/permissions/routes.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { appendPermissionLine, foldPermissions, readTail } from '../src/permissions/log.ts'
+import { reconcilePermissions, resolutionIn, resolutions } from '../src/permissions/reconcile.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
 import { mkdtempSync } from './tmp'
 
 const PID = '0123456789abcdef0123456789abcdef'

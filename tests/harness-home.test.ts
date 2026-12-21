@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { homedir, tmpdir } from 'node:os'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
+import { authDir } from '../src/access/auth-store.ts'
 import { defaultClaudeProjects, defaultHarnessHome, underTestRunner } from '../src/lib/core/harness-home.ts'
 import { mkdtempSync } from './tmp'
 

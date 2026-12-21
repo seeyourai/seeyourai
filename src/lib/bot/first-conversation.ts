@@ -5,13 +5,13 @@
 
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { GENERATED_HEADER } from '../harness/assemble-instructions.ts'
+import { GENERATED_HEADER } from '../core/agent-files.ts'
 import { writeFileAtomic } from '../core/atomic-write.ts'
 import { expandTilde } from '../core/paths.ts'
 import { readAboutYou } from './about-you.ts'
-import { botsDirOf, readDeclared } from './bot-roster.ts'
+import { botsDirOf, readDeclared } from '../core/declared.ts'
 
-// The section as each released version wrote it (src/commands/bot-new.ts). Only these two named the old
+// The section as each released version wrote it (src/new-agent/make.ts). Only these two named the old
 // memory/about-you.md; the version after them points at the brain root and needs no migration.
 const V1_2026_12_07 = `## First conversation
 

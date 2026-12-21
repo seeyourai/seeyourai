@@ -2,9 +2,9 @@ import { test, expect, describe, setSystemTime } from 'bun:test'
 import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cronMatches } from '../src/lib/bot/cron.ts'
+import { cronMatches } from '../src/calendar/cron.ts'
 import { tickAll } from '../src/commands/tick.ts'
-import { parseCronFrontmatter } from '../src/lib/bot/schedule-file.ts'
+import { parseCronFrontmatter } from '../src/schedules/file.ts'
 import { mkdtemp } from './tmp'
 
 describe('cronMatches edge cases', () => {

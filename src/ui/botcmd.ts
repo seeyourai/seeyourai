@@ -1,27 +1,11 @@
 // The BOT_CMD grammar: parse a launch command into fields and rebuild it losslessly. No React
 // and no DOM types, because the server-side typecheck reaches this file through the tests.
 
-import { CHANNELS_FLAG, channelArgs, DEV_CHANNELS_FLAG, OWN_TELEGRAM_CHANNEL } from '../lib/bot/channel-flags.ts'
-import { isPermissionWord, MODE_FLAG } from '../lib/bot/permission-mode.ts'
+import { CHANNELS_FLAG, channelArgs, DEV_CHANNELS_FLAG, OWN_TELEGRAM_CHANNEL } from '../channels/command.ts'
+import { isPermissionWord, MODE_FLAG } from '../agent-settings/view.ts'
 
 const EFFORT_FLAG = '--effort'
 
-// The model strings Claude Code accepts. A bare alias means the newest of that tier; `[1m]`
-// picks the 1M-context variant. Also the /model completion.
-export const MODEL_CHOICES: { value: string; label: string }[] = [
-  { value: 'opus[1m]', label: 'opus[1m] — newest Opus, 1M context (recommended)' },
-  { value: 'opus', label: 'opus — newest Opus' },
-  { value: 'sonnet[1m]', label: 'sonnet[1m] — newest Sonnet, 1M context' },
-  { value: 'sonnet', label: 'sonnet — newest Sonnet' },
-  { value: 'haiku', label: 'haiku — newest Haiku' },
-  { value: 'fable', label: 'fable — most capable, ~2× Opus token cost' },
-  { value: 'opusplan', label: 'opusplan — Opus to plan, Sonnet to execute' },
-  { value: 'claude-opus-5', label: 'claude-opus-5 (pinned)' },
-  { value: 'claude-opus-4-8', label: 'claude-opus-4-8 (pinned)' },
-  { value: 'claude-sonnet-5', label: 'claude-sonnet-5 (pinned)' },
-  { value: 'claude-fable-5', label: 'claude-fable-5 (pinned)' },
-  { value: 'claude-haiku-4-5', label: 'claude-haiku-4-5 (pinned)' },
-]
 
 // Reasoning effort. Per bot, not fleet-wide: too low degrades judgment and debugging slowly and
 // without any error.
@@ -118,7 +102,7 @@ export function buildBotCmd(
   if (model) parts.push('--model', quoteArg(model))
   if (effort) parts.push(EFFORT_FLAG, effort)
   // Deduped (a channel registered twice can silently destroy mail), and in ONE flag: with
-  // both, Claude Code SILENTLY DROPS the --channels entries (lib/bot/channel-flags.ts).
+  // both, Claude Code SILENTLY DROPS the --channels entries (channels/command.ts).
   parts.push(...channelArgs(channels))
   parts.push(...rest)
   return parts.join(' ')

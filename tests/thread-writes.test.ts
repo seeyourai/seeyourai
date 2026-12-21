@@ -7,12 +7,12 @@ import { mkdtempSync } from './tmp.ts'
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ThreadReader } from '../src/lib/channels/thread-read.ts'
+import { ThreadReader } from '../src/chat/thread-read.ts'
 import { nodeTranscriptFs, type TranscriptFs } from '../src/lib/claude/transcript-cache.ts'
 import {
   answerCard, appendMessage, appendReaction, deleteMessage, editMessage, listThreads, readThread, threadPath,
   ReactionError, type ChatMessage,
-} from '../src/commands/chat.ts'
+} from '../src/chat/store.ts'
 
 const BOT = 'helperbot'
 const N = 50_000

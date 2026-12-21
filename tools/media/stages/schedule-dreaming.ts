@@ -1,4 +1,4 @@
-// The Schedules page with the built-in nightly memory pass (lib/bot/built-in-dreaming.ts). Four
+// The Schedules page with the built-in nightly memory pass (schedules/dreaming.ts). Four
 // made-up agents, each with a memory/ folder:
 //   helperbot   built-in on; last night's pass hit "Login expired" and did not finish
 //   alpha       built-in on; last night's pass finished
@@ -7,11 +7,11 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { runsBetween } from '../../../src/lib/bot/cron.ts'
-import { DREAMING_NAME, DREAMING_PROMPT, dreamingSlots } from '../../../src/lib/bot/built-in-dreaming.ts'
-import { buildSchedulePrompt } from '../../../src/commands/run-schedule.ts'
-import { tickStamp } from '../../../src/lib/bot/schedule-file.ts'
-import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
+import { triggerOf } from '../../../src/calendar/index.ts'
+import { DREAMING_NAME, DREAMING_PROMPT, dreamingSlots } from '../../../src/schedules/dreaming.ts'
+import { buildSchedulePrompt } from '../../../src/schedules/run.ts'
+import { tickStamp } from '../../../src/lib/core/dates.ts'
+import { escapeCwd } from '../../../src/lib/core/transcript.ts'
 import { hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const DAY = 86_400_000
@@ -23,7 +23,7 @@ function exampleMachine(root: string, host: string, now: number): void {
   mkdirSync(botsDir, { recursive: true })
   const slots = dreamingSlots(BOTS)
   const iso = (t: number) => new Date(t).toISOString()
-  const lastSlot = (cron: string) => runsBetween(cron, new Date(now - DAY), new Date(now), 2000).at(-1)!.getTime()
+  const lastSlot = (cron: string) => triggerOf({ cron }).between(new Date(now - DAY), new Date(now), 2000).at(-1)!.getTime()
 
   for (const name of BOTS) {
     const dir = join(root, 'bots', name)

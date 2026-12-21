@@ -1,9 +1,9 @@
-// Each bot's display name (BOT_DISPLAY_NAME, lib/bot/display-name.ts) and username (BOT_USERNAME,
-// lib/bot/bot-username.ts), by the address the page uses (`helperbot`, `helperbot@demo-host`),
+// Each bot's display name (BOT_DISPLAY_NAME, agents/display-name.ts) and username (BOT_USERNAME,
+// agents/username.ts), by the address the page uses (`helperbot`, `helperbot@demo-host`),
 // registered from the same lists as the pictures. What a person sees for a bot is botLabel(); the ID
 // stays what every link, request and file uses.
-import type { BotNames } from '../lib/bot/bot-resolve.ts'
-import { maintainerLabel } from '../lib/bot/maintainer-name.ts'
+import type { BotNames } from '../agents/view.ts'
+import { maintainerLabel } from '../host/view.ts'
 
 const botNames = new Map<string, string>()
 const botUsernames = new Map<string, string>()

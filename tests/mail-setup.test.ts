@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { rm, mkdir, writeFile, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { mailSetup } from '../src/commands/mail-setup.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { mailSetup } from '../src/mail/setup.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
 import { mkdtemp } from './tmp'
 
 let home: string, botsDir: string, botDir: string, harnessDir: string

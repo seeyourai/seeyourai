@@ -43,7 +43,7 @@ export function ErrorBox({ error, title }: { error: string; /** Detail (a status
 /**
  * A failure to read, as a page shows it: an ErrorBox for this computer's own data; for a bot on
  * another computer (`remote`) one calm line, since the error there is already the plain words the
- * proxy chose ("<host> needs an update to show this.", lib/channels/remote-reads.ts reachLine).
+ * proxy chose ("<host> needs an update to show this.", computers/reads.ts reachLine).
  */
 export function ReadError({ error, remote = false }: { error: string; remote?: boolean }) {
   return remote ? <RemoteNote>{error}</RemoteNote> : <ErrorBox error={error} />

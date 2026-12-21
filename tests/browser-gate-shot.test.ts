@@ -3,8 +3,8 @@
 
 import { afterEach, describe, expect, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
-import { headlessShellArgs, defaultSpawn } from '../src/lib/browser/agent-browser.ts'
-import { cssSizedScreenshotParams, openCdpGate, ratioFromMetrics, type LayoutMetrics } from '../src/lib/browser/cdp-gate.ts'
+import { headlessShellArgs, defaultSpawn } from '../src/browser/agent-browser.ts'
+import { cssSizedScreenshotParams, openCdpGate, ratioFromMetrics, type LayoutMetrics } from '../src/browser/cdp-gate.ts'
 
 const stops: Array<() => void> = []
 afterEach(() => { while (stops.length) stops.pop()?.() })

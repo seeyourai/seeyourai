@@ -9,7 +9,7 @@
 // the one check every path to or from another computer goes through.
 //
 // One small JSON file in the seeyourai home, `computers.json`. The dashboard daemon is
-// its only writer (commands/remote-services.ts); the CLI only reads it. A write is
+// its only writer (computers/services.ts); the CLI only reads it. A write is
 // atomic, and happens only when something about a computer changed, or when its
 // last-seen time has moved on by LAST_SEEN_STEP_MS: a computer that keeps answering
 // does not rewrite the file on every probe.
@@ -35,7 +35,7 @@ export interface KnownComputer {
   lastSeen: string
   /** Hidden here: never contacted, and left out of every list but the Hidden one, until un-hidden. */
   hidden?: true
-  /** "Tell me if it goes quiet" is on for it here (lib/system/quiet-watch.ts): this computer watches it and tells the owner. */
+  /** "Tell me if it goes quiet" is on for it here (computers/quiet-watch.ts): this computer watches it and tells the owner. */
   watch?: true
 }
 

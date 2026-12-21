@@ -1,9 +1,9 @@
-// Turning one channel on or off in BOT_CMD (lib/bot/channel-flags.ts), which the dashboard's
+// Turning one channel on or off in BOT_CMD (channels/command.ts), which the dashboard's
 // Telegram switch writes: every other word must stay where it was.
 
 import { describe, expect, test } from 'bun:test'
-import { channelArgs, channelsOf, hasChannel, setChannel, TELEGRAM_CHANNEL as TG } from '../src/lib/bot/channel-flags.ts'
-import { declaredChannels } from '../src/lib/channels/channel-status.ts'
+import { channelArgs, channelsOf, hasChannel, setChannel, TELEGRAM_CHANNEL as TG } from '../src/channels/command.ts'
+import { declaredChannels } from '../src/channels/status.ts'
 import { buildBotCmd } from '../src/ui/botcmd.ts'
 
 const DEV = '--dangerously-load-development-channels'

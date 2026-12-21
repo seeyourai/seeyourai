@@ -6,7 +6,7 @@
 //   screen   readScreen: only where Claude Code itself writes, and its input box (schedules)
 
 import { describe, expect, test } from 'bun:test'
-import { readScreen, showsTurn } from '../src/lib/claude/turn.ts'
+import { readScreen, showsTurn } from '../src/screen/turn-lines.ts'
 
 const rule = '─'.repeat(60)
 const pane = (above: string, inBox = '❯ ') => `${above}\n${rule}\n${inBox}\n${rule}\n  ⏵⏵ bypass permissions on\n`

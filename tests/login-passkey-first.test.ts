@@ -4,9 +4,9 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authRoutes } from '../src/commands/auth-routes.ts'
-import { loginPage } from '../src/commands/login-page.ts'
-import { authDir, updateAuth } from '../src/lib/access/auth-store.ts'
+import { authRoutes } from '../src/access/auth-routes.ts'
+import { loginPage } from '../src/access/login-page.ts'
+import { authDir, updateAuth } from '../src/access/auth-store.ts'
 import { mkdtemp } from './tmp.ts'
 
 const dirs: string[] = []

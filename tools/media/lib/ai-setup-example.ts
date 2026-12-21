@@ -1,7 +1,7 @@
 // The AI tools of the example computer: what they are signed in with, their plans and usage.
 // Made up. Shared by the stage that serves it and the scenes that show it as the Owner sees it.
 
-import type { AiSetup } from '../../../src/lib/ai-setup/types.ts'
+import type { AiSetup } from '../../../src/ai-setup/types.ts'
 
 /** `spent`: tools whose meter shows nothing left (Grok with no reset time, Antigravity back at a set time). */
 export function exampleAiSetup(computer: string, now: number, spent = false): AiSetup {

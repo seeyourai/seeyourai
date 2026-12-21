@@ -6,7 +6,7 @@
 import { useMemo, type CSSProperties } from 'react'
 import type { CalDay, CalEvent, Recurring } from '../api.ts'
 import { botColor } from '../bot-identity.ts'
-import { parseLocalDate } from '../../lib/bot/schedule-when.ts'
+import { parseLocalDate } from '../../lib/core/dates.ts'
 import { wallDate } from '../schedule-zone.ts'
 import { cn } from '@/lib/utils'
 

@@ -15,7 +15,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 import { gradientPng } from '../lib/placeholder-media.ts'
-import { endedLine, receiptLine, sinceLine } from '../../../src/lib/channels/chat-receipts.ts'
+import { endedLine, receiptLine, sinceLine } from '../../../src/chat/receipts.ts'
 
 const BOT = 'helperbot'
 const MIN = 60_000

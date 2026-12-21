@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync } from './tmp'
 import { insightRoutes } from '../src/commands/insight-routes.ts'
-import { createGrokModelCache, parseGrokModels, withGrokModel } from '../src/lib/harness/grok-models.ts'
-import { MODELS_EVERY_MS, withModelFlag } from '../src/lib/harness/model-choices.ts'
-import { GROK_STATE } from '../src/lib/harness/grok.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
+import { createGrokModelCache, parseGrokModels, withGrokModel } from '../src/harness/grok/models.ts'
+import { MODELS_EVERY_MS, withModelFlag } from '../src/harness/shared/model-choices.ts'
+import { GROK_STATE } from '../src/harness/grok/program.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'syai-models-')) })

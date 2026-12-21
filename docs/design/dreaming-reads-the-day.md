@@ -8,7 +8,7 @@ All names are examples (`helperbot`, `demo-host`, `owner@example.com`).
 
 ## 0. How it works today
 
-- **The dream** (`docs/DREAMING.md`, `lib/bot/built-in-dreaming.ts`, `commands/built-in-dreaming.ts`)
+- **The dream** (`docs/DREAMING.md`, `schedules/dreaming.ts`, `schedules/dreaming-run.ts`)
   is typed into the agent's live session once a night, 03:00-04:59, one minute per agent. It runs the
   `memory-consolidation` skill, which tidies notes already in `memory/`. It never reads messages.
 - **The only marker** is `<home>/scheduler/<agent>/dreaming-last`: one number, when the last pass was
@@ -17,19 +17,19 @@ All names are examples (`helperbot`, `demo-host`, `owner@example.com`).
 
   | Source | Where | Natural cursor |
   | --- | --- | --- |
-  | Web chat threads | `threads/<id>.jsonl`, rolled monthly into `<id>.archive/YYYY-MM.jsonl` (`channels/thread-roll.ts`) | message time + id |
+  | Web chat threads | `threads/<id>.jsonl`, rolled monthly into `<id>.archive/YYYY-MM.jsonl` (`chat/thread-roll.ts`) | message time + id |
   | Telegram, Claude Code agents | the agent's transcripts (`lib/claude/channel-activity.ts`) | line time |
-  | Telegram, other agents | `<state dir>/chat-log.jsonl` (`channels/telegram-log.ts`, trimmed to its newest half; written only in hook mode, so only for agents not on Claude Code) | `ts` + `id` |
-  | Telegram, with `HISTORY_TO_REPO=on` | `<agent folder>/history/telegram/<chat_id>.jsonl` (Bot API shape, `date` in seconds; `lib/bot/history.ts`) | `date` + chat and message id |
-  | Mail | `mail/<agent>/inbox/`, `seen/` and `seen/YYYY-MM/` (`channels/mail-seen.ts`). Files are named `<epoch ms>-<id>.json` or by id alone (`7c3e91ab.json`); the time is inside the mail (`ts`, else `received`, else the epoch in the name, else the file's mtime) | that mail's time + file name |
-  | Job reports | `<home>/jobs/<j-id>.json` (`lib/jobs/job-store.ts`) | finish time + job id |
-  | Board changes | `<agent>/.watchdog/board-feed.jsonl`, capped (`lib/bot/board-feed.ts`) | line time |
+  | Telegram, other agents | `<state dir>/chat-log.jsonl` (`src/telegram/log.ts`, trimmed to its newest half; written only in hook mode, so only for agents not on Claude Code) | `ts` + `id` |
+  | Telegram, with `HISTORY_TO_REPO=on` | `<agent folder>/history/telegram/<chat_id>.jsonl` (Bot API shape, `date` in seconds; `history/store.ts`) | `date` + chat and message id |
+  | Mail | `mail/<agent>/inbox/`, `seen/` and `seen/YYYY-MM/` (`mail/seen.ts`). Files are named `<epoch ms>-<id>.json` or by id alone (`7c3e91ab.json`); the time is inside the mail (`ts`, else `received`, else the epoch in the name, else the file's mtime) | that mail's time + file name |
+  | Job reports | `<home>/jobs/<j-id>.json` (`workers/job-store.ts`) | finish time + job id |
+  | Board changes | `<agent>/.watchdog/board-feed.jsonl`, capped (`board/feed.ts`) | line time |
 
-- `lib/bot/full-history*.ts` already reads most of these as one timeline, backwards, under a byte
+- `history/timeline*.ts` already reads most of these as one timeline, backwards, under a byte
   budget. We read forwards from a cursor instead, but reuse its file readers.
 - **The talk journal** (`docs/talk-journal.md`) already summarises web threads with a model call that
   has no tools, a fenced transcript, and an answer treated as hostile. We copy that trust model.
-- **The brain-changes queue** (`lib/jobs/brain-changes.ts`) is how anything but the primary session
+- **The brain-changes queue** (`brain/brain-changes.ts`) is how anything but the primary session
   proposes a note: `queued` (trusted) or `quarantined` (outside input, held until promoted). Accept is
   the one place that writes the brain.
 
@@ -164,7 +164,7 @@ rather than one by one (next slice; today they are read one by one).
   (20 by default) plus the dream turn. The backfill spends the same per run, spread over as many runs as it takes. The log records characters read and the call's tokens and cost (as job
   records do), and the dashboard sums them per agent per week. A quiet night costs nothing (no new
   items and nothing changed = no call, the existing skip rule extended).
-- **Never two dreams at once.** One file lock per agent (`dream/.lock`, `lib/system/machine-lock.ts`)
+- **Never two dreams at once.** One file lock per agent (`dream/.lock`, `lib/core/machine-lock.ts`)
   around the read; the tick does not type the dream while the read holds it, and a manual
   "dream now" while one runs says "already dreaming since 03:17". Agents already get distinct minutes.
 
@@ -193,7 +193,7 @@ Written to `log.jsonl` at the end of each dream and shown, not sent:
 
 ## 6. Slices, smallest first
 
-1. **Dream log and markers.** `lib/bot/dream-log.ts` (pure: state shape, parse, next state) and the
+1. **Dream log and markers.** `brain/dream-log.ts` (pure: state shape, parse, next state) and the
    file half (temp + rename, append a log line). The tick writes `lastDream` and `readUpTo` when it
    hands over the dream, alongside `dreaming-last`. Tests: round trip; a damaged `state.json` reads as
    "no record" (so the dream runs, as today); `readUpTo` is the start, not the end.

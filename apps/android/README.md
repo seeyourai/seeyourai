@@ -163,7 +163,7 @@ as an update.
     phone" (`setContentIntentAvailableOffline(false)`). The "Connected" line is local-only
     (`CONNECTION_PLAN`). Not tested on a watch. An old feed (no `priority`) means normal.
   - **How.** The app keeps one quiet connection to the address you connected to: a long poll of
-    `GET /api/notify/feed` (`src/commands/notify-routes.ts`) with your web view's sign-in
+    `GET /api/notify/feed` (`src/notifications/notify-routes.ts`) with your web view's sign-in
     cookie, which it copies when a page loads (so the service needs no web view). A foreground
     service (`MessageService`, type `remoteMessaging`) holds it, with a silent "Connected to
     <computer>" line on its own **Connection** channel: turn that channel off in Android's

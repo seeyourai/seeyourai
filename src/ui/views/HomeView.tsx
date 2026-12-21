@@ -52,7 +52,7 @@ import { Button } from '../components/ui/button.tsx'
 import { AttentionCard } from '../components/AttentionCard.tsx'
 import { SectionStack } from '../components/Section.tsx'
 import { cardUrl, type PeerAddr } from '../work-links.ts'
-import { botTabHref } from '../bot-tabs.ts'
+import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
 import { isLead, rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
@@ -263,7 +263,7 @@ export function HomeView() {
   // Which view Home draws: the owner's choice, remembered on this device. With none, the first read of the feed decides
   // once (Feed when it has something recent, else Agents), so a new install opens on its agents and the page never jumps later.
   const [chosen, setChosen] = useState<HomeViewMode | null>(() => storedHomeView(deviceKV))
-  // The feed carries what agents learned: an Owner device's (lib/access/scope-policy). A device below it is not asked to
+  // The feed carries what agents learned: an Owner device's (access/scope-policy). A device below it is not asked to
   // read it at all, and the tab says so once instead of an error that retries.
   const level = useAccessState()
   const feedAllowed = mayCall(level, 'GET', '/api/brain-changes/feed')

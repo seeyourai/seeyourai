@@ -6,10 +6,11 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmdirSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { channelEnvelope } from '../channels/web/inject.ts'
-import { lockClock, MAX_FALLBACK_CHARS, parseEnvelope, postNotice, readTurn } from '../src/commands/reply-fallback.ts'
-import { dropTurn } from '../src/commands/inject.ts'
-import { giveUpTurn, hash, openTurn, readDropped, readOpenTurn } from '../src/lib/claude/turn.ts'
-import { readThread } from '../src/commands/chat.ts'
+import { MAX_FALLBACK_CHARS, readTurn } from '../src/chat/reply-fallback.ts'
+import { lockClock, parseEnvelope, postNotice } from '../src/chat/unanswered.ts'
+import { dropTurn } from '../src/screen/inject.ts'
+import { giveUpTurn, hash, openTurn, readDropped, readOpenTurn } from '../src/screen/turn.ts'
+import { readThread } from '../src/chat/store.ts'
 import { mkdtempSync } from './tmp'
 
 const ROOT = join(import.meta.dir, '..')

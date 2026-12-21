@@ -1,28 +1,21 @@
 // `seeyourai bot run|launch|attach|peek|answer|logs`: a bot's session and its terminal.
 
-import { sleepStateOf } from '../lib/bot/sleep-state.ts'
-import { wakeForAttach } from '../commands/idle-sleep.ts'
+import { attachBot, inspectPrompt, NoPromptError, NotRunningError, sendPromptChoice, wakeForAttach, launchService } from '../session/app.ts'
+import { interruptBot, interruptClone } from '../session/control.ts'
+import { sleepStateOf } from '../session/index.ts'
 import { parseArgs } from '../lib/core/args.ts'
 import { makeLogger } from '../lib/core/log.ts'
 import { capturePane, hasSession } from '../lib/system/tmux.ts'
-import { analyzePrompt } from '../lib/bot/prompt-detect.ts'
-import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
-import { createInstanceService } from '../commands/instances.ts'
-import { type BotContext } from '../lib/bot/config.ts'
+import { INSTANCE_ID_RE } from '../instances/index.ts'
+import { createInstanceService } from '../instances/app.ts'
+import { type BotContext, listBots } from '../agents/index.ts'
 import { attachOrStart } from '../commands/bot.ts'
-import { interruptBot, interruptClone } from '../commands/interrupt.ts'
-import { attachBot, inspectPrompt, sendPromptChoice, NotRunningError, NoPromptError } from '../commands/attach.ts'
-import { launchService } from '../commands/launch.ts'
-import { listBots } from '../commands/bots.ts'
 import { BOTS_DIR, die, noteStrayBotFiles, resolveBot, SEEYOURAI_HOME, WATCHDOG_COMMAND } from './context.ts'
 import type { Command } from './command.ts'
+import { lookAt } from '../screen/look.ts'
 
-const runBot: Command = {
-  name: 'run',
-  botVerb: true,
-  help: ['  seeyourai agent run <agent>          [this agent\'s config] attach/start the agent (clone if needed)'],
-  run: cmdRun,
-}
+/** What `runBot` does (its words and help: ./table/bot-session.ts). */
+export const runBot: Command['run'] = cmdRun
 
 async function cmdRun(args: string[]): Promise<void> {
   const name = args[0] ?? die('usage: seeyourai agent run <agent>')
@@ -32,13 +25,8 @@ async function cmdRun(args: string[]): Promise<void> {
   process.exit(code)
 }
 
-const launch: Command = {
-  name: 'launch',
-  botVerb: true,
-  unattended: true,
-  help: ['  seeyourai agent launch <agent>       [this agent\'s config] service entry point (used by launchd/systemd)'],
-  run: cmdLaunch,
-}
+/** What `launch` does (its words and help: ./table/bot-session.ts). */
+export const launch: Command['run'] = cmdLaunch
 
 async function cmdLaunch(args: string[]): Promise<void> {
   const name = args[0] ?? die('usage: seeyourai agent launch <agent>')
@@ -48,14 +36,8 @@ async function cmdLaunch(args: string[]): Promise<void> {
   await launchService(ctx, WATCHDOG_COMMAND, log)
 }
 
-const attach: Command = {
-  name: 'attach',
-  aliases: ['tmux'],
-  botVerb: true,
-  startsDaemon: false,
-  help: ["  seeyourai agent attach [agent]       [this agent's config] attach to an agent's live pane (no arg: list agents); detach with Ctrl-b d"],
-  run: cmdAttach,
-}
+/** What `attach` does (its words and help: ./table/bot-session.ts). */
+export const attach: Command['run'] = cmdAttach
 
 // Attach to a bot's live tmux pane. No arg lists bots and their state.
 async function cmdAttach(args: string[]): Promise<void> {
@@ -87,13 +69,8 @@ async function cmdAttach(args: string[]): Promise<void> {
   }
 }
 
-const peek: Command = {
-  name: 'peek',
-  botVerb: true,
-  startsDaemon: false,
-  help: ["  seeyourai agent peek <agent|clone-id> [--answer N]  [this agent's config] print a snapshot of an agent's (or a clone's) terminal; if it's blocked on a prompt, show it (and optionally answer)"],
-  run: cmdPeek,
-}
+/** What `peek` does (its words and help: ./table/bot-session.ts). */
+export const peek: Command['run'] = cmdPeek
 
 // Show a bot's pane; when it is blocked on a prompt say so, and allow --answer <choice>.
 // Never auto-answers.
@@ -134,18 +111,13 @@ async function peekClone(id: string): Promise<void> {
   if (inst.remote) die(`clone ${id} runs on ${inst.remote.worker}; its terminal is not viewable from here`)
   if (inst.state !== 'running' || !(await hasSession(inst.session))) die(`clone ${id} isn't running — no tmux session '${inst.session}'.`)
   const pane = (await capturePane(inst.session)) ?? ''
-  const info = analyzePrompt(pane)
+  const info = lookAt(pane).dialog
   process.stdout.write(pane.replace(/\s+$/, '') + '\n')
   if (info.blocked) process.stdout.write(`\n⚠️  clone ${id} is BLOCKED on a prompt: ${info.summary}\nIt fails by itself if nobody can answer it; attach to answer: tmux attach -t ${inst.session}\n`)
 }
 
-const answer: Command = {
-  name: 'answer',
-  botVerb: true,
-  startsDaemon: false,
-  help: ["  seeyourai agent answer <agent> <choice>  [this agent's config] answer an agent's blocked prompt (a number, or \"enter\" for the default)"],
-  run: cmdAnswer,
-}
+/** What `answer` does (its words and help: ./table/bot-session.ts). */
+export const answer: Command['run'] = cmdAnswer
 
 // Shows what is being approved before sending, and whether the prompt cleared.
 async function cmdAnswer(args: string[]): Promise<void> {
@@ -179,12 +151,8 @@ async function answerAndReport(ctx: BotContext, name: string, choice: string): P
   )
 }
 
-const logs: Command = {
-  name: 'logs',
-  botVerb: true,
-  help: ["  seeyourai agent logs <agent>         [this agent's folder] tail the agent's harness log"],
-  run: cmdLogs,
-}
+/** What `logs` does (its words and help: ./table/bot-session.ts). */
+export const logs: Command['run'] = cmdLogs
 
 async function cmdLogs(args: string[]): Promise<void> {
   const name = args[0] ?? die('usage: seeyourai agent logs <agent>')
@@ -196,12 +164,8 @@ async function cmdLogs(args: string[]): Promise<void> {
   process.exit(code)
 }
 
-const interrupt: Command = {
-  name: 'interrupt',
-  botVerb: true,
-  help: ["  seeyourai agent interrupt <agent|clone-id>  stop its current turn right now (Esc), only while it is working"],
-  run: cmdInterrupt,
-}
+/** What `interrupt` does (its words and help: ./table/bot-session.ts). */
+export const interrupt: Command['run'] = cmdInterrupt
 
 async function cmdInterrupt(args: string[]): Promise<void> {
   const name = args[0] ?? die('usage: seeyourai agent interrupt <agent|clone-id>')
@@ -211,6 +175,3 @@ async function cmdInterrupt(args: string[]): Promise<void> {
   process.stdout.write(r.ok ? `✓ ${name}: ${r.detail}\n` : `${name}: ${r.state}${r.detail ? ` (${r.detail})` : ''}\n`)
   if (!r.ok && (r.state === 'unknown' || r.state === 'unreadable')) process.exitCode = 1
 }
-
-export const botSessionCommands: Command[] = [runBot, launch, attach, peek, answer, logs, interrupt]
-

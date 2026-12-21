@@ -1,4 +1,4 @@
-// The exposure check (lib/system/exposure.ts, commands/exposure-routes.ts, commands/exposure-review.ts):
+// The exposure check (exposure/report.ts, exposure/routes.ts, exposure/review.ts):
 // no environment value ever in the report, secret-looking names flagged, skip-all-checks first, Chrome's
 // file read for names only, owner-only route, and the Host's review asked once a week and on change.
 
@@ -6,11 +6,11 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { collectExposure, exposureText, groupRules } from '../src/lib/system/exposure.ts'
-import { exposureRoute } from '../src/commands/exposure-routes.ts'
-import { askMaintainerReview, reviewIfDue, REVIEW_FILE, WEEK_MS } from '../src/commands/exposure-review.ts'
-import { readThread } from '../src/commands/chat.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { collectExposure, exposureText, groupRules } from '../src/exposure/report.ts'
+import { exposureRoute } from '../src/exposure/routes.ts'
+import { askMaintainerReview, reviewIfDue, REVIEW_FILE, WEEK_MS } from '../src/exposure/review.ts'
+import { readThread } from '../src/chat/store.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { mkdtempSync } from './tmp'
 
 const PLANTED = 'zq-demo-value-7f3a91c2'
@@ -189,7 +189,7 @@ describe('the Host review', () => {
 
 describe('fix round', () => {
   test('secret names: a whole segment, and not a count setting', async () => {
-    const { looksSecret } = await import('../src/lib/system/exposure.ts')
+    const { looksSecret } = await import('../src/exposure/report.ts')
     for (const n of ['TELEGRAM_BOT_TOKEN', 'DEMO_API_KEY', 'APP_SECRET', 'DB_PASSWORD', 'GH_OAUTH', 'TOKEN']) expect(looksSecret(n)).toBe(true)
     for (const n of ['CONTEXT_WINDOW_TOKENS', 'MAX_TOKENS', 'MAX_TOKEN_LENGTH', 'KEYBOARD', 'MONKEYS', 'GREETING']) expect(looksSecret(n)).toBe(false)
   })

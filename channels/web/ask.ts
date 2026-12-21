@@ -1,13 +1,13 @@
 // The web channel's `ask` tool: a decision card INSIDE the conversation. The bot asks one question
 // with up to three lettered choices; the card is one more line of the thread (an "out" line with a
-// `decision` field), drawn in the chat like a message. The rules are src/lib/channels/chat-decision.ts;
+// `decision` field), drawn in the chat like a message. The rules are src/chat/decision.ts;
 // this is their I/O. A tap comes back as the person's own message, written by the daemon
-// (commands/chat.ts answerCard), replying to the card.
+// (chat/store.ts answerCard), replying to the card.
 //
 // Takes its writer and its clock as parameters, so the tests run it in a temp folder.
 
 import { randomBytes } from 'crypto'
-import { checkDecision, decisionText, MAX_CHOICES, SOMETHING_ELSE } from '../../src/lib/channels/chat-decision.ts'
+import { checkDecision, decisionText, MAX_CHOICES, SOMETHING_ELSE } from '../../src/chat/decision.ts'
 
 export const ASK_TOOL = {
   name: 'ask',

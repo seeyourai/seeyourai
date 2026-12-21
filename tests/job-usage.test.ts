@@ -1,7 +1,7 @@
-// What jobs and clones cost from the job records (lib/jobs/job-usage.ts). Invented data only.
+// What jobs and clones cost from the job records (workers/job-usage.ts). Invented data only.
 
 import { describe, expect, test } from 'bun:test'
-import { jobUsageReport } from '../src/lib/jobs/job-usage.ts'
+import { jobUsageReport } from '../src/workers/job-usage.ts'
 
 const NOW = Date.parse('2026-03-10T12:00:00Z')
 const DAY = 86_400_000

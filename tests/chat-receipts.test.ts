@@ -1,6 +1,6 @@
-// The ticks on your own web-chat messages: the receipts file and its fold (lib/channels/chat-receipts),
+// The ticks on your own web-chat messages: the receipts file and its fold (chat/receipts),
 // the transcript reader that says the bot picked a message up (lib/claude/web-picked-up), how the
-// thread API and the live socket carry them (commands/chat.ts, chat-ws.ts), the chat's row at the
+// thread API and the live socket carry them (chat/store.ts, chat-ws.ts), the chat's row at the
 // bottom (ui/chat-ticks.ts), and the web channel server writing them, run for real over stdio.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
@@ -9,11 +9,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   applyReceipts, cleanReceipt, foldReceiptLines, receiptIdsOf, receiptLine, receiptSig, sinceLine, tickKind, tickWords, withReceipts, RECEIPTS_FILE, type ChatReceipt,
-} from '../src/lib/channels/chat-receipts.ts'
+} from '../src/chat/receipts.ts'
 import { parsePickedUp } from '../src/lib/claude/web-picked-up.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
-import { appendMessage, appendReaction, chatDir, readThread, readThreadPage, threadPath, type ChatMessage } from '../src/commands/chat.ts'
-import { framesFor } from '../src/commands/chat-ws.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
+import { appendMessage, appendReaction, chatDir, readThread, readThreadPage, threadPath, type ChatMessage } from '../src/chat/store.ts'
+import { framesFor } from '../src/chat/ws.ts'
 import { workRow } from '../src/ui/chat-ticks.ts'
 import { startChannelServer } from './channel-server.ts'
 import { mkdtempSync } from './tmp'

@@ -9,24 +9,13 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import {
-  APP_THREAD,
-  botLiveState,
-  idleStateFile,
-  parseSleepState,
-  readSleepState,
-  createAppApi,
-  IdempotencyCache,
-  MAX_CONTEXT_HEADER,
-  MAX_MESSAGE_CHARS,
-  startAppApiListener,
-  type BotLiveState,
-} from '../src/commands/app-api.ts'
-import { appendMessage, readThread } from '../src/commands/chat.ts'
+import { botLiveState, idleStateFile, parseSleepState, readSleepState, createAppApi, IdempotencyCache, MAX_CONTEXT_HEADER, MAX_MESSAGE_CHARS, startAppApiListener, type BotLiveState } from '../src/commands/app-api.ts'
+import { APP_THREAD } from '../src/chat/store.ts'
+import { appendMessage, readThread } from '../src/chat/store.ts'
 import { startDaemon } from '../src/commands/daemon.ts'
-import { createAppToken } from '../src/lib/access/app-tokens.ts'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { VoiceError, type SpeakOpts, type VoiceService } from '../src/lib/voice/voice.ts'
+import { createAppToken } from '../src/access/app-tokens.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { VoiceError, type SpeakOpts, type VoiceService } from '../src/voice/voice.ts'
 import { makeWav } from './fixtures/wav.ts'
 import { sourceHash } from '../packages/talk-sdk/release.ts'
 import { repoVersion } from '../src/lib/core/release-version.ts'

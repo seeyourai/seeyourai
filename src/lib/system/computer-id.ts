@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const COMPUTER_ID_FILE = 'computer-id'
-/** `host_` and 32 hex digits: 128 random bits, as a bot ID has (lib/bot/bot-id.ts). */
+/** `host_` and 32 hex digits: 128 random bits, as a bot ID has (agents/id.ts). */
 export const COMPUTER_ID_RE = /^host_[0-9a-f]{32}$/
 
 const fileOf = (home: string): string => join(home, COMPUTER_ID_FILE)

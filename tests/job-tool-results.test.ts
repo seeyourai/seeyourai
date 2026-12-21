@@ -5,8 +5,9 @@ import { describe, expect, test } from 'bun:test'
 import { chmod, mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { claudeProjectDir, denyAround, inside, jobSettings, openOwnDirs, privatePlaces } from '../src/lib/jobs/job-command.ts'
-import { runJob, type JobLink, type RunDeps, type WorkerJobPayload } from '../src/commands/worker-agent.ts'
+import { claudeProjectDir, denyAround, inside, jobSettings, openOwnDirs, privatePlaces } from '../src/workers/job-command.ts'
+import { runJob } from '../src/workers/worker-run-job.ts'
+import type { JobLink, RunDeps, WorkerJobPayload } from '../src/workers/worker-types.ts'
 import { mkdtemp } from './tmp.ts'
 
 const temp = async (tag: string) => realpath(await mkdtemp(join(tmpdir(), `syai-tool-results-${tag}-`)))

@@ -4,9 +4,9 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { configSet } from '../src/commands/bots.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { applyConnectorsEnv, connectorsOff, parseClaudeaiConnectors } from '../src/lib/bot/claudeai-connectors.ts'
+import { configSet } from '../src/agents/declaration.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { applyConnectorsEnv, connectorsOff, parseClaudeaiConnectors } from '../src/agent-settings/claudeai-connectors.ts'
 
 let dir = ''
 beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'connectors-')) })

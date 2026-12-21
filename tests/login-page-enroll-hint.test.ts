@@ -1,6 +1,6 @@
 // The first page of a new install says how to get in: a PIN at the computer itself, a code on another device.
 import { describe, expect, test } from 'bun:test'
-import { loginPage } from '../src/commands/login-page.ts'
+import { loginPage } from '../src/access/login-page.ts'
 
 describe('login page, first device', () => {
   const html = loginPage()

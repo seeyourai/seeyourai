@@ -5,7 +5,7 @@ import { needs } from './helpers/capabilities.ts'
 import { appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { killTestServer, paneSignal, signalWritten, testSocket, untilWritten } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.

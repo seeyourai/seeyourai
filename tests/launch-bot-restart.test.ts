@@ -1,4 +1,4 @@
-// Tests for commands/launch.ts, commands/bot.ts, commands/restart.ts.
+// Tests for session/launch.ts, commands/bot.ts, session/restart.ts.
 //
 // tmux IS available on this machine (checked via `command -v tmux`), so per
 // this repo's "test real behavior" convention these drive REAL tmux sessions
@@ -20,9 +20,9 @@ import { needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ASK_TMUX_EVERY, launchService, whileSessionLives } from '../src/commands/launch.ts'
+import { ASK_TMUX_EVERY, launchService, whileSessionLives } from '../src/session/launch.ts'
 import { attachOrStart } from '../src/commands/bot.ts'
-import { restartService } from '../src/commands/restart.ts'
+import { restartService } from '../src/session/restart.ts'
 import { hasSession, leaveTmux, newSession, killSession } from '../src/lib/system/tmux.ts'
 import { sessionHome } from '../src/lib/system/session-owner.ts'
 import { killTestServer } from './tmux-sandbox.ts'

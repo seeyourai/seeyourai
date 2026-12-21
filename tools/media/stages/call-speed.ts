@@ -1,4 +1,4 @@
-// How fast a Live call was answered (src/lib/voice/call-speed-log.ts): helperbot's spoken chat
+// How fast a Live call was answered (src/voice/call-speed-log.ts): helperbot's spoken chat
 // with Alex about the weekend, and the times this computer kept for its last turns, on two
 // versions. All made up: the figure under each answer comes from call-speed/helperbot.jsonl.
 

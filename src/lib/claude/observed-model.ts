@@ -9,7 +9,7 @@
 // is skipped. The fleet endpoint polls this: every error is null, never a throw.
 
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
-import { activeTranscript, projectsRoot, readTail, TAIL_BYTES, WIDE_TAIL_BYTES } from './transcript.ts'
+import { activeTranscript, projectsRoot, readTail, TAIL_BYTES, WIDE_TAIL_BYTES } from '../core/transcript.ts'
 
 export interface ObservedModel {
   model: string

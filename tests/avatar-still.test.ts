@@ -1,4 +1,4 @@
-// The still of a bot's own avatar (lib/bot/avatar.ts ownStill/saveStill, commands/avatar-routes.ts
+// The still of a bot's own avatar (pictures/avatar.ts ownStill/saveStill, pictures/routes.ts
 // /api/bot/<bot>/avatar-still): kept beside its avatar.vrm, listed with the bot, read through this
 // computer for a bot on another one, and drawn by BotPicture instead of Eye-bot. Example bots in a
 // throwaway home; the "peer" is an injected fetch, so nothing leaves this process.
@@ -9,15 +9,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { avatarRoutes } from '../src/commands/avatar-routes.ts'
-import { gatherBriefs } from '../src/commands/fleet.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
+import { avatarRoutes } from '../src/pictures/routes.ts'
+import { gatherBriefs } from '../src/agents/fleet.ts'
+import type { RouteCtx } from '../src/access/require.ts'
 import { webRoute } from '../src/commands/web-routes.ts'
-import { hostRoute } from '../src/lib/access/host-credential.ts'
-import { AVATAR_ASIDE, AVATAR_FILE, MAX_STILL_BYTES, ownStill, STILL_FILES, stillType } from '../src/lib/bot/avatar.ts'
-import { findPeer, type Fetch, type RemotePeer } from '../src/lib/channels/remote-bots.ts'
-import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
-import { createRemoteFleet } from '../src/lib/channels/remote-fleet.ts'
+import { hostRoute } from '../src/access/host-credential.ts'
+import { AVATAR_ASIDE, MAX_STILL_BYTES, ownStill, STILL_FILES, stillType } from '../src/pictures/avatar.ts'
+import { AVATAR_FILE } from '../src/lib/core/agent-files.ts'
+import { findPeer, type Fetch, type RemotePeer } from '../src/computers/peers.ts'
+import { createRemoteChatProxy } from '../src/computers/chat-proxy.ts'
+import { createRemoteFleet } from '../src/computers/fleet.ts'
 import { decidePicture, ownStillUrl, stillFor } from '../src/ui/bot-picture.ts'
 import { mkdtempSync } from './tmp'
 

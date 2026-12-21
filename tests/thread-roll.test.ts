@@ -1,5 +1,5 @@
 // A web thread's live file rolls into a monthly archive on the first append of a
-// new month (src/lib/channels/thread-roll.ts). No line may be lost, repeated or reordered, whoever
+// new month (src/chat/thread-roll.ts). No line may be lost, repeated or reordered, whoever
 // writes and whenever a writer dies. Clocks are injected (months in 2031, so the real clock and the
 // files' real mtimes are always in an earlier month); nothing here sleeps.
 
@@ -12,15 +12,15 @@ import { mkdtempSync } from './tmp'
 import {
   appendReaction, appendThreadLine, chatDir, deleteMessage, editMessage, findThreadMessage, listThreads, readThread,
   readThreadPage, readThreadSince, threadPath, ReactionError, type ChatMessage,
-} from '../src/commands/chat.ts'
-import { appendThreadChunk, computeSegmentMeta, rollIfDue, rollingEnabled, ROLL_THREADS, threadsLockPath } from '../src/lib/channels/thread-roll.ts'
+} from '../src/chat/store.ts'
+import { appendThreadChunk, computeSegmentMeta, rollIfDue, rollingEnabled, ROLL_THREADS, threadsLockPath } from '../src/chat/thread-roll.ts'
 import { archiveFilesSync, readSegmentMeta } from '../src/lib/core/segments.ts'
 import { commitCursor, cursorFor, emptyState, newInbound, realIo, remember, type InboundState, type Io } from '../channels/web/inbound.ts'
-import { HistoryIndex } from '../src/lib/channels/history-index.ts'
-import { ThreadReader } from '../src/lib/channels/thread-read.ts'
+import { HistoryIndex } from '../src/chat/history-index.ts'
+import { ThreadReader } from '../src/chat/thread-read.ts'
 import { nodeTranscriptFs } from '../src/lib/claude/transcript-cache.ts'
-import { foldThread } from '../src/lib/channels/chat-reactions.ts'
-import { writeWebStore } from '../src/lib/bot/history.ts'
+import { foldThread } from '../src/chat/reactions.ts'
+import { writeWebStore } from '../src/history/store.ts'
 
 const BOT = 'helperbot'
 const OLD = '2031-01'
@@ -29,7 +29,7 @@ const FIRST_NEW = '2031-02-01T00:00:01.000Z'
 const NEXT = '2031-03-01T00:00:01.000Z'
 const at = (iso: string) => () => new Date(iso)
 const quiet = () => {}
-// No check for older thread writers (lib/channels/thread-writers.ts): its own tests are in thread-writers.test.ts.
+// No check for older thread writers (chat/thread-writers.ts): its own tests are in thread-writers.test.ts.
 const noGate = () => null
 
 function newHome(): string {
@@ -482,7 +482,7 @@ describe('a reader that stats the live file just before it rolls', () => {
 })
 
 describe('a backup taken while a thread rolls', () => {
-  const { createBackup } = require('../src/lib/system/backup.ts') as typeof import('../src/lib/system/backup.ts')
+  const { createBackup } = require('../src/backup/index.ts') as typeof import('../src/backup/index.ts')
   const T0 = new Date('2031-02-01T00:00:02.000Z')
   const threadFiles = (m: { files: { path: string; sha256: string }[] }) => m.files.filter(f => f.path.startsWith(`channels/${BOT}/web/threads/`)).map(f => f.path.slice(`channels/${BOT}/web/threads/`.length)).sort()
 
@@ -528,7 +528,7 @@ describe('a backup taken while a thread rolls', () => {
 
 describe('the reply fallback across a roll', () => {
   test('a message of the person\'s that is now in the archive is still found: the thread is told once', async () => {
-    const { postNotice } = await import('../src/commands/reply-fallback.ts')
+    const { postNotice } = await import('../src/chat/unanswered.ts')
     const home = newHome()
     const live = await rolled(home)
     const asked = oldId(298) // the person's last January message: the turn answering it ended in February
@@ -542,7 +542,7 @@ describe('the reply fallback across a roll', () => {
 // --------------------------------------------------------------------------- review fixes
 
 describe('the threads lock: one deadline from when a writer queued', () => {
-  const { withThreadsLock } = require('../src/lib/channels/thread-roll.ts') as typeof import('../src/lib/channels/thread-roll.ts')
+  const { withThreadsLock } = require('../src/chat/thread-roll.ts') as typeof import('../src/chat/thread-roll.ts')
 
   test('five writers queued behind a lock that is never free all go within one wait, not five', async () => {
     let t = 0
@@ -564,7 +564,7 @@ describe('the threads lock: one deadline from when a writer queued', () => {
 
 describe('a backup of a thread whose archive is too big to copy', () => {
   test('the skipped archive is listed once in the manifest', async () => {
-    const { createBackup } = await import('../src/lib/system/backup.ts')
+    const { createBackup } = await import('../src/backup/index.ts')
     const home = newHome()
     const live = await rolled(home)
     const archive = archiveFilesSync(live)[0]!

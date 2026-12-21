@@ -6,7 +6,7 @@
 // the newest transcript and reads its tail only when the size or mtime changed; the effort (a few
 // small settings files) is re-resolved each time, since those can change without a turn.
 
-import type { EffortSetting } from '../bot/effort.ts'
+import type { EffortSetting } from '../../agent-settings/launch.ts'
 import type { ObservedModel } from './observed-model.ts'
 
 export interface ModelReading {

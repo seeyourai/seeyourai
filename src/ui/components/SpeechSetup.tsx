@@ -1,5 +1,5 @@
 // Setting up speech to text, where somebody first wants to speak (TalkView). What is
-// missing, one button, progress. The work is lib/voice/speech-setup.ts on the host that
+// missing, one button, progress. The work is voice/speech-setup.ts on the host that
 // serves this page: that is where the microphone's sound goes, whichever host the bot
 // is on. Shown until the person closes it: the programs are in place a while before a
 // trial says they work.

@@ -1,7 +1,7 @@
 // The port in the restart ping's dashboard URL.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { dashboardPort } from '../src/commands/notify.ts'
+import { dashboardPort } from '../src/session/back-online.ts'
 
 describe('dashboardPort', () => {
   const orig = process.env.SEEYOURAI_PORT
@@ -23,7 +23,7 @@ describe('dashboardPort', () => {
   })
 })
 
-import { onlinePingThrottled } from '../src/commands/notify.ts'
+import { onlinePingThrottled } from '../src/session/back-online.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdir, utimes, rm } from 'node:fs/promises'
 import { join } from 'node:path'

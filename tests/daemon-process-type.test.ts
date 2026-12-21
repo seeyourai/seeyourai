@@ -1,5 +1,5 @@
-// An update gives an existing dashboard LaunchAgent ProcessType Interactive (commands/daemon-process-type.ts), and a
-// job's process tree starts at nice 10 (lib/jobs/job-priority.ts). Temp folders and a fake launchctl only: no real
+// An update gives an existing dashboard LaunchAgent ProcessType Interactive (service/daemon-process-type.ts), and a
+// job's process tree starts at nice 10 (workers/job-priority.ts). Temp folders and a fake launchctl only: no real
 // LaunchAgent is loaded, unloaded or restarted, and nothing outside the temp folder is read or written.
 
 import { afterAll, describe, expect, test } from 'bun:test'
@@ -9,12 +9,12 @@ import { existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { getPriority, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ensureProcessType, withProcessType } from '../src/commands/daemon-process-type.ts'
-import { daemonControl } from '../src/commands/update-daemon.ts'
-import { renderTickPlist } from '../src/commands/register-cron.ts'
-import { updateJobPlist } from '../src/commands/update-job.ts'
-import { processLauncher } from '../src/lib/jobs/launcher.ts'
-import { findNice, JOB_NICE, niceArgv } from '../src/lib/jobs/job-priority.ts'
+import { ensureProcessType, withProcessType } from '../src/service/daemon-process-type.ts'
+import { daemonControl } from '../src/update/daemon.ts'
+import { renderTickPlist } from '../src/service/register-cron.ts'
+import { updateJobPlist } from '../src/update/job.ts'
+import { processLauncher } from '../src/workers/launcher.ts'
+import { findNice, JOB_NICE, niceArgv } from '../src/workers/job-priority.ts'
 
 const temps: string[] = []
 const temp = async () => { const d = await mkdtemp(join(tmpdir(), 'syai-ptype-')); temps.push(d); return d }

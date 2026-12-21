@@ -3,8 +3,8 @@
 
 import { mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { applyShow, CANVAS_FILE, emptyCanvas } from '../../../src/lib/channels/canvas.ts'
-import { markerLine } from '../../../src/lib/channels/chat-markers.ts'
+import { applyShow, CANVAS_FILE, emptyCanvas } from '../../../src/canvas/index.ts'
+import { markerLine } from '../../../src/chat/markers.ts'
 import { hostStandIns, MIN, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const BOT = 'helperbot'

@@ -4,8 +4,8 @@
 // Fakes only: no Chrome, no sockets.
 
 import { describe, expect, test } from 'bun:test'
-import { fitPageScale, startScreencastSession, type CdpTransport } from '../src/lib/browser/cdp-screencast.ts'
-import { mapPointerToViewport, mapViewportToDisplay, mapWheelDelta, viewportFromScreencast } from '../src/lib/browser/controls.ts'
+import { fitPageScale, startScreencastSession, type CdpTransport } from '../src/browser/cdp-screencast.ts'
+import { mapPointerToViewport, mapViewportToDisplay, mapWheelDelta, viewportFromScreencast } from '../src/browser/controls.ts'
 import { pageRect } from '../src/ui/canvas/browser-size.ts'
 
 type Sent = { id: number; method: string; params?: Record<string, unknown>; sessionId?: string }

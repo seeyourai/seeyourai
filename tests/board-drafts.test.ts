@@ -7,8 +7,8 @@ import { describe, expect, test } from 'bun:test'
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { changeBoard, loadBoard, renumberFile, withoutLinksTo } from '../src/lib/bot/board.ts'
-import { laneName } from '../src/lib/bot/board-model.ts'
+import { changeBoard, loadBoard, renumberFile, withoutLinksTo } from '../src/board/store.ts'
+import { laneName } from '../src/lib/core/board-model.ts'
 import { mkdtemp } from './tmp'
 
 const FIX = join(import.meta.dir, 'fixtures', 'backlog-md')

@@ -63,7 +63,7 @@ agent as with Telegram: one setting for the computer says which agents Buzz may 
 agents** (also ones made later) or **pick agents**. It is under Computers in the dashboard, each
 agent's Settings page shows whether it is on, and `seeyourai buzz status | on | off` does the same.
 
-Turning an agent on does three things (`src/lib/buzz`): the `buzz` app token may talk to it,
+Turning an agent on does three things (`src/buzz`): the `buzz` app token may talk to it,
 its `.mcp.json` gets the `buzz` server, and its `BOT_CMD` loads `server:buzz`. Off undoes each.
 The agent has to restart to load the channel; nothing restarts it for you.
 

@@ -4,8 +4,8 @@
 // shared scheduleBody() for frontmatter stripping.
 
 import { describe, expect, test } from 'bun:test'
-import { buildSchedulePrompt } from '../src/commands/run-schedule.ts'
-import { scheduleBody } from '../src/lib/bot/schedule-file.ts'
+import { buildSchedulePrompt } from '../src/schedules/run.ts'
+import { scheduleBody } from '../src/schedules/file.ts'
 
 const STAMP = '2026-01-31 09:15'
 

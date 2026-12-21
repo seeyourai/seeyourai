@@ -3,8 +3,8 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { COPY, HOME, REPO, ROOT, sh, demoEnv } from './env.ts'
-import { copyFolderSync } from '../../../src/lib/bot/copy-folder.ts'
-import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
+import { copyFolderSync } from '../../../src/lib/core/copy-folder.ts'
+import { escapeCwd } from '../../../src/lib/core/transcript.ts'
 
 const SEED = join(REPO, 'examples/demo/seed')
 const json = <T>(p: string): T => JSON.parse(readFileSync(p, 'utf8')) as T

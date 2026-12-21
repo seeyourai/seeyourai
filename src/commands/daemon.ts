@@ -1,102 +1,53 @@
 // The all-in-one daemon: one HTTP server hosting the dashboard, the JSON API
 // (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
 
-import { WINDOW_WS_PROTOCOL } from '../lib/access/window-key.ts'
-import { realTelegramSleepWatch } from './telegram-sleep-service.ts'
+import { type AccessProfile, type Admitted, ALARM_WHEN_DAYS_LEFT, checkHttpsOnly, checkShortSignIn, createGate, createRequestGuard, createSeenTracker, drainOwnerNotices, ensureCert, ignoredWideningNote, loginOnlyFromEnv, type LoginOnlyOpts, loopbackRisks, markEnforced, notifierFromEnv, parseTrustedCidrs, peerAccessFromEnv, RENEW_WHEN_DAYS_LEFT, renewalLogLine, resetNote, settleAccessProfile, syncProfileMarker, withFrameGuard } from '../access/app.ts'
+import { authDir, clientAddress, createHostVerifier, createNodeIdentifier, daemonProof, declaredHosts, ensureDaemonKey, type HostVerifier, isLoopback, isOwnOrigin, loadAuth, localTailnet, NONCE_RE, type OwnerNoticeSend, publicDashboardUrl, requireFullDevice, sessionTokenOf, signInMode, type Tailnet, terminalOn, terminalRefusalResponse, accessAt, accessIn } from '../access/index.ts'
+import { peerDashboardUrl, WINDOW_WS_PROTOCOL } from '../access/view.ts'
 import { maybeGzip } from './compress.ts'
-import { withFrameGuard } from './frame-guard.ts'
-import { sleepStateOf } from '../lib/bot/sleep-state.ts'
+import { createSwitchWatch, realSwitchWatchDeps, type SwitchWatch, type SwitchWatchDeps } from '../session/app.ts'
+import { sleepStateOf } from '../session/index.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
-import { createSwitchWatch, realSwitchWatchDeps, type SwitchWatch, type SwitchWatchDeps } from './harness-switch-watch.ts'
 import { restartAgentDefault } from './bot-admin-routes.ts'
-import { setAgentRestarter, sweepTrashDaily } from './maintainer-actions.ts'
-import { localAiSetupReader } from './ai-setup.ts'
+import { setAgentRestarter, sweepTrashDaily } from '../host/app.ts'
+import { localAiSetupReader } from '../ai-setup/index.ts'
 import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
-import { daemonUnit } from '../lib/system/daemon-unit.ts'
+import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch, registerTick } from '../service/index.ts'
 import { readFile } from 'node:fs/promises'
-import { daemonProof, ensureDaemonKey, NONCE_RE } from '../lib/access/daemon-proof.ts'
-import { isLoopback } from '../lib/access/request-guard.ts'
-import { cloneGraceMs, cloneMaxWaitMs, createWorkerAutoUpdater, isUpdateNotice, workerAutoUpdateOn } from '../lib/jobs/worker-auto-update.ts'
-import { loadGlobalConfig } from '../lib/channels/operator.ts'
-import { readThreadTail } from './chat.ts'
-import { OFFICIAL_RELEASE_SOURCE } from '../lib/jobs/worker-commands.ts'
+import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, type WorkerServiceOpts } from '../workers/app.ts'
+import { isWorkerPath, workersAt } from '../workers/index.ts'
+import { INSTANCE_ID_RE, type InstanceService } from '../instances/index.ts'
+import { loadGlobalConfig } from '../lib/core/global-config.ts'
+import { type ChatSocketData, chatWebSocketHandler, makeChatSocketData, makeRemoteChatSocketData, matchChatWs, type RemoteChatSocketData, readThreadTail, remoteChatWebSocketHandler } from '../chat/app.ts'
 import { localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
-import { FEED_IDLE_S, NOTIFY_FEED_PATH } from './notify-routes.ts'
-import { createRemoteServices } from './remote-services.ts'
-import { dashboardSpeech } from './voice-routes.ts'
-import { parseRemoteBot } from '../lib/channels/remote-bots.ts'
-import { startPeriodic, type IntervalClock } from './journal-timer.ts'
-import { createDaemonTick, everyMinute, spawnTick, type DaemonTick } from './daemon-tick.ts'
-import { createVoiceService } from '../lib/voice/voice.ts'
+import { FEED_IDLE_S, NOTIFY_FEED_PATH } from '../notifications/app.ts'
+import { createRemoteServices, quietWatchTick, createQuietWatch } from '../computers/app.ts'
+import { dashboardSpeech } from '../voice/app.ts'
+import { parseRemoteBot } from '../computers/index.ts'
+import { startPeriodic, type IntervalClock } from '../lib/core/periodic.ts'
+import { createVoiceService } from '../voice/index.ts'
 import { createMcpHandler } from './mcp.ts'
 import { APP_API_BASE, appApiPortFromEnv, apiError, startAppApiListener, type AppApiListener } from './app-api.ts'
-import {
-  chatWebSocketHandler,
-  makeChatSocketData,
-  makeRemoteChatSocketData,
-  matchChatWs,
-  remoteChatWebSocketHandler,
-  type ChatSocketData,
-  type RemoteChatSocketData,
-} from './chat-ws.ts'
 import { createTerminalHub, matchTerminalWs, termSize, type TerminalSocketData } from './terminal-ws.ts'
-import { dropNote, loadPins, recordNote } from './page-notes.ts'
-import { senderOf } from '../lib/channels/sender-request.ts'
-import { createBrowserHub, matchBrowserWs, type BrowserSocketData } from './browser-ws.ts'
-import { createAgentBrowserManager, type AgentBrowserManagerOpts } from '../lib/browser/agent-browser.ts'
-import type { CdpConnector } from '../lib/browser/cdp-screencast.ts'
-import { homeOf, knownBots, requireFullDevice } from './route-kit.ts'
-import { resolveBotRef } from '../lib/bot/bot-roster.ts'
-import { sessionHandleOf } from './session-handle.ts'
-import { ownerAlertSender, ownerNoticeSender } from './owner-notice-send.ts'
-import { quietWatchTick } from './quiet-watch-routes.ts'
-import { createQuietWatch } from '../lib/system/quiet-watch.ts'
-import { alertClock } from '../lib/claude/auth-health.ts'
-import { checkLowDisk } from './low-disk-notice.ts'
-import { machineWatchdogDir, resolveAlertContext } from './ops-alert.ts'
-import { createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from './background-watch.ts'
-import { registerTick } from './register-cron.ts'
-import { notify } from './notify.ts'
-import { drainOwnerNotices, type OwnerNoticeSend } from '../lib/access/owner-notice.ts'
-import { terminalPermission, terminalRefusalResponse } from './terminal-access.ts'
+import { type AgentBrowserManagerOpts, type BrowserSocketData, type CdpConnector, createAgentBrowserManager, createBrowserHub, dropNote, loadPins, matchBrowserWs, recordNote } from '../browser/app.ts'
+import { homeOf, knownBots } from './route-kit.ts'
+import { resolveBotRef } from '../agents/index.ts'
+import { ownerAlertSender, ownerHere, ownerNoticeSender } from '../owner/index.ts'
+import { alertClock } from '../lib/core/alert-clock.ts'
+import { checkLowDisk } from '../insights/app.ts'
+import { machineWatchdogDir } from '../lib/core/clock-stamp.ts'
 import { cloneTerminalTarget, terminalTarget } from './terminal-routes.ts'
-import { INSTANCE_ID_RE } from '../lib/jobs/instance.ts'
-import { clientAddress } from '../lib/access/caller.ts'
 import { extendHold } from '../lib/core/hold-timeout.ts'
-import { createRequestGuard, declaredHosts, isOwnOrigin } from '../lib/access/request-guard.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
-import { parseTrustedCidrs, peerAccessFromEnv } from '../lib/access/peer-access.ts'
-import { ignoredWideningNote, resetNote, settleAccessProfile, type AccessProfile } from '../lib/access/access-profile.ts'
-import { loginOnlyFromEnv, type LoginOnlyOpts } from '../lib/access/login-only.ts'
-import { authDir, loadAuth, markEnforced, syncProfileMarker, signInMode, terminalOn } from '../lib/access/auth-store.ts'
-import { checkHttpsOnly } from '../lib/access/https-only.ts'
-import { createGate, type Admitted } from '../lib/access/gate.ts'
-import { createHostVerifier, createNodeIdentifier, localTailnet, type HostVerifier, type Tailnet } from '../lib/access/host-credential.ts'
-import { loadApprovals } from '../lib/jobs/worker-approvals.ts'
 import { mailTrustedComputers, mailTrustedComputersWith, runMailTrustMigration } from '../migrations/004-mail-trusted-computers.ts'
-import { createWorkerVerifier, isWorkerPath } from '../lib/jobs/worker-auth.ts'
-import { loadWorkers } from '../lib/jobs/worker-tokens.ts'
-import { probedEndpoint, workerEndpoint } from '../lib/jobs/worker-invite.ts'
-import { ensureWorkerCert, probeCert } from '../lib/jobs/worker-trust.ts'
-import { RESERVED_WORKER_NAMES } from '../lib/jobs/local-jobs.ts'
-import { notePeerPort } from '../lib/jobs/job-caller.ts'
-import { BUNDLE_MAX_BYTES } from '../lib/jobs/job-bundle.ts'
-import { loopbackRisks } from '../lib/access/loopback-risks.ts'
-import { createInstanceService, type InstanceService } from './instances.ts'
-import { createLocalJobRunner, type LocalJobRunner } from './local-jobs.ts'
 import type { WorkQueue } from './work-queue.ts'
-import { createWorkerService, type DaemonWorkerService, type WorkerServiceOpts } from './worker-service.ts'
-import { parseCookies, SESSION_COOKIE } from './auth-routes.ts'
-import { checkShortSignIn } from '../lib/access/short-signin.ts'
-import { createSeenTracker } from '../lib/access/device-requests.ts'
-import { notifierFromEnv } from '../lib/access/device-notifier.ts'
-import { peerDashboardUrl } from '../lib/access/peer-url.ts'
-import { ALARM_WHEN_DAYS_LEFT, ensureCert, publicDashboardUrl, renewalLogLine, RENEW_WHEN_DAYS_LEFT } from '../lib/access/tls-cert.ts'
-import { boardsRootOf, setBoardsRoot } from '../lib/bot/board-spaces.ts'
-import { boardWatchFor, startBoardWatch, type BoardWatchDeps } from './board-watch.ts'
+import { createInstanceService } from '../instances/app.ts'
+import { boardSpaces } from '../board/index.ts'
+import { boardWatchFor, startBoardWatch, type BoardWatchDeps } from '../board/app.ts'
 import type { ServerWebSocket } from 'bun'
+import { realTelegramSleepWatch } from '../telegram/app.ts'
 
 
 
@@ -104,7 +55,7 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   version: string
   /** How often open sockets are asked whether they would still be let in (ms). */
   socketSweepMs?: number
-  /** How an Owner grant is told (lib/access/owner-notice); tests pass their own so nothing real is sent. */
+  /** How an Owner grant is told (access/owner-notice); tests pass their own so nothing real is sent. */
   ownerNoticeSend?: OwnerNoticeSend
   socketSweepClock?: IntervalClock
   /** Where the gate and the worker verifier log refusals (default: stderr); tests pass a quiet one. */
@@ -113,28 +64,28 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   idleTimeoutS?: number
   /** Told whenever a request is given a longer idle limit (tests; Bun's own timer needs ~5 s to show it). */
   onHold?: (method: string, path: string, seconds: number) => void
-  /** Addresses held to the sign-in page; defaults to the environment (see lib/access/login-only). */
+  /** Addresses held to the sign-in page; defaults to the environment (see access/login-only). */
   loginOnly?: LoginOnlyOpts
-  /** Which other host an address is (lib/access/host-credential); default asks the local Tailscale. */
+  /** Which other host an address is (access/host-credential); default asks the local Tailscale. */
   verifyHost?: HostVerifier
-  /** What could make another device arrive as 127.0.0.1 (lib/access/loopback-risks); default asks the local Tailscale. */
+  /** What could make another device arrive as 127.0.0.1 (access/loopback-risks); default asks the local Tailscale. */
   loopbackRisks?: () => Promise<string[]>
-  /** The tailnet that says which machine a worker is (lib/jobs/worker-auth); default the local Tailscale. */
+  /** The tailnet that says which machine a worker is (workers/worker-auth); default the local Tailscale. */
   tailnet?: Tailnet
   /** How often open jobs are swept for lost, timed-out and revoked workers (ms; default 15 s). */
   jobSweepMs?: number
   /** How often to check whether an enrolled worker runs an older release than this computer (default 60 s; 0 = never). */
   workerAutoUpdateMs?: number
-  /** After "Switch & restart": checks the agent came up and switches it back if not (commands/harness-switch-watch.ts). false = none; an object replaces parts of it, for a test. */
+  /** After "Switch & restart": checks the agent came up and switches it back if not (session/switch-watch.ts). false = none; an object replaces parts of it, for a test. */
   switchWatch?: false | Partial<SwitchWatchDeps>
-  /** Instances you can talk to (commands/instances.ts); default one on this home. */
+  /** Instances you can talk to (instances/instances.ts); default one on this home. */
   instances?: InstanceService
   /** How often their tool calls and mail are served (ms; default 500; 0 = never, tests). */
   instanceTickMs?: number
   /** Milliseconds between looks at sleeping agents' Telegram (default 3000; 0 = off). */
   telegramSleepWatchMs?: number
   /**
-   * The access profile for a home never used before (lib/access/access-profile); a home used
+   * The access profile for a home never used before (access/access-profile); a home used
    * before keeps 'home'. `seeyourai daemon` passes 'locked'. Unset: nothing is decided here, and
    * a home with no profile is 'home' (tests, the picture tool).
    */
@@ -145,30 +96,30 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   lookupOwnUrl?: (ports: { local: number; tls: number }) => Promise<string | null>
   /** Loopback-only app talk API port (commands/app-api); null = off. Default SEEYOURAI_APP_PORT, else 4302. */
   appApiPort?: number | null
-  /** The talk journal's once-a-minute check (commands/journal-timer). Unset = none. */
+  /** The talk journal's once-a-minute check (journal/timer). Unset = none. */
   journalCheck?: () => Promise<unknown>
   journalEveryMs?: number
   /** What the journal check keeps time by; a test passes a fake one. */
   journalClock?: IntervalClock
-  /** The board watcher (commands/board-watch.ts): false = none; an object replaces parts of it, for a test. */
+  /** The board watcher (board/watch.ts): false = none; an object replaces parts of it, for a test. */
   boardWatch?: false | Partial<BoardWatchDeps>
-  /** Claude Code memory inboxes (commands/memory-inbox-check): unset = none. */
+  /** Claude Code memory inboxes (brain-care/inbox-check): unset = none. */
   memoryInboxCheck?: () => Promise<unknown>
   /** Background running's watch; default one on this home. false = none (tests). */
   backgroundWatch?: BackgroundWatch | false
-  /** The every-minute tick the daemon runs itself (commands/daemon-tick); default: spawns `seeyourai tick` when this is the installed launcher's daemon. false = none (tests). */
+  /** The every-minute tick the daemon runs itself (service/daemon-tick.ts); default: spawns `seeyourai tick` when this is the installed launcher's daemon. false = none (tests). */
   daemonTick?: DaemonTick | false
   memoryInboxEveryMs?: number
   memoryInboxClock?: IntervalClock
-  /** Skill-use counting from Claude Code transcripts (commands/skill-usage-check): unset = none. */
+  /** Skill-use counting from Claude Code transcripts (skills/usage-check): unset = none. */
   skillUsageCheck?: () => Promise<unknown>
   skillUsageEveryMs?: number
   skillUsageClock?: IntervalClock
-  /** The registry check-in's once-a-minute pass (commands/registry-checkin). Unset = none. */
+  /** The registry check-in's once-a-minute pass (portal/registry-pass). Unset = none. */
   registryCheck?: () => Promise<unknown>
   registryEveryMs?: number
   registryClock?: IntervalClock
-  /** The portal check-in's pass, every 20 seconds (commands/portal); it decides itself when to send. Unset = none. */
+  /** The portal check-in's pass, every 20 seconds (portal/commands); it decides itself when to send. Unset = none. */
   portalCheck?: () => Promise<unknown>
   portalEveryMs?: number
   portalClock?: IntervalClock
@@ -186,7 +137,7 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   localRunner?: false | LocalJobRunner
   /**
    * The worker port: worker traffic only, over HTTPS with this home's own self-signed
-   * certificate, whose key a join link pins (lib/jobs/worker-trust.ts). Unset or null = none
+   * certificate, whose key a join link pins (workers/worker-trust.ts). Unset or null = none
    * (tests, the picture tool); `seeyourai daemon` passes SEEYOURAI_WORKER_PORT, else 4303.
    */
   workerPort?: number | null
@@ -266,9 +217,9 @@ const badRequest = () => new Response('bad request', { status: 400 })
 const notOnWorkerPort = () => Response.json({ error: 'worker calls go to the worker port over pinned https: join again with a join link (Computers page, Add worker)' }, { status: 404, headers: { 'cache-control': 'no-store' } })
 
 export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
-  // Boards live in spaces under the brain root (lib/bot/board-spaces.ts); the folder exists only after `seeyourai boards move` (or the owner makes it); until then boards are read as before.
+  // Boards live in spaces under the brain root (board/spaces.ts); the folder exists only after `seeyourai boards move` (or the owner makes it); until then boards are read as before.
   if (opts.seeyouraiHome) {
-    setBoardsRoot(boardsRootOf(opts.seeyouraiHome))
+    boardSpaces.useHome(opts.seeyouraiHome)
   }
   // First, before anything here writes to the home: is it a new install?
   if (opts.freshInstallProfile) {
@@ -286,7 +237,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   console.error(`daemon: device approval requests → ${deviceNotifier.describe}`)
   const deviceSeen = opts.deviceSeen ?? createSeenTracker()
   // Carry the retired device map over once; a missing or damaged short sign-in list
-  // makes every sign-in short (lib/access/short-signin).
+  // makes every sign-in short (access/short-signin).
   {
     const m = await checkShortSignIn(authDir(opts.seeyouraiHome)).catch(e => ({ note: `SHORT SIGN-IN LIST: ${e instanceof Error ? e.message : String(e)}` }))
     if (m.note) console.error(`daemon: ${m.note}`)
@@ -329,12 +280,12 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   telegramWatchTimer?.unref?.()
   const identifyNode = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet)
   // Worker traffic only (never mail or listed hosts): also a machine on another person's Tailscale account in this tailnet,
-  // for enrolment (it then waits for the owner) and, once the owner approved that machine, for its calls (lib/jobs/worker-approvals.ts).
+  // for enrolment (it then waits for the owner) and, once the owner approved that machine, for its calls (workers/worker-approvals.ts).
   const identifyOtherAccount = opts.identifyNode ? undefined : createNodeIdentifier(opts.tailnet ?? localTailnet, { otherAccounts: () => true })
   const identifyWorker = opts.identifyNode ?? createNodeIdentifier(opts.tailnet ?? localTailnet, {
     otherAccounts: async n => (await loadApprovals(authDir(opts.seeyouraiHome))).approved.some(a => a.identity.kind === 'tailscale-node' && a.identity.nodeId === n.nodeId),
   })
-  // One answer to "which computer is this?" for the gate and for mail (lib/access/mail-trust).
+  // One answer to "which computer is this?" for the gate and for mail (access/mail-trust).
   const verifyHost = opts.verifyHost ?? createHostVerifier(opts.tailnet ?? localTailnet)
   // Mail from other computers is taken only from trusted ones: the one-time migration that keeps an existing
   // fleet trusted runs here too, so it never waits for `seeyourai migrate` (it is recorded, so it runs once).
@@ -365,7 +316,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     void workQueue?.tick()
   }, opts.jobSweepMs ?? 15_000)
   jobTimer.unref?.()
-  // Enrolled workers follow this computer's release (lib/jobs/worker-auto-update.ts): checked on a
+  // Enrolled workers follow this computer's release (workers/worker-auto-update.ts): checked on a
   // timer, so a worker behind is asked once this daemon starts on the new release, and again later.
   const autoHome = opts.seeyouraiHome ?? defaultHarnessHome()
   const workerAutoUpdate = createWorkerAutoUpdater({
@@ -412,7 +363,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     manager: agentBrowsers,
     ...(opts.browserAdmitCacheMs !== undefined ? { admitCacheMs: opts.browserAdmitCacheMs } : {}),
     ...(opts.connectCdp ? { connectCdp: opts.connectCdp } : {}),
-    // Notes on the live view: stored and told to the agent in the daemon's own home (commands/page-notes.ts).
+    // Notes on the live view: stored and told to the agent in the daemon's own home (browser/notes-store.ts).
     notes: {
       pins: bot => loadPins(opts.seeyouraiHome ?? defaultHarnessHome(), bot),
       add: (bot, input, sender) => recordNote(opts.seeyouraiHome ?? defaultHarnessHome(), bot, input, new Date(), sender),
@@ -449,10 +400,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       const launcher = launcherOf(opts.harnessDir ?? assets().root())
       return registerTick(existsSync(launcher) ? launcher : process.execPath, { reload: true })
     },
-    alert: async message => {
-      const ctx = await resolveAlertContext(backgroundHome, opts.harnessDir ?? assets().root())
-      return ctx ? notify(ctx, message) : false
-    },
+    alert: async message => (await ownerHere(backgroundHome, opts.harnessDir ?? assets().root()).tell(message)) ?? false,
     log: line => console.error(`daemon: ${line}`),
   }) : undefined))
   let tlsServer: { stop: (force?: boolean) => void; port?: number } | undefined
@@ -468,11 +416,11 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     ? workerEndpoint({ authDirPath: authDir(opts.seeyouraiHome), tailnet: opts.tailnet ?? localTailnet, port: workerServer!.port! })()
     : { error: workerWaiting ?? 'this computer is not serving workers (its worker port is off or did not start; see the dashboard log)' }, opts.workerProbe ?? probeCert)
   // Open chats and terminals by session: signing a device out ends its own, now. A person's chats too: the owner changing a person's
-  // agents or name (commands/people-routes) ends each of their devices' chats this way, and the sweep re-asks the gate at once.
+  // agents or name (access/people-routes) ends each of their devices' chats this way, and the sweep re-asks the gate at once.
   const chatWs = chatWebSocketHandler()
   // Then every other kind (agent-browser live view, remote chats) is asked again whether it is still admitted, at once.
   const sessionSockets = { closeHandle: (handle: string, why: string) => { const n = terminals.closeHandle(handle, why) + chatWs.closeHandle(handle, why); void sweepSockets(); return n } }
-  // Owner grants waiting to be told (lib/access/owner-notice): at once after a grant, and on the sweep below.
+  // Owner grants waiting to be told (access/owner-notice): at once after a grant, and on the sweep below.
   const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
   const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
   const insights = localComputerInsights(opts)
@@ -489,7 +437,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData | BrowserSocketData) & { admitted: () => Promise<boolean>; refusal?: () => Promise<{ code: number; reason: string } | undefined> }
   const sockets = new Set<ServerWebSocket<WsData>>()
   const remoteChatWs = remoteChatWebSocketHandler((addr, thread, o) => remote.proxy.read(addr, thread, o))
-  // Host and Origin, for every request on both listeners (lib/access/request-guard).
+  // Host and Origin, for every request on both listeners (access/request-guard).
   const guard = createRequestGuard({ tailnetName: shortHostName })
 
   // Resolved once at startup. Applied at the top of both listeners, above the
@@ -504,7 +452,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     verifyHost,
     verifyWorker: createWorkerVerifier(authDir(opts.seeyouraiHome), identifyWorker, { log: opts.log ?? (l => console.error(l)) }),
     ...(opts.log ? { log: opts.log } : {}),
-    tokenOf: req => parseCookies(req.headers.get('cookie'))[SESSION_COOKIE],
+    tokenOf: req => sessionTokenOf(req),
     touched: token => deviceSeen.touch(token),
     logRefusal,
     loopbackRisks: opts.loopbackRisks ?? (() => loopbackRisks({ ...process.env, SEEYOURAI_PORT: String(opts.port) })),
@@ -556,7 +504,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // `<bot>@<host>`: a bot on another computer, polled through the chat proxy.
     let addr: ReturnType<typeof parseRemoteBot> = null
     try { addr = parseRemoteBot(chat.bot) } catch { return new Response('bad agent address', { status: 400 }) }
-    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), handle: await sessionHandleOf(authDir(opts.seeyouraiHome), req), admitted }
+    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), handle: await accessAt(opts.seeyouraiHome).sessionHandleOf(req), admitted }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
   // The full terminal, /ws/terminal/<bot> (commands/terminal-ws). Past `guard` and `gate`, it
@@ -573,7 +521,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       return Response.json({ error: 'refused: a terminal opens only from this dashboard', reason: 'origin' }, { status: 403, headers: { 'cache-control': 'no-store' } })
     }
     const ctx = { peerIp: peer, ...g }
-    const v = await terminalPermission(req, ctx, authDirPath)
+    const v = await accessIn(authDirPath).terminalPermission(req, ctx)
     if (!v.ok) {
       console.error(`daemon: TERMINAL REFUSED ${bot} from ${at ?? '<unknown>'}: ${v.reason}`)
       return terminalRefusalResponse(v)
@@ -587,10 +535,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       ...(target.dir ? { asleep: () => sleepStateOf(target.dir!) !== 'awake' } : {}),
       handle: v.handle, who: v.who, ip: at,
       // The sweep asks again: still let in, and this browser still has the switch on.
-      admitted: async () => (await admitted()) && (await terminalPermission(asked, ctx, authDirPath, Date.now(), { held: true })).ok,
+      admitted: async () => (await admitted()) && (await accessIn(authDirPath).terminalPermission(asked, ctx, Date.now(), { held: true })).ok,
       // Told apart from a sign-out: the switch for this browser went off, which is what its terminal is closed for.
       refusal: async () => {
-        const v = await terminalPermission(asked, ctx, authDirPath, Date.now(), { held: true })
+        const v = await accessIn(authDirPath).terminalPermission(asked, ctx, Date.now(), { held: true })
         return !v.ok && v.reason === 'device-off' ? { code: 4403, reason: 'Terminal was turned off for this device' } : undefined
       },
     }
@@ -598,7 +546,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     const offered = (req.headers.get('sec-websocket-protocol') ?? '').split(',').some(p => p.trim() === WINDOW_WS_PROTOCOL)
     return s.upgrade(req, { data, ...(offered ? { headers: { 'sec-websocket-protocol': WINDOW_WS_PROTOCOL } } : {}) }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
-  // Live view of an agent's headless browser, /ws/browser/<bot> (commands/browser-ws).
+  // Live view of an agent's headless browser, /ws/browser/<bot> (browser/hub.ts).
   // Full or Owner (requireFullDevice: signed-in Full-or-above session; loopback is NOT owner) + own Origin.
   const browserUpgrade = async (
     req: Request,
@@ -624,7 +572,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       bot: ref.name,
       who: g.via ?? 'session',
       ip: at,
-      sender: await senderOf(req, ctx, await loadAuth(authDir(opts.seeyouraiHome)), authDir(opts.seeyouraiHome)).catch(() => undefined),
+      sender: await accessAt(opts.seeyouraiHome).callerOf(req, ctx).catch(() => undefined),
       // Re-check both gate admission and owner status on each sweep so sign-out/revocation
       // closes an open live-view socket even if sign-in is later turned off or watched.
       admitted: async () => {
@@ -732,7 +680,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       const url = URL.parse(req.url)
       if (!url) return badRequest()
       const peer = server.requestIP(req)?.address
-      // The full connection (caller address and port, our port), so a trace finds exactly this socket (lib/jobs/job-caller).
+      // The full connection (caller address and port, our port), so a trace finds exactly this socket (workers/job-caller).
       notePeerPort(req, (server.requestIP(req) as { port?: number } | null)?.port, { ...(peer ? { ip: peer } : {}), ...(server.port ? { local: server.port } : {}) })
       // /healthz answers everyone, login-only peers included. The CLI reads a refusal
       // as "daemon down" and kickstarts it, so a login-only CIDR covering this machine
@@ -834,7 +782,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const workersNeedPort = async (): Promise<boolean> => {
     const a = await loadAuth(authDir(opts.seeyouraiHome)).catch(() => null)
     if (!a || a.damaged || signInMode(a) !== 'on') return false
-    const f = await loadWorkers(authDir(opts.seeyouraiHome)).catch(() => null)
+    const f = await workersAt(opts.seeyouraiHome).file()
     return !!f && (f.workers.length > 0 || f.invites.some(i => i.expiresAt > Date.now()))
   }
   if (wantWorkerPort !== null && (opts.workerPortWhen !== 'needed' || await workersNeedPort())) await startWorkerPort()
@@ -952,7 +900,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const renewTimer = setInterval(() => void refreshCert('daily').then(refreshOwnUrl), 24 * 60 * 60 * 1000)
   renewTimer.unref?.()
   const home = homeOf(opts)
-  // "Tell me if it goes quiet" (lib/system/quiet-watch.ts): the computers the owner asked this one to watch.
+  // "Tell me if it goes quiet" (computers/quiet-watch.ts): the computers the owner asked this one to watch.
   const quietWatch = createQuietWatch({
     file: join(machineWatchdogDir(home), 'quiet-watch.json'),
     send: ownerAlertSender({ push, seeyouraiHome: home, botsDir: opts.botsDir, title: 'Computers', url: '/machines', log: l => console.error(`daemon: ${l}`) }),
@@ -964,10 +912,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     if (!beside) {
       void checkLowDisk({
         home, insights,
-        send: async message => {
-          const ctx = await resolveAlertContext(home, opts.harnessDir ?? assets().root())
-          return ctx ? notify(ctx, message) : false
-        },
+        send: async message => (await ownerHere(home, opts.harnessDir ?? assets().root()).tell(message)) ?? false,
       }).catch(err => console.error('daemon: low disk check failed:', err))
     }
     if (!beside) void background?.tick().catch(err => console.error('daemon: background running check failed:', err))
@@ -1007,7 +952,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // Awaited so the loop is running when startDaemon returns; a failure here must not stop the dashboard.
   await workerService?.startIfReady().catch(err => console.error('worker service did not start:', err))
   // A worker already enrolled under a name this computer's runner uses would be confused with it: say so, and stay off.
-  const clash = opts.seeyouraiHome ? (await loadWorkers(authDir(opts.seeyouraiHome)).catch(() => null))?.workers.filter(w => RESERVED_WORKER_NAMES.includes(w.name)).map(w => w.name) ?? [] : []
+  const clash = opts.seeyouraiHome ? (await workersAt(opts.seeyouraiHome).file())?.workers.filter(w => RESERVED_WORKER_NAMES.includes(w.name)).map(w => w.name) ?? [] : []
   if (clash.length) console.error(`daemon: LOCAL JOBS stay off: a worker is enrolled as ${clash.join(', ')}, a name reserved for this computer's own runner (seeyourai worker revoke ${clash[0]})`)
   else await localRunner?.startIfReady().catch(err => console.error('local jobs did not start:', err))
   return {

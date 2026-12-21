@@ -1,9 +1,9 @@
-import { hostMoveConflict, moveHostFolder, pendingHostMove } from '../lib/bot/host-folder.ts'
+import { hostMoveConflict, moveHostFolder, pendingHostMove } from '../host/folder.ts'
 import type { Migration } from '../lib/core/migrations.ts'
 
 /**
  * In a brain that is one git repo (with shared/memory), the Host joins it as its other agents do: its folder moves
- * from `<brain>/agents/<id>` to `<top>/host-<computer>` (lib/bot/host-folder.ts), a link stays at the old path, its
+ * from `<brain>/agents/<id>` to `<top>/host-<computer>` (host/folder.ts), a link stays at the old path, its
  * instructions import the shared memory and GIT_SYNC turns on. A plain brain, and a Host anywhere else, are not
  * touched. A running Host is left, and its watchdog moves it at its next start. Nothing is copied or deleted. Like
  * 003, a state only the owner can settle is a WARNING line, never a failure that would stop later migrations.

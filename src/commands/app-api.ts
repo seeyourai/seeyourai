@@ -16,28 +16,24 @@
 // The API never calls a model: a message goes to the bot's own web-chat thread `app`, and
 // whatever that bot may or may not do applies unchanged.
 
+import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { createHash } from 'node:crypto'
-import { authDir } from '../lib/access/auth-store.ts'
-import { appMayUse, loadAppTokens, parseBearer, verifyAppToken, type AppToken } from '../lib/access/app-tokens.ts'
-import { BOT_NAME_RE } from '../lib/bot/bot-name.ts'
-import { botVoice, type BotVoice } from '../lib/voice/bot-voice.ts'
-import { showsTurn } from '../lib/claude/turn.ts'
+import { appMayUse, type AppToken, isLoopback, appsAt } from '../access/index.ts'
+import { BOT_NAME_RE } from '../agents/view.ts'
 import { capturePane as tmuxCapturePane } from '../lib/system/tmux.ts'
-import { readBotSpeechModel } from '../lib/voice/speech-model.ts'
 import { SPEECH_HOLD_S } from '../lib/core/hold-timeout.ts'
-import { MAX_AUDIO_BYTES, MAX_SPEAK_CHARS, readCappedBody, VoiceError, type SpeakOpts, type VoiceService } from '../lib/voice/voice.ts'
-import { WavError, wavEnvelope } from '../lib/voice/wav-envelope.ts'
-import { speakable } from '../lib/voice/speech-text.ts'
-import { splitMarkers } from '../lib/channels/chat-markers.ts'
-import { appendMessage, defaultHome, readThread, waitForReply, type ChatMessage } from './chat.ts'
-import { resolveBotRef, type BotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
+import { APP_THREAD, type ChatMessage, chatOf } from '../chat/index.ts'
+import { splitMarkers } from '../chat/view.ts'
+import { botVoice, type BotVoice, MAX_AUDIO_BYTES, MAX_SPEAK_CHARS, readBotSpeechModel, readCappedBody, speakable, type SpeakOpts, VoiceError, type VoiceService, WavError, wavEnvelope } from '../voice/index.ts'
+import { resolveBotRef, type BotRef, type RosterOpts } from '../agents/index.ts'
 import { sourceHash } from '../../packages/talk-sdk/release.ts'
 import { repoVersion } from '../lib/core/release-version.ts'
 import { assets, SOURCE_ROOT } from '../lib/core/assets.ts'
-import { errorText, NO_STORE } from './route-kit.ts'
-import { idleStateFile, parseSleepState, readSleepState, type SleepState } from '../lib/bot/sleep-state.ts'
-import { isLoopback } from '../lib/access/request-guard.ts'
-import { isMaintainerBot } from '../lib/bot/maintainer-store.ts'
+import { errorText } from './route-kit.ts'
+import { NO_STORE } from '../lib/core/refusal.ts'
+import { isMaintainerBot } from '../host/index.ts'
+import { idleStateFile, parseSleepState, readSleepState, type SleepState } from '../session/index.ts'
+import { lookAt } from '../screen/look.ts'
 
 /**
  * What this computer's talk SDK is, so an app can check its copy: the checkout's version (its release
@@ -64,8 +60,6 @@ const FEATURES = ['early-transcribe'] as const
 export const APP_API_BASE = '/api/app/v1'
 /** Default loopback port; SEEYOURAI_APP_PORT overrides, `off` disables. */
 export const DEFAULT_APP_API_PORT = 4302
-/** The web-chat thread every app message lands on, per bot. */
-export const APP_THREAD = 'app'
 export const MAX_MESSAGE_CHARS = 4000
 /** Longest a messages long-poll is held. */
 const MAX_APP_WAIT_MS = 25_000
@@ -87,7 +81,7 @@ const TRANSCRIBE_TYPES = new Set(['audio/webm', 'audio/ogg', 'audio/wav', 'audio
 
 // ------------------------------------------------------------------ live state
 
-// A bot's sleep state (lib/bot/sleep-state.ts): no record, an unreadable one or an unknown value
+// A bot's sleep state (session/sleep-state.ts): no record, an unreadable one or an unknown value
 // mean `awake`, so a bot whose state cannot be read is treated as running.
 export { idleStateFile, parseSleepState, readSleepState, type SleepState }
 
@@ -118,7 +112,7 @@ export async function botLiveState(
   const sleep = await (deps.sleepState ?? readSleepState)(ref.dir).catch(() => 'awake' as const)
   if (sleep !== 'awake') return { running: true, busy: false, awake: false, waking: sleep === 'waking', state: sleep }
   const pane = await deps.capturePane(ref.session).catch(() => null)
-  const busy = pane !== null && showsTurn(pane, { spinner: false })
+  const busy = pane !== null && lookAt(pane).turn({ spinner: false })
   return { running: true, busy, awake: true, waking: false, state: 'awake' }
 }
 
@@ -284,8 +278,8 @@ export interface AppApiOpts {
 export type AppApiHandler = (req: Request, ctx: { peerIp?: string | null }) => Promise<Response>
 
 export function createAppApi(opts: AppApiOpts): AppApiHandler {
-  const home = defaultHome(opts.seeyouraiHome)
-  const aDir = authDir(home)
+  const home = (opts.seeyouraiHome ?? defaultHarnessHome())
+  const apps = appsAt(home)
   const gather: RosterOpts = { botsDir: opts.botsDir, seeyouraiHome: home, includeDeclared: true, hasSession: opts.hasSession }
   const capture = opts.capturePane ?? (s => tmuxCapturePane(s))
   const state = opts.botState ?? (ref => botLiveState(ref, { hasSession: opts.hasSession, capturePane: capture }))
@@ -416,7 +410,7 @@ export function createAppApi(opts: AppApiOpts): AppApiHandler {
     // it asleep forever. Only `waking` is a 503: a retry lands on a live session.
     const asleep = st.state === 'asleep' || st.state === 'sleeping'
     // Not a 429 when busy: Claude Code queues it behind the current turn. `busy` is reported.
-    const send = appendMessage(home, ref.name, APP_THREAD, 'in', text).then(rec => rec.id)
+    const send = chatOf(home, ref.name).hear(APP_THREAD, text).then(rec => rec.id)
     if (key) idem.set(key, textHash, send)
     try {
       const id = await send
@@ -436,14 +430,14 @@ export function createAppApi(opts: AppApiOpts): AppApiHandler {
     if (!Number.isFinite(waitNum) || waitNum < 0) return apiError(400, 'bad_request', '`waitMs` must be a non-negative number')
     const waitMs = Math.min(MAX_APP_WAIT_MS, Math.floor(waitNum))
     if (!after) {
-      const msgs = await readThread(home, bot, APP_THREAD, DEFAULT_LINES)
+      const msgs = await chatOf(home, bot).read(APP_THREAD, DEFAULT_LINES)
       return ok({ lines: msgs.map(m => toAppLine(bot, m)) })
     }
     // The long-poll holds until a BOT line lands after the anchor or the wait expires. An
     // anchor that is not there fails at once: the POST has returned, so its id is on disk.
-    let msgs = await readThread(home, bot, APP_THREAD)
+    let msgs = await chatOf(home, bot).read(APP_THREAD)
     if (waitMs > 0 && msgs.some(m => m?.id === after)) {
-      msgs = await waitForReply(home, bot, APP_THREAD, { after, waitMs, pollMs: opts.pollMs })
+      msgs = await chatOf(home, bot).answers(APP_THREAD, { after, waitMs, pollMs: opts.pollMs })
     }
     const at = msgs.findIndex(m => m?.id === after)
     if (at < 0) return apiError(404, 'unknown_after', `no message '${after}' in the recent history — read again without \`after\``)
@@ -512,7 +506,7 @@ export function createAppApi(opts: AppApiOpts): AppApiHandler {
     }
 
     // Auth before anything that could reveal which paths or bots exist.
-    const app = await verifyAppToken(await loadAppTokens(aDir), parseBearer(req.headers.get('authorization')))
+    const app = await apps.whoIs(req.headers.get('authorization'))
     if (!app) {
       note('401', `401 for ${req.method} ${url.pathname} (missing or unknown token)`)
       return apiError(401, 'unauthorized', 'a valid `Authorization: Bearer <token>` is required', { 'www-authenticate': 'Bearer' })

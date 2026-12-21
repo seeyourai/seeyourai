@@ -1,5 +1,5 @@
 // "Name" in a bot's Settings: the name every page shows for it (its display name, BOT_DISPLAY_NAME in its
-// declaration, commands/bot-rename.ts). Its ID, the name it was made with, stays what its folder, its .env,
+// declaration, agents/rename.ts). Its ID, the name it was made with, stays what its folder, its .env,
 // its mail address and its logs are called, and is shown here under the field so the owner can still
 // tell which bot is which on disk. Saving changes that one value: nothing is moved, nothing restarts.
 // Its username (the address people @ and mail) is folded under "Advanced" in the same section (BotUsername).
@@ -7,7 +7,7 @@
 import { useState, useSyncExternalStore } from 'react'
 import { api } from '../api.ts'
 import { botDisplayName, botUsername, namesVersion, subscribeNames } from '../bot-identity.ts'
-import { checkDisplayName, DISPLAY_NAME_MAX } from '../../lib/bot/display-name.ts'
+import { checkDisplayName, DISPLAY_NAME_MAX } from '../../agents/view.ts'
 import { ErrorBox } from './basics.tsx'
 import { Section } from './Section.tsx'
 import { BotUsername } from './BotUsername.tsx'

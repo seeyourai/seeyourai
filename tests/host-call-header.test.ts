@@ -4,10 +4,10 @@
 import { expect } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { fetchIdentity } from '../src/commands/discover.ts'
-import { messageBotRemote } from '../src/commands/mail.ts'
-import { HOST_CALL } from '../src/lib/access/host-credential.ts'
-import { createRemoteChatProxy } from '../src/lib/channels/remote-chat-proxy.ts'
-import { createRemoteFleet } from '../src/lib/channels/remote-fleet.ts'
+import { messageBotRemote } from '../src/mail/store.ts'
+import { HOST_CALL } from '../src/access/host-credential.ts'
+import { createRemoteChatProxy } from '../src/computers/chat-proxy.ts'
+import { createRemoteFleet } from '../src/computers/fleet.ts'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test } = needs('listen')
 

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { serviceCheckout, serviceFiles } from '../src/lib/system/service-file.ts'
+import { serviceCheckout, serviceFiles } from '../src/service/service-file.ts'
 import { mkdtempSync } from './tmp'
 
 let dir: string, home: string, checkout: string

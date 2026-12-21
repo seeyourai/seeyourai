@@ -1,7 +1,7 @@
 // A PERSON'S DEVICE, EVERY ROUTE (docs/WHO-CAN-TALK.md#people).
 //
 // A device the owner approved for a person (Alex, who may reach helperbot and nothing else) is held to its own list
-// (lib/access/member-policy) by the gate, before any route runs. This walks every route the daemon names, every method,
+// (access/member-policy) by the gate, before any route runs. This walks every route the daemon names, every method,
 // with Alex's cookie; and checks the routes that answer a member with their own data (chats, the feed, push, who am I).
 //
 // Two kinds of test:
@@ -17,24 +17,25 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
-import { SESSION_COOKIE } from '../src/commands/auth-routes.ts'
-import { appendMessage, readThread, saveAttachment } from '../src/commands/chat.ts'
-import type { ChatFeed, FeedItem, FeedPage } from '../src/commands/chat-feed.ts'
-import { hasFullAccess, requireFull } from '../src/commands/route-kit.ts'
-import { feedForPerson } from '../src/commands/notify-routes.ts'
-import { createPush, type PushSender } from '../src/commands/push.ts'
+import { SESSION_COOKIE } from '../src/access/cookie.ts'
+import { appendMessage, readThread } from '../src/chat/store.ts'
+import { saveAttachment } from '../src/chat/attachments.ts'
+import type { ChatFeed, FeedItem, FeedPage } from '../src/chat/feed.ts'
+import { hasFullAccess, requireFull } from '../src/access/require.ts'
+import { feedForPerson } from '../src/notifications/notify-routes.ts'
+import { createPush, type PushSender } from '../src/notifications/push.ts'
 
 import { peopleOf, sessionsOf, webRoute } from '../src/commands/web-routes.ts'
-import { authRequire } from '../src/commands/auth.ts'
-import { authDir, createSession, loadAuth, saveAuth, signInMode, updateAuth } from '../src/lib/access/auth-store.ts'
-import { createDeviceRequestStore, mintPersonSession } from '../src/lib/access/device-requests.ts'
-import { createGate, type Admitted } from '../src/lib/access/gate.ts'
-import { MEMBER_RULES, memberAllows } from '../src/lib/access/member-policy.ts'
-import { addPerson, removePerson, setOwnerPerson, updatePerson } from '../src/lib/access/people.ts'
-import { ROUTE_SCOPE_RULES } from '../src/lib/access/scope-policy.ts'
-import type { BotNames } from '../src/lib/bot/bot-resolve.ts'
-import { parseSender } from '../src/lib/channels/sender.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { authRequire } from '../src/access/auth-cli.ts'
+import { authDir, createSession, loadAuth, saveAuth, signInMode, updateAuth } from '../src/access/auth-store.ts'
+import { createDeviceRequestStore, mintPersonSession } from '../src/access/device-requests.ts'
+import { createGate, type Admitted } from '../src/access/gate.ts'
+import { MEMBER_RULES, memberAllows } from '../src/access/member-policy.ts'
+import { addPerson, removePerson, setOwnerPerson, updatePerson } from '../src/access/people.ts'
+import { ROUTE_SCOPE_RULES } from '../src/access/scope-policy.ts'
+import type { BotNames } from '../src/agents/resolve.ts'
+import { parseSender } from '../src/access/sender.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { channelEnvelope } from '../channels/web/inject.ts'
 import { everyRoute, SURFACE } from './fixtures/route-inventory.ts'
 import { mkdtemp } from './tmp'
@@ -155,7 +156,7 @@ const refused = (c: { gated: boolean; res: Response }) => c.gated && (c.res.stat
 
 /**
  * What a member's device may do on every path the daemon's route code names (tests/fixtures/route-inventory.ts reads
- * them out of the source). `allow` = at least one method is let through for Alex, as in lib/access/member-policy;
+ * them out of the source). `allow` = at least one method is let through for Alex, as in access/member-policy;
  * `deny` = every method is refused. A route added later is in the inventory and NOT here, so the test below fails until
  * someone decides, for a member, on purpose.
  */

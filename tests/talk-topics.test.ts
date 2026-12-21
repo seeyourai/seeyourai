@@ -2,13 +2,34 @@
 // formats and their caps. Everything here is made up.
 
 import { describe, expect, test } from 'bun:test'
-import { containedIn, sameWords } from '../src/lib/talk/similar.ts'
-import { NOTHING_TOKEN, parseJournalConfig, parseSummary, userPrompt } from '../src/lib/talk/talk-journal.ts'
-import type { LogEntry } from '../src/lib/talk/talk-log.ts'
+import { containedIn, sameWords } from '../src/journal/similar.ts'
+import { parseJournalConfig, parseSummary, userPrompt } from '../src/journal/notes.ts'
+import { NOTHING_TOKEN } from '../src/brain/talk-notes.ts'
+import type { LogEntry } from '../src/journal/log.ts'
 import {
-  activeTopics, isTopicFile, isTopicsFile, MAX_CHUNK_CHARS, MAX_TOPICS, nextStale, parseIndex, parseTopic, renderIndex, renderTopic, shownTopics, slugFor, sortIntoTopics,
-  SLUG_RE, takeChunk, type Talk, type Topic, TOPIC_MAX_BYTES, topicPath, TOPICS_MAX_BYTES, topicsSystemPrompt, topicsUserPrompt,
-} from '../src/lib/talk/talk-topics.ts'
+  activeTopics,
+  isTopicFile,
+  MAX_CHUNK_CHARS,
+  MAX_TOPICS,
+  nextStale,
+  parseIndex,
+  parseTopic,
+  renderIndex,
+  renderTopic,
+  shownTopics,
+  slugFor,
+  sortIntoTopics,
+  SLUG_RE,
+  takeChunk,
+  type Talk,
+  type Topic,
+  TOPIC_MAX_BYTES,
+  topicPath,
+  TOPICS_MAX_BYTES,
+  topicsSystemPrompt,
+  topicsUserPrompt,
+} from '../src/journal/topics.ts'
+import { isTopicsFile } from '../src/brain/talk-notes.ts'
 
 const entry = (id: string, when: string, ...bullets: string[]): LogEntry => ({ id: `voice/${id}`, when, label: 'Talk', bullets, facts: [], gone: [], open: [], done: [], told: [] })
 const talk = (id: string, when: string, fresh = true): Talk => ({ entry: entry(id, when, `note ${id}`), fresh })

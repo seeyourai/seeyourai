@@ -3,14 +3,13 @@
 // ways this computer has set up, and on success retries the action that was tapped. No dead end.
 // This file is the logic with no DOM, so tests can run it; the sheet is components/OwnerSignInSheet.tsx.
 
-import { signInText, type SignInMethod } from '../lib/access/sign-in-text.ts'
-import { FRESH_PROOF_MS, LOCAL_WINDOW_MS } from '../lib/access/scope-policy.ts'
+import { FRESH_PROOF_MS, LOCAL_WINDOW_MS, type SignInMethod, signInText } from '../access/view.ts'
 import { ACCESS_CHANGED } from './access-state.ts'
 import { rememberWindowKey } from './window-key-store.ts'
 
 export type { SignInMethod }
 
-/** What a refusal says about signing in (lib/access/sign-in-have, sent by the daemon). */
+/** What a refusal says about signing in (access/sign-in-have, sent by the daemon). */
 export interface OwnerRefusal {
   /** What the person tapped, in words that finish "Sign in to ...": the sheet says it, and only this action is retried. */
   action: string
@@ -87,7 +86,7 @@ export function secureAddresses(loc: { protocol: string; hostname: string; port:
   }
 }
 
-/** "Confirmed: Owner actions open for 5 minutes", from the real window (lib/access/scope-policy), never a typed number. */
+/** "Confirmed: Owner actions open for 5 minutes", from the real window (access/scope-policy), never a typed number. */
 export function confirmedNote(ms: number = FRESH_PROOF_MS): string {
   const mins = Math.round(ms / 60000)
   return `Confirmed: Owner actions open for ${mins} ${mins === 1 ? 'minute' : 'minutes'}`
@@ -139,7 +138,7 @@ export function refusalFromAccess(
   action: string,
   local: boolean,
 ): OwnerRefusal {
-  // As the server does (lib/access/sign-in-have): from another device, a PIN or password only counts when the owner allowed it there.
+  // As the server does (access/sign-in-have): from another device, a PIN or password only counts when the owner allowed it there.
   const pinHere = a.pin && (local || a.remoteSignIn?.pin === true)
   const passwordHere = a.password && (local || a.remoteSignIn?.password === true)
   const methods: SignInMethod[] = [...(a.passkeys > 0 ? ['passkey' as const] : []), ...(pinHere ? ['pin' as const] : []), ...(passwordHere ? ['password' as const] : [])]
@@ -261,7 +260,7 @@ export async function setPinThenSignIn(pin: string, setPin: (pin: string) => Pro
   await signInWith('pin', pin, send)
 }
 
-// ---- The fingerprint (the Android app's device key, daemon: commands/device-key-routes.ts) ----
+// ---- The fingerprint (the Android app's device key, daemon: access/device-key-routes.ts) ----
 //
 // Inside the app, `window.seeyourai.auth.*` (capability `auth` >= 1) signs a one-time challenge with a key in the phone's
 // secure hardware, after a strong biometric. The page only carries the challenge: the app builds the signed message itself.

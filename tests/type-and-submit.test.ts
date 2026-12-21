@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { isOurText, typeAndSubmit } from '../src/lib/bot/type-and-submit.ts'
+import { isOurText, typeAndSubmit } from '../src/screen/type-and-submit.ts'
 
 const TEXT = '[scheduled-tick] Time to run the "garden" schedule.\nWater the plants.'
 

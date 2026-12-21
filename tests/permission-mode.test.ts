@@ -1,17 +1,17 @@
 // A bot's permission setting: auto mode by default, bypass only as the owner's choice.
-// The BOT_CMD edit (lib/bot/permission-mode.ts), the switch the CLI and Settings share
-// (commands/bot-permissions.ts), and who may turn bypass on (commands/bot-admin-routes.ts).
+// The BOT_CMD edit (agent-settings/permission-mode.ts), the switch the CLI and Settings share
+// (agent-settings/permissions.ts), and who may turn bypass on (commands/bot-admin-routes.ts).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { botAdminRoutes, type BotAdminOpts } from '../src/commands/bot-admin-routes.ts'
-import { LOCAL_MODEL, LOCKED_DOWN, readPermissionState, setPermissions } from '../src/commands/bot-permissions.ts'
-import { renderBotEnvScaffold } from '../src/commands/bots.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import { permissionModeOf, setPermissionMode, turnsBypassOn } from '../src/lib/bot/permission-mode.ts'
+import { LOCAL_MODEL, LOCKED_DOWN, readPermissionState, setPermissions } from '../src/agent-settings/permissions.ts'
+import { renderBotEnvScaffold } from '../src/agents/declaration.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import { permissionModeOf, setPermissionMode, turnsBypassOn } from '../src/agent-settings/permission-mode.ts'
 import { buildBotCmd, parseBotCmd } from '../src/ui/botcmd.ts'
 import { mkdtempSync } from './tmp'
 

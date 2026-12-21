@@ -24,8 +24,8 @@ alphabot          agent: up (pid 1200, 02:00)
 all declared channels connected
 ```
 
-In code: `collectBotStatus()` in `src/commands/status.ts`, over
-`botChannelStatus()` in `src/lib/channels/channel-status.ts`.
+In code: `collectBotStatus()` in `src/agents/status.ts`, over
+`botChannelStatus()` in `src/channels/status.ts`.
 
 ## Shape
 

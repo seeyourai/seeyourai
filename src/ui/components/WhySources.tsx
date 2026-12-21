@@ -5,9 +5,9 @@
 
 import { useState } from 'react'
 import { parseWhySources, type CheckedSource, type WhyBlock } from '../../lib/bot/why-parse.ts'
-import type { LearnedRow } from '../../lib/jobs/learning-review-types.ts'
+import type { LearnedRow } from '../../brain/learning-review-types.ts'
 import { api } from '../api.ts'
-import { botTabHref } from '../bot-tabs.ts'
+import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { usePoll } from '../hooks.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from './ui/button.tsx'

@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { canPopOut, browserPopoutHref, messagesForInput, paneHidden } from '../src/ui/canvas/browser-input.ts'
 import { FULL_TOP_PX, snapPoints, tapExpand, topClearFor } from '../src/ui/canvas/sheet.ts'
-import { fitViewer } from '../src/lib/browser/cdp-screencast.ts'
+import { fitViewer } from '../src/browser/cdp-screencast.ts'
 
 // By a variable: a fixed path would put browser code in the server's typecheck.
 const ui = (p: string) => import(`../src/ui/${p}`)

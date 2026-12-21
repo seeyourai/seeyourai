@@ -3,8 +3,8 @@
 // replace, and as the running process that shows a channel is up.
 import { describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
-import { CHANNEL_SERVERS, channelServerSpec, isChannelServerSpec, mailServerSpec, missingChannelServer, runsChannelServer, schedulerServerSpec, webServerSpec } from '../src/lib/channels/channel-setup.ts'
-import { webServerSpec as providerWebSpec } from '../src/commands/bot-provider.ts'
+import { CHANNEL_SERVERS, channelServerSpec, isChannelServerSpec, missingChannelServer, runsChannelServer } from '../src/channels/setup.ts'
+import { webServerSpec as providerWebSpec } from '../src/agent-settings/provider.ts'
 
 describe('channelServerSpec', () => {
   test('from a checkout: bun runs the server file of that harness', () => {
@@ -20,10 +20,10 @@ describe('channelServerSpec', () => {
   })
 
   test('under bun test this is not a binary, so the shorthands give the checkout form', () => {
-    expect(mailServerSpec('/h').command).toBe('bun')
-    expect(webServerSpec('/h')).toEqual({ command: 'bun', args: ['--no-env-file', '--config=/dev/null', '/h/channels/web/server.ts'] })
-    expect(schedulerServerSpec('/h', '/b')).toEqual({ command: '/b', args: ['internal', 'channel', 'scheduler'] })
-    expect(providerWebSpec('/h')).toEqual(webServerSpec('/h'))
+    expect(channelServerSpec('mail', '/h').command).toBe('bun')
+    expect(channelServerSpec('web', '/h')).toEqual({ command: 'bun', args: ['--no-env-file', '--config=/dev/null', '/h/channels/web/server.ts'] })
+    expect(channelServerSpec('scheduler', '/h', '/b')).toEqual({ command: '/b', args: ['internal', 'channel', 'scheduler'] })
+    expect(providerWebSpec('/h')).toEqual(channelServerSpec('web', '/h'))
   })
 
   test('an entry of either form is recognised, and only for its own channel', () => {

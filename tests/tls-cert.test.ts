@@ -18,7 +18,7 @@ import {
   provisionSelfSigned,
   readTlsSource,
   renewalLogLine,
-} from '../src/lib/access/tls-cert.ts'
+} from '../src/access/tls-cert.ts'
 import { mkdtemp } from './tmp'
 
 // A self-signed throwaway EC certificate for host.example.ts.net, made with

@@ -1,5 +1,5 @@
 // The running clones list (GET /api/instances), shared by the bot list down the left and the Unread page. A device whose
-// level does not read it (lib/access/scope-policy, ui/may-call.ts) is not asked to: an empty list, read once, and no
+// level does not read it (access/scope-policy, ui/may-call.ts) is not asked to: an empty list, read once, and no
 // "Couldn't load clones, retrying" line that retries for ever.
 
 import { api } from './api.ts'

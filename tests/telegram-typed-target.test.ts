@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { telegramOut, telegramTarget } from '../src/lib/channels/telegram-typed.ts'
+import { telegramOut, telegramTarget } from '../src/telegram/typed.ts'
 import { mkdtempSync } from './tmp'
 
 const dirs: string[] = []

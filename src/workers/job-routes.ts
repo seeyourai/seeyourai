@@ -1,0 +1,68 @@
+// Jobs on worker computers (docs/WORKERS.md): two families of routes, never mixed.
+//
+// WORKER routes, /api/worker/*: what an enrolled worker calls, admitted by the gate on its token,
+// its signature and its machine (workers/worker-auth.ts), and nothing else is open to it. The
+// daemon serves them on the worker port only, over the pinned HTTPS (workers/worker-trust.ts).
+//   POST /api/worker/enroll {token, publicKey}                   → {token, name}   (the join token is the credential)
+//   GET  /api/worker/next?wait=25                                → 204, or {job: {id, prompt, timeoutSec, jobKey}}
+//   POST /api/worker/jobs/<id>/events  (x-job-key) {seq, events} → {cancel}   (also the heartbeat)
+//   POST /api/worker/jobs/<id>/finish  (x-job-key) {status, result, exitCode}
+//   POST /api/worker/jobs/<id>/tool    (x-job-key) {tool: ask|wait|propose|note|link|done, ...}   (workers/job-tools.ts)
+//   GET  /api/worker/jobs/<id>/inbox?after=N&wait=25  (x-job-key)   → {messages, ended}   a live instance's messages (docs/WORKERS.md)
+//
+// THIS computer's routes, for its own bots (loopback) and its signed-in owner; never a worker
+// token, never another computer:
+//   POST /api/jobs {on, prompt, card?, bot?, timeoutSec?}  GET /api/jobs[?card=&worker=&agent=&live=1]  GET /api/jobs/<id>
+//   GET  /api/jobs/<id>/events?after=N&wait=25             POST /api/jobs/<id>/cancel
+//   POST /api/jobs/<id>/answer {text, question?, bot?}     answers a blocked job's question
+//   POST /api/jobs/<id>/fetch {into}                       owner session only: land a repo job's commits as branch job/<id> in that checkout (what `job fetch` does)
+//   POST /api/worker/jobs/<id>/bundle (x-job-key, x-commits)  raw git bundle of a repo job's commits, before finish
+//   POST /api/worker/jobs/<id>/file?name=<name> (x-job-key)   raw bytes of one file the job brings back, before finish (workers/job-outputs.ts)
+//   GET  /api/jobs/<id>/files/<name>[?download=1]           a file a job brought back: pictures and videos as themselves, everything else as a download
+//   GET  /api/workers   and, for the owner's full signed-in session only (a bot, this machine's
+//   programs and a limited device must not grant trust):
+//   POST /api/workers/invite {name} → {link, command, expiresAt}
+//   POST /api/workers/<name>/slots {slots}                  how many jobs a worker runs at once (owner only, 1-10)
+//   POST /api/workers/<name>/cancel-invite                 POST /api/workers/<name>/revoke
+//   POST /api/workers/<name>/approve {nodeId}              a computer on another person's Tailscale account may join as <name> (workers/worker-approvals.ts)
+//   POST /api/workers/<name>/decline {nodeId}              ...or may not: its request and the invite go
+//   GET|POST /api/workers/auto-update {enabled}           do enrolled workers follow this computer's release (workers/worker-auto-update.ts)
+// On a computer that is (or becomes) a worker, the owner's session only:
+//   POST /api/worker-service/join {link}                   (the link from the primary's Add worker)
+
+import { no } from '../lib/core/refusal.ts'
+import type { RouteCtx } from '../access/index.ts'
+import { isWorkerPath } from './enrolled.ts'
+import { callerInstance, callerIsJob, isOwnAddress, type CloneCaller } from './job-caller.ts'
+import { isBrainChangePath } from '../brain-care/index.ts'
+import { JobRouteOpts } from './job-route-kit.ts'
+import { workerSide } from './job-routes-worker.ts'
+import { primarySide } from './job-routes-owner.ts'
+
+export async function jobRoutes(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts): Promise<Response | null> {
+  const p = url.pathname
+  if (isWorkerPath(p)) return (await workerSide(req, url, ctx, o)) ?? no('not found', 404)
+  // A worker token is good for its own routes only.
+  if (ctx.via === 'worker' || ctx.access === 'worker') return no('a worker may only call /api/worker/*', 403)
+  if (p === '/api/jobs' || p.startsWith('/api/jobs/') || isBrainChangePath(p) || p === '/api/local-jobs' || p === '/api/workers' || p.startsWith('/api/workers/') || p === '/api/worker-service' || p.startsWith('/api/worker-service/')) {
+    // A job never starts a job, nor manages workers: refused by the calling PROCESS, which a job cannot leave out like a header.
+    // Whatever `via` says (loopback, or the network alone when sign-in is off), a caller on one of this machine's own
+    // addresses is traced while a local job runs, and one that cannot be traced is refused too. Writes only: reads and long polls are not traced.
+    // A signed-in browser session is not a job (a job holds no session cookie), so the owner's dashboard over HTTPS or
+    // Tailscale Serve, which arrive from 127.0.0.1 with an untraceable peer, is never refused while a job runs.
+    let clone: CloneCaller | undefined
+    if (req.method !== 'GET' && req.method !== 'HEAD' && ctx.via !== 'session' && (ctx.via === 'loopback' || isOwnAddress(ctx.peerIp))) {
+      const job = await (o.fromJob ?? (r => callerIsJob(r, o.seeyouraiHome)))(req)
+      // A fake fromInstance (tests) answers yes/no without naming the clone: yes is refused like an untraceable caller.
+      const instance = job ? 'no' : o.fromInstance && !o.instanceCaller ? ((await o.fromInstance(req)) ? 'unknown' : 'no') : await callerInstance(req, o.seeyouraiHome, { ...(o.log ? { log: o.log } : {}), ...o.instanceCaller })
+      const cloneMayCall = req.method === 'POST' && (p === '/api/jobs' || p === '/api/jobs/placement')
+      if (job || instance === 'unknown' || (instance !== 'no' && !cloneMayCall)) {
+        ;(o.log ?? ((l: string) => console.error(l)))(`daemon: jobs: refused ${req.method} ${p} from a job, clone or untraceable caller`)
+        return no('jobs and untraceable callers cannot start jobs or manage workers. A traced copy may only start a one-shot job', 403, { reason: 'from-job' })
+      }
+      if (instance !== 'no') clone = instance
+    }
+    return primarySide(req, url, ctx, o, clone)
+  }
+  return null
+}

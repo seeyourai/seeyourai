@@ -1,12 +1,12 @@
-// Typing "/" in the chat box: the list of the agent's skills (lib/bot/chat-commands.ts) and its filter (ui/chat-slash.ts).
+// Typing "/" in the chat box: the list of the agent's skills (chat/slash-commands.ts) and its filter (ui/chat-slash.ts).
 // Temp folders only.
 
 import { describe, expect, test } from 'bun:test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chatCommandsOf } from '../src/lib/bot/chat-commands.ts'
-import { skillSourcesOf } from '../src/lib/bot/skill-sources.ts'
+import { chatCommandsOf } from '../src/chat/slash-commands.ts'
+import { skillSourcesOf } from '../src/skills/sources.ts'
 import { applySlash, filterSlashCommands, resolveSlashKey, slashQueryAt } from '../src/ui/chat-slash.ts'
 import { mkdtemp } from './tmp'
 

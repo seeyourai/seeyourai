@@ -3,11 +3,12 @@
 // and the fleet's sub-agent count). Pure, with no React in it, so the tests compile it; the panel
 // is components/RightNow.tsx.
 
-import { isDone, isWaitingOnYou, type Board } from '../lib/bot/board-model.ts'
-import type { FeedEvent } from '../lib/bot/board-feed-event.ts'
+import { isDone, isWaitingOnYou, type Board } from '../lib/core/board-model.ts'
+import type { FeedEvent } from '../board/view.ts'
 import { updatedAt } from './board-sort.ts'
-import { botTabHref, taskHref } from './bot-tabs.ts'
-import { computerLabel, type RunRecordJob } from '../lib/jobs/run-record.ts'
+import { botTabHref, taskHref } from '../lib/core/bot-tabs.ts'
+import type { RunRecordJob } from '../workers/view.ts'
+import { computerLabel } from '../lib/core/local-worker.ts'
 
 /** Rows "Up next" and "Just finished" show. */
 export const NEXT_ROWS = 3
@@ -122,7 +123,7 @@ function startedAt(feed: readonly FeedEvent[] | undefined): Map<string, number> 
 
 /**
  * What the panel shows for one bot. `board` null (not read yet) gives nothing. The lanes are the ones
- * Home's "Working on now" and "Queue" read (lib/bot/board-work.ts): In Progress and To Do by name,
+ * Home's "Working on now" and "Queue" read (board/work.ts): In Progress and To Do by name,
  * and Done as the board defines it.
  */
 export function rightNowOf(bot: string, board: Board | null, now: number, o: { feed?: readonly FeedEvent[]; agents?: number; items?: RunningItem[] | null } = {}): RightNow {

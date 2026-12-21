@@ -5,7 +5,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../../../src/lib/core/transcript.ts'
 import { hostStandIns, MIN, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const BOTS = ['helperbot', 'gardenbot']

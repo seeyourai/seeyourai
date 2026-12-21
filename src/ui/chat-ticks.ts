@@ -1,7 +1,7 @@
 // The two small signs of the chat that say whether the bot has you, as plain functions (no DOM):
 //
 //   ticks      on your own messages: queued (a clock), reached the bot (one tick), picked up (two). The words
-//              and the state machine are lib/channels/chat-receipts.ts; this only names where they are drawn.
+//              and the state machine are chat/receipts.ts; this only names where they are drawn.
 //   the row    at the bottom of the thread: "<bot> is working…" while the bot is on a turn (any turn, not
 //              only one about your message), "waiting for permission" while a prompt waits for you,
 //              "offline" when it is not running, and nothing when it is idle.

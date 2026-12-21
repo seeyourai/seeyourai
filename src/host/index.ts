@@ -1,0 +1,19 @@
+// The Host: the one built-in agent of a computer, that looks after it (docs/HOST.md). In an agent's settings and in files on disk its
+// role is still written `maintainer`, its first name. This door says which agent it is and what is fixed about it:
+//
+//   maintainerOf(home)?.name              the Host's name here; null when there is none
+//   isMaintainerBot(home, name)           is this agent the Host?
+//   isMaintainerEnv(env)                  the same, from the agent's own settings
+//   maintainerCmdProblem(env, cmd)        why a launch command would loosen what is pinned, or null
+//   maintainerWriteGate(...)              may this caller put a line in the Host's thread, or type into it?
+//
+// Other doors: ./view.ts its names and words (no files, for the page), ./folder.ts where its folder goes, ./proposals.ts the Yes/No
+// cards it asks its owner with. Making it, its on/off switch and its routes are in ./app.ts.
+
+export { MAINTAINER_NEEDS_SCOPE, MAINTAINER_ONLY_OWNER, maintainerWriteGate } from './gate.ts'
+export {
+  ACTS_KEY, actsOnItsOwn, BYPASS_BY_DASHBOARD, BYPASS_BY_KEY, HOST_STEPS, isMaintainerEnv, MAINTAINER_FIXED, maintainerPurpose, MAINTAINER_ROLE,
+  maintainerCmdProblem, maintainerLaunchCmd, maintainerTemplate, maintainerWriteRefusal, reservedUsernameError, ROLE_KEY,
+} from './role.ts'
+export { replaceLegacyHostSteps } from './steps.ts'
+export { isMaintainerBot, maintainerOf, readMaintainerRecord } from './store.ts'

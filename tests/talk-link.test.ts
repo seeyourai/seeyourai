@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import { botChat } from '../src/ui/bot-chat.ts'
-import { callHref, talkHref, wantsCall, withoutCall } from '../src/ui/links.ts'
+import { callHref, talkHref, wantsCall, withoutCall } from '../src/lib/core/links.ts'
 import { chooseTalkBot } from '../src/ui/talk-bot.ts'
 
 // Imported by a computed name: these are browser files, outside the test tsconfig's libs.

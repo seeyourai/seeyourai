@@ -3,7 +3,8 @@
 // whole computer. Each agent applies it at its next start; nothing is restarted here.
 
 import { ownResponsibilitySupported, readOwnResponsibility, writeOwnResponsibility } from '../lib/bot/own-responsibility.ts'
-import { isOwnerSession, no, nostore, requireFull, requireOwner, type RouteCtx } from './route-kit.ts'
+import { isOwnerSession, requireFull, requireOwner, type RouteCtx } from '../access/index.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
 
 export const OWN_RESPONSIBILITY_PATH = '/api/own-responsibility'
 

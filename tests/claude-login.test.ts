@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkCode, ClaudeLogin, findUrl, loginEnv, signInUrl, type LoginDeps } from '../src/commands/claude-login.ts'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { checkCode, ClaudeLogin, findUrl, loginEnv, signInUrl, type LoginDeps } from '../src/ai-setup/claude-login.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { parseServerEnv } from '../src/lib/system/tmux.ts'
 import { fakeClock } from './talk-sdk-fakes.ts'
 import { mkdtempSync } from './tmp'
@@ -302,7 +302,7 @@ describe('it always ends', () => {
     for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
       const script = join(dir, 'host.ts')
       writeFileSync(script, `
-        import { ClaudeLogin } from ${JSON.stringify(join(import.meta.dir, '..', 'src', 'commands', 'claude-login.ts'))}
+        import { ClaudeLogin } from ${JSON.stringify(join(import.meta.dir, '..', 'src', 'ai-setup', 'claude-login.ts'))}
         const l = new ClaudeLogin({ which: () => ${JSON.stringify(fake)}, path: async () => process.env.PATH!, home: ${JSON.stringify(dir)}, env: process.env })
         await l.start()
         while (l.state().state !== 'waiting') await Bun.sleep(20)

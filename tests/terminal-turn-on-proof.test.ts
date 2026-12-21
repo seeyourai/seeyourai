@@ -5,9 +5,9 @@ import { mkdtemp } from './tmp.ts'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { accessRoutes } from '../src/commands/access-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { authDir, loadAuth, terminalOn } from '../src/lib/access/auth-store.ts'
+import { accessRoutes } from '../src/access/access-routes.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { authDir, loadAuth, terminalOn } from '../src/access/auth-store.ts'
 
 const NOW = 1_800_000_000_000
 const owner: RouteCtx = { access: 'full', via: 'session', signIn: true, scope: 'owner', peerIp: '100.64.0.7', proofAt: NOW - 60_000 }

@@ -4,7 +4,7 @@
 // is spelled out (⟨U+202E⟩) with a warning. Keep this file free of api imports so a test can render it.
 
 import { useState } from 'react'
-import { hiddenCount, showHidden } from '../../lib/jobs/held-text.ts'
+import { hiddenCount, showHidden } from '../../brain/held-text.ts'
 import { heldAge, partLabel, sizeLabel, sourceLabel, type HeldItem } from '../held-memory.ts'
 import { Badge } from './ui/badge.tsx'
 import { Button } from './ui/button.tsx'

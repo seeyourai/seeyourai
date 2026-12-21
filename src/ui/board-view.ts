@@ -1,6 +1,6 @@
 // What the Board tab works out before it draws, with no React in it so the tests compile it.
 
-import { assigneeKind, isDone, type Board, type BoardAction, type BoardTask } from '../lib/bot/board-model.ts'
+import { assigneeKind, isDone, type Board, type BoardAction, type BoardTask } from '../lib/core/board-model.ts'
 import { reorderable, sortLane, type SortMode } from './board-sort.ts'
 
 /** The cards of one lane, in the daemon's order (by position). */

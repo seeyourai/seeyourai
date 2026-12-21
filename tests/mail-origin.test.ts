@@ -10,9 +10,9 @@ import { needs } from './helpers/capabilities.ts'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gatherMail, ingestRemoteRecord, operatorConversation, operatorThreads } from '../src/commands/mail.ts'
+import { gatherMail, ingestRemoteRecord, operatorConversation, operatorThreads } from '../src/mail/store.ts'
 import { renderMailContent, UNVERIFIED_NOTE } from '../channels/mail/mail.ts'
-import { HOST_CALL } from '../src/lib/access/host-credential.ts'
+import { HOST_CALL } from '../src/access/host-credential.ts'
 import { DEVICE, post, said, signIn, withDaemon, type H } from './fixtures/live-daemon.ts'
 import { mkdtemp } from './tmp'
 
@@ -64,7 +64,7 @@ describe('whose mail it is', () => {
         const letter = rec({ from, unverified: false, via: 'dashboard', received: [{ by: 'daemon@linuxbox', at: 'x', host: 'linuxbox' }] })
         // A program on this machine: delivered, as nobody in particular.
         expect((await post(`${h.http}/api/mail`, letter)).status).toBe(200)
-        // A signed-in browser, or anything through a proxy here, is no computer this one trusts (lib/access/mail-trust): refused.
+        // A signed-in browser, or anything through a proxy here, is no computer this one trusts (access/mail-trust): refused.
         expect((await post(`${h.http}/api/mail`, letter, { cookie, 'x-forwarded-for': '100.64.0.9' })).status).toBe(403)
       }
       const got = await inbox(h)

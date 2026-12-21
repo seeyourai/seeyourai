@@ -1,4 +1,4 @@
-// A bot's avatar on the talk page (commands/avatar-routes.ts, lib/bot/avatar.ts): the default,
+// A bot's avatar on the talk page (pictures/routes.ts, pictures/avatar.ts): the default,
 // a bot's own avatar.vrm, setting it and going back to the default. On a real daemon, with
 // example bots in a throwaway home.
 
@@ -7,10 +7,11 @@ import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { avatarRoutes } from '../src/commands/avatar-routes.ts'
+import { avatarRoutes } from '../src/pictures/routes.ts'
 import { startDaemon, type DaemonOpts } from '../src/commands/daemon.ts'
-import { AVATAR_ASIDE, AVATAR_FILE, glbProblem, MAX_AVATAR_BYTES, saveAvatar } from '../src/lib/bot/avatar.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import { AVATAR_ASIDE, glbProblem, MAX_AVATAR_BYTES, saveAvatar } from '../src/pictures/avatar.ts'
+import { AVATAR_FILE } from '../src/lib/core/agent-files.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
 import { mkdtempSync } from './tmp'
 

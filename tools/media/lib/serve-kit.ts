@@ -1,4 +1,4 @@
-import { AI_TOOLS, type AiSetup } from '../../../src/lib/ai-setup/types.ts'
+import { AI_TOOLS, type AiSetup } from '../../../src/ai-setup/types.ts'
 // What every example machine needs, for stages/*.ts: the fence that keeps the dashboard's
 // process off the network, stand-in programs on its PATH, and startDaemon with everything that
 // would reach the real machine answered here. Runs only in the stage's own process

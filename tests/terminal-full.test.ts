@@ -3,14 +3,14 @@
 // one, that what is typed runs, that the switch and a revoke end it, and that ending it never
 // ends the bot's session.
 
+import type { InstanceService } from '../src/instances/instance-types.ts'
 import { expect } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { hasSession, newSession } from '../src/lib/system/tmux.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { mkdtempSync } from './tmp'
 import { DEVICE, get, post, signIn, withDaemon, type H } from './fixtures/live-daemon.ts'
-import type { InstanceService } from '../src/commands/instances.ts'
-import type { Instance } from '../src/lib/jobs/instance.ts'
+import type { Instance } from '../src/workers/instance.ts'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test, describe, afterAll, beforeAll } = needs('listen', 'tmux')
 
@@ -254,8 +254,8 @@ describe.if(hasTmux)('the line view and ad-hoc sessions follow the same switch',
 
 describe('an instance-wide Terminal switch is the upper bound', () => {
   test('auth.json terminal: false refuses even a device with its own switch on', async () => {
-    const { terminalPermission } = await import('../src/commands/terminal-access.ts')
-    const { updateAuth, authDir } = await import('../src/lib/access/auth-store.ts')
+    const { terminalPermission } = await import('../src/access/terminal-access.ts')
+    const { updateAuth, authDir } = await import('../src/access/auth-store.ts')
     const home = mkdtempSync('/tmp/bht-term-inst-')
     const dir = authDir(home)
     await updateAuth(dir, s => ({ ...s, terminal: false } as typeof s))

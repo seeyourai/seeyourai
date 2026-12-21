@@ -2,63 +2,40 @@
 // folder, the links bots declare, usage and telemetry from their transcripts, the
 // fleet and recent activity, and what one bot did on its other channels.
 
-import { isMaintainerBot, maintainerOf } from '../lib/bot/maintainer-store.ts'
+import { isMaintainerBot, maintainerOf } from '../host/index.ts'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { leadBot, leadHasFullScope } from '../lib/bot/lead-bot.ts'
-import { botEnvPath, botRefs, botsDirOf, resolveBotRef, type RosterOpts } from '../lib/bot/bot-roster.ts'
-import { gatherCapacity, isCapacityWindow } from '../lib/claude/capacity.ts'
+import { leadBot, leadHasFullScope, botRefs, resolveBotRef, type RosterOpts, gatherLinks, LINKS_FILE, telegramStateDirOf, configSet } from '../agents/index.ts'
+import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
 import { helperSteps, listHelpers } from '../lib/claude/helpers.ts'
-import { planLimits } from '../lib/claude/plan-limits.ts'
 import { browseBotDir, fileBrowserPolicy, readBotAsset, readBotFile } from '../lib/bot/botfiles.ts'
-import { DEFAULT_PORT } from '../lib/system/daemon-unit.ts'
-import { gatherLinks, LINKS_FILE } from '../lib/bot/bot-links.ts'
+import { DEFAULT_PORT } from '../service/index.ts'
 import { inventoryBot } from '../lib/bot/inspect.ts'
 import { parseWhySources } from '../lib/bot/why-parse.ts'
 import { verifyWhySources } from '../lib/bot/why-verify.ts'
-import { mergeRemoteFleet } from '../lib/channels/remote-fleet.ts'
-import { parseRemoteBot, RemoteAddressError } from '../lib/channels/remote-bots.ts'
-import { gatherTelemetry } from '../lib/claude/telemetry.ts'
+import { mergeRemoteFleet, parseRemoteBot, RemoteAddressError, type RemoteServices } from '../computers/index.ts'
 import { ACTIVITY_LIMIT, readChannelActivity } from '../lib/claude/channel-activity.ts'
-import { clearSwitchRecord } from './harness-switch-watch.ts'
-import { declaredProjectsRoot, providerStateDir, providerUrl } from '../lib/bot/provider.ts'
-import { ollamaModels, isOllamaModel } from '../lib/harness/ollama-models.ts'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { readTelegramLog } from '../lib/channels/telegram-log.ts'
-import { telegramStateDirOf } from '../lib/bot/config.ts'
-import { attachTelegramMedia } from '../lib/channels/telegram-media.ts'
-import { attachmentsDir } from './chat.ts'
-import { resolveOperator } from '../lib/channels/operator.ts'
+import { clearSwitchRecord } from '../session/app.ts'
+import { declaredProjectsRoot, CLAUDE_MODEL_LIST, harnessNamed, type HarnessAdapter, isModelId, isOllamaModel, type ModelList, modelLists, providerUrl } from '../harness/index.ts'
+import { aboutOf, harnessOf } from '../harness/which.ts'
+import { providerStateDir } from '../screen/session-notes.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { chatOf } from '../chat/index.ts'
+import { resolveOperator } from '../lib/core/operator.ts'
 import { gatherActivity } from './activity.ts'
-import { gatherBriefs, gatherFleet } from './fleet.ts'
-import type { RemoteServices } from './remote-services.ts'
-import { errorText, failed, hasFullAccess, homeOf, knownBots, no, nostore, ownerSessionRefusal, remoteBotIn, requireFull, type RouteCtx } from './route-kit.ts'
-import { gatherScheduleDetail, gatherScheduleRuns, gatherSchedules } from './schedules.ts'
-import { firedPayload } from '../lib/bot/schedule-check.ts'
-import { buildCalendar } from '../lib/bot/schedule-view.ts'
-import { parseLocalDate } from '../lib/bot/schedule-when.ts'
+import { gatherBriefs, gatherFleet } from '../agents/app.ts'
+import { errorText, failed, homeOf, knownBots, remoteBotIn } from './route-kit.ts'
+import { hasFullAccess, ownerSessionRefusal, requireFull, type RouteCtx } from '../access/index.ts'
+import { no, nostore } from '../lib/core/refusal.ts'
+import { schedulesOf, schedulesOnComputer } from '../schedules/index.ts'
+import { parseLocalDate, computerZone } from '../lib/core/dates.ts'
 import { observedModel } from '../lib/claude/observed-model.ts'
-import { readEffort } from '../lib/bot/effort.ts'
-import { modelOf, withFlagValue } from '../lib/bot/bot-cmd.ts'
-import { ANTIGRAVITY, CODEX, GROK, harnessOf } from '../lib/harness/harness.ts'
-import { AGY_STATE, parseAgyState } from '../lib/harness/antigravity.ts'
-import { CODEX_STATE, codexModelOf } from '../lib/harness/codex.ts'
-import { codexEffortOf, codexModels, isCodexEffort, withCodexEffort, withCodexModel } from '../lib/harness/codex-models.ts'
-import { codexLimits } from '../lib/harness/codex-limits.ts'
-import { GROK_STATE, grokModelOf } from '../lib/harness/grok.ts'
-import { agyModels } from '../lib/harness/agy-models.ts'
-import { agyLimits } from '../lib/harness/agy-limits.ts'
-import { grokLimits } from '../lib/harness/grok-limits.ts'
-import type { ProviderLimitsOpts } from '../lib/harness/provider-limits.ts'
-import { grokModels, withGrokModel } from '../lib/harness/grok-models.ts'
-import { isModelId, withModelFlag, type ModelList } from '../lib/harness/model-choices.ts'
-import { MODEL_CHOICES } from '../ui/botcmd.ts'
-import { configSet } from './bots.ts'
+import { readEffort, modelOf } from '../agent-settings/launch.ts'
+import { gatherPlanMeter } from '../plan/app.ts'
+import { planLeft, type ProviderLimitsOpts, planUsage } from '../plan/index.ts'
 import { join } from 'node:path'
-import { skillSourcesForBot } from '../lib/bot/skill-sources.ts'
-import { gatherUsage } from './usage.ts'
-import { gatherPlanMeter } from './plan-meter-run.ts'
-import { computerZone } from '../lib/jobs/local-time.ts'
+import { skillSourcesForBot } from '../skills/index.ts'
+import { attachTelegramMedia, readTelegramLog } from '../telegram/index.ts'
 
 export interface InsightOpts {
   botsDir?: string
@@ -66,23 +43,18 @@ export interface InsightOpts {
   hasSession: RosterOpts['hasSession']
   remote: RemoteServices
   /** The models `agy models` lists (tests pass their own). */
-  agyModels?: typeof agyModels
+  agyModels?: typeof modelLists.antigravity
   /** The models `grok models` lists (tests pass their own). */
-  grokModels?: typeof grokModels
-  codexModels?: typeof codexModels
+  grokModels?: typeof modelLists.grok
+  codexModels?: typeof modelLists.codex
   /** Where the plan readers look for provider CLIs (tests use an isolated path and home). */
   providerLimits?: Pick<ProviderLimitsOpts, 'pathEnv' | 'userHome' | 'timeoutMs'>
   /** The models installed in an Ollama, by its address (tests pass their own). */
-  ollamaModels?: typeof ollamaModels
+  ollamaModels?: typeof modelLists.ollama
 }
 
 /** Claude Code takes aliases it knows itself; no call is made to list them (ui/botcmd.ts). */
-const claudeModels: ModelList = { models: MODEL_CHOICES.map(c => ({ id: c.value, label: c.label })), at: null }
-
-/** BOT_CMD with --model set (or taken out for '': the user's own settings apply), the rest kept as written. */
-function withClaudeModel(botCmd: string, model: string): string {
-  return model ? withFlagValue(botCmd, '--model', model) : withModelFlag(botCmd, '--model', '')
-}
+const claudeModels: ModelList = CLAUDE_MODEL_LIST
 
 const HELPERS_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/helpers$/
 const MODEL_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/model$/
@@ -99,7 +71,7 @@ const BOT_READS = { '/api/calendar': 'calendar', '/api/schedules/runs': 'schedul
 
 /**
  * Another computer listed here with `--chat` may make those three reads for ONE bot of this
- * computer (`?bot=`, lib/access/host-credential.ts), for its own dashboard's read-only tabs.
+ * computer (`?bot=`, access/host-credential.ts), for its own dashboard's read-only tabs.
  * Anything else a host asks of them is refused here too, not only by the gate.
  */
 function hostRead(ctx: RouteCtx, url: URL, home: string): Response | null {
@@ -112,6 +84,7 @@ function hostRead(ctx: RouteCtx, url: URL, home: string): Response | null {
 export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
   const bots = knownBots(o)
   const running = { ...bots, hasSession: o.hasSession }
+  const scheds = schedulesOnComputer(running)
   const read = BOT_READS[url.pathname as keyof typeof BOT_READS]
   if (read) {
     const addr = remoteBotIn(url.searchParams.get('bot'), { decoded: true })
@@ -126,7 +99,6 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   }
   if (url.pathname === '/api/schedules' || url.pathname === '/api/calendar') {
     try {
-      const data = await gatherSchedules(running)
       if (url.pathname === '/api/calendar') {
         const days = Math.min(42, Math.max(1, Number(url.searchParams.get('days')) || 7))
         // ?bot=: one bot's (another computer's Schedules tab for it). Its instruction text stays
@@ -139,27 +111,27 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         const asked = (fromRaw && parseLocalDate(fromRaw)?.date) || now
         const YEAR = 366 * 86_400_000
         const from = new Date(Math.min(now.getTime() + YEAR, Math.max(now.getTime() - YEAR, asked.getTime())))
-        const cal = buildCalendar(bot ? data.filter(d => d.bot === bot) : data, from, days, now)
+        const cal = await scheds.calendar({ from, days, now, ...(bot ? { bot } : {}) })
         if (ctx.access === 'host') for (const d of cal.days) for (const e of d.events) e.body = ''
         return Response.json({ ...cal, zone: computerZone() }, nostore)
       }
-      return Response.json(data, nostore)
+      return Response.json(await scheds.list(), nostore)
     } catch (err) {
       return failed(err)
     }
   }
   // Did the schedules run: each one's last run, and its runs and missed slots over the last
-  // ?days= days (1-7, default 7), read from the transcripts (lib/bot/schedule-history.ts). ?bot= for one.
+  // ?days= days (1-7, default 7), read from the transcripts (schedules/history.ts). ?bot= for one.
   if (url.pathname === '/api/schedules/runs') {
     try {
       const days = Number(url.searchParams.get('days')) || undefined
       const bot = url.searchParams.get('bot') || undefined
-      return Response.json(await gatherScheduleRuns({ ...running, days, bot }), nostore)
+      return Response.json(await scheds.runs({ days, bot }), nostore)
     } catch (err) {
       return failed(err)
     }
   }
-  // One schedule in full: GET /api/schedules/detail?bot=&name= (lib/bot/schedule-detail.ts). The
+  // One schedule in full: GET /api/schedules/detail?bot=&name= (schedules/detail.ts). The
   // name is checked against the files the list shows, and the prompt goes out size-capped and
   // with secrets masked. Read-only; nothing here writes a schedule.
   if (url.pathname === '/api/schedules/detail') {
@@ -168,7 +140,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     const name = url.searchParams.get('name') ?? ''
     if (!bot || !name) return no('missing ?bot= or ?name=', 400)
     try {
-      const found = await gatherScheduleDetail({ ...running, bot, name })
+      const found = await scheds.detail({ bot, name })
       if (found.ok && found.detail.check) found.detail.check.canApprove = ownerSessionRefusal(ctx) === null
       return found.ok ? Response.json(found.detail, nostore) : no(found.error, found.status)
     } catch (err) {
@@ -185,7 +157,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     const id = url.searchParams.get('id') ?? ''
     try {
       const ref = await resolveBotRef(bot, bots)
-      const path = ref && firedPayload(homeOf(o), ref.name, id)
+      const path = ref && schedulesOf({ home: homeOf(o), agent: ref.name, dir: ref.dir }).firedPayload(id)
       if (!path) return no('not found', 404)
       const file = Bun.file(path)
       if (!(await file.exists())) return no('not found', 404)
@@ -289,7 +261,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       return failed(err, status)
     }
   }
-  // Links each bot declares in its own links.json (lib/bot/bot-links.ts). `?bot=` for
+  // Links each bot declares in its own links.json (agents/links.ts). `?bot=` for
   // one bot; `?probe=1` also checks reachability (opt-in: real network calls).
   if (url.pathname === '/api/links') {
     const probe = url.searchParams.get('probe') === '1'
@@ -321,14 +293,14 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       return failed(err)
     }
   }
-  // The last N hours by what started each turn, by card and by where it ran (commands/usage-window.ts). ?hours= (default 24, at most 720).
+  // The last N hours by what started each turn, by card and by where it ran (plan/usage-window-run.ts). ?hours= (default 24, at most 720).
   if (url.pathname === '/api/usage/window') {
     try {
       const known = (await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir }))
       const hours = Math.min(720, Math.max(0.1, Number(url.searchParams.get('hours')) || 24))
-      const { gatherWindow } = await import('./usage-window.ts')
-      const { allJobsReader } = await import('../lib/jobs/clone-jobs.ts')
-      return Response.json(await gatherWindow({ hours, bots: known, jobs: allJobsReader(homeOf(o)) }), nostore)
+      const { gatherWindow } = await import('../plan/app.ts')
+      const { jobsAt } = await import('../workers/index.ts')
+      return Response.json(await gatherWindow({ hours, bots: known, jobs: jobsAt(homeOf(o)).reader() }), nostore)
     } catch (err) {
       return failed(err)
     }
@@ -336,14 +308,14 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   if (url.pathname === '/api/usage') {
     try {
       const known = (await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir }))
-      const { buckets: _buckets, ...usage } = await gatherUsage({ bots: known })
+      const { buckets: _buckets, ...usage } = await planUsage.sessions({ bots: known })
       return Response.json(usage, nostore)
     } catch (err) {
       return failed(err)
     }
   }
   // The 7-day plan meter per Claude account, its burn rate and pace, and what a dollar of work is
-  // worth in meter points: all estimates (lib/claude/plan-meter.ts).
+  // worth in meter points: all estimates (plan/meter.ts).
   if (url.pathname === '/api/plan-meter') {
     try {
       return Response.json(await gatherPlanMeter({ home: homeOf(o), bots }), nostore)
@@ -352,24 +324,24 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     }
   }
   // Tool, MCP and per-model token/cost telemetry read from the bots' transcripts
-  // (lib/claude/telemetry.ts). Read-only, credential values masked. ?bot=, ?sinceHours= (default 24).
+  // (plan/telemetry.ts). Read-only, credential values masked. ?bot=, ?sinceHours= (default 24).
   if (url.pathname === '/api/telemetry') {
     try {
       const known = (await botRefs(bots)).map(b => ({ name: b.name, dir: b.dir }))
       const bot = url.searchParams.get('bot') ?? undefined
       const sinceHours = Math.min(720, Math.max(1, Number(url.searchParams.get('sinceHours')) || 24))
-      return Response.json(await gatherTelemetry({ bots: known, bot, sinceHours }), nostore)
+      return Response.json(await planUsage.events({ bots: known, bot, sinceHours }), nostore)
     } catch (err) {
       return failed(err)
     }
   }
   // How many agents and sub-agents ran, on which models, how deep, and their tokens
-  // (lib/claude/capacity.ts), beside the plan meter. ?window=now|hour|today|week (default today).
-  // The meter is the cached reading only (lib/claude/plan-limits.ts): bot sessions keep it warm.
+  // (plan/capacity.ts), beside the plan meter. ?window=now|hour|today|week (default today).
+  // The meter is the cached reading only (plan/limits.ts): bot sessions keep it warm.
   // POST /api/capacity/plan below is the only live read.
   if (url.pathname === '/api/capacity') {
     const window = url.searchParams.get('window') ?? 'today'
-    if (!isCapacityWindow(window)) return Response.json({ error: 'window must be now, hour, today or week' }, { status: 400, ...nostore })
+    if (!planUsage.isCapacityWindow(window)) return Response.json({ error: 'window must be now, hour, today or week' }, { status: 400, ...nostore })
     try {
       const home = homeOf(o)
       const refs = await botRefs(bots)
@@ -382,11 +354,11 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       })))
       const cached = { ...o.providerLimits, cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }
       const [capacity, plan, agyPlan, grokPlan, codexPlan] = await Promise.all([
-        gatherCapacity({ bots: list, window }),
-        planLimits({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
-        agyLimits(cached),
-        grokLimits(cached),
-        codexLimits(cached),
+        planUsage.capacity({ bots: list, window }),
+        planLeft.claude({ cacheOnly: true, ttlMs: Number.POSITIVE_INFINITY, home }),
+        planLeft.antigravity(cached),
+        planLeft.grok(cached),
+        planLeft.codex(cached),
       ])
       return Response.json({ ...capacity, plan, agyPlan, grokPlan, codexPlan }, nostore)
     } catch (err) {
@@ -403,10 +375,10 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     const home = homeOf(o)
     const fresh = { ...o.providerLimits, fresh: true, home }
     const [plan, agyPlan, grokPlan, codexPlan] = await Promise.all([
-      planLimits({ fresh: true, home }),
-      agyLimits(fresh),
-      grokLimits(fresh),
-      codexLimits(fresh),
+      planLeft.claude({ fresh: true, home }),
+      planLeft.antigravity(fresh),
+      planLeft.grok(fresh),
+      planLeft.codex(fresh),
     ])
     return Response.json({ ...plan, agyPlan, grokPlan, codexPlan }, nostore)
   }
@@ -424,11 +396,11 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         wantRemote ? (brief ? o.remote.fleet.list() : o.remote.fleet.get()) : null,
       ])
       const list = remote ? mergeRemoteFleet(local, remote) : local
-      // The lead bot (lib/bot/lead-bot.ts) is one of THIS computer's bots, flagged on its row.
+      // The lead bot (agents/lead.ts) is one of THIS computer's bots, flagged on its row.
       const lead = leadBot(homeOf(o), o.botsDir ?? botsDirOf(homeOf(o)))
       const full = lead !== null && leadHasFullScope(homeOf(o), o.botsDir ?? botsDirOf(homeOf(o)))
       if (lead) for (const b of list.bots as { bot: string; lead?: boolean; leadFullScope?: boolean; remote?: unknown }[]) if (b.bot === lead && !b.remote) { b.lead = true; if (full) b.leadFullScope = true }
-      // This computer's Host (lib/bot/maintainer-role.ts), flagged on its row as the lead is.
+      // This computer's Host (host/role.ts), flagged on its row as the lead is.
       const maintainer = maintainerOf(homeOf(o))?.name
       if (maintainer) for (const b of list.bots as { bot: string; maintainer?: boolean; remote?: unknown }[]) if (b.bot === maintainer && !b.remote) b.maintainer = true
       // Another computer never sees it: only its owner reads it, on this computer's own dashboard.
@@ -457,7 +429,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   // GET /api/bot/<name>/activity?limit=: what the bot did on Telegram, mail and schedules, read
   // from the tails of its transcripts (lib/claude/channel-activity.ts) for the Chat timeline.
   // The text is the people's own, so a full-access device only, or another seeyourai computer listed
-  // here to read this computer's chats (`auth hosts add <name> --chat`: lib/access/host-credential
+  // here to read this computer's chats (`auth hosts add <name> --chat`: access/host-credential
   // hostRoute), which already reads the web chats and each bot's newest line on any channel
   // (lastActivity in /api/fleet). A Telegram item is named by person (never by chat number) and
   // carries `operator: true` when it is the operator's own direct chat.
@@ -497,7 +469,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
   // An Antigravity or Grok Build bot (BOT_HARNESS) answers from its hooks' state file instead. With
   // ?choices=1 every bot lists the models it can take: Claude Code its aliases, the others what
   // `agy models` / `grok models` name (run again with &refresh=1, at most once a minute:
-  // lib/harness/model-choices.ts). POST {model} sets the flag in its BOT_CMD ('' = the tool's own
+  // harness/shared/model-choices.ts). POST {model} sets the flag in its BOT_CMD ('' = the tool's own
   // default), full access only, applied at its next restart. A bot on a provider (Ollama) lists the models installed in its Ollama
   // (/api/tags) and POST sets BOT_PROVIDER_MODEL, which it reads at launch: also its next restart.
   const modelRoute = MODEL_RE.exec(url.pathname)
@@ -512,10 +484,14 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         .then(t => parseEnvFile(t), () => ({} as Record<string, string>)) // a folder bot has no .env
       const botCmd = raw.BOT_CMD ?? ''
       const kind = harnessOf(raw).harness.kind
+      const tool = harnessNamed(kind)
+      // A program's model list; a test's own list stands in for the program's.
+      const injected: Partial<Record<string, { get(refresh: boolean): Promise<ModelList> }>> = { codex: o.codexModels, grok: o.grokModels, antigravity: o.agyModels }
+      const modelsOf = (p: HarnessAdapter, refresh: boolean): Promise<ModelList> => injected[p.kind]?.get(refresh) ?? p.models!.list(refresh)
       const wantChoices = url.searchParams.get('choices') === '1'
       const refresh = url.searchParams.get('refresh') === '1'
       // A bot on a provider (Ollama) keeps its model in BOT_PROVIDER_MODEL, not in BOT_CMD.
-      const provider = kind === 'claude-code' && !!raw.BOT_PROVIDER
+      const provider = tool.takesClaudeSettings && !!raw.BOT_PROVIDER
       if (req.method === 'POST') {
         // One shape for every tool: {model} sets its flag in BOT_CMD ('' takes it out: the tool's own default).
         const denied = requireFull(ctx.access)
@@ -530,66 +506,40 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
           return Response.json({ ok: true, configured: model, restart: true }, nostore)
         }
         if (model === null || (model && !isModelId(model))) return no('model: an id from the list, or "" for the default', 400)
-        const launchCmd = botCmd || (kind === 'grok' ? GROK.defaultCmd : kind === 'codex' ? CODEX.defaultCmd : kind === 'antigravity' ? ANTIGRAVITY.defaultCmd : '')
+        const launchCmd = botCmd || (tool.status && tool.bin ? tool.defaultCmd : '')
         if (!launchCmd) return no('this agent has no launch command (BOT_CMD) to set a model in', 400)
         const effort = body?.effort
-        if (kind === 'codex' && effort !== undefined && effort !== '' && !isCodexEffort(effort)) return no('Choose a Codex reasoning effort or use the default', 400)
-        let next = kind === 'grok' ? withGrokModel(launchCmd, model) : kind === 'codex' ? withCodexModel(launchCmd, model) : kind === 'antigravity' ? withModelFlag(launchCmd, '--model', model) : withClaudeModel(launchCmd, model)
-        if (kind === 'codex' && typeof effort === 'string') next = withCodexEffort(next, effort)
+        if (tool.effort?.valid && effort !== undefined && effort !== '' && !tool.effort.valid(effort)) return no(`Choose a ${tool.label} reasoning effort or use the default`, 400)
+        let next = tool.model.with(launchCmd, model)
+        if (tool.effort?.with && typeof effort === 'string') next = tool.effort.with(next, effort)
         await configSet(botsDir, ref.name, 'BOT_CMD', next)
         clearSwitchRecord(providerStateDir(homeOf(o), ref.name)) // a model change with no restart is not a switch to check
-        return Response.json({ ok: true, configured: kind === 'grok' ? grokModelOf(next) : kind === 'codex' ? codexModelOf(next) : modelOf(next), restart: true }, nostore)
+        return Response.json({ ok: true, configured: tool.model.of(next), restart: true }, nostore)
       }
       // ?harness=<tool>: the models a tool would offer this bot, to choose from before switching to it.
       const forTool = url.searchParams.get('harness')
       if (req.method === 'GET' && wantChoices && forTool) {
-        if (forTool === 'claude-code' || forTool === 'claude-agent-sdk') return Response.json({ bot: ref.name, choices: claudeModels }, nostore)
-        const choices = forTool === 'grok' ? await (o.grokModels ?? grokModels).get(refresh)
-          : forTool === 'codex' ? await (o.codexModels ?? codexModels).get(true)
-          : forTool === 'antigravity' ? await (o.agyModels ?? agyModels).get(refresh)
+        const asked = forTool === 'ollama' ? undefined : aboutOf(forTool)
+        const program = asked ? harnessNamed(asked.kind) : undefined
+        const choices = program?.models ? await modelsOf(program, program.models.fresh || refresh)
           : forTool === 'ollama' ? await (async () => {
             const endpoint = providerUrl(raw)
-            return endpoint.error ? { models: [], at: null, error: endpoint.error } : await (o.ollamaModels ?? ollamaModels)(endpoint.url).get(refresh)
+            return endpoint.error ? { models: [], at: null, error: endpoint.error } : await (o.ollamaModels ?? modelLists.ollama)(endpoint.url).get(refresh)
           })()
           : null
         if (!choices) return no('harness: claude-code, claude-agent-sdk, antigravity, grok, codex or ollama', 400)
         return Response.json({ bot: ref.name, choices }, nostore)
       }
-      if (kind === 'codex') {
-        const st = parseAgyState(await readFile(join(ref.dir, '.watchdog', CODEX_STATE), 'utf8').catch(() => null))
-        const effort = codexEffortOf(botCmd)
+      if (tool.status && tool.effort) {
+        // A program with hooks says itself which model it runs; its launch command says which one it was told to.
+        const st = tool.status(join(ref.dir, '.watchdog'))
+        const choices = wantChoices ? await modelsOf(tool, refresh) : undefined
         return Response.json({
           bot: ref.name,
-          harness: 'codex',
-          observed: st?.model ? { model: st.model, at: new Date(st.at).toISOString() } : null,
-          configured: codexModelOf(botCmd || CODEX.defaultCmd),
-          effort: { level: effort, source: effort ? 'BOT_CMD' : 'Codex default' },
-          ...(wantChoices ? { choices: await (o.codexModels ?? codexModels).get(refresh) } : {}),
-        }, nostore)
-      }
-      if (kind === 'grok') {
-        // A Grok Build bot: what its hooks last saw, and the -m its launch command names.
-        const st = parseAgyState(await readFile(join(ref.dir, '.watchdog', GROK_STATE), 'utf8').catch(() => null))
-        const choices = wantChoices ? await (o.grokModels ?? grokModels).get(refresh) : undefined
-        return Response.json({
-          bot: ref.name,
-          harness: 'grok',
-          observed: st?.model ? { model: st.model, at: new Date(st.at).toISOString() } : null,
-          configured: grokModelOf(botCmd || GROK.defaultCmd),
-          effort: { level: '', source: 'grok chooses its own' },
-          ...(choices ? { choices } : {}),
-        }, nostore)
-      }
-      if (kind === 'antigravity') {
-        const launchCmd = botCmd || ANTIGRAVITY.defaultCmd
-        const st = parseAgyState(await readFile(join(ref.dir, '.watchdog', AGY_STATE), 'utf8').catch(() => null))
-        const choices = wantChoices ? await (o.agyModels ?? agyModels).get(refresh) : undefined
-        return Response.json({
-          bot: ref.name,
-          harness: 'antigravity',
-          observed: st?.model ? { model: st.model, at: new Date(st.at).toISOString() } : null,
-          configured: modelOf(launchCmd),
-          effort: { level: '', source: 'part of the model name' },
+          harness: kind,
+          observed: st.model ? { model: st.model, at: new Date(st.at!).toISOString() } : null,
+          configured: tool.model.of(botCmd || tool.defaultCmd),
+          effort: tool.effort.of(botCmd),
           ...(choices ? { choices } : {}),
         }, nostore)
       }
@@ -601,10 +551,10 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         const endpoint = providerUrl(raw)
         const choices = !wantChoices ? undefined
           : endpoint.error ? { models: [], at: null, error: endpoint.error }
-          : await (o.ollamaModels ?? ollamaModels)(endpoint.url).get(refresh)
+          : await (o.ollamaModels ?? modelLists.ollama)(endpoint.url).get(refresh)
         return Response.json({ bot: ref.name, observed, configured: raw.BOT_PROVIDER_MODEL?.trim() || null, effort, provider: true, ...(choices ? { choices } : {}) }, nostore)
       }
-      return Response.json({ bot: ref.name, observed, configured: modelOf(botCmd), effort, ...(kind === 'claude-agent-sdk' ? { harness: 'claude-agent-sdk' } : {}), ...(wantChoices ? { choices: claudeModels } : {}) }, nostore)
+      return Response.json({ bot: ref.name, observed, configured: modelOf(botCmd), effort, ...(tool.model.setting ? { harness: kind } : {}), ...(wantChoices ? { choices: claudeModels } : {}) }, nostore)
     } catch (err) {
       return no(errorText(err), 500)
     }
@@ -641,13 +591,13 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       // Its Telegram messages with the operator are told apart from everyone else's (the chat id stays here).
       const operatorChatId = resolveOperator(raw ?? {}, home).chatId
       // An agent on Antigravity, Grok Build or Codex has no Claude transcript: its Telegram messages come from
-      // the log our telegram channel keeps (lib/channels/telegram-log.ts); its mail and schedules are not read here.
-      const hookHarness = raw && harnessOf(raw).harness.kind !== 'claude-code'
+      // the log our telegram channel keeps (telegram/log.ts); its mail and schedules are not read here.
+      const hookHarness = raw && harnessOf(raw).harness.messages !== 'channels'
       const items = hookHarness
         ? readTelegramLog(telegramStateDirOf(home, ref.name, raw), { limit, ...(operatorChatId ? { operatorChatId } : {}) })
         : readChannelActivity(ref.dir, { limit, keepPaths: true, ...(root ? { root } : {}), ...(operatorChatId ? { operatorChatId } : {}) }).items
       // Telegram's pictures and files are copied into the bot's chat store, so the page shows them like web attachments.
-      return Response.json({ bot: ref.name, items: attachTelegramMedia(items, attachmentsDir(home, ref.name)) }, nostore)
+      return Response.json({ bot: ref.name, items: attachTelegramMedia(items, chatOf(home, ref.name).paths.attachments) }, nostore)
     } catch (err) {
       return no(errorText(err), 500)
     }

@@ -1,4 +1,4 @@
-// Clones (commands/instances.ts): live copies of an agent, started for one task each. Each running clone is an indented row under its
+// Clones (instances/instances.ts): live copies of an agent, started for one task each. Each running clone is an indented row under its
 // agent in the left list, marked "clone", and opens as its own chat. Start a clone is in the agent's menus.
 
 import { COMPOSER_NOISE, shot, type Scene, tabOpen } from '../scene-kit.ts'

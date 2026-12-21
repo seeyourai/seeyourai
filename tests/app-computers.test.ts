@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { computersAction, computersApi, computersSheetOpen, setComputersSheet } from '../src/ui/app-computers.ts'
-import { menuItems } from '../src/ui/nav.ts'
+import { menuItems } from '../src/lib/core/nav.ts'
 
 const ui = (f: string) => import(`../src/ui/${f}`)
 const { MenuPanel } = (await ui('components/NavMenu.tsx')) as {

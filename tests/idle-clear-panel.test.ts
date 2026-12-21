@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { idleSummary } from '../src/lib/bot/idle-defaults.ts'
+import { idleSummary } from '../src/session/idle-defaults.ts'
 
 describe('the Clear when idle line', () => {
   test('the default', () => {

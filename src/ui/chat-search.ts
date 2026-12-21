@@ -6,7 +6,7 @@
 //
 // Hits come newest first (index 0 is the newest message).
 
-import { normalizeQuery, worthSearching } from '../lib/channels/chat-search.ts'
+import { normalizeQuery, worthSearching } from '../chat/view.ts'
 
 /** Typing pause before a search is sent, in ms. */
 export const SEARCH_DELAY_MS = 300

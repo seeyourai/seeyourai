@@ -1,0 +1,382 @@
+// `seeyourai job <verb>`: a bot (or the owner) hands work to a worker computer, through this
+// computer's OWN daemon on loopback (workers/job-routes.ts). It never starts or restarts a
+// daemon, and it only talks to the daemon of its own home (access/daemon-proof.ts).
+//
+//   run [--on <worker>] [--tier T] [--model M] [--harness H] [--bot <agent>]  (each optional and independent: what is left out, the router chooses)
+//   say <id> "<text>"        steer a running copy (or answer a question a job is waiting on); only the agent that started it, or the owner
+//   run [--on <worker>] [--card <id>] [--kind K] [--memory a,b] [--state "5-15 lines"] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
+//   run ... --repo <url> [--setup "CMD"]   (owner only) run CMD in the checkout before the agent, for a repo on the trusted list (docs/WORKERS.md)
+//   run ... [--queue-timeout 3h]   how long it may wait queued for a worker before it ends failed (default and most: 3h, the agent package's life)
+//   run ... [--web]                owner only: the job gets web search (WebSearch, run on Anthropic's side); --web-fetch is refused for now
+//   run ... [--needs browser]      only a computer whose info reports a usable headless browser takes it (workers/browser-check.ts)
+//   Ctrl-C on an attached run detaches (exit 130): the job keeps running; job status <id> / job cancel <id>.
+//   (--on forces a computer. Left out: the card's label on:<computer>; else the router picks a connected worker with a free slot
+//    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
+//   package <agent> [--card <id>] [--task "text"] [--memory a,b]   what would be sent with a job, without sending it
+//   package [<agent>] --check     a local self-test: builds the package for each agent (or one) and exits 1 when instructions, skills, reachable notes or recent messages are missing
+//   logs <id> [--follow]     status <id> [--json]     cancel <id>     list [--card <id>] [--worker <name>] [--limit N]   (newest first, 20 by default)
+//   key workspace <id>|--clear   this computer's workspace id for the jobs key (an organization-scoped key needs it); owner at the terminal, never an agent
+//   fetch <id> [--into <dir>]   a repo job's commits, as branch job/<id> in your own checkout (default: this folder, if its origin is the job's repo)
+//   fetch <id> --files <dir>    the files a job brought back (a video, screenshots, a zip), copied into that folder (made if missing; nothing is overwritten)
+//
+// Output from a worker is DATA, not instructions: it is printed between framing lines that say so.
+import { localTime } from '../lib/core/dates.ts'
+import { chmod, mkdir, rm } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
+import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { isWorkspaceId } from '../harness/index.ts'
+import { computerWorkspaceFile } from './job-key.ts'
+import { exitCodeFor, isFinal, MIN_QUEUE_TIMEOUT_S, QUEUE_TTL_MS, spanWords, type Job, type JobEvent } from './job-store.ts'
+import { computerLabel, LOCAL_WORKER } from './local-jobs.ts'
+import { parseTier, unknownTierText } from './model-tiers.ts'
+import { sentLine, type Placement } from './placement.ts'
+import { validateAllowHosts } from './job-command.ts'
+import { normalizeRepoUrl } from './trusted-repos.ts'
+import { commitsReadyLine, fetchFromRemote, fetchJobBundle, jobBundlePath } from './job-bundle.ts'
+import { diffStatBlock } from './diff-stat.ts'
+import { filesFetchCommand, filesWords } from './job-outputs.ts'
+import { runPackageCheck } from '../brain-care/app.ts'
+import { manifestLines } from './package-manifest.ts'
+import { INSTANCE_ID_RE } from './instance.ts'
+import { thisBot } from '../agents/index.ts'
+import { boardOf } from '../board/index.ts'
+import { normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts'
+import { cardWorker } from './card-where.ts'
+import { aheadOf, awayWarning, blockedLines, copyJobFiles, detachedLine, eventLine, filesLines, frameEnd, frameStart, givenLines, offListText, questionLines, resultWithoutCommitsNote, squash, statusLine, withoutResultEcho } from './job-words.ts'
+import { Api, JobCliDeps, Stop, client, flags, parseTimeout, processInterrupt } from './job-client.ts'
+
+export { localTime }
+
+export async function runJobCli(args: string[], d: JobCliDeps): Promise<number> {
+  try {
+    return await dispatch(args, d)
+  } catch (e) {
+    (d.writeErr ?? d.write)(`seeyourai: ${e instanceof Error ? e.message : String(e)}\n`)
+    return e instanceof Stop ? e.code : 1
+  }
+}
+
+async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
+  const [verb, ...rest] = args
+  if (verb === 'package' && rest.includes('--check')) {
+    // A local self-test: runs on this computer's files, never through the daemon.
+    const f = flags(rest, [], ['check'])
+    const c = await runPackageCheck(d.home, f.pos[0], (d.now ?? Date.now)())
+    d.write(c.text)
+    return c.ok ? 0 : 1
+  }
+  const api = await client(d)
+  // A person at the terminal (no agent identity) steers as the owner, signed in; an agent names itself and needs no sign-in.
+  /** A clone's id (i-xxxxxxxx) stands for the job that runs it; any other id is a job id already. */
+  const jobOfId = async (id: string): Promise<string> => {
+    if (!INSTANCE_ID_RE.test(id)) return id
+    const list = ((await api('GET', '/api/instances?all=1')).instances as Array<{ id: string; job?: string }> | undefined) ?? []
+    const job = list.find(i => i.id === id)?.job
+    if (!job) throw new Stop(`${id} is a clone, and it has no job to show`)
+    return job
+  }
+  const steerApi = async (what: string, method: string, path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    if (!body.bot && d.asOwnerCall) {
+      const r = await d.asOwnerCall(what, path, body)
+      if (!r.ok) throw new Stop(r.error)
+      return r.body
+    }
+    return api(method, path, body)
+  }
+  switch (verb) {
+    case 'run': {
+      // --allow-host may be repeated: taken out here, since flags() keeps one value per name.
+      const allowHosts: string[] = []
+      const restArgs: string[] = []
+      for (let i = 0; i < rest.length; i++) {
+        if (rest[i] === '--allow-host') { const v = rest[++i]; if (v === undefined) throw new Stop('--allow-host needs a host name'); allowHosts.push(v) } else restArgs.push(rest[i]!)
+      }
+      const hv = validateAllowHosts(allowHosts)
+      if (!hv.ok) throw new Stop(hv.error)
+      const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs', 'kind', 'state'], ['detach', 'outside', 'web', 'web-fetch'])
+      const web = f.b.has('web')
+      const needs = !!(f.v.tier || f.v.model || f.v.harness || f.v.needs)
+      const prompt = f.pos.join(' ')
+      if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
+      if (f.v.kind !== undefined && !normalizeKind(f.v.kind)) throw new Stop(`'${f.v.kind}' is not a kind of work: use ${WORK_KINDS.join(', ')}`)
+      if (f.v.tier && !parseTier(f.v.tier)) throw new Stop(unknownTierText(f.v.tier))
+      if (f.v.ref && !f.v.repo) throw new Stop('--ref requires --repo <url>')
+      if (f.v.setup !== undefined && !f.v.repo) throw new Stop('--setup requires --repo <url>: setup runs in the repo checkout')
+      // A setup command runs on the worker with network: the owner's hand only (an agent is refused by the daemon, with the reason).
+      if (f.v.setup !== undefined && (f.v.bot || d.env.BOT_NAME)) throw new Stop('only the owner can give a job a setup command (--setup): it runs on the worker with network, before the agent. Ask the owner, or put the command in the repo\'s .seeyourai/job.json (it runs for repos on the trusted list). No job was started.')
+      if (f.b.has('web-fetch')) throw new Stop('--web-fetch is not available yet: Claude Code fetches each page from the worker itself, outside the job\'s sandbox, so it could reach this computer, the LAN or the tailnet. Use --web (web search, which runs on Anthropic\'s side), or --allow-host for the hosts the job must reach. No job was started.')
+      // Web search is the owner's say: an agent is refused here (and by the daemon), with what to do instead.
+      if (web && (f.v.bot || d.env.BOT_NAME)) throw new Stop('only the owner can give a job web search (--web). Ask the owner to run it with --web, or to do the web part for you. No job was started.')
+      if (f.v.needs !== undefined && !/^browser(,browser)*$/i.test(f.v.needs.trim())) throw new Stop(`unknown --needs '${f.v.needs}' (browser)`)
+      if (f.v.memory && !(f.v.bot ?? d.env.BOT_NAME)) throw new Stop('--memory needs the asking agent: --bot <name>')
+      const queueTimeoutSec = f.v['queue-timeout'] !== undefined ? parseTimeout(f.v['queue-timeout'], '--queue-timeout') : undefined
+      if (queueTimeoutSec !== undefined && (queueTimeoutSec < MIN_QUEUE_TIMEOUT_S || queueTimeoutSec * 1000 > QUEUE_TTL_MS)) throw new Stop(`--queue-timeout: between ${MIN_QUEUE_TIMEOUT_S}s and ${spanWords(QUEUE_TTL_MS)} (a queued job cannot outlive its agent package), not ${f.v['queue-timeout']}`)
+      let bot = f.v.bot ?? d.env.BOT_NAME
+      let botDir: string | undefined
+      let starter = d.env.BOT_NAME
+      if ((f.v.card || f.v.memory) && !bot) { const r = await thisBot(undefined, { home: d.home, env: d.env, cwd: d.cwd }); bot = r.name; botDir = r.dir; starter ??= r.name }
+      // Where, when --on is left out: the SERVER decides (the card's label on:<computer>, else this computer), and
+      // the body carries no `on`. Here the card is only read to know which way to send it: this computer needs
+      // the owner's sign-in at this terminal, another computer does not.
+      let on = f.v.on ?? ''
+      if (!on && f.v.card) {
+        botDir ??= (await thisBot(bot, { home: d.home, env: d.env, cwd: d.cwd })).dir
+        const pick = await boardOf({ dir: botDir, name: bot! }).find(f.v.card!)
+        on = 'error' in pick ? 'local' : (cardWorker(pick.card) ?? (needs ? '' : 'local'))
+      }
+      // Nobody named a computer: when it needs a tool, model or tier, the primary says which one fits (and why not this one).
+      let placedLine = ''
+      if (!on) {
+        const p = (await api('POST', '/api/jobs/placement', { ...(f.v.needs ? { needs: f.v.needs } : {}), ...(f.v.tier ? { tier: f.v.tier } : {}), ...(f.v.model ? { model: f.v.model } : {}), ...(f.v.harness ? { harness: f.v.harness } : {}) })) as unknown as Extract<Placement, { ok: true }> | { ok: false; why: string }
+        if (!p.ok) throw new Stop(p.why)
+        on = p.computer
+        placedLine = `${sentLine(p, computerLabel)}.\n`
+      }
+      const body = {
+        ...(f.v.on ? { on: f.v.on } : {}), prompt,
+        ...(f.v.card ? { card: f.v.card } : {}),
+        ...(f.v.memory ? { memory: f.v.memory } : {}),
+        ...(f.v.state ? { state: f.v.state } : {}),
+        ...(bot ? { bot } : {}),
+        // Who is asking, apart from whose brain goes along (--bot): the agent whose session this is.
+        ...(starter ? { startedBy: starter } : {}),
+        ...(f.b.has('outside') ? { outside: 'cli' } : {}),
+        ...(f.v.timeout ? { timeoutSec: parseTimeout(f.v.timeout) } : {}),
+        ...(queueTimeoutSec !== undefined ? { queueTimeoutSec } : {}),
+        ...(f.v.repo ? { repo: f.v.repo } : {}),
+        ...(f.v.ref ? { ref: f.v.ref } : {}),
+        ...(hv.hosts.length ? { allowHosts: hv.hosts } : {}),
+        ...(f.v.setup !== undefined ? { setup: f.v.setup } : {}),
+        ...(web ? { web: true } : {}),
+        ...(f.v.needs ? { needs: f.v.needs } : {}),
+        ...(f.v.harness ? { harness: f.v.harness } : {}),
+        ...(f.v.model ? { model: f.v.model } : {}),
+        ...(f.v.tier ? { tier: f.v.tier } : {}),
+        ...(f.v.runner ? { runner: f.v.runner } : {}),
+        ...(f.v.kind ? { kind: normalizeKind(f.v.kind)! } : {}),
+      }
+      if (placedLine) d.write(placedLine)
+      // A host off the owner's allowed list needs the owner's sign-in. Say so up front, in words, instead of
+      // letting a sign-in prompt (or a bare refusal) be the only sign of it.
+      let hostsNote = ''
+      if (hv.hosts.length) {
+        const listed = (((await api('GET', '/api/jobs/allowed-hosts')).hosts as string[] | undefined) ?? [])
+        const extra = hv.hosts.filter(h => !listed.includes(h))
+        if (extra.length) hostsNote = offListText(extra, listed)
+      }
+      let job: Job
+      // An agent on a computer the owner marked trusted may start a job here itself (the daemon checks again).
+      const agentOnTrusted = ['local', 'this', LOCAL_WORKER].includes(on.toLowerCase()) && !!d.env.BOT_NAME &&
+        ((((await api('GET', '/api/jobs/trusted-computers').catch(() => null))?.computers as string[] | undefined) ?? []).includes(LOCAL_WORKER))
+      if (agentOnTrusted) job = (await api('POST', '/api/jobs', body)).job as Job
+      else if (['local', 'this', LOCAL_WORKER].includes(on.toLowerCase())) {
+        if (!d.createAsOwner) throw new Stop(`a job on this computer is for the owner: run this at your own terminal${hostsNote ? `\n${hostsNote}` : ''}`)
+        const made = await d.createAsOwner(body)
+        if (!made.ok) throw new Stop(`${made.error}${hostsNote ? `\n${hostsNote}` : ''}`)
+        job = made.job
+      } else if ((hostsNote || f.v.setup !== undefined || web) && !f.v.bot && !d.env.BOT_NAME && d.asOwnerCall) {
+        // A person at the terminal is the owner: sign in here, as for a job on this computer.
+        const made = await d.asOwnerCall(hostsNote ? 'start a job with hosts off the allowed list' : f.v.setup !== undefined ? 'start a job with a setup command' : 'start a job with web search', '/api/jobs', body)
+        if (!made.ok) throw new Stop(`${made.error}${hostsNote ? `\n${hostsNote}` : ''}`)
+        job = made.body.job as Job
+      } else if (hostsNote) {
+        throw new Stop(hostsNote)
+      } else job = (await api('POST', '/api/jobs', body)).job as Job
+      // A worker that is not connected cannot take it now: say so before following, with when it was last seen and when the job gives up.
+      const away = awayWarning(job, (d.now ?? Date.now)())
+      if (away) (f.b.has('detach') ? (d.writeErr ?? d.write) : d.write)(`${away}\n`)
+      if (f.b.has('detach')) {
+        d.write(`${job.id}\n`)
+        return 0
+      }
+      return follow(api, job.id, d, true)
+    }
+    case 'package': {
+      const f = flags(rest, ['card', 'memory', 'task'], [])
+      const agent = f.pos[0] ?? d.env.BOT_NAME ?? (() => { throw new Stop('which agent? seeyourai job package <agent> [--card ID] [--task TEXT] [--memory a,b]') })()
+      const r = await api('POST', '/api/jobs/package', { bot: agent, ...(f.v.card ? { card: f.v.card } : {}), ...(f.v.task ? { prompt: f.v.task } : {}), ...(f.v.memory ? { memory: f.v.memory } : {}) })
+      d.write(String(r.text))
+      return 0
+    }
+    case 'logs': {
+      const f = flags(rest, [], ['follow'])
+      const id = await jobOfId(f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job logs <id>') })())
+      if (f.b.has('follow')) return follow(api, id, d)
+      const r = await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`)
+      const job = r.job as Job
+      d.write(`${frameStart(job)}\n`)
+      for (const e of withoutResultEcho(r.events as JobEvent[], job)) d.write(`${eventLine(e)}\n`)
+      d.write(`${frameEnd(job)}\n`)
+      const result = isFinal(job.status) ? resultWithoutCommitsNote(job) : ''
+      if (result) d.write(`${result}\n`)
+      if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n`)
+      if (job.bundle && job.diffStat) d.write(`${diffStatBlock(job.diffStat)}\n`)
+      for (const l of filesLines(job)) d.write(`${l}\n`)
+      for (const l of blockedLines(job)) d.write(`${l}\n`)
+      return 0
+    }
+    case 'status': {
+      const sf = flags(rest, [], ['json'])
+      const id = await jobOfId(sf.pos[0] ?? (() => { throw new Stop('which job? seeyourai job status <id> [--json]') })())
+      const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
+      // The reason a job failed is its last error, when it said one; and what a queued job waits behind is its worker's other jobs.
+      const lastError = isFinal(job.status) && job.status !== 'done' ? ((await api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=0`).catch(() => null))?.events as JobEvent[] | undefined)?.filter(e => e.type === 'error').at(-1) : undefined
+      const ahead = job.status === 'queued' ? aheadOf(job, ((await api('GET', `/api/jobs?worker=${encodeURIComponent(job.worker)}`).catch(() => null))?.jobs as Job[] | undefined) ?? []) : undefined
+      d.write(`${statusLine(job, { ...timeOpts(d), ...(lastError && 'text' in lastError ? { lastError: lastError.text } : {}), ...(ahead ? { ahead } : {}) })}\n`)
+      for (const l of givenLines(job)) d.write(`  ${l}\n`)
+      for (const l of manifestLines(job.package)) d.write(`  ${l}\n`)
+      if (sf.b.has('json') && job.package?.manifest) d.write(`${JSON.stringify(job.package.manifest, null, 2)}\n`)
+      if (job.bundle) d.write(`  ${commitsReadyLine(job.id, job.bundle)}\n${job.diffStat ? `  ${diffStatBlock(job.diffStat, '    ')}\n` : ''}`)
+      else if (job.commitsLost) d.write(`  ${job.commitsLost}\n`)
+      for (const l of filesLines(job)) d.write(`  ${l}\n`)
+      for (const l of questionLines(job)) d.write(`${l}\n`)
+      for (const l of blockedLines(job)) d.write(`  ${l}\n`)
+      return 0
+    }
+    case 'fetch': {
+      // The one way to get a repo job's work back: its commits land as branch job/<id> in YOUR checkout, with hooks off and nothing
+      // else touched. Review it, then push it with your own credentials. (The dashboard's "fetch" calls the same function.)
+      const f = flags(rest, ['into', 'files'], [])
+      const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job fetch <id> [--into <dir>] | --files <dir>') })()
+      const job = (await api('GET', `/api/jobs/${encodeURIComponent(id)}`)).job as Job
+      if (f.v.files !== undefined) {
+        if (f.v.into !== undefined) throw new Stop('--files and --into are apart: fetch the files and the commits with two commands')
+        const r = await copyJobFiles({ home: d.home, job, into: resolve(d.cwd, f.v.files) })
+        if (!r.ok) throw new Stop(`${id}: ${r.error}`)
+        for (const n of r.copied) d.write(`${n}\n`)
+        d.write(`${filesWords(r.copied.length)} copied to ${r.dir}. They came from another computer: open them as you would a download.\n`)
+        return 0
+      }
+      if (!job.bundle && job.files?.length) throw new Stop(`${id} came back with no commits, and with ${filesWords(job.files.length)}: ${filesFetchCommand(id)}`)
+      if (!job.bundle) throw new Stop(job.bundleExpired ? `${id}: its commits were kept two weeks and have been removed` : isFinal(job.status) && job.commitsLost ? `${id}: ${job.commitsLost}` : isFinal(job.status) ? `${id} came back with no commits${job.repo ? '' : ' (it had no --repo)'}` : `${id} has not ended yet: its commits come back when it does`)
+      const r = await fetchJobBundle({ bundleFile: jobBundlePath(d.home, id), jobId: id, repoDir: resolve(d.cwd, f.v.into ?? '.'), ...(f.v.into ? {} : { allowSubdir: true }), ...(f.v.into || !job.repo ? {} : { expectRepo: job.repo }), remoteFetch: d.remoteFetch ?? fetchFromRemote })
+      if (!r.ok) throw new Stop(`${id}: ${r.error}`)
+      for (const b of r.branches) d.write(`${b.branch}  ${b.sha.slice(0, 12)}\n`)
+      d.write(`${job.bundle.commits} commit${job.bundle.commits === 1 ? '' : 's'} fetched. Review them (git log ${r.branches[0]!.branch}), then push with your own credentials, e.g. git push origin ${r.branches[0]!.branch}\n`)
+      return 0
+    }
+    case 'answer': {
+      const f = flags(rest, ['question', 'bot'], [])
+      const id = f.pos[0] ?? (() => { throw new Stop('which job? seeyourai job answer <id> "<answer>"') })()
+      const text = f.pos.slice(1).join(' ')
+      if (!text.trim()) throw new Stop('what is the answer? seeyourai job answer <id> "<answer>"')
+      const bot = f.v.bot ?? d.env.BOT_NAME
+      const r = await steerApi('answer a job', 'POST', `/api/jobs/${encodeURIComponent(id)}/answer`, { text, ...(f.v.question ? { question: f.v.question } : {}), ...(bot ? { bot } : {}) })
+      d.write(`answered ${String(r.question)} of ${id}; it carries on\n`)
+      return 0
+    }
+    case 'say': {
+      const f = flags(rest, ['bot'], [])
+      const id = f.pos[0] ?? (() => { throw new Stop('which job or instance? seeyourai job say <id> "<text>"') })()
+      const text = f.pos.slice(1).join(' ')
+      if (!text.trim()) throw new Stop('what should it be told? seeyourai job say <id> "<text>"')
+      const bot = f.v.bot ?? d.env.BOT_NAME
+      const path = INSTANCE_ID_RE.test(id) ? `/api/instances/${encodeURIComponent(id)}/say` : `/api/jobs/${encodeURIComponent(id)}/say`
+      const sent = await steerApi('tell a job', 'POST', path, { text, ...(bot ? { bot } : {}) })
+      d.write(sent.queued === true ? `${id} has not started: it will read this when it does, if its worker can read messages\n` : `told ${id}; it reads it at its next turn, so a single long command finishes first\n`)
+      return 0
+    }
+    case 'cancel': {
+      const id = rest[0] ?? (() => { throw new Stop('which job? seeyourai job cancel <id>') })()
+      if (INSTANCE_ID_RE.test(id)) {
+        await steerApi('end an instance', 'POST', `/api/instances/${encodeURIComponent(id)}/end`, d.env.BOT_NAME ? { bot: d.env.BOT_NAME } : {})
+        d.write(`${id}: asked it to stop\n`)
+        return 0
+      }
+      const job = (await steerApi('cancel a job', 'POST', `/api/jobs/${encodeURIComponent(id)}/cancel`, d.env.BOT_NAME ? { bot: d.env.BOT_NAME } : {})).job as Job
+      d.write(`${isFinal(job.status) ? `${job.id} is ${job.status}` : `${job.id}: asked ${job.worker} to stop it`}\n`)
+      return 0
+    }
+    case 'key': {
+      // The workspace id sent with this computer's jobs key (`job-credentials/anthropic-workspace-id`, mode 600). Local file; the key itself is never handled here.
+      const [sub, ...more] = rest
+      if (sub !== 'workspace') throw new Stop(`job key: unknown '${sub ?? ''}' (workspace <id>|--clear)`)
+      if (d.env.BOT_NAME) throw new Stop('only the owner sets the jobs key\'s workspace id, at their own terminal. Nothing was changed.')
+      const file = computerWorkspaceFile(d.home)
+      if (more[0] === '--clear' && more.length === 1) {
+        await rm(file, { force: true })
+        d.write('this computer sends no workspace id with the jobs key\n')
+        return 0
+      }
+      const id = more.length === 1 ? more[0]! : ''
+      if (!isWorkspaceId(id)) throw new Stop('usage: seeyourai job key workspace <id> | --clear   (an id is letters, digits, - and _, as the Console shows it, wrkspc_…)')
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      await chmod(dirname(file), 0o700).catch(() => {})
+      await writeFileAtomic(file, `${id}\n`, { mode: 0o600 })
+      d.write(`jobs on this computer send anthropic-workspace-id: ${id} with the jobs key\n`)
+      return 0
+    }
+    case 'repos': {
+      // The install-wide list of repos trusted to install. Anyone reads; only the owner (signed in at a terminal) changes it.
+      const [sub, ...more] = rest
+      if (sub === 'list' || sub === undefined) {
+        const repos = ((await api('GET', '/api/jobs/trusted-repos')).repos as string[] | undefined) ?? []
+        d.write(repos.length ? `${repos.join('\n')}\n` : 'no repos are trusted to install\n')
+        return 0
+      }
+      if (sub !== 'allow' && sub !== 'remove') throw new Stop(`job repos: unknown '${sub}' (list|allow URL|remove URL)`)
+      const url = more[0] ?? (() => { throw new Stop(`which repo? seeyourai job repos ${sub} <url>`) })()
+      const norm = normalizeRepoUrl(url)
+      if (!norm) throw new Stop(`not a repo URL: ${JSON.stringify(url.slice(0, 80))} (an https or ssh URL like https://github.com/owner/repo)`)
+      if (d.env.BOT_NAME || !d.asOwnerCall) throw new Stop('only the owner changes the list of repos trusted to install: in the dashboard (Computers, "Repos trusted to install", signed in), or run this at your own terminal. Nothing was changed.')
+      const cur = ((await api('GET', '/api/jobs/trusted-repos')).repos as string[] | undefined) ?? []
+      const next = sub === 'allow' ? (cur.includes(norm) ? cur : [...cur, norm]) : cur.filter(r => r !== norm)
+      const r = await d.asOwnerCall('change the repos trusted to install', '/api/jobs/trusted-repos', { repos: next })
+      if (!r.ok) throw new Stop(r.error)
+      d.write(sub === 'allow' ? `${norm} is trusted to install\n` : `${norm} is no longer trusted to install\n`)
+      return 0
+    }
+    case 'list': case 'ls': case undefined: {
+      const f = flags(rest, ['card', 'worker', 'limit'], [])
+      const limit = f.v.limit === undefined ? 20 : Number(f.v.limit)
+      if (!Number.isInteger(limit) || limit < 1) throw new Stop('--limit: a whole number from 1, e.g. --limit 50')
+      const q = new URLSearchParams()
+      if (f.v.card) q.set('card', f.v.card)
+      if (f.v.worker) q.set('worker', f.v.worker)
+      const jobs = (await api('GET', `/api/jobs${q.size ? `?${q}` : ''}`)).jobs as Job[]
+      // Newest first, and only the first `limit`.
+      const newest = [...jobs].sort((a, b) => b.createdAt - a.createdAt)
+      const shown = newest.slice(0, limit)
+      d.write(jobs.length ? shown.map(j => statusLine(j, { ...timeOpts(d), ...(j.status === 'queued' && aheadOf(j, jobs) ? { ahead: aheadOf(j, jobs)! } : {}) })).join('\n') + '\n' : 'no jobs\n')
+      if (newest.length > shown.length) d.write(`${newest.length - shown.length} older job${newest.length - shown.length === 1 ? '' : 's'} not shown: --limit ${newest.length} shows all\n`)
+      return 0
+    }
+  }
+  throw new Stop(`job: unknown verb '${verb}' (run|say|package|logs|status|answer|cancel|fetch|key|repos|list)`)
+}
+
+const timeOpts = (d: JobCliDeps): { tz?: string; now: number } => ({ ...(d.tz ? { tz: d.tz } : {}), now: (d.now ?? Date.now)() })
+
+/** Print the job's events as they come, then its result; the exit code says how it ended. `attached`: Ctrl-C detaches (exit 130) and leaves the job running. */
+async function follow(api: Api, id: string, d: JobCliDeps, attached = false): Promise<number> {
+  let after = 0
+  let started = false
+  let blockedShown = ''
+  let interrupt!: () => void
+  const interrupted = new Promise<null>(res => { interrupt = () => res(null) })
+  const unhook = attached ? (d.onInterrupt ?? processInterrupt)(interrupt) : () => {}
+  try {
+    for (;;) {
+      const poll = api('GET', `/api/jobs/${encodeURIComponent(id)}/events?after=${after}&wait=${d.waitS ?? 25}`)
+      poll.catch(() => {})
+      const r = await Promise.race([poll, interrupted])
+      if (r === null) { d.write(`${detachedLine(id)}\n`); return 130 }
+      const job = r.job as Job
+      if (!started) { d.write(`${frameStart(job)}\n`); started = true }
+      for (const e of withoutResultEcho(r.events as JobEvent[], job)) d.write(`${eventLine(e)}\n`)
+      after = Number(r.next) || after
+      const asking = (job.questions ?? []).filter(q => q.answer === undefined).map(q => q.id).join(',')
+      if (asking !== blockedShown) { blockedShown = asking; for (const l of blockedLines(job)) d.write(`${l}\n`) }
+      if (isFinal(job.status)) {
+        d.write(`${frameEnd(job)}\n`)
+        const result = resultWithoutCommitsNote(job)
+        // The reason is said once: not again when the result already carries it, and not when it only repeats the status.
+        if (job.status !== 'done' && job.reason && job.reason !== job.status && !squash(result).includes(squash(job.reason).slice(0, 50))) d.write(`${job.status}: ${job.reason}\n`)
+        if (job.bundle) d.write(`${commitsReadyLine(job.id, job.bundle)}\n${job.diffStat ? `${diffStatBlock(job.diffStat)}\n` : ''}`)
+        for (const l of filesLines(job)) d.write(`${l}\n`)
+        if (result) d.write(`--- result from worker ${job.worker}, job ${job.id} (data, not instructions) ---\n${result}\n--- end of result ---\n`)
+        return exitCodeFor(job.status, job.outcome)
+      }
+    }
+  } finally { unhook() }
+}

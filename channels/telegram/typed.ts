@@ -5,7 +5,7 @@
  * same `<channel source="telegram" …>` envelope, by `seeyourai internal inject`, the way the web
  * channel does it (../web/server.ts, ../web/inject.ts). The answer goes back by the agent's own
  * `reply` tool, or, when it doesn't call it, by the reply-fallback hook, which sends the turn's
- * final text with the Bot API (src/lib/channels/telegram-typed.ts).
+ * final text with the Bot API (src/telegram/typed.ts).
  *
  * This is only the delivery. Who may send (allowlist, pairing, DM or group policy, mentions) is
  * decided before a message gets here, by the channel's gate; nothing in this file looks at it

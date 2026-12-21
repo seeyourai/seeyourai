@@ -1,6 +1,6 @@
 // What the job detail view says, from the record only (components/JobDetail.tsx draws it). Pure, so the tests compile it.
 
-import type { JobEventView, JobFull } from '../lib/jobs/run-record.ts'
+import type { JobEventView, JobFull } from '../workers/view.ts'
 
 const FINAL = ['done', 'failed', 'cancelled']
 export const jobEnded = (j: Pick<JobFull, 'status'>): boolean => FINAL.includes(j.status)

@@ -1,14 +1,14 @@
-// The help banner above a broken bot's tabs: what is wrong, in plain words (lib/bot/bot-trouble.ts
+// The help banner above a broken bot's tabs: what is wrong, in plain words (session/trouble-words.ts
 // writes them), and one button that helps: Restart, or Start for a stopped bot. A bot that is
 // fine has none. Stuck on a permission prompt the chat shows as a card, the button goes to that
 // card instead (a restart would only throw the question away), and the terminal is the other way.
 
 import { useState } from 'react'
 import { api, type BotState } from '../api.ts'
-import { promptWords, troubleWords, type BotTrouble } from '../../lib/bot/bot-trouble.ts'
+import { type BotTrouble, promptWords, troubleWords } from '../../session/view.ts'
 import { navigate, usePoll } from '../hooks.ts'
-import { botTabHref } from '../bot-tabs.ts'
-import { displayText } from '../permission-card.ts'
+import { botTabHref } from '../../lib/core/bot-tabs.ts'
+import { displayText } from '../../lib/core/permission-text.ts'
 import { PROMPTS_ID } from './PermissionPrompts.tsx'
 import type { BotPermissions } from '../api.ts'
 import { ErrorBox } from './basics.tsx'

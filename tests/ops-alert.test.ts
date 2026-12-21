@@ -2,12 +2,9 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { mkdir, rm, stat, utimes, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  tickGapAlert,
-  opsAlert,
-  checkTickLiveness,
-  stampTick,
-} from '../src/commands/ops-alert.ts'
+import { opsAlert } from '../src/owner/alert.ts'
+import { tickGapAlert, checkTickLiveness } from '../src/clock/silence.ts'
+import { stampTick } from '../src/lib/core/clock-stamp.ts'
 import { mkdtemp } from './tmp'
 
 describe('tickGapAlert (pure threshold logic)', () => {

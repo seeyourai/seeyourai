@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { appendEntries, baselineRun, compare, formatCompare, ledgerPath, readLedger, recordAndCompare, type LedgerEntry } from '../evals/ledger.ts'
 import { judgeLoad, measureFixture } from '../evals/start-load/load.ts'
-import { LOAD_WARN_BYTES } from '../src/lib/bot/memory-checks.ts'
+import { LOAD_WARN_BYTES } from '../src/brain/memory-checks.ts'
 
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })

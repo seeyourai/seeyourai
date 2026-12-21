@@ -21,7 +21,7 @@ import {
   bodyOf as srcBodyOf,
   subjectOf as srcSubjectOf,
   type MailRecord,
-} from '../src/commands/mail.ts'
+} from '../src/mail/store.ts'
 import { mkdtemp } from './tmp'
 
 async function tmp(): Promise<string> {

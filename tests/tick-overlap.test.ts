@@ -6,10 +6,11 @@ import { describe, expect, setSystemTime, test } from 'bun:test'
 import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { minutesToFire, tickAll, tickLockPath } from '../src/commands/tick.ts'
-import { pushQuiet } from '../src/lib/system/git.ts'
-import { tryMachineLock } from '../src/lib/system/machine-lock.ts'
-import type { BotContext } from '../src/lib/bot/config.ts'
+import { tickAll } from '../src/commands/tick.ts'
+import { minutesToFire, tickLockPath } from '../src/clock/minutes.ts'
+import { pushQuiet } from '../src/lib/core/git.ts'
+import { tryMachineLock } from '../src/lib/core/machine-lock.ts'
+import type { BotContext } from '../src/agents/config.ts'
 import { mkdtemp } from './tmp'
 
 const at = (m: number, s = 1) => new Date(2030, 0, 1, 12, m, s)
@@ -175,7 +176,7 @@ describe('tickAll when ticks run long or overlap', () => {
     const h = await home(['a'])
     const f = firings()
     const lock = tickLockPath(h)
-    const lib = join(import.meta.dir, '..', 'src', 'lib', 'system', 'machine-lock.ts')
+    const lib = join(import.meta.dir, '..', 'src', 'lib', 'core', 'machine-lock.ts')
     // A process takes the tick lock and dies without letting go of it.
     const child = Bun.spawnSync(['bun', '-e', `const { tryMachineLock } = await import(${JSON.stringify(lib)}); if (!tryMachineLock(${JSON.stringify(lock)})) process.exit(3); process.exit(0)`])
     expect(child.exitCode).toBe(0)

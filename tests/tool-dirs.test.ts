@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { howToInstall, TOOL_HOME_DIRS, TOOL_SYSTEM_DIRS, toolDirs } from '../src/lib/system/tool-dirs.ts'
-import { botPath } from '../src/lib/bot/config.ts'
+import { botPath } from '../src/agents/config.ts'
 
 const installSh = readFileSync(join(import.meta.dir, '..', 'install.sh'), 'utf8')
 const bashList = (name: string) => /^(\w+)="([^"]*)"$/m.exec(installSh.split('\n').find(l => l.startsWith(`${name}=`)) ?? '')?.[2]?.split(' ')

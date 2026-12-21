@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { formatChecks, machineChecks, machineOk } from '../src/commands/machine-check.ts'
-import { parseTelegramBase, TELEGRAM_UPSTREAM_DOC, telegramPluginPaths, telegramUpstreamNote, type TelegramBase } from '../src/commands/telegram-upstream-check.ts'
+import { parseTelegramBase, TELEGRAM_UPSTREAM_DOC, telegramPluginPaths, telegramUpstreamNote, type TelegramBase } from '../src/telegram/upstream-check.ts'
 import { SOURCE_ROOT } from '../src/lib/core/assets.ts'
 import { mkdtempSync } from './tmp'
 

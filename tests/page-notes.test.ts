@@ -5,16 +5,16 @@ import { mkdtempSync } from './tmp.ts'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentBrowserManager } from '../src/lib/browser/agent-browser.ts'
-import { mapPointerToViewport, mapViewportToDisplay, viewportFromScreencast, OWNER_ONLY_INPUT, TAKE_OVER_FIRST, type ViewportFrame } from '../src/lib/browser/controls.ts'
-import type { ScreencastSession } from '../src/lib/browser/cdp-screencast.ts'
+import type { AgentBrowserManager } from '../src/browser/agent-browser.ts'
+import { mapPointerToViewport, mapViewportToDisplay, viewportFromScreencast, OWNER_ONLY_INPUT, TAKE_OVER_FIRST, type ViewportFrame } from '../src/browser/controls.ts'
+import type { ScreencastSession } from '../src/browser/cdp-screencast.ts'
 import {
   addNote, checkNoteText, formatNote, livePins, MAX_NOTE_CHARS, MAX_NOTES, MAX_PAGE_TEXT, NOTE_TOO_LONG, NOTE_TOO_MANY, noteUrl, pageKey,
   parseProbe, pinsOnPage, pinsView, probeExpression, emptyNoteLog, parseResolved, type PageNote,
-} from '../src/lib/browser/page-notes.ts'
-import { createBrowserHub, type BrowserViewer } from '../src/commands/browser-ws.ts'
-import { dropNote, loadPins, recordNote } from '../src/commands/page-notes.ts'
-import { chatDir, readThread } from '../src/commands/chat.ts'
+} from '../src/browser/notes.ts'
+import { createBrowserHub, type BrowserViewer } from '../src/browser/hub.ts'
+import { dropNote, loadPins, recordNote } from '../src/browser/notes-store.ts'
+import { chatDir, readThread } from '../src/chat/store.ts'
 import { runCanvas } from '../channels/web/canvas.ts'
 
 const temps: string[] = []

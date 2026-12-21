@@ -8,7 +8,7 @@ import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { calendarFor, calendarWhere } from '../src/ui/bot-calendar.ts'
-import { scheduleHref } from '../src/ui/links.ts'
+import { scheduleHref } from '../src/lib/core/links.ts'
 import {
   botChips, botStillThere, isProblem, listRows, nameMatches, NO_FILTER, PREFS_KEY, readPrefs, runsOfBot, visibleRows, writePrefs,
 } from '../src/ui/schedule-list.ts'

@@ -3,20 +3,22 @@
 // (or come from --task-file), and a clone that names a file only this computer has stays on this computer.
 // Invented threads (helperbot, Alex), temp homes, an injected clock and a fake tmux. `bun test` from the repo root only.
 
+import type { InstanceTmux } from '../src/instances/instance-types.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readTarGz } from '../src/lib/jobs/package-tar.ts'
-import { buildAgentPackage, JOB_TOOL_NAMES } from '../src/lib/jobs/agent-package.ts'
-import { localOnlyPaths } from '../src/lib/jobs/local-paths.ts'
-import { NO_TASK_PROMPT, parseContextFrom, RECENT_CHAT, RECENT_CHAT_PATH, recentChatText, selectRecentChat, type ChatLine } from '../src/lib/jobs/recent-chat.ts'
-import { instanceHeader, TASK_MAX } from '../src/lib/jobs/instance.ts'
-import { runInstanceCli } from '../src/commands/instance-cli.ts'
-import { createInstanceService, type InstanceTmux } from '../src/commands/instances.ts'
-import { threadPath } from '../src/commands/chat.ts'
-import type { JobMail } from '../src/commands/job-mail.ts'
+import { readTarGz } from '../src/link/package-tar.ts'
+import { buildAgentPackage, JOB_TOOL_NAMES } from '../src/link/agent-package.ts'
+import { localOnlyPaths } from '../src/instances/local-paths.ts'
+import { NO_TASK_PROMPT, parseContextFrom, recentChatText, selectRecentChat, type ChatLine } from '../src/workers/recent-chat.ts'
+import { RECENT_CHAT, RECENT_CHAT_PATH } from '../src/link/package-names.ts'
+import { instanceHeader, TASK_MAX } from '../src/workers/instance.ts'
+import { runInstanceCli } from '../src/instances/instance-cli.ts'
+import { createInstanceService } from '../src/instances/instances.ts'
+import { threadPath } from '../src/chat/store.ts'
+import type { JobMail } from '../src/workers/job-mail.ts'
 
 const dirs: string[] = []
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }) })

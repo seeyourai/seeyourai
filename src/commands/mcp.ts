@@ -4,10 +4,9 @@
 // Bots use the `claude-plan-limits` SKILL and not this tool: an MCP server's schemas are re-sent with
 // every request, a skill costs one line until invoked. This is for other MCP clients.
 
+import { planLeft } from '../plan/index.ts'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
-import { gatherSchedules, type GatherOpts } from './schedules.ts'
-import { planLimits } from '../lib/claude/plan-limits.ts'
-import { planAdvice } from '../lib/claude/plan-advice.ts'
+import { schedulesOnComputer, type GatherOpts } from '../schedules/index.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 
 export interface McpOpts {
@@ -72,12 +71,12 @@ let sdk: Promise<Sdk> | undefined
 
 function buildServer({ Server, CallToolRequestSchema, ListToolsRequestSchema }: Sdk, opts: McpOpts): Server {
   const gather = () =>
-    gatherSchedules({
+    schedulesOnComputer({
       botsDir: opts.botsDir,
       seeyouraiHome: opts.seeyouraiHome,
       includeDeclared: true,
       hasSession: opts.hasSession,
-    })
+    }).list()
 
   const server = new Server({ name: 'seeyourai', version: opts.version }, { capabilities: { tools: {} } })
 
@@ -91,11 +90,11 @@ function buildServer({ Server, CallToolRequestSchema, ListToolsRequestSchema }: 
     }
     if (name === 'plan_limits') {
       const fresh = Boolean((request.params.arguments as { fresh?: unknown } | undefined)?.fresh)
-      const r = await planLimits({ fresh })
+      const r = await planLeft.claude({ fresh })
       // `always` so a client that asked explicitly always gets an answer — the
       // quiet-when-there's-headroom rule exists for injected context, which this
       // is not.
-      const advice = planAdvice(r, { always: true, quietBelowPct: 0 })
+      const advice = planLeft.advice(r, { always: true, quietBelowPct: 0 })
       return {
         content: [{ type: 'text', text: JSON.stringify({ ...r, advice }, null, 2) }],
         isError: !r.ok,
@@ -108,8 +107,7 @@ function buildServer({ Server, CallToolRequestSchema, ListToolsRequestSchema }: 
       const a = (request.params.arguments ?? {}) as { id?: unknown; by?: unknown; since?: unknown; outliers?: unknown }
       const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
       try {
-        const { runUsage } = await import('./board-usage-run.ts')
-        const { sharedScanCache } = await import('../lib/bot/board-usage-turns.ts')
+        const { runUsage, sharedScanCache } = await import('../board/app.ts')
         const r = await runUsage({ home: opts.seeyouraiHome ?? defaultHarnessHome(), id: str(a.id), by: str(a.by), since: str(a.since), turns: { cache: sharedScanCache() } })
         const out = a.outliers === true && r && typeof r === 'object' && 'outliers' in r ? { ...r, groups: [] } : r
         return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }

@@ -1,10 +1,10 @@
 // Bot → human files for the web channel's `reply` tool: each file is COPIED into the bot's web
 // attachments dir (the only place the dashboard serves from, and a bot's working files move)
-// and the text gains `[attached image: <abs path in that dir>]`, see src/lib/channels/chat-markers.ts.
+// and the text gains `[attached image: <abs path in that dir>]`, see src/chat/markers.ts.
 //
 // Self-contained: this runs as its own process. Keep it in sync with chat.ts attachmentsDir(),
 // attachmentExt() and attachmentMessage(), and with markerName()/markerLine() in
-// src/lib/channels/chat-markers.ts (tests/web-reply-files.test.ts compares them).
+// src/chat/markers.ts (tests/web-reply-files.test.ts compares them).
 //
 // A marker carries the file's REAL name and size after the path (`<path> | name | N bytes`), so the
 // dashboard can show "report.pdf, 20 KB" instead of the stored random name.
@@ -35,7 +35,7 @@ export interface Outbound {
   size?: number
 }
 
-// Mirrors markerName() in src/lib/channels/chat-markers.ts: one safe line of text.
+// Mirrors markerName() in src/chat/markers.ts: one safe line of text.
 const NAME_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g
 const NAME_MAX = 120
 export function markerName(raw: unknown): string {

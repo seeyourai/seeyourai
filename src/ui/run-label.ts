@@ -4,8 +4,9 @@
 // screen the effort goes first, then the provider word; the model stays.
 
 import { friendlyModel } from '../lib/claude/model-name.ts'
-import { authTitle, authWords, type AuthInfo } from '../lib/claude/auth-kind.ts'
-import { permissionTitle, permissionWords, type PermissionSummary } from '../lib/bot/permission-label.ts'
+import { aboutOf } from '../harness/view.ts'
+import { type AuthInfo, authTitle, authWords } from '../ai-setup/view.ts'
+import { permissionTitle, permissionWords, type PermissionSummary } from '../agent-settings/view.ts'
 
 export interface RunInput {
   remote?: unknown
@@ -32,11 +33,9 @@ export function runParts(b: RunInput): RunParts | null {
   }
   const raw = b.observedModel || (NONE.has(b.model ?? '') ? '' : b.model!)
   // Its effort is part of the id and is left out: "Antigravity · Gemini 4 Hydrogen" already fills a phone's line.
-  if (b.harness === 'antigravity') return { provider: 'Antigravity', model: agyModel(raw).model, effort: '' }
-  if (b.harness === 'grok') return { provider: 'Grok Build', model: raw ? friendlyModel(raw) : '', effort: '' }
-  if (b.harness === 'pi') return { provider: 'Pi (experimental)', model: raw ? friendlyModel(raw) : '', effort: '' }
-  if (b.harness === 'codex') return { provider: 'Codex', model: raw ? friendlyModel(raw) : '', effort: '' }
-  if (b.harness === 'claude-agent-sdk') return { provider: 'Agent SDK', model: raw ? friendlyModel(raw) : '', effort: '' }
+  // A program that names itself in the label (not Claude's own models).
+  const program = b.harness ? aboutOf(b.harness)?.page : undefined
+  if (program?.runLabel) return { provider: program.runLabel, model: program.modelIds === 'with-effort' ? agyModel(raw).model : raw ? friendlyModel(raw) : '', effort: '' }
   if (b.remote && !raw) return null
   // Only a model that is not a Claude one names its own provider; a remote one cannot be told otherwise.
   if (b.remote && !/^claude|^(opus|sonnet|haiku|fable)\b/.test(raw)) return { provider: '', model: friendlyModel(raw), effort: '' }

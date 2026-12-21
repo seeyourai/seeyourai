@@ -1,4 +1,4 @@
-// One schedule's detail (lib/bot/schedule-detail.ts, commands/schedules.ts gatherScheduleDetail and
+// One schedule's detail (schedules/detail.ts, schedules/list.ts gatherScheduleDetail and
 // GET /api/schedules/detail): what the file says, the prompt with secrets masked and size capped,
 // the runs from the transcripts, and that no name can reach a path outside the schedule files.
 // Bots and transcripts are example folders in a temp dir; the clock is passed in.
@@ -7,15 +7,15 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildSchedulePrompt } from '../src/commands/run-schedule.ts'
+import { buildSchedulePrompt } from '../src/schedules/run.ts'
 import { insightRoutes } from '../src/commands/insight-routes.ts'
-import { gatherScheduleDetail } from '../src/commands/schedules.ts'
+import { gatherScheduleDetail } from '../src/schedules/list.ts'
 import {
   buildScheduleDetail, clipBytes, isPlainName, leadLine, MAX_PROMPT_BYTES, MAX_RUNS, READ_MARGIN, settingsOf,
-} from '../src/lib/bot/schedule-detail.ts'
-import { tickStamp } from '../src/lib/bot/schedule-file.ts'
-import { scheduleHistory } from '../src/lib/bot/schedule-history.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
+} from '../src/schedules/detail.ts'
+import { tickStamp } from '../src/lib/core/dates.ts'
+import { scheduleHistory } from '../src/schedules/history.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
 import { mkdtempSync } from './tmp'
 
 const DAY = 86_400_000

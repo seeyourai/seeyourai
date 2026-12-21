@@ -1,4 +1,4 @@
-// What a bot may draw on the canvas (lib/channels/canvas-a2ui.ts): the structural checker, and
+// What a bot may draw on the canvas (canvas/a2ui.ts): the structural checker, and
 // that it AGREES with the renderer's own MessageProcessor over the same payloads — the checker
 // exists because a channel server cannot load that package, so these are what keep the two honest.
 
@@ -13,7 +13,7 @@ const { canvasCatalog, LinkOut, MarkdownBlock, unitFor } = (await import(catalog
 }
 import {
   CANVAS_CATALOG_ID, CANVAS_COMPONENTS, isIdentifier, linkParts, MAX_A2UI_BYTES, MAX_COMPONENTS, safeImageUrl, safeLinkUrl, surfaceIds, validateA2ui,
-} from '../src/lib/channels/canvas-a2ui.ts'
+} from '../src/canvas/a2ui.ts'
 
 const V = '1.0'
 const create = (s = 's1') => ({ version: V, createSurface: { surfaceId: s } })

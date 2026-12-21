@@ -1,4 +1,4 @@
-// A clone's folder is kept, not deleted, when it holds git work that exists nowhere else (src/lib/jobs/unsaved-work.ts).
+// A clone's folder is kept, not deleted, when it holds git work that exists nowhere else (src/workers/unsaved-work.ts).
 // Real git in throwaway folders; nothing touches a real home. git runs here without the sandbox (the test passes its own git).
 // Run from the repo root: env -u TMUX -u TMUX_PANE bun test tests/unsaved-work.test.ts
 
@@ -6,10 +6,10 @@ import { describe, expect, test } from 'bun:test'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { safeGitArgs, type BundleGit } from '../src/lib/jobs/job-bundle.ts'
-import { findUnsavedWork, unsavedWorkWords } from '../src/lib/jobs/unsaved-work.ts'
-import { keepJobDir } from '../src/lib/jobs/workspace.ts'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { safeGitArgs, type BundleGit } from '../src/workers/job-bundle.ts'
+import { findUnsavedWork, unsavedWorkWords } from '../src/workers/unsaved-work.ts'
+import { keepJobDir } from '../src/workers/workspace.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { mkdtemp } from './tmp.ts'
 
 async function git(cwd: string, ...args: string[]): Promise<string> {

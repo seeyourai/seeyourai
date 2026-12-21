@@ -6,9 +6,9 @@ import { needs } from './helpers/capabilities.ts'
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { alreadyAnswering, foregroundAppApi, foregroundRefusal, portHeld } from '../src/commands/daemon-service.ts'
+import { alreadyAnswering, foregroundAppApi, foregroundRefusal, portHeld } from '../src/service/daemon-service.ts'
 import { healsDaemon } from '../src/cli.ts'
-import type { DaemonUnit } from '../src/lib/system/daemon-unit.ts'
+import type { DaemonUnit } from '../src/service/daemon-unit.ts'
 import { mkdtempSync } from './tmp'
 
 const ROOT = join(import.meta.dir, '..')

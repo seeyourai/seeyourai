@@ -1,9 +1,9 @@
-// Cost buckets a worker sends so the plan meter can see its usage (lib/claude/plan-meter.ts). Invented data, an injected clock.
+// Cost buckets a worker sends so the plan meter can see its usage (plan/meter.ts). Invented data, an injected clock.
 
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
-import { bucketsToSend, calibrate, MAX_WIRE_BUCKETS, parseWireBuckets, forgetRemoteBuckets, readRemoteBuckets, recordRemoteBuckets, STALE_BUCKETS_MS, type CostBuckets, type MeterSample } from '../src/lib/claude/plan-meter.ts'
+import { bucketsToSend, calibrate, MAX_WIRE_BUCKETS, parseWireBuckets, forgetRemoteBuckets, readRemoteBuckets, recordRemoteBuckets, STALE_BUCKETS_MS, type CostBuckets, type MeterSample } from '../src/plan/meter.ts'
 import { mkdtempSync } from './tmp'
 
 const H = 3_600_000

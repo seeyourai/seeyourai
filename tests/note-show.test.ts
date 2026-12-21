@@ -1,10 +1,10 @@
-// The note picker's show part (lib/bot/note-show.ts): the block added after an owner's message, and
+// The note picker's show part (reminders/show.ts): the block added after an owner's message, and
 // the one-at-a-time wait for it. No model, no network, no real time: the clock and the pick are stand-ins.
 import { describe, expect, test } from 'bun:test'
 import {
   DESCRIPTION_CUT, NoteHolder, SHOW_END, SHOW_FIRST_LINE, SHOW_REPEAT_MS, SHOW_START, SHOW_WAIT_MS, cleanLine, freshNotes, isSpoken, showBlock, withBlock,
   type HolderDeps, type PickView, type ShownNote,
-} from '../src/lib/bot/note-show.ts'
+} from '../src/reminders/show.ts'
 
 const MSG = 'please cut the release the usual way'
 const META = { id: 'm1', thread: 'main', role: 'owner' }

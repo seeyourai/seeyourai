@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import { ExternalLinkIcon, XIcon } from 'lucide-react'
-import { htmlAttachmentWarning } from '../../lib/channels/html-attachment.ts'
+import { htmlAttachmentWarning } from '../../chat/view.ts'
 import { closePage, type PanePage } from '../card-preview.ts'
 import { Button } from '@/components/ui/button'
 import { HtmlAttachmentFrame, openHtmlWindow } from './chat-media-parts.tsx'

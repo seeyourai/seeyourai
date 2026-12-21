@@ -4,10 +4,11 @@
 
 import { useBotNames } from '../useBotLabel.ts'
 import { BotPicture } from './BotPicture.tsx'
-import { assigneeKind, isStoppedByYou, priorityOf } from '../../lib/bot/board-model.ts'
+import { assigneeKind, isStoppedByYou, priorityOf } from '../../lib/core/board-model.ts'
 import { chipLabel } from '../board-view.ts'
-import { placesText, usageLabel } from '../format.ts'
-import type { BoardTask } from '../../lib/bot/board-model.ts'
+import { placesText } from '../format.ts'
+import { usageLabel } from '../../lib/core/usage-words.ts'
+import type { BoardTask } from '../../lib/core/board-model.ts'
 import { Badge } from '@/components/ui/badge'
 
 /** The badge tone for who a card is with. */

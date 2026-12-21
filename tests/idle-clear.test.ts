@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { afterCompact, compactTokensOf, DEFAULT_COMPACT_TOKENS, decideClear, idleAction, idleFacts, type ClearDecision } from '../src/commands/idle-clear.ts'
+import { afterCompact, compactTokensOf, DEFAULT_COMPACT_TOKENS, decideClear, idleAction, idleFacts, type ClearDecision } from '../src/session/idle-clear.ts'
 import { inboundMsOf } from '../src/lib/claude/inbound.ts'
-import { assistantTurnFromRecord } from '../src/lib/claude/auth-health.ts'
+import { assistantTurnFromRecord } from '../src/lib/claude/assistant-turn.ts'
 import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
 
 // Recorded screens, captured with escapes as idle-clear captures them: only the empty input box lets it type.

@@ -2,7 +2,7 @@
 // SDK and no clock: every step is settled by flushing promises.
 
 import { describe, expect, test } from 'bun:test'
-import { APP_LIVE, appBridge, CALL_MUTE_CAPABILITY, MIC_NOTICE, CALL_SPEAKER_CAPABILITY, createAppCall, readCallAudio, SPEAKER_PENDING_MS, type AppBridge, type AppCallTimers } from '../src/ui/app-call.ts'
+import { APP_LIVE, appBridge, CALL_MUTE_CAPABILITY, micNotice, CALL_SPEAKER_CAPABILITY, createAppCall, readCallAudio, SPEAKER_PENDING_MS, type AppBridge, type AppCallTimers } from '../src/ui/app-call.ts'
 import type { LiveOptions } from '../packages/talk-sdk/src/browser/live.ts'
 
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
@@ -235,9 +235,9 @@ describe('createAppCall', () => {
     f.set({ on: false, phase: 'off', end: 'mic-blocked' })
     await settle()
     expect(f.log).toEqual([])
-    expect(f.notes).toEqual([MIC_NOTICE])
-    expect(MIC_NOTICE).toContain('microphone')
-    expect(MIC_NOTICE).toContain('tap Call again')
+    expect(f.notes).toEqual([micNotice()])
+    expect(micNotice()).toContain('microphone')
+    expect(micNotice()).toContain('tap Call again')
   })
 
   test('no microphone notice for Live stopped while opening, or for an old end seen again', async () => {

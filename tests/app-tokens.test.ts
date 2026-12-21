@@ -1,4 +1,4 @@
-// App talk API tokens: hashing, verifying, scoping (lib/access/app-tokens) and the CLI verbs.
+// App talk API tokens: hashing, verifying, scoping (access/app-tokens) and the CLI verbs.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -14,8 +14,8 @@ import {
   revokeAppToken,
   sanitizeAppTokens,
   verifyAppToken,
-} from '../src/lib/access/app-tokens.ts'
-import { digest } from '../src/lib/access/auth-store.ts'
+} from '../src/access/app-tokens.ts'
+import { digest } from '../src/lib/core/secrets.ts'
 import { appCreate, appList, appRevoke } from '../src/cli/app-tokens-cli.ts'
 import { mkdtemp } from './tmp'
 

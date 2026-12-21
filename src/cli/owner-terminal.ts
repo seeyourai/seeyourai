@@ -1,8 +1,7 @@
 // The terminal the owner checks get, for the CLI: hidden input, and Touch ID or the Mac login
 // password where this Mac has it and nothing above this process is an agent.
 
-import type { OwnerTerminal } from '../commands/auth.ts'
-import { touchIdApprove, touchIdAvailable } from '../lib/system/touch-id.ts'
+import { type OwnerTerminal, touchIdApprove, touchIdAvailable } from '../access/app.ts'
 import { askEndedWithReturn, askHidden } from './prompt.ts'
 
 export function cliOwnerTerminal(): OwnerTerminal {

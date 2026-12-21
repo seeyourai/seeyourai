@@ -4,7 +4,7 @@
 // file down with it, or a rejected entry vanishing with no explanation.
 
 import { describe, expect, test } from 'bun:test'
-import { framingRefusal, isOwnOrigin, parseLinks } from '../src/lib/bot/bot-links.ts'
+import { framingRefusal, isOwnOrigin, parseLinks } from '../src/agents/links.ts'
 
 const parse = (doc: unknown, host = 'box.tail1234.ts.net') =>
   parseLinks(JSON.stringify(doc), { bot: 'testbot', host })

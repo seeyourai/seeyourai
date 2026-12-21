@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { sleepOverlapMs } from '../src/lib/system/sleep-history.ts'
+import { sleepOverlapMs } from '../src/clock/sleep-history.ts'
 
 const minute = 60_000
 const start = Date.parse('2026-01-01T08:00:00-0500')

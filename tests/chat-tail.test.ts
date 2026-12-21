@@ -5,9 +5,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { appendFile, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { appendMessage, deleteMessage, readThread, readThreadTail, threadPath } from '../src/commands/chat.ts'
-import { chatWebSocketHandler, makeChatSocketData } from '../src/commands/chat-ws.ts'
-import { FIRST_LOOK } from '../src/lib/channels/chat-page.ts'
+import { appendMessage, deleteMessage, readThread, readThreadTail, threadPath } from '../src/chat/store.ts'
+import { chatWebSocketHandler, makeChatSocketData } from '../src/chat/ws.ts'
+import { FIRST_LOOK } from '../src/chat/page.ts'
 import { Changes } from './wait.ts'
 import { mkdtemp } from './tmp'
 
@@ -72,7 +72,7 @@ describe('the chat socket on a long thread', () => {
 
 describe('listThreads', () => {
   test('a thread read once is not read again until it changes, and the change shows at once', async () => {
-    const { listThreads } = await import('../src/commands/chat.ts')
+    const { listThreads } = await import('../src/chat/store.ts')
     const first = await listThreads(home, BOT)
     expect(first).toMatchObject([{ id: 'voice', count: N }])
     expect(await listThreads(home, BOT)).toEqual(first)

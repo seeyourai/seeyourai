@@ -1,4 +1,4 @@
-// The permission prompt file the web channel and the dashboard share (src/lib/channels/permission-log.ts):
+// The permission prompt file the web channel and the dashboard share (src/permissions/log.ts):
 // its lines, how they fold into each prompt's state, and what is cut, capped and skipped.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import {
   appendPermissionLine, askedLine, clipMiddle, foldPermissions, linesOf, MAX_LINE_BYTES, MAX_PREVIEW, OUR_CUT,
   parsePermissionLine, pendingAndRecent, readTail, type PermissionLine,
-} from '../src/lib/channels/permission-log.ts'
+} from '../src/permissions/log.ts'
 import { mkdtempSync } from './tmp'
 
 const AT = new Date('2026-12-02T14:53:00.000Z')

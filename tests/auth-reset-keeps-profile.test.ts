@@ -6,11 +6,11 @@ import { needs } from './helpers/capabilities.ts'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { accessProfile, authDir, enforceMarkerPath, loadAuth, profileMarkerPath, readProfileMarker, saveAuth, signInMode, syncProfileMarker } from '../src/lib/access/auth-store.ts'
-import { resetNote, settleAccessProfile } from '../src/lib/access/access-profile.ts'
+import { accessProfile, authDir, enforceMarkerPath, loadAuth, profileMarkerPath, readProfileMarker, saveAuth, signInMode, syncProfileMarker } from '../src/access/auth-store.ts'
+import { resetNote, settleAccessProfile } from '../src/access/access-profile.ts'
 import { startDaemon } from '../src/commands/daemon.ts'
 import { tlsTestPort } from './fixtures/tls-port.ts'
-import type { VoiceService } from '../src/lib/voice/voice.ts'
+import type { VoiceService } from '../src/voice/voice.ts'
 
 const dirs: string[] = []
 afterEach(async () => { for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true }) })

@@ -9,13 +9,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { deviceRoutes } from '../src/commands/device-routes.ts'
-import type { RouteCtx } from '../src/commands/route-kit.ts'
-import { authDir, hashPassword, updateAuth } from '../src/lib/access/auth-store.ts'
-import { createDeviceRequestStore } from '../src/lib/access/device-requests.ts'
-import { botNotifier, deviceOutcomeMail } from '../src/lib/access/device-notifier.ts'
-import { createThrottle } from '../src/lib/access/throttle.ts'
-import type { SessionScope } from '../src/lib/access/scope-policy.ts'
+import { deviceRoutes } from '../src/access/device-routes.ts'
+import type { RouteCtx } from '../src/access/require.ts'
+import { authDir, hashPassword, updateAuth } from '../src/access/auth-store.ts'
+import { createDeviceRequestStore } from '../src/access/device-requests.ts'
+import { botNotifier, deviceOutcomeMail } from '../src/access/device-notifier.ts'
+import { createThrottle } from '../src/access/throttle.ts'
+import type { SessionScope } from '../src/access/scope-policy.ts'
 
 // Browser modules by a computed path: the server-side type check must not follow them.
 const ui = (f: string) => import(`../src/ui/${f}`)
@@ -99,7 +99,7 @@ describe('a double press', () => {
 
 describe('the Allow button and the polling', () => {
   test('Allow says the level it grants, and that is the daemon default', async () => {
-    const { DEFAULT_DEVICE_SCOPE } = await import('../src/lib/access/scope-policy.ts')
+    const { DEFAULT_DEVICE_SCOPE } = await import('../src/access/scope-policy.ts')
     expect(DEFAULT_DEVICE_SCOPE).toBe('no-terminal')
     expect(card.allowLabel()).toBe('Allow (no terminal)')
   })
@@ -187,7 +187,7 @@ describe('the routes the buttons call', () => {
     expect(Object.keys(light).sort()).toEqual(['notifier', 'pending', 'recent'])
     expect((light.notifier as { bot?: string }).bot).toBe('helperbot')
     expect((light.pending as unknown[]).length).toBe(1)
-    const { loadAuth } = await import('../src/lib/access/auth-store.ts')
+    const { loadAuth } = await import('../src/access/auth-store.ts')
     expect((await loadAuth(aDir)).sessions.legacy!.deviceId).toBeUndefined()
     if (before !== null) expect(await Bun.file(join(aDir, 'auth.json')).text()).toBe(before)
     await get('') // control: the full read does upgrade it, so the check above can fail

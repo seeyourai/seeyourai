@@ -1,5 +1,5 @@
-// A bot's picture: what the setting allows (lib/bot/picture.ts), what is drawn for it (ui/bot-picture.ts,
-// components/BotPicture.tsx), the route that sets it (commands/avatar-routes.ts) and the nudge. Example
+// A bot's picture: what the setting allows (pictures/view.ts), what is drawn for it (ui/bot-picture.ts,
+// components/BotPicture.tsx), the route that sets it (pictures/routes.ts) and the nudge. Example
 // bots only.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
@@ -11,10 +11,10 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createHoldGesture } from '../packages/talk-sdk/src/browser/hold-gesture.ts'
 import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { createPageSDK } from '../packages/talk-sdk/src/browser/sdk.ts'
-import { avatarRoutes, STILLS_PATH } from '../src/commands/avatar-routes.ts'
+import { avatarRoutes, STILLS_PATH } from '../src/pictures/routes.ts'
 import {
   checkPicture, cleanPictureText, formatPicture, initialsOf, isOneEmoji, parsePicture, PICTURE_COLORS, PICTURE_INK, pictureColorOf,
-} from '../src/lib/bot/picture.ts'
+} from '../src/pictures/view.ts'
 import { decidePicture, nudgeKey, showPictureNudge, STILL_FRAMES, STILLS_URL, stillFor } from '../src/ui/bot-picture.ts'
 import { fakeClock, fakeMic, fakeSpeech, fakeTransport } from './talk-sdk-fakes.ts'
 import { mkdtempSync } from './tmp'

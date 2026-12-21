@@ -1,13 +1,14 @@
 // A clone's terminal on the dashboard (GET /api/instances/<id>/terminal): the owner's, read only, a live local clone's only.
 // Fake tmux, temp home; no real model. The fake records every call so "never writes to the pane" is checked, not assumed.
 
+import type { InstanceService, InstanceTmux } from '../src/instances/instance-types.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { instanceRoutes } from '../src/commands/instance-routes.ts'
-import { createInstanceService, type InstanceService, type InstanceTmux } from '../src/commands/instances.ts'
+import { instanceRoutes } from '../src/instances/instance-routes.ts'
+import { createInstanceService } from '../src/instances/instances.ts'
 
 const dirs: string[] = []
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }) })

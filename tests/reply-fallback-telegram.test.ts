@@ -8,8 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { channelEnvelope } from '../channels/web/inject.ts'
 import { typedEnvelope } from '../channels/telegram/typed.ts'
-import { parseEnvelope, postNotice, readTurn } from '../src/commands/reply-fallback.ts'
-import { telegramThread } from '../src/lib/channels/telegram-typed.ts'
+import { readTurn } from '../src/chat/reply-fallback.ts'
+import { parseEnvelope, postNotice } from '../src/chat/unanswered.ts'
+import { telegramThread } from '../src/telegram/typed.ts'
 import { mkdtempSync } from './tmp'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test, describe, afterEach, beforeEach } = needs('listen')

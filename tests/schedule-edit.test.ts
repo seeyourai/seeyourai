@@ -1,5 +1,5 @@
-// Changing a schedule file from the dashboard (lib/bot/schedule-edit.ts), the simple time choices
-// (lib/bot/schedule-when.ts) and that a paused schedule is not fired by the tick. Folders are
+// Changing a schedule file from the dashboard (schedules/edit.ts), the simple time choices
+// (calendar/when.ts) and that a paused schedule is not fired by the tick. Folders are
 // temp dirs; the clock is passed in; nothing sleeps.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
@@ -7,9 +7,9 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, sy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { tickOne } from '../src/commands/tick.ts'
-import { createSchedule, newFile, readSource, ScheduleError, setKey, setPaused, setPrompt, slugOf, trashSchedule, updateSchedule } from '../src/lib/bot/schedule-edit.ts'
-import { isPaused, parseCronFrontmatter, scheduleBody } from '../src/lib/bot/schedule-file.ts'
-import { cronProblem, cronToWhen, cronWords, MINUTE_STEPS, whenProblem, whenToCron, whenWords, type When } from '../src/lib/bot/schedule-when.ts'
+import { createSchedule, newFile, readSource, ScheduleError, setKey, setPaused, setPrompt, slugOf, trashSchedule, updateSchedule } from '../src/schedules/edit.ts'
+import { isPaused, parseCronFrontmatter, scheduleBody } from '../src/schedules/file.ts'
+import { cronProblem, cronToWhen, cronWords, MINUTE_STEPS, whenProblem, whenToCron, whenWords, type When } from '../src/calendar/when.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { mkdtempSync } from './tmp'
 

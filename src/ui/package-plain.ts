@@ -1,4 +1,4 @@
-import { CLAUDE_MD_POINTER } from '../lib/jobs/package-view-types.ts'
+import { CLAUDE_MD_POINTER } from '../link/package-view-types.ts'
 
 // Plain words for the Package page (components/BotPackage.tsx): pure text helpers, no DOM, so tests can import them.
 

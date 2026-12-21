@@ -1,4 +1,4 @@
-// INSTANCES YOU CAN TALK TO (lib/jobs/instance.ts, commands/instances.ts, instance-routes.ts): a copy of an agent in its
+// INSTANCES YOU CAN TALK TO (workers/instance.ts, instances/instances.ts, instance-routes.ts): a copy of an agent in its
 // own tmux session, with a record, a card, a mail address and a thread. What the tests prove, with no real model:
 //   - start makes the record, the card (on the agent's board), the address and the thread;
 //   - --resume/--fork-session are on the command only when a session was named, and channels are never kept;
@@ -16,26 +16,28 @@ import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
-import { boardsRootOf, setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
-import { changeBoard, loadBoard } from '../src/lib/bot/board.ts'
-import { HUMAN, isStoppedByYou, isWaitingOnYou } from '../src/lib/bot/board-model.ts'
-import { readyCards } from '../src/lib/jobs/work-queue.ts'
-import { instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, keptLaunch, typedMessage, INSTANCE_ID_RE } from '../src/lib/jobs/instance.ts'
-import { callBridge } from '../src/lib/jobs/tool-bridge.ts'
-import { chatRoutes } from '../src/commands/chat-routes.ts'
-import { createRemoteServices } from '../src/commands/remote-services.ts'
-import { mailRoutes } from '../src/commands/mail-routes.ts'
-import { staleCloneLine } from '../src/lib/jobs/instance-version.ts'
-import { UNSEEN_AFTER_MS, cloneUnseen } from '../src/lib/jobs/clone-activity.ts'
+import { boardsRootOf, setBoardsRoot } from '../src/board/spaces.ts'
+import { changeBoard, loadBoard } from '../src/board/store.ts'
+import { HUMAN, isStoppedByYou, isWaitingOnYou } from '../src/lib/core/board-model.ts'
+import { readyCards } from '../src/workers/work-queue.ts'
+import { instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, keptLaunch, typedMessage, INSTANCE_ID_RE } from '../src/workers/instance.ts'
+import { callBridge } from '../src/workers/tool-bridge.ts'
+import { chatRoutes } from '../src/chat/routes.ts'
+import { createRemoteServices } from '../src/computers/services.ts'
+import { mailRoutes } from '../src/mail/routes.ts'
+import { staleCloneLine } from '../src/instances/instance-version.ts'
+import { UNSEEN_AFTER_MS, cloneUnseen } from '../src/instances/clone-activity.ts'
 import { REMOTE_NEXT_TURN, cloneLiveLine } from '../src/ui/clone-live.ts'
-import { instanceRoutes } from '../src/commands/instance-routes.ts'
-import { runInstanceCli } from '../src/commands/instance-cli.ts'
-import { createInstanceService, realInstanceTmux, type InstanceService, type InstanceTmux } from '../src/commands/instances.ts'
-import type { AssistantTurn } from '../src/lib/claude/auth-health.ts'
-import { appendMessage, readThread, threadPath } from '../src/commands/chat.ts'
-import { readInbox, resolveMailDir } from '../src/commands/mail.ts'
-import { parseToolCall } from '../src/lib/jobs/job-tools.ts'
-import type { JobMail } from '../src/commands/job-mail.ts'
+import type { AssistantTurn } from '../src/lib/claude/assistant-turn.ts'
+import { instanceRoutes } from '../src/instances/instance-routes.ts'
+import { runInstanceCli } from '../src/instances/instance-cli.ts'
+import { createInstanceService } from '../src/instances/instances.ts'
+import { appendMessage, readThread, threadPath } from '../src/chat/store.ts'
+import { readInbox, resolveMailDir } from '../src/mail/store.ts'
+import { parseToolCall } from '../src/workers/job-tools.ts'
+import type { JobMail } from '../src/workers/job-mail.ts'
+import { realInstanceTmux } from '../src/instances/instance-tmux.ts'
+import type { InstanceService, InstanceTmux } from '../src/instances/instance-types.ts'
 
 const dirs: string[] = []
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }) })
@@ -431,7 +433,7 @@ describe('its tools, through the bridge folder', () => {
 
   test('a clone started with --context-from and a task posts its replies to its OWN thread, never the source thread; one without context is the same', async () => {
     const f = await fixture()
-    const { appendMessage } = await import('../src/commands/chat.ts')
+    const { appendMessage } = await import('../src/chat/store.ts')
     await appendMessage(f.home, 'helperbot', 'voice', 'in', 'what is next for the garden notes?')
     await appendMessage(f.home, 'helperbot', 'voice', 'out', 'Sorting the notes.')
     const before = (await readThread(f.home, 'helperbot', 'voice')).length

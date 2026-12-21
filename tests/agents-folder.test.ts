@@ -6,18 +6,19 @@ import { needs } from './helpers/capabilities.ts'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { newSession } from '../src/lib/system/tmux.ts'
-import { legacyAgentId, legacyPathOf, moveAgentFolders, moveAtLaunch, pendingAgentMoves, repairLegacyLink } from '../src/lib/bot/agent-folder.ts'
+import { legacyAgentId, moveAgentFolders, moveAtLaunch, pendingAgentMoves, repairLegacyLink } from '../src/agents/folder-move.ts'
+import { legacyPathOf } from '../src/brain/brain-root.ts'
 import { agentsFolder, waitingToMove } from '../src/migrations/003-agents-folder.ts'
 import { MIGRATIONS } from '../src/migrations/index.ts'
-import { describeBrainFolder } from '../src/lib/core/brain-folder.ts'
-import { activeTranscript, escapeCwd, transcriptDir } from '../src/lib/claude/transcript.ts'
-import { rebaseAutostash } from '../src/lib/system/git.ts'
+import { describeBrainFolder } from '../src/brain-care/folder.ts'
+import { activeTranscript, escapeCwd, transcriptDir } from '../src/lib/core/transcript.ts'
+import { rebaseAutostash } from '../src/lib/core/git.ts'
 import { runMigrations } from '../src/lib/core/migrations.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
-import { runWatchdogOnce } from '../src/commands/watchdog.ts'
-import { computeGuard } from '../src/commands/sync.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
+import { runWatchdogOnce } from '../src/session/watchdog.ts'
+import { computeGuard } from '../src/brain/sync.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { SAFETY_MS } from './wait.ts'
@@ -261,7 +262,7 @@ describe('a running agent', () => {
 
   test('the real lock: held by another process step, the agent is left', async () => {
     declare('helperbot', OLD)
-    const { withBotLock } = await import('../src/lib/bot/bot-lock.ts')
+    const { withBotLock } = await import('../src/agents/lock.ts')
     let r: Awaited<ReturnType<typeof moveAgentFolders>> = []
     await withBotLock(home, 'helperbot', 'stop', async () => { r = await moveAgentFolders(home, { brain, hasSession: none, projectsRoot: proj }) })
     expect(r.map(x => x.status)).toEqual(['running'])

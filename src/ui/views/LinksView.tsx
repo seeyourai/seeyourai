@@ -1,6 +1,6 @@
 // Links (`/links`): what every bot is serving, on this computer and on the others on the
 // network, from /api/links?fleet=1. A link from another computer already points at that
-// computer (lib/bot/peer-links.ts), so the cards open it as given. A computer that does not
+// computer (computers/links.ts), so the cards open it as given. A computer that does not
 // answer is named in one quiet line; its links are simply not listed.
 
 import { api } from '../api.ts'

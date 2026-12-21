@@ -1,4 +1,4 @@
-// The one note about a long gap with no tick (lib/system/gap-notice.ts, commands/tick.ts): what it records, when it
+// The one note about a long gap with no tick (clock/gap-notice.ts, commands/tick.ts): what it records, when it
 // shows, and who may read it. Clocks are set, never waited on.
 
 import { describe, expect, setSystemTime, test } from 'bun:test'
@@ -6,10 +6,10 @@ import { mkdir, writeFile, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gatherActivity } from '../src/commands/activity.ts'
-import { gapNoticeRoutes } from '../src/commands/gap-notice-routes.ts'
+import { gapNoticeRoutes } from '../src/clock/app.ts'
 import { tickAll } from '../src/commands/tick.ts'
-import { dismissGap, gapNotice, recordGap, skippedGaps } from '../src/lib/system/gap-notice.ts'
-import { gapText, GAP_NOTICE_MS, type GapRecord } from '../src/lib/system/gap-text.ts'
+import { dismissGap, gapNotice, recordGap, skippedGaps } from '../src/clock/gap-notice.ts'
+import { gapText, GAP_NOTICE_MS, type GapRecord } from '../src/clock/gap-text.ts'
 import { mkdtemp } from './tmp'
 
 const at = (h: number, m = 0, day = 2) => new Date(2030, 0, day, h, m, 1)

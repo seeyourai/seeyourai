@@ -4,13 +4,13 @@
 import { describe, expect, test } from 'bun:test'
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { formatDreamPlan, gatherDreamPlan } from '../src/commands/dream.ts'
-import { cursorsAfter } from '../src/commands/dream-extract.ts'
-import { escapeCwd } from '../src/lib/claude/transcript.ts'
-import { authorsOf, isOwnerItem, ownerOnlyFor } from '../src/lib/bot/dream-extract.ts'
-import { cleanCommand, callLine, readTranscriptsSince, telegramTurn } from '../src/lib/bot/dream-session.ts'
-import { nextDreamState } from '../src/lib/bot/dream-log.ts'
-import { writeDreamState } from '../src/lib/bot/dream-log-file.ts'
+import { formatDreamPlan, gatherDreamPlan } from '../src/brain-care/dream-plan.ts'
+import { cursorsAfter } from '../src/brain-care/dream-extract.ts'
+import { escapeCwd } from '../src/lib/core/transcript.ts'
+import { authorsOf, isOwnerItem, ownerOnlyFor } from '../src/brain/dream-extract.ts'
+import { cleanCommand, callLine, readTranscriptsSince, telegramTurn } from '../src/brain-care/dream-session.ts'
+import { nextDreamState } from '../src/brain/dream-log.ts'
+import { writeDreamState } from '../src/brain/dream-log-file.ts'
 import { mkdtempSync } from './tmp'
 
 const NOW = Date.parse('2026-12-15T03:17:00Z')
@@ -39,7 +39,7 @@ describe('Telegram from the transcript', () => {
     const { botDir, root } = setup([
       userTurn(200, chan('1', 10, 'ship it friday')),
       userTurn(190, chan('-1001', 11, 'group says hi')),
-      userTurn(180, chan('1', 12, 'someone else', 'sam', '777')),
+      userTurn(180, chan('1', 12, 'someone else', 'kim', '777')),
     ])
     const r = readTranscriptsSince(botDir, {}, NOW, { wantTelegram: true, root })
     expect(r.telegram.items.map(i => i.id)).toEqual(['1:10:in:', '-1001:11:in:', '1:12:in:'])
@@ -212,5 +212,5 @@ describe('the cursor', () => {
   })
 })
 
-import { readDreamState } from '../src/lib/bot/dream-log-file.ts'
+import { readDreamState } from '../src/brain/dream-log-file.ts'
 const readStateOf = (home: string) => readDreamState(home, 'helperbot')

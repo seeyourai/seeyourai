@@ -1,20 +1,20 @@
 // `seeyourai bot new`: flags, or questions at a terminal, into the same request the
 // dashboard sends. Never asks when nobody is there.
 
-import { SIGN_IN_LINE } from '../lib/claude/sign-in.ts'
+import { SIGN_IN_LINE } from '../ai-setup/view.ts'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from '../lib/core/args.ts'
 import { expandTilde, tildeify } from '../lib/core/paths.ts'
-import { newBotId } from '../lib/bot/bot-id.ts'
-import { agentsDirOf, brainRepoAt, brainRoot } from '../lib/core/brain-root.ts'
-import { providerUrl } from '../lib/bot/provider.ts'
-import { chooseModel, chooseReplies } from '../commands/bot-create.ts'
-import { listModels } from '../commands/bot-provider.ts'
-import { findTemplate } from '../lib/bot/bot-templates.ts'
-import { CONSENT, planBot, runsOnOf, type NewBotDeps, type NewBotField, type NewBotRequest, type Where } from '../commands/bot-new.ts'
-import { readHarnessState, realProbe } from '../commands/bot-harness.ts'
+import { newBotId } from '../agents/index.ts'
+import { agentsDirOf, brainRepoAt, brainRoot } from '../brain/brain-root.ts'
+import { providerUrl } from '../harness/index.ts'
+import { chooseModel, chooseReplies, CONSENT, consentKeyOf, isNewAgentProgram, NEW_AGENT_PROGRAMS, planBot, runsOnOf, type NewBotDeps, type NewBotField, type NewBotRequest, type Where } from '../new-agent/index.ts'
+import { readHarnessState, realProbe } from '../agent-settings/index.ts'
+import { listModels } from '../ai-setup/index.ts'
+import { findTemplate } from '../new-agent/view.ts'
+import { kindUnlessDefault } from '../harness/which.ts'
 
 export interface NewCliIO {
   /** Absent = nobody is there. Rejects when they leave. */
@@ -48,15 +48,16 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
   if (positionals.length > 1) throw new Error(NEW_USAGE)
   const { ask, say } = io
   const rawProvider = values.provider
-  if (rawProvider !== undefined && !['claude', 'claude-code', 'antigravity', 'grok', 'codex', 'ollama'].includes(rawProvider)) {
+  if (rawProvider !== undefined && rawProvider !== 'claude' && rawProvider !== 'ollama' && !isNewAgentProgram(rawProvider)) {
     throw new Error(`unknown --provider '${rawProvider}' (claude, antigravity, grok, codex or ollama)`)
   }
   const rawHarness = values.harness
-  if (rawHarness !== undefined && !['claude-code', 'antigravity', 'grok', 'codex'].includes(rawHarness)) {
-    throw new Error(`unknown --harness '${rawHarness}' (claude-code, antigravity, grok or codex)`)
+  if (rawHarness !== undefined && !isNewAgentProgram(rawHarness)) {
+    const kinds = NEW_AGENT_PROGRAMS.map(h => h.kind)
+    throw new Error(`unknown --harness '${rawHarness}' (${kinds.slice(0, -1).join(', ')} or ${kinds.at(-1)})`)
   }
   const provider: NewBotRequest['provider'] | undefined = rawProvider === 'ollama' ? 'ollama' : (rawProvider !== undefined || rawHarness !== undefined) ? 'claude' : undefined
-  const harness: NewBotRequest['harness'] = rawHarness as NewBotRequest['harness'] ?? (rawProvider === 'antigravity' || rawProvider === 'grok' || rawProvider === 'codex' || rawProvider === 'claude-code' ? rawProvider : undefined)
+  const harness: NewBotRequest['harness'] = rawHarness as NewBotRequest['harness'] ?? (isNewAgentProgram(rawProvider) ? rawProvider : undefined)
   if (values.purpose !== undefined && values['purpose-file'] !== undefined) throw new Error('--purpose or --purpose-file, not both')
   if (values['purpose-file'] === '-' && process.stdin.isTTY) throw new Error('--purpose-file - reads what is piped in')
 
@@ -123,7 +124,8 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
     if (r.purpose === undefined && !(await planBot(r, d)).instructionsFile) await need('purpose', `What is it for? ${r.where === 'repo' ? '(Enter: the repository says) ' : ''}`, v => { r.purpose = v }, false)
     if (r.provider === undefined && r.model === undefined) {
       const hs = await readHarnessState('', d.probe ?? realProbe)
-      const choices = hs.harnesses.flatMap(h => (h.id === 'claude-agent-sdk' || h.id === 'pi' || !(h.id === 'claude-code' || h.available) ? [] : [{ ...h, id: h.id }]))
+      // Every choice a new agent can be made on that is here; the default program always (it says itself when it is missing).
+      const choices = hs.harnesses.filter(h => (h.id === 'ollama' ? h.available : isNewAgentProgram(h.id) && (!kindUnlessDefault(h.id) || h.available)))
       say('Runs on?')
       choices.forEach((h, i) => say(`  ${i + 1}) ${h.label}${i === 0 ? '  (Enter)' : ''}`))
       let picked: (typeof choices)[number] | undefined
@@ -135,7 +137,7 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
       if (picked.id === 'ollama') r.provider = 'ollama'
       else {
         r.provider = 'claude'
-        if (picked.id !== 'claude-code') r.harness = picked.id
+        if (isNewAgentProgram(picked.id) && kindUnlessDefault(picked.id)) r.harness = picked.id
       }
     }
   }
@@ -167,7 +169,7 @@ export async function newBotRequest(args: string[], d: NewBotDeps, io: NewCliIO)
   if (plan.notSignedIn) say(`not signed in: ${plan.notSignedIn.detail} To sign in, ${SIGN_IN_LINE}.`)
   say('')
   const runsOn = runsOnOf(r)
-  say(CONSENT[runsOn === 'claude-code' ? 'claude' : runsOn])
+  say(CONSENT[consentKeyOf(runsOn)])
   if (!r.consent) {
     if (!ask) throw new Error('nothing was created: say yes to that with --yes')
     r.consent = /^y(es)?$/i.test((await ask(`Create ${r.name}${plan.notSignedIn ? ' (start after you sign in)' : ''}? (y/N) `)).trim())

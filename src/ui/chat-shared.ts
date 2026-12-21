@@ -1,8 +1,7 @@
 // Everything shared in a web-chat thread: pictures/videos, files, and links, newest first.
 // Pure, no DOM, so the tests compile it.
 
-import { splitMarkers } from '../lib/channels/chat-markers.ts'
-import { replySnippet } from '../lib/channels/chat-reply.ts'
+import { replySnippet, splitMarkers } from '../chat/view.ts'
 import { stripSuffix } from '../../packages/talk-sdk/src/browser/conversation.ts'
 import { splitCode, splitInlineCode } from './chat-code.ts'
 import { splitLinks } from './chat-links.ts'

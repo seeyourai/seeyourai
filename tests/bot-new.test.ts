@@ -1,19 +1,19 @@
-import { withSoulImport } from '../src/lib/bot/soul.ts'
+import { withSoulImport } from '../src/brain/soul.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execCapture } from '../src/lib/system/proc.ts'
-import { parseEnvFile } from '../src/lib/bot/env-file.ts'
-import { findTemplate, RIGHT_HAND_SECTION, TEMPLATES, templateList, templateNames } from '../src/lib/bot/bot-templates.ts'
-import { cleanPurpose, cloneQuietly, createBot, hideCredentials, nameError, NewBotError, planBot, repoError, renderAgentsMd, type NewBotDeps, type NewBotRequest } from '../src/commands/bot-new.ts'
-import { renderConfigList } from '../src/commands/bots.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
+import { parseEnvFile } from '../src/lib/core/env-file.ts'
+import { findTemplate, RIGHT_HAND_SECTION, TEMPLATES, templateList, templateNames } from '../src/new-agent/templates.ts'
+import { cleanPurpose, cloneQuietly, createBot, hideCredentials, nameError, NewBotError, planBot, repoError, renderAgentsMd, type NewBotDeps, type NewBotRequest } from '../src/new-agent/make.ts'
+import { renderConfigList } from '../src/agents/declaration.ts'
 import { newBotRequest } from '../src/cli/bot-new-cli.ts'
 import type { MachineCheck } from '../src/commands/machine-check.ts'
-import { setBoardsRoot } from '../src/lib/bot/board-spaces.ts'
-import { trustAgyWorkspace } from '../src/lib/harness/agy-trust.ts'
-import { AGENT_ID_RE, BOT_ID_RE, newAgentId, newBotId } from '../src/lib/bot/bot-id.ts'
+import { setBoardsRoot } from '../src/board/spaces.ts'
+import { trustAgyWorkspace } from '../src/harness/antigravity/trust.ts'
+import { AGENT_ID_RE, BOT_ID_RE, newAgentId, newBotId } from '../src/agents/id.ts'
 import { mkdtempSync } from './tmp'
 
 let root: string
@@ -720,8 +720,8 @@ describe('a repository', () => {
     let p!: { signalCode: string | null; exitCode: number | null }
     await stuckGit(async (git, child) => {
       const src = `
-        import { placeBot } from '${join(import.meta.dir, '../src/commands/bot-create.ts')}'
-        import { cloneQuietly } from '${join(import.meta.dir, '../src/commands/bot-new.ts')}'
+        import { placeBot } from '${join(import.meta.dir, '../src/new-agent/ollama.ts')}'
+        import { cloneQuietly } from '${join(import.meta.dir, '../src/new-agent/make.ts')}'
         ${before}
         await placeBot({ botDir: '${root}/new/deep/one', envPath: '${root}/one.env', env: '', repo: 'https://example.com/a', say() {}, check: () => ({ json: '', changed: false, before: null, said: '' }), clone: (r, d) => cloneQuietly(r, d, 60) })`
       const proc = Bun.spawn([process.execPath, '-e', src], { env: process.env, stdout: 'ignore', stderr: 'ignore' })

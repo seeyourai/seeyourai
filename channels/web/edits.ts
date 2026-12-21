@@ -1,7 +1,7 @@
 // Edits and deletes, as the web channel sees them (the bot's side of the chat).
 //
 // Self-contained (no import from ../../src) like the rest of this channel. The
-// line shapes mirror src/lib/channels/chat-edits.ts.
+// line shapes mirror src/chat/edits.ts.
 
 import { fromHost, isMessageId } from './reactions.ts'
 

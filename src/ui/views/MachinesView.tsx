@@ -8,7 +8,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from '../components/bot-parts.tsx'
 import { computerHref, computerStatus } from '../computer-page.ts'
-import { LOCAL_WORKER } from '../../lib/jobs/run-record.ts'
+import { LOCAL_WORKER } from '../../lib/core/local-worker.ts'
 import { workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerCapacitySetting, type WorkerInspectResult, type WorkerInstance, type WorkerJoinRequest } from '../api.ts'
 import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
@@ -17,7 +17,7 @@ import { AddWorkerDialog, untilTime } from '../components/AddWorker.tsx'
 import { WhatsNew } from '../components/WhatsNew.tsx'
 import { InsightsSection } from '../components/InsightsSection.tsx'
 import { AiSetupSection, PeerAiSetup } from '../components/AiSetupSection.tsx'
-import type { AiSetup } from '../../lib/ai-setup/types.ts'
+import type { AiSetup } from '../../ai-setup/view.ts'
 import { usePoll, type Async } from '../hooks.ts'
 import { useMayReadClones } from '../useClones.ts'
 import { Badge } from '@/components/ui/badge'
@@ -30,7 +30,7 @@ import { cn } from '@/lib/utils'
 import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, ErrorBox, Panel, Stat } from '../components/basics.tsx'
 import { RunsList } from '../components/RunsList.tsx'
-import { COMMAND_TIMEOUT_MS, commandErrorWords, commandWaitWords } from '../../lib/jobs/worker-command-words.ts'
+import { COMMAND_TIMEOUT_MS, commandErrorWords, commandWaitWords } from '../../workers/view.ts'
 import { HarnessPanel } from '../components/HarnessPanel.tsx'
 import { OldBuildsRow } from '../components/OldBuildsRow.tsx'
 import { AllowedHostsSection } from '../components/AllowedHostsSection.tsx'
@@ -133,7 +133,7 @@ export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = fa
   )
 }
 
-// Mail this computer refused, because it came from a computer not on its list of trusted ones (lib/access/mail-trust).
+// Mail this computer refused, because it came from a computer not on its list of trusted ones (access/mail-trust).
 function RefusedMail({ senders }: { senders: RefusedMailSender[] }) {
   const total = senders.reduce((n, s) => n + (Number(s.count) || 0), 0)
   return (
@@ -687,7 +687,7 @@ function InviteRow({ invite, onChanged }: { invite: { name: string; expiresAt: n
 }
 
 /**
- * A computer on another person's Tailscale account that presented a valid code and waits for the owner (lib/jobs/worker-approvals.ts):
+ * A computer on another person's Tailscale account that presented a valid code and waits for the owner (workers/worker-approvals.ts):
  * its name, the account it is signed in to, and Approve (that one machine only) or Decline.
  */
 export function JoinRequestRow({ request, onChanged }: { request: WorkerJoinRequest; onChanged: () => void }) {

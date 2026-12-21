@@ -1,4 +1,4 @@
-// Make it general (lib/jobs/generalize.ts): the owner asks for a too-specific learned line to be said more generally. The
+// Make it general (brain/generalize.ts): the owner asks for a too-specific learned line to be said more generally. The
 // request is a card on the Host's own board plus a short message to its thread; its answer (`learn generalize-result`)
 // is a before/after proposal the owner accepts or declines. Server side only; the page's parts are in learning-review.test.tsx.
 
@@ -7,18 +7,18 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { authDir } from '../src/lib/access/auth-store.ts'
-import { createJobService } from '../src/lib/jobs/job-files.ts'
-import { createJobMail } from '../src/commands/job-mail.ts'
-import { brainChangeRoutes } from '../src/commands/brain-changes-routes.ts'
-import { threadPath } from '../src/commands/chat.ts'
-import { changeBoard, HUMAN, loadBoard } from '../src/lib/bot/board.ts'
-import { acceptChange, CHANGE_LIMITS, listChanges, readChange, saveChange, type ChangeRecord } from '../src/lib/jobs/brain-changes.ts'
-import { readPending, setPending } from '../src/lib/jobs/generalize.ts'
-import { learnedRows, reviewRows } from '../src/lib/jobs/learning-review.ts'
-import { takeDueNotices } from '../src/lib/jobs/brain-notice.ts'
-import { readGrowth } from '../src/lib/jobs/teach.ts'
-import { runLearnCli } from '../src/commands/learn-cli.ts'
+import { authDir } from '../src/access/auth-store.ts'
+import { createJobService } from '../src/workers/job-files.ts'
+import { createJobMail } from '../src/workers/job-mail.ts'
+import { brainChangeRoutes } from '../src/brain-care/changes-routes.ts'
+import { threadPath } from '../src/chat/store.ts'
+import { changeBoard, HUMAN, loadBoard } from '../src/board/store.ts'
+import { acceptChange, CHANGE_LIMITS, listChanges, readChange, saveChange, type ChangeRecord } from '../src/brain/brain-changes.ts'
+import { readPending, setPending } from '../src/brain/generalize.ts'
+import { learnedRows, reviewRows } from '../src/brain/learning-review.ts'
+import { takeDueNotices } from '../src/brain/brain-notice.ts'
+import { readGrowth } from '../src/brain/teach.ts'
+import { runLearnCli } from '../src/brain-care/learn-cli.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

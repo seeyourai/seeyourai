@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { pictureTarget, runPictureCli } from '../src/commands/picture-cli.ts'
-import { applyPicture, PictureError } from '../src/commands/picture-set.ts'
+import { pictureTarget, runPictureCli } from '../src/pictures/cli.ts'
+import { applyPicture, PictureError } from '../src/pictures/set.ts'
 import { chooseState, letItChooseMessage } from '../src/ui/bot-picture.ts'
 
 // By a computed path, so the server's typecheck does not read browser code (as picture-picker.test.ts does).
@@ -110,10 +110,10 @@ describe('one shared check and save', () => {
     await expect(applyPicture(botsDir, 'helperbot', { kind: 'emoji', emoji: 'x', color: 'amber' })).rejects.toBeInstanceOf(PictureError)
     expect(await kept('helperbot')).toBe('emoji:🦊:amber') // the earlier picture is kept
     expect(await applyPicture(botsDir, 'helperbot', { kind: 'none' })).toBe('')
-    const route = await Bun.file(new URL('../src/commands/avatar-routes.ts', import.meta.url)).text()
+    const route = await Bun.file(new URL('../src/pictures/routes.ts', import.meta.url)).text()
     expect(route).toContain('applyPicture(')
     expect(route).not.toContain('checkPicture')
-    expect(await Bun.file(new URL('../src/commands/picture-cli.ts', import.meta.url)).text()).toContain('applyPicture(')
+    expect(await Bun.file(new URL('../src/pictures/cli.ts', import.meta.url)).text()).toContain('applyPicture(')
   })
   test('pictureTarget: an agent is itself; the owner names one', () => {
     expect(pictureTarget({ BOT_NAME: 'helperbot' }, undefined, true)).toEqual({ name: 'helperbot' })

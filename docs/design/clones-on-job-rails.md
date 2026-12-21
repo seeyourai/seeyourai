@@ -4,9 +4,9 @@ Status: design. Slices 1 to 4 are built. Caller checks also let clones on this c
 
 Today a **clone** (the code calls it an *instance*: `seeyourai instance`, `i-<hex>`) and a **job** are two code
 paths. A clone has its own record (`<home>/instances/<id>.json`), its own tool handling, mail, card and tick
-(`src/commands/instances.ts`), its own routes (`src/commands/instance-routes.ts`) and its own launch words
-(`src/lib/jobs/instance.ts`, `instance-tool.ts`). A clone on a worker (`instance start --on`) already rides on a
-job (`Job.instance`, `Job.lifetime: 'persistent'` in `src/lib/jobs/job-store.ts`), so it has **two** records that
+(`src/instances/instances.ts`), its own routes (`src/instances/instance-routes.ts`) and its own launch words
+(`src/workers/instance.ts`, `instance-tool.ts`). A clone on a worker (`instance start --on`) already rides on a
+job (`Job.instance`, `Job.lifetime: 'persistent'` in `src/workers/job-store.ts`), so it has **two** records that
 mirror each other (`tickRemote`, `pullEvents`, `reapOrphanJobs` in `instances.ts`).
 
 This design makes a clone **a job with three dials**. There is one record, one placement, one tool server and one
@@ -85,7 +85,7 @@ changes only the network a sandboxed run gets. It does not give a worker the bra
 Only `interactive` picks the launcher. Results come back through the job tools in both cases, never by scraping the
 screen.
 
-**One-shot jobs (headless, unchanged).** `runJob` in `src/commands/worker-agent.ts` and the local runner spawn the
+**One-shot jobs (headless, unchanged).** `runJob` in `src/workers/worker-agent.ts` and the local runner spawn the
 process as now. Completion is when the process exits, with the result from stream-json or the `doneCall`. Job logs
 and `job say` work as now. There is no prompt to stall on, because nobody can answer one: `job-command.ts` runs with
 no permission prompts.

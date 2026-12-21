@@ -5,7 +5,7 @@ import { mkdtemp } from './tmp.ts'
 import { mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { homePathLines, portableChecks } from '../src/lib/bot/portable-checks.ts'
+import { homePathLines, portableChecks } from '../src/brain-care/portable-checks.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })

@@ -1,5 +1,5 @@
 // "Defaults for every agent" on Computers: the settings kept once per install. An agent follows
-// them unless it sets its own (its page says which; lib/bot/install-defaults-types.ts). A change
+// them unless it sets its own (its page says which; agent-settings/install-defaults-types.ts). A change
 // reaches an agent at its next start. Turning permission checks off for everyone is the owner's.
 
 import { useState } from 'react'
@@ -7,8 +7,9 @@ import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { Button } from '@/components/ui/button'
 import { Item, ItemContent } from '@/components/ui/item'
-import { MODEL_CHOICES, EFFORT_CHOICES } from '../botcmd.ts'
-import type { InstallDefaults as Defaults } from '../../lib/bot/install-defaults-types.ts'
+import { EFFORT_CHOICES } from '../botcmd.ts'
+import { MODEL_CHOICES } from '../../harness/view.ts'
+import type { InstallDefaults as Defaults } from '../../agent-settings/view.ts'
 import { ErrorBox } from './basics.tsx'
 import { Choice } from './BotSettings.tsx'
 

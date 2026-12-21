@@ -1,7 +1,7 @@
 import { expect } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { connect, createServer, type Socket } from 'node:net'
-import { MAX_OPEN, startEgressProxy } from '../src/lib/jobs/egress-proxy.ts'
+import { MAX_OPEN, startEgressProxy } from '../src/workers/egress-proxy.ts'
 // Skipped, with the reason, where this computer cannot do it (a job's sandbox): tests/helpers/capabilities.ts.
 const { test } = needs('listen')
 

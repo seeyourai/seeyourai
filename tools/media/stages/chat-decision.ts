@@ -1,10 +1,10 @@
-// A decision card in the conversation (lib/channels/chat-decision.ts): helperbot wrote a piece for the
+// A decision card in the conversation (chat/decision.ts): helperbot wrote a piece for the
 // garden club newsletter and asks, with its `ask` tool, whether to post it. The scenes tap a choice
 // themselves (scenes/chat-decision.ts), through the real answer route.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { checkDecision, decisionText, type Decision } from '../../../src/lib/channels/chat-decision.ts'
+import { checkDecision, decisionText, type Decision } from '../../../src/chat/decision.ts'
 import { hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const BOT = 'helperbot'

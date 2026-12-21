@@ -6,9 +6,10 @@ import { test, expect, describe, beforeEach, afterEach } from 'bun:test'
 import { rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveOperator, isDirectChatId, globalConfigPath, loadGlobalConfig } from '../src/lib/channels/operator.ts'
-import { notifyTarget } from '../src/commands/notify.ts'
-import type { BotContext } from '../src/lib/bot/config.ts'
+import { resolveOperator, isDirectChatId } from '../src/lib/core/operator.ts'
+import { globalConfigPath, loadGlobalConfig } from '../src/lib/core/global-config.ts'
+import { notifyTarget } from '../src/owner/channel.ts'
+import type { BotContext } from '../src/agents/config.ts'
 import { mkdtemp } from './tmp'
 
 let home: string

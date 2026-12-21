@@ -1,19 +1,20 @@
-// An INSTANCE ON ANY TOOL (lib/jobs/instance-tool.ts): --tool and --tier pick Codex, Grok Build, Antigravity or Claude Code.
+// An INSTANCE ON ANY TOOL (workers/instance-tool.ts): --tool and --tier pick Codex, Grok Build, Antigravity or Claude Code.
 // Proven with fakes, no real tool is launched: each tool's launch command, the tier route that skips a tool with no plan left,
 // a refused --fork-session for a tool that cannot resume, the shell call a non-Claude copy reports with, and the tool of the agent itself.
 // `bun test` from the repo root only.
 
+import type { InstanceTmux } from '../src/instances/instance-types.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { agentTool, otherToolArgs, parseInstanceTool, toolRefusal } from '../src/lib/jobs/instance-tool.ts'
-import { pickPlacement, type Placement } from '../src/lib/jobs/placement.ts'
-import { runJobCall } from '../src/commands/job-tools-server.ts'
-import { runInstanceCli } from '../src/commands/instance-cli.ts'
-import { createInstanceService, type InstanceTmux } from '../src/commands/instances.ts'
-import type { JobMail } from '../src/commands/job-mail.ts'
+import { agentTool, otherToolArgs, parseInstanceTool, toolRefusal } from '../src/workers/instance-tool.ts'
+import { pickPlacement, type Placement } from '../src/workers/placement.ts'
+import { runJobCall } from '../src/workers/job-tools-server.ts'
+import { runInstanceCli } from '../src/instances/instance-cli.ts'
+import { createInstanceService } from '../src/instances/instances.ts'
+import type { JobMail } from '../src/workers/job-mail.ts'
 
 const dirs: string[] = []
 afterAll(async () => { for (const d of dirs) await rm(d, { recursive: true, force: true }) })
@@ -218,7 +219,7 @@ describe('the CLI and the shell call', () => {
     // A tiny runner on the bridge folder.
     const dir = await mkdtemp(join(tmpdir(), 'job-call-'))
     dirs.push(dir)
-    const { bridgeRunner } = await import('../src/lib/jobs/tool-bridge.ts')
+    const { bridgeRunner } = await import('../src/workers/tool-bridge.ts')
     const runner = bridgeRunner(dir, async c => { sent.push(c); return { ok: true, change: 'c1' } })
     const pump = setInterval(() => { void runner.tick() }, 5)
     try {

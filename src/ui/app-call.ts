@@ -55,6 +55,7 @@
 // The bridge's contract is the app's; its page-side names are all in AppBridge below.
 
 import type { LiveOptions } from '../../packages/talk-sdk/src/browser/live.ts'
+import { brand } from './brand.ts'
 
 /** The part of `window.seeyourai` this page uses. */
 export interface AppBridge {
@@ -93,7 +94,7 @@ export function readCallAudio(data: unknown): { speaker: boolean; speakerAvailab
 }
 
 /** Shown when Live could not open the microphone in the app: the system question was refused (or Android no longer asks). */
-export const MIC_NOTICE = "Live talk needs the microphone. Allow it when the app asks, or turn it on in Android's Settings (Apps, See Your AI, Permissions, Microphone), then tap Call again."
+export const micNotice = (): string => `Live talk needs the microphone. Allow it when the app asks, or turn it on in Android's Settings (Apps, ${brand().name}, Permissions, Microphone), then tap Call again.`
 
 /** Live talk's limits while an app call holds the microphone: it goes on hidden, and until hung up. */
 export const APP_LIVE: LiveOptions = { keepWhenHidden: true, idleOffMs: Infinity, mutedMaxMs: Infinity }
@@ -260,7 +261,7 @@ export function createAppCall(o: {
     if (disposed) return
     const s = sdk.getState()
     // Live opening the microphone ended without it: refused, or Android did not ask any more.
-    if (opening && !s.live.on && s.live.end === 'mic-blocked') notice(MIC_NOTICE)
+    if (opening && !s.live.on && s.live.end === 'mic-blocked') notice(micNotice())
     opening = s.live.on && s.live.phase === 'opening'
     // No call until the microphone is open (see WHY above).
     const want = s.live.on && s.live.phase !== 'opening' && s.bot ? s.bot : null

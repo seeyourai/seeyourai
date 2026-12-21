@@ -2,8 +2,8 @@
 // a change shown at once and taken back when the daemon refuses it, the choices each property
 // offers, and a few plain words. components/TaskPage.tsx draws it.
 
-import { assigneeKind, HUMAN, isDone, type BoardAction, type BoardTask } from '../lib/bot/board-model.ts'
-import { cleanLabel, normalizeLinkUrl } from '../lib/bot/board-links.ts'
+import { assigneeKind, HUMAN, isDone, type BoardAction, type BoardTask } from '../lib/core/board-model.ts'
+import { cleanLabel, normalizeLinkUrl } from '../board/view.ts'
 
 /** The card as it will be once `act` is applied: what is shown while the daemon is still answering. Changes that are not to this card, or are not a field, leave it as it was. */
 export function applyAction(task: BoardTask, act: BoardAction): BoardTask {

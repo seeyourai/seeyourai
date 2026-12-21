@@ -4,7 +4,8 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { authDir, digest, loadAuth, saveAuth } from '../../../src/lib/access/auth-store.ts'
+import { authDir, loadAuth, saveAuth } from '../../../src/access/auth-store.ts'
+import { digest } from '../../../src/lib/core/secrets.ts'
 import { hostStandIns, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const BOT = 'helperbot'

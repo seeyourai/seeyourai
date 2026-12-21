@@ -2,8 +2,8 @@
 // what the header's quiet line says, what the ⋮ menu holds, when "Stop speaking" is on screen and
 // how tall the message box grows. No DOM, so the tests run them directly (tests/talk-chat.test.ts).
 
-import { botTabHref } from './bot-tabs.ts'
-import { detailsMenu } from './links.ts'
+import { botTabHref } from '../lib/core/bot-tabs.ts'
+import { detailsMenu } from '../lib/core/links.ts'
 
 // ---------------------------------------------------------------- the composer's one round button
 

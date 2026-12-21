@@ -1,6 +1,6 @@
 // An agent's History tab: everything it said and heard, on every channel, and its Claude Code
 // work sessions (on this computer and carried over from another), in one read-only timeline, newest
-// last. "Load older" pages back (GET /api/bot/<bot>/history, commands/history-routes.ts); the search
+// last. "Load older" pages back (GET /api/bot/<bot>/history, history/routes.ts); the search
 // box asks the server, so it finds lines that are not loaded yet. A work session shows its words and
 // the NAMES of the tools it called, never what went in or came out.
 

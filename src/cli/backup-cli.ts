@@ -1,7 +1,7 @@
 // `seeyourai backup create|verify|restore`: one archive of this install to take with you.
 
 import { parseArgs } from '../lib/core/args.ts'
-import { createBackup, refuseTarget, restoreBackup, verifyBackup } from '../lib/system/backup.ts'
+import { createBackup, refuseTarget, restoreBackup, verifyBackup } from '../backup/index.ts'
 import { die, harnessVersion, SEEYOURAI_HOME } from './context.ts'
 import type { Command } from './command.ts'
 
@@ -9,16 +9,8 @@ const kb = (n: number): string => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1
 
 const USAGE = 'usage: seeyourai backup create [--out DIR] [--verify] | verify <archive> | restore <archive> --target <new empty dir>'
 
-const backup: Command = {
-  name: 'backup',
-  startsDaemon: false,
-  help: [
-    '  seeyourai backup create [--out DIR] [--verify]       [whole computer] one .tar.gz of this install (settings, sign-in, agent config and data, schedules, mail); contains SECRETS',
-    '  seeyourai backup verify <archive>                    re-read it: every hash in its manifest, each database opens',
-    '  seeyourai backup restore <archive> --target <dir>    unpack into a NEW empty folder (never the live home); starts and stops nothing',
-  ],
-  run: cmdBackup,
-}
+/** What `backup` does (its words and help: ./table/backup-cli.ts). */
+export const backup: Command['run'] = cmdBackup
 
 async function cmdBackup(args: string[]): Promise<void> {
   const [verb, ...rest] = args
@@ -79,5 +71,3 @@ async function restore(args: string[]): Promise<void> {
     for (const b of outside) out(`  ${b.agent}: ${b.remote ?? '(no remote)'} at ${b.head?.slice(0, 12) ?? '?'}`)
   }
 }
-
-export const backupCommands: Command[] = [backup]

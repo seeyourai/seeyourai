@@ -6,11 +6,13 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { parseEnvFile } from '../lib/bot/env-file.ts'
-import { botEnvPath, botsDirOf, declaredFiles, readDeclared } from '../lib/bot/bot-roster.ts'
-import { globalConfigPath, loadGlobalConfig, resolveOperator } from '../lib/channels/operator.ts'
-import { sendTelegram } from './notify.ts'
-import { telegramGetMe } from '../lib/channels/telegram-bot-api.ts'
+import { parseEnvFile } from '../lib/core/env-file.ts'
+import { botEnvPath, botsDirOf, declaredFiles, readDeclared } from '../lib/core/declared.ts'
+import { resolveOperator } from '../lib/core/operator.ts'
+import { globalConfigPath, loadGlobalConfig } from '../lib/core/global-config.ts'
+import { sendTelegram } from '../owner/index.ts'
+import { telegramGetMe } from '../telegram/index.ts'
+import { brandName } from '../lib/core/brand.ts'
 
 interface TgBot {
   name: string
@@ -107,7 +109,7 @@ export async function adminEnroll(seeyouraiHome: string, botsDir: string, opts: 
   const handle = username ? `@${username}` : `your agent (${bot.name})`
 
   out('')
-  out(`Enroll yourself as the See Your AI operator. On Telegram, DM ${handle}:`)
+  out(`Enroll yourself as the ${brandName()} operator. On Telegram, DM ${handle}:`)
   out('')
   out(`    /admin ${code}`)
   out('')
@@ -132,7 +134,7 @@ export async function adminEnroll(seeyouraiHome: string, botsDir: string, opts: 
   const ok = await sendTelegram(
     bot.token,
     sender.id,
-    `✅ You're now the See Your AI operator. Framework/status alerts (restarts, crash loops, push failures, stuck prompts) will come here — and only here.`,
+    `✅ You're now the ${brandName()} operator. Framework/status alerts (restarts, crash loops, push failures, stuck prompts) will come here — and only here.`,
   )
   out(ok ? 'Test notification sent — check your Telegram. Setup complete.' : '⚠️ Admin saved, but the test notification FAILED to send — check the bot token/network.')
   return ok ? 0 : 1

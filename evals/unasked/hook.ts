@@ -7,7 +7,7 @@
 // Usage as a hook: bun evals/unasked/hook.ts <prompt|tool>
 import { join } from 'node:path'
 // The first line the web channel ships with NOTE_PICKER=show: the suite tests the same words.
-import { SHOW_FIRST_LINE } from '../../src/lib/bot/note-show.ts'
+import { SHOW_FIRST_LINE } from '../../src/reminders/index.ts'
 
 const here = new URL('.', import.meta.url).pathname
 

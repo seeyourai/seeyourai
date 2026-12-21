@@ -1,7 +1,7 @@
 // Work the queue, on a board: the choices (when, how many at once, how much), one button, and what the queue is doing.
 // Folded under "Automation" below the cards (the cards come first); open by itself while the queue is being worked.
 // Starting is the owner's hand (the daemon says so, shown as it is); stopping lets the running jobs finish. The owner hears
-// once, at the end (lib/jobs/work-queue.ts). The same thing as `seeyourai queue work`.
+// once, at the end (workers/work-queue.ts). The same thing as `seeyourai queue work`.
 
 import { useState } from 'react'
 import { ChevronRightIcon } from 'lucide-react'

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { envPrefix, resolveEffort, settingsFlag } from '../src/lib/bot/effort.ts'
+import { envPrefix, resolveEffort, settingsFlag } from '../src/agent-settings/effort.ts'
 
 const OPUS55 = 'claude-opus-5-5'
 const top = (l: string) => JSON.stringify({ effortLevel: l })

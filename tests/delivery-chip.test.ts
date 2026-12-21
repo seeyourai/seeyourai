@@ -1,4 +1,4 @@
-// The dashboard's channel chips say when messages are typed in, or lost (lib/channels/delivery.ts).
+// The dashboard's channel chips say when messages are typed in, or lost (channels/delivery.ts).
 
 import { expect, test } from 'bun:test'
 import { createElement, type ReactElement } from 'react'

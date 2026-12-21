@@ -1,11 +1,11 @@
-// What an approved device says it runs (lib/access/device-app-version): validation, own record only, refusals, the row.
+// What an approved device says it runs (access/device-app-version): validation, own record only, refusals, the row.
 import { describe, expect, setSystemTime, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { applyAppReport, parseAppReport, APP_REPORT_REFRESH_MS } from '../src/lib/access/device-app-version.ts'
+import { applyAppReport, parseAppReport, APP_REPORT_REFRESH_MS } from '../src/access/device-app-version.ts'
 import { appLine, pageReport, selfVersion } from '../src/ui/app-version-report.ts'
-import type { AuthState } from '../src/lib/access/auth-store.ts'
-import { listSessions } from '../src/lib/access/device-requests.ts'
+import type { AuthState } from '../src/access/auth-store.ts'
+import { listSessions } from '../src/access/device-requests.ts'
 
 const ACCESS_VIEW = '../src/ui/views/' + 'AccessView.tsx'
 const { DeviceRow } = (await import(ACCESS_VIEW)) as { DeviceRow: (p: Record<string, unknown>) => unknown }
@@ -75,8 +75,10 @@ describe('what the page reports', () => {
     const { rm } = await import('node:fs/promises')
     const { tmpdir } = await import('node:os')
     const { join } = await import('node:path')
-    const { digest, loadAuth, saveAuth } = await import('../src/lib/access/auth-store.ts')
-    const { authRoutes, SESSION_COOKIE } = await import('../src/commands/auth-routes.ts')
+    const { loadAuth, saveAuth } = await import('../src/access/auth-store.ts')
+    const { digest } = await import('../src/lib/core/secrets.ts')
+    const { authRoutes } = await import('../src/access/auth-routes.ts')
+    const { SESSION_COOKIE } = await import('../src/access/cookie.ts')
     const dir = await mkdtemp(join(tmpdir(), 'sya-appver-'))
     setSystemTime(new Date(T))
     try {
@@ -123,8 +125,8 @@ describe('POST /api/devices/app-version', () => {
     const { rm } = await import('node:fs/promises')
     const { tmpdir } = await import('node:os')
     const { join } = await import('node:path')
-    const { saveAuth, loadAuth } = await import('../src/lib/access/auth-store.ts')
-    const { deviceRoutes } = await import('../src/commands/device-routes.ts')
+    const { saveAuth, loadAuth } = await import('../src/access/auth-store.ts')
+    const { deviceRoutes } = await import('../src/access/device-routes.ts')
     const dir = await mkdtemp(join(tmpdir(), 'sya-appver-'))
     try {
       await saveAuth(dir, { ...(await loadAuth(dir)), ...state() })

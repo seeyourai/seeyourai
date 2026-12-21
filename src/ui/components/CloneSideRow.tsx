@@ -1,9 +1,9 @@
 // A side message in a clone's thread: the clone and its original talking to each other, not to the owner. A compact, muted row (never a
-// bubble): "Asked helperbot ↗" or "helperbot answered ↘", a one-line preview, and the whole text on tap. See lib/jobs/clone-chat.ts.
+// bubble): "Asked helperbot ↗" or "helperbot answered ↘", a one-line preview, and the whole text on tap. See instances/clone-chat.ts.
 
 import { useState } from 'react'
 import { ChevronDownIcon } from 'lucide-react'
-import { sideLabel, sidePreview, type CloneSide } from '../../lib/jobs/clone-chat.ts'
+import { type CloneSide, sideLabel, sidePreview } from '../../instances/view.ts'
 
 export function CloneSideRow({ original, side, ask, text, time, clone }: { original: string; side: CloneSide; ask?: boolean; text: string; time?: string; /** The clone's own name, shown on its notes. */ clone?: string }) {
   // A clone's own note is its status update to the owner (its instructions tell it to post them): shown whole, quieter than a bubble.

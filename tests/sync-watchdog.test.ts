@@ -2,15 +2,16 @@ import { test, expect, describe } from 'bun:test'
 import { rm, mkdir, writeFile, readFile, readdir, lstat, readlink, rename, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { execCapture } from '../src/lib/system/proc.ts'
+import { execCapture } from '../src/lib/core/proc.ts'
 import { makeLogger } from '../src/lib/core/log.ts'
-import { resolveBotContext } from '../src/lib/bot/config.ts'
+import { resolveBotContext } from '../src/agents/config.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
-import type { BotProvider } from '../src/lib/bot/provider.ts'
-import { autosync, currentHeld, pushWithRebase, watchdogSyncRepo } from '../src/commands/sync.ts'
-import { addAllExcluding } from '../src/lib/system/git.ts'
+import type { BotProvider } from '../src/harness/claude-code/local-model.ts'
+import { autosync, currentHeld, pushWithRebase, watchdogSyncRepo } from '../src/brain/sync.ts'
+import { addAllExcluding } from '../src/lib/core/git.ts'
 import { provisionAgentFolder, provisionHooks, provisionMcpApproval, provisionSkills, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from '../src/commands/bot-folder.ts'
 import { mkdtemp } from './tmp'
+import { syncContext } from '../src/commands/sync-context.ts'
 
 async function git(dir: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return execCapture(['git', '-C', dir, ...args])
@@ -70,11 +71,41 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const ctx = makeTestCtx('push-clean', { botDir: work, gitSync: 'auto' })
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
 
-      const result = await pushWithRebase(ctx, log)
+      const result = await pushWithRebase(syncContext(ctx), log)
       expect(result).toBe(0)
 
       const r = await git(origin, ['log', '--oneline', '-1'])
       expect(r.stdout).toContain('initial')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a push the remote keeps refusing tells the owner once, by name and computer', async () => {
+    const root = await tempDir()
+    try {
+      const work = join(root, 'work')
+      const origin = join(root, 'origin.git')
+      await initBare(origin)
+      await initClone(origin, work)
+      await writeFile(join(work, 'first'), '1')
+      await commitAll(work, 'initial')
+      await git(work, ['push', '-q', 'origin', 'HEAD'])
+      // It answers, and refuses every push.
+      await writeFile(join(origin, 'hooks', 'pre-receive'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+      const stateDir = join(root, 'state')
+      await mkdir(stateDir)
+      const told: string[] = []
+      const ctx = syncContext(makeTestCtx('helperbot', { botDir: work, gitSync: 'auto', stateDir }))
+      const notice = { ...ctx.notice, hostName: async () => 'demo-host', notify: async (m: string) => { told.push(m); return true } }
+      for (const f of ['a', 'b']) {
+        await writeFile(join(work, f), f)
+        await autosync({ ...ctx, notice }, async () => {})
+      }
+      expect(told).toHaveLength(1)
+      expect(told[0]).toContain('FAILING')
+      expect(told[0]).toContain('helperbot')
+      expect(told[0]).toContain('demo-host')
     } finally {
       await rm(root, { recursive: true, force: true })
     }
@@ -101,26 +132,26 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const had: [Awaited<ReturnType<typeof state>>, typeof autosync][] = [[await state('tick'), autosync], [await state('watchdog'), watchdogSyncRepo]]
       for (const [i, [s, sync]] of had.entries()) {
         await change(`here${i}`)
-        await sync(s.ctx, log)
+        await sync(syncContext(s.ctx), log)
         expect(await s.failed()).toBe(false)
       }
       await git(work, ['remote', 'remove', 'origin'])
       for (const [i, [s, sync]] of had.entries()) {
         await change(`lost${i}`)
-        await sync(s.ctx, log)
+        await sync(syncContext(s.ctx), log)
         expect(await s.failed()).toBe(true)
       }
       // Never looked at before, but its branch still follows one.
       await git(work, ['config', 'branch.main.remote', 'origin'])
       const fresh = await state('fresh')
       await change('3')
-      await autosync(fresh.ctx, log)
+      await autosync(syncContext(fresh.ctx), log)
       expect(await fresh.failed()).toBe(true)
       await git(work, ['config', '--unset', 'branch.main.remote'])
       await git(work, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
       const refs = await state('refs')
       await change('4')
-      await autosync(refs.ctx, log)
+      await autosync(syncContext(refs.ctx), log)
       expect(await refs.failed()).toBe(true)
       expect(lines.join()).not.toContain('no origin remote')
     } finally {
@@ -149,7 +180,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const there = (f: string) => Bun.file(join(stateDir, f)).exists()
       const log = async () => {}
       await writeFile(join(work, 'f'), '2')
-      await autosync(ctx, log)
+      await autosync(syncContext(ctx), log)
       expect([await there('NO_REMOTE'), await there('PUSH_FAILED')]).toEqual([true, false])
       // A git whose `remote` fails.
       const bin = join(root, 'bin')
@@ -157,11 +188,11 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       await writeFile(join(bin, 'git'), `#!/bin/sh\n[ "$3" = remote ] && exit 128\nexec ${Bun.which('git')} "$@"\n`, { mode: 0o755 })
       process.env.PATH = `${bin}:${path}`
       await writeFile(join(work, 'f'), '3')
-      await autosync(ctx, log)
+      await autosync(syncContext(ctx), log)
       process.env.PATH = path
       expect(await there('HAD_REMOTE')).toBe(false)
       await writeFile(join(work, 'f'), '4')
-      await autosync(ctx, log)
+      await autosync(syncContext(ctx), log)
       expect(await there('PUSH_FAILED')).toBe(false)
     } finally {
       process.env.PATH = path
@@ -183,9 +214,9 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const log = async (m: string) => void lines.push(m)
       for (const f of ['a', 'b']) {
         await writeFile(join(work, f), f)
-        await watchdogSyncRepo(ctx, log)
+        await watchdogSyncRepo(syncContext(ctx), log)
         await writeFile(join(work, f), f + f)
-        await autosync(ctx, log)
+        await autosync(syncContext(ctx), log)
       }
       expect((await git(work, ['rev-list', '--count', 'HEAD'])).stdout.trim()).toBe('4')
       expect(lines.filter(l => l.includes('no origin remote'))).toHaveLength(1)
@@ -193,7 +224,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       expect(await Bun.file(join(ctx.stateDir, 'PUSH_FAILED')).exists()).toBe(false)
       // A remote that is there and fails is still loud.
       await git(work, ['remote', 'add', 'origin', join(root, 'nowhere.git')])
-      await watchdogSyncRepo({ ...ctx, notifyCmd: undefined }, log)
+      await watchdogSyncRepo(syncContext({ ...ctx, notifyCmd: undefined }), log)
       expect(lines.join('\n')).toContain('FAILED at restart')
     } finally {
       await rm(root, { recursive: true, force: true })
@@ -226,7 +257,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const ctx = makeTestCtx('push-rebase-ok', { botDir: workA, gitSync: 'auto' })
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
 
-      const result = await pushWithRebase(ctx, log)
+      const result = await pushWithRebase(syncContext(ctx), log)
       expect(result).toBe(0)
 
       const r = await git(origin, ['log', '--oneline'])
@@ -263,7 +294,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const ctx = makeTestCtx('push-rebase-conflict', { botDir: workA, gitSync: 'auto' })
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
 
-      const result = await pushWithRebase(ctx, log)
+      const result = await pushWithRebase(syncContext(ctx), log)
       expect(result).toBe(2)
 
       expect(await Bun.file(join(ctx.stateDir, 'RECONCILE_NEEDED')).exists()).toBe(true)
@@ -296,7 +327,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
 
       const ctx = makeTestCtx('autosync-clean', { botDir: work, gitSync: 'auto' })
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
-      await autosync(ctx, log)
+      await autosync(syncContext(ctx), log)
 
       const after = await git(work, ['rev-parse', 'HEAD'])
       expect(after.stdout).toBe(before.stdout)
@@ -320,7 +351,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
 
       const ctx = makeTestCtx('autosync-dirty', { botDir: work, gitSync: 'auto' })
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
-      await autosync(ctx, log)
+      await autosync(syncContext(ctx), log)
 
       const log1 = await git(work, ['log', '-1', '--pretty=%s'])
       expect(log1.stdout).toContain('autosync-dirty: autosync')
@@ -344,7 +375,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       })
       await writeFile(ctx.logFile, 'a line a minute\n')
       await writeFile(join(work, 'note.md'), 'hello\n')
-      await autosync(ctx, makeLogger(join(root, 'test.log')))
+      await autosync(syncContext(ctx), makeLogger(join(root, 'test.log')))
       const files = await git(work, ['ls-tree', '-r', '--name-only', 'HEAD'])
       expect(files.stdout.trim()).toBe('note.md')
     } finally {
@@ -370,7 +401,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
 
       const before = await git(work, ['rev-parse', 'HEAD'])
-      await autosync(ctx, log)
+      await autosync(syncContext(ctx), log)
       const after = await git(work, ['rev-parse', 'HEAD'])
       expect(after.stdout).toBe(before.stdout)
 
@@ -403,7 +434,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
 
       const ctx = makeTestCtx('watchdog-sync-ok', { botDir: workA, gitSync: 'auto' })
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
-      await watchdogSyncRepo(ctx, log)
+      await watchdogSyncRepo(syncContext(ctx), log)
 
       const status = await git(workA, ['status', '--porcelain'])
       expect(status.stdout).toBe('')
@@ -434,7 +465,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
 
       const ctx = makeTestCtx('watchdog-no-upstream', { botDir: work, gitSync: 'auto' })
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
-      await watchdogSyncRepo(ctx, log)
+      await watchdogSyncRepo(syncContext(ctx), log)
 
       // The commit must have reached origin, and no failure marker left behind.
       const originLog = await git(origin, ['log', '--oneline'])
@@ -460,7 +491,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
 
       const ctx = makeTestCtx('watchdog-push-fails', { botDir: work, gitSync: 'auto' })
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
-      await watchdogSyncRepo(ctx, log)
+      await watchdogSyncRepo(syncContext(ctx), log)
 
       const marker = join(ctx.stateDir, 'PUSH_FAILED')
       expect(await Bun.file(marker).exists()).toBe(true)
@@ -494,7 +525,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
 
       const ctx = makeTestCtx('watchdog-sync-conflict', { botDir: workA, gitSync: 'auto' })
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
-      await watchdogSyncRepo(ctx, log)
+      await watchdogSyncRepo(syncContext(ctx), log)
 
       expect(await Bun.file(join(ctx.stateDir, 'RECONCILE_NEEDED')).exists()).toBe(true)
 
@@ -519,7 +550,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
 
       const ctx = makeTestCtx('non-git-bot', { botDir: plain, gitSync: 'auto' })
       const log = makeLogger(join(ctx.stateDir, 'test.log'))
-      await watchdogSyncRepo(ctx, log)
+      await watchdogSyncRepo(syncContext(ctx), log)
 
       const logText = await readFile(join(ctx.stateDir, 'test.log'), 'utf8')
       expect(logText).toContain('non-git agent — skipping git sync')
@@ -547,7 +578,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const stateDir = join(root, 'state')
       await mkdir(stateDir)
       const ctx = makeTestCtx('helperbot', { botDir: join(repo, 'helperbot'), gitSync: 'auto', stateDir })
-      await autosync(ctx, async () => {}, () => 1_700_000_000_000)
+      await autosync(syncContext(ctx), async () => {}, () => 1_700_000_000_000)
 
       const committed = (await git(repo, ['show', '--name-only', '--format=', 'HEAD'])).stdout.split('\n').filter(Boolean)
       expect(committed).toEqual(['helperbot/a.txt'])
@@ -573,7 +604,7 @@ describe('pushWithRebase / autosync / watchdogSyncRepo (real temp git repos)', (
       const stateDir = join(root, 'state')
       await mkdir(stateDir)
       const ctx = makeTestCtx('helperbot', { botDir: join(repo, 'helperbot'), gitSync: 'auto', stateDir })
-      await autosync(ctx, async () => {}, () => 1_700_000_000_000)
+      await autosync(syncContext(ctx), async () => {}, () => 1_700_000_000_000)
       expect((await git(repo, ['show', '--name-only', '--format=%s', 'HEAD'])).stdout).toContain('helperbot/a.txt')
       expect((await git(repo, ['status', '--porcelain'])).stdout).toBe('')
     } finally {
@@ -1321,13 +1352,13 @@ describe('brain guard: working files stay out of the commit', () => {
     await mkdir(join(brain, 'data'))
     await writeFile(join(brain, 'data', 'notes.md'), 'real notes')
     await writeFile(join(brain, 'notes.md'), 'hello\n')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     const files = await tracked(brain)
     expect(files).toContain('notes.md')
     expect(files).toContain('data/notes.md')
     for (const f of ['shot.png', 'big.txt', 'canvas/a.md']) { expect(files).not.toContain(f); expect((await lstat(join(brain, f))).isFile()).toBe(true) }
     await writeFile(join(brain, 'more.md'), 'again\n')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect((await readFile(logFile, 'utf8')).match(/held back from the brain: shot\.png/g)?.length).toBe(1)
     expect(await readFile(join(ctx.stateDir, 'BRAIN_HELD'), 'utf8')).toContain('big.txt')
   })
@@ -1341,7 +1372,7 @@ describe('brain guard: working files stay out of the commit', () => {
     await writeFile(join(brain, 'docs', 'diagram.png'), 'd')
     await writeFile(join(brain, 'other.png'), 'o')
     await writeFile(join(brain, 'old.png'), 'v2')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     const files = await tracked(brain)
     expect(files).toContain('docs/diagram.png')
     expect(files).not.toContain('other.png')
@@ -1352,7 +1383,7 @@ describe('brain guard: working files stay out of the commit', () => {
     const { brain, ctx, log } = await setup()
     const before = (await git(brain, ['rev-parse', 'HEAD'])).stdout
     await writeFile(join(brain, 'clip.mp4'), 'v')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect((await git(brain, ['rev-parse', 'HEAD'])).stdout).toBe(before)
     expect((await lstat(join(brain, 'clip.mp4'))).isFile()).toBe(true)
   })
@@ -1360,13 +1391,13 @@ describe('brain guard: working files stay out of the commit', () => {
   test('30 new images give one warning; the same files next tick give none', async () => {
     const { brain, ctx, log, logFile } = await setup()
     for (let i = 0; i < 30; i++) await writeFile(join(brain, `img${i}.png`), 'x')
-    await autosync(ctx, log)
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
+    await autosync(syncContext(ctx), log)
     const text = await readFile(logFile, 'utf8')
     expect(text.match(/warned the owner once: 30 new files/g)?.length).toBe(1)
     expect(text.match(/warned the owner/g)?.length).toBe(1)
     await writeFile(join(brain, 'img30.png'), 'x')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect((await readFile(logFile, 'utf8')).match(/warned the owner once: 1 new file held/g)?.length).toBe(1)
   })
 
@@ -1377,7 +1408,7 @@ describe('brain guard: working files stay out of the commit', () => {
     await commitAll(brain, 'pic')
     await mkdir(join(brain, 'memory', 'archive'))
     await rename(join(brain, 'memory', 'pic.png'), join(brain, 'memory', 'archive', 'pic.png'))
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     const files = await tracked(brain)
     expect(files).toContain('memory/archive/pic.png')
     expect(files).not.toContain('memory/pic.png')
@@ -1397,7 +1428,7 @@ describe('brain guard: working files stay out of the commit', () => {
     await writeFile(join(brain, 'canvas', 'z.md'), 'state')
     await mkdir(join(brain, 'app', 'node_modules'), { recursive: true })
     await writeFile(join(brain, 'app', 'node_modules', 'm.md'), 'dep')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     const files = await tracked(brain)
     expect(files).toContain('history/attachments/abc.png')
     expect(files).toContain('memory/canvas/x.md')
@@ -1413,7 +1444,7 @@ describe('brain guard: working files stay out of the commit', () => {
     for (const n of ['a.tgz', 'b.7z', 'c.mkv', 'd.heic']) await writeFile(join(brain, n), 'x')
     await writeFile(join(brain, 'doc.pdf'), 'x')
     await writeFile(join(brain, 'real.md'), 'n')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     const files = await tracked(brain)
     expect(files).toContain('real.md')
     expect(files).toContain('doc.pdf')
@@ -1426,14 +1457,14 @@ describe('brain guard: working files stay out of the commit', () => {
     await writeFile(join(ctx.stateDir, 'BRAIN_HELD'), '{"not":"a list"}')
     await writeFile(join(brain, 'a.png'), 'x')
     await writeFile(join(brain, 'n.md'), 'n')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await tracked(brain)).toContain('n.md')
     // The file cannot be written any more: a directory sits where it should go.
     await rm(join(ctx.stateDir, 'BRAIN_HELD'), { force: true })
     await mkdir(join(ctx.stateDir, 'BRAIN_HELD'))
     await writeFile(join(brain, 'b.png'), 'x')
-    await autosync(ctx, log)
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
+    await autosync(syncContext(ctx), log)
     const text = await readFile(logFile, 'utf8')
     expect(text.match(/warned the owner once: 1 new file held/g)?.length).toBe(2) // a.png, then b.png: once each
     expect(text).not.toContain('brain guard failed')
@@ -1442,10 +1473,10 @@ describe('brain guard: working files stay out of the commit', () => {
   test('the held list is cleared when nothing is held any more', async () => {
     const { brain, ctx, log } = await setup()
     await writeFile(join(brain, 'a.png'), 'x')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await Bun.file(join(ctx.stateDir, 'BRAIN_HELD')).exists()).toBe(true)
     await writeFile(join(brain, '.brain-allow'), '*.png\n')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await Bun.file(join(ctx.stateDir, 'BRAIN_HELD')).exists()).toBe(false)
     expect(await tracked(brain)).toContain('a.png')
   })
@@ -1476,23 +1507,23 @@ describe('brain guard follow-ups', () => {
     await mkdir(join(brain, 'archive'))
     await writeFile(join(brain, 'archive', 'pic.png'), 'v2 edited')
     await writeFile(join(brain, 'n.md'), 'note\n')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await remoteFiles(origin)).toContain('pic.png')
     expect(await remoteFiles(origin)).toContain('n.md')
     expect(await remoteFiles(origin)).not.toContain('archive/pic.png')
     expect((await git(brain, ['status', '--porcelain'])).stdout).toContain('D pic.png')
     expect(await readFile(logFile, 'utf8')).toContain('kept on the remote')
-    await autosync(ctx, log) // stable next tick: still held
+    await autosync(syncContext(ctx), log) // stable next tick: still held
     expect(await remoteFiles(origin)).toContain('pic.png')
   })
 
   test('a deliberate deletion is not pinned by an unrelated file that was already held', async () => {
     const { origin, brain, ctx, log } = await setup()
     await writeFile(join(brain, 'clip.mp4'), 'v')
-    await autosync(ctx, log) // clip.mp4 is held, and no longer new
+    await autosync(syncContext(ctx), log) // clip.mp4 is held, and no longer new
     await rm(join(brain, 'pic.png'))
     await writeFile(join(brain, 'n.md'), 'note\n')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await remoteFiles(origin)).not.toContain('pic.png')
     expect(await remoteFiles(origin)).toContain('n.md')
   })
@@ -1501,11 +1532,11 @@ describe('brain guard follow-ups', () => {
     const { origin, brain, ctx, log } = await setup()
     await rm(join(brain, 'pic.png'))
     await writeFile(join(brain, 'renamed.png'), 'v2 edited')
-    await autosync(ctx, log)
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
+    await autosync(syncContext(ctx), log)
     expect(await remoteFiles(origin)).toContain('pic.png')
     await writeFile(join(brain, '.brain-allow'), 'renamed.png\n')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await remoteFiles(origin)).not.toContain('pic.png')
     expect(await remoteFiles(origin)).toContain('renamed.png')
   })
@@ -1515,23 +1546,23 @@ describe('brain guard follow-ups', () => {
     await rm(join(brain, 'pic.png'))
     await mkdir(join(brain, 'archive'))
     await writeFile(join(brain, 'archive', 'pic.png'), 'v2 edited')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await remoteFiles(origin)).toContain('pic.png')
     await rm(join(brain, 'archive', 'pic.png'))
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await remoteFiles(origin)).not.toContain('pic.png')
   })
 
   test('the pin ends when its exact partner goes, even if another file of that extension stays held', async () => {
     const { origin, brain, ctx, log } = await setup()
     await writeFile(join(brain, 'other.png'), 'o')
-    await autosync(ctx, log) // other.png is held from now on, no longer new
+    await autosync(syncContext(ctx), log) // other.png is held from now on, no longer new
     await rm(join(brain, 'pic.png'))
     await writeFile(join(brain, 'renamed.png'), 'v2 edited')
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await remoteFiles(origin)).toContain('pic.png')
     await rm(join(brain, 'renamed.png')) // other.png is still held, but is not the partner
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await remoteFiles(origin)).not.toContain('pic.png')
   })
 
@@ -1540,12 +1571,12 @@ describe('brain guard follow-ups', () => {
     await rm(join(brain, 'pic.png'))
     await writeFile(join(brain, 'renamed.png'), 'v2 edited')
     let t = 1_000_000
-    await autosync(ctx, log, () => t)
+    await autosync(syncContext(ctx), log, () => t)
     t += 23 * 3600_000
-    await autosync(ctx, log, () => t)
+    await autosync(syncContext(ctx), log, () => t)
     expect(await remoteFiles(origin)).toContain('pic.png')
     t += 2 * 3600_000
-    await autosync(ctx, log, () => t)
+    await autosync(syncContext(ctx), log, () => t)
     expect(await remoteFiles(origin)).not.toContain('pic.png')
     expect(await readFile(logFile, 'utf8')).toContain('released the pin on deleted pic.png')
   })
@@ -1553,7 +1584,7 @@ describe('brain guard follow-ups', () => {
   test('a plain deletion of a tracked image, nothing held, commits as before', async () => {
     const { origin, brain, ctx, log } = await setup()
     await rm(join(brain, 'pic.png'))
-    await autosync(ctx, log)
+    await autosync(syncContext(ctx), log)
     expect(await remoteFiles(origin)).not.toContain('pic.png')
   })
 
@@ -1612,7 +1643,7 @@ describe('autosync pushes commits the agent made itself', () => {
       await writeFile(join(work, 'g'), 'two\n')
       await commitAll(work, 'agent commit')
       expect(await remoteHead()).not.toBe((await git(work, ['rev-parse', 'HEAD'])).stdout)
-      await autosync(ctx, log)
+      await autosync(syncContext(ctx), log)
       expect(await remoteHead()).toBe((await git(work, ['rev-parse', 'HEAD'])).stdout)
     })
   })
@@ -1620,7 +1651,7 @@ describe('autosync pushes commits the agent made itself', () => {
   test('a dirty tree still commits and pushes', async () => {
     await rig(async ({ work, ctx, log, remoteHead }) => {
       await writeFile(join(work, 'f'), 'changed\n')
-      await autosync(ctx, log)
+      await autosync(syncContext(ctx), log)
       expect(await remoteHead()).toBe((await git(work, ['rev-parse', 'HEAD'])).stdout)
     })
   })
@@ -1632,7 +1663,7 @@ describe('autosync pushes commits the agent made itself', () => {
       await writeFile(join(work, 'g'), 'two\n')
       await commitAll(work, 'agent commit')
       expect((await git(work, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])).code).toBe(0)
-      await autosync(ctx, log)
+      await autosync(syncContext(ctx), log)
       expect(await remoteHead('main')).toBe((await git(work, ['rev-parse', 'HEAD'])).stdout)
       void origin
     })
@@ -1656,7 +1687,7 @@ describe('autosync pushes commits the agent made itself', () => {
       expect((await git(work, ['config', 'remote.origin.fetch', '+refs/heads/stray:refs/remotes/origin/main'])).code).toBe(0)
       await writeFile(join(work, 'g'), 'two\n')
       await commitAll(work, 'agent commit')
-      await watchdogSyncRepo(ctx, log)
+      await watchdogSyncRepo(syncContext(ctx), log)
       expect(await Bun.file(join(work, 'up')).exists()).toBe(true)
       expect(await Bun.file(join(work, 'stray')).exists()).toBe(false)
       expect(await remoteHead()).toBe((await git(work, ['rev-parse', 'HEAD'])).stdout)
@@ -1665,7 +1696,7 @@ describe('autosync pushes commits the agent made itself', () => {
 
   test('brain-check names unpushed commits, and clears once pushed', async () => {
     await rig(async ({ work, ctx, log }) => {
-      const { memoryChecks } = await import('../src/lib/bot/memory-checks.ts')
+      const { memoryChecks } = await import('../src/brain/memory-checks.ts')
       const o = { home: ctx.seeyouraiHome, botDir: work, builtIn: [], knows: () => false, userHome: work, gitSync: 'auto' }
       expect((await memoryChecks(o)).filter(f => f.check === 'unpushed')).toEqual([])
       await writeFile(join(work, 'g'), 'two\n')
@@ -1674,7 +1705,7 @@ describe('autosync pushes commits the agent made itself', () => {
       expect(found.length).toBe(1)
       expect(found[0]!.text).toContain('1 commit')
       expect((await memoryChecks({ ...o, gitSync: 'off' })).filter(f => f.check === 'unpushed')).toEqual([])
-      await autosync(ctx, log)
+      await autosync(syncContext(ctx), log)
       expect((await memoryChecks(o)).filter(f => f.check === 'unpushed')).toEqual([])
     })
   })
@@ -1697,7 +1728,7 @@ describe('dashboard Checks route shows unpushed commits', () => {
       await commitAll(work, 'agent commit')
       await mkdir(join(home, 'bots'), { recursive: true })
       const setEnv = (extra: string) => writeFile(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${work}\n${extra}`)
-      const { checksRoutes } = await import('../src/commands/checks-routes.ts')
+      const { checksRoutes } = await import('../src/brain-care/checks-routes.ts')
       const ask = async () => {
         const res = await checksRoutes(new Request('http://localhost/api/bot/helperbot/checks'), new URL('http://localhost/api/bot/helperbot/checks'), { access: 'full' }, { seeyouraiHome: home, harnessDir: home, knows: () => false })
         return ((await res!.json()) as { findings: { check: string }[] }).findings.filter(f => f.check === 'unpushed')

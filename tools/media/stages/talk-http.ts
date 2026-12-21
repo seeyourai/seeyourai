@@ -3,7 +3,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { escapeCwd } from '../../../src/lib/claude/transcript.ts'
+import { escapeCwd } from '../../../src/lib/core/transcript.ts'
 import { HOUR, hostStandIns, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const DEMO_UP = (14 * 60 + 16) * MIN

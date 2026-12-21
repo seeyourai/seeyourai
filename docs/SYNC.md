@@ -6,7 +6,7 @@ across machines.
 
 ## What runs
 
-- **On the tick** (`autosync` in [src/commands/sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/commands/sync.ts), every minute): if the
+- **On the tick** (`autosync` in [src/brain/sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/brain/sync.ts), every minute): if the
   working tree has changes, commit them, then push. If the push is rejected
   because the remote advanced, `fetch` + `rebase --autostash` local commits on
   top and push again (bounded retries). Each push and fetch is given up after 30 seconds.

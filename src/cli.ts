@@ -1,48 +1,46 @@
 #!/usr/bin/env bun
 // seeyourai: the installed CLI. A shortcut named after a bot (see `alias`) runs
 // `seeyourai bot run <that-bot>`. This file is the table of commands, the help put together
-// from their definitions, and the dispatcher. The commands themselves are in cli/.
+// from their definitions, and the dispatcher. What each command is (its words, help, checks) is in cli/table/ and
+// the modules' commands.ts, light on purpose; what it does is loaded only when it runs (tests/cli-load.test.ts).
 
 import { brandSync } from './lib/core/brand.ts'
 import { usageOf } from './lib/core/args.ts'
 import { BROKEN_PIPE_EXIT, endsQuietly, quietBrokenPipe } from './lib/core/broken-pipe.ts'
 import { helpPath, routeCommand } from './lib/core/command-route.ts'
-import { boardsRootOf, setBoardsRoot } from './lib/bot/board-spaces.ts'
-import { ensureDaemonRunning } from './commands/daemon-service.ts'
-import { resetNote, settleAccessProfile } from './lib/access/access-profile.ts'
-import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME, SELF_RUN, type DaemonStart } from './cli/context.ts'
+import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME, SELF_RUN, type DaemonStart } from './cli/home.ts'
 import type { Command } from './cli/command.ts'
-import { setupCommands } from './cli/setup.ts'
-import { botManageCommands } from './cli/bot-manage.ts'
-import { botSessionCommands } from './cli/bot-session.ts'
-import { botConfigCommands } from './cli/bot-config.ts'
-import { fleetCommands } from './cli/fleet.ts'
-import { talkCommands } from './cli/talk.ts'
-import { scheduleCommands } from './cli/schedules.ts'
-import { boardCommands } from './cli/board-cli.ts'
-import { heartbeatCommands } from './cli/heartbeat-cli.ts'
-import { skillsCommands } from './cli/skills-cli.ts'
-import { boardsCommands } from './cli/boards-cli.ts'
-import { dashboardCommands } from './cli/dashboard.ts'
-import { authCommands } from './cli/auth.ts'
-import { peopleCommands } from './cli/people.ts'
-import { appCommands } from './cli/apps.ts'
-import { buzzCommands } from './cli/buzz.ts'
-import { planCommands } from './cli/plan.ts'
-import { machineCommands } from './cli/machine.ts'
-import { ownResponsibilityCommands } from './cli/own-responsibility-cli.ts'
-import { pictureCommands } from './cli/picture-cli.ts'
-import { workerCommands } from './cli/workers.ts'
-import { memoryInboxCommands } from './cli/memory-inbox.ts'
-import { creditAiCommands } from './cli/credit-ai.ts'
-import { dreamCommands } from './cli/dream.ts'
-import { browserCommands } from './cli/browser.ts'
-import { backupCommands } from './cli/backup-cli.ts'
-import { indexCommands } from './cli/index-cli.ts'
-import { runtimeCommands } from './cli/runtime-cli.ts'
-import { internalCommands } from './cli/internal.ts'
-import { maintainerCommands } from './cli/maintainer-cli.ts'
-import { portalCommands } from './cli/portal.ts'
+import { setupCommands } from './cli/table/setup.ts'
+import { botManageCommands } from './cli/table/bot-manage.ts'
+import { botSessionCommands } from './cli/table/bot-session.ts'
+import { botConfigCommands } from './cli/table/bot-config.ts'
+import { fleetCommands } from './cli/table/fleet.ts'
+import { talkCommands } from './cli/table/talk.ts'
+import { heartbeatCommands, scheduleCommands } from './schedules/commands.ts'
+import { journalCommands } from './cli/table/journal-cli.ts'
+import { tickCommands } from './cli/table/tick-cli.ts'
+import { skillsCommands } from './cli/table/skills-cli.ts'
+import { boardCommands, boardsCommands } from './board/commands.ts'
+import { dashboardCommands } from './cli/table/dashboard.ts'
+import { authCommands } from './cli/table/auth.ts'
+import { peopleCommands } from './cli/table/people.ts'
+import { appCommands } from './cli/table/apps.ts'
+import { buzzCommands } from './buzz/commands.ts'
+import { planCommands } from './plan/commands.ts'
+import { machineCommands } from './cli/table/machine.ts'
+import { ownResponsibilityCommands } from './cli/table/own-responsibility-cli.ts'
+import { pictureCommands } from './cli/table/picture-cli.ts'
+import { workerCommands } from './cli/table/workers.ts'
+import { memoryInboxCommands } from './cli/table/memory-inbox.ts'
+import { creditAiCommands } from './cli/table/credit-ai.ts'
+import { dreamCommands } from './cli/table/dream.ts'
+import { browserCommands } from './browser/commands.ts'
+import { backupCommands } from './cli/table/backup-cli.ts'
+import { indexCommands } from './cli/table/index-cli.ts'
+import { runtimeCommands } from './cli/table/runtime-cli.ts'
+import { internalCommands } from './cli/table/internal.ts'
+import { maintainerCommands } from './cli/table/maintainer-cli.ts'
+import { portalCommands } from './cli/table/portal.ts'
 
 const help: Command = {
   name: 'help',
@@ -60,6 +58,8 @@ export const COMMANDS: readonly Command[] = [
   ...fleetCommands,
   ...talkCommands,
   ...scheduleCommands,
+  ...journalCommands,
+  ...tickCommands,
   ...boardCommands,
   ...heartbeatCommands,
   ...skillsCommands,
@@ -211,12 +211,14 @@ export async function main(argv: string[]): Promise<void> {
     // sandbox: it would start the real one.
     let daemon: DaemonStart
     // A new install is Locked: settle that before this command or the dashboard it starts writes
-    // anything that would make the home look used (lib/access/access-profile).
+    // anything that would make the home look used (access/access-profile).
     if (process.env.SEEYOURAI_TEST_SANDBOX !== '1' && (verb === 'auth' || healsDaemon(verb, args))) {
+      const { resetNote, settleAccessProfile } = await import('./access/app.ts')
       const settled = await settleAccessProfile(SEEYOURAI_HOME, 'locked').catch(() => null)
       if (settled?.kept) process.stderr.write(resetNote(settled.profile) + '\n')
     }
     if (process.env.SEEYOURAI_TEST_SANDBOX !== '1' && healsDaemon(verb, args)) {
+      const { ensureDaemonRunning } = await import('./service/app.ts')
       daemon = await ensureDaemonRunning({ port: DAEMON_PORT, selfRun: SELF_RUN, home: SEEYOURAI_HOME })
       if ((daemon === 'started' || daemon === 'spawned-detached') && !cmd?.unattended) {
         process.stderr.write(`started the dashboard: http://localhost:${DAEMON_PORT}\n`)
@@ -225,7 +227,8 @@ export async function main(argv: string[]): Promise<void> {
 
     if (!cmd) die(`unknown command '${verb}' (setup/agent/chat/schedules/mail/dashboard/daemon/auth/app/update/version); see --help`)
     // Every command that touches a board (a clone's card, a job's card) finds the agent's board in its space, as the daemon does.
-    setBoardsRoot(boardsRootOf(SEEYOURAI_HOME))
+    const { boardSpaces } = await import('./board/index.ts')
+    boardSpaces.useHome(SEEYOURAI_HOME)
     await cmd.run(args, daemon)
   } catch (err) {
     fail(err, path)

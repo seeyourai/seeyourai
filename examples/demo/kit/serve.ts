@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { FakeOllama } from '../../../tests/fixtures/fake-ollama.ts'
 import { hasSession } from '../../../src/lib/system/tmux.ts'
-import type { SpeechDeps } from '../../../src/lib/voice/speech-setup.ts'
+import type { SpeechDeps } from '../../../src/voice/speech-setup.ts'
 import { COPY, HOME, HOST, IP, mode, PORT, ROOT } from './env.ts'
 
 // Bun has no way to change what node:os says; these three put the host's name on a page.
@@ -30,8 +30,8 @@ globalThis.fetch = ((u: string | URL | Request, o?: RequestInit) => {
 }) as typeof fetch
 
 const { startDaemon } = await import('../../../src/commands/daemon.ts')
-const { createVoiceService, voiceConfigFromEnv } = await import('../../../src/lib/voice/voice.ts')
-const { SPEECH_MODEL } = await import('../../../src/lib/voice/speech-setup.ts')
+const { createVoiceService, voiceConfigFromEnv } = await import('../../../src/voice/voice.ts')
+const { SPEECH_MODEL } = await import('../../../src/voice/speech-setup.ts')
 
 /** The model's real name and size, with nothing in it, over about seven seconds. */
 function speechStandIns(): SpeechDeps {

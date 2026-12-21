@@ -1,6 +1,8 @@
 // Step 8 of the delegation plan: a job's runner (Claude Code or the Agent SDK) and what it is billed to.
 // Temp homes, fake runners, a fake key and a local mock server: no real API call, no real key.
 
+import type { JobLink, WorkerJobPayload } from '../src/workers/worker-types.ts'
+import { runJob } from '../src/workers/worker-run-job.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
 import { needs } from './helpers/capabilities.ts'
@@ -11,17 +13,17 @@ import { realpath } from 'node:fs/promises'
 import { devCliRun } from '../src/lib/core/dev-run.ts'
 import { join } from 'node:path'
 import { billedWords } from '../src/ui/run-now.ts'
-import { cardRunner, chooseRunner, cleanTokens, jobLimits, tokenWords, usageOf } from '../src/lib/jobs/job-runner.ts'
-import { jobArgs, jobSettings, JOB_TOOLS } from '../src/lib/jobs/job-command.ts'
-import { parseSdkJobFlags, sdkJobArgs, sdkJobEnv, sdkJobOptions, withKeyHelper } from '../src/lib/jobs/job-sdk.ts'
-import { checkInit } from '../src/lib/jobs/init-guard.ts'
-import { parseStreamLine } from '../src/lib/jobs/stream-events.ts'
-import { agentAllowsJobsFrom, computerKeyFile, computerWorkspaceFile, findJobApiKey, KeyFileError, KeyRuleError, WorkspaceIdError } from '../src/lib/jobs/job-key.ts'
-import { ownerLimitsFile, readOwnerLimits } from '../src/lib/jobs/job-limits.ts'
-import { finish, newJob } from '../src/lib/jobs/job-store.ts'
+import { cardRunner, chooseRunner, cleanTokens, jobLimits, tokenWords, usageOf } from '../src/workers/job-runner.ts'
+import { jobArgs, jobSettings, JOB_TOOLS } from '../src/workers/job-command.ts'
+import { parseSdkJobFlags, sdkJobArgs, sdkJobEnv, sdkJobOptions, withKeyHelper } from '../src/workers/job-sdk.ts'
+import { checkInit } from '../src/workers/init-guard.ts'
+import { parseStreamLine } from '../src/workers/stream-events.ts'
+import { agentAllowsJobsFrom, computerKeyFile, computerWorkspaceFile, findJobApiKey, KeyFileError, KeyRuleError, WorkspaceIdError } from '../src/workers/job-key.ts'
+import { ownerLimitsFile, readOwnerLimits } from '../src/workers/job-limits.ts'
+import { finish, newJob } from '../src/workers/job-store.ts'
 import { runLine } from '../src/ui/run-rows.ts'
-import { runJobSdk } from '../src/commands/job-sdk-run.ts'
-import { runJob, type JobLink, type RunDeps, type WorkerJobPayload } from '../src/commands/worker-agent.ts'
+import { runJobSdk } from '../src/workers/job-sdk-run.ts'
+import type { RunDeps } from '../src/workers/worker-types'
 
 const temps: string[] = []
 const temp = async (tag: string) => { const d = await mkdtemp(join(tmpdir(), `syai-runner-${tag}-`)); temps.push(d); return d }
@@ -408,7 +410,7 @@ const sandboxReady = process.platform !== 'linux' || (!!Bun.which('bwrap') && !!
 if (realClaude && !sandboxReady) console.warn('skipping the hostile-folder test with the real SDK program: bubblewrap and socat are not installed, and a job cannot start without its sandbox')
 needs('listen').describe.skipIf(!realClaude || !sandboxReady)('a hostile job folder under the real SDK program', () => {
   test('a planted CLAUDE.md, .mcp.json, settings with hooks and a key helper, and bunfig load nothing', async () => {
-    const { jobSettings: js } = await import('../src/lib/jobs/job-command.ts')
+    const { jobSettings: js } = await import('../src/workers/job-command.ts')
     const root = await mkdtemp(join(tmpdir(), 'syai-runner-hostile-'))
     temps.push(root)
     const home = join(root, 'home'), job = join(root, 'job'), run = join(root, 'run')
@@ -466,7 +468,7 @@ needs('listen').describe.skipIf(!realClaude || !sandboxReady)('a hostile job fol
 
 describe('seeyourai job key workspace', () => {
   test('writes the companion file (mode 600), validates the id, clears it, and is not for an agent', async () => {
-    const { runJobCli } = await import('../src/commands/job-cli.ts')
+    const { runJobCli } = await import('../src/workers/job-cli.ts')
     const { stat } = await import('node:fs/promises')
     const home = await temp('ws-cli')
     const out: string[] = []

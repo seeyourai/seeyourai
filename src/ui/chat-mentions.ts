@@ -1,7 +1,7 @@
 // Pure @mention parsing and composer autocomplete helpers for web chat.
-// Resolution delegates to resolveBotFromList (lib/bot/bot-resolve.ts), the same lookup used by mail.
+// Resolution delegates to resolveBotFromList (agents/resolve.ts), the same lookup used by mail.
 
-import { resolveBotFromList, type BotNames } from '../lib/bot/bot-resolve.ts'
+import { resolveBotFromList, type BotNames } from '../agents/view.ts'
 
 export type MentionPart =
   | { kind: 'text'; text: string }

@@ -3,10 +3,10 @@
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { LOAD_WARN_BYTES, startLoad } from '../../src/lib/bot/memory-checks.ts'
-import { brainSkills } from '../../src/lib/bot/skills-dir.ts'
+import { LOAD_WARN_BYTES, startLoad } from '../../src/brain/memory-checks.ts'
+import { brainSkills } from '../../src/brain/skills-dir.ts'
 import { aboutYouRuleText, LEARNING_RULE_TEXT, SAFETY_RULE_TEXT } from '../../src/lib/bot/managed-rules.ts'
-import type { BotContext } from '../../src/lib/bot/config.ts'
+import type { BotContext } from '../../src/agents/index.ts'
 
 /** How far a load may drift from the stored baseline before the suite fails. */
 export const BASELINE_TOLERANCE = 0.05

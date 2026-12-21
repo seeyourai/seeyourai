@@ -1,13 +1,13 @@
 // "Model tiers" on the AI setup: five names for how capable a model a job needs, each with one line on what it is
-// good at. The lines are the owner's to edit and are kept once per install (commands/model-tier-routes.ts). An empty
-// line puts its default back. The model each tier means is in lib/jobs/model-tiers.ts.
+// good at. The lines are the owner's to edit and are kept once per install (workers/model-tier-routes.ts). An empty
+// line puts its default back. The model each tier means is in workers/model-tiers.ts.
 
 import { useState } from 'react'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
-import { MAX_TIER_NOTE, routesText, type Tier, type TierInfo } from '../../lib/jobs/model-tiers.ts'
+import { MAX_TIER_NOTE, routesText, type Tier, type TierInfo } from '../../workers/view.ts'
 import { ErrorBox } from './basics.tsx'
 
 function TierRow({ tier, onSave, onSaveRoutes }: { tier: TierInfo; onSave: (note: string) => void; onSaveRoutes: (routes: string) => void }) {

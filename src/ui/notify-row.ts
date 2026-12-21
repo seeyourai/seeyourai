@@ -13,6 +13,8 @@
 //   on, but signed out                           ->  Home and More: "paused, sign in again"
 //   on, and Android limits its battery           ->  More: a second line, with "Allow" (notify.battery)
 
+import { brand } from './brand.ts'
+
 /** The least `capabilities.notify` that has notify.status/enable/disable/viewing. */
 export const NOTIFY_CAPABILITY = 1
 /** The least `capabilities.notify` that knows a clone's chat from its agent's (`notify.viewing {bot, thread}`). */
@@ -83,7 +85,7 @@ export function notifyRow(i: { can: boolean; status: NotifyStatus | null; phase:
   } else if (!s.enabled) {
     const denied = i.phase === 'denied'
     more = denied
-      ? { kind: 'denied', title: OFFER_TITLE, line: 'Notifications are off for this app. Turn them on in Android\'s settings (Apps › See Your AI › Notifications), then try again.', button: { label: 'Try again', action: 'enable', disabled: working }, battery: null }
+      ? { kind: 'denied', title: OFFER_TITLE, line: `Notifications are off for this app. Turn them on in Android\'s settings (Apps › ${brand().name} › Notifications), then try again.`, button: { label: 'Try again', action: 'enable', disabled: working }, battery: null }
       : { kind: 'offer', title: OFFER_TITLE, line: i.phase === 'failed' ? 'That did not work. Try again.' : OFFER_LINE, button: { label: working ? 'Turning on…' : 'Turn on', action: 'enable', disabled: working }, battery: null }
   } else if (s.state === 'signed-out') {
     more = { kind: 'paused', title: 'Message notifications paused', line: `Sign in to ${where} again in the app; they start again by themselves.`, button: { label: 'Turn off', action: 'disable', disabled: working }, battery: null }

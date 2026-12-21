@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { api } from '../api.ts'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import type { Inherited, InheritField } from '../../lib/bot/install-defaults-types.ts'
+import type { Inherited, InheritField } from '../../agent-settings/view.ts'
 import { ErrorBox } from './basics.tsx'
 
 const LABEL: Record<InheritField, string> = { model: 'Model', effort: 'Effort', permissionMode: 'Permission checks', remoteControl: 'Remote Control', delivery: 'How messages arrive' }

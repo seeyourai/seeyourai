@@ -3,23 +3,16 @@
 
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { threadsDir } from '../commands/chat.ts'
-import { HistoryIndex, indexPathOf } from '../lib/channels/history-index.ts'
+import { HistoryIndex, indexPathOf } from '../chat/app.ts'
+import { chatOf } from '../chat/index.ts'
 import { archiveFilesSync } from '../lib/core/segments.ts'
 import { die, SEEYOURAI_HOME } from './context.ts'
 import type { Command } from './command.ts'
 
 const USAGE = 'usage: seeyourai index rebuild | check'
 
-const index: Command = {
-  name: 'index',
-  startsDaemon: false,
-  help: [
-    '  seeyourai index rebuild                [whole computer] delete the history index and read every chat thread again to make it new (archives first); the thread files are not touched',
-    '  seeyourai index check                  compare the index with the thread files (counts and a sample of message places); exits 1 on a difference',
-  ],
-  run: cmdIndex,
-}
+/** What `index` does (its words and help: ./table/index-cli.ts). */
+export const index: Command['run'] = cmdIndex
 
 /** Every chat thread file of this computer: each live file and the archives of it. */
 export function threadSources(home: string): string[] {
@@ -28,7 +21,7 @@ export function threadSources(home: string): string[] {
   try { bots = readdirSync(join(home, 'channels')) } catch { return out }
   for (const bot of bots.sort()) {
     let dir: string
-    try { dir = threadsDir(home, bot) } catch { continue }
+    try { dir = chatOf(home, bot).paths.threads } catch { continue }
     let names: string[] = []
     try { names = readdirSync(dir) } catch { continue }
     const ids = new Set(names.filter(n => n.endsWith('.jsonl') || n.endsWith('.archive')).map(n => n.replace(/\.(jsonl|archive)$/, '')))
@@ -74,5 +67,3 @@ async function cmdIndex(args: string[]): Promise<void> {
     die(USAGE)
   } finally { ix.close() }
 }
-
-export const indexCommands: Command[] = [index]
