@@ -29,6 +29,7 @@ import { parseRemoteBot } from '../computers/index.ts'
 import { startPeriodic, type IntervalClock } from '../lib/core/periodic.ts'
 import { createVoiceService } from '../voice/index.ts'
 import { createMcpHandler } from './mcp.ts'
+import { startBrainSocket } from '../brain-api/socket.ts'
 import { APP_API_BASE, appApiPortFromEnv, apiError, startAppApiListener, type AppApiListener } from './app-api.ts'
 import { createTerminalHub, matchTerminalWs, termSize, type TerminalSocketData } from './terminal-ws.ts'
 import { type AgentBrowserManagerOpts, type BrowserSocketData, type CdpConnector, createAgentBrowserManager, createBrowserHub, dropNote, loadPins, matchBrowserWs, recordNote } from '../browser/app.ts'
@@ -94,6 +95,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   tlsAutoRenew?: boolean
   /** Works out this computer's https dashboard address; default asks Tailscale (only where a certificate exists). A test passes its own. */
   lookupOwnUrl?: (ports: { local: number; tls: number }) => Promise<string | null>
+  /** The private brain socket (brain-api/socket): false = off (tests). On when seeyouraiHome is set. */
+  brainSocket?: false
   /** Loopback-only app talk API port (commands/app-api); null = off. Default SEEYOURAI_APP_PORT, else 4302. */
   appApiPort?: number | null
   /** The talk journal's once-a-minute check (journal/timer). Unset = none. */
@@ -965,6 +968,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     voice,
   })
 
+  // The brain functions on a private socket in this home (never on a TCP route). Only after the port above is bound: that bind
+  // is what keeps two daemons from sharing a home. A test passes false, or no home.
+  const brainSocket = opts.brainSocket === false || !opts.seeyouraiHome ? null : startBrainSocket({ home: opts.seeyouraiHome })
+
   const port = server.port ?? opts.port
   // Awaited so the loop is running when startDaemon returns; a failure here must not stop the dashboard.
   await workerService?.startIfReady().catch(err => console.error('worker service did not start:', err))
@@ -1008,6 +1015,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       tlsServer?.stop(true)
       workerServer?.stop(true)
       appApi?.stop()
+      brainSocket?.stop()
       void voice.close?.()  // optional: test fakes predate close()
     },
   }

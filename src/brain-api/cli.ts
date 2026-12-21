@@ -5,7 +5,8 @@ import { parseArgs } from '../lib/core/args.ts'
 import { cleanText } from '../link/brain-link.ts'
 import { invoke } from './call.ts'
 import { FUNCTIONS } from './functions.ts'
-import type { BrainFn, Caller, Param, Value } from './types.ts'
+import { SOCKET_FUNCTIONS } from './socket.ts'
+import type { BrainFn, Caller, Outcome, Param, Value } from './types.ts'
 
 const verbOf = (f: BrainFn): string => f.name.replaceAll('_', '-')
 const flagOf = (p: Param): string => p.name.replaceAll('_', '-')
@@ -43,7 +44,11 @@ export function brainApiHelp(): string {
 
 const coerce = (p: Param, raw: string): Value => (p.type === 'number' ? Number(raw) : p.type === 'string[]' ? raw.split(',').map(s => s.trim()).filter(Boolean) : raw)
 
-export async function runBrainApiCli(args: string[], d: { caller: Caller; write: (s: string) => void }): Promise<number> {
+/**
+ * `remote` is how the functions the daemon serves are called (the socket client). It is required for them: with none, they are
+ * refused, never run here instead. remember and learn are not served and run in this process.
+ */
+export async function runBrainApiCli(args: string[], d: { caller: Caller; write: (s: string) => void; remote?: (name: string, raw: Record<string, unknown>) => Promise<Outcome> }): Promise<number> {
   const [verb, ...rest] = args
   const fn = FUNCTIONS.find(f => verbOf(f) === verb)
   if (!fn) { d.write(`${brainApiHelp()}\n`); return 2 }
@@ -64,7 +69,10 @@ export async function runBrainApiCli(args: string[], d: { caller: Caller; write:
     if (v !== undefined) raw[q.name] = coerce(q, v)
   }
   if (p.positionals.length > words.length) { out(`too many words: ${usageLine(fn)} (quote anything with spaces)\n`); return 1 }
-  const o = await invoke(fn.name, raw, d.caller)
+  const served = SOCKET_FUNCTIONS.includes(fn.name)
+  const o: Outcome = !served ? await invoke(fn.name, raw, d.caller)
+    : d.remote ? await d.remote(fn.name, raw)
+      : { ok: false, error: { code: 'no_daemon', message: `${fn.name} is answered by the daemon, and no way to reach it was given`, next: 'run it as: seeyourai brain ' + verbOf(fn) } }
   if (!o.ok) { out(`${o.error.message}\nnext: ${o.error.next}\n`); return 1 }
   out(p.bools.json ? `${JSON.stringify(o.result, null, 2)}\n` : fn.text(o.result))
   return 0

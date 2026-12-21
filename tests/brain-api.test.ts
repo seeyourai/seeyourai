@@ -214,7 +214,7 @@ describe('list_agents and get_agent', () => {
 describe('the CLI', () => {
   async function cli(args: string[], c = self()) {
     let out = ''
-    const code = await runBrainApiCli(args, { caller: c, write: s => { out += s } })
+    const code = await runBrainApiCli(args, { caller: c, write: s => { out += s }, remote: (n, r) => invoke(n, r, c) })
     return { code, out }
   }
   test('find prints id, age and line; --json prints the record', async () => {
