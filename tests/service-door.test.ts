@@ -125,7 +125,7 @@ test('the background watch says when the every-minute job has stopped', () => {
   expect(describeBackground(now - 30_000, now)).toMatchObject({ running: true, message: null })
   expect(describeBackground(null, now).message).toBe('Background running has never started: schedules and updates are paused.')
   expect(describeBackground(now - 3 * 3_600_000, now)).toMatchObject({ running: false, hoursAgo: 3 })
-  expect(describeBackground(now - 30_000, now, 'daemon').message).toContain('not on')
+  expect(describeBackground(now - 30_000, now, 'daemon')).toMatchObject({ running: true, message: null })
   expect(typeof createBackgroundWatch).toBe('function')
 })
 

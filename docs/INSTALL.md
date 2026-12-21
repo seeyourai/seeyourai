@@ -54,9 +54,12 @@ file alone and prints the line). Open a new terminal afterwards, or run
   how it runs: see [LINUX.md](LINUX.md#no-systemd---user-a-container-wsl-a-minimal-vm).
   The install ends with a summary: the dashboard, the tick, what is still needed before a
   agent can start (with the command to install it), and the next step.
-- **the tick**, which fires schedules and backup every minute (see
-  [Schedules](SCHEDULES.md)). On macOS it is a LaunchAgent, `ai.seeyour.tick`, which
-  replaces a crontab line an earlier install wrote. On Linux it is one crontab line.
+- **background running** (`seeyourai background on`), which fires schedules and backup every
+  minute (see [Schedules](SCHEDULES.md)). The dashboard daemon does it from its own timer, so
+  this installs the daemon as a service and starts it; no LaunchAgent or crontab line is
+  written, except on a Linux without user services (a container, WSL), where one crontab line starts it. An every-minute job an earlier version installed is removed once the service is in
+  place and the daemon has ticked. It stays if the service cannot be installed, or if a logout
+  would stop the service (Linux with `Linger=no`).
 
 To leave one out, pass flags through bash:
 
@@ -379,7 +382,7 @@ seeyourai uninstall --purge      # also removes ~/.seeyourai: settings, tokens, 
 
 It removes what the installer and `seeyourai install-cron` put down, in this order:
 
-1. **The tick**, so nothing starts again: its LaunchAgent on macOS, or its block in your crontab on Linux (only the lines between the two `SEEYOURAI TICK` markers; every other line stays).
+1. **The tick**, so nothing starts again: the every-minute job an older version installed, if there is one: its LaunchAgent on macOS, or its block in your crontab on Linux (only the lines between the two `SEEYOURAI TICK` markers; every other line stays).
 2. **Every agent**, stopped one at a time as `seeyourai agent stop` stops it, and an agent's own login service put away if installed.
 3. **The dashboard**: its LaunchAgent or systemd `--user` unit (stopped first), or the dashboard running in the background.
 4. **The `seeyourai` command** and the `<agent>` shortcuts next to it, the two lines the installer added to your shell's startup file, and `~/.seeyourai/runtime`. A command in a seeyourai checkout stays, and so does the checkout.

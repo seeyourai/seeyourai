@@ -68,9 +68,9 @@ test('tickedBy tells the daemon from the background job, and both', async () => 
   expect(tickedBy(h, Date.now() + 10 * 60_000)).toBeNull()
 })
 
-test('Home says so when only the daemon ticks', () => {
+test('Home says nothing when only the daemon ticks: it is the one that runs schedules', () => {
   const now = Date.now()
-  expect(describeBackground(now - 1000, now, 'daemon').message).toContain('background job is not on')
+  expect(describeBackground(now - 1000, now, 'daemon').message).toBeNull()
   expect(describeBackground(now - 1000, now, 'both').message).toBeNull()
   expect(describeBackground(now - 1000, now, 'job').message).toBeNull()
 })

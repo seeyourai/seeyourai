@@ -587,8 +587,8 @@ else
   else echo "daemon: skipped (run with --with-daemon to auto-start the dashboard+API+MCP service)"; DAEMON_STATE="skipped (--with-daemon makes it a service); any seeyourai command starts it in the background"; fi
 fi
 
-# The tick needs no dashboard: writing a crontab line or a LaunchAgent is all it is, and
-# install-cron does not start one.
+# Schedules run from the dashboard daemon. install-cron (now `seeyourai background on`) installs
+# its service and starts it. Only a Linux without user services gets a crontab line instead.
 TICK_STATE="skipped"
 if [ "$DO_TICK" = "1" ]; then
   if MSG="$("$BINDIR/seeyourai" install-cron 2>&1)"; then echo "tick: $MSG"; TICK_STATE="every minute"

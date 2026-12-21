@@ -19,8 +19,8 @@ export interface ScheduleCheckDeps {
   lastTickAt: () => number | null
   /** Whose every-minute job is installed here (background-watch installedTickServes). */
   installed: () => Promise<InstalledTick>
-  /** Load the job again (register-cron registerTick with reload); returns what it did. */
-  reload: () => Promise<string>
+  /** Load the job again; returns what it did. Absent: nothing is loaded again (the daemon runs schedules; no job is written any more). */
+  reload?: () => Promise<string>
   now?: () => number
   sleep?: (ms: number) => Promise<void>
   /** This update runs inside a tick (SEEYOURAI_IN_TICK): that tick stamps only when it ends, after this. */
@@ -70,7 +70,7 @@ export function scheduleCheck(d: ScheduleCheckDeps): ScheduleCheck {
       if (await waitFor(since, d.waitMs ?? TICK_WAIT_MS)) return { line: 'Schedules are running.', warn: false }
       let reloaded = false
       // Only this home's own job is loaded again, never another home's.
-      if (job === 'this') {
+      if (job === 'this' && d.reload) {
         reloaded = await d.reload().then(() => true, () => false)
         if (reloaded && await waitFor(since, d.waitAfterReloadMs ?? TICK_WAIT_AFTER_RELOAD_MS)) return { line: 'Schedules are running (the background job was loaded again).', warn: false }
       }

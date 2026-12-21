@@ -13,12 +13,10 @@ import { MIGRATIONS } from '../migrations/index.ts'
 import { waitingToMove } from '../migrations/003-agents-folder.ts'
 import { hostWaitingToMove } from '../migrations/006-host-folder.ts'
 import { describeResults, runMigrations } from '../lib/core/migrations.ts'
-import { backgroundDeps, declaredBotsHere, execRaw, realFs, uninstall } from '../service/app.ts'
+import { backgroundDeps, declaredBotsHere, execRaw, realFs, retireTickJob, uninstall } from '../service/app.ts'
 import { daemonUnit, userServicesUp } from '../service/index.ts'
-import { join } from 'node:path'
-import { isCompiledPath } from '../lib/core/harness-root.ts'
-import { insideTick, scheduleCheck } from '../schedules/index.ts'
-import { BOTS_DIR, DAEMON_PORT, SELF_SCRIPT, SELF_SHELL, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
+import { insideTick, scheduleCheck, type ScheduleCheck } from '../schedules/index.ts'
+import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import { ensureMaintainer, ensureSays, migrateMaintainerUsername, refreshMaintainerSettings, repairMaintainerLaunch } from '../host/app.ts'
 import { screenWorking } from '../session/index.ts'
@@ -78,15 +76,20 @@ async function cmdUpdate(args: string[]): Promise<void> {
   const schedules = async () => {
     const { lastTickAt, tickIsRunning } = await import('../lib/core/clock-stamp.ts')
     const { installedTickServes } = await import('../service/index.ts')
-    const { registerTick } = await import('../service/index.ts')
-    return scheduleCheck({
+    const check = scheduleCheck({
       wasRunning: tickIsRunning(SEEYOURAI_HOME),
       // An update run by a tick (SEEYOURAI_IN_TICK, set by `seeyourai tick`) does not wait for that tick, nor load its job.
       inTick: insideTick(process.env.SEEYOURAI_IN_TICK),
       lastTickAt: () => lastTickAt(SEEYOURAI_HOME),
       installed: () => installedTickServes(SEEYOURAI_HOME),
-      reload: async () => registerTick(isCompiledPath(SELF_SCRIPT) ? SELF_SHELL : join(SELF_HARNESS, 'bin', 'seeyourai'), { reload: true }),
     })
+    // Once a tick has come after the restart, the daemon runs schedules itself: take our old every-minute job away (only when that is safe).
+    const wrapped: ScheduleCheck = { confirm: async (since, daemon, say) => {
+      const r = await check.confirm(since, daemon, say)
+      if (r && !r.warn) { const line = await retireTickJob({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, port: DAEMON_PORT }); if (line) say?.(line) }
+      return r
+    } }
+    return wrapped
   }
   const ticks = await schedules()
   const dashboardRun = values['run-id'] !== undefined
