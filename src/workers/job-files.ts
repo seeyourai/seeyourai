@@ -28,7 +28,7 @@ import { dropChange, quarantineChange } from '../brain/quarantine.ts'
 import { inQuietHours, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
-import { claim, dialsOf, finish, finishLate, isFinal, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type Step } from './job-store.ts'
+import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type Step } from './job-store.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { digest, randomToken, timingSafeEqual } from '../lib/core/secrets.ts'
 
@@ -148,6 +148,11 @@ export interface JobService {
    * same key within LATE_DELIVERY_MS (`enrollment`: the caller's token hash; without it nothing late is taken). So do putBundle and putFile.
    */
   finish(id: string, worker: string, jobKey: string | null, body: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, enrollment?: string): Promise<Step>
+  /**
+   * The worker refused the job's setup step and the router found it another computer: the job is queued there, once (job-store.ts movable).
+   * Only with the job's own key. Returns the moved job, or the reason it was not moved (the caller then ends it as the worker said).
+   */
+  move(id: string, worker: string, jobKey: string | null, to: { computer: string; placed: string }, note: string): Promise<Step>
   /** A job's tool call (workers/job-tools.ts): only with the job's own key, only about that job. */
   tool(id: string, worker: string, jobKey: string | null, call: unknown): Promise<ToolResult>
   /** The agent or owner answers a question (the oldest open one when none is named). */
@@ -1011,6 +1016,19 @@ export function createJobService(o: JobServiceOpts): JobService {
       await save(step.job)
       wake()
       return { ok: true, job: await planNotice(await toCard(step.job)) }
+    }),
+    move: (id, worker, jobKey, to, note) => serial(async () => {
+      const job = await read(id)
+      if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
+      if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
+      const why = movable(job, worker)
+      if (why) return { ok: false, error: why, status: 409 }
+      const noted = await addEvent(job, { type: 'progress', text: note })
+      const moved = moveJob(noted, to.computer, to.placed, now())
+      await save(moved)
+      log(`job ${id}: moved from ${worker} to ${to.computer} (its setup step cannot run there)`)
+      wake()
+      return { ok: true, job: moved }
     }),
     tool: async (id, worker, jobKey, raw) => {
       const r = await toolCall(id, worker, jobKey, raw)

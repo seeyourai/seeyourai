@@ -11,6 +11,7 @@
 //   Linux : bwrap --unshare-all --die-with-parent (new pid, net, ipc, uts namespaces), the whole disk read-only, the deny-read list
 //           hidden behind empty folders, writes only into the folders named.
 
+import { SETUP_REFUSAL, setupRunsOn } from './setup-platform.ts'
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, parse } from 'node:path'
 import { CONTAINER_DIRS } from '../lib/bot/app-guard.ts'
@@ -156,7 +157,7 @@ export async function sandboxedCommand(cmd: string[], spec: SandboxSpec): Promis
   // bwrap cuts the whole network (--unshare-all): a loopback port on the host is out of its reach, so a step that needs one is refused, never run looser.
   // A step that may run anything is not run in bwrap yet: the user's D-Bus and other Unix sockets (systemd-run, docker) stay
   // reachable through the shared /run and /tmp, which would be a way out. Refused, never run looser.
-  if (spec.execAny || spec.loopbackPort) return { ok: false, error: 'a setup step runs only on macOS workers for now (the Linux sandbox does not yet close the Unix sockets a setup command could use to run things outside it)' }
+  if ((spec.execAny || spec.loopbackPort) && !setupRunsOn(process.platform)) return { ok: false, error: SETUP_REFUSAL }
   return { ok: true, argv: ['bwrap', ...bwrapArgs(spec), ...cmd], env: { PATH: process.env.PATH } }
 }
 

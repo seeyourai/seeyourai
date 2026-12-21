@@ -133,6 +133,8 @@ export interface Job {
   model?: string
   /** The model tier it was asked for (workers/model-tiers.ts); `model` is what that meant for this tool. Absent when a model (or nothing) was asked for. */
   tier?: string
+  /** Moved once, after its first computer refused its setup step (workers/setup-platform.ts): from where, and when. Never moved a second time. */
+  moved?: { from: string; at: number }
   /** Why it is on this computer, when the placement chose it (workers/placement.ts); absent when someone named the computer. */
   placed?: string
   /** The agent that started this job (who may steer, answer and cancel it, with the owner), apart from `agent`, the brain it carries (--bot). Absent with `startedByOwner`: the owner. Neither (a job from before this was kept): `agent`. */
@@ -392,6 +394,25 @@ export function claim(job: Job, worker: string, jobKeyHash: string, now: number)
   if (job.worker !== worker) return bad('not your job', 404)
   if (job.status !== 'queued') return bad(`the job is ${job.status}`)
   return { ok: true, job: { ...job, status: 'claimed', claimedAt: now, beatAt: now, jobKeyHash } }
+}
+
+/**
+ * A job whose worker refused its setup step (the sandbox there cannot run one) goes back to the queue on another computer,
+ * once. Only a job the router placed (nobody named a computer), that has not moved, is not an instance or a clone, and is held by `worker`.
+ */
+export function movable(job: Job, worker: string): string | null {
+  if (job.worker !== worker) return 'not your job'
+  if (job.status !== 'claimed' && job.status !== 'running') return `the job is ${job.status}`
+  if (job.moved) return 'it was moved once already'
+  if (job.instance || job.clone) return 'an instance or a clone is not moved'
+  if (!job.placed || job.asked?.some(a => a.startsWith('host'))) return 'a computer was named for it'
+  return null
+}
+
+/** The job as it is when queued on `to`: nothing of its first attempt's claim is kept. */
+export function moveJob(job: Job, to: string, placed: string, now: number): Job {
+  const { jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, ...rest } = job
+  return { ...rest, worker: to, status: 'queued', seq: 0, placed: placed.slice(0, 240), moved: { from: job.worker, at: now } }
 }
 
 /** One event as stored, or null to drop it: unknown types, empty text, a link that is not http(s), over the size cap. */

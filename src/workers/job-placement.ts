@@ -45,6 +45,7 @@ export function placementRequest(b: Record<string, unknown>): PlacementRequest {
   const vn = needsOf(b.needs)
   return {
     ...(vn.ok && vn.needs.length ? { needs: vn.needs } : {}),
+    ...(typeof b.setup === 'string' ? { setup: true as const } : {}),
     ...(typeof b.tier === 'string' && b.tier.trim() ? { tier: b.tier.trim() } : {}),
     ...(typeof b.model === 'string' && b.model.trim() ? { model: b.model.trim() } : {}),
     ...(h ? { harness: h } : {}),
@@ -99,13 +100,13 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   const busyOn = (w: string) => open.filter(j => j.worker === w && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length
   if (!o.localJobs) {
     // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
-    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, browser: localBrowser }, localCredit, localSetup))
+    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, browser: localBrowser, platform: (o.localPlatform ?? platform)() }, localCredit, localSetup))
   } else {
     const st = await o.localJobs.status()
     // Auto: room on the machine now (null: it could not be read, so one job at a time).
     const free = st.room === null || st.room === undefined ? st.running.length === 0 : st.room > 0
     out.push(withCredit({
-      computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length, browser: localBrowser,
+      computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length, browser: localBrowser, platform: (o.localPlatform ?? platform)(),
       available: st.enabled && free,
       ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: 'has no room now (memory or CPU)' } : {}),
     }, localCredit, localSetup))
@@ -135,6 +136,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy, slots,
       ...(cached.info?.browser === true ? { browser: true } : {}),
+      ...(cached.info?.os?.platform ? { platform: cached.info.os.platform } : {}),
       available: cached.connected && !unfit,
       ...(onlyBehind ? { behind: true as const } : {}),
       ...(unfit ? { unavailable: unfit, unfit: true as const } : away ? { unavailable: away } : {}), ...(queueable && !unfit ? { queueable: true } : {}),

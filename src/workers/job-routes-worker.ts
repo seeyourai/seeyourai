@@ -7,6 +7,7 @@ import { approvalFor, loadApprovals, otherAccountWords, requestApproval, type Wo
 import { jobTrustedComputer } from './trusted-computers.ts'
 import { setupGrantFor } from './setup-phase.ts'
 import { JOB_ID_RE } from './job-store.ts'
+import { moveOnSetupRefusal } from './job-setup-move.ts'
 import { verifiedBodies } from './worker-auth.ts'
 import { WORKER_API } from './enrolled.ts'
 import { alertSelfCheckOnce } from './worker-self-check.ts'
@@ -236,6 +237,9 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
     return r.ok ? Response.json({ cancel: r.job.cancel }, nostore) : no(r.error, r.status)
   }
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft }, enrollment)
+  // The worker's sandbox cannot run this repo's setup step (read from its job.json there, after placement): once, the job goes to a computer that can.
+  const mv = await moveOnSetupRefusal(o, m[1]!, worker, key, b)
+  if (mv.moved) return Response.json({ ok: true, status: mv.job.status }, nostore)
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft }, enrollment)
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }
