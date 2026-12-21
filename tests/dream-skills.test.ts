@@ -143,6 +143,8 @@ function setup(o: { notes?: MemNote[]; skills?: { name: string; description: str
   const home = mkdtempSync(join(tmpdir(), 'dream-skills-'))
   const botDir = join(home, 'checkouts', 'helperbot')
   mkdirSync(join(botDir, 'memory'), { recursive: true })
+  // Its own repo: the memory's HEAD is looked up with git, and a temp folder inside a checkout would answer with that one's.
+  Bun.spawnSync(['git', 'init', '-q', botDir])
   const notes = o.notes ?? [...LOGO_NOTES, ...OTHER_NOTES]
   for (const n of notes) writeFileSync(join(botDir, 'memory', `${n.slug}.md`), `---\nname: ${n.title}\ndescription: ${n.description}\nmetadata:\n  type: ${n.type}\n---\n\n${n.description}\n`)
   writeFileSync(join(botDir, 'memory', 'MEMORY.md'), notes.map(n => `- [${n.title}](${n.slug}.md)`).join('\n') + '\n')

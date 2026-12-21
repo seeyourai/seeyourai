@@ -116,3 +116,16 @@ afterAll(() => { cleanupOwn() })
 // (SIGKILL cannot be caught; nothing can clean up after it.)
 for (const [sig, code] of [['SIGTERM', 15], ['SIGINT', 2], ['SIGHUP', 1]] as const)
   process.on(sig, () => { cleanupOwn(); process.exit(128 + code) })
+
+// A job sandbox can put the temp folder inside the repo checkout. A test that runs git in one of its
+// temp folders without its own `git init` would then find the outer repo and sync that. Stop git's
+// search for a repository at the checkout's folder (only parents are cut off: git run in the checkout itself still works).
+{
+  const root = resolve(import.meta.dir, '..')
+  let tmp = ''
+  try { tmp = realpathSync(tmpdir()) } catch {}
+  if (tmp && (tmp + sep).startsWith(realpathSync(root) + sep)) {
+    const keep = process.env.GIT_CEILING_DIRECTORIES
+    process.env.GIT_CEILING_DIRECTORIES = [realpathSync(root), keep].filter(Boolean).join(':')
+  }
+}

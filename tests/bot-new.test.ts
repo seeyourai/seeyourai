@@ -918,14 +918,16 @@ describe('Runs on: Antigravity and Grok Build', () => {
     const made = await createBot(req({ harness: 'antigravity' }), deps())
     const envText = readFileSync(made.envPath, 'utf8')
     expect(parseEnvFile(envText)).toMatchObject({ BOT_HARNESS: 'antigravity', BOT_CMD: 'agy --dangerously-skip-permissions' })
-    expect(envText).not.toContain('claude')
+    // The temp path may itself contain "claude" (a sandbox user folder): look at the file without the paths.
+    const noPaths = (t: string) => t.split(root).join('<root>').split(home).join('<home>')
+    expect(noPaths(envText)).not.toContain('claude')
     expect(envText).not.toContain('# was')
     expect(existsSync(agySettings())).toBe(false)
 
     const madeGrok = await createBot(req({ name: 'grokbot', dir: join(home, 'grokbot'), harness: 'grok' }), deps())
     const grokEnv = readFileSync(madeGrok.envPath, 'utf8')
     expect(parseEnvFile(grokEnv)).toMatchObject({ BOT_HARNESS: 'grok', BOT_CMD: 'grok --always-approve --no-alt-screen' })
-    expect(grokEnv).not.toContain('claude')
+    expect(noPaths(grokEnv)).not.toContain('claude')
     expect(grokEnv).not.toContain('# was')
   })
 

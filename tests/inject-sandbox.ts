@@ -85,6 +85,8 @@ export async function until(pred: () => boolean | Promise<boolean>, what: string
 export const cliEnv = (extra: Record<string, string> = {}) => ({
   PATH: process.env.PATH!, HOME: join(home, 'user'), TMUX_TMPDIR: sock, SEEYOURAI_HOME: home, SEEYOURAI_PORT: String(healthz.port),
   SEEYOURAI_APP_PORT: 'off', SEEYOURAI_TEST_SANDBOX: '1', SEEYOURAI_TEST_HOME: home, FAKE_DIR: fake, TERM: 'xterm-256color', LANG: 'en_US.UTF-8',
+  // Git stays in the test's own folders when the temp folder sits inside a checkout (tests/preload.ts sets it).
+  ...(process.env.GIT_CEILING_DIRECTORIES ? { GIT_CEILING_DIRECTORIES: process.env.GIT_CEILING_DIRECTORIES } : {}),
   ANTHROPIC_API_KEY: 'sk-operator', CLAUDE_CODE_OAUTH_TOKEN: 'operator-oauth',
   // A retry of the web channel need not wait 2s here.
   BOT_INJECT_RETRY_MS: '200', BOT_INJECT_LOOK_MS: LOOK_MS, ...extra,
