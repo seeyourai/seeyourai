@@ -64,7 +64,7 @@ export interface NewBotRequest {
   /** Ollama: turn the model's thinking off. */
   noThinking?: boolean
   remoteControl?: boolean
-  /** Commit and push everything in its folder, every minute. Off unless asked for in a
+  /** Commit and push everything in its folder, every hour by default (GIT_SYNC_EVERY). Off unless asked for in a
    *  folder or repository that was there before; in a new folder, what bots do. */
   gitSync?: boolean
   /** Start it at login, through launchd or systemd. */
@@ -378,8 +378,8 @@ function gitSays(r: NewBotRequest): string {
   const sync = gitSyncFor(r)
   if (sync === 'off') return 'Commit and push nothing by itself (GIT_SYNC=off)'
   return r.where === 'new'
-    ? 'If that folder is in a git repository, now or later: commit and push everything in it, every minute'
-    : 'Commit and push everything in this folder, every minute (GIT_SYNC=auto)'
+    ? 'If that folder is in a git repository, now or later: commit and push everything in it, every hour'
+    : 'Commit and push everything in this folder, every hour (GIT_SYNC=auto)'
 }
 
 function shadowed(name: string, d: NewBotDeps): string | null {

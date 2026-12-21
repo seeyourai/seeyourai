@@ -331,6 +331,15 @@ export async function restartOneBot(name: string): Promise<void> {
   await restartService(ctx, { fresh: freshly(ctx, name.includes('/') ? undefined : resolveBot), watchdogCommand: WATCHDOG_COMMAND }, log)
 }
 
+/** What `sync` does (its words and help: ./table/bot-manage.ts). */
+export const sync: Command['run'] = async args => {
+  const name = parseArgs(args, {}).positionals[0] ?? die('usage: seeyourai agent sync <agent>')
+  const ctx = await resolveBot(name)
+  const { syncNow } = await import('../brain/sync.ts')
+  const { syncContext } = await import('../commands/sync-context.ts')
+  await syncNow(syncContext(ctx), makeLogger(ctx.logFile, true))
+}
+
 /** What `alias` does (its words and help: ./table/bot-manage.ts). */
 export const alias: Command['run'] = cmdAlias
 

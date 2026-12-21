@@ -200,7 +200,7 @@ export async function configGet(botsDir: string, name: string, key: string): Pro
 }
 
 /** The keys a session below Full may write, and the Host may propose: display and tuning only, none of which runs anything or points at a file. */
-export const AGENT_TUNING_KEYS: ReadonlySet<string> = new Set(['BOT_DISPLAY_NAME', 'BOT_DESCRIPTION', 'BOT_EMOJI', 'IDLE_CLEAR_MINUTES', 'IDLE_COMPACT_TOKENS', 'BOT_TURN_LOOKS_RUNNING_MS', 'BOT_WEB_REPLIES', 'CONTEXT_WINDOW_TOKENS'])
+export const AGENT_TUNING_KEYS: ReadonlySet<string> = new Set(['BOT_DISPLAY_NAME', 'BOT_DESCRIPTION', 'BOT_EMOJI', 'IDLE_CLEAR_MINUTES', 'IDLE_COMPACT_TOKENS', 'BOT_TURN_LOOKS_RUNNING_MS', 'BOT_WEB_REPLIES', 'CONTEXT_WINDOW_TOKENS', 'GIT_SYNC_EVERY'])
 
 /** Raised when a write would set or drop BOT_ROLE, or loosen the Host's permissions. Only ensureMaintainer makes the role. */
 export class RoleProtectedError extends Error {}

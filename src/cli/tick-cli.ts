@@ -3,7 +3,7 @@
 import { join } from 'node:path'
 import { isCompiledPath } from '../lib/core/harness-root.ts'
 import { makeLogger } from '../lib/core/log.ts'
-import { autosync } from '../brain/sync.ts'
+import { autosyncIfDue } from '../brain/sync.ts'
 import { syncContext } from '../commands/sync-context.ts'
 import { tickAll } from '../commands/tick.ts'
 import { registerTick } from '../service/index.ts'
@@ -31,7 +31,7 @@ async function cmdTick(): Promise<void> {
   // Alert if cron went silent since the last tick, so an outage is reported once ticks resume.
   await checkTickLiveness(SEEYOURAI_HOME, SELF_HARNESS, { log })
   try {
-    await tickAll(SEEYOURAI_HOME, SELF_HARNESS, log, ctx => autosync(syncContext(ctx), log), {
+    await tickAll(SEEYOURAI_HOME, SELF_HARNESS, log, ctx => autosyncIfDue(syncContext(ctx), log), {
       // The plan meter's history, for burn rate and cost as a share of the plan.
       planMeter: async () => {
         const { recordPlanMeter } = await import('../plan/app.ts')

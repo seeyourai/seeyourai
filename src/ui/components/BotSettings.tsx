@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { api, modelMix, modelNotes, money, relative, shortModel, type BotHarnessState, type BotModelInfo, type ConfigEntry, type RunsOnId } from '../api.ts'
 import { agyModel } from '../run-label.ts'
 import { botTerminalHref } from '../../lib/core/bot-tabs.ts'
+import { syncEveryWords } from '../../lib/core/sync-interval.ts'
 import { aboutOf, HARNESSES, type HarnessSwitchStatus, type PreflightItem, type PreflightResult, sameOllamaModel, switchStatusLine } from '../../harness/view.ts'
 import { AGENT_SDK_HINT, agentSdkOptionLabel, CLAUDE_CODE_OPTION_LABEL } from '../harness-choices.ts'
 import { choicesFor, choicesKey, modelAfterSwitch, received, type Loaded } from '../model-choices-state.ts'
@@ -236,7 +237,7 @@ const CONFIG_GROUPS: { title: string; match: (k: string) => boolean }[] = [
   { title: 'Identity & paths', match: k => ['BOT_DIR', 'SEEYOURAI_DIR', 'TMUX_SESSION', 'BOT_REPO', 'BRANCH', 'EXTRA_PATH', 'BOT_NAME', 'BOT_EMOJI', 'BOT_DISPLAY_NAME', 'BOT_DESCRIPTION'].includes(k) },
   { title: TELEGRAM_GROUP, match: k => k.startsWith('TELEGRAM_') },
   { title: TELEMETRY_GROUP, match: k => k === 'CLAUDE_CODE_ENABLE_TELEMETRY' || k.startsWith('OTEL_') },
-  { title: 'Sync & updates', match: k => ['GIT_SYNC', 'SEEYOURAI_AUTO_UPDATE', 'SEEYOURAI_VERSION', 'NOTIFY_CMD'].includes(k) },
+  { title: 'Sync & updates', match: k => ['GIT_SYNC', 'GIT_SYNC_EVERY', 'SEEYOURAI_AUTO_UPDATE', 'SEEYOURAI_VERSION', 'NOTIFY_CMD'].includes(k) },
 ]
 function groupConfig(entries: ConfigEntry[]): { title: string; items: ConfigEntry[] }[] {
   const order = [...CONFIG_GROUPS.map(g => g.title), 'Other']
@@ -679,6 +680,11 @@ export function BotConfigPanel({ bot, sdk, userHome }: { bot: string; sdk?: bool
                 {telegram && (
                   <TelegramPanel bot={bot} userHome={userHome} token={g.items.find(e => e.key === TELEGRAM_TOKEN)} edits={edits}
                     onSaveToken={saveToken} onRemoveToken={removeToken} onChanged={() => void changed()} />
+                )}
+                {g.title === 'Sync & updates' && (
+                  <div className={`mb-2 ${NOTE}`} data-testid="sync-every">
+                    {syncEveryWords(entries.find(e => e.key === 'GIT_SYNC')?.value, entries.find(e => e.key === 'GIT_SYNC_EVERY')?.value)} (<code>GIT_SYNC_EVERY</code>: 1m, 1h or 1d)
+                  </div>
                 )}
                 {g.title === 'Launch command' && <PermissionModePanel bot={bot} edits={edits} onChanged={() => void changed()} />}
                 {g.title === 'Launch command' && entries.some(x => x.key === 'BOT_ROLE' && x.value.trim().toLowerCase() === 'maintainer') && (

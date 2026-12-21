@@ -6,15 +6,19 @@ across machines.
 
 ## What runs
 
-- **On the tick** (`autosync` in [src/brain/sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/brain/sync.ts), every minute): if the
+- **On the tick** (`autosync` in [src/brain/sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/brain/sync.ts), once an hour by default): if the
   working tree has changes, commit them, then push. If the push is rejected
   because the remote advanced, `fetch` + `rebase --autostash` local commits on
   top and push again (bounded retries). Each push and fetch is given up after 30 seconds.
   The tick saves every agent after all their schedules have fired, never one repo by two
   ticks at once (see "A tick that runs long" in [SCHEDULES.md](SCHEDULES.md)).
+- **How often** is `GIT_SYNC_EVERY` in the agent's config: `1m`, `1h` (the default), `1d`, or plain minutes
+  such as `15`. The tick saves only when the last good save is at least that old (its time is
+  `.watchdog/last-sync-ok`). A save that failed or was held back is tried again on the next tick, not
+  after a full interval. `GIT_SYNC=off` still wins. To save right now, run `seeyourai agent sync <agent>`.
 - **On restart** (`watchdogSyncRepo`, same file): same commit, then rebase onto
   `origin/<branch>`, then push, before relaunching the agent — so each launch
-  starts from the latest.
+  starts from the latest. A restart always saves, whatever the interval.
 
 Both operate on **BOT_DIR** (the agent's folder), never on the harness checkout, and
 both are skipped when BOT_DIR isn't a git repo or `GIT_SYNC=off` (what `seeyourai agent new`

@@ -38,7 +38,7 @@ describe('the command table', () => {
     // Named in `seeyourai bot <unknown>`'s error, in this order.
     expect(BOT_VERBS).toEqual([
       'list', 'new', 'add', 'remove',
-      'start', 'wake', 'sleep', 'stop', 'disable', 'enable', 'service', 'restart', 'run', 'launch',
+      'start', 'wake', 'sleep', 'stop', 'disable', 'enable', 'service', 'restart', 'sync', 'run', 'launch',
       'attach', 'peek', 'answer', 'interrupt', 'logs',
       'status', 'brain-check', 'info', 'config', 'rename', 'rename-id', 'lead',
       'provider', 'permissions', 'billing', 'access', 'alias',
