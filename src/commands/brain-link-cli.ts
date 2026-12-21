@@ -40,8 +40,8 @@ export interface BrainLinkCliDeps {
 
 const USAGE = [
   'usage: seeyourai brain link <agent> --to claude|openclaw|hermes|<skills folder>   turn the link on and write one skill there',
-  '       seeyourai brain link <agent> [--dir <folder>]                 a plain `claude` started in the folder (the current one) is the agent; unlink --dir puts it back',
-  '       seeyourai brain brief|mail-notice [--agent X]                 what that folder\'s session hooks print',
+  '       seeyourai brain link <agent> [--dir <folder>] [--tool claude|codex]   a plain `claude` (or the official `codex`) started in the folder (the current one) is the agent; unlink --dir puts it back',
+  '       seeyourai brain brief|mail-notice [--agent X] [--soul]       what that folder\'s session hooks print',
   '       seeyourai brain unlink <agent> [--to claude|openclaw|hermes|<folder>]       remove what link wrote; the link is off when none is left',
   '       seeyourai brain unlink --all                                  every link of every agent (asks for the owner)',
   '       seeyourai brain links                                         what is linked, and where',
@@ -63,7 +63,7 @@ export async function runBrainLinkCli(args: string[], d: BrainLinkCliDeps): Prom
   const id = randomBytes(6).toString('hex')
   const [verb, ...rest] = args
   // A flag it does not know is thrown, as in every other command: src/cli.ts says it, with where the help is.
-  const p = parseArgs(rest, { valueFlags: ['to', 'title', 'text', 'why', 'dir', 'agent'], boolFlags: ['json', 'all'] })
+  const p = parseArgs(rest, { valueFlags: ['to', 'title', 'text', 'why', 'dir', 'agent', 'tool'], boolFlags: ['json', 'all', 'soul'] })
   const v: Record<string, string | undefined> = p.values
   const json = p.bools.json === true
   const now = d.now?.() ?? Date.now()
@@ -79,10 +79,11 @@ export async function runBrainLinkCli(args: string[], d: BrainLinkCliDeps): Prom
     if (why) throw new BrainLinkError(why.trimEnd())
   }
   const folderVerb = (which: 'link' | 'unlink' | 'brief' | 'mail-notice'): Promise<number> =>
-    runFolderVerb(which, { ...(agent ? { agent } : {}), ...(v.dir !== undefined ? { dir: v.dir } : {}), ...(v.agent ? { flagAgent: v.agent } : {}) }, { ...d, write: d.write, idOf: agentIdOf })
+    runFolderVerb(which, { ...(agent ? { agent } : {}), ...(v.dir !== undefined ? { dir: v.dir } : {}), ...(v.agent ? { flagAgent: v.agent } : {}), ...(v.tool ? { tool: v.tool } : {}), ...(p.bools.soul === true ? { soul: true } : {}) }, { ...d, write: d.write, idOf: agentIdOf })
   try {
     switch (verb) {
       case 'link': {
+        if (v.tool !== undefined && v.to) throw new BrainLinkError('--tool goes with a folder link (--dir), not with --to')
         if (v.dir !== undefined || !v.to) return await folderVerb('link')
         const name = needAgent()
         await asOwner(`link ${name}'s brain to ${v.to.slice(0, 80)}, so another tool can read its notes`)
