@@ -13,7 +13,8 @@
 // (parseTailscaleStatus) is pure so it can be unit-tested without a tailnet.
 
 import { HOST_CALL, peerUrlFor } from '../access/index.ts'
-import { execCapture, commandExists } from '../lib/core/proc.ts'
+import { execCapture } from '../lib/core/proc.ts'
+import { tailscaleCommand } from '../lib/system/tailscale.ts'
 import { DEFAULT_PORT } from '../service/index.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { hiddenIn, notAnswering, readKnownComputers, type KnownComputer } from '../lib/system/known-computers.ts'
@@ -114,8 +115,9 @@ export interface DiscoverOpts {
 
 /** The tailnet's nodes, from `tailscale status --json`; none when Tailscale is not here. */
 async function tailnetNodes(): Promise<PeerNode[]> {
-  if (!commandExists('tailscale')) return []
-  const res = await execCapture(['tailscale', 'status', '--json'])
+  const ts = tailscaleCommand()
+  if (!ts) return []
+  const res = await execCapture([...ts, 'status', '--json'])
   if (res.code !== 0 || !res.stdout) return []
   try {
     return parseTailscaleStatus(JSON.parse(res.stdout))

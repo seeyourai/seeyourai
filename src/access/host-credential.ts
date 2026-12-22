@@ -10,7 +10,8 @@
 // as any user there, passes. That is why it opens only `hostRoute` below.
 
 import { isIP } from 'node:net'
-import { commandExists, execGroup } from '../lib/core/proc.ts'
+import { execGroup } from '../lib/core/proc.ts'
+import { tailscaleCommand } from '../lib/system/tailscale.ts'
 import { UNVERIFIED } from '../lib/core/unverified.ts'
 import { normalizeIp } from './peer-access.ts'
 import { updateAuth, type ListedHost } from './auth-store.ts'
@@ -101,8 +102,9 @@ export const localTailnet: Tailnet = {
  * exec, and killing the script alone left that binary holding the output open, so the call waited as long as it did.
  */
 export async function tailscaleJson(args: string[]): Promise<unknown> {
-  if (process.env.SEEYOURAI_TEST_SANDBOX || !commandExists('tailscale')) return null
-  const r = await execGroup(['tailscale', ...args], { timeoutMs: 3000 })
+  const ts = process.env.SEEYOURAI_TEST_SANDBOX ? null : tailscaleCommand()
+  if (!ts) return null
+  const r = await execGroup([...ts, ...args], { timeoutMs: 3000 })
   if (r.code !== 0) return null
   try { return JSON.parse(r.stdout) } catch { return null }
 }

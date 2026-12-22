@@ -6,7 +6,7 @@ import { readBrain, runMigrations, type Migration, type MigrationContext, type M
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { assets } from '../lib/core/assets.ts'
 import { ownerHere, ownerOf } from '../owner/index.ts'
-import { commandExists } from '../lib/core/proc.ts'
+import { tailscaleCommand } from '../lib/system/tailscale.ts'
 
 export { mailHistory } from '../mail/index.ts'
 
@@ -61,7 +61,7 @@ export function mailTrustedComputersWith(tailnet: Tailnet, tailscaleHere: () => 
  * was already seen here or named in mail here is put on the list of trusted computers, once. With sign-in
  * required the list already decided mail, and nothing is added. Safe to run again: nothing is added twice.
  */
-export const mailTrustedComputers: Migration = mailTrustedComputersWith(localTailnet, () => commandExists('tailscale'))
+export const mailTrustedComputers: Migration = mailTrustedComputersWith(localTailnet, () => tailscaleCommand() !== null)
 
 const inFlight = new Map<string, Promise<MigrationResult[]>>()
 
