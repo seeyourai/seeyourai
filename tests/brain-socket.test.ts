@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BRAIN_WIRE_VERSION, SOCKET_FUNCTIONS, brainSocketHandler, brainSocketPath, callBrain, runBrainApiCli, startBrainSocket, type BrainSocket, type EnsureOutcome } from '../src/brain-api/index.ts'
+import { NARROWING_CLAIMS } from '../src/brain-api/socket.ts'
 import { startDaemon } from '../src/commands/daemon.ts'
 import { needs } from './helpers/capabilities.ts'
 import { mkdtempSync } from './tmp'
@@ -69,10 +70,22 @@ describe('the handler', () => {
     for (const fn of ['remember', 'learn']) expect((await (await h()(post(env(fn, { name: 'x', text: 'y', why: 'z' })))).json() as any).error.code).toBe('not_on_socket')
     expect((await (await h()(post(env('nothing')))).json() as any).error.code).toBe('no_function')
   })
-  test('a token field is accepted and ignored (not issued or checked yet): it gives no more access', async () => {
-    const r = await (await h()(post(env('find', { kind: 'note', agent: 'helperbot' }, { token: 'anything' })))).json() as any
-    expect(r.ok).toBe(true)
-    expect(JSON.stringify(r)).not.toContain('family-plans')
+  test('an agent\'s own session reads its own brain with no link, private notes hidden', async () => {
+    rmSync(join(home, 'brain-links.json'), { force: true })
+    const ask = async (fn: string, args: object, extra: object = {}) => await (await h()(post(env(fn, args as any, extra)))).json() as any
+    expect((await ask('find', { kind: 'note', agent: 'helperbot' })).error.code).toBe('refused')
+    const own = await ask('find', { kind: 'note', agent: 'helperbot' }, { as: 'helperbot' })
+    expect(own.ok).toBe(true)
+    expect(JSON.stringify(own)).not.toContain('family-plans')
+    expect((await ask('read', { kind: 'note', id: 'family-plans', agent: 'helperbot' }, { as: 'helperbot' })).ok).toBe(false)
+    expect((await ask('get_agent', { agent: 'helperbot' }, { as: 'helperbot' })).ok).toBe(true)
+    // Another agent's brain still needs its link, and a job, a clone or a locked-down agent is refused whoever it says it is.
+    expect((await ask('find', { kind: 'note', agent: 'helperbot' }, { as: 'someone' })).error.code).toBe('refused')
+    for (const k of NARROWING_CLAIMS) expect((await ask('find', { kind: 'note', agent: 'helperbot' }, { as: 'helperbot', limits: [k] })).error.code).toBe('refused')
+    const file = join(home, 'bots', 'helperbot.env')
+    writeFileSync(file, `${readFileSync(file, 'utf8')}\nPROVISIONED_PROFILE=viewer\n`)
+    for (const [fn, args] of [['find', { kind: 'note', agent: 'helperbot' }], ['list_agents', {}]] as const) expect((await ask(fn, args, { as: 'helperbot' })).error.code).toBe('refused')
+    expect((await h()(post(env('list_agents', {}, { as: 7 })))).status).toBe(400)
   })
   test('claims can only narrow: a job or a clone is refused; unknown claims are ignored', async () => {
     const job = await (await h()(post(env('find', { kind: 'note', agent: 'helperbot' }, { limits: ['SEEYOURAI_JOB'] })))).json() as any
@@ -180,7 +193,7 @@ describe('the client', () => {
   test('only narrowing claims are sent, never the rest of the environment', async () => {
     let sent = ''
     await callBrain('list_agents', {}, { home, env: { SEEYOURAI_JOB: 'j', BOT_NAME: 'helperbot', TELEGRAM_BOT_TOKEN: 'secret' }, ensure: never, post: async (_p, b) => { sent = b; return { status: 200, text: JSON.stringify({ v: '1.0', ok: true, result: {} }) } } })
-    expect(JSON.parse(sent)).toEqual({ v: BRAIN_WIRE_VERSION, fn: 'list_agents', args: {}, limits: ['SEEYOURAI_JOB'] })
+    expect(JSON.parse(sent)).toEqual({ v: BRAIN_WIRE_VERSION, fn: 'list_agents', args: {}, as: 'helperbot', limits: ['SEEYOURAI_JOB'] })
   })
   test('BOT_RESTRICTED narrows only when it is 1: every agent is launched with it set, to 0 or 1', async () => {
     const sent: string[] = []
@@ -193,16 +206,16 @@ describe('the client', () => {
 })
 
 describe('the default agent', () => {
-  test('inside an agent session find and read name its brain, and that is all the session adds', async () => {
+  test('inside an agent session find and read name its brain, and `as` says whose session it is', async () => {
     const sent: string[] = []
     const post = async (_p: string, b: string) => { sent.push(b); return { status: 200, text: JSON.stringify({ v: '1.0', ok: true, result: {} }) } }
     await callBrain('find', { kind: 'note' }, { home, env: { BOT_NAME: 'helperbot' }, ensure: never, post })
     await callBrain('find', { kind: 'note', agent: 'otherbot' }, { home, env: { BOT_NAME: 'helperbot' }, ensure: never, post })
     await callBrain('list_agents', {}, { home, env: { BOT_NAME: 'helperbot' }, ensure: never, post })
     expect(sent.map(b => JSON.parse(b))).toEqual([
-      { v: '1.0', fn: 'find', args: { kind: 'note', agent: 'helperbot' } },
-      { v: '1.0', fn: 'find', args: { kind: 'note', agent: 'otherbot' } },
-      { v: '1.0', fn: 'list_agents', args: {} },
+      { v: '1.0', fn: 'find', args: { kind: 'note', agent: 'helperbot' }, as: 'helperbot' },
+      { v: '1.0', fn: 'find', args: { kind: 'note', agent: 'otherbot' }, as: 'helperbot' },
+      { v: '1.0', fn: 'list_agents', args: {}, as: 'helperbot' },
     ])
   })
 })

@@ -303,11 +303,11 @@ The commands are thin clients. If the daemon is down, the command starts it and 
 (for example its service manager owns the start), the command says why and exits 1. It never does the work itself instead. A
 daemon older than the command is named ("restart it: seeyourai daemon restart"), not used.
 
-Today every caller is an **unverified tool**, whatever the environment says: it reads only what the brain link allows, private
-notes stay hidden, and the brain must be linked even for the agent itself (inside an agent's session the agent is only the
-default for `--agent`). A job or a clone says so through its environment and is refused. Same-user programs can still read the
-brain folder directly: the socket keeps other users and other computers out, and does not claim more. `remember` and `learn` still run in the
-command's own process and are not on the socket. Per-agent tokens, writes over the socket and owner-only verbs come later.
+There is no sign-in on the same computer: only your own user can connect, and your user can read the brain folder anyway. An
+**agent's own session** says which agent it is and reads its own brain with no link. Any **other tool**, and an agent asking for
+another agent's brain, reads only what the brain link allows. Private notes stay hidden from all of them, and a job, a clone or a
+locked-down agent is refused. The agent's name is taken at its word: this stops mistakes, not a hostile program running as you.
+`remember` and `learn` still run in the command's own process and are not on the socket.
 
 ### Be the agent: link a whole folder
 
