@@ -915,13 +915,15 @@ case "$url" in file://*) cp "\${url#file://}" "$out" ;; */healthz) echo '{}' ;; 
     }
     const asked = () => /binary internal first-pin\n/.test(calls())
     const opened = () => /^(xdg-)?open http:\/\/localhost:4300\/setup$/m.test(calls())
+    /** On Linux the page is opened in the background, so the install may end first. */
+    const opens = () => { for (let i = 0; i < 100 && !opened(); i++) Bun.sleepSync(50); return opened() }
 
     test.if(supported)('asked there, even piped, then the page is opened', () => {
       const r = run()
       expect(r.code).toBe(0)
       expect(asked()).toBe(true)
       expect(readFileSync(join(dir, 'fake-tty'), 'utf8')).toBe('asked\n') // its words go to the terminal
-      expect(opened()).toBe(true)
+      expect(opens()).toBe(true)
       expect(r.out).toContain('next: sign in with your PIN on the page that just opened')
       expect(r.out + r.err + calls()).not.toContain('000000')
       expect(r.out).not.toContain('Choose one first')
