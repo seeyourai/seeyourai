@@ -30,38 +30,48 @@ const MAX_FILE_BYTES = 512 * 1024
 const IMPORT_RE = /^@(\S+)/
 
 /**
+ * The code fence that is open after `line`, given the one open before it (null: none). A fence is closed only by the
+ * same mark, at least as long, alone on its line: a shorter one inside a longer one is text.
+ */
+export function fenceAfter(open: string | null, line: string): string | null {
+  const m = /^(`{3,}|~{3,})(.*)$/.exec(line.trim())
+  if (!m) return open
+  const mark = m[1]!
+  if (!open) return mark[0] === '`' && m[2]!.includes('`') ? null : mark
+  return mark[0] === open[0] && mark.length >= open.length && !m[2]!.trim() ? null : open
+}
+
+/**
  * `file`'s text with each import line replaced by that file's text, itself expanded.
  * Paths are relative to the file that holds the import; `~` and absolute paths are not followed
  * (an agent's instructions do not reach outside its brain). A missing, unreadable or too large
  * file becomes a one-line note; a file already being expanded (a cycle) or past the depth cap
  * likewise. Lines inside code fences are left alone. `root` is how paths are shown in the markers.
+ * `skip`: files whose import line is dropped without a word (the caller gives their text itself).
  */
-export async function expandImports(file: string, root: string = dirname(file), chain: string[] = [], onlyImports = false): Promise<string> {
+export async function expandImports(file: string, root: string = dirname(file), chain: string[] = [], onlyImports = false, skip: readonly string[] = []): Promise<string> {
   const text = await readFile(file, 'utf8')
   const here = [...chain, file]
   const out: string[] = []
   let fence: string | null = null
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
-    const fm = /^(`{3,}|~{3,})/.exec(trimmed)
-    if (fm) {
-      const marker = fm[1]![0]!
-      if (!fence) fence = marker
-      else if (fence === marker) fence = null
-    }
-    const m = fence || fm ? null : IMPORT_RE.exec(trimmed)
+    const was = fence
+    fence = fenceAfter(fence, line)
+    const m = fence || was ? null : IMPORT_RE.exec(trimmed)
     if (!m) { if (!(onlyImports && chain.length === 0)) out.push(line); continue }
     const target = m[1]!
     const shown = relative(root, resolve(dirname(file), target)).replaceAll('\\', '/')
     if (target.startsWith('/') || target.startsWith('~')) { out.push(`<!-- seeyourai: ${target} skipped (not a path inside the agent's brain) -->`); continue }
     const abs = resolve(dirname(file), target)
+    if (skip.includes(abs)) continue
     if (here.includes(abs)) { out.push(`<!-- seeyourai: ${shown} skipped (it imports itself) -->`); continue }
     if (here.length > MAX_IMPORT_DEPTH) { out.push(`<!-- seeyourai: ${shown} skipped (imports go ${MAX_IMPORT_DEPTH} deep at most) -->`); continue }
     const size = (await stat(abs).catch(() => null))?.size
     if (size === undefined) { out.push(`<!-- seeyourai: ${shown} skipped (file not found) -->`); continue }
     if (size > MAX_FILE_BYTES) { out.push(`<!-- seeyourai: ${shown} skipped (too large) -->`); continue }
     let body: string
-    try { body = await expandImports(abs, root, here) } catch { out.push(`<!-- seeyourai: ${shown} skipped (could not be read) -->`); continue }
+    try { body = await expandImports(abs, root, here, false, skip) } catch { out.push(`<!-- seeyourai: ${shown} skipped (could not be read) -->`); continue }
     out.push(`<!-- seeyourai: begin ${shown} (imported by ${relative(root, file).replaceAll('\\', '/')}) -->`, body.replace(/\n+$/, ''), `<!-- seeyourai: end ${shown} -->`)
   }
   return out.join('\n')
