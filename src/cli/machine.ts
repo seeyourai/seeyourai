@@ -16,6 +16,8 @@ import { describeResults, runMigrations } from '../lib/core/migrations.ts'
 import { backgroundDeps, declaredBotsHere, execRaw, realFs, retireTickJob, uninstall } from '../service/app.ts'
 import { daemonUnit, userServicesUp } from '../service/index.ts'
 import { insideTick, scheduleCheck, type ScheduleCheck } from '../schedules/index.ts'
+import { daemonMachine } from '../commands/ask-daemon.ts'
+import { loginCheck } from '../commands/machine-check.ts'
 import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import { ensureMaintainer, ensureSays, migrateMaintainerUsername, refreshMaintainerSettings, repairMaintainerLaunch } from '../host/app.ts'
@@ -171,7 +173,10 @@ async function maintainerAfterMigrate(): Promise<void> {
   const repaired = repairMaintainerLaunch(SEEYOURAI_HOME)
   if (repaired) process.stdout.write(`${repaired}\n`)
   try {
-    const r = await ensureMaintainer({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, bringUp: agentControl(lifecycle(undefined)).bringUp })
+    const r = await ensureMaintainer({
+      seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, bringUp: agentControl(lifecycle(undefined)).bringUp,
+      newBotDeps: { signedIn: () => loginCheck({ seeyouraiHome: SEEYOURAI_HOME, askDaemon: () => daemonMachine(DAEMON_PORT, SEEYOURAI_HOME) }) },
+    })
     if (r.made || r.why === 'busy') process.stdout.write(`${ensureSays(r)}\n`)
   } catch (e) {
     process.stdout.write(`The Host was not made this time (${e instanceof Error ? e.message : String(e)}); the dashboard tries again on its own.\n`)

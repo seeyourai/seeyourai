@@ -250,7 +250,8 @@ brackets, such as a 1M-context model, cannot be set for the Host.
 - after `seeyourai update` (the new version runs `seeyourai migrate`, which runs it), so an install
   that has no Host gets one on its next update.
 
-It is made only when the install has at least one agent and no Host. If an agent already has
+It is made only when the install has no Host. On a computer with no agents yet it is the first one, and is made once Claude is
+signed in there (by the next `seeyourai update`). If an agent already has
 the name `maintainer`, the Host is `maintainer-2`, and seeyourai says so. It starts like any
 agent, and starts at login when this computer's default says so.
 

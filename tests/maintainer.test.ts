@@ -85,6 +85,18 @@ describe('made once', () => {
     expect(maintainerOf(bh)).toBeNull()
   })
 
+  test('no agent yet, but Claude is signed in: the Host is the first one; signed out or unknown, nothing is made', async () => {
+    for (const state of ['fail', 'unknown', null] as const) {
+      expect(await ensure({ newBotDeps: { ...newBotDeps, signedIn: async () => state && { id: 'login', label: 'Claude login', state, required: true, detail: '' } as never } })).toEqual({ made: false, why: 'no-agents' })
+    }
+    expect(await ensure({ newBotDeps: { ...newBotDeps, signedIn: async () => { throw new Error('no answer') } } })).toEqual({ made: false, why: 'no-agents' })
+    started.length = 0
+    const ok = async () => ({ id: 'login', label: 'Claude login', state: 'ok', required: true, detail: '' }) as never
+    expect(await ensure({ newBotDeps: { ...newBotDeps, signedIn: ok } })).toMatchObject({ made: true, name: 'host' })
+    expect(started.map(s => s.name)).toEqual(['host'])
+    expect(await ensure({ newBotDeps: { ...newBotDeps, signedIn: ok } })).toMatchObject({ made: false, why: 'exists' })
+  })
+
   test('made after the first agent, named maintainer: web chat only, its own permissions, not the lead', async () => {
     agent()
     writeFileSync(join(bh, 'config'), 'DEFAULT_START_AT_LOGIN=on\n')
