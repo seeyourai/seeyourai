@@ -170,7 +170,7 @@ export async function dropEmptyCommondir(gitDir: string): Promise<void> {
  */
 const GIT_WALK_ATTEMPTS = 3
 const GIT_WALK_RETRY_MS = 100
-export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number) => Promise<void>; lstat?: typeof lstat; readdir?: typeof readdir } = {}): Promise<string | null> {
+export async function untrustedGitDir(gitDir: string, dep: { /** The temp folder of this job's commands (job-command.ts commandTmpRoot): links there are the job's own too. */ tmpDir?: string; sleep?: (ms: number) => Promise<void>; lstat?: typeof lstat; readdir?: typeof readdir } = {}): Promise<string | null> {
   const sleep = dep.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
   const stat1 = dep.lstat ?? lstat
   const top = await stat1(gitDir).catch(() => null)
@@ -182,7 +182,7 @@ export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number
   for (let attempt = 1; ; attempt++) {
     let seen = 0
     let lost = ''
-    // Files under .git/objects with more than one link (a local clone hard-links its objects): kept by dev:inode until every link is found inside the job folder.
+    // Files under .git/objects with more than one link (a local clone hard-links its objects): kept by dev:inode until every link is found inside the job's folders.
     const linked = new Map<string, { nlink: number; found: number; where: string }>()
     const walk = async (dir: string, rel: string): Promise<string | null | typeof VANISHED> => {
       let names: string[]
@@ -208,7 +208,7 @@ export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number
     const r = await walk(gitDir, '')
     if (r !== VANISHED) {
       if (r || !linked.size) return r
-      return outsideLinks(dirname(gitDir), linked, stat1, dep.readdir ?? readdir)
+      return outsideLinks([dirname(gitDir), ...(dep.tmpDir ? [dep.tmpDir] : [])], linked, stat1, dep.readdir ?? readdir)
     }
     if (attempt >= GIT_WALK_ATTEMPTS) return lost
     await sleep(GIT_WALK_RETRY_MS * attempt)
@@ -216,11 +216,12 @@ export async function untrustedGitDir(gitDir: string, dep: { sleep?: (ms: number
 }
 
 /**
- * A multiply-linked object file is allowed only when every one of its links lies inside the job's own folder: count them by dev:inode
+ * A multiply-linked object file is allowed only when every one of its links lies inside the job's own folders (its checkout, and the
+ * temp folder of its commands, where a `git clone` of the checkout hard-links every object): count them by dev:inode
  * (never following a link) and compare with the link count. One link found elsewhere (or not found) means it may be a planted link to a
- * file the sandbox hid, so it refuses.
+ * file the sandbox hid, so it refuses. The job can swap its temp folder itself for a link to anywhere, so that one is looked at first.
  */
-async function outsideLinks(jobDir: string, linked: Map<string, { nlink: number; found: number; where: string }>, stat1: typeof lstat, list: typeof readdir): Promise<string | null> {
+async function outsideLinks(dirs: string[], linked: Map<string, { nlink: number; found: number; where: string }>, stat1: typeof lstat, list: typeof readdir): Promise<string | null> {
   let seen = 0
   const walk = async (dir: string): Promise<string | null> => {
     let names: string[]
@@ -237,8 +238,11 @@ async function outsideLinks(jobDir: string, linked: Map<string, { nlink: number;
     }
     return null
   }
-  const why = await walk(jobDir)
-  if (why) return why
+  for (const dir of dirs) {
+    if (!(await stat1(dir).catch(() => null))?.isDirectory()) continue
+    const why = await walk(dir)
+    if (why) return why
+  }
   for (const e of linked.values()) if (e.found !== e.nlink) return `${e.where} is a hard link to a file outside the job's folder`
   return null
 }
@@ -297,13 +301,13 @@ export async function readShallow(file: string): Promise<string | null> {
  * fsmonitor, the global config and the network are off. The job may still be running (a call that needs its commits), so nothing in
  * its folder is written: the branch the bundle names is made in a private repository beside the bundle, which borrows the job's objects.
  */
-export async function makeJobBundle(o: { jobDir: string; jobId: string; baseSha: string; outFile: string; maxBytes?: number; readDeny?: string[]; git?: BundleGit }): Promise<MadeBundle> {
+export async function makeJobBundle(o: { jobDir: string; /** The temp folder of the job's commands, when it has one. */ tmpDir?: string; jobId: string; baseSha: string; outFile: string; maxBytes?: number; readDeny?: string[]; git?: BundleGit }): Promise<MadeBundle> {
   const max = o.maxBytes ?? BUNDLE_MAX_BYTES
   if (!JOB_ID_RE.test(o.jobId) || !/^[0-9a-f]{40,64}$/.test(o.baseSha)) return { kind: 'failed', why: 'bad job id or base commit' }
   const gitDir = join(o.jobDir, '.git')
   if (!(await lstat(gitDir).catch(() => null))) return { kind: 'none' }
   if (!o.git && !sandboxKind()) return { kind: 'failed', why: 'refused, this computer has no sandbox to pack them in' }
-  const why = await untrustedGitDir(gitDir)
+  const why = await untrustedGitDir(gitDir, o.tmpDir ? { tmpDir: o.tmpDir } : {})
   if (why) return { kind: 'failed', why: `refused, ${why}` }
   await dropEmptyCommondir(gitDir)
   // Git runs in a sandbox that may write only the job's folder and this one fresh folder (the bundle is made there, then moved out).
@@ -394,7 +398,7 @@ export const keptWords = (k?: KeptCheckout | null): string => k
   : 'The checkout could not be kept, so the commits are lost.'
 
 /** Commits that were not packed may come from a `.git` that was refused: a person must not run git there either. */
-const gitWarning = (made: MadeBundle, kept?: KeptCheckout | null): string => made.kind === 'failed' && kept ? " Do not run git in it: its settings and hooks are the job's." : ''
+const gitWarning = (made: MadeBundle, kept?: KeptCheckout | null): string => made.kind === 'failed' && kept ? " Do not run git in it: its settings and hooks are the job's. To get the work, copy only plain files out of it, no links and no .git folder." : ''
 
 /** What the result text says about the commits of a job that had a repo (empty when it added none). */
 export function bundleNote(made: MadeBundle, sent: { ok: true } | { ok: false; error: string } | null, jobId: string, kept?: KeptCheckout | null): string {

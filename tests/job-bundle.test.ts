@@ -656,6 +656,56 @@ describe('work is never thrown away: a branch named job, local clones, a kept ch
     const made = await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out, git: plainGit })
     expect(made.kind).toBe('failed')
   })
+  test('a local clone in the job\'s own temp folder, beside its checkout, does not lose the commits', async () => {
+    const w = await world()
+    const tmpDir = join(w.root, 'job-tmp')
+    await mkdir(tmpDir)
+    await commit(w.jobDir, 'b.txt', 'second')
+    await git(w.root, 'clone', '-q', w.jobDir, join(tmpDir, 'scratch')) // git hard-links the objects of a local clone
+    const tip = (await git(w.jobDir, 'rev-parse', 'HEAD')).trim()
+    const loose = join(w.jobDir, '.git', 'objects', tip.slice(0, 2), tip.slice(2))
+    expect((await lstat(loose)).nlink).toBe(2)
+    expect(await makeJobBundle({ jobDir: w.jobDir, tmpDir, jobId: ID, baseSha: w.base, outFile: w.out, git: plainGit })).toMatchObject({ kind: 'ok', commits: 1 })
+    expect(await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: w.mine })).toMatchObject({ ok: true })
+    expect((await git(w.mine, 'rev-parse', `job/${ID}`)).trim()).toBe(tip)
+  })
+  test('a package manager\'s hard links in the checkout (to its store outside) do not stop the commits', async () => {
+    const w = await world()
+    const store = join(w.root, 'store')
+    await mkdir(store)
+    await writeFile(join(store, 'index.js'), 'module.exports = 1\n')
+    await mkdir(join(w.jobDir, 'node_modules', 'demo'), { recursive: true })
+    await link(join(store, 'index.js'), join(w.jobDir, 'node_modules', 'demo', 'index.js'))
+    await commit(w.jobDir, 'b.txt', 'second')
+    expect(await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out, git: plainGit })).toMatchObject({ kind: 'ok', commits: 1 })
+  })
+  // The attack: another repository's pack, linked into the job's own .git, would let a commit of the job reach its objects.
+  for (const how of ['alone', 'with a second link in the temp folder', 'with the temp folder swapped for a link to the other repository', 'with the temp folder swapped for a link to the checkout'] as const) {
+    test(`another repository's pack hard-linked into .git is refused and nothing is sent (${how})`, async () => {
+      const w = await world()
+      const other = join(w.root, 'other')
+      const tmpDir = join(w.root, 'job-tmp')
+      await mkdir(other)
+      await git(other, 'init')
+      await commit(other, 'secret.txt', 'TOP-SECRET-VALUE')
+      await git(other, 'gc', '-q')
+      const secret = (await git(other, 'rev-parse', 'HEAD')).trim()
+      const packs = join(other, '.git', 'objects', 'pack')
+      const own = join(w.jobDir, '.git', 'objects', 'pack')
+      await mkdir(own, { recursive: true })
+      if (!how.startsWith('with the temp')) await mkdir(tmpDir)
+      for (const f of await readdir(packs)) {
+        await link(join(packs, f), join(own, f))
+        if (how === 'with a second link in the temp folder') await link(join(packs, f), join(tmpDir, f))
+      }
+      if (how.endsWith('other repository')) await symlink(packs, tmpDir)
+      if (how.endsWith('the checkout')) await symlink(w.jobDir, tmpDir)
+      await git(w.jobDir, 'checkout', '-q', '--detach', secret) // the planted pack works: the job's HEAD is the other repository's commit
+      const made = await makeJobBundle({ jobDir: w.jobDir, tmpDir, jobId: ID, baseSha: w.base, outFile: w.out, git: plainGit })
+      expect(made).toMatchObject({ kind: 'failed', why: expect.stringContaining('is a hard link to a file outside the job\'s folder') })
+      expect(await lstat(w.out).catch(() => null)).toBeNull()
+    })
+  }
   test('a hard link outside .git/objects is refused even when its other link is inside the job folder', async () => {
     const w = await world()
     await writeFile(join(w.jobDir, 'x.txt'), 'x')

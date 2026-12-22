@@ -668,7 +668,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const file = join(runDir(d.home), `${job.id}.pack.bundle`)
       const pack = packing.then(async (): Promise<ToolResult | null> => {
         try {
-          const made = await makeJobBundle({ jobDir: dir, jobId: job.id, baseSha: base, outFile: file, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}) })
+          const made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha: base, outFile: file, readDeny: packDeny, ...(d.scanGit ? { git: d.scanGit } : {}) })
           if (made.kind === 'none') return { ok: false, error: 'there is no commit of yours yet: commit your work first', status: 409 }
           // The job still runs and could have swapped a folder for a link while its .git was read here, outside the sandbox: why it failed may name
           // what it cannot see itself, so it is told one fixed sentence and the detail stays in this computer's log.
@@ -1157,7 +1157,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (await there('HEAD') && (await there('objects') || await there('commondir'))) return 'the folder itself is made to look like a git repository'
       const gitDir = join(dir, '.git')
       if (!(await there('.git'))) return null
-      return (await untrustedGitDir(gitDir)) ?? untrustedConfig(d.scanGit ?? sandboxedGit({ jobDir: dir, outDir: dir, readDeny: privateDirs }), dir)
+      return (await untrustedGitDir(gitDir, commandTmp ? { tmpDir: commandTmp } : {})) ?? untrustedConfig(d.scanGit ?? sandboxedGit({ jobDir: dir, outDir: dir, readDeny: privateDirs }), dir)
     }
     let code: number | null = null
     let by: 'owner' | 'job' = 'job'
@@ -1272,7 +1272,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         let sent: { ok: true } | { ok: false; error: string; retry?: true } | null = null
         try {
           await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
-          made = await makeJobBundle({ jobDir: dir, jobId: job.id, baseSha, outFile: file, readDeny: privateDirs })
+          made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha, outFile: file, readDeny: privateDirs })
           if (made.kind === 'ok') {
             sent = link.sendBundle ? await link.sendBundle({ file, commits: made.commits }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e), retry: true as const })) : { ok: false, error: 'this link cannot carry them' }
             log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${sent.error})`}`)
