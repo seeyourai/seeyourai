@@ -11,11 +11,12 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, realpath, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir, userInfo } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { authDir } from '../src/access/auth-store.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { untrustedConfig } from '../src/workers/job-bundle.ts'
-import { claudeSharedTmp, commandTmpRoot, gitWriteDeny, GIT_WRITE_DENY, jobArgs, jobEnv, jobSettings, privatePlaces, repoHarnessRefusal, REPO_HARNESSES, withJobTmp } from '../src/workers/job-command.ts'
+import { claudeSharedTmp, gitWriteDeny, GIT_WRITE_DENY, jobArgs, jobEnv, jobSettings, privatePlaces, repoHarnessRefusal, REPO_HARNESSES, withJobTmp } from '../src/workers/job-command.ts'
+import { commandTmpParent, makeCommandTmp } from '../src/workers/job-tmp.ts'
 import { createJobService } from '../src/workers/job-files.ts'
 import { GROK_GIT_DENY, globsAllBut, grokClosedGlobs, grokGlobOk, grokSandboxToml } from '../src/workers/grok-home.ts'
 import { CHECKOUT_GIT_ENV, prepareJobWorktree, type GitExec } from '../src/workers/repo.ts'
@@ -304,18 +305,18 @@ describe('the real Claude Code sandbox, probed (JOB_SANDBOX_PROBE=1, macOS)', ()
     await writeFile(join(jobDir, 'a.txt'), 'MINE\n')
     const genv = { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
     await execCapture(['git', 'init', '-q', jobDir], { env: genv })
-    const commandTmp = join(commandTmpRoot(jobs), 'j-abc123'); await mkdir(commandTmp, { recursive: true })
+    const commandTmp = await makeCommandTmp({ home: sya, id: 'j-abc123', jobsRoot: jobs, base: root, log: () => {} })
     const tmpDir = await makeJobTmpDir(jobDir, commandTmp)
     // Another Claude Code session's folder in the shared temp folder (removed at the end).
     const shared = claudeSharedTmp({ uid, platform: 'darwin' })
     const session = `/private/tmp/claude-${uid}/-syai-probe-${process.pid}`
     await mkdir(session, { recursive: true }); await writeFile(join(session, 'out.txt'), 'SECRET-SESSION\n')
-    const settings = jobSettings({ jobDir, commandTmp, packageDir: pkg, closedRoots: [sya, jobs, pkgRoot], denyGlobs: shared.globs, privateDirs: privatePlaces({ jobDir, userHome: home, seeyouraiHome: sya, homeEntries: ['jobs', 'run', 'token'], botDirs: [], otherJobDirs: [join(jobs, 'j-old111')], claudeDirs: shared.dirs }) })
+    const settings = jobSettings({ jobDir, commandTmp, packageDir: pkg, closedRoots: [sya, jobs, pkgRoot, commandTmpParent(root)], denyGlobs: shared.globs, privateDirs: privatePlaces({ jobDir, userHome: home, seeyouraiHome: sya, homeEntries: ['jobs', 'run', 'token'], botDirs: [], otherJobDirs: [join(jobs, 'j-old111')], claudeDirs: shared.dirs }) })
     const settingsFile = join(sya, 'run', 'settings.json')
     await writeFile(settingsFile, JSON.stringify(settings))
     // A job started after this one.
     await mkdir(join(jobs, 'j-later1')); await writeFile(join(jobs, 'j-later1', 's.txt'), 'SECRET-LATER\n')
-    const laterTmp = join(commandTmpRoot(jobs), 'j-later1'); await mkdir(laterTmp); await writeFile(join(laterTmp, 's.txt'), 'SECRET-LATER\n')
+    const laterTmp = join(dirname(commandTmp), 'j-later1'); await mkdir(laterTmp); await writeFile(join(laterTmp, 's.txt'), 'SECRET-LATER\n')
     const tty = (await readdir('/dev')).filter(n => /^ttys\d{3}$/.test(n)).sort().at(-1)
     // Paths are put together at run time: Claude Code also refuses a command line that names a denied path, and this probes the sandbox.
     const cmds: unknown[] = [

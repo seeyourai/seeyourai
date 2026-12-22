@@ -109,6 +109,8 @@ export interface RunDeps {
   botDirs: string[]
   /** Where this job's folder goes (default `<home>/jobs`); the runner for this computer's own jobs gives each slot its own root. */
   jobsRoot?: string
+  /** Tests: where the temp folders of jobs' commands go instead of /tmp (job-tmp.ts). */
+  tmpBase?: string
   /** How hosts a job is allowed to reach are resolved before it starts (tests give their own). */
   resolveHost?: HostResolver
   /** How the setup step's proxy connects to an address it checked (tests point it at a local stand-in). */
