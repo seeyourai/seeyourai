@@ -8,5 +8,5 @@ export const RECENT_CHAT = { messages: 20, minutes: 30, maxBytes: 12 * 1024, lin
 /** Where the file goes in a package, and what a clone on this computer calls it. */
 export const RECENT_CHAT_PATH = 'context/recent-chat.md'
 
-/** A package is good for this long from the moment it is built; a queued job waits at most this long for a worker (job-store.ts sweep). */
+/** A package is good for at least this long from the moment it is built; a queued job waits this long for a worker unless it asked for more or less (job-store.ts). */
 export const PACKAGE_TTL_MS = 3 * 60 * 60 * 1000

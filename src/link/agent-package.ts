@@ -31,7 +31,7 @@
 // agents or instructions (the job's own writes cannot change how it is loaded). Skills are listed
 // by name and description in that prompt, with the path of each. For Claude Code (and Ollama, which
 // runs it) the same read-only folder is also given with --plugin-dir, so each skill is LIVE as
-// /agent-skills:<name> (verified on Claude Code 2.1.346 with --setting-sources ''). Another harness reads the text. A package is good for 3 hours (PACKAGE_TTL_MS) from the moment it is built.
+// /agent-skills:<name> (verified on Claude Code 2.1.346 with --setting-sources ''). Another harness reads the text. A package is good for 3 hours (PACKAGE_TTL_MS) from the moment it is built, or as long as its job may wait queued when that is longer.
 
 import { indexLinks } from '../brain/memory-index-links.ts'
 import { rankByRelevance, tokenize, type RelevanceNote } from '../brain/memory-relevance.ts'
@@ -708,7 +708,7 @@ export async function buildAgentPackage(
   agent: PackageAgent,
   card: BoardTask | undefined,
   memorySlugs: readonly string[],
-  o: { jobId: string; now: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; mayMove?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (workers/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string; /** The agent's recent conversation (workers/recent-messages.ts): goes in as messages/<thread>.md. */ messages?: { files: readonly { path: string; text: string }[]; count: number; threads: number }; /** 5-15 lines of what is going on (what we are doing, decisions, what is open): goes in as state.md. */ state?: string },
+  o: { jobId: string; now: number; /** How long its job may wait queued: the package is good that long when it is more than PACKAGE_TTL_MS. */ queueWaitMs?: number; brief?: string; sharedMemoryDir?: string | null; worker?: string; primary?: string; tools?: readonly JobToolName[]; repo?: boolean; web?: boolean; mayMove?: boolean; brainRoot?: string; skipDirs?: readonly string[]; agentDirs?: readonly string[]; related?: readonly BoardTask[]; relatedMore?: number; /** The recent chat a clone starts with (workers/recent-chat.ts): goes in as context/recent-chat.md. */ context?: string; /** The agent's recent conversation (workers/recent-messages.ts): goes in as messages/<thread>.md. */ messages?: { files: readonly { path: string; text: string }[]; count: number; threads: number }; /** 5-15 lines of what is going on (what we are doing, decisions, what is open): goes in as state.md. */ state?: string },
 ): Promise<BuiltPackage> {
   const root = await realpath(agent.dir).catch(() => { throw new PackageError(`the agent folder of ${agent.name} is not there`) })
   const files: { path: string; part: PackagePart; data: Buffer }[] = []
@@ -967,7 +967,7 @@ export async function buildAgentPackage(
     job: o.jobId,
     card: card?.id ?? null,
     created: new Date(o.now).toISOString(),
-    expires: new Date(o.now + PACKAGE_TTL_MS).toISOString(),
+    expires: new Date(o.now + Math.max(PACKAGE_TTL_MS, o.queueWaitMs ?? 0)).toISOString(),
     files: files.map(f => ({ path: f.path, bytes: f.data.length, sha256: sha256(f.data) })),
     ...(cutNotes.length ? { cut: cutNotes } : {}),
   }

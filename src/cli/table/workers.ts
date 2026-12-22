@@ -80,7 +80,7 @@ const job: Command = {
     '     a local path. --timeout is 90s, 30m or 2h; the most is 2h. --detach',
     '     prints the job id and returns; without it run follows the job (Ctrl-C',
     '     detaches, exit 130, the job keeps running). A job no worker takes in',
-    '     --queue-timeout (default and most 3h) ends failed.',
+    '     --queue-timeout (default 3h, most 24h) ends failed.',
     '     `job status ID` shows what you gave and what defaulted.',
     '     --not COMPUTER (repeatable, or a,b): never on it, also when the job',
     '     moves while it waits. this-computer, or a worker\'s name.',

@@ -9,7 +9,7 @@
 // A job on a trusted computer may reach any public host over HTTPS without being given one, and it does go on. That is on purpose:
 // its brief warns it not to do twice what it did outside its folder (interruptedBrief).
 
-import { isFinal, type Job } from './job-store.ts'
+import { isFinal, queueWaitMs, type Job } from './job-store.ts'
 import { PACKAGE_TTL_MS } from '../link/package-names.ts'
 
 export const RESTARTED = 'the dashboard on this computer restarted while it ran'
@@ -29,7 +29,7 @@ export function goOnRefusal(job: Job, now: number): string | null {
   if (job.allowHosts?.length) return 'it was given network hosts, and what it did there must not happen twice'
   if (job.runner === 'agent-sdk') return 'it is billed to an API key, and a second start would spend its cap again'
   if (job.takeOver || job.pausedMs) return 'its owner had taken it over, and what they told it is gone'
-  if (job.package && now - job.createdAt > PACKAGE_TTL_MS) return 'its agent package is too old'
+  if (job.package && now - job.createdAt > Math.max(PACKAGE_TTL_MS, queueWaitMs(job))) return 'its agent package is too old'
   return null
 }
 

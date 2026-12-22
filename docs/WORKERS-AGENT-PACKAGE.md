@@ -11,7 +11,7 @@ the memory notes the rules below pick. The job record keeps the package's SHA-25
 over its pinned connection with the job's key, checks the hash, and unpacks it into a **read-only folder outside the
 job's own** (`<jobs>/.package/<job id>/`, files 0400, folders 0500, and denied for writing by the job's permissions and
 sandbox). The job's own folder starts empty. When the job ends both are deleted, and the record keeps only the hash,
-shown on the run as "Package: 7 files, 12 KB, 3fa9c1d2e4b5". A package is good for 3 hours from when it is built. A worker
+shown on the run as "Package: 7 files, 12 KB, 3fa9c1d2e4b5". A package is good for 3 hours from when it is built, or as long as its job may wait queued (`--queue-timeout`, at most 24h) when that is longer. A worker
 clears any folder an earlier run left behind when it starts. A worker too old to read packages is not handed the job:
 it ends with a message to update it.
 

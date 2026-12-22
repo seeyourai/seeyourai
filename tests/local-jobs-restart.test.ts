@@ -547,7 +547,7 @@ if [ -f ${BEFORE_DIR_NAME}/checkout/work.txt ]; then
   echo '{"type":"result","subtype":"success","is_error":true,"result":"I could not finish."}'
   exit 1
 fi
-echo mine > work.txt
+echo mine > work.tmp && mv work.tmp work.txt
 sleep 600
 `)
     await chmod(claude, 0o755)

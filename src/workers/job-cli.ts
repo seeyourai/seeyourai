@@ -6,7 +6,7 @@
 //   say <id> "<text>"        steer a running copy (or answer a question a job is waiting on); only the agent that started it, or the owner
 //   run [--on <worker>] [--card <id>] [--kind K] [--memory a,b] [--state "5-15 lines"] [--bot <name>] [--outside] [--runner claude-code|agent-sdk] [--timeout 30m] [--detach] "<prompt>"
 //   run ... --repo <url> [--setup "CMD"]   (owner only) run CMD in the checkout before the agent, for a repo on the trusted list (docs/WORKERS.md)
-//   run ... [--queue-timeout 3h]   how long it may wait queued for a worker before it ends failed (default and most: 3h, the agent package's life)
+//   run ... [--queue-timeout 3h]   how long it may wait queued for a worker before it ends failed (default 3h, most 24h)
 //   run ... [--web]                owner only: the job gets web search (WebSearch, run on Anthropic's side); --web-fetch is refused for now
 //   run ... [--needs a,b]          only a computer that reports all of them takes it: browser, mac, linux, gpu, local-model (workers/needs.ts)
 //   run ... [--not this-computer|WORKER,...]   never on those (repeatable), at the start or on any later move
@@ -29,7 +29,7 @@ import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { isWorkspaceId } from '../harness/index.ts'
 import { computerWorkspaceFile } from './job-key.ts'
 import { terminalSpan, terminalText, type TerminalPage } from './job-terminal-view.ts'
-import { cleanText, exitCodeFor, isFinal, MIN_QUEUE_TIMEOUT_S, QUEUE_TTL_MS, spanWords, type Job, type JobEvent } from './job-store.ts'
+import { cleanText, exitCodeFor, isFinal, MAX_QUEUE_TTL_MS, MIN_QUEUE_TIMEOUT_S, spanWords, type Job, type JobEvent } from './job-store.ts'
 import { computerLabel, LOCAL_WORKER } from './local-jobs.ts'
 import { parseTier, unknownTierText } from './model-tiers.ts'
 import { sentLine, type Placement } from './placement.ts'
@@ -123,7 +123,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       if (!wanted.ok) throw new Stop(`--needs: ${wanted.error}`)
       if (f.v.memory && !(f.v.bot ?? d.env.BOT_NAME)) throw new Stop('--memory needs the asking agent: --bot <name>')
       const queueTimeoutSec = f.v['queue-timeout'] !== undefined ? parseTimeout(f.v['queue-timeout'], '--queue-timeout') : undefined
-      if (queueTimeoutSec !== undefined && (queueTimeoutSec < MIN_QUEUE_TIMEOUT_S || queueTimeoutSec * 1000 > QUEUE_TTL_MS)) throw new Stop(`--queue-timeout: between ${MIN_QUEUE_TIMEOUT_S}s and ${spanWords(QUEUE_TTL_MS)} (a queued job cannot outlive its agent package), not ${f.v['queue-timeout']}`)
+      if (queueTimeoutSec !== undefined && (queueTimeoutSec < MIN_QUEUE_TIMEOUT_S || queueTimeoutSec * 1000 > MAX_QUEUE_TTL_MS)) throw new Stop(`--queue-timeout: between ${MIN_QUEUE_TIMEOUT_S}s and ${spanWords(MAX_QUEUE_TTL_MS)}, not ${f.v['queue-timeout']}`)
       let bot = f.v.bot ?? d.env.BOT_NAME
       let botDir: string | undefined
       let starter = d.env.BOT_NAME

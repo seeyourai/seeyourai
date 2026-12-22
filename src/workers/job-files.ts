@@ -128,7 +128,7 @@ export interface JobService {
     /** It is a helper of `parent` (job-helper-start.ts), on the commits `parent` last sent up. */
     helper?: HelperOf
     timeoutSec?: number
-    /** How long it may wait queued for a worker (seconds, at most the package's 3 hours). */
+    /** How long it may wait queued for a worker (seconds; 3 hours when absent, at most 24). */
     queueTimeoutSec?: number
     askedBy?: string
     card?: { bot: string; id: string }
