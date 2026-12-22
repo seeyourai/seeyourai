@@ -1478,7 +1478,7 @@ describe('the Steward cannot loosen itself, and cleanup stays inside an allow li
     const no = [
       mk('credentials', 'x'), mk('job-credentials', 'x'), mk('providers', 'helperbot'), mk('billing', 'x'), mk('bin', 'x'), mk('auth', 'x'), mk('bots', 'x'),
       mk('channels', 'x'), mk('mail', 'x'), mk('tls', 'x'), mk('jobs', 'j-1', 'credentials'), mk('trash', 'x'), mk('somethingnew', 'x'),
-      mk('data', 'helperbot'), mk('logs'), mk('cache'), mk('runtime'), mk('instances'), mk('jobs'),
+      mk('data', 'helperbot'), mk('data', 'helperbot', 'flagged-notes'), mk('data', 'helperbot', 'flagged-notes', 'x'), mk('data', 'helperbot', 'owner-changes', 'x'), mk('logs'), mk('cache'), mk('runtime'), mk('instances'), mk('jobs'),
     ]
     writeFileSync(join(bh, 'x.json'), '{}')
     no.push(join(bh, 'x.json'))

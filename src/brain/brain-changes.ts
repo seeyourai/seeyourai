@@ -94,7 +94,7 @@ export interface ChangeRecord {
   taughtSeam?: string
   /** Accepted on its own, from the owner's own words (BOT_LEARN_AUTO), not by a tap. */
   auto?: true
-  /** The owner took it back with Flag (rule undone, note file moved to memory/.flagged). */
+  /** The owner took it back with Flag (rule undone, note file moved to the agent's data folder: brain/flag.ts). */
   flagged?: { at: number; reason?: string }
   /** The owner took a flagged rule back with Restore: the rule was added again as the change `as` (brain/flag.ts). */
   restored?: { at: number; as?: string }

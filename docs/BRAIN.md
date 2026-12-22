@@ -380,6 +380,7 @@ These belong outside it on purpose.
 |---|---|
 | `<seeyourai home>/data/<agent>/` | The agent's **working files**: screenshots, videos, downloads, probe output, scratch. Mode 700, made at every launch, given to the agent as `SEEYOURAI_DATA_DIR`. |
 | `<seeyourai home>/data/<agent>/claude-memory-inbox/` | Claude Code's own "auto memory" notes for that agent. Reviewed with `seeyourai memory-inbox`; useful facts are folded into `memory/`. Never git-synced. |
+| `<seeyourai home>/data/<agent>/flagged-notes/` | Notes you took back with **Flag**, until you **Restore** them. Never git-synced. |
 | `<seeyourai home>/data/<agent>/claude-settings.json` | The settings file seeyourai launches a Claude Code agent with. |
 | `<seeyourai home>/bots/<name>.env` | The agent's declaration (`BOT_DIR`, `BOT_CMD`, `BOT_SKILLS`, tokens). It holds secrets, so it is never in the brain. |
 | `<seeyourai home>/channels/` | Chat threads, attachments, mail, Telegram state. |
@@ -429,15 +430,24 @@ as `digest`.
 You do not have to approve everything. What an agent learns from your **own words** is saved on its own:
 a line the nightly dream takes from your own chat, and a rule you give with `/learn`. Each shows in
 **Day by day** with a **Flag** button. **Flag** takes it back: a rule is undone, and a
-memory note's file is moved to `memory/.flagged/` (nothing is deleted). A note you have edited since is
+memory note's file is moved out of the brain, to `<seeyourai home>/data/<agent>/flagged-notes/` (nothing is
+deleted). A note you have edited since is
 not touched: Flag says so and you edit it by hand. A flagged line stays in the history, struck through, with when you
 took it back, and a **Restore** button. Flag and Restore are yours only: your signed-in session, from the
 dashboard (not the command line, and never the agent).
 
-**Restore** (`POST /api/brain-changes/<id>/restore`) undoes a Flag. A note's file moves back from
-`memory/.flagged/` to `memory/<name>.md`, unless a note with that name is there now (then nothing moves and
+**Restore** (`POST /api/brain-changes/<id>/restore`) undoes a Flag. A note's file moves back
+to `memory/<name>.md`, unless a note with that name is there now (then nothing moves and
 it says so). A rule is added again the way `/learn` adds one, accepted by you. The flag is cleared and the
 growth log records `restored`.
+
+Flagged notes are kept outside the brain so that git never sees them under a new name: a line in `.gitignore` or
+`.gitattributes` (git-crypt) that names one note covers that path only. So they are on this computer only, and a
+clone of the brain does not have them. They stay with the agent when its name or username changes, `seeyourai backup`
+includes them, and removing the agent leaves them in its data folder. A change's record goes 30 days after the change was
+accepted, and **Restore** with it; the file stays, so you can still put it back by hand. Notes flagged by older versions are still in
+`memory/.flagged/`, inside the brain: they are not moved, and **Restore** puts them back from there. If one of
+those was meant to be ignored or encrypted, it may have been synced as plain text: check the brain's git history.
 
 ### Rewrite a learned line
 

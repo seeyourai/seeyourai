@@ -144,7 +144,10 @@ async function homeRefusal(real: string, rel: string[], home: string): Promise<s
       return null
     }
     case 'jobs': return rel.length >= 3 && third === 'output' ? null : `${real} is not a job's output folder (only jobs/<id>/output may be cleaned)`
-    case 'data': return rel.length >= 3 ? null : `${real} is an agent's own folder`
+    case 'data':
+      if (rel.length < 3) return `${real} is an agent's own folder`
+      // Texts the owner took out of an agent's memory (brain/flag.ts, and the brain page's): the only copy.
+      return third === 'flagged-notes' || third === 'owner-changes' ? `${real} holds notes the owner took back from an agent, which cleanup never touches` : null
     case 'instances': {
       if (rel.length !== 2) return `${real} is in the seeyourai instances folder: name an ended instance's run file`
       const m = /^(i-[0-9a-f]{8})(?:\.|$)/.exec(second!)

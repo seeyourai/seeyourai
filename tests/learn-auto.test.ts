@@ -137,13 +137,13 @@ describe('POST /api/brain-changes/<id>/flag', () => {
     expect((await readChange(t.home, 'helperbot', n.id))?.flagged).toBeUndefined()
   })
 
-  test('a note: the file moves to memory/.flagged, the record stays accepted and flagged, the growth log says so', async () => {
+  test('a note: the file moves to the agent\'s data folder, the record stays accepted and flagged, the growth log says so', async () => {
     const t = await setup()
     const n = await t.note()
     const r = await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/flag`, { bot: 'helperbot', reason: 'not true any more' })
     expect(r.status).toBe(200)
     expect(existsSync(join(t.botDir, 'memory', `${n.name}.md`))).toBe(false)
-    expect(await readFile(join(t.botDir, 'memory', '.flagged', `${n.name}-${n.id}.md`), 'utf8')).toBe(fileText(n))
+    expect(await readFile(join(t.home, 'data', 'helperbot', 'flagged-notes', `${n.name}-${n.id}.md`), 'utf8')).toBe(fileText(n))
     expect(await readChange(t.home, 'helperbot', n.id)).toMatchObject({ state: 'accepted', auto: true, flagged: { at: NOW, reason: 'not true any more' } })
     expect((await readGrowth(t.home, 'helperbot')).find(e => e.event === 'flagged')).toMatchObject({ change: n.id, by: 'owner', decision: 'not true any more' })
     expect((await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/flag`, { bot: 'helperbot' })).status).toBe(409)
@@ -205,7 +205,7 @@ describe('POST /api/brain-changes/<id>/restore', () => {
     const r = await t.call(OWNER, 'POST', `/api/brain-changes/${n.id}/restore`, { bot: 'helperbot' })
     expect(r.status).toBe(200)
     expect(await readFile(join(t.botDir, 'memory', `${n.name}.md`), 'utf8')).toBe(fileText(n))
-    expect(existsSync(join(t.botDir, 'memory', '.flagged', `${n.name}-${n.id}.md`))).toBe(false)
+    expect(existsSync(join(t.home, 'data', 'helperbot', 'flagged-notes', `${n.name}-${n.id}.md`))).toBe(false)
     expect((await readChange(t.home, 'helperbot', n.id))?.flagged).toBeUndefined()
     expect((await readGrowth(t.home, 'helperbot')).find(e => e.event === 'restored')).toMatchObject({ change: n.id, by: 'owner' })
     const after = (await t.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')).body.learned[0]
@@ -223,7 +223,7 @@ describe('POST /api/brain-changes/<id>/restore', () => {
     expect(r.status).toBe(409)
     expect(r.body.error).toBe('a note with that name is there now')
     expect(await readFile(join(t.botDir, 'memory', `${n.name}.md`), 'utf8')).toBe('a new note with the same name\n')
-    expect(existsSync(join(t.botDir, 'memory', '.flagged', `${n.name}-${n.id}.md`))).toBe(true)
+    expect(existsSync(join(t.home, 'data', 'helperbot', 'flagged-notes', `${n.name}-${n.id}.md`))).toBe(true)
     expect((await readChange(t.home, 'helperbot', n.id))?.flagged).toBeDefined()
   })
 
