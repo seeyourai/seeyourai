@@ -2,12 +2,13 @@
 // memory/ folder, its schedule files, and the computer's default. The tick and the Schedules page both ask here.
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readDefaults } from '../agent-settings/defaults.ts'
 import { parseFrontmatterKey } from './file.ts'
 import { memoryInboxDir } from '../brain-care/inbox.ts'
-import { dreamingNeeded, dreamingSlots, dreamingState, ownDreamingSchedule, type DreamingState } from './dreaming.ts'
+import { newCheckId, upsertCheck } from './check.ts'
+import { DREAMING_NAME, dreamingNeeded, dreamingSlots, dreamingState, ownDreamingSchedule, type DreamingState } from './dreaming.ts'
 
 export interface DreamingPlan extends DreamingState {
   /** `M H * * *`, in the 03:00-04:59 window. */
@@ -91,6 +92,17 @@ export function lastDreamingPass(home: string, bot: string): number | null {
     return Number.isFinite(n) && n > 0 ? n : null
   } catch {
     return null
+  }
+}
+
+/** A pass that was handed over but dropped before the agent got it: it is not the last pass, or the next night could skip, and the Schedules tab says why. Never throws. */
+export function dreamingPassDropped(home: string, bot: string, why: string, now: number): void {
+  try {
+    rmSync(lastPassPath(home, bot), { force: true })
+    const reason = `not delivered: ${why}`
+    upsertCheck(home, bot, { id: newCheckId(now), schedule: DREAMING_NAME, due: now, startedAt: now, finishedAt: now, state: 'error', error: reason, reason }, now)
+  } catch {
+    // only a record: the drop itself is logged and told
   }
 }
 

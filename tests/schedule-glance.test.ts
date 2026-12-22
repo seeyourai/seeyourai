@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { formatGlance, glanceText, MAX_GLANCE_LINES, recordFired, scheduleGlance } from '../src/schedules/glance.ts'
 import { upsertCheck } from '../src/schedules/check.ts'
 import { schedulerDir, writeStore, type RunState } from '../src/schedules/runs.ts'
-import { missedScheduleChecks } from '../src/brain-care/checks.ts'
+import { agentChecks, missedScheduleChecks } from '../src/brain-care/checks.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -103,6 +103,13 @@ describe('schedule glance', () => {
     expect(found).toHaveLength(1)
     expect(found[0]!.where).toBe('schedules/flights.md')
     expect(found[0]!.text).toContain('missed a run')
+  })
+
+  test('a switched-off agent has missed nothing', async () => {
+    const o = await setup({ 'flights.md': monthly })
+    recordFired(o.home, o.agent, 'flights', at('2026-11-07T14:00:00Z'))
+    const missed = async (off: boolean) => (await agentChecks({ home: o.home, agent: o.agent, botDir: o.botDir, builtIn: [], knows: () => true, now: at('2026-12-12T12:00:00Z'), off })).filter(f => f.text.includes('missed a run')).length
+    expect([await missed(false), await missed(true)]).toEqual([1, 0])
   })
 
   test('a time changed after the last fire: a slot of the new time before the change is not missed, a later one is', async () => {

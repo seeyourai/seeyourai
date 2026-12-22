@@ -17,6 +17,8 @@ import type { BotNow } from '../src/session/ready.ts'
 import type { DeclaredBot } from '../src/agents/declared.ts'
 import { CLAUDE_CODE_SCREENS } from './fixtures/claude-code-screens.ts'
 import { mkdtempSync } from './tmp'
+import { lastDreamingPass, noteDreamingPass } from '../src/schedules/dreaming-run.ts'
+import { checkWords, latestCheck, readChecks } from '../src/schedules/check.ts'
 
 const plain = (s: string) => s.replace(/\x1b\[[0-9;:]*m/g, '')
 const RULE = `\x1b[38;5;244m${'─'.repeat(72)}\x1b[39m`
@@ -228,6 +230,23 @@ describe('a dropped schedule is told to the owner, not only logged', () => {
     expect(existsSync(join(waiting, 'morning'))).toBe(false)
     expect(ran).toEqual(['evening']) // still within its hour: tried, and waits on
     expect(existsSync(join(waiting, 'evening'))).toBe(true)
+  })
+
+  test('it says what held it back when it came due; a dropped memory pass is not the last pass, and the list says so', async () => {
+    const home = mkdtempSync('/tmp/no-box-drop-')
+    const botDir = join(home, 'helperbot')
+    const ctx = { botName: 'helperbot', botDir, stateDir: join(botDir, '.watchdog'), schedulesDir: join(botDir, 'schedules'), seeyouraiHome: home, tmuxSession: 'helperbot', raw: {}, childEnv: {}, botCmd: 'claude' } as never as Parameters<typeof runWaitingSchedules>[0]
+    const waiting = join(home, 'providers', 'helperbot', 'waiting')
+    mkdirSync(waiting, { recursive: true })
+    const why = 'there is unsent text in its input box'
+    writeFileSync(join(waiting, 'built-in-dreaming'), JSON.stringify({ at: T0, why, prompt: 'tidy' }))
+    noteDreamingPass(home, 'helperbot', T0)
+    const logs: string[] = []
+    await runWaitingSchedules(ctx, async m => { logs.push(m) }, T0 + 61 * MIN, (async () => false) as never, async () => {})
+    expect(logs).toEqual([`schedule built-in-dreaming NOT delivered: it waited an hour, because when it was due ${why}`])
+    expect(lastDreamingPass(home, 'helperbot')).toBeNull()
+    const last = latestCheck(readChecks(home, 'helperbot'), 'built-in-dreaming', T0 + 62 * MIN, false)!
+    expect(checkWords(last)).toBe(`not delivered: it waited an hour, because when it was due ${why}`)
   })
 })
 

@@ -111,6 +111,9 @@ describe('inputBoxState', () => {
     ['a grey true-colour prompt suggestion', frame('❯\u00a0\x1b[38;2;136;136;136mjust get it merged, follow-ups later\x1b[0m')],
     ['an inverse cursor letter and a grey rest', frame('❯\u00a0\x1b[7mj\x1b[0;38;5;246must get it merged\x1b[0m')],
     ['a narrow pane', [`${'─'.repeat(40)}`, '❯\u00a0', `${'─'.repeat(40)}`, '  ⏸ manual mode on · ? for shortcuts …'].join('\n')],
+    // Claude Code 2.1.355 after Ctrl-J in an empty box, once and twice: rows with no words.
+    ['a blank second row', frame('\x1b[38;5;248m❯\u00a0\x1b[39m\n')],
+    ['two blank rows, the cursor in the last', frame('\x1b[39m❯\u00a0\n\n  \x1b[7m \x1b[0m')],
     ['a session name in the top rule', [`${'─'.repeat(40)} pip ──`, '❯\u00a0', '─'.repeat(45), '  ? for shortcuts'].join('\n')],
   ])('ready: %s', (_n, pane) => expect(inputBoxState(pane)).toBe('ready'))
 
@@ -119,6 +122,10 @@ describe('inputBoxState', () => {
     ['a typed letter in a true colour with a 2 in it', frame('❯\u00a0\x1b[38;2;100;100;2my\x1b[0m')],
     ['one typed letter', frame('\x1b[39m❯\u00a0y\x1b[7m \x1b[0m')],
     ['several lines', frame('❯\u00a0one\n  two')],
+    ['words under a blank row', frame('❯\u00a0\n  two')],
+    ['words over a blank row', frame('❯\u00a0one\n')],
+    ['blank rows with more out of view', ['⏺ ok', rule, '❯\u00a0', '', `─── \x1b[2m↓ 2 more\x1b[0m ${'─'.repeat(68)}`, '  ⏸ manual mode on'].join('\n')],
+    ['shell mode with a blank row', frame('!\u00a0\n', '  ! for shell mode')],
     ['several grey lines', frame('❯\u00a0\x1b[90mone\x1b[0m\n  \x1b[90mtwo\x1b[0m')],
     ['typed text in the normal colour', frame('❯\u00a0\x1b[39mjust get it merged\x1b[7m \x1b[0m')],
     // A real typed line's colours (Claude Code 2.1.348): a grey ❯ on a grey background, the text itself in 231.

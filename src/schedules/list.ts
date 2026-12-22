@@ -24,7 +24,7 @@ import { buildScheduleDetail, isPlainName, MAX_PROMPT_BYTES, MAX_RUNS, READ_MARG
 import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from './file.ts'
 import type { BotSchedules, ScheduleInfo } from './view.ts'
 import { DREAMING_NAME, DREAMING_PROMPT } from './dreaming.ts'
-import { dreamingPlan, dreamingSince } from './dreaming-run.ts'
+import { dreamingPlan, dreamingSince, lastDreamingPass } from './dreaming-run.ts'
 import { computerZone } from '../lib/core/dates.ts'
 
 export interface GatherOpts extends RosterOpts {
@@ -134,7 +134,9 @@ async function builtInDreaming(ref: { name: string; dir: string }, roster: strin
   const plan = dreamingPlan({ seeyouraiHome: opts.seeyouraiHome, bot: ref.name, botDir: ref.dir, raw, botCmd: raw.BOT_CMD || 'claude', roster })
   if (plan.why === 'no-memory') return null
   const t = describeTrigger({ cron: plan.cron, at: null, ran: null, missed: null, paused: !plan.enabled, now, nextCount })
-  const latest = latestCheck(readChecks(opts.seeyouraiHome, ref.name), DREAMING_NAME, now.getTime(), false)
+  const check = latestCheck(readChecks(opts.seeyouraiHome, ref.name), DREAMING_NAME, now.getTime(), false)
+  // A night that runs writes no check: the one from a skipped night before it is old news.
+  const latest = check && check.startedAt >= (lastDreamingPass(opts.seeyouraiHome, ref.name) ?? 0) ? check : null
   return {
     name: DREAMING_NAME,
     cron: plan.cron,

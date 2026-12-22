@@ -34,6 +34,7 @@ import { triggerOf } from '../calendar/index.ts'
 import { recordFired } from './glance.ts'
 import { requestWake, sleepStateOf } from '../session/index.ts'
 import { DREAMING_NAME } from './dreaming.ts'
+import { dreamingPassDropped } from './dreaming-run.ts'
 import { buildSchedulePrompt, keepImagePaths } from './prompt.ts'
 
 export { buildSchedulePrompt, keepImagePaths } from './prompt.ts'
@@ -48,7 +49,7 @@ const MAX_WAIT_MS = 60 * 60_000
 /** A wrap-up waits under its own name, so a start that is still waiting does not swallow it. */
 const WINDOW_WAIT = '--window-end'
 
-function readWait(dir: string, name: string): { at: number; prompt?: string; schedule: string } {
+function readWait(dir: string, name: string): { at: number; prompt?: string; why?: string; schedule: string } {
   const schedule = name.endsWith(WINDOW_WAIT) ? name.slice(0, -WINDOW_WAIT.length) : name
   let raw = ''
   try {
@@ -58,10 +59,11 @@ function readWait(dir: string, name: string): { at: number; prompt?: string; sch
   }
   if (raw.trim().startsWith('{')) {
     try {
-      const parsed = JSON.parse(raw) as { at?: unknown; prompt?: unknown }
+      const parsed = JSON.parse(raw) as { at?: unknown; prompt?: unknown; why?: unknown }
       return {
         at: typeof parsed.at === 'number' ? parsed.at : 0,
         ...(typeof parsed.prompt === 'string' ? { prompt: parsed.prompt } : {}),
+        ...(typeof parsed.why === 'string' ? { why: parsed.why } : {}),
         schedule,
       }
     } catch {
@@ -81,7 +83,7 @@ export const DROPPED_ALERT_COOLDOWN_MS = 60 * 60_000
 /** The caller has logged the lines. One alert for all dropped in one pass (it says how many), at most one an hour per agent, overnight included. */
 async function tellDropped(ctx: BotContext, log: Logger, lines: string[], alert?: DroppedAlert): Promise<void> {
   if (lines.length === 0) return
-  const what = lines.length === 1 ? lines[0] : `${lines.length} schedules NOT delivered (${lines.map(l => l.split(' ')[1]).join(', ')}): the agent was busy, not running, or not at its input box, for an hour`
+  const what = lines.length === 1 ? lines[0] : `${lines.length} schedules NOT delivered (${lines.map(l => l.split(' ')[1]).join(', ')}): each waited an hour. The agent's log says what for`
   const message = `⚠️ seeyourai: ${ctx.botName}: ${what}`
   await (alert ?? (m => ownerHere(ctx.seeyouraiHome, ctx.harnessDir).alert(m, { dedupKey: `schedule_dropped_${ctx.botName}`, cooldownMs: DROPPED_ALERT_COOLDOWN_MS, log })))(message).catch(() => {})
 }
@@ -102,15 +104,18 @@ export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Da
   const due = names.map(name => ({ file: name, ...readWait(dir, name) })).sort((a, b) => a.at - b.at)
   const dropped: string[] = []
   try {
-    for (const { file, at, prompt, schedule } of due) {
+    for (const { file, at, prompt, why, schedule } of due) {
       try {
         const prepared = prompt ? { prompt } : undefined
         // Held for a missing input box (no-input-box.ts): kept, not dropped, however long. It is tried
         // again below, and its own time is in what is typed (the tick stamp). Gone = the agent is off or
         // the schedule removed (runSchedule says so by returning true), which is a real reason.
         if (now - at > MAX_WAIT_MS && !(await keptForBox(ctx))) {
-          const line = `schedule ${schedule} NOT delivered: the agent was busy, not running, or not at its input box, for an hour`
+          // What held it back when it came due; a wait filed by an older version does not say.
+          const reason = why ? `it waited an hour, because when it was due ${why}` : 'the agent was busy, not running, or not at its input box, for an hour'
+          const line = `schedule ${schedule} NOT delivered: ${reason}`
           await log(line)
+          if (schedule === DREAMING_NAME) dreamingPassDropped(ctx.seeyouraiHome, ctx.botName, reason, now)
           dropped.push(line)
         }
         else if (!(await run(ctx, schedule, log, new Date(at), prepared))) return
@@ -125,11 +130,11 @@ export async function runWaitingSchedules(ctx: BotContext, log: Logger, now = Da
   }
 }
 
-/** File a schedule to be handed over by runWaitingSchedules. A wrap-up keeps its prompt, under its own key. */
-function parkSchedule(ctx: BotContext, name: string, prepared?: PreparedRun): void {
+/** File a schedule to be handed over by runWaitingSchedules, with `why` it waits (said if it is dropped). A wrap-up keeps its prompt, under its own key. */
+function parkSchedule(ctx: BotContext, name: string, why: string, prepared?: PreparedRun): void {
   const windowEnd = prepared?.kind === 'window-end'
   mkdirSync(waitingDir(ctx), { recursive: true, mode: 0o700 })
-  const body = windowEnd || prepared?.prompt ? JSON.stringify({ at: Date.now(), prompt: prepared!.prompt }) : String(Date.now())
+  const body = JSON.stringify({ at: Date.now(), why, ...(prepared?.prompt ? { prompt: prepared.prompt } : {}) })
   writeFileSync(join(waitingDir(ctx), windowEnd ? `${name}${WINDOW_WAIT}` : name), body, { mode: 0o600 })
 }
 
@@ -174,7 +179,7 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
   if (sleepStateOf(ctx.botDir) !== 'awake') {
     if (due) return false
     if (name !== basename(name)) return true
-    parkSchedule(ctx, name, prepared)
+    parkSchedule(ctx, name, 'it was asleep', prepared)
     requestWake(ctx.botDir, `schedule ${name} is due`)
     await log(`schedule ${name} waits: ${ctx.botName} is asleep, so it is woken for it`)
     return true
@@ -214,7 +219,7 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     if (r.ok) recordFired(ctx.seeyouraiHome, ctx.botName, name, Date.now(), parseCronFrontmatter(text))
     if (r.ok && due) await log(`schedule ${name} delivered after a wait`)
     if (!r.ok && !due && r.wait && name === basename(name)) {
-      parkSchedule(ctx, name, prepared)
+      parkSchedule(ctx, name, r.reason, prepared)
       await log(`schedule ${name} waits: ${r.reason}`)
     } else if (!r.ok && !due) await log(`schedule ${name} NOT delivered: ${r.reason}`)
     return r.ok || !due
@@ -248,7 +253,7 @@ export async function runSchedule(ctx: BotContext, name: string, log: Logger, du
     if (due) return false
     const why = box === 'draft' ? 'there is unsent text in its input box' : box === null ? 'something else is being typed into its session' : 'it is not at its input box (a question is open, maybe one in words seeyourai does not know, or it is still starting)'
     if (name === basename(name)) {
-      parkSchedule(ctx, name, prepared)
+      parkSchedule(ctx, name, why, prepared)
       await log(`schedule ${name} waits: ${why}`)
     } else {
       const line = `schedule ${name} NOT delivered: ${why}`
