@@ -17,7 +17,8 @@ import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { localTailnet } from '../access/index.ts'
-import { commandTmpRoot, normalizeJobHarness } from './job-command.ts'
+import { normalizeJobHarness } from './job-command.ts'
+import { listCommandTmps, removeCommandTmp } from './job-tmp.ts'
 import type { JobService } from './job-files.ts'
 import { pruneKept, removeJobDir } from './workspace.ts'
 import { jobConfigDir, sweepJobSessions } from './job-session.ts'
@@ -221,12 +222,8 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       }
       for (const id of await sweepJobSessions(jobConfigDir(o.deps?.env ?? process.env, o.deps?.userHome), root).catch(() => [] as string[])) log(`removed the session of job ${id}, left by an earlier run`)
       // The temp folders of their commands.
-      const tmps = commandTmpRoot(root)
-      for (const id of await readdir(tmps).catch(() => [] as string[])) {
-        if (!JOB_ID_RE.test(id)) continue
-        const r = await removeJobDir(o.home, id, botDirs, tmps)
-        if (!r.removed && r.why !== 'not there') log(`left the temp folder of ${id} in place: ${r.why}`)
-      }
+      const base = o.deps?.tmpBase
+      for (const t of await listCommandTmps(root, base)) await removeCommandTmp({ home: o.home, id: t.id, botDirs, jobsRoot: root, base, log })
       // The copies of checks that were running (check-phase.ts), with what of them still runs.
       await sweepChecks(join(root, CHECKS_ROOT_NAME), log)
       // And the read-only agent packages beside them.

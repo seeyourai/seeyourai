@@ -388,7 +388,7 @@ describe('the worker\'s side', () => {
     const t = await copiesWorld()
     let packed = 0
     const r = await run({ repo: t.src }, `. "$CLAUDE_ENV_FILE"; echo more > b.txt; git add b.txt; git -c user.name=Demo -c user.email=demo@example.com -c commit.gpgsign=false commit -q -m more; git clone -q . "$TMPDIR/scratch"; ls -l .git/objects/$(git rev-parse HEAD | cut -c1-2) > "$OUT/links"; echo "$TMPDIR" > "$OUT/tmp"\n${callTool('{"tool":"helper","task":"look"}')}`, { sendPack: async b => { packed += b.commits; return { ok: true } } })
-    expect((await readFile(join(r.home, 'tmp'), 'utf8')).trim()).toEndWith('/.tmp/j-helper0001')
+    expect((await readFile(join(r.home, 'tmp'), 'utf8')).trim()).toMatch(/\/syai-job-\d+\/[0-9a-f]{8}\/j-helper0001$/)
     expect(await readFile(join(r.home, 'links'), 'utf8')).toMatch(/^-\S+\s+2 /m) // git did hard-link it
     expect(JSON.parse(await readFile(join(r.home, 'res.json'), 'utf8'))).toMatchObject({ ok: true })
     expect(packed).toBe(1)

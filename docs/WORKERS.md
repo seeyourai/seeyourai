@@ -754,8 +754,14 @@ a symlink, anything outside `<home>/jobs`, or anything that is or holds an agent
 
 ### A job's temp folder
 
-A Claude Code or Ollama job's commands have a temp folder of their own, `.tmp/<job id>` in the jobs folder: closed to other jobs
-and deleted with the job. `$TMPDIR`, `$TMP` and `$TEMP` name it. It is beside the job's folder and not in it, because Claude
+A Claude Code or Ollama job's commands have a temp folder of their own,
+`/tmp/syai-job-<uid>/<hash of the jobs folder>/<job id>` (`/private/tmp/...` on macOS): outside the seeyourai home, so a repo's
+tests can make their own homes in it, and deleted with the job. The whole of `syai-job-<uid>` is closed to every Claude Code,
+Ollama and Grok job but for the job's own folder. The folders above the job's must be real folders of the worker's user, mode
+0700; if not, the worker changes nothing there, says so in its log and uses `.tmp/<job id>` in the jobs folder. While a job runs,
+the worker refreshes the times of that folder every hour, because macOS removes what stays untouched in `/tmp` for three days. The
+files in it are not refreshed: in a job that runs for days, one that nothing used for three days can be gone.
+`$TMPDIR`, `$TMP` and `$TEMP` name it. It is outside the job's folder, because Claude
 Code's sandbox refuses git hooks anywhere under the working folder, so `git init` would fail there.
 
 Claude Code replaces `TMPDIR` for the commands in its sandbox when its own temp path is long (see `CLAUDE_CODE_TMPDIR` in its

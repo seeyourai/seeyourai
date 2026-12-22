@@ -171,7 +171,7 @@ export async function dropEmptyCommondir(gitDir: string): Promise<void> {
  */
 const GIT_WALK_ATTEMPTS = 3
 const GIT_WALK_RETRY_MS = 100
-export async function untrustedGitDir(gitDir: string, dep: { /** The temp folder of this job's commands (job-command.ts commandTmpRoot): links there are the job's own too. */ tmpDir?: string; sleep?: (ms: number) => Promise<void>; lstat?: typeof lstat; readdir?: typeof readdir } = {}): Promise<string | null> {
+export async function untrustedGitDir(gitDir: string, dep: { /** The temp folder of this job's commands (job-tmp.ts commandTmpRoot): links there are the job's own too. */ tmpDir?: string; sleep?: (ms: number) => Promise<void>; lstat?: typeof lstat; readdir?: typeof readdir } = {}): Promise<string | null> {
   const sleep = dep.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
   const stat1 = dep.lstat ?? lstat
   const top = await stat1(gitDir).catch(() => null)

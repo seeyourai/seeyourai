@@ -10,6 +10,7 @@ import { tryAllJobSlots, tryJobSlot } from '../src/workers/worker-maintenance.ts
 import { keepJobDir, keptRoot, pruneKept } from '../src/workers/workspace.ts'
 import { mkdtemp } from './tmp.ts'
 import { sweepLeftovers } from '../src/workers/worker-run-job.ts'
+import { commandTmpRoot, makeCommandTmp } from '../src/workers/job-tmp.ts'
 
 const DAY = 24 * 60 * 60 * 1000
 const exists = (p: string) => stat(p).then(() => true, () => false)
@@ -76,6 +77,19 @@ describe('the worker timer sweep', () => {
     expect(await exists(join(jobsDir(h), 'j-ffffffffff.json'))).toBe(true)
     expect(await exists(join(jobsDir(h), 'j-ffffffffff.events.jsonl'))).toBe(true)
   })
+  test('it removes the temp folders left outside the jobs folder, only those named as jobs', async () => {
+    const h = await home()
+    const base = await mkdtemp(join(tmpdir(), 'syai-hkt-'))
+    const log: string[] = []
+    const left = await makeCommandTmp({ home: h, id: 'j-ffffffffff', jobsRoot: jobsDir(h), base, log: l => log.push(l) })
+    const other = join(commandTmpRoot(jobsDir(h), base), 'not-a-job')
+    await mkdir(other)
+    await sweepLeftovers({ home: h, botDirs: [], tmpBase: base, env: { CLAUDE_CONFIG_DIR: join(h, 'claude') } } as never, l => log.push(l))
+    expect(await exists(left)).toBe(false)
+    expect(await exists(other)).toBe(true)
+    expect(log).toEqual([])
+  })
+
   test('the timer takes every slot first: while a job holds one it gets none, so the sweep does not run', async () => {
     const h = await home()
     const hold = tryJobSlot(h, 3, false)!

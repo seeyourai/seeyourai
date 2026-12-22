@@ -389,7 +389,7 @@ describe('the owner switch (/api/local-jobs)', () => {
       expect(settings.sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false })
       // The job's folder and its commands' temp folder.
       expect(settings.sandbox.filesystem.allowWrite).toHaveLength(2)
-      expect(settings.sandbox.filesystem.allowWrite[1]).toMatch(/\/\.tmp\/j-[a-z0-9]+$/)
+      expect(settings.sandbox.filesystem.allowWrite[1]).toMatch(/\/syai-job-\d+\/[0-9a-f]{8}\/j-[a-z0-9]+$/)
 
       expect(await run('qwen-other')).toMatchObject({ status: 'done' })
       const other = await readFile(seenFile, 'utf8')
@@ -441,8 +441,8 @@ describe('the owner switch (/api/local-jobs)', () => {
     })
     await runner.sweepLeftovers()
     expect(killed).toEqual([4242])
-    expect(await readdir(tmps)).toEqual([])
-    expect(await readdir(join(t.home, 'local-jobs', 'run-0'))).toEqual(['.tmp'])
+    // Gone with what was in it, the job's folder and the temp folders' own.
+    expect(await readdir(join(t.home, 'local-jobs', 'run-0'))).toEqual([])
     expect(await readdir(join(t.home, 'local-jobs', 'pids'))).toEqual([])
   })
 
