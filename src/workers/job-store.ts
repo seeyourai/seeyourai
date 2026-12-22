@@ -6,6 +6,9 @@
 // ends at once; a claimed or running one is told on its next heartbeat reply and ends when the
 // worker reports back (or is lost). The files and the waiting are in job-files.ts.
 
+import { maskSecrets } from '../lib/core/mask-secrets.ts'
+import { carriedVerdict, strictestCarried, type CarriedVerdict } from './job-verdict.ts'
+import { maskTerminal } from './terminal-feed.ts'
 import { JOB_NEEDS, type JobNeed } from './needs.ts'
 import { breakTotal, costParts } from '../plan/cost.ts'
 import { billingOfRunner, cleanTokens } from './job-runner.ts'
@@ -167,7 +170,7 @@ export interface Job {
   /** The job's turn is over (its result came; its input is closed): a message now would be lost. */
   turnDone?: true
   /** The job called its done tool; its worker has not reported the end yet. The worker's finish (or the lost-worker sweep) ends the job with this summary, so its commits can still arrive. */
-  doneCall?: { summary: string; blocked?: true; lost?: true; at: number }
+  doneCall?: { summary: string; blocked?: true; lost?: true; at: number; rawVerdict?: CarriedVerdict }
   /** What the request itself named (`host`, `tier`, `model`, `tool`, `brain`); everything else was left to the router and defaulted. */
   asked?: string[]
   status: JobStatus
@@ -219,6 +222,8 @@ export interface Job {
   result?: string
   /** The result was cut at the size limit, by the worker or here: what is missing may be its end, so nothing is decided from it (helperVerdict). */
   resultCut?: true
+  /** What a reviewer's words said before masking, when masking changed it (job-verdict.ts). */
+  rawVerdict?: CarriedVerdict
   exitCode?: number | null
   /** The commits a `--repo` job made, packed by its worker and kept here (workers/job-bundle.ts): `seeyourai job fetch <id>` lands them as branch `job/<id>`. */
   bundle?: { bytes: number; commits: number; sha256: string; branches: string[]; at: number }
@@ -452,6 +457,9 @@ export function moveJob(job: Job, to: string, placed: string, now: number): Job 
   return { ...rest, worker: to, status: 'queued', seq: 0, placed: placed.slice(0, 240), moved: { from: job.worker, at: now } }
 }
 
+/** The most of a short field from the wire that is masked before it is cut to its own length. */
+const WIRE_WORDS = 4_000
+
 /** One event as stored, or null to drop it: unknown types, empty text, a link that is not http(s), over the size cap. */
 export function cleanEvent(raw: unknown): JobEvent | null {
   if (!raw || typeof raw !== 'object') return null
@@ -460,15 +468,17 @@ export function cleanEvent(raw: unknown): JobEvent | null {
   let ev: JobEvent | null = null
   if (type === 'link') {
     const url = typeof r.url === 'string' ? r.url.trim() : ''
-    if (!/^https?:\/\/[^\s]{1,2000}$/i.test(url)) return null
+    if (!/^https?:\/\/[^\s]{1,2000}$/i.test(url) || maskSecrets(url) !== url) return null
     try { if (!['http:', 'https:'].includes(new URL(url).protocol)) return null } catch { return null }
-    const label = typeof r.label === 'string' ? r.label.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+    const label = typeof r.label === 'string' ? maskSecrets(r.label.slice(0, WIRE_WORDS)).replace(/\s+/g, ' ').trim().slice(0, 80) : ''
     ev = { type, url, ...(label ? { label } : {}) }
   } else if (type === 'limit') {
     const at = typeof r.resetsAt === 'number' && Number.isFinite(r.resetsAt) && r.resetsAt > 0 ? Math.round(r.resetsAt) : undefined
     ev = { type, ...(at !== undefined ? { resetsAt: at } : {}) }
   } else if (typeof type === 'string' && (EVENT_TYPES as readonly string[]).includes(type)) {
-    const text = typeof r.text === 'string' ? r.text : ''
+    // A worker masks what it sends; this computer does not count on it (an older one does less).
+    // Too long to be stored is dropped before it is masked: masking is what costs.
+    const text = typeof r.text === 'string' && r.text.length <= MAX_EVENT_BYTES ? maskTerminal(r.text, { head: MAX_EVENT_BYTES }).text : ''
     if (!text.trim()) return null
     ev = { type: type as Exclude<JobEvent['type'], 'link' | 'limit'>, text } as JobEvent
   }
@@ -496,6 +506,9 @@ export function takeEvents(job: Job, worker: string, seq: number, raw: unknown[]
   let bytes = job.eventBytes
   let truncated = job.truncated
   for (const r of raw.slice(0, 1000)) {
+    // Past what the job may keep: not masked, as this is the dashboard's own process.
+    const size = (r as { text?: unknown } | null)?.text
+    if (typeof size === 'string' && size.length > MAX_JOB_EVENT_BYTES - bytes) { truncated = true; continue }
     const ev = cleanEvent(r)
     if (!ev) { if (r) truncated = true; continue }
     const n = Buffer.byteLength(JSON.stringify(ev)) + 1
@@ -528,7 +541,7 @@ function end(job: Job, status: JobStatus, now: number, reason?: string, more: Pa
 export function cleanReason(v: unknown): string | undefined {
   if (typeof v !== 'string') return undefined
   // eslint-disable-next-line no-control-regex
-  const one = v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const one = maskTerminal(v, { head: 2000 }).text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
   return one ? (one.length > 200 ? `${one.slice(0, 199)}…` : one) : undefined
 }
 
@@ -550,7 +563,7 @@ function equivCost(model: string, t: JobTokens, at: number): number | undefined 
   return priced && Number.isFinite(v) && v > 0 ? Math.round(v * 1e6) / 1e6 : undefined
 }
 
-export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; resultCut?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; resultCut?: unknown; rawVerdict?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}: this report (a result or commits) came too late and was refused`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -560,8 +573,10 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   const said = o.status === 'done' || o.status === 'failed' || o.status === 'cancelled' ? o.status : 'failed'
   // A cancel the job's own timeout asked for is a failure ("timed out after Ns", exit 1), not a cancel.
   const status: JobStatus = job.cancelRequested && said !== 'done' ? (job.timedOut ? 'failed' : 'cancelled') : said
-  const result = typeof o.result === 'string' ? o.result.slice(0, MAX_RESULT_BYTES) : ''
+  const result = typeof o.result === 'string' ? maskTerminal(o.result, { head: MAX_RESULT_BYTES }).text.slice(0, MAX_RESULT_BYTES) : ''
   const resultCut = o0.resultCut === true || (typeof o.result === 'string' && o.result.length > MAX_RESULT_BYTES)
+  // A claim of the worker's, what its done tool said, and this computer's own reading of what came in.
+  const rawVerdict = strictestCarried(dc?.rawVerdict, o0.rawVerdict, typeof o.result === 'string' ? carriedVerdict(o.result, result) : undefined)
   const exitCode = job.timedOut && status === 'failed' ? 1 : typeof o.exitCode === 'number' && Number.isInteger(o.exitCode) ? o.exitCode : null
   // Cost only when the runner gave a real number; a blocked run is a done one that stopped on a question.
   // A local model costs nothing: Claude Code reports a list price even when it talks to Ollama, so none is kept.
@@ -574,14 +589,14 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   // No cost but tokens and a known Anthropic model: the list price of those tokens, in its own field.
   const equivCostUsd = costUsd === undefined && tokens && modelUsed && job.harness !== 'ollama' ? equivCost(modelUsed, tokens, now) : undefined
   const limitHit = o.limitHit === 'budget' || o.limitHit === 'turns' ? o.limitHit : undefined
-  const commitsLost = typeof o.commitsLost === 'string' && o.commitsLost.trim() ? cleanText(o.commitsLost, 500).replace(/ +/g, ' ').trim() : undefined
+  const commitsLost = typeof o.commitsLost === 'string' && o.commitsLost.trim() ? cleanText(maskSecrets(o.commitsLost.slice(0, WIRE_WORDS)), 500).replace(/ +/g, ' ').trim() : undefined
   // Only a repo job whose commits came back has commits to describe (workers/diff-stat.ts); the worker's numbers are checked and capped again here.
   const diffStat = job.repo && job.bundle ? cleanDiffStat(o.diffStat) : undefined
   // The files the worker could not send, by name with why (workers/job-outputs.ts); data from the wire, cleaned and capped.
   const filesLeft = cleanLeftOut(o.filesLeft)
   // No done tool, and the plain result ends on a question with nothing asked through the ask tool: nobody could answer it.
   const plainQuestion = status === 'done' && !dc && o.blocked !== true && !job.questions?.length && endsWithQuestion(result)
-  const more: Partial<Job> = { result, ...(resultCut ? { resultCut } : {}), exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(claudeAccount ? { claudeAccount } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
+  const more: Partial<Job> = { result, ...(resultCut ? { resultCut } : {}), ...(rawVerdict ? { rawVerdict } : {}), exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(claudeAccount ? { claudeAccount } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 
@@ -599,7 +614,7 @@ export function sweep(job: Job, now: number, workerEnrolled: boolean, workerSeen
     // Ended because it was asked to stop and did not say it had, while its worker is still heard from: its own end may still bring the final words.
     const heard = workerEnrolled && now - Math.max(job.beatAt ?? job.claimedAt ?? 0, aliveSince) <= HEARTBEAT_LOST_MS
     const tail = !out.lost && heard && job.cancelRequested && job.jobKeyHash ? { tailKeyHash: job.jobKeyHash } : {}
-    return end(job, 'done', now, out.reason, { result: dc.summary.slice(0, MAX_RESULT_BYTES), exitCode: 0, ...(job.repo ? { commitsLost } : {}), outcome: dc.blocked ? 'blocked' : 'done', ...(dc.lost ? { unansweredQuestion: true } : {}), ...(out.lost ? { lost: out.lost } : {}), ...tail })
+    return end(job, 'done', now, out.reason, { result: dc.summary.slice(0, MAX_RESULT_BYTES), ...(dc.rawVerdict ? { rawVerdict: dc.rawVerdict } : {}), exitCode: 0, ...(job.repo ? { commitsLost } : {}), outcome: dc.blocked ? 'blocked' : 'done', ...(dc.lost ? { unansweredQuestion: true } : {}), ...(out.lost ? { lost: out.lost } : {}), ...tail })
   }
   return out
 }
@@ -615,7 +630,7 @@ export function finishLate(job: Job, worker: string, body: Parameters<typeof fin
   const lost = job.lost
   if (!lost || !isFinal(job.status)) return bad(`the job is over (${job.status}): this report was refused`)
   if (now - lost.at > LATE_DELIVERY_MS) return bad('the job is over: its late delivery window has closed')
-  const { outcome: _o, endedAt: _e, reason: _r, result: _res, resultCut: _rc, exitCode: _x, commitsLost: _c, unansweredQuestion: _u, lost: _l, tailKeyHash: _t, ...open } = job
+  const { outcome: _o, endedAt: _e, reason: _r, result: _res, resultCut: _rc, rawVerdict: _v, exitCode: _x, commitsLost: _c, unansweredQuestion: _u, lost: _l, tailKeyHash: _t, ...open } = job
   const said = body.status === 'cancelled' ? 'failed' : body.status
   // It ended, for its cost and length, when it was lost; `deliveredLate` is when its end arrived.
   const step = finish({ ...open, status: 'running', jobKeyHash: lost.keyHash }, worker, { ...body, status: said, ...(body.status === 'cancelled' ? { reason: 'the worker disconnected; it stopped the job when it reconnected' } : {}) }, lost.at)

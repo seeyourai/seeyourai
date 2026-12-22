@@ -37,7 +37,7 @@ const SECRET_PATTERNS: { re: RegExp; label: string; sure?: RegExp | ((s: string)
   { re: /\b[sr]k_(?:live|test)_[A-Za-z0-9]{8,}/g, label: redacted('Stripe key'), sure: /\b[sr]k_(?:live|test)_[A-Za-z0-9]{8,}/g },
   { re: /\bAKIA[0-9A-Z]{16}\b/g, label: redacted('AWS key'), sure: /\bAKIA[0-9A-Z]{16}\b/g },
   { re: /\b\d{6,}:[A-Za-z0-9_-]{30,}\b/g, label: redacted('Telegram bot token'), sure: /\b\d{6,}:AA[A-Za-z0-9_-]{28,}/g },
-  { re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}/g, label: redacted('JWT'), sure: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{16,}/g },
+  { re: /\beyJ[A-Za-z0-9_-]{10,4000}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{6,}/g, label: redacted('JWT'), sure: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{16,}/g },
   { re: /\$argon2(?:id|i|d)\$[A-Za-z0-9$=,+/-]{20,}/g, label: redacted('password hash'), sure: /\$argon2(?:id|i|d)\$v=\d+\$[A-Za-z0-9$=,+/-]{20,}/g },
   // Generic "KEY=value" / "token: value" assignments with a long opaque value: the name stays.
   { re: /((?:api[_-]?key|secret|token|password|passwd|bearer)\s*[=:]\s*)([A-Za-z0-9_\-./+]{12,})/gi, label: '$1[redacted]' },
@@ -47,23 +47,23 @@ const SECRET_PATTERNS: { re: RegExp; label: string; sure?: RegExp | ((s: string)
 const ARG = `(?:"[^"]*"|'[^']*'|[^\\s'"]+)`
 const COMMAND_PATTERNS: { re: RegExp; label: string }[] = [
   // https://user:password@host: the scheme and host stay.
-  { re: /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/:@]+:[^\s/@]+@/gi, label: '$1[redacted]@' },
-  { re: /\b((?:proxy-)?authorization\s*[:=]\s*(?:bearer|basic|token)?\s*)[^\s'"]+/gi, label: '$1[redacted]' },
+  { re: /(\b[a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/:@]+:[^\s/@]+@/gi, label: '$1[redacted]@' },
+  { re: /\b((?:proxy-)?authorization\s*[:=]\s*(?:(?:bearer|basic|token)\s*)?)[^\s'"]+/gi, label: '$1[redacted]' },
   { re: /\b(bearer\s+)[A-Za-z0-9._~+\/=-]{8,}/gi, label: '$1[redacted]' },
   // --password x, --password=x, --token ..., --api-key ...
   { re: new RegExp(`(--?(?:password|passwd|pass|token|secret|api-?key|auth-?token|auth)(?:=|\\s+))${ARG}`, 'gi'), label: '$1[redacted]' },
   // a bare --key: only a value long enough to be one (`sort --key=2` is a column)
   { re: new RegExp(`(--?key(?:=|\\s+))(?=[^\\s'\"]{6,}|\"[^\"]{6,}\"|'[^']{6,}')${ARG}`, 'gi'), label: '$1[redacted]' },
   // mysql -pSECRET, mysql -p SECRET, sshpass -p SECRET (the flag's value is the password).
-  { re: new RegExp(`(\\b(?:mysql|mysqldump|mysqladmin|mariadb|sshpass)\\b[^\\n|;&]*?\\s-p)(?:\\s*)(?!-)${ARG}`, 'gi'), label: '$1[redacted]' },
+  { re: new RegExp(`(\\b(?:mysql|mysqldump|mysqladmin|mariadb|sshpass)\\b[^\\n|;&]{0,2000}?\\s-p)(?:\\s*)(?!-)${ARG}`, 'gi'), label: '$1[redacted]' },
   // curl -u user:pass, curl --user user:pass
-  { re: new RegExp(`(\\bcurl\\b[^\\n|;&]*?\\s(?:-u|--user)(?:=|\\s+))${ARG}`, 'gi'), label: '$1[redacted]' },
+  { re: new RegExp(`(\\bcurl\\b[^\\n|;&]{0,2000}?\\s(?:-u|--user)(?:=|\\s+))${ARG}`, 'gi'), label: '$1[redacted]' },
   // echo SECRET | sudo -S
   { re: new RegExp(`(\\b(?:echo|printf)\\s+(?:-[a-zA-Z]+\\s+)*)${ARG}(\\s*\\|\\s*sudo\\s+-S\\b)`, 'g'), label: '$1[redacted]$2' },
   // docker login -u me -p x (only `login`: `docker run -p 8080:80` is a port)
-  { re: new RegExp(`(\\bdocker\\s+login\\b[^\\n|;&]*?\\s(?:-p|--password)(?:=|\\s+))${ARG}`, 'gi'), label: '$1[redacted]' },
+  { re: new RegExp(`(\\bdocker\\s+login\\b[^\\n|;&]{0,2000}?\\s(?:-p|--password)(?:=|\\s+))${ARG}`, 'gi'), label: '$1[redacted]' },
   // redis-cli -a x
-  { re: new RegExp(`(\\bredis-cli\\b[^\\n|;&]*?\\s-a\\s+)${ARG}`, 'gi'), label: '$1[redacted]' },
+  { re: new RegExp(`(\\bredis-cli\\b[^\\n|;&]{0,2000}?\\s-a\\s+)${ARG}`, 'gi'), label: '$1[redacted]' },
   // htpasswd -b file user x
   { re: new RegExp(`(\\bhtpasswd\\b(?:\\s+-[a-zA-Z]+)*\\s+${ARG}\\s+${ARG}\\s+)${ARG}`, 'gi'), label: '$1[redacted]' },
   // npm: _authToken npm_x (the space form; the = form is an assignment)
@@ -75,9 +75,56 @@ const COMMAND_PATTERNS: { re: RegExp; label: string }[] = [
   // a secret in a query string: ?key=x, &token=x, &access_token=x
   { re: /([?&](?:key|api_?key|token|access_token|auth|sig|signature|secret|password)=)[^&\s'"#]+/gi, label: '$1[redacted]' },
   // JSON: "password":"x", "client_secret": "x", "api_token":"x" (any key with pass/secret/token in it)
-  { re: /("[^"\s]*(?:pass|secret|token)[^"\s]*"\s*:\s*)"[^"]*"/gi, label: '$1"[redacted]"' },
-  { re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*/g, label: redacted('private key') },
+  { re: /("[^"\s]{0,200}(?:pass|secret|token)[^"\s]{0,200}"\s*:\s*)"[^"]*"/gi, label: '$1"[redacted]"' },
 ]
+
+// A private key block. With an END, everything up to it goes. Without one (cut off, or the header is only named in prose),
+// only the lines directly after the header that can be part of a key: what is said after it stays.
+export const KEY_BEGIN = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/
+export const KEY_END = /-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----/
+/** What something that printed a block may put before each of its lines: a quote mark, a line number. */
+const LINE_FRONT = /^[ \t]*(?:>[ \t]?){0,3}(?:\d{1,6}(?:[ \t]{0,4}[:|\u2192]|\t)[ \t]{0,4})?["'`]?/
+/** A whole line of a block: base64 or one of its headers, and what may close a quoted line. */
+const KEY_LINE = /^(?:[A-Za-z0-9+/=]*|(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|MessageID): [^\\]*)(?:\\[rn]|["'`, \t\r])*$/
+export const isKeyLine = (line: string): boolean => KEY_LINE.test(line.replace(LINE_FRONT, ''))
+
+/** How much of `t`, which follows a header that has no END, is key material. */
+function keyLength(t: string): number {
+  // Lines as they are, or as they are written inside a JSON string.
+  const breaks = /\r?\n|(?:\\r)?\\n/g
+  let from = 0, length = 0
+  while (from <= t.length) {
+    const br = breaks.exec(t)
+    const line = t.slice(from, br ? br.index : t.length)
+    const bare = line.replace(LINE_FRONT, '')
+    const whole = KEY_LINE.test(bare)
+    // A line that only begins with key material: a key written on one line, or with something after it.
+    const some = whole ? null : /^(?:[ \t]*[A-Za-z0-9+/=]{16,})+(?:[ \t]+[A-Za-z0-9+/=]+$)?/.exec(bare)
+    if (whole && bare.trim()) length = from + line.length
+    else if (some) length = from + line.length - bare.length + some[0].length
+    if (!whole || !br) break
+    from = br.index + br[0].length
+  }
+  return length
+}
+
+export function maskPrivateKeys(s: string): string {
+  if (!s.includes('-----BEGIN ')) return s
+  const begin = new RegExp(KEY_BEGIN, 'g')
+  let out = '', done = 0
+  for (let m = begin.exec(s); m; m = begin.exec(s)) {
+    const after = m.index + m[0].length
+    // Its END is looked for only up to the next BEGIN, so many headers cost no more than one.
+    const next = s.indexOf('-----BEGIN ', after)
+    const rest = s.slice(after, next < 0 ? s.length : next)
+    const end = KEY_END.exec(rest)
+    const to = after + (end ? end.index + end[0].length : keyLength(rest))
+    out += `${s.slice(done, m.index)}${redacted('private key')}`
+    done = to
+    begin.lastIndex = to
+  }
+  return out + s.slice(done)
+}
 
 // Stricter, for a short line on a lock screen, where hiding too much costs little: an assignment of
 // ANY length to a name that sounds secret, and long opaque runs (hex, base64, anything token-like).
@@ -93,11 +140,12 @@ const STRICT_PATTERNS: { re: RegExp; label: string }[] = [
 const ENV_PATTERNS: { re: RegExp; label: string }[] = [
   // export DB_PASS=x, MY_PASSPHRASE=x, ADMIN_PWD=x, STRIPE_KEY=x: an env-style (UPPERCASE) name with a
   // secret-sounding word in it. Lowercase `key=value` (sort --key=2, echo key=value) is left for strict mode.
-  { re: new RegExp(`((?<![A-Za-z0-9])(?:[A-Z0-9]+_)*(?:PASS|PASSWD|PASSWORD|PASSPHRASE|PWD|SECRET|TOKEN|KEY|APIKEY)(?:_[A-Z0-9]+)*=)(?![\\[\\uE000])${ARG}`, 'g'), label: '$1[redacted]' },
+  { re: new RegExp(`((?<![A-Za-z0-9])(?:[A-Z0-9]+_){0,12}(?:PASS|PASSWD|PASSWORD|PASSPHRASE|PWD|SECRET|TOKEN|KEY|APIKEY)(?:_[A-Z0-9]+){0,20}=)(?![\\[\\uE000])${ARG}`, 'g'), label: '$1[redacted]' },
 ]
 
 export function maskSecrets(s: string, o: { strict?: boolean } = {}): string {
-  let out = s
+  // First: a pattern below could take a header for a value and leave the key's lines.
+  let out = maskPrivateKeys(s)
   for (const { re, label } of COMMAND_PATTERNS) out = out.replace(re, label)
   for (const { re, label } of SECRET_PATTERNS) out = out.replace(re, label)
   for (const { re, label } of ENV_PATTERNS) out = out.replace(re, label)

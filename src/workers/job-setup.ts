@@ -7,6 +7,7 @@
 //
 // `setup` runs before the agent (setup-phase.ts); `check` runs when the agent asks for it (check-phase.ts). At least one is there.
 
+import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { validateAllowHosts } from './allow-hosts.ts'
 
 export const MAX_JOB_JSON_BYTES = 8 * 1024
@@ -33,7 +34,7 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 
 function unknownKeys(o: Record<string, unknown>, known: string[], where: string): string | null {
   const bad = Object.keys(o).find(k => !known.includes(k))
-  return bad === undefined ? null : `${where}: unknown key ${JSON.stringify(bad.slice(0, 40))} (allowed: ${known.join(', ')})`
+  return bad === undefined ? null : `${where}: unknown key ${JSON.stringify(maskSecrets(bad).slice(0, 40))} (allowed: ${known.join(', ')})`
 }
 
 /** A relative path inside the repo: not absolute, no `..`, no NUL or backslash, not empty. */
@@ -51,7 +52,7 @@ function stringList(v: unknown, where: string): { ok: true; list: string[] } | {
   if (v.length > MAX_CACHE_ENTRIES) return { ok: false, error: `${where}: at most ${MAX_CACHE_ENTRIES} entries` }
   for (const x of v) {
     const why = relativePathProblem(x)
-    if (why) return { ok: false, error: `${where}: ${JSON.stringify(String(x).slice(0, 60))} ${why}` }
+    if (why) return { ok: false, error: `${where}: ${JSON.stringify(maskSecrets(String(x)).slice(0, 60))} ${why}` }
   }
   return { ok: true, list: v as string[] }
 }
@@ -59,7 +60,7 @@ function stringList(v: unknown, where: string): { ok: true; list: string[] } | {
 /** `90s`, `10m`, `1h`, or a bare number of seconds; at most `max` seconds. */
 function parseTimeout(v: unknown, where: string, max: number): { ok: true; sec: number } | { ok: false; error: string } {
   const m = typeof v === 'string' ? /^(\d+)([smh]?)$/.exec(v.trim()) : null
-  if (!m) return { ok: false, error: `${where}: say e.g. "90s", "10m" or "1h", not ${JSON.stringify(typeof v === 'string' ? v.slice(0, 20) : v)}` }
+  if (!m) return { ok: false, error: `${where}: say e.g. "90s", "10m" or "1h", not ${JSON.stringify(typeof v === 'string' ? maskSecrets(v).slice(0, 20) : v)}` }
   const sec = Number(m[1]) * (m[2] === 'h' ? 3600 : m[2] === 'm' ? 60 : 1)
   if (sec < 1) return { ok: false, error: `${where} must be at least 1 second` }
   if (sec > max) return { ok: false, error: `${where} is at most ${max / 60} minutes, not ${JSON.stringify(v)}` }
@@ -80,7 +81,7 @@ export function parseJobSetup(text: string): JobSetupResult {
   if (typeof text !== 'string') return fail('not text')
   if (Buffer.byteLength(text, 'utf8') > MAX_JOB_JSON_BYTES) return fail(`larger than ${MAX_JOB_JSON_BYTES / 1024} KB`)
   let doc: unknown
-  try { doc = JSON.parse(text) } catch (e) { return fail(`not valid JSON (${e instanceof Error ? e.message.slice(0, 80) : 'parse error'})`) }
+  try { doc = JSON.parse(text) } catch (e) { return fail(`not valid JSON (${e instanceof Error ? maskSecrets(e.message).slice(0, 80) : 'parse error'})`) }
   if (!isObj(doc)) return fail('must be a JSON object')
   const top = unknownKeys(doc, ['setup', 'check'], 'top level')
   if (top) return fail(top)

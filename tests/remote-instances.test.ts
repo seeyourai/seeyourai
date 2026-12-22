@@ -541,7 +541,8 @@ describe('events reach the instance in full, with the job card rules', () => {
     const board = JSON.stringify(await (await import('../src/board/store.ts')).loadBoard(join(p.home, 'agents', 'helperbot'), 'helperbot'))
     expect(board).toContain('step one done')
     expect(board).not.toContain('sk-ant-api03')
-    expect(board).toContain('looked like it held a secret')
+    // Stored masked, so the card says the line with the key taken out.
+    expect(board).toContain('my key is sk-ant-[redacted]')
   })
 
   test('a clone on a worker has a read-only activity view and a Wake that says what is true', async () => {
@@ -601,7 +602,7 @@ describe('events reach the instance in full, with the job card rules', () => {
     const thread = JSON.stringify(await readThread(p.home, 'helperbot', r.instance.thread))
     expect(thread).toContain('the answer is forty-two')
     expect(thread).not.toContain('sk-ant-api03')
-    expect(thread).toContain('looked like it held a secret')
+    expect(thread).toContain('my key is sk-ant-[redacted]')
   })
 
   test('a worker clone\'s own note is a message like a local clone\'s; its progress and the service\'s own notes stay compact rows', async () => {

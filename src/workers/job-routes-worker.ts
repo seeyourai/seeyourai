@@ -265,6 +265,6 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   // The worker's sandbox cannot run this repo's setup step (read from its job.json there, after placement): once, the job goes to a computer that can.
   const mv = await moveOnSetupRefusal(o, m[1]!, worker, key, b)
   if (mv.moved) return Response.json({ ok: true, status: mv.job.status }, nostore)
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, claudeAccount: b.claudeAccount, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft }, enrollment)
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, rawVerdict: b.rawVerdict, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, claudeAccount: b.claudeAccount, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft }, enrollment)
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }

@@ -27,8 +27,8 @@ import { checkInit, describeFirstEvent, missingSandboxTool, sandboxExceptionRefu
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS, type JobTokens } from './job-runner.ts'
 import { findJobApiKey, KeyFileError, WorkspaceIdError, KeyRuleError, noKeyMessage } from './job-key.ts'
 import { sdkJobArgs, sdkJobEnv, withKeyHelper } from './job-sdk.ts'
-import { redactSecrets } from '../lib/core/redact-secrets.ts'
-import { maskSecrets } from '../lib/core/mask-secrets.ts'
+import { lineSplitter } from './step-limits.ts'
+import { carriedVerdict, strictestCarried, type CarriedVerdict } from './job-verdict.ts'
 import { NEEDS_COMMITS, withToolReminder, type ToolResult } from './job-tools.ts'
 import { JOB_ID_RE, MAX_RESULT_BYTES, type JobEvent, type JobHarness } from './job-store.ts'
 import { PackageError, unlockForRemoval, unpackPackage, WEB_UNTRUSTED_LINE } from '../link/agent-package.ts'
@@ -38,7 +38,7 @@ import { applyStart, bundleLostWhy, bundleNote, headOf, KEEP_DAYS, makeJobBundle
 import type { DiffStat } from './diff-stat.ts'
 import { prepareJobWorktree, pruneJobWorktree } from './repo.ts'
 import { parseStreamLine } from './stream-events.ts'
-import { createTerminalFeed, maskTerminal, NO_FEED } from './terminal-feed.ts'
+import { createLineMask, createTerminalFeed, maskTerminal, NO_FEED } from './terminal-feed.ts'
 import { typedMessage } from './instance.ts'
 import { createJobSession, jobConfigDir, sweepJobSessions, type JobSession } from './job-session.ts'
 import { createTakeOver } from './take-over.ts'
@@ -250,7 +250,11 @@ function startSetup(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: s
       if (st.stopped) ac.abort()
     })
   }
-  st.step = text => { log(`job ${job.id}: ${oneLine(text, 200)}`); send([{ type: 'progress', text: text.slice(0, 500) }]) }
+  st.step = raw => {
+    const text = maskTerminal(raw, { head: 500, secrets: [job.jobKey] }).text
+    log(`job ${job.id}: ${oneLine(text, 200)}`)
+    send([{ type: 'progress', text: text.slice(0, 500) }])
+  }
   const stopBeat = (d.setupBeat ?? ((fn: () => void) => { const t = setInterval(fn, HEARTBEAT_MS); return () => clearInterval(t) }))(() => send([]))
   // The claim itself is the first beat; the first report would also mark the job running before its child exists.
   // Every caller waits for the reports already queued: the run numbers its batches after them (see nextSeq).
@@ -321,6 +325,9 @@ async function stepReadDeny(d: RunDeps, dir: string, jobId: string, pkgRoot: str
 /** What a running job is told when its commits could not be packed. */
 export const NOT_PACKED = 'your commits could not be packed: leave everything in .git as plain git made it (no links, no settings of your own), commit, and try again'
 
+/** Characters of the program's stderr that are kept: far more than the end that is shown. */
+const STDERR_KEPT = 16_000
+
 /** How long the end of a job waits for the last lines of its terminal to be sent. */
 const TERMINAL_END_MS = 3_000
 
@@ -345,7 +352,7 @@ export async function runJob(job: WorkerJobPayload, link: JobLink, d0: RunDeps, 
       // An added account stays on the owner's list while a job runs on it.
       if (on.account?.dir) unnote = await noteJobAccount(d0.home, job.id, on.account.id)
     } catch (e) {
-      const why = e instanceof Error ? e.message : String(e)
+      const why = maskTerminal(e instanceof Error ? e.message : String(e), { head: MAX_RESULT_BYTES, secrets: [job.jobKey] }).text
       log(`job ${job.id}: failed — ${oneLine(why, 160)}`)
       await link.finish({ status: 'failed', result: `${why}. The job did not start.`, reason: oneLine(why, 200), exitCode: null }).catch(() => {})
       d0.onState?.({ job: job.id, state: 'finished', detail: 'failed' })
@@ -384,8 +391,12 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   let workspaceId: string | undefined
 
   log(`job ${job.id}: started — ${oneLine(job.prompt, 120)}`)
+  /** Whatever leaves this job loses its secrets while it is still whole, and is cut only after. */
+  const mask = (text: string, max = MAX_RESULT_BYTES) => maskTerminal(text, { head: max, secrets: [secret, job.jobKey] }).text
 
-  const failEarly = async (msg: string, reason?: string) => {
+  const failEarly = async (rawMsg: string, rawReason?: string) => {
+    const msg = mask(rawMsg)
+    const reason = rawReason === undefined ? undefined : mask(rawReason)
     log(`job ${job.id}: failed — ${oneLine(msg, 160)}`)
     if (setup.stopped === 'gone' || setup.stopped === 'revoked') { d.onState?.({ job: job.id, state: 'finished', detail: setup.stopped }); return }
     feed.note(msg)
@@ -676,7 +687,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           if (made.kind === 'none') return { ok: false, error: 'there is no commit of yours yet: commit your work first', status: 409 }
           // The job still runs and could have swapped a folder for a link while its .git was read here, outside the sandbox: why it failed may name
           // what it cannot see itself, so it is told one fixed sentence and the detail stays in this computer's log.
-          if (made.kind === 'failed') log(`job ${job.id}: its commits could not be packed while it ran: ${made.why}`)
+          if (made.kind === 'failed') log(`job ${job.id}: its commits could not be packed while it ran: ${mask(made.why)}`)
           if (made.kind !== 'ok') return { ok: false, error: made.kind === 'toobig' ? 'your commits are too big to send' : NOT_PACKED, status: 422 }
           const sent = await link.sendPack!({ file, commits: made.commits, base })
           return sent.ok ? null : { ok: false, error: sent.error, status: sent.status ?? 502 }
@@ -931,7 +942,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       stops.add(which)
       const c = feed.command(s.id)
       if (!c) return // it ended by itself meanwhile
-      const words = oneLine(redactSecrets(maskSecrets(c.text), [secret, job.jobKey]), 200)
+      const words = oneLine(mask(c.text), 200)
       const told = () => {
         say(`The owner stopped this command: ${words}`)
         const tell = `The owner stopped this command, it looked stuck: ${words} . That it failed is no mistake of yours. Do not run it again the same way: go on with the task, another way or with a time limit.`
@@ -953,7 +964,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
 
     // Events go back in numbered batches; a batch that did not get through is sent again as it was.
     const queue: JobEvent[] = []
-    say = text => { log(`job ${job.id}: ${oneLine(text, 200)}`); feed.note(text); queue.push({ type: 'progress', text: text.slice(0, 500) }) }
+    say = raw => { const text = mask(raw, 500); log(`job ${job.id}: ${oneLine(text, 200)}`); feed.note(text); queue.push({ type: 'progress', text: text.slice(0, 500) }) }
     // An instance that has not heard from the primary for this long ends itself: never a copy left running with no one to answer to.
     let lastHeard = now()
     let batch: { seq: number; events: JobEvent[] } | null = null
@@ -991,6 +1002,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     let resultText = ''
     /** Its final words were longer than what is kept: said to the primary, which then reads no verdict from them. */
     let resultCut = false
+    /** What its final words said before masking, when masking changed it. */
+    let resultVerdict: CarriedVerdict | undefined
     let resultOk: boolean | null = null
     let costUsd: number | undefined
     let tokens: JobTokens | undefined
@@ -1005,10 +1018,22 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     const guardStop = (why: string, plain = false) => {
       // The first reason stands: lines the dying child still wrote (already in the same read, or written before the kill landed) must not replace it.
       if (guardWhy) return
-      guardWhy = plain ? `stopped: ${why}` : `stopped: Claude Code loaded more than it was asked to (${why})`
+      guardWhy = mask(plain ? `stopped: ${why}` : `stopped: Claude Code loaded more than it was asked to (${why})`)
       log(`job ${job.id}: ${guardWhy}`)
       kill('guard')
     }
+    const plainLine = createLineMask(6000, () => [secret, job.jobKey])
+    /** Words that come in pieces are joined into lines before they are masked: a secret may lie across two pieces. */
+    const pieceLine = createLineMask(6000, () => [secret, job.jobKey])
+    /** Which step the piece line being joined is from: another step's words are another line. */
+    let pieceStep: unknown
+    const pieces = lineSplitter(line => {
+      const shown = pieceLine(line)
+      if (!shown?.trim()) return
+      feed.say(shown)
+      log(`job ${job.id}: ${oneLine(shown, 200)}`)
+      queue.push({ type: 'progress', text: shown.slice(0, 6000) })
+    })
     const handleLine = (line: string): boolean => {
       // The first start-up report is checked against what we asked for; anything else loaded stops the job.
       // Nothing but system notices may come before it (a real run starts with a UI notice), and it must come.
@@ -1024,7 +1049,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
             if (!localNames) { guardStop('a skill, agent or command folder could not be read, so user files could not be ruled out'); return false }
             const c = checkInit(o, { withTools: !!toolServer, localNames, syncedNames: [...syncedNames], unread: [...unread], ...(sdk ? { keyHelper: true } : {}), ...(pluginDir && !sdk ? { skillsPlugin: { dir: pluginDir, skills: pkgSkills } } : {}), ...(web ? { web: true } : {}) })
             if (typeof o.model === 'string') modelUsed = o.model.slice(0, 120)
-            if (!persistent && typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${redactSecrets(o.claude_code_version.slice(0, 40), [secret])}` })
+            if (!persistent && typeof o.claude_code_version === 'string') queue.push({ type: 'text', text: `Claude Code ${mask(o.claude_code_version).slice(0, 40)}` })
             if (!c.ok) { guardStop(c.why); return false }
             // A new bare command with nothing else unexpected is taken as Claude Code's own; say so once per name.
             // The owner sees it in the job's transcript (the same path as the Claude Code version line); the names told
@@ -1042,10 +1067,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
             // Claude Code failed to start (sign-in, sandbox, a missing tool): say what it said, not that it loaded too much.
             const text = typeof o.result === 'string' ? o.result : ''
             guardStop(missingSandboxTool(n => (d.which ?? Bun.which)(n, { PATH: d.env.PATH ?? '' }), d.platform ?? platform()) ??
-              `Claude Code did not start: ${oneLine(redactSecrets(text, [secret]), 200) || 'it reported an error'}`, true)
+              `Claude Code did not start: ${oneLine(mask(text), 200) || 'it reported an error'}`, true)
             return false
           } else if (o.type !== 'system') {
-            guardStop(missingSandboxTool(n => (d.which ?? Bun.which)(n, { PATH: d.env.PATH ?? '' }), d.platform ?? platform()) ?? describeFirstEvent(o), true)
+            guardStop(missingSandboxTool(n => (d.which ?? Bun.which)(n, { PATH: d.env.PATH ?? '' }), d.platform ?? platform()) ?? describeFirstEvent(o, mask), true)
             return false
           }
         }
@@ -1060,10 +1085,18 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       // Whatever the job printed loses its secrets before it is cut, queued, logged or sent anywhere: a cut first could leave part of one.
       // A tool's line carries what it was called with (a command, a path): masked as a command line is, paths from the job's folder.
       const p = parseStreamLine(line, {
-        text: t => redactSecrets(t, [secret]),
-        tool: t => maskTerminal(feedDirs.reduce((s, at) => s.split(`${at}/`).join(''), t), { head: 200, secrets: [secret, job.jobKey] }).text,
+        text: t => mask(t),
+        tool: t => mask(feedDirs.reduce((s, at) => s.split(`${at}/`).join(''), t), 200),
       })
+      if (p.kind === 'events' && p.piece !== undefined) {
+        const had = queue.length
+        if (p.step !== pieceStep) pieces.end()
+        pieceStep = p.step
+        pieces.push(p.piece)
+        return queue.length > had
+      }
       if (p.kind !== 'none') {
+        pieces.end()
         // The feed masks more than the events do (by shape too), so it gets the words whole and cuts them itself.
         const whole = claude ? null : parseStreamLine(line, { whole: true })
         if (whole && whole.kind !== 'none') for (const ev of whole.events) if (ev.type === 'progress' || ev.type === 'error') feed.say(ev.text)
@@ -1073,10 +1106,10 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           // Tell the primary the turn is over, so `job say` says so instead of queueing a message nobody will read. (Not while its owner has it: it goes on after.)
           if (!over.active()) void Promise.resolve(link.inbox!(0, 0, undefined, true)).catch(() => {})
         }
-        if (p.kind === 'result') { resultText = p.text.slice(0, MAX_RESULT_BYTES); resultCut = p.text.length > MAX_RESULT_BYTES; resultOk = p.ok; costUsd = spent(before.costUsd, p.costUsd); tokens = addTokens(before.tokens, p.tokens); limitHit = p.limit }
+        if (p.kind === 'result') { resultText = mask(p.text).slice(0, MAX_RESULT_BYTES); resultVerdict = carriedVerdict(p.text, resultText); resultCut = p.text.length > MAX_RESULT_BYTES; resultOk = p.ok; costUsd = spent(before.costUsd, p.costUsd); tokens = addTokens(before.tokens, p.tokens); limitHit = p.limit }
         for (const ev of p.events) {
-          if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
-          else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(redactSecrets(ev.text, [secret]), 200)}`)
+          if (ev.type === 'progress') log(`job ${job.id}: ${oneLine(ev.text, 200)}`)
+          else if (ev.type === 'error') log(`job ${job.id}: error: ${oneLine(ev.text, 200)}`)
         }
         // A live instance's own words are its answer to the owner: sent as `text` events, which the primary posts to the
         // instance's thread as the clone's messages. As `progress` they became compact note rows the owner did not see.
@@ -1086,9 +1119,12 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       }
       if (harness !== 'claude' && harness !== 'ollama' && line.trim() && !line.trimStart().startsWith('{')) {
         plainOut.push(line)
-        feed.say(line)
-        log(`job ${job.id}: ${oneLine(line, 200)}`)
-        queue.push({ type: 'progress', text: line.slice(0, 6000) })
+        pieces.end()
+        const shown = plainLine(line)
+        if (shown === null) return false
+        feed.say(shown)
+        log(`job ${job.id}: ${oneLine(shown, 200)}`)
+        queue.push({ type: 'progress', text: shown.slice(0, 6000) })
         return true
       }
       return false
@@ -1111,7 +1147,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (got) void flush()
       })
       child.stderr.setEncoding('utf8')
-      child.stderr.on('data', (c: string) => { stderrTail = (stderrTail + c).slice(-2000) })
+      child.stderr.on('data', (c: string) => {
+        stderrTail += c
+        // Masked when it is used, so more is kept than is shown, and never from the middle of a word.
+        if (stderrTail.length > STDERR_KEPT) stderrTail = stderrTail.slice(-STDERR_KEPT).replace(/^\S+/, '')
+      })
     }
     read(launch(cmd).child)
 
@@ -1171,11 +1211,12 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       code = await live!.exited
       live = null
       if (partial) { handleLine(partial); partial = '' }
+      pieces.end()
       // Nothing of a program that was stopped runs any more, and its session is whole. A job nobody took over ends here.
       if (session) feed.stopped()
       const turnFailed = by === 'owner' && resultOk === null && !over.stopping()
       // Its last words are the reason; what a program prints as it starts comes before them.
-      const why = turnFailed ? maskTerminal(stderrTail, { head: 2000, secrets: [secret, job.jobKey] }).text.trim().split('\n').at(-1) : undefined
+      const why = turnFailed ? mask(stderrTail, STDERR_KEPT).trim().split('\n').at(-1) : undefined
       if (turnFailed) say(`That turn ended before it was done: ${harness} exited ${code ?? 'abnormally'}${why ? `: ${oneLine(why, 300)}` : ''}`)
       const step = killedFor ? null : await over.next()
       const kept = step && !killedFor ? await session!.args() : null
@@ -1197,6 +1238,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       initSeen = false
       resultText = ''
       resultCut = false
+      resultVerdict = undefined
       resultOk = null
       limitHit = undefined
       stderrTail = ''
@@ -1224,7 +1266,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     if (!revoked) {
       const plain = resultText ? '' : plainOut.join('\n')
       if (plain.length > MAX_RESULT_BYTES) resultCut = true
-      const text = resultText || plain.slice(0, MAX_RESULT_BYTES)
+      const text = resultText || mask(plain).slice(0, MAX_RESULT_BYTES)
       const hasOutput = text.trim().length > 0
       const ok = !killedFor && (resultOk !== null ? resultOk && code === 0 : code === 0) && hasOutput
       // An instance is not judged by output: ended on purpose = cancelled, lost or crashed = failed, a clean exit = done.
@@ -1232,7 +1274,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         ? (killedFor ? (killedFor === 'lost' || killedFor === 'guard' ? 'failed' : 'cancelled') : code === 0 ? 'done' : 'failed')
         // The worker itself stopped: nobody cancelled this job, so it failed, and whoever asked is told.
         : killedFor ? (killedFor === 'timeout' || killedFor === 'guard' || workerStopped ? 'failed' : 'cancelled') : ok ? 'done' : 'failed'
-      const tail = redactSecrets(stderrTail.trim().slice(-500), [secret])
+      const tail = mask(stderrTail.trim(), STDERR_KEPT).slice(-500)
       const failMsg = code !== 0
         ? `${harness} exited ${code ?? 'abnormally'}${tail ? `: ${tail}` : ''}`
         : tail
@@ -1281,14 +1323,14 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha, outFile: file, readDeny: privateDirs })
           if (made.kind === 'ok') {
             sent = link.sendBundle ? await link.sendBundle({ file, commits: made.commits }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e), retry: true as const })) : { ok: false, error: 'this link cannot carry them' }
-            log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${sent.error})`}`)
+            log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${mask(sent.error)})`}`)
             // The primary did not answer (or answered that it could not take them now), and it takes ends late: the bundle waits in the outbox.
             if (!sent.ok && sent.retry && job.late && d.lateEnrollment) {
               await mkdir(outboxDir(d.home), { recursive: true, mode: 0o700 })
               await rename(file, outboxBundle(d.home, job.id))
               lateBundle = { commits: made.commits }
             }
-          } else if (made.kind !== 'none') log(`job ${job.id}: commits not sent: ${made.kind === 'failed' ? made.why : `bundle ${made.bytes} bytes is over the limit`}`)
+          } else if (made.kind !== 'none') log(`job ${job.id}: commits not sent: ${made.kind === 'failed' ? mask(made.why) : `bundle ${made.bytes} bytes is over the limit`}`)
         } catch (e) { made = { kind: 'failed', why: e instanceof Error ? e.message : String(e) } } finally { await rm(file, { force: true }).catch(() => {}) }
         const lost = made.kind === 'failed' || made.kind === 'toobig' || (made.kind === 'ok' && !!sent && !sent.ok)
         // Commits that wait to be delivered late are kept here too, until the primary has them: the report says they came back.
@@ -1308,12 +1350,14 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           else left.push({ name: f.name, why: `the primary did not take it: ${r.error}` })
         }
         if (sent || left.length) log(`job ${job.id}: ${sent} file(s) sent${left.length ? `, ${left.length} left out` : ''}`)
-        if (left.length) filesLeft = left.slice(0, MAX_LEFT_OUT).map(l => ({ name: l.name, why: redactSecrets(l.why, [secret]).slice(0, 200) }))
+        if (left.length) filesLeft = left.slice(0, MAX_LEFT_OUT).map(l => ({ name: l.name, why: mask(l.why).slice(0, 200) }))
       }
       if (commitsLost) { log(`job ${job.id}: ${commitsLost}`); queue.push({ type: 'progress', text: commitsLost.slice(0, 500) }); await flush() }
-      const result = redactSecrets((persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' && !killedFor ? failMsg : '')) + commitsNote, [secret])
+      const said = (persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' && !killedFor ? failMsg : '')) + commitsNote
+      const result = mask(said)
+      const rawVerdict = strictestCarried(resultText ? resultVerdict : carriedVerdict(plain, text), carriedVerdict(said, result))
       // The reason shown on the run row: only our own words (never what the model wrote), one short line.
-      const stderrLine = oneLine(redactSecrets(tail.split('\n').filter(l => l.trim()).at(-1) ?? '', [secret]), 100)
+      const stderrLine = oneLine(tail.split('\n').filter(l => l.trim()).at(-1) ?? '', 100)
       const reason = status === 'done' ? undefined
         : persistent && killedFor === 'lost' ? 'the instance lost its connection to the primary'
         : persistent && workerStopped ? 'the worker stopped, so the instance ended'
@@ -1326,7 +1370,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : hasOutput ? `${harness} reported that the job failed`
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      const endBody = { status, result, ...(resultCut ? { resultCut: true as const } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(on.name ? { claudeAccount: on.name } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) }
+      const endBody = { status, result, ...(resultCut ? { resultCut: true as const } : {}), ...(rawVerdict ? { rawVerdict } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(on.name ? { claudeAccount: on.name } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) }
       // A primary that takes ends late: an end that does not get through (or whose commits wait) is kept and sent again, never lost.
       const keepLate = async (why: string) => {
         try {

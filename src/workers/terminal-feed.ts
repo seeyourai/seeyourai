@@ -5,7 +5,7 @@
 // waits to be sent is bounded (the oldest go), and a connection that is slow or gone only makes the picture late or shorter.
 // It is apart from the job's events (the heartbeat, the card, the result), which go on as before whatever happens here.
 
-import { maskSecrets } from '../lib/core/mask-secrets.ts'
+import { isKeyLine, KEY_BEGIN, KEY_END, maskPrivateKeys, maskSecrets } from '../lib/core/mask-secrets.ts'
 import { redactSecrets } from '../lib/core/redact-secrets.ts'
 import { plainTerminalText, TERMINAL_LIMITS as L, TOOL_CALL_ID_RE, toolLine, type RunningTool, type TerminalEntry } from './job-terminal-view.ts'
 
@@ -15,7 +15,6 @@ export type SendTerminal = (batch: TerminalBatch) => Promise<'ok' | 'off'>
 
 /** Text beyond what is kept that is masked with it and then dropped, so a secret lying across the end of what is kept never shows half. */
 const MARGIN = 4_000
-const PRIVATE_KEY = /-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g
 
 /** How much of `t` is left without the words its end cuts: the line, when it begins after `keep`; else the cut word and, as it may be the value of a name, two before it. */
 function wholeEnd(t: string, keep: number): number {
@@ -39,6 +38,30 @@ function wholeStart(t: string): number {
 /** At most `max` characters of a text that is masked later, without the word the cut goes through. */
 export const cutAtWord = (t: string, max: number): string => (t.length > max ? `${t.slice(0, wholeEnd(t.slice(0, max), max))}…` : t)
 
+/** A header that ends its line (a quote may close it): one that is only named has words after it. */
+const HEADER_ENDS_LINE = new RegExp(`${KEY_BEGIN.source}(?:\\\\[rn]|["'\`\\s])*$`)
+/** The most lines left out after one header: the largest keys in use have fewer. */
+const KEY_LINES = 100
+
+/**
+ * `maskTerminal` for output that is stored or sent one line at a time: the lines of a private key block that follow its
+ * header are left out (null), up to its end or the first line that cannot be part of it.
+ */
+export function createLineMask(max: number, secrets: () => readonly string[] = () => []): (line: string) => string | null {
+  /** How many more lines may be left out as a block's. */
+  let inKey = 0
+  return line => {
+    if (inKey) {
+      const end = KEY_END.exec(line)
+      inKey = !end && isKeyLine(line) ? inKey - 1 : 0
+      if (end) line = line.slice(end.index + end[0].length)
+      if ((!end && isKeyLine(line)) || (end && !line.trim())) return null
+    }
+    if (HEADER_ENDS_LINE.test(line)) inKey = KEY_LINES
+    return maskTerminal(line, { head: max, secrets: secrets() }).text
+  }
+}
+
 export interface Masked { text: string; tail?: string; left?: number }
 
 /**
@@ -48,14 +71,17 @@ export interface Masked { text: string; tail?: string; left?: number }
 export function maskTerminal(raw: string, o: { head: number; tail?: number; secrets?: readonly string[] }): Masked {
   const secrets = o.secrets ?? []
   // Over the whole text, in one pass each: what a cut would hide the start of.
-  const s = redactSecrets(plainTerminalText(raw), secrets).replace(PRIVATE_KEY, '[redacted: private key]')
+  const s = maskPrivateKeys(redactSecrets(plainTerminalText(raw), secrets))
   const mask = (t: string) => redactSecrets(maskSecrets(t), secrets)
   const tail = o.tail ?? 0
   if (s.length <= o.head + tail) return { text: mask(s) }
   // Masking makes a text shorter, so the margin can come into view: a word its outer edge cuts goes before the masking.
   const from = s.slice(0, o.head + MARGIN)
-  const start = mask(from.length < s.length ? from.slice(0, wholeEnd(from, o.head)) : s)
-  const text = start.slice(0, o.head)
+  const safe = from.length < s.length ? wholeEnd(from, o.head) : s.length
+  // No safe break near (one very long run): all of it is masked, and the margin's length is left off the end.
+  const near = safe > 0 && safe >= o.head - MARGIN
+  const start = mask(near ? from.slice(0, safe) : from)
+  const text = start.slice(0, near ? o.head : Math.max(0, Math.min(o.head, start.length - MARGIN)))
   if (!tail) return { text: `${text}…` }
   const to = s.slice(-(tail + MARGIN))
   const end = mask(to.length < s.length ? to.slice(wholeStart(to)) : s).slice(-tail)

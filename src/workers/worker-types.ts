@@ -1,5 +1,6 @@
 // The shapes the worker's pieces pass around: what it keeps of its primary, its dependencies, the job it is handed.
 
+import type { CarriedVerdict } from './job-verdict.ts'
 import type { Tailnet } from '../access/index.ts'
 import { probeCert } from './worker-trust.ts'
 import { runOllamaTags } from '../harness/index.ts'
@@ -212,7 +213,7 @@ export interface JobLink {
   report(batch: { seq: number; events: JobEvent[]; /** How a take over stands here (workers/take-over.ts). */ takeOver?: TakeOverReport }): Promise<{ cancel: boolean; /** The owner has taken the job over: what they want of it. */ takeOver?: TakeOverOrder; /** The owner asked to end this one running command (its tool call's id), at that time. */ stopCommand?: { id: string; at: number } } | 'revoked' | 'gone'>
   /** A batch of what the job's terminal shows (workers/terminal-feed.ts), apart from its events; only used when the job came with `terminal`. */
   terminal?: SendTerminal
-  finish(body: { status: string; result: string; resultCut?: true; billing?: 'plan' | 'api-key'; /** The name of the Claude account it ran on (ai-setup/claude-accounts.ts), when that computer has more than one. */ claudeAccount?: string; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
+  finish(body: { status: string; result: string; resultCut?: true; /** job-verdict.ts */ rawVerdict?: CarriedVerdict; billing?: 'plan' | 'api-key'; /** The name of the Claude account it ran on (ai-setup/claude-accounts.ts), when that computer has more than one. */ claudeAccount?: string; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** A repo job's commits (a git bundle file, workers/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
