@@ -2,7 +2,7 @@
 // (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
 
 import { type AccessProfile, type Admitted, ALARM_WHEN_DAYS_LEFT, checkHttpsOnly, checkShortSignIn, createGate, createRequestGuard, createSeenTracker, createTlsListener, drainOwnerNotices, ensureCert, ignoredWideningNote, loginOnlyFromEnv, type LoginOnlyOpts, loopbackRisks, markEnforced, notifierFromEnv, parseTrustedCidrs, peerAccessFromEnv, RENEW_WHEN_DAYS_LEFT, renewalLogLine, resetNote, settleAccessProfile, syncProfileMarker, TLS_WATCH_MS, type TlsListener, withFrameGuard } from '../access/app.ts'
-import { authDir, clientAddress, createHostVerifier, createNodeIdentifier, daemonProof, declaredHosts, ensureDaemonKey, type HostVerifier, isLoopback, isOwnOrigin, loadAuth, localTailnet, NONCE_RE, type OwnerNoticeSend, publicDashboardUrl, requireFullDevice, sessionTokenOf, signInMode, type Tailnet, terminalOn, terminalRefusalResponse, accessAt, accessIn } from '../access/index.ts'
+import { authDir, clientAddress, createHostVerifier, createNodeIdentifier, daemonProof, declaredHosts, ensureDaemonKey, type HostVerifier, isLoopback, isOwnOrigin, loadAuth, localTailnet, NONCE_RE, type OwnerNoticeSend, publicDashboardUrl, requireFullDevice, type RouteCtx, sessionTokenOf, signInMode, type Tailnet, terminalOn, terminalRefusalResponse, accessAt, accessIn } from '../access/index.ts'
 import { peerDashboardUrl, WINDOW_WS_PROTOCOL } from '../access/view.ts'
 import { maybeGzip } from './compress.ts'
 import { createSwitchWatch, realSwitchWatchDeps, type SwitchWatch, type SwitchWatchDeps } from '../session/app.ts'
@@ -10,6 +10,7 @@ import { sleepStateOf } from '../session/index.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { restartAgentDefault } from './bot-admin-routes.ts'
 import { setAgentRestarter, sweepTrashDaily } from '../host/app.ts'
+import { hostDoor } from '../host/index.ts'
 import { localAiSetupReader } from '../ai-setup/index.ts'
 import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
@@ -622,7 +623,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     url: URL,
     peer: string | undefined,
     s: Upgrader,
-    own: () => Response | Promise<Response> | null = () => null,
+    own: (ctx: RouteCtx) => Response | Promise<Response> | null = () => null,
     isPlainHttp = false,
   ): Promise<Response | undefined> => {
     // Is the page asking one of ours? Before the gates below, which only see an address.
@@ -652,8 +653,13 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     // below). The copy holds only the address and headers, no body.
     const asked = new Request(req.url, { headers: req.headers })
     const reGate = () => gate(asked, url, peer, { held: true })
+    // The Steward's door, before the sockets (web-routes asks it for the routes, with their body): and again while a socket is open, so signing out ends it.
+    const door = (a: Admitted) => hostDoor(asked, url, { peerIp: peer, ...a }, opts.seeyouraiHome ?? defaultHarnessHome(), async id => (await instances?.get(id))?.agent)
+    const closed = await door(g)
+    if (closed) return closed
     const admitted = async () => {
-      return !('response' in (await reGate()))
+      const again = await reGate()
+      return !('response' in again) && (await door(again)) === null
     }
     const chat = await chatUpgrade(req, url, s, admitted)
     if (chat !== false) return chat
@@ -661,7 +667,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     if (term !== false) return term
     const br = await browserUpgrade(req, url, peer, g, s, reGate)
     if (br !== false) return br
-    const mine = own()
+    const mine = own({ peerIp: peer, ...g })
     if (mine) return mine
     // The feed is a long poll: Bun cuts a request idle for 10 s unless told otherwise.
     if (url.pathname === NOTIFY_FEED_PATH) s.timeout?.(req, FEED_IDLE_S)
@@ -700,8 +706,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         return Response.json({ ok: true, service: 'seeyourai', version: opts.version, ...(proof ? { proof, pid: process.pid, sha: startedOn, tls: Boolean(https?.server()) } : {}) })
       }
       if (isWorkerPath(url.pathname)) return notOnWorkerPort()
-      return pastHealthz(req, url, peer, server, () =>
-        url.pathname === '/mcp' ? mcp(req)
+      return pastHealthz(req, url, peer, server, ctx =>
+        url.pathname === '/mcp' ? mcp(req, ctx)
         : url.pathname === '/healthz' ? Response.json({ ok: true, service: 'seeyourai', version: opts.version })
         : null,
       true)

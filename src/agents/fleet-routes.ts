@@ -11,6 +11,7 @@ import { botsDirOf } from '../lib/core/declared.ts'
 import { answerRequest, FleetError, listRequests, type Restarter } from './fleet-change.ts'
 import { errorText, homeOf } from '../commands/route-kit.ts'
 import { ownerSessionRefusal, requireFull, requireOwnerSession, type RouteCtx } from '../access/index.ts'
+import { hiddenFrom } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 
 const ONE_RE = /^\/api\/fleet\/requests\/(fr-[0-9a-z-]+)$/
@@ -24,7 +25,9 @@ export async function fleetRequestRoutes(
     if (req.method !== 'GET') return no('GET only', 405)
     const refused = requireFull(ctx.access)
     if (refused) return refused
-    return Response.json({ requests: listRequests(home, 'pending'), refusal: ownerSessionRefusal(ctx) }, nostore)
+    const hidden = hiddenFrom(ctx, home)
+    const requests = listRequests(home, 'pending').map(r => ({ ...r, bots: r.bots.filter(b => !hidden(b)) })).filter(r => r.bots.length && !hidden(r.askedBy))
+    return Response.json({ requests, refusal: ownerSessionRefusal(ctx) }, nostore)
   }
   const m = ONE_RE.exec(url.pathname)
   if (!m) return null

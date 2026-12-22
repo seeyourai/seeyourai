@@ -157,6 +157,16 @@ describe('/api/about-you', () => {
     }
     expect(readFileSync(profile(), 'utf8')).toBe('Alex\n')
   })
+  test('where sign-in is off, a device that is not signed in may read it but not change it', async () => {
+    await writeAboutYou(home, 'Alex', env)
+    const nobody: RouteCtx = { access: 'full', via: 'perimeter' }
+    expect((await call('GET', nobody)).status).toBe(200)
+    const put = await call('PUT', nobody, { text: 'changed' })
+    expect(put.status).toBe(403)
+    expect(put.json.reason).toBe('owner-only')
+    expect(readFileSync(profile(), 'utf8')).toBe('Alex\n')
+    for (const via of ['session', 'loopback'] as const) expect((await call('PUT', { access: 'full', via }, { text: 'Alex' })).status).toBe(200)
+  })
   test('bad input and other methods', async () => {
     expect((await call('PUT', { access: 'full' }, { nope: 1 })).status).toBe(400)
     expect((await call('PUT', { access: 'full' }, { text: 'x'.repeat(ABOUT_YOU_MAX_BYTES + 1) })).status).toBe(400)

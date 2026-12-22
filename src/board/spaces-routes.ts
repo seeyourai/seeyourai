@@ -8,8 +8,9 @@ import { BoardError, loadBoard } from './store.ts'
 import { boardDir, DEFAULT_SPACE, getBoardsRoot, isBoardFolder, SPACE_RE } from './spaces.ts'
 import { join } from 'node:path'
 import { listBoards, newSpace, setBoardAgents, useSpace } from './manage.ts'
-import { errorText, knownBots } from '../commands/route-kit.ts'
+import { errorText, homeOf, knownBots } from '../commands/route-kit.ts'
 import { requireFull, requireFullSession, type RouteCtx } from '../access/index.ts'
+import { hiddenFrom } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 
 export async function boardsRoutes(req: Request, url: URL, ctx: RouteCtx, o: { botsDir?: string; seeyouraiHome?: string }): Promise<Response | null> {
@@ -19,16 +20,20 @@ export async function boardsRoutes(req: Request, url: URL, ctx: RouteCtx, o: { b
   if (denied) return denied
   if (req.method !== 'GET' && req.method !== 'POST') return no('GET or POST only', 405)
   try {
-    const refs = await botRefs(knownBots(o))
+    const all = await botRefs(knownBots(o))
+    const hidden = hiddenFrom(ctx, homeOf(o))
+    const refs = all.filter(r => !hidden(r.name))
     if (one) {
       if (req.method !== 'GET') return no('GET only', 405)
       const space = decodeURIComponent(one[1]!)
       const root = getBoardsRoot()
       if (!root || !SPACE_RE.test(space) || (space !== DEFAULT_SPACE && !isBoardFolder(join(root, space)))) return no('no such board', 404)
       const on = refs.filter(r => boardDir(r.dir) === join(root, space))
+      // A board only the Steward works on is as closed as the Steward.
+      if (!on.length && all.some(r => boardDir(r.dir) === join(root, space))) return no('no such board', 404)
       // A board no bot works on is read through a path that names it (board/spaces.ts boardDir, step 1).
       const board = await loadBoard(on[0]?.dir ?? join(root, '..', space), on[0]?.name ?? space)
-      return Response.json({ space, bots: on.map(r => r.name), agents: board.agents ?? [], board }, nostore)
+      return Response.json({ space, bots: on.map(r => r.name), agents: (board.agents ?? []).filter(a => !hidden(a)), board }, nostore)
     }
     if (req.method === 'GET') return Response.json(await listBoards(refs), nostore)
     const b = (await req.json().catch(() => null)) as { action?: unknown; name?: unknown; prefix?: unknown; bot?: unknown; space?: unknown; agents?: unknown } | null

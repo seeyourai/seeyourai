@@ -30,9 +30,9 @@ export interface MailGraph {
 }
 
 /** Who talks to whom, from gatherMail's snapshot (so the same mail dir, dedupe and records). */
-export async function gatherMailGraph(seeyouraiHome: string = defaultHarnessHome()): Promise<MailGraph> {
+export async function gatherMailGraph(seeyouraiHome: string = defaultHarnessHome(), hidden?: (name: string) => boolean): Promise<MailGraph> {
   const now = new Date()
-  const { messages } = await gatherMail(seeyouraiHome, { limit: 0, windowMs: MAIL_WINDOW_MS })
+  const { messages } = await gatherMail(seeyouraiHome, { limit: 0, windowMs: MAIL_WINDOW_MS, ...(hidden ? { hidden } : {}) })
 
   const nodes = new Set<string>()
   const edges = new Map<string, MailEdge>() // key: from\x00to

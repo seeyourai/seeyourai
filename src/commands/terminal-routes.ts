@@ -13,6 +13,7 @@ import { isTerminalKey } from '../lib/system/terminal-keys.ts'
 import { attachCommand } from '../lib/system/tmux-attach.ts'
 import { capturePane, hasSession, killSession, listSessions, newSession, sendEnter, sendKeysLiteral, sendTerminalKey } from '../lib/system/tmux.ts'
 import { requirePower, type RouteCtx, terminalRefusalResponse, accessAt } from '../access/index.ts'
+import { rosterFor } from '../host/index.ts'
 import { failed, homeOf, knownBots } from './route-kit.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { harnessOf } from '../harness/which.ts'
@@ -39,7 +40,7 @@ export async function terminalRoutes(req: Request, url: URL, ctx: RouteCtx, o: T
     const refused = terminalRefusal(ctx)
     if (refused) return refused
   }
-  const bots = knownBots(o)
+  const bots = { ...knownBots(o), ...rosterFor(ctx, homeOf(o)) }
   const running = { ...bots, hasSession: o.hasSession }
   const permission = () => accessAt(o.seeyouraiHome).terminalPermission(req, ctx)
   // May this browser use the terminal? For the page, so it can say why not before trying.

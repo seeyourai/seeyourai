@@ -16,6 +16,7 @@ import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { interruptClone } from '../session/control.ts'
 import { chatOf, type LastChat } from '../chat/index.ts'
 import { fromThisComputer, isOwnerSession, ownerSessionRefusal, requireFreshProof, requireOwnerSession, type RouteCtx } from '../access/index.ts'
+import { hiddenFrom } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { INSTANCE_ID_RE } from '../workers/index.ts'
 import { callerIsInstance, callerIsJob } from '../workers/job-caller.ts'
@@ -126,7 +127,8 @@ export async function instanceRoutes(req: Request, url: URL, ctx: RouteCtx, o: I
   if (p === '/api/instances') {
     if (req.method !== 'GET') return no('GET only', 405)
     const agent = url.searchParams.get('agent') ?? undefined
-    const list = await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1', recent: url.searchParams.get('recent') === '1' })
+    const hidden = hiddenFrom(ctx, o.home ?? defaultHarnessHome())
+    const list = (await o.instances.list({ ...(agent ? { agent } : {}), all: url.searchParams.get('all') === '1', recent: url.searchParams.get('recent') === '1' })).filter(i => !hidden(i.agent))
     // Liveness (working, waiting, last activity) is the owner's, for running clones only; the service caches it for a few seconds.
     const owner = isOwnerSession(ctx)
     // Each clone is read on its own: one that fails or is slow loses its liveness, and the others are still listed.

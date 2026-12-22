@@ -8,7 +8,7 @@ import { declaredBotDir } from '../lib/core/declared.ts'
 import { readDeclared } from '../lib/core/declared.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { askToRestart, launchCanNeitherRunNorWrite, launchCannotMarkReady, restartAfterUpdateOn, RESTART_SETTING_KEY } from './restart-after-update.ts'
-import { mailAt } from '../mail/index.ts'
+import { mailAt, noMailFor } from '../mail/index.ts'
 import { botsOnThisHarness } from '../update/index.ts'
 
 const why = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -23,6 +23,7 @@ export async function askRunningAgents(home: string, botsDir: string, bots: stri
   const asked: string[] = []
   const failed: string[] = []
   const quiet: string[] = []
+  const noInbox: string[] = []
   const mail = mailAt(home, { botsDir })
   let mailbox: string | null = null
   try {
@@ -38,7 +39,8 @@ export async function askRunningAgents(home: string, botsDir: string, bots: stri
       const botDir = declaredBotDir(home, name, f.env)
       if (!existsSync(botDir)) throw new Error(`its folder ${botDir} is not there`)
       let mailWhy: string | null = mailbox
-      const noMail = launchCanNeitherRunNorWrite(f.env.BOT_CMD ?? '', f.env)
+      const none = noMailFor(home, name) !== null
+      const noMail = none || launchCanNeitherRunNorWrite(f.env.BOT_CMD ?? '', f.env)
       const ok = await askToRestart(join(botDir, '.watchdog'), version, now, async m => {
         if (mailbox) throw new Error(mailbox)
         try {
@@ -49,7 +51,8 @@ export async function askRunningAgents(home: string, botsDir: string, bots: stri
         }
         return true
       }, { noShell: launchCannotMarkReady(f.env.BOT_CMD ?? '', f.env), noMail })
-      if (noMail) quiet.push(name)
+      if (none) noInbox.push(name)
+      else if (noMail) quiet.push(name)
       else if (ok) asked.push(name)
       else failed.push(`${name} (recorded, but the mail was not delivered: ${mailWhy ?? 'unknown'}; restarted when idle in 2 hours)`)
     } catch (e) {
@@ -59,6 +62,7 @@ export async function askRunningAgents(home: string, botsDir: string, bots: stri
   const lines: string[] = []
   if (asked.length) lines.push(`Asked to prepare for a restart (each is restarted when idle): ${asked.join(', ')}.`)
   if (quiet.length) lines.push(`Not mailed (it can neither run a command nor write a note; restarted when quiet): ${quiet.join(', ')}.`)
+  if (noInbox.length) lines.push(`Not mailed (it has no mail; restarted when idle in 2 hours): ${noInbox.join(', ')}.`)
   if (failed.length) lines.push(`Could not ask to prepare for a restart: ${failed.join('; ')}. Restart each when it is idle with: seeyourai agent restart <agent>`)
   return lines
 }

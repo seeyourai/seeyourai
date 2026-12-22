@@ -9,6 +9,7 @@ import { parseInsights } from './view.ts'
 import type { InsightsCache } from './measure.ts'
 import { type Route } from '../commands/route-kit.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
+import { hiddenFrom } from '../host/index.ts'
 
 const PEER_TIMEOUT_MS = 20_000
 const PEER_MAX_BYTES = 256 * 1024
@@ -28,7 +29,7 @@ async function readCapped(response: Response, max: number): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-export const computerInsightsRoutes: Route<{ cache: InsightsCache; computers: ComputerList; fetch?: Fetch }> = async (req, url, ctx, o) => {
+export const computerInsightsRoutes: Route<{ cache: InsightsCache; /** This computer's home, to leave the Steward out for a caller it never answers. */ home?: string; computers: ComputerList; fetch?: Fetch }> = async (req, url, ctx, o) => {
   const refresh = url.pathname === '/api/computer/insights/refresh'
   if (url.pathname !== '/api/computer/insights' && !refresh) return null
   if (req.method !== (refresh ? 'POST' : 'GET')) return no(refresh ? 'POST only' : 'GET only', 405)
@@ -36,7 +37,9 @@ export const computerInsightsRoutes: Route<{ cache: InsightsCache; computers: Co
   try {
     if (computer === null) {
       if (refresh) { o.cache.refresh(); return Response.json({ ok: true }, { status: 202, ...nostore }) }
-      return Response.json(await o.cache.get(), nostore)
+      const all = await o.cache.get()
+      const hidden = o.home ? hiddenFrom(ctx, o.home) : () => false
+      return Response.json({ ...all, usage: { ...all.usage, agents: all.usage.agents.filter(a => !hidden(a.name)) } }, nostore)
     }
     if (refresh) return no('refresh it on that computer', 400)
     if (ctx.access === 'host' || ctx.access === 'worker') return no('not allowed from this computer', 403)

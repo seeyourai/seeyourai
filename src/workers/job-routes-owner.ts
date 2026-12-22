@@ -3,6 +3,7 @@
 import { weekByWorker } from './job-week.ts'
 import { hasLegacyPrimary } from './worker-primary.ts'
 import { authDir, isOwnerSession, localTailnet, ownerSessionRefusal, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from '../access/index.ts'
+import { hiddenFrom, hostClosedTo } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { dirname, join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
@@ -29,7 +30,7 @@ import { computerTrustedFor, forgetTrustedComputer, saveTrustedComputers, truste
 import { readAutoMode } from './model-tiers.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { typedMessage } from './instance.ts'
-import { isFinal, JOB_ID_RE } from './job-store.ts'
+import { isFinal, type Job, JOB_ID_RE } from './job-store.ts'
 import { selfCheckWords } from './worker-self-check.ts'
 import { planMeterAt } from '../plan/index.ts'
 import { autoUpdateWords, readAutoUpdateState, setWorkerAutoUpdate, workerAutoUpdateOn } from './worker-auto-update.ts'
@@ -59,6 +60,9 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
   if (ctx.via === 'host') return no('not for another computer', 403)
   const p = url.pathname
   const aDir = authDir(o.seeyouraiHome)
+  // The Steward's own jobs are as closed as the Steward: not listed for a caller it never answers, and not found by their id.
+  const hidden = hiddenFrom(ctx, homeOf(o))
+  const hiddenJob = (j: Job) => hidden(j.agent) || hidden(j.startedBy) || hidden(j.card?.bot)
 
   if (isBrainChangePath(p)) return brainChangeRoutes(req, url, ctx, { ...(o.botsDir ? { botsDir: o.botsDir } : {}), ...(o.seeyouraiHome ? { seeyouraiHome: o.seeyouraiHome } : {}), jobs: o.jobs, ...(o.now ? { now: o.now } : {}), ...(o.brainGit ? { brainGit: o.brainGit } : {}), ...(o.log ? { log: o.log } : {}), ...(o.fromInstance ? { fromInstance: o.fromInstance } : {}) })
 
@@ -362,7 +366,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
 
   if (p === '/api/jobs') {
     if (req.method === 'GET') {
-      const jobs = await o.jobs.list({ card: url.searchParams.get('card') ?? undefined, worker: url.searchParams.get('worker') ?? undefined, agent: url.searchParams.get('agent') ?? undefined })
+      const jobs = (await o.jobs.list({ card: url.searchParams.get('card') ?? undefined, worker: url.searchParams.get('worker') ?? undefined, agent: url.searchParams.get('agent') ?? undefined })).filter(j => !hiddenJob(j))
       // live=1: only jobs that have not ended. Every open page polls this, and the whole history with its results and package lists is megabytes.
       const wanted = url.searchParams.get('live') === '1' ? jobs.filter(j => !isFinal(j.status)) : jobs
       // limit=N: the newest N, plus every job not ended. `total` and `week` still count every match, so a page can say them without the list.
@@ -380,7 +384,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     // What jobs and clones cost, by computer and kind, with or without a card (numbers and ids only; workers/job-usage.ts).
     if (req.method !== 'GET') return no('GET only', 405)
     const days = Number(url.searchParams.get('days'))
-    return Response.json(jobUsageReport(await o.jobs.list(), { now: Date.now(), ...(Number.isFinite(days) && days > 0 && days <= 365 ? { days } : {}) }), nostore)
+    return Response.json(jobUsageReport((await o.jobs.list()).filter(j => !hiddenJob(j)), { now: Date.now(), ...(Number.isFinite(days) && days > 0 && days <= 365 ? { days } : {}) }), nostore)
   }
   if (p === '/api/jobs/run-now') {
     // The Run now button: the owner's signed-in hand only. A bot starts a job with POST /api/jobs, and a worker never starts one.
@@ -478,7 +482,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (req.method !== 'GET' && req.method !== 'HEAD') return no('GET only', 405)
     const id = fm[1]!
     const name = (() => { try { return decodeURIComponent(fm[2]!) } catch { return '' } })()
-    const job = JOB_ID_RE.test(id) ? await o.jobs.get(id) : null
+    const found = JOB_ID_RE.test(id) ? await o.jobs.get(id) : null
+    const job = found && hiddenJob(found) ? null : found
     const kept = job?.files?.find(f => f.name === name)
     const path = kept ? jobOutputPath(homeOf(o), id, name) : null
     if (!job || !kept || !path) return no(job?.filesExpired ? 'its files were kept two weeks and have been removed' : 'no such file', 404)
@@ -487,6 +492,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
   const m = /^\/api\/jobs\/([^/]+)(?:\/(events|cancel|answer|say|fetch))?$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return no('no such job', 404)
   const id = m[1]!
+  if (hostClosedTo(ctx)) { const j = await o.jobs.get(id); if (j && hiddenJob(j)) return no('no such job', 404) }
   if (!m[2]) {
     if (req.method !== 'GET') return no('GET only', 405)
     const j = await o.jobs.get(id)

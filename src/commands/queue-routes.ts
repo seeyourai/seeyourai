@@ -9,6 +9,7 @@ import { ownerSessionRefusal, requireFull, requireOwner, type RouteCtx, terminal
 import { botsDirOf } from '../lib/core/declared.ts'
 import { leadBot } from '../agents/index.ts'
 import { homeOf } from './route-kit.ts'
+import { hiddenFrom } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { parseQueueOptions } from '../workers/index.ts'
 import type { WorkQueue } from './work-queue.ts'
@@ -28,7 +29,10 @@ export async function queueRoutes(req: Request, url: URL, ctx: RouteCtx, o: Queu
     if (req.method !== 'GET') return no('GET only', 405)
     const bot = url.searchParams.get('bot') ?? undefined
     if (bot !== undefined && !/^[A-Za-z0-9._-]{1,64}$/.test(bot)) return no('which agent? ?bot=NAME', 400)
-    return Response.json(await o.queue.status(bot), nostore)
+    const st = await o.queue.status(bot)
+    // A run of the Steward's own board is the owner's to see.
+    if (hiddenFrom(ctx, homeOf(o))(st.run?.options.bot)) return Response.json({ run: null, words: 'The queue is not being worked.', open: 0, committedUsd: 0, plan: st.plan }, nostore)
+    return Response.json(st, nostore)
   }
   if (p === '/api/queue/stop') {
     if (req.method !== 'POST') return no('POST only', 405)

@@ -42,6 +42,7 @@ import { createPermissionRoutes } from '../permissions/app.ts'
 import { botAdminRoutes, type BotAdminDeps } from './bot-admin-routes.ts'
 import type { ChatFeed } from '../chat/index.ts'
 import { chatFeedFor, chatRoutes } from '../chat/app.ts'
+import { hostDoor } from '../host/index.ts'
 import { notifyRoutes, pushRoutes } from '../notifications/app.ts'
 import { createPush, type PushDeps, type PushService } from '../notifications/index.ts'
 import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
@@ -262,6 +263,9 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     } else if (ctx.scope && ctx.scope !== 'owner' && !scopeAllows(ctx.scope, req.method, url.pathname)) {
       return scopeDeniedResponse(ctx.scope, req.method, url.pathname, ctx.signInHave)
     }
+    // This computer's Steward answers this computer and its signed-in owner only: asked here once, for every route below.
+    const closed = await hostDoor(req, url, ctx, homeOf(opts))
+    if (closed) return closed
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
     // goes no further than this.
     {
@@ -329,7 +333,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // Then each area in turn. Each answers only its own paths and passes on the rest.
     return (
       (await aiSetupRoutes(req, url, ctx, { read: readAiSetup, computers: remote.computers, fetch: opts.remoteFetch })) ??
-      (await computerInsightsRoutes(req, url, ctx, { cache: insights, computers: remote.computers, fetch: opts.remoteFetch })) ??
+      (await computerInsightsRoutes(req, url, ctx, { cache: insights, home: homeOf(opts), computers: remote.computers, fetch: opts.remoteFetch })) ??
       (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
       (await historyRoutes(req, url, ctx, opts)) ??
       (await quietWatchRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, botsDir: opts.botsDir, remote, ...(opts.push ? { push: opts.push } : {}) })) ??

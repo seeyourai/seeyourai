@@ -38,6 +38,7 @@ import { pastUsernameHint, resolveBot } from '../../src/agents/names.ts'
 import { tryMachineLock } from '../../src/lib/core/machine-lock.ts'
 import { sourceMailMeta } from '../../src/lib/gateway/render.ts'
 import { findSeen } from '../../src/mail/seen.ts'
+import { noMailFor } from '../../src/mail/no-mail.ts'
 import { exitIfNotAgentSession } from '../../src/lib/core/agent-session.ts'
 
 // Plain Claude Code in the agent's folder reads the same .mcp.json: it must not claim this agent's mail.
@@ -293,6 +294,8 @@ async function deliverMail(rawTo: string, subject: string, body: string, convers
     return await sendRemote(addr.bot, addr.host, subject, body, conversationId, hops, replyTo)
   }
 
+  const none = noMailFor(HOME_DIR, addr.bot)
+  if (none) return err(none)
   const resolved = resolveBot(HOME_DIR, addr.bot)
   const dest = resolved?.name ?? addr.bot
   if (dest === SELF) return err("can't send mail to yourself")

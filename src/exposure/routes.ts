@@ -1,13 +1,14 @@
 // /api/exposure: what each agent on this computer can reach, and what the owner would lose if it died
 // (exposure/report.ts). Read only.
 //   GET  /api/exposure[?agent=NAME][&names=1]   the report. Names of people only with names=1.
-//   POST /api/exposure/review                    ask the Steward to review it (exposure-review.ts)
+//   POST /api/exposure/review                    ask the Steward to review it (exposure-review.ts); host/gate.ts refuses who it never answers
 // Owner settings rules: this computer's own Full scope (never a person's device, another computer, or a
 // signed-in device below Full). The report holds no environment value and no token.
 
 import { collectExposure } from './report.ts'
 import { declaredHosts, isOwnOrigin, requireFull, requireFullScope, type RouteCtx } from '../access/index.ts'
 import { askMaintainerReview } from './review.ts'
+import { rosterFor } from '../host/index.ts'
 import { errorText } from '../commands/route-kit.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 
@@ -27,7 +28,7 @@ export async function exposureRoute(req: Request, url: URL, ctx: RouteCtx, o: Ex
       const agent = url.searchParams.get('agent') ?? undefined
       if (agent !== undefined && !AGENT_RE.test(agent)) return no('not an agent name', 400)
       const report = await collectExposure({
-        home: o.seeyouraiHome, agent, names: url.searchParams.get('names') === '1',
+        home: o.seeyouraiHome, agent, ...rosterFor(ctx, o.seeyouraiHome), names: url.searchParams.get('names') === '1',
         ...(o.userHome ? { userHome: o.userHome } : {}), ...(o.chromeLocalState ? { chromeLocalState: o.chromeLocalState } : {}),
         ...(o.git === false ? { git: false } : {}), ...(o.now ? { now: o.now } : {}),
       })

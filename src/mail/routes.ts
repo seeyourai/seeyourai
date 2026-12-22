@@ -24,11 +24,13 @@ import {
   readOutbound,
   recordOutbound,
   registerMailbox,
+  letterOf,
   routeMessage,
 } from './store.ts'
 import { gatherMailGraph } from './graph.ts'
 import type { RemoteServices } from '../computers/index.ts'
 import { failed, homeOf, knownBots } from '../commands/route-kit.ts'
+import { hiddenFrom, rosterFor } from '../host/index.ts'
 import { authDir, createHostVerifier, fromThisComputer, type HostVerifier, isDirectLocal, isLoopback, judgeMailSender, type MailSender, recordRefusedMail, refusedMail, requireFull, type RouteCtx, type Tailnet } from '../access/index.ts'
 import { nostore } from '../lib/core/refusal.ts'
 import { callerIsJob } from '../workers/job-caller.ts'
@@ -95,7 +97,7 @@ async function refuse(home: string, req: Request, ip: string | undefined, s: Ext
 }
 
 export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailOpts): Promise<Response | null> {
-  const running = { ...knownBots(o), hasSession: o.hasSession }
+  const running = { ...knownBots(o), ...rosterFor(ctx, homeOf(o)), hasSession: o.hasSession }
   // Every file-mailbox message, pending (in an inbox) or processed (in seen).
   if (url.pathname === '/api/mail') {
     const home = homeOf(o)
@@ -139,7 +141,7 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
       }
     }
     try {
-      return Response.json(await gatherMail(home), nostore)
+      return Response.json(await gatherMail(home, { hidden: hiddenFrom(ctx, home) }), nostore)
     } catch (err) {
       return failed(err)
     }
@@ -164,10 +166,11 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
       }
     }
     try {
-      const snap = await gatherMail(home, { limit: 0, windowMs: MAIL_WINDOW_MS }) // the last two weeks, not the whole history
+      const hidden = hiddenFrom(ctx, home)
+      const snap = await gatherMail(home, { limit: 0, windowMs: MAIL_WINDOW_MS, hidden }) // the last two weeks, not the whole history
       // Merge the local outbox so cross-host sends still show. Mailbox records come
       // first in the dedupe, so a same-host send keeps its real pending/seen state.
-      const sent = await readOutbound(home, me)
+      const sent = (await readOutbound(home, me)).filter(m => !letterOf(m, hidden))
       const seen = new Set(snap.messages.map(m => m.id))
       const merged = [...snap.messages, ...sent.filter(m => !seen.has(m.id))]
       if (bot) {
@@ -248,7 +251,7 @@ export async function mailRoutes(req: Request, url: URL, ctx: RouteCtx, o: MailO
   }
   if (url.pathname === '/api/mailgraph') {
     try {
-      return Response.json(await gatherMailGraph(homeOf(o)), nostore)
+      return Response.json(await gatherMailGraph(homeOf(o), hiddenFrom(ctx, homeOf(o))), nostore)
     } catch (err) {
       return failed(err)
     }
