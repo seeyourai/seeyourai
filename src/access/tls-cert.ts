@@ -5,6 +5,7 @@
 // loud while there is time.
 
 import { execCapture } from '../lib/core/proc.ts'
+import { tailscaleCommand } from '../lib/system/tailscale.ts'
 import { readFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { X509Certificate } from 'node:crypto'
@@ -82,10 +83,13 @@ export async function inspectCert(certPath: string, now = new Date()): Promise<C
   return { daysLeft: (notAfter.getTime() - now.getTime()) / 86_400_000, notAfter, missing: false }
 }
 
+/** Tailscale's command with these arguments; without Tailscale here it fails, as a command that is not there does. */
+const tailscale = (...args: string[]) => execCapture([...(tailscaleCommand() ?? ['tailscale']), ...args])
+
 /** The tailnet name this computer can get a certificate for, or null. Read, not configured, so
  *  a rename or a move follows. */
 export async function tailnetCertDomain(): Promise<string | null> {
-  const r = await execCapture(['tailscale', 'status', '--json']).catch(() => null)
+  const r = await tailscale('status', '--json').catch(() => null)
   if (!r || r.code !== 0) return null
   try {
     const j = JSON.parse(r.stdout) as { CertDomains?: string[] }
@@ -104,13 +108,12 @@ export type TlsDiagnosis =
   | { ok: false; reason: 'https-disabled'; message: string }
 
 export async function diagnoseTls(): Promise<TlsDiagnosis> {
-  const which = await execCapture(['sh', '-c', 'command -v tailscale']).catch(() => null)
-  if (!which || which.code !== 0 || !which.stdout.trim()) {
+  if (!tailscaleCommand()) {
     return {
       ok: false,
       reason: 'no-tailscale',
       message:
-        'Tailscale is not installed (or not on PATH).\n' +
+        'Tailscale was not found on this computer.\n' +
         '  The HTTPS certificate comes from your tailnet, so this is the prerequisite.\n' +
         '  Install: https://tailscale.com/download — then run this again.\n' +
         '  Without Tailscale the dashboard stays HTTP on localhost. Other devices\n' +
@@ -119,7 +122,7 @@ export async function diagnoseTls(): Promise<TlsDiagnosis> {
         '    seeyourai tls setup --self-signed',
     }
   }
-  const st = await execCapture(['tailscale', 'status', '--json']).catch(() => null)
+  const st = await tailscale('status', '--json').catch(() => null)
   if (!st || st.code !== 0) {
     return {
       ok: false,
@@ -430,8 +433,7 @@ export async function ensureCert(opts: {
 async function issueViaTailscale(domain: string): Promise<{ cert: string; key: string } | null> {
   // "-" is stdout: the private key goes into no file but ours. Without --min-validity
   // Tailscale keeps returning its cached certificate and our renewal window means nothing.
-  const r = await execCapture([
-    'tailscale',
+  const r = await tailscale(
     'cert',
     '--min-validity',
     `${RENEW_WHEN_DAYS_LEFT * 24}h`,
@@ -440,7 +442,7 @@ async function issueViaTailscale(domain: string): Promise<{ cert: string; key: s
     '--key-file',
     '-',
     domain,
-  ]).catch(() => null)
+  ).catch(() => null)
   if (!r || r.code !== 0 || !r.stdout.includes('BEGIN CERTIFICATE')) return null
   const out = r.stdout
   const certEnd = out.indexOf('-----END CERTIFICATE-----')
@@ -457,7 +459,7 @@ async function issueViaTailscale(domain: string): Promise<{ cert: string; key: s
 export async function publicDashboardUrl(localPort: number, tlsPort: number): Promise<string | null> {
   const domain = await tailnetCertDomain().catch(() => null)
   if (!domain) return null
-  const r = await execCapture(['tailscale', 'serve', 'status', '--json']).catch(() => null)
+  const r = await tailscale('serve', 'status', '--json').catch(() => null)
   if (r && r.code === 0) {
     try {
       const j = JSON.parse(r.stdout) as { Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }> }

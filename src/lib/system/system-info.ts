@@ -1,6 +1,7 @@
 // Shared info gathering for print-config, the restart ping and info.
 
 import { execCapture, commandExists } from '../core/proc.ts'
+import { tailscaleCommand } from './tailscale.ts'
 import { headSha } from '../core/git.ts'
 import { parseEnvFile } from '../core/env-file.ts'
 import { botEnvPath, botsDirOf } from '../core/declared.ts'
@@ -109,8 +110,9 @@ let cachedTailnetName: string | null = null
 export async function tailnetHostName(): Promise<string | null> {
   if (cachedTailnetName !== null) return cachedTailnetName
   try {
-    if (commandExists('tailscale')) {
-      const r = await execCapture(['tailscale', 'status', '--json'])
+    const ts = tailscaleCommand()
+    if (ts) {
+      const r = await execCapture([...ts, 'status', '--json'])
       if (r.code === 0 && r.stdout) {
         const self = (JSON.parse(r.stdout) as { Self?: { DNSName?: string } }).Self
         const dns = String(self?.DNSName ?? '').replace(/\.$/, '')
@@ -139,8 +141,9 @@ let cachedShortHost: string | null = null
 export async function shortHostName(): Promise<string> {
   if (cachedShortHost !== null) return cachedShortHost
   try {
-    if (commandExists('tailscale')) {
-      const r = await execCapture(['tailscale', 'status', '--json'])
+    const ts = tailscaleCommand()
+    if (ts) {
+      const r = await execCapture([...ts, 'status', '--json'])
       if (r.code === 0 && r.stdout) {
         const self = (JSON.parse(r.stdout) as { Self?: { DNSName?: string; HostName?: string } }).Self
         const name = String(self?.DNSName ?? '').split('.')[0] || String(self?.HostName ?? '')
