@@ -331,8 +331,15 @@ describe('rule 4: what is private reads as missing', () => {
   test('when git cannot say, every note is held back', async () => {
     const { t, dir, j } = await gitBrain('')
     expect(await morePrivateNotes(dir, ['memory/tomato-plan.md'], 'memory/MEMORY.md')).toEqual(new Set())
-    // Too slow counts as cannot say (no process starts and answers in a millisecond).
-    expect(await morePrivateNotes(dir, ['memory/tomato-plan.md'], 'memory/MEMORY.md', 1)).toEqual(new Set(['memory/tomato-plan.md']))
+    // Too slow counts as cannot say: a git that would take 20 seconds is stopped, and its silence is not "nothing is private".
+    const bin = join(dir, 'slow-bin')
+    await mkdir(bin)
+    await writeFile(join(bin, 'git'), '#!/bin/sh\nexec sleep 20\n', { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    try {
+      expect(await morePrivateNotes(dir, ['memory/tomato-plan.md'], 'memory/MEMORY.md', 100)).toEqual(new Set(['memory/tomato-plan.md']))
+    } finally { process.env.PATH = path }
     await writeFile(join(dir, '.git', 'config'), 'not a config [[[\n')
     expect(ids(await t.tool(j, FIND))).toEqual([])
     expect(await t.tool(j, READ)).toMatchObject({ ok: false, status: 404 })
