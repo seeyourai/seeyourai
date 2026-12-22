@@ -143,6 +143,12 @@ export interface Job {
   /** The clone that delegated this task, and its job when the clone has a job record. */
   startedByClone?: string
   parent?: string
+  /** A HELPER (workers/job-helper.ts): the job `parent` started it to review these commits of its own, and is waiting for its words. `told`: that job has read its end. */
+  helper?: HelperOf & { told?: true }
+  /** The commits this job last sent up while it runs, for its helper (`<id>.pack.bundle`); `n`: how many times it has. Read from the bundle, not from what the job says. */
+  pack?: { commit: string; base: string; commits: number; sha256: string; bytes: number; at: number; n: number }
+  /** Its landing (workers/job-landing.ts): the last try, its `attempt` number, the hash of the landing file it ran, and how it ended (`unknown`: nobody saw the end, it may be merged). `commit`: what was reviewed. `tip`: the one commit made of it, which is what lands. `pid`: the program that runs it; `proc`: the landing file's own process, written down before it runs. Starts are in seconds since the epoch, null when they could not be read. */
+  land?: { state: 'running' | 'landed' | 'stopped' | 'unknown'; commit: string; tip?: string; title: string; attempt: number; file: string; pid: number; pidStart?: number | null; proc?: { pid: number; start: number | null }; at: number; endedAt?: number; url?: string; why?: string; output?: string }
   /** The worker said it reads this job's inbox (a Claude Code job): `job say` reaches it at its next turn. */
   steerable?: true
   /** The job's turn is over (its result came; its input is closed): a message now would be lost. */
@@ -198,6 +204,8 @@ export interface Job {
   /** Why it failed or was cancelled, in a few words. */
   reason?: string
   result?: string
+  /** The result was cut at the size limit, by the worker or here: what is missing may be its end, so nothing is decided from it (helperVerdict). */
+  resultCut?: true
   exitCode?: number | null
   /** The commits a `--repo` job made, packed by its worker and kept here (workers/job-bundle.ts): `seeyourai job fetch <id>` lands them as branch `job/<id>`. */
   bundle?: { bytes: number; commits: number; sha256: string; branches: string[]; at: number }
@@ -267,6 +275,9 @@ export interface Job {
   clone?: JobClone
 }
 
+/** The commits a helper looks at: `commit` on top of `base`, in the bundle with this hash. */
+export interface HelperOf { commit: string; base: string; commits: number; sha256: string }
+
 /**
  * The clone part of a clone job (instances/instances.ts). The `i-` id stays the clone's name: its address
  * `<agent>+<id>`, its thread, its tmux session `<agent>--<id>` and its proposals' source `instance:<id>`.
@@ -331,6 +342,7 @@ export function newJob(
     startedByOwner?: boolean
     startedByClone?: string
     parent?: string
+    helper?: HelperOf
     timeoutSec?: number
     queueTimeoutSec?: number
     askedBy?: string
@@ -373,6 +385,7 @@ export function newJob(
     ...(o.startedByOwner ? { startedByOwner: true as const } : {}),
     ...(o.startedByClone ? { startedByClone: o.startedByClone } : {}),
     ...(o.parent ? { parent: o.parent } : {}),
+    ...(o.helper ? { helper: o.helper } : {}),
     ...(o.askedBy ? { askedBy: o.askedBy } : {}),
     ...(o.askedBy || o.card ? { agent: o.askedBy ?? o.card!.bot } : {}),
     ...(runner ? { runner } : {}),
@@ -513,7 +526,7 @@ function equivCost(model: string, t: JobTokens, at: number): number | undefined 
   return priced && Number.isFinite(v) && v > 0 ? Math.round(v * 1e6) / 1e6 : undefined
 }
 
-export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; resultCut?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}: this report (a result or commits) came too late and was refused`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -524,6 +537,7 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   // A cancel the job's own timeout asked for is a failure ("timed out after Ns", exit 1), not a cancel.
   const status: JobStatus = job.cancelRequested && said !== 'done' ? (job.timedOut ? 'failed' : 'cancelled') : said
   const result = typeof o.result === 'string' ? o.result.slice(0, MAX_RESULT_BYTES) : ''
+  const resultCut = o0.resultCut === true || (typeof o.result === 'string' && o.result.length > MAX_RESULT_BYTES)
   const exitCode = job.timedOut && status === 'failed' ? 1 : typeof o.exitCode === 'number' && Number.isInteger(o.exitCode) ? o.exitCode : null
   // Cost only when the runner gave a real number; a blocked run is a done one that stopped on a question.
   // A local model costs nothing: Claude Code reports a list price even when it talks to Ollama, so none is kept.
@@ -542,7 +556,7 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   const filesLeft = cleanLeftOut(o.filesLeft)
   // No done tool, and the plain result ends on a question with nothing asked through the ask tool: nobody could answer it.
   const plainQuestion = status === 'done' && !dc && o.blocked !== true && !job.questions?.length && endsWithQuestion(result)
-  const more: Partial<Job> = { result, exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
+  const more: Partial<Job> = { result, ...(resultCut ? { resultCut } : {}), exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 
@@ -576,7 +590,7 @@ export function finishLate(job: Job, worker: string, body: Parameters<typeof fin
   const lost = job.lost
   if (!lost || !isFinal(job.status)) return bad(`the job is over (${job.status}): this report was refused`)
   if (now - lost.at > LATE_DELIVERY_MS) return bad('the job is over: its late delivery window has closed')
-  const { outcome: _o, endedAt: _e, reason: _r, result: _res, exitCode: _x, commitsLost: _c, unansweredQuestion: _u, lost: _l, tailKeyHash: _t, ...open } = job
+  const { outcome: _o, endedAt: _e, reason: _r, result: _res, resultCut: _rc, exitCode: _x, commitsLost: _c, unansweredQuestion: _u, lost: _l, tailKeyHash: _t, ...open } = job
   const said = body.status === 'cancelled' ? 'failed' : body.status
   // It ended, for its cost and length, when it was lost; `deliveredLate` is when its end arrived.
   const step = finish({ ...open, status: 'running', jobKeyHash: lost.keyHash }, worker, { ...body, status: said, ...(body.status === 'cancelled' ? { reason: 'the worker disconnected; it stopped the job when it reconnected' } : {}) }, lost.at)

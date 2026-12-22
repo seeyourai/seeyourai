@@ -515,7 +515,7 @@ describe('the tool server (MCP over stdio) through the runner\'s file bridge', (
     const pump = (async () => { while (!stop) { await runner.tick(); await yieldTurn() } })()
     const s = serve(dir)
     const list = await (await s.ask('tools/list')).done()
-    expect(list.result.tools.map((x: { name: string }) => x.name)).toEqual(['ask', 'propose', 'note', 'link', 'mail', 'rename', 'done'])
+    expect(list.result.tools.map((x: { name: string }) => x.name)).toEqual(['ask', 'propose', 'note', 'link', 'helper', 'land', 'mail', 'rename', 'done'])
 
     const asking = await s.ask('tools/call', { name: 'ask', arguments: { question: 'Which branch?' } })
     await until(async () => ((await t.jobs.get(j.id))!.questions?.length ?? 0) === 1, 'the question to reach the primary')

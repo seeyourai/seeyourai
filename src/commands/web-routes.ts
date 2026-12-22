@@ -62,7 +62,7 @@ import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-route
 import { queueRoutes } from './queue-routes.ts'
 import { createWorkQueue, type WorkQueue } from './work-queue.ts'
 import {
-  createJobService, createWorkerCommandService, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, type WorkerCommandService,
+  copyHooks, createJobService, createWorkerCommandService, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, type WorkerCommandService,
   type WorkerEndpoint, type WorkerServiceControl,
 } from '../workers/app.ts'
 import { createJobMail, type JobService, readOwnerLimits } from '../workers/index.ts'
@@ -217,6 +217,9 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const identify = opts.identifyNode ?? createNodeIdentifier()
+  const jobOpts: JobRouteOpts = { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) }
+  // A running job's reviewer starts through these same routes' checks (workers/job-helper-start.ts).
+  jobs.bindCopies?.(copyHooks(jobOpts))
   return async (req, ctx = {}) => {
     const url = new URL(req.url)
 
@@ -270,7 +273,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     // Worker computers' calls, and this computer's jobs for them (job-routes.ts). A worker token
     // goes no further than this.
     {
-      const r = await jobRoutes(req, url, ctx, { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) })
+      const r = await jobRoutes(req, url, ctx, jobOpts)
       if (r) return r
     }
     {

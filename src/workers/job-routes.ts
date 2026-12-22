@@ -7,7 +7,9 @@
 //   GET  /api/worker/next?wait=25                                → 204, or {job: {id, prompt, timeoutSec, jobKey}}
 //   POST /api/worker/jobs/<id>/events  (x-job-key) {seq, events} → {cancel}   (also the heartbeat)
 //   POST /api/worker/jobs/<id>/finish  (x-job-key) {status, result, exitCode}
-//   POST /api/worker/jobs/<id>/tool    (x-job-key) {tool: ask|wait|propose|note|link|done, ...}   (workers/job-tools.ts)
+//   POST /api/worker/jobs/<id>/tool    (x-job-key) {tool: ask|wait|helper|land|propose|note|link|done, ...}   (workers/job-tools.ts)
+//   POST /api/worker/jobs/<id>/pack    (x-job-key, x-commits, x-base)  a running job's commits so far, for its helper (workers/job-helper.ts) or its landing (workers/job-landing.ts)
+//   GET  /api/worker/jobs/<id>/start   (x-job-key)   the commits a helper is to review
 //   GET  /api/worker/jobs/<id>/inbox?after=N&wait=25  (x-job-key)   → {messages, ended}   a live instance's messages (docs/WORKERS.md)
 //
 // THIS computer's routes, for its own bots (loopback) and its signed-in owner; never a worker

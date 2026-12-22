@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { needs } from './helpers/capabilities.ts'
 import { generateKeyPairSync } from 'node:crypto'
-import { link, lstat, mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/access/auth-store.ts'
@@ -613,6 +613,20 @@ describe('work is never thrown away: a branch named job, local clones, a kept ch
     expect(made).toMatchObject({ kind: 'ok', commits: 1 })
     const seen = await inspectBundle(w.out, ID)
     expect(seen.ok && seen.refs.map(r => `${r.ref} ${r.sha}`)).toEqual([`refs/heads/job/${ID} ${tip}`])
+  })
+  test('packing changes nothing of the job\'s: not a branch, a ref, the index, or a file it is working on', async () => {
+    const w = await world()
+    await commit(w.jobDir, 'b.txt', 'second')
+    for (const b of ['job', 'side']) await git(w.jobDir, 'branch', b)
+    await writeFile(join(w.jobDir, 'staged.txt'), 'staged\n')
+    await git(w.jobDir, 'add', 'staged.txt')
+    await writeFile(join(w.jobDir, 'b.txt'), 'half done\n')
+    const state = async () => [await git(w.jobDir, 'for-each-ref'), await git(w.jobDir, 'symbolic-ref', 'HEAD'), (await readFile(join(w.jobDir, '.git', 'index'))).toString('hex'), await readFile(join(w.jobDir, 'b.txt'), 'utf8'), (await readdir(join(w.jobDir, '.git'), { recursive: true })).sort()]
+    const before = await state()
+    expect(await makeJobBundle({ jobDir: w.jobDir, jobId: ID, baseSha: w.base, outFile: w.out, git: plainGit })).toMatchObject({ kind: 'ok', commits: 1 })
+    expect(await state()).toEqual(before)
+    // And what was packed can be fetched where it is wanted.
+    expect(await fetchJobBundle({ bundleFile: w.out, jobId: ID, repoDir: w.mine })).toMatchObject({ ok: true })
   })
   test('a branch named job/<id>/x does not block packing either', async () => {
     const w = await world()

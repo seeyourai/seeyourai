@@ -46,17 +46,28 @@ export function commandExists(name: string): boolean {
 }
 
 export interface GroupResult extends ExecResult {
-  /** Why it was ended, when it did not end itself. */
-  ended?: 'timeout' | 'aborted'
+  /** Why it was ended, when it did not end itself. `refused`: `opts.started` threw. */
+  ended?: 'timeout' | 'aborted' | 'refused'
+  /** With `opts.started`: the command was never let go, so nothing of it ran. */
+  ran?: false
+  /** The signal that ended it, whoever sent it. */
+  signal?: string
 }
+
+/** Waits for one line before it becomes the command. A parent that dies first closes the pipe, and then nothing runs. */
+const GATE = 'IFS= read -r go && [ "$go" = go ] || exit 125; exec "$@" </dev/null'
 
 /** Like execCapture, for a command that starts others (git and its ssh): it and all it
  *  started are ended together, and what one of them still holds open is not waited for. */
 export async function execGroup(
   cmd: string[],
-  opts: { cwd?: string; env?: Record<string, string | undefined>; timeoutMs: number; signal?: AbortSignal },
+  opts: {
+    cwd?: string; env?: Record<string, string | undefined>; timeoutMs: number; signal?: AbortSignal
+    /** Told the process (and group) id before the command runs, to write it down; the command starts only once this is done. */
+    started?: (pid: number) => Promise<void>
+  },
 ): Promise<GroupResult> {
-  const spawn = () => Bun.spawn(cmd, { cwd: opts.cwd, env: opts.env ?? process.env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true })
+  const spawn = () => Bun.spawn(opts.started ? ['/bin/sh', '-c', GATE, 'sh', ...cmd] : cmd, { cwd: opts.cwd, env: opts.env ?? process.env, stdin: opts.started ? 'pipe' : 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true })
   let proc: ReturnType<typeof spawn>
   try {
     proc = spawn()
@@ -69,7 +80,7 @@ export async function execGroup(
       process.kill(-proc.pid, 'SIGKILL')
     } catch { /* gone */ }
   }
-  const end = (why: 'timeout' | 'aborted') => () => {
+  const end = (why: 'timeout' | 'aborted' | 'refused') => () => {
     ended ??= why
     kill()
   }
@@ -92,12 +103,27 @@ export async function execGroup(
     }
   })().catch(() => {})
   const read = Promise.all([drain(reader, t => { stderr += t }), drain(outReader, t => { stdout += t.length + stdout.length > 1_000_000 ? '' : t })])
+  let ran = !opts.started
   try {
+    if (opts.started) {
+      try {
+        await opts.started(proc.pid)
+        const gate = proc.stdin
+        if (!ended && gate && typeof gate !== 'number') {
+          ran = true
+          gate.write('go\n')
+          await gate.end()
+        }
+      } catch (err) {
+        if (!ran) stderr += err instanceof Error ? err.message : String(err)
+        end('refused')()
+      }
+    }
     const code = await proc.exited
     if (ended) kill() // what was being started just then
     // A helper that stays (a credential cache) can keep the pipe.
     await Promise.race([read, new Promise(r => setTimeout(r, 500))])
-    return { code, stdout: stdout.trim(), stderr: stderr.trim(), ...(ended ? { ended } : {}) }
+    return { code, stdout: stdout.trim(), stderr: stderr.trim(), ...(ended ? { ended } : {}), ...(ran ? {} : { ran: false as const }), ...(proc.signalCode ? { signal: proc.signalCode } : {}) }
   } finally {
     clearTimeout(timer)
     opts.signal?.removeEventListener('abort', abort)

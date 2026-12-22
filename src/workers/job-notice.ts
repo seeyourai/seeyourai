@@ -81,6 +81,9 @@ export function minutesWords(ms: number): string {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
 }
 
+/** What is said wherever a landing whose end nobody saw is shown: the job, the card, the notice, the mail. */
+export const LAND_UNKNOWN = 'unknown: it may be merged, look at the repo'
+
 /** The notice, written to stand alone: "HELP-12 *Fix the call button*: PR #340 ready (job on demo-linux, Claude Code · plan, 14 min)." */
 export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; events: readonly JobEvent[] }): string {
   const { job, kind } = o
@@ -94,10 +97,14 @@ export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; even
     ? ` Files: ${job.files.length} (${kindsWords(job.files)}, ${sizeWords(job.files.reduce((n, f) => n + f.bytes, 0))}), on the job's page or with ${filesFetchCommand(job.id)}.`
     : ''
   // An end that came after a lost connection says so: whoever was told it failed hears the real end once more.
-  const changed = (job.deliveredLate ? ` It was ${LATE_LINE}.` : '') + (job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : '') + files
+  // Its landing (workers/job-landing.ts), from this computer's own record: never the job's word for it.
+  const landed = job.land?.state === 'landed'
+  const landing = job.land?.state === 'running' ? ' Its change is still landing: you hear when that is over.' : job.land?.state === 'stopped' ? ` Its change was NOT merged: "${oneLine(job.land.why ?? '', 200)}".` : job.land?.state === 'unknown' ? ` Its change is ${LAND_UNKNOWN}.` : ''
+  const changed = landing + (job.deliveredLate ? ` It was ${LATE_LINE}.` : '') + (job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : '') + files
   switch (kind) {
     case 'pr': {
       const pr = prOf(o.events, job.repo)!
+      if (landed) return `${NOTICE_PREFIX}${head}: PR #${pr.n} merged ${where}.${changed} ${pr.url}`
       return `${NOTICE_PREFIX}${head}: PR #${pr.n} ready ${where}.${changed} ${pr.url}`
     }
     case 'blocked': {
@@ -107,7 +114,7 @@ export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; even
     case 'failed':
       return `${NOTICE_PREFIX}${head}: failed ${where}.${changed} Reason given: "${oneLine(job.reason ?? job.result ?? 'it did not finish', 200)}"`
     default:
-      return `${NOTICE_PREFIX}${head}: done, ready for you to check ${where}.${changed}`
+      return `${NOTICE_PREFIX}${head}: ${landed ? 'merged' : 'done, ready for you to check'} ${where}.${changed}`
   }
 }
 

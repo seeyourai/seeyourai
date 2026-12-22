@@ -89,7 +89,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery') }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start') }
     // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
@@ -116,6 +116,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
         ...(got.job.package ? { package: { sha256: got.job.package.sha256, files: got.job.package.files, bytes: got.job.package.bytes } } : {}),
         ...(got.job.instance ? { instance: got.job.instance, lifetime: 'open' } : {}),
         ...(got.job.steerable ? { steerable: true } : {}),
+        ...(got.job.helper && got.job.parent ? { start: { parent: got.job.parent, commit: got.job.helper.commit } } : {}),
         // Both sides deliver late: the worker keeps this job's end when it cannot send it, and sends it once it is back (an older worker ignores it).
         ...(got.job.lateOk ? { late: true } : {}),
         // This computer keeps files a one-shot job brings back (workers/job-outputs.ts): the worker makes the folder and tells the job. An older worker ignores it.
@@ -186,7 +187,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     const r = await o.workerCommands.finish(cm[1]!, worker, enrollment, { nonce: b.nonce, ok: b.ok, result: b.result, error: b.error, auditWriteFailed: b.auditWriteFailed })
     return r.ok ? Response.json({ ok: true, status: r.command.status }, nostore) : no(r.error, r.status)
   }
-  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package|tool|inbox|bundle|file)$/.exec(p)
+  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package|tool|inbox|bundle|pack|start|file)$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return null
   if (m[2] === 'inbox') {
     if (req.method !== 'GET') return no('GET only', 405)
@@ -199,7 +200,13 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     const gz = await o.jobs.getPackage(m[1]!, worker, req.headers.get('x-job-key'))
     return gz ? new Response(gz, { headers: { 'content-type': 'application/gzip', 'cache-control': 'no-store' } }) : no('no package for this job', 404)
   }
-  if (m[2] === 'bundle') {
+  if (m[2] === 'start') {
+    // The commits a helper is to review, for its own worker with its own key (workers/job-helper.ts).
+    if (req.method !== 'GET') return no('GET only', 405)
+    const data = await o.jobs.getStart(m[1]!, worker, req.headers.get('x-job-key'))
+    return data ? new Response(new Uint8Array(data), { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } }) : no('no commits for this job', 404)
+  }
+  if (m[2] === 'bundle' || m[2] === 'pack') {
     // A repo job's commits (workers/job-bundle.ts): raw bytes, the job's own key, before it ends. The gate (workers/worker-auth.ts) refused
     // an oversize content-length before reading anything, and read the body once for the signature: it is taken from there, not read again.
     if (req.method !== 'POST') return no('POST only', 405)
@@ -208,6 +215,10 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     const got = verifiedBodies.get(req) ?? new Uint8Array(await req.arrayBuffer())
     if (got.length > BUNDLE_MAX_BYTES) return no(`a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, 413)
     const data = Buffer.from(got.buffer, got.byteOffset, got.length)
+    if (m[2] === 'pack') {
+      const r = await o.jobs.putPack(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')), req.headers.get('x-base') ?? '')
+      return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
+    }
     const r = await o.jobs.putBundle(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')), enrollment)
     return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
   }
@@ -240,6 +251,6 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   // The worker's sandbox cannot run this repo's setup step (read from its job.json there, after placement): once, the job goes to a computer that can.
   const mv = await moveOnSetupRefusal(o, m[1]!, worker, key, b)
   if (mv.moved) return Response.json({ ok: true, status: mv.job.status }, nostore)
-  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft }, enrollment)
+  const r = await o.jobs.finish(m[1]!, worker, key, { status: b.status, result: b.result, resultCut: b.resultCut, exitCode: b.exitCode, costUsd: b.costUsd, billing: b.billing, blocked: b.blocked, tokens: b.tokens, modelUsed: b.modelUsed, limitHit: b.limitHit, reason: mv.reason ?? b.reason, commitsLost: b.commitsLost, diffStat: b.diffStat, filesLeft: b.filesLeft }, enrollment)
   return r.ok ? Response.json({ ok: true, status: r.job.status }, nostore) : no(r.error, r.status)
 }

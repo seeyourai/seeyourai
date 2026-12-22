@@ -635,6 +635,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         await say1(cur, secretKinds(c.text).length ? 'A reply that looked like it held a secret was not shown.' : c.text)
         return { ok: true }
       }
+      case 'helper': case 'helper_wait': case 'land': case 'land_wait': return { ok: false, error: 'a clone on this computer starts jobs with the command line: seeyourai job run --repo <url> "<task>"', status: 403 }
       case 'link': await cardAct(cur, { action: 'link', id: cur.card?.id ?? '', url: c.url, label: c.label ?? `instance ${cur.id}` }); return { ok: true }
       case 'done': {
         await cardNote(cur, `Clone ${cur.id} finished${c.blocked ? ' blocked' : ''}. ${cur.agent} decides what happens to this card.\n\n${c.summary.slice(0, 3000)}`)

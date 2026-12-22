@@ -473,6 +473,8 @@ A job's Claude Code has one tool server of its own (`mcp__job__*`), the only MCP
 | `ask(question)` | The job is **blocked**. The question goes on the card and to the agent as mail from `<agent>+<job id>`. The call waits (up to about 20 minutes) and returns the answer. |
 | `propose(kind, name, content, op?)` | A `skill` or `note` (`op`: `add`, `replace`, or `archive` for a skill) for the agent to consider. It becomes a **change** `c-<hex>` in the agent's queue, with a mail notice quoting it as data. Nothing is written until the agent accepts it. |
 | `note(text)`, `link(url)` | On the card. |
+| `helper(task, tier?, minutes?)` | Only a job with a repo, on a computer you marked trusted. Starts a reviewer for the job's own commits (another job of the same agent, on any trusted computer with a free slot) and waits for its words, which end in `VERDICT: SHIP`, `FIX FIRST` or `OWNER DECIDES`. The job commits first. At most 4 in one job, one at a time; a reviewer starts none itself and ends with the job. Not for a job on outside input or a restricted agent. [How it works](design/copies-land-their-work.md). |
+| `land(title, text)` | Off until you turn it on. Lands the job's commits once a reviewer has said SHIP about exactly those, and answers merged, or stopped and why. See [Jobs that land their own work](#jobs-that-land-their-own-work). |
 | `done(summary, blocked?)` | Ends the job. `blocked: true` records that it stopped on an unanswered question. The agent checks the work and closes the card. |
 | `check()` | Only for a job that may run its repo's check ("A repo's check", above). Runs it and returns its result. The worker answers this one itself; it never reaches the primary. |
 
@@ -481,6 +483,28 @@ Answer with `seeyourai job answer <id> "<text>"` (add `--question q2` when sever
 A job does not run with `--safe-mode` (Claude Code starts no MCP server at all under it, not even the job's own). What keeps the job's folder from changing how it loads is `--setting-sources ''` plus `--strict-mcp-config` (checked against a hostile folder: settings, hooks, `.mcp.json`, CLAUDE.md, AGENTS.md, skills, agents, commands and plugins in it were all ignored). A worker that does not send `x-worker-features: job-tools` is not given a job for an agent: the job ends at once with the reason. A job gets its own temp folder, `.seeyourai-tmp` inside its job folder (with a `.gitignore` of `*`), and `TMPDIR`, `TMP` and `TEMP` point there (on macOS Claude Code sets its own `TMPDIR` for its Bash sandbox, so there `TMP` and `TEMP` reach the job but `TMPDIR` does not).
 
 The tool server holds no key and no address: it writes request files in a folder in the worker's own run folder (`<home>/worker/run/<job>.bridge`), which the job's sandbox cannot write, and the worker sends them to the primary with the job's own key, which opens only that job. So the job cannot forge a request or an answer; the worker ignores a link, a file with other links or an oversize file, takes at most two calls at a time, and does not wait forever for a stuck one. The server starts in the run folder, never the job's folder (where a `bunfig.toml` or `.env` would load).
+
+### Jobs that land their own work
+
+Off by default. You turn it on for one agent and one repo, signed in at your own terminal on the computer the agent lives on:
+
+```
+seeyourai job landing allow <url> --agent <name> --into <your checkout of that repo>
+seeyourai job landing list
+seeyourai job landing remove <url> --agent <name>
+```
+
+The steps are one executable file, `config/land` in the agent's folder, written by you or the agent. A job cannot name or change it. It is started with no arguments, in that checkout, after the job's commits were fetched there and made into one commit on branch `job/<id>`: the reviewed files, on the commit the change builds on, with the title and the text as its message and you (`user.name` and `user.email` in that checkout) as its author. It gets:
+
+| Variable | What it holds |
+|---|---|
+| `LAND_TITLE_FILE`, `LAND_TEXT_FILE` | Files with the title and the text the job wrote. Treat them as text from outside: read them as files (`--body-file`), and check them before they become public. |
+| `LAND_BRANCH`, `LAND_COMMIT`, `LAND_BASE` | The branch, the one commit on it, and the commit it builds on. |
+| `LAND_REPO` | The repo's URL. |
+
+Exit 0 means merged; anything else means stopped, and the job gets the end of what it printed. Print the pull request's URL and it goes on the card. It has 30 minutes, and the environment has only the basics (`PATH`, `HOME`, your user name and shell, the temp and settings folders, the locale) and your ssh agent, so it signs in as you do; no tokens or other variables. `PATH` is the dashboard service's: use full paths, or set it in the file, for tools you installed yourself. **It must not run the repo's own code** (tests, build, hooks): it runs outside any sandbox. Push the branch and wait for the git host's checks instead. The branch is taken out of your checkout afterwards.
+
+It is refused unless the job runs on a computer you marked trusted, is not on outside input, the commit it builds on is in the remote's default branch, and a review of exactly its commits said SHIP and none said FIX FIRST. One `OWNER DECIDES` stops the job's landing for good and mails the agent. At most 3 tries a job, one landing at a time in a repo. Cancelling the job stops a landing under way. When the landing file was cut off (cancelled, out of time, or the dashboard stopped in the middle), the job, its card and the notice say `unknown: it may be merged, look at the repo`, and the job does not try again. [Design](design/copies-land-their-work.md).
 
 ### Changes: the agent accepts or declines
 

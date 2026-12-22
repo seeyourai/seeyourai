@@ -9,6 +9,7 @@ import { pinnedTls, signWorkerRequest } from './worker-trust.ts'
 import { type ToolResult } from './job-tools.ts'
 import { PACKAGE_LIMITS } from '../link/agent-package.ts'
 import type { InboxFile } from './job-files.ts'
+import { BUNDLE_MAX_BYTES } from './job-bundle.ts'
 import { lateAnswerOf, type LateAnswer, type LateSender } from './late-delivery.ts'
 import { Fetch, JobLink, JoinDeps, PrimaryFile, RunDeps, WorkerJobPayload } from './worker-types.ts'
 import { POLL_GRACE_MS } from './worker-kit.ts'
@@ -227,6 +228,18 @@ export function primaryLink(primary: PrimaryFile, job: WorkerJobPayload, d: Pick
       const retry = res.status >= 500 || res.status === 408 || res.status === 429 || (res.status === 401 && await refusalOf(res) !== 'revoked')
       const j = (await res.json().catch(() => null)) as { error?: unknown } | null
       return { ok: false, error: typeof j?.error === 'string' ? j.error : `the primary answered ${res.status}`, ...(retry ? { retry: true as const } : {}) }
+    },
+    sendPack: async b => {
+      const res = await f(`${base}/pack`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey, 'x-commits': String(b.commits), 'x-base': b.base }, body: await readFile(b.file), signal: AbortSignal.timeout(5 * 60_000) })
+      if (res.ok) return { ok: true }
+      const j = (await res.json().catch(() => null)) as { error?: unknown } | null
+      return { ok: false, error: typeof j?.error === 'string' ? j.error : `the primary answered ${res.status}`, status: res.status }
+    },
+    fetchStart: async () => {
+      const res = await f(`${base}/start`, { method: 'GET', headers: { 'x-job-key': job.jobKey }, signal: AbortSignal.timeout(5 * 60_000) })
+      if (!res.ok || Number(res.headers.get('content-length')) > BUNDLE_MAX_BYTES) return null
+      const buf = Buffer.from(await res.arrayBuffer())
+      return buf.length > BUNDLE_MAX_BYTES ? null : buf
     },
     sendFile: async file => {
       const res = await f(`${base}/file?name=${encodeURIComponent(file.name)}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-job-key': job.jobKey }, body: file.data, signal: AbortSignal.timeout(5 * 60_000) })

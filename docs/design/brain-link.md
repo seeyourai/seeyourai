@@ -253,6 +253,8 @@ working.
 | `propose(kind, name, content, op)` | yes | A note or skill for the agent's queue; the agent accepts or declines, and the worker is told why. |
 | `note(text)`, `link(url)` | yes | On the card. |
 | `done(summary, blocked?)` | yes | Ends the work with an outcome. |
+| `helper(task)` | repo jobs on a trusted computer | Starts a reviewer for the job's own commits and waits for its words ([how](copies-land-their-work.md)). |
+| `land(title, text)` | the same jobs, once the owner turned it on for the agent and the repo | Lands commits a reviewer said SHIP about, by the agent's landing file on the primary ([how](copies-land-their-work.md)). |
 | `mail(to, subject, body)` | clones only | Mail another agent the agent knows, sent from `<agent>+<id>` and marked as from a worker. **New: every worker**, with the same limits. |
 | `memory_search(query)` | new | Searches the agent's live memory (not only the snapshot): returns slugs, descriptions and a line of context, private and quarantined notes left out by the same rules as the package. |
 | `memory_read(slug)` | new | One note, live, by the package's rules (no `private: true`, no handoffs, size cap). |
