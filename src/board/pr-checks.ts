@@ -19,7 +19,7 @@ export type PrVerdict =
 export const GH_TIMEOUT_MS = 8_000
 const TIMED_OUT = { timedOut: true } as const
 
-export interface PrCheckOpts { gh?: GhRunner; /** Resolves after `ms`; a test passes one that is already done. */ after?: (ms: number) => Promise<void>; now?: () => number; cache?: Map<string, { at: number; v: PrVerdict }> }
+export interface PrCheckOpts { gh?: GhRunner; /** Resolves after `ms`; a test passes one that is already done. */ after?: (ms: number) => Promise<void>; now?: () => number; cache?: Map<string, { at: number; v: PrVerdict }>; /** Pull requests this computer itself just saw merged: not asked about. Every other one on the card still is. */ merged?: readonly string[] }
 
 export const CHECK_CACHE_MS = 60_000
 const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)(?:[/?#].*)?$/i
@@ -86,7 +86,7 @@ async function one(url: string, o: PrCheckOpts): Promise<PrVerdict> {
 export async function checkCardPrs(links: readonly { url: string }[] | undefined, o: PrCheckOpts = {}): Promise<PrVerdict> {
   const urls = prLinks(links)
   if (!urls.length) return { state: 'none' }
-  const all = await Promise.all(urls.map(u => one(u, o)))
+  const all = await Promise.all(urls.map(u => (o.merged?.includes(u) ? { state: 'ok' as const } : one(u, o))))
   const bad = all.filter((v): v is Extract<PrVerdict, { state: 'refuse' }> => v.state === 'refuse')
   if (bad.length) return { state: 'refuse', reason: bad.map(b => b.reason).join('; ') }
   const unk = all.filter((v): v is Extract<PrVerdict, { state: 'unknown' }> => v.state === 'unknown')

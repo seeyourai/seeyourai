@@ -16,8 +16,10 @@ export type LookupCall = Extract<ToolCall, { tool: 'find' | 'read' }>
 /** The agent a job is for, as its record says it: the ID tells it from a later agent of that name (undefined = the record has none). */
 export interface LookupAgent { name: string; id: string | undefined }
 export const lookupAgentOf = (job: Pick<Job, 'agent' | 'agentId'>): LookupAgent => ({ name: job.agent ?? '', id: job.agentId })
+/** What this computer itself asks before a job lands (land-news.ts): the notes that changed since then (ms), by the same rules as the job's own `find`. */
+export interface ChangedNotesCall { tool: 'find'; kind: 'note'; words: ''; since: number }
 /** Looks in the brain of the agent of the job's record. A throw = the brain could not be read. */
-export type BrainLookup = (agent: LookupAgent, call: LookupCall) => Promise<ToolResult>
+export type BrainLookup = (agent: LookupAgent, call: LookupCall | ChangedNotesCall) => Promise<ToolResult>
 
 export const isLookup = (tool: unknown): tool is 'find' | 'read' => tool === 'find' || tool === 'read'
 
@@ -45,7 +47,7 @@ export function lookupLog(call: LookupCall, r: ToolResult): string {
 }
 
 /** Runs one look-up; a brain that could not be read is an error, never "nothing found". */
-export async function runLookup(look: BrainLookup, agent: LookupAgent, call: LookupCall, log: (line: string) => void): Promise<ToolResult> {
+export async function runLookup(look: BrainLookup, agent: LookupAgent, call: LookupCall | ChangedNotesCall, log: (line: string) => void): Promise<ToolResult> {
   try { return await look(agent, call) } catch (e) {
     log(`a look-up in ${agent.name}'s brain failed: ${e instanceof Error ? e.message : String(e)}`)
     return { ok: false, error: 'it could not be read just now', status: 503 }

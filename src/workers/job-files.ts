@@ -8,12 +8,12 @@
 // and turns events into notes on the job's card (job-card.ts) with the board code that already
 // exists (board/store.ts changeBoard), signed as the job.
 
-import { boardOf } from '../board/index.ts'
+import { boardOf, checkCardPrs, type PrCheckOpts } from '../board/index.ts'
 import { createReadStream } from 'node:fs'
 import { appendFile, copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
-import { BUNDLE_MAX_BYTES, dropJobBranch, inspectBundle, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
+import { BUNDLE_MAX_BYTES, dropJobBranch, dropLooks, fetchJobBundle, inspectBundle, isAncestor, mainTouched, remoteDefaultTip, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
 import { ANOTHER_AGENT, copyRefusal, HELPER_LIMITS, helperRefusal, helperResultText, helpersOf, helperTime, helperVerdict, jobEnding, VERDICT_WORDS, type CopyHooks } from './job-helper.ts'
 import { jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
@@ -26,7 +26,7 @@ import { agentIdNow } from '../agents/names.ts'
 import { cleanReport, type TakeOverOrder } from './take-over-view.ts'
 import { typedMessage } from './instance.ts'
 import type { TranscriptFs } from '../lib/claude/transcript-cache.ts'
-import { planCard, jobAuthor } from './job-card.ts'
+import { endsCard, firstLines, jobAuthor, mayFinishCard, planCard } from './job-card.ts'
 import { isLookup, lookupAgentOf, lookupLog, lookupRefusal, runLookup, type BrainLookup, type LookupCall } from './brain-lookup.ts'
 import { computerTrustedFor, jobTrustedComputer, onOutsideInput } from './trusted-computers.ts'
 import { answerHoldsSecret, asksForSecret, SECRET_NOT_SENT, SecretTextError } from './secret-ask.ts'
@@ -40,7 +40,8 @@ import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from 
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
 import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step } from './job-store.ts'
-import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, landingFor, landRefusal, landRunnerAlive, landText, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
+import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
+import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
 import { processStart } from '../service/index.ts'
 import { noteRepoAccess, repoRefused } from './repo-access.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
@@ -63,6 +64,8 @@ export interface JobServiceOpts {
   localEnabled?: () => Promise<boolean>
   /** Tests: how a landing reads the remote's default branch, and when a process started (workers/job-landing.ts). */
   landing?: { remoteTip?: RemoteTip; startOf?: StartOf }
+  /** Tests: how the pull requests on a card are asked about before a merged job's card is done (board/pr-checks.ts). */
+  prChecks?: PrCheckOpts
   /** Mail with the agent a job belongs to (workers/job-mail.ts); absent = questions and proposals stay on the card only. */
   mail?: {
     send(o: { agent: string; jobId: string; subject: string; body: string }): Promise<void>
@@ -422,8 +425,53 @@ export function createJobService(o: JobServiceOpts): JobService {
   }
   const keyOk = async (job: Job, key: string | null) => !!key && !!job.jobKeyHash && key.length < 200 && timingSafeEqual(await digest(key), job.jobKeyHash)
 
+  /** The links the job added that are not on its card yet: a note that waits its minute holds them back too. */
+  const linksToCome = async (job: Job): Promise<{ url: string; label: string }[]> => (await allEvents(job.id)).slice(job.card?.written ?? 0).flatMap(e => (e.type === 'link' ? [{ url: e.url, label: e.label ?? `job ${job.id}` }] : []))
+
+  /**
+   * Ask GitHub about the other pull requests of a job whose change is merged (`url`), before its end is taken: the board keeps the answer for a
+   * minute, so finishCard, which looks at the card again, does not hold every job while GitHub is asked. Outside serial.
+   */
+  const askPrs = async (id: string, url: string | undefined): Promise<void> => {
+    try {
+      const job = await read(id)
+      const botDir = job?.card && !job.card.done ? await o.botDir(job.card.bot) : null
+      if (!job?.card || !botDir) return
+      const found = await boardOf({ dir: botDir, name: job.card.bot }).find(job.card.id)
+      if (!('error' in found)) await checkCardPrs([...(found.card.links ?? []), ...await linksToCome(job)], { ...o.prChecks, ...(url ? { merged: [url] } : {}) })
+    } catch { /* finishCard asks itself, and says what is wrong */ }
+  }
+
+  /** The job's change is merged and it ended done: its card is marked done, once (job-card.ts says when). Any trouble leaves the card where it is, and the closing note proposes it. Inside serial. */
+  const finishCard = async (job: Job): Promise<Job> => {
+    if (!job.card || job.card.closed || job.card.done || !isFinal(job.status)) return job
+    const sent = job.bundle ? await inspectBundle(jobBundlePath(o.home, job.id), job.id).catch(() => null) : undefined
+    const tip = sent === undefined ? undefined : sent?.ok && sent.refs.length === 1 ? sent.refs[0]!.sha : null
+    // The same gate as the landing, asked again now: a trusted computer, no outside input, an agent that is not locked down.
+    if (!endsCard(job, tip) || await copyGate(job)) return job
+    const botDir = await o.botDir(job.card.bot)
+    if (!botDir) return job
+    const { url } = job.land!
+    try {
+      const board = boardOf({ dir: botDir, name: job.card.bot })
+      const found = await board.find(job.card.id)
+      if ('error' in found || found.idea || !mayFinishCard(found.card, found.board.statuses)) return job
+      const note = { now: new Date(now()), who: jobAuthor(job), by: 'bot' as const }
+      // The links still to come go on first: the board checks the pull requests that are on the card, not one added with the move or after it.
+      for (const l of await linksToCome(job)) await board.change({ action: 'link', id: found.card.id, ...l }, note)
+      await board.change({ action: 'done', id: found.card.id, why: firstLines(job.result ?? 'its change is merged'), ...(url ? { links: [url] } : {}) }, { ...note, prChecks: { ...o.prChecks, ...(url ? { merged: [url] } : {}) } })
+    } catch (e) {
+      log(`job ${job.id}: its change is merged, but card ${job.card.id} was not marked done: ${e instanceof Error ? e.message : String(e)}`)
+      return job
+    }
+    const next: Job = { ...job, card: { ...job.card, done: true } }
+    await save(next)
+    return next
+  }
+
   /** Write what is due on the job's card, then remember it. Inside serial. */
-  const toCard = async (job: Job): Promise<Job> => {
+  const toCard = async (job0: Job): Promise<Job> => {
+    const job = await finishCard(job0)
     if (!job.card) return job
     if (job.card.closed) {
       // The card was closed before the job settled: nothing more is written on it, but the job's usage still counts.
@@ -685,25 +733,136 @@ export function createJobService(o: JobServiceOpts): JobService {
     await toCard(urgent(next))
   }
 
-  const land = async (id: string, first: () => Promise<{ job: Job } | { fail: ToolResult }>, call: { title: string; text: string }): Promise<ToolResult> => serial(async (): Promise<ToolResult> => {
-    const g = await first()
-    if ('fail' in g) return g.fail
-    let job = g.job
+  /** A look at what is new (land-news.ts), under way or with its answer: what `land {"wait":true}` reads until the landing itself has begun. */
+  const looks = new Map<string, { text?: string; seen?: LandSeen; /** The questions whose answers it tells. */ answers?: string[] }>()
+  const looking = (id: string): boolean => looks.has(id) && looks.get(id)!.text === undefined
+
+  /** Everything that must be true to land this job's change, asked of the records as they are now. Inside serial. */
+  const mayLand = async (job0: Job, call: { title: string; text: string }): Promise<{ job: Job; entry: LandingEntry; file: { path: string; sha256: string } } | { fail: ToolResult }> => {
+    let job = job0
+    const id = job.id
+    const no = (error: string, status: number) => ({ fail: refuse(error, status) })
     const why = await copyGate(job)
-    if (why) return refuse(why, 403)
+    if (why) return no(why, 403)
     const entry = await landingFor(o.home, job)
-    if (!entry) return refuse(`landing is off for ${job.agent} in this repo: only the owner turns it on (seeyourai job landing allow). Call done and say the change is ready to land`, 403)
+    if (!entry) return no(`landing is off for ${job.agent} in this repo: only the owner turns it on (seeyourai job landing allow). Call done and say the change is ready to land`, 403)
     const everyone = await all()
     const reviews = await Promise.all(helpersOf(everyone, id).map(async helper => ({ helper, trusted: await jobTrustedComputer(o.home, helper, helper.claimedBy?.enrollment).catch(() => false) })))
     for (const r of reviews) job = await tellHelper(job, r.helper)
-    const no = landRefusal(job, reviews, everyone)
-    if (no) return refuse(no, 409)
-    if (secretKinds(`${call.title}\n${call.text}`).length) return refuse('the title or text looks like it holds a secret: nothing was landed. Take it out and call land again', 422)
+    const refusal = landRefusal(job, reviews, everyone)
+    if (refusal) return no(refusal, 409)
+    if (secretKinds(`${call.title}\n${call.text}`).length) return no('the title or text looks like it holds a secret: nothing was landed. Take it out and call land again', 422)
     const botDir = await o.botDir(job.agent!)
     const file = botDir ? await checkLandingFile(botDir) : { ok: false as const, error: 'the agent has no folder on this computer' }
-    if (!file.ok) return refuse(`${file.error}. Call done and say the change is ready to land`, 409)
+    if (!file.ok) return no(`${file.error}. Call done and say the change is ready to land`, 409)
+    if (await sha256OfFile(packBundlePath(o.home, id)).catch(() => '') !== job.pack!.sha256) return no('your commits are not here any more: call land again', 409)
+    return { job, entry, file }
+  }
+
+  /** `land`: checked, then looked at for what is new, and only when there is nothing does the landing begin. The answer comes through `land {"wait":true}`: a fetch may take longer than one call does. */
+  const land = async (id: string, first: () => Promise<{ job: Job } | { fail: ToolResult }>, call: { title: string; text: string }): Promise<ToolResult> => serial(async (): Promise<ToolResult> => {
+    const g = await first()
+    if ('fail' in g) return g.fail
+    if (looking(id)) return refuse('your change is already landing: call land with {"wait":true}', 409)
+    const ready = await mayLand(await pullMail(g.job), call)
+    if ('fail' in ready) return ready.fail
+    const ac = new AbortController()
+    landings.set(id, ac)
+    looks.set(id, {})
+    const pack = ready.job.pack!
+    void lookThenLand(ready.job, ready.entry, call, ac)
+      .catch(e => { log(`job ${id}: its landing broke: ${e instanceof Error ? e.message : String(e)}`); if (looks.has(id)) looks.set(id, { text: 'Not landed: what is new could not be looked up. Call land again.' }) })
+      .finally(() => { if (landings.get(id) === ac) landings.delete(id) })
+    return { ok: true, commit: pack.commit }
+  })
+
+  /** Were the refs that looks of an earlier run of this program left in the checkouts taken away? */
+  let looksCleared = false
+
+  /** What is new in the default branch and the notes, and the default branch's commit it was looked at. Outside the chain: it asks the remote and reads the brain. */
+  const gatherNews = async (job: Job, entry: LandingEntry, signal: AbortSignal): Promise<{ ok: true; news: Pick<LandNews, 'commits' | 'moreCommits' | 'notes' | 'moreNotes' | 'notesFailed'>; seen: LandSeen; tip: Awaited<ReturnType<RemoteTip>> } | { ok: false; error: string }> => {
     const pack = job.pack!
-    if (await sha256OfFile(packBundlePath(o.home, id)).catch(() => '') !== pack.sha256) return refuse('your commits are not here any more: call land again', 409)
+    const was = job.landSeen
+    // From before anything is read: what changes meanwhile is told the next time.
+    const at = now()
+    const news: Pick<LandNews, 'commits' | 'moreCommits' | 'notes' | 'moreNotes' | 'notesFailed'> = { commits: [], notes: [] }
+    const tip = await (o.landing?.remoteTip ?? remoteDefaultTip)(entry.into, job.id, signal)
+    // A remote that cannot be asked, or a base that is not merged: the landing itself stops on it and says so.
+    if (tip.ok && !signal.aborted && await isAncestor(entry.into, pack.base, tip.sha)) {
+      try {
+        const got = await fetchJobBundle({ bundleFile: packBundlePath(o.home, job.id), jobId: job.id, repoDir: entry.into, expectRepo: job.repo!, look: true })
+        // Not looked at is never "nothing new".
+        if (!got.ok) return { ok: false, error: `your commits could not be compared with the default branch: ${got.error}` }
+        // Only the commits since the last look, when it was this very change that was looked at: a new one may touch other files.
+        const r = await mainTouched({ repoDir: entry.into, base: pack.base, commit: pack.commit, tip: tip.sha, ...(was?.main && was.commit === pack.commit ? { since: was.main } : {}) })
+        if (!r.ok) return { ok: false, error: 'the default branch could not be compared with your change' }
+        news.commits = r.commits
+        if (r.more) news.moreCommits = true
+      } finally { if (!await dropLooks(entry.into, { jobId: job.id }).catch(() => false)) looksCleared = false }
+    }
+    const rounds = was?.noteRounds ?? 0
+    if (o.lookUp && rounds < NEWS_LIMITS.noteRounds && !lookupRefusal(job, { trusted: await jobTrustedComputer(o.home, job, job.claimedBy?.enrollment).catch(() => false) })) {
+      const r = await runLookup(o.lookUp, lookupAgentOf(job), { tool: 'find', kind: 'note', words: '', since: was?.at ?? job.createdAt }, l => log(`job ${job.id}: ${l}`))
+      if (r.ok && Array.isArray(r.items)) { news.notes = (r.items as { id: string; line: string }[]).map(i => ({ id: String(i.id), line: String(i.line) })); if (r.more) news.moreNotes = true }
+      // 403: this brain is closed to jobs. Anything else is a brain that could not be read.
+      else if (r.ok || r.status !== 403) news.notesFailed = true
+    }
+    const looked = tip.ok ? { main: tip.sha, commit: pack.commit } : { ...(was?.main ? { main: was.main } : {}), ...(was?.commit ? { commit: was.commit } : {}) }
+    return { ok: true, news, tip, seen: { at, ...looked, noteRounds: rounds + (news.notes.length || news.notesFailed ? 1 : 0) } }
+  }
+
+  /** What was said to this job that it has not been told: comments on its card, late answers, that a message came. Read as the landing would begin, so what came during the look counts. Inside serial. */
+  const saidToJob = async (job: Job): Promise<{ news: Pick<LandNews, 'comments' | 'answers' | 'message'>; seen: Pick<LandSeen, 'comments' | 'said'> }> => {
+    const was = job.landSeen
+    const said = job.said ?? 0
+    const news = { comments: [] as LandNews['comments'], answers: lateAnswers(job), message: said > (was?.said ?? 0) }
+    let comments = was?.comments
+    const botDir = job.card ? await o.botDir(job.card.bot) : null
+    if (job.card && botDir) {
+      const found = await boardOf({ dir: botDir, name: job.card.bot }).find(job.card.id).catch(() => null)
+      if (found && !('error' in found)) { news.comments = newComments(found.card.comments, job, jobAuthor(job)); comments = found.card.comments.length }
+    }
+    return { news, seen: { ...(comments !== undefined ? { comments } : {}), said } }
+  }
+
+  const lookThenLand = async (job0: Job, entry: LandingEntry, call: { title: string; text: string }, ac: AbortController): Promise<void> => {
+    const id = job0.id
+    const say = (text: string, told?: { seen: LandSeen; answers: string[] }) => { looks.set(id, { text, ...told }); wake() }
+    const got = await gatherNews(job0, entry, ac.signal)
+    if (!got.ok) return say(`Not landed: ${got.error}. Call land again.`)
+    const go = await serial(async () => {
+      const found = await read(id)
+      // It ended, or was stopped, while this looked: nothing is landed for it.
+      if (!found || jobEnding(found) || ac.signal.aborted) { say('Not landed: the job was stopped.'); return null }
+      // An answer, a comment or a message that came while this looked may say stop.
+      const job = await pullMail(found)
+      const said = await saidToJob(job)
+      const news: LandNews = { ...got.news, ...said.news }
+      const seen: LandSeen = { ...got.seen, ...said.seen }
+      if (hasNews(news)) {
+        const noted = await addEvent(job, { type: 'note', text: newsLine(news) })
+        await save(noted)
+        await toCard(noted)
+        say(newsText(news), { seen, answers: news.answers.map(q => q.id) })
+        return null
+      }
+      // Asked again: the look took time, and the job, its reviews or the owner's switch may be different now.
+      const ready = await mayLand(job, call)
+      if ('fail' in ready) { say(`Not landed: ${ready.fail.ok ? '' : ready.fail.error}`); return null }
+      if (ready.job.pack!.sha256 !== job0.pack!.sha256 || ready.entry.into !== entry.into) { say('Not landed: your commits, or where they land, changed meanwhile. Call land again.'); return null }
+      const begun = await beginLanding({ ...ready.job, landSeen: seen }, ready.entry, ready.file, call, ac, got.tip)
+      looks.delete(id)
+      wake()
+      return begun
+    })
+    await go?.run
+  }
+
+  /** The landing itself, on the record before it runs. Inside serial; what it gives back is the run, which is waited for outside. */
+  const beginLanding = async (job0: Job, entry: LandingEntry, file: { path: string; sha256: string }, call: { title: string; text: string }, ac: AbortController, tip: Awaited<ReturnType<RemoteTip>>): Promise<{ run: Promise<void> }> => {
+    let job = job0
+    const id = job.id
+    const pack = job.pack!
     await writeLandInputs(o.home, id, packBundlePath(o.home, id), call.title, call.text)
     const attempt = (job.land?.attempt ?? 0) + 1
     const before = [job.land?.commit, job.land?.tip].filter(x => x !== undefined)
@@ -711,10 +870,9 @@ export function createJobService(o: JobServiceOpts): JobService {
     job = await addEvent(job, { type: 'note', text: `Landing commit ${pack.commit.slice(0, 12)}, reviewed SHIP: "${oneLine(call.title, 200)}" (try ${attempt} of ${LAND_LIMITS.perJob}, landing file ${file.sha256.slice(0, 12)}).` })
     await save(job)
     await toCard(job)
-    const ac = new AbortController()
-    landings.set(id, ac)
     // Outside the chain: it may take many minutes. It goes on when the job ends, and stops when the job is cancelled.
-    void runLanding({ home: o.home, job, commit: pack.commit, base: pack.base, into: entry.into, file: file.path, signal: ac.signal, before, ...(o.landing?.remoteTip ? { remoteTip: o.landing.remoteTip } : {}),
+    // On the very commit of the default branch that was looked at, so nothing comes in between unseen.
+    const run = runLanding({ home: o.home, job, commit: pack.commit, base: pack.base, into: entry.into, file: file.path, signal: ac.signal, before, remoteTip: async () => tip,
       // On the record before the landing file runs: whoever finds this landing after a crash can end it.
       started: ({ pid, tip }) => {
         const start = startOf(pid)
@@ -725,11 +883,14 @@ export function createJobService(o: JobServiceOpts): JobService {
         })
       },
     })
-      .then(r => serial(() => landingOver(id, r)))
+      .then(async r => {
+        // The job ended first: this is what marks its card done.
+        if (r.ok && isFinal((await read(id))?.status ?? 'queued')) await askPrs(id, r.url)
+        return serial(() => landingOver(id, r))
+      })
       .catch(e => log(`job ${id}: its landing could not be recorded: ${e instanceof Error ? e.message : String(e)}`))
-      .finally(() => landings.delete(id))
-    return { ok: true, commit: pack.commit }
-  })
+    return { run }
+  }
 
   /**
    * `find` and `read`: a look in the brain of the job's own agent. Counted before it starts and apart from the job's other calls;
@@ -820,7 +981,10 @@ export function createJobService(o: JobServiceOpts): JobService {
           const job = await pullMail(g.job)
           const q = job.questions?.find(x => x.id === call.question)
           if (!q) return refuse('no such question', 404)
-          if (q.answer !== undefined) return { ok: true, answered: true, answer: q.answer }
+          if (q.answer !== undefined) {
+            if (!q.told) await save({ ...job, questions: job.questions!.map(x => (x.id === q.id ? { ...x, told: true as const } : x)) })
+            return { ok: true, answered: true, answer: q.answer }
+          }
           return null
         })
         if (r) return r
@@ -854,6 +1018,26 @@ export function createJobService(o: JobServiceOpts): JobService {
       for (;;) {
         const g = await serial(pre)
         if (g.fail) return !g.fail.ok && g.fail.status === 409 ? { ok: true, ended: true, text: 'The job has ended; stop now.' } : g.fail
+        const look = looks.get(id)
+        if (look?.text !== undefined) {
+          // Told: only now does it count as seen, so a restart in between tells it again.
+          if (look.seen) await serial(async () => {
+            // Another wait told it already, or the job has called land again: what is there now is not this look.
+            if (looks.get(id) !== look) return
+            const job = await read(id)
+            if (!job || isFinal(job.status)) return
+            const known = new Set(look.answers)
+            await save({ ...job, landSeen: look.seen!, ...(known.size ? { questions: job.questions!.map(q => (known.has(q.id) ? { ...q, told: true as const } : q)) } : {}) })
+            looks.set(id, { text: look.text! })
+          })
+          return { ok: true, ended: true, text: look.text }
+        }
+        if (look) {
+          const left = until - now()
+          if (left <= 0) return { ok: true, ended: false }
+          await changed(Math.min(left, 3000))
+          continue
+        }
         if (!g.job.land) return refuse('this job has not started to land anything', 404)
         if (g.job.land.state !== 'running') return { ok: true, ended: true, text: landText(g.job.land) }
         const left = until - now()
@@ -962,7 +1146,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       }
       // done
       if (job.takeOver) return refuse('your owner has taken over this job: answer them here and wait. It is yours to end once they hand it back', 409)
-      if (job.land?.state === 'running') return refuse('your change is landing: wait for it with land {"wait":true}, then call done', 409)
+      if (job.land?.state === 'running' || looking(id)) return refuse('your change is landing: wait for it with land {"wait":true}, then call done', 409)
       // A summary that ends on a question, with ask never called: nobody could answer it. Say so where the result is read.
       const lost = !call.blocked && !(job.questions?.length) && endsWithQuestion(call.summary)
       const summary = maskTerminal(call.summary, { head: TOOL_LIMITS.summaryBytes }).text
@@ -1175,6 +1359,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       // A cap on what one message carries: base64 is 4 bytes for every 3.
       if (sent.reduce((n, f) => n + f.data.length, 0) > Math.ceil(INBOX_FILES_MAX_BYTES * 4 / 3)) return false
       if (!await addToInbox(job, clean, sent)) return false
+      if (!job.instance) await save({ ...job, said: (job.said ?? 0) + 1 })
       wake()
       return true
     }),
@@ -1377,52 +1562,57 @@ export function createJobService(o: JobServiceOpts): JobService {
       wake()
       return { ok: true, job: act.do === 'start' ? await toCard(next) : next }
     }),
-    finish: (id, worker, jobKey, body, enrollment) => serial(async () => {
-      const job = await read(id)
-      if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
-      if (job.lost) {
-        // Ended only by a lost connection: the same enrollment, with this attempt's key, in time, once. Anything else is refused.
-        const why = await lateRefusal(job, worker, jobKey, enrollment)
-        if (why) {
-          log(`job ${id}: a late end report REFUSED: ${why}`)
-          return { ok: false, error: why === 'wrong job key' ? why : `the job already ended (${job.status}): this report was refused (${why})`, status: why === 'wrong job key' ? 403 : 409 }
+    finish: async (id, worker, jobKey, body, enrollment) => {
+      const was = await read(id)
+      // Only for an end that will be taken: GitHub is not asked for a report with a wrong key, or one that comes too late.
+      if (was?.worker === worker && was.land?.state === 'landed' && body.status === 'done' && (was.lost ? await lateRefusal(was, worker, jobKey, enrollment) === null : await keyOk(was, jobKey))) await askPrs(id, was.land.url)
+      return serial(async () => {
+        const job = await read(id)
+        if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
+        if (job.lost) {
+          // Ended only by a lost connection: the same enrollment, with this attempt's key, in time, once. Anything else is refused.
+          const why = await lateRefusal(job, worker, jobKey, enrollment)
+          if (why) {
+            log(`job ${id}: a late end report REFUSED: ${why}`)
+            return { ok: false, error: why === 'wrong job key' ? why : `the job already ended (${job.status}): this report was refused (${why})`, status: why === 'wrong job key' ? 403 : 409 }
+          }
+          const step = finishLate(job, worker, body, now())
+          if (!step.ok) { log(`job ${id}: a late end report REFUSED: ${step.error}`); return step }
+          log(`job ${id}: its end was ${LATE_LINE} (${step.job.status})`)
+          let late = await addEvent(step.job, { type: 'progress', text: `Job ${id} on ${worker}: ${LATE_LINE}. It ended ${step.job.status}; the earlier "the worker disconnected" is replaced.` })
+          // Its card gets a new closing note, and whoever was told it failed is told once more (a queue run's summary is not sent again).
+          late = { ...late, ...(late.card ? { card: { ...late.card, closed: false } } : {}), ...(late.notice && late.notice.state !== 'skipped' ? { notice: { state: 'due' as const } } : {}) }
+          await save(late)
+          wake()
+          return { ok: true, job: await planNotice(await toCard(late)) }
         }
-        const step = finishLate(job, worker, body, now())
-        if (!step.ok) { log(`job ${id}: a late end report REFUSED: ${step.error}`); return step }
-        log(`job ${id}: its end was ${LATE_LINE} (${step.job.status})`)
-        let late = await addEvent(step.job, { type: 'progress', text: `Job ${id} on ${worker}: ${LATE_LINE}. It ended ${step.job.status}; the earlier "the worker disconnected" is replaced.` })
-        // Its card gets a new closing note, and whoever was told it failed is told once more (a queue run's summary is not sent again).
-        late = { ...late, ...(late.card ? { card: { ...late.card, closed: false } } : {}), ...(late.notice && late.notice.state !== 'skipped' ? { notice: { state: 'due' as const } } : {}) }
-        await save(late)
+        // A job that ended itself with the done tool has only its summary as the result; the model's final words after it
+        // arrive here, from the worker's stream. Keep them too (up to the cap), once.
+        // Only with the job's own key, from the enrollment that claimed it, once, within LATE_DELIVERY_MS; never after a lost connection.
+        const tail = typeof body.result === 'string' ? maskTerminal(body.result, { head: MAX_RESULT_BYTES }).text.trim() : ''
+        const rawVerdict = tail ? strictestCarried(job.rawVerdict, body.rawVerdict, carriedVerdict(body.result as string, tail)) : job.rawVerdict
+        // Words already there are not added twice, but what they said before masking still counts.
+        const news = !!tail && !(job.result ?? '').includes(tail)
+        if (isFinal(job.status) && job.status === 'done' && body.status === 'done' && (news || rawVerdict !== job.rawVerdict) && await tailOk(job, jobKey, enrollment)) {
+          const { tailKeyHash: _t, ...rest } = job
+          const all = news ? `${job.result ? `${job.result}\n\n` : ''}${tail}` : job.result ?? ''
+          const merged: Job = { ...rest, result: all.slice(0, MAX_RESULT_BYTES), ...(rawVerdict ? { rawVerdict } : {}), ...(body.resultCut === true || all.length > MAX_RESULT_BYTES ? { resultCut: true } : {}) }
+          await save(merged)
+          return { ok: true, job: merged }
+        }
+        if (isFinal(job.status)) {
+          log(`job ${id}: the worker's end report REFUSED, the job already ended (${job.status})${body.commitsLost ? '; it said commits were lost' : ''}`)
+          return { ok: false, error: `the job already ended (${job.status}): this report was too late and was refused`, status: 409 }
+        }
+        if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
+        const step = finish(job, worker, body, now())
+        if (!step.ok) { log(`job ${id}: the worker's end report REFUSED: ${step.error}`); return step }
+        await save(step.job)
+        if (step.job.repo && (step.job.status === 'done' || repoRefused(body))) await noteRepo(step.job, step.job.status === 'done')
         wake()
-        return { ok: true, job: await planNotice(await toCard(late)) }
-      }
-      // A job that ended itself with the done tool has only its summary as the result; the model's final words after it
-      // arrive here, from the worker's stream. Keep them too (up to the cap), once.
-      // Only with the job's own key, from the enrollment that claimed it, once, within LATE_DELIVERY_MS; never after a lost connection.
-      const tail = typeof body.result === 'string' ? maskTerminal(body.result, { head: MAX_RESULT_BYTES }).text.trim() : ''
-      const rawVerdict = tail ? strictestCarried(job.rawVerdict, body.rawVerdict, carriedVerdict(body.result as string, tail)) : job.rawVerdict
-      // Words already there are not added twice, but what they said before masking still counts.
-      const news = !!tail && !(job.result ?? '').includes(tail)
-      if (isFinal(job.status) && job.status === 'done' && body.status === 'done' && (news || rawVerdict !== job.rawVerdict) && await tailOk(job, jobKey, enrollment)) {
-        const { tailKeyHash: _t, ...rest } = job
-        const all = news ? `${job.result ? `${job.result}\n\n` : ''}${tail}` : job.result ?? ''
-        const merged: Job = { ...rest, result: all.slice(0, MAX_RESULT_BYTES), ...(rawVerdict ? { rawVerdict } : {}), ...(body.resultCut === true || all.length > MAX_RESULT_BYTES ? { resultCut: true } : {}) }
-        await save(merged)
-        return { ok: true, job: merged }
-      }
-      if (isFinal(job.status)) {
-        log(`job ${id}: the worker's end report REFUSED, the job already ended (${job.status})${body.commitsLost ? '; it said commits were lost' : ''}`)
-        return { ok: false, error: `the job already ended (${job.status}): this report was too late and was refused`, status: 409 }
-      }
-      if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
-      const step = finish(job, worker, body, now())
-      if (!step.ok) { log(`job ${id}: the worker's end report REFUSED: ${step.error}`); return step }
-      await save(step.job)
-      if (step.job.repo && (step.job.status === 'done' || repoRefused(body))) await noteRepo(step.job, step.job.status === 'done')
-      wake()
-      return { ok: true, job: await planNotice(await toCard(step.job)) }
-    }),
+        return { ok: true, job: await planNotice(await toCard(step.job)) }
+      })
+    },
     repoUnreadable: (id, worker, jobKey) => serial(async () => {
       const job = await read(id)
       if (!job?.repo || job.worker !== worker || !(await keyOk(job, jobKey))) return false
@@ -1554,6 +1744,12 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (entry) await dropJobBranch(entry.into, j.id, [j.land.commit, j.land.tip ?? '']).catch(() => {})
       await landingOver(j.id, { ok: false, ...(j.land.proc ? { unknown: true as const, why: 'the dashboard stopped while it was landing' } : { why: 'the dashboard stopped before the landing file ran' }) })
     }
+    // What a look left in a checkout when this program was stopped in the middle of it: once after a start, and again when one could not be taken away.
+    if (!looksCleared) {
+      const gone = await Promise.all((await loadLandings(o.home)).map(e => dropLooks(e.into, { keep: looking }).catch(() => false)))
+      looksCleared = gone.every(Boolean)
+    }
+    for (const id of looks.keys()) if (!looking(id) && isFinal((await read(id))?.status ?? 'done')) looks.delete(id)
     // A late end that did not come in its window never can: the kept key hash goes.
     for (const j of await all()) {
       const lostOver = !!j.lost && now() - j.lost.at > LATE_DELIVERY_MS
