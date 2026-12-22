@@ -13,6 +13,7 @@ import { autoAcceptStartupPrompts } from '../screen/index.ts'
 import { readClaudeVersion } from '../lib/claude/claude-version.ts'
 import { claudeCacheRoot, cwdSlugs, launchLogs } from '../lib/claude/mcp-logs.ts'
 import { execCapture, sleep } from '../lib/core/proc.ts'
+import { howToInstall, type Tool } from '../lib/system/tool-dirs.ts'
 import { readChannelsCheck, writeChannelsCheck } from './check-file.ts'
 import { type ChannelsCheck, classifyProbe, probeSettings, PROBE_SERVER, type ProbeRun, selfKilling } from './check.ts'
 import { probeServerSpec } from './setup.ts'
@@ -32,7 +33,7 @@ export async function checkChannels(d: ProbeDeps): Promise<ChannelsCheck> {
   const claude = Bun.which('claude', { PATH: process.env.PATH ?? '' }) ?? 'claude'
   const version = await (d.claudeVersion ?? (() => readClaudeVersion(claude)))().catch(() => undefined)
   let run: ProbeRun
-  if (!version && !d.run) run = { kind: 'claude-missing' }
+  if (!version && !d.run) run = { kind: 'claude-missing', install: installLine('claude') }
   else {
     try {
       run = await (d.run ?? tmuxProbe)({ claude, harnessDir: d.harnessDir, seeyouraiHome: d.seeyouraiHome })
@@ -71,8 +72,10 @@ function userPlugins(): Record<string, unknown> {
 
 const PROBE_SELF_KILL_S = 90
 
+const installLine = (tool: Tool): string => howToInstall(tool, { has: cmd => Bun.which(cmd, { PATH: process.env.PATH ?? '' }) !== null })
+
 async function tmuxProbe(o: { claude: string; harnessDir: string; seeyouraiHome: string }): Promise<ProbeRun> {
-  if (!Bun.which('tmux', { PATH: process.env.PATH ?? '' })) return { kind: 'tmux-missing' }
+  if (!Bun.which('tmux', { PATH: process.env.PATH ?? '' })) return { kind: 'tmux-missing', install: installLine('tmux') }
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'sya-cc-')))
   const sock = join(dir, 't.sock')
   const tmuxArgs = (a: string[]) => ['tmux', '-S', sock, '-f', '/dev/null', ...a]

@@ -11,8 +11,9 @@ import { classifyChannelLogs, deliverySetting, unavailableText, type DeliverySet
 /** What one probe run left behind. A run that did not reach Claude Code's word is never `lines`. */
 export type ProbeRun =
   | { kind: 'lines'; lines: string[] }
-  | { kind: 'claude-missing' }
-  | { kind: 'tmux-missing' }
+  /** `install`: the command that installs it here. */
+  | { kind: 'claude-missing'; install: string }
+  | { kind: 'tmux-missing'; install: string }
   | { kind: 'timeout' }
   | { kind: 'crashed'; detail: string }
 
@@ -36,8 +37,8 @@ export function classifyProbe(run: ProbeRun, o: { at: string; claudeVersion?: st
   const base = { at: o.at, ...(o.claudeVersion ? { claudeVersion: o.claudeVersion } : {}) }
   const unknown = (detail: string): ChannelsCheck => ({ state: 'unknown', detail, ...base })
   switch (run.kind) {
-    case 'claude-missing': return unknown('Claude Code was not found on this computer')
-    case 'tmux-missing': return unknown('tmux was not found, so Claude Code could not be started to ask')
+    case 'claude-missing': return unknown(`Claude Code was not found on this computer. Install it in a terminal, then check again: ${run.install}`)
+    case 'tmux-missing': return unknown(`tmux was not found, and agents need it to run. Install it in a terminal, then check again: ${run.install}`)
     case 'timeout': return unknown('Claude Code did not answer in time')
     case 'crashed': return unknown(`the check did not run: ${run.detail}`)
   }

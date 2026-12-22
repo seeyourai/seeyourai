@@ -37,13 +37,18 @@ test('no word, a missing program, a timeout or a crash is unknown, never off', (
   for (const run of [
     { kind: 'lines', lines: [] },
     { kind: 'lines', lines: [line('Starting connection')] },
-    { kind: 'claude-missing' },
-    { kind: 'tmux-missing' },
+    { kind: 'claude-missing', install: 'get claude' },
+    { kind: 'tmux-missing', install: 'get tmux' },
     { kind: 'timeout' },
     { kind: 'crashed', detail: 'boom' },
   ] satisfies ProbeRun[]) expect(classify(run).state).toBe('unknown')
   // The probe's own channel being wrong is the check's fault, not an answer about the computer.
   expect(classify({ kind: 'lines', lines: [line('Channel notifications skipped: not in --channels list')] }).state).toBe('unknown')
+})
+
+test('a missing program: the message says the command that installs it', () => {
+  expect(classify({ kind: 'tmux-missing', install: 'brew install tmux' }).detail).toContain('brew install tmux')
+  expect(classify({ kind: 'claude-missing', install: 'get claude' }).detail).toContain('get claude')
 })
 
 test('an agent with no BOT_DELIVERY follows the computer; its own value wins', () => {
