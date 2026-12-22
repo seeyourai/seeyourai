@@ -40,6 +40,13 @@ export async function taughtRules(agentDir: string): Promise<{ id: string; rule:
     .map(rule => ({ id: `r-${createHash('sha256').update(rule).digest('hex').slice(0, 8)}`, rule }))
 }
 
+/** The rules find and read may show: never one that looks like it holds a secret, as with a note. */
+const shownRules = async (agentDir: string) => (await taughtRules(agentDir)).filter(r => !secretKinds(r.rule).length)
+
+/** The brain a call is about, once whoever asks was let in: how find and read learn it, after the arguments are checked. */
+export type BrainOf = () => Promise<{ name: string; dir: string; /** The agent itself is asking: it sees its git-private notes too. Left out = no. */ self?: boolean }>
+const brainFor = (args: Args, c: Caller): BrainOf => async () => { const a = await agentFor(args, c); return { name: a.name, dir: a.dir, self: isSelf(a, c) } }
+
 export function parseWhen(name: string, v: unknown): number | undefined {
   if (v === undefined || v === '') return undefined
   const t = Date.parse(text(v))
@@ -48,6 +55,44 @@ export function parseWhen(name: string, v: unknown): number | undefined {
 }
 
 // ---------------------------------------------------------------- find
+
+/** What find answers, whoever was let in: the brain functions, and a job's look-up (lookup.ts). */
+export async function findIn(args: Args, at: number, brain: BrainOf): Promise<Rec> {
+  const kind = text(args.kind)
+  if (!(KINDS_NOW as readonly string[]).includes(kind)) {
+    throw kind ? notYet(`finding kind '${kind.slice(0, 40)}'`) : badArgs('kind is needed', `say one of: ${KINDS_NOW.join(', ')}`)
+  }
+  for (const k of ['from', 'status'] as const) if (args[k] !== undefined && args[k] !== '') throw notYet(`${k} for ${kind}s`)
+  const since = parseWhen('since', args.since)
+  const until = parseWhen('until', args.until)
+  if (kind === 'rule' && (since !== undefined || until !== undefined)) throw notYet('since and until for rules (they carry no date)')
+  const limit = args.limit === undefined ? FIND_DEFAULT : Number(args.limit)
+  if (!Number.isInteger(limit) || limit < 1 || limit > FIND_MAX) throw badArgs(`limit must be a whole number from 1 to ${FIND_MAX}`, `use --limit ${FIND_DEFAULT}`)
+  const cursor = args.cursor === undefined || args.cursor === '' ? '0' : text(args.cursor)
+  if (!/^\d{1,6}$/.test(cursor)) throw badArgs('cursor is not one this function gave', 'start again without a cursor, or use the next_cursor of the last answer')
+  const offset = Number(cursor)
+  const words = text(args.words).trim()
+  const a = await brain()
+  let all: Rec[]
+  if (kind === 'note') {
+    let rows: { id: string; line: string; changed: number }[]
+    try {
+      if (words) rows = (await searchNotes(a.dir, words, at, LINK_LIMITS.scanNotes, { gitPrivate: a.self === true })).map(h => ({ id: h.name, line: h.description, changed: h.changed }))
+      else rows = (await listNotes(a.dir, { gitPrivate: a.self === true })).notes.map(n => ({ id: n.name, line: n.description, changed: n.changed }))
+    } catch (e) {
+      if (e instanceof BrainLinkError) throw badArgs(e.message, 'give a few words, or none to list')
+      throw e
+    }
+    all = rows.filter(r => (since === undefined || r.changed >= since) && (until === undefined || r.changed < Date.parse(day(until)) + 86_400_000))
+      .map(r => ({ id: r.id, line: oneLine(r.line).slice(0, 220) || '(no description)', age: ageOf(r.changed, at), changed: day(r.changed) }))
+  } else {
+    const want = words.toLowerCase().split(/\s+/).filter(Boolean)
+    all = (await shownRules(a.dir)).filter(r => want.every(w => r.rule.toLowerCase().includes(w))).map(r => ({ id: r.id, line: oneLine(r.rule).slice(0, 220) }))
+  }
+  const items = all.slice(offset, offset + limit)
+  const more = offset + limit < all.length
+  return { agent: a.name, kind, items, ...(more ? { next_cursor: String(offset + limit) } : {}) }
+}
 
 const find: BrainFn = {
   name: 'find',
@@ -64,42 +109,7 @@ const find: BrainFn = {
     { name: 'cursor', type: 'string', required: false, description: 'where to continue: the next_cursor of the last answer' },
     AGENT_PARAM,
   ],
-  async run(args, c) {
-    const kind = text(args.kind)
-    if (!(KINDS_NOW as readonly string[]).includes(kind)) {
-      throw kind ? notYet(`finding kind '${kind.slice(0, 40)}'`) : badArgs('kind is needed', `say one of: ${KINDS_NOW.join(', ')}`)
-    }
-    for (const k of ['from', 'status'] as const) if (args[k] !== undefined && args[k] !== '') throw notYet(`${k} for ${kind}s`)
-    const since = parseWhen('since', args.since)
-    const until = parseWhen('until', args.until)
-    if (kind === 'rule' && (since !== undefined || until !== undefined)) throw notYet('since and until for rules (they carry no date)')
-    const limit = args.limit === undefined ? FIND_DEFAULT : Number(args.limit)
-    if (!Number.isInteger(limit) || limit < 1 || limit > FIND_MAX) throw badArgs(`limit must be a whole number from 1 to ${FIND_MAX}`, `use --limit ${FIND_DEFAULT}`)
-    const cursor = args.cursor === undefined || args.cursor === '' ? '0' : text(args.cursor)
-    if (!/^\d{1,6}$/.test(cursor)) throw badArgs('cursor is not one this function gave', 'start again without a cursor, or use the next_cursor of the last answer')
-    const offset = Number(cursor)
-    const words = text(args.words).trim()
-    const a = await agentFor(args, c)
-    let all: Rec[]
-    if (kind === 'note') {
-      let rows: { id: string; line: string; changed: number }[]
-      try {
-        if (words) rows = (await searchNotes(a.dir, words, now(c), LINK_LIMITS.scanNotes)).map(h => ({ id: h.name, line: h.description, changed: h.changed }))
-        else rows = (await listNotes(a.dir)).notes.map(n => ({ id: n.name, line: n.description, changed: n.changed }))
-      } catch (e) {
-        if (e instanceof BrainLinkError) throw badArgs(e.message, 'give a few words, or none to list')
-        throw e
-      }
-      all = rows.filter(r => (since === undefined || r.changed >= since) && (until === undefined || r.changed < Date.parse(day(until)) + 86_400_000))
-        .map(r => ({ id: r.id, line: oneLine(r.line).slice(0, 220) || '(no description)', age: ageOf(r.changed, now(c)), changed: day(r.changed) }))
-    } else {
-      const want = words.toLowerCase().split(/\s+/).filter(Boolean)
-      all = (await taughtRules(a.dir)).filter(r => want.every(w => r.rule.toLowerCase().includes(w))).map(r => ({ id: r.id, line: oneLine(r.rule).slice(0, 220) }))
-    }
-    const items = all.slice(offset, offset + limit)
-    const more = offset + limit < all.length
-    return { agent: a.name, kind, items, ...(more ? { next_cursor: String(offset + limit) } : {}) }
-  },
+  run: (args, c) => findIn(args, now(c), brainFor(args, c)),
   text(r) {
     const items = r.items as Rec[]
     if (!items.length) return `nothing found in ${r.agent}'s ${r.kind}s\n`
@@ -109,6 +119,26 @@ const find: BrainFn = {
 }
 
 // ---------------------------------------------------------------- read
+
+/** What read answers, whoever was let in. */
+export async function readIn(args: Args, at: number, brain: BrainOf): Promise<Rec> {
+  const kind = text(args.kind)
+  if (!(KINDS_NOW as readonly string[]).includes(kind)) throw kind ? notYet(`reading kind '${kind.slice(0, 40)}'`) : badArgs('kind is needed', `say one of: ${KINDS_NOW.join(', ')}`)
+  const id = text(args.id).trim()
+  if (!id) throw badArgs('id is needed', 'use an id from find')
+  const a = await brain()
+  const missing = new Fail('not_found', `no ${kind} with that id`, 'use find to list the ids')
+  if (kind === 'rule') {
+    const hit = (await shownRules(a.dir)).find(r => r.id === id)
+    if (!hit) throw missing
+    const rule: Rec = { agent: a.name, kind, id, text: oneLine(hit.rule) }
+    return rule
+  }
+  // A private note, a secret, an index, a note the sync holds back, and a missing one all answer the same.
+  const n = await readNote(a.dir, id, { gitPrivate: a.self === true }).catch((e: unknown) => { if (e instanceof BrainLinkError) throw missing; throw e })
+  const note: Rec = { agent: a.name, kind, id: n.name, text: cleanText(n.text), cut: n.cut, changed: day(n.changed), age: ageOf(n.changed, at) }
+  return note
+}
 
 const read: BrainFn = {
   name: 'read',
@@ -120,24 +150,7 @@ const read: BrainFn = {
     { name: 'id', type: 'string', required: true, description: 'the id from find' },
     AGENT_PARAM,
   ],
-  async run(args, c) {
-    const kind = text(args.kind)
-    if (!(KINDS_NOW as readonly string[]).includes(kind)) throw kind ? notYet(`reading kind '${kind.slice(0, 40)}'`) : badArgs('kind is needed', `say one of: ${KINDS_NOW.join(', ')}`)
-    const id = text(args.id).trim()
-    if (!id) throw badArgs('id is needed', 'use an id from find')
-    const a = await agentFor(args, c)
-    const missing = new Fail('not_found', `no ${kind} with that id`, 'use find to list the ids')
-    if (kind === 'rule') {
-      const hit = (await taughtRules(a.dir)).find(r => r.id === id)
-      if (!hit) throw missing
-      const rule: Rec = { agent: a.name, kind, id, text: oneLine(hit.rule) }
-      return rule
-    }
-    // A private note, a secret, an index, a note the sync holds back, and a missing one all answer the same.
-    const n = await readNote(a.dir, id).catch((e: unknown) => { if (e instanceof BrainLinkError) throw missing; throw e })
-    const note: Rec = { agent: a.name, kind, id: n.name, text: cleanText(n.text), cut: n.cut, changed: day(n.changed), age: ageOf(n.changed, now(c)) }
-    return note
-  },
+  run: (args, c) => readIn(args, now(c), brainFor(args, c)),
   text(r) {
     const head = r.age ? `${r.id}, changed ${agoOf(String(r.age))} (${r.changed})\n` : `${r.id}\n`
     const body = String(r.text)

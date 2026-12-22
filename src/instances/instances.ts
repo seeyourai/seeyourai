@@ -12,17 +12,18 @@
 // Not a sandbox: the copy runs as the same user in the agent's folder and is TOLD not to write the brain.
 import { randomBytes } from 'node:crypto'
 import { hostname } from 'node:os'
-import { mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { resolveBotRef, isDisabled } from '../agents/index.ts'
+import { agentIdNow } from '../agents/names.ts'
 import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
 import { parseEnvFile } from '../lib/core/env-file.ts'
 import { isRestrictedBot } from '../lib/core/restricted.ts'
 import { boardOf, type BoardAction } from '../board/index.ts'
 import { STOPPED_LABEL, isStoppedByYou } from '../lib/core/board-model.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
-import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lowCreditOf, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, withInstance, WORKER_NAME_RE, jobsAt, workersAt } from '../workers/index.ts'
+import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, type BrainLookup, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lookupAgentOf, lookupLog, lowCreditOf, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, onOutsideInput, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, runLookup, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, withInstance, WORKER_NAME_RE, jobsAt, workersAt } from '../workers/index.ts'
 import { cloneTitle } from '../workers/view.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from './clone-chat.ts'
 import { creditsAi } from '../lib/bot/attribution.ts'
@@ -453,7 +454,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
           let jobId = newJobId()
           while (await readFile(cloneJobFile(o.home, jobId)).then(() => true, () => false)) jobId = newJobId()
           inst.job = jobId
-          await writeJob(newCloneJob({ jobId, inst, prompt: await readFile(headerFile, 'utf8') }, now()))
+          const agentId = agentIdNow(o.home, agent)
+          await writeJob(newCloneJob({ jobId, inst, prompt: await readFile(headerFile, 'utf8'), ...(agentId ? { agentId } : {}) }, now()))
         })
       } catch (e) {
         const why = e instanceof Error ? e.message : String(e)
@@ -530,6 +532,38 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   }
 
   // ---- the tool calls of the copy (the same tools a job has) ----
+  /** A clone's `find` or `read`. Counted and written in the log of its own job record, as a job's are (job-files.ts lookupCall). */
+  async function lookupFor(id: string, call: Parameters<BrainLookup>[1]): Promise<ToolResult> {
+    const no = (error: string, status: number): ToolResult => ({ ok: false, error, status })
+    const look = o.lookUp
+    if (!look) return no('this computer cannot look things up in the brain: use ask', 403)
+    /** The clone's job as it is now, if it may look; `then` changes it. */
+    const onJob = (then: (job: Job) => Promise<ToolResult | null>): Promise<{ job: Job; no?: undefined } | { no: ToolResult }> => inJobs(async () => {
+      const inst = await read(id)
+      const job = inst ? await jobOf(inst) : null
+      if (!inst || inst.state === 'ended' || (job && (isFinal(job.status) || job.cancelRequested))) return { no: no('the instance has ended', 409) }
+      if (!job?.agent) return { no: no('this clone was started by an older seeyourai and cannot look things up: use ask', 403) }
+      if (onOutsideInput(job.outside)) return { no: no('this clone works on input from outside, so it may not look in the brain: use ask', 403) }
+      const stop = await then(job)
+      return stop ? { no: stop } : { job }
+    })
+    const first = await onJob(async job => {
+      const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...job.toolUse }
+      const lookups = use.lookups ?? 0
+      if (lookups >= TOOL_LIMITS.lookups) return no(`this clone has used its ${TOOL_LIMITS.lookups} look-ups in the brain: read the notes in its folder, or use ask`, 429)
+      await writeJob({ ...job, toolUse: { ...use, lookups: lookups + 1 } })
+      return null
+    })
+    if (first.no) return first.no
+    const r = await runLookup(look, lookupAgentOf(first.job), call, l => log(`${id}: ${l}`))
+    const after = await onJob(async job => {
+      const line = `${JSON.stringify({ type: 'tool', text: lookupLog(call, r) })}\n`
+      await appendFile(join(jobsAt(o.home).dir, `${job.id}.events.jsonl`), line, { mode: 0o600 })
+      await writeJob({ ...job, events: job.events + 1, eventBytes: job.eventBytes + Buffer.byteLength(line) })
+      return null
+    })
+    return after.no ?? r
+  }
   const alarmNoteText = 'A question that looks like a request for a secret was not sent.'
   /** A tool call of the copy; a record that cannot be saved is an error back to the copy, never a silent loss. */
   async function handleTool(inst: Instance, raw: unknown): Promise<ToolResult> {
@@ -547,6 +581,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const cur = (await read(inst.id)) ?? inst
     if (cur.state === 'ended' && c.tool !== 'wait') return { ok: false, error: 'the instance has ended', status: 409 }
     switch (c.tool) {
+      case 'find': case 'read': return lookupFor(cur.id, c)
       case 'ask': {
         if (cur.questions.length >= TOOL_LIMITS.ask) return { ok: false, error: `at most ${TOOL_LIMITS.ask} questions per instance`, status: 429 }
         if (asksForSecret(c.question)) { await cardNote(cur, alarmNoteText); return { ok: true, alarm: true, question: 'q0' } }

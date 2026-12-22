@@ -11,7 +11,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { parseEnvFile } from '../lib/core/env-file.ts'
-import { BOT_ID_KEY } from './id.ts'
+import { BOT_ID_KEY, BOT_ID_RE } from './id.ts'
 import { readForwards } from './forwards.ts'
 import { retiredIdError } from './retired.ts'
 import { BOT_NAME_RE } from './name.ts'
@@ -52,6 +52,13 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 /** The bot a reference means, or null: its ID, current name, or current username. */
 export function resolveBot(home: string, ref: string, bots: BotNames[] = readBotNames(home)): BotNames | null {
   return resolveBotFromList(ref, bots)
+}
+
+/** The lasting ID of the agent `ref` means now (the one declared under that very name first); undefined when there is none, or it has no ID. */
+export function agentIdNow(home: string, ref: string): string | undefined {
+  const bots = readBotNames(home)
+  const id = (bots.find(b => b.name === ref) ?? resolveBot(home, ref, bots))?.id?.trim()
+  return id && BOT_ID_RE.test(id) ? id : undefined
 }
 
 /** The current name mail for `ref` goes to: itself when no bot is meant (a peer, the dashboard). */

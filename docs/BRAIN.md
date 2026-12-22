@@ -252,12 +252,16 @@ top), in any letter case, quoted or not, at the top or under `metadata:`. Any va
 nothing. A note whose header never closes, or is longer than the part of the note that is read, counts as private
 and is left out. `private: true` written in the body of a note does not count.
 
-A note kept encrypted in git (git-crypt) is plain text on this computer once it is unlocked, and the link does not know that yet: it
-shows such a note like any other. Mark it `private: true` to keep it out.
+**Kept private by git.** A note that git ignores, or keeps encrypted (git-crypt), while the memory index `MEMORY.md` is
+saved as plain text, is not shown to a linked tool, a linked session's brief, a job or a clone, though it is plain text on this
+computer. In a brain that is encrypted as a whole, or whose whole `memory/` is ignored, notes are shown as usual; an encrypted note
+beside an index that is not encrypted stays hidden even when git ignores the index. When `memory/` is a git repo of its own, that
+repo's rules count. When git cannot say (it fails or takes too long), no note is shown. A brain in no git repo has no such notes.
+The agent itself sees these notes with `find` and `read` ([below](#the-brain-functions)): they are its own files.
 
 **Locked-down agents.** An agent launched locked down (`PROVISIONED_PROFILE`, or `--restricted` in its command)
 cannot be linked, and cannot use search, read or suggest on another agent. A job or a clone cannot either: it has
-its own package and `propose` tool.
+its own package, its `propose` tool, and [`find` and `read`](WORKERS.md#look-something-up-in-the-brain) for its own agent.
 
 **To turn it off:** `seeyourai brain unlink helperbot` (or `--to <place>` for one place; `--all` for every agent). It turns the link off
 first, then removes only the files `link` wrote, at the path it writes, that are still as it wrote them (one you
@@ -285,7 +289,8 @@ prints the result record; the default is plain text. Results are plain records o
 
 Errors are values, `{ code, message, next }`: the command prints the message and what to do next, and exits 1. Codes:
 `which_agent`, `no_agent`, `refused`, `bad_args`, `not_found`, `not_yet`, `rejected`, `no_function`, `failed`. A note marked
-private (or a secret, or an index) answers `read` exactly like a missing note.
+private (or a secret, or an index) answers `read` exactly like a missing note. So does one [kept private by git](#use-your-brain-from-another-tool),
+for anyone but the agent itself.
 
 Who may call is today's rule: the agent itself, or a tool its owner linked (above); never a job or a clone. `learn` is the
 agent's own only. `remember` and `learn` write nothing: they reuse the suggestion and teaching paths, so the owner still

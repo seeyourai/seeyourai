@@ -21,6 +21,7 @@ import { changeBoard, loadBoard } from '../src/board/store.ts'
 import { HUMAN, isStoppedByYou, isWaitingOnYou } from '../src/lib/core/board-model.ts'
 import { readyCards } from '../src/workers/work-queue.ts'
 import { instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, keptLaunch, typedMessage, INSTANCE_ID_RE } from '../src/workers/instance.ts'
+import type { BrainLookup } from '../src/workers/index.ts'
 import { callBridge } from '../src/workers/tool-bridge.ts'
 import { chatRoutes } from '../src/chat/routes.ts'
 import { chatSend } from '../src/chat/cli.ts'
@@ -66,7 +67,7 @@ async function tickUntil(svc: { tick: () => Promise<unknown> }, call: Promise<un
   for (let k = 0; k < 200 && !answered; k++) { await svc.tick(); await new Promise(r => setTimeout(r, 10)) }
 }
 
-async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail; version?: string; turn?: { current: AssistantTurn | null }; reset?: number | null } = {}) {
+async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail; version?: string; turn?: { current: AssistantTurn | null }; reset?: number | null; lookUp?: BrainLookup } = {}) {
   const home = await temp()
   const agentDir = join(home, 'agents', 'helperbot')
   await mkdir(join(agentDir, 'backlog'), { recursive: true })
@@ -81,6 +82,7 @@ async function fixture(o: { tmux?: InstanceTmux; mail?: JobMail; version?: strin
     newId: () => `i-${(++n).toString(16).padStart(8, '0')}`,
     botInfo: async a => (a === 'helperbot' ? { dir: agentDir, botCmd: BOT_CMD } : null),
     brainHead: async () => '3b18e42c0ffee',
+    ...(o.lookUp ? { lookUp: o.lookUp } : {}),
     ...(o.turn ? { turnOf: () => o.turn!.current, planReset: async () => o.reset ?? null } : {}),
   })
   return { home, agentDir, svc, tmux, sent, now: () => clock, advance: (ms: number) => { clock += ms } }
@@ -451,6 +453,36 @@ describe('its tools, through the bridge folder', () => {
     await tickUntil(f.svc, p)
     return p
   }
+
+  test('find and read look in its own agent\'s brain, are counted apart and logged on its job without the note\'s text; outside input and a cancelled clone are refused', async () => {
+    const asked: [string, unknown][] = []
+    let during = async () => {}
+    const f = await fixture({ lookUp: async (agent, call) => { asked.push([agent.name, call]); await during(); return call.tool === 'find' ? { ok: true, items: [{ id: 'a', line: 'NOTELINE' }], more: false } : { ok: true, id: 'a', text: 'NOTEBODY', cut: false } } })
+    const r = await f.svc.start({ agent: 'helperbot', task: 'tidy the demo notes' })
+    if (!r.ok) throw new Error('start failed')
+    const file = join(f.home, 'jobs', `${r.instance.job}.json`)
+    const rec = async () => JSON.parse(await readFile(file, 'utf8'))
+    expect(await via(f, r.instance.id, { tool: 'find', words: 'tomatoes', agent: 'otherbot' })).toMatchObject({ ok: true, items: [{ id: 'a' }] })
+    expect(await via(f, r.instance.id, { tool: 'read', id: 'a', agent: 'otherbot' })).toMatchObject({ ok: true, text: 'NOTEBODY' })
+    expect(asked).toEqual([['helperbot', { tool: 'find', kind: 'note', words: 'tomatoes' }], ['helperbot', { tool: 'read', kind: 'note', id: 'a' }]])
+    expect((await rec()).toolUse).toMatchObject({ lookups: 2, total: 0 })
+    const log = await readFile(join(f.home, 'jobs', `${r.instance.job}.events.jsonl`), 'utf8')
+    expect(log).toContain('Brain look-up: find note \\"tomatoes\\": 1 result')
+    expect(log).toContain('Brain look-up: read note \\"a\\": 1 result')
+    expect(log).not.toMatch(/NOTELINE|NOTEBODY/)
+    // All used: refused, and note still works.
+    await writeFile(file, JSON.stringify({ ...await rec(), toolUse: { ...(await rec()).toolUse, lookups: 60 } }))
+    expect(await via(f, r.instance.id, { tool: 'find', words: 'x' })).toMatchObject({ ok: false, status: 429 })
+    expect(await via(f, r.instance.id, { tool: 'note', text: 'still here' })).toMatchObject({ ok: true })
+    await writeFile(file, JSON.stringify({ ...await rec(), toolUse: { ...(await rec()).toolUse, lookups: 0 }, outside: 'mail' }))
+    expect(await via(f, r.instance.id, { tool: 'find', words: 'x' })).toMatchObject({ ok: false, status: 403, error: expect.stringContaining('input from outside') })
+    expect(asked).toHaveLength(2)
+    // Cancelled while the search ran: it gets no answer.
+    const { outside: _o, ...inside } = await rec()
+    await writeFile(file, JSON.stringify(inside))
+    during = async () => { await writeFile(file, JSON.stringify({ ...await rec(), cancelRequested: true })) }
+    expect(await via(f, r.instance.id, { tool: 'find', words: 'x' })).toMatchObject({ ok: false, status: 409 })
+  }, 20000)
 
   test('mail goes out from the clone\'s own address, marked as a clone; a `from` in the call is ignored', async () => {
     const out: { from: string; conversationId: string; to: string; subject: string; body: string }[] = []

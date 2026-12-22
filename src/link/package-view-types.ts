@@ -37,6 +37,8 @@ export interface JobPackage {
   files: number
   /** The files' bytes together. */
   bytes: number
+  /** Whether it was made with the agent's memory, or without (`--memory none`): what a look-up in the brain goes by too (workers/brain-lookup.ts). Absent on older records. */
+  memory?: 'agent' | 'none'
   /** What it carried (names and sizes, never contents); absent on jobs sent before this was kept. */
   manifest?: JobManifest
 }

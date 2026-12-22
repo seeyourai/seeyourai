@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brainApiHelp, brainTools, callBrainTool, invoke, isApiCall, runBrainApiCli } from '../src/brain-api/index.ts'
 import type { Caller } from '../src/brain-api/index.ts'
+import { brainBrief } from '../src/commands/brain-brief.ts'
+import { listNotes, readNote, searchNotes } from '../src/link/brain-link.ts'
 import { mkdtempSync } from './tmp'
 
 let root = ''
@@ -151,6 +153,31 @@ describe('find and read', () => {
     expect(r.text).toBe('Keep replies short.')
     expect((await err('read', { kind: 'rule', id: 'r-00000000' })).code).toBe('not_found')
   })
+  test('notes git keeps private: the agent itself sees its own files; a linked tool, a session\'s brief, and whoever says nothing do not', async () => {
+    rmSync(join(root, 'brain', '.git'), { recursive: true })
+    expect(Bun.spawnSync(['git', '-C', dir, 'init', '--quiet']).exitCode).toBe(0)
+    writeFileSync(join(dir, '.gitignore'), 'memory/deploy-local.md\n')
+    writeFileSync(join(dir, '.gitattributes'), 'memory/deploy-veiled.md filter=git-crypt diff=git-crypt\n')
+    for (const n of ['deploy-local', 'deploy-veiled']) writeFileSync(join(dir, 'memory', `${n}.md`), `${fm(n, 'a deploy detail')}\nHUSHHUSH\n`)
+    writeFileSync(join(home, 'brain-links.json'), JSON.stringify({ links: [{ agent: 'helperbot', agentId: HELPER_ID, agentDir: dir, tool: 'folder', dir: root, file: join(root, 'x'), realDir: root, sha256: 'x', at: NOW }] }))
+    const both = ['deploy-local', 'deploy-veiled']
+    for (const words of [{ words: 'deploy' }, {}]) {
+      const seen = async (c: Caller) => ((await ok('find', { kind: 'note', agent: 'helperbot', ...words }, c)).items as { id: string }[]).map(i => i.id).filter(i => both.includes(i)).sort()
+      expect(await seen(self())).toEqual(both)
+      expect(await seen(outsider())).toEqual([])
+    }
+    for (const id of both) {
+      expect((await ok('read', { kind: 'note', id })).text).toContain('HUSHHUSH')
+      expect((await err('read', { kind: 'note', id, agent: 'helperbot' }, outsider())).code).toBe('not_found')
+      await expect(readNote(dir, id)).rejects.toThrow('kept private by git')
+    }
+    expect((await listNotes(dir)).notes.map(n => n.name).filter(n => both.includes(n))).toEqual([])
+    expect((await searchNotes(dir, 'deploy', NOW)).map(n => n.name).filter(n => both.includes(n))).toEqual([])
+    const brief = await brainBrief({ home, agent: 'helperbot', agentDir: dir, raw: {}, now: new Date(NOW) })
+    expect(brief).toContain('deploy-steps')
+    expect(brief).not.toMatch(/deploy-local|deploy-veiled/)
+  })
+
   test('read: a note; a private one answers exactly like a missing one', async () => {
     const r = await ok('read', { kind: 'note', id: 'deploy-steps' })
     expect(r.text).toContain('Run the release')

@@ -244,6 +244,8 @@ export interface Job {
   // The run record (what ran, where, what it cost). All optional: records written before them still load.
   /** The agent the run is for: the one that asked, or owns the card. */
   agent?: string
+  /** That agent's lasting ID (BOT_ID) when the job was made: an agent made again under the same name is another one. Absent = it had none, or an older record. */
+  agentId?: string
   runner?: JobRunner
   billing?: JobBilling
   /** The name of the Claude account it ran on, on a computer that has more than one (ai-setup/claude-accounts.ts). */
@@ -275,7 +277,7 @@ export interface Job {
   outside?: string
   /** The agent declined a change this job proposed; `told` once the job's next tool result carried it. */
   declines?: { change: string; reason: string; at: number; told?: true }[]
-  toolUse?: { ask: number; propose: number; note: number; link: number; total: number }
+  toolUse?: { ask: number; propose: number; note: number; link: number; total: number; /** Look-ups in the brain; not in `total`. */ lookups?: number }
   /** An INSTANCE job (instances/instances.ts): a live copy of an agent on a worker. It has no timeout; it lives until it is ended, its worker is lost, or it says done. */
   lifetime?: 'open' | 'persistent'
   /** A person can talk to it live (a clone in tmux); default false. */
@@ -368,6 +370,7 @@ export function newJob(
     maxBudgetUsd?: number
     maxTurns?: number
     package?: JobPackage
+    agentId?: string
     queue?: string
     brainBase?: string
     outside?: string
@@ -403,6 +406,7 @@ export function newJob(
     ...(o.helper ? { helper: o.helper } : {}),
     ...(o.askedBy ? { askedBy: o.askedBy } : {}),
     ...(o.askedBy || o.card ? { agent: o.askedBy ?? o.card!.bot } : {}),
+    ...(o.agentId ? { agentId: o.agentId } : {}),
     ...(runner ? { runner } : {}),
     ...((o.billing ?? billingOfRunner(runner)) ? { billing: o.billing ?? billingOfRunner(runner) } : {}),
     ...(runner === 'agent-sdk' && o.maxBudgetUsd ? { maxBudgetUsd: o.maxBudgetUsd } : {}),

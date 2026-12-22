@@ -23,7 +23,7 @@ import { botsDirOf } from '../lib/core/declared.ts'
 import { INSTANCE_ID_RE, type InstanceService } from '../instances/index.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { type ChatSocketData, chatWebSocketHandler, makeChatSocketData, makeRemoteChatSocketData, matchChatWs, type RemoteChatSocketData, readThreadTail, remoteChatWebSocketHandler } from '../chat/app.ts'
-import { localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkerStewards, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
+import { brainLookup, localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkerStewards, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
 import { FEED_IDLE_S, NOTIFY_FEED_PATH } from '../notifications/app.ts'
 import { createRemoteServices, quietWatchTick, createQuietWatch } from '../computers/app.ts'
 import { dashboardSpeech } from '../voice/app.ts'
@@ -273,7 +273,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
   // Instances you can talk to: the daemon answers their tool calls and hands them their mail, twice a second.
-  const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, exclusive: jobs.exclusive, jobs, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
+  const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, exclusive: jobs.exclusive, jobs, lookUp: brainLookup(opts.seeyouraiHome), ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
   let instanceBusy = false
   const instanceTimer = instances && opts.instanceTickMs !== 0 ? setInterval(() => {
     if (instanceBusy) return

@@ -14,7 +14,7 @@ import { appendFile, copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat
 import { join } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import { BUNDLE_MAX_BYTES, dropJobBranch, inspectBundle, type RemoteTip, jobBundlePath, packBundlePath, startBundlePath } from './job-bundle.ts'
-import { copyRefusal, HELPER_LIMITS, helperRefusal, helperResultText, helpersOf, helperTime, helperVerdict, jobEnding, VERDICT_WORDS, type CopyHooks } from './job-helper.ts'
+import { ANOTHER_AGENT, copyRefusal, HELPER_LIMITS, helperRefusal, helperResultText, helpersOf, helperTime, helperVerdict, jobEnding, VERDICT_WORDS, type CopyHooks } from './job-helper.ts'
 import { jobOutputPath, jobOutputsDir, OUTPUT_LIMITS, outputType, sameName, sizeWords } from './job-outputs.ts'
 import { loadWorkers } from './worker-tokens.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
@@ -22,10 +22,12 @@ import { KEEP_MS } from './workspace.ts'
 import { createTerminalStore, terminalFile, type TerminalRead } from './terminal-store.ts'
 import { JobEventReader } from './job-events-read.ts'
 import { askHandBack, askStopTurn, askTakeOver, heardTakeOver, orderOf, sayToTaken } from './take-over-record.ts'
+import { agentIdNow } from '../agents/names.ts'
 import { cleanReport, type TakeOverOrder } from './take-over-view.ts'
 import { typedMessage } from './instance.ts'
 import type { TranscriptFs } from '../lib/claude/transcript-cache.ts'
 import { planCard, jobAuthor } from './job-card.ts'
+import { isLookup, lookupAgentOf, lookupLog, lookupRefusal, runLookup, type BrainLookup, type LookupCall } from './brain-lookup.ts'
 import { computerTrustedFor, jobTrustedComputer, onOutsideInput } from './trusted-computers.ts'
 import { answerHoldsSecret, asksForSecret, SECRET_NOT_SENT, SecretTextError } from './secret-ask.ts'
 import { cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, settledBy, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
@@ -66,6 +68,8 @@ export interface JobServiceOpts {
     /** Mail from a clone to any agent (workers/job-mail.ts); absent = clones cannot send mail. */
     sendAs?(o: { from: string; conversationId: string; to: string; subject: string; body: string }): Promise<{ ok: true; id: string; to: string } | { ok: false; error: string; status: number }>
   }
+  /** Looks in an agent's brain for its running job (brain-api/lookup.ts); absent = a job cannot look anything up. */
+  lookUp?: BrainLookup
   /** The brain's git HEAD for an agent folder, recorded on each job as the base of what it proposes (default: git rev-parse). */
   brainHead?: (dir: string) => Promise<string | undefined>
   now?: () => number
@@ -714,6 +718,48 @@ export function createJobService(o: JobServiceOpts): JobService {
     return { ok: true, commit: pack.commit }
   })
 
+  /**
+   * `find` and `read`: a look in the brain of the job's own agent. Counted before it starts and apart from the job's other calls;
+   * the search runs outside the chain (it reads many files), and the job is looked at once more before it gets the answer.
+   */
+  const lookupCall = async (id: string, open: () => Promise<{ job: Job; fail?: undefined } | { fail: ToolResult }>, call: LookupCall): Promise<ToolResult> => {
+    const allowed = async (): Promise<{ job: Job; fail?: undefined } | { fail: ToolResult }> => {
+      const g = await open()
+      if (g.fail) return g
+      const why = lookupRefusal(g.job, { trusted: await jobTrustedComputer(o.home, g.job, g.job.claimedBy?.enrollment).catch(() => false) })
+      return why ? { fail: refuse(why, 403) } : g
+    }
+    const look = o.lookUp
+    if (!look) return refuse('this computer cannot look things up in the brain: use ask', 403)
+    const first = await serial(async () => {
+      const g = await allowed()
+      if (g.fail) return g
+      const full = await countLookup(g.job)
+      return full ? { fail: full } : g
+    })
+    if (first.fail) return first.fail
+    const r = await runLookup(look, lookupAgentOf(first.job), call, l => log(`job ${id}: ${l}`))
+    return serial(async (): Promise<ToolResult> => {
+      const g = await allowed()
+      if (g.fail) return g.fail
+      const text = lookupLog(call, r)
+      const next = await addEvent(g.job, { type: 'tool', text })
+      // A job whose log is full still leaves a line here.
+      if (next.events === g.job.events) log(`job ${id}: ${text}`)
+      await save(next)
+      wake()
+      return r
+    })
+  }
+  /** One look-up more on the job's record, or the refusal when it has used them all. Inside serial. */
+  const countLookup = async (job: Job): Promise<ToolResult | null> => {
+    const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...job.toolUse }
+    const lookups = use.lookups ?? 0
+    if (lookups >= TOOL_LIMITS.lookups) return refuse(`this job has used its ${TOOL_LIMITS.lookups} look-ups in the brain: use ask`, 429)
+    await save({ ...job, toolUse: { ...use, lookups: lookups + 1 } })
+    return null
+  }
+
   const toolCall = async (id: string, worker: string, jobKey: string | null, raw: unknown): Promise<ToolResult> => {
     const parsed = parseToolCall(raw)
     const pre = async (): Promise<{ job: Job; fail?: undefined } | { fail: ToolResult }> => {
@@ -730,6 +776,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       return serial(async (): Promise<ToolResult> => {
         const g = await pre()
         if (g.fail) return g.fail
+        // A look-up asked wrongly is one of the look-ups, never one of the job's other calls.
+        if (raw && typeof raw === 'object' && isLookup((raw as { tool?: unknown }).tool)) return await countLookup(g.job) ?? refuse(parsed.error, 400)
         const use = { ask: 0, propose: 0, note: 0, link: 0, total: 0, ...g.job.toolUse }
         if (use.total >= TOOL_LIMITS.total) return refuse(`this job has used its ${TOOL_LIMITS.total} tool calls`, 429)
         use.total++
@@ -738,6 +786,13 @@ export function createJobService(o: JobServiceOpts): JobService {
       })
     }
     const call = parsed.call
+    if (call.tool === 'find' || call.tool === 'read') {
+      return lookupCall(id, async () => {
+        const g = await pre()
+        // Cancelled, though its worker has not stopped it yet: it is over.
+        return !g.fail && g.job.cancelRequested ? { fail: refuse('the job was cancelled; its tools are closed', 409) } : g
+      }, call)
+    }
     if (call.tool === 'wait') {
       // Waiting changes nothing and does not count against the limits; the primary holds it up to 25 s.
       const until = now() + (call.waitS ?? TOOL_LIMITS.waitS) * 1000
@@ -939,6 +994,10 @@ export function createJobService(o: JobServiceOpts): JobService {
         if (why) return { ok: false, error: why, status: 403 }
         if (parent.pack?.sha256 !== c.helper.sha256 || await sha256OfFile(packBundlePath(o.home, parent.id)).catch(() => '') !== c.helper.sha256) return { ok: false, error: 'the commits changed while the helper was started: try again', status: 409 }
       }
+      const agent = c.askedBy ?? c.card?.bot
+      const agentId = agent ? agentIdNow(o.home, agent) : undefined
+      // Else the helper would carry the brain of an agent its parent never worked for.
+      if (parent?.agentId && parent.agentId !== agentId) return { ok: false, error: ANOTHER_AGENT, status: 403 }
       if (!c.prompt.trim()) return { ok: false, error: 'a job needs a prompt', status: 400 }
       if (Buffer.byteLength(c.prompt) > MAX_PROMPT_BYTES) return { ok: false, error: `the prompt is over ${MAX_PROMPT_BYTES / 1024} KB`, status: 400 }
       let id = c.preparedPackage?.manifest.job ?? newJobId()
@@ -952,10 +1011,9 @@ export function createJobService(o: JobServiceOpts): JobService {
         try { built = await c.buildPackage(id) } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e), status: 422 } }
       }
       const { buildPackage: _b, preparedPackage: _p, afterCreate, ...rest } = c
-      const agent = c.askedBy ?? c.card?.bot
       const agentDir = agent ? await o.botDir(agent).catch(() => null) : null
       const brainBase = agentDir ? await (o.brainHead ?? (d => brainHead(d)))(agentDir).catch(() => undefined) : undefined
-      const job = newJob({ id, ...rest, ...(built ? { package: { ...built.record, manifest: jobManifestOf(built) } } : {}), ...(brainBase ? { brainBase } : {}) }, now())
+      const job = newJob({ id, ...rest, ...(agentId ? { agentId } : {}), ...(built ? { package: { ...built.record, manifest: jobManifestOf(built) } } : {}), ...(brainBase ? { brainBase } : {}) }, now())
       if (built) {
         await mkdir(dir, { recursive: true, mode: 0o700 })
         await writeFile(pkgFile(id), built.gz, { mode: 0o600 })

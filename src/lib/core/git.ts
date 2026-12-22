@@ -1,7 +1,7 @@
 // Git operations. Every function takes an explicit `dir` and never relies on the cwd.
 
 import { existsSync } from 'node:fs'
-import { realpath, rm } from 'node:fs/promises'
+import { lstat, readdir, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { execCapture } from './proc.ts'
 import { releaseTags } from './release-version.ts'
@@ -17,12 +17,12 @@ export async function isInsideWorkTree(dir: string): Promise<boolean> {
   return r.code === 0
 }
 
-/** Which of `paths` (relative to `dir`) git ignores. Empty when `dir` is not a work tree. */
-export async function ignoredPaths(dir: string, paths: readonly string[]): Promise<Set<string>> {
+/** Which of `paths` (relative to `dir`) git ignores. Empty when `dir` is not a work tree. `failed` is told when git could not say. */
+export async function ignoredPaths(dir: string, paths: readonly string[], o: { timeoutMs?: number; failed?: () => void } = {}): Promise<Set<string>> {
   const out = new Set<string>()
   for (let i = 0; i < paths.length; i += 200) {
-    const r = await git(dir, ['check-ignore', '--', ...paths.slice(i, i + 200)])
-    if (r.code !== 0 && r.code !== 1) return out
+    const r = await git(dir, ['check-ignore', '--', ...paths.slice(i, i + 200)], o.timeoutMs)
+    if (r.code !== 0 && r.code !== 1) { o.failed?.(); return out }
     for (const line of r.stdout.split('\n')) if (line.trim()) out.add(line.trim())
   }
   return out
@@ -30,15 +30,30 @@ export async function ignoredPaths(dir: string, paths: readonly string[]): Promi
 
 /**
  * The filter git runs on each of `paths` (relative to `dir`) when it saves them (`filter=` in .gitattributes, such as git-crypt's).
- * A path with none is not in it. Empty when git cannot say.
+ * A path with none is not in it. Empty when git cannot say (`failed` is told).
  */
-export async function pathFilters(dir: string, paths: readonly string[]): Promise<Map<string, string>> {
+export async function pathFilters(dir: string, paths: readonly string[], o: { timeoutMs?: number; failed?: () => void } = {}): Promise<Map<string, string>> {
   const out = new Map<string, string>()
-  const r = await git(dir, ['check-attr', '-z', 'filter', '--', ...paths])
-  if (r.code !== 0) return out
+  const r = await git(dir, ['check-attr', '-z', 'filter', '--', ...paths], o.timeoutMs)
+  if (r.code !== 0) { o.failed?.(); return out }
   const parts = r.stdout.split('\0')
   for (let i = 0; i + 2 < parts.length; i += 3) if (!['unspecified', 'unset', 'set', 'none'].includes(parts[i + 2]!)) out.set(parts[i]!, parts[i + 2]!)
   return out
+}
+
+/**
+ * Is there a `.git` that holds anything in `dir` or a folder above it? Asked of the disk, not of git: a repo git cannot open (no
+ * git here, a broken or untrusted one) still counts, so a rule that must fail closed can tell it from a folder in no repo at all.
+ */
+export async function hasGitAbove(dir: string): Promise<boolean> {
+  let at = await realpath(dir).catch(() => dir)
+  for (;;) {
+    const st = await lstat(join(at, '.git')).catch(() => null)
+    // An empty .git folder is not a repo: git walks past it too.
+    if (st && !(st.isDirectory() && (await readdir(join(at, '.git')).catch(() => ['?'])).length === 0)) return true
+    if (dirname(at) === at) return false
+    at = dirname(at)
+  }
 }
 
 export async function topLevel(dir: string): Promise<string | null> {

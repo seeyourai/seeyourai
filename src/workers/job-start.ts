@@ -4,6 +4,8 @@ import { authDir, fromThisComputer, isFullSession, isOwnerSession, loadAuth, own
 import { no, nostore } from '../lib/core/refusal.ts'
 import { dirname, join } from 'node:path'
 import { botRefs, resolveBotRef, LEAD_KEY } from '../agents/index.ts'
+import { agentIdNow } from '../agents/names.ts'
+import { ANOTHER_AGENT } from './job-helper.ts'
 import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
 import { readFile } from 'node:fs/promises'
 import { parseEnvFile } from '../lib/core/env-file.ts'
@@ -19,7 +21,7 @@ import { gatherRecentMessages } from './recent-messages.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES, PackageError, parseMemoryList } from '../link/agent-package.ts'
 import { loadAllowedHosts, validateAllowHosts } from './allow-hosts.ts'
 import { loadTrustedRepos } from './trusted-repos.ts'
-import { computerTrustedFor, jobTrustedThere, OWNER_AGENT_OUTSIDE } from './trusted-computers.ts'
+import { computerTrustedFor, jobTrustedThere, onOutsideInput, OWNER_AGENT_OUTSIDE } from './trusted-computers.ts'
 import { setupRunProblem } from './job-setup.ts'
 import { trustedForSetup } from './setup-phase.ts'
 import { normalizeJobHarness, repoHarnessRefusal, REPO_HARNESSES, validateJobModel } from './job-command.ts'
@@ -131,6 +133,10 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   const askedBy = typeof b.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(b.bot) ? b.bot : undefined
   // A clone works for its own agent only: it may not carry another agent's brain or work another agent's card.
   if (clone && askedBy !== undefined && clone.agent !== undefined && askedBy !== clone.agent) return no(`a clone of ${clone.agent} may only start jobs for ${clone.agent}`, 403, { reason: 'clone-other-agent' })
+  // Nor may a job it starts do more than the clone itself: that is read from the clone's own record, and with none it starts nothing.
+  const cloneJob = clone?.job ? await o.jobs.get(clone.job) : null
+  if (clone?.job && !cloneJob) return no('the record of the clone that asked cannot be read, so nothing was started', 409)
+  if (cloneJob?.agentId && cloneJob.agentId !== agentIdNow(homeOf(o), cloneJob.agent ?? '')) return no(ANOTHER_AGENT, 403)
   // Who started it, apart from whose brain it carries (`bot`): the owner's session, or the agent that asked (self-declared, over
   // loopback, like `job answer`; an older caller names only `bot`, which then counts as both).
   // No agent named as the one asking (a terminal with no agent identity, or the dashboard) = the owner's hand, whichever brain `bot` carries.
@@ -140,8 +146,10 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   // Input from outside the owner: any job made without the owner's signed-in session is outside ('agent') unless it is a queue run
   // the owner started; a caller may only tighten it (a label of its own, for example mail). What such a job proposes is quarantined.
   // The owner's own Run now (a signed-in session) and an owner-started queue run are not outside.
-  const label = typeof b.outside === 'string' && /^[a-z0-9-]{1,32}$/.test(b.outside) ? b.outside : undefined
-  if (b.outside !== undefined && !label) return no('outside must be a short channel label (lowercase letters, digits, dashes), for example mail', 400)
+  const ownLabel = typeof b.outside === 'string' && /^[a-z0-9-]{1,32}$/.test(b.outside) ? b.outside : undefined
+  // A clone on outside input passes its label on, whatever it asks for.
+  const label = onOutsideInput(cloneJob?.outside) ? cloneJob!.outside : ownLabel
+  if (b.outside !== undefined && !ownLabel) return no('outside must be a short channel label (lowercase letters, digits, dashes), for example mail', 400)
   const outside = outsideOf(ctx, !!grant, label)
   if (b.kind !== undefined && !(typeof b.kind === 'string' && normalizeKind(b.kind))) return no(`kind must be one of ${WORK_KINDS.join(', ')}`, 400)
   let prompt = extra
