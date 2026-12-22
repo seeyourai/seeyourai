@@ -39,6 +39,7 @@ import { bm25Scores, tokens } from '../brain/bm25.ts'
 import { withMachineLock } from '../lib/core/machine-lock.ts'
 import { whyHeldByName } from '../brain/brain-guard.ts'
 import { inAgentSession } from '../lib/core/agent-session.ts'
+import { readFolderLinks } from './folder-records.ts'
 import { CHANGE_LIMITS, checkAgent, listChanges, newChangeId, SLUG_RE, type ChangeRecord } from '../brain/brain-changes.ts'
 import { quarantineChange } from '../brain/quarantine.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
@@ -138,19 +139,19 @@ export const LINK_AGAIN = (name: string): string =>
   `refused: ${name}'s brain link was made for another agent of that name, or before links kept their agent's ID and folder. Its owner must link it again, themselves, at their own terminal; how is in the seeyourai docs (docs/BRAIN.md, "Use your brain from another tool").`
 
 /** Whether a link record is for this agent: the same lasting ID and the same folder (compared where they really are, so a folder moved with a link left behind still fits). */
-export async function linkFits(l: BrainLink, a: LinkAgent, idOf: AgentIdOf): Promise<boolean> {
+export async function linkFits(l: Pick<BrainLink, 'agentId' | 'agentDir'>, a: LinkAgent, idOf: AgentIdOf): Promise<boolean> {
   const id = idOf(a.raw)
   if (!id || !l.agentId || !l.agentDir || l.agentId !== id) return false
   return (await realOr(l.agentDir)) === (await realOr(a.dir))
 }
 
-/** The agent, if the caller may use its link now: declared, linked (a record for this very agent), not locked down. */
+/** The agent, if the caller may use its link now: declared, linked (a skill link or a folder link, made for this very agent), not locked down. */
 export async function linkedAgent(home: string, name: string, env: Readonly<Record<string, string | undefined>>, idOf: AgentIdOf): Promise<LinkAgent> {
   const why = await callerRefusal(env, home)
   if (why) throw new BrainLinkError(`refused: ${why}`)
   const a = await linkAgent(home, name)
   if (restricted(a)) throw new BrainLinkError(`refused: ${name} is locked down, so its brain cannot be linked`)
-  const mine = (await readLinks(home)).filter(l => l.agent === name)
+  const mine = [...await readLinks(home), ...await readFolderLinks(home)].filter(l => l.agent === name)
   if (!mine.length) throw new BrainLinkError(NOT_LINKED(name))
   for (const l of mine) if (await linkFits(l, a, idOf)) return a
   throw new BrainLinkError(LINK_AGAIN(name))
@@ -262,7 +263,7 @@ export async function unlinkBrain(o: WhereOpts & { agent: string; to?: string })
   if (!these.length) throw new BrainLinkError(`${o.agent}'s brain is not linked${dir ? ` in ${dir}` : ''} (seeyourai brain links)`)
   const rest = links.filter(l => !these.includes(l))
   const r = await dropLinks(o.home, these, rest, o)
-  return { ...r, off: !rest.some(l => l.agent === o.agent) }
+  return { ...r, off: ![...rest, ...await readFolderLinks(o.home)].some(l => l.agent === o.agent) }
 }
 
 /** Every link of every agent, off, and the files link wrote that are still as written removed. The caller has asked for the owner. */

@@ -7,9 +7,9 @@
 // A session in a linked folder is an OUTSIDE caller: nothing here lets it write to the brain. What it learns goes
 // to the agent's memory inbox and the change queue as proposals the owner keeps or drops.
 
-import { lstat } from 'node:fs/promises'
+import { lstat, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { brainRoot } from '../brain/brain-root.ts'
 import { botsDirOf, declaredBotDir, readDeclared } from '../lib/core/declared.ts'
 import { expandTilde } from '../lib/core/paths.ts'
@@ -105,18 +105,53 @@ export async function linkFolder(o: FolderLinkOpts): Promise<FolderLinkResult> {
   return { link, ...(there && there.agent !== o.agent ? { switchedFrom: there.agent } : {}), undone }
 }
 
-export async function unlinkFolder(o: WhereOpts & { dir?: string; agent?: string }): Promise<{ link: FolderLink; undone: Changed[] }> {
+export interface FolderUnlinked { link: FolderLink; undone: Changed[]; /** The folder is not there any more (moved or deleted): only the link was turned off. */ gone?: boolean }
+
+/** Puts one folder back and drops its record. The record goes only after the files are back: a failure leaves it, so unlink can be run again. */
+async function turnOff(home: string, there: FolderLink): Promise<FolderUnlinked> {
+  const gone = !(await stat(there.dir).catch(() => null))?.isDirectory()
+  let undone: Changed[] = []
+  if (!gone) {
+    const adapter = ADAPTERS[there.tool]
+    if (!adapter) throw new BrainLinkError(`no folder link for ${there.tool} on this version: update seeyourai, then unlink`)
+    undone = await adapter.unlink({ dir: there.dir, changed: there.changed })
+  }
+  await saveFolderLinks(home, (await readFolderLinks(home)).filter(l => l.dir !== there.dir))
+  return { link: there, undone, ...(gone ? { gone } : {}) }
+}
+
+/** The path as typed, when that folder is gone but its link is still on record. */
+async function goneLink(o: WhereOpts & { dir?: string }, links: FolderLink[]): Promise<FolderLink | undefined> {
+  const abs = resolve(o.cwd, expandTilde((o.dir ?? '').trim() || o.cwd, o.userHome ?? homedir()))
+  if (await lstat(abs).catch(() => null)) return undefined
+  // The record holds the real path, so the parent (which may still be there) is resolved too.
+  const real = join(await realOr(dirname(abs)), basename(abs))
+  return links.find(l => l.dir === abs || l.dir === real)
+}
+
+export async function unlinkFolder(o: WhereOpts & { dir?: string; agent?: string }): Promise<FolderUnlinked> {
   const own = ownerRefusal(o.env, o.atTerminal === true)
   if (own) throw new BrainLinkError(`refused: ${own}`)
-  const dir = await folderOf(o.dir, o)
   const links = await readFolderLinks(o.home)
-  const there = links.find(l => l.dir === dir)
-  if (!there) throw new BrainLinkError(`${dir} is not linked to a brain (seeyourai brain links)`)
-  if (o.agent && o.agent !== there.agent) throw new BrainLinkError(`${dir} is linked to ${there.agent}, not ${o.agent}`)
-  const adapter = ADAPTERS[there.tool]
-  if (!adapter) throw new BrainLinkError(`no folder link for ${there.tool} on this version: update seeyourai, then unlink`)
-  // The record goes only after the files are back: a failure leaves it, so unlink can be run again.
-  const undone = await adapter.unlink({ dir, changed: there.changed })
-  await saveFolderLinks(o.home, links.filter(l => l !== there))
-  return { link: there, undone }
+  let there = await goneLink(o, links)
+  if (!there) {
+    const dir = await folderOf(o.dir, o)
+    there = links.find(l => l.dir === dir)
+    if (!there) throw new BrainLinkError(`${dir} is not linked to a brain (seeyourai brain links)`)
+  }
+  if (o.agent && o.agent !== there.agent) throw new BrainLinkError(`${there.dir} is linked to ${there.agent}, not ${o.agent}`)
+  return turnOff(o.home, there)
+}
+
+/** Every folder link of one agent, or of all: turned off. One that could not be put back stays linked, and is in `failed`. */
+export async function unlinkFolders(o: WhereOpts & { agent?: string }): Promise<{ off: FolderUnlinked[]; failed: { link: FolderLink; why: string }[] }> {
+  const own = ownerRefusal(o.env, o.atTerminal === true)
+  if (own) throw new BrainLinkError(`refused: ${own}`)
+  const off: FolderUnlinked[] = []
+  const failed: { link: FolderLink; why: string }[] = []
+  for (const l of await readFolderLinks(o.home)) {
+    if (o.agent !== undefined && l.agent !== o.agent) continue
+    try { off.push(await turnOff(o.home, l)) } catch (e) { failed.push({ link: l, why: e instanceof Error ? e.message : String(e) }) }
+  }
+  return { off, failed }
 }

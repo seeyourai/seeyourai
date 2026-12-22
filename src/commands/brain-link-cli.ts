@@ -6,8 +6,8 @@ import { randomBytes } from 'node:crypto'
 import { parseArgs } from '../lib/core/args.ts'
 import type { EnvRecord } from '../lib/core/env-file.ts'
 import { BOT_ID_KEY, BOT_ID_RE } from '../agents/index.ts'
-import { runFolderVerb } from './brain-folder-cli.ts'
-import { readFolderLinks } from '../link/folder-link.ts'
+import { runFolderVerb, unlinkedLines } from './brain-folder-cli.ts'
+import { readFolderLinks, unlinkFolders } from '../link/folder-link.ts'
 import {
   ageOf, BrainLinkError, cleanText, instructionsLine, linkAgent, linkBrain, linkedAgent, linkFits, LINK_LIMITS, listNotes, readLinks, readNote, searchNotes, suggestNote, unlinkAll, unlinkBrain,
   type AgentIdOf,
@@ -78,6 +78,10 @@ export async function runBrainLinkCli(args: string[], d: BrainLinkCliDeps): Prom
     const why = await d.ownerCheck(action)
     if (why) throw new BrainLinkError(why.trimEnd())
   }
+  const stillLinked = (failed: { link: { agent: string; dir: string }; why: string }[]): number => {
+    for (const x of failed) out(`STILL LINKED: ${x.link.dir} to ${x.link.agent}, because its files could not be put back (${x.why}). Fix that, then run unlink again`)
+    return 1
+  }
   const folderVerb = (which: 'link' | 'unlink' | 'brief' | 'mail-notice'): Promise<number> =>
     runFolderVerb(which, { ...(agent ? { agent } : {}), ...(v.dir !== undefined ? { dir: v.dir } : {}), ...(v.agent ? { flagAgent: v.agent } : {}), ...(v.tool ? { tool: v.tool } : {}), ...(p.bools.soul === true ? { soul: true } : {}) }, { ...d, write: d.write, idOf: agentIdOf })
   try {
@@ -102,18 +106,28 @@ export async function runBrainLinkCli(args: string[], d: BrainLinkCliDeps): Prom
           if (agent || v.to !== undefined) throw new BrainLinkError('unlink --all takes no agent and no --to: it removes every link')
           await asOwner('remove every brain link on this computer')
           const r = await unlinkAll(where)
+          const f = await unlinkFolders(where)
+          for (const one of f.off) for (const line of unlinkedLines(one)) out(line)
           for (const f of r.removed) out(`removed ${f}`)
           for (const f of r.kept) out(`left ${f} in place: it changed since link wrote it, or is not a file link writes`)
           for (const f of r.refused) out(`left ${f.file} in place: ${f.why}`)
           for (const f of r.failed) out(`could not remove ${f.file} (${f.why}): remove it yourself`)
-          out(r.count ? `no brain is linked now (${r.count} link${r.count === 1 ? '' : 's'} turned off)` : 'no brain was linked')
+          const count = r.count + f.off.length
+          if (f.failed.length) return stillLinked(f.failed)
+          out(count ? `no brain is linked now (${count} link${count === 1 ? '' : 's'} turned off)` : 'no brain was linked')
           return 0
         }
-        const r = await unlinkBrain({ ...where, agent: needAgent(), ...(v.to !== undefined ? { to: v.to } : {}) })
+        const name = needAgent()
+        // Without --to, every link of the agent goes: the folders it was linked to as well as the skills.
+        const f = v.to === undefined ? await unlinkFolders({ ...where, agent: name }) : { off: [], failed: [] }
+        for (const one of f.off) for (const line of unlinkedLines(one)) out(line)
+        const skills = v.to !== undefined || (!f.off.length && !f.failed.length) || (await readLinks(d.home)).some(l => l.agent === name)
+        const r = skills ? await unlinkBrain({ ...where, agent: name, ...(v.to !== undefined ? { to: v.to } : {}) }) : { removed: [], kept: [], refused: [], failed: [], off: true }
         for (const f of r.removed) out(`removed ${f}`)
         for (const f of r.kept) out(`left ${f} in place: it changed since link wrote it, or is not a file link writes`)
         for (const f of r.refused) out(`left ${f.file} in place: ${f.why}`)
         for (const f of r.failed) out(`could not remove ${f.file} (${f.why}): remove it yourself`)
+        if (f.failed.length) return stillLinked(f.failed)
         out(r.off ? `${agent}'s brain is no longer linked: search, read and suggest are refused` : `${agent}'s brain is still linked elsewhere (seeyourai brain links)`)
         return 0
       }

@@ -324,7 +324,7 @@ Only files that are never committed are written, all in that folder:
 
 | File | What link adds |
 |---|---|
-| `CLAUDE.local.md` | A block between `<!-- seeyourai brain link: helperbot -->` and `<!-- end seeyourai brain link -->` that imports the agent's `SOUL.md` and its instructions file by full path (`@/path/SOUL.md`). Claude Code reads `CLAUDE.local.md` like `CLAUDE.md`, and follows imports in it, so the agent's own files stay the one copy: a rule it is taught reaches the next session. The first time, Claude Code may ask you to approve imports from outside the project. |
+| `CLAUDE.local.md` | A block between `<!-- seeyourai brain link: helperbot -->` and `<!-- end seeyourai brain link -->` that imports the agent's `SOUL.md` and its instructions file by full path (`@/path/SOUL.md`). Claude Code reads `CLAUDE.local.md` like `CLAUDE.md`, and follows imports in it, so the agent's own files stay the one copy: a rule it is taught reaches the next session. The first time, Claude Code asks you to approve imports from outside the project: until you say yes there, in a normal session, the soul and rules do not load (`claude -p` never asks). |
 | `.claude/settings.local.json` | Merged into what is there, never replacing a key of yours: a `SessionStart` hook running `seeyourai brain brief --agent helperbot`, a `UserPromptSubmit` hook running `seeyourai brain mail-notice --agent helperbot`, and Claude Code's own memory pointed at the agent's memory inbox (`autoMemoryDirectory`, `autoDreamEnabled: false`), as for an agent seeyourai runs. |
 | `.git/info/exclude` | `CLAUDE.local.md` and `settings.local.json`, only when the folder is in a git repo and git does not already ignore them. Never `.gitignore`. |
 
@@ -338,7 +338,12 @@ for mail that arrived since its last notice. `--agent` falls back to the agent t
 settings file nobody edited since is put back as it was, and one you edited loses only our two hooks and two
 keys (each back to your value, if you had one). A file link created is deleted when nothing else is in it.
 Linking the folder again to another agent switches it. The folder link is a record next to the skill links
-(`brain links` lists both).
+(`brain links` lists both). `unlink helperbot` and `unlink --all` turn folder links off too, and a folder you moved or
+deleted is unlinked by its old path (in a moved one, take out what link wrote yourself: unlink names the files).
+
+While a folder is linked, **any program running as you** can read that agent's soul, rules and notes with the `brain`
+commands, not only a session in that folder, and suggest new notes (held until you keep them), as with a skill link. Notes
+marked private stay hidden (unless the agent's own instructions import one), and a job, a clone or a locked-down agent is refused.
 
 A linked session is an *outside* caller: what it saves goes to the agent's memory inbox and its change queue as
 proposals you keep or drop, never straight into the brain. Link and unlink are yours, at a terminal (link asks for
