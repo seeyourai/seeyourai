@@ -18,7 +18,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 
-export type Capability = 'tmux' | 'ps' | 'lsof' | 'listen' | 'sandbox-exec' | 'setup-bwrap'
+export type Capability = 'tmux' | 'ps' | 'lsof' | 'listen' | 'sandbox-exec' | 'bwrap' | 'setup-bwrap'
 
 /** What each one is, in the skip reason. */
 const WHAT: Record<Capability, string> = {
@@ -28,6 +28,7 @@ const WHAT: Record<Capability, string> = {
   listen: 'listening on a loopback port',
   'sandbox-exec': 'a nested sandbox-exec',
   'setup-bwrap': 'Linux with a working bwrap, and socat',
+  bwrap: 'Linux bubblewrap that may start',
 }
 
 const ok = (cmd: string, args: string[]): boolean => {
@@ -59,6 +60,7 @@ const PROBES: Record<Capability, () => boolean> = {
   },
   'sandbox-exec': () => process.platform === 'darwin' && ok('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true']),
   'setup-bwrap': () => process.platform === 'linux' && ok('/usr/bin/socat', ['-V']) && ok('bwrap', ['--unshare-user', '--unshare-pid', '--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--', '/usr/bin/true']),
+  bwrap: () => process.platform === 'linux' && !!Bun.which('bwrap') && ok('bwrap', ['--unshare-all', '--ro-bind', '/', '/', 'true']),
 }
 
 const found = new Map<Capability, boolean>()

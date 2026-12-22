@@ -582,7 +582,11 @@ A job **cannot** (these walls were checked with real jobs on macOS; on a Linux w
   Grep read only those,
 - write its checkout's `.git/config`, `.git/hooks`, `.git/commondir`, `.git/config.worktree`,
   `.git/objects/info/alternates` or `.gitmodules` (a Grok job cannot read or write the hooks and those pointers, and can
-  still write `.git/config` and `.gitmodules`: its profile cannot make a single file read-only),
+  still write `.git/config` and `.gitmodules`: its profile cannot make a single file read-only). On Linux the sandbox can only
+  protect a file that is there, so the worker first makes the missing ones in the checkout's `.git`, holding what git assumes
+  without them (`commondir` is `.`, the others are empty). A missing `.gitmodules` is not made, so a Linux job can add one,
+  and a job without a repo can make a `.git` of its own. Whatever the job did, the worker checks the whole `.git` before
+  its own git reads it, and refuses the commits if anything there points elsewhere,
 - read or write what other Claude Code sessions of the worker user keep in the shared temp folders: their folders and
   scratchpads in `/tmp/claude-<uid>`, `cc-socks`, `claude-host-<uid>` and the browser bridge's socket. The folder
   `/tmp/claude-<uid>` itself stays writable, as Claude Code's sandbox needs it, so loose files directly in it are not
