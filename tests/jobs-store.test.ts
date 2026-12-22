@@ -180,7 +180,7 @@ describe('events from the worker', () => {
 describe('claude stream-json lines', () => {
   test('words are progress, tool calls are tools, the result is the answer with its links', () => {
     expect(parseStreamLine(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Looking' }, { type: 'tool_use', name: 'Bash', input: { command: 'ls' } }] } })))
-      .toEqual({ kind: 'events', events: [{ type: 'progress', text: 'Looking' }, { type: 'tool', text: 'Bash' }] })
+      .toEqual({ kind: 'events', events: [{ type: 'progress', text: 'Looking' }, { type: 'tool', text: '$ ls' }] })
     expect(parseStreamLine(JSON.stringify({ type: 'result', subtype: 'success', result: 'Opened https://example.com/pr/7.' })))
       .toEqual({ kind: 'result', ok: true, text: 'Opened https://example.com/pr/7.', events: [{ type: 'link', url: 'https://example.com/pr/7' }] })
     expect(parseStreamLine(JSON.stringify({ type: 'result', subtype: 'error_max_turns', is_error: true, result: '' })))

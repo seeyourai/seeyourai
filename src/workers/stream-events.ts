@@ -4,6 +4,7 @@
 // in the stream, never on the card); the final `result` record is the job's answer.
 
 import type { JobEvent } from './job-store.ts'
+import { toolLine } from './job-terminal-view.ts'
 import { usageOf, type JobTokens } from './job-runner.ts'
 
 export type StreamLine =
@@ -12,11 +13,11 @@ export type StreamLine =
   | { kind: 'none' }
 
 const MAX_TEXT = 6000
-const cut = (s: string) => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s)
+const textCut = (s: string) => (s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT)}…` : s)
 /** What the model says to the person goes whole (Markdown, line breaks) up to this many characters: a clone's thread shows it. */
 const SAY_MAX = 20_000
 const SAY_CUT = '… (cut, full text in the clone log)'
-const say = (s: string) => (s.length > SAY_MAX ? `${s.slice(0, SAY_MAX - SAY_CUT.length)}${SAY_CUT}` : s)
+const sayCut = (s: string) => (s.length > SAY_MAX ? `${s.slice(0, SAY_MAX - SAY_CUT.length)}${SAY_CUT}` : s)
 
 /** Web addresses in an answer, as card links (at most three; http and https only). */
 export function linksIn(text: string): JobEvent[] {
@@ -29,7 +30,13 @@ export function linksIn(text: string): JobEvent[] {
   return out
 }
 
-export function parseStreamLine(line: string): StreamLine {
+/** What happens to a text before it is cut (a secret is masked whole or not at all): `tool` a tool's line, `text` other words. `whole`: words are not cut. */
+export interface BeforeCut { tool?: (s: string) => string; text?: (s: string) => string; whole?: true }
+
+export function parseStreamLine(line: string, before: BeforeCut = {}): StreamLine {
+  const words = before.text ?? ((s: string) => s)
+  const say = (s: string) => (before.whole ? words(s) : sayCut(words(s)))
+  const cut = (s: string) => (before.whole ? words(s) : textCut(words(s)))
   let o: Record<string, unknown>
   try { o = JSON.parse(line) as Record<string, unknown> } catch { return { kind: 'none' } }
   if (!o || typeof o !== 'object') return { kind: 'none' }
@@ -39,7 +46,7 @@ export function parseStreamLine(line: string): StreamLine {
     for (const c of Array.isArray(content) ? content : []) {
       const b = c as Record<string, unknown>
       if (b.type === 'text' && typeof b.text === 'string' && b.text.trim()) events.push({ type: 'progress', text: say(b.text) })
-      if (b.type === 'tool_use' && typeof b.name === 'string') events.push({ type: 'tool', text: b.name.slice(0, 80) })
+      if (b.type === 'tool_use' && typeof b.name === 'string') events.push({ type: 'tool', text: toolLine(b.name, b.input, 200, before.tool) })
     }
     // The same structure as an agent's transcript (auth-health.ts): the error field, never the words of the notice. Last, so any later words clear it.
     if (o.error === 'rate_limit') events.push({ type: 'limit' })

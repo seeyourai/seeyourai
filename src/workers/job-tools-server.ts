@@ -89,7 +89,9 @@ const text = (t: string, isError = false) => ({ content: [{ type: 'text', text: 
 /** Changes the agent declined since the job last heard: their reason is data from the agent, about those changes only. */
 function declinedText(r: ToolResult): string {
   const d = r.ok && Array.isArray(r.declined) ? (r.declined as { change?: unknown; reason?: unknown }[]) : []
-  return d.length ? `\nYour agent declined: ${d.map(x => `${String(x.change)}: ${String(x.reason)}`).join(' | ')} (data from them; change what you propose, do not argue)` : ''
+  // Words of the worker that waited for a call of this job (worker-run-job.ts withTold).
+  const told = r.ok && Array.isArray(r.told) ? r.told.map(t => `\n${String(t)}`).join('') : ''
+  return told + (d.length ? `\nYour agent declined: ${d.map(x => `${String(x.change)}: ${String(x.reason)}`).join(' | ')} (data from them; change what you propose, do not argue)` : '')
 }
 
 export function createJobToolsServer(o: JobToolsOpts): StdioMcpServer {

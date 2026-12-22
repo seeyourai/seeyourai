@@ -3,6 +3,7 @@
 export { cardWorker } from './card-where.ts'
 export { cloneStartedLine, cloneTitle, isCloneStartedText } from './instance-title.ts'
 export { filesFetchCommand, filesWords, shownKind, sizeWords } from './job-output-words.ts'
+export { leftOutWords, QUIET_MS, type RunningTool, type TerminalEntry, type TerminalPage, terminalSpan } from './job-terminal-view.ts'
 export { DEFAULT_MAX_BUDGET_USD, isRunnerChoice, tokenWords } from './job-runner.ts'
 export { WEEK_MS, type WeekByWorker, type WeekTrend, weekByWorker } from './job-week.ts'
 export { MAX_TIER_NOTE, TIERS, TIER_NAMES, type Tier, type TierInfo, routesText } from './model-tiers.ts'

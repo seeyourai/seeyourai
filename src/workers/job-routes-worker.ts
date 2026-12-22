@@ -89,7 +89,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start') }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), terminal: said.includes('terminal') }
     // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
@@ -119,6 +119,8 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
         ...(got.job.helper && got.job.parent ? { start: { parent: got.job.parent, commit: got.job.helper.commit } } : {}),
         // Both sides deliver late: the worker keeps this job's end when it cannot send it, and sends it once it is back (an older worker ignores it).
         ...(got.job.lateOk ? { late: true } : {}),
+        // This computer keeps what the job's terminal shows, and this worker sends it (workers/terminal-feed.ts).
+        ...(got.job.terminal ? { terminal: true } : {}),
         // This computer keeps files a one-shot job brings back (workers/job-outputs.ts): the worker makes the folder and tells the job. An older worker ignores it.
         ...(got.job.instance ? {} : { files: true }),
       },
@@ -187,7 +189,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     const r = await o.workerCommands.finish(cm[1]!, worker, enrollment, { nonce: b.nonce, ok: b.ok, result: b.result, error: b.error, auditWriteFailed: b.auditWriteFailed })
     return r.ok ? Response.json({ ok: true, status: r.command.status }, nostore) : no(r.error, r.status)
   }
-  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|finish|package|tool|inbox|bundle|pack|start|file)$/.exec(p)
+  const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|terminal|finish|package|tool|inbox|bundle|pack|start|file)$/.exec(p)
   if (!m || !JOB_ID_RE.test(m[1]!)) return null
   if (m[2] === 'inbox') {
     if (req.method !== 'GET') return no('GET only', 405)
@@ -244,9 +246,13 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     const r = await o.jobs.tool(m[1]!, worker, key, b)
     return r.ok ? Response.json(r, nostore) : no(r.error, r.status)
   }
+  if (m[2] === 'terminal') {
+    const r = await o.jobs.putTerminal(m[1]!, worker, key, b)
+    return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
+  }
   if (m[2] === 'events') {
     const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
-    return r.ok ? Response.json({ cancel: r.job.cancel }, nostore) : no(r.error, r.status)
+    return r.ok ? Response.json(r.job, nostore) : no(r.error, r.status)
   }
   // The worker's sandbox cannot run this repo's setup step (read from its job.json there, after placement): once, the job goes to a computer that can.
   const mv = await moveOnSetupRefusal(o, m[1]!, worker, key, b)

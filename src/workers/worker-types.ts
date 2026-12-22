@@ -11,6 +11,7 @@ import { type ToolResult } from './job-tools.ts'
 import { type JobEvent, type JobHarness, type JobNeed, type JobPackage } from './job-store.ts'
 import { findJobBrowser } from './browser-check.ts'
 import { browserPreflight } from './browser-preflight.ts'
+import type { SendTerminal } from './terminal-feed.ts'
 import type { runCheck } from './check-phase.ts'
 import { type SelfCheckRun } from './worker-self-check.ts'
 import { type WorkerInfo } from './worker-commands.ts'
@@ -204,7 +205,9 @@ export type RunOutcome = { stopped: 'revoked' | 'signal' | 'done' } | { error: s
  */
 export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
-  report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean } | 'revoked' | 'gone'>
+  report(batch: { seq: number; events: JobEvent[] }): Promise<{ cancel: boolean; /** The owner asked to end this one running command (its tool call's id), at that time. */ stopCommand?: { id: string; at: number } } | 'revoked' | 'gone'>
+  /** A batch of what the job's terminal shows (workers/terminal-feed.ts), apart from its events; only used when the job came with `terminal`. */
+  terminal?: SendTerminal
   finish(body: { status: string; result: string; resultCut?: true; billing?: 'plan' | 'api-key'; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
@@ -257,6 +260,8 @@ export interface WorkerJobPayload {
   files?: true
   /** A helper (workers/job-helper.ts): put the checkout at `commit`, from the bundle of job `parent`, before it starts. */
   start?: { parent: string; commit: string }
+  /** The primary keeps what the job's terminal shows (workers/terminal-feed.ts). Absent (an older primary) = it is not sent. */
+  terminal?: true
   /** The primary takes this job's end late, after a lost connection (workers/late-delivery.ts). Absent (an older primary) = an end that cannot be sent is lost, as before. */
   late?: true
 }

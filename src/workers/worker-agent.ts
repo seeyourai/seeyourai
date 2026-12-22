@@ -223,7 +223,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal' } })
       } catch (e) {
         d.onJobLoop?.('failed')
         if (loopAc.signal.aborted) return
@@ -253,7 +253,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; files?: unknown; late?: unknown; start?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; terminal?: unknown; files?: unknown; late?: unknown; start?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -266,6 +266,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       if (typeof j.instance === 'string' && INSTANCE_ID_RE.test(j.instance)) {
         const ip: WorkerJobPayload = {
           id: j.id, prompt: j.prompt, timeoutSec: 0, jobKey: j.jobKey, instance: j.instance,
+          ...(j.terminal === true ? { terminal: true as const } : {}),
           ...(trustedComputerOf(j.trustedComputer) ? { trustedComputer: true as const } : {}),
           ...(harness ? { harness } : {}), ...(typeof j.model === 'string' ? { model: j.model } : {}),
           ...(typeof j.repo === 'string' ? { repo: j.repo } : {}), ...(typeof j.ref === 'string' ? { ref: j.ref } : {}),
@@ -310,6 +311,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         ...(j.files === true ? { files: true as const } : {}),
         ...(j.late === true ? { late: true as const } : {}),
         ...(startOf(j.start) ? { start: startOf(j.start)! } : {}),
+        ...(j.terminal === true ? { terminal: true as const } : {}),
       }
       const run: Promise<void> = (async () => {
         let out: Awaited<ReturnType<typeof runJob>>

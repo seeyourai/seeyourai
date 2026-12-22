@@ -1,5 +1,5 @@
-// One run, opened from a row of Runs: its state, computer and time, the result, the event log (live while it
-// runs), the questions it asked (each with an Answer box), a Say box for a job that reads messages, Cancel, and
+// One run, opened from a row of Runs: its state, computer and time, the result, its terminal (JobTerminal.tsx) or, from an
+// older worker, only the event log (live while it runs), the questions it asked (each with an Answer box), a Say box for a job that reads messages, Cancel, and
 // for a repo job whose commits came back the `seeyourai job fetch` command to copy, and the files it brought back (pictures and
 // videos shown, everything a download). The browser never writes
 // a checkout: fetching is the owner's own command at their terminal. Same routes the CLI uses (workers/job-routes.ts).
@@ -10,7 +10,9 @@ import { usePoll } from '../hooks.ts'
 import { Link } from './bot-parts.tsx'
 import { computerHref } from '../computer-page.ts'
 import { copyText } from '../copy-text.ts'
-import { canSay, cloneLastReply, commitsWords, eventText, fetchCommandFor, jobEnded, jobFileUrl, openQuestions } from '../job-detail.ts'
+import { Disclosure } from './Disclosure.tsx'
+import { JobTerminal, useJobTerminal } from './JobTerminal.tsx'
+import { canSay, cloneLastReply, commitsWords, eventText, fetchCommandFor, jobEnded, jobFileUrl, openQuestions, type TerminalState } from '../job-detail.ts'
 import { filesFetchCommand, filesWords, manifestView, shownKind, sizeWords, withRunRecord } from '../../workers/view.ts'
 import { computerLabel } from '../../lib/core/local-worker.ts'
 import { cloneHref } from '../clones.ts'
@@ -26,6 +28,8 @@ export interface JobDetailActions {
   answer: (question: string, text: string) => Promise<void>
   say: (text: string) => Promise<string | void>
   cancel: () => Promise<void>
+  /** End one running command, by its id in the terminal. */
+  stopCommand?: (command: string) => Promise<void>
   copy: (text: string) => Promise<void> | void
 }
 
@@ -120,7 +124,7 @@ function FilesBlock({ job, copy }: { job: JobFull; copy: JobDetailActions['copy'
 }
 
 /** The view from known data (the tests and the pictures draw it the same way). */
-export function JobDetailView({ job: raw, events, actions, now = Date.now(), lastReply }: { job: JobFull; events: JobEventView[]; actions: JobDetailActions; now?: number; /** A clone: when it last replied (ms); null/absent = no reply yet. */ lastReply?: number | null }) {
+export function JobDetailView({ job: raw, events, actions, now = Date.now(), lastReply, terminal = null, terminalError }: { job: JobFull; events: JobEventView[]; actions: JobDetailActions; now?: number; /** A clone: when it last replied (ms); null/absent = no reply yet. */ lastReply?: number | null; /** What its terminal shows (null = not read yet). */ terminal?: TerminalState | null; terminalError?: string | null }) {
   const job = withRunRecord(raw) as JobFull
   const st = runState(job)
   const ended = jobEnded(job)
@@ -131,8 +135,17 @@ export function JobDetailView({ job: raw, events, actions, now = Date.now(), las
   const replied = lastReply ? relative(new Date(lastReply).toISOString()) : null
   const log = useRef<HTMLDivElement>(null)
   useEffect(() => { if (!ended && log.current) log.current.scrollTop = log.current.scrollHeight }, [events.length, ended])
+  // An ended job whose terminal is not there any more has its log, as before.
+  const hasTerminal = !!job.terminal && !clone && (!ended || !terminal || terminal.entries.length > 0)
   const [cancelling, setCancelling] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const logLines = events.length === 0
+    ? <p className="m-0 text-sm text-muted-foreground">Nothing in the log yet.</p>
+    : (
+      <div ref={log} className="max-h-72 overflow-y-auto rounded-lg bg-muted p-2.5 font-mono text-xs" tabIndex={0} aria-label="Event log">
+        {events.map((e, i) => <div key={i} className={`[overflow-wrap:anywhere] ${e.type === 'error' ? 'text-destructive' : e.type === 'tool' ? 'text-muted-foreground' : ''}`} data-testid="job-event">{eventText(e)}</div>)}
+      </div>
+    )
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6" data-testid="job-detail">
       <div className="flex flex-col gap-1">
@@ -180,23 +193,13 @@ export function JobDetailView({ job: raw, events, actions, now = Date.now(), las
           </Block>
         )
         : (
-          <Block title={ended ? 'Log' : 'Log (live)'} testid="job-log">
-            {events.length === 0
-              ? <p className="m-0 text-sm text-muted-foreground">Nothing in the log yet.</p>
-              : <div ref={log} className="max-h-72 overflow-y-auto rounded-lg bg-muted p-2.5 font-mono text-xs" tabIndex={0} aria-label="Event log">
-                  {events.map((e, i) => <div key={i} className={`[overflow-wrap:anywhere] ${e.type === 'error' ? 'text-destructive' : e.type === 'tool' ? 'text-muted-foreground' : ''}`} data-testid="job-event">{eventText(e)}</div>)}
-                </div>}
-          </Block>
+          <>
+            {hasTerminal && <Block title="Terminal" testid="job-terminal"><JobTerminal job={job} state={terminal} error={terminalError ?? null} stop={actions.stopCommand} now={now} /></Block>}
+            {hasTerminal
+              ? <Disclosure id="job-log" title="Log" count={events.length} row testid="job-log-fold">{logLines}</Disclosure>
+              : <Block title={ended ? 'Log' : 'Log (live)'} testid="job-log">{logLines}</Block>}
+          </>
         )}
-
-      {job.package && (
-        <Block title="Package it was given" testid="job-package">
-          {(() => {
-            const v = manifestView(job.package)
-            return v ? <PackageBody v={v} title="What this job was given" /> : <p className="m-0 text-sm text-muted-foreground" data-testid="job-package-unrecorded">Package details weren't recorded for this job.</p>
-          })()}
-        </Block>
-      )}
 
       {canSay(job) && (
         <Block title="Say" testid="job-say">
@@ -212,6 +215,15 @@ export function JobDetailView({ job: raw, events, actions, now = Date.now(), las
           </Button>
           {err && <p className="m-0 text-xs text-warn" role="status">{err}</p>}
         </div>
+      )}
+
+      {job.package && (
+        <Block title="Package it was given" testid="job-package">
+          {(() => {
+            const v = manifestView(job.package)
+            return v ? <PackageBody v={v} title="What this job was given" /> : <p className="m-0 text-sm text-muted-foreground" data-testid="job-package-unrecorded">Package details weren't recorded for this job.</p>
+          })()}
+        </Block>
       )}
     </div>
   )
@@ -237,14 +249,16 @@ function Body({ id }: { id: string }) {
   useEffect(() => { if (job) setLive(!jobEnded(job)) }, [job?.status])
   const clone = job?.clone
   const thread = usePoll(async () => (clone?.thread && job?.agent ? (await api.chatThread(job.agent, clone.thread, { limit: 20 })).messages : []), 10_000, [id, clone?.thread, job?.agent])
+  const terminal = useJobTerminal(id, !!job?.terminal && !clone, live)
   if (!job) return <p className="m-0 px-4 text-sm text-muted-foreground">{poll.error ?? 'Loading…'}</p>
   const actions: JobDetailActions = {
     answer: async (q, text) => { await api.answerJob(id, text, q); poll.reload() },
     say: async text => { const r = await api.sayJob(id, text); poll.reload(); return r.queued ? r.note : undefined },
     cancel: async () => { await api.cancelJob(id); poll.reload() },
+    stopCommand: async command => { await api.stopJobCommand(id, command); poll.reload() },
     copy: copyText,
   }
-  return <JobDetailView job={job} events={poll.data?.events ?? []} actions={actions} {...(clone ? { lastReply: cloneLastReply(thread.data ?? []) } : {})} />
+  return <JobDetailView job={job} events={poll.data?.events ?? []} actions={actions} terminal={terminal.state} terminalError={terminal.error} {...(clone ? { lastReply: cloneLastReply(thread.data ?? []) } : {})} />
 }
 
 /** The sheet: from the right beside a list, from the bottom on a phone. Reads only while open. */
@@ -252,12 +266,12 @@ export function JobDetail({ id, onClose }: { id: string | null; onClose: () => v
   const wide = useWide()
   return (
     <Sheet open={id !== null} onOpenChange={o => { if (!o) onClose() }}>
-      <SheetContent side={wide ? 'right' : 'bottom'} className={wide ? 'sm:max-w-lg' : 'max-h-[88dvh]'} data-testid="job-sheet">
+      <SheetContent side={wide ? 'right' : 'bottom'} className={wide ? 'sm:max-w-lg has-data-[testid=job-terminal]:data-[side=right]:sm:max-w-3xl' : 'max-h-[88dvh]'} data-testid="job-sheet">
         <SheetHeader className="pr-12">
           <SheetTitle>Run {id}</SheetTitle>
           <SheetDescription>What it did, what it asks, and how to steer it.</SheetDescription>
         </SheetHeader>
-        {id && <Body id={id} />}
+        {id && <Body key={id} id={id} />}
       </SheetContent>
     </Sheet>
   )

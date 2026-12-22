@@ -37,7 +37,7 @@ const NAME_AN_AGENT = [
 /** Its own tests are below, or in host-other-computers.test.ts (/mcp, /api/exposure/review). */
 const TESTED = [
   '/mcp', '/api/inbox', '/api/mailgraph/send', '/api/queue', '/api/bots/restart-stale-when-idle', '/api/exposure/review', '/api/boards/*/board',
-  '/api/jobs/*', '/api/jobs/*/answer', '/api/jobs/*/cancel', '/api/jobs/*/events', '/api/jobs/*/fetch', '/api/jobs/*/files/*', '/api/jobs/*/say',
+  '/api/jobs/*', '/api/jobs/*/answer', '/api/jobs/*/cancel', '/api/jobs/*/events', '/api/jobs/*/fetch', '/api/jobs/*/files/*', '/api/jobs/*/say', '/api/jobs/*/terminal', '/api/jobs/*/stop-command',
 ]
 /** Harmless, and why. */
 const HARMLESS: Record<string, string[]> = {
@@ -59,7 +59,7 @@ const HARMLESS: Record<string, string[]> = {
     ...['agent', 'approve', 'cancel-invite', 'decline', 'info', 'inspect', 'restart', 'resume', 'revoke', 'slots', 'update'].map(v => `/api/workers/*/${v}`), '/api/workers/auto-update', '/api/workers/candidates', '/api/workers/invite',
   ],
   'a worker\'s own routes, which need its token': [
-    '/api/worker/*', '/api/worker/commands/*', '/api/worker/commands/*/finish', ...['bundle', 'events', 'file', 'finish', 'inbox', 'pack', 'package', 'start', 'tool'].map(v => `/api/worker/jobs/*/${v}`),
+    '/api/worker/*', '/api/worker/commands/*', '/api/worker/commands/*/finish', ...['bundle', 'events', 'file', 'finish', 'inbox', 'pack', 'package', 'start', 'terminal', 'tool'].map(v => `/api/worker/jobs/*/${v}`),
   ],
   'about this computer or the whole install, not about one agent': [
     '/api/about-you', '/api/ai-setup', '/api/android/apk', '/api/android/latest', '/api/applog', '/api/avatar/eyebot-stills.webp', '/api/avatar/eyebot.vrm', '/api/background', '/api/capacity/plan', '/api/channels-check',
@@ -187,7 +187,7 @@ describe('the lists, asked for real', () => {
 
   test('a job of the Steward\'s is not found by its id, to read or to steer', async () => {
     expect((await t.ask('here', 'GET', `/api/jobs/${JOB}`)).status).toBe(200)
-    for (const [m, p] of [['GET', ''], ['GET', '/events'], ['POST', '/cancel'], ['POST', '/say'], ['POST', '/answer'], ['GET', '/files/x']] as const) {
+    for (const [m, p] of [['GET', ''], ['GET', '/events'], ['POST', '/cancel'], ['POST', '/say'], ['POST', '/answer'], ['GET', '/files/x'], ['GET', '/terminal'], ['POST', '/stop-command']] as const) {
       expect([p, (await t.ask('plain', m, `/api/jobs/${JOB}${p}`, m === 'POST' ? { text: 'hi' } : undefined)).status]).toEqual([p, 404])
     }
     expect((await t.ask('plain', 'GET', '/api/jobs/j-fedcba9876')).status).toBe(200)

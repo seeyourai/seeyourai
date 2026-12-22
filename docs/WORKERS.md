@@ -27,7 +27,7 @@ seeyourai job fetch j-abc123            # run inside a checkout of the same repo
 - Leave out `--on` and the router picks a connected worker, else this computer.
 - `--repo` takes a hosted repo you can read (https or ssh). It refuses `file://` and local paths, so to try it, use any repo you can read.
 - `job fetch` puts the job's commits on a new branch `job/<id>` in your checkout; main and your current branch are untouched. A job without `--repo` has no commits to fetch. If your checkout is behind (it lacks the commit the job started from), it runs `git fetch` from the checkout's own remote once and tries again.
-- In the dashboard: **Runs**, then tap the run. It shows the output, any open question to answer, and the `job fetch` command for its commits.
+- In the dashboard: **Runs**, then tap the run. It shows its terminal, any open question to answer, and the `job fetch` command for its commits.
 
 Further reading: [How work flows](HOW-WORK-FLOWS.md) is the idea and the pictures. The rest of this page is the reference.
 
@@ -83,7 +83,7 @@ the agent reads it.
 - The worker can also run its own declared agents, whose sessions and memory are
   separate from jobs.
 
-**Where jobs live, and what is cleaned.** The job's folder is its checkout only; the small records (`<id>.json`, `<id>.events.jsonl`) sit beside it in `<home>/jobs/`, so `job status` and `job logs` never need the checkout. The worker removes the folder when the job ends. A folder it kept because its commits could not be sent (`.kept/`) is removed after 3 days, and any leftover folder from a stopped run is removed too: on start, then every 10 minutes while no job or instance is running (each removal is one log line). The worker is not told when you run `job fetch`, so age is the rule there. On the primary, an ended job older than 30 days moves its record and events to `<home>/jobs-archive/`: `job list` and the dashboard show only recent jobs, and `job status <id>` and `job logs <id>` still find an archived one.
+**Where jobs live, and what is cleaned.** The job's folder is its checkout only; the small records (`<id>.json`, `<id>.events.jsonl`, `<id>.terminal.jsonl`) sit beside it in `<home>/jobs/`, so `job status` and `job logs` never need the checkout. The worker removes the folder when the job ends. A folder it kept because its commits could not be sent (`.kept/`) is removed after 3 days, and any leftover folder from a stopped run is removed too: on start, then every 10 minutes while no job or instance is running (each removal is one log line). The worker is not told when you run `job fetch`, so age is the rule there. On the primary, an ended job older than 30 days moves its record, events and terminal to `<home>/jobs-archive/`: `job list` and the dashboard show only recent jobs, and `job status <id>` and `job logs <id>` still find an archived one.
 
 ## Before you start
 
@@ -297,7 +297,8 @@ seeyourai job run [--on W] [--repo URL] "PROMPT"   # start one (--detach prints 
 seeyourai job say ID "TEXT"      # steer a running job
 seeyourai job answer ID "TEXT"   # answer the question a blocked job asks
 seeyourai job package AGENT      # list what a job would be sent of an agent, without sending it
-seeyourai job logs ID [--follow] # its events and result
+seeyourai job logs ID [--follow] # its events and result, each command on one line
+seeyourai job logs ID --full     # its terminal: every command with its output, edits, the agent's words
 seeyourai job status ID          # state, who it runs on, questions, commits
 seeyourai job list               # recent jobs, newest first
 seeyourai job cancel ID          # stop it
@@ -339,6 +340,21 @@ until it starts. A job that cannot take one (this computer's own jobs, other too
 is too old) says why, and a question a job is blocked on is answered instead; cancel and run again with the new words.
 Nothing is accepted for a job that has ended. When `--card` is given, the
 job's progress, links and a closing note with the first lines of its result are written on that card.
+
+**Watching a job, and a stuck one.** A worker sends what the job's own screen would show: each command as typed, its
+output, each file edit as one line (`src/login.ts  +12 -3`) and the agent's words, each with its time.
+In the dashboard, tap the run: **Terminal** follows it live, with what runs now and for how long on top, and says when a command
+has run over 5 minutes with no output. `seeyourai job logs <id> --full` prints it, for a running or a finished job.
+
+- **A command's output arrives when the command ends.** Claude Code does not hand it over earlier, so a long command shows only its name and how long it has run.
+- **Text only.** Colours and escape codes are removed. Secrets are masked on the worker before anything is sent, by the same rules as function results; masking knows common shapes and the job's own keys, not every secret there is.
+- **Size.** Of one output the first 6,000 and last 10,000 characters are kept, with a line saying how much was left out. A job keeps about 2 MB; over that the oldest go.
+- **It never holds the job up.** Entries go in batches beside the job. On a slow or lost connection they wait in a small queue, the oldest dropped first with a note.
+- **Stop this command**, under that top line (`POST /api/jobs/<id>/stop-command`) ends only what the running command started. The job is told the owner stopped it and carries on. It takes up to about 10 seconds, the worker's next check-in. It needs the owner's signed-in session: not an agent, a member or another computer. When it is not sure which processes are that command's, nothing is ended and the reason is shown; cancel the job instead. When nothing has happened after 20 seconds, the button can be pressed again.
+- **Who may see it:** whoever may read the job's log.
+- **Older releases:** a worker without this sends its log as before, and there is no terminal and no Stop this command until it is updated.
+
+Taking over a job's session by hand is a plan, not built: [design](design/job-take-over.md).
 
 With more control, on the primary (an agent does the same from its session):
 

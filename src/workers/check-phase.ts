@@ -37,6 +37,7 @@ import type { ToolResult } from './job-tools.ts'
 import { killSandboxedWriters } from './sandbox-survivors.ts'
 import { SETUP_DIR_NAME, setupEnv, type JobJsonRead } from './setup-phase.ts'
 import { limitedCommand, lineSplitter, tailLog } from './step-limits.ts'
+import { maskTerminal } from './terminal-feed.ts'
 
 /** Where a check's results are put in the checkout (ignored by git), replaced by each check. */
 export const CHECK_DIR_NAME = '.seeyourai-check'
@@ -185,7 +186,7 @@ export async function runCheck(o: CheckRun): Promise<CheckOutcome> {
       // -c: clones on APFS, so a big node_modules takes no room and little time. -P: a link is copied as the link it is.
       const copied = await parts.copy(['/bin/cp', '-cRpP', ...names.map(n => join(o.jobDir, n)), work], { cwd: base, readDeny: o.readDeny, readAllow: [o.jobDir], writeDirs: [base], env: { PATH: '/usr/bin:/bin' }, execAny: true, timeoutMs: CHECK_LIMITS.copyMs })
       if (!copied.ran) return end(`not run: ${copied.error}`)
-      if (copied.code !== 0) return end(`not run: the checkout could not be copied (${copied.stderr.trim().split('\n').at(-1)?.slice(0, 200) || `cp exited ${copied.code}`})`)
+      if (copied.code !== 0) return end(`not run: the checkout could not be copied (${maskTerminal(copied.stderr.trim().split('\n').at(-1) ?? '', { head: 200 }).text || `cp exited ${copied.code}`})`)
     }
     // Made after the copy, so nothing of the repo's stands at its name.
     await makeOutputDir(work)
@@ -297,6 +298,8 @@ export const isCheckCall = (call: unknown): boolean => {
 export interface JobChecks {
   /** `check` starts one and returns its number; `check-wait` waits a round for that one's end. */
   tool(call: unknown): Promise<ToolResult>
+  /** End the running check, and only it: the job goes on and may run another. False = none runs. */
+  stopCurrent(): boolean
   /** The job is over: end the running check, wait until nothing of it is left, start no other. */
   stop(): Promise<void>
 }
@@ -308,6 +311,7 @@ export function createJobChecks(o: { run: (signal: AbortSignal) => Promise<Check
   let busy = false
   let stuck = false
   let current: Promise<CheckOutcome> | null = null
+  let one: AbortController | null = null
   const no = (error: string, status: number): ToolResult => ({ ok: false, error, status })
   const start = (): ToolResult => {
     if (ac.signal.aborted) return no('the job is ending', 409)
@@ -317,11 +321,13 @@ export function createJobChecks(o: { run: (signal: AbortSignal) => Promise<Check
     const id = ++n
     busy = true
     o.say?.(`Check ${id} started`)
-    current = o.run(ac.signal)
+    const mine = one = new AbortController()
+    current = o.run(AbortSignal.any([ac.signal, mine.signal]))
       .catch((e: unknown): CheckOutcome => ({ ok: false, reason: `could not run: ${e instanceof Error ? e.message : String(e)}`, seconds: 0, tail: [], files: [], left: [] }))
       .then(r => {
         busy = false
         if (r.stuck) stuck = true
+        if (mine.signal.aborted && !ac.signal.aborted && !r.ok) r = { ...r, reason: 'the owner stopped it' }
         o.say?.(`Check ${id} ${r.ok ? 'passed' : `did not pass: ${r.reason}`} (${r.seconds}s)`)
         return r
       })
@@ -338,6 +344,11 @@ export function createJobChecks(o: { run: (signal: AbortSignal) => Promise<Check
       const r = await Promise.race([current, new Promise<null>(res => { t = setTimeout(() => res(null), waitS * 1000) })])
       clearTimeout(t)
       return r ? { ...r, ok: true, passed: r.ok, ended: true } : { ok: true, ended: false }
+    },
+    stopCurrent() {
+      if (!busy || !one || ac.signal.aborted) return false
+      one.abort()
+      return true
     },
     async stop() {
       ac.abort()

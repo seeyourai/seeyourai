@@ -590,7 +590,8 @@ describe('text from a job is printed clean', () => {
   test('an 8-bit CSI and other control bytes become spaces in every kind of event line', () => {
     expect(eventLine({ type: 'text', text: 'a\u009b31mred\u001b[0m\u007fz' })).toBe('a 31mred [0m z')
     expect(eventLine({ type: 'error', text: 'x\u009by' })).toBe('[error] x y')
-    expect(eventLine({ type: 'tool', text: 'Bash\u0000' })).toBe('[tool] Bash ')
+    expect(eventLine({ type: 'tool', text: 'Bash\u0000' })).toBe('(Bash )')
+    expect(eventLine({ type: 'tool', text: '$ bun test\u001b[2J' })).toBe('$ bun test [2J')
   })
   test('a job secret echoed in git\'s stderr does not reach the reason; controls are stripped there too', () => {
     const why = bundleLostWhy({ kind: 'failed', why: 'fatal: bad object s3cr3t-token-value\u009b2J' }, null, ['s3cr3t-token-value'])
