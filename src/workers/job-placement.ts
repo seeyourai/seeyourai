@@ -110,7 +110,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     out.push(withCredit({
       computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length, ...localFacts,
       available: st.enabled && free,
-      ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: 'has no room now (memory or CPU)' } : {}),
+      ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: st.running.length >= st.maxAtOnce ? 'already runs as many jobs at once as it may' : 'has no room now (memory or CPU)' } : {}),
     }, localCredit, localSetup))
   }
   report(out[0]!, localSetup)

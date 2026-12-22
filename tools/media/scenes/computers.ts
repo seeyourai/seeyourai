@@ -326,7 +326,7 @@ export const scenes: Scene[] = [
   }),
   shot('machines-channels-check-phone', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on a phone', 'local-jobs', { ...channels, size: [390, 844] }),
   shot('machines-channels-check-desktop', 'Computers: Claude Code channels turned off by the organization, all agents here Auto, on desktop', 'local-jobs', { ...channels, size: [1280, 880] }),
-  shot('machines-local-jobs-phone', 'Jobs on this computer itself, on a phone: the switch, how many at once, and its runs', 'local-jobs', { ...localJobs, size: [390, 844] }),
+  shot('machines-local-jobs-phone', 'Jobs on this computer itself, on a phone: the switch, how many at once, and its runs', 'local-jobs', { ...localJobs, size: [390, 1000] }),
   shot('machines-local-jobs-desktop', 'Jobs on this computer itself, on desktop', 'local-jobs', { ...localJobs, size: [1280, 880] }),
   shot('machines-worker-phone', 'A worker\'s own page on a phone', 'worker-management', { ...workers, size: [390, 844] }),
   shot('machines-worker-desktop', 'A worker\'s own page on desktop', 'worker-management', { ...workers, size: [1280, 880] }),

@@ -2,8 +2,8 @@
 // the way a worker takes jobs from a primary, with no second computer. Same sandbox, same events,
 // timeout, cancel and run record: it is worker-agent.ts's runJob, linked straight to the job
 // service instead of over the worker port. Off until the owner turns it on (on by default when the owner
-// trusts this computer). How many at once: Auto, a share of the machine (workers/local-jobs.ts autoRoom),
-// checked each time a job would start; a job waiting for room says why (status().waiting).
+// trusts this computer). How many at once: Auto, a share of the machine and at most the owner's count
+// (workers/local-jobs.ts autoRoom), checked each time a job would start; a job waiting for room says why (status().waiting).
 
 import type { RunDeps } from './worker-types.ts'
 import { runJob } from './worker-run-job.ts'
@@ -45,7 +45,7 @@ export interface LocalJobsStatus extends LocalJobsConfig {
 export interface LocalJobRunner {
   status(): Promise<LocalJobsStatus>
   /** Change the setting (saved), and start or stop the runner to match. */
-  configure(patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number }): Promise<LocalJobsStatus>
+  configure(patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number; maxAtOnce?: number }): Promise<LocalJobsStatus>
   /** Start the runner if the saved setting is on. */
   startIfReady(): Promise<void>
   stop(): Promise<void>
@@ -361,7 +361,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     if (!ac) {
       ac = new AbortController()
       loops.push(dispatch(ac.signal).catch(e => log(`runner stopped: ${e instanceof Error ? e.message : String(e)}`)))
-    } else wakeUp() // a new share takes effect at the next look
+    } else wakeUp() // a new share or count takes effect at the next look
     return c
   }
 
