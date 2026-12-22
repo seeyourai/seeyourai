@@ -36,6 +36,7 @@ import { HarnessPanel } from '../components/HarnessPanel.tsx'
 import { OldBuildsRow } from '../components/OldBuildsRow.tsx'
 import { AllowedHostsSection } from '../components/AllowedHostsSection.tsx'
 import { TrustedReposSection } from '../components/TrustedReposSection.tsx'
+import { LandingSection } from '../components/LandingSection.tsx'
 import { TrustedComputerSwitch } from '../components/TrustedComputerSwitch.tsx'
 import { AutoRouteSwitch } from '../components/AutoRouteSwitch.tsx'
 import { QuietWatchSwitch } from '../components/QuietWatchSwitch.tsx'
@@ -756,6 +757,7 @@ export function ThisComputerPanels({ isOwner, part }: { isOwner: boolean; part: 
     <>
       <AllowedHostsSection isOwner={isOwner} />
       <TrustedReposSection isOwner={isOwner} />
+      <LandingSection isOwner={isOwner} />
     </>
   ) : (
     <>
