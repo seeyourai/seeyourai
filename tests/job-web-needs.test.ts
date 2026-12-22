@@ -374,6 +374,22 @@ describe('browser sandbox preflight', () => {
     expect(finished).toEqual([{ status: 'failed', exitCode: null, reason: `Browser preflight failed: ${why}`, result: `Browser preflight failed: ${why}. The agent did not start.` }])
   })
 
+  test('on Linux the browser check starts Claude Code with the same sandbox program as the job itself', async () => {
+    const pathGiven = async (jobSandbox: () => Promise<{ ok: true; pathFirst?: string }>): Promise<string | undefined> => {
+      const home = await temp('preflight-path')
+      let path: string | undefined
+      await runJob({ id: 'j-browser02', jobKey: 'fake', prompt: 'x', timeoutSec: 30, needs: ['browser'], trustedComputer: true }, { report: async () => ({ cancel: false }), finish: async () => {} }, {
+        home, userHome: home, env: { PATH: '/usr/bin:/bin' }, platform: 'linux', jobSandbox, botDirs: [], bins: { claude: '/opt/claude' }, tailnet: {} as never,
+        setupBeat: () => () => {},
+        findBrowser: async () => browser,
+        browserPreflight: async probe => { path = probe.ambient.PATH; return 'stop here' },
+      }, () => {})
+      return path
+    }
+    expect(await pathGiven(async () => ({ ok: true, pathFirst: '/usr/local/libexec/seeyourai' }))).toBe('/usr/local/libexec/seeyourai:/usr/bin:/bin')
+    expect(await pathGiven(async () => ({ ok: true }))).toBe('/usr/bin:/bin')
+  })
+
   test('the worker package prompt includes the browser path alongside standing instructions', () => {
     const note = `Use ${JSON.stringify(executable)} as the headless browser executable.`
     const prompt = composeSystemPrompt([{ path: 'WORKER.md', data: Buffer.from('Report the test outcome.') }], '/work/package', false, note)
