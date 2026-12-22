@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test'
 import { writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { tlsSetup, tlsStatus } from '../src/access/tls-cli.ts'
+import { type DashboardTls, tlsSetup, tlsStatus } from '../src/access/tls-cli.ts'
 import { mkdtemp } from './tmp'
 
 const home = async () => {
@@ -58,13 +58,47 @@ describe('tls setup — success', () => {
     }),
   }
 
-  test('prints the URL, and says a restart is what makes it real', async () => {
-    // The running listener holds the cert it started with, so omitting this
-    // would be a success message the browser contradicts.
+  test('prints the URL, and that no restart is needed', async () => {
     const r = await tlsSetup({}, { ...ok, seeyouraiHome: await home() })
     expect(r.ok).toBe(true)
     expect(r.text).toContain('https://host.example.ts.net:4301')
-    expect(r.text).toContain('daemon restart')
+    expect(r.text).toContain('No restart needed')
+    expect(r.text).not.toContain('daemon restart')
+  })
+
+  // What the dashboard says at each look: the first is before the certificate is written.
+  const asked = (...says: DashboardTls[]) => {
+    const waits: number[] = []
+    return { waits, dashboard: async () => (says.length > 1 ? says.shift()! : says[0]!), sleep: async (ms: number) => { waits.push(ms) } }
+  }
+
+  test('waits until the running dashboard serves it, then says so', async () => {
+    const d = asked('off', 'off', 'off', 'serving')
+    const r = await tlsSetup({}, { ...ok, ...d, seeyouraiHome: await home() })
+    expect(r.text).toContain('The dashboard is serving it now. No restart needed.')
+    expect(d.waits).toEqual([1000, 1000])
+  })
+
+  test('a dashboard that never serves it: says so and how to restart it, after a bounded wait', async () => {
+    const d = asked('off')
+    const r = await tlsSetup({}, { ...ok, ...d, seeyouraiHome: await home() })
+    expect(r.text).toContain('does not serve it yet')
+    expect(r.text).toContain('seeyourai daemon restart')
+    expect(d.waits).toHaveLength(15)
+  })
+
+  test('no dashboard running: says how to start it, and does not wait', async () => {
+    const d = asked('down')
+    const r = await tlsSetup({ selfSigned: true }, { ...d, seeyouraiHome: await home(), lanIps: ['192.0.2.10'], hostname: 'demo-host' })
+    expect(r.text).toContain('seeyourai daemon start')
+    expect(d.waits).toEqual([])
+  })
+
+  test('already serving an older certificate: never claims the new one is up yet', async () => {
+    const d = asked('serving')
+    const r = await tlsSetup({}, { ...ok, ...d, seeyouraiHome: await home() })
+    expect(r.text).toContain('switches to the new certificate by itself')
+    expect(r.text).not.toContain('serving it now')
   })
 
   test('states the tailnet-only reach as intentional, with the reason', async () => {
@@ -114,7 +148,7 @@ describe('tls status', () => {
 })
 
 describe('tls setup --self-signed', () => {
-  test('prints URLs, browser warning, passkey caveat, and daemon restart', async () => {
+  test('prints URLs, browser warning, passkey caveat, and that no restart is needed', async () => {
     const h = await home()
     const now = new Date('2026-12-08T00:00:00Z')
     const r = await tlsSetup(
@@ -126,7 +160,7 @@ describe('tls setup --self-signed', () => {
     expect(r.text).toContain('https://demo-host.local:4301')
     expect(r.text).toContain('not private')
     expect(r.text).toContain('Passkeys')
-    expect(r.text).toContain('seeyourai daemon restart')
+    expect(r.text).toContain('No restart needed')
   })
 
   test('tlsStatus reports self-signed expiry and warns when LAN IP changes', async () => {

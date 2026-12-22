@@ -28,6 +28,7 @@ import { Section } from '../components/Section.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { AccessBanner, useAccess } from '../components/AccessBanner.tsx'
 import { AddPasskey } from '../components/AddPasskey.tsx'
+import { HttpsSetup } from '../components/HttpsSetup.tsx'
 import { FingerprintKeys } from '../components/FingerprintKeys.tsx'
 import { SetPinForm } from '../components/SetPinForm.tsx'
 import { appLine } from '../app-version-report.ts'
@@ -260,6 +261,7 @@ function DevicesPanel() {
   const logins = sessions.filter(s => s && s.kind !== 'device')
   return (
     <>
+      {d?.tls?.kind === 'none' && <HttpsSetup setup={d.tls.setup} />}
       {d?.signIn && <SignInPanel info={d.signIn} tls={d.tls} reload={st.reload} keys={d.deviceKeys ?? []} sessions={d.sessions ?? []} />}
       <Section title="Device requests">
         <Card className="gap-2 px-4">

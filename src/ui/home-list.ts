@@ -277,8 +277,8 @@ export const needsSetup = (steps: readonly WelcomeStep[]): boolean => steps.some
 
 const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[?::1\]?)$/i
 
-/** Where HTTPS is set up and its state shown: the Sign-in & devices page. */
-export const HTTPS_SETUP_PATH = '/access'
+/** How HTTPS is turned on: that part of the Sign-in & devices page (components/HttpsSetup.tsx), which shows the certificate's state once there is one. */
+export const HTTPS_SETUP_PATH = '/access#https'
 
 /** The address to show for a phone, and whether it is https (a phone's browser only opens the microphone there). */
 export interface PhoneLink { url: string; https: boolean }

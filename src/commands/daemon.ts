@@ -1,7 +1,7 @@
 // The all-in-one daemon: one HTTP server hosting the dashboard, the JSON API
 // (/api/*), /healthz and the MCP surface (/mcp). Meant to run under launchd/systemd.
 
-import { type AccessProfile, type Admitted, ALARM_WHEN_DAYS_LEFT, checkHttpsOnly, checkShortSignIn, createGate, createRequestGuard, createSeenTracker, drainOwnerNotices, ensureCert, ignoredWideningNote, loginOnlyFromEnv, type LoginOnlyOpts, loopbackRisks, markEnforced, notifierFromEnv, parseTrustedCidrs, peerAccessFromEnv, RENEW_WHEN_DAYS_LEFT, renewalLogLine, resetNote, settleAccessProfile, syncProfileMarker, withFrameGuard } from '../access/app.ts'
+import { type AccessProfile, type Admitted, ALARM_WHEN_DAYS_LEFT, checkHttpsOnly, checkShortSignIn, createGate, createRequestGuard, createSeenTracker, createTlsListener, drainOwnerNotices, ensureCert, ignoredWideningNote, loginOnlyFromEnv, type LoginOnlyOpts, loopbackRisks, markEnforced, notifierFromEnv, parseTrustedCidrs, peerAccessFromEnv, RENEW_WHEN_DAYS_LEFT, renewalLogLine, resetNote, settleAccessProfile, syncProfileMarker, TLS_WATCH_MS, type TlsListener, withFrameGuard } from '../access/app.ts'
 import { authDir, clientAddress, createHostVerifier, createNodeIdentifier, daemonProof, declaredHosts, ensureDaemonKey, type HostVerifier, isLoopback, isOwnOrigin, loadAuth, localTailnet, NONCE_RE, type OwnerNoticeSend, publicDashboardUrl, requireFullDevice, sessionTokenOf, signInMode, type Tailnet, terminalOn, terminalRefusalResponse, accessAt, accessIn } from '../access/index.ts'
 import { peerDashboardUrl, WINDOW_WS_PROTOCOL } from '../access/view.ts'
 import { maybeGzip } from './compress.ts'
@@ -15,7 +15,6 @@ import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
 import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
-import { readFile } from 'node:fs/promises'
 import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt } from '../workers/index.ts'
 import { INSTANCE_ID_RE, type InstanceService } from '../instances/index.ts'
@@ -93,6 +92,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   freshInstallProfile?: AccessProfile
   /** Set false to skip automatic TLS certificate renewal (tests, air-gapped hosts). */
   tlsAutoRenew?: boolean
+  /** Milliseconds between looks for a new certificate to serve (default 5000). */
+  tlsWatchMs?: number
   /** Works out this computer's https dashboard address; default asks Tailscale (only where a certificate exists). A test passes its own. */
   lookupOwnUrl?: (ports: { local: number; tls: number }) => Promise<string | null>
   /** The private brain socket (brain-api/socket): false = off (tests). On when seeyouraiHome is set. */
@@ -409,7 +410,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     alert: async message => (await ownerHere(backgroundHome, opts.harnessDir ?? assets().root()).tell(message)) ?? false,
     log: line => console.error(`daemon: ${line}`),
   }) : undefined))
-  let tlsServer: { stop: (force?: boolean) => void; port?: number } | undefined
+  // The HTTPS listener, made once what it serves is (below).
+  let https: TlsListener<{ stop: (force?: boolean) => unknown; port?: number }> | undefined
   const tlsPort = Number(process.env.SEEYOURAI_TLS_PORT) || 4301
   let workerServer: { stop: (force?: boolean) => void; port?: number } | undefined
   // A join link names this computer's tailnet address and the worker port, and pins its certificate.
@@ -430,7 +432,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
   const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
   const insights = localComputerInsights(opts)
-  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, identifyNode, ...(identifyOtherAccount ? { identifyOtherAccount } : {}), terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(tlsServer), browserManager: agentBrowsers, browserHub })
+  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, identifyNode, ...(identifyOtherAccount ? { identifyOtherAccount } : {}), terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(https?.server()), browserManager: agentBrowsers, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -636,8 +638,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         url,
         peer,
         authDirPath,
-        tlsServing: Boolean(tlsServer),
-        tlsPort: tlsServer?.port ?? tlsPort,
+        tlsServing: Boolean(https?.server()),
+        tlsPort: https?.server()?.port ?? tlsPort,
       })
       if (blocked) return blocked
     }
@@ -695,7 +697,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
         const nonce = url.searchParams.get('nonce') ?? ''
         const proof = daemonKey && isLoopback(peer) && NONCE_RE.test(nonce) ? daemonProof(daemonKey, nonce) : undefined
         // Which process, on which commit: only beside a proof, so only to this home's own commands.
-        return Response.json({ ok: true, service: 'seeyourai', version: opts.version, ...(proof ? { proof, pid: process.pid, sha: startedOn, tls: Boolean(tlsServer) } : {}) })
+        return Response.json({ ok: true, service: 'seeyourai', version: opts.version, ...(proof ? { proof, pid: process.pid, sha: startedOn, tls: Boolean(https?.server()) } : {}) })
       }
       if (isWorkerPath(url.pathname)) return notOnWorkerPort()
       return pastHealthz(req, url, peer, server, () =>
@@ -707,9 +709,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     websocket,
   })
 
-  // Optional self-signed HTTPS listener for the mobile app, on its own port (default
-  // 4443) and delegating to the same route handler. Starts only when cert and key
-  // exist in ~/.seeyourai/tls/.
+  // The HTTPS listener, on its own port (default 4301) and delegating to the same route
+  // handler. It starts once cert and key exist in ~/.seeyourai/tls/.
   // Beside another home's service, only ports that were asked for: these are its own.
   const its = daemonUnit()
   const beside = its.file !== null && its.whose !== 'ours'
@@ -811,44 +812,33 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const stopWorkerRetry = wantWorkerPort === null ? undefined
     : (opts.workerRetry ?? ((tick: () => Promise<void>) => { const t = setInterval(() => { void tick().catch(() => {}) }, 30_000); return () => clearInterval(t) }))(() => reconcileWorkerPort().catch(e => console.error(`daemon: worker port check failed: ${e instanceof Error ? e.message : String(e)}`)))
 
-  // Returns false when there is no usable certificate.
-  const startTls = async (): Promise<boolean> => {
-    if (beside && !process.env.SEEYOURAI_TLS_PORT) return false
-    const certPem = await readFile(join(tlsDir, 'cert.pem'), 'utf8').catch(() => null)
-    const keyPem = await readFile(join(tlsDir, 'key.pem'), 'utf8').catch(() => null)
-    if (!certPem || !keyPem) return false
-    try {
-      tlsServer?.stop(true)
-      tlsServer = Bun.serve<WsData>({
-        port: tlsPort,
-        hostname: opts.hostname ?? '0.0.0.0',
-        tls: { cert: certPem, key: keyPem },
-        ...(opts.idleTimeoutS !== undefined ? { idleTimeout: opts.idleTimeoutS } : {}),
-        ...quietErrors,
-        fetch: tlsFetch,
-        websocket,
-      })
-      return true
-    } catch (err) {
-      // Never let a TLS misconfig take down the daemon — log loudly and carry on.
-      process.stderr.write(
-        `daemon: HTTPS listener on :${tlsPort} failed to start: ${err instanceof Error ? err.message : String(err)}\n`,
-      )
-      return false
-    }
-  }
+  https = createTlsListener({
+    tlsDir,
+    serve: pair => Bun.serve<WsData>({
+      port: tlsPort,
+      hostname: opts.hostname ?? '0.0.0.0',
+      tls: pair,
+      ...(opts.idleTimeoutS !== undefined ? { idleTimeout: opts.idleTimeoutS } : {}),
+      ...quietErrors,
+      fetch: tlsFetch,
+      websocket,
+    }),
+    log: line => process.stderr.write(`daemon: ${line} (port ${tlsPort})\n`),
+  })
+  const syncTls = async (): Promise<boolean> => (beside && !process.env.SEEYOURAI_TLS_PORT ? false : https!.sync())
 
   // Renew before binding. A Bun.serve keeps the certificate it was built with, so a
   // renewal must rebind the listener or the socket keeps serving the expired one.
   // Auto-renewal only runs on hosts that already have TLS: issuing a certificate
   // names the host in Certificate Transparency logs, which the daemon must not do
   // unasked. It also keeps `tailscale cert` out of tests.
-  const hasCertOnDisk = await Bun.file(join(tlsDir, 'cert.pem')).exists()
-  const autoRenew = opts.tlsAutoRenew ?? hasCertOnDisk
+  // A certificate that arrives while this runs (the owner ran `tls setup`) counts from then on.
+  let hasCert = await Bun.file(join(tlsDir, 'cert.pem')).exists()
+  const autoRenew = () => opts.tlsAutoRenew ?? hasCert
 
   let warnedSelfSignedExpiry = false
   const refreshCert = async (reason: 'startup' | 'daily') => {
-    if (!autoRenew) return
+    if (!autoRenew()) return
     const r = await ensureCert({ tlsDir }).catch(err => ({
       renewed: false,
       state: { daysLeft: null, notAfter: null, missing: false },
@@ -865,20 +855,28 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       if (selfSignedNearExpiry) warnedSelfSignedExpiry = true
       process.stderr.write(`${renewalLogLine(r)} (${reason})\n`)
     }
-    if (r.renewed) await startTls()
+    if (r.renewed) await syncTls()
   }
 
   await refreshCert('startup')
-  const tlsUp = await startTls()
+  await syncTls()
 
   // Only where this daemon really serves the certificate, and (unless a test supplies its
   // own) only where renewal is on, which keeps `tailscale` out of tests. A failure keeps the last answer.
-  const lookupOwnUrl = opts.lookupOwnUrl ?? (autoRenew ? (p: { local: number; tls: number }) => publicDashboardUrl(p.local, p.tls) : null)
   const refreshOwnUrl = async () => {
-    if (!lookupOwnUrl || !tlsServer) { ownUrl = null; return }
+    const lookupOwnUrl = opts.lookupOwnUrl ?? (autoRenew() ? (p: { local: number; tls: number }) => publicDashboardUrl(p.local, p.tls) : null)
+    if (!lookupOwnUrl || !https?.server()) { ownUrl = null; return }
     ownUrl = peerDashboardUrl(await lookupOwnUrl({ local: opts.port, tls: tlsPort }).catch(() => ownUrl))
   }
-  if (tlsUp) await refreshOwnUrl()
+  if (https.server()) await refreshOwnUrl()
+  // A first certificate, or a new one, is served without a restart: the files are looked at every few seconds, so it does
+  // not matter who wrote them, and there is no route to ask for it. A restart would serve the same (access/tls-listener.ts).
+  const stopTlsWatch = startPeriodic(async () => {
+    if (!(await syncTls())) return
+    hasCert = true
+    console.error(`daemon: HTTPS is on, port ${https?.server()?.port ?? tlsPort} (a new certificate; no restart needed)`)
+    await refreshOwnUrl()
+  }, opts.tlsWatchMs ?? TLS_WATCH_MS)
 
   // Renewal opens 30 days before expiry, so a daily check gives ~30 chances to
   // recover from a transient failure. `tailscale cert` returns its cache until near expiry.
@@ -982,12 +980,14 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   return {
     port,
     url: `http://localhost:${port}`,
-    ...(tlsServer?.port ? { tlsPort: tlsServer.port } : {}),
+    // Live: a first certificate starts it while the dashboard runs.
+    get tlsPort() { return https?.server()?.port },
     appApiPort: appApi?.port,
     // Live: the port may open late (tailnet came up) or close (nothing needs it).
     get workerPort() { return workerServer?.port },
     stop: () => {
       clearInterval(renewTimer)
+      stopTlsWatch()
       stopSocketSweep()
       clearInterval(jobTimer)
       if (instanceTimer) clearInterval(instanceTimer)
@@ -1012,7 +1012,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       workerCommands.close()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)
-      tlsServer?.stop(true)
+      https?.stop()
       workerServer?.stop(true)
       appApi?.stop()
       brainSocket?.stop()

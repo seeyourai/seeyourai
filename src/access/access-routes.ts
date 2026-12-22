@@ -200,7 +200,7 @@ export async function accessRoutes(req: Request, url: URL, ctx: RouteCtx, o: Acc
     if (typeof body?.on !== 'boolean') return no('on is true or false', 400)
     const on = body.on
     if (on && !tlsServing) {
-      return no('cannot turn HTTPS-only on: no TLS listener is serving. Set up HTTPS first (seeyourai tls setup, or seeyourai tls setup --self-signed) and restart the daemon.', 409, { reason: 'no-tls' })
+      return no('cannot turn HTTPS-only on: no TLS listener is serving. Set up HTTPS first (seeyourai tls setup, or seeyourai tls setup --self-signed). The dashboard starts serving it by itself.', 409, { reason: 'no-tls' })
     }
     const state = await updateAuth(dir, s => (s.damaged ? null : { ...s, httpsOnly: on }))
     if (state.damaged) return no('the sign-in file is damaged: see seeyourai auth status on this computer', 409)

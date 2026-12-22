@@ -37,7 +37,7 @@ Anyone with full access to it can type into an agent and change its launch comma
 
 A board change is credited to you only when it comes from you: a browser or device you signed in or approved, or this computer where it is yours (Home profile, or sign-in off). A change from a program on this computer in the Locked profile, or from a member, is kept and labelled as theirs.
 
-`/healthz` answers everyone, with only that a dashboard is here and its version. Network addresses are a fence, not a lock; [sign-in](#sign-in) is the lock. Traffic is plain HTTP unless you set up HTTPS (`seeyourai tls setup`, needs Tailscale). Without Tailscale, `seeyourai tls setup --self-signed` gives you HTTPS on your LAN: traffic is encrypted on the network, but the device cannot verify the server (browsers warn once, and passkeys do not work); Tailscale is better. Requests that come from another website's page, or use a host name that is not this machine's, are refused. Never forward the port to the internet.
+`/healthz` answers everyone, with only that a dashboard is here and its version. Network addresses are a fence, not a lock; [sign-in](#sign-in) is the lock. Traffic is plain HTTP unless you set up HTTPS (`seeyourai tls setup`, needs Tailscale); a running dashboard starts serving it by itself within a few seconds, beside plain HTTP and with the same rules about who gets in. Without Tailscale, `seeyourai tls setup --self-signed` gives you HTTPS on your LAN: traffic is encrypted on the network, but the device cannot verify the server (browsers warn once, and passkeys do not work); Tailscale is better. Requests that come from another website's page, or use a host name that is not this machine's, are refused. Never forward the port to the internet.
 
 ## Locked and Home
 

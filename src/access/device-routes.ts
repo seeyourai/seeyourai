@@ -47,6 +47,7 @@ import type { DeviceNotifier } from './device-notifier.ts'
 import { normalizeIp } from './peer-access.ts'
 import { addShortSignIn, initShortSignIn, loadShortSignIn, removeShortSignIn, SHORT_SESSION_TTL_MS, shortSignInFor } from './short-signin.ts'
 import { inspectTlsSummary, type TlsSummary } from './tls-cert.ts'
+import type { TlsSetupCheck } from './tls-setup-check.ts'
 import type { Throttle } from './throttle.ts'
 import { parseAppReport, reportAppVersion } from './device-app-version.ts'
 import { SIGN_IN_OFF_FOR_PERSON } from './people.ts'
@@ -78,6 +79,8 @@ export type DeviceRouteDeps = {
   tlsDir?: string
   /** Injectable for tests. */
   tlsInfo?: () => Promise<TlsSummary>
+  /** With no certificate: can this computer get one, and if not, why? Shared per server (it remembers). */
+  tlsSetup?: TlsSetupCheck
   /** Clock for tests; defaults to Date.now. */
   now?: () => number
   /** Tells the waiting Owner-grant notices (access/owner-notice), now: the daemon's sender. Absent = they wait for its next sweep. */
@@ -270,6 +273,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
       : deps.tlsDir
         ? await inspectTlsSummary(deps.tlsDir).catch(() => undefined)
         : undefined
+    const setup = tls?.kind === 'none' ? await deps.tlsSetup?.().catch(() => null) : null
     return json({
       notifier,
       pending: all.filter(r => r.status === 'pending'),
@@ -292,7 +296,7 @@ export async function deviceRoutes(req: Request, url: URL, ctx: RouteCtx, deps: 
         const sess = Object.hasOwn(state.sessions, k.sessionKey) ? state.sessions[k.sessionKey] : undefined
         return sess && sess.expiresAt > t ? [{ id: k.id, label: k.label, createdAt: k.createdAt, lastUsedAt: k.lastUsedAt, handle: sessionHandle(k.sessionKey, sess), mine: k.sessionKey === mineKey }] : []
       }),
-      ...(tls ? { tls } : {}),
+      ...(tls ? { tls: setup ? { ...tls, setup } : tls } : {}),
     })
   }
 

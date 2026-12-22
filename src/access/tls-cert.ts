@@ -107,8 +107,10 @@ export type TlsDiagnosis =
   | { ok: false; reason: 'not-running'; message: string }
   | { ok: false; reason: 'https-disabled'; message: string }
 
-export async function diagnoseTls(): Promise<TlsDiagnosis> {
-  if (!tailscaleCommand()) {
+/** `timeoutMs`: how long Tailscale may take to answer; for a page, which must not hang on it. */
+export async function diagnoseTls(o: { timeoutMs?: number } = {}): Promise<TlsDiagnosis> {
+  const command = tailscaleCommand()
+  if (!command) {
     return {
       ok: false,
       reason: 'no-tailscale',
@@ -122,7 +124,7 @@ export async function diagnoseTls(): Promise<TlsDiagnosis> {
         '    seeyourai tls setup --self-signed',
     }
   }
-  const st = await tailscale('status', '--json').catch(() => null)
+  const st = await execCapture([...command, 'status', '--json'], { ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}) }).catch(() => null)
   if (!st || st.code !== 0) {
     return {
       ok: false,

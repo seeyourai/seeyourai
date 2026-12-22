@@ -7,9 +7,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { assets } from '../lib/core/assets.ts'
 import {
-  accessRoutes, anySession, authRoutes, checkSession, createDeviceRequestStore, createPasswordGuard, createPinGuard, createPollLimiter, createThrottle, deviceKeyRoutes,
+  accessRoutes, anySession, authRoutes, checkSession, createDeviceRequestStore, createPasswordGuard, createPinGuard, createPollLimiter, createThrottle, createTlsSetupCheck, deviceKeyRoutes,
   type DeviceNotifier, deviceRoutes, forwardedHttps, loginPage, memberRoutes, notifierFromEnv, type PasswordGuard, type PeerAccessOpts, peopleRoutes, type PinGuard,
-  safeNext, sanitizeOwnerName, type SeenTracker, type Throttle,
+  safeNext, sanitizeOwnerName, type SeenTracker, type Throttle, type TlsSetupCheck,
 } from '../access/app.ts'
 import {
   accessSnapshot, authDir, clientAddress, createNodeIdentifier, type HostVerifier, loadAuth, memberAllows, memberDeniedResponse, type NodeIdentifier,
@@ -163,6 +163,8 @@ export interface DashboardOpts {
   workerCommands?: WorkerCommandService
   /** Whether the daemon's TLS listener is currently serving. */
   tlsServing?: () => boolean
+  /** With no certificate: whether this computer can get one (access/tls-setup-check). A test passes its own. */
+  tlsSetup?: TlsSetupCheck
   /** Per-agent headless browser manager (commands/daemon.ts). */
   browserManager?: AgentBrowserManager
   /** Live-view WebSocket hub (browser/hub.ts). */
@@ -192,6 +194,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   // limiter, one notifier per server.
   const deviceStore = createDeviceRequestStore(authDir(opts.seeyouraiHome))
   const devicePolls = createPollLimiter()
+  const tlsSetup = opts.tlsSetup ?? createTlsSetupCheck()
   const deviceNotifier = opts.deviceNotifier ?? notifierFromEnv(process.env, { seeyouraiHome: homeOf(opts), port: opts.port })
   const ownerName = sanitizeOwnerName(opts.ownerName === undefined ? process.env.SEEYOURAI_OWNER_NAME : opts.ownerName)
   const extraHosts = (process.env.SEEYOURAI_DASHBOARD_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)
@@ -316,6 +319,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
         terminals: opts.terminals,
         ownerNotices: opts.ownerNotices,
         tlsDir: join(homeOf(opts), 'tls'),
+        tlsSetup,
       })
       if (r) return r
     }

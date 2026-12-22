@@ -58,8 +58,7 @@ seeyourai agent new projectbot --yes \
    in to the same account.
 2. The microphone needs HTTPS. On this computer:
    ```bash
-   seeyourai tls setup        # prints the https:// address to open
-   seeyourai daemon restart   # so the dashboard serves the new certificate
+   seeyourai tls setup        # turns HTTPS on and prints the https:// address to open
    seeyourai speech setup     # speech to text on this computer, about 500 MB
    ```
    `tls setup` gets a certificate from Tailscale, which puts this computer's Tailscale
