@@ -1003,7 +1003,7 @@ async function withPair(fn: (h: E2E) => Promise<void>, extra: (home: string) => 
   const err = spyOn(console, 'error').mockImplementation((...a: unknown[]) => { logs.push(a.map(String).join(' ')) })
   const write = spyOn(process.stderr, 'write').mockImplementation(((c: unknown) => { logs.push(String(c)); return true }) as typeof process.stderr.write)
   const s = await startDaemon({ log: () => {},
-    port: 0, hostname: '::', botsDir: join(home, 'bots'), seeyouraiHome: home, hasSession: async () => false, version: 'test',
+    port: 0, hostname: '127.0.0.1', botsDir: join(home, 'bots'), seeyouraiHome: home, hasSession: async () => false, version: 'test',
     tlsAutoRenew: false, voice: fakeVoice, appApiPort: null, ownerName: null, remotePeers: async () => [],
     deviceNotifier: { kind: 'none', describe: 'none', notify: async () => ({ delivered: false, detail: '' }) },
     tailnet: daemonNet, jobs, jobSweepMs: 3_600_000, workerPort: 0, ...extra(home),
@@ -2584,7 +2584,7 @@ process.exit(2);
     const daemonNet = tailnet(PRIMARY, [{ ...WORKER, ips: ['127.0.0.1'] }])
     const workerNet = tailnet({ ...WORKER, ips: ['100.64.0.2'] }, [{ ...PRIMARY, ips: ['127.0.0.1'] }])
     const primary = await startDaemon({ log: () => {},
-      port: 0, version: 'test', hostname: '::', seeyouraiHome: primaryHome, hasSession: async () => true,
+      port: 0, version: 'test', hostname: '127.0.0.1', seeyouraiHome: primaryHome, hasSession: async () => true,
       tailnet: daemonNet, tlsAutoRenew: false, appApiPort: null,
       boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
       workerService: false, workerPort: 0,
@@ -2691,7 +2691,7 @@ needs('listen').describe('worker background service: join, status, stop, start, 
     const daemonNet = tailnet(PRIMARY, [{ ...WORKER, ips: ['127.0.0.1'] }])
     const workerNet = tailnet({ ...WORKER, ips: ['100.64.0.2'] }, [{ ...PRIMARY, ips: ['127.0.0.1'] }])
     const primary = await startDaemon({ log: () => {},
-      port: 0, version: 'test', hostname: '::', seeyouraiHome: primaryHome, hasSession: async () => true,
+      port: 0, version: 'test', hostname: '127.0.0.1', seeyouraiHome: primaryHome, hasSession: async () => true,
       tailnet: daemonNet, tlsAutoRenew: false, appApiPort: null,
       boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
       workerService: false, workerPort: 0,
@@ -2760,7 +2760,7 @@ needs('listen').describe('worker background service: join, status, stop, start, 
     const daemonNet = tailnet(PRIMARY, [{ ...WORKER, ips: ['127.0.0.1'] }])
     const workerNet = tailnet({ ...WORKER, ips: ['100.64.0.2'] }, [{ ...PRIMARY, ips: ['127.0.0.1'] }])
     const primary = await startDaemon({ log: () => {},
-      port: 0, version: 'test', hostname: '::', seeyouraiHome: primaryHome, hasSession: async () => true,
+      port: 0, version: 'test', hostname: '127.0.0.1', seeyouraiHome: primaryHome, hasSession: async () => true,
       tailnet: daemonNet, tlsAutoRenew: false, appApiPort: null,
       boardWatch: false, voice: { close: async () => {} } as unknown as VoiceService,
       workerService: false, workerPort: 0,
@@ -2829,7 +2829,7 @@ needs('listen').describe('the worker port opens only when something needs it', (
     const cookie = `sya_session=${await createSession(authDir(home), 'owner', { meta: { scope: 'owner' } })}`
     const err = spyOn(console, 'error').mockImplementation(() => {})
     const s = await startDaemon({ log: () => {},
-      port: 0, hostname: '::', version: 'test', seeyouraiHome: home, hasSession: async () => false, tailnet: selfNet,
+      port: 0, hostname: '127.0.0.1', version: 'test', seeyouraiHome: home, hasSession: async () => false, tailnet: selfNet,
       tlsAutoRenew: false, appApiPort: null, boardWatch: false, workerService: false, voice: fakeVoice,
       workerPort: o.port === undefined ? 0 : o.port, workerPortWhen: o.when ?? 'needed', workerHost: o.host ?? '127.0.0.1',
       workerRetry: tick => { ticks.push(tick); return () => {} }, ...(o.probe ? { workerProbe: o.probe } : {}),
@@ -2962,7 +2962,7 @@ needs('listen').describe('the worker port opens only when something needs it', (
     const set = spyOn(globalThis, 'setInterval')
     const clear = spyOn(globalThis, 'clearInterval')
     const err = spyOn(console, 'error').mockImplementation(() => {})
-    const s = await startDaemon({ log: () => {}, port: 0, hostname: '::', version: 'test', seeyouraiHome: home, hasSession: async () => false, tailnet: selfNet, tlsAutoRenew: false, appApiPort: null, boardWatch: false, workerService: false, voice: fakeVoice, workerPort: 0, workerPortWhen: 'needed', workerHost: '127.0.0.1' } as DaemonOpts)
+    const s = await startDaemon({ log: () => {}, port: 0, hostname: '127.0.0.1', version: 'test', seeyouraiHome: home, hasSession: async () => false, tailnet: selfNet, tlsAutoRenew: false, appApiPort: null, boardWatch: false, workerService: false, voice: fakeVoice, workerPort: 0, workerPortWhen: 'needed', workerHost: '127.0.0.1' } as DaemonOpts)
     const handle = set.mock.calls.map((c, i) => ({ ms: c[1], h: set.mock.results[i]!.value })).find(x => x.ms === 30_000)?.h
     expect(handle).toBeDefined()
     s.stop()
@@ -2996,7 +2996,7 @@ needs('listen').describe('the worker port opens only when something needs it', (
 needs('listen').describe('worker invite from the terminal checks the dashboard first', () => {
   test('nothing serving the worker port: no link, no invite spent', async () => {
     const home = await authHome(true)
-    const free = Bun.serve({ port: 0, fetch: () => new Response('x') })
+    const free = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('x') })
     const port = free.port!
     free.stop(true)
     const out: string[] = []

@@ -51,6 +51,7 @@ async function mailRecords(home: string): Promise<{ dir: string; rec: MailRecord
 function startReceiver(): number {
   server = Bun.serve({
     port: 0,
+    hostname: '127.0.0.1',
     async fetch(req) {
       const url = new URL(req.url)
       if (url.pathname === '/api/mail' && req.method === 'POST') {
