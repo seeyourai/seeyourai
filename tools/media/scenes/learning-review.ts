@@ -61,7 +61,23 @@ const open = {
   then: `document.body.innerText.includes('Last pickup 5pm') && document.querySelectorAll('[data-testid="learned-restore"]').length === 1 && document.querySelectorAll('[data-testid="learned-flag"]').length > 0`,
 }
 
+/** The second row is the rule the agent would like. Its Accept is held, or refused as the dashboard refuses it. */
+const RULE = '[data-testid="review-row"]:nth-child(2)'
+const pressed = {
+  ...common, size: [390, 1500] as [number, number], ready: open.ready,
+  answer: { ...open.answer, '**/api/brain-changes/c-2b3c4d5e?bot=helperbot': { change: { id: 'c-2b3c4d5e', content: 'Check the oven calendar before confirming a custom cake.', fileHash: 'a'.repeat(64) } } },
+  act: async (page: { click: (s: string) => Promise<void> }) => { await page.click(`${RULE} [data-testid="review-accept"]`) },
+}
+
 export const scenes: Scene[] = [
+  shot('learning-adding-phone', 'The same list just after Accept was pressed on the rule: that button shows a spinner and "Adding…", its row waits, and the buttons of the other rows stay usable', 'skills', {
+    ...pressed, hold: ['**/api/brain-changes/c-2b3c4d5e/accept'],
+    then: `document.querySelector('${RULE} [data-testid="review-accept"]').textContent === 'Adding…' && !document.querySelector('[data-testid="review-row"]:nth-child(3) [data-testid="review-accept"]').disabled`,
+  }),
+  shot('learning-refused-phone', 'The same list after a refusal: the rule\'s row says in plain words why it was not added and what to do next, with its buttons still there', 'skills', {
+    ...pressed, answer: { ...pressed.answer, '**/api/brain-changes/c-2b3c4d5e/accept': { __status: 409, body: { error: 'CLAUDE.md is a link to another file, and a rule is only written to the agent\'s own' } } },
+    then: `!!document.querySelector('${RULE} [data-testid="review-refused"]')`,
+  }),
   shot('learning-review-phone', 'The Memory tab on a phone, as a daily digest: a card "What I learned today" with the agent\'s own short message, three counts (saved, rules, need you), and the three things it did not save on its own inside it (a held note from a mail, opened in full with a hidden direction character spelled out, and a rule it would like); then Day by day, one card per day: Today open with its rules and notes, each with Flag; Yesterday open with one line taken back (struck through, with Restore); older days closed, and an Earlier days button', 'skills', { ...common, ...open, size: [390, 2200] }),
   shot('learning-review-desktop', 'The Memory tab on a desktop: the daily digest card and Day by day', 'skills', { ...common, ...open, size: [1280, 1600] }),
   shot('learning-review-signin-off-phone', 'The digest card on a phone when sign-in is off: the held note shows where it came from but not its text, and has no Keep button', 'skills', {

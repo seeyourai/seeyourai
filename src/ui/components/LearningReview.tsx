@@ -5,13 +5,16 @@
 // Held text is outside input: it is drawn as a React text node with hidden characters spelled out, never as markup.
 // The agent's digest is untrusted text too: only its **bold** pairs become <strong>, nothing else is markup.
 
-import { Fragment, useState } from 'react'
+import { Fragment, useReducer, useRef, useState } from 'react'
+import { CheckIcon, LoaderCircleIcon } from 'lucide-react'
 import { showHidden } from '../../brain/held-text.ts'
 import type { LearnedRow, LearningDigest, OwnEditRow, ReviewRow } from '../../brain/learning-review-types.ts'
 import { api } from '../api.ts'
 import { fromLabel, learnedFrom, sourceWords } from '../learning-words.ts'
 export { fromLabel, sourceWords }
 import { usePoll } from '../hooks.ts'
+import { botLabel } from '../bot-identity.ts'
+import { rowAnswers, type AnswerWords, type RowAnswer, type RowAnswers, type RowButton } from '../row-answers.ts'
 import { heldAge } from '../held-memory.ts'
 import { ErrorBox } from './basics.tsx'
 import { Textarea } from './ui/textarea.tsx'
@@ -48,9 +51,19 @@ export const revisingText = (g: { card: string }): string => `The Steward is rev
 export const revisionLine = (g: { rev?: number; asks?: readonly string[] }): string | null =>
   g.rev && g.rev > 1 ? `Revision ${g.rev}${g.asks?.length ? ` · your requests: ${g.asks.join('; ')}` : ''}` : null
 
+/** What a pressed button shows while its answer is on its way: the spinner and "Adding…" in place of its word. */
+function Pressed({ answer, button, children }: { answer?: RowAnswer; button: RowButton; children: string }) {
+  return answer?.phase === 'busy' && answer.button === button
+    ? <><LoaderCircleIcon className="motion-safe:animate-spin" aria-hidden="true" />{answer.text}</>
+    : <>{children}</>
+}
+
+/** The pressed button keeps its full strength while it works; the others on the row are dimmed. */
+const lit = (answer: RowAnswer | undefined, button: RowButton): string => (answer?.phase === 'busy' && answer.button === button ? ' disabled:opacity-100' : '')
+
 /** Decline · Change it… · Accept for a rewrite waiting on the owner. "Change it…" opens a box; sending it asks the Steward for another revision on the same card. */
-export function RewriteDecision({ busy, working, onDecline, onAccept, onChange, defaultOpen = false, defaultAsk = '' }: {
-  busy?: boolean; working?: boolean; onDecline?: () => void; onAccept?: () => void; onChange?: (ask: string) => void; defaultOpen?: boolean; defaultAsk?: string
+export function RewriteDecision({ busy, answer, working, onDecline, onAccept, onChange, defaultOpen = false, defaultAsk = '' }: {
+  busy?: boolean; answer?: RowAnswer; working?: boolean; onDecline?: () => void; onAccept?: () => void; onChange?: (ask: string) => void; defaultOpen?: boolean; defaultAsk?: string
 }) {
   const [open, setOpen] = useState(defaultOpen)
   const [ask, setAsk] = useState(defaultAsk)
@@ -58,9 +71,9 @@ export function RewriteDecision({ busy, working, onDecline, onAccept, onChange, 
   return (
     <div className="flex flex-col gap-2 pt-1">
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" className="min-h-11 flex-1" disabled={busy} onClick={onDecline} data-testid="review-decline">Decline</Button>
+        <Button variant="outline" className={`min-h-11 flex-1${lit(answer, 'decline')}`} disabled={busy} onClick={onDecline} data-testid="review-decline"><Pressed answer={answer} button="decline">Decline</Pressed></Button>
         <Button variant="outline" className="min-h-11 flex-1" disabled={off || open} onClick={() => setOpen(true)} data-testid="review-change">Change it…</Button>
-        <Button className="min-h-11 flex-1" disabled={off} onClick={onAccept} data-testid="review-accept">Accept</Button>
+        <Button className={`min-h-11 flex-1${lit(answer, 'accept')}`} disabled={off} onClick={onAccept} data-testid="review-accept"><Pressed answer={answer} button="accept">Accept</Pressed></Button>
       </div>
       {open && (
         <div className="flex flex-col gap-2" data-testid="review-change-box">
@@ -96,8 +109,12 @@ export function RewriteAsk({ busy, onSend, testid, className = '' }: { busy?: bo
   )
 }
 
-export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll, onAccept, onDecline, onKeep, onDrop, onGeneralize, onRevise, reviseOpen, agent }: {
+export function ReviewRowView({ row, now, canRead = true, busy: off, answer, onSeen, full, onReadAll, onAccept, onDecline, onKeep, onDrop, onGeneralize, onRevise, reviseOpen, agent }: {
   row: ReviewRow; now?: number; canRead?: boolean; busy?: boolean
+  /** What the owner's last press on this row is doing, did, or why it was refused. */
+  answer?: RowAnswer
+  /** The owner has read the refusal of a row that is not waiting any more. */
+  onSeen?: () => void
   /** Whose it is, drawn before the tag (Home's feed lists every agent's). */
   agent?: React.ReactNode
   /** The whole text, once the owner opened it (a note or held change shows its first line until then). */
@@ -109,6 +126,9 @@ export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll,
 }) {
   // A rewrite waiting for the owner has its own Decline / Accept, even when it is outside text (it is shown in full, Before and After).
   const rewrite = row.generalizes !== undefined
+  const busy = off || answer?.phase === 'busy'
+  /** Answered, or not waiting any more: there is nothing left to press. */
+  const over = answer?.phase === 'done' || answer?.gone === true
   const held = row.state === 'quarantined' && !rewrite
   const outsideText = row.state === 'quarantined'
   // A note is accepted whole: its first line is a preview. Held outside input is kept only after the owner has read all of it.
@@ -145,17 +165,21 @@ export function ReviewRowView({ row, now, canRead = true, busy, full, onReadAll,
         </Collapsible>
       )}
       {row.generalizing && <div className="text-xs text-muted-foreground" data-testid="review-generalizing">{rewrite ? revisingText(row.generalizing) : generalizingText(row.generalizing)}</div>}
-      {!held && !whole && shown !== null && onReadAll && <Button variant="link" size="sm" className="h-auto min-h-0 self-start p-0" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read all of it</Button>}
+      {!over && !held && !whole && shown !== null && onReadAll && <Button variant="link" size="sm" className="h-auto min-h-0 self-start p-0" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read all of it</Button>}
       {row.why && <div className="text-xs text-muted-foreground" data-testid="review-why">Why: {held ? showHidden(row.why) : row.why}</div>}
       <div className="text-xs text-muted-foreground" data-testid="review-from">From: {fromLabel(row)}</div>
-      {held && !whole && shown !== null && <div className="text-xs text-muted-foreground" data-testid="review-keep-hint">{own ? 'Read all of it, then keep it in its memory or drop it.' : 'Outside text. Read all of it before you keep it: it came from outside.'}</div>}
-      {row.generalizable && !row.generalizing && !rewrite && <RewriteAsk busy={busy} onSend={onGeneralize} testid="review-generalize" />}
-      {rewrite && !outsideText && canRead && <RewriteDecision busy={busy} working={!!row.generalizing} onDecline={onDecline} onAccept={onAccept} onChange={onRevise} defaultOpen={reviseOpen} />}
-      {!(rewrite && !outsideText) && ((held || (rewrite && outsideText)) ? canRead : true) && (
+      {!over && held && !whole && shown !== null && <div className="text-xs text-muted-foreground" data-testid="review-keep-hint">{own ? 'Read all of it, then keep it in its memory or drop it.' : 'Outside text. Read all of it before you keep it: it came from outside.'}</div>}
+      {!over && row.generalizable && !row.generalizing && !rewrite && <RewriteAsk busy={busy} onSend={onGeneralize} testid="review-generalize" />}
+      <span className="sr-only" role="status" data-testid="review-status">{answer && answer.phase !== 'refused' ? answer.text : ''}</span>
+      {answer?.phase === 'done' && <div className="flex min-h-11 items-center gap-2 pt-1 text-sm font-medium text-ok" aria-hidden="true" data-testid="review-done"><CheckIcon className="size-4 shrink-0" />{answer.text}</div>}
+      {answer?.phase === 'refused' && <div className="mt-1 min-w-0 rounded-md border border-warn/40 bg-warn/10 px-2.5 py-2 text-sm break-words" role="alert" data-testid="review-refused">{answer.text}{!answer.gone && answer.next ? ` ${answer.next}` : ''}</div>}
+      {answer?.gone && <Button variant="outline" className="min-h-11" onClick={onSeen} data-testid="review-seen">OK, hide this</Button>}
+      {!over && rewrite && !outsideText && canRead && <RewriteDecision busy={busy} answer={answer} working={!!row.generalizing} onDecline={onDecline} onAccept={onAccept} onChange={onRevise} defaultOpen={reviseOpen} />}
+      {!over && !(rewrite && !outsideText) && ((held || (rewrite && outsideText)) ? canRead : true) && (
         <div className="flex gap-2 pt-1">
           {held && !whole && shown !== null && onReadAll && <Button variant="outline" className="min-h-11 flex-1" disabled={busy} onClick={onReadAll} data-testid="review-read-all">Read it</Button>}
-          <Button variant={held ? 'destructive' : 'outline'} className="min-h-11 flex-1" disabled={busy} onClick={held ? onDrop : onDecline} data-testid={held ? 'review-drop' : 'review-decline'}>{held ? 'Drop' : 'Decline'}</Button>
-          <Button className="min-h-11 flex-1" disabled={busy || (held && !whole)} title={held && !whole ? 'Read all of it first' : undefined} onClick={held ? onKeep : onAccept} data-testid={held ? 'review-keep' : 'review-accept'}>{held ? 'Keep' : 'Accept'}</Button>
+          <Button variant={held ? 'destructive' : 'outline'} className={`min-h-11 flex-1${lit(answer, held ? 'drop' : 'decline')}`} disabled={busy} onClick={held ? onDrop : onDecline} data-testid={held ? 'review-drop' : 'review-decline'}><Pressed answer={answer} button={held ? 'drop' : 'decline'}>{held ? 'Drop' : 'Decline'}</Pressed></Button>
+          <Button className={`min-h-11 flex-1${lit(answer, held ? 'keep' : 'accept')}`} disabled={busy || (held && !whole)} title={held && !whole ? 'Read all of it first' : undefined} onClick={held ? onKeep : onAccept} data-testid={held ? 'review-keep' : 'review-accept'}><Pressed answer={answer} button={held ? 'keep' : 'accept'}>{held ? 'Keep' : 'Accept'}</Pressed></Button>
         </div>
       )}
     </li>
@@ -382,19 +406,41 @@ export function OwnEdits({ rows, busy, onFlag, onUndo }: { rows: readonly OwnEdi
   )
 }
 
-type Act = (id: string, run: () => Promise<unknown>) => Promise<void>
+type Act = (id: string, run: () => Promise<unknown>, words?: AnswerWords) => Promise<void>
+
+/** The words of one press on one row, naming the agent as the page does. */
+export function answerWords(bot: string, r: Pick<ReviewRow, 'kind' | 'generalizes' | 'removes'>, button: RowButton): AnswerWords {
+  const place = `${botLabel(bot)}'s ${r.kind === 'instructions' ? 'instructions' : r.kind === 'skill' ? 'skills' : 'memory'}`
+  const say = (doing: string, done: string, failed: string): AnswerWords => ({ button, doing, failed, done: res => ((res as { already?: boolean } | null)?.already ? `Already in ${place}` : done) })
+  if (button === 'decline') return say('Declining…', 'Declined', 'Not declined')
+  if (button === 'drop') return say('Dropping…', 'Dropped', 'Not dropped')
+  if (button === 'keep') return say('Keeping…', `Kept in ${place}`, 'Not kept')
+  if (r.generalizes) return say('Replacing…', `Replaced in ${place}`, 'Not replaced')
+  if (r.removes) return say('Removing…', `Removed from ${place}`, 'Not removed')
+  return say('Adding…', `Added to ${place}`, 'Not added')
+}
+
+/** Every waiting row's own answer (row-answers.ts), drawn again when one changes. */
+export function useRowAnswers<R>(keyOf: (r: R) => string, reload: () => void): RowAnswers<R> {
+  const [, changed] = useReducer((n: number) => n + 1, 0)
+  const latest = useRef(reload)
+  latest.current = reload
+  const made = useRef<RowAnswers<R> | null>(null)
+  return (made.current ??= rowAnswers<R>({ keyOf, changed, reload: () => latest.current() }))
+}
 
 /** The buttons of one waiting row, on the same owner-only routes as the Memory tab. `act` runs one and reloads; `onFull` keeps the whole text once read. */
 export function reviewHandlers(bot: string, r: ReviewRow, act: Act, onFull: (id: string, content: string) => void) {
   return {
-    onAccept: () => void (r.generalizes ? act(r.id, () => api.acceptRewrite(bot, r.id)) : r.kind === 'instructions'
-      ? act(r.id, async () => { const c = (await api.changeOf(bot, r.id)).change; return api.acceptTaught(bot, r.id, { contentHash: await sha256Hex(c.content), fileHash: c.fileHash ?? '' }) })
-      : act(r.id, () => api.acceptNote(bot, r.id))),
-    onDecline: () => void act(r.id, () => (r.generalizes ? api.declineRewrite(bot, r.id) : api.declineTaught(bot, r.id))),
+    onAccept: () => void act(r.id, r.generalizes ? () => api.acceptRewrite(bot, r.id) : r.kind === 'instructions'
+      // The yes is to the words on this row, so they are what is hashed, never what the record says by now.
+      ? async () => api.acceptTaught(bot, r.id, { contentHash: await sha256Hex(r.text ?? ''), fileHash: (await api.changeOf(bot, r.id)).change.fileHash ?? '' })
+      : () => api.acceptNote(bot, r.id), answerWords(bot, r, 'accept')),
+    onDecline: () => void act(r.id, () => (r.generalizes ? api.declineRewrite(bot, r.id) : api.declineTaught(bot, r.id)), answerWords(bot, r, 'decline')),
     onGeneralize: (ask: string) => void act(r.id, () => api.generalizeLearned(bot, r.id, ask)),
     onRevise: (ask: string) => void act(r.id, () => api.reviseRewrite(bot, r.id, ask)),
-    onKeep: () => void act(r.id, () => api.keepHeld(bot, r.id)),
-    onDrop: () => void act(r.id, () => api.dropHeld(bot, r.id)),
+    onKeep: () => void act(r.id, () => api.keepHeld(bot, r.id), answerWords(bot, r, 'keep')),
+    onDrop: () => void act(r.id, () => api.dropHeld(bot, r.id), answerWords(bot, r, 'drop')),
     onReadAll: () => void act(r.id, async () => {
       onFull(r.id, r.state === 'quarantined' ? (await api.heldText(bot, r.id)).content : (await api.changeOf(bot, r.id)).change.content)
     }),
@@ -406,9 +452,11 @@ export function LearningReview({ bot }: { bot: string }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [full, setFull] = useState<Record<string, string>>({})
+  const answers = useRowAnswers<ReviewRow>(r => r.id, data.reload)
   if (data.error && !data.data) return <section aria-label="Learning" data-testid="learning-review"><ErrorBox error={`Could not load what is waiting: ${data.error}`} /></section>
   if (!data.data) return null
-  const { review, learned, canReadHeld } = data.data
+  const { learned, canReadHeld } = data.data
+  const review = answers.rows(data.data.review)
   const digests = data.data.digests ?? (data.data.digest ? [data.data.digest] : [])
   const act = async (id: string, run: () => Promise<unknown>) => {
     setBusy(id); setError(null)
@@ -421,8 +469,8 @@ export function LearningReview({ bot }: { bot: string }) {
       <DigestCard agent={bot} digest={digests.find(d => d.day === dayOf(now)) ?? null} learned={learned} review={review} now={now}>
         <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0" data-testid="review-list">
           {review.map(r => (
-            <ReviewRowView key={r.id} row={r} canRead={canReadHeld} busy={busy === r.id} full={full[r.id]}
-              {...reviewHandlers(bot, r, act, (id, content) => setFull(f => ({ ...f, [id]: content })))} />
+            <ReviewRowView key={r.id} row={r} canRead={canReadHeld} answer={answers.of(r.id)} onSeen={() => answers.dismiss(r.id)} full={full[r.id]}
+              {...reviewHandlers(bot, r, answers.act, (id, content) => setFull(f => ({ ...f, [id]: content })))} />
           ))}
         </ul>
       </DigestCard>

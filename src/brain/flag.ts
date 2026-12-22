@@ -11,7 +11,7 @@ import { dirname, join, sep } from 'node:path'
 import { agentDataDir, ensureAgentDataDir } from '../lib/core/data-dir.ts'
 import { execCapture } from '../lib/core/proc.ts'
 import { ChangeError, deleteChange, fileText, indexNote, lst, readChange, realDirs, saveChange, targetOf, unindexNote, type ChangeRecord } from './brain-changes.ts'
-import { acceptTaught, appendGrowth, proposeRule, proposeUndo, rootInstructions, sha256 } from './teach.ts'
+import { acceptTaught, ALREADY_THERE, appendGrowth, proposeRule, proposeUndo, rootInstructions, sha256 } from './teach.ts'
 
 export type FlagResult = { ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }
 
@@ -86,6 +86,7 @@ export async function flagChange(o: { home: string; agent: string; agentDir: str
   if (prev.flagged) return { ok: false, error: `${o.id} is already flagged`, status: 409 }
   if (prev.state !== 'accepted') return { ok: false, error: `${o.id} is ${prev.state}: only an accepted line can be flagged`, status: 409 }
   if (prev.undoes) return { ok: false, error: `${o.id} is an undo: nothing to flag`, status: 409 }
+  if (prev.already) return { ok: false, error: ALREADY_THERE, status: 409 }
   if (prev.kind === 'skill') return { ok: false, error: 'only rules and memory notes can be flagged', status: 409 }
   const reason = o.reason ? oneLine(o.reason).slice(0, 500) : ''
   const flagged = { at: o.now, ...(reason ? { reason } : {}) }
@@ -94,7 +95,11 @@ export async function flagChange(o: { home: string; agent: string; agentDir: str
       const undo = await proposeUndo({ home: o.home, agent: o.agent, agentDir: o.agentDir, now: o.now, id: o.id, source: 'owner' })
       const f = await rootInstructions(o.agentDir)
       const r = await acceptTaught(undo, { home: o.home, agentDir: o.agentDir, now: o.now, by: 'owner', contentHash: sha256(undo.content), fileHash: sha256(f.text) })
-      if (!r.ok) return { ok: false, error: r.error, status: r.status }
+      if (!r.ok) {
+        // The undo must not stay behind as waiting: the next Flag would be refused because of it.
+        await deleteChange(o.home, o.agent, undo.id).catch(() => {})
+        return { ok: false, error: r.error, status: r.status }
+      }
     } else {
       if (prev.op !== 'add') return { ok: false, error: `${prev.name} replaced a note: edit it by hand`, status: 409 }
       const t = targetOf(prev)

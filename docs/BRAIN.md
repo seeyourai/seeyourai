@@ -424,6 +424,14 @@ your signed-in session. A note shows its first line; **Read all of it** shows th
 same accept, decline, keep and drop actions as `seeyourai brain changes`; nothing is stored separately. With
 nothing waiting, that part of the card is not shown.
 
+Press **Accept** and that button turns into a spinner and "Adding…" while the other rows stay usable; then the row
+says "Added to Helper Bot's instructions" for a moment and goes. If it is refused, the row stays and says why and
+what to do next. An accepted rule is added as one more line to the instructions file as it is at that moment, so
+accepting one rule, or editing the file, does not turn the other waiting rules away; a rule that is there already,
+word for word, counts as accepted. A proposed rule waits 30 days. An **undo** takes text out, so it is still refused
+when the file changed since it was proposed. A rule that an older version turned away as stale is not brought back:
+`seeyourai brain changes list --state stale` lists them, and the agent can propose one again.
+
 The message is written once a night, at the end of the dream that read your day and saved or queued at least
 one line: one more model call with the agent's usual model, given only the text of those lines (never the chats
 or any outside input) and asked for one to three sentences saying what it learned and will do differently. It

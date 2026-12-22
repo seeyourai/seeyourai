@@ -1730,7 +1730,7 @@ export const api = {
     const list = (await getJSON<{ changes: { id: string; kind: string; state: string }[] }>(`/api/brain-changes?bot=${encodeURIComponent(bot)}`)).changes.filter(c => c.kind === 'instructions' && (c.state === 'queued' || c.state === 'accepted'))
     return Promise.all(list.map(c => getJSON<import('./components/TaughtCards.tsx').TaughtItem>(`/api/brain-changes/${encodeURIComponent(c.id)}?bot=${encodeURIComponent(bot)}`)))
   },
-  acceptTaught: (bot: string, id: string, hashes: { contentHash: string; fileHash: string }) => postJSON<{ check?: { loads: boolean; text: string } }>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot, contentHash: hashes.contentHash, fileHash: hashes.fileHash }),
+  acceptTaught: (bot: string, id: string, hashes: { contentHash: string; fileHash: string }) => postJSON<{ check?: { loads: boolean; text: string }; already?: boolean }>(`/api/brain-changes/${encodeURIComponent(id)}/accept`, { bot, contentHash: hashes.contentHash, fileHash: hashes.fileHash }),
   declineTaught: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/decline`, { bot, reason: 'the owner said no' }),
   /** Everything waiting on the owner, and what the agent has learned (brain/learning-review.ts). */
   /** Home's feed: every agent's learning and started / finished cards (GET /api/brain-changes/feed). */

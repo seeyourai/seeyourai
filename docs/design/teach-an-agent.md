@@ -112,8 +112,8 @@ stays an ordinary message; only `/learn` and the button start a proposal.
    the agent's one-line why. Buttons: **Accept**, **Edit**, **No**. Edit opens the new text in the
    composer and re-posts the card.
 4. **Accept writes.** The owner's signed-in session only, from this dashboard. Refused if
-   the file changed since (stale), expired (24 h) or already settled; written inside a lock. The
-   agent's autosync commits it. Accepting also starts the check in section 3.
+   expired (30 days) or already settled; an undo also when the file changed since (stale). Written inside a lock of
+   the agent's own. The agent's autosync commits it. Accepting also starts the check in section 3.
 
 For the example, the agent should propose `skill-trigger:pr-tidy` (description becomes "Use when
 cleaning up a PR or answering review comments; always use this, never by hand") **and** one
@@ -205,8 +205,9 @@ the fresh-context question, `skill-trigger`, the Taught list with undo, the Grow
 ### What shipped in the first slice
 
 - **Change queue kind `instructions`** (`src/brain/teach.ts`). Accept writes one bullet under `## Taught` in the
-  root `CLAUDE.md` (else a hand-written `AGENTS.md`; a generated one is refused). The proposal pins the file's sha256;
-  accept is refused as **stale** when the file no longer hashes to it, and after 24 hours. The generic
+  root `CLAUDE.md` (else a hand-written `AGENTS.md`; a generated one is refused). A new rule goes
+  into the file as it is at that moment, whatever else changed in it. The proposal pins the file's sha256: an undo, which
+  takes text out, is refused as **stale** when the file no longer hashes to it. A proposal waits 30 days. The generic
   `brain changes accept` path refuses this kind.
 - **Propose:** `seeyourai learn <rule> [--why ...] [--agent X]`, or `/learn <rule>` typed by the signed-in owner in dashboard
   chat (the daemon recognises it only when the message starts with `/learn`, not from a member, another computer or a
@@ -252,7 +253,7 @@ change, with these limits:
 ## Tests
 
 - Change queue: `instructions` accept writes only the `## Taught` block of the root file; refuses a
-  generated `AGENTS.md`/`AGENTS.override.md`; stale when the file hash moved; one bullet per accept;
+  generated `AGENTS.md`/`AGENTS.override.md`; an undo is stale when the file hash moved; one bullet per accept;
   creates the section once.
 - `skill-trigger`: rewrites only the frontmatter `description`; refuses a skill outside the agent's
   own folder, a built-in skill link, a missing skill; keeps the body byte for byte.

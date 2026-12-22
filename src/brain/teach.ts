@@ -3,8 +3,9 @@
 // agent's root instructions file (CLAUDE.md, else a hand-written AGENTS.md). Nothing else here writes that file.
 //
 //   propose  -> record c-<hex> (state queued), the file's sha256 pinned in it       growth log: proposed
-//   accept   -> refused as stale when the file no longer hashes to that; the owner's session only (the route checks);
-//               writes the bullet, then checks the rule is in what loads at the start of a session
+//   accept   -> the owner's session only (the route checks); adds the bullet to the file as it is now, whatever else changed in it,
+//               then checks the rule is in what loads at the start of a session. An undo takes text out, so it is refused as stale
+//               when the file no longer hashes to what was pinned
 //   undo     -> a NEW proposal that does the reverse (add <-> remove), accepted the same way
 //   withdraw -> a queued proposal taken back by whoever proposed it (or the owner): state withdrawn, kept, never erased
 //
@@ -16,11 +17,13 @@ import { appendFile, lstat, mkdir, readFile, realpath } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { tryWithRepoLock } from '../lib/core/repo-lock.ts'
+import { sleep } from '../lib/core/proc.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { agentDataDir } from '../lib/core/data-dir.ts'
 import { GENERATED_HEADER } from '../lib/core/agent-files.ts'
 import { LOAD_WARN_BYTES, startLoad } from './memory-checks.ts'
-import { CHANGE_LIMITS, checkAgent, ChangeError, listChanges, newChangeId, readChange, saveChange, TEACH_TTL_MS, teachExpired, type ChangeRecord } from './brain-changes.ts'
+import { CHANGE_LIMITS, checkAgent, ChangeError, listChanges, newChangeId, readChange, saveChange, TEACH_TTL_DAYS, TEACH_TTL_MS, teachExpired, type ChangeRecord } from './brain-changes.ts'
 
 export { TEACH_TTL_MS, teachExpired }
 
@@ -39,9 +42,12 @@ export async function rootInstructions(agentDir: string): Promise<{ rel: string;
     const abs = join(root, rel)
     const st = await lstat(abs).catch(() => null)
     if (!st) continue
-    if (st.isSymbolicLink()) throw new ChangeError(`${rel} is a link: teach will not follow it`, 409)
+    if (st.isSymbolicLink()) throw new ChangeError(`${rel} is a link to another file, and a rule is only written to the agent's own`, 409)
     if (!st.isFile()) continue
-    const text = await readFile(abs, 'utf8')
+    const bytes = await readFile(abs)
+    const text = bytes.toString('utf8')
+    // Read as text and written back, such a file would be damaged: bytes that are not text are lost on the way.
+    if (!Buffer.from(text).equals(bytes) || text.includes('\0')) throw new ChangeError(`${rel} is not plain text (is this brain still encrypted?), so nothing can be written in it: unlock it first`, 409)
     if (rel === 'AGENTS.md' && text.startsWith(GENERATED_HEADER)) throw new ChangeError('only a generated AGENTS.md is here: it is rebuilt from CLAUDE.md at each launch; create CLAUDE.md first', 409)
     return { rel, abs, text, mode: st.mode & 0o777 }
   }
@@ -50,13 +56,57 @@ export async function rootInstructions(agentDir: string): Promise<{ rel: string;
 
 const bulletOf = (rule: string): string => `- ${rule}`
 
-/** The `## Taught` section: its text from the heading to the next `## ` heading (or the end), or null. */
+const blank = (s: string): string => s.replace(/[^\n]/g, ' ')
+
+/**
+ * The text with code blocks and HTML comments blanked out, every other character at its own place: a heading or a rule in there is
+ * an example or switched off, not one the agent reads. A block or comment that is never closed goes on to the end, as Markdown reads it.
+ */
+function live(text: string): string {
+  let out = ''
+  let fence: string | null = null
+  let comment = false
+  for (const line of text.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    if (fence !== null) {
+      const m = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line)
+      if (m && m[1]!.startsWith(fence)) fence = null
+      out += blank(line)
+      continue
+    }
+    const open = comment ? null : /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line.replace(/\r?\n$/, ''))
+    if (open) { fence = (open[1] ?? open[2])!; out += blank(line); continue }
+    let at = 0
+    while (at < line.length) {
+      if (comment) {
+        const end = line.indexOf('-->', at)
+        const to = end < 0 ? line.length : end + 3
+        out += blank(line.slice(at, to))
+        comment = end < 0
+        at = to
+        continue
+      }
+      let from = line.indexOf('<!--', at)
+      // `<!--` as inline code is words about a comment, and one in the middle of a line with no end anywhere is just text.
+      while (from >= 0 && ((line.slice(0, from).split('`').length % 2 === 0) || (line.slice(0, from).trim() !== '' && !text.includes('-->', out.length + from - at)))) from = line.indexOf('<!--', from + 4)
+      if (from < 0) { out += line.slice(at); break }
+      out += line.slice(at, from)
+      at = from
+      comment = true
+    }
+  }
+  return out
+}
+
+const headings = (seen: string): RegExpMatchArray[] => [...seen.matchAll(new RegExp(`^${TAUGHT_HEADING}[ \\t]*$`, 'gm'))]
+
+/** The `## Taught` section: its text from the heading to the next `## ` heading (or the end), or null. One in a code block or a comment is not it. */
 function section(text: string): { start: number; end: number } | null {
-  const m = new RegExp(`^${TAUGHT_HEADING}[ \\t]*$`, 'm').exec(text)
+  const seen = live(text)
+  const m = headings(seen)[0]
   if (!m) return null
-  const rest = text.slice(m.index + m[0].length)
+  const rest = seen.slice(m.index! + m[0].length)
   const next = /^#{1,2}[ \t]+\S/m.exec(rest)
-  return { start: m.index, end: next ? m.index + m[0].length + next.index : text.length }
+  return { start: m.index!, end: next ? m.index! + m[0].length + next.index : text.length }
 }
 
 /** The `## Taught` section as it reads, trailing whitespace dropped (empty when there is none). */
@@ -85,7 +135,13 @@ function restoreTaught(text: string, before: string, seam?: string): string {
   return text.slice(0, s.start) + before + text.slice(s.end)
 }
 
-export const hasRule = (text: string, rule: string): boolean => taughtOf(text).split('\n').some(l => l.trim() === bulletOf(rule))
+/** The lines of the section that count, one for one with its text: those in a code block or a comment are blank. */
+const linesOf = (text: string): string[] => { const s = section(text); return s ? live(text).slice(s.start, s.end).split('\n').map(l => l.trim()) : [] }
+
+/** Every rule under `## Taught`, in order. */
+export const rulesOf = (text: string): string[] => linesOf(text).flatMap(l => /^- (.+)$/.exec(l)?.[1] ?? [])
+
+export const hasRule = (text: string, rule: string): boolean => linesOf(text).includes(bulletOf(rule))
 
 /** The file with one bullet added under `## Taught` (the section is made once, at the end). */
 export function withRule(text: string, rule: string): string {
@@ -95,8 +151,18 @@ export function withRule(text: string, rule: string): string {
   return `${text.slice(0, s.start)}${body}\n${bulletOf(rule)}\n${s.end < text.length ? '\n' : ''}${text.slice(s.end)}`
 }
 
+/** Adding one rule to this text: the new text, and the section before and after it (what an undo needs). Throws ChangeError. */
+function adding(text: string, rule: string): { next: string; taughtBefore: string; taughtAfter: string; taughtSeam?: string } {
+  const taughtSeam = section(text) === null ? text.slice(text.replace(/\s+$/, '').length) : undefined
+  if (!seamOk(taughtSeam)) throw new ChangeError('the instructions file cannot be taught', 409)
+  const next = withRule(text, rule)
+  // The end of the file or section can be inside a code block or a comment: the rule would be in there too, and never read.
+  if (ruleCount(next, rule) !== ruleCount(text, rule) + 1) throw new ChangeError('the instructions file has a code block or a comment that is not closed, and the rule would end up in it: close it first', 409)
+  return { next, taughtBefore: sectionSlice(text), taughtAfter: sectionSlice(next), ...(taughtSeam !== undefined ? { taughtSeam } : {}) }
+}
+
 /** How many bullets in the `## Taught` section read exactly as this rule. */
-const ruleCount = (text: string, rule: string): number => taughtOf(text).split('\n').filter(l => l.trim() === bulletOf(rule)).length
+const ruleCount = (text: string, rule: string): number => linesOf(text).filter(l => l === bulletOf(rule)).length
 
 /**
  * The file with an accepted add undone. Section unchanged since: the byte-exact restore. Otherwise (a later rule was
@@ -117,7 +183,7 @@ export function withoutRule(text: string, rule: string): string | null {
   const s = section(text)
   if (!s) return null
   const lines = text.slice(s.start, s.end).split('\n')
-  const i = lines.findIndex(l => l.trim() === bulletOf(rule))
+  const i = linesOf(text).indexOf(bulletOf(rule))
   if (i < 0) return null
   lines.splice(i, 1)
   return text.slice(0, s.start) + lines.join('\n') + text.slice(s.end)
@@ -241,12 +307,7 @@ async function make(o: ProposeOpts, rule: string, op: 'add' | 'archive', extra: 
     }
   } else {
     if (hasRule(f.text, rule)) throw new ChangeError('that rule is already under ## Taught', 409)
-    const creating = section(f.text) === null
-    taughtSeam = creating ? f.text.slice(f.text.replace(/\s+$/, '').length) : undefined
-    if (!seamOk(taughtSeam)) throw new ChangeError('the instructions file cannot be taught', 409)
-    next = withRule(f.text, rule)
-    taughtBefore = sectionSlice(f.text)
-    taughtAfter = sectionSlice(next)
+    ;({ next, taughtBefore, taughtAfter, taughtSeam } = adding(f.text, rule))
   }
   const rec: ChangeRecord = {
     id: newChangeId(), agent: o.agent, kind: 'instructions', name: 'taught', op, content: rule,
@@ -287,11 +348,15 @@ export async function proposeRule(o: ProposeOpts & { rule: string }): Promise<Ch
   return make(o, checkRule(o.rule), 'add', {})
 }
 
+/** Why such a rule is not taken back from here. */
+export const ALREADY_THERE = 'the rule was in the file before you accepted it, so it was not written from here: edit the file by hand'
+
 /** The reverse of an accepted change, as a new proposal (undoing an undo adds the rule back). */
 export async function proposeUndo(o: ProposeOpts & { id: string }): Promise<ChangeRecord> {
   const prev = await readChange(o.home, o.agent, o.id)
   if (!prev || prev.kind !== 'instructions') throw new ChangeError(`no taught change ${o.id} for ${o.agent}`, 404)
   if (prev.state !== 'accepted') throw new ChangeError(`${o.id} is ${prev.state}: only an accepted change can be undone`, 409)
+  if (prev.already) throw new ChangeError(ALREADY_THERE, 409)
   const done = (await listChanges(o.home, o.agent)).find(r => r.undoes === o.id && r.state !== 'declined' && r.state !== 'stale' && r.state !== 'withdrawn')
   if (done) throw new ChangeError(`${o.id} already has an undo, ${done.id}`, 409)
   if (typeof prev.taughtBefore !== 'string' || typeof prev.taughtAfter !== 'string') throw new ChangeError(`${o.id} has no stored before/after to undo`, 409)
@@ -305,7 +370,7 @@ export async function proposeUndo(o: ProposeOpts & { id: string }): Promise<Chan
 
 // ---------------------------------------------------------------- the card
 
-/** What the owner sees: the section before and after, from the file as it is now. `expired` when the proposal is past 24 h. */
+/** What the owner sees: the section before and after, from the file as it is now. `stale`: accepting it would be refused (an undo of a file that changed). `expired`: past its time. */
 export async function diffOf(rec: ChangeRecord, agentDir: string, now = Date.now()): Promise<{ file: string; before: string; after: string; stale: boolean; expired: boolean }> {
   const expired = teachExpired(rec, now)
   let f: { rel: string; text: string }
@@ -325,13 +390,19 @@ export async function diffOf(rec: ChangeRecord, agentDir: string, now = Date.now
       stale: sha256(f.text) !== rec.fileHash || sectionStale, expired,
     }
   }
-  const next = rec.op === 'add' ? withRule(f.text, rec.content) : withoutRule(f.text, rec.content) ?? f.text
-  return { file: f.rel, before: taughtOf(f.text), after: taughtOf(next), stale: sha256(f.text) !== rec.fileHash, expired }
+  if (rec.op === 'add') return { file: f.rel, before: taughtOf(f.text), after: taughtOf(hasRule(f.text, rec.content) ? f.text : withRule(f.text, rec.content)), stale: rec.state === 'stale', expired }
+  return { file: f.rel, before: taughtOf(f.text), after: taughtOf(withoutRule(f.text, rec.content) ?? f.text), stale: sha256(f.text) !== rec.fileHash, expired }
 }
 
 // ---------------------------------------------------------------- accept
 
-export type TeachResult = { ok: true; rec: ChangeRecord; path: string } | { ok: false; error: string; status: number; rec: ChangeRecord }
+/** `already`: the rule was there word for word, so nothing was written. */
+export type TeachResult = { ok: true; rec: ChangeRecord; path: string; already?: true } | { ok: false; error: string; status: number; rec: ChangeRecord }
+
+/** The file is not the one that was read: someone wrote it in between. */
+class FileMoved extends Error {}
+const WRITE_TRIES = 4
+const WRITE_PAUSE_MS = 200
 
 /** Is the rule in what loads at the start of a session, and how big is that? */
 export async function loadCheck(home: string, agentDir: string, rule: string, expect: 'present' | 'absent'): Promise<NonNullable<ChangeRecord['check']>> {
@@ -350,8 +421,9 @@ export async function loadCheck(home: string, agentDir: string, rule: string, ex
 }
 
 /** Accept one 'instructions' change. The caller (the route) has already checked it is the owner's signed-in session.
- * `contentHash` is the sha256 of the rule the card showed; `fileHash` is the file hash the card showed. Either differing from the record is a 409. */
-export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDir: string; now: number; by?: string; contentHash?: string; fileHash?: string; auto?: boolean }): Promise<TeachResult> {
+ * `contentHash` is the sha256 of the rule the card showed; `fileHash` is the file hash saved with it. Either differing from the record is a 409.
+ * Run it inside {@link inTurn}: it writes the file it read. */
+export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDir: string; now: number; by?: string; contentHash?: string; fileHash?: string; auto?: boolean; /** For tests: runs when only the last look and the rename are left. */ beforeRename?: () => Promise<void> }): Promise<TeachResult> {
   const by = o.by ?? 'owner'
   const refuse = async (error: string, status: number, stale = false): Promise<TeachResult> => {
     const r: ChangeRecord = stale && rec.state !== 'stale' ? { ...rec, state: 'stale', reason: error } : rec
@@ -360,43 +432,77 @@ export async function acceptTaught(rec: ChangeRecord, o: { home: string; agentDi
     return { ok: false, error, status, rec: r }
   }
   if (rec.kind !== 'instructions') return { ok: false, error: 'not a taught change', status: 400, rec }
-  if (rec.state !== 'queued') return { ok: false, error: `${rec.id} is already ${rec.state}`, status: 409, rec }
-  if (o.now - rec.createdAt > TEACH_TTL_MS) return refuse(`${rec.id} is over 24 hours old: ask again`, 409, true)
+  if (rec.state !== 'queued') return { ok: false, error: `${rec.id} is already ${rec.state}${rec.state === 'stale' ? ' and cannot be accepted: ask the agent to propose it again' : ''}`, status: 409, rec }
+  if (teachExpired(rec, o.now)) return refuse(`this was proposed over ${TEACH_TTL_DAYS} days ago: ask the agent to propose it again`, 409, true)
   // The card names the bytes it showed. A record edited after that (or a body that names different bytes) is refused.
-  if (o.contentHash !== sha256(rec.content) || o.fileHash !== rec.fileHash) return refuse('the card does not match the saved change: ask again', 409)
+  if (o.contentHash !== sha256(rec.content) || o.fileHash !== rec.fileHash) return refuse('the saved change is not the one on the card: reload the page and read it again', 409)
   try {
-    if (checkRule(rec.content) !== rec.content || /[\r\n]/.test(rec.content)) return refuse('the saved rule is not a single checked line: ask again', 409)
+    if (checkRule(rec.content) !== rec.content || /[\r\n]/.test(rec.content)) return refuse('the saved rule is not a single checked line: decline it and ask the agent to propose it again', 409)
   } catch (e) {
     if (e instanceof ChangeError) return refuse(e.message, 409)
     throw e
   }
-  let f
-  try { f = await rootInstructions(o.agentDir) } catch (e) { if (e instanceof ChangeError) return refuse(e.message, e.status); throw e }
-  if (sha256(f.text) !== rec.fileHash) return refuse(`stale: ${f.rel} changed since this was proposed; ask again`, 409, true)
-  let next: string
-  if (rec.op === 'archive') {
-    if (typeof rec.taughtBefore !== 'string' || typeof rec.taughtAfter !== 'string' || !seamOk(rec.taughtSeam)) return refuse('this undo has no stored before/after: ask again', 409)
-    if (sectionSlice(f.text) !== rec.taughtAfter) return refuse('the Taught section changed since this was proposed', 409, true)
-    // Byte-exact restore, or (a later rule was added) that one bullet removed once. A tampered `before` cannot pass either.
-    const undone = undoneText(f.text, rec.content, rec.taughtBefore, rec.taughtAfter, rec.taughtSeam)
-    if (undone === null) return refuse('the stored before/after does not match the rule', 409)
-    next = undone
-  } else if (rec.op === 'add') {
-    if (hasRule(f.text, rec.content)) return refuse('that rule is already under ## Taught', 409, true)
-    if (rec.taughtBefore !== undefined && sectionSlice(f.text) !== rec.taughtBefore) return refuse('the saved before/after does not match the file', 409)
-    next = withRule(f.text, rec.content)
-    if (rec.taughtAfter !== undefined && sectionSlice(next) !== rec.taughtAfter) return refuse('the saved before/after does not match the rule', 409)
-  } else return refuse('not a taught change', 400)
-  await writeFileAtomic(f.abs, next, { mode: f.mode })
+  type Took = Pick<ChangeRecord, 'taughtBefore' | 'taughtAfter' | 'taughtSeam'>
+  type Step = { f: Awaited<ReturnType<typeof rootInstructions>>; next: string; took: Took; already: boolean }
+  /** One try: read, work out the new text, write it if the file is still the one that was read. Null: it is being written by someone else right now. */
+  const step = async (): Promise<Step | TeachResult | null> => {
+    const f = await rootInstructions(o.agentDir)
+    // Whoever writes a file in place empties it first. Taken for the file, that would leave only the rule.
+    if (!f.text.trim()) return null
+    if (/^(?:<{7}|>{7})(?:[ \t]|\r?$)/m.test(f.text)) return refuse(`${f.rel} has merge conflict markers in it: clear up the conflict first`, 409)
+    if (headings(live(f.text)).length > 1) return refuse(`${f.rel} has two ${TAUGHT_HEADING} headings: make them one first`, 409)
+    let next: string
+    let took: Took = {}
+    if (rec.op === 'archive') {
+      // An undo rewrites text that is there, so the file must be exactly the one it was made against.
+      if (sha256(f.text) !== rec.fileHash) return refuse(`stale: ${f.rel} changed since this undo was proposed; ask for the undo again`, 409, true)
+      if (typeof rec.taughtBefore !== 'string' || typeof rec.taughtAfter !== 'string' || !seamOk(rec.taughtSeam)) return refuse('this undo has no stored before/after: ask again', 409)
+      if (sectionSlice(f.text) !== rec.taughtAfter) return refuse('the Taught section changed since this was proposed', 409, true)
+      // Byte-exact restore, or (a later rule was added) that one bullet removed once. A tampered `before` cannot pass either.
+      const undone = undoneText(f.text, rec.content, rec.taughtBefore, rec.taughtAfter, rec.taughtSeam)
+      if (undone === null) return refuse('the stored before/after does not match the rule', 409)
+      next = undone
+    } else if (rec.op === 'add') {
+      // One more line in the file as it is now. The before and after an undo needs are worked out here, never taken from the record.
+      if (hasRule(f.text, rec.content)) {
+        const there = sectionSlice(f.text)
+        return { f, next: f.text, took: { taughtBefore: there, taughtAfter: there, taughtSeam: undefined }, already: true }
+      }
+      ;({ next, ...took } = { taughtSeam: undefined, ...adding(f.text, rec.content) })
+    } else return refuse('not a taught change', 400)
+    const same = async (): Promise<void> => {
+      await o.beforeRename?.()
+      const st = await lstat(f.abs).catch(() => null)
+      if (!st?.isFile() || !(await readFile(f.abs)).equals(Buffer.from(f.text))) throw new FileMoved()
+    }
+    try { await writeFileAtomic(f.abs, next, { mode: f.mode, check: same }) } catch (e) { if (e instanceof FileMoved) return null; throw e }
+    return { f, next, took, already: false }
+  }
+  const steps = async (): Promise<Step | TeachResult> => {
+    for (let i = 0; i < WRITE_TRIES; i++) {
+      if (i) await sleep(WRITE_PAUSE_MS)
+      const r = await step()
+      if (r) return r
+    }
+    return refuse(`${rec.file ?? 'CLAUDE.md'} is empty or being written right now: press Accept again in a moment`, 409)
+  }
+  let wrote: Step | TeachResult
+  try {
+    // Not while a sync has the repo; after 5 seconds it goes on without (as the owner's note edits do): the file is looked at again before the write.
+    const r = await tryWithRepoLock(o.agentDir, steps, { waitSec: 5 })
+    wrote = r.locked ? r.value : await steps()
+  } catch (e) { if (e instanceof ChangeError) return refuse(e.message, e.status); throw e }
+  if ('ok' in wrote) return wrote
+  const { f, next, took, already } = wrote
   const check = await loadCheck(o.home, o.agentDir, rec.content, rec.op === 'add' ? 'present' : 'absent')
-  const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: o.now, path: f.abs, check, ...(o.auto ? { auto: true as const } : {}) }
+  const done: ChangeRecord = { ...rec, ...took, file: f.rel, state: 'accepted', decidedAt: o.now, path: f.abs, check, ...(already ? { already: true as const } : {}), ...(o.auto ? { auto: true as const } : {}) }
   delete done.reason
   await saveChange(o.home, done)
   await appendGrowth(o.home, {
     t: o.now, agent: rec.agent, kind: 'instructions', file: f.rel, change: rec.id, event: 'accepted', before: taughtOf(f.text), after: taughtOf(next),
-    source: rec.source, trigger: rec.trigger ?? 'agent', decision: 'accepted', by, check, ...(o.auto ? { auto: true as const } : {}), ...(rec.undoes ? { undoes: rec.undoes } : {}),
+    source: rec.source, trigger: rec.trigger ?? 'agent', decision: already ? 'already there' : 'accepted', by, check, ...(o.auto ? { auto: true as const } : {}), ...(rec.undoes ? { undoes: rec.undoes } : {}),
   })
-  return { ok: true, rec: done, path: f.abs }
+  return { ok: true, rec: done, path: f.abs, ...(already ? { already: true as const } : {}) }
 }
 
 /** Log a refusal to accept (an agent tapping its own change, a session that is not the owner's). */

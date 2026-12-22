@@ -35,7 +35,7 @@ import { cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQu
 import { maskSecrets, secretKinds } from '../lib/core/mask-secrets.ts'
 import { maskTerminal, maskWhole } from './terminal-feed.ts'
 import { carriedVerdict, strictestCarried } from './job-verdict.ts'
-import { brainHead, CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, saveChange, teachExpired } from '../brain/brain-changes.ts'
+import { brainHead, CHANGE_LIMITS, deleteChange, inTurn, listChanges, makeChange, newChangeId, saveChange, teachExpired } from '../brain/brain-changes.ts'
 import { dropChange, quarantineChange } from '../brain/quarantine.ts'
 import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from '../link/agent-package.ts'
@@ -1128,22 +1128,29 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (call.tool === 'propose') {
         if (secretKinds(call.content).length) return refuse('the content looks like it holds a secret (a token, key or password); it was not sent. Take it out and propose again.', 422)
         if (!o.mail || !job.agent) return refuse('this job has no agent to send a proposal to', 409)
-        const all = await listChanges(o.home, job.agent, now())
-        // An expired teach proposal is not waiting: it must not fill the cap.
-        const waiting = all.filter(r => (r.state === 'queued' || r.state === 'stale' || r.state === 'quarantined') && !teachExpired(r, now()))
-        if (waiting.filter(r => r.state !== 'quarantined').length >= CHANGE_LIMITS.queued) return refuse(`the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`, 429)
-        if (waiting.filter(r => r.source === (job.instance ? `instance:${job.instance}` : `job:${job.id}`)).length >= CHANGE_LIMITS.perJob) return refuse(`this job already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`, 429)
         const change = newChangeId()
         const content = maskWhole(call.content)
         // The record first, then the mail that names it: a mail never points at nothing. A mail that fails takes the record back.
         // Its source and worker come from this job's record, never from what the job wrote.
         const made = makeChange({ id: change, agent: job.agent, kind: call.kind, name: call.name, op: call.op, content, job, now: now() })
-        if (made.trust === 'untrusted') {
-          // Outside input: kept in the agent's quarantine folder, never queued for accept, never loaded.
-          if (all.filter(r => r.state === 'quarantined').length >= CHANGE_LIMITS.quarantined) return refuse(`the agent already has ${CHANGE_LIMITS.quarantined} held changes from outside input: the owner must keep or drop some first`, 429)
-          const q = await quarantineChange(made, { home: o.home })
-          if (!q.ok) return refuse(q.error, q.status)
-        } else await saveChange(o.home, made)
+        const agent = job.agent
+        const mine = job.instance ? `instance:${job.instance}` : `job:${job.id}`
+        // The cap check and the save are one turn with the decisions about this agent (inside this chain: nothing in a turn waits for it).
+        const no = await inTurn(o.home, agent, async (): Promise<ToolResult | null> => {
+          const all = await listChanges(o.home, agent, now())
+          // An expired teach proposal is not waiting: it must not fill the cap.
+          const waiting = all.filter(r => (r.state === 'queued' || r.state === 'stale' || r.state === 'quarantined') && !teachExpired(r, now()))
+          if (waiting.filter(r => r.state !== 'quarantined').length >= CHANGE_LIMITS.queued) return refuse(`the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`, 429)
+          if (waiting.filter(r => r.source === mine).length >= CHANGE_LIMITS.perJob) return refuse(`this job already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`, 429)
+          if (made.trust === 'untrusted') {
+            // Outside input: kept in the agent's quarantine folder, never queued for accept, never loaded.
+            if (all.filter(r => r.state === 'quarantined').length >= CHANGE_LIMITS.quarantined) return refuse(`the agent already has ${CHANGE_LIMITS.quarantined} held changes from outside input: the owner must keep or drop some first`, 429)
+            const q = await quarantineChange(made, { home: o.home })
+            if (!q.ok) return refuse(q.error, q.status)
+          } else await saveChange(o.home, made)
+          return null
+        })
+        if (no) return no
         try { await o.mail.send({ agent: job.agent, jobId: job.id, ...proposalMail(job, { ...call, content, change }, made.trust === 'untrusted') }) }
         catch (e) {
           if (made.trust === 'untrusted') await dropChange({ ...made, state: 'quarantined' }, { home: o.home, now: now() }).catch(() => {})

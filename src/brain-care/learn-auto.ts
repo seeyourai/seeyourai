@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { botEnvPath } from '../lib/core/declared.ts'
 import { parseEnvFile } from '../lib/core/env-file.ts'
 import type { ChangeRecord } from '../brain/brain-changes.ts'
-import { acceptTaught, rootInstructions, sha256, type TeachResult } from '../brain/teach.ts'
+import { acceptTaught, sha256, type TeachResult } from '../brain/teach.ts'
 
 export const LEARN_AUTO_KEY = 'BOT_LEARN_AUTO'
 
@@ -19,11 +19,10 @@ export async function learnAutoFor(botsDir: string, agent: string): Promise<bool
 }
 
 /**
- * Save a rule the server just proposed from the owner's own words (trigger `owner:/learn`) at once. The hashes are computed here
- * from the record and the live file, not taken from a card. Anything else (an agent's proposal, an undo) is left queued.
+ * Save a rule the server just proposed from the owner's own words (trigger `owner:/learn`) at once. The hashes are the
+ * record's own, not taken from a card. Anything else (an agent's proposal, an undo) is left queued.
  */
 export async function autoAcceptRule(rec: ChangeRecord, o: { home: string; agentDir: string; now: number }): Promise<TeachResult | null> {
   if (rec.kind !== 'instructions' || rec.op !== 'add' || rec.trigger !== 'owner:/learn' || rec.source !== 'owner') return null
-  const f = await rootInstructions(o.agentDir)
-  return acceptTaught(rec, { home: o.home, agentDir: o.agentDir, now: o.now, by: 'owner', auto: true, contentHash: sha256(rec.content), fileHash: sha256(f.text) })
+  return acceptTaught(rec, { home: o.home, agentDir: o.agentDir, now: o.now, by: 'owner', auto: true, contentHash: sha256(rec.content), fileHash: rec.fileHash ?? '' })
 }

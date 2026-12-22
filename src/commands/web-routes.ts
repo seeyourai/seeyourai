@@ -369,7 +369,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await terminalRoutes(req, url, ctx, opts)) ??
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster, ...(opts.version ? { version: opts.version } : {}) })) ??
       (await workerStewardChat(req, url, ctx, stewards)) ??
-      (await chatRoutes(req, url, ctx, { ...opts, remote, instances, jobs })) ??
+      (await chatRoutes(req, url, ctx, { ...opts, remote, instances })) ??
       (await notifyRoutes(req, url, ctx, { feed, settings: { home: homeOf(opts), bots: async () => (await botRefs(knownBots(opts))).map(r => r.name) } })) ??
       (await pushRoutes(req, url, ctx, { push, handleOf: r => accessIn(aDir).sessionHandleOf(r) })) ??
       (await botAdminRoutes(req, url, ctx, {

@@ -10,7 +10,7 @@ import { chunkPrompt, citation, extractSystemPrompt, indexTitles, isOwnerItem, i
 import { dreamLogPath, readDreamState } from '../src/brain/dream-log-file.ts'
 import type { DreamItem } from '../src/brain/dream-items.ts'
 import { writeDigest } from '../src/brain/learning-digest.ts'
-import { acceptChange, DREAM_LIMITS, listChanges } from '../src/brain/brain-changes.ts'
+import { acceptChange, DREAM_LIMITS, inTurn, listChanges } from '../src/brain/brain-changes.ts'
 import { tryMachineLock } from '../src/lib/core/machine-lock.ts'
 import type { OneshotRequest, OneshotResult } from '../src/lib/claude/claude-oneshot.ts'
 import { mkdtempSync } from './tmp'
@@ -211,6 +211,17 @@ const log = (async () => {}) as any
 const byChunk = (owner: string, other: string) => (req: OneshotRequest): string => (req.user.includes('| owner |') ? owner : other)
 
 describe('a read run', () => {
+  test('its lines are saved in the agent\'s turn, behind a decision that is under way', async () => {
+    const { home, ctx } = setup({ raw: { BOT_LEARN_AUTO: 'on' } })
+    let going: Promise<unknown> = Promise.resolve()
+    await inTurn(home, 'helperbot', async () => {
+      going = dreamRead(ctx, log, deps(fake(byChunk('DECISION 1 the owner decided to ship the release on friday', 'NOTHING_TO_REMEMBER')).ask))
+      await new Promise(r => setTimeout(r, 800))
+      expect(await listChanges(home, 'helperbot')).toEqual([])
+    })
+    expect(await going).toMatchObject({ outcome: 'ok', accepted: 1 })
+  })
+
   test('the owner\'s line is queued; the peer mail\'s planted rule is quarantined, never queued', async () => {
     const { home, ctx } = setup()
     const { ask, calls } = fake(byChunk('DECISION 1 the owner decided to ship the release on friday', [

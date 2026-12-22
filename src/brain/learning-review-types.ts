@@ -5,6 +5,8 @@ export interface ReviewRow {
   kind: 'instructions' | 'note' | 'skill'
   state: 'queued' | 'quarantined'
   name: string
+  /** A rule to take out of the instructions (an undo), not one to add. */
+  removes?: true
   /** The line itself; null for a held change whose text this session may not read. */
   text: string | null
   /** The owner's or agent's reason; for dreaming the sources it cited. */

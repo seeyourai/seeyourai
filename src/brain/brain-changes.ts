@@ -85,7 +85,7 @@ export interface ChangeRecord {
   promotedBy?: string
   /** kind 'instructions' (brain/teach.ts): `content` is one rule; op add writes it as a bullet under `## Taught`, op archive removes it. */
   file?: string
-  /** sha256 of the instructions file when proposed: accept is refused as stale when the file no longer hashes to this. */
+  /** sha256 of the instructions file when proposed: an undo is refused as stale when the file no longer hashes to this (a new rule goes into the file as it is). */
   fileHash?: string
   why?: string
   /** What made the proposal, set by the server: `owner:/learn`, `agent`, `undo`. Never taken from a request body. */
@@ -110,6 +110,8 @@ export interface ChangeRecord {
   replacedBy?: string
   /** A skill the nightly dream proposed from memory notes (brain-care/dream-skills.ts): the topic word and the notes it came from. */
   cluster?: { term: string; slugs: string[]; label?: string[] }
+  /** The rule was in the file already when the owner accepted it: the line is not ours, so there is no Flag or undo that takes it out. */
+  already?: true
   /** After accept: did the rule load at the start of a session. */
   check?: { loads: boolean; file: string; bytes: number; warn: boolean; text: string }
 }
@@ -224,12 +226,27 @@ export async function brainHead(dir: string, git: Git = realGit): Promise<string
 
 // ---------------------------------------------------------------- where it goes
 
-/** A teach proposal left unanswered this long is expired: it does not count toward a proposal cap (brain/teach.ts). */
-export const TEACH_TTL_MS = 24 * 60 * 60 * 1000
+/**
+ * A teach proposal left unanswered this long is expired: it does not count toward a proposal cap (brain/teach.ts). It outlasts an
+ * owner's two-week trip. Age is no guard here: what is accepted is the text the card shows, checked again at that moment.
+ */
+export const TEACH_TTL_DAYS = 30
+export const TEACH_TTL_MS = TEACH_TTL_DAYS * 24 * 60 * 60 * 1000
 
-/** True when a queued or stale instructions change is past {@link TEACH_TTL_MS}. Other kinds are never expired this way. */
+/** True when an instructions change waits for nobody any more: queued past {@link TEACH_TTL_MS}, or stale (it can never be accepted). Other kinds are never expired this way. */
 export function teachExpired(rec: Pick<ChangeRecord, 'kind' | 'state' | 'createdAt'>, now: number): boolean {
-  return rec.kind === 'instructions' && (rec.state === 'queued' || rec.state === 'stale') && now - rec.createdAt > TEACH_TTL_MS
+  return rec.kind === 'instructions' && (rec.state === 'stale' || (rec.state === 'queued' && now - rec.createdAt > TEACH_TTL_MS))
+}
+
+/**
+ * Decisions about one agent's brain changes take turns: two accepts at once would each write the file they read and lose a line.
+ * A lock of its own, never the job service's chain: that one waits for boards, git and GitHub, and the owner's tap with it.
+ * What runs in the chain may take a turn inside it; nothing in a turn may wait for the chain, or both would stand still.
+ * Not to be taken inside itself.
+ */
+export const inTurn = <T>(home: string, agent: string, fn: () => Promise<T>): Promise<T> => {
+  checkAgent(agent)
+  return withMachineLock(join(home, 'locks', `brain-changes-${agent}.lock`), fn, 30_000)
 }
 
 /** The one path (relative to the agent's folder) a change touches: built from kind and slug only. */

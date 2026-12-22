@@ -17,7 +17,7 @@ import { noPaths } from '../src/brain-api/owner/common.ts'
 import { createBrainViewRoutes } from '../src/brain-api/owner/routes.ts'
 import * as door from '../src/brain-api/index.ts'
 import { brainChangeRoutes } from '../src/brain-care/changes-routes.ts'
-import { fileText, heldFile, listChanges, readChange, saveChange, type ChangeRecord } from '../src/brain/brain-changes.ts'
+import { fileText, heldFile, inTurn, listChanges, readChange, saveChange, type ChangeRecord } from '../src/brain/brain-changes.ts'
 import { promoteChange, quarantineChange } from '../src/brain/quarantine.ts'
 import { isNotePrivate } from '../src/brain/note-rules.ts'
 import { takeDueNotices, wasAnnounced } from '../src/brain/brain-notice.ts'
@@ -367,6 +367,31 @@ describe('proposals', () => {
     expect(note).toMatchObject({ chat: 'your web chat, 12-01', can_change: true })
     expect(note.links.map((l: any) => [l.id, l.missing])).toEqual([['dashboard-port', false], ['gone-note', true]])
     expect(skill).toMatchObject({ chat: 'a job', links: [] })
+  })
+
+  test('my own words are saved in the agent\'s turn, and never over a decision made meanwhile', async () => {
+    const id = await propose()
+    const p = ((await get('proposals')).items as any[])[0]
+    let going: ReturnType<typeof post> | undefined
+    await inTurn(home, 'helperbot', async () => {
+      going = post('answer', { agent: 'helperbot', id, yes: true, version: p.version, text: 'Always knock twice' })
+      await new Promise(r => setTimeout(r, 400))
+      const now = (await readChange(home, 'helperbot', id))!
+      expect(now.content).toBe('Always knock first')
+      await saveChange(home, { ...now, state: 'declined', decidedAt: NOW, reason: 'no' })
+    })
+    expect((await going!).status).toBe(409)
+    expect(await readChange(home, 'helperbot', id)).toMatchObject({ state: 'declined', content: 'Always knock first' })
+  })
+
+  test('a yes to a rule that is there already offers no undo', async () => {
+    const id = await propose()
+    const file = join(dirOf('helperbot'), 'CLAUDE.md')
+    writeFileSync(file, `${readFileSync(file, 'utf8')}- Always knock first\n`)
+    const p = ((await get('proposals')).items as any[])[0]
+    const r = await post('answer', { agent: 'helperbot', id, yes: true, version: p.version })
+    expect(r.status).toBe(200)
+    expect(r.body.undo).toBeNull()
   })
 
   test('a yes with my own words saves those; outside text and a bad text are refused, and the proposal is as it was', async () => {
