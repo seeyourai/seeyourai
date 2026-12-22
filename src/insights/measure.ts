@@ -10,20 +10,18 @@ import { join, resolve, sep } from 'node:path'
 import { defaultClaudeProjects } from '../lib/core/harness-home.ts'
 import { cwdKeys } from '../lib/core/transcript.ts'
 import { execCapture } from '../lib/core/proc.ts'
+import { GUARDED_HOME_FOLDERS } from '../lib/system/guarded-places.ts'
 import { addSizes, walkSize, type WalkOpts, type WalkSize } from './walk-size.ts'
 import { USAGE_CATEGORIES, type AgentUsage, type CategorySize, type ComputerInsights, type ComputerSpecs, type DiskInfo, type UsageCategory } from './view.ts'
 
 export interface AgentRef { name: string; dir: string }
 
-/** Folders under the home folder that macOS asks permission for: never walked, even as an agent's own. */
-const GUARDED = ['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Movies', 'Library', 'Public']
-
-/** True when walking `dir` would cover the home folder or one of the folders macOS guards. */
+/** True when walking `dir` would cover the home folder or one of the folders macOS guards: never walked, even as an agent's own. */
 export function unsafeToWalk(dir: string, userHome: string = homedir()): boolean {
   const d = resolve(dir)
   const h = resolve(userHome)
   if (d === sep || d === h || h.startsWith(d + sep)) return true
-  return GUARDED.some(g => { const p = join(h, g); return d === p || d.startsWith(p + sep) })
+  return GUARDED_HOME_FOLDERS.some(g => { const p = join(h, g); return d === p || d.startsWith(p + sep) })
 }
 
 const empty = (): CategorySize => ({ bytes: 0, files: 0, newestMs: 0, partial: false })
