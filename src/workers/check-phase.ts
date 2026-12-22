@@ -29,6 +29,7 @@ import { claimCheckPorts, lookAtListeners, watchListeners, type Look, type PortC
 import { CHECK_SHIM, SHIM_ENV } from './check-shim.ts'
 import { collectOutputs, makeOutputDir, OUTPUT_DIR_NAME, type OutputLeftOut } from './job-outputs.ts'
 import { JOB_TMP_NAME } from './job-command.ts'
+import { BEFORE_DIR_NAME } from './job-restart.ts'
 import { niceArgv } from './job-priority.ts'
 import { runSandboxed, sandboxedCommand } from './job-sandbox.ts'
 import { DEFAULT_CHECK_TIMEOUT_S, parseJobSetup, setupRunProblem, type JobCheck } from './job-setup.ts'
@@ -154,8 +155,8 @@ export function checkEnv(o: { path: string; base: string; work: string; ports: r
   }
 }
 
-/** Never copied: git's own folder, the job's and the setup's working folders, and earlier results. */
-const NOT_COPIED = new Set(['.git', JOB_TMP_NAME, OUTPUT_DIR_NAME, SETUP_DIR_NAME, CHECK_DIR_NAME])
+/** Never copied: git's own folder, the job's and the setup's working folders, what an interrupted job had, and earlier results. */
+const NOT_COPIED = new Set(['.git', JOB_TMP_NAME, BEFORE_DIR_NAME, OUTPUT_DIR_NAME, SETUP_DIR_NAME, CHECK_DIR_NAME])
 
 /** Which folder stands at this path, or null when it is a link, no folder or gone. */
 async function folderAt(path: string): Promise<string | null> {

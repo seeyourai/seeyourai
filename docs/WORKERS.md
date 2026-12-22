@@ -498,6 +498,16 @@ seeyourai job run --on this-computer "run the test suite in ./app"
 
 A job there runs as the same user as the dashboard service, so its only walls are the job's own limits (below). Its folder is under `<home>/local-jobs/`, apart from the job store, and it cannot read the job store or another running job's folder. Turning it off stops the runner, ends the job running now, and fails jobs still waiting.
 
+**When the dashboard restarts** (`seeyourai daemon restart`, an update, a crash), the jobs running here stop with it, and no work is lost:
+
+- **Stopping** ends the jobs' programs and waits 3 seconds at most. Their folders and records stay as they are, so a stop and a crash leave the same for the next start. A job that was only waiting keeps waiting.
+- **The next start** moves each interrupted job's folder, with its commits and the files it had not committed, to `<home>/local-jobs/run-N/.kept/<id>` (3 days, at most 5 per `run-N`, as for commits that could not be sent).
+- **The job goes on by itself, once.** It is queued again with a new checkout and its full time limit, and finds its earlier folder in `.seeyourai-before/checkout`. Its task begins with a note that it was interrupted and should look there first. If it does not end done, or says it is blocked, that folder goes back to `.kept`.
+- **It does not go on** if it was interrupted before, was asked to stop, had called `done`, had started to land its change, was already sending its work back, was given `--allow-host` hosts, is billed to an API key, had been taken over by you, or if the dashboard cannot tell whether its earlier program still runs. It then ends with the reason "the dashboard on this computer restarted while it ran", and its result (and mail to its agent) says where the folder is.
+- **On a trusted computer it does go on**, although it could reach any public host over HTTPS. This is on purpose; its note tells it not to repeat what it did outside its folder.
+- **A folder that cannot be moved** to `.kept` (a full disk, permissions) stays where it is, and no later start removes it. The job does not go on, and its result says where the folder is and why. If its record cannot be written either, that is tried again every 15 seconds; other jobs run meanwhile, and the dashboard says so beside the setting for jobs on this computer.
+- **A second dashboard** on the same home runs no jobs until the first one has stopped.
+
 ## Trusted computers
 
 The rules above are written for code you have not read, on a computer that may not be yours. On your own computers, signed in to your own accounts, they mostly get in the way. You can mark a computer **trusted** once, and its jobs run with normal network:

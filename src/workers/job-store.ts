@@ -19,6 +19,7 @@ import { endsWithQuestion, runnerOf, type JobBilling, type JobOutcome, type JobP
 import { type JobPackage } from '../link/package-view-types.ts'
 import { pausedMs, type TakeOver } from './take-over-record.ts'
 import { PACKAGE_TTL_MS } from '../link/package-names.ts'
+import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 export { type JobPackage } from '../link/package-view-types.ts'
 
@@ -148,6 +149,10 @@ export interface Job {
   moved?: { from: string; at: number }
   /** Moved while it waited, never taken by any worker, to a computer with a free slot (workers/job-queue-move.ts): from where, when, and how many times in all. */
   requeued?: { from: string; at: number; times: number }
+  /** The dashboard on this computer restarted while it ran, and it went back to the queue here, once (workers/job-restart.ts). */
+  interrupted?: { at: number }
+  /** Interrupted like that, and its folder could not be moved to `.kept`: it is still here, and no start of the dashboard removes it. */
+  leftAt?: string
   /** Whoever started it could have run it on this computer: by the owner's own right (`owner`), or because this computer is trusted (`trusted`). Absent = it could not, or nobody asked. Only a job nobody placed has it. */
   localOk?: LocalOk
   /** Why it is on this computer, when the placement chose it (workers/placement.ts); absent when someone named the computer. */
@@ -469,6 +474,7 @@ export function movable(job: Job, worker: string): string | null {
 /** Why a job stays on the computer it is on, whatever its state; null when the router chose it and may choose again. */
 function pinned(job: Job): string | null {
   if (job.instance || job.clone) return 'an instance or a clone is not moved'
+  if (job.interrupted) return 'it goes on where its earlier work is kept'
   if (!job.placed || job.asked?.some(a => a.startsWith('host'))) return 'a computer was named for it'
   return null
 }
@@ -693,13 +699,13 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
   // A clone on this computer has no worker heartbeat and no timeout: its tmux session is its life, and the instance
   // tick (instances/instances.ts) ends it when the session goes, it stalls, it is ended or cancelled, or it calls done.
   if (job.clone) return job
-  if (!workerEnrolled) return end(job, 'failed', now, 'worker revoked')
+  if (!workerEnrolled) return end(job, 'failed', now, job.worker === LOCAL_WORKER ? 'jobs on this computer are off' : 'worker revoked')
   // A copy nobody took in time never starts later on a stale package (it is good for 3 hours): it ends, saying why.
   if (job.status === 'queued' && dialsOf(job).lifetime === 'open' && now - job.createdAt > QUEUED_INSTANCE_MS) return end(job, 'failed', now, 'no worker took the instance in time: start it again')
   if (job.status === 'queued') {
     // No worker took it in time: it ends failed, saying who was last seen, instead of waiting for ever on a stale package.
     const wait = queueWaitMs(job)
-    return now - job.createdAt > wait ? end(job, 'failed', now, `no worker took it in ${spanWords(wait)}: ${updating ? `${job.worker} ${updating}` : seenLine(job.worker, workerSeen, now)}`) : job
+    return now - (job.interrupted?.at ?? job.createdAt) > wait ? end(job, 'failed', now, `no worker took it in ${spanWords(wait)}: ${updating ? `${job.worker} ${updating}` : seenLine(job.worker, workerSeen, now)}`) : job
   }
   // `aliveSince`: when this computer was last back from a stall of its own (it slept, or its loop ran late). Its silence is not the worker's.
   const started = job.claimedAt ?? job.createdAt
