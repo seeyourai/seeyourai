@@ -2,7 +2,7 @@
 
 import { weekByWorker } from './job-week.ts'
 import { hasLegacyPrimary } from './worker-primary.ts'
-import { authDir, fromThisComputer, isFullSession, isOwnerSession, localTailnet, ownerSessionRefusal, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from '../access/index.ts'
+import { authDir, fromThisComputer, isFullSession, isOwnerSession, localTailnet, ownerSessionRefusal, requireFreshProof, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { hiddenFrom, hostClosedTo } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 import { dirname, join } from 'node:path'
@@ -475,10 +475,21 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     return Response.json({ repos: v.repos }, nostore)
   }
   if (p === '/api/jobs/landing') {
-    // Which agent's jobs may land in which repo (workers/job-landing.ts). It names agents and folders: read here or signed in, changed only by the owner's signed-in session.
-    if (req.method === 'GET') return (fromThisComputer(ctx) ? null : requireOwnerSession(ctx)) ?? Response.json({ landings: await loadLandings(homeOf(o)) }, nostore)
+    // Which agent's jobs may land in which repo (workers/job-landing.ts). It names agents and folders: read here or signed in, changed only by the owner's signed-in session with a sign-in under 5 minutes old (the command asks for the PIN each time).
+    if (req.method === 'GET') {
+      const denied = fromThisComputer(ctx) ? null : requireOwnerSession(ctx)
+      if (denied) return denied
+      const known = knownBots({ botsDir: o.botsDir, seeyouraiHome: homeOf(o) })
+      // An entry whose agent has no usable landing file says why, so the page can.
+      const landings = await Promise.all((await loadLandings(homeOf(o))).map(async e => {
+        const ref = await resolveBotRef(e.agent, known)
+        const file = ref ? await checkLandingFile(ref.dir) : null
+        return file && !file.ok ? { ...e, missing: file.error } : e
+      }))
+      return Response.json({ landings }, nostore)
+    }
     if (req.method !== 'POST') return no('GET or POST only', 405)
-    const refused = requireOwnerSession(ctx)
+    const refused = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.now ?? Date.now)(), 'change which jobs may merge their work')
     if (refused) return refused
     const b = await body(req)
     if (b?.action !== 'allow' && b?.action !== 'remove') return no('action must be allow or remove', 400)

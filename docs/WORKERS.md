@@ -563,7 +563,7 @@ An older seeyourai on either side has no such tools: the job gets a plain error,
 
 ### Jobs that land their own work
 
-Off by default. You turn it on for one agent and one repo, signed in at your own terminal on the computer the agent lives on:
+Off by default. You turn it on for one agent and one repo, either in the dashboard of the computer the agent lives on (Computers, this computer, Jobs, **Jobs may merge their own reviewed work**, signed in as the owner with a sign-in under 5 minutes old) or at your own terminal there:
 
 ```
 seeyourai job landing allow <url> --agent <name> --into <your checkout of that repo>

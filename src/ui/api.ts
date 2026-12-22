@@ -1686,6 +1686,10 @@ export const api = {
   setAllowedJobHosts: (hosts: string[]) => postJSON<{ hosts: string[] }>('/api/jobs/allowed-hosts', { hosts }),
   trustedJobRepos: () => getJSON<{ repos: string[] }>('/api/jobs/trusted-repos'),
   setTrustedJobRepos: (repos: string[]) => postJSON<{ repos: string[] }>('/api/jobs/trusted-repos', { repos }),
+  /** Which agent's jobs may merge their own reviewed work in which repo, on this computer. The owner's session only; a change also wants a fresh sign-in. `missing`: why the agent's landing file cannot be used yet. */
+  jobLandings: () => getJSON<{ landings: { agent: string; repo: string; into: string; missing?: string }[] }>('/api/jobs/landing'),
+  setJobLanding: (change: { action: 'allow'; agent: string; repo: string; into: string } | { action: 'remove'; agent: string; repo: string }) =>
+    requestJSON<{ missing?: string }>('/api/jobs/landing', { method: 'POST', json: change, action: 'change which jobs may merge their work' }),
   /** Install-wide: the computers the owner marked trusted (worker names, and this-computer). Only the owner's session changes it. */
   trustedComputers: () => getJSON<{ computers: string[] }>('/api/jobs/trusted-computers'),
   setTrustedComputers: (computers: string[]) => postJSON<{ computers: string[] }>('/api/jobs/trusted-computers', { computers }),

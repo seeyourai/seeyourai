@@ -457,6 +457,8 @@ describe('the switch', () => {
   async function setup() {
     const t = await world({ on: false })
     const call = async (ctx: object, body?: object) => {
+      // The owner signed in just now, by the world's clock.
+      if (ctx === owner) ctx = { ...owner, proofAt: t.clock.t }
       const req = new Request('http://x/api/jobs/landing', body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : undefined)
       const res = (await jobRoutes(req, new URL(req.url), ctx, t.opts))!
       return { status: res.status, body: await res.json() as Record<string, unknown> }
