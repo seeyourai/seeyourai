@@ -112,8 +112,8 @@ export function BotRow({ b, state, seenTs, now, facts }: { b: BotBrief; state?: 
     : <div className="botrow" title={[go.why, hover].filter(Boolean).join(' · ')} data-handle={showHandle ? handle : undefined} data-testid="no-chat">{inner}</div>
 }
 
-function HostHead({ g, peer, now }: { g: HomeGroup; peer?: Peer; now: Date }) {
-  const note = [g.self ? 'this computer' : '', peer?.os ?? ''].filter(Boolean).join(' · ')
+export function HostHead({ g, peer, now }: { g: HomeGroup; peer?: Peer; now: Date }) {
+  const note = [g.self && g.host.toLowerCase() !== 'this computer' ? 'this computer' : '', peer?.os ?? ''].filter(Boolean).join(' · ')
   return (
     <div className="hosthead">
       <span className={`st ${g.reachable ? 'ok' : 'off'}`} />

@@ -34,6 +34,14 @@ const data = {
 }
 
 describe('the overview', () => {
+  test('a board with no cards shows no prefix', () => {
+    const none = { todo: 0, doing: 0, needsYou: 0 }
+    const empty = { spaces: [{ space: 'default', prefix: 'NONE', open: 0, done: 0, ideas: 0, bots: [], exists: false, ...none }, { space: 'code', prefix: 'CODE', open: 0, done: 2, ideas: 0, bots: [], exists: true, ...none }], old: [{ bot: 'tripbot', prefix: 'OLDIE', cards: 0, ...none }], unmoved: ['tripbot'] }
+    const html = renderToStaticMarkup(createElement(BoardsPanel, { data: empty, onMake: async () => {}, onUse: async () => {}, onAgents: async () => {} }))
+    expect(html).toContain('CODE')
+    expect(html).not.toContain('NONE')
+    expect(html).not.toContain('OLDIE')
+  })
   test('one row per board, then each bot still on its own list as a board of its own', () => {
     const rows = boardRows(data)
     expect(rows.map(r => [r.title, r.prefix, r.old])).toEqual([['Shared', 'HOME', false], ['code', 'CODE', false], ['tripbot', 'TASK', true]])
@@ -47,7 +55,8 @@ describe('the overview', () => {
   })
   test('draws 2 boards and 1 old bot board with counts and bots; Manage holds the forms', () => {
     const html = renderToStaticMarkup(createElement(BoardsPanel, { data, onMake: async () => {}, onUse: async () => {}, onAgents: async () => {} }))
-    for (const w of ['data-testid="board-default"', 'data-testid="board-code"', 'data-testid="board-bot:tripbot"', '3 to do · 1 in progress', '2 waiting on you', 'Agents: helperbot, researchbot', 'Agents: tripbot', 'its own list, not moved yet', '>Manage<']) expect(html).toContain(w)
+    for (const w of ['data-testid="board-default"', 'data-testid="board-code"', 'data-testid="board-bot:tripbot"', '3 to do · 1 in progress', '2 waiting on you', 'Agents: helperbot, researchbot', 'Agents: tripbot', '>Manage<']) expect(html).toContain(w)
+    expect(html).not.toContain('not moved yet')
     expect(html).not.toContain('Make the board')
     expect(renderToStaticMarkup(createElement(BoardsPanel, { data, manage: true, onMake: async () => {}, onUse: async () => {}, onAgents: async () => {} }))).toContain('Make the board')
   })

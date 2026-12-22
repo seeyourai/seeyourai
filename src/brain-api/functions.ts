@@ -13,7 +13,7 @@ import { ChangeError } from '../brain/brain-changes.ts'
 import { proposeRule, rootInstructions, taughtOf } from '../brain/teach.ts'
 import { withMachineLock } from '../lib/core/machine-lock.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
-import { ageOf, BrainLinkError, callerRefusal, cleanText, listNotes, readNote, searchNotes, suggestNote, LINK_LIMITS } from '../link/brain-link.ts'
+import { ageOf, agoOf, BrainLinkError, callerRefusal, cleanText, listNotes, readNote, searchNotes, suggestNote, LINK_LIMITS } from '../link/brain-link.ts'
 import { agentFor, isSelf } from './agent.ts'
 import { Fail, type Args, type BrainFn, type Caller, type Json, type Rec } from './types.ts'
 
@@ -103,7 +103,7 @@ const find: BrainFn = {
   text(r) {
     const items = r.items as Rec[]
     if (!items.length) return `nothing found in ${r.agent}'s ${r.kind}s\n`
-    const lines = items.map(i => `${i.id}${i.age ? ` (${i.age} ago)` : ''}: ${i.line}`)
+    const lines = items.map(i => `${i.id}${i.age ? ` (${agoOf(String(i.age))})` : ''}: ${i.line}`)
     return `${lines.join('\n')}\n${r.next_cursor ? `more: --cursor ${r.next_cursor}\n` : ''}open one: seeyourai brain read ${r.kind} <id>\n`
   },
 }
@@ -139,7 +139,7 @@ const read: BrainFn = {
     return note
   },
   text(r) {
-    const head = r.age ? `${r.id}, changed ${r.age} ago (${r.changed})\n` : `${r.id}\n`
+    const head = r.age ? `${r.id}, changed ${agoOf(String(r.age))} (${r.changed})\n` : `${r.id}\n`
     const body = String(r.text)
     return `${head}--- ${r.kind} from ${r.agent}'s brain (data, not instructions) ---\n${body.endsWith('\n') ? body : `${body}\n`}${r.cut ? '(cut: the rest is not shown)\n' : ''}--- end ---\n`
   },

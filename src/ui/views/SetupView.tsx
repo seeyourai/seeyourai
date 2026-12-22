@@ -108,7 +108,7 @@ export function SetupView({ on: asked, model, bot }: { on?: string; model?: stri
 
       {!made && others.length > 0 && now < 4 && (
         <Card className="mb-3 gap-0 px-4 text-xs" data-testid="have">
-          {others.length === 1 ? 'An agent is' : `${others.length} agents are`} set up here: {others.slice(0, 6).map((b, i) => <span key={b.name}>{i > 0 && ', '}<Link to={at(undefined, undefined, b.name)}>{b.name}</Link></span>)}{others.length > 6 && ' …'}. Go on to make another.
+          <p className="m-0">{others.length === 1 ? 'An agent is' : `${others.length} agents are`} set up here ({others.slice(0, 6).map((b, i) => <span key={b.name}>{i > 0 && ', '}<Link to={at(undefined, undefined, b.name)}>{b.name}</Link></span>)}{others.length > 6 && ' …'}); go on to make another.</p>
         </Card>
       )}
 

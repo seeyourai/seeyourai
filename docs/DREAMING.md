@@ -117,7 +117,7 @@ An agent's own `BOT_DREAMING` wins over the computer's default. The agent's page
 ## Where it shows
 
 - **The Schedules page** lists the nightly pass for each agent that keeps a memory folder, as
-  `built-in-dreaming`, with its time, next runs, and the line that says why it is on, off or skipped.
+  "Nightly memory tidy-up" (`built-in-dreaming`), with its time, next runs, and the line that says why it is on, off or skipped.
   It is read-only, because there is no file to edit.
 - **Did they run?** Its runs are tracked like any schedule's (see
   [Did they run?](SCHEDULES.md#did-they-run)): ran, no reply, error, or missed. A night from before the

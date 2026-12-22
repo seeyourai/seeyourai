@@ -105,8 +105,8 @@ describe("a schedule of another computer keeps that computer's zone", () => {
 describe('the day and week grids', () => {
   // 10:00 on 18 December in the zones furthest ahead and behind: at least one is far from any machine running this.
   const TEN = { 'Pacific/Kiritimati': '2026-12-17T20:00:00Z', 'Pacific/Pago_Pago': '2026-12-18T21:00:00Z' }
-  const grid = (iso: string, zone: string, endIso?: string) => renderToStaticMarkup(createElement(TimeGrid, {
-    days: [{ key: '2026-12-18', label: 'Friday', weekday: 'Fri', day: 18, events: [{ bot: 'helperbot', schedule: 'review', iso, endIso }] }],
+  const grid = (iso: string, zone: string, endIso?: string, schedule = 'review') => renderToStaticMarkup(createElement(TimeGrid, {
+    days: [{ key: '2026-12-18', label: 'Friday', weekday: 'Fri', day: 18, events: [{ bot: 'helperbot', schedule, iso, endIso }] }],
     recurring: [], mode: 'day', onDay: () => {}, zone,
   }))
   test("a 10:00 run is in the 10:00 row of its own day, wherever the viewer is", () => {
@@ -115,6 +115,11 @@ describe('the day and week grids', () => {
       expect(m).toContain('review')
       expect(m).toContain('--t:176px;--h:26px') // four 44 px hours below 6:00
     }
+  })
+  test('the built-in nightly pass goes by its name in words', () => {
+    const m = grid(TEN['Pacific/Kiritimati'], 'Pacific/Kiritimati', undefined, 'built-in-dreaming')
+    expect(m).toContain('Nightly memory tidy-up')
+    expect(m).not.toContain('built-in-dreaming')
   })
   test('a window keeps its length', () => {
     expect(grid(TEN['Pacific/Kiritimati'], 'Pacific/Kiritimati', '2026-12-17T22:00:00Z')).toContain('--t:176px;--h:88px')

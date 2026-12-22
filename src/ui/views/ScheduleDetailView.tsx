@@ -2,6 +2,7 @@
 // recent runs went (GET /api/schedules/detail). Under the title are its actions (components/ScheduleActions:
 // edit, run now, pause, delete); `Detail` draws them only when it is given them, so the facts read the same without.
 
+import { scheduleLabel } from '../../schedules/names.ts'
 import { useState } from 'react'
 import { api, ApiError, type ScheduleDetail } from '../api.ts'
 import { hasHiddenChars, visibleCommand } from '../check-command.ts'
@@ -171,7 +172,7 @@ export function Detail({ d, actions, onChanged }: { d: ScheduleDetail; actions?:
       <Card className="gap-0 px-4">
         <div className="flex flex-wrap items-center gap-2">
           <BotPicture bot={d.bot} size="xs" />
-          <h1 className="page m-0">{d.name}</h1>
+          <h1 className="page m-0">{scheduleLabel(d.name)}</h1>
           {d.paused && <Badge variant="outline" data-testid="paused-badge">paused</Badge>}
           {!d.paused && d.ran && <Badge variant="outline" data-testid="done-badge">done</Badge>}
           {!d.paused && d.missed && <Badge variant="destructive" data-testid="missed-badge">missed</Badge>}

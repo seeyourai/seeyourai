@@ -11,6 +11,7 @@ export function ActivityView({ bot, readOnly = false }: { bot?: string; readOnly
   const view = activityViewOf(usePathname())
   return (
     <Tabs value={view} activationMode="manual" onValueChange={v => navigate(activityHref(v as ActivityViewId, bot))} className="gap-3">
+      {!bot && <h1 className="page m-0">Activity</h1>}
       <TabsList aria-label="Activity" className="h-10 max-desk:h-11 pointer-coarse:h-11">
         <TabsTrigger value="tasks" className="px-4">Tasks</TabsTrigger>
         <TabsTrigger value="messages" className="px-4">Messages</TabsTrigger>

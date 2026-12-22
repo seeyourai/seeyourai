@@ -28,6 +28,7 @@ import { gapWithout, skippedGaps } from '../clock/app.ts'
 import { gapText } from '../clock/gap-text.ts'
 import { maintainerOf, readMaintainerRecord } from '../host/index.ts'
 import { stewardMadeText } from '../host/view.ts'
+import { scheduleLabel } from '../schedules/names.ts'
 
 /** Where an event came from. A new source adds its kind here, and its look in the dashboard's
  *  src/ui/activity-rows.ts (an unknown kind still shows, under its own name). */
@@ -252,7 +253,7 @@ export function parseTickLog(text: string, owners: (schedule: string) => string[
       e.bot = who[0]!
     }
     const verb = e.outcome === 'failed' ? 'did not run' : e.outcome === 'skipped' ? 'was skipped' : 'ran'
-    e.text = `${e.schedule} ${verb} (${e.cron})`
+    e.text = `${scheduleLabel(e.schedule!)} ${verb} (${e.cron})`
     if (e.detail && e.outcome !== 'delivered') e.text = oneLine(`${e.text}: ${e.detail}`, PROBLEM_TEXT)
     out.push(e)
   }

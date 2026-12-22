@@ -249,4 +249,16 @@ todo('d. restart: one action brings every agent back after a restart (Start all)
   await until(() => j.inst.sessions.has('helperbot'), true)
 })
 
+flow('e. a new agent: after Create, at the foot of a long form, the screen shows how its start goes', async j => {
+  await setPin(j.inst.home)
+  const { page } = await j.open()
+  await signInWithPin(page, j.inst.local(), '/new')
+  await page.locator('[data-testid="create"]').scrollIntoViewIfNeeded()
+  expect(await page.evaluate<number>('scrollY'), 'the form is longer than the window').toBeGreaterThan(0)
+  // Where Create goes, without making an agent.
+  await page.evaluate("history.pushState(null, '', '/new?made=helperbot'); dispatchEvent(new PopStateEvent('popstate'))")
+  await page.locator('[data-testid="progress"]').waitFor()
+  await until(() => page.evaluate<number>('scrollY'), 0, 3_000)
+})
+
 export type { Journey }

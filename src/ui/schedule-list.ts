@@ -4,6 +4,7 @@
 //
 // THE KEY IS A CONTRACT: sya:schedules-list = JSON { "bot": "<name>" | null, "problemsFirst": true | false }.
 
+import { scheduleLabel } from '../schedules/names.ts'
 import type { RunTally, RunView } from './format.ts'
 
 /** One schedule's line in the list. */
@@ -85,7 +86,7 @@ export const NO_FILTER: ListFilter = { bot: null, query: '', problemsFirst: fals
 /** Does the name hold every word of the query. */
 export function nameMatches(name: string, query: string): boolean {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const n = name.toLowerCase()
+  const n = scheduleLabel(name).toLowerCase()
   return words.every(w => n.includes(w))
 }
 

@@ -166,6 +166,13 @@ describe('@username display in lists, header, and Settings', () => {
     expect(same).not.toContain('data-handle=')
   })
 
+  test('BotPageTitle shows no dot when the computer is not known', async () => {
+    const { BotPageTitle } = (await ui('components/BotPageTitle.tsx')) as { BotPageTitle: ComponentType<{ bot: string; name: string; host: string | null }> }
+    const html = renderToStaticMarkup(createElement(BotPageTitle, { bot: 'helperbot', name: 'helperbot', host: null }))
+    expect(html).not.toContain('bot-host')
+    expect(html).not.toContain('…')
+  })
+
   test('BotPageTitle shows the display name and @host, and @username on hover only when it differs from the ID', async () => {
     const { BotPageTitle } = (await ui('components/BotPageTitle.tsx')) as {
       BotPageTitle: ComponentType<{ bot: string; name: string; host: string | null }>

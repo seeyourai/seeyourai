@@ -210,6 +210,10 @@ describe('map', () => {
     expect(m.links).toEqual([{ agent: 'helperbot', from: 'deploy-steps', to: 'dashboard-port' }])
     expect(m.left_out).toBe(0)
   })
+  test('a note with no type and in no index is under Other notes', async () => {
+    writeFileSync(mem('helperbot', 'loose-end.md'), '---\nname: loose-end\ndescription: A loose end\n---\nHello.\n')
+    expect((await get('map')).nodes.find((n: any) => n.id === 'loose-end').topic).toBe('Other notes')
+  })
   test('bounded, and says how much it left out', async () => {
     const m = await get('map?agent=helperbot&limit=1')
     expect([m.nodes.length, m.left_out, m.links.length, m.links_left_out]).toEqual([1, 3, 0, 1])

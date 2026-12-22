@@ -30,6 +30,7 @@ import { Section, SectionStack } from '../components/Section.tsx'
 import { ScheduleFormModal, startForm, type FormTarget } from '../components/ScheduleForm.tsx'
 import { scheduleHref } from '../../lib/core/links.ts'
 import { isRemoteBot } from '../chat-timeline.ts'
+import { scheduleLabel } from '../../schedules/names.ts'
 import { botChips, botStillThere, listRows, nameMatches, readPrefs, rowIsProblem, runsOfBot, visibleRows, writePrefs, type ListFilter, type ListPrefs, type ListRow } from '../schedule-list.ts'
 
 /** This browser's storage; none in a test or a private window (then nothing is remembered). */
@@ -87,7 +88,7 @@ export function RecurringCard({ r }: { r: Recurring }) {
       <ScheduleLink bot={r.bot} schedule={r.schedule} className="-mx-1 justify-between px-1">
         <span className="flex min-w-0 items-center gap-2">
           <BotPicture bot={r.bot} size="xs" />
-          <b className="run-name truncate">{r.schedule}</b>
+          <b className="run-name truncate">{scheduleLabel(r.schedule)}</b>
         </span>
         <span className="flex items-center gap-1.5">
           {r.next && <span className="tabular-nums text-xs text-faint">{relative(r.next)}</span>}
@@ -140,7 +141,7 @@ export function Day({ day, alwaysOn, zone }: { day: CalDay; alwaysOn: Recurring[
               <ScheduleLink bot={e.bot} schedule={e.schedule} className={ROW} key={`${e.iso}-${e.schedule}-${i}`}>
                 <span className={WHEN}>{clockRangeIn(e.iso, e.endIso, zone)}</span>
                 <BotPicture bot={e.bot} size="xs" />
-                <span>{e.schedule}</span>
+                <span>{scheduleLabel(e.schedule)}</span>
                 <span className="ml-auto text-xs text-faint">{botLabel(e.bot)}</span>
                 <Chevron bot={e.bot} />
               </ScheduleLink>
@@ -162,7 +163,7 @@ export function NotDone({ items, zone }: { items: NonNullable<Calendar['unfinish
             <span className={WHEN}>{clockIn(r.at, zone)}</span>
             <BotPicture bot={r.bot} size="xs" />
             <span>
-              {r.schedule} <span className="text-xs text-dim">{r.text}</span>
+              {scheduleLabel(r.schedule)} <span className="text-xs text-dim">{r.text}</span>
             </span>
             <span className="ml-auto text-xs text-faint">{botLabel(r.bot)}</span>
             <Chevron bot={r.bot} />
@@ -242,7 +243,7 @@ export function RunHistory({ data, rows }: { data: ScheduleRuns; rows: ListRow[]
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex min-w-0 flex-wrap items-center gap-2">
-                      <b className="run-name truncate">{name}</b>
+                      <b className="run-name truncate">{scheduleLabel(name)}</b>
                       {builtIn && <Badge variant="outline" data-testid="built-in-badge">built in</Badge>}
                       {paused && !builtIn && <Badge variant="outline" data-testid="paused-badge">paused</Badge>}
                       {paused && builtIn && <Badge variant="outline" data-testid="paused-badge">{builtIn.note.startsWith('Skipped') ? 'skipped' : 'off'}</Badge>}

@@ -253,13 +253,13 @@ describe('no bottom tab bar', () => {
       expect(header).not.toContain('wordmark')
     }
     expect(layout('/bot/helperbot%40demo-mac')).toMatch(/>helperbot<span class="botname-host[^"]*"[^>]*>· demo-mac<\/span>/)
-    for (const href of ['/activity', '/talk?bot=helperbot']) {
+    for (const href of ['/terminal', '/talk?bot=helperbot']) {
       const html = layout(href)
       expect(html).not.toContain('topbar-bot')
       expect(html).toContain('nav-current')
     }
     // A page with its own big title does not repeat it in the top bar.
-    for (const href of ['/', '/new']) {
+    for (const href of ['/', '/new', '/activity', '/machines', '/schedules', '/usage', '/access']) {
       const html = layout(href)
       expect(html).not.toContain('topbar-bot')
       expect(html).not.toContain('nav-current')

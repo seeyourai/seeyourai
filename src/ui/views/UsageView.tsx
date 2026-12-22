@@ -234,6 +234,7 @@ export function UsageView() {
   const tab = usageTabOf(usePathname())
   return (
     <>
+      <h1 className="page">Usage</h1>
       <Tabs value={tab} onValueChange={v => navigate(v === 'agents' ? '/usage?tab=agents' : '/usage')} className="mb-3.5">
         <TabsList aria-label="Usage" className="h-10 max-w-full max-desk:h-11 pointer-coarse:h-11">
           {USAGE_TABS.map(t => <TabsTrigger key={t.id} value={t.id} className="px-3">{t.label}</TabsTrigger>)}

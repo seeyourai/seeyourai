@@ -9,6 +9,8 @@ export { MAX_PROMPT_BYTES_SAVED, WARN_PROMPT_BYTES } from './limits.ts'
 
 /** The name the built-in nightly memory pass goes by in the run list. A schedule file of this name is the owner's own. */
 export const DREAMING_NAME = 'built-in-dreaming'
+/** A schedule's name as it is shown on screen. Its file, id and commands keep the name itself. */
+export const scheduleLabel = (name: string): string => (name === DREAMING_NAME ? 'Nightly memory tidy-up' : name)
 
 /** How a bot's due schedules reach it (SCHEDULE_DELIVERY). */
 export type Delivery = 'type' | 'tracked' | 'channel'

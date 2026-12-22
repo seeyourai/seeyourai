@@ -19,13 +19,13 @@ export const spaceLabel = (space: string, prefix?: string) => (space === SHARED 
 export const countsLine = (s: { open: number; done: number; ideas: number }) => `${s.open} open · ${s.done} done${s.ideas ? ` · ${s.ideas} ${s.ideas === 1 ? 'idea' : 'ideas'}` : ''}`
 
 /** One row of the Boards overview: a board of the install, or a bot still on its own old backlog/ folder (`old`). */
-export interface BoardRow { key: string; title: string; prefix: string; todo: number; doing: number; needsYou: number; bots: string[]; /** The agents the board is restricted to; empty: open to every agent. */ agents: string[]; old: boolean; href: string }
+export interface BoardRow { key: string; title: string; prefix: string; /** Every card it has; absent when not known. */ cards?: number; todo: number; doing: number; needsYou: number; bots: string[]; /** The agents the board is restricted to; empty: open to every agent. */ agents: string[]; old: boolean; href: string }
 
 /** Every board for the overview, the boards first and the bots not moved yet after them, each as a board of its own. */
-export function boardRows(data: { spaces: readonly (ChoiceSpace & { todo: number; doing: number; needsYou: number })[]; old?: readonly { bot: string; prefix: string; todo: number; doing: number; needsYou: number }[] }): BoardRow[] {
+export function boardRows(data: { spaces: readonly (ChoiceSpace & { open?: number; done?: number; ideas?: number; todo: number; doing: number; needsYou: number })[]; old?: readonly { bot: string; prefix: string; cards?: number; todo: number; doing: number; needsYou: number }[] }): BoardRow[] {
   return [
-    ...data.spaces.map(s => ({ key: s.space, title: s.space === SHARED ? 'Shared' : s.space, prefix: s.prefix, todo: s.todo, doing: s.doing, needsYou: s.needsYou, bots: s.bots, agents: s.agents ?? [], old: false, href: `/boards?board=${encodeURIComponent(s.space)}` })),
-    ...(data.old ?? []).map(o => ({ key: `bot:${o.bot}`, title: o.bot, prefix: o.prefix, todo: o.todo, doing: o.doing, needsYou: o.needsYou, bots: [o.bot], agents: [], old: true, href: `/boards?bot=${encodeURIComponent(o.bot)}` })),
+    ...data.spaces.map(s => ({ key: s.space, title: s.space === SHARED ? 'Shared' : s.space, prefix: s.prefix, cards: s.open === undefined ? undefined : s.open + (s.done ?? 0) + (s.ideas ?? 0), todo: s.todo, doing: s.doing, needsYou: s.needsYou, bots: s.bots, agents: s.agents ?? [], old: false, href: `/boards?board=${encodeURIComponent(s.space)}` })),
+    ...(data.old ?? []).map(o => ({ key: `bot:${o.bot}`, title: o.bot, prefix: o.prefix, cards: o.cards, todo: o.todo, doing: o.doing, needsYou: o.needsYou, bots: [o.bot], agents: [], old: true, href: `/boards?bot=${encodeURIComponent(o.bot)}` })),
   ]
 }
 

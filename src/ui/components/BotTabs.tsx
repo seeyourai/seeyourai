@@ -23,6 +23,7 @@ import { RightNowSplit } from './RightNow.tsx'
 import { Button } from './ui/button.tsx'
 import { useChatThread } from '../useChatThread.ts'
 import { useJumpTo } from '../useJumpTo.ts'
+import { useBotLabel } from '../useBotLabel.ts'
 
 /** The agent's chat reads the bot list's busy word for its turn blocks. */
 const TURNS_FROM_LIST = {}
@@ -91,6 +92,7 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
 }) {
   useCanvasNavigation(bot)
   const { sdk, state, avail, lines, live, chatHistory, loadUntil, refreshThread, threadError } = usePageSDK({ profile: 'owner', bot })
+  const label = useBotLabel(bot)
   const inCall = useLiveCallBot() !== null
   const { mic, note } = useChatVoice(sdk, state, avail)
   const { more, loading: loadingEarlier, load: loadEarlier } = chatHistory
@@ -169,7 +171,7 @@ export function BotChatTab({ bot, channels, chatSearch, chatShared, filterHere =
         // Down to the bottom of the screen, the composer last (and above a phone's keyboard). `fill`: the page is exactly
         // the window (AppLayout's chat shell), so CSS gives the list what is left; `fit` measures it by hand where it is not.
         fit={!fill}
-        emptyText={`Nothing in ${bot}'s chat yet. Say hello.`}
+        emptyText={`Nothing in ${label}'s chat yet. Say hello.`}
         others={channels.others}
         filter={channels.filter}
         // One block per turn: each answer carries its state and what it made (chat-turns.ts).
