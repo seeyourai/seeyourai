@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { howToInstall, TOOL_HOME_DIRS, TOOL_SYSTEM_DIRS, toolDirs } from '../src/lib/system/tool-dirs.ts'
+import { HOMEBREW_INSTALL, howToInstall, installNote, TOOL_HOME_DIRS, TOOL_SYSTEM_DIRS, toolDirs } from '../src/lib/system/tool-dirs.ts'
 import { botPath } from '../src/agents/config.ts'
 
 const installSh = readFileSync(join(import.meta.dir, '..', 'install.sh'), 'utf8')
@@ -31,7 +31,12 @@ describe('where tools are looked for', () => {
 describe('how to install a missing tool', () => {
   const has = (...cmds: string[]) => (c: string) => cmds.includes(c)
   test('macOS: Homebrew, and the command line tools for git', () => {
-    expect(howToInstall('tmux', { platform: 'darwin', has: has() })).toBe('brew install tmux')
+    expect(howToInstall('tmux', { platform: 'darwin', has: has('brew') })).toBe('brew install tmux')
+    // No Homebrew: its own official command first, never `brew` alone.
+    expect(howToInstall('tmux', { platform: 'darwin', arch: 'arm64', has: has() })).toBe(`${HOMEBREW_INSTALL} && /opt/homebrew/bin/brew install tmux`)
+    expect(howToInstall('tmux', { platform: 'darwin', arch: 'x64', has: has() })).toBe(`${HOMEBREW_INSTALL} && /usr/local/bin/brew install tmux`)
+    expect(installNote('tmux', { platform: 'darwin', has: has() })).toContain('Homebrew (the package manager for macOS')
+    expect(installNote('tmux', { platform: 'darwin', has: has('brew') })).toBe('')
     expect(howToInstall('git', { platform: 'darwin', has: has() })).toBe('xcode-select --install')
   })
   test('Linux: Homebrew first (no sudo), else the package manager that is there', () => {

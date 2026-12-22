@@ -138,6 +138,12 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     process.exit(await runExecDisclaimed(args.slice(1)))
   }
 
+  // The installer's PIN question (cli/auth).
+  if (sub === 'first-pin') {
+    const { firstPin } = await import('./auth.ts')
+    process.exit(await firstPin(args[1] === '--check'))
+  }
+
   // Why the dashboard service here is not this home's, or nothing (install.sh asks).
   if (sub === 'daemon-unit') {
     const u = daemonUnit()
