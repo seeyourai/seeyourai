@@ -17,7 +17,8 @@ import { unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { instructionsFileIn } from '../brain/instructions-file.ts'
 import { SOUL_FILE, SOUL_IMPORT } from '../brain/soul.ts'
-import { briefCommand, hasHook, linkExclude, linkHooksFile, noticeCommand, readPlain, unlinkExclude, unlinkHooksFile, type Json } from './adapter-shared.ts'
+import { linkedPart, linkedSays } from '../lib/core/linked-path.ts'
+import { briefCommand, hasHook, hooksDoneThroughLink, linkExclude, linkHooksFile, noticeCommand, readPlain, unlinkExclude, unlinkHooksFile, type Json } from './adapter-shared.ts'
 import { BrainLinkError } from './link-place.ts'
 import type { Changed } from './folder-records.ts'
 import type { AdapterLinkOpts, AdapterStatus, AdapterUnlinkOpts, ToolAdapter } from './tool-adapter.ts'
@@ -110,6 +111,8 @@ export const claudeAdapter: ToolAdapter = {
 
   async link(o: AdapterLinkOpts): Promise<Changed[]> {
     // A part that fails undoes the parts before it, so a refused link leaves the folder as it was.
+    const linked = linkedPart(o.dir, SETTINGS_REL)
+    if (linked) throw new BrainLinkError(`${linkedSays(linked)} (nothing written)`)
     const done: Changed[] = []
     try {
       done.push(await linkBlock(o))
@@ -125,6 +128,11 @@ export const claudeAdapter: ToolAdapter = {
 
   async unlink(o: AdapterUnlinkOpts): Promise<Changed[]> {
     const undone: Changed[] = []
+    // The settings may refuse (their folder became a link): asked first, so the block is not already gone by then.
+    for (const c of o.changed.filter(c => c.undo?.kind === 'settings')) {
+      const text = await readPlain(c.file)
+      if (text !== null) hooksDoneThroughLink(c, text)
+    }
     for (const c of o.changed) {
       const kind = c.undo?.kind
       const r = kind === 'block' ? await unlinkBlock(o.dir, c) : kind === 'settings' ? await unlinkHooksFile(c, 'removed the hooks and the memory setting') : kind === 'exclude' ? await unlinkExclude(c) : null

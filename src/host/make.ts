@@ -3,6 +3,7 @@
 // agent is made on the dashboard, and after `seeyourai update` on the new code. Running it again does nothing new; a lock file keeps two runs
 // from both making one.
 
+import { linkedPart, linkedSays } from '../lib/core/linked-path.ts'
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, openSync, rmSync, statSync, writeSync } from 'node:fs'
 import { mkdir, writeFile as writeFileAsync } from 'node:fs/promises'
@@ -361,6 +362,8 @@ export function refreshMaintainerSettings(home: string): string | null {
     const dir = parseEnvFile(readFileSync(botEnvPath(botsDirOf(home), bot.name), 'utf8')).BOT_DIR
     if (!dir) return null
     const file = join(dir, '.claude', 'settings.json')
+    const linked = linkedPart(dir, '.claude/settings.json')
+    if (linked) return `${linkedSays(linked)}. The Steward's permissions were not updated.`
     const json = JSON.parse(readFileSync(file, 'utf8')) as { permissions?: { allow?: unknown; deny?: unknown } }
     if (!json || typeof json !== 'object' || !json.permissions || typeof json.permissions !== 'object') return null
     const allow = json.permissions.allow === undefined ? [] : json.permissions.allow

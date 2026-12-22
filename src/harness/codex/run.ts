@@ -10,7 +10,8 @@ import { type RunOnceOpts, runWakeLoop, START_LINE, WAKE_LINE, watchWake } from 
 import { atRest, parseTurnState } from '../shared/turn-state.ts'
 import { launchCommand, readOwnResponsibility } from '../../lib/bot/own-responsibility.ts'
 import { SELF_RUN } from '../../cli/home.ts'
-import { lstat, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, realpath, symlink, unlink, writeFile } from 'node:fs/promises'
+import { LinkedPathError, linkedPart, linkedSays } from '../../lib/core/linked-path.ts'
 import { dirname, join } from 'node:path'
 import type { BotContext } from '../../agents/index.ts'
 import type { McpServerEntry } from '../../lib/core/mcp-toml.ts'
@@ -28,7 +29,7 @@ import { shellQuote } from '../../lib/system/tmux-attach.ts'
 import { exitLine, lastWords, launchFastExitsPath } from '../../session/index.ts'
 import { noteRunning, providerStateDir } from '../../screen/session-notes.ts'
 import { injectText, ownPane } from '../../screen/index.ts'
-import { applyCodexEnv, CODEX_CHANNELS, CODEX_SCREEN_SAYS, CODEX_SKILLS_DIR, CODEX_STATE, codexInputBox, codexScreenOf, renderCodexFiles, type CodexScreen } from './program.ts'
+import { applyCodexEnv, CODEX_CHANNELS, CODEX_SCREEN_SAYS, CODEX_SKILLS_DIR, CODEX_STATE, codexInputBox, codexScreenOf, CODEX_CONFIG_FILE, CODEX_HOOKS_FILE, renderCodexFiles, type CodexScreen } from './program.ts'
 import { type StaleDeps, stopStaleChannelServers } from '../../channels/launch.ts'
 import { channel } from '../../channels/index.ts'
 
@@ -54,6 +55,12 @@ async function provisionCodexLinks(botDir: string, log: Logger): Promise<void> {
 
 /** Write the bot's `.codex/` (notify command, channel servers, hooks, harness skills); returns the files that changed. */
 export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { launcher?: string } = {}): Promise<string[]> {
+  // Its mail hooks, its servers bound to this agent and its sandbox settings come from these two: without ours, a
+  // start would run on whatever the link leads to.
+  for (const rel of [CODEX_CONFIG_FILE, CODEX_HOOKS_FILE]) {
+    const linked = linkedPart(ctx.botDir, rel)
+    if (linked) throw new LinkedPathError(`${linkedSays(linked)}. Codex reads this agent's settings and hooks there, so it is not started without them`)
+  }
   const launcher = o.launcher ?? launcherOf(ctx.harnessDir)
   // Codex filters stdio server environments. Bind each server to this bot even
   // when the Codex app server was started outside the watchdog.
@@ -89,7 +96,13 @@ export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { la
     ...(await harnessSkillFiles(ctx.harnessDir, CODEX_SKILLS_DIR)),
   }
   const changed: string[] = []
+  const links = new Set<string>()
   for (const [rel, text] of Object.entries(files)) {
+    const linked = linkedPart(ctx.botDir, rel)
+    if (linked) {
+      links.add(linked)
+      continue
+    }
     const path = join(ctx.botDir, rel)
     if ((await readFile(path, 'utf8').catch(() => null)) === text) continue
     await mkdir(dirname(path), { recursive: true })
@@ -97,12 +110,15 @@ export async function provisionCodexFolder(ctx: BotContext, log: Logger, o: { la
     changed.push(rel)
   }
   const skillsDir = join(ctx.botDir, CODEX_SKILLS_DIR)
-  for (const rel of await filesUnder(skillsDir)) {
+  // Deleted only in the folder's own place: through a link, even one that stays inside, the agent's own skills would go.
+  const ownSkills = await realpath(skillsDir).then(async real => real === join(await realpath(ctx.botDir), CODEX_SKILLS_DIR), () => false)
+  for (const rel of ownSkills ? await filesUnder(skillsDir) : []) {
     const full = `${CODEX_SKILLS_DIR}/${rel}`
-    if (full in files) continue
+    if (full in files || linkedPart(ctx.botDir, full)) continue
     await unlink(join(skillsDir, rel)).catch(() => {})
     changed.push(full)
   }
+  for (const path of links) await log(`codex: ${linkedSays(path)}. Nothing was written there`)
   if (changed.length) await log(`codex: wrote ${changed.join(', ')}`)
   await provisionTelegramEnv(ctx)
   await provisionCodexLinks(ctx.botDir, log)

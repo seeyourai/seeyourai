@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { lstat, mkdir, readFile, rmdir, unlink, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { linkedPart, linkedSays } from '../lib/core/linked-path.ts'
 import type { Changed } from './folder-records.ts'
 import { BrainLinkError } from './link-place.ts'
 import type { AdapterLinkOpts } from './tool-adapter.ts'
@@ -96,11 +97,40 @@ export async function linkHooksFile(o: AdapterLinkOpts, rel: string, hooks: read
   return { file, what, undo: { kind: 'settings', original, wrote: sha(text), set, prev, madeDir } }
 }
 
+/**
+ * When the folder that holds `file` (`.claude`, `.codex`) has become a link, unlink writes nothing into what it leads
+ * to: it refuses while `stillThere` says our part (`what`) is in the file, and is done (true) once the person took it
+ * out. False when the folder is no link.
+ */
+export function doneThroughLink(file: string, what: string, stillThere: () => boolean): boolean {
+  const dir = dirname(file)
+  const linked = linkedPart(dirname(dir), basename(dir))
+  if (!linked) return false
+  if (!stillThere()) return true
+  throw new BrainLinkError(`${linkedSays(linked)}. Nothing was written: take ${what} out of ${file} yourself, then unlink again`)
+}
+
+/** Our part of a hooks file: a hook of ours, or the memory folder link set. Text that cannot be read as JSON may hold it. */
+function holdsOurPart(text: string, inbox: unknown): boolean {
+  let v: unknown
+  try { v = JSON.parse(text) } catch { return true }
+  if (!isObj(v)) return false
+  if (typeof inbox === 'string' && v.autoMemoryDirectory === inbox) return true
+  const hooks = isObj(v.hooks) ? v.hooks : {}
+  return Object.values(hooks).some(groups => Array.isArray(groups) && groups.some(g => isObj(g) && Array.isArray(g.hooks) && g.hooks.some(ownsHook)))
+}
+
+export function hooksDoneThroughLink(c: Changed, text: string): boolean {
+  const inbox = isObj(c.undo?.set) ? c.undo.set.autoMemoryDirectory : undefined
+  const what = inbox === undefined ? 'the seeyourai hooks' : 'the seeyourai hooks and autoMemoryDirectory'
+  return doneThroughLink(c.file, what, () => holdsOurPart(text, inbox))
+}
+
 /** Takes our part out of the file link wrote. */
 export async function unlinkHooksFile(c: Changed, what: string): Promise<Changed | null> {
   const file = c.file
   const text = await readPlain(file)
-  if (text === null) return null
+  if (text === null || hooksDoneThroughLink(c, text)) return null
   const u = c.undo ?? {}
   const original = typeof u.original === 'string' ? u.original : null
   if (sha(text) === u.wrote) {

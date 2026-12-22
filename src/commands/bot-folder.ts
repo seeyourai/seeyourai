@@ -4,9 +4,9 @@
 // watchdog.ts.
 
 import { hookTelegramToken } from '../harness/index.ts'
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync } from 'node:fs'
 import { appendFile, lstat, mkdir, readFile, readdir, readlink, realpath, stat, symlink, unlink, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import type { BotContext } from '../agents/index.ts'
 import type { Logger } from '../lib/core/log.ts'
 import { launcherOf } from '../lib/core/assets.ts'
@@ -15,6 +15,7 @@ import { ensureBotSkillsDir, harnessSkillsDir } from '../brain/skills-dir.ts'
 import { skillLibrary } from '../skills/index.ts'
 import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../channels/command.ts'
 import { CONTAINER_READ_DENY } from '../lib/bot/app-guard.ts'
+import { LinkedPathError, linkedPart, linkedSays } from '../lib/core/linked-path.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { RESUME_REMINDER } from '../new-agent/view.ts'
 import { addStewardSpellings, replaceLegacyHostSteps } from '../host/index.ts'
@@ -26,6 +27,7 @@ import { AGENT_SESSION_ENV } from '../lib/core/agent-session.ts'
 import { channel, isChannelServerSpec } from '../channels/index.ts'
 
 async function ensureGitignoreLine(path: string, line: string): Promise<void> {
+  if ((await lstat(path).catch(() => null))?.isSymbolicLink()) return // never through a link; provisionAgentFolder says so
   let content = ''
   try {
     content = await readFile(path, 'utf8')
@@ -53,6 +55,7 @@ export async function provisionSkills(ctx: BotContext): Promise<void> {
   // The skills this bot switched on (BOT_SKILLS) that the library has; a harness skill of the same name wins.
   const wanted = library.on(ctx.raw).filter(n => libNames.has(n) && !harnessNames.includes(n))
   if (!src && !wanted.length && !(await isLinkedSomewhere(ctx.botDir))) return
+  if (await linkedSkillsDir(ctx.botDir)) return
   const destRoot = await ensureBotSkillsDir(ctx.botDir)
   const giti = join(destRoot, '.gitignore')
 
@@ -66,6 +69,27 @@ export async function provisionSkills(ctx: BotContext): Promise<void> {
   if (await Bun.file(giti).exists()) {
     await ensureGitignoreLine(giti, '/.gitignore')
   }
+}
+
+/**
+ * The link that keeps skills from being written into `.claude/skills`, or null. seeyourai's own link there, to the
+ * agent's `.agents/skills` (brain/skills-dir.ts), is followed, unless `.agents` or `.agents/skills` is a link itself.
+ * A real `.claude/skills` folder is used as it is.
+ */
+async function linkedSkillsDir(botDir: string): Promise<string | null> {
+  const found = linkedPart(botDir, '.claude/skills')
+  const skills = join(botDir, '.claude', 'skills')
+  if (found !== null && found !== skills) return found
+  const st = await lstat(skills).catch(() => null)
+  if (st && !st.isSymbolicLink()) return found
+  if (!st) return linkedPart(botDir, '.agents/skills')
+  // Where it really leads decides; its text only when it leads nowhere yet.
+  const own = join(botDir, '.agents', 'skills')
+  const byText = resolve(dirname(skills), await readlink(skills)) === resolve(own)
+  const real = await realpath(skills).catch(() => null)
+  const ours = real !== null ? real === await realpath(own).catch(() => null) : byText
+  // A link on the way to `.agents/skills` is the one to name.
+  return (ours || byText ? linkedPart(botDir, '.agents/skills') : null) ?? (ours ? null : found)
 }
 
 // A bot with a skills folder may still hold library links to take out, even with nothing to add.
@@ -119,6 +143,7 @@ async function pruneLibraryLinks(lib: string, keep: Set<string>, destRoot: strin
     gone.push(`/${name}`)
   }
   if (!gone.length) return
+  if ((await lstat(giti).catch(() => null))?.isSymbolicLink()) return
   const lines = (await readFile(giti, 'utf8').catch(() => '')).split('\n')
   await writeFile(giti, lines.filter(l => !gone.includes(l)).join('\n'))
 }
@@ -142,6 +167,7 @@ async function pruneRetiredSkillLinks(harnessDir: string, destRoot: string, giti
     gone.push(`/${name}`)
   }
   if (!gone.length) return
+  if ((await lstat(giti).catch(() => null))?.isSymbolicLink()) return
   const lines = (await readFile(giti, 'utf8').catch(() => '')).split('\n')
   await writeFile(giti, lines.filter(l => !gone.includes(l)).join('\n'))
 }
@@ -161,6 +187,7 @@ export async function provisionTelegramEnv(ctx: BotContext): Promise<void> {
 }
 
 const TELEGRAM_RULE_MARKER = RULE_MARKER
+const TELEGRAM_RULE = 'rules/seeyourai-telegram.md'
 const telegramRule = (tool: string) =>
   `${TELEGRAM_RULE_MARKER}\n\nFor Telegram messages, call \`${tool}\` with the chat_id from the message.\n`
 const SERVER_TELEGRAM_RULE = telegramRule('mcp__telegram__reply')
@@ -172,8 +199,9 @@ export async function provisionTelegramInstructions(ctx: BotContext): Promise<vo
   const rule = channels.includes(OWN_TELEGRAM_CHANNEL) ? SERVER_TELEGRAM_RULE
     : channels.some(isTelegramChannel) ? PLUGIN_TELEGRAM_RULE : null
   const claudeDir = join(ctx.botDir, '.claude')
-  const rulePath = 'rules/seeyourai-telegram.md'
+  const rulePath = TELEGRAM_RULE
   const file = join(claudeDir, rulePath)
+  if (linkedPart(ctx.botDir, join('.claude', rulePath))) return
   const ignoreRule = () => ensureGitignoreLine(join(claudeDir, '.gitignore'), `/${rulePath}`)
   const stat = await lstat(file).catch(e => {
     if (e.code !== 'ENOENT') throw e
@@ -211,6 +239,7 @@ const SHAPE_SOUL_RULE = 'rules/seeyourai-shape-soul.md'
 async function provisionManagedRule(ctx: BotContext, rulePath: string, text: string | null): Promise<void> {
   const claudeDir = join(ctx.botDir, '.claude')
   const file = join(claudeDir, rulePath)
+  if (linkedPart(ctx.botDir, join('.claude', rulePath))) return
   const st = await lstat(file).catch(e => {
     if (e.code !== 'ENOENT') throw e
     return null
@@ -287,6 +316,7 @@ export async function provisionSoulImport(ctx: BotContext): Promise<void> {
 export async function provisionAboutYou(ctx: BotContext, log?: Logger): Promise<void> {
   const claudeDir = join(ctx.botDir, '.claude')
   const file = join(claudeDir, ABOUT_YOU_RULE)
+  if (linkedPart(ctx.botDir, join('.claude', ABOUT_YOU_RULE))) return
   const stat = await lstat(file).catch(e => {
     if (e.code !== 'ENOENT') throw e
     return null
@@ -353,6 +383,11 @@ export async function provisionTelegramPluginOff(ctx: BotContext, log?: Logger):
   const file = join(ctx.botDir, '.claude', 'settings.local.json')
   const marker = join(ctx.stateDir, 'telegram-plugin-off')
   const marked = await stat(marker).then(() => true, () => false)
+  const linked = linkedPart(ctx.botDir, SETTINGS_LOCAL)
+  if (linked) {
+    if (wanted) await log?.(`server:telegram: ${linkedSays(linked)}. The Telegram plugin was not turned off for this agent`)
+    return
+  }
   const raw = await readFile(file, 'utf8').catch(() => null)
   let settings: Record<string, unknown> = {}
   if (raw !== null && raw.trim()) {
@@ -437,6 +472,7 @@ export const resumeReminderCommand = (): string => `if [ -n "$${AGENT_SESSION_EN
 // The "back online" ping, as a SessionStart(startup) hook merged into a gitignored
 // .claude/settings.local.json. Idempotent, and keeps any keys/hooks the bot set itself.
 export async function provisionHooks(ctx: BotContext): Promise<void> {
+  refuseLinkedSettings(ctx.botDir)
   await mkdir(join(ctx.botDir, '.claude'), { recursive: true })
   const settingsPath = join(ctx.botDir, '.claude', 'settings.local.json')
 
@@ -571,6 +607,7 @@ export async function approveOwnMcpServers(botDir: string): Promise<void> {
   }
   for (const dir of [botDir]) {
     const file = join(dir, '.claude', 'settings.local.json')
+    if (linkedPart(dir, SETTINGS_LOCAL)) continue
     let settings: Record<string, unknown> = {}
     const raw = await readFile(file, 'utf8').catch(() => null)
     if (raw !== null && raw.trim()) {
@@ -593,9 +630,42 @@ export async function approveOwnMcpServers(botDir: string): Promise<void> {
   }
 }
 
+const SETTINGS_LOCAL = '.claude/settings.local.json'
+/** What a start writes in `.claude` and can do without: a link there is left alone and named. */
+const OPTIONAL_WRITES = [
+  '.claude/.gitignore',
+  ...[TELEGRAM_RULE, ABOUT_YOU_RULE, SAFETY_RULE, LEARNING_RULE, ACT_THEN_TELL_RULE, HOST_RULE, SHAPE_SOUL_RULE].map(r => `.claude/${r}`),
+]
+
+/** The agent's safety settings (the app guard's deny rules and hook) are in this file: without them it is not started. */
+function refuseLinkedSettings(botDir: string): void {
+  // The file itself must not be a link at all: one that stays inside the folder would have that other file overwritten.
+  const file = join(botDir, SETTINGS_LOCAL)
+  const linked = linkedPart(botDir, SETTINGS_LOCAL) ?? (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ? file : null)
+  if (linked) throw new LinkedPathError(`${linkedSays(linked)}. The agent's safety settings live there, so it is not started without them`)
+}
+
+/** One line for each link that a start leaves alone. */
+async function sayLinked(ctx: BotContext, log: Logger): Promise<void> {
+  const found = new Set<string>()
+  for (const rel of OPTIONAL_WRITES) {
+    // A file that is itself a link is left alone too, also one that stays inside the folder.
+    const path = join(ctx.botDir, rel)
+    const linked = linkedPart(ctx.botDir, rel) ?? ((await lstat(path).catch(() => null))?.isSymbolicLink() ? path : null)
+    if (linked) found.add(linked)
+  }
+  const skills = await linkedSkillsDir(ctx.botDir)
+  if (skills) found.add(skills)
+  // Below seeyourai's own link only the file itself counts.
+  else if ((await lstat(join(ctx.botDir, '.claude', 'skills', '.gitignore')).catch(() => null))?.isSymbolicLink()) found.add(join(ctx.botDir, '.claude', 'skills', '.gitignore'))
+  for (const path of found) await log(`${linkedSays(path)}. Nothing was written there`)
+}
+
 // Skills + hooks. A bot launched with `--restricted` ignores project settings and has no
 // Skill tool, so it gets neither, and sends no back-online ping: the log says so.
 export async function provisionAgentFolder(ctx: BotContext, log: Logger): Promise<void> {
+  if (!ctx.restricted) refuseLinkedSettings(ctx.botDir)
+  await sayLinked(ctx, log)
   if (ctx.restricted) {
     await log('restricted agent — not provisioning session hooks/skills (--restricted ignores them); it sends no back-online ping')
     return

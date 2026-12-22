@@ -30,6 +30,7 @@ import { homedir } from 'node:os'
 import { declaredChannels } from './status.ts'
 import { isChannelServerSpec } from './setup.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { linkedPart, linkedSays } from '../lib/core/linked-path.ts'
 import type { Logger } from '../lib/core/log.ts'
 
 export const ENABLED_KEY = 'enabledMcpjsonServers'
@@ -144,6 +145,11 @@ export async function ensureOwnServersApproved(botDir: string, botCmd: string, d
         continue
       }
       if (!edit.changed) continue
+      const linked = linkedPart(enable ? botDir : deps.gitRoot!, join('.claude', 'settings.local.json'))
+      if (linked) {
+        await log?.(`mcp approval: ${linkedSays(linked)}. ${names.join(', ')} could not be approved there`)
+        continue
+      }
       await mkdir(join(path, '..'), { recursive: true })
       await writeFileAtomic(path, edit.json)
       result.wrote.push({ path, enabled: edit.enabled, unrejected: edit.unrejected })

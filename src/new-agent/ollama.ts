@@ -11,6 +11,7 @@ import { onEnd } from '../lib/core/on-end.ts'
 import { hideCredentials } from '../lib/core/hide-credentials.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
+import { linkedPart, linkedSays } from '../lib/core/linked-path.ts'
 import { INSTRUCTIONS_FILE, instructionsFileIn } from '../brain/instructions-file.ts'
 import { DEFAULT_OLLAMA_URL, providerUrl } from '../harness/index.ts'
 import { attachmentsRule, DEFAULT_REPLIES, launchRefusal, REPLIES, suggestProviderCmd, THINKING_OFF, webServerSpec, type Replies } from '../agent-settings/index.ts'
@@ -215,7 +216,14 @@ export async function placeBot(o: PlaceBotOpts): Promise<void> {
     if (o.agentsMd !== undefined && !instructionsFileIn(botDir)) {
       writeFileSync(join(botDir, INSTRUCTIONS_FILE), o.agentsMd, { flag: 'wx' })
       wroteAgentsMd = true
+      const links = new Set<string>()
       for (const [rel, text] of Object.entries(o.files ?? {})) {
+        const linked = linkedPart(botDir, rel)
+        if (linked) {
+          if (!links.has(linked)) o.say(`${linkedSays(linked)}. Nothing was written there`)
+          links.add(linked)
+          continue
+        }
         const f = join(botDir, rel)
         if (existsSync(f)) continue
         mkdirSync(dirname(f), { recursive: true })

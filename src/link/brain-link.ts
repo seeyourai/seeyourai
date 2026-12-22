@@ -24,8 +24,9 @@
 import { constants } from 'node:fs'
 import { lstat, mkdir, open, readdir, readFile, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, resolve, basename, dirname } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { linkedPart, linkedSays } from '../lib/core/linked-path.ts'
 import { BrainLinkError, KNOWN_TOOLS, placeOf, realOr, skillsDirFor, type WhereOpts } from './link-place.ts'
 import { dropLinks, linkFileOf, readLinks, saveLinks, sha, skillName, type BrainLink, type DropResult } from './link-records.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
@@ -209,6 +210,10 @@ export async function linkBrain(o: WhereOpts & { agent: string; to: string; idOf
   const { tool, dir } = await skillsDirFor(o.to, o)
   // A known tool's skills folder is made (a project may not have one yet); a folder you name must exist.
   if (tool === 'claude') await plainDirs(join(o.cwd, '.claude'), true)
+  // `--to <folder>/skills` inside a `.claude` or `.codex` that is a link would write into what it leads to.
+  const holder = dirname(dir)
+  const linked = ['.claude', '.codex'].includes(basename(holder)) ? linkedPart(dirname(holder), basename(holder)) : null
+  if (linked) throw new BrainLinkError(`${linkedSays(linked)} (nothing written)`)
   await plainDirs(dir, tool !== 'folder')
   const skillDir = join(dir, skillName(o.agent))
   const file = linkFileOf(dir, o.agent)
