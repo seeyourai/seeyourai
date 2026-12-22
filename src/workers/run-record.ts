@@ -29,6 +29,8 @@ export interface JobQuestion {
   answeredAt?: number
   /** Who answered: the agent, the owner, or how (mail, answer command). */
   answeredBy?: string
+  /** The job has read the answer. */
+  told?: true
 }
 
 /** What a job proposed to its agent (the content went by mail; only this stays on the job). */

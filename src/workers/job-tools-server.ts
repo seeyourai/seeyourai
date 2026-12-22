@@ -52,7 +52,7 @@ export const TOOLS = [
   },
   {
     name: 'land',
-    description: 'Land your change: the computer your agent lives on brings your commits in and runs your agent\'s own landing steps, then tells you: merged, or stopped and why. COMMIT FIRST, and have exactly these commits reviewed with `helper`: it is refused unless that reviewer said SHIP, and a new or amended commit needs a new review. Off until your owner turns it on for this repo. `title`: one line. `text`: what changed, why, what you checked; it may become public, so nothing private. At most 3 tries. If a reviewer said OWNER DECIDES, do not land: call done. If the wait runs out, call this again with {"wait":true}.',
+    description: 'Land your change: the computer your agent lives on brings your commits in and runs your agent\'s own landing steps, then tells you: merged, or stopped and why. COMMIT FIRST, and have exactly these commits reviewed with `helper`: it is refused unless that reviewer said SHIP, and a new or amended commit needs a new review. Off until your owner turns it on for this repo. `title`: one line. `text`: what changed, why, what you checked; it may become public, so nothing private. At most 3 tries. It may first answer what is new since you started (commits in the same files, your agent\'s changed notes, comments on your card, a message): nothing has landed then, so read it, and call land again if your change is still right. If a reviewer said OWNER DECIDES, do not land: call done. If the wait runs out, call this again with {"wait":true}.',
     inputSchema: { type: 'object', properties: { title: { type: 'string' }, text: { type: 'string' }, wait: { type: 'boolean', description: 'Only to go on waiting for a landing you already started' } } },
   },
   {

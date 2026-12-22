@@ -421,6 +421,19 @@ export async function dropJobBranch(repoDir: string, jobId: string, shas: readon
   if (at.code === 0 && shas.includes(at.stdout.trim())) await git(['branch', '-D', '--quiet', `job/${jobId}`], { cwd: repoDir })
 }
 
+/** Where a look at a job's commits before they land keeps them in the owner's checkout: a ref of ours, never a branch, so one that is left behind stops nothing. */
+const LOOKS = 'refs/seeyourai/look/'
+/** Take the refs of looks out of a checkout: one job's, or all but those `keep` names. False = git could not say or do it. */
+export async function dropLooks(repoDir: string, which: { jobId: string } | { keep: (jobId: string) => boolean }): Promise<boolean> {
+  const drop = async (id: string) => (await realGit(['update-ref', '--no-deref', '-d', `${LOOKS}${id}`], { cwd: repoDir })).code === 0
+  if ('jobId' in which) return JOB_ID_RE.test(which.jobId) && drop(which.jobId)
+  const r = await realGit(['for-each-ref', '--format=%(refname)', LOOKS], { cwd: repoDir })
+  if (r.code !== 0) return false
+  let ok = true
+  for (const id of r.stdout.split('\n').filter(Boolean).map(l => l.trim().slice(LOOKS.length))) if (JOB_ID_RE.test(id) && !which.keep(id)) ok = await drop(id) && ok
+  return ok
+}
+
 /** The commit the remote's default branch is at now, fetched into the checkout `cwd`. */
 export type RemoteTip = (cwd: string, jobId: string, signal?: AbortSignal) => Promise<{ ok: true; sha: string } | { ok: false; error: string }>
 /**
@@ -447,6 +460,41 @@ export const remoteDefaultTip = async (cwd: string, jobId: string, signal?: Abor
 /** Is `sha` part of the history of `tip`, in the checkout `cwd`? Anything git cannot answer (an unknown commit) is no. */
 export const isAncestor = async (cwd: string, sha: string, tip: string): Promise<boolean> =>
   /^[0-9a-f]{40,64}$/.test(sha) && (await realGit(['--no-replace-objects', 'merge-base', '--is-ancestor', sha, tip], { cwd })).code === 0
+
+/** A commit of the default branch, and which of the files asked about it changes. */
+export interface TouchedCommit { sha: string; subject: string; files: string[] }
+/** The most commits of the default branch looked at. */
+const TOUCHED_MAX = 500
+
+/**
+ * The commits between `since` and `tip` on the default branch (its own line: a merge is one, with all it brought) that change a file
+ * which `base`..`commit` changes too, newest first. A renamed file counts under both names. `since` is where it was last looked at; one that is
+ * no longer part of the branch (its history was rewritten), or older than `base`, is `base` instead.
+ */
+export async function mainTouched(o: { repoDir: string; base: string; commit: string; since?: string; tip: string }): Promise<{ ok: true; commits: TouchedCommit[]; more: boolean } | { ok: false }> {
+  const git = (args: string[]) => realGit(['--no-replace-objects', ...args], { cwd: o.repoDir })
+  const how = ['--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none']
+  const names = (out: string) => out.split('\0').map(f => f.replace(/^\n+/, '')).filter(Boolean)
+  const from = o.since && await isAncestor(o.repoDir, o.since, o.tip) && !await isAncestor(o.repoDir, o.since, o.base) ? o.since : o.base
+  const mine = await git(['diff', ...how, o.base, o.commit])
+  const list = await git(['rev-list', '--first-parent', `--max-count=${TOUCHED_MAX + 1}`, `${from}..${o.tip}`])
+  const all = await git(['diff', ...how, from, o.tip])
+  if (mine.code !== 0 || list.code !== 0 || all.code !== 0) return { ok: false }
+  const own = new Set(names(mine.stdout))
+  const shas = list.stdout.split('\n').filter(Boolean)
+  // The usual case, said by one look: nothing of ours is different there.
+  if (!shas.length || !names(all.stdout).some(f => own.has(f))) return { ok: true, commits: [], more: false }
+  const commits: TouchedCommit[] = []
+  for (const sha of shas.slice(0, TOUCHED_MAX)) {
+    const d = await git(['diff', ...how, `${sha}^1`, sha])
+    if (d.code !== 0) return { ok: false }
+    const files = names(d.stdout).filter(f => own.has(f))
+    if (!files.length) continue
+    const s = await git(['show', '-s', '--format=%s', sha])
+    commits.push({ sha, subject: s.stdout.trim(), files })
+  }
+  return { ok: true, commits, more: shas.length > TOUCHED_MAX }
+}
 
 /**
  * One commit with exactly the files of `commit`, on top of `base`, with the message in `messageFile`; no branch moves. Made by git
@@ -516,8 +564,9 @@ async function ownRemote(git: BundleGit, cwd: string, expectRepo?: string): Prom
  * written, each by an explicit name and never forced, so main and the branch checked out are not touched. `repoDir` must BE a
  * checkout (its top folder, or with `allowSubdir` any folder inside one) and is never created. `expectRepo`: the job's --repo URL;
  * when given, the checkout's `origin` must be that repo. Fetching the same bundle again is a no-op.
+ * `look`: no branch is written; the job's one branch goes to its look ref instead, over whatever is there (dropLooks takes it away).
  */
-export async function fetchJobBundle(o: { bundleFile: string; jobId: string; repoDir: string; expectRepo?: string; allowSubdir?: boolean; git?: BundleGit; remoteFetch?: RemoteFetch }): Promise<{ ok: true; branches: FetchedBranch[] } | { ok: false; error: string }> {
+export async function fetchJobBundle(o: { bundleFile: string; jobId: string; repoDir: string; expectRepo?: string; allowSubdir?: boolean; look?: true; git?: BundleGit; remoteFetch?: RemoteFetch }): Promise<{ ok: true; branches: FetchedBranch[] } | { ok: false; error: string }> {
   const git = o.git ?? realGit
   if (!JOB_ID_RE.test(o.jobId)) return { ok: false, error: 'not a job id' }
   const head = await inspectBundle(o.bundleFile, o.jobId, o.git)
@@ -553,15 +602,16 @@ export async function fetchJobBundle(o: { bundleFile: string; jobId: string; rep
   if (missingStart(v)) return { ok: false, error: `this checkout does not have the commit the job started from: ${FETCH_FIRST}` }
   if (v.code !== 0) return { ok: false, error: `the bundle does not fit this checkout (does it have the commit the job started from?): ${lastLine(v.stderr || v.stdout)}` }
   const branches = head.refs.map(r => ({ branch: r.ref.replace(/^refs\/heads\//, ''), sha: r.sha, ref: r.ref }))
+  if (o.look && branches.length !== 1) return { ok: false, error: 'the bundle holds more than the job\'s own branch' }
   const existing: string[] = []
-  for (const b of branches) {
+  for (const b of o.look ? [] : branches) {
     const cur = await git(['rev-parse', '--verify', '--quiet', `${b.ref}^{commit}`], { cwd })
     if (cur.code === 0 && cur.stdout.trim() !== b.sha) existing.push(b.branch)
   }
   if (existing.length) return { ok: false, error: `${existing.join(', ')} already exists here at a different commit: delete or rename it first` }
   const f = await git([
     '-c', 'transfer.fsckObjects=true', '-c', 'fetch.fsckObjects=true', '-c', 'fetch.recurseSubmodules=false',
-    'fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-gc', '--', o.bundleFile, ...branches.map(b => `${b.ref}:${b.ref}`),
+    'fetch', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--no-auto-gc', '--', o.bundleFile, ...branches.map(b => (o.look ? `+${b.ref}:${LOOKS}${o.jobId}` : `${b.ref}:${b.ref}`)),
   ], { cwd })
   if (f.code !== 0) return { ok: false, error: `git fetch failed: ${lastLine(f.stderr || f.stdout)}` }
   return { ok: true, branches: branches.map(b => ({ branch: b.branch, sha: b.sha })) }
