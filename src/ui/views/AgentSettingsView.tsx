@@ -90,7 +90,7 @@ export function AgentSettingsView() {
       <h1 className="page m-0">Agent settings</h1>
       <BrainFolderPanel />
       <Section title="Defaults for every agent"><InstallDefaults /></Section>
-      <Section title="Host"><HostSwitchRow /></Section>
+      <Section title="Steward"><HostSwitchRow /></Section>
       <Section title="Agent messages"><ChannelsCheck /></Section>
       <AgentMail />
     </SectionStack>

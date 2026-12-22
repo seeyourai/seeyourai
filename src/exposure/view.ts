@@ -34,7 +34,7 @@ export interface Exposure { key: string; text: string; agents: string[] }
 
 export interface ExposureReport {
   generatedAt: string
-  /** Changes when the list of biggest exposures changes (the Host's review runs on it). */
+  /** Changes when the list of biggest exposures changes (the Steward's review runs on it). */
   signature: string
   biggest: Exposure[]
   agents: AgentExposure[]

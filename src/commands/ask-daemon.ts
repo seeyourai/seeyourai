@@ -52,7 +52,7 @@ export async function daemonStart(port: number, home: string, bot: string, d: As
   return null
 }
 
-/** A Host's proposed settings change (host/routes.ts): the dashboard's answer, or null when it could not be asked. */
+/** A Steward's proposed settings change (host/routes.ts): the dashboard's answer, or null when it could not be asked. */
 export async function daemonPropose(port: number, home: string, body: Record<string, unknown>, d: AskDeps = {}, route: 'propose' | 'do' = 'propose'): Promise<{ status: number; body: Record<string, unknown> } | null> {
   return ask(port, home, `/api/maintainer/${route}`, d, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
 }

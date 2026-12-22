@@ -27,8 +27,9 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     process.stdout.write(`internal ${sub}: a command seeyourai and its agents run, with no help of its own. It may act as soon as it is run. Nothing was done.\nCommands for people: seeyourai --help\n`)
     return
   }
-  // The Host's own tools (not in the help): `internal host <verb>`.
-  if (sub === 'host') return (await import('./maintainer-cli.ts')).runHost(args.slice(1), daemon)
+  // The Steward's own tools (not in the help): `internal steward <verb>`.
+  // `host` is the older word, which earlier instructions files still use.
+  if (sub === 'steward' || sub === 'host') return (await import('./maintainer-cli.ts')).runHost(args.slice(1), daemon)
   if (sub === 'job-browser-probe') {
     const [, executable, tmpDir, marker, bind] = args
     if (!executable || !tmpDir || !marker) die('job browser probe: missing executable, temp folder or marker')
@@ -37,7 +38,7 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     return
   }
   // What the bundled Buzz plugin starts: text between Buzz and the agents (buzz/bridge.ts).
-  // The exposure report, for the Host and other agents to read (not in the help): `internal exposure [--agent NAME] [--json] [--verbose]`.
+  // The exposure report, for the Steward and other agents to read (not in the help): `internal exposure [--agent NAME] [--json] [--verbose]`.
   if (sub === 'exposure') {
     const { collectExposure, exposureText } = await import('../exposure/index.ts')
     const { values, bools } = parseArgs(args.slice(1), { valueFlags: ['agent'], boolFlags: ['json', 'verbose'] })
@@ -267,7 +268,7 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
   const botEnvPath = process.env.BOT_ENV
   // Before its launch command is read: bypass by default becomes auto mode, once (agent-settings/permissions.ts).
   const permSwitch = sub === 'watchdog' && botEnvPath ? await switchDefaultBypassAt(botEnvPath) : null
-  // An existing Host pinned to default (or bypass / acceptEdits) is rewritten to auto before this launch.
+  // An existing Steward pinned to default (or bypass / acceptEdits) is rewritten to auto before this launch.
   const maintainerMode = sub === 'watchdog' && botEnvPath ? repairMaintainerLaunchFile(botEnvPath) : null
   const resolveOpts = {
     selfHarnessDir: SELF_HARNESS,

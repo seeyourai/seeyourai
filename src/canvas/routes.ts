@@ -37,7 +37,7 @@ export async function canvasRoutes(req: Request, url: URL, ctx: RouteCtx, o: Can
     if (!ref) return no(`unknown agent: ${m[1]} (unknown bot)`, 404)
     const canvas = await loadCanvas(home, ref.name)
     if (!isAction) return Response.json({ bot: ref.name, canvas }, nostore)
-    // A tap writes an inbound line into the thread: the Host's door applies.
+    // A tap writes an inbound line into the thread: the Steward's door applies.
     const closed = maintainerWriteGate(home, ref.name, ctx)
     if (closed) return closed
 

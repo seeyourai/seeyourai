@@ -5,7 +5,7 @@
 //   learn undo <c-id> [--agent X]            propose the reverse of an accepted change, as a new card
 //   learn show <c-id> [--agent X]            one change in the agent's queue: state, text, why, who proposed it, when
 //   learn withdraw <c-id> [--agent X]        take back a proposal of the agent's own while it is still queued (kept as withdrawn)
-//   learn generalize-result <agent> <c-id> --card <card> --nonce <n> --file <path>   the Host's rewrite of a line the owner asked to make general; it waits on the owner as a before/after; for a revision the owner asked for (Change it…) it replaces the waiting rewrite on the same card
+//   learn generalize-result <agent> <c-id> --card <card> --nonce <n> --file <path>   the Steward's rewrite of a line the owner asked to make general; it waits on the owner as a before/after; for a revision the owner asked for (Change it…) it replaces the waiting rewrite on the same card
 //   learn history [--agent X] [--since DATE] every proposal and decision, from the agent's own growth log
 
 import { readFile } from 'node:fs/promises'
@@ -64,7 +64,7 @@ const changeId = (verb: string, id: string | undefined): string => {
 async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
   const f = flags(args, ['agent', 'why', 'since', 'card', 'file', 'nonce'], [])
   const [first, ...rest] = f.pos
-  // The Host names the agent whose line it is, so it needs no BOT_NAME of that agent.
+  // The Steward names the agent whose line it is, so it needs no BOT_NAME of that agent.
   const agent = first === 'generalize-result' ? (rest[0] ?? '') : f.v.agent ?? d.env.BOT_NAME ?? (await thisBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name
   const api = await client(d)
   if (first === 'generalize-result') {

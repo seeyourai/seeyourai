@@ -71,7 +71,7 @@ export async function setScheduleDelivery(botsDir: string, bot: string, to: Deli
     throw new Error(`no such agent declaration: ${envPath}`)
   }
   const env = parseEnvFile(text)
-  if (isMaintainerEnv(env)) throw new Error(`${bot} is this computer's Host, whose launch command is fixed`)
+  if (isMaintainerEnv(env)) throw new Error(`${bot} is this computer's Steward, whose launch command is fixed`)
   const on = to === 'channel'
   const harnessDir = env.SEEYOURAI_DIR ? expandTilde(env.SEEYOURAI_DIR) : selfHarnessDir
   const botDir = expandTilde(env.BOT_DIR || join(dirname(botsDir), 'checkouts', bot))

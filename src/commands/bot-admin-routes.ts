@@ -133,7 +133,7 @@ async function run(key: string, name: string, what: What, fn: () => Promise<obje
   return first ? Response.json(first.body, { status: first.status, ...nostore }) : Response.json({ pending: true }, { status: 202, ...nostore })
 }
 
-/** What the Host's switch needs to make one now: started like any agent, as the command does. */
+/** What the Steward's switch needs to make one now: started like any agent, as the command does. */
 function hostEnsureDeps(o: BotAdminOpts): Omit<EnsureDeps, 'seeyouraiHome'> {
   const life = { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession, currentSession: async () => null, ...o.deps?.lifecycle }
   return { harnessDir: o.harnessDir, lifecycle: life, newBotDeps: { hasSession: o.hasSession }, bringUp: agentControl(life).bringUp }
@@ -333,7 +333,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
     // It types into the bot's REPL, so it follows the device's Terminal switch (access/terminal-access).
     const allowed = await accessAt(homeOf(o)).terminalPermission(req, ctx)
     if (!allowed.ok) return terminalRefusalResponse(allowed)
-    // The Host takes nothing typed into its session from a person's device or another computer.
+    // The Steward takes nothing typed into its session from a person's device or another computer.
     const closed = maintainerWriteGate(homeOf(o), name, ctx)
     if (closed) return closed
     try {
@@ -432,8 +432,8 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         // Turning permission checks off is the owner's own call (permissionModeRoutes): not this
         // machine's other processes, the bot itself included, nor a device without a session.
         const before = parseEnvFile(await readFile(f, 'utf8'))
-        // The role is set once, when the agent is made; the Host's permission mode stays the one its launch command pins.
-        // Only an owner session may switch the Host's own checks off (and bypass below asks for a fresh proof as well).
+        // The role is set once, when the agent is made; the Steward's permission mode stays the one its launch command pins.
+        // Only an owner session may switch the Steward's own checks off (and bypass below asks for a fresh proof as well).
         const byOwner = requireOwnerSession(ctx) === null
         const protectedWhy = protectedWrite(before, key, body?.unset ? null : body?.value ?? '', byOwner)
         if (protectedWhy) return no(protectedWhy, 403)
@@ -445,7 +445,7 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
         }
         // "Act on its own" is on by default: turning it (back) on, by unsetting it or writing an on value, is the owner's, with a fresh proof, as bypass is. Turning it off needs no more than the normal config rights.
         if (key === ACTS_KEY && (body?.unset || actsOnItsOwn({ [ACTS_KEY]: body?.value ?? '' }))) {
-          const refused = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'let the Host act on its own', 'bypass')
+          const refused = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), 'let the Steward act on its own', 'bypass')
           if (refused) return refused
         }
         if (ownerBypass) {
@@ -588,7 +588,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
         // Made, not up: whether it is up, only /state says.
         // Not signed in to Claude: made (and its service written), but not started.
         const up = await agentControl(life).bringUp(made.name, body.service, made.notSignedIn ? { notNow: NOT_SIGNED_IN_YET } : {})
-        // This computer's Host, once it has an agent (docs/HOST.md): in the background, never this request's failure.
+        // This computer's Steward, once it has an agent (docs/STEWARD.md): in the background, never this request's failure.
         // Not under the test sandbox: a test's agent must not grow a second one behind its back (tests/maintainer.test.ts covers it).
         if (process.env.SEEYOURAI_TEST_SANDBOX !== '1') void ensureMaintainer({ seeyouraiHome: o.seeyouraiHome, harnessDir: create.harnessDir, newBotDeps: { ready: create.ready, signedIn: create.signedIn, hasSession: create.hasSession, probe: create.probe }, bringUp: agentControl(life).bringUp })
           .catch(e => process.stderr.write(`maintainer: not made: ${errorText(e)}\n`))

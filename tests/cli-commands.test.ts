@@ -72,7 +72,7 @@ describe('job and worker help', () => {
   })
 })
 
-describe('the Host has no top-level command', () => {
+describe('the Steward has no top-level command', () => {
   const run = (...args: string[]) => Bun.spawnSync(['bun', 'src/cli.ts', ...args], { env: { ...process.env, SEEYOURAI_HOME: mkdtempSync(join(tmpdir(), 'syai-host-')), SEEYOURAI_TEST_SANDBOX: '1' }, stdout: 'pipe', stderr: 'pipe' })
   test('neither host nor maintainer is listed in the help', () => {
     expect(commandFor('host')).toBeUndefined()
@@ -82,25 +82,27 @@ describe('the Host has no top-level command', () => {
   test('the old word prints one line pointing to the dashboard', () => {
     const r = run('maintainer', 'status')
     expect(r.exitCode).not.toBe(0)
-    expect(r.stderr.toString() + r.stdout.toString()).toContain('now the Host')
+    expect(r.stderr.toString() + r.stdout.toString()).toContain('now the Steward')
   })
-  test('inside the Host\'s own session the old word forwards to the Host verb; elsewhere it still points to the dashboard', () => {
+  test('inside the Steward\'s own session the old word forwards to the Steward verb; elsewhere it still points to the dashboard', () => {
     const home = mkdtempSync(join(tmpdir(), 'syai-host-'))
     mkdirSync(join(home, 'bots'), { recursive: true })
     writeFileSync(join(home, 'bots', 'host.env'), `BOT_ID=bot_${'ab12'.repeat(8)}\nBOT_DIR=${home}\nBOT_ROLE=maintainer\n`)
     const go = (env: Record<string, string | undefined>) => Bun.spawnSync(['bun', 'src/cli.ts', 'maintainer', 'status'], { env: { ...process.env, SEEYOURAI_HOME: home, SEEYOURAI_TEST_SANDBOX: '1', SEEYOURAI_AGENT_SESSION: '', BOT_NAME: '', ...env }, stdout: 'pipe', stderr: 'pipe' })
     const inside = go({ SEEYOURAI_AGENT_SESSION: 'host', BOT_NAME: 'host' })
     expect(inside.exitCode).toBe(0)
-    expect(inside.stdout.toString()).toContain('Host:')
+    expect(inside.stdout.toString()).toContain('Steward:')
     for (const env of [{}, { SEEYOURAI_AGENT_SESSION: 'helperbot', BOT_NAME: 'helperbot' }, { SEEYOURAI_AGENT_SESSION: 'host' }]) {
       const out = go(env)
       expect(out.exitCode).not.toBe(0)
-      expect(out.stderr.toString() + out.stdout.toString()).toContain('now the Host')
+      expect(out.stderr.toString() + out.stdout.toString()).toContain('now the Steward')
     }
   })
-  test('`internal host status` runs', () => {
-    const r = run('internal', 'host', 'status')
-    expect(r.exitCode).toBe(0)
-    expect(r.stdout.toString()).toContain('Host:')
+  test('`internal steward status` runs, and the older `internal host` still does', () => {
+    for (const word of ['steward', 'host']) {
+      const r = run('internal', word, 'status')
+      expect(r.exitCode, word).toBe(0)
+      expect(r.stdout.toString(), word).toContain('Steward:')
+    }
   })
 })

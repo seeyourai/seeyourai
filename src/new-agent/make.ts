@@ -82,7 +82,7 @@ export interface NewBotDeps {
   home?: string
   /** Where the command was typed (the CLI sets it; the dashboard never does). Inside a brain repo, a new agent's folder defaults to `<brain>/<name>`. */
   cwd?: string
-  /** This computer's hostname, for the Host's folder in a one-repo brain (host/folder.ts). Default: the OS's. */
+  /** This computer's hostname, for the Steward's folder in a one-repo brain (host/folder.ts). Default: the OS's. */
   hostName?: () => string
   /** Where shortcuts go, and what they run; null = make none. */
   shortcut: { bindir: string; runner: string[] } | null
@@ -102,7 +102,7 @@ export interface NewBotDeps {
   reuseRetired?: boolean
   /** Set by the owner entry points. Never taken from a creation request. */
   trustAgy?: boolean
-  /** The built-in Host (host/make.ts ensureMaintainer): web chat only, its own template
+  /** The built-in Steward (host/make.ts ensureMaintainer): web chat only, its own template
    *  and permissions, BOT_ROLE in its .env, never the lead. Only ensureMaintainer sets it; never taken
    *  from a creation request (the dashboard's page or `agent new`). */
   role?: typeof MAINTAINER_ROLE
@@ -131,7 +131,7 @@ export interface NewBotPlan {
   /** The instructions file the folder already has (AGENTS.md or CLAUDE.md), so what it is
    *  for is already written; null when it has none. */
   instructionsFile: string | null
-  /** The Host only: the one-repo brain it joins (`<top>/host-<computer>`), or null in a plain brain (agents/<id>). */
+  /** The Steward only: the one-repo brain it joins (`<top>/host-<computer>`), or null in a plain brain (agents/<id>). */
   hostBrain?: string | null
   /** Claude is not signed in, so it is made but not started. */
   notSignedIn?: NotSignedIn
@@ -175,7 +175,7 @@ async function retiredProblem(home: string, name: string): Promise<string | null
   }
 }
 
-/** Why this cannot be an agent's name, or null. `maintainer` is the Host's alone (`isMaintainer`). */
+/** Why this cannot be an agent's name, or null. `maintainer` is the Steward's alone (`isMaintainer`). */
 export function nameError(name: string, isMaintainer = false): string | null {
   if (!name) return 'Give it a name.'
   if (!BOT_NAME_RE.test(name)) return "Letters, digits, '-' and '_' only, starting with a letter or digit, at most 64."
@@ -259,7 +259,7 @@ export async function planBot(r: NewBotRequest, d: NewBotDeps): Promise<NewBotPl
   // --- folder
   const typed = oneLine(r.dir ?? '')
   const inBrain = !typed && d.cwd && r.where === 'new' && !badName ? brainRepoAt(d.cwd) : null
-  // The Host joins a one-repo brain as any agent there does, in a folder named after this computer, so computers sharing the brain each keep their own.
+  // The Steward joins a one-repo brain as any agent there does, in a folder named after this computer, so computers sharing the brain each keep their own.
   const hostBrain = d.role === MAINTAINER_ROLE && !typed && r.where === 'new' ? hostBrainTop(d.seeyouraiHome) : null
   const takenInBrain = hostBrain ? await hostFolderTaken(hostBrain) : null
   const hostDir = hostBrain && takenInBrain ? hostFolderFor(hostBrain, (d.hostName ?? osHostname)(), p => takenInBrain(p) || others.some(o => sameFile(realish(o.dir), realish(p))), computerIdOf(d.seeyouraiHome)) : null
@@ -546,15 +546,15 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const repo = r.where === 'repo' ? expandTilde(oneLine(r.repo ?? ''), d.home ?? homedir()) : undefined
   const clone = d.clone ?? cloneQuietly
   const maintainer = d.role === MAINTAINER_ROLE
-  if (maintainer && (runsOn !== 'claude-code' || r.where !== 'new')) throw new NewBotError('the Host runs on Claude Code, in a new folder', 400)
+  if (maintainer && (runsOn !== 'claude-code' || r.where !== 'new')) throw new NewBotError('the Steward runs on Claude Code, in a new folder', 400)
   const purpose = maintainer ? maintainerPurpose() : cleanPurpose(r.purpose ?? '')
   const template = maintainer ? maintainerTemplate(d.seeyouraiHome, d.home ?? homedir()) : findTemplate(r.template) as BotTemplate
-  // The Host imports the shared memory of the one-repo brain it joined; any other agent, of the brain repo it was made from.
+  // The Steward imports the shared memory of the one-repo brain it joined; any other agent, of the brain repo it was made from.
   const brainTop = maintainer ? plan.hostBrain ?? null : d.cwd ? brainRepoAt(d.cwd) : null
   const sharedImport = brainTop ? sharedMemoryImport(dir, brainTop) : null
   const agentsMd = plan.instructionsFile ? undefined : withSoulImport(renderAgentsMd(name, purpose, template, { known: !!(await readAboutYou(d.seeyouraiHome).catch(() => '')) }, sharedImport))
   // A new agent gets its personality file; a folder that already has instructions keeps what it has.
-  // A Host in a brain repo (GIT_SYNC on) keeps its own state out of git (host/folder.ts).
+  // A Steward in a brain repo (GIT_SYNC on) keeps its own state out of git (host/folder.ts).
   const files = plan.instructionsFile ? undefined : { ...template.files, [SOUL_FILE]: soulTemplate(name), ...(maintainer && plan.hostBrain ? { '.gitignore': HOST_GITIGNORE } : {}) }
   const botsDir = botsDirOf(d.seeyouraiHome)
   const envPath = botEnvPath(botsDir, name)
@@ -563,7 +563,7 @@ async function make(r: NewBotRequest, d: NewBotDeps): Promise<CreatedBot> {
   const bin = program?.bin ?? CLAUDE_CODE.bin!
   const missing = await missingProgram(bin, undefined, d.ready, { service: r.service })
   if (missing) throw new NewBotError(bin === CLAUDE_CODE.bin ? missingProgramSays(missing) : `'${missing}' is not installed, or not where agents look for it, so an agent could not run.`, 400)
-  // The Host has the web chat only: no mail server, so no peer's mail reaches it (in a one-repo brain too).
+  // The Steward has the web chat only: no mail server, so no peer's mail reaches it (in a one-repo brain too).
   for (const name of ollama || maintainer ? (['web'] as const) : (['mail', 'web'] as const)) {
     const why = channel(name).missing(d.harnessDir)
     if (why) throw new NewBotError(`the ${name} channel cannot start: ${why}`, 500)

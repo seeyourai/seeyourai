@@ -4,6 +4,6 @@
 //   const report = await collectExposure({ ... })
 //   exposureText(report)          the same, to read in a terminal
 //
-// The report's shape is in ./view.ts (no files, for the page); its route and the Host's weekly look at it are in ./app.ts.
+// The report's shape is in ./view.ts (no files, for the page); its route and the Steward's weekly look at it are in ./app.ts.
 
 export { collectExposure, exposureText } from './report.ts'

@@ -1,15 +1,15 @@
-// Where the Host's folder goes, and the one-time move of an older Host's folder there.
+// Where the Steward's folder goes, and the one-time move of an older Steward's folder there.
 //
-// A plain brain keeps every agent, the Host too, at `<brain>/agents/<id>` (docs/BRAIN.md). A one-repo brain (a git
+// A plain brain keeps every agent, the Steward too, at `<brain>/agents/<id>` (docs/BRAIN.md). A one-repo brain (a git
 // repository with `shared/memory/MEMORY.md`, brainRepoAt) keeps its agents beside `shared/` as `<top>/<name>`, and
-// they import the shared memory. A Host there joins it the same way: `<top>/host-<computer>`, named after this
-// computer (not after the agent, `host`, which every computer's Host has), so several computers sharing one brain
+// they import the shared memory. A Steward there joins it the same way: `<top>/host-<computer>`, named after this
+// computer (not after the agent, `host`, which every computer's Steward has), so several computers sharing one brain
 // each keep their own. A generic hostname (macbook-pro, ubuntu…), or one taken here or on the brain's remote, gets
 // this computer's ID tag (`host-macbook-pro-1a2b3c`). It imports the shared memory and has GIT_SYNC on, so the brain
 // repo tracks it, with its own state (.watchdog, .mcp.json, settings.local.json) in its .gitignore. Mail stays off.
 // Only a brain root that is the repo's top, or directly in it, counts (brainRepoOf), never one nested deeper.
 //
-// A Host made before this, in such a brain, is at `<brain>/agents/<id>` and untracked. moveHostFolder moves it, while
+// A Steward made before this, in such a brain, is at `<brain>/agents/<id>` and untracked. moveHostFolder moves it, while
 // it is down, in steps that are each safe to run again (a stop at any point is finished by the next run):
 //   1. note the target in `<seeyourai home>/host-folder-move`, so a stop right after the rename still knows where it went;
 //   2. rename the folder (one step, same disk) and leave a link `agents/<id> -> <top>/host-<computer>`; if the link
@@ -19,9 +19,9 @@
 //   5. add the shared-memory import to its instructions, unless it is there (a linked instructions file is left),
 //      and its own state to its .gitignore;
 //   6. last, point BOT_DIR at the new folder and set GIT_SYNC=auto, in one write; the note is removed, and the
-//      Host's ID is recorded as moved, so one the owner moves back by hand stays where they put it.
+//      Steward's ID is recorded as moved, so one the owner moves back by hand stays where they put it.
 // Steps 2–4 run only under the brain repo's lock: held too long, the move waits for the next run, never goes ahead.
-// A running Host is never moved, a half-done move included. Nothing is copied or deleted. A plain brain, a Host at any other place, and a Host already moved are not touched.
+// A running Steward is never moved, a half-done move included. Nothing is copied or deleted. A plain brain, a Steward at any other place, and a Steward already moved are not touched.
 
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { lstat, readFile, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
@@ -45,7 +45,7 @@ import { hasSession as tmuxHasSession } from '../lib/system/tmux.ts'
 export const HOST_FOLDER_PREFIX = 'host-'
 /** In the seeyourai home: where a move in progress is going (step 1). */
 export const HOST_MOVE_NOTE = 'host-folder-move'
-/** In the seeyourai home: the ID of the Host that was moved, so one the owner moved back is not moved again. */
+/** In the seeyourai home: the ID of the Steward that was moved, so one the owner moved back is not moved again. */
 export const HOST_MOVED_MARK = 'host-folder-moved'
 
 /** This computer's name as a folder name: the hostname's first label, lower case, letters, digits and dashes. */
@@ -64,7 +64,7 @@ export const genericHostSlug = (slug: string): boolean => GENERIC_HOSTNAME.test(
 export const computerTag = (computerId: string | null | undefined): string => /^host_([0-9a-f]{6})/.exec(computerId ?? '')?.[1] ?? ''
 
 /**
- * The Host's folder in the one-repo brain at `top`: `host-<computer>`. When that name is a generic one (macbook-pro,
+ * The Steward's folder in the one-repo brain at `top`: `host-<computer>`. When that name is a generic one (macbook-pro,
  * ubuntu…) or is `taken` (here or on the brain's remote), the computer ID's tag is added (`host-<computer>-<tag>`),
  * which is the same each time on this computer and differs between computers; then `-2`, `-3`… if even that is taken.
  */
@@ -76,10 +76,10 @@ export function hostFolderFor(top: string, hostname: string, taken: (path: strin
   const base = tag ? `${bare}-${tag}` : bare
   if (!taken(base)) return base
   for (let i = 2; i < 100; i++) if (!taken(`${base}-${i}`)) return `${base}-${i}`
-  throw new Error(`no free folder for the Host in ${top}: ${basename(base)}, ${basename(base)}-2… are all taken`)
+  throw new Error(`no free folder for the Steward in ${top}: ${basename(base)}, ${basename(base)}-2… are all taken`)
 }
 
-/** The top of the one-repo brain this install uses, or null for a plain brain (the Host then lives in agents/<id>). */
+/** The top of the one-repo brain this install uses, or null for a plain brain (the Steward then lives in agents/<id>). */
 export function hostBrainTop(seeyouraiHome: string, env: Readonly<Record<string, string | undefined>> = process.env): string | null {
   return brainRepoOf(brainRoot(seeyouraiHome, env))
 }
@@ -89,7 +89,7 @@ export const pathTaken = (p: string): boolean => lstatSync(p, { throwIfNoEntry: 
 
 /**
  * The names at the top of the brain repo's remote branch (its upstream, else origin's default branch), as of the last
- * fetch: another computer's Host folder that is pushed but not pulled here yet. Empty when there is no remote.
+ * fetch: another computer's Steward folder that is pushed but not pulled here yet. Empty when there is no remote.
  */
 export async function remoteTopNames(top: string): Promise<Set<string>> {
   for (const ref of ['@{upstream}', 'refs/remotes/origin/HEAD']) {
@@ -105,7 +105,7 @@ export async function hostFolderTaken(top: string): Promise<(path: string) => bo
   return p => pathTaken(p) || (dirname(p) === top && remote.has(basename(p)))
 }
 
-/** What a Host's folder in a brain repo keeps out of git: this computer's own state, and its .mcp.json (an entry can hold a key). */
+/** What a Steward's folder in a brain repo keeps out of git: this computer's own state, and its .mcp.json (an entry can hold a key). */
 export const HOST_GITIGNORE_LINES = ['/.watchdog/', '/.mcp.json', '/.claude/settings.local.json'] as const
 export const HOST_GITIGNORE = `${HOST_GITIGNORE_LINES.join('\n')}\n`
 
@@ -120,7 +120,7 @@ export async function ensureHostIgnores(dir: string): Promise<boolean> {
   return true
 }
 
-/** The lines a Host in a one-repo brain imports, after the rest of its instructions (as bot-new's renderAgentsMd writes them). */
+/** The lines a Steward in a one-repo brain imports, after the rest of its instructions (as bot-new's renderAgentsMd writes them). */
 export function hostImportLines(dir: string, top: string): string[] {
   const shared = sharedMemoryImport(dir, top)
   return shared ? ['@memory/MEMORY.md', shared] : []
@@ -138,12 +138,12 @@ const kind = async (p: string): Promise<'dir' | 'link' | 'other' | null> => {
   } catch { return null }
 }
 
-/** What there is to move: the Host whose BOT_DIR is exactly `<brain>/agents/<id>` in a one-repo brain. */
+/** What there is to move: the Steward whose BOT_DIR is exactly `<brain>/agents/<id>` in a one-repo brain. */
 interface Pending { name: string; envPath: string; env: Record<string, string>; id: string; brain: string; top: string }
 
 function pendingHost(home: string, brain: string): Pending | null {
   const top = brainRepoOf(brain)
-  if (!top) return null // a plain brain: agents/<id> is the Host's place
+  if (!top) return null // a plain brain: agents/<id> is the Steward's place
   const bot = readBotNames(home).find(b => b.maintainer)
   if (!bot) return null
   const envPath = botEnvPath(botsDirOf(home), bot.name)
@@ -160,7 +160,7 @@ function pendingHost(home: string, brain: string): Pending | null {
   return { name: bot.name, envPath, env, id, brain, top }
 }
 
-/** The Host that still waits to move (its name), for `seeyourai migrate` to say. */
+/** The Steward that still waits to move (its name), for `seeyourai migrate` to say. */
 export function pendingHostMove(home: string, brain: string = brainRoot(home)): string | null {
   return pendingHost(home, brain)?.name ?? null
 }
@@ -177,20 +177,20 @@ export function hostMoveConflict(home: string, brain: string = brainRoot(home)):
   let st
   try { st = lstatSync(oldP) } catch { return null }
   const noted = (() => { try { return readFileSync(join(home, HOST_MOVE_NOTE), 'utf8').trim() } catch { return '' } })()
-  const point = noted && pathTaken(noted) ? `; ${HOST_MOVE_NOTE} in the seeyourai home says the Host's folder is ${basename(noted)}` : ''
+  const point = noted && pathTaken(noted) ? `; ${HOST_MOVE_NOTE} in the seeyourai home says the Steward's folder is ${basename(noted)}` : ''
   if (st.isSymbolicLink()) {
     const target = realSync(oldP)
     const realTop = realSync(p.top) ?? p.top
     let ok = false
     try { ok = !!target && dirname(target) === realTop && basename(target).startsWith(HOST_FOLDER_PREFIX) && lstatSync(target).isDirectory() } catch { /* not ok */ }
-    return ok ? null : `${p.name}: its move is stopped: ${at} is a link that does not lead to a host- folder in the brain${point}. Nothing was changed. Point the link at the Host's real folder (or remove it), then run seeyourai migrate`
+    return ok ? null : `${p.name}: its move is stopped: ${at} is a link that does not lead to a host- folder in the brain${point}. Nothing was changed. Point the link at the Steward's real folder (or remove it), then run seeyourai migrate`
   }
   if (!st.isDirectory()) return `${p.name}: its move is stopped: ${at} is a file, not a folder${point}. Nothing was changed. Move it away, then run seeyourai migrate`
-  if (noted && pathTaken(noted)) return `${p.name}: its move is stopped: ${at} is a folder, but an earlier move put the Host's folder at ${basename(noted)} (${HOST_MOVE_NOTE} in the seeyourai home). Nothing was changed. See which of the two holds its memory, keep that one at ${at} (or as the host- folder), then remove the ${HOST_MOVE_NOTE} file and run seeyourai migrate`
+  if (noted && pathTaken(noted)) return `${p.name}: its move is stopped: ${at} is a folder, but an earlier move put the Steward's folder at ${basename(noted)} (${HOST_MOVE_NOTE} in the seeyourai home). Nothing was changed. See which of the two holds its memory, keep that one at ${at} (or as the host- folder), then remove the ${HOST_MOVE_NOTE} file and run seeyourai migrate`
   return null
 }
 
-/** How long a Host's launch waits for the brain repo's lock before skipping its move (migrate waits the default 60 s). */
+/** How long a Steward's launch waits for the brain repo's lock before skipping its move (migrate waits the default 60 s). */
 export const LAUNCH_LOCK_WAIT_SEC = 3
 
 export interface HostMoveOpts {
@@ -205,7 +205,7 @@ export interface HostMoveOpts {
   dry?: boolean
 }
 
-/** The move itself, for a Host that is down. Never throws; a failed step leaves BOT_DIR as it was, so it is tried again. */
+/** The move itself, for a Steward that is down. Never throws; a failed step leaves BOT_DIR as it was, so it is tried again. */
 async function moveHost(home: string, p: Pending, o: HostMoveOpts): Promise<MoveResult> {
   const dry = !!o.dry
   const notes: string[] = []
@@ -215,7 +215,7 @@ async function moveHost(home: string, p: Pending, o: HostMoveOpts): Promise<Move
   try {
     const realTop = (await real(p.top)) ?? p.top
     let status: MoveResult['status'] = 'repaired'
-    // Read before the lock (git reads only): the names another computer's Host has on the brain's remote.
+    // Read before the lock (git reads only): the names another computer's Steward has on the brain's remote.
     const taken = await hostFolderTaken(p.top)
     // Step 1–4 under the brain repo's lock, so a sync never sees the folder half way.
     const body = async (): Promise<{ stop: MoveResult['status'] } | { to: string }> => {
@@ -243,11 +243,11 @@ async function moveHost(home: string, p: Pending, o: HostMoveOpts): Promise<Move
           notes.push(`linked agents/${p.id} to ${basename(to)}`)
         }
       } else if (was === 'dir') {
-        // A note naming a folder that is there: a move whose undo failed (below). Which of the two is the Host's
+        // A note naming a folder that is there: a move whose undo failed (below). Which of the two is the Steward's
         // memory is for the owner to settle; moving this one too would leave the real one behind.
         const noted = (await readFile(noteFile, 'utf8').catch(() => '')).trim()
         if (noted && (await kind(noted)) !== null) {
-          notes.push(`agents/${p.id} is a folder, but an earlier move put the Host's folder at ${basename(noted)} (${HOST_MOVE_NOTE} in the seeyourai home says so); nothing moved: see which one holds its memory, then remove the note`)
+          notes.push(`agents/${p.id} is a folder, but an earlier move put the Steward's folder at ${basename(noted)} (${HOST_MOVE_NOTE} in the seeyourai home says so); nothing moved: see which one holds its memory, then remove the note`)
           return { stop: 'conflict' }
         }
         // A dry run makes no computer ID: it reads the one there is.
@@ -272,14 +272,14 @@ async function moveHost(home: string, p: Pending, o: HostMoveOpts): Promise<Move
         } catch { /* put back below */ }
         if (!linked) {
           // Put it back: a folder with no old name is the worse state. Only when that worked is the note removed;
-          // when it did not (something is at agents/<id> now), the note keeps where the Host's folder is.
+          // when it did not (something is at agents/<id> now), the note keeps where the Steward's folder is.
           const undone = await rename(to, oldP).then(() => true, () => false)
           if (undone) {
             await rm(noteFile, { force: true })
             notes.push(`agents/${p.id} could not be linked; it stays where it was`)
             return { stop: 'failed' }
           }
-          notes.push(`agents/${p.id} could not be linked, and could not be put back because something else is there now; the Host's folder is ${basename(to)} (kept in ${HOST_MOVE_NOTE}); nothing more is done until the owner settles it`)
+          notes.push(`agents/${p.id} could not be linked, and could not be put back because something else is there now; the Steward's folder is ${basename(to)} (kept in ${HOST_MOVE_NOTE}); nothing more is done until the owner settles it`)
           return { stop: 'conflict' }
         }
         status = 'moved'
@@ -300,7 +300,7 @@ async function moveHost(home: string, p: Pending, o: HostMoveOpts): Promise<Move
         try { await rename(from, toKey) } catch (e) { throw new Error(`its Claude Code sessions could not be moved (${msg(e)}); the rest was not done`) }
         notes.push('moved its Claude Code sessions to the new name')
       }
-      const g = await recordMoveInGit(join(ra, p.id), join(realTop, basename(to)), dry, { old: `agents/${p.id}`, commit: `Move the Host's folder ${p.id} to ${basename(to)}` })
+      const g = await recordMoveInGit(join(ra, p.id), join(realTop, basename(to)), dry, { old: `agents/${p.id}`, commit: `Move the Steward's folder ${p.id} to ${basename(to)}` })
       if (g) notes.push(g)
       return { to }
     }
@@ -317,7 +317,7 @@ async function moveHost(home: string, p: Pending, o: HostMoveOpts): Promise<Move
     }
     if ('stop' in r) return out(r.stop)
     const to = r.to
-    // Step 5: the shared-memory import, as a new Host in this brain gets it.
+    // Step 5: the shared-memory import, as a new Steward in this brain gets it.
     const lines = hostImportLines(to, p.top)
     const file = dry ? null : instructionsFileIn(to)
     if (lines.length && file && !(await lstat(join(to, file))).isSymbolicLink()) {
@@ -358,8 +358,8 @@ export interface HostMoveDeps extends HostMoveOpts {
 }
 
 /**
- * For `seeyourai migrate`: moves this install's Host to `<top>/host-<computer>` when the brain is one repo and the
- * Host is still at `<brain>/agents/<id>`. null = nothing to do. A running Host is left for its next start.
+ * For `seeyourai migrate`: moves this install's Steward to `<top>/host-<computer>` when the brain is one repo and the
+ * Steward is still at `<brain>/agents/<id>`. null = nothing to do. A running Steward is left for its next start.
  */
 export async function moveHostFolder(home: string, o: HostMoveDeps = {}): Promise<MoveResult | null> {
   const brain = o.brain ?? brainRoot(home)
@@ -367,7 +367,7 @@ export async function moveHostFolder(home: string, o: HostMoveDeps = {}): Promis
   if (!p) return null
   const has = o.hasSession ?? tmuxHasSession
   const one = async (): Promise<MoveResult> => {
-    // Every state, a half-done move too: a running Host is never moved under it.
+    // Every state, a half-done move too: a running Steward is never moved under it.
     const busy = o.busy ? await o.busy(home, p.name).catch(() => 'busy') : o.dry ? await botBusy(home, p.name).catch(() => 'busy') : null
     if ((await has(sessionOf(p.name, p.env)).catch(() => true)) || busy) return { status: 'running', id: p.id, line: `${p.name}: running; its folder moves the next time it starts` }
     return moveHost(home, p, o)
@@ -382,14 +382,14 @@ export async function moveHostFolder(home: string, o: HostMoveDeps = {}): Promis
 }
 
 /**
- * Called by the watchdog before each launch, while its agent is down: moves the Host's folder if it waits to move.
+ * Called by the watchdog before each launch, while its agent is down: moves the Steward's folder if it waits to move.
  * Never throws, never stops a launch. True when BOT_DIR changed (the caller then reads the declaration again).
  */
 export async function moveHostAtLaunch(home: string, envPath: string | undefined, log: (s: string) => Promise<unknown>, o: HostMoveOpts & { brain?: string } = {}): Promise<boolean> {
   try {
     if (!envPath) return false
     const p = pendingHost(home, o.brain ?? brainRoot(home))
-    if (!p || resolve(p.envPath) !== resolve(envPath)) return false // not the Host, or nothing to move
+    if (!p || resolve(p.envPath) !== resolve(envPath)) return false // not the Steward, or nothing to move
     // A short wait: a stale lock must not delay every start by a minute; the move is tried at the next start.
     const r = await moveHost(home, p, { lockWaitSec: LAUNCH_LOCK_WAIT_SEC, ...o })
     await log(`host folder: ${r.line}`)

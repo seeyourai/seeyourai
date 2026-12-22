@@ -1,11 +1,11 @@
-// The Host: the one built-in agent of a computer, that looks after it (docs/HOST.md). In an agent's settings and in files on disk its
+// The Steward: the one built-in agent of a computer, that looks after it (docs/STEWARD.md). In an agent's settings and in files on disk its
 // role is still written `maintainer`, its first name. This door says which agent it is and what is fixed about it:
 //
-//   maintainerOf(home)?.name              the Host's name here; null when there is none
-//   isMaintainerBot(home, name)           is this agent the Host?
+//   maintainerOf(home)?.name              the Steward's name here; null when there is none
+//   isMaintainerBot(home, name)           is this agent the Steward?
 //   isMaintainerEnv(env)                  the same, from the agent's own settings
 //   maintainerCmdProblem(env, cmd)        why a launch command would loosen what is pinned, or null
-//   maintainerWriteGate(...)              may this caller put a line in the Host's thread, or type into it?
+//   maintainerWriteGate(...)              may this caller put a line in the Steward's thread, or type into it?
 //
 // Other doors: ./view.ts its names and words (no files, for the page), ./folder.ts where its folder goes, ./proposals.ts the Yes/No
 // cards it asks its owner with. Making it, its on/off switch and its routes are in ./app.ts.
@@ -16,4 +16,5 @@ export {
   maintainerCmdProblem, maintainerLaunchCmd, maintainerTemplate, maintainerWriteRefusal, reservedUsernameError, ROLE_KEY,
 } from './role.ts'
 export { replaceLegacyHostSteps } from './steps.ts'
+export { addStewardSpellings } from './launch-file.ts'
 export { isMaintainerBot, maintainerOf, readMaintainerRecord } from './store.ts'

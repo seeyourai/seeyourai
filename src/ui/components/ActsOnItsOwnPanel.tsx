@@ -1,4 +1,4 @@
-// The Host's "Act on its own" setting: on (the default) it applies routine cleanup and config at once, with a receipt and Undo;
+// The Steward's "Act on its own" setting: on (the default) it applies routine cleanup and config at once, with a receipt and Undo;
 // off, it asks with a Yes/No card for every change. Only the owner can turn it back on,
 // with a fresh sign-in (commands/bot-admin-routes.ts); this shows what the server says.
 

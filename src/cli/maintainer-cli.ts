@@ -1,4 +1,4 @@
-// `seeyourai internal host …` (was: maintainer): this computer's Host (docs/HOST.md).
+// `seeyourai internal steward …` (was: maintainer): this computer's Steward (docs/STEWARD.md).
 
 import { maintainerLabel } from '../host/view.ts'
 import { agentControl } from '../session/control.ts'
@@ -22,8 +22,8 @@ import { atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
 import { inHostSession } from './table/maintainer-cli.ts'
 
-const USAGE = 'usage: seeyourai internal host [status | settings | history [--kind K] | brain AGENT [--file PATH] | propose|do (settings --set KEY=VALUE… | delete PATH… | agent-config AGENT KEY=VALUE… [--unset KEY] [--restart]) [--thread T] [--why TEXT] [--ask] | ensure | on | off]'
-const ACTION_USAGE = 'usage: seeyourai internal host propose|do delete <absolute path>… --why "…"   |   … agent-config <agent> KEY=VALUE… [--unset KEY] [--restart] --why "…"   |   … settings --set KEY=VALUE… [--why …]   (do: also --ask; all take --thread T, default main)'
+const USAGE = 'usage: seeyourai internal steward [status | settings | history [--kind K] | brain AGENT [--file PATH] | propose|do (settings --set KEY=VALUE… | delete PATH… | agent-config AGENT KEY=VALUE… [--unset KEY] [--restart]) [--thread T] [--why TEXT] [--ask] | ensure | on | off]'
+const ACTION_USAGE = 'usage: seeyourai internal steward propose|do delete <absolute path>… --why "…"   |   … agent-config <agent> KEY=VALUE… [--unset KEY] [--restart] --why "…"   |   … settings --set KEY=VALUE… [--why …]   (do: also --ask; all take --thread T, default main)'
 
 /** The body of POST /api/maintainer/propose|do for `delete`, `agent-config` and `settings`, from the words after the verb. Throws what is wrong. */
 export function parseAction(args: readonly string[], verb: 'propose' | 'do'): Record<string, unknown> {
@@ -92,7 +92,7 @@ export function parseSets(sets: readonly string[]): Record<string, unknown> {
   return out
 }
 
-/** How the Host is shown: its display name if the owner set one, else `<username>@<computer>`. */
+/** How the Steward is shown: its display name if the owner set one, else `<username>@<computer>`. */
 export function maintainerShown(home: string, computer: string): string | null {
   const there = maintainerOf(home)
   if (!there) return null
@@ -108,7 +108,7 @@ function status(): void {
   const now = Date.now()
   const open = readProposals(SEEYOURAI_HOME).filter(p => p.state === 'open' && now - p.at <= PROPOSAL_TTL_MS)
   say([
-    there ? `Host: ${maintainerShown(SEEYOURAI_HOME, hostname().split('.')[0] || hostname())}` : rec && !readBotNames(SEEYOURAI_HOME).some(b => b.id === rec.id) ? `Host: none (${rec.name} was removed; it is not made again until you turn the Host on in Settings)` : 'Host: none yet',
+    there ? `Steward: ${maintainerShown(SEEYOURAI_HOME, hostname().split('.')[0] || hostname())}` : rec && !readBotNames(SEEYOURAI_HOME).some(b => b.id === rec.id) ? `Steward: none (${rec.name} was removed; it is not made again until you turn the Steward on in Settings)` : 'Steward: none yet',
     `Switch: ${hostSwitchState(SEEYOURAI_HOME)}`,
     ...(there ? [actsEnabled(SEEYOURAI_HOME, there.name) ? 'Act on its own: on, the default (do applies at once within the rules; the owner can turn it off in Settings)' : 'Act on its own: off (do asks first, like propose; the owner turned it off and can turn it on in its Settings)'] : []),
     ...(open.length ? ['Waiting for your answer in the chat:', ...open.map(p => `  ${p.question}${p.why ? ` (${p.why})` : ''}`)] : []),
@@ -121,24 +121,24 @@ function settings(): void {
   say([
     "This computer's defaults (every agent follows them unless it sets its own):",
     ...Object.entries(KEYS).map(([typed, k]) => `  ${typed.padEnd(18)} ${v(d[k])}`),
-    'To change one, propose it: seeyourai internal host propose --thread <thread> --set effort=high --why "…"',
+    'To change one, propose it: seeyourai internal steward propose --thread <thread> --set effort=high --why "…"',
   ])
 }
 
-const BRAIN_USAGE = 'usage: seeyourai internal host brain <agent> [--file memory/<note>.md]'
+const BRAIN_USAGE = 'usage: seeyourai internal steward brain <agent> [--file memory/<note>.md]'
 
 /**
- * Why `internal host brain` is refused here, or null. It is the Host's tool: its own session, or the owner at their own
+ * Why `internal steward brain` is refused here, or null. It is the Steward's tool: its own session, or the owner at their own
  * terminal (no agent session). Any other agent's session, a job or a copy is refused: an agent asks about another one
  * through its owner, never by reading its brain.
  */
 export function brainReadRefusal(env: Readonly<Record<string, string | undefined>>, hostSession: boolean): string | null {
   if (hostSession) return null
-  if (env.BOT_NAME || inAgentSession(env)) return `Only the Host reads another agent's brain${env.BOT_NAME ? ` (this is ${env.BOT_NAME}'s session)` : ''}. Ask the Host on the dashboard.`
+  if (env.BOT_NAME || inAgentSession(env)) return `Only the Steward reads another agent's brain${env.BOT_NAME ? ` (this is ${env.BOT_NAME}'s session)` : ''}. Ask the Steward on the dashboard.`
   return null
 }
 
-/** `internal host brain <agent> [--file path]`: the agent's brain files, read-only: the list, or one file (docs/HOST.md#ask-it-about-an-agent). */
+/** `internal steward brain <agent> [--file path]`: the agent's brain files, read-only: the list, or one file (docs/STEWARD.md#ask-it-about-an-agent). */
 async function brain(args: string[]): Promise<void> {
   const refused = brainReadRefusal(process.env, inHostSession())
   if (refused) die(refused)
@@ -159,7 +159,7 @@ async function brain(args: string[]): Promise<void> {
     } else {
       const files = await listBrainFiles(ref.dir)
       say([
-        `${who.name}: ${files.length} brain files (read one with: seeyourai internal host brain ${who.name} --file <path>)`,
+        `${who.name}: ${files.length} brain files (read one with: seeyourai internal steward brain ${who.name} --file <path>)`,
         ...files.map(f => `  ${f}`),
         `Its recent learning: seeyourai learn history --agent ${who.name}`,
       ])
@@ -171,8 +171,8 @@ async function brain(args: string[]): Promise<void> {
 }
 
 /**
- * `seeyourai internal host <verb>`: what the Host runs for itself (not in the help; the daemon makes the Host and
- * Settings turns it on or off). Verbs: status, settings, history, brain, propose, do, ensure, on, off (docs/HOST.md).
+ * `seeyourai internal steward <verb>`: what the Steward runs for itself (not in the help; the daemon makes the Steward and
+ * Settings turns it on or off). Verbs: status, settings, history, brain, propose, do, ensure, on, off (docs/STEWARD.md).
  */
 export async function runHost(args: string[], daemon: DaemonStart): Promise<void> {
   const sub = args[0] ?? 'status'
@@ -180,7 +180,7 @@ export async function runHost(args: string[], daemon: DaemonStart): Promise<void
   if (sub === 'settings' && args.length === 1) return settings()
   if (sub === 'history') {
     const { positionals, values } = parseArgs(args.slice(1), { valueFlags: ['kind'] })
-    if (positionals.length) die('usage: seeyourai internal host history [--kind settings|delete|agent-config]')
+    if (positionals.length) die('usage: seeyourai internal steward history [--kind settings|delete|agent-config]')
     const all = readDecisions(SEEYOURAI_HOME, values.kind || undefined)
     say(all.length ? ['What was done, undone or declined here (newest last). Ask instead of acting when the owner undid or declined something like it:', ...all.slice(-50).map(decisionLine)] : ['Nothing has been proposed or done yet.'])
     return
@@ -207,7 +207,7 @@ export async function runHost(args: string[], daemon: DaemonStart): Promise<void
     return
   }
   if ((sub === 'on' || sub === 'off') && args.length === 1) {
-    const refused = cliOwnerRefusal(process.env, atTerminal(), sub === 'on' ? 'turn the Host on' : 'turn the Host off')
+    const refused = cliOwnerRefusal(process.env, atTerminal(), sub === 'on' ? 'turn the Steward on' : 'turn the Steward off')
     if (refused) die(refused)
     say((await setHostSwitch(sub === 'on', { seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, lifecycle: lifecycle(daemon), bringUp: agentControl(lifecycle(daemon)).bringUp }).catch(e => die(e instanceof Error ? e.message : String(e)))).lines)
     return
@@ -216,11 +216,11 @@ export async function runHost(args: string[], daemon: DaemonStart): Promise<void
 }
 
 /**
- * The old top-level word. For a person it only points to the dashboard. Inside the Host's own session it
- * forwards to `seeyourai internal host <verb>`, so an older instructions file that still says
+ * The old top-level word. For a person it only points to the dashboard. Inside the Steward's own session it
+ * forwards to `seeyourai internal steward <verb>`, so an older instructions file that still says
  * `seeyourai maintainer <verb>` keeps working. Not listed in the help (./table/maintainer-cli.ts).
  */
 export const renamed: Command['run'] = async (args, daemon) => {
   if (inHostSession()) return runHost(args, daemon)
-  die('The Maintainer is now the Host, and it has no command: open the dashboard and talk to it there.')
+  die('The Maintainer is now the Steward, and it has no command: open the dashboard and talk to it there.')
 }

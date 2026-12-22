@@ -127,16 +127,16 @@ describe('listBrainFiles', () => {
 })
 
 describe('who may read another agent\'s brain', () => {
-  test('the Host\'s own session, and the owner at their own terminal', () => {
+  test('the Steward\'s own session, and the owner at their own terminal', () => {
     expect(brainReadRefusal({ BOT_NAME: 'host', SEEYOURAI_AGENT_SESSION: 'host' }, true)).toBeNull()
     expect(brainReadRefusal({}, false)).toBeNull()
   })
   test('another agent\'s session, or any agent tool without a name, is refused', () => {
-    expect(brainReadRefusal({ BOT_NAME: 'helperbot', SEEYOURAI_AGENT_SESSION: 'helperbot' }, false)).toContain('Only the Host')
-    expect(brainReadRefusal({ CLAUDECODE: '1' }, false)).toContain('Only the Host')
-    expect(brainReadRefusal({ CODEX_SANDBOX: 'seatbelt' }, false)).toContain('Only the Host')
+    expect(brainReadRefusal({ BOT_NAME: 'helperbot', SEEYOURAI_AGENT_SESSION: 'helperbot' }, false)).toContain('Only the Steward')
+    expect(brainReadRefusal({ CLAUDECODE: '1' }, false)).toContain('Only the Steward')
+    expect(brainReadRefusal({ CODEX_SANDBOX: 'seatbelt' }, false)).toContain('Only the Steward')
   })
-  test('the Host may run it without asking; it reads and proposes, nothing more', () => {
-    for (const a of ['Bash(seeyourai internal host brain:*)', 'Bash(seeyourai learn history:*)', 'Bash(seeyourai learn:*)']) expect(MAINTAINER_ALLOW).toContain(a)
+  test('the Steward may run it without asking; it reads and proposes, nothing more', () => {
+    for (const a of ['Bash(seeyourai internal steward brain:*)', 'Bash(seeyourai learn history:*)', 'Bash(seeyourai learn:*)']) expect(MAINTAINER_ALLOW).toContain(a)
   })
 })

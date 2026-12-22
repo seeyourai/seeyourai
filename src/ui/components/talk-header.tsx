@@ -31,7 +31,7 @@ function PickerName({ name }: { name: string }) {
   const id = at > 0 ? name.slice(0, at) : name
   // Its display name (BOT_DISPLAY_NAME) in place of the ID, when it has one.
   const label = useBotLabel(name, id)
-  // A Host's label already ends in its computer (`maintainer@demo-host`): not said twice.
+  // A Steward's label already ends in its computer (`maintainer@demo-host`): not said twice.
   if (at <= 0 || label.includes('@')) return <>{label}</>
   return <>{label}<span className="botname-host">{name.slice(at)}</span></>
 }
@@ -214,10 +214,10 @@ export function TalkHeader({ sdk, state, bots, error, bot, ask, onPick, model, l
   // The one picture carries the status mark; not known yet is neither running nor stopped.
   const cur = bots?.find(b => b.bot === bot)
   const dot = cur ? (cur.running ? 'ok' : 'off') : 'unknown'
-  // The Host says so first: "Host · Opus 4.7, high" (docs/HOST.md).
-  // When the name says it already (`maintainer@demo-host`), only the model; a renamed one keeps "Host ·".
+  // The Steward says so first: "Steward · Opus 4.7, high" (docs/STEWARD.md).
+  // When the name says it already (`maintainer@demo-host`), only the model; a renamed one keeps "Steward ·".
   const says = nameSaysMaintainer(bot ? botLabel(bot) : '')
-  const role = cur?.maintainer && !cur.remote ? { text: says ? model?.text ?? '' : model?.text ? `Host · ${model.text}` : 'Host', title: `This computer's Host: it looks after this computer.${model?.title ? ` ${model.title}` : ''}` } : null
+  const role = cur?.maintainer && !cur.remote ? { text: says ? model?.text ?? '' : model?.text ? `Steward · ${model.text}` : 'Steward', title: `This computer's Steward: it looks after this computer.${model?.title ? ` ${model.title}` : ''}` } : null
   const sub = said ? { text: said, title: '' } : role?.text ? role : model
   const liveOn = state.live.on
   const missing = liveOn ? null : sdk.live.missing()

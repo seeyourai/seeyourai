@@ -45,7 +45,7 @@ export interface RemoteFleetBot {
   activeAgents?: number
   /** On a turn right now, as its host saw it; absent from an older host (never a guess). */
   working?: true
-  /** That computer's Host, as its host lists it: talked to there only, never relayed. */
+  /** That computer's Steward, as its host lists it: talked to there only, never relayed. */
   maintainer?: true
   /** The version its watchdog started from and whether a binary or a checkout; absent from an older host. Never its path. */
   startedVersion?: string

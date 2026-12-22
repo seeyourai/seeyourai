@@ -62,7 +62,7 @@ of files allowed with their reason. Before this change there were 212 such lines
 | `lib/core/harness-kinds.ts` | the list of kinds itself |
 | `brain/memory-checks.ts` (2) | `src/brain` may import only `lib/core`, so it cannot ask the program |
 | `cli/sdk-config.ts`, `commands/sdk-routes.ts` (2) | the Agent SDK's own settings command and route |
-| `new-agent/make.ts` | the Host is made on Claude Code by rule |
+| `new-agent/make.ts` | the Steward is made on Claude Code by rule |
 | `workers/worker-run-job.ts` (2) | a Grok job's own Grok home and sandbox profile |
 | `ai-setup/local.ts` (2) | the AI setup's reader per tool: Claude Code's sign-in and channel policy |
 | `ai-setup/types.ts`, `agent-settings/runs-on.ts` (3), `run-record.ts`, `job-store.ts`, `model-tiers.ts`, `instance-tool.ts` | vocabularies of their own: the AI setup's tools, the Runs on list (with Ollama), job runners, job names, a copy's --tool names |

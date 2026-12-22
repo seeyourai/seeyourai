@@ -129,8 +129,8 @@ describe('a new Host', () => {
   test('in a plain brain: agents/<id>, GIT_SYNC off, no shared import (as before)', async () => {
     mkdirSync(join(home, 'agents', 'helperbot'), { recursive: true })
     writeFileSync(join(bh, 'bots', 'helperbot.env'), `BOT_ID=agent_${'1'.repeat(32)}\nBOT_DIR=${join(home, 'agents', 'helperbot')}\nBOT_CMD='claude'\n`)
-    expect(await ensure()).toMatchObject({ made: true, name: 'host' })
-    const env = envOf('host')
+    expect(await ensure()).toMatchObject({ made: true, name: 'steward' })
+    const env = envOf('steward')
     expect(env.BOT_DIR).toBe(join(bh, 'brain', 'agents', env.BOT_ID!))
     expect(env.GIT_SYNC).toBe('off')
     expect(readFileSync(join(env.BOT_DIR!, 'AGENTS.md'), 'utf8')).not.toContain('shared/memory')
@@ -139,8 +139,8 @@ describe('a new Host', () => {
   test('in a one-repo brain: host-<computer> beside shared/, the shared import, GIT_SYNC on, still web only', async () => {
     await oneRepoBrain()
     agent()
-    expect(await ensure()).toMatchObject({ made: true, name: 'host' })
-    const env = envOf('host')
+    expect(await ensure()).toMatchObject({ made: true, name: 'steward' })
+    const env = envOf('steward')
     expect(env.BOT_DIR).toBe(join(top, 'host-demo-mac'))
     expect(env.GIT_SYNC).toBe('auto')
     expect(env.BOT_CMD).not.toContain('server:mail')
@@ -157,7 +157,7 @@ describe('a new Host', () => {
     mkdirSync(join(top, 'host-demo-mac'))
     writeFileSync(join(top, 'host-demo-mac', 'AGENTS.md'), 'theirs\n')
     await ensure()
-    expect(envOf('host').BOT_DIR).toBe(join(top, `host-demo-mac-${tag()}`))
+    expect(envOf('steward').BOT_DIR).toBe(join(top, `host-demo-mac-${tag()}`))
     expect(readFileSync(join(top, 'host-demo-mac', 'AGENTS.md'), 'utf8')).toBe('theirs\n')
   })
 
@@ -166,14 +166,14 @@ describe('a new Host', () => {
     agent()
     await remoteOnlyHost('host-demo-mac')
     await ensure()
-    expect(envOf('host').BOT_DIR).toBe(join(top, `host-demo-mac-${tag()}`))
+    expect(envOf('steward').BOT_DIR).toBe(join(top, `host-demo-mac-${tag()}`))
   })
 
   test('its .gitignore keeps this computer\'s own state out of the brain repo', async () => {
     await oneRepoBrain()
     agent()
     await ensure()
-    const dir = envOf('host').BOT_DIR!
+    const dir = envOf('steward').BOT_DIR!
     expect(readFileSync(join(dir, '.gitignore'), 'utf8')).toBe('/.watchdog/\n/.mcp.json\n/.claude/settings.local.json\n')
     expect((await git(top, 'status', '--porcelain', '--untracked-files=all')).stdout).not.toContain('.mcp.json')
   })
@@ -183,7 +183,7 @@ describe('a new Host', () => {
     mkdirSync(join(outer.brain, 'helperbot'))
     writeFileSync(join(bh, 'bots', 'helperbot.env'), `BOT_ID=agent_${'1'.repeat(32)}\nBOT_DIR=${join(outer.brain, 'helperbot')}\nBOT_CMD='claude'\n`)
     expect(await ensure()).toMatchObject({ made: true })
-    const env = envOf('host')
+    const env = envOf('steward')
     expect(env.BOT_DIR).toBe(join(outer.brain, 'agents', env.BOT_ID!))
     expect(env.GIT_SYNC).toBe('off')
     expect(existsSync(join(outer.top, 'host-demo-mac'))).toBe(false)
@@ -456,6 +456,6 @@ describe('an older Host moves once', () => {
     const numbers = MIGRATIONS.map(m => m.id.slice(0, 3))
     expect(MIGRATIONS.map(m => m.id)).toContain('006-host-folder')
     expect(numbers).toEqual([...new Set(numbers)].sort())
-    expect(await hostFolder.run({ home: bh, version: 'test' })).toEqual(['no Host waits to move'])
+    expect(await hostFolder.run({ home: bh, version: 'test' })).toEqual(['no Steward waits to move'])
   })
 })

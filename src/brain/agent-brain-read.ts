@@ -1,5 +1,5 @@
-// Read-only view of ANOTHER agent's brain, for the Host's answer to "what does helperbot know about X, and where is it
-// written?" (docs/HOST.md#ask-it-about-an-agent). It lists and reads only the files that make up what an agent knows:
+// Read-only view of ANOTHER agent's brain, for the Steward's answer to "what does helperbot know about X, and where is it
+// written?" (docs/STEWARD.md#ask-it-about-an-agent). It lists and reads only the files that make up what an agent knows:
 // its instructions file, its SOUL.md, its memory notes and its skills. Nothing else in the folder (config, .env, mail,
 // data, chats, schedules, .git) is readable, a path that leaves the brain is refused, and a link is never followed: any
 // link on the way, or as the file itself, refuses. The rules a job package keeps hold here too: a note marked
@@ -28,7 +28,7 @@ const HIDDEN_ROOT_SEGMENTS = new Set(SKILL_ROOTS.flatMap(r => r.split('/')).filt
 
 export class BrainReadError extends Error {}
 
-/** Is this relative path one the Host may read? Pure: no disk. Returns the clean path parts, or throws why not. */
+/** Is this relative path one the Steward may read? Pure: no disk. Returns the clean path parts, or throws why not. */
 export function brainPathParts(rel: string): string[] {
   if (typeof rel !== 'string' || !rel.trim()) throw new BrainReadError('say which file')
   if (rel.includes('\0') || rel.startsWith('/') || rel.startsWith('~') || /^[A-Za-z]:/.test(rel) || rel.includes('\\')) throw new BrainReadError(`${rel}: not a path inside the agent's brain`)

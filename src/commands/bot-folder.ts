@@ -17,7 +17,7 @@ import { channelsOf, isTelegramChannel, OWN_TELEGRAM_CHANNEL } from '../channels
 import { CONTAINER_READ_DENY } from '../lib/bot/app-guard.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { RESUME_REMINDER } from '../new-agent/view.ts'
-import { replaceLegacyHostSteps } from '../host/index.ts'
+import { addStewardSpellings, replaceLegacyHostSteps } from '../host/index.ts'
 import { aboutYouRuleText, actThenTellRuleText, hostRuleText, learningRuleText, safetyRuleText, shapeSoulRuleText } from '../lib/bot/managed-rules.ts'
 import { RULE_MARKER } from '../lib/core/agent-files.ts'
 import { instructionsFileIn } from '../brain/instructions-file.ts'
@@ -203,7 +203,9 @@ const ABOUT_YOU_RULE = 'rules/seeyourai-about-you.md'
 const SAFETY_RULE = 'rules/seeyourai-safety.md'
 const LEARNING_RULE = 'rules/seeyourai-learning.md'
 const ACT_THEN_TELL_RULE = 'rules/seeyourai-act-then-tell.md'
-const HOST_RULE = 'rules/seeyourai-host.md'
+const HOST_RULE = 'rules/seeyourai-steward.md'
+/** The rule's name before the rename: removed, so the steps never load twice. */
+const OLD_HOST_RULE = 'rules/seeyourai-host.md'
 const SHAPE_SOUL_RULE = 'rules/seeyourai-shape-soul.md'
 /** Write, update or remove one managed project rule. A file of that name that is not ours is never touched. */
 async function provisionManagedRule(ctx: BotContext, rulePath: string, text: string | null): Promise<void> {
@@ -235,13 +237,19 @@ export const provisionLearningRule = (ctx: BotContext): Promise<void> => provisi
 export const provisionActThenTellRule = (ctx: BotContext): Promise<void> => provisionManagedRule(ctx, ACT_THEN_TELL_RULE, actThenTellRuleText(ctx))
 
 /**
- * The Host's commands and steps, a managed rule: only for the Host, kept current at every launch. Once the rule is
+ * The Steward's commands and steps, a managed rule: only for the Steward, kept current at every launch. Once the rule is
  * there, an untouched copy of the old steps in its instructions is replaced by the pointer (host/steps.ts).
  */
 export async function provisionHostRule(ctx: BotContext, log?: Logger): Promise<void> {
   const text = hostRuleText(ctx)
   await provisionManagedRule(ctx, HOST_RULE, text)
-  if (text === null || (await readFile(join(ctx.botDir, '.claude', HOST_RULE), 'utf8').catch(() => null)) !== text) return
+  if (text === null || (await readFile(join(ctx.botDir, '.claude', HOST_RULE), 'utf8').catch(() => null)) !== text) {
+    if (text === null) await provisionManagedRule(ctx, OLD_HOST_RULE, null)
+    return
+  }
+  await provisionManagedRule(ctx, OLD_HOST_RULE, null)
+  // The rule names `internal steward`: what was allowed or denied under the older command counts for it.
+  addStewardSpellings(ctx.botDir)
   const said = replaceLegacyHostSteps(ctx.botDir)
   if (said) await log?.(said)
 }

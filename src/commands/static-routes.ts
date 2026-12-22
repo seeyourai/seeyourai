@@ -135,7 +135,7 @@ const escapeAttr = (s: string): string => s.replace(/[&"<>]/g, c => `&#${c.charC
 /** Tells the page, before it draws anything, that this device is a person's: it mounts the messenger and never the admin app (docs/WHO-CAN-TALK.md#people). */
 export const SHELL_MARKER = '<meta name="sya-shell" content="messenger">'
 
-/** This computer's name, for the page: its own Host is shown as `maintainer@<it>` even when no list of computers names it (a lone install). */
+/** This computer's name, for the page: its own Steward is shown as `maintainer@<it>` even when no list of computers names it (a lone install). */
 export const COMPUTER_META = 'sya-computer'
 
 async function nextShell(o: { member?: boolean } = {}): Promise<string> {

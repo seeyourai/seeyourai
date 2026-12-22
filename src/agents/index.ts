@@ -5,7 +5,7 @@
 //   const ctx = await resolveBotContext({ selfHarnessDir, botEnvPath })   its folders, launch command and environment
 //   const ref = await resolveBotRef(name, { seeyouraiHome, includeDeclared: true })   one agent by name, from the roster
 //   const bot = await declaredBot(home, name)               its declaration, or null
-//   await configSet(botsDir, name, 'BOT_EMOJI', '🦊')        change one setting (the Host's protected ones refuse)
+//   await configSet(botsDir, name, 'BOT_EMOJI', '🦊')        change one setting (the Steward's protected ones refuse)
 //   await withBotLock(home, name, 'restart', () => ...)     one thing at a time per agent, across processes
 //
 // Other doors: ./view.ts its names and groups (no files, for the page), ./names.ts usernames (light: what the access and mail

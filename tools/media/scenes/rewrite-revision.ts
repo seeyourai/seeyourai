@@ -29,7 +29,7 @@ const common = {
 export const scenes: Scene[] = [
   shot('rewrite-revision-phone', 'A rewrite waiting on the owner at revision 2, on a phone: "Rewritten as you asked", the original struck through, After with the latest text, "Revision 2 · your requests: ...", an Earlier revisions link, and three buttons: Decline, Change it…, Accept', 'skills', { ...common, size: [390, 1000] }),
   shot('rewrite-revision-desktop', 'The same rewrite card at revision 2 on a desktop', 'skills', { ...common, size: [1280, 700] }),
-  shot('rewrite-change-box-phone', 'The same card with the "Change it…" box open on a phone: What should change? a text box, Cancel and Send to Host', 'skills', {
+  shot('rewrite-change-box-phone', 'The same card with the "Change it…" box open on a phone: What should change? a text box, Cancel and Send to Steward', 'skills', {
     ...common, size: [390, 1200],
     act: async (page: { click: (s: string) => Promise<void> }) => { await page.click('[data-testid="review-change"]') },
     then: `document.querySelectorAll('[data-testid="review-change-box"]').length === 1`,

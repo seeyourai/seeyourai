@@ -78,7 +78,7 @@ function hostRead(ctx: RouteCtx, url: URL, home: string): Response | null {
   if (ctx.access !== 'host' && ctx.via !== 'host') return null
   const bot = url.searchParams.get('bot') ?? ''
   if (!(ctx.host?.chat === true && /^[A-Za-z0-9._-]{1,64}$/.test(bot))) return no('not allowed from this device', 403)
-  return isMaintainerBot(home, bot) ? no('this is a computer\'s Host: only its owner reads it, on that computer\'s own dashboard', 403) : null
+  return isMaintainerBot(home, bot) ? no('this is a computer\'s Steward: only its owner reads it, on that computer\'s own dashboard', 403) : null
 }
 
 export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
@@ -272,7 +272,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       if (name) {
         const ref = await resolveBotRef(name, bots)
         if (!ref) return Response.json({ error: `unknown agent: ${name} (unknown bot)` }, { status: 404 })
-        if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Host: only its owner reads it, on that computer\'s own dashboard', 403)
+        if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Steward: only its owner reads it, on that computer\'s own dashboard', 403)
         const [one] = await gatherLinks([{ name: ref.name, dir: ref.dir }], { probe, ownPort })
         return Response.json(one, nostore)
       }
@@ -400,7 +400,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       const lead = leadBot(homeOf(o), o.botsDir ?? botsDirOf(homeOf(o)))
       const full = lead !== null && leadHasFullScope(homeOf(o), o.botsDir ?? botsDirOf(homeOf(o)))
       if (lead) for (const b of list.bots as { bot: string; lead?: boolean; leadFullScope?: boolean; remote?: unknown }[]) if (b.bot === lead && !b.remote) { b.lead = true; if (full) b.leadFullScope = true }
-      // This computer's Host (host/role.ts), flagged on its row as the lead is.
+      // This computer's Steward (host/role.ts), flagged on its row as the lead is.
       const maintainer = maintainerOf(homeOf(o))?.name
       if (maintainer) for (const b of list.bots as { bot: string; maintainer?: boolean; remote?: unknown }[]) if (b.bot === maintainer && !b.remote) b.maintainer = true
       // Another computer never sees it: only its owner reads it, on this computer's own dashboard.
@@ -581,7 +581,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
     try {
       const ref = await resolveBotRef(activity[1]!, bots)
       if (!ref) return no(`unknown agent: ${activity[1]} (unknown bot)`, 404)
-      if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Host: only its owner reads it, on that computer\'s own dashboard', 403)
+      if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Steward: only its owner reads it, on that computer\'s own dashboard', 403)
       const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || ACTIVITY_LIMIT))
       const home = homeOf(o)
       const raw = await readFile(botEnvPath(o.botsDir ?? botsDirOf(home), ref.name), 'utf8')

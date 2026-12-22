@@ -72,7 +72,7 @@ another door.
 | `exposure` | One read-only report of what each agent can reach. | access, agent-settings (launch), agents, backup, harness (which), host, lib/system |
 | `harness` | The AI program an agent runs: Claude Code, the Agent SDK, Codex, Grok Build, Antigravity or Pi. | agent-settings (launch), brain, channels (command, index, launch), the channel servers' `channels/agent-inbox.ts`, cli (home), commands (bot-folder), lib/bot, lib/system, screen (index, session-notes, turn), session |
 | `history` | An agent's conversations kept in its folder, read back as one timeline. | lib/claude |
-| `host` | The Host: the built-in agent that looks after its computer. | access (index, view), agent-settings (defaults, launch), agents (index, names, view), brain, chat (index, view), lib/bot, lib/system |
+| `host` | The Steward: the built-in agent that looks after its computer. | access (index, view), agent-settings (defaults, launch), agents (index, names, view), brain, chat (index, view), lib/bot, lib/system |
 | `insights` | What this computer is and how full it is. | core only |
 | `instances` | Copies of an agent that work on one thing beside it. | workers (index, view) |
 | `journal` | Notes a small model writes after a call or a chat. | brain, chat (index, view), lib/claude, lib/system |

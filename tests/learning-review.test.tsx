@@ -389,9 +389,9 @@ describe('Change it… (page parts)', () => {
     expect(open).toContain('data-testid="review-change-cancel"')
   })
 
-  test('while the Host works: it says so, and Accept and Change it… are off', () => {
+  test('while the Steward works: it says so, and Accept and Change it… are off', () => {
     const out = view(rw({}, { generalizing: { card: 'HELP-9' } }))
-    expect(out).toContain('The Host is revising it… (card HELP-9)')
+    expect(out).toContain('The Steward is revising it… (card HELP-9)')
     expect(out).toMatch(/<button[^>]*disabled[^>]*data-testid="review-change"/)
     expect(out).toMatch(/<button[^>]*disabled[^>]*data-testid="review-accept"/)
     expect(out.slice(out.indexOf('<button', out.indexOf('review-generalizing')), out.indexOf('data-testid="review-decline"'))).not.toContain('disabled=""')
