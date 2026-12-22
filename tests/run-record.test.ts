@@ -87,7 +87,7 @@ describe('the list route', () => {
     const jobs = createJobService({ home, authDirPath: authDir(home), botDir: async () => null, now: () => (t += 1000), log: () => {} })
     const call = async (path: string, ctx: Record<string, unknown> = { access: 'full', via: 'session' }) => {
       const req = new Request(`http://100.64.0.1:4300${path}`)
-      return jobRoutes(req, new URL(req.url), ctx as never, { seeyouraiHome: home, jobs, identify: createNodeIdentifier({ self: { nodeId: 'np', userId: 'u1', tagged: false, name: 'demo-host', hostname: 'demo-host', ips: ['100.64.0.1'] }, peers: [] } as never) })
+      return jobRoutes(req, new URL(req.url), ctx as never, { seeyouraiHome: home, jobs, now: () => T0 + 1_000_000, identify: createNodeIdentifier({ self: { nodeId: 'np', userId: 'u1', tagged: false, name: 'demo-host', hostname: 'demo-host', ips: ['100.64.0.1'] }, peers: [] } as never) })
     }
     return { home, jobs, call }
   }
@@ -116,12 +116,53 @@ describe('the list route', () => {
     for (const j of await list('')) expect('jobKeyHash' in j).toBe(false)
   })
 
-  test('what every open page polls asks for running jobs only, never the whole history', () => {
-    const src = (f: string) => readFileSync(join(import.meta.dir, '../src/ui/components', f), 'utf8')
-    for (const f of ['BotSidebar.tsx', 'RightNow.tsx']) {
+  test('limit=N over 1,000 jobs: the newest N and every open one, true counts, a small answer', async () => {
+    const { home, call } = await rig()
+    await mkdir(jobsDir(home), { recursive: true })
+    const rec = (n: number, o: Partial<Job>) => {
+      const id = `j-${String(n).padStart(6, '0')}`
+      const job = { id, worker: n % 2 ? 'demo-mac' : 'demo-linux', prompt: 'p'.repeat(4000), status: 'done', createdAt: T0 + n, startedAt: T0 + n, endedAt: T0 + n + 60_000, timeoutSec: 1800, seq: 0, events: 0, eventBytes: 0, askedBy: 'helperbot', ...o }
+      return writeFile(join(jobsDir(home), `${id}.json`), JSON.stringify(job))
+    }
+    // 997 ended this week, 1 ended long before it, 2 still waiting and older than all the recent ones.
+    await Promise.all(Array.from({ length: 997 }, (_, i) => rec(i + 10, {})))
+    const before = T0 - 8 * 86_400_000
+    await rec(1, { createdAt: before, startedAt: before, endedAt: before + 1 })
+    for (const n of [2, 3]) await rec(n, { status: 'queued', startedAt: undefined, endedAt: undefined })
+    type Answer = { jobs: Job[]; total?: number; week?: Record<string, { jobs: number; runMs: number }> }
+    const get = async (qs: string) => {
+      const text = await (await call(`/api/jobs${qs}`))!.text()
+      return { bytes: text.length, ...(JSON.parse(text) as Answer) }
+    }
+    const none = await get('?limit=0')
+    expect(none.jobs.map(j => j.status)).toEqual(['queued', 'queued'])
+    expect(none.total).toBe(1000)
+    expect(none.week).toEqual({ 'demo-linux': { jobs: 499, runMs: 499 * 60_000 }, 'demo-mac': { jobs: 498, runMs: 498 * 60_000 } })
+    expect(none.bytes).toBeLessThan(20_000)
+    const some = await get('?limit=20&worker=demo-mac')
+    expect(some.total).toBe(500)
+    expect(some.jobs.length).toBe(21) // the newest 20, and the one still waiting
+    expect(some.jobs.map(j => j.id)).toContain('j-001005')
+    expect(Object.keys(some.week!)).toEqual(['demo-mac'])
+    expect(some.bytes).toBeLessThan(150_000)
+    // No limit, or not a number: the whole list, as before.
+    for (const qs of ['', '?limit=all']) {
+      const all = await get(qs)
+      expect(all.jobs.length).toBe(1000)
+      expect(all.week).toBeUndefined()
+    }
+  }, 30_000)
+
+  test('no page or panel asks for the whole history', () => {
+    const src = (f: string) => readFileSync(join(import.meta.dir, '../src/ui', f), 'utf8')
+    const asks = {
+      'components/BotSidebar.tsx': "live: '1'", 'components/RightNow.tsx': "live: '1'", 'views/ComputerPage.tsx': "live: '1'",
+      'views/MachinesView.tsx': "limit: '0'", 'components/RunsList.tsx': 'limit: `${SHOWN}`', 'components/RunNowBox.tsx': "limit: '1'",
+    }
+    for (const [f, want] of Object.entries(asks)) {
       const calls = src(f).match(/api\.jobs\([^)]*\)/g) ?? []
       expect(calls.length).toBeGreaterThan(0)
-      for (const c of calls) expect(c).toContain("live: '1'")
+      for (const c of calls) expect(c).toContain(want)
     }
   })
 

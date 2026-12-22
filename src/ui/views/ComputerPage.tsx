@@ -25,7 +25,7 @@ import { ComputerCard, LocalJobsPanel, ThisComputerPanels, WorkerCard } from './
 
 /** Jobs not ended and clones running on this computer. */
 function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
-  const jobs = usePoll(() => api.jobs({ worker: jobWorker }), 10_000, [jobWorker])
+  const jobs = usePoll(() => api.jobs({ worker: jobWorker, live: '1' }), 10_000, [jobWorker])
   const clones = usePoll(api.allInstances, 10_000, [], useMayReadClones())
   const [open, setOpen] = useState<string | null>(null)
   const running = runsOf(jobs.data?.jobs ?? []).filter(j => j.worker === jobWorker && !j.outcome)

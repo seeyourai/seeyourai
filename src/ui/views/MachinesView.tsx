@@ -3,7 +3,7 @@
 // (ComputerPage.tsx), where its specs, AI setup, jobs and settings are. Here too: Hidden and Forget, the workers
 // (Add worker, join links not used yet, updating them all). The panels about agents moved to Agent settings
 // (AgentSettingsView.tsx), About you to its own page; the panels about one computer are on its page.
-// Read-only renderings of endpoints that already existed; the "last 7 days" line is read from the job records.
+// Read-only renderings of endpoints that already existed; the "last 7 days" line is totalled by the jobs route.
 
 import { useState, type ReactNode } from 'react'
 import { Link } from '../components/bot-parts.tsx'
@@ -824,7 +824,7 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
 export function MachinesView() {
   const peers = usePoll(api.peers, 60_000)
   const workers = usePoll(api.workers, 15_000)
-  const jobs = usePoll(() => api.jobs({}), 30_000)
+  const jobs = usePoll(() => api.jobs({ limit: '0' }), 30_000) // running jobs and the week's totals, never the history
   const clones = usePoll(api.allInstances, 15_000, [], useMayReadClones())
   const trusted = usePoll(api.trustedComputers, 60_000)
   const selfUpdate = useSelfUpdate()
@@ -835,7 +835,7 @@ export function MachinesView() {
   const requests = workers.data?.requests ?? []
   const isOwner = workers.data?.isOwner === true
   const [adding, setAdding] = useState(false)
-  const rows = summarize(peerList, workerList, runsOf(jobs.data?.jobs ?? []), clones.data?.instances ?? [], Date.now())
+  const rows = summarize(peerList, workerList, runsOf(jobs.data?.jobs ?? []), clones.data?.instances ?? [], Date.now(), jobs.data?.week)
   const sum = totals(rows)
   const trustedNames = trusted.data?.computers ?? []
   const known = !!(peers.data || workers.data)

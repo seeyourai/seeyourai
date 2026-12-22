@@ -1,21 +1,14 @@
 // The Computers page as an overview: one summary per computer (this one, then workers and peers), the totals above
-// them, and a "last 7 days" line from the job records already listed. Pure, so the tests compile it. Nothing here is
-// measured anew: a number that is not known is left out, never made up.
+// them, and a "last 7 days" line from the totals the jobs route sends (or, from an older computer, the records listed).
+// Pure, so the tests compile it. Nothing here is measured anew: a number that is not known is left out, never made up.
 
-import type { RunRecordJob } from '../workers/view.ts'
+import { type RunRecordJob, WEEK_MS, type WeekByWorker, weekByWorker, type WeekTrend } from '../workers/view.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { mergeWorkers } from './computer-merge.ts'
 import { clonesOn } from './computer-page.ts'
 import type { InstanceBrief, Peer, WorkerInstance } from './api.ts'
 
-export const WEEK_MS = 7 * 24 * 60 * 60 * 1000
-
-export interface WeekTrend {
-  /** Jobs that ended in the last 7 days on this computer. */
-  jobs: number
-  /** Their run time together, from start to end (ms). 0 when no record has both times. */
-  runMs: number
-}
+export { WEEK_MS, type WeekTrend }
 
 export interface ComputerSummary {
   /** The name the page opens: `this-computer` for this one, else the computer's (or the worker's) name. */
@@ -38,18 +31,21 @@ export interface ComputerSummary {
   cpuCores: number | null
 }
 
-/** Jobs that ended within the week before `now`, on one of `names`; null when there are none (nothing is shown then). */
-export function weekTrend(jobs: readonly Pick<RunRecordJob, 'worker' | 'startedAt' | 'endedAt'>[], names: readonly string[], now: number): WeekTrend | null {
-  const mine = jobs.filter(j => j.endedAt !== undefined && now - j.endedAt <= WEEK_MS && names.includes(j.worker.toLowerCase()))
+/** A computer's week, over every name its jobs may carry; null when there is nothing (nothing is shown then). */
+function trendOf(week: WeekByWorker, names: readonly string[]): WeekTrend | null {
+  const mine = names.flatMap(n => (Object.hasOwn(week, n) ? [week[n]!] : []))
   if (mine.length === 0) return null
-  const runMs = mine.reduce((sum, j) => sum + (j.startedAt !== undefined && j.endedAt! >= j.startedAt ? j.endedAt! - j.startedAt : 0), 0)
-  return { jobs: mine.length, runMs }
+  return mine.reduce((a, b) => ({ jobs: a.jobs + b.jobs, runMs: a.runMs + b.runMs }))
 }
+
+/** Jobs that ended within the week before `now`, on one of `names` (lower-cased); null when there are none. */
+export const weekTrend = (jobs: readonly Pick<RunRecordJob, 'worker' | 'startedAt' | 'endedAt'>[], names: readonly string[], now: number): WeekTrend | null =>
+  trendOf(weekByWorker(jobs, now), names)
 
 type JobFacts = Pick<RunRecordJob, 'worker' | 'startedAt' | 'endedAt' | 'outcome'>
 
 /** Every computer once: this one first, then the online ones, then the rest by name; a worker that is no listed computer follows as its own. */
-export function summarize(peers: readonly Peer[], workers: readonly WorkerInstance[], jobs: readonly JobFacts[], clones: readonly InstanceBrief[], now: number): ComputerSummary[] {
+export function summarize(peers: readonly Peer[], workers: readonly WorkerInstance[], jobs: readonly JobFacts[], clones: readonly InstanceBrief[], now: number, week: WeekByWorker = weekByWorker(jobs, now)): ComputerSummary[] {
   const merged = mergeWorkers(peers, workers)
   const make = (peer: Peer | undefined, worker: WorkerInstance | undefined): ComputerSummary => {
     const self = !!peer?.self
@@ -65,7 +61,7 @@ export function summarize(peers: readonly Peer[], workers: readonly WorkerInstan
       jobsRunning: jobs.filter(j => !j.outcome && names.includes(j.worker.toLowerCase())).length,
       clonesRunning: clonesOn({ names }, clones).length,
       agentsRunning: (peer?.bots ?? []).filter(b => b.status === 'RUNNING').length,
-      trend: weekTrend(jobs, names, now),
+      trend: trendOf(week, names),
       memory: info?.memory ?? null, disk: info?.disk ?? null, cpuCores: info?.cpuCores ?? null,
     }
   }

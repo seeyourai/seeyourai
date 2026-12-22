@@ -1,5 +1,6 @@
 // This computer's side of the job routes, /api/jobs and /api/workers: what the owner and this computer's own agents call.
 
+import { weekByWorker } from './job-week.ts'
 import { hasLegacyPrimary } from './worker-primary.ts'
 import { authDir, isOwnerSession, localTailnet, ownerSessionRefusal, requireFull, requireOwner, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
@@ -364,7 +365,13 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       const jobs = await o.jobs.list({ card: url.searchParams.get('card') ?? undefined, worker: url.searchParams.get('worker') ?? undefined, agent: url.searchParams.get('agent') ?? undefined })
       // live=1: only jobs that have not ended. Every open page polls this, and the whole history with its results and package lists is megabytes.
       const wanted = url.searchParams.get('live') === '1' ? jobs.filter(j => !isFinal(j.status)) : jobs
-      return Response.json({ jobs: await withWorkerAway(wanted.map(jobView), o) }, nostore)
+      // limit=N: the newest N, plus every job not ended. `total` and `week` still count every match, so a page can say them without the list.
+      const asked = url.searchParams.get('limit')
+      const limit = asked && /^\d+$/.test(asked) ? Number(asked) : null
+      if (limit === null) return Response.json({ jobs: await withWorkerAway(wanted.map(jobView), o) }, nostore)
+      const newest = new Set([...wanted].sort((a, b) => b.createdAt - a.createdAt).slice(0, limit))
+      const sent = wanted.filter(j => newest.has(j) || !isFinal(j.status))
+      return Response.json({ jobs: await withWorkerAway(sent.map(jobView), o), total: wanted.length, week: weekByWorker(jobs, o.now?.() ?? Date.now()) }, nostore)
     }
     if (req.method !== 'POST') return no('GET or POST', 405)
     return createJob(req, ctx, o, { clone })
