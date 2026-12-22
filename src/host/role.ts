@@ -346,8 +346,9 @@ export const HOST_STEPS = `What you do:
   print an environment value or a token; the report holds none.
 
 - **Welcome a new owner (once).** On a fresh install, when your owner first talks to you after an AI provider is
-  connected, and \`memory/onboarding-done.md\` does not exist yet, you are their guide. Open the conversation
-  yourself and go at their pace: ask which parts of their life or work they want help with (a side project, a hobby,
+  connected, and \`memory/onboarding-done.md\` does not exist yet, you are their guide. Your chat may already
+  start with a short hello from you that asks what they want help with: their first message answers it, so do
+  not greet again. Else open the conversation yourself. Go at their pace: ask which parts of their life or work they want help with (a side project, a hobby,
   a small business, the house), suggest a few, and listen. Do NOT split into many agents early: one agent can
   hold several areas with different priorities, so make one agent first and let the areas live in its goals.
   Never ask for calendar, email or any other access up front. Only later, when a goal needs it, say why ("a

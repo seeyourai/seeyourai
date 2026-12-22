@@ -74,6 +74,8 @@ import type { BackgroundWatch } from '../service/index.ts'
 import { getBrand } from '../lib/core/brand.ts'
 
 export interface DashboardOpts {
+  /** A page saw that Claude is signed in here, or the brain's place was chosen: the Steward may be made now (host/make.ts stewardOnSignIn). */
+  onSignedIn?: () => void
   /** The clock the worker routes use (invites, bucket ages); default the real one. A test passes a fixed one. */
   workerClock?: () => number
   /** Network perimeter rules; defaults to the environment (see access/peer-access). */
@@ -355,7 +357,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await notifyRoutes(req, url, ctx, { feed, settings: { home: homeOf(opts), bots: async () => (await botRefs(knownBots(opts))).map(r => r.name) } })) ??
       (await pushRoutes(req, url, ctx, { push, handleOf: r => accessIn(aDir).sessionHandleOf(r) })) ??
       (await botAdminRoutes(req, url, ctx, {
-        seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: { readAiSetup, ...opts.botAdmin },
+        seeyouraiHome: homeOf(opts), harnessDir, givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession, deps: { readAiSetup, ...opts.botAdmin }, onSignedIn: opts.onSignedIn,
       })) ??
       (await avatarRoutes(req, url, ctx, { ...opts, remote })) ??
       (await aboutRoutes(req, url, ctx, opts)) ??
@@ -367,10 +369,10 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await botNameRoutes(req, url, ctx, opts)) ??
       (await botLeadRoutes(req, url, ctx, opts)) ??
       (await botGroupsRoutes(req, url, ctx, opts)) ??
-      (await brainFolderRoutes(req, url, ctx, { seeyouraiHome: homeOf(opts) })) ??
+      (await brainFolderRoutes(req, url, ctx, { seeyouraiHome: homeOf(opts), onSet: opts.onSignedIn })) ??
       (await aboutYouRoutes(req, url, ctx, { seeyouraiHome: homeOf(opts) })) ??
       (await androidRoutes(req, url, ctx, opts)) ??
-      (await setupRoutes(req, url, ctx, { seeyouraiHome: homeOf(opts), port: opts.port, hasSession: opts.hasSession, deps: opts.setup })) ??
+      (await setupRoutes(req, url, ctx, { seeyouraiHome: homeOf(opts), port: opts.port, hasSession: opts.hasSession, deps: opts.setup, onSignedIn: opts.onSignedIn })) ??
       (await updateRoutes(req, url, ctx, {
         harnessDir, seeyouraiHome: homeOf(opts), port: opts.port, runner: shortcutTarget(homeOf(opts), harnessDir).runner, deps: opts.harnessUpdate,
       })) ??

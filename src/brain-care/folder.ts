@@ -13,7 +13,7 @@ import { parseEnvFile, setLiveEnvLine } from '../lib/core/env-file.ts'
 import { cloneQuietly, repoError } from '../new-agent/index.ts'
 import { pendingAgentMoves } from '../agents/index.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
-import { agentsDirOf, brainRoot, legacyBotsDirOf } from '../brain/brain-root.ts'
+import { agentsDirOf, brainBeingCloned, brainRoot, legacyBotsDirOf, markCloning } from '../brain/brain-root.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
 import { expandTilde, tildeify } from '../lib/core/paths.ts'
 
@@ -174,6 +174,15 @@ export function withoutAgents(i: BrainFolderInfo, hidden: (agent: string) => boo
   return { ...i, homes, ...(i.pendingMoves ? { pendingMoves: i.pendingMoves.filter(a => !hidden(a)) } : {}) }
 }
 
+const CLONING = 'A brain is being cloned here right now. Wait until that is done.'
+
+async function saveBrainRoot(home: string, full: string): Promise<void> {
+  const p = globalConfigPath(home)
+  const text = existsSync(p) ? await readFile(p, 'utf8') : ''
+  await mkdir(dirname(p), { recursive: true })
+  await writeFile(p, setLiveEnvLine(text, 'BRAIN_ROOT', full), { mode: 0o600 })
+}
+
 /**
  * Set BRAIN_ROOT in <home>/config, keeping every other line. Refused when SEEYOURAI_BRAIN_ROOT is set
  * (it wins, so the line would do nothing) and for a relative path. Moves nothing; with `create` it makes
@@ -196,22 +205,27 @@ export async function setBrainFolder(
   if (repo) {
     const badRepo = repoError(repo)
     if (badRepo) throw new BrainFolderError(badRepo, 400)
-    if (existsSync(full) && readdirSync(full).length > 0) throw new BrainFolderError('That folder already exists and is not empty.', 400)
-    const existed = existsSync(full)
-    await mkdir(dirname(full), { recursive: true })
+    const done = markCloning(home)
+    if (!done) throw new BrainFolderError(CLONING, 409)
     try {
-      const ok = await (opts.clone ?? cloneQuietly)(repo, full)
-      if (!ok) throw new BrainFolderError('Could not clone that repository.', 400)
-    } catch (e) {
-      if (!existed) rmSync(full, { recursive: true, force: true })
-      throw e instanceof BrainFolderError ? e : new BrainFolderError(e instanceof Error ? e.message : String(e), 400)
-    }
-  } else if (opts.create) {
+      if (existsSync(full) && readdirSync(full).length > 0) throw new BrainFolderError('That folder already exists and is not empty.', 400)
+      const existed = existsSync(full)
+      await mkdir(dirname(full), { recursive: true })
+      try {
+        const ok = await (opts.clone ?? cloneQuietly)(repo, full)
+        if (!ok) throw new BrainFolderError('Could not clone that repository.', 400)
+      } catch (e) {
+        if (!existed) rmSync(full, { recursive: true, force: true })
+        throw e instanceof BrainFolderError ? e : new BrainFolderError(e instanceof Error ? e.message : String(e), 400)
+      }
+      await saveBrainRoot(home, full) // before the mark goes: nothing may settle another place in between
+    } finally { done() }
+    return describeBrainFolder(home, env, opts.userHome)
+  }
+  if (brainBeingCloned(home)) throw new BrainFolderError(CLONING, 409)
+  if (opts.create) {
     await mkdir(full, { recursive: true })
   }
-  const p = globalConfigPath(home)
-  const text = existsSync(p) ? await readFile(p, 'utf8') : ''
-  await mkdir(dirname(p), { recursive: true })
-  await writeFile(p, setLiveEnvLine(text, 'BRAIN_ROOT', full), { mode: 0o600 })
+  await saveBrainRoot(home, full)
   return describeBrainFolder(home, env, opts.userHome)
 }

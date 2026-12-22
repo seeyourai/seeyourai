@@ -33,7 +33,7 @@ import { modelTierRoute } from '../workers/app.ts'
 import { runtimeRoute } from './runtime-routes.ts'
 import { guardInheritedBypass, installDefaultsRoute, withKey } from '../agent-settings/app.ts'
 import { readDefaults } from '../agent-settings/defaults.ts'
-import { maintainerRoute, ensureMaintainer, type EnsureDeps } from '../host/app.ts'
+import { maintainerRoute, ensureMaintainer, hostSwitchState, inJobOrCopy, type EnsureDeps } from '../host/app.ts'
 import { exposureRoute } from '../exposure/app.ts'
 import { OWN_RESPONSIBILITY_KEY } from '../lib/bot/own-responsibility.ts'
 import { ownResponsibilityRoute } from './own-responsibility-route.ts'
@@ -105,6 +105,8 @@ export interface BotAdminOpts {
   deps?: BotAdminDeps
   /** Clock for the fresh-proof check, for tests; defaults to Date.now. */
   clock?: () => number
+  /** A page saw that Claude is signed in here (host/make.ts stewardOnSignIn). */
+  onSignedIn?: () => void
 }
 
 type What = 'create' | 'start' | 'stop' | 'remove' | 'service'
@@ -138,7 +140,7 @@ async function run(key: string, name: string, what: What, fn: () => Promise<obje
 /** What the Steward's switch needs to make one now: started like any agent, as the command does. */
 function hostEnsureDeps(o: BotAdminOpts): Omit<EnsureDeps, 'seeyouraiHome'> {
   const life = { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession, currentSession: async () => null, ...o.deps?.lifecycle }
-  return { harnessDir: o.harnessDir, lifecycle: life, newBotDeps: { hasSession: o.hasSession }, bringUp: agentControl(life).bringUp }
+  return { harnessDir: o.harnessDir, lifecycle: life, newBotDeps: { hasSession: o.hasSession, signedIn: () => signedInNow(o), ...o.deps?.create }, bringUp: agentControl(life).bringUp }
 }
 
 const jobState = (key: string) => {
@@ -148,6 +150,17 @@ const jobState = (key: string) => {
 }
 
 let machineCache: { key: string; at: number; checks: Promise<MachineCheck[]> } | undefined
+
+/** This machine's checks, a few seconds old at most: the New bot page asks for them, and for its plan, often. */
+function machineNow(o: BotAdminOpts): Promise<MachineCheck[]> {
+  const key = o.seeyouraiHome
+  if (!machineCache || machineCache.key !== key || Date.now() - machineCache.at > 5000) {
+    machineCache = { key, at: Date.now(), checks: machineChecks({ seeyouraiHome: o.seeyouraiHome, port: o.port, ...o.deps?.machine }) }
+  }
+  return machineCache.checks
+}
+/** The same "Logged in to Claude" the page shows. */
+const signedInNow = async (o: BotAdminOpts): Promise<MachineCheck | null> => (await machineNow(o)).find(c => c.id === 'login') ?? null
 
 const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|disable|enable|remove|rename-id|wake|sleep|service)$/
 const NEW_RE = /^\/api\/(new-bot|new-bot\/plan|new-bot\/models|machine)$/
@@ -490,19 +503,10 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
   const d = o.deps ?? {}
   // Asked for from a page, so never from inside a bot's session, whatever started this process.
   const life = { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession, currentSession: async () => null, ...d.lifecycle }
-  // This machine's checks, a few seconds old at most: the New bot page asks for them, and for its plan, often.
-  const machineNow = () => {
-    const key = o.seeyouraiHome
-    if (!machineCache || machineCache.key !== key || Date.now() - machineCache.at > 5000) {
-      machineCache = { key, at: Date.now(), checks: machineChecks({ seeyouraiHome: o.seeyouraiHome, port: o.port, ...d.machine }) }
-    }
-    return machineCache.checks
-  }
   const create: NewBotDeps = {
     seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession,
     shortcut: shortcutTarget(o.seeyouraiHome, o.harnessDir),
-    // The same "Logged in to Claude" the page shows.
-    signedIn: async () => (await machineNow()).find(c => c.id === 'login') ?? null,
+    signedIn: () => signedInNow(o),
     ...d.create,
     trustAgy: isOwnerSession(ctx),
   }
@@ -558,8 +562,11 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
 
   try {
     if (newPath === 'machine') {
-      const checks = await machineNow()
-      return Response.json({ ok: machineOk(checks), checks }, nostore)
+      const checks = await machineNow(o)
+      // Signed in, however that was done (the page, or a terminal): the Steward can be made now.
+      if (checks.some(c => c.id === 'login' && c.state === 'ok')) o.onSignedIn?.()
+      // steward: the welcome's last step is hello to it (it is here, or is made when that is tapped).
+      return Response.json({ ok: machineOk(checks), checks, steward: hostSwitchState(o.seeyouraiHome) === 'on' }, nostore)
     }
     if (newPath === 'new-bot/models') {
       // A program whose new agent is made with a model chosen in the form lists its own; else Ollama's.
@@ -595,7 +602,7 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
         const up = await agentControl(life).bringUp(made.name, body.service, made.notSignedIn ? { notNow: NOT_SIGNED_IN_YET } : {})
         // This computer's Steward, once it has an agent (docs/STEWARD.md): in the background, never this request's failure.
         // Not under the test sandbox: a test's agent must not grow a second one behind its back (tests/maintainer.test.ts covers it).
-        if (process.env.SEEYOURAI_TEST_SANDBOX !== '1') void ensureMaintainer({ seeyouraiHome: o.seeyouraiHome, harnessDir: create.harnessDir, newBotDeps: { ready: create.ready, signedIn: create.signedIn, hasSession: create.hasSession, probe: create.probe }, bringUp: agentControl(life).bringUp })
+        if (process.env.SEEYOURAI_TEST_SANDBOX !== '1' && !inJobOrCopy(process.env)) void ensureMaintainer({ seeyouraiHome: o.seeyouraiHome, harnessDir: create.harnessDir, newBotDeps: { ready: create.ready, signedIn: create.signedIn, hasSession: create.hasSession, probe: create.probe }, bringUp: agentControl(life).bringUp })
           .catch(e => process.stderr.write(`maintainer: not made: ${errorText(e)}\n`))
         return { made, ...up }
       }, within)

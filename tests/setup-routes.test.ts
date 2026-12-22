@@ -250,6 +250,19 @@ describe('signing in', () => {
     for (const t of seen) for (const secret of ['good-Code', 'state-ABCDEF', 'Paste code', '\\u001b']) expect(t).not.toContain(secret)
   }, 30_000)
 
+  test('a page that sees the sign-in says so, so the Steward can be made; signed out says nothing', async () => {
+    let seen = 0
+    const base = await up({ onSignedIn: () => { seen++ } })
+    await call(`${base}/api/setup`)
+    expect(seen).toBe(0)
+    await call(`${base}/api/setup/login`, {})
+    await until(() => deps.login.state(), 'waiting')
+    await call(`${base}/api/setup/login/code`, { code: CODE })
+    await until(() => deps.login.state(), 'done')
+    await call(`${base}/api/setup`)
+    expect(seen).toBeGreaterThan(0)
+  }, 20_000)
+
   test('cancel ends it', async () => {
     const base = await up()
     await call(`${base}/api/setup/login`, {})

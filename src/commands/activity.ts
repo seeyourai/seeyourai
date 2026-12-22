@@ -26,6 +26,8 @@ import { fleetChangeEvents } from '../agents/app.ts'
 import { learningEvents } from '../brain-care/index.ts'
 import { gapWithout, skippedGaps } from '../clock/app.ts'
 import { gapText } from '../clock/gap-text.ts'
+import { maintainerOf, readMaintainerRecord } from '../host/index.ts'
+import { stewardMadeText } from '../host/view.ts'
 
 /** Where an event came from. A new source adds its kind here, and its look in the dashboard's
  *  src/ui/activity-rows.ts (an unknown kind still shows, under its own name). */
@@ -320,6 +322,14 @@ async function toolFailureEvents(bots: { name: string; dir: string }[], now: Dat
   }
 }
 
+// The Steward is made by itself (host/make.ts), so its arrival is said: one line, from the record of the one that is here.
+function stewardEvents(home: string, bots: { name: string }[]): ActivityEvent[] {
+  const rec = readMaintainerRecord(home)
+  const here = rec?.made ? maintainerOf(home) : null
+  if (!rec || !here || here.id !== rec.id || !bots.some(b => b.name === here.name)) return []
+  return [{ ts: rec.made, bot: here.name, kind: 'system', text: oneLine(stewardMadeText(here.name), PROBLEM_TEXT) }]
+}
+
 export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
   const now = opts.now ?? new Date()
   const home = opts.seeyouraiHome ?? defaultHarnessHome()
@@ -337,6 +347,7 @@ export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
     ...bots.map(b => authEvents(b.dir, b.name)),
     scheduleEvents(home, all.map(b => ({ name: b.name, dir: b.dir })), opts.bot),
     fleetChangeEvents(home, opts.bot).filter(e => local.has(e.bot)),
+    stewardEvents(home, bots),
     ...bots.map(b => learningEvents(home, b.name)),
     // The computer's own long gaps (clock/gap-notice.ts): not any one agent's, so not in an agent's own list.
     opts.bot ? [] : skippedGaps(home).flatMap(g => gapWithout(g, a => a === opts.leaveOut) ?? []).map((g): ActivityEvent => ({ ts: new Date(g.to).toISOString(), bot: '', kind: 'system', text: gapText(g) })),

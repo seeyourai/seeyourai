@@ -4,7 +4,7 @@
 export { decisionLine, readDecisions, setAgentRestarter, sweepTrashDaily } from './actions.ts'
 export {
   ensureMaintainer, ensureSays, type EnsureDeps, hostSwitchState, migrateHostInstructions, migrateMaintainerUsername, refreshMaintainerSettings,
-  repairMaintainerLaunch, repairMaintainerLaunchFile, setHostSwitch,
+  repairMaintainerLaunch, repairMaintainerLaunchFile, setHostSwitch, inJobOrCopy, stewardOnSignIn,
 } from './make.ts'
 export { actsEnabled, PROPOSAL_TTL_MS, readProposals } from './proposals.ts'
 export { maintainerRoute } from './routes.ts'

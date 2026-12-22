@@ -6,6 +6,7 @@
 // codebot (on a task right now, as its host says), and demo-linux, which answered once (buildbot) and then stopped.
 //
 // arg 'empty': a computer with no bot yet and every required machine check passing, for the welcome.
+// arg 'steward': the same computer once it is signed in: only its Steward, whose chat holds its first message.
 // arg 'board': the same machine, with a to-do list on helperbot's Board, two things on it for you,
 // a short one on researchbot's, and demo-mac's codebot answering with its own (Home's work queue); and
 // their logs of card changes (the Timeline), homebot's empty.
@@ -27,10 +28,14 @@ import { timestamp } from '../../../src/lib/core/log.ts'
 import { applyShow, emptyCanvas, CANVAS_FILE } from '../../../src/canvas/index.ts'
 import { decisionInput, throughputInput, workInput } from '../lib/canvas-examples.ts'
 import { LONG_CALL_REPLY } from '../lib/long-reply.ts'
+import { STEWARD_GREETING } from '../../../src/host/view.ts'
 import { fence, HOUR, hostStandIns, loopbackFetch, MIN, psStandIn, standIns, startExample, type StageCtx } from '../lib/serve-kit.ts'
 
 const PEER_IP = '100.64.0.2'
 const OFF_IP = '100.64.0.3'
+
+/** The Steward of a new computer: web chat only. */
+const STEWARD: BotSpec = { name: 'steward', pane: 4000, emoji: '🛎️', cmd: 'claude --permission-mode auto --dangerously-load-development-channels server:web', procs: ['web'] }
 
 /** What each bot's pane shows: Claude Code at its input box. */
 const SCREEN = [
@@ -82,7 +87,7 @@ function exampleMachine(root: string, host: string, now: number, bots: BotSpec[]
     writeFileSync(join(dir, 'memory', 'MEMORY.md'), `- [Reminders](reminders.md) — reminders go out 30 minutes before\n`)
     writeFileSync(join(dir, 'memory', 'reminders.md'), `---\nname: reminders\n---\nReminders go out 30 minutes before.\n`)
     writeFileSync(join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { web: { command: 'seeyourai', args: ['internal', 'channel', 'web'] } } }))
-    writeFileSync(join(botsDir, `${b.name}.env`), [`BOT_DIR=${dir}`, `BOT_CMD='${b.cmd}'`, `BOT_EMOJI=${b.emoji}`, ...(b.picture ? [`BOT_PICTURE=${b.picture}`] : []), ...(b.displayName ? [`BOT_DISPLAY_NAME=${b.displayName}`] : []), ...(b.token ? [`TELEGRAM_BOT_TOKEN=${b.token}`] : [])].join('\n') + '\n')
+    writeFileSync(join(botsDir, `${b.name}.env`), [...(b === STEWARD ? ['BOT_ROLE=maintainer'] : []), `BOT_DIR=${dir}`, `BOT_CMD='${b.cmd}'`, `BOT_EMOJI=${b.emoji}`, ...(b.picture ? [`BOT_PICTURE=${b.picture}`] : []), ...(b.displayName ? [`BOT_DISPLAY_NAME=${b.displayName}`] : []), ...(b.token ? [`TELEGRAM_BOT_TOKEN=${b.token}`] : [])].join('\n') + '\n')
   }
   if (!bots.length) {
     // No bot, no other computer: the welcome's machine.
@@ -90,8 +95,14 @@ function exampleMachine(root: string, host: string, now: number, bots: BotSpec[]
     sh('tmux', 'exit 1')
     return
   }
+  if (bots.includes(STEWARD)) {
+    const threads = join(home, 'channels', STEWARD.name, 'web', 'threads')
+    mkdirSync(threads, { recursive: true })
+    writeFileSync(join(threads, 'voice.jsonl'), JSON.stringify({ id: 'voice-hello', direction: 'out', text: STEWARD_GREETING, ts: iso(2 * MIN) }) + '\n')
+  }
+  // Only for the agents this machine declares: a Steward-only one has none of these.
   const sched = (bot: string, name: string, cron: string, body: string) =>
-    writeFileSync(join(root, 'bots', bot, 'schedules', `${name}.md`), `---\ncron: "${cron}"\n---\n${body}\n`)
+    bots.some(b => b.name === bot) && writeFileSync(join(root, 'bots', bot, 'schedules', `${name}.md`), `---\ncron: "${cron}"\n---\n${body}\n`)
   sched('helperbot', 'morning-brief', '30 7 * * 1-5', 'Send the morning brief: calendar, weather, open tasks.')
   sched('helperbot', 'plant-check', '0 15 * * *', 'Look at the soil sensor and say if anything needs water.')
   sched('researchbot', 'weekly-digest', '0 9 * * 1', 'Write the weekly reading digest.')
@@ -100,6 +111,7 @@ function exampleMachine(root: string, host: string, now: number, bots: BotSpec[]
   // The operator's own Telegram chat (alex, in helperbot's transcript) is chat in the Chat tab.
   writeFileSync(join(home, 'config'), 'TELEGRAM_ADMIN_CHAT_ID=5550001\n')
   const thread = (bot: string, id: string, msgs: ['in' | 'out', string, number][]) => {
+    if (!bots.some(b => b.name === bot)) return
     const d = join(home, 'channels', bot, 'web', 'threads')
     mkdirSync(d, { recursive: true })
     writeFileSync(join(d, `${id}.jsonl`), msgs.map(([direction, text, ago], i) => JSON.stringify({ id: `${id}-${i}`, direction, text, ts: iso(ago) })).join('\n') + '\n')
@@ -122,7 +134,7 @@ function exampleMachine(root: string, host: string, now: number, bots: BotSpec[]
   // Each bot's watchdog log (local time, which is UTC here): its launches, researchbot's crash
   // last night, and homebot's Telegram never coming up across two relaunches.
   const watchdog = (bot: string, lines: [number, string][]) =>
-    writeFileSync(join(root, 'bots', bot, '.watchdog', 'harness.log'), lines.map(([ago, l]) => `[${timestamp(new Date(now - ago))}] ${l}`).join('\n') + '\n')
+    bots.some(b => b.name === bot) && writeFileSync(join(root, 'bots', bot, '.watchdog', 'harness.log'), lines.map(([ago, l]) => `[${timestamp(new Date(now - ago))}] ${l}`).join('\n') + '\n')
   const tg = 'telegram@claude-plugins-official'
   // A start or restart writes a burst of lines; the Activity page folds each into one event.
   const upLines = (bot: string, ago: number, how: 'start' | 'restart'): [number, string][] => [
@@ -479,7 +491,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
   // 'empty-peers': no agent here, but agents on two other computers.
   const alone = ctx.arg === 'empty'
   const empty = alone || ctx.arg === 'empty-peers'
-  const bots = empty ? [] : BOTS
+  const bots = ctx.arg === 'steward' ? [STEWARD] : empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
   if (ctx.arg === 'long-caption') {
     appendFileSync(join(ctx.root, '.seeyourai', 'channels', 'helperbot', 'web', 'threads', 'voice.jsonl'),
@@ -497,10 +509,10 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const port = ctx.port
   // Two other computers: demo-mac answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.
-  let linuxUp = !alone
+  let linuxUp = !alone && ctx.arg !== 'steward'
   const peerBots: Record<string, { name: string; status: string }[]> = { 'demo-mac': [{ name: 'codebot', status: 'RUNNING' }], 'demo-linux': [{ name: 'buildbot', status: 'RUNNING' }] }
   const peerOf = (ip: string) => (ip === PEER_IP ? 'demo-mac' : ip === OFF_IP && linuxUp ? 'demo-linux' : null)
-  const peers = () => alone ? [] : [
+  const peers = () => alone || ctx.arg === 'steward' ? [] : [
     { name: 'demo-mac', ip: PEER_IP, port, hostname: 'demo-mac', reachable: true, self: false, version: 'example', os: 'macOS', bots: peerBots['demo-mac'] },
     { name: 'demo-linux', ip: OFF_IP, port, hostname: 'demo-linux', reachable: linuxUp, self: false, version: linuxUp ? 'example' : '', os: 'linux', bots: linuxUp ? peerBots['demo-linux'] : [] },
   ]
@@ -523,7 +535,7 @@ export async function serve(ctx: StageCtx): Promise<void> {
       if (!host) throw new Error(`example dashboard: ${url.host} is not answering`)
       return fromPeer(host, url.pathname)
     },
-    machine: empty ? readyMachine(ctx.root) : undefined,
+    machine: empty || ctx.arg === 'steward' ? readyMachine(ctx.root) : undefined,
   })
   if (linuxUp) {
     // demo-linux's one answer, then it goes quiet.

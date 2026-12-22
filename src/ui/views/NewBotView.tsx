@@ -81,7 +81,7 @@ export function Form({ settled, madeAt = name => `/new?made=${encodeURIComponent
   useEffect(() => {
     let live = true
     void api.botsHere().then(l => {
-      if (!live || l.bots.length > 0) return
+      if (!live || l.bots.some(b => !b.maintainer)) return
       setR(p => (p.name || p.purpose || (p.displayName ?? '')) ? p : { ...p, displayName: FIRST_AGENT_NAME, name: usernameFromName(FIRST_AGENT_NAME), purpose: FIRST_AGENT_PURPOSE })
     }).catch(() => {})
     return () => { live = false }
@@ -428,7 +428,7 @@ export function tryThis(name: string, text: string): void {
 export function ThingsToTry({ name }: { name: string }) {
   // Only for the first agent on this computer (itself the only one).
   const [first, setFirst] = useState(false)
-  useEffect(() => { void api.botsHere().then(l => setFirst(l.bots.length <= 1)).catch(() => {}) }, [])
+  useEffect(() => { void api.botsHere().then(l => setFirst(l.bots.filter(b => !b.maintainer).length <= 1)).catch(() => {}) }, [])
   if (!first) return null
   return (
     <div className="mt-3.5" data-testid="things-to-try">

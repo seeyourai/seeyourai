@@ -16,7 +16,7 @@ import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { SPOKEN_SUFFIX, THREAD } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_STATUS, needsYouHeadline, needsYouItems, statusOf, type Verdict } from '../src/ui/bot-status.ts'
 import { markSeen, NEVER_SEEN, readSeen, seedSeen, SEEN_KEY, unreadCount } from '../src/ui/chat-seen.ts'
-import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, isNewBesideOthers, needsSetup, networkStats, offlineItems, phoneLink, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
+import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, isNewBesideOthers, stewardHere, helloSteward, needsSetup, networkStats, offlineItems, phoneLink, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
 import { readOpen, writeOpen } from '../src/ui/open-state.ts'
 import { botTabHref } from '../src/lib/core/bot-tabs.ts'
 import type { VoiceService } from '../src/voice/voice.ts'
@@ -742,3 +742,58 @@ describe('folded sections: counts and remembered state', () => {
   })
 })
 
+
+describe('a new computer with its Steward', () => {
+  const steward = { bot: 'steward', maintainer: true }
+  const own = { bot: 'helperbot' }
+  const elsewhere = { bot: 'codebot@demo-mac', remote: { bot: 'codebot', host: 'demo-mac', reachable: true } }
+  const elsewhereSteward = { ...elsewhere, maintainer: true }
+
+  test('counts as new until the first own agent, or until the welcome is closed', () => {
+    expect(isFirstRun({ bots: [steward] })).toBe(true)
+    expect(isFirstRun({ bots: [steward] }, true)).toBe(false)
+    expect(isFirstRun({ bots: [steward, own] })).toBe(false)
+    expect(isNewBesideOthers({ bots: [steward, elsewhere] })).toBe(true)
+    expect(isNewBesideOthers({ bots: [steward, elsewhere] }, true)).toBe(false)
+    expect(isNewBesideOthers({ bots: [steward, own, elsewhere] })).toBe(false)
+  })
+
+  test('closing does nothing on a computer with no Steward, and another computer\'s Steward is not this one\'s', () => {
+    expect(isFirstRun({ bots: [] }, true)).toBe(true)
+    expect(isNewBesideOthers({ bots: [elsewhereSteward] }, true)).toBe(true)
+    expect(stewardHere({ bots: [elsewhereSteward] })).toBeUndefined()
+    expect(stewardHere({ bots: [steward] })).toBe(steward)
+  })
+
+  test('the last step is saying hello to the Steward, next once signed in', () => {
+    const ok = [{ id: 'login', label: 'Claude login', state: 'ok', required: true, detail: '' }] as HomeCheck[]
+    const steps = welcomeSteps(ok, true)
+    expect(steps.map(s => s.id)).toEqual(['machine', 'login', 'hello'])
+    expect(steps[2]).toMatchObject({ title: 'Say hello to your Steward', state: 'now' })
+    expect(welcomeSteps([{ ...ok[0]!, state: 'fail' }] as HomeCheck[], true)[2]!.state).toBe('later')
+  })
+
+  test('one that is turned off is not offered, and does not let the welcome be closed', () => {
+    const off = { ...steward, disabled: true }
+    expect(stewardHere({ bots: [off] })).toBeUndefined()
+    expect(isFirstRun({ bots: [off] }, true)).toBe(true)
+  })
+
+  test('not made yet: the last step still says hello to the Steward, as a button that makes it', async () => {
+    const { Welcome } = (await import('../src/ui/views/HomeView.tsx' as string)) as { Welcome: (p: Record<string, unknown>) => ReactElement }
+    const html = renderToStaticMarkup(createElement(Welcome, { peers: null, others: true, onClose: () => {} }))
+    expect(html).toMatch(/<button[^>]*data-testid="welcome-steward"[^>]*>Say hello to your Steward/)
+    expect(html).toContain('data-step="hello"')
+    expect(html).not.toContain('Make your first agent')
+    expect(html).not.toContain('welcome-close')
+  })
+
+  test('hello asks until the Steward is there, and goes where the missing thing is when it cannot be', async () => {
+    const answers = (...rs: { maintainer: string | null; why?: string }[]) => async () => rs.shift()!
+    const wait = async () => {}
+    expect(await helloSteward(answers({ maintainer: null, why: 'busy' }, { maintainer: 'steward' }), wait)).toEqual({ name: 'steward' })
+    expect(await helloSteward(answers({ maintainer: null, why: 'no-agents' }), wait)).toEqual({ go: '/setup' })
+    expect(await helloSteward(answers({ maintainer: null, why: 'off' }), wait)).toEqual({ go: '/new' })
+    await expect(helloSteward(async () => ({ maintainer: null, why: 'busy' }), wait)).rejects.toThrow('longer')
+  })
+})

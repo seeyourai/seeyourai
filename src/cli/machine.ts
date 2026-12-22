@@ -20,7 +20,7 @@ import { daemonMachine } from '../commands/ask-daemon.ts'
 import { loginCheck } from '../commands/machine-check.ts'
 import { BOTS_DIR, DAEMON_PORT, die, harnessVersion, lifecycle, SEEYOURAI_HOME, SELF_HARNESS, SELF_RUN } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
-import { ensureMaintainer, ensureSays, migrateMaintainerUsername, refreshMaintainerSettings, repairMaintainerLaunch } from '../host/app.ts'
+import { ensureMaintainer, ensureSays, inJobOrCopy, migrateMaintainerUsername, refreshMaintainerSettings, repairMaintainerLaunch } from '../host/app.ts'
 import { screenWorking } from '../session/index.ts'
 import { sessionOf } from '../agents/index.ts'
 import type { Command } from './command.ts'
@@ -162,6 +162,7 @@ async function maintainerAfterMigrate(): Promise<void> {
   // An existing Steward pinned to default (or bypass / acceptEdits) launches in auto from here on.
   const repaired = repairMaintainerLaunch(SEEYOURAI_HOME)
   if (repaired) process.stdout.write(`${repaired}\n`)
+  if (inJobOrCopy(process.env)) return
   try {
     const r = await ensureMaintainer({
       seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, bringUp: agentControl(lifecycle(undefined)).bringUp,

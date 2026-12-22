@@ -14,7 +14,7 @@ import { maintainerOf, readMaintainerRecord } from '../host/index.ts'
 import { readBotNames, resolveBot } from '../agents/names.ts'
 import { BrainReadError, listBrainFiles, readBrainFile } from '../brain/agent-brain-read.ts'
 import { DEFAULT_KEYS, readDefaults } from '../agent-settings/defaults.ts'
-import { ensureMaintainer, ensureSays, hostSwitchState, setHostSwitch, actsEnabled, readProposals, PROPOSAL_TTL_MS, decisionLine, readDecisions } from '../host/app.ts'
+import { ensureMaintainer, ensureSays, inJobOrCopy, hostSwitchState, setHostSwitch, actsEnabled, readProposals, PROPOSAL_TTL_MS, decisionLine, readDecisions } from '../host/app.ts'
 import { daemonMachine, daemonPropose } from '../commands/ask-daemon.ts'
 import { loginCheck } from '../commands/machine-check.ts'
 import { DAEMON_PORT, die, lifecycle, say, SEEYOURAI_HOME, SELF_HARNESS, type DaemonStart } from './context.ts'
@@ -197,6 +197,7 @@ export async function runHost(args: string[], daemon: DaemonStart): Promise<void
     return
   }
   if (sub === 'ensure' && args.length === 1) {
+    if (inJobOrCopy(process.env)) die('a job or a clone does not make a Steward')
     const r = await ensureMaintainer({
       seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS,
       newBotDeps: { signedIn: () => loginCheck({ seeyouraiHome: SEEYOURAI_HOME, askDaemon: () => daemonMachine(DAEMON_PORT, SEEYOURAI_HOME) }) },
@@ -209,7 +210,7 @@ export async function runHost(args: string[], daemon: DaemonStart): Promise<void
   if ((sub === 'on' || sub === 'off') && args.length === 1) {
     const refused = cliOwnerRefusal(process.env, atTerminal(), sub === 'on' ? 'turn the Steward on' : 'turn the Steward off')
     if (refused) die(refused)
-    say((await setHostSwitch(sub === 'on', { seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, lifecycle: lifecycle(daemon), bringUp: agentControl(lifecycle(daemon)).bringUp }).catch(e => die(e instanceof Error ? e.message : String(e)))).lines)
+    say((await setHostSwitch(sub === 'on', { seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, lifecycle: lifecycle(daemon), newBotDeps: { signedIn: () => loginCheck({ seeyouraiHome: SEEYOURAI_HOME, askDaemon: () => daemonMachine(DAEMON_PORT, SEEYOURAI_HOME) }) }, bringUp: agentControl(lifecycle(daemon)).bringUp }).catch(e => die(e instanceof Error ? e.message : String(e)))).lines)
     return
   }
   die(USAGE)

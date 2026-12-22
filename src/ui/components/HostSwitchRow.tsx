@@ -15,7 +15,7 @@ import type { HostSwitchState } from '../api.ts'
 export function hostSwitchNote(s: Pick<HostSwitchState, 'state' | 'maintainer'>): string {
   if (s.state === 'removed') return 'Removed from this computer. Turn it on to make a new one.'
   if (s.state === 'off') return s.maintainer ? 'Off. Its memory is kept; turn it on to bring it back.' : 'Off.'
-  return s.maintainer ? 'On. Turning it off ends its current session.' : 'On: it is made after your first agent.'
+  return s.maintainer ? 'On. Turning it off ends its current session.' : 'On: it is made once this computer is set up.'
 }
 
 export function HostSwitchCard({ state, busy, error, onSet }: { state: HostSwitchState; busy: boolean; error?: string | null; onSet: (on: boolean) => void }) {
