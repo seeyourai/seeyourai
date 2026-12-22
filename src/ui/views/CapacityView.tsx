@@ -17,6 +17,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Bar } from '../components/Bar.tsx'
 import { Section } from '../components/Section.tsx'
+import { ageText, MeterRows, providerRows, span } from '../components/PlanMeterRows.tsx'
 
 const WINDOWS: Array<{ id: CapacityWindow; label: string }> = [
   { id: 'now', label: 'Now' },
@@ -27,45 +28,11 @@ const WINDOWS: Array<{ id: CapacityWindow; label: string }> = [
 
 const total = (t: CapacityTokens) => t.input + t.output + t.cacheRead + t.cacheWrite
 
-/** "45s", "12m", "3h 5m", "2d 4h". */
-function span(ms: number): string {
-  const s = Math.round(ms / 1000)
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  if (h < 48) return `${h}h${m % 60 ? ` ${m % 60}m` : ''}`
-  return `${Math.floor(h / 24)}d ${h % 24}h`
-}
-
 const label = (k: ReactNode) => <div className="text-xs text-faint">{k}</div>
 
 function ModelDot({ model }: { model: string | null }) {
   return <span className="st bg-(--c)" style={{ '--c': model ? modelColor(model) : '#555' } as CSSProperties} />
 }
-
-const resetTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
-
-function MeterRows({ rows }: { rows: Array<{ key: string; label: string; pct: number; resetsAt?: string | null }> }) {
-  return (
-    <div className="flex flex-col">
-      {rows.map(r => (
-        <div key={r.key} className="py-[5px]">
-          <div className="mb-1 flex items-center justify-between gap-2.5">
-            <span className="text-xs">{r.label}</span>
-            <span className={`tabular-nums text-xs ${r.pct >= 90 ? 'text-err' : r.pct >= 70 ? 'text-warn' : ''}`}>{Math.round(r.pct)}%</span>
-          </div>
-          <Bar pct={r.pct} />
-          {r.resetsAt && Number.isFinite(Date.parse(r.resetsAt)) && (
-            <div className="mt-1 text-xs text-faint">Resets {resetTimeFormat.format(new Date(r.resetsAt))}</div>
-          )}
-        </div>
-      ))}
-    </div>
-  )
-}
-
-const ageText = (ageSeconds: number) => (ageSeconds < 90 ? 'just now' : `${span(ageSeconds * 1000)} ago`)
 
 const newestProvider = (a: ProviderPlanMeter | undefined, b: ProviderPlanMeter | undefined): ProviderPlanMeter | undefined =>
   !b ? a : !b.ok ? (a?.ok ? a : b) : !a || !a.ok || Date.parse(b.fetchedAt) > Date.parse(a.fetchedAt) ? b : a
@@ -78,14 +45,7 @@ function ProviderMeterSection({ name, meter }: { name: string; meter: ProviderPl
         {meter.ok && <span className="text-xs text-faint">read {ageText(meter.ageSeconds)}</span>}
       </div>
       {meter.ok ? (
-        <MeterRows
-          rows={meter.limits.map(l => ({
-            key: `${l.group}-${l.window}`,
-            label: l.group && l.group !== name ? `${l.group} · ${l.windowLabel}` : l.windowLabel,
-            pct: l.pct,
-            resetsAt: l.resetsAt,
-          }))}
-        />
+        <MeterRows rows={providerRows(name, meter)} />
       ) : (
         <div className="text-xs text-dim">
           {meter.error.includes('cache-only')

@@ -5,7 +5,8 @@
 import { useState } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { ChevronRightIcon } from 'lucide-react'
-import type { PlanMeterAccount } from '../api.ts'
+import type { OtherPlan, PlanMeterAccount } from '../api.ts'
+import { ageText, MeterRows, providerRows } from './PlanMeterRows.tsx'
 import { pacePerDayWords, recentUseText, STEADY_WEEK } from '../../plan/view.ts'
 import { money } from '../../lib/core/usage-words.ts'
 import { chartLabel, dayTicks, evenPace, hourAt, hourBars, hourlyLabel, hourReadout, HOUR_MS, nearest, projection, timeWindow, xFor, yFor, Y_GRID, Y_TICKS, type ChartBox, type Hourly, type MeterPoint } from '../plan-chart.ts'
@@ -168,14 +169,33 @@ export function PlansNote() {
  *  (`seeyourai limits --history`) and in the money totals, but has no plan left to watch. */
 const signedIn = (accounts: readonly PlanMeterAccount[]) => accounts.filter(a => a.computers.length > 0)
 
-export function PlansSection({ accounts, showHourly = true, showNote = true }: { accounts: readonly PlanMeterAccount[]; /** The work-per-hour bars under each chart. */ showHourly?: boolean; showNote?: boolean }) {
-  if (accounts.length === 0) return <p className="m-0 text-xs text-dim">Nothing measured yet. This fills in within a few minutes once Claude is signed in.</p>
+/** Another provider's plan on this computer: each window as it was last read. No chart: no history is kept for these. */
+function OtherPlanCard({ name, meter }: OtherPlan) {
+  if (!meter.ok) return null
+  return (
+    <Card><CardContent data-testid="plan-other">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-2">
+        <span className="text-xs font-medium">{name}</span>
+        <span className="text-xs text-dim">read {ageText(meter.ageSeconds)}</span>
+      </div>
+      <MeterRows rows={providerRows(name, meter)} />
+    </CardContent></Card>
+  )
+}
+
+export function PlansSection({ accounts, providers = [], showHourly = true, showNote = true }: { accounts: readonly PlanMeterAccount[]; providers?: readonly OtherPlan[]; /** The work-per-hour bars under each chart. */ showHourly?: boolean; showNote?: boolean }) {
   const now = signedIn(accounts)
-  if (now.length === 0) return <p className="m-0 text-xs text-dim">No computer is signed in to a Claude plan right now.</p>
+  const none = accounts.length === 0 ? 'Nothing measured yet. This fills in within a few minutes once Claude is signed in.'
+    : now.length === 0 ? 'No computer is signed in to a Claude plan right now.' : null
+  if (none && providers.length === 0) return <p className="m-0 text-xs text-dim">{none}</p>
   return (
     <>
-      <div className="grid cols2">{now.map(a => <PlanCard key={a.account} a={a} showHourly={showHourly} />)}</div>
-      {showNote && <div className="mt-2"><PlansNote /></div>}
+      {none && <p className="mt-0 mb-2 text-xs text-dim">{none}</p>}
+      <div className="grid cols2">
+        {now.map(a => <PlanCard key={a.account} a={a} showHourly={showHourly} />)}
+        {providers.map(p => <OtherPlanCard key={p.id} {...p} />)}
+      </div>
+      {showNote && now.length > 0 && <div className="mt-2"><PlansNote /></div>}
     </>
   )
 }

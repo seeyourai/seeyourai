@@ -666,6 +666,8 @@ seeyourai board usage --rebuild-turns --bot helperbot   # rewrite the own-turn l
 
 An agent reads its own board's usage; you read every board's.
 
+The page's **Spend** tab also has, after your Claude accounts, a card for each of Codex, Antigravity and Grok that is installed and signed in on this computer. Their numbers are read again in the background while the page is open and they are more than 5 minutes old (15 minutes after a failed read), by a device that may press **Refresh**; a window that has reset since the last read says so.
+
 ## The Schedules page
 
 A schedule is a file, `schedules/<name>.md` in an agent's folder: a `cron:` line, the prompt as the body, and

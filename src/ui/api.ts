@@ -1100,7 +1100,8 @@ export interface PlanMeterAccount {
   hourlyMissing?: string[]
   samples: number
 }
-export interface PlanMeterReport { computer: string; generatedAt: string; accounts: PlanMeterAccount[] }
+export interface PlanMeterReport { computer: string; generatedAt: string; accounts: PlanMeterAccount[]; /** This computer's other plans that are installed, signed in and read at least once. */ providers?: OtherPlan[] }
+export interface OtherPlan { id: string; name: string; meter: ProviderPlanMeter }
 
 /** A bot's board (GET /api/bot/<name>/board), and the tasks waiting on the person (GET /api/board/waiting). */
 export type BotBoard = Board & { bot: string }
