@@ -430,6 +430,10 @@ export interface Recurring {
   intervalMin: number | null
   times: string[]
   daysActive: string[]
+  /** It keeps the agent going (a heartbeat, the nightly memory pass): the server says so (schedules/view.ts). */
+  upkeep?: true
+  /** Its runs that did not go well, per day. */
+  failed?: { day: string; count: number; last: string; outcome: string }[]
 }
 
 export interface CalEvent {
@@ -443,6 +447,10 @@ export interface CalEvent {
   cron: string
   human: string
   body: string
+  /** As Recurring.upkeep. */
+  upkeep?: true
+  /** The run did not go well: missed, error, no-reply or check-error. */
+  problem?: string
 }
 
 export interface CalDay {

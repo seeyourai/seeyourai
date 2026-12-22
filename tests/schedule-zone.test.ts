@@ -109,20 +109,26 @@ describe('the day and week grids', () => {
     days: [{ key: '2026-12-18', label: 'Friday', weekday: 'Fri', day: 18, events: [{ bot: 'helperbot', schedule, iso, endIso }] }],
     recurring: [], mode: 'day', onDay: () => {}, zone,
   }))
+  const hourTop = (m: string, hour: string) => Number(new RegExp(`--t:([\\d.]+)px">${hour}<`).exec(m)![1])
+  const topOf = (m: string, name: string) => Number(new RegExp(`title="${name} [^>]*--t:([\\d.]+)px`).exec(m)![1])
+  const heightOf = (m: string, name: string) => Number(new RegExp(`title="${name} [^>]*--h:([\\d.]+)px`).exec(m)![1])
   test("a 10:00 run is in the 10:00 row of its own day, wherever the viewer is", () => {
     for (const [zone, iso] of Object.entries(TEN)) {
       const m = grid(iso, zone)
       expect(m).toContain('review')
-      expect(m).toContain('--t:176px;--h:26px') // four 44 px hours below 6:00
+      expect(topOf(m, 'review')).toBe(hourTop(m, '10a'))
     }
   })
   test('the built-in nightly pass goes by its name in words', () => {
     const m = grid(TEN['Pacific/Kiritimati'], 'Pacific/Kiritimati', undefined, 'built-in-dreaming')
     expect(m).toContain('Nightly memory tidy-up')
-    expect(m).not.toContain('built-in-dreaming')
+    expect(m).not.toContain('>built-in-dreaming')
+    expect(m).not.toMatch(/(?:label|title)="built-in-dreaming/)
   })
   test('a window keeps its length', () => {
-    expect(grid(TEN['Pacific/Kiritimati'], 'Pacific/Kiritimati', '2026-12-17T22:00:00Z')).toContain('--t:176px;--h:88px')
+    const m = grid(TEN['Pacific/Kiritimati'], 'Pacific/Kiritimati', '2026-12-17T22:00:00Z')
+    expect(topOf(m, 'review')).toBe(hourTop(m, '10a'))
+    expect(topOf(m, 'review') + heightOf(m, 'review') + 2).toBe(hourTop(m, '12p')) // 2 px of space under a block
   })
   test('no zone (an older computer): the moment itself', () => {
     expect(wallDate('2026-12-18T09:00:00Z', undefined).getTime()).toBe(Date.parse('2026-12-18T09:00:00Z'))

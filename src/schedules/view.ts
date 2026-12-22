@@ -44,6 +44,8 @@ export interface ScheduleInfo {
   checkStatus?: 'pending' | 'declined'
   /** Not a file in the agent's folder: a schedule that seeyourai itself runs. `note` says why it is on, off or skipped. */
   builtIn?: { note: string; enabled: boolean }
+  /** It keeps the agent going and nobody plans around it: a heartbeat we wrote, or the nightly memory pass. */
+  upkeep?: true
 }
 
 export interface BotSchedules {
@@ -112,6 +114,21 @@ export interface CalendarEvent {
   cron: string
   human: string
   body: string
+  /** See ScheduleInfo.upkeep. */
+  upkeep?: true
+  /** This run did not go well. */
+  problem?: ProblemOutcome
+}
+
+/** The outcomes of a run (history.ts) that an owner should see. */
+export type ProblemOutcome = 'missed' | 'error' | 'no-reply' | 'check-error'
+
+/** A run that did not go well. `at` is the minute it was due, or when it came in when that is not known. */
+export interface RunProblem {
+  bot: string
+  schedule: string
+  at: string
+  outcome: ProblemOutcome
 }
 
 export interface CalendarRecurring {
@@ -134,6 +151,10 @@ export interface CalendarRecurring {
   // A frequent routine can still be day-restricted ("every 5 min on Mondays",
   // or only during a trip), so the UI must not assume "frequent" = "daily".
   daysActive: string[]
+  /** See ScheduleInfo.upkeep. */
+  upkeep?: true
+  /** Its runs that did not go well, counted per local day. `last` and `outcome` are of the newest one. */
+  failed?: { day: string; count: number; last: string; outcome: ProblemOutcome }[]
 }
 
 export interface CalendarDay {
@@ -261,6 +282,7 @@ function placeRun(byDay: Map<string, CalendarEvent[]>, t: Date, s: ScheduleInfo,
     cron,
     human: s.human,
     body: s.body,
+    ...(s.upkeep ? { upkeep: true } : {}),
   }
   for (const day of eventDays(ev.iso, ev.endIso, viewFrom, viewDays)) {
     const row: CalendarEvent = day.continued ? { ...ev, continued: true } : ev
@@ -270,7 +292,44 @@ function placeRun(byDay: Map<string, CalendarEvent[]>, t: Date, s: ScheduleInfo,
   }
 }
 
-export function buildCalendar(bots: BotSchedules[], from: Date, days = 7, now: Date = from): Calendar {
+/** A run whose header names no minute belongs to the slot it came in at most this long after. */
+const LATE_MS = 15 * 60_000
+
+/** Marks the runs that did not go well: on the run's own row, in an always-on schedule's count, or as a row of its own (run by hand, or its time was changed since). */
+function markProblems(problems: readonly RunProblem[], bots: readonly BotSchedules[], byDay: Map<string, CalendarEvent[]>, recurring: readonly CalendarRecurring[], viewFrom: Date, viewDays: number): void {
+  const id = (x: { bot: string; schedule: string }) => `${x.bot}\n${x.schedule}`
+  const rows = Map.groupBy([...byDay.values()].flat(), id)
+  const always = new Map(recurring.map(r => [id(r), r]))
+  for (const p of problems) {
+    const at = Date.parse(p.at)
+    const mine = rows.get(id(p)) ?? []
+    const slot = mine.map(e => Date.parse(e.iso)).filter(t => t <= at && at - t < LATE_MS).sort((a, b) => b - a)[0]
+    if (slot !== undefined) {
+      for (const e of mine) if (Date.parse(e.iso) === slot) e.problem = p.outcome
+      continue
+    }
+    const day = eventDays(p.at, undefined, viewFrom, viewDays)[0]?.key
+    if (!day) continue
+    const r = always.get(id(p))
+    if (r) {
+      const had = (r.failed ??= []).find(f => f.day === day)
+      if (!had) r.failed.push({ day, count: 1, last: p.at, outcome: p.outcome })
+      else {
+        had.count++
+        if (p.at > had.last) Object.assign(had, { last: p.at, outcome: p.outcome })
+      }
+      continue
+    }
+    // Nothing ran then, and nothing is due then any more: the schedule was changed since.
+    if (p.outcome === 'missed') continue
+    const s = bots.find(b => b.bot === p.bot)?.schedules.find(x => x.name === p.schedule)
+    if (!s) continue
+    const row: CalendarEvent = { iso: p.at, bot: p.bot, schedule: p.schedule, cron: s.cron ?? '', human: s.human, body: s.body, ...(s.upkeep ? { upkeep: true } : {}), problem: p.outcome }
+    byDay.set(day, [...(byDay.get(day) ?? []), row])
+  }
+}
+
+export function buildCalendar(bots: BotSchedules[], from: Date, days = 7, now: Date = from, problems: readonly RunProblem[] = []): Calendar {
   const dayMs = 86_400_000
   const until = new Date(from.getTime() + days * dayMs)
   // A window that started yesterday can still cover today. Point runs before `from` do not land on a shown day.
@@ -326,6 +385,7 @@ export function buildCalendar(bots: BotSchedules[], from: Date, days = 7, now: D
           next: nx && nx.getTime() < winUntil.getTime() ? nx.toISOString() : null,
           ...summarizeDay(cron, nx ?? winFrom, from),
           daysActive: activeDays(cron, winFrom, Math.max(1, Math.ceil((winUntil.getTime() - winFrom.getTime()) / dayMs))),
+          ...(s.upkeep ? { upkeep: true as const } : {}),
         })
         continue
       }
@@ -337,6 +397,8 @@ export function buildCalendar(bots: BotSchedules[], from: Date, days = 7, now: D
       for (const t of [...prior, ...future]) placeRun(byDay, t, s, bot.bot, cron, from, days)
     }
   }
+
+  markProblems(problems, bots, byDay, recurring, from, days)
 
   const start = new Date(from)
   start.setHours(0, 0, 0, 0)

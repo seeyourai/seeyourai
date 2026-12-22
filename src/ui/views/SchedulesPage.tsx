@@ -16,6 +16,8 @@ import { Button } from '@/components/ui/button'
 import { Calendar as MonthCalendar, CalendarDayButton } from '@/components/ui/calendar'
 import { AgendaView } from './AgendaView.tsx'
 import { TimeGrid } from './GridView.tsx'
+import { hasOwnWork, readShowUpkeep, writeShowUpkeep } from '../calendar-layout.ts'
+import { deviceKV } from '../chat-seen.ts'
 import { ZoneNote } from '../components/ZoneNote.tsx'
 
 const VIEWS: { id: CalView; label: string }[] = [
@@ -64,6 +66,9 @@ function CalendarBody({ bot, readOnly, view, date, onDay }: {
 }) {
   const range = viewRange(view, date)
   const remote = readOnly && !!bot
+  // Whether the day shows upkeep is remembered on this browser. The week always folds it; a tap on its line turns it on.
+  const [showUpkeep, setShow] = useState(() => readShowUpkeep(deviceKV))
+  const setShowUpkeep = (on: boolean) => { setShow(on); writeShowUpkeep(deviceKV, on) }
   const state = usePoll(
     () => api.calendar(remote ? bot : bot, { from: range.from, days: range.days }),
     remote ? 60_000 : 30_000,
@@ -75,7 +80,9 @@ function CalendarBody({ bot, readOnly, view, date, onDay }: {
         ? <MonthGrid cal={cal} date={date} onDay={onDay} />
         : <>
             <ZoneNote zone={cal.zone} className="mb-2 text-xs text-faint" />
-            <TimeGrid days={cal.days} recurring={cal.recurring} mode={view === 'day' ? 'day' : 'week'} onDay={onDay} zone={cal.zone} />
+            <TimeGrid days={cal.days} recurring={cal.recurring} mode={view === 'day' ? 'day' : 'week'} onDay={onDay} zone={cal.zone}
+              fold={!bot || hasOwnWork(cal.days, cal.recurring)} showUpkeep={showUpkeep} onShowUpkeep={setShowUpkeep}
+              onUpkeep={key => { setShowUpkeep(true); onDay(key) }} />
           </>}
     </Panel>
   )

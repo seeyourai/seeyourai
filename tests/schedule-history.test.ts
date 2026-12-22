@@ -235,6 +235,16 @@ describe('missed slots', () => {
     expect(manual!.counts).toMatchObject({ ran: 1, missed: 0 })
   })
 
+  test('not before its start date, nor after its end date', () => {
+    const day = (n: number) => { const d = new Date(at9(n)); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+    const missed = (more: object) => scheduleHistory([{ name: 'trip', cron: '0 9 * * *', bornMs: at9(6) - MIN, ...more }], [], NOW, 7)[0]!.counts.missed
+    const all = missed({})
+    expect(all).toBeGreaterThan(3)
+    expect(missed({ starts: day(-4) })).toBe(0)
+    expect(missed({ starts: day(1) })).toBe(2)
+    expect(missed({ ends: day(2) })).toBe(all - 2)
+  })
+
   test('a header with no time counts for the slot it came in', () => {
     const loose = { ...ran(0), stamp: null }
     const [h] = scheduleHistory([{ name: 'brief', cron: '0 9 * * *', bornMs: at9(0) - MIN }], [loose], NOW, 1)
