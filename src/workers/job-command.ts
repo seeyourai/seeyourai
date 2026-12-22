@@ -292,6 +292,11 @@ export function homeDenyEntries(o: { userHome: string; entries: readonly string[
   return out
 }
 
+/** The toolchain folders of the home a setup step's Linux sandbox mounts (setup-bwrap.ts); the caches among those kept are left out. */
+export const homeToolDirs = (userHome: string): string[] => [
+  ...[...HOME_KEEP].filter(e => e !== '.cache' && e !== '.npm').map(e => join(userHome, e)), join(userHome, '.local', 'bin'), join(userHome, '.cargo', 'bin'),
+]
+
 export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHome: string; homeEntries: string[]; botDirs: string[]; tmuxDirs?: string[]; claudeDirs?: string[]; otherJobDirs?: string[]; extraDirs?: string[] }): string[] {
   const out = [
     ...o.homeEntries.filter(e => e !== 'jobs' && e !== '.' && e !== '..').map(e => join(o.seeyouraiHome, e)),

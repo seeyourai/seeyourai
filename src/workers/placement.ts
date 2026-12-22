@@ -171,7 +171,7 @@ function pickNeeding(req: PlacementRequest, all: readonly PlacementCandidate[], 
   const setupSkipped = req.setup ? candidates.filter(c => c.platform !== undefined && !setupRunsOn(c.platform)).map(c => `skipped ${c.local ? 'this computer' : c.computer}: ${SETUP_SKIP_WORDS}`) : []
   if (setupSkipped.length) {
     candidates = candidates.filter(c => c.platform === undefined || setupRunsOn(c.platform))
-    if (!candidates.length) return { ok: false, error: `No computer can run this repo's setup step, so the job was not started (${setupSkipped.join('; ')}). Run it on a macOS worker, or without --setup` }
+    if (!candidates.length) return { ok: false, error: `No computer can run this repo's setup step, so the job was not started (${setupSkipped.join('; ')}). Run it on a macOS or Linux worker, or without --setup` }
   }
   if (req.needs?.length && !candidates.length) {
     const n = missingNeed({}, req.needs)!

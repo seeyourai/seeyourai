@@ -2,7 +2,7 @@
 // cannot run a setup step (setup-platform.ts) may have been picked. When it says so, the job is placed again, ONCE, where a
 // setup step can run, and queued there. Nobody named the computer (`--on`) or it stays as it is. Never a loop: `job.moved`.
 
-import { SETUP_REFUSAL, SETUP_SKIP_WORDS } from './setup-platform.ts'
+import { OLD_SETUP_REFUSAL, SETUP_REFUSAL, SETUP_SKIP_WORDS } from './setup-platform.ts'
 import { movable, type Job } from './job-store.ts'
 import { placedNote } from './placement.ts'
 import { computerLabel } from '../lib/core/local-worker.ts'
@@ -12,7 +12,7 @@ import { configOf, type JobRouteOpts } from './job-route-kit.ts'
 
 /** Did the worker end the job because its sandbox cannot run the setup step? */
 export const refusedSetup = (b: { status?: unknown; reason?: unknown; result?: unknown }): boolean =>
-  b.status === 'failed' && [b.reason, b.result].some(t => typeof t === 'string' && t.includes(SETUP_REFUSAL))
+  b.status === 'failed' && [b.reason, b.result].some(t => typeof t === 'string' && (t.includes(SETUP_REFUSAL) || t.includes(OLD_SETUP_REFUSAL)))
 
 /**
  * `moved`: the job is queued on another computer (the worker's end report is answered, nothing is ended).

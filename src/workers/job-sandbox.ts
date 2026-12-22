@@ -11,8 +11,9 @@
 //           A repo's check (check-phase.ts) uses setup's profile with no proxy, a few ports of its own (`ports`) and what a headless browser needs (`browser`).
 //   Linux : bwrap --unshare-all --die-with-parent (new pid, net, ipc, uts namespaces), the whole disk read-only, the deny-read list
 //           hidden behind empty folders, writes only into the folders named.
+//           A job's setup step gets a stricter one, built from an empty disk (setup-bwrap.ts).
 
-import { SETUP_REFUSAL, setupRunsOn } from './setup-platform.ts'
+import { bwrapDisablesUserns, closedInTools, noSandboxError, setupBwrapArgs, setupBwrapRefusal, trySetupBwrap, withForwarder, SETUP_INFO_FD } from './setup-bwrap.ts'
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, join, parse } from 'node:path'
 import { CONTAINER_DIRS } from '../lib/bot/app-guard.ts'
@@ -29,8 +30,12 @@ export interface SandboxSpec {
   timeoutMs?: number
   /** Any program it can read may run (a job's setup step: a package manager and what it starts). Default: git only. */
   execAny?: boolean
-  /** The one network connection it may open: to this port on loopback (the job's setup proxy, egress-proxy.ts). macOS only for now. */
+  /** The one network connection it may open: to this port on loopback (the job's setup proxy, egress-proxy.ts). macOS only. */
   loopbackPort?: number
+  /** Linux: the setup proxy's Unix socket, the only one the sandbox gets (setup-bwrap.ts). */
+  proxySocket?: string
+  /** Linux, a setup step: toolchain folders of the home it may read; nothing else of the home is there. */
+  toolDirs?: string[]
   /** Places inside `writeDirs` it may read but never write (a setup step and the checkout's `.git`). */
   writeDeny?: string[]
   /** Places inside `readDeny` it may read all the same, never write (a check's browser, in the closed home). */
@@ -194,16 +199,27 @@ export function bwrapArgs(spec: SandboxSpec): string[] {
 
 export type SandboxResult = (ExecResult & { ran: true }) | { ran: false; error: string }
 
-/** The command line and environment that run `cmd` in this computer's sandbox, or why it cannot be (then it must NOT be run). */
+/**
+ * The command line and environment that run `cmd` in this computer's sandbox, or why it cannot be (then it must NOT be run).
+ * A setup step's (`execAny`) on Linux reads its system-call filter from descriptor SETUP_SECCOMP_FD: start it with withSetupFilter.
+ */
 export async function sandboxedCommand(cmd: string[], spec: SandboxSpec): Promise<{ ok: true; argv: string[]; env: Record<string, string | undefined> } | { ok: false; error: string }> {
   const kind = sandboxKind()
-  if (!kind) return { ok: false, error: 'this computer has no sandbox for it (sandbox-exec on macOS, bwrap on Linux)' }
+  if (!kind) return { ok: false, error: noSandboxError(!!spec.execAny) }
   if (kind === 'seatbelt') return { ok: true, argv: [SANDBOX_EXEC, '-p', seatbeltProfile(spec, spec.execAny ? { literals: [], subpaths: [] } : await gitExecAllow()), ...cmd], env: spec.env }
-  // bwrap cuts the whole network (--unshare-all): a loopback port on the host is out of its reach, so a step that needs one is refused, never run looser.
-  // A step that may run anything is not run in bwrap yet: the user's D-Bus and other Unix sockets (systemd-run, docker) stay
-  // reachable through the shared /run and /tmp, which would be a way out. Refused, never run looser.
-  if ((spec.execAny || spec.loopbackPort || spec.ports?.length) && !setupRunsOn(process.platform)) return { ok: false, error: SETUP_REFUSAL }
-  return { ok: true, argv: ['bwrap', ...bwrapArgs(spec), ...cmd], env: { PATH: process.env.PATH } }
+  const env = { PATH: process.env.PATH }
+  // bwrap cuts the whole network: a port on the host is out of its reach. A repo's check (`ports`, `browser`) is for macOS only.
+  if (spec.loopbackPort || spec.ports?.length || spec.browser) return { ok: false, error: 'a loopback port cannot be opened to a command in bwrap' }
+  if (spec.execAny) {
+    // A step that may run anything: its own sandbox, tried once with nothing in it. Refused, never run looser.
+    const help = await execCapture(['bwrap', '--help'], { env, timeoutMs: 15_000 })
+    const readDeny = [...spec.readDeny, ...await closedInTools(spec.toolDirs ?? [], spec.readDeny)]
+    const args = setupBwrapArgs({ ...spec, readDeny, disableUserns: bwrapDisablesUserns(`${help.stdout}\n${help.stderr}`) })
+    const why = await setupBwrapRefusal({ tryIt: () => trySetupBwrap(args, env) })
+    if (why) return { ok: false, error: why }
+    return { ok: true, argv: ['bwrap', '--info-fd', String(SETUP_INFO_FD), ...args, '--', ...withForwarder(cmd, !!spec.proxySocket)], env }
+  }
+  return { ok: true, argv: ['bwrap', ...bwrapArgs(spec), ...cmd], env }
 }
 
 /** Run `cmd` in the sandbox. `ran: false` when there is no sandbox (the command was NOT run). */

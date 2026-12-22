@@ -2,6 +2,7 @@
 // check-phase.ts): how many processes, how much CPU time, and its output taken line by line.
 
 import { userProcessCount } from './sandbox-survivors.ts'
+import { SETUP_BASH } from './setup-bwrap.ts'
 
 /** More processes a step may start beyond what the user already has. */
 export const STEP_MAX_PROCS = 512
@@ -30,7 +31,8 @@ export async function limitedCommand(run: string, cpuSec: number, count: () => P
   const cap = await perUserProcCap()
   const limit = Math.min(procs + STEP_MAX_PROCS, cap === null ? Infinity : Math.floor(cap * 0.75))
   if (limit <= procs) return { ok: false, error: `this user already has ${procs} processes, too close to the system's limit of ${cap}` }
-  return { ok: true, argv: ['/bin/sh', '-c', LIMITS, 'sh', String(limit), String(cpuSec), run] }
+  // Debian's and Ubuntu's /bin/sh (dash) has no `ulimit -u`.
+  return { ok: true, argv: [process.platform === 'linux' ? SETUP_BASH : '/bin/sh', '-c', LIMITS, 'sh', String(limit), String(cpuSec), run] }
 }
 
 /**

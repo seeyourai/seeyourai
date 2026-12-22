@@ -56,9 +56,8 @@ Claude Code's settings have no port-scoped form of the switch: it is all localho
 itself (`seatbeltProfile()` in `src/workers/job-sandbox.ts`, run by `src/workers/setup-phase.ts`):
 `sandbox-exec` with every write denied but the checkout (never its `.git`), the private places unreadable,
 no system services but a short list, no Apple events or Launch Services, no looking at or signalling other
-processes, and one network rule: connect to one loopback port, its proxy. It runs on macOS only; on Linux
-setup is refused, because bwrap there does not yet close the Unix sockets (D-Bus and others) a command could
-use to run things outside it.
+processes, and one network rule: connect to one loopback port, its proxy. On Linux it runs in a `bwrap`
+sandbox built from an empty disk, with a system-call filter (`src/workers/setup-bwrap.ts`).
 
 Two facts checked inside a job on macOS while writing this:
 
