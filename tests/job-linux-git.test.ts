@@ -14,7 +14,7 @@ import { OUTPUT_DIR_NAME } from '../src/workers/job-outputs.ts'
 import { findUnsavedWork } from '../src/workers/unsaved-work.ts'
 import { runJob } from '../src/workers/worker-run-job.ts'
 import type { JobLink, RunDeps, WorkerJobPayload } from '../src/workers/worker-types.ts'
-import { needs } from './helpers/capabilities.ts'
+import { can, needs } from './helpers/capabilities.ts'
 import { mkdtemp } from './tmp.ts'
 
 /** What the sandbox may not write inside the checkout (the list also closes the shared temp folders of other programs). */
@@ -220,6 +220,12 @@ describe('the end of a repo job', () => {
   test('the commits go first, then the files: a stopped job has little time left', async () => {
     const r = await runRepoJob(`echo shot > ${OUTPUT_DIR_NAME}/page.png; echo x > new.txt; git add new.txt; git -c user.name=a -c user.email=a@example.com commit -qm x`)
     expect(r.calls).toEqual(['bundle 1', 'file page.png shot\n', 'finish'])
+  })
+  test.skipIf(!can('sandbox-exec') && !can('bwrap'))('commits come back when the job cloned its checkout into its own temp folder (git hard-links the copy)', async () => {
+    const r = await runRepoJob(`. "$CLAUDE_ENV_FILE"; echo x > new.txt; git add new.txt; git -c user.name=a -c user.email=a@example.com commit -qm x; git clone -q . "$TMPDIR/scratch" && ls -l .git/objects/$(git rev-parse HEAD | cut -c1-2)`)
+    expect(r.out).toMatch(/^-\S+\s+2 /m)
+    expect(r.calls).toEqual(['bundle 1', 'finish'])
+    expect(r.end).not.toHaveProperty('commitsLost')
   })
   test('the limits on returned files hold there too: a link is left out and said', async () => {
     const r = await runRepoJob(`echo shot > ${OUTPUT_DIR_NAME}/page.png; ln -s /etc/hosts ${OUTPUT_DIR_NAME}/hosts.txt; echo /somewhere/else > .git/commondir`)
