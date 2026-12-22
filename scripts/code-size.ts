@@ -19,7 +19,7 @@ export const SECTIONS: ReadonlyArray<{ name: string; folders: readonly string[] 
   { name: 'Schedules and board', folders: ['schedules', 'calendar', 'board'] },
   { name: 'Helpers on other computers', folders: ['workers', 'instances', 'computers', 'portal'] },
   { name: 'Safety', folders: ['access', 'permissions', 'exposure'] },
-  { name: 'Dashboard', folders: ['ui'] },
+  { name: 'Dashboard', folders: ['ui', 'reports'] },
   { name: 'Shared browser and computer info', folders: ['browser', 'insights'] },
   { name: 'Commands and shared basics', folders: ['.', 'commands', 'cli', 'lib/core', 'lib/system', 'migrations', 'templates'] },
 ]

@@ -48,6 +48,7 @@ import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
 import { parseEnvFile } from '../lib/core/env-file.ts'
 import { insightRoutes } from './insight-routes.ts'
 import { historyRoutes } from '../history/app.ts'
+import { reportsRoutes } from '../reports/app.ts'
 import { mailRoutes } from '../mail/app.ts'
 import { quietWatchRoutes, createRemoteServices, refuseHiddenCaller } from '../computers/app.ts'
 import { homeOf, knownBots } from './route-kit.ts'
@@ -332,6 +333,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await computerInsightsRoutes(req, url, ctx, { cache: insights, computers: remote.computers, fetch: opts.remoteFetch })) ??
       (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
       (await historyRoutes(req, url, ctx, opts)) ??
+      (await reportsRoutes(req, url, ctx, opts)) ??
       (await quietWatchRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, botsDir: opts.botsDir, remote, ...(opts.push ? { push: opts.push } : {}) })) ??
       (await mailRoutes(req, url, ctx, { ...opts, remote })) ??
       (await permissionRoutes(req, url, ctx)) ??

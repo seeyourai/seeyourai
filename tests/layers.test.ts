@@ -198,6 +198,7 @@ describe('layers', () => {
     host: { wiring: ['src/cli/maintainer-cli.ts', 'src/cli/internal.ts', 'src/cli/machine.ts', 'src/cli/setup.ts', 'src/commands/bot-admin-routes.ts', 'src/commands/daemon.ts'], doors: ['view.ts', 'folder.ts', 'proposals.ts', 'launch-file.ts'] },
     reminders: { wiring: ['src/cli/internal.ts', 'src/commands/web-routes.ts'], doors: ['view.ts'] },
     history: { wiring: ['src/commands/web-routes.ts'] },
+    reports: { wiring: ['src/commands/web-routes.ts'], doors: ['view.ts'] },
     skills: { wiring: ['src/cli/skills-cli.ts', 'src/cli/dashboard.ts', 'src/commands/bot-admin-routes.ts'], doors: ['view.ts'] },
     'ai-setup': { wiring: ['src/cli/setup.ts', 'src/cli/setup-cli.ts', 'src/commands/setup-routes.ts', 'src/commands/web-routes.ts', 'src/commands/agent-chores.ts'], doors: ['view.ts', 'validate.ts', 'auth-state.ts'] },
     session: {

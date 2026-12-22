@@ -141,7 +141,7 @@ reach.
 
 The React pages the daemon serves, on a computer and on a phone.
 
-- Modules: `ui`.
+- Modules: `ui`, `reports` (the page of agents' write-ups).
 - Needs: the `view.ts` doors of most sections, and the talk SDK.
 - Swap or leave off: agents, the tick and the CLI run without the daemon. Web chat, push, the phone app and jobs need it.
 
@@ -242,7 +242,7 @@ that every folder in `src/` is in exactly one section, so a new module cannot be
 | Schedules and board | `schedules`, `calendar`, `board` | 12,100 |
 | Helpers on other computers | `workers`, `instances`, `computers`, `portal` | 24,200 |
 | Safety | `access`, `permissions`, `exposure` | 10,600 |
-| Dashboard | `ui` | 50,100 |
+| Dashboard | `ui`, `reports` | 50,100 |
 | Shared browser and computer info | `browser`, `insights` | 4,600 |
 | Commands and shared basics | `cli.ts`, `binary.ts`, `commands`, `cli`, `lib/core`, `lib/system`, `migrations`, `templates` | 18,300 |
 | **All** | | **191,700** |

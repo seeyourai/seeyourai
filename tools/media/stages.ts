@@ -114,6 +114,7 @@ export const STAGES = {
   'chat-reply': { host: 'demo-host', port: 4388, about: 'one agent with a short chat that has a reply from each side, to start another reply in' },
   'chat-controls': { host: 'demo-host', port: 4386, about: 'one agent whose chat has reactions, a quoted reply, an album and background lines' },
   'chat-edit': { host: 'demo-host', port: 4388, about: 'one agent with a short chat that has an edited message from Alex' },
+  reports: { host: 'demo-host', port: 4388, about: 'two agents with written reports, one of them with a table' },
   unread: { host: 'demo-host', port: 4388, about: 'four agents that each said something not read yet: a short text, a picture, a question card and a file' },
   'chat-decision': { host: 'demo-host', port: 4388, about: 'one agent that wrote a newsletter piece and asks, in the chat, whether to post it: a decision card with two choices' },
   'chat-code': { host: 'demo-host', port: 4388, about: 'one agent whose reply has inline code and a highlighted TypeScript block' },

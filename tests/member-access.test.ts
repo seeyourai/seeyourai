@@ -382,6 +382,7 @@ const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 
 /** Every ROUTE_SCOPE_RULES rule, and what a member gets of it (a new scope rule also needs a member decision). */
 const MEMBER_RULE_REVIEW: Record<string, string> = {
+  'agent reports': 'refused: a report is not tied to a person and can hold what the owner said',
   'terminal API': 'refused: Terminal is Full and above',
   'terminal access check': 'refused: Terminal',
   'terminal websocket': 'refused: Terminal',
