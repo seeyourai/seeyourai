@@ -176,7 +176,7 @@ export async function performCheck(o: PerformOpts): Promise<PerformResult> {
   const startedAt = o.startedAt ?? o.clock.now()
   const dir = runsDir(o.home, o.agent)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  purgePayloads(dir, o.clock.now())
+  purgePayloads(dir, o.clock.now(), { home: o.home, agent: o.agent })
   const path = payloadPath(o.home, o.agent, o.runId)
   const fd = openSync(path, 'w', 0o600)
   chmodSync(path, 0o600)
@@ -277,6 +277,8 @@ export function launchWhenCheck(
       void (pending as Promise<unknown>).catch(e => void log(`schedule ${spec.schedule} check failed: ${says(e)}`))
     }
   } catch (e) {
+    // No worker will ever read its request file.
+    try { unlinkSync(jobPath(ctx.seeyouraiHome, ctx.botName, runId)) } catch { /* already gone */ }
     upsertCheck(ctx.seeyouraiHome, ctx.botName, {
       id: runId, schedule: spec.schedule, due: spec.due, startedAt: now, state: 'error', finishedAt: now, error: `cannot start: ${says(e)}`,
     }, now)
