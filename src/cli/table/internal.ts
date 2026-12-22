@@ -14,7 +14,7 @@ export const asksHelp = (args: readonly string[]): boolean => !isSteward(args[0]
 
 const internal: Command = {
   name: 'internal',
-  startsDaemon: args => asksHelp(args) ? false : isSteward(args[0]) ? hostStartsDaemon(args.slice(1)) : !['app-guard', 'daemon', 'journal', 'note-picks', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'brain-mcp', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure'].includes(args[0] ?? ''),
+  startsDaemon: args => asksHelp(args) ? false : isSteward(args[0]) ? hostStartsDaemon(args.slice(1)) : !['app-guard', 'daemon', 'journal', 'note-picks', 'inject', 'ready-to-restart', 'reply-fallback', 'agy-hook', 'grok-hook', 'codex-hook', 'codex-notify', 'sdk-runner', 'channel', 'asset', 'daemon-unit', 'schedule-check', 'worker-maintenance', 'job-tools', 'brain-mcp', 'job-call', 'clone-reply', 'job-sdk', 'job-browser-probe', 'exec-disclaimed', 'buzz-bridge', 'exposure', 'first-pin'].includes(args[0] ?? ''),
   unattended: true,
   run: (args, daemon) => code().then(m => m.internal(args, daemon)),
 }

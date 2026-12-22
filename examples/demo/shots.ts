@@ -121,7 +121,7 @@ export const shots: Shot[] = [
     name: 'install', kind: 'clip', on: 'bare', page: 'shell', cwd: COPY,
     steps: async d => {
       d.note('In a terminal: install'); await d.sleep(500)
-      await d.run('./install.sh --with-daemon --with-cron', 1000); await d.answer('setup', '. ~/.profile', 2500)
+      await d.run('./install.sh --with-daemon --with-cron', 1000); await d.answer('Return to skip', ''); await d.answer('setup', '. ~/.profile', 2500)
       await d.run('clear', 300)
       d.note('Set up: the sign-in and a first agent')
       await d.run('seeyourai setup', 500)

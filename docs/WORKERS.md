@@ -23,6 +23,7 @@ seeyourai job fetch j-abc123            # run inside a checkout of the same repo
 # 1 commit fetched. Review them (git log job/j-abc123), then push with your own credentials, e.g. git push origin job/j-abc123
 ```
 
+- The worker needs [Claude Code](https://claude.com/claude-code) for Claude jobs and tmux for copies of agents; `worker join` names whichever is missing, with the command that installs it.
 - Leave out `--detach` and `job run` follows the job, printing its output until it ends. Its exit code is 0 done, 1 failed, 130 cancelled.
 - Leave out `--on` and the router picks a connected worker, else this computer.
 - `--repo` takes a hosted repo you can read (https or ssh). It refuses `file://` and local paths, so to try it, use any repo you can read.

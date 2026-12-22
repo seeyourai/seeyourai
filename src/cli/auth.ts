@@ -4,7 +4,7 @@ import { parseArgs } from '../lib/core/args.ts'
 import { authDir, daemonTlsServing, findPerson, isSessionScope, loadAuth, publicDashboardUrl } from '../access/index.ts'
 import { DEFAULT_DEVICE_SCOPE, SCOPE_LABELS } from '../access/view.ts'
 import { adminEnroll, adminShow } from '../commands/admin.ts'
-import { authBrowser, authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authOwner, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, createDeviceRequestStore, ownerAtTerminal } from '../access/app.ts'
+import { askFirstPin, needsFirstPin, settleAccessProfile, authBrowser, authDeviceDecide, authDeviceRevoke, authDevices, authEnroll, authHosts, authHttpsOnly, authLogoutAll, authOwner, authPin, authProfile, authRecovery, authRemoteSignIn, authRemove, authRequire, authSetPassword, authShortSignIn, authStatus, authTerminal, createDeviceRequestStore, ownerAtTerminal } from '../access/app.ts'
 import { BOTS_DIR, DAEMON_PORT, die, SEEYOURAI_HOME } from './context.ts'
 import { askHidden } from './prompt.ts'
 import { cliOwnerTerminal } from './owner-terminal.ts'
@@ -167,6 +167,16 @@ async function cmdAuth(args: string[]): Promise<void> {
     }
   }
   die(`auth: unknown subcommand '${sub}' (status|pin|require|hosts|enroll|password|recovery|remove|logout-all|devices|owner|short-signin|profile|terminal|remote-signin|https-only)`)
+}
+
+/** The installer's PIN question (access/first-pin). `check`: exit 0 when it should be asked. Asking: 0 set, 1 skipped, 2 kept what was set meanwhile, 3 not saved (and why is said). */
+export async function firstPin(check: boolean): Promise<number> {
+  // As `seeyourai auth` does: a new install is Locked, decided before a PIN is written (access/access-profile).
+  await settleAccessProfile(SEEYOURAI_HOME, 'locked')
+  if (check) return (await needsFirstPin(SEEYOURAI_HOME)) ? 0 : 1
+  const say = (line: string) => void process.stdout.write(line + '\n')
+  try { return { set: 0, skipped: 1, kept: 2 }[await askFirstPin(SEEYOURAI_HOME, cliOwnerTerminal(), say)] }
+  catch (e) { say(`The PIN was not saved: ${e instanceof Error ? e.message : String(e)}`); return 3 }
 }
 
 /** What `admin` does (its words and help: ./table/auth.ts). */

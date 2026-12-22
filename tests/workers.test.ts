@@ -408,6 +408,22 @@ describe('joining: the link, the pin, https only', () => {
     await revokeWorker(dir, 'demo-linux')
     code = await invite()
 
+    // A join names what jobs need and this computer lacks, with how to get it; nothing when both are there.
+    for (const installed of [['claude', 'tmux'], ['brew']]) {
+      const out: string[] = []
+      const c = await runWorkerCli(['join', '100.64.0.1', code, '--fingerprint', pinFingerprint(pin)], { home: await temp('code-cli-missing'), tailnet: workerNet, fetch: net, peek, now: () => now, write: x => { out.push(x) }, has: cmd => installed.includes(cmd) })
+      expect(c).toBe(0)
+      const text = out.join('')
+      if (installed.length === 2) expect(text).not.toContain('Missing on this computer')
+      else {
+        expect(text).toContain('Missing on this computer: Claude Code. Jobs run in it. Install it:  curl -fsSL https://claude.ai/install.sh | bash')
+        expect(text).toContain('Missing on this computer: tmux.')
+        expect(text).toContain('brew install tmux')
+      }
+      await revokeWorker(dir, 'demo-linux')
+      code = await invite()
+    }
+
     // Right code, fingerprint confirmed: in. Typed loosely (lower case, no dash).
     const workerHome = await temp('code-worker-ok')
     expect(await joinWith(code.replace('-', '').toLowerCase(), async () => true, workerHome)).toMatchObject({ ok: true, name: 'demo-linux' })

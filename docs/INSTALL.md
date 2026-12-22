@@ -23,7 +23,15 @@ An agent uses your plan whenever it works: each message, each schedule, and ever
 already in its conversation, again, every time. An idle agent sends nothing to the model.
 (An agent on [Ollama](OLLAMA.md) uses none of it.)
 
-With Homebrew on macOS: `brew install tmux bun`.
+With Homebrew on macOS: `brew install tmux bun`. Homebrew is the package manager for macOS
+and a new Mac does not have it; install it first, with the command from [brew.sh](https://brew.sh):
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+A new Mac also has only a placeholder `git` until Apple's command line developer tools are
+installed (`xcode-select --install`; Homebrew's installer installs them too).
 
 ## Install
 
@@ -60,6 +68,21 @@ file alone and prints the line). Open a new terminal afterwards, or run
   written, except on a Linux without user services (a container, WSL), where one crontab line starts it. An every-minute job an earlier version installed is removed once the service is in
   place and the daemon has ticked. It stays if the service cannot be installed, or if a logout
   would stop the service (Linux with `Linger=no`).
+
+**Missing tools.** Run in a terminal, the installer offers to install what is missing of
+tmux, Claude Code and git. It lists the commands it would run (Homebrew's own installer first
+on a Mac that has none, then `brew install tmux`, Claude Code's installer, or
+`xcode-select --install`) and runs them only on a `y`. It never runs `sudo` itself; Homebrew's
+installer asks for your Mac password. Where a Linux package needs `sudo`, it only shows the
+command. With no terminal, or on any other answer, it says how to get them. Ctrl-C at the
+question or during an install skips what is left; the rest of the install still finishes.
+
+**The PIN, in the same terminal.** On a Locked computer (a new install is) with no way to sign
+in yet, the installer then asks for the dashboard's PIN there (also when piped from curl), twice, without showing
+it, and opens the dashboard page, where you sign in with it. Over SSH, or on a Linux without
+a desktop, it names the page instead. Press Return to skip. With no terminal, on a Home
+computer (sign-in off), with a way to sign in already set, or with `--no-daemon` or `--worker`, nothing is asked; set one any time with
+`seeyourai auth pin`.
 
 To leave one out, pass flags through bash:
 

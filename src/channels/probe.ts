@@ -13,7 +13,7 @@ import { autoAcceptStartupPrompts, notSetUpScreen } from '../screen/index.ts'
 import { readClaudeVersion } from '../lib/claude/claude-version.ts'
 import { claudeCacheRoot, cwdSlugs, launchLogs } from '../lib/claude/mcp-logs.ts'
 import { execCapture, sleep } from '../lib/core/proc.ts'
-import { howToInstall, type Tool } from '../lib/system/tool-dirs.ts'
+import { howToInstall, installNote, toolDirs, type Tool } from '../lib/system/tool-dirs.ts'
 import { readChannelsCheck, writeChannelsCheck } from './check-file.ts'
 import { type ChannelsCheck, classifyProbe, probeSettings, PROBE_SERVER, type ProbeRun, selfKilling } from './check.ts'
 import { probeServerSpec } from './setup.ts'
@@ -72,7 +72,12 @@ function userPlugins(): Record<string, unknown> {
 
 const PROBE_SELF_KILL_S = 90
 
-const installLine = (tool: Tool): string => howToInstall(tool, { has: cmd => Bun.which(cmd, { PATH: process.env.PATH ?? '' }) !== null })
+const installLine = (tool: Tool): string => {
+  // Also where tools are when not on PATH, so an installed Homebrew is not installed again.
+  const here = { has: (cmd: string) => Bun.which(cmd, { PATH: [process.env.PATH ?? '', ...toolDirs()].join(':') }) !== null }
+  const note = installNote(tool, here)
+  return note ? `${howToInstall(tool, here)}  (${note})` : howToInstall(tool, here)
+}
 
 async function tmuxProbe(o: { claude: string; harnessDir: string; seeyouraiHome: string }): Promise<ProbeRun> {
   if (!Bun.which('tmux', { PATH: process.env.PATH ?? '' })) return { kind: 'tmux-missing', install: installLine('tmux') }

@@ -33,8 +33,7 @@ import {
   keysOfLiveSessions,
   ENROLL_TTL_MS,
   type AccessProfile,
-  type PersonRecord,
-} from './auth-store.ts'
+  type PersonRecord, nothingSetUp } from './auth-store.ts'
 import { SIGN_IN_OFF_FOR_PERSON, whyNotRelaxSignIn } from './people.ts'
 import { personByRef } from './people-cli.ts'
 import { inAgentSession } from '../lib/core/agent-session.ts'
@@ -344,8 +343,14 @@ export async function authRecovery(deps: AuthCliDeps = {}): Promise<string> {
   ].join('\n')
 }
 
-/** Set the PIN, or with null turn it off. Here only: there is no route that does. */
-export async function authPin(pin: string | null, deps: AuthCliDeps = {}): Promise<string> {
+/** What `authPin` says when `onlyFirst` found a way to sign in already there. */
+export const KEPT_SIGN_IN = 'A way to sign in was set meanwhile; kept that one.\n'
+
+/**
+ * Set the PIN, or with null turn it off. Here only: there is no route that does.
+ * `onlyFirst`: set it only if there is still no way to sign in when it is written.
+ */
+export async function authPin(pin: string | null, deps: AuthCliDeps = {}, o: { onlyFirst?: boolean } = {}): Promise<string> {
   const dir = authDir(deps.seeyouraiHome)
   if (pin === null) {
     let said = ''
@@ -364,7 +369,9 @@ export async function authPin(pin: string | null, deps: AuthCliDeps = {}): Promi
   if (problem) return `Not set: ${problem}.\n`
   const pinHash = await hashPassword(pin)
   let before: AuthState | undefined
-  const state = await updateAuth(dir, s => { before = s; const next: AuthState = { ...s, pinHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1, ...(s.pinHash ? { sessions: withoutPinSessions(s.sessions) } : {}) }; return s.deviceKeys ? { ...next, deviceKeys: keysOfLiveSessions(next) } : next })
+  let kept = false
+  const state = await updateAuth(dir, s => { if (o.onlyFirst && !nothingSetUp(s)) { kept = true; return null } before = s; const next: AuthState = { ...s, pinHash, ownerRevokes: (s.ownerRevokes ?? 0) + 1, ...(s.pinHash ? { sessions: withoutPinSessions(s.sessions) } : {}) }; return s.deviceKeys ? { ...next, deviceKeys: keysOfLiveSessions(next) } : next })
+  if (kept) return KEPT_SIGN_IN
   const had = !!before?.pinHash
   return [
     `PIN ${had ? 'changed' : 'set'}.${had ? ' Browsers that signed in with the old PIN were signed out.' : ''}`,
