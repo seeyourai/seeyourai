@@ -330,7 +330,7 @@ async function boardChecks(o: CheckOpts): Promise<Finding[]> {
 export async function agentChecks(o: CheckOpts): Promise<Finding[]> {
   const allSkills = await brainSkills(o.botDir, o.home)
   const skills = allSkills.filter(s => !s.managed)
-  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o, allSkills)), ...(await boardChecks(o)), ...(await packageChecks(o.botDir, basename(o.botDir))), ...(await portableChecks(o)), ...missedScheduleChecks(o), ...waitingCheckChecks(o), ...overlapScheduleChecks(o)]
+  return [...shadowAndOverlap(skills, o), ...(await deadAndSchedules(skills, o)), ...(await memoryChecks(o, allSkills)), ...(await boardChecks(o)), ...(await packageChecks(o.botDir, basename(o.botDir))), ...(await portableChecks(o)), ...(o.off ? [] : [...missedScheduleChecks(o), ...waitingCheckChecks(o)]), ...overlapScheduleChecks(o)]
 }
 
 export function formatFindings(list: readonly Finding[]): string {

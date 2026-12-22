@@ -397,6 +397,11 @@ describe('the tick with the built-in check', () => {
     expect(readChecks(home, 'helperbot').filter(c => c.schedule === DREAMING_NAME).map(c => c.state)).toEqual(['nothing'])
     const e = (await gatherSchedules({ seeyouraiHome: home, includeDeclared: true, hasSession: async () => true, now: new Date(2026, 11, 12, 12, 0) }))[0]!.schedules.find(s => s.name === DREAMING_NAME)!
     expect(e.check!.words).toContain('nothing had changed')
+    // A later night runs, and writes no check: the skipped night's words are old news.
+    commitAt(dir, 'c.md', 'add another', Math.floor(night(12).getTime() / 1000) + 3600)
+    expect((await tickAt(home, night(14))).fired.length).toBe(1)
+    const later = (await gatherSchedules({ seeyouraiHome: home, includeDeclared: true, hasSession: async () => true, now: new Date(2026, 11, 14, 12, 0) }))[0]!.schedules.find(s => s.name === DREAMING_NAME)!
+    expect(later.check).toBeUndefined()
   })
 
   test('a memory commit, or a new inbox note, wakes it', async () => {

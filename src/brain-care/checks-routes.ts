@@ -2,7 +2,7 @@
 //   GET /api/bot/<name>/checks   own skills that clash with built-in ones, and notes that name things that are gone
 
 import { readFile } from 'node:fs/promises'
-import { resolveBotRef } from '../agents/index.ts'
+import { isDisabled, resolveBotRef } from '../agents/index.ts'
 import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
 import { parseEnvFile } from '../lib/core/env-file.ts'
 import { agentChecks, builtInSkills } from './checks.ts'
@@ -42,7 +42,7 @@ export async function checksRoutes(req: Request, url: URL, ctx: RouteCtx, o: Che
     const knows = o.knows ?? (await import('../cli.ts')).cliKnows
     const builtIn = await builtInSkills(await harnessSkillsDir(stableHarnessDir(home, o.harnessDir)))
     const harness = harnessOf(env).harness.kind
-    return Response.json({ agent: ref.name, findings: (await agentChecks({ home, botDir: ref.dir, harness, builtIn, knows, gitSync })).filter(f => !f.note) }, nostore)
+    return Response.json({ agent: ref.name, findings: (await agentChecks({ home, botDir: ref.dir, harness, builtIn, knows, gitSync, off: isDisabled(env) })).filter(f => !f.note) }, nostore)
   } catch {
     return no('failed to run the checks', 500)
   }

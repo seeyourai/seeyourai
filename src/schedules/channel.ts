@@ -8,6 +8,7 @@
 // With `channel`, what cannot go by channel is typed, and the run says why.
 
 import { DREAMING_NAME } from './dreaming.ts'
+import { dreamingPassDropped } from './dreaming-run.ts'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -499,6 +500,7 @@ export async function advanceRuns(ctx: BotContext, log: Logger, over: RunDeps = 
         r.note ??= 'other runs came first'
         if (d.now() - (r.dueAt ?? r.queuedAt) > DROP_MS) {
           settle(r, r.attempts ? 'lost' : 'missed', `for 12 hours: ${r.note}`)
+          if (r.schedule === DREAMING_NAME && !r.attempts) dreamingPassDropped(ctx.seeyouraiHome, ctx.botName, `for 12 hours: ${r.note}`, d.now())
           // A stopped bot is no news, as with typing.
           if (screen) await tell(r)
           else await log(`schedule ${r.schedule} NOT delivered (run ${r.id}): ${r.note}`)

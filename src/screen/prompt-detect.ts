@@ -187,7 +187,7 @@ function applySgr(sgr: string, st: { dim: boolean; grey: boolean; inverse: boole
 
 export interface InputBox {
   /**
-   *   ready   — empty, or holding only a dim placeholder
+   *   ready   — empty, only blank rows, or holding only a dim placeholder
    *   draft   — someone's unsent text is in it, or it is in `!` shell mode
    *   absent  — a dialog, a menu, or not Claude Code
    */
@@ -225,7 +225,10 @@ export function inputBox(paneWithEscapes: string): InputBox {
   // A draft taller than the box scrolls: its first line, with the ❯, is out of view.
   if (/↑ \d+ more/.test(plain[top]!)) return draft(true)
   if (!/^[❯!]/.test(first)) return absent
-  if (bottom - top > 2 || first[0] === '!') return draft(false)
+  if (first[0] === '!') return draft(false)
+  // Blank rows only (a line break was typed, no words): nothing of anyone's to lose, and Claude Code trims them from
+  // what is typed after them, also before a /command (measured on 2.1.355). Counted as a draft, it held back every schedule.
+  if (bottom - top > 2) return /↓ \d+ more/.test(plain[bottom]!) || rows.join('').slice(1).trim() ? draft(false) : { state: 'ready', text: '', scrolled: false }
   // The cursor sits on a placeholder's first letter (drawn inverse). A placeholder or a prompt suggestion is
   // drawn dim or in a grey foreground; text someone typed is in the normal colour.
   const line = raw[top + 1]!

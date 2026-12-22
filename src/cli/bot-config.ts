@@ -97,6 +97,7 @@ export const brainCheck: Command['run'] = async (args) => {
       builtIn: await builtInSkills(await harnessSkillsDir(stableHarnessDir(ctx.seeyouraiHome, ctx.harnessDir))),
       knows: cliKnows,
       gitSync: ctx.gitSync,
+      off: isDisabled(ctx.raw),
     }))
     const reach = await (await import('../brain-care/app.ts')).memoryReachLine(ctx.botDir, ctx.botName, ctx.seeyouraiHome)
     const note = await syncNote(ctx)

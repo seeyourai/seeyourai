@@ -34,7 +34,7 @@ export interface StoredCheck {
   state: CheckState
   finishedAt?: number
   error?: string
-  /** Plain words for a check the framework itself ran and that found nothing (the built-in dreaming check). */
+  /** Plain words for a check the framework itself ran: it found nothing, or (`error`) its run was dropped (the built-in dreaming pass). */
   reason?: string
   bytes?: number
   lines?: number
@@ -321,6 +321,7 @@ export function latestCheck(list: StoredCheck[], schedule: string, now: number, 
 
 export function checkWords(r: StoredCheck): string {
   if (r.state === 'nothing') return r.reason ? `checked, ${r.reason}` : 'checked, nothing new'
+  if (r.state === 'error' && r.reason) return r.reason
   if (r.state === 'error') return `check error: ${r.error ?? 'the check failed'}`
   if (r.state === 'fired') return 'found work'
   if (r.state === 'waiting') return 'check waiting for your OK'

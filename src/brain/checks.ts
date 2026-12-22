@@ -35,6 +35,8 @@ export interface CheckOpts {
   userHome?: string
   /** This computer's host name, for the machine-facts check. Default: the OS's. */
   hostName?: string
+  /** The agent is switched off (AGENT_DISABLED): its schedules rest, so none of them missed a run or waits for an OK. */
+  off?: boolean
   /** GIT_SYNC of this agent. Unset or `off`: the unpushed-commits check does not run. */
   gitSync?: string
   /** The clock, epoch ms. Default: now. */
