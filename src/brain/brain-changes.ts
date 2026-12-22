@@ -12,9 +12,12 @@ import { lstat, mkdir, readdir, readFile, realpath, rename, unlink, writeFile } 
 import { join, sep } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
+import { ignoredPaths, pathFilters } from '../lib/core/git.ts'
+import { withMachineLock } from '../lib/core/machine-lock.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { answerHoldsSecret, SECRET_NOT_SENT } from '../lib/core/secret-text.ts'
 import { agentDataDir } from '../lib/core/data-dir.ts'
+import { isIndexName, isOnlyEntryOf, withoutNote } from './memory-index-links.ts'
 import { MARKED_PRIVATE, notePrivacy } from './note-rules.ts'
 
 export const CHANGE_ID_RE = /^c-[0-9a-f]{8}$/
@@ -317,31 +320,70 @@ function topicOf(content: string): string | undefined {
   return SLUG_RE.test(t) ? t : undefined
 }
 
+/** Held by whoever writes an agent's memory indexes, the owner's own changes included (brain-api/owner/changes.ts): two writers at once would lose a line. */
+export const indexLock = (home: string, agent: string): string => join(home, 'locks', `brain-view-${agent}.lock`)
+
+/** Said with a yes when the note's index line has no description. */
+export const INDEX_SAYS_NOTHING = 'The memory index shows no description for it, because git keeps this note private.'
+
+/**
+ * Do the brain's git rules keep the note more private than the index that lists it? Then the index must not repeat what it says.
+ * An index git ignores is never sent; else an ignored note, or one with a filter (git-crypt) the index does not have, is.
+ */
+async function morePrivate(root: string, note: string, index: string): Promise<boolean> {
+  const ignored = await ignoredPaths(root, [note, index])
+  if (ignored.has(index)) return false
+  if (ignored.has(note)) return true
+  const filters = await pathFilters(root, [note, index])
+  return filters.has(note) && filters.get(note) !== filters.get(index)
+}
+
 /**
  * List an accepted note in the agent's memory index so it loads at session start: one line
  * `- [name](name.md) — description` (under 200 chars) in the topic index the note names (when that file exists),
- * else the core memory/MEMORY.md. Nothing is added when any index already links the note.
+ * else the core memory/MEMORY.md. Nothing is added when any index already links the note. For a note git keeps
+ * more private than that index, the line says `private note` in place of the description: then the answer is true.
  */
-async function indexNote(root: string, rec: ChangeRecord): Promise<void> {
-  const memDir = join(root, 'memory')
-  const names = (await readdir(memDir).catch(() => [] as string[])).filter(n => n === 'MEMORY.md' || /^index-[\w-]+\.md$/.test(n))
-  const link = new RegExp(`\\]\\(\\s*(?:\\./)?${rec.name}\\.md\\s*\\)`)
-  for (const n of names) {
-    const st = await lst(join(memDir, n))
-    if (st?.isFile() && link.test(await readFile(join(memDir, n), 'utf8').catch(() => ''))) return
-  }
-  const topic = topicOf(rec.content)
-  const indexName = topic && names.includes(`index-${topic}.md`) ? `index-${topic}.md` : 'MEMORY.md'
-  const idx = join(memDir, indexName)
-  const st = await lst(idx)
-  if (st && !st.isFile()) throw new ChangeError(`memory/${indexName} is a link or not a regular file: refused`, 409)
-  const old = st ? await readFile(idx, 'utf8') : ''
-  const f = readFront(rec.content)
-  const body = f.body.replace(/^\s*\n/, '')
-  const description = oneLine(f.description ?? body.split(/\r?\n/).find(l => l.trim()) ?? rec.name)
-  const head = `- [${rec.name}](${rec.name}.md) — `
-  const line = head + description.slice(0, Math.max(0, 199 - head.length))
-  await writeFileAtomic(idx, `${old}${old && !old.endsWith('\n') ? '\n' : ''}${line}\n`, { mode: 0o644 })
+export async function indexNote(home: string, root: string, rec: ChangeRecord): Promise<boolean> {
+  return withMachineLock(indexLock(home, rec.agent), async () => {
+    const memDir = join(root, 'memory')
+    const names = (await readdir(memDir).catch(() => [] as string[])).filter(n => n === 'MEMORY.md' || /^index-[\w-]+\.md$/.test(n))
+    const link = new RegExp(`\\]\\(\\s*(?:\\./)?${rec.name}\\.md\\s*\\)`)
+    for (const n of names) {
+      const st = await lst(join(memDir, n))
+      if (st?.isFile() && (await readFile(join(memDir, n), 'utf8').catch(() => '')).split('\n').some(l => link.test(l) || isOnlyEntryOf(l, rec.name))) return false
+    }
+    const topic = topicOf(rec.content)
+    const indexName = topic && names.includes(`index-${topic}.md`) ? `index-${topic}.md` : 'MEMORY.md'
+    const idx = join(memDir, indexName)
+    const st = await lst(idx)
+    if (st && !st.isFile()) throw new ChangeError(`memory/${indexName} is a link or not a regular file: refused`, 409)
+    const hide = await morePrivate(root, targetOf(rec).rel, `memory/${indexName}`)
+    const old = st ? await readFile(idx, 'utf8') : ''
+    const f = readFront(rec.content)
+    const body = f.body.replace(/^\s*\n/, '')
+    const description = hide ? 'private note' : oneLine(f.description ?? body.split(/\r?\n/).find(l => l.trim()) ?? rec.name)
+    const head = `- [${rec.name}](${rec.name}.md) — `
+    const line = head + description.slice(0, Math.max(0, 199 - head.length))
+    await writeFileAtomic(idx, `${old}${old && !old.endsWith('\n') ? '\n' : ''}${line}\n`, { mode: 0o644 })
+    return hide
+  }, 30_000)
+}
+
+/** Takes a note out of every memory index that names it (withoutNote). An index that is a link, or not plain text (still encrypted), is left alone. */
+export async function unindexNote(home: string, root: string, rec: Pick<ChangeRecord, 'agent' | 'name'>): Promise<void> {
+  await withMachineLock(indexLock(home, rec.agent), async () => {
+    const memDir = join(root, 'memory')
+    for (const n of (await readdir(memDir).catch(() => [] as string[])).filter(isIndexName)) {
+      const st = await lst(join(memDir, n))
+      if (!st?.isFile()) continue
+      const bytes = await readFile(join(memDir, n))
+      const old = bytes.toString('utf8')
+      if (!Buffer.from(old).equals(bytes)) continue
+      const next = old.split('\n').flatMap(l => withoutNote(l, rec.name) ?? []).join('\n')
+      if (next !== old) await writeFileAtomic(join(memDir, n), next, { mode: st.mode & 0o777 })
+    }
+  }, 30_000)
 }
 
 // ---------------------------------------------------------------- accept
@@ -368,8 +410,8 @@ async function staleWhy(o: AcceptOpts, rec: ChangeRecord, rel: string, exists: b
   return null
 }
 
-/** Write one accepted change. Returns the path written (or the archive's new place). Never commits. */
-export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ ok: true; rec: ChangeRecord; path: string } | { ok: false; error: string; status: number; rec: ChangeRecord }> {
+/** Write one accepted change. Returns the path written (or the archive's new place), and `say`, a line for whoever said yes. Never commits. */
+export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ ok: true; rec: ChangeRecord; path: string; say?: string } | { ok: false; error: string; status: number; rec: ChangeRecord }> {
   const now = (o.now ?? Date.now)()
   const fail = async (error: string, status: number, stale = false): Promise<{ ok: false; error: string; status: number; rec: ChangeRecord }> => {
     let r = rec
@@ -401,6 +443,7 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
       if (why) return await fail(why, 409, true)
     }
     let written: string
+    let say: string | undefined
     if (rec.op === 'archive') {
       const dest = await realDirs(root, ['.agents', 'skills-archived'], true)
       let to = join(dest!, rec.name)
@@ -416,7 +459,7 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
       else await writeFileAtomic(target, fileText(rec), { mode: 0o644 })
       written = target
       if (rec.kind === 'note') {
-        try { await indexNote(root, rec) } catch (e) {
+        try { if (await indexNote(o.home, root, rec)) say = INDEX_SAYS_NOTHING } catch (e) {
           if (rec.op === 'add') await unlink(target).catch(() => {})
           throw e
         }
@@ -425,7 +468,7 @@ export async function acceptChange(rec: ChangeRecord, o: AcceptOpts): Promise<{ 
     const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: now, path: written }
     delete done.reason
     if (!o.fromQuarantine) await saveChange(o.home, done)
-    return { ok: true, rec: done, path: written }
+    return { ok: true, rec: done, path: written, ...(say ? { say } : {}) }
   } catch (e) {
     if (e instanceof ChangeError) return fail(e.message, e.status)
     throw e

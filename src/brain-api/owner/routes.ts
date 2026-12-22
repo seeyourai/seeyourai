@@ -76,8 +76,8 @@ export function createBrainViewRoutes(o: BrainViewRouteOpts): (req: Request, url
       const headers = new Headers(req.headers)
       headers.delete('content-length')
       const res = await o.changes(new Request(to.href, { method: 'POST', headers, body: JSON.stringify({ ...body, bot: agent }) }), to, ctx)
-      const said = (await res?.json().catch(() => null)) as { error?: string } | null
-      return { ok: res?.ok ?? false, status: res?.status ?? 500, ...(said?.error ? { error: said.error } : {}) }
+      const said = (await res?.json().catch(() => null)) as { error?: string; say?: string } | null
+      return { ok: res?.ok ?? false, status: res?.status ?? 500, ...(said?.say ? { say: said.say } : {}), ...(said?.error ? { error: said.error } : {}) }
     }
     const view = async () => brainView({ home: homeOf(o), agents: await agentsSeenBy(ctx, o), cache, decide, ...(o.now ? { now: o.now() } : {}) })
 

@@ -49,6 +49,10 @@ To keep one on purpose, list it in `.brain-allow` in the agent's folder, one pat
 (`#` for comments): `docs/diagram.png`, `*.png`, `assets/`. Anything in `.gitignore` is never
 committed either.
 
+A memory index (`memory/MEMORY.md`, `memory/index-<topic>.md`) is committed like any file. When you accept a note that
+`.gitignore` leaves out or git-crypt encrypts, and the index is not kept private the same way, its line there says only
+`private note`. The note's name still shows. Lines already in an index are not changed.
+
 ## Keep the conversations too (opt-in)
 
 Off by default. With `HISTORY_TO_REPO=on` in the agent's `.env`, the agent's channels write its

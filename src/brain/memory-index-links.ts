@@ -40,3 +40,76 @@ export function indexLinks(index: string): IndexLink[] {
   }
   return [...found].map(([slug, retired]) => ({ slug, retired, ...(retired && !saidItself.has(slug) ? { byHeading: true as const } : {}), line: lines.get(slug) ?? '' }))
 }
+
+/** By its name, a list of notes and not a note. */
+export const INDEX_NAME = /^(?:memory\.md|index-.*\.md|.*-index\.md)$/i
+
+/** The name of an index file, as a folder lists it: never a path. */
+export const isIndexName = (file: string): boolean => INDEX_NAME.test(file) && !/[/\\\0-\x1f]/.test(file) && !file.startsWith('.')
+
+// After `.md` one bounded run up to the `)`, whatever it holds: two in a row (an anchor, then the rest) were tried in every split.
+const NOTE_LINK = /\]\(\s*<?(?:\.\/)?(?:memory\/)?([^()\s<>#?/]{1,200})\.md[^)]{0,400}\)|\[\[(?:memory\/)?([^\]|#/[\n]{1,200})(?:[#|][^\]\n]{0,200})?\]\]/g
+
+/** The notes a line links, by id, with where the first link starts. `spans`: where each was found (a `](…)` without the words before it). */
+export function linksOf(line: string): { ids: string[]; at: number; spans: [from: number, to: number][] } {
+  if (!line.includes('](') && !line.includes('[[')) return { ids: [], at: 0, spans: [] }
+  const ids: string[] = []
+  const spans: [number, number][] = []
+  let at = 0
+  for (const m of line.matchAll(NOTE_LINK)) {
+    let id = (m[1] ?? m[2]!).trim().replace(/\.md$/, '')
+    if (m[1]?.includes('%')) try { id = decodeURIComponent(id) } catch { /* as written */ }
+    if (!ids.length) at = m[1] === undefined ? m.index : line.lastIndexOf('[', m.index)
+    ids.push(id)
+    spans.push([m.index, m.index + m[0].length])
+  }
+  return { ids, at, spans }
+}
+
+/** Index lines that are a list entry for this note alone: they go when it is forgotten or flagged. */
+export const isOnlyEntryOf = (line: string, id: string): boolean => {
+  // As accepting a note writes it (brain-changes.ts indexNote): its own, whatever its summary links to.
+  if (line.startsWith(`- [${id}](${id}.md) — `)) return true
+  const { ids } = linksOf(line)
+  return /^\s*[-*+]\s/.test(line) && ids.length > 0 && ids.every(x => x === id)
+}
+
+/** A link's `](target "title")` where the title may hold a `)`. */
+const TITLED = /\]\(\s*[^\s"'()]+\s+(?:"[^"]*"|'[^']*')\s*\)/y
+
+/** How far before a link its words may begin. */
+const WORDS = 500
+
+/**
+ * An index line without the note `id`: null when it is the note's own entry (a list item that starts with its link and names
+ * no other note); else only the links to it are cut out, words and all, and what a person wrote around them stays.
+ */
+export function withoutNote(line: string, id: string): string | null {
+  const { ids, spans } = linksOf(line)
+  if (!ids.includes(id)) return line
+  const cuts: [from: number, to: number][] = []
+  for (const [i, [at, end]] of spans.entries()) {
+    if (ids[i] !== id) continue
+    let from = at, to = end
+    if (line[from] === ']') {
+      TITLED.lastIndex = from
+      if (TITLED.test(line)) to = Math.max(to, TITLED.lastIndex)
+      // Back to the bracket that opens the words, over any pair inside them.
+      let start = from - 1
+      for (let deep = 0; start >= 0 && start > at - WORDS; start--) {
+        if (line[start] === ']') deep++
+        else if (line[start] === '[' && deep-- === 0) break
+      }
+      if (line[start] === '[') from = start
+      if (line[from - 1] === '!') from--
+    }
+    // A link in a link's words: one cut.
+    while (cuts.length && cuts.at(-1)![1] > from) { const inner = cuts.pop()!; from = Math.min(from, inner[0]); to = Math.max(to, inner[1]) }
+    cuts.push([from, to])
+  }
+  const own = line.startsWith(`- [${id}](${id}.md) — `) || (ids.every(x => x === id) && /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?[*_~]*$/.test(line.slice(0, cuts[0]![0])))
+  if (own) return null
+  let out = line
+  for (const [from, to] of cuts.reverse()) out = out.slice(0, from) + out.slice(to)
+  return out
+}

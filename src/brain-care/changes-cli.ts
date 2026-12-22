@@ -18,7 +18,7 @@ import type { ChangeRecord } from '../brain/brain-changes.ts'
 
 export interface BrainCliDeps extends JobCliDeps {
   /** Accept a stale change as the owner, signed in at this terminal; absent = refused. */
-  forceAsOwner?: (agent: string, id: string) => Promise<{ ok: true; path: string } | { ok: false; error: string }>
+  forceAsOwner?: (agent: string, id: string) => Promise<{ ok: true; path: string; say?: string } | { ok: false; error: string }>
 }
 
 export async function runBrainCli(args: string[], d: BrainCliDeps): Promise<number> {
@@ -59,11 +59,11 @@ async function dispatch(args: string[], d: BrainCliDeps): Promise<number> {
         if (!d.forceAsOwner) throw new Stop('--force is the owner\'s: run it yourself at a terminal, signed in, or look at the change and ask the job to propose again')
         const r = await d.forceAsOwner(agent, cid)
         if (!r.ok) throw new Stop(r.error)
-        d.write(`accepted ${cid} (forced); wrote ${r.path}\n`)
+        d.write(`accepted ${cid} (forced); wrote ${r.path}\n${r.say ? `${r.say}\n` : ''}`)
         return 0
       }
       const r = await api('POST', `/api/brain-changes/${encodeURIComponent(cid)}/accept`, { bot: agent })
-      d.write(`accepted ${cid}; wrote ${String(r.path)}\n`)
+      d.write(`accepted ${cid}; wrote ${String(r.path)}\n${r.say ? `${String(r.say)}\n` : ''}`)
       return 0
     }
     case 'quarantine': case 'quarantined': {
