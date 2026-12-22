@@ -9,7 +9,8 @@ across machines.
 - **On the tick** (`autosync` in [src/brain/sync.ts](https://github.com/seeyourai/seeyourai/blob/main/src/brain/sync.ts), once an hour by default): if the
   working tree has changes, commit them, then push. If the push is rejected
   because the remote advanced, `fetch` + `rebase --autostash` local commits on
-  top and push again (bounded retries). Each push and fetch is given up after 30 seconds.
+  top and push again (bounded retries). Commits the agent made itself, or that were made offline, are pushed too,
+  also while a file is held back. Each push and fetch is given up after 30 seconds.
   The tick saves every agent after all their schedules have fired, never one repo by two
   ticks at once (see "A tick that runs long" in [SCHEDULES.md](SCHEDULES.md)).
 - **How often** is `GIT_SYNC_EVERY` in the agent's config: `1m`, `1h` (the default), `1d`, or plain minutes
@@ -31,22 +32,53 @@ needs the tick (run by the dashboard daemon; `seeyourai background on`; the one-
 
 The brain is the agent's definition, instructions, memory, schedules and task board; what lives where is in [The brain](BRAIN.md). Everything the agent *produces or receives* (chat threads, attachments, mail, logs, screenshots, downloads) stays out of git.
 
-The sync enforces this for **new** files. Before each commit it leaves out any new, untracked file
-that is an image or video or archive (`png jpg jpeg gif webp mp4 mov webm mkv heic zip tar tgz gz 7z`; not `pdf`, which can be a real note), is over
+The sync enforces this for **new** files, in the agent's folder and in the shared folders it commits. Before
+each commit it leaves out any new file that is a secret (below), or an untracked file that is an image or video or archive (`png jpg jpeg gif webp mp4 mov webm mkv heic zip tar tgz gz 7z`; not `pdf`, which can be a real note), is over
 5 MB, or sits in a folder seeyourai owns for state: `.watchdog`, `attachments` and `canvas` at the top of
 the agent's folder, or `node_modules` anywhere.
 Ordinary folder names such as `data` or `logs` are not held by name. Held files are not deleted or moved. Each is written to the agent's log once, and the owner gets at most one warning per sync
 (the count and the first few paths), only for files not warned about before; the rest of the sync carries on. Files git already tracks keep syncing their edits, and a file moved to a new path (same content as a
-tracked file that went missing in the same sync) is committed as the move. `history/` (below) is its
-own opt-in and is never held. The guard never stages a held file, and if it fails the sync carries on
-without it.
+tracked file that went missing in the same sync) is committed as the move, except when it takes a secret's name on the way (`.env.example` to `.env`). When the new copy of a moved file is held (git sees the move, or the content or the file name is the same), the old one is kept on the remote too until you resolve it, for a day at most; listing the old path in `.brain-allow` ends it at once. A note moved, renamed and edited in one go is not recognised: its old copy leaves the newest version, and git history keeps it.
+When several agents share the repository, a shared note moved into one agent's folder and held there keeps its old copy only in that agent's syncs: another agent's sync can commit the deletion. `history/` (below) is its
+own opt-in and is never held.
+
+The rules are applied twice. First to the untracked files on disk, so that a big file or a secret is never even staged.
+Then, for secrets, by one gate right before the commit ([src/brain/commit-gate.ts](https://github.com/seeyourai/seeyourai/blob/main/src/brain/commit-gate.ts)):
+it reads what git would store, whoever staged it and whenever. A new secret is taken out of git's index (the file on disk
+stays as it is), a tracked link replaced by a plain file counts as new, and so does a staged file over 5 MB, which is
+too big to look inside. The finished commit is compared with what the gate saw: if a git hook or the agent slipped a secret
+in at that moment, the commit is taken back. If the gate cannot do its work, nothing is committed, the owner is told once,
+and the next tick tries again. A rebase of the sync's own that was cut short (the
+computer went off) is taken back by the next sync, unless something was changed or committed in it since. While any other merge or rebase is unfinished the sync does nothing at all;
+the owner is told when that has lasted an hour, and how to finish it (`git rebase --continue` or `git merge --continue`), and also when
+git cannot stage or commit for an hour.
+
+A commit can only be taken back while it is the last one. If another landed on top of one that holds a secret, the owner is
+told, and no agent in that repository pushes anything until the secret is out of the history. To get it out, take the file
+out of that commit (`git rebase -i`, or `git reset --soft` to the commit before it and commit again without the file); the
+next sync then pushes. For a false alarm, delete `.git/seeyourai-do-not-push`.
+
+**No file on disk is lost to a rebase.** Git's own autostash deletes an uncommitted file that stands where a tracked file or
+folder was (a folder `keys/` replaced by a file `keys`). The sync looks for those first, and then merges the remote's
+commits instead, which does not touch them. When that is not possible either (a git older than 2.38, or the remote has a file in
+that very place) it does not push, tries again on the next tick, and tells the owner after an hour.
+
+**Secrets** are held by name: `.env` and `.env.*` (not `.env.example`, `.env.sample`, `.env.template`), `<name>.env` (not `example.env` and the like),
+private keys and key stores (`*.pem`, `*.p12`, `*.pfx`, `*.key`, `*.keystore`, `*.jks`, `*.ppk`,
+`id_rsa`, `id_ed25519` and the like, not `*.pub`), a browser profile's cookie and login databases, and
+sign-in files such as `auth.json`. A new text file of up to 5 MB is also held when it contains a
+provider's own token shape, a password hash or a private key block; the message says which kind, never
+the value. This is a short list of sure patterns, not a guarantee. An edit to a file git **already
+tracks** is committed all the same, and if it adds such a secret the owner gets a loud warning. Commits
+the agent makes itself are not checked.
 
 ```
 seeyourai agent brain-check [agent]   # what is being held back, and where to move it
 ```
 
 To keep one on purpose, list it in `.brain-allow` in the agent's folder, one pattern per line
-(`#` for comments): `docs/diagram.png`, `*.png`, `assets/`. Anything in `.gitignore` is never
+(`#` for comments): `docs/diagram.png`, `*.png`, `assets/`. For a file in a shared folder the
+path is the one from the repository's root (`shared/diagram.png`). Anything in `.gitignore` is never
 committed either.
 
 A memory index (`memory/MEMORY.md`, `memory/index-<topic>.md`) is committed like any file. When you accept a note that
@@ -168,6 +200,7 @@ Code also loads the files in parent folders, so every agent would load it at eve
 | File | Meaning |
 |---|---|
 | `harness.log` | the agent's log: watchdog, sync and schedule lines (`seeyourai agent logs <agent>`) |
+| `SAVE_FAILED` | changes are not being committed: git cannot be read or refuses, or a merge or rebase is unfinished |
 | `PUSH_FAILED` | commits are not reaching the remote |
 | `HAD_REMOTE`, `NO_REMOTE` | it has had an `origin`; it never had one, and the log said so |
 | `RECONCILE_NEEDED` | a conflict was flagged for the agent to resolve |

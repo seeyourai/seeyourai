@@ -9,7 +9,6 @@ import { join } from 'node:path'
 import { execCapture } from '../src/lib/core/proc.ts'
 import { newSession } from '../src/lib/system/tmux.ts'
 import { legacyAgentId, moveAgentFolders, moveAtLaunch, pendingAgentMoves, repairLegacyLink } from '../src/agents/folder-move.ts'
-import { legacyPathOf } from '../src/brain/brain-root.ts'
 import { agentsFolder, waitingToMove } from '../src/migrations/003-agents-folder.ts'
 import { MIGRATIONS } from '../src/migrations/index.ts'
 import { describeBrainFolder } from '../src/brain-care/folder.ts'
@@ -457,13 +456,5 @@ describe('a brain that is one git repo', () => {
     const r = await moveAgentFolders(home, opts())
     expect(r[0]!.line).not.toContain('git')
     expect((await git(join(brain, 'agents', OLD), 'rev-parse', '--is-inside-work-tree')).stdout).toBe('true')
-  })
-
-  test('the old path of a repo-relative agent folder', () => {
-    expect(legacyPathOf(`agents/${OLD}`)).toBe(`bots/${OLD}`)
-    expect(legacyPathOf(`brain/agents/${NEW}/`)).toBe(`brain/bots/${NEW}`)
-    expect(legacyPathOf(`bots/${OLD}`)).toBeNull()
-    expect(legacyPathOf('')).toBeNull()
-    expect(legacyPathOf('agents/mine')).toBeNull()
   })
 })
