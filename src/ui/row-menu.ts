@@ -1,5 +1,5 @@
 // What the right-click (long-press) menu on a clone row or a job row in the sidebar offers (components/RowMenu.tsx).
-// Every item is something the clone page, the job sheet or the card page already does; the end and cancel calls are the
+// Every item is something the clone page, the job's page or the card page already does; the end and cancel calls are the
 // same ones those pages use, and only the owner is shown them (the server checks it again). Pure, so the tests compile it.
 
 export type CloneMenuItem = 'open' | 'open-new-tab' | 'copy-id' | 'card' | 'terminal' | 'computer' | 'rename' | 'end'
@@ -15,7 +15,7 @@ export function cloneMenuItems(f: CloneMenuFacts): CloneMenuItem[][] {
   return f.isOwner ? [go, to, ['rename'], ['end']] : [go, to]
 }
 
-/** A job row's items. A job has no page of its own (its sheet is the page), so there is no Open in new tab. */
+/** A job row's items. Open goes to the job's page. */
 export function jobMenuItems(f: JobMenuFacts): JobMenuItem[][] {
   const go: JobMenuItem[] = ['open', 'copy-id', 'copy-logs']
   const to: JobMenuItem[] = [...(f.hasCard ? ['card' as const] : []), 'computer']

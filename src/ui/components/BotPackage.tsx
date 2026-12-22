@@ -178,7 +178,7 @@ export function PackageBody({ v, title, shared }: { v: PackageView; title: strin
           Shared index <Switch checked={shared.on} onCheckedChange={shared.set} aria-label="Include the shared memory index" data-testid="package-shared-index" />
         </label>
       }>
-        <div className={HINT}>Not all of its memory goes. By default it is the notes its MEMORY.md links, plus any note marked <code>package: always</code> and any note a card links. A job can leave memory out with <code>--memory none</code> or name its own notes with <code>--memory</code>.</div>
+        {shared && <div className={HINT}>Not all of its memory goes. By default it is the notes its MEMORY.md links, plus any note marked <code>package: always</code> and any note a card links. A job can leave memory out with <code>--memory none</code> or name its own notes with <code>--memory</code>.</div>}
         {of('memory').length === 0 ? <div className={HINT}>No notes go with this one.</div> : (
           <Card className="gap-0 p-2">
             {of('memory').filter(f => !index.includes(f)).map(f => {

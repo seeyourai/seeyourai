@@ -15,7 +15,7 @@ import { useLiveCallBot } from '../CallSession.tsx'
 import { OnCallTag } from './CallFloat.tsx'
 import { type BotBrief, api, type InstanceBrief } from '../api.ts'
 import { canSeeNavItem } from '../access-banner.ts'
-import { usePathname, useSessionScope } from '../hooks.ts'
+import { navigate, usePathname, useSessionScope } from '../hooks.ts'
 import { groupSections, OTHER_BOTS } from '../bot-groups.ts'
 import { nameSaysMaintainer } from '../../host/view.ts'
 import { isLead, isMaintainer, isOpenBot, hostTag, readSleepingOpen, readStoppedOpen, sidebarOpenFrom, sleepingLabel, stoppedLabel, idleLine, splitSleeping, writeSleepingOpen, writeStoppedOpen, needYouText, rowLine, rowMark, rowWord, switchHref, type ListRoute, type RowFacts } from '../bot-list.ts'
@@ -29,7 +29,7 @@ import { useAllClones } from '../useClones.ts'
 import { CLONES_RETRYING, cloneHref, cloneLine, cloneName, cloneStatus, groupClones } from '../clones.ts'
 import { jobListOf, jobsSummaryText, jobWhereLine, jobsByAgent, type AgentJob } from '../agent-jobs.ts'
 import { CloneRowMenu, JobRowMenu } from './RowMenu.tsx'
-import { JobDetail } from './JobDetail.tsx'
+import { jobHref } from '../job-detail.ts'
 import { useBotNames } from '../useBotLabel.ts'
 import { botLabel, botUsername } from '../bot-identity.ts'
 
@@ -55,7 +55,7 @@ import {
 const TOP = ['bots', 'unread']
 
 /** The page shown, as the list needs it (App.tsx Route). */
-export interface SidebarRoute extends ListRoute { tab: PageId }
+export interface SidebarRoute extends ListRoute { tab: PageId; job?: string }
 
 // The row's menu button (BotRowMenu) floats over its right edge, so shadcn's reserved gap is off; only a touch screen, where the button is always shown, keeps one.
 const ROW = 'h-auto min-h-14 gap-3 py-2 group-has-data-[sidebar=menu-action]/menu-item:pr-2 pointer-coarse:group-has-data-[sidebar=menu-action]/menu-item:pr-10 data-active:shadow-[inset_2px_0_0_var(--brand)] group-data-[collapsible=icon]:size-11! group-data-[collapsible=icon]:min-h-0 group-data-[collapsible=icon]:p-0.5! group-data-[collapsible=icon]:justify-center'
@@ -95,9 +95,8 @@ function CloneItem({ c, route, isOwner, onPick, unread = 0 }: { c: InstanceBrief
 }
 
 /** "2 running · 9 queued" under an agent: tap to list them (a queued line says what it waits behind); a line opens that job. Jobs only (clones have their own rows). Folded to pictures, it is not shown. */
-function JobsRow({ agent, jobs, isOwner, onPick }: { agent: string; isOwner: boolean; jobs: AgentJob[]; onPick: () => void }) {
+function JobsRow({ agent, jobs, isOwner, onPick, openJob }: { /** The job whose page is open. */ openJob?: string | undefined; agent: string; isOwner: boolean; jobs: AgentJob[]; onPick: () => void }) {
   const [open, setOpen] = useState(false)
-  const [job, setJob] = useState<string | null>(null)
   const { shown, more, boardHref } = jobListOf(agent, jobs)
   const now = Date.now()
   return (
@@ -113,12 +112,12 @@ function JobsRow({ agent, jobs, isOwner, onPick }: { agent: string; isOwner: boo
         <li className="ml-10 mr-2 list-none group-data-[collapsible=icon]:hidden" data-testid="sidebar-jobs-list">
           <ul className="flex flex-col">
             {shown.map(j => (
-              <JobRowMenu key={j.id} j={j} agent={agent} isOwner={isOwner} open={() => setJob(j.id)} onPick={onPick}>
+              <JobRowMenu key={j.id} j={j} agent={agent} isOwner={isOwner} open={() => { onPick(); navigate(jobHref(j.id)) }} onPick={onPick}>
               <li>
-                <button type="button" className="flex min-h-11 w-full border-0 bg-transparent min-w-0 flex-col items-start justify-center py-1 text-left" data-testid="sidebar-job" onClick={() => setJob(j.id)}>
+                <Link to={jobHref(j.id)} current={openJob === j.id} className="-mx-2 flex min-h-11 min-w-0 flex-col items-start justify-center rounded-md px-2 py-1 text-left hover:bg-sidebar-accent aria-[current=page]:bg-sidebar-accent" data-testid="sidebar-job" onClick={onPick}>
                   <span className="max-w-full truncate text-sm font-medium text-fg">{j.label}{j.title ? <span className="font-normal text-dim"> · {j.title}</span> : null}</span>
                   <span className={`max-w-full text-xs text-dim ${j.queued ? '' : 'truncate'}`}>{jobWhereLine(j, now)}</span>
-                </button>
+                </Link>
               </li>
               </JobRowMenu>
             ))}
@@ -126,7 +125,6 @@ function JobsRow({ agent, jobs, isOwner, onPick }: { agent: string; isOwner: boo
           {more > 0 && <div className="py-1 text-xs text-dim">and {more} more{jobs.some(j => j.queued) ? ' queued' : ''} · <Link to={boardHref} className="linkish" onClick={onPick}>Board</Link></div>}
         </li>
       )}
-      <JobDetail id={job} onClose={() => setJob(null)} />
     </>
   )
 }
@@ -190,7 +188,7 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
           </div>
         </SidebarMenuItem>
       )}
-      {!b.remote && jobs.length > 0 && <JobsRow agent={b.bot} jobs={jobs} isOwner={isOwner} onPick={onPick} />}
+      {!b.remote && jobs.length > 0 && <JobsRow agent={b.bot} jobs={jobs} isOwner={isOwner} onPick={onPick} openJob={route.job} />}
       {!b.remote && clones.map(c => <CloneItem key={c.id} c={c} route={route} isOwner={isOwner} onPick={onPick} unread={cloneUnread[cloneKey(c.agent, c.id)] ?? 0} />)}
     </>
   )

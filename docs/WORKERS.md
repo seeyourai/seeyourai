@@ -28,7 +28,7 @@ seeyourai job fetch j-abc123            # run inside a checkout of the same repo
 - Leave out `--on` and the router picks a connected worker, else this computer.
 - `--repo` takes a hosted repo you can read (https or ssh). It refuses `file://` and local paths, so to try it, use any repo you can read.
 - `job fetch` puts the job's commits on a new branch `job/<id>` in your checkout; main and your current branch are untouched. A job without `--repo` has no commits to fetch. If your checkout is behind (it lacks the commit the job started from), it runs `git fetch` from the checkout's own remote once and tries again.
-- In the dashboard: **Runs**, then tap the run. It shows its terminal, any open question to answer, and the `job fetch` command for its commits.
+- In the dashboard: **Runs**, then tap the run. The job opens as a conversation: the task, what it says, its questions with a box to answer, and its result with its files. **Terminal** shows the same work as Claude Code shows it. The `job fetch` command for its commits is in `job status`.
 
 Further reading: [How work flows](HOW-WORK-FLOWS.md) is the idea and the pictures. The rest of this page is the reference.
 
@@ -376,19 +376,19 @@ job's progress, links and a closing note with the first lines of its result are 
 
 **Watching a job, and a stuck one.** A worker sends what the job's own screen would show: each command as typed, its
 output, each file edit as one line (`src/login.ts  +12 -3`) and the agent's words, each with its time.
-In the dashboard, tap the run: **Terminal** follows it live, with what runs now and for how long on top, and says when a command
-has run over 5 minutes with no output. `seeyourai job logs <id> --full` prints it, for a running or a finished job.
+In the dashboard, tap the run and then **Terminal**: it follows the job live, drawn as Claude Code draws its own session, with what runs
+now and for how long at the end, and says when a command has run over 5 minutes with no output. Tap a line for its time. `seeyourai job logs <id> --full` prints it, for a running or a finished job.
 
 - **A command's output arrives when the command ends.** Claude Code does not hand it over earlier, so a long command shows only its name and how long it has run.
 - **Text only.** Colours and escape codes are removed. Secrets are masked on the worker before anything is sent, by the same rules as function results; masking knows common shapes and the job's own keys, not every secret there is.
 - **Size.** Of one output the first 6,000 and last 10,000 characters are kept, with a line saying how much was left out. A job keeps about 2 MB; over that the oldest go.
 - **It never holds the job up.** Entries go in batches beside the job. On a slow or lost connection they wait in a small queue, the oldest dropped first with a note.
-- **Stop this command**, under that top line (`POST /api/jobs/<id>/stop-command`) ends only what the running command started. The job is told the owner stopped it and carries on. It takes up to about 10 seconds, the worker's next check-in. It needs the owner's signed-in session: not an agent, a member or another computer. When it is not sure which processes are that command's, nothing is ended and the reason is shown; cancel the job instead. When nothing has happened after 20 seconds, the button can be pressed again.
+- **Stop this command**, under the terminal (`POST /api/jobs/<id>/stop-command`) ends only what the running command started. The job is told the owner stopped it and carries on. It takes up to about 10 seconds, the worker's next check-in. It needs the owner's signed-in session: not an agent, a member or another computer. When it is not sure which processes are that command's, nothing is ended and the reason is shown; cancel the job instead. When nothing has happened after 20 seconds, the button can be pressed again.
 - **Who may see it:** whoever may read the job's log.
-- **Older releases:** a worker without this sends its log as before, and there is no terminal and no Stop this command until it is updated.
+- **Older releases:** a worker without this sends its log as before: the job's page makes its conversation from that, and there is no output and no Stop this command until it is updated.
 
 **Taking over a job.** When a job is stuck or going the wrong way, you can drive it yourself for a while and then let it go on.
-Open the running job in the dashboard and press **Take over**, under its terminal.
+Open the running job in the dashboard, then **Terminal**, and press **Take over** under it.
 
 1. The job stops where it is, within about 10 seconds. The command it was running is ended. From now on it does nothing by itself.
 2. Write what you want in the box. The job works on your message in its own session, so it still knows everything it did, and shows it in the terminal. Then it waits for your next message. **Stop this turn** ends what it is doing now.
@@ -478,7 +478,7 @@ seeyourai job fetch j-abc123 --files ~/Downloads/j-abc123
 - When the job and everything it started has ended, the worker (outside the sandbox) sends each file to the primary with the job's key, before the job's end report. The primary checks each again and keeps it for two weeks, like its commits.
 - **Only plain files, directly in the folder.** A link, a subfolder, a device, a hard link, an empty file or a name with anything but letters, digits, `.`, `_` and `-` (at most 100, not starting with a dot) is left out. A site goes as a `.zip`. **Caps:** 25 MB a file, 50 MB a job, 20 files; a file over a cap is left out and the rest still come. Everything left out is listed by name with the reason in `job status`, on the card and on the job's page.
 - `job status`, `job logs`, the end of `job run` and the card's closing note list each file's name, type and size; the job-ended notice gives only the count, kinds and size, never the names.
-- **In the dashboard**, the job's page has a Files part: pictures (png, jpg, gif, webp) and videos (mp4, webm) are shown, and every file has a Download link (`GET /api/jobs/<id>/files/<name>`, same access as the job's log). Nothing a job sends is ever served as a page or a script: everything but those picture and video types goes out as an `application/octet-stream` download, with `nosniff` and a sandbox policy.
+- **In the dashboard**, the job's page shows them after its result: pictures (png, jpg, gif, webp) and videos (mp4, webm) are shown, and every file has a Download link (`GET /api/jobs/<id>/files/<name>`, same access as the job's log). Nothing a job sends is ever served as a page or a script: everything but those picture and video types goes out as an `application/octet-stream` download, with `nosniff` and a sandbox policy.
 - `job fetch --files DIR` makes `DIR` when it is missing and never overwrites: a name already there stops the copy before anything is written.
 - Not covered: a live, running site, files from a copy you talk to (`instance`), and jobs on an older primary or worker.
 

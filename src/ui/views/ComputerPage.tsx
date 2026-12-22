@@ -2,7 +2,6 @@
 // Computers list shows for it (version, auto-update, the Trusted mark, harnesses, self-check, Update/Restart, its recent runs).
 // Every "on <computer>" in the dashboard (a job, a clone, a card) opens this. Read-only data from the calls the list already makes.
 
-import { useState } from 'react'
 import { computerSectionHref, computerSectionOf, COMPUTER_SECTIONS, type ComputerSection } from '../computer-sections.ts'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '../api.ts'
@@ -16,7 +15,7 @@ import { LOCAL_WORKER } from '../../lib/core/local-worker.ts'
 import { withThisComputer } from '../computer-overview.ts'
 import { useSelfUpdate } from '../components/HomeUpdate.tsx'
 import { ClaudeAccounts, WorkerClaudeAccounts } from '../components/ClaudeAccounts.tsx'
-import { JobDetail } from '../components/JobDetail.tsx'
+import { jobHref } from '../job-detail.ts'
 import { Link } from '../components/bot-parts.tsx'
 import { Section, SectionStack } from '../components/Section.tsx'
 import { Empty, Loading } from '../components/basics.tsx'
@@ -28,7 +27,6 @@ import { ComputerCard, LocalJobsPanel, ThisComputerPanels, WorkerCard } from './
 function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
   const jobs = usePoll(() => api.jobs({ worker: jobWorker, live: '1' }), 10_000, [jobWorker])
   const clones = usePoll(api.allInstances, 10_000, [], useMayReadClones())
-  const [open, setOpen] = useState<string | null>(null)
   const running = runsOf(jobs.data?.jobs ?? []).filter(j => j.worker === jobWorker && !j.outcome)
   const here = clonesOn({ names }, clones.data?.instances ?? [])
   if (running.length === 0 && here.length === 0) return null
@@ -38,7 +36,7 @@ function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
       <ItemGroup className="gap-1.5">
         {running.map(j => (
           <Item key={j.id} role="listitem" variant="muted" size="sm" data-testid={`now-job-${j.id}`} className="min-h-11 cursor-pointer hover:bg-muted/70" tabIndex={0}
-            onClick={() => setOpen(j.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(j.id) } }}>
+            onClick={() => navigate(jobHref(j.id))} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(jobHref(j.id)) } }}>
             <ItemContent>
               <ItemTitle className="min-w-0 [overflow-wrap:anywhere]">{runningJobWords(j, now)}</ItemTitle>
               {j.status === 'queued' && <ItemDescription className="text-xs text-faint">Waiting to start</ItemDescription>}
@@ -56,7 +54,6 @@ function Now({ jobWorker, names }: { jobWorker: string; names: string[] }) {
           </Item>
         ))}
       </ItemGroup>
-      <JobDetail id={open} onClose={() => setOpen(null)} />
     </Section>
   )
 }

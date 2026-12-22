@@ -267,6 +267,19 @@ function Pane({ name, initialDraft }: { name: string; initialDraft?: string }) {
   )
 }
 
+/** One agent's terminal: its live pane, or for an Agent SDK agent its transcript. The Terminal page's, and the Terminal view of the agent's own page. */
+export function AgentTerminal({ name, sdk, cmd, fill = false }: { name: string; sdk: boolean; cmd?: string | undefined; fill?: boolean }) {
+  if (sdk) return fill ? <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"><SdkPane name={name} /></div> : <SdkPane name={name} />
+  return <TerminalModes name={name} fill={fill}><Pane name={name} initialDraft={cmd} /></TerminalModes>
+}
+
+/** An agent's terminal on its own page (the switch over its chat). Asks what kind of session it has first, as the Terminal page does. */
+export function AgentPageTerminal({ name }: { name: string }) {
+  const sessions = useTerminalPoll(api.termSessions, 10_000)
+  if (!sessions.data) return sessions.error ? <TerminalReadError error={sessions.error} retry={sessions.reload} /> : <Loading what="Opening the terminal" />
+  return <AgentTerminal name={name} sdk={!!sessions.data.bots.find(b => b.name === name)?.sdk} fill />
+}
+
 // /terminal?bot=<name>&cmd=<text> opens that bot's pane with the composer pre-filled and never
 // sends, so a bot can hand its operator a command. Read once at mount.
 function readDeepLink(): { bot: string | null; cmd: string } {
@@ -304,9 +317,7 @@ export function TerminalView() {
       <SessionList sessions={sessions.data} active={active} onPick={setActive} onSpawned={onSpawned} onKill={name => void kill(name)} />
       <div className="split-main">
         {active
-          ? sessions.data.bots.find(b => b.name === active)?.sdk
-            ? <SdkPane name={active} />
-            : <TerminalModes name={active}><Pane name={active} initialDraft={active === deepLink.bot ? deepLink.cmd : undefined} /></TerminalModes>
+          ? <AgentTerminal name={active} sdk={!!sessions.data.bots.find(b => b.name === active)?.sdk} cmd={active === deepLink.bot ? deepLink.cmd : undefined} />
           : <div className="empty">Pick a session.</div>}
       </div>
     </div>

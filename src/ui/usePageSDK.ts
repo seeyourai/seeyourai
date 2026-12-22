@@ -19,6 +19,8 @@ export interface UsePageSdkOptions<B extends SdkBot> extends Omit<SdkCallbacks, 
   bot: string | null
   /** The roster this page may show. */
   bots?: readonly B[]
+  /** False while the thread is on the page but not in sight: nothing in it counts as read. */
+  viewing?: boolean
 }
 
 export interface PageSdkHandle<B extends SdkBot> {
@@ -65,7 +67,7 @@ export function usePageSDK<B extends SdkBot = SdkBot>(o: UsePageSdkOptions<B>): 
   // The bot first, so the thread's lines below are never read against the old bot.
   useEffect(() => { host.setBot(thread.bot) }, [host, thread.bot])
 
-  const { lines, live, error, refresh, setReactions, more, loadingEarlier, earlierFailed, loadEarlier, loadUntil, seenAt } = useChatThread(thread.bot, THREAD, true, { inCall: thread.inCall, viewing: o.bot === thread.bot })
+  const { lines, live, error, refresh, setReactions, more, loadingEarlier, earlierFailed, loadEarlier, loadUntil, seenAt } = useChatThread(thread.bot, THREAD, true, { inCall: thread.inCall, viewing: o.viewing !== false && o.bot === thread.bot })
   const refreshRef = useRef(refresh)
   refreshRef.current = refresh
   host.setCallbacks({

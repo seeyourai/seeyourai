@@ -21,13 +21,17 @@ export interface ChatCaps {
   tasks: boolean
   /** Sources under a /why answer, each checked against the agent's folder (reads POST /api/bot-why-sources). */
   sources: boolean
+  /** Show what a message's text names: the agent's own attachments, and pictures of other sites by themselves. Off where the text is not the agent's own word (a job works on outside text): plain names, and such a picture waits for a tap. */
+  media: boolean
   /** The agent canvas. */
   canvas: boolean
 }
 
-export const FULL_CAPS: ChatCaps = { botStatus: true, deviceNames: true, schedules: true, mentions: true, slash: true, tasks: true, sources: true, canvas: true }
+export const FULL_CAPS: ChatCaps = { botStatus: true, deviceNames: true, schedules: true, mentions: true, slash: true, tasks: true, sources: true, media: true, canvas: true }
 /** A member's chat: one thread with one agent, and nothing that reaches the rest of the computer. */
-export const MEMBER_CAPS: ChatCaps = { botStatus: false, deviceNames: false, schedules: false, mentions: false, slash: false, tasks: false, sources: false, canvas: false }
+export const MEMBER_CAPS: ChatCaps = { botStatus: false, deviceNames: false, schedules: false, mentions: false, slash: false, tasks: false, sources: false, media: true, canvas: false }
+/** A job's chat: its words may come from anywhere, so nothing in them is loaded by itself. */
+export const JOB_CAPS: ChatCaps = { ...MEMBER_CAPS, media: false }
 
 export const withCaps = (c?: Partial<ChatCaps>): ChatCaps => ({ ...FULL_CAPS, ...c })
 

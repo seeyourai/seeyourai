@@ -111,9 +111,9 @@ describe('access-state knows the member level', () => {
 })
 
 describe('chat capabilities', () => {
-  test('the dashboard has all of them; the member\'s chat has none', () => {
+  test('the dashboard has all of them; the member\'s chat only shows its own agent\'s pictures and files', () => {
     expect(Object.values(FULL_CAPS).every(v => v)).toBe(true)
-    expect(Object.values(MEMBER_CAPS).every(v => !v)).toBe(true)
+    expect(Object.entries(MEMBER_CAPS).filter(([, on]) => on).map(([k]) => k)).toEqual(['media'])
     expect(withCaps()).toEqual(FULL_CAPS)
     expect(withCaps({ schedules: false }).schedules).toBe(false)
     expect(withCaps({ schedules: false }).botStatus).toBe(true)

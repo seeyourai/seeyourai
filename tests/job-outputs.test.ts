@@ -360,21 +360,21 @@ describe('job fetch --files copies into a folder the person names', () => {
 
 describe('the job\'s page', () => {
   const ui = (f: string) => import(`../src/ui/${f}`)
-  test('pictures and videos shown from the file route, every file a download, the command, and what was left out', async () => {
-    const { JobDetailView } = (await ui('components/JobDetail.tsx')) as { JobDetailView: (p: Record<string, unknown>) => ReactElement }
+  test('pictures and videos shown from the file route, every file a download, and what was left out', async () => {
+    const { JobPageView } = (await ui('components/JobPage.tsx')) as { JobPageView: (p: Record<string, unknown>) => ReactElement }
     const job: JobFull = {
       id: 'j-done0001', worker: 'demo-linux', status: 'done', outcome: 'done', createdAt: 1000, startedAt: 1000, endedAt: 61_000, agent: 'helperbot', runner: 'claude-code', billing: 'plan',
       result: 'Recorded it.', files: [...FILES, { name: 'page.html', type: 'text/html', bytes: 900, at: 1 }], filesLeft: [{ name: 'site', why: 'it is a folder (zip it to bring it back)' }],
     }
-    const html = renderToStaticMarkup(h(JobDetailView, { job, events: [], actions: { answer: async () => {}, say: async () => {}, cancel: async () => {}, copy: async () => {} }, now: 70_000 }))
+    const html = renderToStaticMarkup(h(JobPageView, { job, events: [], actions: { answer: async () => {}, say: async () => {}, cancel: async () => {} }, view: 'chat', onView: () => {}, now: 70_000 }))
     expect(html).toContain('3 files came back')
     expect(html).toContain('<video src="/api/jobs/j-done0001/files/login.mp4"')
     expect(html).toContain('<img src="/api/jobs/j-done0001/files/home.png"')
     expect(html).not.toContain('src="/api/jobs/j-done0001/files/page.html"')
     expect(html).toContain('href="/api/jobs/j-done0001/files/page.html?download=1"')
-    expect(html).toContain('seeyourai job fetch j-done0001 --files &lt;folder&gt;')
+    expect(html).not.toContain('seeyourai job')
     expect(html).toContain('it is a folder (zip it to bring it back)')
-    const none = renderToStaticMarkup(h(JobDetailView, { job: { ...job, files: undefined, filesLeft: undefined }, events: [], actions: { answer: async () => {}, say: async () => {}, cancel: async () => {}, copy: async () => {} }, now: 70_000 }))
+    const none = renderToStaticMarkup(h(JobPageView, { job: { ...job, files: undefined, filesLeft: undefined }, events: [], actions: { answer: async () => {}, say: async () => {}, cancel: async () => {} }, view: 'chat', onView: () => {}, now: 70_000 }))
     expect(none).not.toContain('job-files')
   })
 })

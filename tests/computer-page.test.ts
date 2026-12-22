@@ -15,7 +15,7 @@ const { clonesOn, cloneComputer, computerHref, resolveComputer } = (await ui('co
   resolveComputer(n: string, p: Peer[], w: WorkerInstance[]): { peer?: Peer; worker?: WorkerInstance; self: boolean; names: string[] } | null
 }
 const { parseRoute } = (await ui('App.tsx')) as { parseRoute(p: string): Record<string, unknown> }
-const { JobDetailView } = (await ui('components/JobDetail.tsx')) as { JobDetailView: (p: Record<string, unknown>) => ReactElement }
+const { JobPageView } = (await ui('components/JobPage.tsx')) as { JobPageView: (p: Record<string, unknown>) => ReactElement }
 const { CloneLinks } = (await ui('components/BotInstances.tsx')) as { CloneLinks: (p: Record<string, unknown>) => ReactElement }
 const { Dialog } = (await ui('components/ui/dialog.tsx')) as { Dialog: (p: Record<string, unknown>) => ReactElement }
 
@@ -78,7 +78,7 @@ describe('"on <computer>" is a link', () => {
     expect(runWhatParts(job, 'card').text).toEqual(runWhat(job, 'computer'))
   })
   test('the job view links its computer; a local job links this computer', () => {
-    const draw = (j: JobFull) => renderToStaticMarkup(h(JobDetailView, { job: j, events: [], actions: { answer: async () => {}, say: async () => {}, cancel: async () => {}, copy: async () => {} }, now: 10 }))
+    const draw = (j: JobFull) => renderToStaticMarkup(h(JobPageView, { job: j, events: [], actions: {}, view: 'chat', onView: () => {}, now: 10 }))
     expect(draw(job)).toContain('on <a class="linkish" href="/machines/demo-worker">demo-worker</a>')
     expect(draw({ ...job, worker: 'this-computer' })).toContain('href="/machines/this-computer">this computer</a>')
   })
