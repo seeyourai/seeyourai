@@ -13,8 +13,11 @@
 // The list, the check and the kill happen together in a small compiled helper, with no time in between for a process to move
 // on: pass after pass, the new pids first, every pid again whenever a pass finds nothing, until two whole passes in a row find
 // nothing. If that does not happen within a cap, the answer is null and the caller fails the job. macOS only (null elsewhere).
+//
+// Linux needs none of this: setup has a PID namespace of its own (setup-bwrap.ts), and the kernel ends a namespace's first process
+// only after every other process in it is dead. So that one is killed, and seen gone (endNamespace).
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -118,10 +121,69 @@ export async function killSandboxedWriters(dir: string, sinceMs: number, o: { ca
   return n < 0 ? null : n
 }
 
-/** How many processes this user has now (setup's process limit is set from it). Null when ps cannot say. */
+/** `/proc/<pid>/stat`'s state and start time (they follow the last ')': a program's name may hold anything). Pure. */
+export function procStat(text: string): { state: string; start: string } | null {
+  const f = text.slice(text.lastIndexOf(')') + 2).trim().split(' ')
+  return text.includes(')') && f.length > 19 ? { state: f[0]!, start: f[19]! } : null
+}
+
+/** Null: no such process. One that is there but cannot be read is an error, never taken for gone. */
+const readStat = async (pid: number): Promise<string | null> => {
+  try { return await readFile(`/proc/${pid}/stat`, 'utf8') } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ESRCH') return null
+    throw e
+  }
+}
+
+/** The sandbox's first process, by its pid on this computer. `start`: its start time when first seen (a reused pid is not it); null when it was already gone. */
+export interface NamespaceInit { pid: number; start: string | null }
+
+/** The first process's pid from what bwrap wrote on its `--info-fd`; null while that is not whole. */
+export function infoChildPid(text: string): number | null {
+  try { const n = (JSON.parse(text) as { 'child-pid'?: unknown } | null)?.['child-pid']; return Number.isInteger(n) && (n as number) > 1 ? n as number : null } catch { return null }
+}
+
+/** Read bwrap's `--info-fd` for the sandbox's first process. Null: bwrap named none. Rejects when it is there but cannot be read. */
+export async function watchNamespace(info: AsyncIterable<unknown>, read = readStat): Promise<NamespaceInit | null> {
+  let text = ''
+  for await (const c of info) {
+    text += String(c)
+    const pid = infoChildPid(text)
+    if (pid === null) { if (text.length > 4096) return null; continue }
+    const stat = await read(pid)
+    const s = stat === null ? null : procStat(stat)
+    if (stat !== null && !s) throw new Error(`could not read process ${pid}`)
+    return { pid, start: s?.start ?? null }
+  }
+  return null
+}
+
+/**
+ * Kill a PID namespace by its first process and wait until that one is gone or a zombie, which the kernel allows only once
+ * nothing else in the namespace is alive. False when that was not seen in time (the caller must not go on).
+ */
+export async function endNamespace(init: NamespaceInit, o: { read?: (pid: number) => Promise<string | null>; kill?: (pid: number) => void; tries?: number; wait?: () => Promise<void> } = {}): Promise<boolean> {
+  if (init.start === null) return true
+  const read = o.read ?? readStat
+  const kill = o.kill ?? ((pid: number) => { try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } })
+  const wait = o.wait ?? (() => new Promise<void>(r => setTimeout(r, 20)))
+  for (let i = 0; i < (o.tries ?? 500); i++) {
+    const text = await read(init.pid)
+    if (text === null) return true
+    const s = procStat(text)
+    if (!s) return false
+    if (s.start !== init.start || s.state === 'Z' || s.state === 'X') return true
+    kill(init.pid)
+    await wait()
+  }
+  return false
+}
+
+/** How many processes this user has now (setup's process limit is set from it; Linux's limit counts threads, so there they are counted). Null when ps cannot say. */
 export function userProcessCount(): Promise<number | null> {
   return new Promise(res => {
-    execFile('ps', ['-A', '-o', 'uid='], { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }, (_e, out) => {
+    execFile('ps', ['-A', ...(process.platform === 'linux' ? ['-L'] : []), '-o', 'uid='], { timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }, (_e, out) => {
       const uid = String(process.getuid?.() ?? -1)
       const n = (out ?? '').split('\n').filter(l => l.trim() === uid).length
       res(n > 0 ? n : null)

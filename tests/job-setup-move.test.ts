@@ -9,7 +9,7 @@ import { authDir } from '../src/access/auth-store.ts'
 import { createJobService } from '../src/workers/job-files.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { refusedSetup } from '../src/workers/job-setup-move.ts'
-import { SETUP_REFUSAL } from '../src/workers/setup-platform.ts'
+import { OLD_SETUP_REFUSAL, SETUP_REFUSAL } from '../src/workers/setup-platform.ts'
 import { consumeInvite, createInvite } from '../src/workers/worker-tokens.ts'
 import { newWorkerKeys } from '../src/workers/worker-trust.ts'
 
@@ -49,6 +49,12 @@ async function setup(o: { platforms: Record<string, string>; localPlatform?: str
 }
 
 describe('a setup refusal moves a placed job, once', () => {
+  test('the refusal is read from this version and from an older worker', () => {
+    expect(refusedSetup({ status: 'failed', reason: `setup not run: ${SETUP_REFUSAL}: it needs /usr/bin/socat` })).toBe(true)
+    expect(refusedSetup({ status: 'failed', reason: `setup not run: ${OLD_SETUP_REFUSAL}` })).toBe(true)
+    expect(refusedSetup({ status: 'failed', reason: 'setup exited 1' })).toBe(false)
+  })
+
   test('refused on Linux: queued on the macOS worker, the log says why, the job is not ended', async () => {
     const t = await setup({ platforms: { 'demo-linux': 'linux', 'demo-mac': 'darwin' } })
     const { id, fin } = await t.run({}, 'demo-linux')
@@ -84,7 +90,7 @@ describe('a setup refusal moves a placed job, once', () => {
   })
 
   test('no computer left that can run setup: the job fails and says so', async () => {
-    const t = await setup({ platforms: { 'demo-linux': 'linux', 'demo-linux2': 'linux' } })
+    const t = await setup({ platforms: { 'demo-linux': 'linux', 'demo-other': 'freebsd' }, localPlatform: 'freebsd' })
     const { id, fin } = await t.run({}, 'demo-linux')
     expect(fin.body.status).toBe('failed')
     const j = await t.jobs.get(id)

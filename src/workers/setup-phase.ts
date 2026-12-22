@@ -5,7 +5,8 @@
 //   - who:     a repo job, on the trusted list of the computer that queued it (it sends the answer with the job: SetupGrant)
 //   - what:    the owner's --setup, else setup.run from the repo's job.json at the job's ref
 //   - network: the job.json hosts plus the job's --allow-host, each on the owner's allowed-hosts list, through a filtering
-//              proxy on loopback (egress-proxy.ts); the sandbox may connect to that one port and nothing else.
+//              proxy on loopback (egress-proxy.ts); the sandbox may connect to that one port and nothing else (Linux: to
+//              that proxy's one Unix socket, setup-bwrap.ts).
 //              On a computer the owner marked trusted (trusted-computers.ts), for a job the owner or the owner's agents started:
 //              any repo, no lists, and any public host over HTTPS through an any-host proxy (never this computer, its network,
 //              or its own addresses). The sandbox still closes every other connection (loopback, Unix sockets, the LAN).
@@ -16,19 +17,22 @@
 // A failure (exit, timeout, a refused host) ends the job before the agent starts.
 
 import { constants } from 'node:fs'
-import { lstat, mkdir, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadAllowedHosts, refusedHosts, validateAllowHosts, type HostResolver } from './allow-hosts.ts'
 import { DEFAULT_SETUP_TIMEOUT_S, MAX_JOB_JSON_BYTES, MAX_SETUP_TIMEOUT_S, parseJobSetup, setupRunProblem } from './job-setup.ts'
 import { isTrustedRepo, loadTrustedRepos } from './trusted-repos.ts'
 import { jobTrustedComputer } from './trusted-computers.ts'
 import { sandboxedCommand } from './job-sandbox.ts'
+import { SETUP_INFO_FD, SETUP_PROXY_PORT } from './setup-bwrap.ts'
+import { withSetupFilter } from './setup-seccomp.ts'
 import { niceArgv } from './job-priority.ts'
 import { absolutePath } from './job-command.ts'
 import { startEgressProxy, type Dial } from './egress-proxy.ts'
 import { JOB_TAG_ENV, trackJob } from './job-sweep.ts'
-import { killSandboxedWriters } from './sandbox-survivors.ts'
+import { endNamespace, killSandboxedWriters, watchNamespace } from './sandbox-survivors.ts'
 import { limitedCommand, lineSplitter } from './step-limits.ts'
 import { sandboxedGit, untrustedConfig, untrustedGitDir } from './job-bundle.ts'
 
@@ -191,6 +195,8 @@ export async function runSetupStep(o: {
   timeoutSec: number
   /** The places setup may not read: the job's own list, with the whole home closed but toolchains (homeDenyEntries). */
   readDeny: string[]
+  /** Linux: the toolchain folders of the home it may read (homeToolDirs); nothing else of the home is in its sandbox. */
+  toolDirs?: string[]
   path: string
   resolve?: HostResolver
   dial?: Dial
@@ -207,7 +213,8 @@ export async function runSetupStep(o: {
   const keep = (line: string) => { tail.push(line); if (tail.length > SETUP_TAIL_LINES) tail.shift() }
 
   // A name the repo itself holds is removed first (a link is removed, never what it points to); then made fresh.
-  const sdir = join(o.jobDir, SETUP_DIR_NAME)
+  // By its real path: the Linux sandbox has the checkout under that name only.
+  const sdir = join(await realpath(o.jobDir), SETUP_DIR_NAME)
   await rm(sdir, { recursive: true, force: true })
   await mkdir(sdir, { mode: 0o700 })
   await writeFile(join(sdir, '.gitignore'), '*\n', { flag: 'wx', mode: 0o600 })
@@ -239,18 +246,23 @@ export async function runSetupStep(o: {
     return { ok: false, reason, tail: [...tail], ...extra }
   }
 
+  const linux = process.platform === 'linux'
   let proxy: Awaited<ReturnType<typeof startEgressProxy>> | null = null
+  let sockDir: string | null = null
   try {
     if (o.open && o.hosts.length) return await fail('setup not run: open network and a host list were both given')
+    // Linux: the proxy listens on a socket in a folder only this user can enter, never on a port.
+    if (linux && (o.open || o.hosts.length)) sockDir = await mkdtemp(join(tmpdir(), 'syai-setup-'))
+    const unix = sockDir ? { path: join(sockDir, 'proxy.sock'), insidePort: SETUP_PROXY_PORT } : undefined
     if (o.open) {
       // A trusted computer: any public host over HTTPS, through the same kind of proxy the agent gets (never this computer, its
       // network or its own addresses), with this job's credentials so no other local program can use it or fail the setup.
-      proxy = await startEgressProxy({ hosts: [], anyHost: true, auth: true, ...(o.resolve ? { resolve: o.resolve } : {}), ...(o.dial ? { dial: o.dial } : {}), onEvent: t => line(`[setup proxy] ${t}`) })
+      proxy = await startEgressProxy({ hosts: [], anyHost: true, auth: true, ...(unix ? { unix } : {}), ...(o.resolve ? { resolve: o.resolve } : {}), ...(o.dial ? { dial: o.dial } : {}), onEvent: t => line(`[setup proxy] ${t}`) })
     } else if (o.hosts.length) {
       // Checked once now, as for --allow-host; the proxy checks every connection again.
       const bad = await refusedHosts(o.hosts, o.resolve)
       if (bad.length) return await fail(`setup refused: ${bad.map(b => `${b.host} ${b.why}`).join('; ')}`)
-      proxy = await startEgressProxy({ hosts: o.hosts, ...(o.resolve ? { resolve: o.resolve } : {}), ...(o.dial ? { dial: o.dial } : {}), onEvent: t => line(`[setup proxy] ${t}`) })
+      proxy = await startEgressProxy({ hosts: o.hosts, ...(unix ? { unix } : {}), ...(o.resolve ? { resolve: o.resolve } : {}), ...(o.dial ? { dial: o.dial } : {}), onEvent: t => line(`[setup proxy] ${t}`) })
     }
     const env = setupEnv({ path: o.path, home, tmp, ...(proxy ? { proxyUrl: proxy.url } : {}) })
     // Writes: the checkout, but never its .git (a filter or hook planted there would run outside any sandbox later).
@@ -258,7 +270,7 @@ export async function runSetupStep(o: {
     // Limits the command cannot raise: processes, and CPU seconds per process (the time limit).
     const limited = await limitedCommand(o.run, o.timeoutSec)
     if (!limited.ok) return await fail(`setup not run: ${limited.error}`)
-    const cmd = await sandboxedCommand(limited.argv, { cwd: o.jobDir, readDeny: o.readDeny, writeDirs: [o.jobDir], writeDeny: [gitDir], env, execAny: true, ...(proxy ? { loopbackPort: proxy.port } : {}) })
+    const cmd = await sandboxedCommand(limited.argv, { cwd: o.jobDir, readDeny: o.readDeny, writeDirs: [o.jobDir], writeDeny: [gitDir], env, execAny: true, ...(o.toolDirs ? { toolDirs: o.toolDirs } : {}), ...(unix ? { proxySocket: unix.path } : proxy ? { loopbackPort: proxy.port } : {}) })
     // No sandbox, no setup: never a looser run.
     if (!cmd.ok) return await fail(`setup not run: ${cmd.error}`)
     if (o.signal?.aborted) return await fail('setup stopped: the job is no longer wanted', { stopped: true })
@@ -266,7 +278,11 @@ export async function runSetupStep(o: {
     const wallStart = Date.now()
     // A setup step is part of the job: at nice 10 like it (job-priority.ts).
     const argv = niceArgv(cmd.argv)
-    const child = spawn(argv[0]!, argv.slice(1), { cwd: o.jobDir, env: { ...cmd.env, [JOB_TAG_ENV]: o.jobId }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const start = (...more: ('pipe' | number)[]) => spawn(argv[0]!, argv.slice(1), { cwd: o.jobDir, env: { ...cmd.env, [JOB_TAG_ENV]: o.jobId }, detached: true, stdio: ['ignore', 'pipe', 'pipe', ...more] })
+    // Linux: descriptors 3 (SETUP_INFO_FD) and 4 (SETUP_SECCOMP_FD), which bwrap itself uses and closes.
+    const child = linux ? withSetupFilter(fd => start('pipe', fd)) : start()
+    // Linux: which process the sandbox's own PID namespace began with (bwrap says it before anything of setup's runs).
+    const namespace = linux ? watchNamespace(child.stdio[SETUP_INFO_FD] as unknown as AsyncIterable<unknown>).catch(() => null) : null
     // Its process group is recorded at once (the caller writes the local jobs' pid file), so a call it makes to this computer's
     // dashboard is known to come from a job (job-caller.ts), as the agent's is.
     if (child.pid) o.onStarted?.(child.pid)
@@ -295,7 +311,9 @@ export async function runSetupStep(o: {
     if (left) line(`[setup] ${left} process${left === 1 ? '' : 'es'} had left setup's process group and ${left === 1 ? 'was' : 'were'} killed`)
     // Anything still in setup's sandbox, however it hid (a new session, another working folder, a cleared environment), goes
     // before the agent is given anything. Not knowing is not going on.
-    const survivors = await killSandboxedWriters(await realpath(o.jobDir), wallStart)
+    const survivors = namespace
+      ? await namespace.then(async n => (n && await endNamespace(n) ? 0 : null)).catch(() => null)
+      : await killSandboxedWriters(await realpath(o.jobDir), wallStart)
     if (survivors === null) return await fail('setup could not make sure no process it started is still running, so the agent was not started')
     if (survivors) line(`[setup] ${survivors} process${survivors === 1 ? '' : 'es'} still in setup's sandbox ${survivors === 1 ? 'was' : 'were'} killed`)
     await closed
@@ -322,5 +340,6 @@ export async function runSetupStep(o: {
     return await fail(`setup could not run: ${e instanceof Error ? e.message : String(e)}`)
   } finally {
     await proxy?.close()
+    if (sockDir) await rm(sockDir, { recursive: true, force: true }).catch(() => {})
   }
 }

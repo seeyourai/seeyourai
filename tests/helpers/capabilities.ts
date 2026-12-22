@@ -11,11 +11,14 @@
 //   needs('tmux', 'ps').describe('a real pane', () => { ... })
 //   const { test, describe } = needs('listen')  // a whole file, in place of bun:test's own
 //   test.skipIf(!can('tmux'))(...)              // when the name must stay as it is
+//
+// Where a capability must be there, TESTS_MUST_HAVE names it (comma-separated; the Ubuntu CI job sets it for setup-bwrap): its
+// tests then run and fail instead of being skipped, with one more that says what is missing.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 
-export type Capability = 'tmux' | 'ps' | 'lsof' | 'listen' | 'sandbox-exec'
+export type Capability = 'tmux' | 'ps' | 'lsof' | 'listen' | 'sandbox-exec' | 'setup-bwrap'
 
 /** What each one is, in the skip reason. */
 const WHAT: Record<Capability, string> = {
@@ -24,6 +27,7 @@ const WHAT: Record<Capability, string> = {
   lsof: 'listing open files and ports',
   listen: 'listening on a loopback port',
   'sandbox-exec': 'a nested sandbox-exec',
+  'setup-bwrap': 'Linux with a working bwrap, and socat',
 }
 
 const ok = (cmd: string, args: string[]): boolean => {
@@ -54,6 +58,7 @@ const PROBES: Record<Capability, () => boolean> = {
     } catch { return false }
   },
   'sandbox-exec': () => process.platform === 'darwin' && ok('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true']),
+  'setup-bwrap': () => process.platform === 'linux' && ok('/usr/bin/socat', ['-V']) && ok('bwrap', ['--unshare-user', '--unshare-pid', '--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--', '/usr/bin/true']),
 }
 
 const found = new Map<Capability, boolean>()
@@ -70,6 +75,9 @@ export function missing(...caps: Capability[]): string | null {
   const gone = caps.filter(c => !can(c))
   return gone.length ? `needs ${gone.map(c => `${c} (${WHAT[c]})`).join(', ')}` : null
 }
+
+/** Is this one named in TESTS_MUST_HAVE: missing is a failure here, never a skip? */
+export const mustHave = (c: Capability): boolean => (process.env.TESTS_MUST_HAVE ?? '').split(',').map(x => x.trim()).includes(c)
 
 /** A stand-in for `test` or `describe` that skips everything it is given, with `why` in each name; `.each`, `.only`, `.skipIf(...)` and the rest skip too. */
 function skipping<T extends object>(skip: T, why: string): T {
@@ -91,7 +99,9 @@ function skipping<T extends object>(skip: T, why: string): T {
  */
 export function needs(...caps: Capability[]): { test: typeof test; describe: typeof describe; beforeAll: typeof beforeAll; afterAll: typeof afterAll; beforeEach: typeof beforeEach; afterEach: typeof afterEach } {
   const why = missing(...caps)
-  if (!why) return { test, describe, beforeAll, afterAll, beforeEach, afterEach }
+  const demanded = caps.filter(c => mustHave(c) && !can(c))
+  if (demanded.length) test(`${demanded.join(', ')} must be here (TESTS_MUST_HAVE)`, () => { throw new Error(missing(...demanded)!) })
+  if (!why || demanded.length) return { test, describe, beforeAll, afterAll, beforeEach, afterEach }
   // A file's own hooks (a server started in beforeAll) do not run either: every test they serve is skipped.
   const none = (() => {}) as never
   return { test: skipping(test.skip, why), describe: skipping(describe.skip, why), beforeAll: none, afterAll: none, beforeEach: none, afterEach: none }

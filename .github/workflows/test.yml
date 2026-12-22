@@ -45,11 +45,29 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get update -q && sudo apt-get install -y -q tmux
           else brew install tmux; fi
+      # A job's setup step runs in bwrap on Linux (src/workers/setup-bwrap.ts); its live tests need the real one. Ubuntu lets no
+      # program make user namespaces without an AppArmor profile that says so: this gives one to bwrap alone, and leaves the
+      # machine-wide setting on.
+      - name: Install the Linux job sandbox
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y -q bubblewrap socat
+          sudo tee /etc/apparmor.d/bwrap >/dev/null <<'EOF'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          EOF
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap
       - name: Git identity for tests that commit
         run: git config --global user.name ci && git config --global user.email ci@example.com
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - name: Tests
+        env:
+          # These may not be skipped here (tests/helpers/capabilities.ts). Not a SEEYOURAI_ name: tests/preload.ts removes those.
+          TESTS_MUST_HAVE: ${{ runner.os == 'Linux' && 'setup-bwrap' || '' }}
         run: |
           if [ "$RUNNER_OS" = "Linux" ] || [ "${{ inputs.full_macos }}" = "true" ]; then
             bun run test

@@ -1,6 +1,6 @@
 // A per-job filtering proxy for a job's setup step (workers/setup-phase.ts). It runs in the worker, OUTSIDE the
 // sandbox, on loopback only; the setup sandbox may open a connection to this one port and nothing else (job-sandbox.ts),
-// and its HTTPS_PROXY points here.
+// and its HTTPS_PROXY points here. On Linux it listens on a Unix socket instead, mounted into the sandbox (setup-bwrap.ts).
 //
 // It speaks HTTP CONNECT and nothing else (so HTTPS only, to port 443). For each tunnel it asks:
 //   - is the name exactly one of the job's hosts? (no addresses, no other names, no other ports)
@@ -186,6 +186,8 @@ export async function startEgressProxy(o: {
   ownAddress?: (address: string) => boolean
   /** Connections held at once (default MAX_OPEN). Tests give a small one. */
   maxOpen?: number
+  /** Listen on this Unix socket and on no port at all (setup in the Linux sandbox); `insidePort` is the port the sandbox's forwarder gives it, for `url`. */
+  unix?: { path: string; insidePort: number }
   onEvent?: (line: string) => void
 }): Promise<EgressProxy> {
   if (o.anyHost && o.hosts.length) throw new Error('an any-host proxy takes no host list')
@@ -323,7 +325,12 @@ export async function startEgressProxy(o: {
   const close = (srv: Server) => new Promise<void>(res => srv.close(() => res()))
   let port = 0
   let v6: Server | null = null
-  for (let tries = 0; ; tries++) {
+  if (o.unix) {
+    const path = o.unix.path
+    await new Promise<void>((res, rej) => { server.once('error', rej); server.listen(path, () => { server.removeListener('error', rej); res() }) })
+    port = o.unix.insidePort
+  }
+  for (let tries = 0; !o.unix; tries++) {
     port = await listen(server, '127.0.0.1', 0)
     const six = createServer(handle)
     try { await listen(six, '::1', port); v6 = six; break } catch (e) {

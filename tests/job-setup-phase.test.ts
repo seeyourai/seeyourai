@@ -5,7 +5,7 @@
 import type { RunDeps } from '../src/workers/worker-types.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
-import { needs } from './helpers/capabilities.ts'
+import { can, needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
@@ -546,12 +546,12 @@ describe('the setup sandbox', () => {
     }
   }, 60_000)
 
-  test('elsewhere (Linux): setup is refused with the reason, never run looser', async () => {
-    if (seatbelt || process.platform === 'darwin') return
+  test('elsewhere (Linux without a working bwrap or socat): setup is refused with the reason, never run looser', async () => {
+    if (process.platform === 'darwin' || can('setup-bwrap')) return
     const dir = await temp('linux')
     const out = await runSetupStep({ jobId: 'j-setuplnx', jobDir: dir, run: 'echo RAN > ran.txt', hosts: [], timeoutSec: 60, readDeny: [], path: '/usr/bin:/bin' })
     expect(out.ok).toBe(false)
-    expect((out as { reason: string }).reason).toContain('only on macOS')
+    expect((out as { reason: string }).reason).toMatch(/cannot run in this computer's sandbox|has no sandbox/)
     expect(existsSync(join(dir, 'ran.txt'))).toBe(false)
   })
 
