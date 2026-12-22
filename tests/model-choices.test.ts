@@ -93,7 +93,7 @@ describe('GET and POST /api/bot/<name>/model', () => {
   needs('listen').test('a bot on Ollama: lists the models installed in its Ollama; POST sets BOT_PROVIDER_MODEL, not BOT_CMD; full access only', async () => {
     const tags = { models: [{ name: 'demo-model:8b', size: 4_700_000_000 }, { name: 'demo-tiny:latest' }, { name: 'bad name' }] }
     let hits = 0
-    const ollama = Bun.serve({ port: 0, fetch: () => { hits++; return Response.json(tags) } })
+    const ollama = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => { hits++; return Response.json(tags) } })
     try {
       bot('gardenbot', `BOT_PROVIDER=ollama\nBOT_PROVIDER_URL=http://127.0.0.1:${ollama.port}\nBOT_PROVIDER_MODEL=demo-tiny:latest\nBOT_CMD="claude --x"\n`)
       const plain = await call('gardenbot')
@@ -118,7 +118,7 @@ describe('GET and POST /api/bot/<name>/model', () => {
   })
 
   needs('listen').test('a bot on Ollama: when Ollama does not answer, the error comes back and the model stays', async () => {
-    const dead = Bun.serve({ port: 0, fetch: () => new Response('x') })
+    const dead = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('x') })
     const port = dead.port
     await dead.stop(true)
     bot('gardenbot', `BOT_PROVIDER=ollama\nBOT_PROVIDER_URL=http://127.0.0.1:${port}\nBOT_PROVIDER_MODEL=demo-model:8b\n`)

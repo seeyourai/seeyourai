@@ -428,6 +428,7 @@ needs('listen').describe.skipIf(!realClaude || !sandboxReady)('a hostile job fol
     const seen: string[] = []
     const srv = Bun.serve({
       port: 0,
+      hostname: '127.0.0.1',
       fetch(req) {
         seen.push(req.headers.get('x-api-key') ?? '')
         return new Response('{"type":"error","error":{"type":"invalid_request_error","message":"mock"}}', { status: 400, headers: { 'content-type': 'application/json' } })

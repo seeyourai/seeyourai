@@ -344,7 +344,7 @@ describe('the real Claude Code sandbox, probed (JOB_SANDBOX_PROBE=1, macOS)', ()
       })
       return new Response(s + ev('message_delta', { delta: { stop_reason: (content[0] as any).type === 'text' ? 'end_turn' : 'tool_use', stop_sequence: null }, usage: { output_tokens: 1 } }) + ev('message_stop', {}), { headers: { 'content-type': 'text/event-stream' } })
     }
-    const server = Bun.serve({ port: 0, async fetch(req) {
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', async fetch(req) {
       const u = new URL(req.url)
       out += `[mock ${req.method} ${u.pathname}]\n`
       if (!u.pathname.startsWith('/v1/messages')) return Response.json({})
