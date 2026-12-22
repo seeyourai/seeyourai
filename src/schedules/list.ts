@@ -22,7 +22,8 @@ import { describeTrigger, triggerOf } from '../calendar/index.ts'
 import { deliveryOf, describeRun, lastRuns, schedulerDir, type ScheduleRun } from './runs.ts'
 import { buildScheduleDetail, isPlainName, MAX_PROMPT_BYTES, MAX_RUNS, READ_MARGIN, scheduleFileOf, type ScheduleDetail } from './detail.ts'
 import { isPaused, parseAtFrontmatter, parseCountFrontmatter, parseCronFrontmatter, parseEndsFrontmatter, parseMissedFrontmatter, parseRanFrontmatter, parseRepeatFrontmatter, parseRunsFrontmatter, parseStartsFrontmatter, parseUntilFrontmatter, parseWhen, scheduleBody, whenTimeoutSec } from './file.ts'
-import type { BotSchedules, ScheduleInfo } from './view.ts'
+import type { BotSchedules, ProblemOutcome, RunProblem, ScheduleInfo } from './view.ts'
+import { isHeartbeatBeat } from './heartbeat-run.ts'
 import { DREAMING_NAME, DREAMING_PROMPT } from './dreaming.ts'
 import { dreamingPlan, dreamingSince, lastDreamingPass } from './dreaming-run.ts'
 import { computerZone } from '../lib/core/dates.ts'
@@ -91,6 +92,7 @@ export async function readSchedules(dir: string, now: Date, nextCount: number, r
       ...(last ? { lastRun: describeRun(last) } : {}),
       ...(latest ? { check: { words: checkWords(latest), ...(latest.state === 'fired' ? { payload: payloadRel(home!.bot, latest.id) } : {}) } } : {}),
       ...(approval && approval !== 'approved' ? { checkStatus: approval } : {}),
+      ...(isHeartbeatBeat(name, text) ? { upkeep: true } : {}),
     })
   }
   return out
@@ -120,14 +122,17 @@ export async function gatherSchedules(opts: GatherOpts): Promise<BotSchedules[]>
       opts.seeyouraiHome ? { dir: opts.seeyouraiHome, bot: ref.name } : undefined,
     )
     const builtIn = await builtInDreaming(ref, roster, now, nextCount, opts)
-    if (builtIn) schedules.push(builtIn)
+    // An agent's own schedule that does the nightly memory pass in place of the built-in one is upkeep too.
+    const own = builtIn?.ownSchedule && schedules.find(s => s.name === builtIn.ownSchedule)
+    if (own) own.upkeep = true
+    if (builtIn) schedules.push(builtIn.info)
     out.push({ bot: ref.name, dir: ref.dir, running: running[i]!, schedules })
   }
   return out
 }
 
 /** The nightly memory pass, listed as the schedule it is, for a declared agent that keeps a memory folder (schedules/dreaming-run.ts). */
-async function builtInDreaming(ref: { name: string; dir: string }, roster: string[], now: Date, nextCount: number, opts: GatherOpts): Promise<ScheduleInfo | null> {
+async function builtInDreaming(ref: { name: string; dir: string }, roster: string[], now: Date, nextCount: number, opts: GatherOpts): Promise<{ info: ScheduleInfo; ownSchedule?: string } | null> {
   if (!opts.seeyouraiHome) return null
   const raw = await declaredEnv(ref.name, opts)
   if (!raw) return null
@@ -137,7 +142,7 @@ async function builtInDreaming(ref: { name: string; dir: string }, roster: strin
   const check = latestCheck(readChecks(opts.seeyouraiHome, ref.name), DREAMING_NAME, now.getTime(), false)
   // A night that runs writes no check: the one from a skipped night before it is old news.
   const latest = check && check.startedAt >= (lastDreamingPass(opts.seeyouraiHome, ref.name) ?? 0) ? check : null
-  return {
+  const info: ScheduleInfo = {
     name: DREAMING_NAME,
     cron: plan.cron,
     human: t.human,
@@ -146,7 +151,9 @@ async function builtInDreaming(ref: { name: string; dir: string }, roster: strin
     body: DREAMING_PROMPT,
     builtIn: { note: plan.note, enabled: plan.enabled },
     ...(latest ? { check: { words: checkWords(latest) } } : {}),
+    upkeep: true,
   }
+  return { info, ...(plan.ownSchedule ? { ownSchedule: plan.ownSchedule } : {}) }
 }
 
 // --- did they run? -------------------------------------------------------------------
@@ -215,6 +222,36 @@ async function bornAt(path: string): Promise<number | undefined> {
   }
 }
 
+/** One agent's schedules with their runs, at most `keep` each, in the order of `b.schedules`. */
+async function historyOf(b: BotSchedules, opts: ScheduleRunsOpts, now: Date, days: number, keep: number): Promise<ScheduleHistory[]> {
+  const scheds = b.schedules
+  const tdir = scheds.length ? await botTranscripts(b.bot, b.dir, opts, await declaredEnv(b.bot, opts)) : null
+  const runs = tdir ? await readRuns(tdir, now.getTime()) : []
+  const specs = await Promise.all(scheds.map(async s => ({
+    name: s.name,
+    cron: s.paused || s.invalid || s.ended ? null : s.cron,
+    repeat: s.paused || s.invalid || s.ended ? null : s.repeat,
+    starts: s.starts,
+    ends: s.ends,
+    bornMs: s.builtIn ? (opts.seeyouraiHome ? dreamingSince(opts.seeyouraiHome, b.bot) : null) ?? now.getTime() : await bornAt(join(b.dir, 'schedules', `${s.name}.md`)),
+  })))
+  return scheduleHistory(specs, runs, now.getTime(), days, keep, checkMarks(opts.seeyouraiHome, b.bot, now.getTime()))
+}
+
+const PROBLEMS = new Set<string>(['missed', 'error', 'no-reply', 'check-error'] satisfies ProblemOutcome[])
+
+/** Every run of these agents over the days of history that did not go well, for the calendar. */
+export async function gatherProblems(bots: BotSchedules[], opts: ScheduleRunsOpts): Promise<RunProblem[]> {
+  const out: RunProblem[] = []
+  for (const b of bots) {
+    for (const h of await historyOf(b, opts, opts.now ?? new Date(), HISTORY_DAYS, Infinity)) {
+      // An agent that is stopped misses its runs because you stopped it.
+      for (const v of h.recent) if (PROBLEMS.has(v.outcome) && (b.running || v.outcome !== 'missed')) out.push({ bot: b.bot, schedule: h.name, at: v.due ?? v.at, outcome: v.outcome as ProblemOutcome })
+    }
+  }
+  return out
+}
+
 /** Each schedule's last run and its runs over the last `days` days (schedules/history.ts). */
 export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<ScheduleRunsReport> {
   const now = opts.now ?? new Date()
@@ -223,17 +260,7 @@ export async function gatherScheduleRuns(opts: ScheduleRunsOpts): Promise<Schedu
   const out: ScheduleRunsReport['bots'] = []
   for (const b of bots) {
     const scheds = b.schedules
-    const tdir = scheds.length ? await botTranscripts(b.bot, b.dir, opts, await declaredEnv(b.bot, opts)) : null
-    const runs = tdir ? await readRuns(tdir, now.getTime()) : []
-    const specs = await Promise.all(scheds.map(async s => ({
-      name: s.name,
-      cron: s.paused || s.invalid || s.ended ? null : s.cron,
-      repeat: s.paused || s.invalid || s.ended ? null : s.repeat,
-      starts: s.starts,
-      ends: s.ends,
-      bornMs: s.builtIn ? (opts.seeyouraiHome ? dreamingSince(opts.seeyouraiHome, b.bot) : null) ?? now.getTime() : await bornAt(join(b.dir, 'schedules', `${s.name}.md`)),
-    })))
-    const hist = scheduleHistory(specs, runs, now.getTime(), days, RECENT, checkMarks(opts.seeyouraiHome, b.bot, now.getTime()))
+    const hist = await historyOf(b, opts, now, days, RECENT)
     out.push({
       bot: b.bot,
       running: b.running,
@@ -292,7 +319,7 @@ export async function gatherScheduleDetail(opts: ScheduleRunsOpts & { bot: strin
   const path = join(ref.dir, scheduleFileOf(opts.name))
   const isFile = (await scheduleFiles(ref.dir)).includes(`${opts.name}.md`)
   // The built-in nightly memory pass has no file: its time and prompt are written out as one would be.
-  const builtIn = !isFile && opts.name === DREAMING_NAME ? await builtInDreaming(ref, (await botRefs(opts)).map(r => r.name), now, 3, opts) : null
+  const builtIn = !isFile && opts.name === DREAMING_NAME ? (await builtInDreaming(ref, (await botRefs(opts)).map(r => r.name), now, 3, opts))?.info ?? null : null
   if (!isFile && !builtIn) return unknown
   const head = builtIn ? { text: `---\ncron: "${builtIn.cron}"\n${builtIn.paused ? 'enabled: false\n' : ''}---\n${builtIn.body}\n`, size: 0 } : await readHead(path, MAX_PROMPT_BYTES + READ_MARGIN)
   if (!head) return unknown

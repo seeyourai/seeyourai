@@ -107,6 +107,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         // ?bot=: one bot's (another computer's Schedules tab for it). Its instruction text stays
         // here when another computer asks: that page does not draw it.
         // ?from=YYYY-MM-DD is the first day to draw (local midnight). A bad date is ignored.
+        // Only a page that names its days (day, week, month) draws the past, so only it has its failed runs marked.
         const bot = url.searchParams.get('bot')
         const now = new Date()
         const fromRaw = url.searchParams.get('from')
@@ -114,7 +115,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
         const asked = (fromRaw && parseLocalDate(fromRaw)?.date) || now
         const YEAR = 366 * 86_400_000
         const from = new Date(Math.min(now.getTime() + YEAR, Math.max(now.getTime() - YEAR, asked.getTime())))
-        const cal = await scheds.calendar({ from, days, now, ...(bot ? { bot } : {}) })
+        const cal = await scheds.calendar({ from, days, now, ...(bot ? { bot } : {}), problems: !!fromRaw, waitMs: 700 })
         if (ctx.access === 'host') for (const d of cal.days) for (const e of d.events) e.body = ''
         return Response.json({ ...cal, zone: computerZone() }, nostore)
       }

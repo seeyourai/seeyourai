@@ -17,10 +17,11 @@
 import type { BotContext } from '../agents/index.ts'
 import { glanceText, scheduleGlance, type GlanceEntry } from './glance.ts'
 import { overlappingSchedules, type OverlapFinding } from './overlap.ts'
+import { within } from '../lib/core/within.ts'
 import { longWaitingChecks, waitedWords, type WaitingCheck } from './check-waiting.ts'
 import { firedPayload, readChecks, type StoredCheck } from './check.ts'
 import { provisionHeartbeat, provisionWeeklyInsight } from './heartbeat-run.ts'
-import { gatherScheduleDetail, gatherScheduleRuns, gatherSchedules, readSchedules, type GatherOpts, type ScheduleDetailResult, type ScheduleRunsOpts, type ScheduleRunsReport } from './list.ts'
+import { gatherProblems, gatherScheduleDetail, gatherScheduleRuns, gatherSchedules, readSchedules, type GatherOpts, type ScheduleDetailResult, type ScheduleRunsOpts, type ScheduleRunsReport } from './list.ts'
 import { buildCalendar, type BotSchedules, type Calendar } from './view.ts'
 import { schedulerDir, waitingCount } from './runs.ts'
 
@@ -86,8 +87,8 @@ export interface ComputerSchedules {
   detail(o: { bot: string; name: string; now?: Date; days?: number }): Promise<ScheduleDetailResult>
   /** Each schedule's runs and missed slots over the last `days` days (1 to 7); `bot` for one agent. */
   runs(o?: { now?: Date; days?: number; bot?: string }): Promise<ScheduleRunsReport>
-  /** The schedules laid out on days from `from`; `bot` for one agent. */
-  calendar(o: { from: Date; days?: number; now?: Date; bot?: string }): Promise<Calendar>
+  /** The schedules laid out on days from `from`; `bot` for one agent. `problems` marks the past runs that did not go well (read from the transcripts). Reading them all the first time takes seconds: `waitMs` answers without the marks when they are not there by then, and the next call has them. */
+  calendar(o: { from: Date; days?: number; now?: Date; bot?: string; problems?: boolean; waitMs?: number }): Promise<Calendar>
 }
 
 export function schedulesOnComputer(o: GatherOpts & Pick<ScheduleRunsOpts, 'claudeProjectsDir'>): ComputerSchedules {
@@ -96,8 +97,10 @@ export function schedulesOnComputer(o: GatherOpts & Pick<ScheduleRunsOpts, 'clau
     detail: more => gatherScheduleDetail({ ...o, ...more }),
     runs: more => gatherScheduleRuns({ ...o, ...more }),
     async calendar(more) {
-      const data = await gatherSchedules(o)
-      return buildCalendar(more.bot ? data.filter(d => d.bot === more.bot) : data, more.from, more.days, more.now ?? more.from)
+      const all = await gatherSchedules(o)
+      const data = more.bot ? all.filter(d => d.bot === more.bot) : all
+      const problems = more.problems ? await within(gatherProblems(data, { ...o, now: more.now }), more.waitMs, []) : []
+      return buildCalendar(data, more.from, more.days, more.now ?? more.from, problems)
     },
   }
 }

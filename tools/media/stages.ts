@@ -94,6 +94,7 @@ export const STAGES = {
   'schedule-dreaming': { host: 'demo-host', port: 4394, about: 'four agents with a memory folder: the built-in nightly memory pass on (one pass finished, one hit a logged-out error), skipped for an agent with its own, and off for a locked-down one' },
   'schedule-timeline': { host: 'demo-host', port: 4394, about: 'two agents whose schedules fired this afternoon: a morning brief, a sprinkler check every five minutes, a compost reminder that was skipped' },
   'calendar-events': { host: 'demo-host', port: 4395, about: "helperbot's week: desk hours 9 to 5, a club meeting on the first Wednesday, bins every two weeks" },
+  'calendar-crowded': { host: 'demo-host', port: 4395, about: 'twelve agents with heartbeats, nightly memory work and a weekly insight, ten schedules of their own, and two runs that went wrong' },
   'talk-open': { host: 'demo-host', port: 4397, about: 'three agents, one on another computer, and a chat beside Telegram, mail and schedules' },
   'home-channels': { host: 'demo-host', port: 4397, about: 'three agents whose last word was on Telegram, mail and web chat, and another computer with two more' },
   antigravity: { host: 'demo-host', port: 4397, about: 'a Claude Code agent, and one on the Antigravity CLI that is on a turn' },

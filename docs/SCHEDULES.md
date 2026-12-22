@@ -245,7 +245,17 @@ Approving is yours alone. The button needs your own signed-in Owner session on a
 
 ## The calendar
 
-The Schedules page opens on the week. **Day**, **Week**, **Month**, and **List** each have an address (`/schedules?view=day&date=2026-12-02`, and the same query on an agent's Schedules tab). **Today**, and the previous and next arrows, move that date. Tapping a day in the week or the month opens that day. A window is drawn as a block from its start to its end, and a repeat rule's runs show on the days they happen. On a phone, Day and Week fit the width, and Month puts a dot on each day that has a run. List is the agenda.
+The Schedules page opens on the week. **Day**, **Week**, **Month**, and **List** each have an address (`/schedules?view=day&date=2026-12-02`, and the same query on an agent's Schedules tab). **Today**, and the previous and next arrows, move that date. Tapping a day in the week or the month opens that day. A window is drawn as a block from its start to its end, and a repeat rule's runs show on the days they happen. Month puts a dot on each day that has a run. List is the agenda.
+
+What the week and the day show:
+
+- **Upkeep is one line.** Heartbeats and the nightly memory pass (the built-in one, or an agent's own schedule that does it) are counted in one line at the top of a day, such as "Upkeep · 38 runs". Tap it to open the day with them shown. The day has a **Show upkeep** switch, remembered on that browser. A heartbeat file you took over (you deleted its "Managed by" line) is yours, so it is shown like any schedule. An agent that has nothing but upkeep shows it on its own Schedules tab.
+- **The same schedule of several agents in the same half hour is one block**, such as "weekly-insight", "8 agents". Tap it for the list, each a link to that agent's schedule. A block of one agent opens its schedule.
+- **At most two blocks side by side in a week.** The rest are a "+3", and a tap opens the day, which shows all of them.
+- **A run that failed or was missed is always shown**, upkeep or not, in red with what went wrong. This is known for the last 7 days. A schedule that runs all day gets one red line, such as "heartbeat · 3 missed".
+- **Empty hours are thin**, and an hour with runs is as tall as they need.
+
+Where seven columns do not fit (a phone, a narrow window), the week is its days one under the other.
 
 ![The week on a phone: a 9-to-5 window, a meeting, and an every-two-weeks run](media/calendar-week-phone.webp)
 

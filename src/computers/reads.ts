@@ -133,6 +133,9 @@ export function remoteFeed(raw: unknown, address: string): { bot: string; events
 
 // ---------------------------------------------------------------- schedules
 
+const PROBLEMS = new Set(['missed', 'error', 'no-reply', 'check-error'])
+const upkeep = (x: Obj) => (x.upkeep === true ? { upkeep: true as const } : {})
+
 /**
  * A remote calendar (GET /api/calendar?bot=<bot> there), kept to that one bot (an older host
  * ignores `?bot=` and sends all of its own) and relabelled. A firing's instruction text is not
@@ -149,18 +152,23 @@ export function remoteCalendar(raw: unknown, bot: string, address: string) {
       events: list(d.events, REMOTE_READ_CAPS.dayEvents, e => {
         const iso = str(e.iso, 40)
         const schedule = str(e.schedule, 120)
-        return !mine(e) || !iso || !schedule ? null : { iso, bot: address, schedule, cron: str(e.cron, 120) ?? '', human: str(e.human, 300) ?? '', body: '' }
+        return !mine(e) || !iso || !schedule ? null : { iso, bot: address, schedule, cron: str(e.cron, 120) ?? '', human: str(e.human, 300) ?? '', body: '', ...upkeep(e), ...(PROBLEMS.has(e.problem as string) ? { problem: e.problem as string } : {}) }
       }),
     }
   })
   const recurring = list(o.recurring, REMOTE_READ_CAPS.recurring, r => {
     const schedule = str(r.schedule, 120)
     if (!mine(r) || !schedule) return null
+    const failed = list(r.failed, REMOTE_READ_CAPS.days, f => {
+      const day = str(f.day, 20)
+      const last = str(f.last, 40)
+      return day && last && PROBLEMS.has(f.outcome as string) ? { day, count: num(f.count) ?? 1, last, outcome: f.outcome as string } : null
+    })
     return {
       bot: address, schedule, cron: str(r.cron, 120) ?? '', human: str(r.human, 300) ?? '', next: str(r.next, 40) ?? null,
       perDay: num(r.perDay) ?? 0, sampleDay: str(r.sampleDay, 20) ?? '', sampleIsToday: r.sampleIsToday === true,
       firstAt: str(r.firstAt, 20) ?? null, lastAt: str(r.lastAt, 20) ?? null, intervalMin: num(r.intervalMin) ?? null,
-      times: strs(r.times, 200, 20), daysActive: strs(r.daysActive, 31, 20),
+      times: strs(r.times, 200, 20), daysActive: strs(r.daysActive, 31, 20), ...upkeep(r), ...(failed.length ? { failed } : {}),
     }
   })
   const unfinished = list(o.unfinished, 100, u => {

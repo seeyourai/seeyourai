@@ -484,7 +484,7 @@ export function scheduleHistory(specs: ScheduleSpec[], runs: FileRun[], now: num
       const slots = until <= start
         ? []
         : spec.cron
-          ? triggerOf({ cron: spec.cron }).between(new Date(start), new Date(until), HISTORY_DAYS * 1440 + 1)
+          ? triggerOf({ cron: spec.cron, starts: spec.starts, ends: spec.ends }).between(new Date(start), new Date(until), HISTORY_DAYS * 1440 + 1)
           : triggerOf({ repeat: spec.repeat, starts: spec.starts, ends: spec.ends }).between(new Date(start), new Date(until), HISTORY_DAYS + 2)
       const stamps = new Set(mine.flatMap(r => (r.stamp ? [r.stamp] : [])))
       const loose = mine.filter(r => !r.stamp).map(r => r.startMs)
