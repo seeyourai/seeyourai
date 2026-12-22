@@ -1,6 +1,7 @@
 // Pairing-only remote sign-in and scoped device approvals:
 //   - pairing-approve-scope-phone: /approve?id=... with the scope picker (default No Terminal)
-//   - pairing-login-remote-phone: /login from another device saying to pair (no PIN/password form)
+//   - pairing-login-ask-phone: /login from another device as it opens (nothing asked for yet)
+//   - pairing-login-remote-phone: the same after pressing the ask button (QR and code, no PIN/password form)
 //   - pairing-access-scopes-phone: /access showing approved devices with their scope selectors
 
 import { shot, type Scene } from '../scene-kit.ts'
@@ -49,6 +50,13 @@ const accessState = {
   remoteSignIn: { pin: false, password: false }, scope: 'full', owner: true, widened: [], ignored: [],
 }
 
+// /auth/state as another device sees it when PIN/password remote sign-in is off.
+const pairOnlyState = {
+  authenticated: false, configured: true, hasPin: true, hasPassword: false,
+  passkeyCapable: false, passkeys: 1, local: false,
+  remoteSignIn: { pin: false, password: false }, pinAllowed: false, passwordAllowed: false,
+}
+
 export const scenes: Scene[] = [
   shot('pairing-approve-scope-phone', 'Phone approve page with the scope choice (No Terminal selected by default, Chat only, Full)', 'computers', {
     path: '/approve?id=a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', size: [390, 844], motion: 'reduce',
@@ -63,18 +71,22 @@ export const scenes: Scene[] = [
     },
     ready: `${drawn} && /What this device can do/.test(document.body.innerText)`,
   }),
-  shot('pairing-login-remote-phone', 'Sign-in page on another device when PIN/password remote sign-in is off: shows QR pairing instead of a PIN box', 'computers', {
+  shot('pairing-login-ask-phone', 'Sign-in page as it opens on another device when PIN/password remote sign-in is off: nothing is asked for yet, only the Approve from your phone button', 'computers', {
+    path: '/login', size: [390, 920], motion: 'reduce',
+    answer: { '**/auth/state': pairOnlyState },
+    ready: `!!document.querySelector('#askbox:not(.hide) #askBtn') && /Pair this device/.test(document.body.innerText)`,
+    final: `!document.querySelector('#waitQr svg')`,
+  }),
+  shot('pairing-login-remote-phone', 'The same sign-in page after pressing the ask button: the QR code and code to pair with, no PIN/password box', 'computers', {
     path: '/login', size: [390, 920], motion: 'reduce',
     answer: {
-      '**/auth/state': {
-        authenticated: false, configured: true, hasPin: true, hasPassword: false,
-        passkeyCapable: false, passkeys: 1, local: false,
-        remoteSignIn: { pin: false, password: false }, pinAllowed: false, passwordAllowed: false,
-      },
+      '**/auth/state': pairOnlyState,
       '**/api/devices/request': { id: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4', code: 'K7P2', secret: 'example-secret-never-in-qr-0123456789abcdef', expiresAt: NOW + 15 * 60_000, notified: false },
       '**/api/devices/status': { status: 'pending', expiresAt: NOW + 15 * 60_000 },
     },
-    ready: `!!document.querySelector('#waitQr svg path') && /Pair this device/.test(document.body.innerText)`,
+    ready: `!!document.querySelector('#askbox:not(.hide) #askBtn')`,
+    act: async page => { await page.click('#askBtn') },
+    then: `!!document.querySelector('#waitQr svg path') && /Pair this device/.test(document.body.innerText)`,
   }),
   shot('access-levels-phone', 'Access page on a phone: the four access levels (Chat only, No Terminal, Full, Owner) with GitHub\'s name in grey, and who has which', 'computers', {
     path: '/access', size: [390, 1800], motion: 'reduce',
