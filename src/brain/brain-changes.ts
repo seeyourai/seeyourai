@@ -42,6 +42,9 @@ export const CHANGE_LIMITS = {
   quarantined: 20,
   /** A held change nobody promoted or dropped is deleted this long after it was made. */
   keepQuarantinedMs: 14 * 24 * 60 * 60 * 1000,
+  /** Held notes from its own jobs that an agent may keep itself in any 24 hours (quarantine.ts keepOwnHeld), and the largest one. */
+  agentKeepsPerDay: 5,
+  agentKeepBytes: 2 * 1024,
 } as const
 
 /**
@@ -81,7 +84,9 @@ export interface ChangeRecord {
   trust?: 'trusted' | 'untrusted'
   /** Why it is untrusted: what the job's record says it worked on (a channel such as 'mail'), never read from the text. */
   outside?: string
-  /** Who promoted it out of quarantine (`owner` or `agent`), stamped into the file. */
+  /** The other agent that started the job that proposed it (absent: this agent, the owner, or not known). */
+  startedBy?: string
+  /** Who promoted it out of quarantine (`owner`, or `agent` for its own job's note), stamped into the file. */
   promotedBy?: string
   /** kind 'instructions' (brain/teach.ts): `content` is one rule; op add writes it as a bullet under `## Taught`, op archive removes it. */
   file?: string
@@ -185,7 +190,7 @@ export async function listChanges(home: string, agent: string, now?: number): Pr
 /** A new record from a job's proposal. The source and worker come from the job record the caller passes. */
 export function makeChange(o: {
   id: string; agent: string; kind: ChangeKind; name: string; op: ChangeOp; content: string
-  job: { id: string; worker: string; brainBase?: string; card?: { id: string }; outside?: string; instance?: string }
+  job: { id: string; worker: string; brainBase?: string; card?: { id: string }; outside?: string; instance?: string; startedBy?: string }
   now: number
 }): ChangeRecord {
   const untrusted = !!o.job.outside
@@ -196,6 +201,7 @@ export function makeChange(o: {
     createdAt: o.now, state: untrusted ? 'quarantined' : 'queued',
     trust: untrusted ? 'untrusted' : 'trusted',
     ...(untrusted ? { outside: o.job.outside! } : {}),
+    ...(o.job.startedBy !== undefined && o.job.startedBy !== o.agent ? { startedBy: o.job.startedBy } : {}),
   }
 }
 

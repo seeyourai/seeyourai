@@ -17,6 +17,7 @@ import { botLabel } from '../bot-identity.ts'
 import { rowAnswers, type AnswerWords, type RowAnswer, type RowAnswers, type RowButton } from '../row-answers.ts'
 import { heldAge } from '../held-memory.ts'
 import { ErrorBox } from './basics.tsx'
+import { Fold } from './Fold.tsx'
 import { Textarea } from './ui/textarea.tsx'
 import { sha256Hex } from './TaughtCards.tsx'
 import { Avatar, AvatarFallback } from './ui/avatar.tsx'
@@ -218,15 +219,18 @@ export function summaryItem(text: string, max = 80): string {
   return `${(at > max / 2 ? cut.slice(0, at) : cut).replace(/[\s,;:.]+$/, '')}…`
 }
 
-export function DigestCard({ agent, digest: sent, learned, review, now, children }: {
+export function DigestCard({ agent, digest: sent, learned, review, now, children, sorting }: {
   agent: string; digest: LearningDigest | null | undefined; learned: readonly LearnedRow[]; review: readonly ReviewRow[]; now: number; children?: React.ReactNode
+  /** The rows of the held notes the agent sorts itself: folded, and not counted in "need you". */
+  sorting?: React.ReactNode
 }) {
   const today = dayOf(now)
   // The daemon's day and the browser's day can differ: a message for another day is not shown as today's.
   const digest = sent && sent.day === today ? sent : null
   const mine = learned.filter(r => dayOf(r.at) === today)
   const saved = savedOf(mine)
-  const need = review.length
+  const theirs = review.filter(r => r.sorts).length
+  const need = review.length - theirs
   const when = digest ? `updated ${timeOf(digest.at)}` : ''
   return (
     <section className="flex min-w-0 flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5" aria-label="What I learned today" data-testid="learning-digest">
@@ -248,6 +252,9 @@ export function DigestCard({ agent, digest: sent, learned, review, now, children
           <div className="text-sm text-muted-foreground">{need === 1 ? '1 thing I didn\'t save on my own:' : `${need} things I didn't save on my own:`}</div>
           {children}
         </div>
+      )}
+      {theirs > 0 && (
+        <Fold testid="digest-sorting" label={<><strong className="font-semibold">{theirs} {theirs === 1 ? 'note' : 'notes'}</strong> your agent can sort itself</>}>{sorting}</Fold>
       )}
     </section>
   )
@@ -463,16 +470,16 @@ export function LearningReview({ bot }: { bot: string }) {
     try { await run(); data.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(null) }
   }
   const now = Date.now()
+  const row = (r: ReviewRow) => (
+    <ReviewRowView key={r.id} row={r} canRead={canReadHeld} answer={answers.of(r.id)} onSeen={() => answers.dismiss(r.id)} full={full[r.id]}
+      {...reviewHandlers(bot, r, answers.act, (id, content) => setFull(f => ({ ...f, [id]: content })))} />
+  )
   return (
     <div className="flex flex-col gap-4 pb-2" data-testid="learning">
       {error && <ErrorBox error={error} />}
-      <DigestCard agent={bot} digest={digests.find(d => d.day === dayOf(now)) ?? null} learned={learned} review={review} now={now}>
-        <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0" data-testid="review-list">
-          {review.map(r => (
-            <ReviewRowView key={r.id} row={r} canRead={canReadHeld} answer={answers.of(r.id)} onSeen={() => answers.dismiss(r.id)} full={full[r.id]}
-              {...reviewHandlers(bot, r, answers.act, (id, content) => setFull(f => ({ ...f, [id]: content })))} />
-          ))}
-        </ul>
+      <DigestCard agent={bot} digest={digests.find(d => d.day === dayOf(now)) ?? null} learned={learned} review={review} now={now}
+        sorting={<ul className="m-0 grid list-none grid-cols-1 gap-2 p-0" data-testid="review-sorting">{review.filter(r => r.sorts).map(row)}</ul>}>
+        <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0" data-testid="review-list">{review.filter(r => !r.sorts).map(row)}</ul>
       </DigestCard>
       <OwnEdits rows={data.data.ownEdits ?? []} busy={busy} onFlag={r => void act(r.id, () => api.flagOwnEdit(bot, r.id))} onUndo={r => void act(r.id, () => api.undoOwnEdit(bot, r.id))} />
       <DayByDay rows={learned} now={now} busy={busy} onFlag={r => void act(r.id, () => api.flagLearned(bot, r.id))} onRestore={r => void act(r.id, () => api.restoreLearned(bot, r.id))} onGeneralize={(r, ask) => void act(r.id, () => api.generalizeLearned(bot, r.id, ask))} />

@@ -13,6 +13,8 @@ export interface HeldItem {
   source: string
   /** What the proposer was working on (a channel such as 'mail'), from the record, never the text. */
   outside: string | null
+  /** The agent sorts it itself (brain/own-held.ts). */
+  sorts?: true
   createdAt: number
   bytes: number
   lines: number

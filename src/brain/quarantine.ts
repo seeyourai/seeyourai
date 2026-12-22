@@ -5,7 +5,8 @@
 //   <seeyourai home>/data/<agent>/quarantine/<change-id>.held
 // which is outside the brain: not in git or autosync, not under any folder Claude Code or another tool reads
 // CLAUDE.md or AGENTS.md from, and named by the change id so no slug can collide or become a special file name.
-// Only the signed-in owner promotes one into the brain (a stamped file in the usual place); the agent may drop one.
+// The signed-in owner promotes one into the brain (a stamped file in the usual place); the agent may drop one, and may keep
+// only a short new note its own job wrote (keepOwnHeld).
 //
 // Whether a change is untrusted is decided from records when it is made (brain-changes.ts makeChange), never from
 // the text. A promoted file's front matter is rebuilt from the record, so a forged one in the text is ignored.
@@ -13,7 +14,9 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { acceptChange, ChangeError, fileText, heldFile, lst, saveChange, targetOf, type AcceptOpts, type ChangeRecord } from './brain-changes.ts'
+import { secretKinds } from '../lib/core/mask-secrets.ts'
+import { acceptChange, CHANGE_LIMITS, ChangeError, fileText, heldFile, listChanges, lst, saveChange, targetOf, type AcceptOpts, type ChangeRecord } from './brain-changes.ts'
+import { onlyOwnerKeeps } from './own-held.ts'
 
 /** Keep an untrusted change in quarantine. Never overwrites; never touches the brain. Returns the record with its path. */
 export async function quarantineChange(rec: ChangeRecord, o: { home: string }): Promise<{ ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }> {
@@ -58,6 +61,36 @@ export async function promoteChange(rec: ChangeRecord, o: AcceptOpts & { shownHa
   if (!r.ok) return { ok: false, error: r.error, status: r.status }
   await unlink(q.file).catch(() => {})
   const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: r.rec.decidedAt!, path: r.path, promotedBy: 'owner', content: '' }
+  await saveChange(o.home, done)
+  return { ok: true, rec: done, path: r.path, ...(r.say ? { say: r.say } : {}) }
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The AGENT keeps a held note its own job wrote (outside label exactly `agent`), stamped `promoted_by: agent`. The caller
+ * must have checked that this is the agent's own session, and must run this inside the agent's turn (inTurn): the daily cap
+ * is counted from the stored records, so two at once must not both read it. Everything else is judged from the record; the
+ * held file must still be what was written from it. `startedBy`: who started the job that proposed it, from the job's record.
+ */
+export async function keepOwnHeld(rec: ChangeRecord, o: AcceptOpts & { startedBy?: string | undefined }): Promise<Result> {
+  const no = (error: string, status = 403): Result => ({ ok: false, error, status })
+  const theOwners = 'only the owner can keep it, from the dashboard'
+  if (rec.state !== 'quarantined') return no(`${rec.id} is ${rec.state}, not quarantined`, 409)
+  const why = onlyOwnerKeeps({ ...rec, startedBy: o.startedBy ?? rec.startedBy })
+  if (why) return no(`${rec.id} ${why}: ${theOwners}`)
+  const q = await readHeld(rec, o.home)
+  if ('error' in q) return no(q.error, q.status)
+  if (q.text !== fileText({ ...rec, trust: 'untrusted' })) return no(`the held text of ${rec.id} is not what the job wrote: ${theOwners}`, 409)
+  if (secretKinds(rec.content).length) return no(`${rec.id} looks like it holds a secret: drop it`, 422)
+  const now = (o.now ?? Date.now)()
+  const kept = (await listChanges(o.home, rec.agent)).filter(r => r.state === 'accepted' && r.promotedBy === 'agent' && now - (r.decidedAt ?? 0) < DAY_MS)
+  if (kept.length >= CHANGE_LIMITS.agentKeepsPerDay) return no(`you kept ${kept.length} notes in the last 24 hours, and ${CHANGE_LIMITS.agentKeepsPerDay} is the most: leave the rest held, or drop them`, 429)
+  const r = await acceptChange({ ...rec, state: 'queued', trust: 'trusted', promotedBy: 'agent' }, { ...o, force: false, fromQuarantine: true })
+  if (!r.ok) return no(r.error, r.status)
+  await unlink(q.file).catch(() => {})
+  // The text stays on the record: the feed shows its first line, and Flag checks the file against it.
+  const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: r.rec.decidedAt!, path: r.path, promotedBy: 'agent' }
   await saveChange(o.home, done)
   return { ok: true, rec: done, path: r.path, ...(r.say ? { say: r.say } : {}) }
 }

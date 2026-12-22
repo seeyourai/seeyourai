@@ -35,6 +35,10 @@ export interface HomeFeedRow {
   name?: string
   /** A held row's label (`agent` for the agent's own job, `mail`, …); never its text. */
   outside?: string
+  /** A held note the agent sorts itself. */
+  sorts?: true
+  /** A kept line the agent kept itself. */
+  byAgent?: true
   /** The owner took it back (Flag), or undid it. */
   taken?: boolean
 }

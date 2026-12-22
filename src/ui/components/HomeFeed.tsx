@@ -20,6 +20,7 @@ import { BotName } from './bot-badges.tsx'
 import { BotPicture } from './BotPicture.tsx'
 import { boldParts, reviewHandlers, ReviewRowView, useRowAnswers } from './LearningReview.tsx'
 import { Button } from './ui/button.tsx'
+import { Fold } from './Fold.tsx'
 import { cn } from '@/lib/utils'
 import type { RowAnswers } from '../row-answers.ts'
 import { useBotLabel } from '../useBotLabel.ts'
@@ -160,20 +161,6 @@ function FeedFilters({ agents, filter, onChange }: { agents: readonly string[]; 
       {(['all', 'learned', 'tasks'] as const).map(k => (
         <Button key={k} type="button" variant="outline" className={CHIP} aria-pressed={filter.kind === k} onClick={() => onChange({ ...filter, kind: k })}>{k === 'all' ? 'Everything' : k === 'learned' ? 'Learned' : 'Tasks'}</Button>
       ))}
-    </div>
-  )
-}
-
-/** A fold: a thumb-sized line that opens a list. */
-function Fold({ label, testid, defaultOpen = false, children }: { label: ReactNode; testid: string; defaultOpen?: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(defaultOpen)
-  return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid={testid}>
-      <button type="button" className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg border border-line bg-card px-3 py-2 text-left font-[inherit] text-sm text-foreground" aria-expanded={open} onClick={() => setOpen(o => !o)} data-testid={`${testid}-toggle`}>
-        <span className="min-w-0 flex-1 break-words">{label}</span>
-        <ChevronRightIcon aria-hidden className={cn('size-4 shrink-0 text-faint', open && 'rotate-90')} />
-      </button>
-      {open && children}
     </div>
   )
 }

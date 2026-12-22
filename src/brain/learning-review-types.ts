@@ -15,6 +15,8 @@ export interface ReviewRow {
   trigger: string
   source: string
   outside: string | null
+  /** Held, and the agent may keep it itself (brain/own-held.ts): not the owner's to decide. */
+  sorts?: true
   createdAt: number
   /** A rewrite of an earlier line ("Rewritten as you asked"): the line it replaces and that line's text (null when held text may not be read). `text` is the After. */
   generalizes?: { of: string; before: string | null; rev?: number; asks?: string[]; earlier?: string[] }
@@ -34,6 +36,8 @@ export interface LearnedRow {
   source?: string
   /** accepted | promoted | undone */
   how: 'accepted' | 'promoted' | 'undone'
+  /** Promoted by the agent itself (its own job's note), not by the owner. */
+  byAgent?: true
   why: string
   at: number
   /** For an undo: the change it reversed. */

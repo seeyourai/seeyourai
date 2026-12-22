@@ -617,6 +617,8 @@ seeyourai brain changes show <c-id>
 seeyourai brain changes accept <c-id> [--force]
 seeyourai brain changes decline <c-id> --reason "<why>"
 seeyourai brain changes quarantine            # list what is held
+seeyourai brain changes sort                  # the agent's: held notes from its own jobs, with their text
+seeyourai brain changes keep <c-id>           # the agent's: keep one of those
 seeyourai brain changes promote <c-id>
 seeyourai brain changes drop <c-id>
 ```
@@ -641,10 +643,30 @@ job cannot set or clear the mark, and a job on outside input cannot archive a sk
 (apart from the 50 queued ones); a held change nobody promotes or drops is deleted after 14 days.
 
 `promote <c-id>` is the owner's, signed in, on the dashboard (the Memory & learning tab's digest card), never the command line: the agent may have
-read the text, so it cannot promote it or copy it into memory by hand. Promote moves the held text into the brain like a
+read the text, so it cannot promote it, or copy it into memory by hand. The one exception is `keep`, below. Promote moves the held text into the brain like a
 normal accept, stamped with `source`, `outside_input` and `promoted_by: owner`; if it is refused (the file changed, or is
 already there) the change stays held. `drop <c-id>` deletes the held text and is the agent's or the owner's, like decline.
 `seeyourai brain changes quarantine` lists what is held.
+
+**The agent keeps its own jobs' short notes.** A job the agent started itself is marked `outside: agent`, so its notes are
+held too. Notes from its clones on other computers with that label count too. The agent sorts those: `brain changes sort` shows them, quoted as data, then `keep <c-id>` or `drop <c-id>`. The
+mail about such a proposal says so. The server allows a keep only when all of this holds, judged from the stored records:
+
+- the caller is the agent at this computer, by the check its own `accept` uses (never a job, a clone or a dashboard page);
+- it is a new note (`op: add`): never a rule, a skill, an archive, a rewrite or a change to a note that exists;
+- its label is exactly `agent` (mail, chat apps, web, dreaming, ended clones, `--outside` and unknown labels stay the owner's),
+  and the job that wrote it was not started by another agent;
+- the held text is unchanged, has no hidden characters or private mark, passes the secret check and is at most 2 KB, and its
+  name is not a memory index's;
+- the agent kept fewer than 5 in the last 24 hours.
+
+A kept note is stamped `promoted_by: agent`, listed in the learning feed as kept by the agent from its job, and can be taken
+back with Flag. On Home and on the agent's Memory tab these held notes are not counted in "need you": they sit in one folded
+line, where the owner can still Keep or Drop them. A held note the agent may not keep is always the owner's card. They are still deleted after 14 days.
+
+The risk: a job can be steered by text it read, and the agent reading its note can be too, so a bad note can get into the
+brain. It is limited to 5 a day, shown, and can be undone, not prevented. As with `accept`, which agent is calling is
+self-declared: the check stops mistakes, not a hostile program on this computer.
 
 The mail about a question or proposal quotes the job's text with `> ` in front of every line, so nothing in it can pass for the end of the quote or for our own words; a proposal is labelled as untrusted text from the job, and nothing is saved unless the agent accepts its change. An answer over the dashboard's API comes from the owner's signed-in session or from the job's own agent, nobody else.
 

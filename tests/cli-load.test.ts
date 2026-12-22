@@ -67,7 +67,7 @@ describe('what a command loads before it runs', () => {
       // An agent's watchdog, for its whole life.
       watchdog: loads('src/cli.ts', 'src/cli/internal.ts', 'src/agents/index.ts', 'src/agent-settings/index.ts', 'src/host/launch-file.ts', 'src/session/app.ts'), // 478 (606)
     }
-    expect(runs.tick).toBeLessThan(670) // 661 with the idle check, signing of updates and the check for linked folders
+    expect(runs.tick).toBeLessThan(680) // 670 with the mail before a plan is full and who may keep a held note
     expect(runs.replyFallback).toBeLessThan(140)
     expect(runs.mail).toBeLessThan(400)
     expect(runs.watchdog).toBeLessThan(500)

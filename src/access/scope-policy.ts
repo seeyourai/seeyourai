@@ -184,7 +184,7 @@ export const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
   { minScope: 'owner', methods: ['GET'], match: /^\/api\/devices\/key\/status$/, label: 'fingerprint key status' },
   { minScope: 'owner', methods: ['POST'], match: /^\/api\/devices\/key\/(?:enroll\/(?:begin|finish)|proof\/(?:begin|finish))$/, label: 'fingerprint key enrol and proof' },
   { minScope: 'chat', methods: ['POST'], match: /^\/api\/devices\/key\/remove$/, label: 'remove a fingerprint key' },
-  { minScope: 'owner', methods: ['POST'], match: /^\/api\/brain-changes\/c-[0-9a-f]{8}\/(?:accept|decline|promote)$/, label: 'the agent\'s brain changes' },
+  { minScope: 'owner', methods: ['POST'], match: /^\/api\/brain-changes\/c-[0-9a-f]{8}\/(?:accept|decline|promote|keep)$/, label: 'the agent\'s brain changes' },
   { minScope: 'owner', methods: ['GET'], match: /^\/api\/brain-changes\/held$/, label: 'memory held for the owner' },
   // The owner's view of every agent's brain, private notes included: a lower device is asked to sign in as the owner.
   { minScope: 'owner', methods: ['GET', 'POST'], match: /^\/api\/brain-view\/[a-z]+$/, label: 'the owner\'s view of the brain' },
