@@ -15,6 +15,7 @@ import {
   tailnetCertDomain,
 } from './tls-cert.ts'
 import { peerAccessFromEnv } from './peer-access.ts'
+import { TLS_WATCH_MS } from './tls-listener.ts'
 
 export type TlsCommandDeps = {
   seeyouraiHome?: string
@@ -26,6 +27,31 @@ export type TlsCommandDeps = {
   lanIps?: string[]
   hostname?: string
   now?: Date
+  /** What this home's dashboard is doing right now. Absent: not asked, and the text says what a running one does. */
+  dashboard?: () => Promise<DashboardTls>
+  sleep?: (ms: number) => Promise<unknown>
+}
+
+/** `off`: it runs and does not serve HTTPS. `down`: this home's dashboard is not running. */
+export type DashboardTls = 'serving' | 'off' | 'down'
+
+/** A running dashboard looks every TLS_WATCH_MS; three looks is time enough. */
+const SERVE_WAIT_MS = 3 * TLS_WATCH_MS
+
+/** Is it on? The dashboard picks the certificate up by itself: wait for that, and say what happened. `before`: what it was doing before the certificate was written. */
+async function servingLine(deps: TlsCommandDeps, before: DashboardTls | undefined, changed: boolean): Promise<string> {
+  if (!deps.dashboard) return 'A running dashboard starts serving it by itself within a few seconds. No restart needed.'
+  // It was serving the old one, and "serving" does not say which.
+  if (before === 'serving') return changed ? 'The dashboard switches to the new certificate by itself within a few seconds. No restart needed.' : 'The dashboard is serving it now.'
+  const sleep = deps.sleep ?? ((ms: number) => Bun.sleep(ms))
+  let is = await deps.dashboard()
+  for (let waited = 0; is === 'off' && waited < SERVE_WAIT_MS; waited += 1000) {
+    await sleep(1000)
+    is = await deps.dashboard()
+  }
+  if (is === 'serving') return 'The dashboard is serving it now. No restart needed.'
+  if (is === 'down') return 'The dashboard is not running here. It serves HTTPS when it starts:  seeyourai daemon start'
+  return 'The dashboard is running but does not serve it yet. Restart it:  seeyourai daemon restart  (its log says why, if that does not help)'
 }
 
 function tlsDir(home?: string): string {
@@ -98,6 +124,7 @@ export async function tlsSetup(
 ): Promise<{ text: string; ok: boolean }> {
   const dir = tlsDir(deps.seeyouraiHome)
   const port = deps.tlsPort ?? 4301
+  const before = await deps.dashboard?.()
 
   if (opts.selfSigned) {
     const r = await (deps.provisionSelfSigned ?? provisionSelfSigned)({
@@ -125,7 +152,7 @@ export async function tlsSetup(
       `  files:     ${dir}/{cert,key}.pem`,
       `  expires:   ${exp} (no auto-renew; run seeyourai tls setup --self-signed again)`,
       '',
-      '  Restart the daemon to serve it:  seeyourai daemon restart',
+      `  ${await servingLine(deps, before, true)}`,
       '',
       '  Phones and browsers will warn once ("Your connection is not private" / "not private"):',
       '  tap Advanced / Show Details and choose Proceed / Visit this website.',
@@ -160,13 +187,9 @@ export async function tlsSetup(
     `  renewal:  automatic from now on — the daemon checks at startup and daily`,
     '',
   ]
-  if (r.renewed) {
-    // The running listener holds the certificate it started with, so a restart
-    // is what makes this real. Saying "done" without it would be a lie of the
-    // kind that is only discovered in a browser.
-    lines.push('  Restart the daemon to serve it:  seeyourai daemon restart')
-    lines.push('')
-  }
+  // "Enabled" while nothing serves it would be a lie of the kind that is only discovered in a
+  // browser, so this says what the dashboard is really doing with it.
+  if (r.renewed || deps.dashboard) lines.push(`  ${await servingLine(deps, before, r.renewed)}`, '')
   lines.push('  Reachable from your tailnet only — that is deliberate. The dashboard API')
   lines.push('  can read agent tokens, so it is not exposed to your LAN or the internet.')
   return { ok: true, text: lines.join('\n') + '\n' }

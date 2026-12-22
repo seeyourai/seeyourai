@@ -47,3 +47,21 @@ describe('routes', () => {
     expect(parseRoute('/access').tab).toBe('access')
   })
 })
+
+describe('How to turn HTTPS on', () => {
+  test('Home links to it, and it has the command for every state, with what is in the way first', async () => {
+    const { HttpsSetup } = (await ui('components/HttpsSetup.tsx')) as { HttpsSetup: (p: { setup?: string }) => ReactElement }
+    const { HTTPS_SETUP_PATH } = (await ui('home-list.ts')) as { HTTPS_SETUP_PATH: string }
+    const html = (setup?: string) => renderToStaticMarkup(createElement(HttpsSetup, setup ? { setup } : {}))
+    expect(html('can')).toContain(`id="${HTTPS_SETUP_PATH.split('#')[1]}"`)
+    for (const s of [undefined, 'can', 'no-tailscale', 'not-running', 'https-disabled', 'constructor', 'newer-reason']) {
+      expect(html(s)).toContain('seeyourai tls setup</code>')
+      expect(html(s)).toContain('Voice')
+      expect(html(s)).not.toContain('<button')
+      expect([s, html(s).includes('https-setup-first')]).toEqual([s, ['no-tailscale', 'not-running', 'https-disabled'].includes(s ?? '')])
+    }
+    expect(html('no-tailscale')).toContain('tailscale.com/download')
+    expect(html('no-tailscale')).toContain('--self-signed')
+    expect(html('https-disabled')).toContain('login.tailscale.com/admin/dns')
+  })
+})

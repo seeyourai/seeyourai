@@ -221,7 +221,7 @@ export async function authHttpsOnly(want: boolean | null, deps: AuthCliDeps = {}
         ok: false,
         text:
           'Refusing: no TLS listener is serving right now, so turning HTTPS-only on would lock out other devices.\n' +
-          '  Set up HTTPS first: seeyourai tls setup (or seeyourai tls setup --self-signed), then seeyourai daemon restart\n',
+          '  Set up HTTPS first: seeyourai tls setup (or seeyourai tls setup --self-signed). The dashboard starts serving it by itself.\n',
       }
     }
   }

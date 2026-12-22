@@ -2,7 +2,7 @@
 
 import { parseArgs } from '../lib/core/args.ts'
 import { hasSession, leaveTmux } from '../lib/system/tmux.ts'
-import { daemonOwner, localTailnet } from '../access/index.ts'
+import { daemonOwner, daemonTlsServing, localTailnet } from '../access/index.ts'
 import { registryCheckin, portalCheckinPass } from '../portal/app.ts'
 import { skillUsageCheck } from '../skills/app.ts'
 import { memoryInboxCheck } from '../brain-care/app.ts'
@@ -97,7 +97,15 @@ async function cmdTls(args: string[]): Promise<void> {
     return
   }
   if (sub === 'setup') {
-    const r = await tlsSetup({ force: Boolean(bools.force), selfSigned: Boolean(bools['self-signed']) }, deps)
+    const r = await tlsSetup({ force: Boolean(bools.force), selfSigned: Boolean(bools['self-signed']) }, {
+      ...deps,
+      dashboard: async () => {
+        if (await daemonTlsServing(DAEMON_PORT, SEEYOURAI_HOME)) return 'serving'
+        // 'busy' is one that runs and is slow to answer; only this home's own counts as running.
+        const owner = await daemonOwner(DAEMON_PORT, SEEYOURAI_HOME)
+        return owner === 'ours' || owner === 'busy' ? 'off' : 'down'
+      },
+    })
     process.stdout.write(r.text)
     if (!r.ok) process.exit(1)
     return

@@ -1325,6 +1325,8 @@ export interface TlsInfo {
   nearExpiry?: boolean
   expired?: boolean
   missingIps?: string[]
+  /** With no certificate: `can`, or what is in the way. Absent: not known. */
+  setup?: 'can' | 'no-tailscale' | 'not-running' | 'https-disabled'
 }
 export interface DevicesState {
   /** `bot`: the approver agent, whose chat shows a card for each waiting request. */
