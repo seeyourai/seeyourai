@@ -34,7 +34,8 @@ function splitLines(buf: Buffer): Buffer[] {
  * thread, has no hits.
  */
 export async function searchThread(
-  home: string, bot: string, threadId: string, opts: { q?: string; limit?: number; after?: string } = {},
+  home: string, bot: string, threadId: string,
+  opts: { q?: string; limit?: number; after?: string; skip?: (ts: string) => boolean; signal?: AbortSignal } = {},
 ): Promise<SearchResult> {
   const q = normalizeQuery(opts.q)
   const limit = Math.min(SEARCH_LIMIT, Math.max(1, Math.floor(opts.limit ?? SEARCH_LIMIT) || SEARCH_LIMIT))
@@ -60,6 +61,7 @@ export async function searchThread(
       if (passing) { if (m.id === passing) passing = ''; continue }
       if (deleted.has(m.id)) continue
       const text = m.direction === 'in' && edited.has(m.id) ? edited.get(m.id)! : m.text
+      if (opts.skip?.(String(m.ts ?? ''))) continue
       if (matchIndex(text, q) < 0) continue
       if (hits.length >= limit) return true
       hits.push({ id: m.id, direction: m.direction, ts: String(m.ts ?? ''), snippet: snippetOf(text, q) })
@@ -69,8 +71,8 @@ export async function searchThread(
   // The live file first, then each archive back to the oldest: the edits and deletes met on the way
   // (the live file's change archived messages) are known by the time their targets are scanned.
   const files = listSegmentsSync(threadPath(home, bot, threadId))
-  for (let s = files.length - 1; s >= 0; s--) {
-    if (await searchFile(files[s]!, scan)) return { hits, more: true }
+  for (let s = files.length - 1; s >= 0 && !opts.signal?.aborted; s--) {
+    if (await searchFile(files[s]!, scan, opts.signal)) return { hits, more: true }
   }
   return { hits, more: false }
 }
@@ -165,14 +167,14 @@ export class SearchCursorError extends Error {
 }
 
 /** Bytes of a thread on disk, its archives too. */
-function threadBytes(home: string, bot: string, threadId: string): number {
+export function threadBytes(home: string, bot: string, threadId: string): number {
   let n = 0
   for (const f of listSegmentsSync(threadPath(home, bot, threadId))) { try { n += statSync(f).size } catch { /* gone */ } }
   return n
 }
 
 /** Reads one segment file from its end in pieces, handing `scan` whole lines (newest piece first); true when `scan` says it is done. A missing file has nothing. */
-async function searchFile(file: string, scan: (lines: Buffer[]) => boolean): Promise<boolean> {
+async function searchFile(file: string, scan: (lines: Buffer[]) => boolean, signal?: AbortSignal): Promise<boolean> {
   let fh
   try {
     fh = await open(file, 'r')
@@ -185,7 +187,7 @@ async function searchFile(file: string, scan: (lines: Buffer[]) => boolean): Pro
     // `skipping`: that line is too long to hold, so its remaining pieces are dropped.
     let carry: Buffer = Buffer.alloc(0)
     let skipping = false
-    while (end > 0) {
+    while (end > 0 && !signal?.aborted) {
       const start = Math.max(0, end - SEARCH_CHUNK_BYTES)
       const piece = Buffer.alloc(end - start)
       await fh.read(piece, 0, piece.length, start)

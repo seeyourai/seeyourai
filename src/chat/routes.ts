@@ -2,12 +2,13 @@
 // reactions, in the JSONL logs channels/web/server.ts shares. A bot on another computer
 // is proxied to that host.
 
-import { resolveBotRef } from '../agents/index.ts'
+import { botRefs, resolveBotRef } from '../agents/index.ts'
 import { parseRemoteBot, RemoteAddressError, type RemoteServices } from '../computers/index.ts'
 import { appendMessage, appendThreadLine, type ChatMessage, appendReaction, answerCard, createThread, deleteMessage, editMessage, listThreads, ReactionError, readThread, readThreadPage } from './store.ts'
 import { attachmentMessage, attachmentPath, htmlAttachmentResponse, attachmentResponse, saveAttachment, type StoredAttachment } from './attachments.ts'
 import { waitForReply } from './wait.ts'
 import { searchThread, searchAllThreads, SearchCursorError } from './search-threads.ts'
+import { searchEveryAgent } from './search-agents.ts'
 import { HTML_ATTACHMENT_QUERY, isHtmlAttachmentFrame } from './html-attachment.ts'
 import { parseSurface } from './surface.ts'
 import { parseSource, SourceError, sourceThreadId, type MessageSource } from './message-source.ts'
@@ -33,10 +34,40 @@ export interface ChatOpts {
   jobs?: { exclusive<T>(fn: () => Promise<T>): Promise<T> }
 }
 
+/** Is `name` an agent of this computer by its name, not an address on another one (`<bot>@<host>`)? */
+function isLocalName(name: string): boolean {
+  try { return !parseRemoteBot(name) } catch { return false }
+}
+
+/**
+ * GET /api/chat/search: one search across every agent on this computer. A reader gets here exactly what
+ * each agent's own search (/api/chat/<bot>/search) would give them. A person let in with some agents, and
+ * another computer, are refused. Other computers are not searched.
+ */
+async function searchHere(req: Request, url: URL, ctx: RouteCtx, o: ChatOpts): Promise<Response> {
+  // A person's device has no Home page to search from: it keeps each agent's own search.
+  if (ctx.scope === 'member' || ctx.person) return memberDeniedResponse()
+  const home = homeOf(o)
+  try {
+    const agents = (await botRefs({ ...knownBots(o), seeyouraiHome: home })).map(r => r.name).filter(name =>
+      // The Steward, as below: only its owner.
+      isLocalName(name) && !(hostClosedTo(ctx) && isMaintainerBot(home, name)))
+    const found = await searchEveryAgent(home, agents, {
+      q: url.searchParams.get('q') ?? '', limit: Number(url.searchParams.get('limit')) || undefined,
+      cursor: url.searchParams.get('cursor') ?? undefined, signal: req.signal,
+    })
+    return Response.json(found, nostore)
+  } catch (err) {
+    if (err instanceof SearchCursorError) return Response.json({ error: 'bad cursor' }, { status: 400 })
+    return failed(err)
+  }
+}
+
 export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatOpts): Promise<Response | null> {
   // --- Chat: per-bot, per-thread JSONL logs shared with channels/web/server.ts
   // (contract in chat/store.ts). The dashboard appends "in" lines; the bot's
   // session appends "out" lines through its `reply` tool.
+  //   GET  /api/chat/search?q=&limit=&cursor=  the same across every agent on this computer (searchHere; hits also say the agent)
   //   GET  /api/chat/<bot>/threads          list threads
   //   POST /api/chat/<bot>/threads          create a thread  ({ id? })
   //   GET  /api/chat/<bot>/threads/<tid>    messages in a thread (?before=<id>&limit=<n>: one page, older first)
@@ -49,6 +80,9 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
   //   POST /api/chat/<bot>/threads/<tid>/answer a tap on a decision card ({ card, choice })
   //   GET  /api/chat/<bot>/attachments/<id>     serve a stored attachment
   //   GET  /api/chat/<bot> and POST /api/chat/<bot>/send   aliases for the "main" thread (a send that names a `source` goes to that conversation's own thread instead)
+  // Before the per-agent paths, which would read "search" as an agent's name. An agent really called that keeps its
+  // bare GET /api/chat/search (no `q`).
+  if (url.pathname === '/api/chat/search' && req.method === 'GET' && url.searchParams.has('q')) return searchHere(req, url, ctx, o)
   const chatMatch = url.pathname.match(/^\/api\/chat\/([^/]+)(?:\/(.*))?$/)
   if (chatMatch) {
     let botName: string

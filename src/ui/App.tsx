@@ -2,6 +2,7 @@
 // layout (components/AppLayout.tsx), which owns the navigation: a sidebar on a desktop, a header with
 // a Menu on a phone. Where things are is nav.ts.
 
+import { foundIn, type FoundMessage } from './chat-search.ts'
 import { ComputersSheet } from './components/ComputersSheet.tsx'
 import { OwnerSignInSheet } from './components/OwnerSignInSheet.tsx'
 import { pageReport, selfVersion } from './app-version-report.ts'
@@ -69,6 +70,8 @@ export interface Route {
   /** A bot's page: which of its tabs (bot-tabs.ts). */
   botTab?: BotTab
   path?: string
+  /** A bot's chat: the message a search on Home found, to show. */
+  found?: FoundMessage
   /** Setup: what was chosen. Whether it is done is read off the machine. */
   on?: string
   model?: string
@@ -96,7 +99,9 @@ export function parseRoute(pathname: string): Route {
     const old = bot[2] === 'board' ? query.get(TASK_PARAM) : null
     if (old) return { kind: 'moved', tab: 'home', to: taskHref(decodeURIComponent(bot[1]), old) }
     const path = query.get('path') ?? ''
-    return { kind: 'bot', tab: 'home', bot: decodeURIComponent(bot[1]), botTab: botTabOf(bot[2], path), path }
+    const botTab = botTabOf(bot[2], path)
+    const found = botTab === 'chat' ? foundIn(query) : undefined
+    return { kind: 'bot', tab: 'home', bot: decodeURIComponent(bot[1]), botTab, path, ...(found ? { found } : {}) }
   }
   // /schedules/<bot>/<name>: one schedule (links.ts scheduleHref). /schedules/week is an old address, sent on below.
   const sched = /^\/schedules\/([^/]+)\/([^/]+)\/?$/.exec(p)
@@ -177,7 +182,7 @@ function Dashboard() {
       <AppLayout route={route} signOut={signOut} embed={embed}>
         {route.unknown ? <NotFoundView />
           : route.kind === 'bot' && route.bot
-          ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} openedView={openedView} />
+          ? <BotPage bot={route.bot} tab={route.botTab ?? 'chat'} initialPath={route.path ?? ''} openedView={openedView} found={route.found} />
           : route.kind === 'browser' && route.bot ? <BrowserBody key={route.bot} bot={route.bot} popout />
           : route.kind === 'clone' && route.bot && route.clone ? <CloneChat key={`${route.bot}/${route.clone}`} bot={route.bot} id={route.clone} />
           : route.kind === 'task' && route.bot && route.task ? <TaskPage key={`${route.bot}/${route.task}`} bot={route.bot} id={route.task} />

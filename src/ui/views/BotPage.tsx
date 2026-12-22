@@ -5,6 +5,7 @@
 // Containment is enforced on the SERVER (lib/bot/botfiles.ts), never here. A withheld file is
 // listed as withheld, with the server's reason.
 
+import type { FoundMessage } from '../chat-search.ts'
 import { useState } from 'react'
 import { api, type Inventory } from '../api.ts'
 import { useAccess, usePoll } from '../hooks.ts'
@@ -61,14 +62,14 @@ import { RemoteBotPage } from './RemoteBotPage.tsx'
 import { aboutOf } from '../../harness/view.ts'
 
 /** A bot's page. A bot on another computer (`bot@host`) has what this computer can fetch for it (RemoteBotPage). */
-type BotPageProps = { bot: string; tab: BotTab; initialPath: string; openedView?: CanvasView }
+type BotPageProps = { bot: string; tab: BotTab; initialPath: string; openedView?: CanvasView; found?: FoundMessage }
 
 export function BotPage(props: BotPageProps) {
   const { bot, tab } = props
   return bot.includes('@') ? <RemoteBotPage bot={bot} tab={tab} /> : <LocalBotPage {...props} />
 }
 
-function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
+function LocalBotPage({ bot, tab, initialPath, openedView, found }: BotPageProps) {
   const state = usePoll(() => api.inventory(bot), 0, [bot])
   const { hostOf } = useHostMap()
   const host = hostOf(bot)
@@ -139,7 +140,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView }: BotPageProps) {
         </>
       )}
       {cloning && <StartCloneDialog bot={bot} open onOpenChange={o => { if (!o) setCloning(false) }} />}
-      {tab === 'chat' && <BotChatTab bot={bot} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}
+      {tab === 'chat' && <BotChatTab bot={bot} found={found} channels={channels} chatSearch={chatSearch} chatShared={chatShared} filterHere={embed} rightNow={!embed} fill={!embed} sidePanel={{ collapsed: sideCollapsed, onToggle: toggleSidePanel }} />}
       {tab === 'board' && <BoardTab bot={bot} />}
       {tab === 'activity' && <ActivityView bot={bot} />}
       {tab === 'history' && <BotHistory key={bot} bot={bot} />}

@@ -15,7 +15,7 @@
 
 import { FleetRequestCards } from '../components/FleetRequests.tsx'
 import { PlusIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { runLabel, runParts } from '../run-label.ts'
 import { useRunDrop } from '../hooks.ts'
 import { api, computerState, type BoardWaiting, type InstanceBrief, type BotBrief, type BotState, type Peer, type WaitingScheduleCheck } from '../api.ts'
@@ -39,6 +39,7 @@ import { Disclosure } from '../components/Disclosure.tsx'
 import { FleetWork, Head } from '../components/WorkSections.tsx'
 import { FleetBoard } from '../components/HomeBoard.tsx'
 import { HomeFeed } from '../components/HomeFeed.tsx'
+import { HomeSearch } from '../components/HomeSearch.tsx'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs.tsx'
 import { homeViewFor, storedHomeView, writeHomeView, type HomeViewMode } from '../home-board.ts'
 import { feedHasRecent, feedIsEmpty } from '../home-feed.ts'
@@ -265,6 +266,9 @@ export function WaitingList({ items, clones = [], checks = [], refusal = null, o
   )
 }
 
+const SearchUnlessNew = ({ newHere, bots, children }: { newHere: boolean; bots: BotBrief[]; children: ReactNode }) =>
+  newHere ? <>{children}</> : <HomeSearch bots={bots}>{children}</HomeSearch>
+
 const NewBot = () => <Button asChild variant="outline" size="sm"><Link to="/new"><PlusIcon aria-hidden />New agent</Link></Button>
 
 export function HomeView() {
@@ -335,50 +339,53 @@ export function HomeView() {
       {newHere
         ? <><Welcome peers={peers.data?.peers ?? null} others /><div className="ph mt-8"><h2>On your other computers</h2></div></>
         : <div className="ph"><h1>Home</h1><span className="sp" /><NewBot /></div>}
-      {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
-      <BackgroundBanner />
-      <GapNotice />
-      <AccessBanner access={access} onChanged={setAccess} />
-      <HeldSchedules bots={list.data.bots} />
-      <StaleBots bots={list.data.bots} onDone={list.reload} />
-      <FleetRequestCards />
-      <NeedsYou items={items} />
-      <Tabs value={view} onValueChange={v => { setChosen(v as HomeViewMode); writeHomeView(deviceKV, v as HomeViewMode) }} className="mb-3">
-        <TabsList aria-label="Show Home as" className="h-10 max-desk:h-11 pointer-coarse:h-11">
-          <TabsTrigger value="feed" className="px-4">Feed</TabsTrigger>
-          <TabsTrigger value="list" className="px-4">Agents</TabsTrigger>
-          <TabsTrigger value="board" className="px-4">Board</TabsTrigger>
-        </TabsList>
-      </Tabs>
-      {/* The board holds the cards Waiting on you and Working on now show, so only one of them is drawn; schedules waiting on a check are not on it. */}
-      {view === 'board' ? <><WaitingOnYou peers={peers.data?.peers} cards={false} /><FleetBoard peers={peers.data?.peers} /></> : view === 'feed' ? (
-        <>
-          <WaitingOnYou peers={peers.data?.peers} />
-          <HomeFeed data={feed} refused={!feedAllowed} />
-          <FleetWork peers={peers.data?.peers} folded />
-        </>
-      ) : (
-        <>
-          <WaitingOnYou peers={peers.data?.peers} />
-          <FleetWork peers={peers.data?.peers} />
-        </>
-      )}
-      {(view !== 'feed' || feedBare) && groups.filter(g => !(newHere && g.self)).map(g => (
-        <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
-          <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
-          {g.self ? <SelfUpdate u={selfUpdate} /> : workerOf.has(g.host) ? <WorkerUpdate worker={workerOf.get(g.host)!} newest={newest} isOwner={workers.data?.isOwner === true} onChanged={workers.reload} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} />}
-          {/* A computer not answering: its last-known bots, greyed. */}
-          <div className={g.reachable ? 'botlist' : 'botlist opacity-55'}>
-            {g.bots.length
-              ? g.bots.map(b => <BotRow key={b.bot} b={b} state={stateOf.get(b.bot)} facts={factsOf(b)} seenTs={seen[b.bot]} now={now} />)
-              : <div className="botrow empty-row"><span className="text-xs text-muted-foreground">No agents on this computer yet.</span><span className="sp" /><NewBot /></div>}
-          </div>
-        </section>
-      ))}
-      <HomeNotifyRow />
-      <HomePushOffer />
-      <HomeAppNotice />
-      {(view !== 'feed' || feedBare) && <p className="hint">Tap an agent to chat with it. An agent that needs you is at the top, then those working. Its status dot: green online, red needs you, amber starting, grey stopped or offline; a pulsing ring and “Working” while it is on a task.</p>}
+      {/* With no agent of its own (newHere) there is nothing here to search. */}
+      <SearchUnlessNew newHere={newHere} bots={list.data.bots}>
+        {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
+        <BackgroundBanner />
+        <GapNotice />
+        <AccessBanner access={access} onChanged={setAccess} />
+        <HeldSchedules bots={list.data.bots} />
+        <StaleBots bots={list.data.bots} onDone={list.reload} />
+        <FleetRequestCards />
+        <NeedsYou items={items} />
+        <Tabs value={view} onValueChange={v => { setChosen(v as HomeViewMode); writeHomeView(deviceKV, v as HomeViewMode) }} className="mb-3">
+          <TabsList aria-label="Show Home as" className="h-10 max-desk:h-11 pointer-coarse:h-11">
+            <TabsTrigger value="feed" className="px-4">Feed</TabsTrigger>
+            <TabsTrigger value="list" className="px-4">Agents</TabsTrigger>
+            <TabsTrigger value="board" className="px-4">Board</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {/* The board holds the cards Waiting on you and Working on now show, so only one of them is drawn; schedules waiting on a check are not on it. */}
+        {view === 'board' ? <><WaitingOnYou peers={peers.data?.peers} cards={false} /><FleetBoard peers={peers.data?.peers} /></> : view === 'feed' ? (
+          <>
+            <WaitingOnYou peers={peers.data?.peers} />
+            <HomeFeed data={feed} refused={!feedAllowed} />
+            <FleetWork peers={peers.data?.peers} folded />
+          </>
+        ) : (
+          <>
+            <WaitingOnYou peers={peers.data?.peers} />
+            <FleetWork peers={peers.data?.peers} />
+          </>
+        )}
+        {(view !== 'feed' || feedBare) && groups.filter(g => !(newHere && g.self)).map(g => (
+          <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
+            <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
+            {g.self ? <SelfUpdate u={selfUpdate} /> : workerOf.has(g.host) ? <WorkerUpdate worker={workerOf.get(g.host)!} newest={newest} isOwner={workers.data?.isOwner === true} onChanged={workers.reload} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} />}
+            {/* A computer not answering: its last-known bots, greyed. */}
+            <div className={g.reachable ? 'botlist' : 'botlist opacity-55'}>
+              {g.bots.length
+                ? g.bots.map(b => <BotRow key={b.bot} b={b} state={stateOf.get(b.bot)} facts={factsOf(b)} seenTs={seen[b.bot]} now={now} />)
+                : <div className="botrow empty-row"><span className="text-xs text-muted-foreground">No agents on this computer yet.</span><span className="sp" /><NewBot /></div>}
+            </div>
+          </section>
+        ))}
+        <HomeNotifyRow />
+        <HomePushOffer />
+        <HomeAppNotice />
+        {(view !== 'feed' || feedBare) && <p className="hint">Tap an agent to chat with it. An agent that needs you is at the top, then those working. Its status dot: green online, red needs you, amber starting, grey stopped or offline; a pulsing ring and “Working” while it is on a task.</p>}
+      </SearchUnlessNew>
     </div>
   )
 }
