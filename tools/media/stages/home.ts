@@ -476,7 +476,9 @@ const REMOTE_READS: Record<string, (now: number) => unknown> = {
 }
 
 export async function serve(ctx: StageCtx): Promise<void> {
-  const empty = ctx.arg === 'empty'
+  // 'empty-peers': no agent here, but agents on two other computers.
+  const alone = ctx.arg === 'empty'
+  const empty = alone || ctx.arg === 'empty-peers'
   const bots = empty ? [] : BOTS
   exampleMachine(ctx.root, ctx.host, ctx.now, bots)
   if (ctx.arg === 'long-caption') {
@@ -495,10 +497,10 @@ export async function serve(ctx: StageCtx): Promise<void> {
   const port = ctx.port
   // Two other computers: demo-mac answers (codebot); demo-linux answers once (buildbot), at the
   // start, then stops, so it is listed from what it said last.
-  let linuxUp = !empty
+  let linuxUp = !alone
   const peerBots: Record<string, { name: string; status: string }[]> = { 'demo-mac': [{ name: 'codebot', status: 'RUNNING' }], 'demo-linux': [{ name: 'buildbot', status: 'RUNNING' }] }
   const peerOf = (ip: string) => (ip === PEER_IP ? 'demo-mac' : ip === OFF_IP && linuxUp ? 'demo-linux' : null)
-  const peers = () => empty ? [] : [
+  const peers = () => alone ? [] : [
     { name: 'demo-mac', ip: PEER_IP, port, hostname: 'demo-mac', reachable: true, self: false, version: 'example', os: 'macOS', bots: peerBots['demo-mac'] },
     { name: 'demo-linux', ip: OFF_IP, port, hostname: 'demo-linux', reachable: linuxUp, self: false, version: linuxUp ? 'example' : '', os: 'linux', bots: linuxUp ? peerBots['demo-linux'] : [] },
   ]

@@ -56,7 +56,7 @@ import { botTabHref } from '../../lib/core/bot-tabs.ts'
 import { BOT_STATUS, needsYouItems, type NeedsYouItem } from '../bot-status.ts'
 import { isLead, rowFacts, rowHref, rowLine, rowMark, rowWord, type RowFacts } from '../bot-list.ts'
 import { deviceKV, seedSeen, unreadCount } from '../chat-seen.ts'
-import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, needsSetup, offlineItems, permissionItems, phoneLink, HTTPS_SETUP_PATH, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
+import { askingItems, chatWhen, groupWaiting, lastTs, isFirstRun, isNewBesideOthers, needsSetup, offlineItems, permissionItems, phoneLink, HTTPS_SETUP_PATH, workingText, welcomeSteps, type HomeGroup } from '../home-list.ts'
 import { useAllClones } from '../useClones.ts'
 import { clonesNeedingYou, cloneHref, cloneLine, cloneName } from '../clones.ts'
 import { useBoardWaiting, useBotList } from '../useBotList.ts'
@@ -316,6 +316,7 @@ export function HomeView() {
     )
   }
   if (isFirstRun(list.data)) return <Welcome peers={peers.data?.peers ?? null} />
+  const newHere = isNewBesideOthers(list.data)
 
   const now = new Date()
   const workerOf = new Map((workers.data?.workers ?? []).map(w => [w.name, w]))
@@ -331,7 +332,9 @@ export function HomeView() {
 
   return (
     <div className="home" data-testid="home">
-      <div className="ph"><h1>Home</h1><span className="sp" /><NewBot /></div>
+      {newHere
+        ? <><Welcome peers={peers.data?.peers ?? null} others /><div className="ph mt-8"><h2>On your other computers</h2></div></>
+        : <div className="ph"><h1>Home</h1><span className="sp" /><NewBot /></div>}
       {list.error && <div className="mb-2.5"><ErrorBox error={`${list.error}. Showing the last good list.`} /></div>}
       <BackgroundBanner />
       <GapNotice />
@@ -360,7 +363,7 @@ export function HomeView() {
           <FleetWork peers={peers.data?.peers} />
         </>
       )}
-      {(view !== 'feed' || feedBare) && groups.map(g => (
+      {(view !== 'feed' || feedBare) && groups.filter(g => !(newHere && g.self)).map(g => (
         <section key={g.host} data-testid={`host-${g.self ? 'self' : g.host}`}>
           <HostHead g={g} peer={peerOf.get(g.host)} now={now} />
           {g.self ? <SelfUpdate u={selfUpdate} /> : workerOf.has(g.host) ? <WorkerUpdate worker={workerOf.get(g.host)!} newest={newest} isOwner={workers.data?.isOwner === true} onChanged={workers.reload} /> : peerOf.has(g.host) && <PeerUpdate peer={peerOf.get(g.host)!} newest={newest} peers={peers.data?.peers} />}
@@ -384,7 +387,8 @@ export function HomeView() {
 
 const MARK: Record<string, string> = { done: '✓', failed: '✗' }
 
-function Welcome({ peers }: { peers: Peer[] | null }) {
+/** `others`: this computer sees agents on other computers, listed below the welcome, so its phone card is left out. */
+function Welcome({ peers, others = false }: { peers: Peer[] | null; others?: boolean }) {
   const machine = usePoll(api.machine, 10_000)
   const steps = welcomeSteps(machine.data?.checks ?? (machine.error ? [] : null))
   const notReady = needsSetup(steps)
@@ -404,7 +408,7 @@ function Welcome({ peers }: { peers: Peer[] | null }) {
           ? <Button asChild size="lg" className="welcome-go"><Link to="/setup" data-testid="setup-link">Set up this computer</Link></Button>
           : <Button asChild size="lg" className="welcome-go"><Link to="/new">Make my first agent</Link></Button>}
       </div>
-      <PhoneCard self={peers?.find(p => p.self) ?? null} />
+      {!others && <PhoneCard self={peers?.find(p => p.self) ?? null} />}
     </div>
   )
 }
