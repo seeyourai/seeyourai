@@ -595,6 +595,17 @@ const fileName = (id: string, title: string) => {
   return `${id.toLowerCase()} - ${t || 'untitled'}.md`
 }
 
+/** Labels are cut at 40 characters, but one that names a repo, ref or model (workers/card-build.ts) is kept whole: cut, it would name another one. */
+const EXACT_LABEL = /^(?:repo|ref|model):/i
+const EXACT_LABEL_MAX = 300
+function cleanLabels(xs: unknown): string[] {
+  return clean(xs, 20, EXACT_LABEL_MAX + 1).map(l => {
+    if (!EXACT_LABEL.test(l)) return cap(l, 40)
+    if (l.length > EXACT_LABEL_MAX) throw new BoardError(`a label is too long (at most ${EXACT_LABEL_MAX} characters): ${cap(l, 60)}`)
+    return l
+  })
+}
+
 const clean = (xs: unknown, max: number, len: number): string[] =>
   (Array.isArray(xs) ? xs : []).map(x => cap(String(x ?? '').replace(/\s+/g, ' ').trim(), len)).filter(Boolean).slice(0, max)
 
@@ -801,7 +812,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       const priority = act.priority === undefined ? '' : String(act.priority).trim().toLowerCase()
       if (priority && !(PRIORITIES as readonly string[]).includes(priority)) throw new BoardError('priority must be none, low, medium or high')
       const links = linksOf([], act.links)
-      const raw = newTaskFile({ id, title, status, assignee, labels: clean(act.labels, 20, 40), links, ordinal: last + ORDINAL_STEP, description: cap(`${why ? `Why: ${why}\n\n` : ''}${String(act.description ?? '')}`.trim(), 20_000), priority: priority === 'none' ? '' : priority }, now)
+      const raw = newTaskFile({ id, title, status, assignee, labels: cleanLabels(act.labels), links, ordinal: last + ORDINAL_STEP, description: cap(`${why ? `Why: ${why}\n\n` : ''}${String(act.description ?? '')}`.trim(), 20_000), priority: priority === 'none' ? '' : priority }, now)
       if (!(await readConfigFile(botDir)) && spacesActive()) { // an install with spaces: a new board must not reuse a prefix
         const clash = prefixClash(cfg.prefix, botDir, prefixesIn)
         if (clash) throw new BoardError(`${clash}. Rename the other board's prefix first (seeyourai board prefix NEW --bot <its bot>)`, 409)
@@ -827,7 +838,7 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
         if (a.join('|') !== l.task.assignee.join('|')) { p.assignee = a; changed.push(`assignee (now ${a.join(', ') || 'nobody'})`) }
       }
       if (act.labels) {
-        const a = clean(act.labels, 20, 40)
+        const a = cleanLabels(act.labels)
         if (a.join('|') !== l.task.labels.join('|')) { p.labels = a; changed.push('labels') }
       }
       if (act.dependencies) {

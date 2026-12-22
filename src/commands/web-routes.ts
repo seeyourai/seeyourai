@@ -64,10 +64,10 @@ import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-route
 import { queueRoutes } from './queue-routes.ts'
 import { createWorkQueue, type WorkQueue } from './work-queue.ts'
 import {
-  claudeAccountUsers, copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, type WorkerCommandService,
+  claudeAccountUsers, copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, weekUsedOf, type WorkerCommandService,
   type WorkerEndpoint, type WorkerServiceControl, type WorkerStewards, withWorkerStewards, workerStewardChat,
 } from '../workers/app.ts'
-import { createJobMail, type JobService, readOwnerLimits } from '../workers/index.ts'
+import { createJobMail, type JobService, loadWorkers, LOCAL_WORKER, readOwnerLimits } from '../workers/index.ts'
 import { createInstanceService, instanceRoutes } from '../instances/app.ts'
 import type { InstanceService } from '../instances/index.ts'
 import { backgroundRoutes } from '../service/app.ts'
@@ -443,8 +443,12 @@ export function localWorkQueue(o: { botsDir?: string; seeyouraiHome?: string; jo
     botDir: async bot => (await resolveBotRef(bot, knownBots(o)))?.dir ?? null,
     decl,
     start: (bot, card, grant) => startQueuedJob(route, bot, card, grant),
-    // The account its jobs here run on, asked each time: the owner may choose another one in the middle of a run.
-    plan: () => chosenWeekUsed({ home, env: process.env, claude: () => findHarnessBin('claude', process.env.PATH), now: Date.now }),
+    // The account that computer's jobs run on, asked each time: the owner may choose another one in the middle of a run. A worker's is what it last reported.
+    plan: async computer => {
+      if (computer === LOCAL_WORKER) return chosenWeekUsed({ home, env: process.env, claude: () => findHarnessBin('claude', process.env.PATH), now: Date.now })
+      const w = (await loadWorkers(authDir(o.seeyouraiHome))).workers.find(x => x.name === computer)
+      return w && o.workerCommands ? weekUsedOf((await o.workerCommands.cachedInfo(w.name, w.tokenHash)).info?.aiSetup, Date.now()) : null
+    },
     notify: (bot, text) => notifier.tell(bot, text),
     ownerLimits: () => readOwnerLimits(home),
     access: run => (run.access ? queueAccessRefusal(o.seeyouraiHome, run.access) : Promise.resolve('no record of what the start had')),

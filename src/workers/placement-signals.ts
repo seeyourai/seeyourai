@@ -1,9 +1,9 @@
 // What an AI setup says about each tool, as placement reads it: credit left, under 10% left, not signed in.
 
-import { lowCreditReason } from '../ai-setup/view.ts'
+import { CREDIT_READING_MAX_AGE_MS, lowCreditReason } from '../ai-setup/view.ts'
 import { type AiSetup, outOfCreditReason } from '../ai-setup/view.ts'
 import { JOB_HARNESSES, type JobHarness } from './job-store.ts'
-import { jobNameOf } from '../harness/which.ts'
+import { aboutOf, jobNameOf } from '../harness/which.ts'
 
 /** The computers a job could run on now: this one (when jobs here are on and a slot is free) and each enrolled worker (when connected). */
 /** The tools of a computer's AI setup whose meter shows no credit, by job harness. Unknown or old readings name nothing. */
@@ -38,4 +38,10 @@ export function signedOutOf(setup: AiSetup | null | undefined): Partial<Record<J
     if ((JOB_HARNESSES as readonly string[]).includes(key) && t.installed && t.signedIn === null) out[key as JobHarness] = true
   }
   return out
+}
+/** Percent used of the week of the Claude account that computer's jobs use (its report is of that account), or null: not reported, an old reading, or a week that began again since. */
+export function weekUsedOf(setup: AiSetup | null | undefined, now: number): number | null {
+  if (!setup || !(now - Date.parse(setup.readAt) <= CREDIT_READING_MAX_AGE_MS)) return null
+  const week = setup.tools.find(t => aboutOf(t.id)?.account === 'claude-plan')?.usage?.find(w => w.windowLabel === '7-day' && !w.group)
+  return week && !(Date.parse(week.resetsAt ?? '') <= now) ? week.pct : null
 }

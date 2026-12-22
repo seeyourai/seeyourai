@@ -8,6 +8,7 @@
 // off the queue unless somebody marked it.
 
 import { byPosition, isDone, isHuman, isStoppedByYou, isWaitingOnYou, type BoardTask } from '../lib/core/board-model.ts'
+import { computerLabel } from '../lib/core/local-worker.ts'
 import { minutesWords, oneLine } from './job-notice.ts'
 import { isRunnerChoice, RUNNER_CHOICES, type RunnerChoice } from './job-runner.ts'
 import type { Job, JobEvent } from './job-store.ts'
@@ -15,7 +16,7 @@ import { isFinal } from './job-store.ts'
 import { displayStatus } from './run-record.ts'
 
 export * from './work-queue-defaults.ts'
-import type { QueueOptions, QueueJobRef, QueueRun, QueueWindow, StopReason } from './work-queue-defaults.ts'
+import type { PlanUse, QueueOptions, QueueJobRef, QueueRun, QueueWindow, StopReason } from './work-queue-defaults.ts'
 import { CAP_HOURS, CAP_MAX_JOBS, CAP_MAX_USD, DEFAULT_MAX_JOBS, DEFAULT_MAX_USD, DEFAULT_NOW_HOURS, DEFAULT_SLOTS, DEFAULT_STOP_AT_PLAN, MAX_SLOTS, OVERNIGHT } from './work-queue-defaults.ts'
 import { READY_LABEL } from './work-queue-defaults.ts'
 
@@ -152,16 +153,22 @@ export function usdCommitted(jobs: readonly Job[]): number {
 }
 
 /**
- * Why it must stop taking cards now, or null. In the order the person would read it: stopped, the clock, the number of jobs, the money, the plan.
- * `plan`: the weekly percent used, null when it cannot be read (then the plan does not stop anything, and the status says so).
+ * Why it must stop taking cards now, or null. In the order the person would read it: stopped, the clock, the number of jobs, the money.
+ * The plan is asked for each card, of the computer that would run it (planFull).
  */
-export function stopNow(run: QueueRun, now: number, o: { committedUsd: number; plan: number | null }): StopReason | null {
+export function stopNow(run: QueueRun, now: number, o: { committedUsd: number }): StopReason | null {
   if (run.deadline && now >= run.deadline.at) return run.deadline.reason
   if (run.jobs.length >= run.options.maxJobs) return 'jobs'
   if (run.options.maxUsd > 0 && o.committedUsd >= run.options.maxUsd) return 'money'
-  if (o.plan !== null && o.plan >= run.options.stopAtPlan) return 'plan'
   return null
 }
+
+/** Why the run takes no card that uses this computer's Claude plan now, in words; null = it may. A plan that is not known stops nothing, and the status says so. */
+export const planFull = (o: Pick<QueueOptions, 'stopAtPlan'>, p: PlanUse): string | null =>
+  p.used !== null && p.used >= o.stopAtPlan ? `the weekly plan on ${computerLabel(p.computer)} is ${Math.round(p.used)}% used, and the run stops at ${o.stopAtPlan}%` : null
+
+/** "this computer 41%, demo-linux not known". */
+export const planWords = (plans: readonly PlanUse[]): string => plans.map(p => `${computerLabel(p.computer)} ${p.used === null ? 'not known' : `${Math.round(p.used)}%`}`).join(', ')
 
 /** Where the deadline falls once it begins: the window's close, or its hours, whichever comes first. */
 export function deadlineFor(o: QueueOptions, startedWorking: number): { at: number; reason: 'window' | 'hours' } | undefined {
@@ -183,7 +190,7 @@ export const SUMMARY_PREFIX = 'Queue summary: '
  * The ONE message at the end of a run: what ran, what is blocked or failed, what was spent, and why it stopped.
  * A job's own words are data and only appear as one short plain line (job-notice.ts oneLine).
  */
-export function summaryText(run: QueueRun, jobs: readonly SummaryJob[], o: { spentUsd: number; plan: number | null }): string {
+export function summaryText(run: QueueRun, jobs: readonly SummaryJob[], o: { spentUsd: number; plans: readonly PlanUse[] }): string {
   const lines: string[] = []
   let done = 0, blocked = 0, failed = 0, stopped = 0
   for (const { ref, job } of jobs) {
@@ -212,7 +219,8 @@ export function summaryText(run: QueueRun, jobs: readonly SummaryJob[], o: { spe
   const more = lines.length - out.length
   const skipped = run.skipped.length ? `\nSkipped ${run.skipped.length}: ${run.skipped.slice(0, 5).map(s => `${s.card} (${oneLine(s.reason, 80)})`).join(', ')}${run.skipped.length > 5 ? ' and more' : ''}.` : ''
   const spent = run.apiKey || o.spentUsd > 0 ? `API key spent: $${o.spentUsd.toFixed(2)} of $${run.options.maxUsd.toFixed(2)}.` : 'Nothing was billed to an API key.'
-  const plan = o.plan === null ? '' : ` Weekly plan used: ${Math.round(o.plan)}%.`
+  const known = o.plans.filter(p => p.used !== null)
+  const plan = known.length ? ` Weekly plan used: ${planWords(known)}.` : ''
   const why = `Stopped because ${STOP_WORDS[run.stopReason ?? 'stopped']}.`
   return `${head}${out.length ? `\n${out.join('\n')}` : ''}${more > 0 ? `\nand ${more} more` : ''}${skipped}\n${why} ${spent}${plan}`.slice(0, SUMMARY_CHARS)
 }
@@ -220,7 +228,7 @@ export function summaryText(run: QueueRun, jobs: readonly SummaryJob[], o: { spe
 // ---------------------------------------------------------------- the status line
 
 
-export function statusWords(run: QueueRun | null, now: number, o: { open: number; committedUsd: number; plan: number | null }): string {
+export function statusWords(run: QueueRun | null, now: number, o: { open: number; committedUsd: number }): string {
   if (!run) return 'The queue is not being worked.'
   const w = run.options
   const count = `${run.jobs.length} of ${w.maxJobs} jobs`

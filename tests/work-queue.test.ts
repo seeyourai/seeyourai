@@ -13,7 +13,7 @@ import { createJob } from '../src/workers/job-start.ts'
 import { changeBoard, loadBoard } from '../src/board/store.ts'
 import { newJob, isFinal, type Job } from '../src/workers/job-store.ts'
 import type { JobService } from '../src/workers/job-files.ts'
-import { deadlineFor, notReady, parseQueueOptions, parseWindow, readyCards, statusWords, stopNow, summaryText, usdCommitted, windowAt, type QueueRun } from '../src/workers/work-queue.ts'
+import { deadlineFor, notReady, parseQueueOptions, parseWindow, readyCards, statusWords, planFull, stopNow, summaryText, usdCommitted, windowAt, type QueueRun } from '../src/workers/work-queue.ts'
 import { authDir, createSession, loadAuth, saveAuth } from '../src/access/auth-store.ts'
 import { authPin, authSetPassword } from '../src/access/auth-cli.ts'
 import { revokeAllSessions, revokeSession } from '../src/access/auth-store.ts'
@@ -97,13 +97,13 @@ describe('when to stop, and the words', () => {
     if (!p.ok) throw new Error(p.error)
     return { id: 'q-1', options: p.options, apiKey: true, startedAt: 0, state: 'working', jobs: [], skipped: [], summary: 'none', ...o }
   }
-  test('the clock, the number of jobs, the money, then the plan; an unreadable plan stops nothing', () => {
-    expect(stopNow(run(), 10, { committedUsd: 0, plan: 10 })).toBeNull()
-    expect(stopNow(run({ deadline: { at: 5, reason: 'window' } }), 10, { committedUsd: 0, plan: 99 })).toBe('window')
-    expect(stopNow(run({ jobs: [{ id: 'j-1', card: 'A', title: '', at: 0 }, { id: 'j-2', card: 'B', title: '', at: 0 }] }), 10, { committedUsd: 0, plan: 0 })).toBe('jobs')
-    expect(stopNow(run(), 10, { committedUsd: 5, plan: 0 })).toBe('money')
-    expect(stopNow(run(), 10, { committedUsd: 0, plan: 90 })).toBe('plan')
-    expect(stopNow(run(), 10, { committedUsd: 0, plan: null })).toBeNull()
+  test('the clock, the number of jobs, the money; and the plan of one computer, where an unknown one stops nothing', () => {
+    expect(stopNow(run(), 10, { committedUsd: 0 })).toBeNull()
+    expect(stopNow(run({ deadline: { at: 5, reason: 'window' } }), 10, { committedUsd: 0 })).toBe('window')
+    expect(stopNow(run({ jobs: [{ id: 'j-1', card: 'A', title: '', at: 0 }, { id: 'j-2', card: 'B', title: '', at: 0 }] }), 10, { committedUsd: 0 })).toBe('jobs')
+    expect(stopNow(run(), 10, { committedUsd: 5 })).toBe('money')
+    expect(planFull({ stopAtPlan: 90 }, { computer: 'demo-linux', used: 90 })).toBe('the weekly plan on demo-linux is 90% used, and the run stops at 90%')
+    for (const used of [89, null]) expect(planFull({ stopAtPlan: 90 }, { computer: 'demo-linux', used })).toBeNull()
   })
   test('money counts the cap of an open API-key job and the reported cost of an ended one; a plan job costs nothing here', () => {
     const j = (o: object) => ({ ...newJob({ id: 'j-aaaaaa', worker: 'demo-linux', prompt: 'x', runner: 'agent-sdk', maxBudgetUsd: 3 }, 1), ...o }) as Job
@@ -111,7 +111,7 @@ describe('when to stop, and the words', () => {
     expect(usdCommitted([{ ...newJob({ id: 'j-bbbbbb', worker: 'demo-linux', prompt: 'x' }, 1), costUsd: 9 } as Job])).toBe(0)
   })
   test('status words say waiting, working, stopping and why it ended', () => {
-    const w = (r: QueueRun | null) => statusWords(r, at(23), { open: 1, committedUsd: 2, plan: 40 })
+    const w = (r: QueueRun | null) => statusWords(r, at(23), { open: 1, committedUsd: 2 })
     expect(w(null)).toBe('The queue is not being worked.')
     expect(w(run({ state: 'waiting' }))).toMatch(/Waiting for the window \(22:00 to 07:00\)/)
     expect(w(run({ deadline: { at: at(7, 0, 13), reason: 'window' } }))).toMatch(/Working the queue until 07:00: 1 running of 2, 0 of 2 jobs, \$2.00 of \$5.00/)
@@ -126,7 +126,7 @@ describe('when to stop, and the words', () => {
       { ref: r.jobs[1]!, job: job(2, { outcome: 'blocked', result: 'Which database should I use?' }), events: [] },
       { ref: r.jobs[2]!, job: job(3, { status: 'failed', reason: 'the worker disconnected' }), events: [] },
       { ref: r.jobs[3]!, job: job(4, { result: 'ok' }), events: [] },
-    ], { spentUsd: 1.234, plan: 61.4 })
+    ], { spentUsd: 1.234, plans: [{ computer: 'this-computer', used: 61.4 }, { computer: 'demo-linux', used: null }] })
     expect(text).toContain('4 cards worked: 2 done, 1 blocked, 1 failed')
     expect(text).not.toContain('pull request')
     expect(text).toContain('blocked, it needs an answer')
@@ -134,7 +134,7 @@ describe('when to stop, and the words', () => {
     expect(text).toContain('Skipped 1: HELP-9')
     expect(text).toContain('Stopped because the window closed.')
     expect(text).toContain('API key spent: $1.23 of $5.00')
-    expect(text).toContain('Weekly plan used: 61%')
+    expect(text).toContain('Weekly plan used: this computer 61%.')
     expect(text).not.toContain('](') // the card's markdown cannot make a link in the summary
     expect(text.length).toBeLessThan(3500)
   })
@@ -161,23 +161,27 @@ async function setup(opts: { cards?: { title: string; labels?: string[]; assigne
   for (const c of cards) await changeBoard(botDir, { action: 'add', title: c.title, labels: c.labels ?? ['ready'], ...(c.assignee ? { assignee: c.assignee } : {}) }, new Date(), '@human')
   const ids = (await loadBoard(botDir, 'helperbot')).tasks.map(t => t.id)
   const fake = fakeJobs()
-  const state = { now: at(23), plan: opts.plan === undefined ? 10 : opts.plan, quiet: opts.quiet ?? false, told: [] as { bot: string; text: string }[], starts: [] as { card: string; grant: { queue: string; apiKey: boolean } }[], refuse: new Set<string>(), owner: undefined as { maxBudgetUsd?: number } | undefined, denied: null as string | null, snapFail: false, accessThrows: false }
+  const state = { now: at(23), plan: opts.plan === undefined ? 10 : opts.plan, quiet: opts.quiet ?? false, told: [] as { bot: string; text: string }[], starts: [] as { card: string; grant: { queue: string; apiKey: boolean } }[], refuse: new Set<string>(), owner: undefined as { maxBudgetUsd?: number } | undefined, denied: null as string | null, snapFail: false, accessThrows: false, plans: {} as Record<string, number | null> }
   const make = (): WorkQueue => createWorkQueue({
     home, jobs: fake.jobs,
     botDir: async b => (b === 'helperbot' ? botDir : null),
     decl: async () => undefined,
     start: async (bot, card, grant) => {
       if (state.refuse.has(card)) return { ok: false, error: 'refused for the test' }
-      state.starts.push({ card, grant })
       const labels = (await loadBoard(botDir, bot)).tasks.find(x => x.id === card)?.labels ?? []
+      const worker = labels.find(l => l.startsWith('on:'))?.slice(3) ?? 'demo-linux'
       const key = labels.includes('runner:agent-sdk')
-      const job = newJob({ id: `j-${String(fake.all.length + 1).padStart(6, '0')}`, worker: 'demo-linux', prompt: 'x', card: { bot, id: card }, askedBy: bot, queue: grant.queue, ...(key ? { runner: 'agent-sdk' as const, maxBudgetUsd: 5 } : {}) }, state.now)
+      // What the job maker does: the plan of the computer it picked, for a job that uses it.
+      const full = key ? null : await grant.planFull?.(worker)
+      if (full) return { ok: false, error: full, plan: true }
+      state.starts.push({ card, grant })
+      const job = newJob({ id: `j-${String(fake.all.length + 1).padStart(6, '0')}`, worker, prompt: 'x', card: { bot, id: card }, askedBy: bot, queue: grant.queue, ...(key ? { runner: 'agent-sdk' as const, maxBudgetUsd: 5 } : {}) }, state.now)
       fake.all.push({ ...job, status: 'running' })
       // What Run now does: the card moves to In Progress.
       await changeBoard(botDir, { action: 'move', id: card, status: 'In Progress' }, new Date(), '@human')
       return { ok: true, job }
     },
-    plan: async () => state.plan,
+    plan: async computer => (computer in state.plans ? state.plans[computer]! : state.plan),
     ownerLimits: async () => state.owner ?? {},
     access: async () => { if (state.accessThrows) throw new Error('unreadable'); return state.denied },
     snapshot: async () => { if (state.snapFail) throw new Error('unreadable'); return { signIn: true, terminal: true, revoked: '0:0' } },
@@ -236,8 +240,8 @@ describe('working the queue', () => {
     await begin(t, { maxJobs: 2 })
     await t.q.tick()
     expect(t.state.starts).toHaveLength(2)
-    // every job is made for the queue: the job service sends no notice of its own (job-store newJob)
-    expect(t.fake.all.every(j => j.queue === t.state.starts[0]!.grant.queue && j.notice?.state === 'skipped')).toBe(true)
+    // every job is made for the queue: the job service tells the owner of none of them alone (see 'the job record')
+    expect(t.fake.all.every(j => j.queue === t.state.starts[0]!.grant.queue)).toBe(true)
     await t.q.tick()
     expect((await loadRun(t.home))?.state).toBe('ending')
     expect(t.state.told).toHaveLength(0)
@@ -295,6 +299,22 @@ describe('working the queue', () => {
     await u.q.tick()
     expect(u.state.starts).toHaveLength(2)
     expect((await u.q.status()).plan).toBeNull()
+  })
+
+  test('the plan that counts is the one of the computer the card runs on, not this computer\'s', async () => {
+    const t = await setup({ plan: null, cards: [{ title: 'Full', labels: ['ready', 'on:demo-linux'] }, { title: 'Roomy', labels: ['ready', 'on:demo-mac'] }, { title: 'Key', labels: ['ready', 'on:demo-linux', 'runner:agent-sdk'] }] })
+    t.state.plans = { 'this-computer': 99, 'demo-linux': 95, 'demo-mac': 20 }
+    await begin(t, { slots: 3 }, true)
+    await t.q.tick()
+    // The full one is left where it is (not called broken), the others go. Only the full one is left, but a job is open: the run goes on.
+    expect(t.state.starts.map(s => s.card)).toEqual([t.ids[1]!, t.ids[2]!])
+    expect(await loadRun(t.home)).toMatchObject({ state: 'working', skipped: [] })
+    for (const j of [...t.fake.all]) t.fake.finish(j.id)
+    await t.q.tick()
+    expect(await loadRun(t.home)).toMatchObject({ state: 'ended', stopReason: 'plan', skipped: [] })
+    t.state.plans['demo-linux'] = null
+    expect(await t.q.status()).toMatchObject({ plan: 20, plans: [{ computer: 'demo-mac', used: 20 }, { computer: 'demo-linux', used: null }] })
+    expect(t.state.told[0]!.text).toContain('Weekly plan used: demo-mac 20%, demo-linux 95%.')
   })
 
   test('a card the run cannot start is skipped and named, and the next one is taken', async () => {
@@ -473,10 +493,37 @@ describe('the command line and the panel', () => {
 })
 
 describe('the job record', () => {
-  test('a job made for the queue is never told about alone', () => {
+  test('when a queue job ends, its agent gets the mail any job sends, at once and once; the owner hears of it only in the summary', async () => {
+    for (const night of [false, true]) {
+      const home = await temp('mail')
+      const botDir = join(home, 'brains', 'helperbot')
+      await mkdir(botDir, { recursive: true })
+      const told: string[] = [], mailed: string[] = []
+      const jobs = createJobService({
+        home, authDirPath: join(home, 'auth'), botDir: async () => botDir, localEnabled: async () => true, log: () => {}, ownerNotices: true, quiet: () => night,
+        notifier: { tell: async (_, text) => { told.push(text); return true }, mail: async (agent, job) => { mailed.push(`${agent} ${job.id}`) } },
+      })
+      const end = async (queue?: string) => {
+        const r = await jobs.create({ worker: 'this-computer', prompt: 'x', card: { bot: 'helperbot', id: `HELP-${queue ? 1 : 2}` }, askedBy: 'helperbot', ...(queue ? { queue } : {}) } as never)
+        if (!r.ok) throw new Error(r.error)
+        const c = (await jobs.claimNext('this-computer'))!
+        await jobs.finish(r.job.id, 'this-computer', c.jobKey, { status: 'done', result: 'All done.', exitCode: 0 })
+        await jobs.list() // it sweeps: nothing is sent twice
+        await jobs.flushNotices()
+        return r.job.id
+      }
+      const queued = await end('q-1')
+      expect([told, mailed]).toEqual([[], [`helperbot ${queued}`]])
+      expect((await jobs.get(queued))?.notice?.state).toBe('sent') // not held: nothing about it waits for the morning
+      const plain = await end()
+      expect(mailed).toEqual([`helperbot ${queued}`, `helperbot ${plain}`])
+      expect(told).toHaveLength(night ? 0 : 1)
+    }
+  })
+  test('a job made for the queue says so', () => {
     const j = newJob({ id: 'j-aaaaaa', worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: 'HELP-1' }, queue: 'q-1' }, 1)
     expect(j.queue).toBe('q-1')
-    expect(j.notice).toEqual({ state: 'skipped' })
+    expect(j.notice).toEqual({ state: 'due' })
     expect(newJob({ id: 'j-bbbbbb', worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: 'HELP-1' } }, 1).notice).toEqual({ state: 'due' })
     expect(isFinal('done')).toBe(true)
   })
@@ -498,10 +545,10 @@ describe('a queue card is a normal Run now job', () => {
     return { home, botDir, ids, jobs, o }
   }
 
-  test('through the same checks: the card moves to In Progress, the job is the queue\'s, no notice of its own, and it needs no owner session at 3 a.m.', async () => {
+  test('through the same checks: the card moves to In Progress, the job is the queue\'s, and it needs no owner session at 3 a.m.', async () => {
     const t = await real()
     const r = await startQueuedJob(t.o, 'helperbot', t.ids[0]!, { queue: 'q-1', apiKey: false })
-    expect(r).toMatchObject({ ok: true, job: { queue: 'q-1', card: { id: t.ids[0] }, worker: 'this-computer', notice: { state: 'skipped' } } })
+    expect(r).toMatchObject({ ok: true, job: { queue: 'q-1', card: { id: t.ids[0] }, worker: 'this-computer' } })
     expect((await loadBoard(t.botDir, 'helperbot')).tasks.find(x => x.id === t.ids[0])?.status).toBe('In Progress')
     // the same card again: it has an open job
     expect(await startQueuedJob(t.o, 'helperbot', t.ids[0]!, { queue: 'q-1', apiKey: false })).toMatchObject({ ok: false })
@@ -523,6 +570,16 @@ describe('a queue card is a normal Run now job', () => {
     const refused = await run({ card: id })
     expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([422, expect.stringContaining('so it was not sent')])
     expect((await run({ card: t.ids[0], prompt: secret })).status).toBe(201)
+  })
+
+  test('the job maker asks for the plan of the computer it picked, and only for a job that uses the Claude plan', async () => {
+    const t = await real()
+    const asked: string[] = []
+    const grant = { queue: 'q-1', apiKey: true, planFull: async (c: string) => { asked.push(c); return 'no plan left there' } }
+    expect(await startQueuedJob(t.o, 'helperbot', t.ids[0]!, grant)).toEqual({ ok: false, error: 'no plan left there', plan: true })
+    expect((await loadBoard(t.botDir, 'helperbot')).tasks.find(x => x.id === t.ids[0])?.status).toBe('To Do')
+    expect(await startQueuedJob(t.o, 'helperbot', t.ids[1]!, grant)).toMatchObject({ ok: true, job: { runner: 'agent-sdk' } })
+    expect(asked).toEqual(['this-computer'])
   })
 
   test('a queued card reads its tier: label, else it is a Workhorse job', async () => {
@@ -710,7 +767,7 @@ describe('the review fixes', () => {
     const p = parseQueueOptions({}, 'helperbot')
     if (!p.ok) throw new Error('x')
     const run: QueueRun = { id: 'q-1', options: p.options, apiKey: false, startedAt: 0, state: 'ended', jobs: [{ id: 'j-000001', card: 'HELP-9\nline [x](http://evil.example)', title: 't', at: 0 }], skipped: [], summary: 'none', stopReason: 'empty' }
-    expect(summaryText(run, [{ ref: run.jobs[0]!, job: null, events: [] }], { spentUsd: 0, plan: null })).not.toContain('\nline')
+    expect(summaryText(run, [{ ref: run.jobs[0]!, job: null, events: [] }], { spentUsd: 0, plans: [] })).not.toContain('\nline')
   })
 
   test('a saved run that this version could not have made is no run', async () => {
@@ -761,6 +818,6 @@ describe('the review fixes', () => {
     if (!p.ok) throw new Error('x')
     const run: QueueRun = { id: 'q-1', options: p.options, apiKey: false, startedAt: 0, state: 'ended', jobs: [{ id: 'j-000001', card: 'HELP-1', title: 'Title', at: 0 }], skipped: [], summary: 'none', stopReason: 'window' }
     const job = { ...newJob({ id: 'j-000001', worker: 'demo-linux', prompt: 'x', card: { bot: 'helperbot', id: 'HELP-1' }, queue: 'q-1' }, 1), status: 'running', questions: [{ id: 'q1', text: 'Which one?', askedAt: 1 }] } as Job
-    expect(summaryText(run, [{ ref: run.jobs[0]!, job, events: [] }], { spentUsd: 0, plan: null })).toContain('waiting for your answer (job j-000001)')
+    expect(summaryText(run, [{ ref: run.jobs[0]!, job, events: [] }], { spentUsd: 0, plans: [] })).toContain('waiting for your answer (job j-000001)')
   })
 })

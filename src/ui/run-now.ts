@@ -28,6 +28,12 @@ export function jobWords(job: Job, now: number): string {
   return `Failed on ${where}${j.reason ? ` (${j.reason})` : ''}`
 }
 
+/** Before a press: what the card's labels build, so the owner sees it. Null = they name nothing. */
+export function buildWords(b: { repo?: string; ref?: string; model?: string } | undefined): string | null {
+  if (b?.repo) return `Builds ${b.repo}${b.ref ? ` at ${b.ref}` : ''}${b.model ? `, with model ${b.model}` : ''} (the card's labels).`
+  return b?.model ? `Uses model ${b.model} (the card's label).` : null
+}
+
 /** Before a press, when an API key pays for it: the terms, in words (up to what, from which key). Null = not an API-key job. */
 export function billedWords(t: { billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: string; worker?: string; problem?: string } | null | undefined): string | null {
   if (!t?.billed) return null

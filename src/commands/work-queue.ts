@@ -11,8 +11,8 @@ import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { boardOf } from '../board/index.ts'
 import type { BoardTask } from '../lib/core/board-model.ts'
-import { chooseRunner, deadlineFor, inQuietHours, isOpenRun, type QueueGrant, type QueueOptions, readyCards, statusWords, stopNow, type StopReason, type SummaryJob, summaryText, usdCommitted, validQueueOptions, windowAt } from '../workers/app.ts'
-import { isFinal, type Job, jobLimits, type JobService, type QueueAccess, type QueueRun, type QueueStatus } from '../workers/index.ts'
+import { chooseRunner, deadlineFor, inQuietHours, isOpenRun, planFull, type QueueGrant, type QueueOptions, type QueueStart, readyCards, statusWords, stopNow, type StopReason, type SummaryJob, summaryText, usdCommitted, validQueueOptions, windowAt } from '../workers/app.ts'
+import { isFinal, type Job, jobLimits, type JobService, LOCAL_WORKER, type QueueAccess, type QueueRun, type QueueStatus } from '../workers/index.ts'
 export type { QueueStatus }
 
 export interface WorkQueueDeps {
@@ -23,9 +23,9 @@ export interface WorkQueueDeps {
   /** The agent's own declaration (its env file), for its Runs on and job limits. */
   decl: (bot: string) => Promise<Record<string, string | undefined> | undefined>
   /** Make a card's job through Run now's checks; refused = the words why. */
-  start: (bot: string, card: string, grant: QueueGrant) => Promise<{ ok: true; job: Job } | { ok: false; error: string }>
-  /** The weekly plan used, in percent; null = cannot be read. */
-  plan: () => Promise<number | null>
+  start: (bot: string, card: string, grant: QueueGrant) => Promise<QueueStart>
+  /** The week used, in percent, of the Claude account that this computer's jobs use; null = not known. */
+  plan: (computer: string) => Promise<number | null>
   /** Tell the owner through the agent's own channel. True = it reached them. */
   notify: (bot: string, text: string) => Promise<boolean>
   /** The owner's own ceilings for an API-key job (job-limits.ts), so a card's cap is counted as the job will really be made. */
@@ -79,6 +79,9 @@ export function createWorkQueue(d: WorkQueueDeps): WorkQueue {
     chain = run.catch(() => {})
     return run
   }
+  const planUse = async (computer: string) => ({ computer, used: await d.plan(computer).catch(() => null) })
+  /** The plans the run draws on: of each computer its jobs are on, or of this one before there are any. */
+  const plansOf = (jobs: readonly Job[]) => Promise.all([...new Set(jobs.length ? jobs.map(j => j.worker) : [LOCAL_WORKER])].map(planUse))
   const mineOf = async (run: QueueRun): Promise<Job[]> => (await d.jobs.list()).filter(j => j.queue === run.id)
 
   async function sendSummary(run: QueueRun): Promise<void> {
@@ -88,8 +91,8 @@ export function createWorkQueue(d: WorkQueueDeps): WorkQueue {
       parts.push({ ref, job: got?.job ?? null, events: got?.events ?? [] })
     }
     const spent = usdCommitted(parts.flatMap(p => (p.job ? [p.job] : [])))
-    const plan = await d.plan().catch(() => null)
-    const text = summaryText(run, parts, { spentUsd: spent, plan })
+    const plans = await plansOf(parts.flatMap(p => (p.job ? [p.job] : [])))
+    const text = summaryText(run, parts, { spentUsd: spent, plans })
     let reached = false
     try { reached = await d.notify(run.options.bot, text) } catch (e) { log(`summary for ${run.options.bot}: ${e instanceof Error ? e.message : String(e)}`) }
     run.summary = reached ? 'sent' : 'unreached'
@@ -113,20 +116,23 @@ export function createWorkQueue(d: WorkQueueDeps): WorkQueue {
     if (!dir) return 'stopped'
     const decl = await d.decl(o.bot).catch(() => undefined)
     const owner = d.ownerLimits ? await d.ownerLimits().catch(() => undefined) : undefined
+    // Cards whose computer has no plan left for this run: not skipped for good, the next one may run elsewhere.
+    const held = new Set<string>()
     for (;;) {
       const open = mine.filter(j => !isFinal(j.status)).length
       if (open >= o.slots) return null
-      const stop = stopNow(run, now(), { committedUsd: usdCommitted(mine), plan: null })
+      const stop = stopNow(run, now(), { committedUsd: usdCommitted(mine) })
       if (stop) return stop
       const board = await boardOf({ dir, name: o.bot }).read()
-      const skip = new Set<string>([...run.jobs.map(j => j.card), ...run.skipped.map(s => s.card)].map(s => s.toLowerCase()))
+      const skip = new Set<string>([...held, ...run.jobs.map(j => j.card), ...run.skipped.map(s => s.card)].map(s => s.toLowerCase()))
       for (const j of await d.jobs.list()) if (j.card && !isFinal(j.status)) skip.add(j.card.id.toLowerCase())
       const next = readyCards(board.tasks, board.statuses, skip)[0]
       // Nothing ready now, but a running job may finish and unblock a card: keep working until nothing runs and nothing is ready.
-      if (!next) return open > 0 ? null : 'empty'
+      if (!next) return open > 0 ? null : held.size ? 'plan' : 'empty'
       const why = await cannotStart(run, next, mine, decl, owner)
       if (why) { run.skipped.push({ card: next.id, reason: why }); await saveRun(d.home, run); continue }
-      const r = await d.start(o.bot, next.id, { queue: run.id, apiKey: run.apiKey, remainingUsd: Math.max(0, o.maxUsd - usdCommitted(mine)), ...(o.runner ? { runner: o.runner } : {}) })
+      const r = await d.start(o.bot, next.id, { queue: run.id, apiKey: run.apiKey, remainingUsd: Math.max(0, o.maxUsd - usdCommitted(mine)), ...(o.runner ? { runner: o.runner } : {}), planFull: async computer => planFull(o, await planUse(computer)) })
+      if (!r.ok && r.plan) { held.add(next.id.toLowerCase()); continue }
       if (!r.ok) { run.skipped.push({ card: next.id, reason: r.error }); await saveRun(d.home, run); continue }
       run.jobs.push({ id: r.job.id, card: next.id, title: next.title, at: now() })
       mine.push(r.job)
@@ -176,11 +182,7 @@ export function createWorkQueue(d: WorkQueueDeps): WorkQueue {
     }
     const mine = await mineOf(run)
     if (run.state === 'working') {
-      const plan = await d.plan().catch(() => null)
-      let stop = stopNow(run, t, { committedUsd: usdCommitted(mine), plan })
-      if (!stop) {
-        stop = await fill(run, mine)
-      }
+      const stop = stopNow(run, t, { committedUsd: usdCommitted(mine) }) ?? await fill(run, mine)
       if (stop) { run.state = 'ending'; run.stopReason = stop; await saveRun(d.home, run) }
     }
     if (run.state === 'ending' && mine.every(j => isFinal(j.status))) {
@@ -195,14 +197,16 @@ export function createWorkQueue(d: WorkQueueDeps): WorkQueue {
       return serial(async () => {
         const run = await loadRun(d.home)
         const mine = run ? await mineOf(run) : []
-        const plan = await d.plan().catch(() => null)
+        const plans = await plansOf(mine)
+        const known = plans.flatMap(p => p.used ?? [])
+        const plan = known.length ? Math.max(...known) : null
         const open = mine.filter(j => !isFinal(j.status)).length
         const committedUsd = usdCommitted(mine)
         let ready: number | undefined
         const name = bot ?? run?.options.bot
         const dir = name ? await d.botDir(name) : null
         if (dir && name) { const b = await boardOf({ dir, name }).read().catch(() => null); if (b) ready = readyCards(b.tasks, b.statuses).length }
-        return { run, words: statusWords(run, now(), { open, committedUsd, plan }), open, committedUsd, plan, ...(ready !== undefined ? { ready } : {}) }
+        return { run, words: statusWords(run, now(), { open, committedUsd }), open, committedUsd, plan, plans, ...(ready !== undefined ? { ready } : {}) }
       })
     },
     begin(options, o) {

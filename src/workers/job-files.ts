@@ -124,7 +124,7 @@ export interface JobService {
     billing?: JobBilling
     maxBudgetUsd?: number
     maxTurns?: number
-    /** The queue run starting it (workers/work-queue.ts): no notice of its own. */
+    /** The queue run starting it (workers/work-queue.ts): the owner gets no notice of its own. */
     queue?: string
     /** The job works on input from outside the owner (a label such as 'mail'): what it proposes is quarantined. */
     outside?: string
@@ -446,7 +446,8 @@ export function createJobService(o: JobServiceOpts): JobService {
 
   /**
    * A card's job has ended and the owner is not told yet: work out what to say and save that it is being said, then
-   * queue it (or hold it for the morning). The main agent's mail goes at once either way: it is not a ping. Inside serial.
+   * queue it (or hold it for the morning). The main agent's mail goes at once either way: it is not a ping. A queue run's job is
+   * mailed about the same, and the owner hears of it in the run's one summary only. Inside serial.
    */
   const planNotice = async (job: Job): Promise<Job> => {
     if (!o.notifier || !job.card || job.notice?.state !== 'due' || !isFinal(job.status)) return job
@@ -461,11 +462,12 @@ export function createJobService(o: JobServiceOpts): JobService {
     const botDir = await o.botDir(job.card.bot)
     if (botDir) title = (await boardOf({ dir: botDir, name: job.card.bot }).read().catch(() => null))?.tasks.find(t => t.id.toLowerCase() === job.card!.id.toLowerCase())?.title
     const text = noticeText({ job, kind, ...(title ? { title } : {}), events })
-    const held = ownerNotices && quiet(now())
+    const tellOwner = ownerNotices && !job.queue
+    const held = tellOwner && quiet(now())
     const next: Job = { ...job, notice: { state: held ? 'held' : 'sending', at: now(), text } }
     await save(next)
     // Held: only the mail goes now; the owner's message waits (see releaseHeld).
-    outbox.push({ agent: job.card.bot, ...(ownerNotices && !held ? { text } : {}), ids: held ? [] : [job.id], mail: { job: next, text } })
+    outbox.push({ agent: job.card.bot, ...(tellOwner && !held ? { text } : {}), ids: held ? [] : [job.id], mail: { job: next, text } })
     return next
   }
 

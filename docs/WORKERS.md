@@ -595,7 +595,8 @@ of git, autosync and any folder a tool reads `CLAUDE.md` or `AGENTS.md` from. Th
 
 A job counts as outside input when the owner did not start it: any job made over the API without the owner's signed-in
 session (an agent starting a job) is marked `outside: agent`, and `seeyourai job run --outside` or an `outside` label of
-your own (for example `mail`) marks one too. The owner's own Run now and a queue run the owner started are not outside. A
+your own (for example `mail`) marks one too. The owner's own Run now and a queue run the owner started are not outside, except when only a card's `repo:` label names the
+job's repo ([Work the queue](WORKERS-QUEUE.md)): an agent can write a label, so that job counts as the agent's. A
 job cannot set or clear the mark, and a job on outside input cannot archive a skill. An agent has at most 20 held changes
 (apart from the 50 queued ones); a held change nobody promotes or drops is deleted after 14 days.
 
