@@ -19,7 +19,7 @@ import { cannotRead, noteRepoAccess, repoRefused, UNREADABLE_MS } from '../src/w
 import { saveTrustedComputers } from '../src/workers/trusted-computers.ts'
 import { commandsDir, parseWorkerInfo } from '../src/workers/worker-commands.ts'
 import { workerLines } from '../src/workers/worker-list.ts'
-import { consumeInvite, createInvite } from '../src/workers/worker-tokens.ts'
+import { consumeInvite, createInvite, loadWorkers } from '../src/workers/worker-tokens.ts'
 import { newWorkerKeys } from '../src/workers/worker-trust.ts'
 
 const temps: string[] = []
@@ -240,7 +240,8 @@ describe('a repo a computer cannot download', () => {
   test('a job with the owner\'s setup command moves only where that may run', async () => {
     for (const trusted of [['demo-linux'], ['demo-linux', 'demo-mac']]) {
       const t = await setup()
-      await saveTrustedComputers(t.home, trusted)
+      const now = Object.fromEntries((await loadWorkers(authDir(t.home))).workers.map(w => [w.name, w.tokenHash]))
+      await saveTrustedComputers(t.home, trusted, now) // as the dashboard saves it, for these enrollments
       const made = await t.jobs.create({ worker: 'demo-linux', prompt: 'x', repo: REPO, setupRun: 'bun install', placed: 'Best available: demo-linux' })
       if (!made.ok) throw new Error(made.error)
       expect((await t.end('demo-linux', refusal)).body.status).toBe(trusted.length > 1 ? 'queued' : 'failed')

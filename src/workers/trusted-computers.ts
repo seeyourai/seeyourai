@@ -20,6 +20,7 @@
 
 import { join } from 'node:path'
 import { readFile } from 'node:fs/promises'
+import { authDir } from '../access/index.ts'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { loadWorkers, WORKER_NAME_RE } from './worker-tokens.ts'
@@ -133,6 +134,11 @@ export const onOutsideInput = (outside: string | undefined): boolean => typeof o
 /** Does this job get its computer's trust: a marked computer (and enrollment), and a job started by the owner or the owner's agents. */
 export async function jobTrustedComputer(home: string, job: { worker?: string; outside?: string }, enrollment?: string): Promise<boolean> {
   return !onOutsideInput(job.outside) && await computerTrustedFor(home, job.worker, enrollment)
+}
+
+/** The same before any worker has taken the job: asked for the computer's enrollment of now. Asked again, of the one that takes it, when it is handed out. */
+export async function jobTrustedThere(home: string, job: { worker?: string; outside?: string }): Promise<boolean> {
+  return jobTrustedComputer(home, job, (await loadWorkers(authDir(home))).workers.find(w => w.name === job.worker)?.tokenHash)
 }
 
 /** What the worker makes of the primary's word: only a literal `true` opens anything; a missing or odd value is strict. */

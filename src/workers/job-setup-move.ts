@@ -13,7 +13,7 @@ import { placeJob } from './job-placement.ts'
 import { configOf, type JobRouteOpts } from './job-route-kit.ts'
 import { homeOf } from '../commands/route-kit.ts'
 import { trustedForSetup } from './setup-phase.ts'
-import { jobTrustedComputer } from './trusted-computers.ts'
+import { jobTrustedThere } from './trusted-computers.ts'
 import { loadTrustedRepos } from './trusted-repos.ts'
 
 /** Did the worker end the job because its sandbox cannot run the setup step? */
@@ -27,7 +27,7 @@ const asBefore = (job: Job) => ({
 
 /** May this job's own setup command (`--setup`) run there too? As at its start (job-start.ts): without it the agent would start with no setup and no word of it. */
 const setupGoesToo = async (o: JobRouteOpts, job: Job, computer: string): Promise<boolean> =>
-  !job.setupRun || await jobTrustedComputer(homeOf(o), { ...job, worker: computer }) || trustedForSetup(await loadTrustedRepos(homeOf(o)), job.repo ?? '')
+  !job.setupRun || await jobTrustedThere(homeOf(o), { ...job, worker: computer }) || trustedForSetup(await loadTrustedRepos(homeOf(o)), job.repo ?? '')
 
 /**
  * The worker may not read the job's repo (workers/repo-access.ts), so no agent started. A job nobody named a computer for is

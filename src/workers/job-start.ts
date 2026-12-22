@@ -19,7 +19,7 @@ import { gatherRecentMessages } from './recent-messages.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES, PackageError, parseMemoryList } from '../link/agent-package.ts'
 import { loadAllowedHosts, validateAllowHosts } from './allow-hosts.ts'
 import { loadTrustedRepos } from './trusted-repos.ts'
-import { computerTrustedFor, jobTrustedComputer, OWNER_AGENT_OUTSIDE } from './trusted-computers.ts'
+import { computerTrustedFor, jobTrustedThere, OWNER_AGENT_OUTSIDE } from './trusted-computers.ts'
 import { setupRunProblem } from './job-setup.ts'
 import { trustedForSetup } from './setup-phase.ts'
 import { normalizeJobHarness, repoHarnessRefusal, REPO_HARNESSES, validateJobModel } from './job-command.ts'
@@ -398,7 +398,7 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     if (label) return no('a job on outside input (an outside label) cannot be given a setup command', 403)
     if (ownerSessionRefusal(ctx) !== null) return no('only the owner\'s signed-in session may give a job a setup command (--setup): it runs on the worker with network. Ask the owner to run the job, or put the command in the repo\'s .seeyourai/job.json', 403, { reason: 'owner-only' })
     // (A job on outside input never reaches here: refused above.)
-    if (!await jobTrustedComputer(homeOf(o), { worker, ...(outside ? { outside } : {}) }) && !trustedForSetup(await loadTrustedRepos(homeOf(o)), repo)) return no(`${repo} is not on the list of repos trusted to install (over https or ssh), so no setup runs for it. Add it first: seeyourai job repos allow <url> (or Computers, "Repos trusted to install", signed in)`, 409, { reason: 'not-trusted' })
+    if (!await jobTrustedThere(homeOf(o), { worker, ...(outside ? { outside } : {}) }) && !trustedForSetup(await loadTrustedRepos(homeOf(o)), repo)) return no(`${repo} is not on the list of repos trusted to install (over https or ssh), so no setup runs for it. Add it first: seeyourai job repos allow <url> (or Computers, "Repos trusted to install", signed in)`, 409, { reason: 'not-trusted' })
     setupRun = b.setup as string
   }
   // A tool named (or implied) with no credit left on the computer it would run on: fail now with the meter's reason, not after a start.
