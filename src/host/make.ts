@@ -56,13 +56,16 @@ export function ensureSays(r: EnsureResult): string {
     case 'exists': return `This computer's Host is ${r.name}.`
     case 'off': return 'The Host is off on this computer; turn it on in Settings (Agent settings, Host)'
     case 'removed': return `The Host was removed on this computer, so it is not made again. To have it back, turn the Host on in Settings (Agent settings, Host)`
-    case 'no-agents': return 'No agents yet: the Host is made after the first one.'
+    case 'no-agents': return 'No agents yet, and Claude is not signed in here: the Host is made once it is.'
     case 'busy': return 'Another run is making the Host right now.'
   }
 }
 
-/** Why nothing should be made now, or null when one should. */
-function notNow(home: string): EnsureResult | null {
+/**
+ * Why nothing should be made now, or null when one should. On a computer with no agents the Host is its first one, and is
+ * made only when Claude is signed in there (`signedIn`): before that the setup is still asking for it.
+ */
+function notNow(home: string, signedIn: boolean): EnsureResult | null {
   if (maintainerOff(loadGlobalConfig(home))) return { made: false, why: 'off' }
   const there = maintainerOf(home)
   if (there) return { made: false, why: 'exists', name: there.name }
@@ -70,7 +73,7 @@ function notNow(home: string): EnsureResult | null {
   // The one made here was removed: the owner's choice, kept.
   const rec = readMaintainerRecord(home)
   if (rec && !bots.some(b => b.id === rec.id)) return { made: false, why: 'removed', name: rec.name }
-  if (!bots.length) return { made: false, why: 'no-agents' }
+  if (!bots.length && !signedIn) return { made: false, why: 'no-agents' }
   return null
 }
 
@@ -171,13 +174,15 @@ export async function setHostSwitch(on: boolean, d: EnsureDeps): Promise<{ lines
 /** Makes the Host when this install should have one and has none. */
 export async function ensureMaintainer(d: EnsureDeps): Promise<EnsureResult> {
   const home = d.seeyouraiHome
-  const skip = notNow(home)
+  // Asked only when it decides something: the check starts `claude`.
+  const signedIn = readBotNames(home).length === 0 && (await d.newBotDeps?.signedIn?.().catch(() => null))?.state === 'ok'
+  const skip = notNow(home, signedIn)
   if (skip) return skip
   const unlock = lock(home, (d.now ?? Date.now)())
   if (!unlock) return { made: false, why: 'busy' }
   try {
     // Again, inside the lock: another run may have just made it.
-    const again = notNow(home)
+    const again = notNow(home, signedIn)
     if (again) return again
     const bots = readBotNames(home)
     const tried = new Set<string>()
