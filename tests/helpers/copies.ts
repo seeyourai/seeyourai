@@ -59,7 +59,8 @@ export async function copiesWorld() {
     home, landing, authDirPath: authDir(home), now: () => clock.t, log: () => {}, localEnabled: async () => true,
     botDir: async b => (b === 'helperbot' ? botDir : null), mail: createJobMail({ home, botsDir: join(home, 'bots') }),
   })
-  const opts: JobRouteOpts = { botsDir: join(home, 'bots'), seeyouraiHome: home, jobs, identify: async () => null, fromJob: async () => false, localBrowser: async () => false, now: () => clock.t, log: () => {} }
+  // No `botsDir`, as in the installed dashboard: the agents' files are then found under the home.
+  const opts: JobRouteOpts = { seeyouraiHome: home, jobs, identify: async () => null, fromJob: async () => false, localBrowser: async () => false, now: () => clock.t, log: () => {} }
   jobs.bindCopies(copyHooks(opts))
 
   type J = { id: string; key: string }
