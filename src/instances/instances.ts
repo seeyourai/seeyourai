@@ -24,7 +24,7 @@ import { boardOf, type BoardAction } from '../board/index.ts'
 import { STOPPED_LABEL, isStoppedByYou } from '../lib/core/board-model.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
 import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, type BrainLookup, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lookupAgentOf, lookupLog, lowCreditOf, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, onOutsideInput, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, runLookup, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, withInstance, WORKER_NAME_RE, jobsAt, workersAt } from '../workers/index.ts'
-import { cloneTitle } from '../workers/view.ts'
+import { cloneTitle, nameClone } from '../workers/view.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from './clone-chat.ts'
 import { creditsAi } from '../lib/bot/attribution.ts'
 import { findHarnessBin } from '../harness/index.ts'
@@ -371,8 +371,10 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     } else if (a.ref !== undefined) return { ok: false as const, error: '--ref requires --repo <url>' }
     if (repoArgs && a.on === undefined && a.runner !== 'agent-sdk') return { ok: false as const, error: 'an instance with --repo runs on a worker computer, where its commits are packed and sent back: name one with --on' }
     if (repoArgs && a.runner === 'agent-sdk') return { ok: false as const, error: 'a repo checkout is not available for the API-key runner' }
-    if (a.on !== undefined) return startRemote(a, agent, task, info, repoArgs)
-    if (a.runner === 'agent-sdk') return startRemote({ ...a, on: LOCAL_WORKER }, agent, task, info)
+    // Every clone has a name from its start. It is made from the brief as written (its lines matter), never from the recent chat.
+    const title = ttl || nameClone({ agent, brief: a.task, now: now() })
+    if (a.on !== undefined) return startRemote({ ...a, title }, agent, task, info, repoArgs)
+    if (a.runner === 'agent-sdk') return startRemote({ ...a, title, on: LOCAL_WORKER }, agent, task, info)
     // The tool: named (--tool), or by tier (--tier: the tier's route, skipping a tool with no plan left), or the agent's own.
     if (a.tool !== undefined && a.tier !== undefined) return { ok: false as const, error: 'name a tool (--tool) or a tier (--tier), not both' }
     let tool: InstanceTool
@@ -411,7 +413,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const id = a.id ?? o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const session = instanceSession(agent, id)
-    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), startedOn: version(), tool, ...(on?.many ? { claudeAccount: { id: on.account.id, name: on.account.name } } : {}), ...(a.continueOf ? { continuedFrom: a.continueOf } : {}), ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [] }
+    const inst: Instance = { id, agent, task, title, base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), startedOn: version(), tool, ...(on?.many ? { claudeAccount: { id: on.account.id, name: on.account.name } } : {}), ...(a.continueOf ? { continuedFrom: a.continueOf } : {}), ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [] }
 
     if (a.card) { inst.card = a.card; if (a.resume) await resumeCard(inst, info.dir) }
     else await openCard(inst, info.dir)
@@ -1165,7 +1167,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const ended = await end(id, { by: e.by ?? 'the owner', reason: 'restarted' })
     if (!ended.ok) return ended
     const r = await start({
-      agent: old.agent, task: old.task, ...(old.title ? { title: old.title } : {}),
+      agent: old.agent, task: old.task, title: cloneTitle(old),
       ...(old.tier ? { tier: old.tier } : old.tool ? { tool: old.tool } : {}),
       ...(fork ? { forkSession: fork, ...(old.claudeAccount ? { account: old.claudeAccount.id } : {}) } : {}), ...(old.card ? { card: old.card } : {}), ...(old.workKind ? { kind: old.workKind } : {}), restartOf: id, id: newId,
     })
@@ -1216,7 +1218,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         return { ok: false as const, error: `instance ${id} is being or was already continued`, status: 409 }
       }
       const r = await start({
-        agent: old.agent, task: old.task, ...(old.title ? { title: old.title } : {}),
+        agent: old.agent, task: old.task, title: cloneTitle(old),
         ...(on ? { on } : old.tier ? { tier: old.tier } : old.tool ? { tool: old.tool } : {}),
         ...(old.card ? { card: old.card } : {}), ...(old.workKind ? { kind: old.workKind } : {}),
         ...(old.repo ? { repo: old.repo, ...(old.ref ? { ref: old.ref } : {}) } : {}),

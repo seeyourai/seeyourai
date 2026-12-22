@@ -107,6 +107,8 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     if (!task.trim() && !context) { out('say what it is for: --task "…" (or --task-file FILE), or start from a chat with --context-from web:<thread>'); return 2 }
     const kind = p.v.kind === undefined ? undefined : normalizeKind(p.v.kind)
     if (p.v.kind !== undefined && !kind) { out(`'${p.v.kind}' is not a kind of work: use ${WORK_KINDS.join(', ')}`); return 2 }
+    // Without --title the service names it: say which name, and how to change it.
+    const titleLine = (i: Instance) => `  title:   ${cloneTitle(i)}${p.v.title?.trim() ? '' : ` (named for you; change it with: seeyourai instance rename ${i.id} "short name")`}`
     let agent = p.pos[0]
     if (!agent) {
       try { agent = (await thisBot(undefined, { home: d.home, env: d.env, cwd: d.cwd })).name } catch { out('name the agent, or run this from the agent\'s own folder: seeyourai instance start AGENT --task "…"'); return 2 }
@@ -155,7 +157,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
       if (sent) out(sent)
       out(`Started instance ${rr.instance.id} of ${rr.instance.agent} on ${on}${sent ? '' : ' (you named it with --on)'}.`)
       out('  where:   a worker computer, in the job sandbox: it cannot read this computer\'s seeyourai home folders (the agent\'s logs, data, mail, other bots), only the agent package it was sent. Run it here with --here if it must read those.')
-      out(`  title:   ${cloneTitle(rr.instance)}`)
+      out(titleLine(rr.instance))
       out(`  task:    ${rr.instance.task || '(none: it picks up the conversation)'}`)
       if (contextCount) out(`  context: the last ${contextCount} message${contextCount === 1 ? '' : 's'} of ${context!.from} (context/recent-chat.md)`)
       out(`  mail:    ${rr.instance.address}`)
@@ -171,7 +173,7 @@ export async function runInstanceCli(args: string[], d: InstanceCliDeps): Promis
     const i = r.instance
     out(`Started instance ${i.id} of ${i.agent} on this computer${forcedHere ? ' (you asked for --here)' : ''}.`)
     out(`  tool:    ${INSTANCE_TOOL_LABEL[i.tool ?? 'claude']}${i.tier ? ` (${i.tier} tier${i.model ? `, ${i.model}` : ''})` : ''}`)
-    out(`  title:   ${cloneTitle(i)}`)
+    out(titleLine(i))
     out(`  task:    ${i.task || '(none: it picks up the conversation)'}`)
     if (contextCount) out(`  context: the last ${contextCount} message${contextCount === 1 ? '' : 's'} of ${context!.from}`)
     out(`  base:    ${i.base}`)
