@@ -2,12 +2,12 @@ import { mergeSignIn, readCodexAccount, readGrokAccount } from './accounts.ts'
 import { createAiSetupReader } from './read.ts'
 import type { AiToolId, ToolSetup, ToolSignIn } from './types.ts'
 import { findHarnessBin, freshModels, modelLists, providerUrl, scrubUsageEnv } from '../harness/index.ts'
-import { planLeft, type PlanLimits } from '../plan/index.ts'
-import type { ProviderLimitWindow } from '../plan/view.ts'
+import { planLeft } from '../plan/index.ts'
 import { MODEL_CHOICES } from '../harness/view.ts'
 import { execCapture } from '../lib/core/proc.ts'
 import { shortHostName } from '../lib/system/system-info.ts'
-import { ClaudeLogin } from './claude-login.ts'
+import { claudeAccountDetails } from './claude-account-status.ts'
+import { ClaudeAccountError, claudeAccounts } from './claude-accounts.ts'
 import { readOllamaVersion } from './ollama-setup.ts'
 import { channelsOn, unavailableText } from '../channels/index.ts'
 
@@ -51,22 +51,14 @@ function resetTimestamp(value: string | null): string | null {
   return Number.isFinite(time) ? new Date(time).toISOString() : null
 }
 
-function claudeWindows(limits: PlanLimits): ProviderLimitWindow[] {
-  const window = (label: string, group: string, used: { pct: number; resetsAt: string | null }) => {
-    const pct = Math.max(0, Math.min(100, used.pct))
-    return { group, window: label, windowLabel: label, pct, remainingPct: 100 - pct, resetsAt: resetTimestamp(used.resetsAt) }
-  }
-  if (limits.limits.length) return limits.limits.map(l =>
-    window(l.group === 'session' ? '5-hour' : l.group === 'weekly' ? '7-day' : l.group, l.model ?? '', l))
-  return [window('5-hour', '', limits.fiveHour), window('7-day', '', limits.sevenDay)]
-}
-
 interface LocalAiSetupOpts {
   home: string
   env?: Record<string, string | undefined>
   userHome?: string
   binary?: (id: AiToolId) => string | null
   now?: () => number
+  /** The id of the Claude account to report: 'first' is what always-on agents run on. Absent = the primary, which new jobs and clones use. */
+  claude?: string
 }
 
 export function localAiSetupReader(o: LocalAiSetupOpts) {
@@ -76,15 +68,18 @@ export function localAiSetupReader(o: LocalAiSetupOpts) {
   const now = o.now ?? Date.now
   const ollama = providerUrl({ BOT_PROVIDER_URL: env.BOT_PROVIDER_URL ?? '' })
   const models = modelReaders(env, binary, now, ollama)
-  const auth = new ClaudeLogin({
-    which: () => binary('claude-code'),
-    path: async () => env.PATH ?? '',
-    botsEnv: async () => scrubUsageEnv(env),
-  })
+  const accountOf = () => {
+    const all = claudeAccounts(o.home)
+    const account = all.find(a => (o.claude === undefined ? a.primary : a.id === o.claude))
+    if (!account) throw new ClaudeAccountError('there is no such Claude account on this computer')
+    return account
+  }
 
   return createAiSetupReader({
     computer: sandboxed ? () => 'localhost' : shortHostName,
     now,
+    // A switch of the primary account shows at once, not after the kept answer runs out.
+    about: () => { try { return accountOf().id } catch { return 'unreadable' } },
     async installed(id) {
       // Fixtures inject their inventory. A sandboxed daemon never probes this machine.
       if (sandboxed) return null
@@ -101,15 +96,8 @@ export function localAiSetupReader(o: LocalAiSetupOpts) {
     async details(id): Promise<Pick<ToolSetup, 'signedIn' | 'usage'>> {
       if (id === 'ollama') return { signedIn: 'unknown', usage: null }
       if (id === 'claude-code') {
-        const [status, limits] = await Promise.all([
-          auth.status(true).catch(() => null),
-          planLeft.claude({ home: o.home, credentials: () => planLeft.credentials({ home: o.userHome, env }) }),
-        ])
-        const current = limits.ok && !limits.stale
-        const signedIn = status?.loggedIn === false || (!limits.ok && limits.signedOut && status?.loggedIn !== true) ? null
-          : status?.loggedIn === true || current ? { account: status?.account ?? null, plan: current ? limits.plan : null, org: status?.org ?? null }
-          : 'unknown'
-        return { signedIn, usage: current && signedIn !== null ? claudeWindows(limits) : null }
+        const account = accountOf()
+        return claudeAccountDetails({ home: o.home, env, ...(o.userHome ? { userHome: o.userHome } : {}), claude: () => binary('claude-code'), now }, account)
       }
       const [limits, file] = await Promise.all([
         providers[id]({ home: o.home, bin: binary(id), pathEnv: env.PATH, userHome: o.userHome, env }),

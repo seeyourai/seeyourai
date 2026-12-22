@@ -4,6 +4,8 @@
 // Bots use the `claude-plan-limits` SKILL and not this tool: an MCP server's schemas are re-sent with
 // every request, a skill costs one line until invoked. This is for other MCP clients.
 
+import { claudeAccounts, claudeAccountViews } from '../ai-setup/index.ts'
+import { findHarnessBin } from '../harness/index.ts'
 import { planLeft } from '../plan/index.ts'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { schedulesOnComputer, type GatherOpts } from '../schedules/index.ts'
@@ -27,7 +29,7 @@ const TOOLS = [
   {
     name: 'plan_limits',
     description:
-      'How much of the Claude plan is left: the 5-hour and 7-day windows, the per-model weekly caps (which no rate-limit-header tool can see), whether overage billing is on, and a short steer on which model to run work on. Costs one authenticated GET — no inference is spent measuring.',
+      'How much of the Claude plan is left: the 5-hour and 7-day windows, the per-model weekly caps (which no rate-limit-header tool can see), whether overage billing is on, and a short steer on which model to run work on. On a computer with several Claude accounts these numbers are the first one\'s, which always-on agents run on, and `accounts` lists each with what is left; new jobs and clones use the one marked `primary`. Costs one authenticated GET — no inference is spent measuring.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -99,8 +101,12 @@ function buildServer({ Server, CallToolRequestSchema, ListToolsRequestSchema }: 
       // quiet-when-there's-headroom rule exists for injected context, which this
       // is not.
       const advice = planLeft.advice(r, { always: true, quietBelowPct: 0 })
+      const home = opts.seeyouraiHome ?? defaultHarnessHome()
+      // Who asks cannot be told here, so each account is named with its own numbers.
+      const views = claudeAccountViews({ home, env: process.env, claude: () => findHarnessBin('claude', process.env.PATH), now: Date.now })
+      const accounts = await (async () => (claudeAccounts(home).length > 1 ? views() : null))().catch(() => null)
       return {
-        content: [{ type: 'text', text: JSON.stringify({ ...r, advice }, null, 2) }],
+        content: [{ type: 'text', text: JSON.stringify({ ...r, advice, ...(accounts ? { accounts } : {}) }, null, 2) }],
         isError: !r.ok,
       }
     }

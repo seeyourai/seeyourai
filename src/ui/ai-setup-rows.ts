@@ -18,10 +18,21 @@ interface AiSetupRow {
   /** Who it is signed in as, and under which organisation, when the tool says. */
   account: string | null
   modelCount: string | null
-  usage: { label: string; pct: number; percent: string }[]
+  usage: UsageRow[]
   /** Why the tool cannot take work now ("Out of credit", "Limit reached, back Dec 15 22:34"), from its meter; null when it can or is not known. */
   outOfCredit: string | null
   problem?: string
+}
+
+export interface UsageRow { label: string; pct: number; percent: string }
+
+/** A meter's windows as the bars show them; `tool`: a group that only repeats the tool's name is left out. */
+export function usageRows(usage: ToolSetup['usage'], tool: string): UsageRow[] {
+  return (usage ?? []).map(window => {
+    const group = window.group === tool ? '' : window.group
+    const label = window.windowLabel === '5-hour' ? '5 hours' : window.windowLabel === '7-day' ? '7 days' : window.windowLabel
+    return { label: [group, label].filter(Boolean).join(' · '), pct: window.pct, percent: `${Math.round(window.pct)}%` }
+  })
 }
 
 function formatTool(tool: ToolSetup, readAt: string, now: number): AiSetupRow {
@@ -42,11 +53,7 @@ function formatTool(tool: ToolSetup, readAt: string, now: number): AiSetupRow {
     account: who ? `Signed in as ${who}` : null,
     detail: [plan, version].filter(Boolean).join(' · '),
     modelCount: installed ? `${models.length} ${models.length === 1 ? 'model' : 'models'}` : null,
-    usage: (usage ?? []).map(window => {
-      const group = window.group === labels[id] ? '' : window.group
-      const label = window.windowLabel === '5-hour' ? '5 hours' : window.windowLabel === '7-day' ? '7 days' : window.windowLabel
-      return { label: [group, label].filter(Boolean).join(' · '), pct: window.pct, percent: `${Math.round(window.pct)}%` }
-    }),
+    usage: usageRows(usage, labels[id]),
   }
 }
 

@@ -629,6 +629,38 @@ used up, unless it is close to expiring; it is offered only to jobs you start yo
 tool or a model still gets it. The job's placement line says why it went where it did, and you are told when a plan
 runs out.
 
+## Several Claude accounts on one computer
+
+A computer can hold up to four Claude accounts, and you choose which one its new jobs and clones use. Nothing ever switches
+by itself.
+
+- **Where.** The "Claude accounts" card on a computer's page (**Computers**): each account's name, plan, sign-in and what is
+  left of the plan, with **Use this one first**, **Sign in**, **Add an account** and **Remove**. At that computer's terminal:
+
+  ```sh
+  seeyourai worker claude              # the accounts here, and which one is used
+  seeyourai worker claude add second   # add one and sign it in
+  seeyourai worker claude use second   # new jobs and clones use it from now on
+  ```
+
+- **A worker's accounts** show on its page on the main computer, and you can switch them there. Adding and signing in happens
+  on the worker itself.
+- **What moves.** Only new jobs and new clones. What runs stays on the account it started with, a restarted clone stays with
+  its conversation, and always-on agents stay on the first account. An agent with its own token, API key or model provider
+  keeps it.
+- **The first account** is the sign-in the computer already had, in its usual folder. Each added one has a folder of its own in
+  `claude-accounts/` in the seeyourai home. seeyourai reads no sign-in in there: it asks Claude Code whether that folder is
+  signed in, with which plan and how much is left. When Claude Code does not say, the card says it is not known.
+- **Whose plan counts.** Choosing a computer for a job and the overnight queue's weekly stop read the chosen account. A clone
+  is told, and paused by, its own account's plan; an always-on agent the first one's. The Usage page's meter is the first one's.
+- **A job's record** names its account. A job's sandbox closes every account's folder, its own included, except for its own session.
+- **Remove** takes an account off the list. Its files stay, and it is not signed out. While an open clone or a running job
+  uses the account it is refused, and the refusal says which: a clone's conversation is kept with its account.
+- A clone on an added account gets your own Claude Code settings and `CLAUDE.md`, but not your plugins, or skills you keep in
+  `~/.claude`. The usage and cost pages do not count it yet.
+
+Only you, signed in to the dashboard with sign-in required, can change any of this: never an agent, a job or another computer.
+
 ## Work the queue: leave ready cards to be worked overnight
 
 `seeyourai queue` works an agent's ready cards through the night, within a budget, and sends you one summary at the end.

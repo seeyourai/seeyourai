@@ -1,7 +1,7 @@
 // Running one job on a worker: the setup phase, the sandbox, the program, its events, the bundle and the files it brings back.
 
 import { providerUrl } from '../harness/index.ts'
-import { readAuth } from '../ai-setup/index.ts'
+import { checkAccountFolder, claudeAccountOnPlan, claudeAccounts, claudeAccountsRoot, claudeEnvFor, type ClaudeAccount, readAuth } from '../ai-setup/index.ts'
 import { processLauncher } from './launcher.ts'
 import { constants, readdirSync } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
@@ -48,6 +48,7 @@ import { findUnsavedWork, unsavedWorkWords } from './unsaved-work.ts'
 import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from './workspace.ts'
 import { keepForLater, outboxBundle, outboxDir } from './late-delivery.ts'
 import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTaskLine, type OutputLeftOut } from './job-outputs.ts'
+import { noteJobAccount } from './claude-account-users.ts'
 import { trackJob, JOB_TAG_ENV, type JobSweeper } from './job-sweep.ts'
 import { chooseJobSandbox, pathWithSandbox, type JobSandboxChoice } from './job-sandbox-apparmor.ts'
 import { JobLink, RunDeps, WorkerJobPayload } from './worker-types.ts'
@@ -178,11 +179,16 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
       else if (r.why !== 'not there') log(`could not remove ${join(base, name)}: ${r.why}`)
     }
   }
-  for (const id of await sweepJobSessions(jobConfigDir(d.env, d.userHome), root).catch(() => [] as string[])) log(`removed the session of job ${id}, left by an earlier run`)
+  // Each session is in the folder of the account its job ran on.
+  let accounts: Pick<ClaudeAccount, 'dir'>[] = [{ dir: null }]
+  try { accounts = claudeAccounts(d.home) } catch { /* its list cannot be read: a job says so when it starts */ }
+  for (const account of accounts) {
+    for (const id of await sweepJobSessions(jobConfigDir(claudeEnvFor(account, d.env), d.userHome), root).catch(() => [] as string[])) log(`removed the session of job ${id}, left by an earlier run`)
+  }
   // The copies of checks that were running (check-phase.ts): nothing in them is anybody's work.
   await sweepChecks(join(root, CHECKS_ROOT_NAME), log)
   for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
-    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle|pack\.bundle|start)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
+    if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle|pack\.bundle|start|account)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
   }
 }
 
@@ -311,15 +317,49 @@ async function stepReadDeny(d: RunDeps, dir: string, jobId: string, pkgRoot: str
 /** What a running job is told when its commits could not be packed. */
 export const NOT_PACKED = 'your commits could not be packed: leave everything in .git as plain git made it (no links, no settings of your own), commit, and try again'
 
-export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
-  const setup = startSetup(job, link, d, log)
-  try { return await runJobInner(job, link, d, log, setup) } finally { await setup.stop() }
-}
-
 /** How long the end of a job waits for the last lines of its terminal to be sent. */
 const TERMINAL_END_MS = 3_000
 
-async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void, setup: Setup): Promise<'ok' | 'revoked'> {
+/** The Claude account a job signs in with: a Claude Code job on a plan sign-in. An API-key job, Ollama and the other tools have none. */
+function accountOfJob(job: WorkerJobPayload, home: string): { account?: ClaudeAccount; name?: string } {
+  if ((job.harness ?? 'claude') !== 'claude' || job.runner === 'agent-sdk') return {}
+  const all = claudeAccounts(home)
+  const account = all.find(a => a.primary)!
+  checkAccountFolder(account)
+  // With one account there is nothing to tell apart, so nothing is said.
+  return { account, ...(all.length > 1 ? { name: account.name } : {}) }
+}
+
+export async function runJob(job: WorkerJobPayload, link: JobLink, d0: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
+  const setup = startSetup(job, link, d0, log)
+  let unnote: (() => Promise<void>) | undefined
+  try {
+    // Read once, here: the job stays on this account to its end, whatever the owner chooses meanwhile.
+    let on: ReturnType<typeof accountOfJob>
+    try {
+      on = accountOfJob(job, d0.home)
+      // An added account stays on the owner's list while a job runs on it.
+      if (on.account?.dir) unnote = await noteJobAccount(d0.home, job.id, on.account.id)
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e)
+      log(`job ${job.id}: failed — ${oneLine(why, 160)}`)
+      await link.finish({ status: 'failed', result: `${why}. The job did not start.`, reason: oneLine(why, 200), exitCode: null }).catch(() => {})
+      d0.onState?.({ job: job.id, state: 'finished', detail: 'failed' })
+      return 'ok'
+    }
+    if (on.name) setup.step(`Claude account: ${on.name}`)
+    // Everything below takes the account from the environment, as it always took this computer's own sign-in.
+    const d = on.account ? { ...d0, env: claudeEnvFor(on.account, d0.env) } : d0
+    // The first account's folder, when this computer keeps it elsewhere than ~/.claude, is closed to every job but its own.
+    const places = [claudeAccountsRoot(d0.home), ...(d0.env.CLAUDE_CONFIG_DIR ? [await realpath(d0.env.CLAUDE_CONFIG_DIR).catch(() => d0.env.CLAUDE_CONFIG_DIR!)] : [])]
+    return await runJobInner(job, link, { ...d, extraPrivate: [...(d0.extraPrivate ?? []), ...places] }, log, setup, on)
+  } finally {
+    await unnote?.().catch(() => {})
+    await setup.stop()
+  }
+}
+
+async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void, setup: Setup, on: ReturnType<typeof accountOfJob>): Promise<'ok' | 'revoked'> {
   const now = d.now ?? Date.now
   /** What the job's terminal shows, for whoever looks (workers/terminal-feed.ts): apart from the job's events, and nothing waits for it. */
   const feedDirs: string[] = []
@@ -781,6 +821,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // What paid for it, when this computer knows: the key it injected, or a plan sign-in. Nothing when unknown.
     const jobBilling: 'plan' | 'api-key' | undefined = sdk ? 'api-key'
       : harness !== 'claude' || resolved.ollama ? undefined
+        // The saved plan name is the first account's: an added one is asked itself.
+        : on.account?.dir && !d.authKind ? await claudeAccountOnPlan({ home: d.home, env: d.env, userHome: d.userHome, claude: () => resolved.bin, now }, on.account).then(p => p ? 'plan' as const : undefined)
         : await (d.authKind ?? (async () => (await readAuth({ botDir: join(d.home, 'worker'), env: cmd.env, home: d.home, claudeHome: cmd.env.CLAUDE_CONFIG_DIR || join(d.userHome, '.claude') }).catch(() => null))?.kind))().catch(() => undefined)
     // An instance keeps its stdin open for the rest of its life: its first turn is the prompt, the rest come from its inbox.
     const userTurn = (text: string): string => `${JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] } })}\n`
@@ -1270,7 +1312,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         : hasOutput ? `${harness} reported that the job failed`
         : `${harness} printed nothing${stderrLine ? `: ${stderrLine}` : ''}`
       log(`job ${job.id}: ${status}${result ? ` — ${oneLine(result, 160)}` : ''}`)
-      const endBody = { status, result, ...(resultCut ? { resultCut: true as const } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) }
+      const endBody = { status, result, ...(resultCut ? { resultCut: true as const } : {}), ...(jobBilling ? { billing: jobBilling } : {}), ...(on.name ? { claudeAccount: on.name } : {}), ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: code, ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(modelUsed ? { modelUsed } : {}), ...(limitHit ? { limitHit } : {}) }
       // A primary that takes ends late: an end that does not get through (or whose commits wait) is kept and sent again, never lost.
       const keepLate = async (why: string) => {
         try {

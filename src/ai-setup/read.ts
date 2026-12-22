@@ -12,6 +12,8 @@ export interface AiSetupReaders {
   models: (id: AiToolId) => Read<ToolSetup['models']>
   problem: (id: AiToolId, version: string | null) => Read<string | undefined>
   now?: () => number
+  /** What the answer is about (which Claude account): a kept answer about something else is never served. */
+  about?: () => string
 }
 
 async function orElse<T>(read: () => Read<T>, fallback: T): Promise<T> {
@@ -20,8 +22,9 @@ async function orElse<T>(read: () => Read<T>, fallback: T): Promise<T> {
 
 export function createAiSetupReader(readers: AiSetupReaders): () => Promise<AiSetup> {
   const now = readers.now ?? Date.now
-  let cached: { setup: AiSetup; at: number } | undefined
-  let pending: Promise<AiSetup> | undefined
+  const about = readers.about ?? (() => '')
+  let cached: { setup: AiSetup; at: number; about: string } | undefined
+  let pending: { about: string; read: Promise<AiSetup> } | undefined
 
   async function readTool(id: AiToolId): Promise<ToolSetup> {
     const installed = await orElse(() => readers.installed(id), null)
@@ -35,20 +38,23 @@ export function createAiSetupReader(readers: AiSetupReaders): () => Promise<AiSe
   }
 
   function refresh(): Promise<AiSetup> {
-    pending ??= Promise.all([orElse(readers.computer, 'localhost'), Promise.all(AI_TOOLS.map(readTool))])
+    const of = about()
+    if (pending?.about === of) return pending.read
+    const read = Promise.all([orElse(readers.computer, 'localhost'), Promise.all(AI_TOOLS.map(readTool))])
       .then(([computer, tools]) => {
         const at = now()
         const setup = { computer, tools, readAt: new Date(at).toISOString() }
-        cached = { setup, at }
+        if (about() === of) cached = { setup, at, about: of }
         return setup
-      }).finally(() => { pending = undefined })
-    return pending
+      }).finally(() => { if (pending?.read === read) pending = undefined })
+    pending = { about: of, read }
+    return read
   }
 
   // Stale-while-revalidate: a cold read can take half a minute, so once there is a snapshot it is
   // served at once (its readAt says how old it is) while the next one is read in the background.
   return () => {
-    if (!cached) return refresh()
+    if (!cached || cached.about !== about()) return refresh()
     if (now() - cached.at >= AI_SETUP_TTL_MS) refresh().catch(() => {})
     return Promise.resolve(cached.setup)
   }

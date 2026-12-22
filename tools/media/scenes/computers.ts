@@ -232,7 +232,29 @@ const computerPage: Omit<Shot, 'size'> = {
   ready: `!!document.querySelector('[data-testid="computer-title"]') && !!document.querySelector('[data-testid="computer-now"]')`,
 }
 
+// The Claude accounts of this computer, as the owner sees them: two accounts, the first one used first and near its weekly
+// limit. `signIn` opens the second one's sign-in, waiting for the code Claude's page shows.
+const claudeAccounts = (signIn = false): Omit<Shot, 'size'> => {
+  const meter = (window: string, pct: number, hours: number) => ({ group: '', window, windowLabel: window, pct, remainingPct: 100 - pct, resetsAt: new Date(NOW + hours * 3600_000).toISOString() })
+  const second = signIn ? { signedIn: false, plan: null, usage: null } : { signedIn: true, plan: 'Max', usage: [meter('5-hour', 4, 3), meter('7-day', 12, 100)] }
+  return {
+    ...still, path: '/machines/this-computer', init: OWNER,
+    answer: { '**/api/claude-accounts': {
+      accounts: [
+        { id: 'first', name: 'main', first: true, primary: true, signedIn: true, plan: 'Max', usage: [meter('5-hour', 38, 2), meter('7-day', 91, 30)] },
+        { id: 'a-00000001', name: 'second', first: false, primary: false, ...second },
+      ],
+      max: 4, canChange: true,
+      logins: signIn ? { 'a-00000001': { state: 'waiting', url: 'https://claude.ai/oauth/authorize?example=1', endsAt: NOW + 9 * 60_000 } } : {},
+    } },
+    ready: `!!document.querySelector('[data-testid="claude-account-a-00000001"]') && ${text(signIn ? 'not signed in' : 'Use this one first')}`,
+    clip: '[data-testid="claude-accounts"]',
+  }
+}
+
 export const scenes: Scene[] = [
+  ...pair('machines-claude-accounts', 'Computers: the Claude accounts signed in on this computer, with what is left of each plan, which one new jobs and clones use, and "Use this one first"', 'ai-setup', claudeAccounts()),
+  shot('machines-claude-account-sign-in-phone', 'Computers on a phone: a second Claude account being signed in, waiting for the code from Claude\'s own page', 'ai-setup', { ...claudeAccounts(true), size: [390, 844] }),
   ...pair('machines-computer-page', 'One computer\'s page: what runs there now (jobs and clones), its card with version, trust and harnesses, and its recent runs', 'worker-busy', computerPage),
   // Needs a worker that is not also a listed computer: on 'worker-busy' demo-linux is remembered as a computer too, so its page
   // (rightly) offers a dashboard link. The overview stage has demo-linux as a worker only.

@@ -4,7 +4,7 @@ import type { GapRecord } from '../clock/gap-text.ts'
 import type { ExposureReport } from '../exposure/view.ts'
 export type { ExposureReport }
 import type { PackageView } from '../link/package-view-types.ts'
-import type { AiSetup, AuthInfo } from '../ai-setup/view.ts'
+import type { AiSetup, ClaudeAccountsAnswer, ClaudeAccountView, LoginView, AuthInfo } from '../ai-setup/view.ts'
 import type { HarnessSwitchStatus, PreflightResult } from '../harness/view.ts'
 import { deadlineFor, fetchWithin, READ_DEADLINE_MS } from './fetch-deadline.ts'
 import type { ComputerInsights } from '../insights/view.ts'
@@ -802,7 +802,7 @@ export interface SetupNow {
   pull: SetupPull
   brain?: BrainFolderInfo
 }
-export interface SetupLogin { state: 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'failed' | 'cancelled' | 'timeout'; url?: string; problem?: string; detail?: string; endsAt?: number }
+export type SetupLogin = LoginView
 export interface SetupPull { state: 'idle' | 'running' | 'done' | 'failed' | 'cancelled'; model?: string; step?: string; done?: number; total?: number; detail?: string }
 export interface SetupOllama {
   running: boolean
@@ -1748,6 +1748,13 @@ export const api = {
   startHarnessUpdate: (to: { expect: string } | { version: string }) => postJSON<{ ok: true; id: string }>('/api/harness/update', to),
   setup: () => getJSON<SetupNow>('/api/setup'),
   setupOllama: () => getJSON<SetupOllama>('/api/setup/ollama'),
+  claudeAccounts: () => getJSON<ClaudeAccountsAnswer>('/api/claude-accounts'),
+  addClaudeAccount: (name: string) => postJSON<ClaudeAccountsAnswer>('/api/claude-accounts', { name }),
+  useClaudeAccount: (id: string) => postJSON<ClaudeAccountsAnswer>(`/api/claude-accounts/${encodeURIComponent(id)}/use`, {}),
+  removeClaudeAccount: (id: string) => postJSON<ClaudeAccountsAnswer>(`/api/claude-accounts/${encodeURIComponent(id)}/remove`, {}),
+  claudeAccountLogin: (id: string) => postJSON<{ login: LoginView }>(`/api/claude-accounts/${encodeURIComponent(id)}/login`, {}),
+  claudeAccountLoginCancel: (id: string) => postJSON<{ login: LoginView }>(`/api/claude-accounts/${encodeURIComponent(id)}/login/cancel`, {}),
+  claudeAccountLoginCode: (id: string, code: string) => postJSON<{ login: LoginView }>(`/api/claude-accounts/${encodeURIComponent(id)}/login/code`, { code }),
   setupLogin: (what: 'start' | 'cancel' | 'clear') => postJSON<{ login: SetupLogin }>(`/api/setup/login${what === 'start' ? '' : `/${what}`}`, {}),
   // In the body, never in an address.
   setupCode: (code: string) => postJSON<{ login: SetupLogin }>('/api/setup/login/code', { code }),
@@ -1992,6 +1999,8 @@ export const api = {
   workerResume: (name: string) => postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/resume`, {}),
   workerAgent: (name: string, agent: string, action: 'start' | 'stop') =>
     postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/agent`, { agent, action }),
+  workerClaudeAccount: (name: string, account: string) =>
+    postJSON<{ ok: true; command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/claude-account`, { account }),
   workerCommand: (name: string, id: string, wait = 15) =>
     getJSON<{ command: WorkerManageCommand; connected?: boolean }>(`/api/workers/${encodeURIComponent(name)}/commands/${encodeURIComponent(id)}?wait=${wait}`),
   /** Add worker: a one-time join link (and the same as a terminal command) for the worker the owner names. */
@@ -2104,6 +2113,8 @@ export interface WorkerInstanceInfo {
   memory: { totalBytes: number; freeBytes: number }
   disk: { totalBytes: number; freeBytes: number } | null
   aiSetup?: AiSetup
+  /** Its Claude accounts, by name; absent from an older worker. */
+  claudeAccounts?: ClaudeAccountView[]
   harnesses: { claude: boolean; antigravity: boolean; grok: boolean; codex: boolean; ollama: boolean }
   agents: { name: string; status: string }[]
   uptimeSec: number
@@ -2152,7 +2163,7 @@ export interface WorkerInspectResult {
 export interface WorkerManageCommand {
   id: string
   worker: string
-  kind: 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect'
+  kind: 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account'
   agent?: string
   action?: 'start' | 'stop'
   status: 'queued' | 'running' | 'done' | 'failed'

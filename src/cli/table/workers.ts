@@ -45,6 +45,8 @@ const worker: Command = {
     '  seeyourai worker local [status | on [--max N] | off]   let this computer run',
     '     jobs itself (off by default; on and off are for the owner). Then:',
     '     seeyourai job run --on this-computer "PROMPT"',
+    '  seeyourai worker claude [add | login | use | remove NAME]   (owner) the',
+    '     Claude accounts of this computer, and which one new jobs and clones use',
     '   On a worker',
     '  seeyourai worker status | start | stop | leave   check, resume, pause, or',
     '     leave the primary',

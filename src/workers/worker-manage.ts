@@ -20,7 +20,7 @@ import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, typ
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { execCapture } from '../lib/core/proc.ts'
 import { hasSession } from '../lib/system/tmux.ts'
-import { AI_TOOL_BINS, localAiSetupReader, withoutAccounts } from '../ai-setup/index.ts'
+import { type AccountStatusOpts, AI_TOOL_BINS, chooseClaudeAccount, claudeAccountViews, localAiSetupReader, withoutAccounts } from '../ai-setup/index.ts'
 import type { AiSetup, AiToolId } from '../ai-setup/view.ts'
 import { listBots } from '../agents/index.ts'
 import { jobEnv, startUpdateJob } from '../update/index.ts'
@@ -112,6 +112,9 @@ function workerToolBin(d: RunDeps, id: AiToolId): string | null {
   return findHarnessBin(AI_TOOL_BINS[id], d.env.PATH, d.userHome)
 }
 
+const workerAccountViews = new WeakMap<WorkerManageDeps | RunDeps, ReturnType<typeof claudeAccountViews>>()
+const accountStatusOf = (d: RunDeps): AccountStatusOpts => ({ home: d.home, env: d.env, userHome: d.userHome, claude: () => workerToolBin(d, 'claude-code'), now: d.now ?? Date.now })
+
 export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
   // The commands this release knows beyond the first set, so the primary sends only what it can answer (a test may say otherwise).
   if (d.manage?.collectInfo) { const info = await d.manage.collectInfo(); return { ...info, commands: info.commands ?? [...WORKER_EXTRA_COMMANDS] } }
@@ -123,8 +126,12 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
     readAiSetup = localAiSetupReader({ home: d.home, env, userHome: d.userHome, now, binary: id => workerToolBin(d, id) })
     workerAiSetupReaders.set(readerKey, readAiSetup)
   }
-  const [aiSetup, disk] = await Promise.all([
+  let readAccounts = workerAccountViews.get(readerKey)
+  if (!readAccounts) workerAccountViews.set(readerKey, readAccounts = claudeAccountViews(accountStatusOf(d)))
+  const [aiSetup, claudeAccounts, disk] = await Promise.all([
     readAiSetup().then(withoutAccounts),
+    // A list that cannot be read is left out: jobs there say why when they start.
+    readAccounts().catch(() => null),
     statfs(d.home).then(s => ({
       totalBytes: Number(s.bsize) * Number(s.blocks),
       freeBytes: Number(s.bsize) * Number(s.bavail),
@@ -155,6 +162,7 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
       ollama: Boolean(aiSetup.tools.find(t => t.id === 'ollama')?.installed || workerToolBin(d, 'ollama')),
     },
     aiSetup,
+    ...(claudeAccounts ? { claudeAccounts } : {}),
     agents: bots.map(b => ({ name: b.name, status: b.status })),
     uptimeSec: Math.floor(uptime()),
     collectedAt: now(),
@@ -368,6 +376,13 @@ export async function runManagementCommand(
         await setWorkerPaused(d.home, false)
         await reportWorkerInfo(primary, d)
         return finish({ ok: true, result: { resumed: true } })
+      }
+      case 'claude-account': {
+        // The primary's owner asked, over the signed command path; a running job stays on the account it started with.
+        const r = await chooseClaudeAccount(accountStatusOf(d), cmd.account)
+        if (!r.ok) return finish({ ok: false, error: r.why === 'signed-out' ? 'claude_account_signed_out' : 'claude_account_unknown' })
+        await reportWorkerInfo(primary, d)
+        return finish({ ok: true, result: { account: cmd.account } })
       }
       case 'agent': {
         const { agent, action } = cmd

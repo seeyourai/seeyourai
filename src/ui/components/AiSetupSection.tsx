@@ -7,7 +7,7 @@ import { ModelTiers } from './ModelTiers.tsx'
 import { Section } from './Section.tsx'
 import { Badge } from './ui/badge.tsx'
 import { Item, ItemContent, ItemGroup, ItemSeparator, ItemTitle } from './ui/item.tsx'
-import { Progress } from './ui/progress.tsx'
+import { UsageBars } from './UsageBars.tsx'
 
 export function PeerAiSetup({ computer }: { computer: string }) {
   const setup = usePoll(signal => api.aiSetup(computer, signal), 60_000, [computer])
@@ -49,14 +49,7 @@ export function AiSetupSection({ setup, legacy, pending, note, tiers }: {
                       {row.modelCount && <span>{row.modelCount}</span>}
                     </div>
                   )}
-                  {row.usage.map((window, index) => (
-                    <div key={index} className="grid grid-cols-[minmax(min-content,1fr)_minmax(36px,3fr)_4ch] items-center gap-2 text-xs text-dim">
-                      <span className="wrap-break-word">{window.label}</span>
-                      <Progress aria-label={`${row.label} ${window.label} used`} value={window.pct}
-                        className={window.pct >= 70 ? '[&_[data-slot=progress-indicator]]:bg-warn' : '[&_[data-slot=progress-indicator]]:bg-ok'} />
-                      <span className="text-right tabular-nums">{window.percent}</span>
-                    </div>
-                  ))}
+                  <UsageBars name={row.label} usage={row.usage} />
                   {row.problem && <div className="text-xs text-warn wrap-anywhere">{row.problem}</div>}
                 </ItemContent>
               </Item>

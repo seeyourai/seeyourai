@@ -246,6 +246,8 @@ export interface Job {
   agent?: string
   runner?: JobRunner
   billing?: JobBilling
+  /** The name of the Claude account it ran on, on a computer that has more than one (ai-setup/claude-accounts.ts). */
+  claudeAccount?: string
   /** What the runner reported it cost, in US dollars; absent = not known (never a guess). */
   costUsd?: number
   /** List-price equivalent of the tokens, when the runner gave tokens and a model but no cost (never written into costUsd). */
@@ -302,6 +304,8 @@ export interface JobClone {
   thread: string
   tool?: string
   forkSession?: string
+  /** The Claude account it runs on, on a computer with more than one: where its transcript is, too. */
+  claudeAccount?: { id: string; name: string }
   /** The seeyourai version it started on (absent: unknown). */
   startedOn?: string
   /** The id of the clone that replaced it when it was restarted. */
@@ -538,7 +542,7 @@ function equivCost(model: string, t: JobTokens, at: number): number | undefined 
   return priced && Number.isFinite(v) && v > 0 ? Math.round(v * 1e6) / 1e6 : undefined
 }
 
-export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; resultCut?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, now: number): Step {
+export function finish(job: Job, worker: string, o0: { status?: unknown; result?: unknown; resultCut?: unknown; exitCode?: unknown; costUsd?: unknown; billing?: unknown; claudeAccount?: unknown; blocked?: unknown; tokens?: unknown; modelUsed?: unknown; limitHit?: unknown; reason?: unknown; commitsLost?: unknown; diffStat?: unknown; filesLeft?: unknown }, now: number): Step {
   if (job.worker !== worker) return bad('not your job', 404)
   if (isFinal(job.status)) return bad(`the job is already ${job.status}: this report (a result or commits) came too late and was refused`)
   if (job.status === 'queued') return bad('the job was not claimed')
@@ -557,6 +561,7 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   const tokens = cleanTokens(o.tokens)
   // What the worker says paid for it fills a gap only: a billing set at creation is never replaced.
   const billing = !job.billing && (o.billing === 'plan' || o.billing === 'api-key') && job.harness !== 'ollama' ? o.billing : undefined
+  const claudeAccount = typeof o.claudeAccount === 'string' && /^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(o.claudeAccount) ? o.claudeAccount : undefined
   const modelUsed = typeof o.modelUsed === 'string' && /^[\w.:/@+-]{1,120}$/.test(o.modelUsed) ? o.modelUsed : undefined
   // No cost but tokens and a known Anthropic model: the list price of those tokens, in its own field.
   const equivCostUsd = costUsd === undefined && tokens && modelUsed && job.harness !== 'ollama' ? equivCost(modelUsed, tokens, now) : undefined
@@ -568,7 +573,7 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
   const filesLeft = cleanLeftOut(o.filesLeft)
   // No done tool, and the plain result ends on a question with nothing asked through the ask tool: nobody could answer it.
   const plainQuestion = status === 'done' && !dc && o.blocked !== true && !job.questions?.length && endsWithQuestion(result)
-  const more: Partial<Job> = { result, ...(resultCut ? { resultCut } : {}), exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
+  const more: Partial<Job> = { result, ...(resultCut ? { resultCut } : {}), exitCode, ...(commitsLost ? { commitsLost } : {}), ...(diffStat ? { diffStat } : {}), ...(filesLeft ? { filesLeft } : {}), ...(limitHit ? { limitHit } : {}), ...(costUsd !== undefined ? { costUsd } : {}), ...(tokens ? { tokens } : {}), ...(billing ? { billing } : {}), ...(claudeAccount ? { claudeAccount } : {}), ...(equivCostUsd !== undefined ? { equivCostUsd } : {}), ...(modelUsed ? { modelUsed } : {}), ...(status === 'done' && o.blocked === true ? { outcome: 'blocked' as const } : {}), ...(dc?.lost || plainQuestion ? { unansweredQuestion: true } : {}) }
   return { ok: true, job: end(job, status, now, status === 'done' ? undefined : (job.reason ?? cleanReason(o.reason) ?? (said === 'failed' ? 'the job failed' : 'cancelled')), more) }
 }
 

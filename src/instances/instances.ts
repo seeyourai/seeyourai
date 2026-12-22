@@ -30,7 +30,7 @@ import { findHarnessBin } from '../harness/index.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES } from '../link/agent-package.ts'
 import { loadRecentChat, type ContextSpec } from './recent-chat-read.ts'
 import { RECENT_CHAT_PATH } from '../link/package-names.ts'
-import { localAiSetupReader } from '../ai-setup/index.ts'
+import { claudeAccountDetails, claudeEnvFor, localAiSetupReader } from '../ai-setup/index.ts'
 import { continueSeed, continueSeedSecret } from './clone-continue.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { devCliRun } from '../lib/core/dev-run.ts'
@@ -52,6 +52,7 @@ import { limitThreadLine, type CloneLimit } from './clone-limit-words.ts'
 import { graceFor, STALL_GRACE_MS, stallTick, type StallState } from './stall-watchdog.ts'
 import { bodyOf, mailAt, subjectOf } from '../mail/index.ts'
 import type { InstanceDeps, InstanceJobs, InstanceService, StartArgs } from './instance-types.ts'
+import { accountForClone, cloneAccountGone, cloneProjects, prepareCloneFolder } from './clone-account.ts'
 import { defaultBrainHead, defaultPlanReset, dirOf, removeInstanceFiles } from './instance-defaults.ts'
 import { realInstanceTmux } from './instance-tmux.ts'
 import { aboutOfJob, jobNameOf } from '../harness/which.ts'
@@ -294,8 +295,9 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
   }
 
   /** The tier's route on this computer: only the tools an instance can run on, installed, signed in, with plan left. */
-  const pickTier = o.pickTier ?? (async (tier: string, harness?: InstanceTool): Promise<Placement> => {
-    const setup = await (o.readAiSetup ?? localAiSetupReader({ home: o.home }))().catch(() => null)
+  const pickTier = o.pickTier ?? (async (tier: string, harness?: InstanceTool, account?: string): Promise<Placement> => {
+    // A clone that carries on its conversation stays on its account, so that account's plan counts, not the chosen one's.
+    const setup = await (o.readAiSetup ?? localAiSetupReader({ home: o.home, ...(account ? { claude: account } : {}) }))().catch(() => null)
     const nowMs = now()
     const claudeOnly = !setup
     const installed = INSTANCE_TOOL_NAMES.filter(h => claudeOnly ? h === 'claude' : setup!.tools.some(t => jobNameOf(t.id) === h && t.installed))
@@ -383,7 +385,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       const tier = parseTier(a.tier)
       if (!tier) return { ok: false as const, error: unknownTierText(a.tier) }
       // A forked session is Claude Code's: only its routes are tried.
-      const pk = await pickTier(tier, a.forkSession ? 'claude' : undefined)
+      const pk = await pickTier(tier, a.forkSession ? 'claude' : undefined, a.forkSession ? a.account : undefined)
       if (!pk.ok) return { ok: false as const, error: pk.error }
       const t = parseInstanceTool(pk.harness)
       if (!t) return { ok: false as const, error: `the ${tier} tier runs on ${pk.harness}, which an instance cannot use: pick another tier or name a tool` }
@@ -396,10 +398,19 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (!task && a.context && !ctx.text) return { ok: false as const, error: noTaskError(a) }
     // The agent's MCP config must be readable before anything is created (a card, a mailbox): a clone never starts with fewer servers than its agent.
     if (tool === 'claude') { try { cloneMcpConfig({ ...(info.botCmd ? { botCmd: info.botCmd } : {}), agentDir: info.dir, toolServer: { command: 'x', args: [] } }) } catch (e) { return { ok: false as const, error: e instanceof Error ? e.message : String(e) } } }
+    // The Claude account, chosen once: a switch later does not move a clone that runs. Also before anything is created.
+    let on: Awaited<ReturnType<typeof accountForClone>> = null
+    if (tool === 'claude') {
+      const from = o.env ?? process.env
+      try {
+        on = await accountForClone({ home: o.home, env: from, declared: info.declared ?? {}, agentDir: info.dir, ...(info.botCmd ? { botCmd: info.botCmd } : {}), ...(a.forkSession ? { forkSession: a.forkSession } : {}), ...(a.account ? { accountId: a.account } : {}) })
+        if (on?.account.dir) prepareCloneFolder(on.account.dir, from, info.dir)
+      } catch (e) { return { ok: false as const, error: e instanceof Error ? e.message : String(e) } }
+    }
     const id = a.id ?? o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     const base = await (o.brainHead ?? defaultBrainHead)(info.dir)
     const session = instanceSession(agent, id)
-    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), startedOn: version(), tool, ...(a.continueOf ? { continuedFrom: a.continueOf } : {}), ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [] }
+    const inst: Instance = { id, agent, task, ...(ttl ? { title: ttl } : {}), base, created: now(), state: 'running', lifetime: 'persistent', session, address: instanceAddress(agent, id), thread: id, ...(a.forkSession ? { forkSession: a.forkSession } : {}), startedOn: version(), tool, ...(on?.many ? { claudeAccount: { id: on.account.id, name: on.account.name } } : {}), ...(a.continueOf ? { continuedFrom: a.continueOf } : {}), ...(tierName ? { tier: tierName } : {}), ...(model ? { model } : {}), ...(workKindOf(a) ? { workKind: workKindOf(a)! } : {}), questions: [] }
 
     if (a.card) { inst.card = a.card; if (a.resume) await resumeCard(inst, info.dir) }
     else await openCard(inst, info.dir)
@@ -428,7 +439,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const args = tool === 'claude'
       ? instanceArgs({ bin: o.claudeBin ?? Bun.which('claude') ?? 'claude', ...(info.botCmd ? { botCmd: info.botCmd } : {}), headerFile, toolServer, agentDir: info.dir, mcpFile, prompt: instanceKickoff(inst), outbox: outboxOf(id), stopHook: stopHookSettings({ selfRun: selfRun(), bridgeDir: bridge }), noCredit: !creditsAi(o.home), ...(a.forkSession ? { forkSession: a.forkSession } : {}), model })
       : otherToolArgs({ tool, bin: o.bins?.[tool] ?? findHarnessBin(aboutOfJob(tool)!.bin!, (o.env ?? process.env).PATH) ?? aboutOfJob(tool)!.bin!, model, prompt: await readFile(headerFile, 'utf8') })
-    const env = instanceEnv(o.env ?? process.env, info.declared ?? {}, { home: o.home, ...(process.env.SEEYOURAI_PORT ? { port: process.env.SEEYOURAI_PORT } : {}), agentDir: info.dir, agent })
+    const env = claudeEnvFor(on?.account ?? { dir: null }, instanceEnv(o.env ?? process.env, info.declared ?? {}, { home: o.home, ...(process.env.SEEYOURAI_PORT ? { port: process.env.SEEYOURAI_PORT } : {}), agentDir: info.dir, agent }))
     Object.assign(env, otherToolEnv(tool))
     // The tmux launcher (workers/launcher.ts): the environment goes in a 0600 file the copy's shell sources and
     // deletes, not in argv, where ps could read it.
@@ -460,7 +471,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       }
       command = started.command
     } finally { starting.delete(id) }
-    await cardNote(inst, `Started instance ${id} (job ${inst.job}). Open its chat at ${cloneHref(agent, id)} or reach it by mail at ${inst.address}. It runs ${INSTANCE_TOOL_LABEL[tool]}${tierName ? ` (${tierName} tier${model ? `, model ${model}` : ''})` : ''}${a.forkSession ? ` (forked from session ${a.forkSession})` : ''} on brain ${base.slice(0, 12)}. It must not write the brain.`)
+    await cardNote(inst, `Started instance ${id} (job ${inst.job}). Open its chat at ${cloneHref(agent, id)} or reach it by mail at ${inst.address}. It runs ${INSTANCE_TOOL_LABEL[tool]}${inst.claudeAccount ? ` on the Claude account ${inst.claudeAccount.name}` : ''}${tierName ? ` (${tierName} tier${model ? `, model ${model}` : ''})` : ''}${a.forkSession ? ` (forked from session ${a.forkSession})` : ''} on brain ${base.slice(0, 12)}. It must not write the brain.`)
     return { ok: true as const, instance: inst, command }
   }
 
@@ -744,6 +755,16 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     await say1(inst, limitThreadLine(next, now(), { canRestart: !inst.remote }))
   }
 
+  /** When the used-up window of the clone's own account starts again. */
+  async function cloneReset(inst: Instance, failedAt: string): Promise<number | null> {
+    const projects = cloneProjects(o.home, inst.claudeAccount?.id)
+    if (!projects) return defaultPlanReset(failedAt)
+    const { usage } = await claudeAccountDetails(
+      { home: o.home, env: o.env ?? process.env, claude: () => o.claudeBin ?? Bun.which('claude'), now }, { ...inst.claudeAccount!, dir: dirname(projects), primary: false })
+    const ends = (usage ?? []).filter(w => w.pct >= 100 && w.resetsAt).map(w => Date.parse(w.resetsAt!)).filter(t => t > now())
+    return ends.length ? Math.max(...ends) : null
+  }
+
   /** A local clone: is its newest turn the plan-limit error? Looked at every few seconds, from its own session's transcript. */
   async function watchLimit(inst: Instance): Promise<void> {
     if ((inst.tool ?? 'claude') !== 'claude' || !inst.sessionId || !FORK_ID_RE.test(inst.sessionId)) return
@@ -751,13 +772,13 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (prev?.looked !== undefined && now() - prev.looked < LIMIT_LOOK_MS) return
     const info = await botInfo(inst.agent).catch(() => null)
     if (!info) return
-    const turn = (o.turnOf ?? ((c, s) => cloneTurn(c, s)))(info.dir, inst.sessionId)
+    const turn = (o.turnOf ?? ((c, s) => cloneTurn(c, s, cloneProjects(o.home, inst.claudeAccount?.id))))(info.dir, inst.sessionId)
     const state = limitState(turn)
     if (state === 'ok') { limited.delete(inst.id); return }
     if (state !== 'limited' || !turn) { if (prev) prev.looked = now(); return }
     let resetsAt = prev?.resetsAt
     if (resetsAt === undefined && (prev?.looked === undefined || now() - prev.looked >= LIMIT_RESET_RETRY_MS)) {
-      resetsAt = (await (o.planReset ?? defaultPlanReset)(turn.ts).catch(() => null)) ?? undefined
+      resetsAt = (await (o.planReset ?? (at => cloneReset(inst, at)))(turn.ts).catch(() => null)) ?? undefined
     }
     const since = Date.parse(turn.ts)
     await markLimited(inst, { since: Number.isFinite(since) ? since : now(), ...(resetsAt !== undefined ? { resetsAt } : {}) })
@@ -1100,6 +1121,8 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     if (old.remote) return { ok: false as const, error: 'a clone on another computer cannot be restarted from here yet', status: 409 }
     // Only Claude Code has a session to fork; its id is recorded by the clone's Stop hook with its first reply.
     const fork = (old.tool ?? 'claude') === 'claude' && old.sessionId && FORK_ID_RE.test(old.sessionId) ? old.sessionId : undefined
+    const gone = fork ? cloneAccountGone(o.home, old.claudeAccount) : null
+    if (gone) return { ok: false as const, error: `${id} was not restarted and still runs: ${gone}. Let it finish, or end it and start a new clone.`, status: 409 }
     // The old record names its successor before it ends: a finished clone's record is read once and kept.
     const newId = o.newId?.() ?? `i-${randomBytes(4).toString('hex')}`
     old.restartedAs = newId
@@ -1109,7 +1132,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
     const r = await start({
       agent: old.agent, task: old.task, ...(old.title ? { title: old.title } : {}),
       ...(old.tier ? { tier: old.tier } : old.tool ? { tool: old.tool } : {}),
-      ...(fork ? { forkSession: fork } : {}), ...(old.card ? { card: old.card } : {}), ...(old.workKind ? { kind: old.workKind } : {}), restartOf: id, id: newId,
+      ...(fork ? { forkSession: fork, ...(old.claudeAccount ? { account: old.claudeAccount.id } : {}) } : {}), ...(old.card ? { card: old.card } : {}), ...(old.workKind ? { kind: old.workKind } : {}), restartOf: id, id: newId,
     })
     if (!r.ok) {
       await say1(old, `It was ended to restart, but the new clone could not start: ${r.error}`)

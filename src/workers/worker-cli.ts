@@ -27,6 +27,7 @@ import { forgetWorkerSteward } from './steward-hub.ts'
 import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from './trusted-computers.ts'
 import { cliOwnerRefusal } from '../agents/index.ts'
 import { inAgentSession } from '../lib/core/agent-session.ts'
+import { CLAUDE_USAGE, runClaudeAccounts } from './worker-claude-cli.ts'
 import { ago, workerLines } from './worker-list.ts'
 import { suggestWorkerNames } from './worker-name.ts'
 import { approveWorker, loadApprovals, openRequests, otherAccountWords, revokeApproval } from './worker-approvals.ts'
@@ -97,9 +98,12 @@ function fmtUptime(sec: number): string {
 
 type OwnerCall = (path: string, data?: object, timeout?: number) => Promise<Response>
 
+/** Asks for the PIN again and signs in anew: the owner's own hand counts for a few minutes only (access FRESH_PROOF_MS). */
+type OwnerRenew = () => Promise<{ ok: true } | { ok: false; error: string }>
+
 /** Sign in to this computer's own dashboard at the terminal (PIN, password or recovery code), run `act` with a caller for it, and sign out. */
 export async function asOwner<T>(
-  d: WorkerCliDeps, aDir: string, what: string, act: (call: OwnerCall) => Promise<T>,
+  d: WorkerCliDeps, aDir: string, what: string, act: (call: OwnerCall, renew: OwnerRenew) => Promise<T>,
 ): Promise<{ ok: true; value: T } | { ok: false; error: string }> {
   const refused = cliOwnerRefusal(d.env ?? process.env, d.terminal?.isTTY === true, what)
   if (refused) return { ok: false, error: refused }
@@ -112,26 +116,35 @@ export async function asOwner<T>(
   if (!auth.pinHash && !auth.passwordHash && !auth.recoveryHash) {
     return { ok: false, error: 'this needs a dashboard PIN, password or recovery code. You can also do it in the signed-in dashboard.' }
   }
-  const secret = (await d.terminal!.ask('Your dashboard PIN, password or recovery code: ')).trim()
-  if (!secret) return { ok: false, error: 'sign-in cancelled' }
   const base = `http://127.0.0.1:${port}`
   let cookie: string | undefined
-  const call: OwnerCall = (path, data, timeout = 10_000) => (d.fetch ?? fetch)(base + path, {
+  const send = (cookie: string | undefined, path: string, data?: object, timeout = 10_000) => (d.fetch ?? fetch)(base + path, {
     redirect: 'error', signal: AbortSignal.timeout(timeout),
     ...(data === undefined ? {} : { method: 'POST', body: JSON.stringify(data) }),
     headers: { ...(cookie ? { cookie } : {}), ...(data === undefined ? {} : { 'content-type': 'application/json' }) },
   })
-  try {
+  const call: OwnerCall = (path, data, timeout) => send(cookie, path, data, timeout)
+  const signOut = async () => { if (cookie) await call('/auth/logout', {}).catch(() => {}) }
+  const signIn = async (question: string): ReturnType<OwnerRenew> => {
+    const secret = (await d.terminal!.ask(question)).trim()
+    if (!secret) return { ok: false, error: 'sign-in cancelled' }
     const usePin = auth.pinHash && /^\d{6,}$/.test(secret)
-    let login = usePin ? await call('/auth/pin', { pin: secret }) : null
-    if (!login?.ok && (auth.passwordHash || auth.recoveryHash)) login = await call('/auth/password', { password: secret, recovery: secret })
-    cookie = login?.headers.get('set-cookie')?.split(';')[0]
-    if (!login?.ok || !cookie?.startsWith(`${SESSION_COOKIE}=`)) return { ok: false, error: 'dashboard sign-in was refused' }
-    return { ok: true, value: await act(call) }
+    let login = usePin ? await send(undefined, '/auth/pin', { pin: secret }) : null
+    if (!login?.ok && (auth.passwordHash || auth.recoveryHash)) login = await send(undefined, '/auth/password', { password: secret, recovery: secret })
+    const got = login?.headers.get('set-cookie')?.split(';')[0]
+    if (!login?.ok || !got?.startsWith(`${SESSION_COOKIE}=`)) return { ok: false, error: 'dashboard sign-in was refused' }
+    await signOut()
+    cookie = got
+    return { ok: true }
+  }
+  try {
+    const first = await signIn('Your dashboard PIN, password or recovery code: ')
+    if (!first.ok) return first
+    return { ok: true, value: await act(call, () => signIn('Your dashboard sign-in has run out. Your PIN, password or recovery code again: ')) }
   } catch {
     return { ok: false, error: 'could not reach the local dashboard' }
   } finally {
-    if (cookie?.startsWith(`${SESSION_COOKIE}=`)) await call('/auth/logout', {}).catch(() => {})
+    await signOut()
   }
 }
 
@@ -394,6 +407,12 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
         : 'Jobs on this computer: OFF. Turn them on: seeyourai worker local on\n')
       return 0
     }
+    case 'claude':
+      if (rest.includes('--help')) { d.write(CLAUDE_USAGE); return 0 }
+      return runClaudeAccounts(rest, {
+        write: d.write, ask: q => d.terminal!.ask(q),
+        owner: async act => { const r = await asOwner(d, aDir, 'change the Claude accounts of this computer', act); return r.ok ? r.value : r },
+      })
     case 'info': {
       const raw = rest[0]
       if (!raw || rest.length > 1) { d.write('usage: seeyourai worker info <name>\n'); return 1 }

@@ -281,6 +281,22 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (done.status === 'failed') return no(commandErrorWords(done.error, name) + warning, 502)
     return Response.json({ worker: name, inspect: done.result, command: publicWorkerCommand(done) }, nostore)
   }
+  const ca = /^\/api\/workers\/([^/]+)\/claude-account$/.exec(p)
+  if (ca) {
+    // Which account pays there: the owner's own signed-in session here, with sign-in required, and nobody else.
+    const owner = requireOwnerSession(ctx)
+    if (owner) return owner
+    if (req.method !== 'POST') return no('POST only', 405)
+    if (!o.workerCommands) return no('worker management is not available', 404)
+    const name = decodeURIComponent(ca[1]!).trim().toLowerCase()
+    if (!WORKER_NAME_RE.test(name)) return no('bad worker name', 400)
+    const account = (await body(req))?.account
+    if (typeof account !== 'string') return no('send {account}', 400)
+    const enq = await o.workerCommands.enqueue({ worker: name, kind: 'claude-account', account })
+    if (!enq.ok) return no(enq.error, enq.status)
+    const { connected } = await o.workerCommands.cachedInfo(name, enq.command.enrollment)
+    return Response.json({ ok: true, command: publicWorkerCommand(enq.command), connected }, { status: 202, ...nostore })
+  }
   const wm = /^\/api\/workers\/([^/]+)\/(update|restart|agent|resume)$/.exec(p)
   if (wm) {
     if (req.method !== 'POST') return no('POST only', 405)

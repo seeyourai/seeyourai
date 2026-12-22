@@ -8,6 +8,7 @@ import { botPath } from '../agents/index.ts'
 import { onEnd } from '../lib/core/on-end.ts'
 import { execCapture, type ExecResult } from '../lib/core/proc.ts'
 import { serverEnv, serverPath } from '../lib/system/tmux.ts'
+import type { LoginState, LoginView } from './types.ts'
 import { overSsh } from '../commands/ask-daemon.ts'
 
 export interface LoginPty {
@@ -41,6 +42,8 @@ export interface LoginDeps {
   spawn?: (cmd: string[], o: { env: Record<string, string>; cwd: string; onData: (text: string) => void }) => LoginPty
   env?: Record<string, string | undefined>
   home?: string
+  /** An added account's configuration folder (claude-accounts.ts): the sign-in and the question are about that folder alone. Absent = this machine's own sign-in. */
+  configDir?: string
   platform?: NodeJS.Platform
   /** The whole sign-in. */
   limitMs?: number
@@ -54,18 +57,7 @@ export interface LoginDeps {
   timers?: LoginTimers
 }
 
-export type LoginState = 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'failed' | 'cancelled' | 'timeout'
-
-export interface LoginView {
-  state: LoginState
-  /** Where to sign in; only while waiting. */
-  url?: string
-  /** The last code was not taken; this is why, and another can be pasted. */
-  problem?: string
-  /** How it ended, one or two sentences. */
-  detail?: string
-  endsAt?: number
-}
+export type { LoginState, LoginView } from './types.ts'
 
 export interface AuthStatus {
   /** null = it did not say. */
@@ -74,6 +66,8 @@ export interface AuthStatus {
   account?: string
   /** The organisation the account signed in under, when Claude says. Only with the account. */
   org?: string
+  /** The plan's name, when Claude says. */
+  plan?: string
 }
 
 /** Where Claude's own sign-in pages are. Nothing else is ever shown as a link. */
@@ -149,6 +143,11 @@ function realPty(cmd: string[], o: { env: Record<string, string>; cwd: string; o
   }
 }
 
+/** A plan's name as Claude Code gives it ("max"), ready to show ("Max"), or null. */
+export function planName(v: unknown): string | null {
+  return typeof v === 'string' && /^[A-Za-z][A-Za-z0-9 _-]{0,39}$/.test(v) ? v[0]!.toUpperCase() + v.slice(1).replace(/_/g, ' ') : null
+}
+
 /** An environment without what would make Claude Code sign in some other way. */
 export function signInEnv(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {}
@@ -183,6 +182,10 @@ export class ClaudeLogin {
     this.clock = d.timers ?? realTimers
   }
 
+  /** What is signed in, in words. */
+  private get who(): string { return this.d.configDir ? 'this account' : 'this machine' }
+  private get Who(): string { return this.d.configDir ? 'This account' : 'This machine' }
+
   state(): LoginView {
     return { ...this.view }
   }
@@ -207,13 +210,14 @@ export class ClaudeLogin {
     const { at, path } = await this.claude()
     if (!at) return { installed: false, loggedIn: null }
     const env = await (this.d.botsEnv ?? (async () => this.d.env ?? (await serverEnv().catch(() => null)) ?? process.env))()
-    const r = await (this.d.exec ?? ((cmd, e) => execCapture(cmd, { timeoutMs: 10_000, env: e })))([at, 'auth', 'status'], { ...env, PATH: path })
+    const r = await (this.d.exec ?? ((cmd, e) => execCapture(cmd, { timeoutMs: 10_000, env: e })))([at, 'auth', 'status'], this.d.configDir ? { ...signInEnv(env), PATH: path, CLAUDE_CONFIG_DIR: this.d.configDir } : { ...env, PATH: path })
     try {
-      const { loggedIn, email, orgName } = JSON.parse(r.stdout) as { loggedIn?: unknown; email?: unknown; orgName?: unknown }
+      const { loggedIn, email, orgName, subscriptionType } = JSON.parse(r.stdout) as { loggedIn?: unknown; email?: unknown; orgName?: unknown; subscriptionType?: unknown }
       const account = includeAccount && loggedIn === true && typeof email === 'string' &&
         email.length <= 256 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : undefined
       const org = account && typeof orgName === 'string' && orgName.trim() && orgName.length <= 128 ? orgName.trim() : undefined
-      return { installed: true, loggedIn: typeof loggedIn === 'boolean' ? loggedIn : null, ...(account ? { account } : {}), ...(org ? { org } : {}) }
+      const plan = loggedIn === true ? planName(subscriptionType) : null
+      return { installed: true, loggedIn: typeof loggedIn === 'boolean' ? loggedIn : null, ...(account ? { account } : {}), ...(org ? { org } : {}), ...(plan ? { plan } : {}) }
     } catch {
       return { installed: true, loggedIn: null }
     }
@@ -233,7 +237,7 @@ export class ClaudeLogin {
       at = found.at
       path = found.path
       if (!at) this.end(run, 'failed', 'Claude Code is not installed on this machine, or not where agents look for it.')
-      else if ((await this.status()).loggedIn === true) this.end(run, 'done', 'This machine is already signed in to Claude.')
+      else if ((await this.status()).loggedIn === true) this.end(run, 'done', `${this.Who} is already signed in to Claude.`)
     } catch {
       this.end(run, 'failed', 'Claude Code could not be asked whether it is signed in.')
       return {}
@@ -243,7 +247,7 @@ export class ClaudeLogin {
     let pty: LoginPty
     try {
       pty = (this.d.spawn ?? realPty)([at, 'auth', 'login'], {
-        env: loginEnv(this.d.env ?? process.env, path), cwd: this.d.home ?? homedir(),
+        env: { ...loginEnv(this.d.env ?? process.env, path), ...(this.d.configDir ? { CLAUDE_CONFIG_DIR: this.d.configDir } : {}) }, cwd: this.d.home ?? homedir(),
         onData: text => { if (run === this.run) this.data(text) },
       })
     } catch {
@@ -279,7 +283,7 @@ export class ClaudeLogin {
 
   /** Signed in some other way while this one waits: there is nothing left to do here. Not while a code is checked: that may be what did it. */
   signedIn(): void {
-    if (['starting', 'waiting'].includes(this.view.state)) this.end(this.run, 'done', 'This machine was signed in to Claude some other way, so this sign-in was ended.')
+    if (['starting', 'waiting'].includes(this.view.state)) this.end(this.run, 'done', `${this.Who} was signed in to Claude some other way, so this sign-in was ended.`)
   }
 
   cancel(): void {
@@ -319,12 +323,12 @@ export class ClaudeLogin {
     const status = await this.status().catch(() => ({ installed: true, loggedIn: null }))
     if (run !== this.run || !this.busy) return
     if (code === 0) {
-      if (status.loggedIn === true) return this.end(run, 'done', 'Signed in. Claude Code says this machine is logged in.')
+      if (status.loggedIn === true) return this.end(run, 'done', `Signed in. Claude Code says ${this.who} is logged in.`)
       const mac = (this.d.platform ?? process.platform) === 'darwin'
       return this.end(run, 'failed', `Claude Code finished the sign-in, but ${status.loggedIn === false ? 'says it is not logged in' : 'does not say whether it is logged in'}.${mac ? ` ${this.keychainNote() ?? 'The macOS keychain may have refused to store it; sign in at the machine, in a terminal.'}` : ''}`)
     }
     // Logged in all the same = by something else.
-    const also = status.loggedIn === true ? ' Claude Code says this machine is logged in, though not by this sign-in.' : ''
+    const also = status.loggedIn === true ? ` Claude Code says ${this.who} is logged in, though not by this sign-in.` : ''
     this.end(run, 'failed', `${first(FAILED, said) ?? (coded ? 'Claude Code could not sign in with that code.' : 'Claude Code stopped before the sign-in was finished.')}${also}`)
   }
 

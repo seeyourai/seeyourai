@@ -10,6 +10,7 @@ import { useChatThread } from '../useChatThread.ts'
 import { Command, Link } from '../components/bot-parts.tsx'
 import { SIGN_IN_COMMAND } from '../../ai-setup/view.ts'
 import { botTabHref } from '../../lib/core/bot-tabs.ts'
+import { ClaudeSignIn, signingIn } from '../components/ClaudeSignIn.tsx'
 import { ChannelsCheck } from '../components/ChannelsCheck.tsx'
 import { Form, Progress, type Settled } from './NewBotView.tsx'
 import { FieldError, Pick } from '../components/form-parts.tsx'
@@ -282,86 +283,13 @@ function Needs({ needs, again }: { needs: SetupNow['needs']; again: () => void }
   )
 }
 
-/** Copies where the browser lets a page, on plain http too. */
-function Copy({ text }: { text: string }) {
-  const [said, setSaid] = useState('')
-  const copy = async () => {
-    let ok = false
-    try { await navigator.clipboard.writeText(text); ok = true } catch {
-      const t = document.createElement('textarea')
-      t.value = text
-      t.style.position = 'fixed'
-      t.style.opacity = '0'
-      document.body.append(t)
-      t.select()
-      try { ok = document.execCommand('copy') } catch { /* said below */ }
-      t.remove()
-    }
-    setSaid(ok ? 'Copied' : 'Not copied: press and hold the link')
-    setTimeout(() => setSaid(''), 2500)
-  }
-  return <Button variant="outline" size="lg" onClick={copy}>{said || 'Copy the link'}</Button>
-}
-
-/** Nobody likes a clock that jumps: minutes, until the last one. */
-const left = (endsAt: number) => {
-  const s = Math.max(0, Math.round((endsAt - Date.now()) / 1000))
-  return s > 60 ? `${Math.ceil(s / 60)} minutes` : `${s} seconds`
-}
-
 function Claude({ now, view, set, reload }: { now: SetupNow; view: SetupLogin; set: (l: SetupLogin) => void; reload: () => void }) {
-  const [code, setCode] = useState('')
-  const [err, setErr] = useState<string | null>(null)
-  const [sending, setSending] = useState(false)
-  const act = async (fn: () => Promise<{ login: SetupLogin }>) => {
-    if (sending) return
-    setSending(true); setErr(null)
-    try { set((await fn()).login) } catch (e) { setErr(message(e)) } finally { setSending(false); reload() }
-  }
-  const running = ['starting', 'waiting', 'checking'].includes(view.state)
-  if (now.claude.loggedIn === true && !running) return <div className="small">This machine is signed in to Claude.</div>
+  if (now.claude.loggedIn === true && !signingIn(view)) return <div className="small">This machine is signed in to Claude.</div>
   if (!now.claude.installed) return <div className="small muted">Claude Code is not installed yet; see above.</div>
-  const ended = ['failed', 'cancelled', 'timeout'].includes(view.state)
   return (
-    <div data-testid="login" data-state={view.state}>
-      {now.claude.note && <Warn>{now.claude.note}</Warn>}
-      {(view.state === 'idle' || view.state === 'done' || ended) && (
-        <>
-          {ended && view.detail && (view.state === 'cancelled' ? <p className="small muted mt-0">{view.detail}</p> : <div className="mb-3"><ErrorBox error={view.detail} /></div>)}
-          {!ended && <p className="small muted mt-0">Opens Claude’s own sign-in page. You sign in there, it shows a code, and you paste the code here. Agents on this machine then use that sign-in.</p>}
-          {now.claude.loggedIn === null && <Warn>Claude Code does not say whether it is signed in.</Warn>}
-          <Button size="lg" disabled={sending} onClick={() => act(() => api.setupLogin('start'))}>{ended ? 'Try again' : 'Log in with Claude'}</Button>
-        </>
-      )}
-      {view.state === 'starting' && <p className="small muted m-0">Asking Claude Code for a sign-in link…</p>}
-      {view.state === 'waiting' && view.url && (
-        <>
-          <div className="small"><b>1.</b> Sign in on Claude’s page.</div>
-          <div className="row flex-wrap mt-2 mb-1.5">
-            <Button asChild size="lg"><a href={view.url} target="_blank" rel="noreferrer noopener">Open Claude’s sign-in page</a></Button>
-            <Copy text={view.url} />
-          </div>
-          <div className="tiny faint wrap">It goes to {new URL(view.url).host}. Any device will do.</div>
-          <form className="mt-4" onSubmit={e => { e.preventDefault(); const c = code; setCode(''); void act(() => api.setupCode(c)) }}>
-            <Label htmlFor="su-code" className="text-xs"><b>2.</b> Paste the code it shows you.</Label>
-            <div className="row mt-2">
-              <Input id="su-code" value={code} onChange={e => setCode(e.target.value)} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="code" />
-              <Button size="lg" disabled={!code.trim() || sending}>Continue</Button>
-            </div>
-          </form>
-          {view.problem && <FieldError>{view.problem}</FieldError>}
-        </>
-      )}
-      {view.state === 'checking' && <p className="small muted m-0">Claude Code is checking the code…</p>}
-      {err && <FieldError>{err}</FieldError>}
-      {running && (
-        <div className="row between small mt-3.5">
-          <span className="faint">{view.endsAt ? `Ends by itself in ${left(view.endsAt)}.` : ''}</span>
-          <Button variant="outline" size="sm" onClick={() => act(() => api.setupLogin('cancel'))}>Cancel</Button>
-        </div>
-      )}
-      {ended && <details className="small muted mt-4"><summary>Or in a terminal on this machine</summary><Command>{SIGN_IN_COMMAND}</Command></details>}
-    </div>
+    <ClaudeSignIn view={view} set={set} reload={reload} note={now.claude.note} unknown={now.claude.loggedIn === null} terminal={SIGN_IN_COMMAND}
+      intro="Opens Claude’s own sign-in page. You sign in there, it shows a code, and you paste the code here. Agents on this machine then use that sign-in."
+      calls={{ start: () => api.setupLogin('start'), cancel: () => api.setupLogin('cancel'), code: api.setupCode }} />
   )
 }
 

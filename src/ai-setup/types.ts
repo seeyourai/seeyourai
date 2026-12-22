@@ -25,6 +25,46 @@ export interface AiSetup {
   tools: ToolSetup[]
 }
 
+/** One Claude account of a computer (claude-accounts.ts), as the dashboard and a worker's report show it. No email, no folder. */
+export interface ClaudeAccountView {
+  id: string
+  name: string
+  /** The sign-in the computer already had. */
+  first: boolean
+  /** New jobs and clones there use it. */
+  primary: boolean
+  /** null = Claude Code did not say. */
+  signedIn: boolean | null
+  plan: string | null
+  /** null = not known. */
+  usage: ProviderLimitWindow[] | null
+}
+
+export type LoginState = 'idle' | 'starting' | 'waiting' | 'checking' | 'done' | 'failed' | 'cancelled' | 'timeout'
+
+export interface LoginView {
+  state: LoginState
+  /** Where to sign in; only while waiting. */
+  url?: string
+  /** The last code was not taken; this is why, and another can be pasted. */
+  problem?: string
+  /** How it ended, one or two sentences. */
+  detail?: string
+  endsAt?: number
+}
+
+/** GET /api/claude-accounts. */
+export interface ClaudeAccountsAnswer {
+  accounts: ClaudeAccountView[]
+  max: number
+  /** This visitor may change them. */
+  canChange: boolean
+  /** The sign-in going on for each added account; only for who may change them (it holds the sign-in link). */
+  logins?: Record<string, LoginView>
+  /** What runs on an added account now, in words, by account id: it cannot be removed meanwhile. Only for who may change them. */
+  inUse?: Record<string, string[]>
+}
+
 export interface WorkerHarnessInfo {
   claude: boolean
   antigravity: boolean
