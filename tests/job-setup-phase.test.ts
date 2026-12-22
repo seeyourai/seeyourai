@@ -134,7 +134,7 @@ describe('setupGrantFor: decided on the computer that queued the job', () => {
   test('untrusted, trusted (with the allowed-hosts list), and the owner\'s command', async () => {
     const home = await temp('grant')
     expect(await setupGrantFor(home, {})).toBeUndefined()
-    expect(await setupGrantFor(home, { repo: REPO, setupRun: 'make' })).toEqual({ trusted: false, hosts: [] })
+    expect(await setupGrantFor(home, { repo: REPO, setupRun: 'make' })).toEqual({ trusted: false, hosts: [], lost: { why: expect.stringContaining('not now'), ownerRun: true } })
     await saveTrustedRepos(home, ['https://github.com/example-org/demo-app'])
     await saveAllowedHosts(home, ['registry.example.org'])
     expect(await setupGrantFor(home, { repo: 'git@github.com:Example-Org/demo-app.git' })).toEqual({ trusted: true, hosts: ['registry.example.org'] })
@@ -634,7 +634,7 @@ async function routes() {
     const r = (await jobRoutes(req, new URL(req.url), ctx, { seeyouraiHome: home, jobs, identify: async () => null, fromJob: async () => false }))!
     return { status: r.status, body: (await r.json()) as Record<string, unknown> }
   }
-  return { home, post: (path: string, body: object, ctx: object) => call('POST', path, body, ctx) }
+  return { home, jobs, post: (path: string, body: object, ctx: object) => call('POST', path, body, ctx) }
 }
 
 describe('--setup is the owner\'s', () => {
@@ -791,6 +791,62 @@ describe('the worker runs setup before the agent', () => {
     const r = await w.run({})
     expect(r.agentStarted).toBe(true)
     expect(w.events.some(e => /\bsetup\b/i.test(e) && !e.startsWith('Fetching'))).toBe(false)
+  })
+})
+
+// ------------------------------------------------------------------ allowed when the job was made, not when it starts
+
+describe('a setup allowed when the job was made and not when it starts ends the job', () => {
+  const RUN = 'echo SHOULD-NOT-RUN > installed.txt'
+  const file = { '.seeyourai/job.json': JSON.stringify({ setup: { run: RUN } }) }
+
+  /** A job made on the primary while the repo is (or is not) on the trusted list, then handed out after it is taken off. */
+  async function handedOut(o: { trustedWhenMade: boolean; setupRun?: string; outside?: string }) {
+    const t = await routes()
+    if (o.trustedWhenMade) await saveTrustedRepos(t.home, [REPO])
+    const made = await t.jobs.create({ worker: 'demo-linux', prompt: 'x', repo: REPO, ...(o.setupRun ? { setupRun: o.setupRun } : {}), ...(o.outside ? { outside: o.outside } : {}) })
+    if (!made.ok) throw new Error(made.error)
+    await saveTrustedRepos(t.home, [])
+    const grant = await setupGrantFor(t.home, made.job)
+    return setupGrantOf(JSON.parse(JSON.stringify(grant)))! // as it arrives on the worker
+  }
+
+  const refused = async (files: Record<string, string>, grant: Awaited<ReturnType<typeof handedOut>>) => {
+    const w = workerRig(files)
+    const r = await w.run({ setup: grant })
+    expect(r.agentStarted).toBe(false)
+    expect(w.events.some(e => e.startsWith('Setup:'))).toBe(false)
+    const f = w.finished[0] as { status: string; reason: string; result: string }
+    expect(f.status).toBe('failed')
+    expect(f.reason).toContain('allowed when this job was made, not now')
+    expect(f.reason).toContain('not on the trusted list')
+    expect(f.reason).toMatch(/run the job again$/) // what to do, not cut off
+    expect(f.result).toBe(f.reason)
+  }
+
+  test('the owner\'s --setup', async () => {
+    await refused({}, await handedOut({ trustedWhenMade: true, setupRun: RUN }))
+  })
+
+  test('the repo\'s job.json', async () => {
+    await refused(file, await handedOut({ trustedWhenMade: true }))
+  })
+
+  test('a job that never asked for a setup is unchanged', async () => {
+    const grant = await handedOut({ trustedWhenMade: true })
+    for (const files of [{}, { '.seeyourai/job.json': JSON.stringify({ check: { run: 'true' } }) }] as Record<string, string>[]) {
+      const w = workerRig(files)
+      expect((await w.run({ setup: grant })).agentStarted).toBe(true)
+      expect(String((w.finished[0] as { reason?: string }).reason)).not.toContain('setup')
+    }
+  })
+
+  test('a job.json that was never allowed is still only skipped', async () => {
+    const w = workerRig(file)
+    const r = await w.run({ setup: await handedOut({ trustedWhenMade: false }) })
+    expect(r.agentStarted).toBe(true)
+    expect(r.installedAtStart).toBe(false)
+    expect(w.events.some(e => e.startsWith('Setup skipped: repo not on the trusted list'))).toBe(true)
   })
 })
 

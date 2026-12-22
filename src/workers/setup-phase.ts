@@ -14,7 +14,8 @@
 //   - secrets: none: a fresh HOME and temp folder in the job folder, a scrubbed environment, the home closed but toolchains
 //   - writes:  the job folder (the checkout) only
 //   - time:    job.json's timeout (15 min by default, 30 at most)
-// A failure (exit, timeout, a refused host) ends the job before the agent starts.
+// A failure (exit, timeout, a refused host) ends the job before the agent starts, and so does a setup that was allowed when
+// the job was made and is not when it starts (SetupGrant.lost).
 
 import { constants } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rm, writeFile } from 'node:fs/promises'
@@ -24,7 +25,7 @@ import { join } from 'node:path'
 import { loadAllowedHosts, refusedHosts, validateAllowHosts, type HostResolver } from './allow-hosts.ts'
 import { DEFAULT_SETUP_TIMEOUT_S, MAX_JOB_JSON_BYTES, MAX_SETUP_TIMEOUT_S, parseJobSetup, setupRunProblem } from './job-setup.ts'
 import { isTrustedRepo, loadTrustedRepos } from './trusted-repos.ts'
-import { jobTrustedComputer } from './trusted-computers.ts'
+import { jobTrustedComputer, jobTrustedThere, onOutsideInput } from './trusted-computers.ts'
 import { sandboxedCommand } from './job-sandbox.ts'
 import { SETUP_INFO_FD, SETUP_PROXY_PORT } from './setup-bwrap.ts'
 import { withSetupFilter } from './setup-seccomp.ts'
@@ -45,18 +46,35 @@ export interface SetupGrant {
   hosts: string[]
   /** The job's computer is one the owner marked trusted (and the job is not on outside input): no host lists, any public host through an any-host proxy. */
   open?: true
+  /** Setup was allowed when the job was made and is not now: the reason the job ends with if it asked for one (`ownerRun`: with --setup; else the repo's job.json). */
+  lost?: { why: string; ownerRun?: true }
 }
+
+/** May this job have a setup step, as things stand now, before any worker has taken it? Kept on the job when it is made. */
+export async function setupAllowedNow(home: string, job: { repo?: string; worker?: string; outside?: string }): Promise<boolean> {
+  return !!job.repo && (await jobTrustedThere(home, job) || trustedForSetup(await loadTrustedRepos(home), job.repo))
+}
+
+/** Why a setup that was allowed is not now, with what to do. Short: a job's reason is one line of at most 200 characters. */
+const lostWhy = (outside: string | undefined): string =>
+  `setup not run: allowed when this job was made, not now (${onOutsideInput(outside)
+    ? 'the repo is not on the trusted list). Allow the repo'
+    : 'computer not trusted, repo not on the trusted list). Trust or allow one'}, then run the job again`
 
 /**
  * The grant for a repo job, decided on the computer that queued it, when the job is handed out (so the lists are current).
  * `enrollment` is the token hash of the worker taking it (a mark is bound to the enrollment it was made for).
  */
-export async function setupGrantFor(home: string, job: { repo?: string; setupRun?: string; worker?: string; outside?: string }, enrollment?: string): Promise<SetupGrant | undefined> {
+export async function setupGrantFor(home: string, job: { repo?: string; setupRun?: string; setupAllowed?: true; worker?: string; outside?: string }, enrollment?: string): Promise<SetupGrant | undefined> {
   if (!job.repo) return undefined
   // A trusted computer and a job the owner or the owner's agents started: the computer's trust is enough, whatever the repo.
   // A job on outside input never gets it: the repo list decides, as on any computer.
   if (await jobTrustedComputer(home, job, enrollment)) return { trusted: true, open: true, hosts: [], ...(job.setupRun ? { run: job.setupRun } : {}) }
-  if (!trustedForSetup(await loadTrustedRepos(home), job.repo)) return { trusted: false, hosts: [] }
+  if (!trustedForSetup(await loadTrustedRepos(home), job.repo)) {
+    // --setup is only ever accepted where it may run, so a job that has one was allowed (also one queued before setupAllowed).
+    const lost = job.setupAllowed || job.setupRun ? { why: lostWhy(job.outside), ...(job.setupRun ? { ownerRun: true as const } : {}) } : undefined
+    return { trusted: false, hosts: [], ...(lost ? { lost } : {}) }
+  }
   return { trusted: true, hosts: await loadAllowedHosts(home), ...(job.setupRun ? { run: job.setupRun } : {}) }
 }
 
@@ -72,7 +90,10 @@ export function trustedForSetup(list: readonly string[], url: string): boolean {
 /** The grant as the worker received it; anything malformed is less (untrusted, no command, no hosts), never more. */
 export function setupGrantOf(raw: unknown): SetupGrant | undefined {
   if (!isObj(raw) || typeof raw.trusted !== 'boolean') return undefined
-  if (!raw.trusted) return { trusted: false, hosts: [] }
+  if (!raw.trusted) {
+    const l = raw.lost
+    return { trusted: false, hosts: [], ...(isObj(l) && typeof l.why === 'string' ? { lost: { why: l.why, ...(l.ownerRun === true ? { ownerRun: true as const } : {}) } } : {}) }
+  }
   const run = raw.run !== undefined && setupRunProblem(raw.run) === null ? { run: raw.run as string } : {}
   if (raw.open === true) return { trusted: true, open: true, hosts: [], ...run }
   const hv = validateAllowHosts(raw.hosts ?? [])
@@ -114,11 +135,19 @@ export type SetupPlan =
   | { kind: 'fail'; reason: string }
   | { kind: 'run'; run: string; from: 'owner' | 'repo'; hosts: string[]; timeoutSec: number; notes: string[]; /** A trusted computer: any public host through an any-host proxy, `hosts` unused. */ open?: true }
 
+function asksForSetup(jobJson: JobJsonRead): boolean {
+  if (jobJson.kind !== 'text') return jobJson.kind === 'bad'
+  const parsed = parseJobSetup(jobJson.text)
+  return !parsed.ok || !!parsed.setup?.run
+}
+
 /** What to do, from the grant, the repo's file and the job's own --allow-host. Pure. */
 export function planSetup(o: { grant?: SetupGrant; jobJson: JobJsonRead; allowHosts: readonly string[] }): SetupPlan {
   const g = o.grant
   if (!g) return { kind: 'none' }
   if (!g.trusted) {
+    // It asked for a setup it was allowed: never go on in a checkout with nothing installed. A bad job.json counts as asking.
+    if (g.lost && (g.lost.ownerRun || asksForSetup(o.jobJson))) return { kind: 'fail', reason: g.lost.why }
     return o.jobJson.kind === 'none' ? { kind: 'none' } : { kind: 'skip', note: `Setup skipped: repo not on the trusted list (its ${JOB_JSON_PATH} was not run). The owner can add it: seeyourai job repos allow <url>` }
   }
   if (o.jobJson.kind === 'bad') return { kind: 'fail', reason: `setup refused: ${o.jobJson.error}` }

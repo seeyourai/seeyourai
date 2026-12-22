@@ -1015,7 +1015,9 @@ export function createJobService(o: JobServiceOpts): JobService {
       const { buildPackage: _b, preparedPackage: _p, afterCreate, ...rest } = c
       const agentDir = agent ? await o.botDir(agent).catch(() => null) : null
       const brainBase = agentDir ? await (o.brainHead ?? (d => brainHead(d)))(agentDir).catch(() => undefined) : undefined
-      const job = newJob({ id, ...rest, ...(agentId ? { agentId } : {}), ...(built ? { package: { ...built.record, manifest: jobManifestOf(built) } } : {}), ...(brainBase ? { brainBase } : {}) }, now())
+      // Loaded here: the every-minute tick loads this file, and never makes a repo job.
+      const setupAllowed = c.repo ? await (await import('./setup-phase.ts')).setupAllowedNow(o.home, c) : false
+      const job = newJob({ id, ...rest, setupAllowed, ...(agentId ? { agentId } : {}), ...(built ? { package: { ...built.record, manifest: jobManifestOf(built) } } : {}), ...(brainBase ? { brainBase } : {}) }, now())
       if (built) {
         await mkdir(dir, { recursive: true, mode: 0o700 })
         await writeFile(pkgFile(id), built.gz, { mode: 0o600 })
