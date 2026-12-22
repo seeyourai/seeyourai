@@ -15,6 +15,7 @@ import { boardOf } from '../board/index.ts'
 import { HUMAN, isDone, isHuman, type BoardTask } from '../lib/core/board-model.ts'
 import { kindOfLabels, normalizeKind, WORK_KINDS } from '../lib/bot/work-kind.ts'
 import { cardBrief } from './job-card.ts'
+import { cardBuild } from './card-build.ts'
 import { cardTier, cardWorker, inProgressLane } from './card-where.ts'
 import { relatedCardsOf } from './package-cards.ts'
 import { gatherRecentMessages } from './recent-messages.ts'
@@ -46,16 +47,21 @@ import { needsOf, placeJob, placementCandidates, placementRequest, tierRoutesOf 
  * were checked then, so each card it takes is made as Run now would be, without the owner's session being there at 3 a.m.
  * `apiKey`: that session may bill an API key. `remainingUsd`: what is left of the run's API-key budget; a job whose cap
  * (worked out here, with the owner's own ceilings) is more than that is refused. Never reachable from a request: only the
- * queue service builds one.
+ * queue service builds one. `planFull`: why the run takes no card that would use the Claude plan of that computer now; null = it may.
  */
-export interface QueueGrant { queue: string; apiKey: boolean; remainingUsd?: number; runner?: RunnerChoice }
+export interface QueueGrant { queue: string; apiKey: boolean; remainingUsd?: number; runner?: RunnerChoice; planFull?: (computer: string) => Promise<string | null> }
+
+/** `plan`: only the plan of the computer it would run on is in the way (`planFull`), not the card. */
+export type QueueStart = { ok: true; job: Job } | { ok: false; error: string; plan?: true }
 
 /** One card of a queue run as a job, through the same checks as Run now (card, runner, where, package). */
-export async function startQueuedJob(o: JobRouteOpts, bot: string, card: string, grant: QueueGrant): Promise<{ ok: true; job: Job } | { ok: false; error: string }> {
+export async function startQueuedJob(o: JobRouteOpts, bot: string, card: string, grant: QueueGrant): Promise<QueueStart> {
   const res = await createJob(new Request('http://127.0.0.1/api/jobs'), { access: 'full', via: 'loopback' }, o, { parsed: { bot, card, ...(grant.runner ? { runner: grant.runner } : {}) }, grant })
-  const b = (await res.json().catch(() => null)) as { job?: Job; error?: string } | null
-  return res.ok && b?.job ? { ok: true, job: b.job } : { ok: false, error: b?.error ?? `refused (${res.status})` }
+  const b = (await res.json().catch(() => null)) as { job?: Job; error?: string; reason?: string } | null
+  return res.ok && b?.job ? { ok: true, job: b.job } : { ok: false, error: b?.error ?? `refused (${res.status})`, ...(b?.reason === PLAN_FULL ? { plan: true as const } : {}) }
 }
+
+const PLAN_FULL = 'plan-full'
 
 /** Is a new job working on outside input? Its own label if given; else yes ('agent') unless the owner's signed-in session or an owner-started queue run made it. */
 export const outsideOf = (ctx: RouteCtx, queueRun: boolean, label?: string): string | undefined =>
@@ -97,9 +103,11 @@ export function allowsApiKeyPlacement(b: Record<string, unknown>, card: BoardTas
  * A job here is a shell with the owner's own git credentials: the owner's hand only. A bot on loopback, a no-terminal or
  * limited device are refused (the network alone, sign-in off, is not a session). On a computer the owner marked trusted, the
  * owner's own agents may start jobs here too (a full-access caller on this computer); a limited or No Terminal device is still
- * refused, and the Terminal switch still applies. A queue run stands in for the owner's session, but not for the Terminal switch.
+ * refused, and the Terminal switch still applies. A queue run stands in for the owner's session, but not for the Terminal switch,
+ * and not for a repo only a card's label names (`labelRepo`): an agent can write that, so it runs here only where the agent could start it.
  */
-async function localJobsRefusal(req: Request, ctx: RouteCtx, o: JobRouteOpts, grant: QueueGrant | undefined, clone: CloneCaller | undefined): Promise<Response | null> {
+async function localJobsRefusal(req: Request, ctx: RouteCtx, o: JobRouteOpts, grant: QueueGrant | undefined, clone: CloneCaller | undefined, labelRepo = false): Promise<Response | null> {
+  if (grant && labelRepo && !await computerTrustedFor(homeOf(o), LOCAL_WORKER)) return no('the queue runs a card with a repo: label on this computer only when you marked this computer trusted: mark it (Computers), name another computer with an on: label, or press Run now', 403)
   if (grant) return terminalOn(await loadAuth(authDir(homeOf(o)))) ? null : terminalRefusalResponse({ ok: false, reason: 'instance-off', error: TERMINAL_REFUSAL_TEXT['instance-off'] })
   const trustedHere = await computerTrustedFor(homeOf(o), LOCAL_WORKER)
   const agentHere = trustedHere && ctx.access === 'full' && (ctx.via === 'loopback' || (!!clone && fromThisComputer(ctx)))
@@ -110,8 +118,8 @@ async function localJobsRefusal(req: Request, ctx: RouteCtx, o: JobRouteOpts, gr
 }
 
 /** Why this caller may not run jobs here, in words that follow "this computer"; null when it may. */
-export async function localJobsRefusedWords(req: Request, ctx: RouteCtx, o: JobRouteOpts, grant: QueueGrant | undefined, clone: CloneCaller | undefined): Promise<string | null> {
-  const r = await localJobsRefusal(req, ctx, o, grant, clone)
+export async function localJobsRefusedWords(req: Request, ctx: RouteCtx, o: JobRouteOpts, grant: QueueGrant | undefined, clone: CloneCaller | undefined, labelRepo = false): Promise<string | null> {
+  const r = await localJobsRefusal(req, ctx, o, grant, clone, labelRepo)
   if (!r) return null
   const text = (await r.clone().json().catch(() => null) as { error?: string } | null)?.error
   return `is not open to this caller for jobs${text ? ` (${text})` : ''}`
@@ -150,7 +158,6 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   // A clone on outside input passes its label on, whatever it asks for.
   const label = onOutsideInput(cloneJob?.outside) ? cloneJob!.outside : ownLabel
   if (b.outside !== undefined && !ownLabel) return no('outside must be a short channel label (lowercase letters, digits, dashes), for example mail', 400)
-  const outside = outsideOf(ctx, !!grant, label)
   if (b.kind !== undefined && !(typeof b.kind === 'string' && normalizeKind(b.kind))) return no(`kind must be one of ${WORK_KINDS.join(', ')}`, 400)
   let prompt = extra
   let card: { bot: string; id: string } | undefined
@@ -179,6 +186,31 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   }
   // Signed in, a person typed only the extra words: a card's text can be an agent's.
   if (answerHoldsSecret(!typed ? prompt : cardTask ? cardBrief(cardTask, '') : '')) return no(SECRET_NOT_SENT, 422)
+  // What to build: the card's `repo:`, `ref:` and `model:` labels, where the caller did not say.
+  let labelRepo = false
+  let labelModel = false
+  if (cardTask) {
+    const { ok, ...w } = cardBuild(cardTask, b)
+    if ('error' in w) return no(w.error, 400)
+    // Run now sends what its box said the card builds: a card edited since is not started on words the owner did not see.
+    const shown = b.shownBuild as Record<string, unknown> | undefined
+    if (shown && (shown.repo !== w.repo || shown.ref !== w.ref || shown.model !== w.model)) return no('what the card says to build changed since you looked: reload the page, check and press again', 409)
+    labelRepo = w.repo !== undefined
+    labelModel = w.model !== undefined
+    // A setup command is for a repo the owner named, never one a label did.
+    if (labelRepo && b.setup !== undefined) return no('--setup needs --repo: a repo from the card\'s label gets no setup command', 400)
+    // Nor web search, nor a host off the owner's list: both open a way out for what the job reads.
+    if (labelRepo && b.web === true) return no('--web needs --repo: a repo from the card\'s label gets no web search. Name the repo with --repo to do that', 400)
+    const hosts = validateAllowHosts(b.allowHosts)
+    if (labelRepo && hosts.ok && hosts.hosts.length) {
+      const listed = await loadAllowedHosts(homeOf(o))
+      const extra = hosts.hosts.filter(h => !listed.includes(h))
+      if (extra.length) return no(`--allow-host ${extra.join(', ')} needs --repo: a repo from the card's label gets only the hosts on the owner's allowed list. Name the repo with --repo to do that`, 400)
+    }
+    b = { ...b, ...w }
+  }
+  // The owner never said a repo that only a label names: such a job is the agent's own work, whoever started it.
+  const outside = labelRepo ? label ?? OWNER_AGENT_OUTSIDE : outsideOf(ctx, !!grant, label)
   // What it needs: a card that asks for nothing reads its `tier:<id>` label; a queued one with no label is a Workhorse job
   // (its runner label, the Agent SDK, is Claude Code only and keeps that).
   let cardTierOnly = false
@@ -223,7 +255,7 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   }
   if (!worker) {
     // A caller who may not run jobs on this computer is never placed on it (it would be refused after being picked).
-    const noLocal = await localJobsRefusedWords(req, ctx, o, grant, clone)
+    const noLocal = await localJobsRefusedWords(req, ctx, o, grant, clone, labelRepo)
     if (noLocal) askedWhat.localRefused = noLocal
     const pk = await placeJob(o, askedWhat, config, askedBy)
     if (!pk.ok) {
@@ -242,9 +274,13 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
     if (attempt >= 4) return no('the placement kept changing while the job was prepared: try again', 409, { reason: 'no-placement' })
     const start = await prepareJobStart(req, ctx, o, {
       b, parsed, grant, clone, worker: placed?.computer ?? worker, placed, needs, askedBy, startedBy,
-      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, agentDecl,
+      startedByOwner, label, outside, prompt, timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl,
     })
     if (start instanceof Response) return start
+    if (grant?.planFull && (start.harness ?? 'claude') === 'claude' && start.runner !== 'agent-sdk') {
+      const why = await grant.planFull(start.worker)
+      if (why) return no(why, 409, { reason: PLAN_FULL })
+    }
     if (helperOf) { const { parent, ...helper } = helperOf; Object.assign(start, { parent, helper }) }
     if (!auto) return finish(await o.jobs.create(start))
     if (start.buildPackage) {
@@ -300,10 +336,12 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   cardBot: { dir: string; statuses: string[] } | undefined
   memory: string[]
   cardTierOnly: boolean
+  labelRepo: boolean
+  labelModel: boolean
   agentDecl: Record<string, string> | undefined
 }): Promise<JobStart | Response> {
   const { b, parsed, grant, clone, placed, needs, askedBy, startedBy, startedByOwner, label, outside, prompt,
-    timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, agentDecl } = p
+    timeoutSec, queueTimeoutSec, card, cardTask, cardBot, memory, cardTierOnly, labelRepo, labelModel, agentDecl } = p
   let { worker } = p
   if (worker === 'local' || worker === 'this') worker = LOCAL_WORKER
   if (!WORKER_NAME_RE.test(worker)) return no('which worker? send {on: <name>}, or leave it out and the dashboard picks one', 400)
@@ -319,7 +357,7 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
   // On a computer the owner marked trusted, the owner's own agents may start jobs here too (a full-access caller on this
   // computer: an agent on loopback). A limited or No Terminal device is still refused, and the Terminal switch still applies.
   if (worker === LOCAL_WORKER) {
-    const refused = await localJobsRefusal(req, ctx, o, grant, clone)
+    const refused = await localJobsRefusal(req, ctx, o, grant, clone, labelRepo)
     if (refused) return refused
   }
   let repo: string | undefined
@@ -483,7 +521,7 @@ async function prepareJobStart(req: Request, ctx: RouteCtx, o: JobRouteOpts, p: 
     ...(tier ? { tier } : {}),
     // Stored without the worker's age ("last seen 3m ago"): that is only true the moment it was placed.
     ...(placed ? { placed: placedWords(placedNote(placed)) } : {}),
-    asked: [...(typeof b.on === 'string' && b.on.trim() ? ['host'] : cardTask && cardWorker(cardTask) ? ['host (card label)'] : []), ...(b.tier !== undefined && !cardTierOnly ? ['tier'] : []), ...(b.model !== undefined ? ['model'] : []), ...(b.harness !== undefined ? ['tool'] : []), ...(askedBy ? ['brain'] : [])],
+    asked: [...(typeof b.on === 'string' && b.on.trim() ? ['host'] : cardTask && cardWorker(cardTask) ? ['host (card label)'] : []), ...(b.tier !== undefined && !cardTierOnly ? ['tier'] : []), ...(b.model !== undefined && !labelModel ? ['model'] : []), ...(b.harness !== undefined ? ['tool'] : []), ...(askedBy ? ['brain'] : [])],
     ...(askedBy ? { askedBy } : {}),
     ...(startedBy ? { startedBy } : {}),
     ...(startedByOwner ? { startedByOwner: true } : {}),

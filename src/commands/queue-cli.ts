@@ -7,7 +7,7 @@
 // straight to this home's own dashboard on loopback. It never starts a daemon.
 
 import { busyDaemon, callBroke, type DaemonOwner, daemonOwner } from '../access/index.ts'
-import { type QueueRun, type QueueStatus, windowWords } from '../workers/index.ts'
+import { planWords, type QueueRun, type QueueStatus, windowWords } from '../workers/index.ts'
 
 export interface QueueCliDeps {
   home: string
@@ -74,7 +74,8 @@ async function dispatch(args: string[], d: QueueCliDeps): Promise<number> {
     d.write(`${s.words}\n`)
     if (s.run && s.run.state !== 'ended') for (const j of s.run.jobs) d.write(`  ${j.card}  job ${j.id}\n`)
     if (s.ready !== undefined) d.write(`${s.ready} ready card${s.ready === 1 ? '' : 's'} on the board.\n`)
-    d.write(s.plan === null ? 'Weekly plan: not known.\n' : `Weekly plan used: ${Math.round(s.plan)}%.\n`)
+    // A dashboard on an older version sends the one number only.
+    d.write(s.plans?.some(p => p.used !== null) ? `Weekly plan used: ${planWords(s.plans)}.\n` : s.plan === null ? 'Weekly plan: not known.\n' : `Weekly plan used: ${Math.round(s.plan)}%.\n`)
     return 0
   }
   throw new Stop(`unknown verb '${verb}' (work|status|stop)`)

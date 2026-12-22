@@ -7,7 +7,7 @@ import { useState } from 'react'
 import { placedWords } from '../../workers/view.ts'
 import { api } from '../api.ts'
 import { usePoll } from '../hooks.ts'
-import { billedWords, jobOfCard, jobWords, isOpenJob, placementWords } from '../run-now.ts'
+import { billedWords, buildWords, jobOfCard, jobWords, isOpenJob, placementWords } from '../run-now.ts'
 import { AGENT_SDK_HINT, claudeHarnessOptions } from '../harness-choices.ts'
 import { runLine } from '../run-rows.ts'
 import { runState } from '../run-rows.ts'
@@ -46,6 +46,9 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
   // A card assigned to the person is waiting on them: the daemon refuses it, so no button is drawn (its job, if any, still is).
   const canRun = !task.assignee.some(isHuman)
   if (!canRun && !job) return null
+  // What the card's labels build, as a press would take it: a tier or a model chosen under Run with sets the model label aside.
+  const { model: labelModel, ...labelRest } = terms.data?.builds ?? {}
+  const builds = { ...labelRest, ...(labelModel && !runWith ? { model: labelModel } : {}) }
 
   const press = async () => {
     setBusy('start')
@@ -53,7 +56,7 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
     try {
       const [kind, value] = runWith.split(':') as [string, string]
       const asked = kind === 'tier' ? { tier: value } : kind === 'model' ? { model: value } : {}
-      await api.runNow(bot, task.id, { ...(terms.data?.billed ? { ...(terms.data.maxBudgetUsd !== undefined ? { maxBudgetUsd: terms.data.maxBudgetUsd } : {}), ...(terms.data.maxTurns !== undefined ? { maxTurns: terms.data.maxTurns } : {}) } : {}), ...asked, ...(where ? { on: where } : {}), ...(runner ? { runner } : {}) })
+      await api.runNow(bot, task.id, { shownBuild: builds, ...(terms.data?.billed ? { ...(terms.data.maxBudgetUsd !== undefined ? { maxBudgetUsd: terms.data.maxBudgetUsd } : {}), ...(terms.data.maxTurns !== undefined ? { maxTurns: terms.data.maxTurns } : {}) } : {}), ...asked, ...(where ? { on: where } : {}), ...(runner ? { runner } : {}) })
       poll.reload()
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -115,6 +118,7 @@ export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
       )}
       {!open && canRun && <Choice label="Run with" value={runWith} options={runWithOptions} onChange={setRunWith} />}
       {!open && canRun && <Choice label="Where" value={where} options={whereOptions} onChange={setWhere} />}
+      {!open && canRun && buildWords(builds) && <div className="text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="run-now-builds">{buildWords(builds)}</div>}
       <div className="flex flex-wrap items-center gap-3">
         {!open && canRun && (
           <Button size="lg" className="min-h-11" disabled={busy !== null || noFit} onClick={press} data-testid="run-now-button">{busy === 'start' ? 'Starting…' : job ? 'Run again' : 'Run now'}</Button>

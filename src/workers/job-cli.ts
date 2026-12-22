@@ -103,7 +103,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
       if (f.v.kind !== undefined && !normalizeKind(f.v.kind)) throw new Stop(`'${f.v.kind}' is not a kind of work: use ${WORK_KINDS.join(', ')}`)
       if (f.v.tier && !parseTier(f.v.tier)) throw new Stop(unknownTierText(f.v.tier))
-      if (f.v.ref && !f.v.repo) throw new Stop('--ref requires --repo <url>')
+      if (f.v.ref && !f.v.repo && !f.v.card) throw new Stop('--ref requires --repo <url>, or a card with a repo: label')
       if (f.v.setup !== undefined && !f.v.repo) throw new Stop('--setup requires --repo <url>: setup runs in the repo checkout')
       // A setup command runs on the worker with network: the owner's hand only (an agent is refused by the daemon, with the reason).
       if (f.v.setup !== undefined && (f.v.bot || d.env.BOT_NAME)) throw new Stop('only the owner can give a job a setup command (--setup): it runs on the worker with network, before the agent. Ask the owner, or put the command in the repo\'s .seeyourai/job.json (it runs for repos on the trusted list). No job was started.')

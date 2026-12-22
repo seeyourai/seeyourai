@@ -59,13 +59,18 @@ export interface QueueRun {
   summary: 'none' | 'held' | 'sent' | 'unreached'
 }
 
+/** How much of its week the Claude account that a computer's jobs use has used (percent); null = not known. */
+export interface PlanUse { computer: string; used: number | null }
+
 export interface QueueStatus {
   run: QueueRun | null
   words: string
   open: number
   committedUsd: number
-  /** Weekly plan used (percent), or null when it cannot be read. */
+  /** Weekly plan used (percent), the most of `plans`; null = not known for any. */
   plan: number | null
+  /** The same for each computer the run's jobs use (this one before there are any), `used` null = not known. */
+  plans?: PlanUse[]
   /** How many ready cards the asked agent has right now. */
   ready?: number
 }

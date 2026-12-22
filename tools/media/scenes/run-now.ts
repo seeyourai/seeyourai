@@ -32,6 +32,11 @@ export const scenes: Scene[] = [
     ready: `${drawn} && !!document.querySelector('[data-testid="run-now-button"]')`,
     final: `${text("Billed to an API key (Agent SDK), not your plan: up to $5, 100 turns, from the agent's key.")} && document.querySelector('[data-testid="run-now-button"]')?.textContent === 'Run now'`,
   }),
+  ...pair('run-now-builds', "A card's page for a card whose labels name a repo: Run now says what it builds, from which branch and with which model", 'board', {
+    ...base, path: '/bot/helperbot/task/task-7', answer: { ...jobsOf([]), '**/api/jobs/terms**': { billed: false, builds: { repo: 'https://github.com/example-org/demo-app', ref: 'main', model: 'opus' } } },
+    ready: `${drawn} && !!document.querySelector('[data-testid="run-now-builds"]')`,
+    final: `${text('example-org/demo-app')} && !!document.querySelector('[data-testid="run-now-builds"]')`,
+  }),
   // Run with: the tier or model this press asks for, open on a phone. Each tier is one line on what it is good at.
   // Its own steps: the picture's resize after a step would close the list.
   { name: 'run-now-run-with-phone', file: 'run-now-run-with-phone.webp', stage: 'board',

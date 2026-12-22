@@ -19,6 +19,7 @@ import { readOwnerLimits } from './job-limits.ts'
 import { agentAllowsJobsFrom, findJobApiKey } from './job-key.ts'
 import { chooseRunner, isRunnerChoice, jobLimits, RUNNER_CHOICES } from './job-runner.ts'
 import { boardOf } from '../board/index.ts'
+import { cardBuild } from './card-build.ts'
 import { cardTier, cardWorker } from './card-where.ts'
 import { relatedCardsOf } from './package-cards.ts'
 import { gatherRecentMessages } from './recent-messages.ts'
@@ -426,6 +427,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
       ...(typeof b.runner === 'string' && b.runner ? { runner: b.runner } : typeof b.harness === 'string' && b.harness && aboutOf(b.harness)?.account === 'api-key' ? { runner: 'agent-sdk' } : {}),
       ...(typeof b.maxBudgetUsd === 'number' ? { shownBudgetUsd: b.maxBudgetUsd } : {}),
       ...(typeof b.maxTurns === 'number' ? { shownTurns: b.maxTurns } : {}),
+      // What the box said the card builds. A press that says nothing was shown nothing.
+      shownBuild: typeof b.shownBuild === 'object' && b.shownBuild ? b.shownBuild : {},
     } })
   }
   if (p === '/api/jobs/placement') {
@@ -652,7 +655,13 @@ async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts, cl
     const pick = await boardOf(ref).find(b.card)
     if ('error' in pick) return no(pick.error, 404)
     cardTask = pick.card
-    const label = cardWorker(pick.card)
+  }
+  // A wrong label is said even when the card also says where to run.
+  if (cardTask) {
+    const { ok, ...w } = cardBuild(cardTask, b)
+    if ('error' in w) return Response.json({ ok: false, why: w.error }, nostore)
+    const label = cardWorker(cardTask)
+    b = { ...b, ...w }
     if (label) return Response.json({ ok: true, computer: label === 'local' || label === 'this' ? LOCAL_WORKER : label, label: true, reason: "the card's label says so" }, nostore)
   }
   if (budgeted && cardTask && b.tier === undefined && b.model === undefined && b.harness === undefined) {
@@ -694,7 +703,10 @@ async function sdkTerms(url: URL, o: JobRouteOpts): Promise<Response> {
   const askedRaw = url.searchParams.get('runner') ?? undefined
   if (askedRaw !== undefined && !isRunnerChoice(askedRaw)) return no(`runner must be one of ${RUNNER_CHOICES.join(', ')}`, 400)
   const pick = chooseRunner({ ...(askedRaw ? { asked: askedRaw } : {}), ...(cardTask ? { card: cardTask } : {}), ...(decl?.BOT_HARNESS ? { agentHarness: decl.BOT_HARNESS } : {}) })
-  if (!pick.ok || pick.runner !== 'agent-sdk') return Response.json({ billed: false }, nostore)
+  // What the card's labels build, for the box to say before the press. A wrong label builds nothing: the placement says why.
+  const { ok, ...w } = cardTask ? cardBuild(cardTask) : { ok: true as const }
+  const builds = 'error' in w || !Object.keys(w).length ? {} : { builds: w }
+  if (!pick.ok || pick.runner !== 'agent-sdk') return Response.json({ billed: false, ...builds }, nostore)
   const limits = jobLimits({ ...(cardTask ? { card: cardTask } : {}), ...(decl ? { decl } : {}), owner: await readOwnerLimits(homeOf(o)) })
   const worker = (cardTask && cardWorker(cardTask)) || LOCAL_WORKER
   let keyFrom: 'agent' | 'jobs' | 'none' | 'worker' = 'worker'
@@ -703,7 +715,7 @@ async function sdkTerms(url: URL, o: JobRouteOpts): Promise<Response> {
   if (worker === LOCAL_WORKER) {
     keyFrom = await findJobApiKey({ home: homeOf(o), agent: ref.name, local: true }).then(f => (f ? (f.from === 'this computer' ? 'jobs' : 'agent') : 'none'), (e: unknown) => { problem ??= e instanceof Error ? e.message : String(e); return 'none' as const })
   }
-  return Response.json({ billed: true, ...limits, keyFrom, ...(problem ? { problem } : {}), ...(worker === LOCAL_WORKER ? {} : { worker }) }, nostore)
+  return Response.json({ billed: true, ...builds, ...limits, keyFrom, ...(problem ? { problem } : {}), ...(worker === LOCAL_WORKER ? {} : { worker }) }, nostore)
 }
 
 /** `seeyourai job package`: what would be sent for this agent, card and notes, built the way a job's is, and not sent. */

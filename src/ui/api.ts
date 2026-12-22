@@ -161,7 +161,7 @@ export interface BotModelInfo {
 }
 
 /** The terms of an Agent SDK job before it starts: the caps and where its key comes from. */
-export interface JobTerms { billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: 'agent' | 'jobs' | 'none' | 'worker'; worker?: string; problem?: string }
+export interface JobTerms { builds?: { repo?: string; ref?: string; model?: string }; billed: boolean; maxBudgetUsd?: number; maxTurns?: number; keyFrom?: 'agent' | 'jobs' | 'none' | 'worker'; worker?: string; problem?: string }
 
 /** Which tool a bot runs on, and which this computer can run (GET /api/bot/<name>/harness; agent-settings/runs-on.ts). */
 export type RunsOnId = 'claude-code' | 'claude-agent-sdk' | 'antigravity' | 'grok' | 'codex' | 'ollama' | 'pi'
@@ -1964,7 +1964,7 @@ export const api = {
     postJSON<{ ok: true; computer: string; local?: boolean; label?: boolean; harness?: string; model?: string | null; tier?: string | null; reason: string } | { ok: false; why: string }>('/api/jobs/placement', { bot, card, ...asked }),
   /** Which tool is out of credit on which computer, from the meters already read (GET /api/jobs/credit). */
   jobCredit: () => getJSON<{ tools: { computer: string; local: boolean; harness: string; reason: string }[] }>('/api/jobs/credit'),
-  runNow: (bot: string, card: string, shown?: { maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string; on?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
+  runNow: (bot: string, card: string, shown?: { shownBuild?: JobTerms['builds']; maxBudgetUsd?: number; maxTurns?: number; tier?: string; model?: string; on?: string; runner?: 'claude-code' | 'agent-sdk' }) => postJSON<{ job: Job }>('/api/jobs/run-now', { bot, card, ...shown }),
   cancelJob: (id: string) => postJSON<{ job: Job }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}),
   /** One run with its result, commits and questions, and its events from `after` (GET /api/jobs/<id>/events). The job's key is never in it. */
   jobDetail: (id: string, after = 0) => getJSON<{ job: JobFull; events: JobEventView[]; next: number }>(`/api/jobs/${encodeURIComponent(id)}/events?after=${after}`),

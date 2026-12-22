@@ -239,7 +239,7 @@ export interface Job {
   workKind?: WorkKind
   /** Told once at the end, by the harness (job-notice.ts). Absent = this job is not told about. */
   notice?: JobNotice
-  /** The queue run that started it (workers/work-queue.ts): its end is told in that run's one summary, not alone. */
+  /** The queue run that started it (workers/work-queue.ts): the owner hears its end in that run's one summary, not alone; its agent gets the mail of any job. */
   queue?: string
   // The run record (what ran, where, what it cost). All optional: records written before them still load.
   /** The agent the run is for: the one that asked, or owns the card. */
@@ -415,7 +415,7 @@ export function newJob(
     ...(o.brainBase ? { brainBase: o.brainBase } : {}),
     ...(o.outside ? { outside: o.outside } : {}),
     ...(o.instance ? { lifetime: 'open' as const, instance: o.instance } : {}),
-    ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false }, notice: { state: o.queue ? ('skipped' as const) : ('due' as const) } } : {}),
+    ...(o.card ? { card: { bot: o.card.bot, id: o.card.id, written: 0, noteAt: 0, started: false, closed: false }, notice: { state: 'due' as const } } : {}),
     ...(o.queue ? { queue: o.queue } : {}),
     ...(o.workKind ? { workKind: o.workKind } : {}),
   }

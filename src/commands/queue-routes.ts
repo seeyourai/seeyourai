@@ -1,5 +1,5 @@
 // Work the queue (docs/WORKERS.md): the owner starts it, anyone allowed in this dashboard may look at it or stop it.
-//   GET  /api/queue[?bot=NAME]   → {run, words, open, committedUsd, plan, ready?}
+//   GET  /api/queue[?bot=NAME]   → {run, words, open, committedUsd, plan, plans, ready?}
 //   POST /api/queue/work {bot?, slots?, window?, maxJobs?, maxHours?, maxUsd?, stopAtPlan?}   the owner's hand only
 //   POST /api/queue/stop         stop taking cards; running jobs finish
 // Starting is the same gate as Run now (an owner session, and the Terminal switch because jobs here are a shell). An API-key
