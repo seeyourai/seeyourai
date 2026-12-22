@@ -102,6 +102,23 @@ describe('setup beats and speaks', () => {
     expect(r.calls.find(c => c.cmd[1] === 'clone')?.timeoutMs).toBe(15 * 60_000)
   })
 
+  // Word for word what git prints: its two lines of advice came last and pushed the cause out.
+  const ADVICE = 'fatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n'
+  for (const [what, cause, repo, says] of [
+    ['a host it does not know', 'Host key verification failed.', 'git@git.example.com:demo/app.git', '`ssh -T git@git.example.com`'],
+    ['the same, for a URL whose host is no plain name', 'Host key verification failed.', 'ssh://git@$(demo)/app.git', 'known_hosts'],
+    ['a key it is not given access with', 'git@git.example.com: Permission denied (publickey).', 'git@git.example.com:demo/app.git', 'its own git credentials or ssh key for this repo'],
+  ] as const) test(`git over SSH says why it failed: ${what}`, async () => {
+    const r = setupRig({ cloneResult: { code: 128, stderr: `Cloning into bare repository 'x'...\n${cause}\n${ADVICE}` } })
+    const { done } = await r.run({ repo })
+    await done
+    const reason = (r.finished[0] as { reason?: string }).reason ?? ''
+    expect(reason).toContain(cause)
+    expect(reason).toContain(says)
+    expect(reason).not.toContain('correct access rights')
+    if (repo.includes('$(')) expect(reason).not.toContain('ssh -T')
+  })
+
   test('a git failure is the reason, not "disconnected"; secrets in the URL are hidden', async () => {
     const r = setupRig({ cloneResult: { code: 128, stderr: 'Cloning into bare repository...\nHost key verification failed.\nfatal: Could not read from remote repository.' } })
     const { done, home } = await r.run({ repo: 'https://user:tok3n@github.com/org/app.git' })
