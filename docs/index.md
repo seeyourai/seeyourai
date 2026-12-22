@@ -53,6 +53,7 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 - [Instances you can talk to](WORKERS-INSTANCES.md): a second running copy of an agent, on this computer or a worker
 - [The agent package](WORKERS-AGENT-PACKAGE.md): what an agent sends with a job
 - [Work the queue](WORKERS-QUEUE.md): leave ready cards to be worked overnight
+- [A repo's check](WORKERS-CHECK.md): let a job start a server and look at it in a browser
 
 ## Channels
 

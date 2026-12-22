@@ -1,5 +1,4 @@
-// A repo's own check, run by the worker when a job's agent asks for it (docs/WORKERS.md, "A repo's check: local servers and a
-// browser"). A job on a Mac cannot listen on a port, so it cannot look at what it built. The repo names one command
+// A repo's own check, run by the worker when a job's agent asks for it (docs/WORKERS-CHECK.md). A job on a Mac cannot listen on a port, so it cannot look at what it built. The repo names one command
 // (`check.run` in .seeyourai/job.json) that starts its own servers and a headless browser; the worker runs it apart from the
 // agent, in a sandbox of its own, and gives the job the output and the files.
 //
@@ -35,7 +34,7 @@ import { parseJobSetup, type JobCheck } from './job-setup.ts'
 import { JOB_TAG_ENV, trackJob } from './job-sweep.ts'
 import type { ToolResult } from './job-tools.ts'
 import { killSandboxedWriters } from './sandbox-survivors.ts'
-import { SETUP_DIR_NAME, setupEnv, type JobJsonRead } from './setup-phase.ts'
+import { JOB_JSON_PATH, SETUP_DIR_NAME, setupEnv, type JobJsonRead } from './setup-phase.ts'
 import { limitedCommand, lineSplitter, tailLog } from './step-limits.ts'
 import { maskTerminal } from './terminal-feed.ts'
 
@@ -74,6 +73,25 @@ export function planCheck(o: { jobJson: JobJsonRead; trustedComputer: boolean; p
     : !o.browser ? 'start the job with --needs browser'
     : null
   return why ? { kind: 'skip', note: `The repo's check is not available to this job: ${why}` } : { kind: 'run', check: parsed.check }
+}
+
+/**
+ * Why a browser job has no check to use (`why`), and what the one who started it can do (`todo`, '' when the reason says it).
+ * For the job that ends for want of one, where `plan` is not `run`. Pure.
+ */
+export function noCheckReason(o: { repo?: string; ref?: string; jobJson: JobJsonRead; instance: boolean; plan: CheckPlan }): { why: string; todo: string } {
+  const see = 'See docs/WORKERS-CHECK.md, "A repo\'s check".'
+  if (o.instance) return { why: 'an instance does not get the repo\'s check', todo: `Use a job instead (seeyourai job run --needs browser --repo URL). ${see}` }
+  const add = `{"check": {"run": "node your-check.mjs"}} to ${JOB_JSON_PATH}`
+  if (!o.repo) return { why: 'the job has no --repo, and the check belongs to a repo', todo: `Start it again with --repo URL, for a repo that has ${add}, committed and pushed; on a trusted computer the owner has nothing to allow. ${see}` }
+  if (o.plan.kind === 'skip') return { why: o.plan.note, todo: '' }
+  const on = o.ref ? `ref ${o.ref}` : 'the repo\'s default branch'
+  const parsed = o.jobJson.kind === 'text' ? parseJobSetup(o.jobJson.text) : null
+  const why = o.jobJson.kind === 'none' ? `there is no ${JOB_JSON_PATH} on ${on}`
+    : o.jobJson.kind === 'bad' ? `${o.jobJson.error} (on ${on})`
+    : parsed && !parsed.ok ? `${parsed.error} (on ${on})`
+    : `${JOB_JSON_PATH} on ${on} has no "check"`
+  return { why, todo: `Add ${add}, commit and push it on ${on}, and start the job again; on a trusted computer the owner has nothing to allow. ${see}` }
 }
 
 export interface CheckOutcome {

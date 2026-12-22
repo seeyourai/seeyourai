@@ -17,10 +17,10 @@ import {
 import { findHarnessBin, parseOllamaTags, runOllamaTags } from '../harness/index.ts'
 import { refusedHosts } from './allow-hosts.ts'
 import { startEgressProxy, type EgressProxy } from './egress-proxy.ts'
-import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras } from './setup-phase.ts'
+import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras, type JobJsonRead } from './setup-phase.ts'
 import { bridgeRunner } from './tool-bridge.ts'
 import { sweepChecks } from './check-cleanup.ts'
-import { CHECKS_ROOT_NAME, createJobChecks, isCheckCall, planCheck, runCheck, type JobChecks } from './check-phase.ts'
+import { CHECKS_ROOT_NAME, createJobChecks, isCheckCall, noCheckReason, planCheck, runCheck, type CheckPlan, type JobChecks } from './check-phase.ts'
 import type { JobCheck } from './job-setup.ts'
 import { linkIntoGuarded } from '../lib/system/guarded-places.ts'
 import { checkInit, describeFirstEvent, missingSandboxTool, sandboxExceptionRefusal, noticeNewCommands, localExtensionNames, localScanPlaces } from './init-guard.ts'
@@ -393,9 +393,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await link.finish({ status: 'failed', result: msg, ...(reason ? { reason: oneLine(reason, 200) } : {}), exitCode: null }).catch(() => {})
     d.onState?.({ job: job.id, state: 'finished', detail: 'failed' })
   }
-  const failBrowser = async (why: string) => {
+  const failBrowser = async (why: string, todo = '') => {
     const reason = `Browser preflight failed: ${why}`
-    await failEarly(`${reason}. The agent did not start.`, reason)
+    await failEarly(`${reason}. The agent did not start.${todo ? ` ${todo}` : ''}`, reason)
   }
 
   if (d.onlyHarnesses && !d.onlyHarnesses.includes(harness)) {
@@ -530,6 +530,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   let session: JobSession | null = null
   /** A trusted computer's agent network: the worker's own any-host proxy, for the job's life. */
   let openProxy: EgressProxy | null = null
+  // The repo's file as it was before the agent started, and what that gives this job; kept for the refusal of a browser job with no check.
+  let jobJson: JobJsonRead = { kind: 'none' }
+  let checkPlan: CheckPlan = { kind: 'none' }
   try {
     if (job.repo) {
       try {
@@ -545,7 +548,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (setup.stopped) return await stoppedInSetup()
       // The repo's setup step (workers/setup-phase.ts): only for a repo the computer that queued the job trusts, before
       // anything else is given to the job. A failed setup ends the job here: the agent never starts on a half-installed tree.
-      const jobJson = await readJobJson(dir)
+      jobJson = await readJobJson(dir)
       const plan = planSetup({ grant: job.setup, jobJson, allowHosts: allowHostsOf(job.allowHosts) })
       if (plan.kind === 'skip') setup.step(plan.note)
       else if (plan.kind === 'fail') {
@@ -595,7 +598,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         baseSha = job.start.commit
         setup.step(`At commit ${job.start.commit.slice(0, 12)} of job ${job.start.parent}, to review`)
       }
-      const cp = planCheck({ jobJson, trustedComputer: job.trustedComputer === true, platform: d.platform ?? platform(), browser: browser !== null && !!link.tool && d.toolServer !== null, instance: persistent })
+      const cp = checkPlan = planCheck({ jobJson, trustedComputer: job.trustedComputer === true, platform: d.platform ?? platform(), browser: browser !== null && !!link.tool && d.toolServer !== null, instance: persistent })
       if (cp.kind === 'skip') setup.step(cp.note)
       if (cp.kind === 'run') { repoCheck = cp.check; setup.step(`The agent may run the repo's check: ${maskTerminal(cp.check.run, { head: 300 }).text} (${JOB_JSON_PATH})`) }
     }
@@ -728,7 +731,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // repo's check starts it, in the check's sandbox. So there is nothing to try here, and without a check there is no browser to give.
     if (browser && job.trustedComputer === true && os === 'darwin') {
       if (!repoCheck) {
-        await failBrowser(`on a Mac a job uses a browser only through the repo's check, and ${JOB_JSON_PATH} names none this job may run`)
+        const no = noCheckReason({ repo: job.repo, ref: job.ref, jobJson, instance: persistent, plan: checkPlan })
+        await failBrowser(`on a Mac a job uses a browser only through the repo's check, and ${no.why}`, no.todo)
         return 'ok'
       }
       setup.step(`Headless browser for the repo's check: ${browser.executable}`)

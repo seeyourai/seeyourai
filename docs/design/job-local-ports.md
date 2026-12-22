@@ -1,7 +1,7 @@
 # Local ports for jobs: letting a UI build look at its own work
 
 Status: on macOS a third way was built instead of the sidecar in (b): **a repo's check**, one command the worker runs with its own
-servers and its own browser, in a sandbox of its own ([WORKERS.md](../WORKERS.md), "A repo's check"; `src/workers/check-phase.ts`).
+servers and its own browser, in a sandbox of its own ([WORKERS-CHECK.md](../WORKERS-CHECK.md); `src/workers/check-phase.ts`).
 The rest is design. Security-sensitive: a change that follows it needs a second review.
 
 ## What was measured, and what was built (macOS 26)
