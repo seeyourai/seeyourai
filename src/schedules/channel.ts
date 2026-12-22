@@ -8,6 +8,7 @@
 // With `channel`, what cannot go by channel is typed, and the run says why.
 
 import { DREAMING_NAME } from './dreaming.ts'
+import { isBuiltIn } from './names.ts'
 import { dreamingPassDropped } from './dreaming-run.ts'
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
@@ -589,8 +590,8 @@ export async function advanceRuns(ctx: BotContext, log: Logger, over: RunDeps = 
 
   function read(name: string): { body: string; ack: boolean; until: string | null; at: string | null } | null {
     const text = textOf(join(ctx.schedulesDir, `${name}.md`))
-    // The built-in dreaming run has no file; its run carries its own prompt.
-    if (!text && name === DREAMING_NAME) return { body: '', ack: false, until: null, at: null }
+    // A built-in run has no file; it carries its own prompt.
+    if (!text && isBuiltIn(name)) return { body: '', ack: false, until: null, at: null }
     return text
       ? { body: scheduleBody(text), ack: frontmatter(text).ack === 'required', until: parseUntilFrontmatter(text), at: parseAtFrontmatter(text) }
       : null

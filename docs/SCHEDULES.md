@@ -41,6 +41,30 @@ and the owner says yes, or when asked for a one-time reminder; the schedule then
 Every agent that keeps a `memory/` folder also has a built-in nightly schedule with no file, listed as
 "Nightly memory tidy-up" (`built-in-dreaming`). See [Dreaming](DREAMING.md).
 
+## The idle check
+
+An agent can end up idle with a full board, for example after an update restarted it. The minute tick looks for
+that. It is built in: no schedule file, nothing to approve. The agent gets one line, such as "you have 3 cards you can
+start and no job running, so go on with HELP-12 now", when all of this is true:
+
+- It has a card it could start: in To Do or In Progress, assigned to it (or to nobody, on its own board), and not
+  waiting on you, blocked, stopped by you, depending on an open card, or a clone's own card.
+- No job of its own is queued or running, and no schedule waits for it.
+- It has been idle for 10 minutes since its last turn, its last message and its start, is at its empty input box, and has
+  nothing running in the background. An agent that sleeps is woken.
+- It is outside your quiet hours (`ALERT_QUIET_HOURS`, 22:00-07:00 unless you set it), under 90% of the weekly plan is
+  used, and its Claude can answer.
+
+A nudge that changes nothing (the same cards in the same lanes, no new job) makes the next one wait longer: 30
+minutes, 2 hours, 8 hours, then once a day. There are never more than 12 in 24 hours. This is kept in the agent's
+folder (`.watchdog/idle-check.json`), so a restart does not start it over. Each nudge is a line in the agent's log.
+
+It is on for an agent with a [heartbeat](USING.md#proactive-agents-heartbeat-soulmd-and-act-then-tell), and does nothing for one that has no
+cards. Turn it off for one agent with `seeyourai agent config helperbot set IDLE_CHECK=off` (`on` turns it on for an
+agent whose `HEARTBEAT` is `off`). It stands down for an agent with a repeating schedule of its own that is named
+for this job (`idle-check`, `idle-nudge`, `work-the-queue` or `work-the-backlog`), and is not given to local-model or locked-down agents, or to an
+agent that does not run Claude Code.
+
 ## After a long gap
 
 The tick replays the last 10 minutes it missed, no more. When a computer stops ticking for longer (sleep, an

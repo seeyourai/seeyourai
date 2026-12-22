@@ -106,6 +106,16 @@ export const isStoppedByYou = (t: { labels?: readonly string[] }): boolean => (t
 export const isWaitingOnYou = (t: { assignee: readonly string[]; labels?: readonly string[] }): boolean =>
   t.assignee.some(isHuman) || (t.labels ?? []).some(l => l.trim().toLowerCase() === NEEDS_YOU_LABEL)
 
+/** What keeps a card from being started, in words, or null: the person, or something else. `done`: the ids (lower case) of the cards that are Done, for dependencies. */
+export function heldBy(t: Pick<BoardTask, 'assignee' | 'labels' | 'dependencies'>, done: ReadonlySet<string>): string | null {
+  if (t.assignee.some(isHuman)) return 'assigned to you'
+  if (isWaitingOnYou(t)) return 'waiting on you'
+  if (isStoppedByYou(t)) return 'stopped by you'
+  if (t.labels.some(l => l.trim().toLowerCase() === 'blocked')) return 'labelled blocked'
+  const open = t.dependencies.filter(d => !done.has(d.toLowerCase()))
+  return open.length ? `waiting on ${open.slice(0, 3).join(', ')}` : null
+}
+
 /** Finished: the status Done (any case), or the last lane of a board that has several. */
 export function isDone(status: string, statuses: string[]): boolean {
   if (status.trim().toLowerCase() === 'done') return true

@@ -35,14 +35,14 @@ export async function tickOne(ctx: BotContext, deps: TickDeps, now = new Date(),
   // wrote last (and the owner's edits to its board) are not lost when it is paused or moved.
   if (isDisabled(ctx.raw)) return
 
-  const turn: AgentTurn = { now, minutes: deps.minutes ?? [now], gapFrom: deps.gapFrom ?? null, gap: deps.gap, awake: false, dreamed: false }
+  const turn: AgentTurn = { now, minutes: deps.minutes ?? [now], gapFrom: deps.gapFrom ?? null, gap: deps.gap, awake: false, dreamed: false, nudged: false }
   await runChores(agentChores(deps, hooks), ctx, turn, log)
 
   const fired = await fireSchedules(ctx, turn, deps, hooks)
   if (fired === null) {
     // No schedules: nothing fires, but an idle agent still sleeps.
     try {
-      if (turn.awake) await idleSleep(ctx, log, { busyNow: runInFlight(ctx) || turn.dreamed })
+      if (turn.awake) await idleSleep(ctx, log, { busyNow: runInFlight(ctx) || turn.dreamed || turn.nudged })
     } catch {
       await log('sleep check failed')
     }
@@ -57,7 +57,7 @@ export async function tickOne(ctx: BotContext, deps: TickDeps, now = new Date(),
   try {
     if (!turn.awake) return
     const inFlight = runInFlight(ctx)
-    const slept = await idleSleep(ctx, log, { busyNow: inFlight || turn.dreamed || fired })
+    const slept = await idleSleep(ctx, log, { busyNow: inFlight || turn.dreamed || turn.nudged || fired })
     if (slept.sleep) return
     if (inFlight) await noteActive(ctx)
     else await idleClear(ctx, log)
