@@ -156,7 +156,7 @@ export interface JobService {
   /** Stop it. A job that waits for its end after a lost connection (`job.lost`) declines that end instead. `by`: who, for its log. */
   cancel(id: string, reason?: string, by?: string): Promise<Job | null>
   /** The worker asks for work, waiting up to `waitMs`. `instance`: it runs live copies of an agent (an older worker does not say so, and is never given one). */
-  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean; takeOver?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string): Promise<{ job: Job; jobKey: string } | null>
+  claimNext(worker: string, waitMs?: number, cap?: number, features?: { package?: boolean; packageV2?: boolean; tools?: boolean; sdk?: boolean; instance?: boolean; steer?: boolean; web?: boolean; browserPreflight?: boolean; late?: boolean; start?: boolean; terminal?: boolean; takeOver?: boolean }, /** The caller's token hash (a worker on another computer): kept as `claimedBy`. */ enrollment?: string, /** Asked right before a job is given: is whoever asked still there? A job given to a process that is gone would only be lost. */ there?: () => Promise<boolean>): Promise<{ job: Job; jobKey: string } | null>
   /**
    * Put a message in an instance job's inbox (already framed by the caller). False = no such open instance job, or its inbox is full.
    * Throws SecretTextError for text that looks like it holds a secret, unless `cleared`: a person typed it signed in, or it was checked before.
@@ -1300,7 +1300,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (next !== job) { await save(next); wake() }
       return planNotice(await toCard(next))
     }),
-    claimNext: (worker, waitMs = 0, cap = 1, features = {}, enrollment) => waitUntil(waitMs, () => serial(async () => {
+    claimNext: (worker, waitMs = 0, cap = 1, features = {}, enrollment, there) => waitUntil<{ job: Job; jobKey: string } | 'gone'>(waitMs, () => serial(async () => {
       const enrolled = await enrolledNow()
       if (!enrolled.has(worker)) return null
       lastFeatures.set(worker, { instance: features.instance === true })
@@ -1319,6 +1319,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       const held = !jobsFull && still.some(j => j.status === 'queued' && waitsForUpdate(j)) && !!await updateOf(worker).catch(() => null)
       const job = still.find(j => j.status === 'queued' && (j.instance ? !instancesFull : !jobsFull) && !(held && waitsForUpdate(j)))
       if (!job) return null
+      // Its wait ends here, not at its time: one that is there after all (its version arrived just after its first request) asks again at once.
+      if (there && !await there()) return 'gone'
       // A worker that does not say it runs instances is never handed one: the instance ends with the reason.
       if (job.instance && features.instance !== true) {
         const ended = finish({ ...job, status: 'claimed', claimedAt: now(), beatAt: now() }, worker, { status: 'failed', result: 'this job is a live instance of an agent, and this worker is too old to run one: update it (seeyourai update) and start the instance again', exitCode: null }, now())
@@ -1380,7 +1382,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       await save(claimed)
       wake()
       return { job: await toCard(claimed), jobKey }
-    })),
+    })).then(got => got === 'gone' ? null : got),
     message: (id, text, files, how) => serial(async () => {
       if (!how?.cleared && answerHoldsSecret(text)) throw new SecretTextError()
       const job = await read(id)
