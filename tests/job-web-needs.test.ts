@@ -374,7 +374,7 @@ describe('browser sandbox preflight', () => {
     expect(finished).toEqual([{ status: 'failed', exitCode: null, reason: `Browser preflight failed: ${why}`, result: `Browser preflight failed: ${why}. The agent did not start.` }])
   })
 
-  test('on a Mac nothing is launched in the agent\'s sandbox, where no browser starts: without a repo check the job says so', async () => {
+  test('on a Mac nothing is launched in the agent\'s sandbox, where no browser starts: a job that may not run a check says so', async () => {
     const home = await temp('no-check')
     const finished: Parameters<JobLink['finish']>[0][] = []
     let tried = false
@@ -383,7 +383,7 @@ describe('browser sandbox preflight', () => {
       setupBeat: () => () => {}, findBrowser: async () => browser, browserPreflight: async () => { tried = true; return null },
     }, () => {})
     expect(tried).toBe(false)
-    expect(finished[0]!.reason).toContain('only through the repo\'s check')
+    expect(finished[0]!.reason).toContain('the job has no --repo')
   })
 
   test('on Linux the browser check starts Claude Code with the same sandbox program as the job itself', async () => {

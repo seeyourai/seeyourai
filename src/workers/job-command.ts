@@ -26,7 +26,7 @@ export interface JobToolServer { command: string; args: string[] }
  * (which the job writes). It starts in `runDir`, which the job cannot write; a run from source (`bun x.ts`) is also told
  * to ignore `.env` and to use `emptyConfig` (the null device) as its config.
  */
-export function toolServerCommand(o: { runDir: string; argv: readonly string[]; bridgeDir: string; emptyConfig?: string; /** The job may ask for the repo's check (check-phase.ts). */ check?: boolean }): JobToolServer {
+export function toolServerCommand(o: { runDir: string; argv: readonly string[]; bridgeDir: string; emptyConfig?: string; /** The job has the check tool (check-phase.ts). */ check?: boolean }): JobToolServer {
   const argv = o.emptyConfig && o.argv[1]?.endsWith('.ts')
     ? [o.argv[0]!, '--no-env-file', `--config=${o.emptyConfig}`, ...o.argv.slice(1)]
     : [...o.argv]

@@ -5,6 +5,7 @@
 export { copyHooks } from './job-helper-start.ts'
 export { claudeAccountUsers } from './claude-account-users.ts'
 export { probeJobBrowser } from './browser-preflight.ts'
+export { runLookPages } from './look-pages.ts'
 export { BUNDLE_MAX_BYTES } from './job-bundle.ts'
 export { notePeerPort } from './job-caller.ts'
 export { runJobCli } from './job-cli.ts'

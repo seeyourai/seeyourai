@@ -39,6 +39,13 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     await probeJobBrowser(executable, tmpDir, marker, bind ?? '1')
     return
   }
+  // The built-in check's program, inside the check's sandbox (workers/look-pages.ts).
+  if (sub === 'look-pages') {
+    if (!args[1]) die('usage: seeyourai internal look-pages <request file>')
+    const { runLookPages } = await import('../workers/app.ts')
+    await runLookPages(args[1])
+    return
+  }
   // What the bundled Buzz plugin starts: text between Buzz and the agents (buzz/bridge.ts).
   // The exposure report, for the Steward and other agents to read (not in the help): `internal exposure [--agent NAME] [--json] [--verbose]`.
   if (sub === 'exposure') {

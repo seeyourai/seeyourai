@@ -1,7 +1,7 @@
 // The JOB TOOL SERVER: one MCP server on stdio that a job's Claude Code starts (the only server in
 // its allowed MCP config). Tools: ask, find, read, propose, note, link, helper, land, mail (clones only), done. It holds no key and no address;
 // each call goes through the runner by files (workers/tool-bridge.ts) to this job's own primary.
-// One more, `check`, only for a job whose repo names a check it may run: the runner answers that one itself (check-phase.ts).
+// One more, `check`, only for a job that may look at pages in a browser: the runner answers that one itself (check-phase.ts).
 // `ask` waits for the answer in short rounds up to a cap, so the job carries on with the answer, or
 // is told the question stays on the card.
 
@@ -72,11 +72,47 @@ export const TOOLS = [
   },
 ]
 
-/** Listed only for a job that may run its repo's check (workers/check-phase.ts). */
+/** Listed only for a job that may run a check (workers/check-phase.ts). What `look` takes is checked in look.ts. */
 export const CHECK_TOOL = {
   name: 'check',
-  description: 'Run the repo\'s own check (the "check" command in its .seeyourai/job.json) and wait for its result. This is the only way in this job to run a local server and open it in a real headless browser. It runs on a copy of your working folder as it is now, uncommitted files included, without .git. In its environment: PORT and CHECK_PORTS (ports it may use), CHECK_BROWSER (the browser executable) and CHECK_FILES (the folder for screenshots, videos and logs to give back). Servers must listen on 127.0.0.1: one that listens on every address ends the check at once. It has no internet. You get the end of its output, and its files in .seeyourai-check/. One at a time.',
-  inputSchema: { type: 'object', properties: {} },
+  description: 'Look at what you built in a real headless browser, and wait for the result. Use it on every page you changed before you call done. This is the only way in this job to run a local server and a browser. Give ONE of: `look` (the built-in check: it serves a folder or starts your server, opens each page, does the steps, and gives a picture of each page plus its title, console errors, failed requests and what is wider than the page), `run` (a one-line command of yours that starts its own servers and browser), or nothing (the repo\'s own check, if its .seeyourai/job.json names one). It runs on a copy of your working folder as it is now, uncommitted files included, without .git, and has no internet: build first, or build in `serve` or `run`. A command finds in its environment PORT and CHECK_PORTS (ports it may use), CHECK_BROWSER (the browser executable) and CHECK_FILES (the folder for files to give back), and its servers must listen on 127.0.0.1: one on every address ends the check at once. You get the end of its output, and its files in .seeyourai-check/: Read the pictures. One at a time.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      look: {
+        type: 'object',
+        description: 'For example {"serve": "dist", "pages": [{"path": "/", "steps": [{"click": "Play"}, {"wait": "#board"}, {"shot": "board"}]}, {"path": "/", "touch": true, "name": "phone"}]}',
+        required: ['serve', 'pages'],
+        properties: {
+          serve: { type: 'string', description: 'A folder with a built site ("dist"), or a one-line command that starts a server on 127.0.0.1 and $PORT' },
+          pages: {
+            type: 'array',
+            description: 'Up to 20, each opened once, with nothing kept from the page before',
+            items: {
+              type: 'object',
+              required: ['path'],
+              properties: {
+                path: { type: 'string', description: 'Starts with /' },
+                width: { type: 'integer', description: '1280, or 390 with touch' },
+                height: { type: 'integer', description: '800, or 844 with touch. The picture is this big: give more to see further down' },
+                touch: { type: 'boolean', description: 'A phone: a mobile page, and clicks, taps and drags are real touches' },
+                name: { type: 'string', description: 'What its pictures are called' },
+                storage: { type: 'object', additionalProperties: { type: 'string' }, description: 'localStorage values, set before the page loads' },
+                limit: { type: 'integer', description: 'Milliseconds for the whole page: 120000, at most 600000, all pages together under 10 minutes. 3D without a graphics card is slow: up to a minute a page' },
+                wait: { type: ['string', 'integer'], description: 'As the step, before the steps' },
+                steps: {
+                  type: 'array',
+                  description: 'Done in order. TARGET is a CSS selector, or words that show on the page or its aria-label ("text=menu" when a word could be a selector). {"click": TARGET} | {"type": [TARGET, "text"]} | {"wait": TARGET} (until it shows; better than a time) or {"wait": ms} | {"press": "Enter"} (or "ArrowLeft", "KeyW", "a") | {"tap": [x, y]} | {"drag": [[x, y], [x, y]], "hold": ms at its end} | {"hold": KEY or [x, y], "ms": 500} | {"shot": "name"} (a picture now; without any, one is taken at the end). click, type and wait take "limit": ms (30000).',
+                  items: { type: 'object' },
+                },
+              },
+            },
+          },
+        },
+      },
+      run: { type: 'string', description: 'A one-line command, 5 minutes at most' },
+    },
+  },
 }
 
 export interface JobToolsOpts {
@@ -145,7 +181,7 @@ export function createJobToolsServer(o: JobToolsOpts): StdioMcpServer {
       }
     }
     if (name === 'check' && o.check) {
-      const first = await call({ tool: 'check' })
+      const first = await call({ tool: 'check', look: a.look, run: a.run })
       if (!first.ok) return fail(first)
       for (;;) {
         // Short rounds, like ask: the runner always ends a check (its time limit), so this ends too.
