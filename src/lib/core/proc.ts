@@ -11,10 +11,13 @@ export interface ExecResult {
   stderr: string
 }
 
+/** NUL-separated output (git's `-z`) is exact: a file name may begin with a space. Anything else is trimmed. */
+const trimOutput = (s: string): string => (s.includes('\0') ? s : s.trim())
+
 export async function execCapture(
   cmd: string[],
-  /** `killSignal`: what ends it after `timeoutMs` (SIGKILL by default). */
-  opts: { cwd?: string; env?: Record<string, string | undefined>; stdin?: string; timeoutMs?: number; killSignal?: 'SIGTERM' | 'SIGKILL' } = {},
+  /** `killSignal`: what ends it after `timeoutMs` (SIGKILL by default). `bytes`: stdout as it is, one character a byte. */
+  opts: { cwd?: string; env?: Record<string, string | undefined>; stdin?: string; timeoutMs?: number; killSignal?: 'SIGTERM' | 'SIGKILL'; bytes?: boolean } = {},
 ): Promise<ExecResult> {
   try {
     const proc = Bun.spawn(cmd, {
@@ -26,11 +29,11 @@ export async function execCapture(
       ...(opts.timeoutMs ? { timeout: opts.timeoutMs, killSignal: opts.killSignal ?? ('SIGKILL' as const) } : {}),
     })
     const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text(),
+      opts.bytes ? new Response(proc.stdout).arrayBuffer().then(b => Buffer.from(b).toString('latin1')) : new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
       proc.exited,
     ])
-    return { code, stdout: stdout.trim(), stderr: stderr.trim() }
+    return { code, stdout: opts.bytes ? stdout : trimOutput(stdout), stderr: stderr.trim() }
   } catch (err) {
     // A missing executable makes Bun.spawn throw (ENOENT) rather than exit
     // nonzero. Mirror the shell's 127 "command not found" so an absent optional
@@ -123,7 +126,7 @@ export async function execGroup(
     if (ended) kill() // what was being started just then
     // A helper that stays (a credential cache) can keep the pipe.
     await Promise.race([read, new Promise(r => setTimeout(r, 500))])
-    return { code, stdout: stdout.trim(), stderr: stderr.trim(), ...(ended ? { ended } : {}), ...(ran ? {} : { ran: false as const }), ...(proc.signalCode ? { signal: proc.signalCode } : {}) }
+    return { code, stdout: trimOutput(stdout), stderr: stderr.trim(), ...(ended ? { ended } : {}), ...(ran ? {} : { ran: false as const }), ...(proc.signalCode ? { signal: proc.signalCode } : {}) }
   } finally {
     clearTimeout(timer)
     opts.signal?.removeEventListener('abort', abort)

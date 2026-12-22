@@ -80,9 +80,3 @@ export function sharedMemoryImport(agentDir: string, brainTop: string): string |
   const rel = relative(resolve(agentDir), file)
   return rel.startsWith('..') ? `@${rel}` : null
 }
-
-/** The path a tracked file had before the move, for the brain guard: `agents/<id>` -> `bots/<id>` at the end of a repo-relative folder, else null. */
-export function legacyPathOf(prefix: string): string | null {
-  const m = /^(.*?)agents\/((?:agent|bot)_[0-9a-f]{32})\/?$/.exec(prefix)
-  return m ? `${m[1]}bots/${m[2]}` : null
-}

@@ -635,9 +635,9 @@ describe('review fixes', () => {
     writeFileSync(join(botDir, 'a.md'), 'x')
     writeFileSync(join(dir, 'hook.sh'), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o755 })
     git('config', 'core.fsmonitor', join(dir, 'hook.sh'))
-    const { addAll, hasLocalChanges } = await import('../src/lib/core/git.ts')
+    const { addAllExcluding, hasLocalChanges } = await import('../src/lib/core/git.ts')
     await hasLocalChanges(botDir)
-    await addAll(botDir)
+    await addAllExcluding(botDir, ['.'], [])
     expect(existsSync(marker)).toBe(false)
   })
 

@@ -4,7 +4,7 @@ import { appendFile, mkdir, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/core/proc.ts'
-import { addAll, commitScoped } from '../src/lib/core/git.ts'
+import { addAllExcluding, commitScoped } from '../src/lib/core/git.ts'
 import { autosync, watchdogSyncRepo } from '../src/brain/sync.ts'
 import { provisionAssembledInstructions, untrackGenerated } from '../src/harness/shared/assemble-instructions.ts'
 import { GENERATED_HEADER } from '../src/lib/core/agent-files.ts'
@@ -171,14 +171,14 @@ describe('a sync never commits in the middle of someone else\'s merge', () => {
       expect((await git(repo, ['merge', '--no-commit', '--no-ff', 'side'])).code).toBe(0)
       const before = (await git(repo, ['rev-parse', 'HEAD'])).stdout
       await writeFile(join(dirOf('alpha'), 'note.md'), 'mine')
-      if (others) { await writeFile(join(dirOf('beta'), 'note.md'), 'theirs'); await addAll(dirOf('beta')) }
-      await addAll(dirOf('alpha'))
+      if (others) { await writeFile(join(dirOf('beta'), 'note.md'), 'theirs'); await addAllExcluding(dirOf('beta'), ['.'], []) }
+      await addAllExcluding(dirOf('alpha'), ['.'], [])
       expect(await commitScoped(dirOf('alpha'), 'alpha: autosync', ['.'])).toBe(false)
       expect((await git(repo, ['rev-parse', 'HEAD'])).stdout).toBe(before)
       expect((await git(repo, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'])).code).toBe(0)
       // Once the merge is committed by whoever began it, the next sync works again.
       await git(repo, ['commit', '-qm', 'merged'])
-      await writeFile(join(dirOf('alpha'), 'note.md'), 'mine again'); await addAll(dirOf('alpha'))
+      await writeFile(join(dirOf('alpha'), 'note.md'), 'mine again'); await addAllExcluding(dirOf('alpha'), ['.'], [])
       expect(await commitScoped(dirOf('alpha'), 'alpha: autosync', ['.'])).toBe(true)
     } finally { await Bun.$`rm -rf ${root}`.quiet() }
   })
