@@ -119,7 +119,7 @@ export interface JobFull extends RunRecordJob {
   instance?: string
   /** A clone's job (an interactive session, not a task): its id and chat thread. It writes no event log; its record is its conversation. */
   clone?: { id: string; thread?: string }
-  bundle?: { bytes: number; commits: number; branches: string[]; at: number }
+  bundle?: { bytes: number; commits: number; branches: string[]; at: number; unfinished?: true }
   commitsLost?: string
   diffStat?: DiffStat
   bundleExpired?: true
@@ -158,6 +158,9 @@ export function harnessBillingLabel(j: Pick<RunRecordJob, 'runner' | 'harness' |
   if (billing === 'api-key' && typeof j.costUsd === 'number') parts.push(`$${j.costUsd.toFixed(2)}`)
   return parts.join(' · ')
 }
+
+/** Said wherever commits are shown when the last one is what the job had not committed when its time ran out (job-unfinished.ts). */
+export const UNFINISHED_WORDS = 'the last commit is UNFINISHED: the job ran out of time, and it holds what was not committed'
 
 /** The result without the trailing "[N commits came back…]" note: the "N commits ready" line says it once. */
 export function resultWithoutCommitsNote(j: { result?: string; bundle?: unknown }): string {

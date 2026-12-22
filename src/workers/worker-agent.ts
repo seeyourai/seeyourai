@@ -291,7 +291,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
-        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; withMain?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; terminal?: unknown; takeOver?: unknown; files?: unknown; late?: unknown; start?: unknown }
+        job?: { id?: unknown; prompt?: unknown; timeoutSec?: unknown; jobKey?: unknown; repo?: unknown; ref?: unknown; withMain?: unknown; allowHosts?: unknown; web?: unknown; needs?: unknown; setup?: unknown; trustedComputer?: unknown; harness?: unknown; model?: unknown; runner?: unknown; maxBudgetUsd?: unknown; maxTurns?: unknown; agent?: unknown; package?: unknown; instance?: unknown; steerable?: unknown; terminal?: unknown; takeOver?: unknown; files?: unknown; late?: unknown; unfinished?: unknown; start?: unknown }
       } | null
       const j = b?.job
       if (!res.ok || !j || typeof j.id !== 'string' || !JOB_ID_RE.test(j.id) || typeof j.prompt !== 'string' || typeof j.jobKey !== 'string') {
@@ -349,6 +349,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         ...(j.steerable === true ? { steerable: true } : {}),
         ...(j.files === true ? { files: true as const } : {}),
         ...(j.late === true ? { late: true as const } : {}),
+        ...(j.unfinished === true ? { unfinished: true as const } : {}),
         ...(startOf(j.start) ? { start: startOf(j.start)! } : {}),
         ...(j.terminal === true ? { terminal: true as const } : {}),
         ...(j.takeOver === true ? { takeOver: true as const } : {}),

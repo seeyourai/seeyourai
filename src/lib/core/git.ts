@@ -3,7 +3,7 @@
 import { copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { execCapture } from './proc.ts'
+import { execCapture, type ExecResult } from './proc.ts'
 import { releaseTags } from './release-version.ts'
 
 // core.fsmonitor=false: a hook command in a brain's config (written by an agent) never runs as us.
@@ -497,10 +497,16 @@ export async function deletedTracked(dir: string): Promise<{ path: string; blob:
 }
 
 /** Sizes in bytes of blobs, one call. */
-export async function blobSizes(dir: string, ids: string[], env?: GitEnv): Promise<Map<string, number>> {
+export const blobSizes = (dir: string, ids: string[], env?: GitEnv): Promise<Map<string, number>> => sizesOf(gitIn(dir, env), ids)
+
+/** How the readers of blobs run git: elsewhere it may be a git with a sandbox of its own (workers/job-unfinished.ts). */
+export type BlobGit = (args: string[], o: { stdin: string; bytes?: boolean }) => Promise<ExecResult>
+const gitIn = (dir: string, env?: GitEnv): BlobGit => (args, o) => gitWith(dir, args, { ...o, ...withEnv(env) })
+
+async function sizesOf(git: BlobGit, ids: string[]): Promise<Map<string, number>> {
   const sizes = new Map<string, number>()
   if (!ids.length) return sizes
-  const r = await gitWith(dir, ['--no-replace-objects', 'cat-file', '--batch-check=%(objectname) %(objectsize)'], { stdin: ids.join('\n') + '\n', ...withEnv(env) })
+  const r = await git(['--no-replace-objects', 'cat-file', '--batch-check=%(objectname) %(objectsize)'], { stdin: ids.join('\n') + '\n' })
   if (r.code !== 0) return sizes
   for (const line of r.stdout.split('\n')) {
     const [id, size] = line.split(' ')
@@ -515,29 +521,32 @@ const READ_AT_ONCE = 64 * 1024 * 1024
  * Show `each` the content of every blob, one character a byte, or null for one over `maxBytes`: two calls for any
  * ordinary number (a call for each 64 MB). Throws when one cannot be read.
  */
-export async function readBlobs(dir: string, ids: string[], maxBytes: number, each: (id: string, text: string | null) => void, env?: GitEnv): Promise<void> {
+export const readBlobs = (dir: string, ids: string[], maxBytes: number, each: (id: string, text: string | null) => void, env?: GitEnv): Promise<void> => readBlobsWith(gitIn(dir, env), ids, maxBytes, each)
+
+/** The same with another git, `atOnce` bytes a call (one blob over that has a call of its own). */
+export async function readBlobsWith(git: BlobGit, ids: string[], maxBytes: number, each: (id: string, text: string | null) => void | Promise<void>, atOnce = READ_AT_ONCE): Promise<void> {
   const all = [...new Set(ids)]
-  const sizes = await blobSizes(dir, all, env)
+  const sizes = await sizesOf(git, all)
   const groups: string[][] = [[]]
-  let room = READ_AT_ONCE
+  let room = atOnce
   for (const id of all) {
     const size = sizes.get(id)
     if (size === undefined) throw new Error(`git could not read the object ${id}`)
-    if (size > maxBytes) { each(id, null); continue }
-    if (size > room) { groups.push([]); room = READ_AT_ONCE }
+    if (size > maxBytes) { await each(id, null); continue }
+    if (size > room) { groups.push([]); room = atOnce }
     room -= size
     groups.at(-1)!.push(id)
   }
   for (const group of groups) {
     if (!group.length) continue
-    const r = await gitWith(dir, ['--no-replace-objects', 'cat-file', '--batch'], { stdin: group.join('\n') + '\n', bytes: true, ...withEnv(env) })
+    const r = await git(['--no-replace-objects', 'cat-file', '--batch'], { stdin: group.join('\n') + '\n', bytes: true })
     // "<id> blob <size>\n<content>\n" each, in the order asked.
     let at = 0
     for (const id of group) {
       const start = r.stdout.indexOf('\n', at) + 1
       const size = sizes.get(id)!
       if (r.code !== 0 || r.stdout.slice(at, start) !== `${id} blob ${size}\n`) throw new Error(`git could not read the object ${id}`)
-      each(id, r.stdout.slice(start, start + size))
+      await each(id, r.stdout.slice(start, start + size))
       at = start + size + 1
     }
   }

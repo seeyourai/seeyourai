@@ -12,7 +12,7 @@ export { WEEK_MS, type WeekByWorker, type WeekTrend, weekByWorker } from './job-
 export { MAX_TIER_NOTE, TIERS, TIER_NAMES, type Tier, type TierInfo, routesText } from './model-tiers.ts'
 export { lostLine } from './lost-words.ts'
 export { manifestView } from './package-manifest.ts'
-export { BILLING_NAMES, type JobEventView, type JobFull, type JobOutcome, type JobQuestion, RUNNER_NAMES, type RunRecordJob, displayStatus, placedWords, resultWithoutCommitsNote, withRunRecord } from './run-record.ts'
+export { BILLING_NAMES, type JobEventView, type JobFull, type JobOutcome, type JobQuestion, RUNNER_NAMES, type RunRecordJob, displayStatus, placedWords, resultWithoutCommitsNote, UNFINISHED_WORDS, withRunRecord } from './run-record.ts'
 export { DAY_FROM, DEFAULT_MAX_JOBS, DEFAULT_MAX_USD, DEFAULT_SLOTS, DEFAULT_STOP_AT_PLAN, OVERNIGHT, type QueueRun, type QueueStatus } from './work-queue-defaults.ts'
 export { COMMAND_TIMEOUT_MS, commandErrorWords, commandWaitWords } from './worker-command-words.ts'
 export type { QueueAccess } from './work-queue-defaults.ts'

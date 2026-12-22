@@ -357,7 +357,7 @@ describe('the worker\'s side', () => {
   async function run(job: object, body: string, link: Partial<JobLink>) {
     const home = await mkdtemp(join(tmpdir(), 'syai-helper-run-'))
     const claude = join(home, 'fake-claude')
-    await writeFile(claude, `#!/bin/bash\ncat >/dev/null\necho '${INIT}'\nOUT=${JSON.stringify(home)}\nd=$(printf '%s\\n' "$@" | grep -o '"--dir","[^"]*"' | sed 's/.*,"//; s/"$//')\n${body}\necho '{"type":"result","subtype":"success","is_error":false,"result":"Over."}'\n`)
+    await writeFile(claude, `#!/bin/bash\nread -r task\necho '${INIT}'\nOUT=${JSON.stringify(home)}\nd=$(printf '%s\\n' "$@" | grep -o '"--dir","[^"]*"' | sed 's/.*,"//; s/"$//')\n${body}\necho '{"type":"result","subtype":"success","is_error":false,"result":"Over."}'\n`)
     await chmod(claude, 0o755)
     const ended: Record<string, unknown>[] = []
     const full: JobLink = { report: async () => ({ cancel: false }), finish: async b => { ended.push(b) }, tool: async () => ({ ok: true }), ...link }

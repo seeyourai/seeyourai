@@ -15,13 +15,16 @@ import { constants } from 'node:fs'
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { execCapture, execGroup } from '../lib/core/proc.ts'
+import { execCapture, execGroup, type ExecResult } from '../lib/core/proc.ts'
 import { runSandboxed, sandboxKind } from './job-sandbox.ts'
 import { OWN_COMMONDIR } from './job-command.ts'
 import { cleanText, JOB_ID_RE } from './job-store.ts'
 import { maskSecrets } from '../lib/core/mask-secrets.ts'
 import { redactSecrets } from '../lib/core/redact-secrets.ts'
 import { parseNumstat, type DiffStat } from './diff-stat.ts'
+import { commitUncommitted, UNFINISHED_LIMITS, UNFINISHED_MS, type UnfinishedLimits } from './job-unfinished.ts'
+import { UNFINISHED_WORDS } from './run-record.ts'
+import { GIT_REDIRECTS, isEmpty } from './sandbox-leftovers.ts'
 
 /** The most a job's bundle may weigh. Over it the commits are not sent and the result says so (the job itself is not lost). */
 export const BUNDLE_MAX_BYTES = 50 * 1024 * 1024
@@ -38,7 +41,7 @@ export const fetchCommand = (id: string): string => `seeyourai job fetch ${id}`
 export const commitsWords = (n: number): string => `${n} commit${n === 1 ? '' : 's'}`
 
 /** The line `job status` and the job's end show for a job that came back with commits. */
-export const commitsReadyLine = (id: string, b: { commits: number }): string => `${commitsWords(b.commits)} ready: ${fetchCommand(id)}`
+export const commitsReadyLine = (id: string, b: { commits: number; unfinished?: true }): string => `${commitsWords(b.commits)} ready: ${fetchCommand(id)}${b.unfinished ? ` (${UNFINISHED_WORDS})` : ''}`
 
 /**
  * Git as these steps run it: no hooks, no fsmonitor, no auto gc, no system or global config, no prompts. The job's
@@ -65,16 +68,17 @@ function safeEnv(isolate?: string): Record<string, string | undefined> {
     ...(isolate ? { GIT_DIR: join(isolate, '.git'), GIT_CEILING_DIRECTORIES: dirname(isolate), GIT_NO_REPLACE_OBJECTS: '1' } : {}),
   }
 }
-export type BundleGit = (args: string[], o: { cwd?: string; isolate?: boolean }) => Promise<{ code: number; stdout: string; stderr: string }>
-const realGit: BundleGit = (args, o) => execCapture(['git', ...safeGitArgs({ fileOk: !o.isolate }), ...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: safeEnv(o.isolate ? o.cwd : undefined), timeoutMs: GIT_TIMEOUT_MS })
+/** `stdin`, `bytes`, `maxBytes`: as in execCapture (lib/core/proc.ts). */
+export type BundleGit = (args: string[], o: { cwd?: string; isolate?: boolean; timeoutMs?: number; stdin?: string; bytes?: boolean; maxBytes?: number }) => Promise<ExecResult>
+const realGit: BundleGit = (args, o) => execCapture(['git', ...safeGitArgs({ fileOk: !o.isolate }), ...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: safeEnv(o.isolate ? o.cwd : undefined), timeoutMs: o.timeoutMs ?? GIT_TIMEOUT_MS, stdin: o.stdin, bytes: o.bytes, maxBytes: o.maxBytes })
 
 /** The worker's git on a folder a job could write: it runs INSIDE a sandbox (job-sandbox.ts), never speaks to a remote, never lazy-fetches. */
 export function sandboxedGit(o: { jobDir: string; outDir: string; readDeny: string[] }): BundleGit {
   return async (args, c) => {
     const env = { ...safeEnv(c.isolate ? c.cwd : undefined), TMPDIR: o.outDir } as Record<string, string>
     for (const k of Object.keys(env)) if (env[k] === undefined) delete env[k]
-    const r = await runSandboxed(['git', ...safeGitArgs({ fileOk: false }), ...args], { cwd: c.cwd ?? o.jobDir, readDeny: o.readDeny, writeDirs: [o.jobDir, o.outDir], env, timeoutMs: GIT_TIMEOUT_MS })
-    return r.ran ? { code: r.code, stdout: r.stdout, stderr: r.stderr } : { code: 127, stdout: '', stderr: r.error }
+    const r = await runSandboxed(['git', ...safeGitArgs({ fileOk: false }), ...args], { cwd: c.cwd ?? o.jobDir, readDeny: o.readDeny, writeDirs: [o.jobDir, o.outDir], env, timeoutMs: c.timeoutMs ?? GIT_TIMEOUT_MS, stdin: c.stdin, bytes: c.bytes, maxBytes: c.maxBytes })
+    return r.ran ? { code: r.code, stdout: r.stdout, stderr: r.stderr, ...(r.over ? { over: true as const } : {}) } : { code: 127, stdout: '', stderr: r.error }
   }
 }
 
@@ -128,8 +132,8 @@ export async function inspectBundle(file: string, jobId: string, git?: BundleGit
 // ---------------------------------------------------------------- worker side: pack the job's commits
 
 export type MadeBundle =
-  | { kind: 'none' }
-  | { kind: 'ok'; commits: number; bytes: number; file: string; stat?: DiffStat; /** The commits no longer hold the merge the job started on (`--with-main`), so the base is not in the bundle. */ baseGone?: true }
+  | { kind: 'none'; /** Folders left out of an unfinished commit (job-unfinished.ts). */ skipped?: string }
+  | { kind: 'ok'; skipped?: string; commits: number; bytes: number; file: string; stat?: DiffStat; /** The last commit is the unfinished one (job-unfinished.ts). */ unfinished?: true; /** The commits no longer hold the merge the job started on (`--with-main`), so the base is not in the bundle. */ baseGone?: true }
   | { kind: 'toobig'; commits: number; bytes: number; stat?: DiffStat }
   | { kind: 'failed'; why: string }
 
@@ -139,20 +143,16 @@ export async function headOf(dir: string, git: BundleGit = realGit): Promise<str
   return r.code === 0 && /^[0-9a-f]{40,64}$/.test(r.stdout.trim()) ? r.stdout.trim() : null
 }
 
-/** Names inside a .git that make git read another place: never expected in a job's own clone. */
-const REDIRECTS = new Set(['commondir', 'gitdir', 'alternates', 'http-alternates'])
 const MAX_GIT_ENTRIES = 500_000
 
 /**
  * Is this redirecting name one that points nowhere? Either empty (a file with no bytes or a folder with no entries: what a Linux
- * sandbox can leave where it blocked a missing file), or the `.git/commondir` the worker itself made, which names this same `.git`
+ * sandbox can leave where it blocked a missing file: sandbox-leftovers.ts), or the `.git/commondir` the worker itself made, which names this same `.git`
  * (job-command.ts makeGitDenyReal). Judged by what it holds, not by who made it: any other byte, or a second hard link, refuses.
  */
 async function pointsNowhere(path: string, here: string, st: { isFile(): boolean; isDirectory(): boolean; nlink: number; size: number }): Promise<boolean> {
-  if (st.isDirectory()) return (await readdir(path).catch(() => ['unreadable'])).length === 0
-  if (!st.isFile() || st.nlink > 1) return false
-  if (st.size === 0) return true
-  return here === 'commondir' && st.size === OWN_COMMONDIR.length && await readFile(path, 'utf8').catch(() => '') === OWN_COMMONDIR
+  if (await isEmpty(path, st)) return true
+  return st.isFile() && st.nlink === 1 && here === 'commondir' && st.size === OWN_COMMONDIR.length && await readFile(path, 'utf8').catch(() => '') === OWN_COMMONDIR
 }
 
 /** Remove an empty `.git/commondir`: git stops at one it can read nothing from. Only after untrustedGitDir passed; anything not empty stays. */
@@ -195,7 +195,7 @@ export async function untrustedGitDir(gitDir: string, dep: { /** The temp folder
         const st = await stat1(path).catch(() => null)
         if (!st) { lost = `${here} vanished while it was checked`; return VANISHED }
         if (st.isSymbolicLink()) return `${here} is a symbolic link`
-        if (REDIRECTS.has(name.toLowerCase())) { // a Mac's disk reads COMMONDIR as commondir
+        if (GIT_REDIRECTS.has(name.toLowerCase())) { // a Mac's disk reads COMMONDIR as commondir
           if (await pointsNowhere(path, here, st)) continue
           return `${here} points git elsewhere`
         }
@@ -302,34 +302,74 @@ export async function readShallow(file: string): Promise<string | null> {
  * fsmonitor, the global config and the network are off. The job may still be running (a call that needs its commits), so nothing in
  * its folder is written: the branch the bundle names is made in a private repository beside the bundle, which borrows the job's objects.
  */
-export async function makeJobBundle(o: { jobDir: string; /** The temp folder of the job's commands, when it has one. */ tmpDir?: string; jobId: string; baseSha: string; /** The base is a merge commit made for the job (repo.ts --with-main), which nobody else has: it goes in the bundle, on top of these two. */ upstream?: { from: string; main: string }; outFile: string; maxBytes?: number; readDeny?: string[]; git?: BundleGit }): Promise<MadeBundle> {
+export const makeJobBundle = (o: BundleOptions): Promise<MadeBundle> => pack(o)
+
+/**
+ * The same commits and one more on top: what a job that ran out of time had not committed (job-unfinished.ts). For the worker, after
+ * the job's own commits are on their way and once it is sure that nothing of the job runs any more. All of it is over after `ms`;
+ * `left`: it was not made, and why.
+ */
+export async function makeUnfinishedBundle(o: BundleOptions & UnfinishedOptions & { ms: number }): Promise<Extract<MadeBundle, { kind: 'none' | 'ok' }> | { kind: 'left'; why: string }> {
+  const made = await pack(o, { ...o, until: Date.now() + o.ms })
+  if (made.kind === 'ok' || made.kind === 'none') return made
+  return { kind: 'left', why: made.kind === 'toobig' ? 'with it the commits are too big to send' : made.why }
+}
+
+interface UnfinishedOptions {
+  timeoutSec: number
+  /** The secrets this job was given: a file that holds one is not sent. */
+  secrets?: readonly string[]
+  /** Smaller limits, for tests. */
+  limits?: Partial<UnfinishedLimits>
+}
+
+interface BundleOptions {
+  jobDir: string
+  /** The temp folder of the job's commands, when it has one. */
+  tmpDir?: string
+  jobId: string
+  baseSha: string
+  /** The base is a merge commit made for the job (repo.ts --with-main), which nobody else has: it goes in the bundle, on top of these two. */
+  upstream?: { from: string; main: string }
+  outFile: string
+  maxBytes?: number
+  readDeny?: string[]
+  git?: BundleGit
+}
+
+async function pack(o: BundleOptions, unfinished?: UnfinishedOptions & { until: number }): Promise<MadeBundle> {
   const max = o.maxBytes ?? BUNDLE_MAX_BYTES
   if (!JOB_ID_RE.test(o.jobId) || !/^[0-9a-f]{40,64}$/.test(o.baseSha)) return { kind: 'failed', why: 'bad job id or base commit' }
   const gitDir = join(o.jobDir, '.git')
   if (!(await lstat(gitDir).catch(() => null))) return { kind: 'none' }
   if (!o.git && !sandboxKind()) return { kind: 'failed', why: 'refused, this computer has no sandbox to pack them in' }
-  const why = await untrustedGitDir(gitDir, o.tmpDir ? { tmpDir: o.tmpDir } : {})
+  const walk = untrustedGitDir(gitDir, o.tmpDir ? { tmpDir: o.tmpDir } : {})
+  const left = () => Math.max(0, unfinished!.until - Date.now())
+  const late = { kind: 'failed', why: 'it took too long' } as const
+  let timer: ReturnType<typeof setTimeout> | undefined
+  // The walk only reads, so one that takes too long may end by itself.
+  const why = await (unfinished ? Promise.race([walk, new Promise<typeof late>(r => { timer = setTimeout(() => r(late), left()) })]) : walk)
+  clearTimeout(timer)
+  if (why === late) return late
   if (why) return { kind: 'failed', why: `refused, ${why}` }
   await dropEmptyCommondir(gitDir)
   // Git runs in a sandbox that may write only the job's folder and this one fresh folder (the bundle is made there, then moved out).
   await mkdir(dirname(o.outFile), { recursive: true, mode: 0o700 })
   const outDir = await mkdtemp(join(dirname(o.outFile), '.pack-'))
   try {
-    const git = o.git ?? sandboxedGit({ jobDir: o.jobDir, outDir, readDeny: o.readDeny ?? [] })
+    const boxed = o.git ?? sandboxedGit({ jobDir: o.jobDir, outDir, readDeny: o.readDeny ?? [] })
+    const git: BundleGit = !unfinished ? boxed : async (args, c) => left() ? boxed(args, { maxBytes: unfinished.limits?.capture ?? UNFINISHED_LIMITS.capture, ...c, timeoutMs: Math.min(c.timeoutMs ?? GIT_TIMEOUT_MS, left()) }) : { code: 124, stdout: '', stderr: late.why }
     const badCfg = await untrustedConfig(git, o.jobDir)
     if (badCfg) return { kind: 'failed', why: `refused, ${badCfg}` }
     const g = (args: string[]) => git(args, { cwd: o.jobDir, isolate: true })
     // Only a git that ran and answered "none" means no commits: a git that could not run is a failure, never silence.
     const hd = await g(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])
-    const head = /^[0-9a-f]{40,64}$/.test(hd.stdout.trim()) ? hd.stdout.trim() : ''
+    let head = /^[0-9a-f]{40,64}$/.test(hd.stdout.trim()) ? hd.stdout.trim() : ''
     if (hd.code !== 0 || !head) return { kind: 'failed', why: `git could not read the checkout's HEAD: ${lastLine(hd.stderr || hd.stdout) || `exit ${hd.code}`}` }
     const cnt = await g(['rev-list', '--count', head, '--not', o.baseSha])
     if (cnt.code !== 0 || !/^\d+$/.test(cnt.stdout.trim())) return { kind: 'failed', why: `git could not count the new commits: ${lastLine(cnt.stderr || cnt.stdout) || `exit ${cnt.code}`}` }
-    const commits = Number(cnt.stdout.trim())
-    if (commits === 0) return { kind: 'none' }
-    // What the commits changed, in counts only (never contents): the job's HEAD against the commit it was given. Not worked out = left out, never a guess.
-    const ns = await g(['diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', o.baseSha, head, '--'])
-    const stat = ns.code === 0 ? parseNumstat(ns.stdout) : undefined
+    let commits = Number(cnt.stdout.trim())
+    if (commits === 0 && !unfinished) return { kind: 'none' }
     const name = jobRefName(o.jobId)
     const fmt = await g(['rev-parse', '--show-object-format'])
     const own = join(outDir, 'own')
@@ -342,10 +382,23 @@ export async function makeJobBundle(o: { jobDir: string; /** The temp folder of 
     const shallow = await readShallow(join(gitDir, 'shallow'))
     if (shallow === null) return { kind: 'failed', why: 'refused, the checkout\'s .git/shallow is not a plain list of commits' }
     if (shallow) await writeFile(join(own, '.git', 'shallow'), shallow)
+    let skipped: string | undefined
+    if (unfinished) {
+      const u = await commitUncommitted({ git, jobDir: o.jobDir, own, head, maxBytes: max, timeoutSec: unfinished.timeoutSec, secrets: unfinished.secrets ?? [], limits: { ...UNFINISHED_LIMITS, ...unfinished.limits }, ms: Math.min(UNFINISHED_MS, left()) })
+      if (u.kind === 'refused') return { kind: 'failed', why: u.why }
+      if (u.kind === 'none') return u
+      head = u.sha
+      skipped = u.skipped
+      commits++
+    }
+    // What the commits changed, in counts only (never contents): the job's HEAD against the commit it was given. Not worked out = left out, never a guess.
+    // Read in the packing repository, which also holds the unfinished commit.
+    const ns = await mine(['diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', o.baseSha, head, '--'])
+    const stat = ns.code === 0 ? parseNumstat(ns.stdout) : undefined
     const u = await mine(['update-ref', name, head])
     if (u.code !== 0) return { kind: 'failed', why: `could not name ${name}: ${lastLine(u.stderr)}` }
     const made = join(outDir, 'job.bundle')
-    const baseGone = o.upstream !== undefined && (await g(['merge-base', '--is-ancestor', o.baseSha, head])).code !== 0
+    const baseGone = o.upstream !== undefined && (await mine(['merge-base', '--is-ancestor', o.baseSha, head])).code !== 0
     const has = o.upstream ? [o.upstream.from, o.upstream.main] : [o.baseSha]
     const b = await mine(['bundle', 'create', made, name, '--not', ...has])
     if (b.code !== 0) return { kind: 'failed', why: lastLine(b.stderr || b.stdout) || `git bundle exit ${b.code}` }
@@ -357,7 +410,7 @@ export async function makeJobBundle(o: { jobDir: string; /** The temp folder of 
     if (!seen.ok) return { kind: 'failed', why: `the bundle was refused: ${seen.error}` }
     await rm(o.outFile, { force: true })
     await rename(made, o.outFile)
-    return { kind: 'ok', commits, bytes: st.size, file: o.outFile, ...(baseGone ? { baseGone: true as const } : {}), ...(stat ? { stat } : {}) }
+    return { kind: 'ok', commits, bytes: st.size, file: o.outFile, ...(baseGone ? { baseGone: true as const } : {}), ...(stat ? { stat } : {}), ...(unfinished ? { unfinished: true as const } : {}), ...(skipped ? { skipped } : {}) }
   } finally { await rm(outDir, { recursive: true, force: true }).catch(() => {}) }
 }
 
@@ -411,8 +464,16 @@ export function bundleNote(made: MadeBundle, sent: { ok: true } | { ok: false; e
   if (made.kind === 'toobig') return `\n\n[The job made ${commitsWords(made.commits)}, but the bundle is ${mb(made.bytes)}, over the ${mb(BUNDLE_MAX_BYTES)} limit, so they were NOT sent. ${keptWords(kept)} Run it again with a smaller change.]`
   if (made.kind === 'failed') return `\n\n[The job may have made commits, but they could not be packed (${made.why}). ${keptWords(kept)}${gitWarning(made, kept)}]`
   if (sent && !sent.ok) return `\n\n[The job made ${commitsWords(made.commits)}, but the primary did not take them (${sent.error}). ${keptWords(kept)}]`
-  return `\n\n[${commitsWords(made.commits)} came back with this job: ${fetchCommand(jobId)}]`
+  return `\n\n[${commitsWords(made.commits)} came back with this job: ${fetchCommand(jobId)}${made.unfinished ? `. ${UNFINISHED_WORDS[0]!.toUpperCase()}${UNFINISHED_WORDS.slice(1)}. Its subject starts "Unfinished:"` : ''}]`
 }
+
+/** Said when what a job that ran out of time had not committed did not come back, or may not have (`unsure`): why, and where it is. */
+export const leftOutWords = (why: string, kept: KeptCheckout | null, unsure = false): string =>
+  cleanText(maskSecrets(`The job ran out of time, and ${unsure ? `what it had not committed was sent, but the primary did not say that it arrived, so it may or may not be there (${why.slice(0, 200)}): the job's status says the last commit is unfinished when it is` : `anything it had not committed was left out: ${why.slice(0, 250)}`}. ${kept ? keptWords(kept) : 'The checkout could not be kept, so that work is lost.'}${kept ? " Do not run git in it: its settings and hooks are the job's. Copy only plain files out of it." : ''}`), 600)
+
+/** Said when folders of a job that ran out of time did not come along, because each looks like a repository of its own: which, and where they are. */
+export const skippedWords = (folders: string, kept: KeptCheckout | null): string =>
+  cleanText(maskSecrets(`Changes in ${folders.slice(0, 300)} did not come back: a folder with a .git in it is a repository of its own. ${kept ? `${keptWords(kept)} Do not run git in it: its settings and hooks are the job's. Copy only plain files out of it.` : 'The checkout could not be kept, so they are lost.'}`), 700)
 
 // ---------------------------------------------------------------- starter side: fetch into its own checkout
 

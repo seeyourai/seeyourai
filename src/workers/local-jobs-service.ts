@@ -181,7 +181,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
       await o.jobs.finish(id, LOCAL_WORKER, jobKey, body)
     },
     fetchPackage: () => o.jobs.getPackage(id, LOCAL_WORKER, jobKey),
-    sendBundle: async b => { const r = await o.jobs.putBundle(id, LOCAL_WORKER, jobKey, { file: b.file }, b.commits); return r.ok ? { ok: true as const } : { ok: false as const, error: r.error } },
+    sendBundle: async b => { const r = await o.jobs.putBundle(id, LOCAL_WORKER, jobKey, { file: b.file }, b.commits, undefined, b.unfinished); return r.ok ? { ok: true as const } : { ok: false as const, error: r.error } },
     sendPack: async b => { const r = await o.jobs.putPack(id, LOCAL_WORKER, jobKey, { file: b.file }, b.commits, b.base, b.from); return r.ok ? { ok: true as const } : { ok: false as const, error: r.error, status: r.status } },
     fetchStart: () => o.jobs.getStart(id, LOCAL_WORKER, jobKey),
     sendFile: async f => { const r = await o.jobs.putFile(id, LOCAL_WORKER, jobKey, f.name, f.data); return r.ok ? { ok: true as const } : { ok: false as const, error: r.error } },
@@ -397,6 +397,7 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
         ...(job.helper && job.parent ? { start: { parent: job.parent, commit: job.helper.commit } } : {}),
         // This computer keeps the files a job brings back (workers/job-outputs.ts).
         files: true,
+        unfinished: true,
         ...(job.terminal ? { terminal: true as const } : {}),
         ...(job.takeable ? { takeOver: true as const } : {}),
       }, link, {

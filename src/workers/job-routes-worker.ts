@@ -134,6 +134,8 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
         ...(got.job.terminal ? { terminal: true } : {}),
         // The owner may take it over from here (workers/take-over.ts): the worker keeps its session.
         ...(got.job.takeable ? { takeOver: true } : {}),
+        // This computer marks a last commit that is unfinished (workers/job-unfinished.ts); without this word the worker sends none.
+        ...(got.job.repo ? { unfinished: true } : {}),
         // This computer keeps files a one-shot job brings back (workers/job-outputs.ts): the worker makes the folder and tells the job. An older worker ignores it.
         ...(got.job.instance ? {} : { files: true }),
       },
@@ -236,7 +238,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
       const r = await o.jobs.putPack(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')), req.headers.get('x-base') ?? '', req.headers.get('x-from') ?? undefined)
       return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
     }
-    const r = await o.jobs.putBundle(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')), enrollment)
+    const r = await o.jobs.putBundle(m[1]!, worker, req.headers.get('x-job-key'), data, Number(req.headers.get('x-commits')), enrollment, req.headers.get('x-unfinished') === '1')
     return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
   }
   if (m[2] === 'file') {

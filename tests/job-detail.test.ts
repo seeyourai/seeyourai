@@ -50,6 +50,11 @@ describe('the page', () => {
     expect(html).not.toContain('job fetch')
     expect(html).not.toContain('chat-composer')
   })
+  test('commits whose last one is unfinished say so', () => {
+    const job = { ...base, status: 'failed', outcome: 'failed', endedAt: NOW, repo: 'https://example.com/demo/app.git', bundle: { bytes: 900, commits: 2, branches: ['job/j-aa11bb'], at: NOW, unfinished: true } } as JobFull
+    expect(draw(job)).toContain('the last commit is UNFINISHED')
+    expect(draw({ ...job, bundle: { ...job.bundle!, unfinished: undefined } })).not.toContain('UNFINISHED')
+  })
   test('a failed job says why and takes no message', () => {
     const html = draw({ ...base, status: 'failed', outcome: 'failed', endedAt: NOW - 1000, reason: 'the worker disconnected', steerable: true })
     expect(html).toContain('Failed')

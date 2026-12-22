@@ -166,6 +166,9 @@ describe('a job ended only by the lost check takes its end late (rule 2)', () =>
     expect(await p.jobs.putBundle(j.id, W, 'forged', { file: b }, 1, p.enrollment)).toMatchObject({ ok: false, status: 403 })
     expect(await p.jobs.putBundle(j.id, W, j.key, { file: b }, 1, p.enrollment)).toMatchObject({ ok: true })
     expect(await p.jobs.putBundle(j.id, W, j.key, { file: b }, 1, p.enrollment)).toMatchObject({ ok: false, status: 409 })
+    // An unfinished commit takes the place of the job's own only while the job is open.
+    expect(await p.jobs.putBundle(j.id, W, j.key, { file: b }, 2, p.enrollment, true)).toMatchObject({ ok: false, status: 409 })
+    expect((await p.jobs.get(j.id))!.bundle).toMatchObject({ commits: 1 })
     expect(await p.jobs.putFile(j.id, W, j.key, 'notes.txt', Buffer.from('hi'), p.enrollment)).toMatchObject({ ok: true })
     // A bad bundle is refused late as in time.
     const bad = join(await mkdtemp(join(tmpdir(), 'syai-late-bad-')), 'x.bundle')
@@ -212,10 +215,11 @@ describe('a job ended only by the lost check takes its end late (rule 2)', () =>
     const p = await primary()
     const route = async (path: string, body: unknown, ctx: object, headers: Record<string, string> = {}) => (await jobRoutes(new Request(`http://x${path}`, { method: body === undefined ? 'GET' : 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }), headers }), new URL(`http://x${path}`), ctx as never, { seeyouraiHome: p.home, jobs: p.jobs, identify: async () => null, fromJob: async () => false, now: () => p.clock.t } as never))!
     const me = { via: 'worker', access: 'worker', worker: { name: W, tokenHash: p.enrollment } }
-    const made = await p.jobs.create({ worker: W, prompt: 'go', allowHosts: ['example.com'] })
+    const made = await p.jobs.create({ worker: W, prompt: 'go', repo: 'https://example.com/org/app.git', allowHosts: ['example.com'] })
     if (!made.ok) throw new Error(made.error)
-    const next = (await (await route('/api/worker/next?wait=0', undefined, me, { 'x-worker-features': 'package,package-v2,job-tools,late-delivery' })).json()) as { job: { id: string; jobKey: string; late?: boolean } }
+    const next = (await (await route('/api/worker/next?wait=0', undefined, me, { 'x-worker-features': 'package,package-v2,job-tools,late-delivery' })).json()) as { job: { id: string; jobKey: string; late?: boolean; unfinished?: boolean } }
     expect(next.job.late).toBe(true)
+    expect(next.job.unfinished).toBe(true)
     p.clock.t += HEARTBEAT_LOST_MS + 1
     await p.jobs.sweepAll()
     const other = { ...me, worker: { name: W, tokenHash: await digest('enrol-2') } }
@@ -363,6 +367,17 @@ describe('the worker keeps an end it could not send (rule 4)', () => {
     expect(w.calls.slice(-3)).toEqual(['bundle j-aaaaaa BUNDLE', 'finish j-aaaaaa done key=k1', 'finish j-aaaaaa done key=k1'])
     expect(w.delivered).toEqual(['j-aaaaaa with commits'])
     expect(await readdir(outboxDir(w.home))).toEqual([])
+  })
+
+  test('a kept checkout that holds more than the commits stays after they are delivered', async () => {
+    const w = await outbox()
+    const b = join(w.home, 'run.bundle')
+    await writeFile(b, 'BUNDLE\n')
+    await keepForLater(w.home, { id: 'j-aaaaaa', jobKey: 'k1', enrollment: 'e1', at: w.clock.t, body: { status: 'failed', result: '' }, bundle: { commits: 2, keep: true } }, b)
+    w.answers.bundle.push('ok')
+    w.answers.finish.push('ok')
+    expect(await w.run()).toBeNull()
+    expect(w.delivered).toEqual(['j-aaaaaa'])
   })
   test('a restarted worker picks up where it was (nothing is in memory); the pauses stop growing at their cap', async () => {
     const w = await outbox()

@@ -174,7 +174,7 @@ export interface JobService {
   /** The package of a job, for the worker it is on and only with the job's key; null when there is none (any more). */
   getPackage(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   /** A repo job's commits (workers/job-bundle.ts), sent by its worker with the job's key before it ends. The header is checked; the bundle is kept with the record. */
-  putBundle(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number, enrollment?: string): Promise<Step>
+  putBundle(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number, enrollment?: string, unfinished?: boolean): Promise<Step>
   /** The commits a running job has so far, sent by its worker before a call that needs them (workers/job-helper.ts). Kept until the job ends or sends newer ones. */
   putPack(id: string, worker: string, jobKey: string | null, data: Buffer | { file: string }, commits: number, base: string, from?: string): Promise<Step>
   /** The commits a helper is to review, for the worker it is on and only with its key; null when there are none. */
@@ -190,7 +190,7 @@ export interface JobService {
    * and the job's count and total are checked here again; the type comes from the name. Kept with the record like the bundle.
    */
   putFile(id: string, worker: string, jobKey: string | null, name: string, data: Buffer | { file: string }, enrollment?: string): Promise<Step>
-  report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[], /** How a take over stands on the worker (take-over-view.ts TakeOverReport). */ takeOver?: unknown): Promise<Step<{ cancel: boolean; stopCommand?: { id: string; at: number }; takeOver?: TakeOverOrder }>>
+  report(id: string, worker: string, jobKey: string | null, seq: number, events: unknown[], /** How a take over stands on the worker (take-over-view.ts TakeOverReport). */ takeOver?: unknown): Promise<Step<{ cancel: boolean; timedOut?: true; stopCommand?: { id: string; at: number }; takeOver?: TakeOverOrder }>>
   /** A batch of what the job's terminal shows (workers/terminal-feed.ts), from its worker with the job's key while it runs. It changes nothing else. */
   putTerminal(id: string, worker: string, jobKey: string | null, batch: { seq?: unknown; sentAt?: unknown; entries?: unknown; running?: unknown }): Promise<Step<null>>
   /** The kept terminal from entry `after` on, or the newest with 'end'. Nothing runs in an ended job. Null = no such job. */
@@ -1548,7 +1548,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       await save(next)
       return { ok: true, job: next }
     }),
-    putBundle: (id, worker, jobKey, data, commits, enrollment) => serial(async () => {
+    putBundle: (id, worker, jobKey, data, commits, enrollment, unfinished) => serial(async () => {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
       if (isFinal(job.status)) {
@@ -1560,7 +1560,9 @@ export function createJobService(o: JobServiceOpts): JobService {
         }
       } else if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
       if (!job.repo) return { ok: false, error: 'this job has no repo', status: 409 }
-      if (job.bundle) return { ok: false, error: 'this job already sent its commits', status: 409 }
+      // Once, while the job is still open: the same commits with the unfinished one on top take the place of the job's own.
+      const adds = !!unfinished && !isFinal(job.status) && !!job.bundle && !job.bundle.unfinished && commits === job.bundle.commits + 1
+      if (job.bundle && !adds) return { ok: false, error: 'this job already sent its commits', status: 409 }
       const size = Buffer.isBuffer(data) ? data.length : (await stat(data.file).catch(() => null))?.size ?? 0
       if (size === 0 || size > BUNDLE_MAX_BYTES) return { ok: false, error: `a bundle is 1 byte to ${BUNDLE_MAX_BYTES / 1024 / 1024} MB`, status: 413 }
       await mkdir(dir, { recursive: true, mode: 0o700 })
@@ -1573,7 +1575,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       const sha256 = await sha256OfFile(tmp)
       await rename(tmp, jobBundlePath(o.home, id))
       const n = Number.isInteger(commits) && commits > 0 && commits <= 100_000 ? commits : 1
-      const next: Job = { ...heard(job), bundle: { bytes: size, commits: n, sha256, branches: seen.refs.map(r => r.ref.replace(/^refs\/heads\//, '')), at: now() } }
+      // Commits arriving are the worker heard from, also when it was not away.
+      const next: Job = { ...job, ...(isFinal(job.status) ? {} : { beatAt: now() }), bundle: { bytes: size, commits: n, sha256, branches: seen.refs.map(r => r.ref.replace(/^refs\/heads\//, '')), at: now(), ...(unfinished ? { unfinished: true as const } : {}) } }
       await save(next)
       return { ok: true, job: next }
     }),
@@ -1629,7 +1632,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       }
       next = await settle(next, await enrolledNow())
       if (take.length || next.status !== job.status) wake()
-      return { ok: true, job: { cancel: cancel || isFinal(next.status) || !!next.cancelRequested, ...(next.stopCommand ? { stopCommand: { id: next.stopCommand.id, at: next.stopCommand.at } } : {}), ...(next.takeOver && !isFinal(next.status) ? { takeOver: orderOf(next.takeOver) } : {}) } }
+      return { ok: true, job: { cancel: cancel || isFinal(next.status) || !!next.cancelRequested, ...(next.timedOut ? { timedOut: true as const } : {}), ...(next.stopCommand ? { stopCommand: { id: next.stopCommand.id, at: next.stopCommand.at } } : {}), ...(next.takeOver && !isFinal(next.status) ? { takeOver: orderOf(next.takeOver) } : {}) } }
     }),
     putTerminal: async (id, worker, jobKey, batch) => {
       // Outside the one-at-a-time chain: a chatty terminal never holds up the jobs. The store keeps its own order.

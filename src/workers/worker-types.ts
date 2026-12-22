@@ -226,14 +226,14 @@ export type RunOutcome = { stopped: 'revoked' | 'signal' | 'done' } | { error: s
  */
 export interface JobLink {
   /** `cancel`: told to stop; `revoked`: the worker is no longer accepted; `gone`: the job is not there (or not this runner's) any more. */
-  report(batch: { seq: number; events: JobEvent[]; /** How a take over stands here (workers/take-over.ts). */ takeOver?: TakeOverReport }): Promise<{ cancel: boolean; /** The owner has taken the job over: what they want of it. */ takeOver?: TakeOverOrder; /** The owner asked to end this one running command (its tool call's id), at that time. */ stopCommand?: { id: string; at: number } } | 'revoked' | 'gone'>
+  report(batch: { seq: number; events: JobEvent[]; /** How a take over stands here (workers/take-over.ts). */ takeOver?: TakeOverReport }): Promise<{ cancel: boolean; /** The cancel is the job's own time limit. */ timedOut?: true; /** The owner has taken the job over: what they want of it. */ takeOver?: TakeOverOrder; /** The owner asked to end this one running command (its tool call's id), at that time. */ stopCommand?: { id: string; at: number } } | 'revoked' | 'gone'>
   /** A batch of what the job's terminal shows (workers/terminal-feed.ts), apart from its events; only used when the job came with `terminal`. */
   terminal?: SendTerminal
   finish(body: { status: string; result: string; resultCut?: true; /** job-verdict.ts */ rawVerdict?: CarriedVerdict; billing?: 'plan' | 'api-key'; /** The name of the Claude account it ran on (ai-setup/claude-accounts.ts), when that computer has more than one. */ claudeAccount?: string; reason?: string; commitsLost?: string; diffStat?: DiffStat; filesLeft?: OutputLeftOut[]; /** `--with-main`: why main is not in the job's branch (main-note.ts). */ mainNote?: string; exitCode: number | null; costUsd?: number; tokens?: JobTokens; modelUsed?: string; limitHit?: 'budget' | 'turns' }): Promise<void>
   /** The job's agent package, fetched with the job's key; null when the primary has none for it. Only asked when the job names one. */
   fetchPackage?(): Promise<Buffer | null>
   /** A repo job's commits (a git bundle file, workers/job-bundle.ts) sent before the end; the primary checks them and keeps them with the job. */
-  sendBundle?(b: { file: string; commits: number }): Promise<{ ok: true } | { ok: false; error: string; /** Not refused: the primary could not take them now. */ retry?: true }>
+  sendBundle?(b: { file: string; commits: number; /** The last commit is the unfinished one: these take the place of the job's own, sent before. */ unfinished?: true; /** The most time it may take. */ ms?: number }): Promise<{ ok: true } | { ok: false; error: string; /** Not refused: the primary could not take them now. */ retry?: true }>
   /** The commits a running job has so far, sent before a call that needs them (workers/job-helper.ts): `base` is the commit it was given. */
   sendPack?(b: { file: string; commits: number; base: string; /** `base` is a merge commit only this job has: the branch's own commit it was made on. */ from?: string }): Promise<{ ok: true } | { ok: false; error: string; status?: number }>
   /** A helper's commits to review, fetched with its own key; null when there are none. Only asked when the job has `start`. */
@@ -289,4 +289,6 @@ export interface WorkerJobPayload {
   takeOver?: true
   /** The primary takes this job's end late, after a lost connection (workers/late-delivery.ts). Absent (an older primary) = an end that cannot be sent is lost, as before. */
   late?: true
+  /** The primary knows an unfinished commit (workers/job-unfinished.ts) and marks it. Absent (an older primary) = none is sent: it would look like any other. */
+  unfinished?: true
 }

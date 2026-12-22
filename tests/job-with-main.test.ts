@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/access/auth-store.ts'
 import { execCapture } from '../src/lib/core/proc.ts'
-import { fetchJobBundle, makeJobBundle } from '../src/workers/job-bundle.ts'
+import { fetchJobBundle, makeJobBundle, makeUnfinishedBundle } from '../src/workers/job-bundle.ts'
 import { runJobCli } from '../src/workers/job-cli.ts'
 import { noticeText } from '../src/workers/job-notice.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
@@ -207,13 +207,16 @@ describe('a job that runs', () => {
   async function run(job: object, body: string, link: Partial<JobLink> = {}) {
     const home = await mkdtemp(join(tmpdir(), 'syai-main-run-'))
     const claude = join(home, 'fake-claude')
-    await writeFile(claude, `#!/bin/bash\ncat > ${JSON.stringify(join(home, 'task'))}\necho '${INIT}'\nOUT=${JSON.stringify(home)}\nd=$(printf '%s\\n' "$@" | grep -o '"--dir","[^"]*"' | sed 's/.*,"//; s/"$//')\n${body}\necho '{"type":"result","subtype":"success","is_error":false,"result":"Over."}'\n`)
+    await writeFile(claude, `#!/bin/bash\nread -r line; printf '%s\\n' "$line" > ${JSON.stringify(join(home, 'task'))}\necho '${INIT}'\nOUT=${JSON.stringify(home)}\nd=$(printf '%s\\n' "$@" | grep -o '"--dir","[^"]*"' | sed 's/.*,"//; s/"$//')\n${body}\necho '{"type":"result","subtype":"success","is_error":false,"result":"Over."}'\n`)
     await chmod(claude, 0o755)
     const ended: Record<string, unknown>[] = []
     const events: unknown[] = []
     const full: JobLink = { report: async b => { events.push(...b.events); return { cancel: false } }, finish: async b => { ended.push(b) }, tool: async () => ({ ok: true }), ...link }
     const d = { home, tailnet: {}, claudeBin: claude, userHome: home, botDirs: [], toolServer: ['/opt/demo/seeyourai', 'internal', 'job-tools'], env: { PATH: process.env.PATH, HOME: home }, beat: () => () => {}, setupBeat: () => () => {}, allowLocalRepo: true, scanGit: gitHere, authKind: async () => undefined, bridgeEvery: (fn: () => void) => { const t = setInterval(fn, 10); return () => clearInterval(t) } } as unknown as RunDeps
     await runJob({ id: 'j-main000002', prompt: 'go', timeoutSec: 60, jobKey: 'k', ...job } as never, full, d, () => {})
+    // Its input stays open and is read as messages: the task is the first one's text.
+    const first = await readFile(join(home, 'task'), 'utf8').catch(() => '')
+    if (first) await writeFile(join(home, 'task'), JSON.parse(first).message.content[0].text)
     return { home, ended, events }
   }
 
@@ -245,6 +248,30 @@ describe('a job that runs', () => {
     expect(made.ended[0]).not.toHaveProperty('mainNote')
     expect(await readFile(join(made.home, 'task'), 'utf8')).not.toContain('not merged in')
   }, 20_000)
+
+  test('out of time: the unfinished commit is on the merge too, which comes along to whoever fetches', async () => {
+    const r = await remote()
+    await r.write('topic', { 'b.txt': 'branch\n' })
+    await r.write('main', { 'c.txt': 'main\n' })
+    let starter = ''
+    const got = await r.prepare()
+    await writeFile(join(got.jobDir, 'half.txt'), 'half\n')
+    const made = await makeUnfinishedBundle({ jobDir: got.jobDir, jobId: 'j-main000004', baseSha: got.head, upstream: got.upstream!, outFile: join(r.root, 'out.bundle'), git: gitHere, timeoutSec: 60, ms: 20_000 })
+    expect(made).toMatchObject({ kind: 'ok', commits: 1, unfinished: true, stat: { files: 1 } })
+    expect(made).not.toHaveProperty('baseGone')
+
+    const sent: number[] = []
+    const ran = await run({ repo: r.src, ref: 'topic', withMain: true, unfinished: true }, `git rev-parse HEAD > "$OUT/base"; echo job > d.txt; git add d.txt; git -c user.name=Demo -c user.email=demo@example.com -c commit.gpgsign=false commit -q -m job; echo half > half.txt\necho '{"type":"assistant","message":{"content":[{"type":"text","text":"ready"}]}}'\nsleep 30`, {
+      report: async b => ({ cancel: b.events.some(e => JSON.stringify(e).includes('ready')), timedOut: true }),
+      // Each into a checkout that has the remote's commits only: neither bundle may count on the other.
+      sendBundle: async b => { sent.push(b.commits); starter = join(r.root, `starter-${b.commits}`); await git(r.root, 'clone', '-q', r.src, starter); await git(starter, 'fetch', '-q', b.file, '+refs/heads/job/j-main000002:refs/heads/seen'); return { ok: true } },
+    })
+    expect(sent).toEqual([1, 2])
+    const base = (await readFile(join(ran.home, 'base'), 'utf8')).trim()
+    expect(await git(starter, 'log', '--format=%s', `${base}..seen`)).toBe('Unfinished: the job ran out of time\njob')
+    expect(await git(starter, 'rev-parse', 'seen~2')).toBe(base)
+    expect(ran.ended[0]).toMatchObject({ diffStat: { files: 2 } })
+  }, 30_000)
 
   test('commits that no longer hold the merge are not sent for a review, and still come back', async () => {
     const r = await remote()

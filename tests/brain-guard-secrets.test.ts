@@ -7,9 +7,9 @@ import { dirname, join } from 'node:path'
 import { mkdtemp } from './tmp.ts'
 import { execCapture } from '../src/lib/core/proc.ts'
 import { makeLogger } from '../src/lib/core/log.ts'
-import { openAiKeys, sureSecretKinds } from '../src/lib/core/mask-secrets.ts'
+import { jwts, openAiKeys, sureSecretKinds } from '../src/lib/core/mask-secrets.ts'
 import { formatHeld, whyHeldByName } from '../src/brain/brain-guard.ts'
-import { secretByName } from '../src/brain/secret-files.ts'
+import { secretByName, secretByNameInWork, secretInText, secretsInWork } from '../src/brain/secret-files.ts'
 import { autosync, computeGuard, currentHeld, watchdogSyncRepo, type SyncRun } from '../src/brain/sync.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
 
@@ -40,6 +40,11 @@ describe('secret names', () => {
 })
 
 describe('secret contents: only the sure ones', () => {
+  test('a brain may hold a .npmrc or .envrc; work nobody looked at may not', () => {
+    for (const n of ['.npmrc', 'a/.netrc', '.git-credentials', '.envrc', '.aws/credentials']) expect([n, secretByName(n), secretByNameInWork(n)]).toEqual([n, null, 'sign-in file'])
+    for (const n of ['npmrc.md', 'credentials', 'notes/envrc']) expect(secretByNameInWork(n)).toBeNull()
+    expect(secretByNameInWork('.env')).toBe('env file')
+  })
   test('provider tokens and key blocks, plain or inside JSON', () => {
     expect(sureSecretKinds(`t ${GITHUB}`)).toEqual(['GitHub token'])
     expect(sureSecretKinds(AWS)).toEqual(['AWS key'])
@@ -50,9 +55,15 @@ describe('secret contents: only the sure ones', () => {
   })
   test('guesses, placeholders and prose are left alone', () => {
     for (const s of [`password = ${BODY}`, `api_key: ${BODY}`, BODY + BODY, ['gh', 'p_', 'x'.repeat(36)].join(''),
-      'sk-learn-pipeline-notes-for-the-2nd-draft', '1234567:some-long-slug-of-words-and-numbers-1', `a key starts with ${['-----BEGIN ', 'PRIVATE KEY-----'].join('')} on its own line`]) {
+      'sk-learn-pipeline-notes-for-the-2nd-draft', 'gho_ and ghs_ tokens, 2 kinds', 'xai-grok-4-fast-reasoning-2026', 'AIza is how 1 kind of key starts', '1234567:some-long-slug-of-words-and-numbers-1', `a key starts with ${['-----BEGIN ', 'PRIVATE KEY-----'].join('')} on its own line`]) {
       expect([s, sureSecretKinds(s)]).toEqual([s, []])
     }
+  })
+  test('a Google web key is public by design: a brain may hold one, work nobody looked at may not', () => {
+    const key = ['AI', 'za', 'A1b2-'.repeat(7)].join('')
+    expect(sureSecretKinds(`apiKey ${key}`)).toEqual([])
+    expect(secretInText(`apiKey ${key}`)).toBeNull()
+    expect([...secretsInWork(`apiKey ${key}`)]).toEqual([{ kind: 'Google API key', value: key }])
   })
 })
 
@@ -504,9 +515,35 @@ describe('OpenAI keys are found in linear time', () => {
       const s = Array.from({ length: 1 + next(12) }, () => pieces[next(pieces.length)]).join('')
       const old = Array.from(s.matchAll(OLD), m => m[0])
       matched += old.length
-      expect([s, openAiKeys(s)]).toEqual([s, old])
+      expect([s, [...openAiKeys(s)]]).toEqual([s, old])
     }
     expect(matched).toBeGreaterThan(400)
+  })
+
+  test('5 MB of the starts of any kind of secret is quick', () => {
+    const begin = ['-----BEGIN ', 'PRIVATE KEY-----'].join('')
+    const starts = ['gho_a-', 'xai-', 'xai-a', '-AIza', 'eyJaaaaaaaaaa-', '-eyJaaaaaaaaaa.eyJaaaaaaaa', 'eyJaaaaaaaaaa.eyJaaaaaaa.x.', 'sk-ant-', 'sk-a-', 'ghp_a-', 'github_pat_-', 'xoxb-a ', 'sk_live_a-', 'AKIAAAAA', '1', '123456:AA-:', '$argon2id$v=1', begin, `${begin}a: `, `a: ${begin}\n`]
+    for (const s of starts) {
+      const text = s.repeat(Math.ceil(5 * 1024 * 1024 / s.length))
+      const start = performance.now()
+      sureSecretKinds(text)
+      expect([s, performance.now() - start < 2000]).toEqual([s, true])
+    }
+  }, 60_000)
+
+  test('a token is found wherever it starts and however long it is, as the plain pattern finds it', () => {
+    const OLD = /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{16,}/
+    const pieces = ['eyJ', 'a'.repeat(10), '-', '_', '.', '.eyJ', `eyJ${'a'.repeat(10)}`, `.eyJ${'b'.repeat(7)}.`, 'c'.repeat(16), ' ']
+    let seed = 7
+    const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    let matched = 0
+    for (let i = 0; i < 20_000; i++) {
+      const s = Array.from({ length: 1 + next(9) }, () => pieces[next(pieces.length)]).join('')
+      if (OLD.test(s)) matched++
+      expect([s, [...jwts(s)].length > 0]).toEqual([s, OLD.test(s)])
+    }
+    expect(matched).toBeGreaterThan(200)
+    expect(sureSecretKinds(`x-eyJ${'a1'.repeat(6000)}.eyJ${'b1'.repeat(20_000)}.${'c1'.repeat(20)}`)).toEqual(['JWT'])
   })
 
   test('a long run of sk- is quick', () => {

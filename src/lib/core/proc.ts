@@ -9,15 +9,31 @@ export interface ExecResult {
   code: number
   stdout: string
   stderr: string
+  /** It wrote more than `maxBytes` and was ended: nothing of what it wrote is given. */
+  over?: true
 }
 
 /** NUL-separated output (git's `-z`) is exact: a file name may begin with a space. Anything else is trimmed. */
 const trimOutput = (s: string): string => (s.includes('\0') ? s : s.trim())
 
+/** Everything a stream gives, or null as soon as it is more than `max` bytes. */
+async function readUpTo(stream: ReadableStream<Uint8Array>, max: number, over: () => void): Promise<Buffer | null> {
+  const parts: Uint8Array[] = []
+  let n = 0
+  const reader = stream.getReader()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return Buffer.concat(parts)
+    n += value.length
+    if (n > max) { over(); void reader.cancel().catch(() => {}); return null }
+    parts.push(value)
+  }
+}
+
 export async function execCapture(
   cmd: string[],
-  /** `killSignal`: what ends it after `timeoutMs` (SIGKILL by default). `bytes`: stdout as it is, one character a byte. */
-  opts: { cwd?: string; env?: Record<string, string | undefined>; stdin?: string; timeoutMs?: number; killSignal?: 'SIGTERM' | 'SIGKILL'; bytes?: boolean } = {},
+  /** `killSignal`: what ends it after `timeoutMs` (SIGKILL by default). `bytes`: stdout as it is, one character a byte. `maxBytes`: ended once stdout or stderr is over it (`over`); no limit when left out. */
+  opts: { cwd?: string; env?: Record<string, string | undefined>; stdin?: string; timeoutMs?: number; killSignal?: 'SIGTERM' | 'SIGKILL'; bytes?: boolean; maxBytes?: number } = {},
 ): Promise<ExecResult> {
   try {
     const proc = Bun.spawn(cmd, {
@@ -28,6 +44,12 @@ export async function execCapture(
       stderr: 'pipe',
       ...(opts.timeoutMs ? { timeout: opts.timeoutMs, killSignal: opts.killSignal ?? ('SIGKILL' as const) } : {}),
     })
+    if (opts.maxBytes !== undefined) {
+      const end = () => proc.kill('SIGKILL')
+      const [out, err, exit] = await Promise.all([readUpTo(proc.stdout, opts.maxBytes, end), readUpTo(proc.stderr, opts.maxBytes, end), proc.exited])
+      if (!out || !err) return { code: exit || 1, stdout: '', stderr: `it wrote more than ${opts.maxBytes} bytes and was ended`, over: true }
+      return { code: exit, stdout: opts.bytes ? out.toString('latin1') : trimOutput(out.toString('utf8')), stderr: err.toString('utf8').trim() }
+    }
     const [stdout, stderr, code] = await Promise.all([
       opts.bytes ? new Response(proc.stdout).arrayBuffer().then(b => Buffer.from(b).toString('latin1')) : new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
