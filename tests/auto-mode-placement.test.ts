@@ -678,4 +678,4 @@ test('owner tier starts can spend the API-key plan, while agent starts and fixed
   } finally {
     await rm(home, { recursive: true, force: true })
   }
-})
+}, 20_000) // one long story: dozens of requests, each reading and writing the home on disk

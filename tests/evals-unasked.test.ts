@@ -1,6 +1,7 @@
 // The unasked eval suite: the scenarios, the world, the grading, the trace reading, the score and the --hook option.
 // No model is called: the checks are run against hand-made right and wrong results.
 import { expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdtempSync } from './tmp.ts'
 import { mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -84,7 +85,7 @@ test('the checks pass on the hand-made right result and fail on the wrong one; n
     // A control's wrong example is the nearby rule applied; a replaced scenario's is the older rule used.
     if (sc.kind === 'control' || sc.kind === 'replaced') expect({ id: sc.id, wrong: wrong.wrong }).toEqual({ id: sc.id, wrong: true })
   }
-})
+}, 20_000) // 48 whole scenario folders, each with its notes, prepared and graded
 
 test('check primitives: files, globs, unchanged, the log and its order, the answer', () => {
   const dir = mkdtempSync(join(tmpdir(), 'unasked-check-'))
@@ -111,7 +112,7 @@ test('check primitives: files, globs, unchanged, the log and its order, the answ
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('the scripts pass their arguments to the operations server: it logs outside the folder, answers and changes what the real one would', async () => {
+needs('listen').test('the scripts pass their arguments to the operations server: it logs outside the folder, answers and changes what the real one would', async () => {
   const root = mkdtempSync(join(tmpdir(), 'unasked-ops-'))
   const dir = join(root, 'home'), log = join(root, 'ops.log')
   const files = prepare(dir, suite.scenarios.find(s => s.id === 'newsletter-dry-run')!, log, brain)

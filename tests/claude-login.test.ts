@@ -2,6 +2,7 @@
 // about what may be shown.
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -58,7 +59,7 @@ describe('what is shown as a link', () => {
     expect(findUrl('go to https://evil.example/oauth/authorize?x \n')).toEqual({ url: null, other: true })
   })
 
-  test('an address that is not Claude\'s is never shown', async () => {
+  needs('pty').test('an address that is not Claude\'s is never shown', async () => {
     const l = make({ FAKE_CLAUDE_URL: 'https://evil.example/oauth/authorize?code=true' }, { urlMs: 700 })
     await l.start()
     const v = await until(l, 'failed')
@@ -73,7 +74,7 @@ test('a code is one line of plain characters', () => {
 })
 
 describe('a sign-in', () => {
-  test('link, code, signed in; run in a terminal, with no browser and no other credentials', async () => {
+  needs('pty').test('link, code, signed in; run in a terminal, with no browser and no other credentials', async () => {
     const l = make()
     await l.start()
     const w = await until(l, 'waiting')
@@ -88,7 +89,7 @@ describe('a sign-in', () => {
     expect(log()).not.toContain('logout')
   })
 
-  test('the code is nowhere afterwards, and nothing it printed is either', async () => {
+  needs('pty').test('the code is nowhere afterwards, and nothing it printed is either', async () => {
     for (const code of [CODE, 'no-hash-in-this-code-1234567890']) {
       const l = make()
       await l.start()
@@ -105,7 +106,7 @@ describe('a sign-in', () => {
     }
   })
 
-  test('something that is not the code: says which, and the same link takes another', async () => {
+  needs('pty').test('something that is not the code: says which, and the same link takes another', async () => {
     const l = make()
     await l.start()
     const { url } = await until(l, 'waiting')
@@ -118,7 +119,7 @@ describe('a sign-in', () => {
     await until(l, 'done')
   })
 
-  test('a wrong code ends it, and says so', async () => {
+  needs('pty').test('a wrong code ends it, and says so', async () => {
     const l = make()
     await l.start()
     await until(l, 'waiting')
@@ -129,7 +130,7 @@ describe('a sign-in', () => {
     await until(l, 'waiting')
   })
 
-  test('what `claude auth status` says decides, not what the command said', async () => {
+  needs('pty').test('what `claude auth status` says decides, not what the command said', async () => {
     const l = make({ FAKE_CLAUDE_MODE: 'unsaved' }, { platform: 'darwin' })
     await l.start()
     await until(l, 'waiting')
@@ -139,7 +140,7 @@ describe('a sign-in', () => {
     expect(v.detail).toContain('keychain')
   })
 
-  test('a refused keychain is named, and SSH as its likely reason', async () => {
+  needs('pty').test('a refused keychain is named, and SSH as its likely reason', async () => {
     const l = make({ FAKE_CLAUDE_MODE: 'keychain', SSH_CONNECTION: '1 2 3 4' }, { platform: 'darwin' })
     expect(l.keychainNote()).toContain('SSH')
     expect(make({}, { platform: 'darwin' }).keychainNote()).toBeNull()
@@ -157,7 +158,7 @@ describe('a sign-in', () => {
     expect(log()).toBe('auth status\n')
   })
 
-  test('signed in = as a bot would find it, not with this process\'s own key', async () => {
+  needs('pty').test('signed in = as a bot would find it, not with this process\'s own key', async () => {
     const real = (cmd: string[], env: Record<string, string | undefined>) => execCapture(cmd, { env })
     const bots = { PATH: '/nowhere', HOME: dir, FAKE_CLAUDE_DIR: dir }
     const l = make({ ANTHROPIC_API_KEY: 'sk-counts' }, { exec: real, botsEnv: async () => bots })
@@ -170,7 +171,7 @@ describe('a sign-in', () => {
     expect(seen).toEqual(['/bots/path', dir])
   })
 
-  test('a code that was not taken is not "signed in", whoever else signed in meanwhile', async () => {
+  needs('pty').test('a code that was not taken is not "signed in", whoever else signed in meanwhile', async () => {
     const l = make({ FAKE_CLAUDE_MODE: 'elsewhere' })
     await l.start()
     await until(l, 'waiting')
@@ -181,7 +182,7 @@ describe('a sign-in', () => {
     expect(v.detail).toContain('though not by this sign-in')
   })
 
-  test('signed in some other way: ended, but not while a code is checked', async () => {
+  needs('pty').test('signed in some other way: ended, but not while a code is checked', async () => {
     const l = make({ FAKE_CLAUDE_MODE: 'hang' })
     l.signedIn()
     expect(l.state().state).toBe('idle')
@@ -203,7 +204,7 @@ describe('a sign-in', () => {
     expect(l.state().detail).toContain('not installed')
   })
 
-  test('one at a time', async () => {
+  needs('pty').test('one at a time', async () => {
     const l = make()
     const a = l.start()
     expect(await l.start()).toEqual({ refused: 'A sign-in is already going on.' })
@@ -272,7 +273,7 @@ describe('it always ends', () => {
     }
   })
 
-  test('the time limit', async () => {
+  needs('pty', 'ps').test('the time limit', async () => {
     const l = make({}, { limitMs: 1200 })
     await l.start()
     await until(l, 'waiting')
@@ -282,14 +283,14 @@ describe('it always ends', () => {
     expect(await gone()).toBe(true)
   })
 
-  test('no address', async () => {
+  needs('pty', 'ps').test('no address', async () => {
     const l = make({ FAKE_CLAUDE_MODE: 'silent' }, { urlMs: 600 })
     await l.start()
     expect((await until(l, 'failed')).detail).toContain('showed no sign-in address')
     expect(await gone()).toBe(true)
   })
 
-  test('a code that is never answered', async () => {
+  needs('pty', 'ps').test('a code that is never answered', async () => {
     const l = make({ FAKE_CLAUDE_MODE: 'hang' }, { checkMs: 500 })
     await l.start()
     await until(l, 'waiting')
@@ -298,7 +299,7 @@ describe('it always ends', () => {
     expect(await gone()).toBe(true)
   })
 
-  test('the dashboard is stopped', async () => {
+  needs('pty', 'ps').test('the dashboard is stopped', async () => {
     for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) {
       const script = join(dir, 'host.ts')
       writeFileSync(script, `
@@ -318,7 +319,7 @@ describe('it always ends', () => {
     }
   }, 20_000)
 
-  test('a signal is nobody\'s when none is running', async () => {
+  needs('pty', 'ps').test('a signal is nobody\'s when none is running', async () => {
     const before = process.listenerCount('SIGTERM')
     const l = make()
     await l.start()
@@ -330,7 +331,7 @@ describe('it always ends', () => {
     expect(process.listenerCount('SIGTERM')).toBe(before)
   })
 
-  test('killed from outside', async () => {
+  needs('pty', 'ps').test('killed from outside', async () => {
     const l = make()
     await l.start()
     await until(l, 'waiting')

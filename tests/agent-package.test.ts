@@ -2,6 +2,7 @@
 // secret stop, the strict unpacking, and a job that runs from it on this computer.
 // Everything is invented (helperbot, demo notes), in temp folders; no real claude runs.
 
+import { writeFileSync } from 'node:fs'
 import { sweepLeftovers } from '../src/workers/worker-run-job.ts'
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
@@ -1070,7 +1071,8 @@ describe('memory by default, skills in the wrong place', () => {
     await mkdir(join(dir, 'memory'), { recursive: true })
     await writeFile(join(dir, 'AGENTS.md'), '# helperbot\n')
     await writeFile(join(dir, 'memory', 'MEMORY.md'), index)
-    for (const [n, body] of Object.entries(notes)) await writeFile(join(dir, 'memory', `${n}.md`), body)
+    // Sync: the limit tests write thousands of notes, and one awaited write each takes several times as long.
+    for (const [n, body] of Object.entries(notes)) writeFileSync(join(dir, 'memory', `${n}.md`), body)
     for (const [rel, body] of Object.entries(extra)) { await mkdir(join(dir, rel, '..'), { recursive: true }); await writeFile(join(dir, rel), body) }
     return { agent: { id: 'helperbot', name: 'helperbot', dir }, dir }
   }
@@ -1217,7 +1219,7 @@ describe('memory by default, skills in the wrong place', () => {
     const b = await build(agent)
     expect(paths(b).filter(p => /^memory\/n-/.test(p)).length).toBe(PACKAGE_LIMITS.memoryNotes)
     expect(b.warnings.join('\n')).toMatch(/5 memory notes left out to fit the memory limit/)
-  })
+  }, 20_000) // over four thousand notes written and packed: the limit is that high
 
   test('notes the index marks retired or historical take no default slot; --memory still includes one', async () => {
     const names = ['cur', 'a', 'b', 'c', 'd', 'e', 'f', 'g']
@@ -1527,7 +1529,7 @@ describe('skills that are links', () => {
   test('a count of files over the limit stops the walk with a refusal', async () => {
     const { brain, links, run } = await brainWith()
     await skill(join(brain, 'shared', 'skills'), 'wide')
-    for (let i = 0; i < PACKAGE_LIMITS.files + 5; i++) await writeFile(join(brain, 'shared', 'skills', 'wide', `f${i}.txt`), 'x')
+    for (let i = 0; i < PACKAGE_LIMITS.files + 5; i++) writeFileSync(join(brain, 'shared', 'skills', 'wide', `f${i}.txt`), 'x')
     await symlink(join(brain, 'shared', 'skills', 'wide'), join(links, 'wide'))
     await expect(run()).rejects.toThrow(/files allowed; the biggest part is skills/)
   })

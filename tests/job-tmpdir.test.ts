@@ -1,12 +1,12 @@
 // A job's own temp folder: TMPDIR, TMP and TEMP point inside the job's folder, which the sandbox already lets it write.
 import { describe, expect, test } from 'bun:test'
 import { mkdtempSync } from './tmp.ts'
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildJobCommand, commandTmpRoot, inside, JOB_TMP_NAME, jobEnvFile, jobEnvScript, jobSettings, jobTmpDir, withJobTmp } from '../src/workers/job-command.ts'
 import { sdkJobEnv } from '../src/workers/job-sdk.ts'
-import { makeJobTmpDir } from '../src/workers/workspace.ts'
+import { makeJobDir, makeJobTmpDir, workerJobsRoot } from '../src/workers/workspace.ts'
 
 const ambient = { HOME: '/home/demo', PATH: '/usr/bin:/bin', TMPDIR: '/var/folders/demo/T/', TMP: '/tmp', TEMP: '/tmp', SECRET_TOKEN: 'x' }
 const JOB = '/w/jobs/j-demo1'
@@ -102,6 +102,19 @@ describe('job temp folder', () => {
     expect(st.sandbox.filesystem.denyRead).toEqual(without.sandbox.filesystem.denyRead)
     expect(st.permissions.deny).toEqual(without.permissions.deny)
     expect(st.sandbox.filesystem.denyRead).toEqual(['/w/bots', `${root}/j-demo2`, '/w/jobs'])
+  })
+
+  test("the commands' temp folder is closed to other users, and short enough to hold a unix socket", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'job-private-')))
+    try {
+      const dir = await makeJobDir(root, 'j-0123456789', commandTmpRoot(workerJobsRoot(root)))
+      expect([statSync(dir).mode & 0o777, statSync(join(dir, '..')).mode & 0o777]).toEqual([0o700, 0o700])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+    // A socket path holds 104 bytes on macOS. With the longest user name macOS makes easily (20), half is left for what a test adds.
+    const longest = join(commandTmpRoot(workerJobsRoot(`/home/${'u'.repeat(20)}/.seeyourai`)), 'j-0123456789')
+    expect(Buffer.byteLength(longest)).toBeLessThanOrEqual(70)
   })
 
   test('the worker makes it fresh, git-ignored, and never follows a link the repo put there', async () => {

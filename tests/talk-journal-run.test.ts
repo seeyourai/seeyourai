@@ -1029,7 +1029,7 @@ ${INIT}; echo '{"type":"result","subtype":"success","is_error":false,"result":"f
     await writeFile(join(home, 'bots', 'alphabot.env'), `BOT_DIR=${botDir}\nTALK_JOURNAL=on\nTALK_JOURNAL_THREADS=voice\nEXTRA_PATH=${path.split(':')[0]}\nTALK_JOURNAL_MIN_FREE_MEMORY_PCT=0\n`)
     const cli = async (...args: string[]) => {
       const p = Bun.spawn([process.execPath, join(import.meta.dir, '..', 'src', 'cli.ts'), ...args], {
-        env: { PATH: process.env.PATH!, HOME: tmp, SEEYOURAI_HOME: home }, stdout: 'pipe', stderr: 'pipe',
+        env: { PATH: process.env.PATH!, HOME: tmp, SEEYOURAI_HOME: home, TMPDIR: tmpdir() }, stdout: 'pipe', stderr: 'pipe',
       })
       const out = await new Response(p.stdout).text()
       return { code: await p.exited, out: out + (await new Response(p.stderr).text()) }

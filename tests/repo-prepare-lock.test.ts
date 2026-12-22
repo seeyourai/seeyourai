@@ -18,7 +18,9 @@ beforeAll(async () => {
   await mkdir(src)
   await sh('git', '-C', src, 'init', '-q', '-b', 'main')
   await sh('git', '-C', src, '-c', 'user.name=demo', '-c', 'user.email=demo@example.com', 'commit', '-q', '--allow-empty', '-m', 'first')
-  for (let i = 0; i < 40; i++) { await sh('git', '-C', src, 'branch', `topic-${i}`); await sh('git', '-C', src, 'tag', `v${i}`) }
+  // Forty branches and tags in one git call: one call each was 80 processes, past the hook's time limit on a busy computer.
+  const refs = Array.from({ length: 40 }, (_, i) => `create refs/heads/topic-${i} HEAD\ncreate refs/tags/v${i} HEAD\n`).join('')
+  expect(await Bun.spawn(['git', '-C', src, 'update-ref', '--stdin'], { stdin: new Blob([refs]) }).exited).toBe(0)
 })
 afterAll(async () => { await rm(dir, { recursive: true, force: true }) })
 
@@ -31,7 +33,7 @@ describe('jobs that start together on one repo', () => {
     await sh('git', '-C', src, 'branch', 'later')
     const warm = await run('w')
     expect(warm.map(r => r.status === 'rejected' ? String(r.reason) : 'ok')).toEqual(Array(8).fill('ok'))
-  })
+  }, 20_000) // sixteen real checkouts, one after another under the lock: that is the thing tested
 
   test('a lock whose holder was killed does not block', async () => {
     const copy = join(dir, 'copies', 'a')

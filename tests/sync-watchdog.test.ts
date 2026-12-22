@@ -1,5 +1,5 @@
-import { test, expect, describe } from 'bun:test'
-import { rm, mkdir, writeFile, readFile, readdir, lstat, readlink, rename, symlink } from 'node:fs/promises'
+import { test, expect, describe, setDefaultTimeout } from 'bun:test'
+import { rm, mkdir, writeFile, readFile, readdir, lstat, readlink, rename, symlink, appendFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/core/proc.ts'
@@ -13,6 +13,10 @@ import { provisionAgentFolder, provisionHooks, provisionMcpApproval, provisionSk
 import { mkdtemp } from './tmp'
 import { syncContext } from '../src/commands/sync-context.ts'
 
+// Each test is a whole sync against real repos, dozens of git processes one after another: several seconds on a busy
+// computer, so bun's 5 s is too short. The same limit as `bun run test`.
+setDefaultTimeout(20_000)
+
 async function git(dir: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return execCapture(['git', '-C', dir, ...args])
 }
@@ -23,13 +27,16 @@ async function initBare(dir: string): Promise<void> {
   expect(r.code).toBe(0)
 }
 
+/** A commit identity, written straight into the repo's config: three `git config` processes per repo otherwise. */
+async function identify(dir: string): Promise<void> {
+  await appendFile(join(dir, '.git', 'config'), '[user]\n\temail = test@example.com\n\tname = Test\n[commit]\n\tgpgsign = false\n')
+}
+
 async function initClone(origin: string, dir: string): Promise<void> {
   await mkdir(dir, { recursive: true })
   const r = await execCapture(['git', 'clone', '--quiet', origin, dir])
   expect(r.code).toBe(0)
-  await git(dir, ['config', 'user.email', 'test@example.com'])
-  await git(dir, ['config', 'user.name', 'Test'])
-  await git(dir, ['config', 'commit.gpgsign', 'false'])
+  await identify(dir)
 }
 
 async function commitAll(dir: string, message: string): Promise<void> {
@@ -45,9 +52,7 @@ async function commitAll(dir: string, message: string): Promise<void> {
 async function initNoUpstream(origin: string, dir: string): Promise<void> {
   await mkdir(dir, { recursive: true })
   expect((await git(dir, ['init', '--initial-branch=main'])).code).toBe(0)
-  await git(dir, ['config', 'user.email', 'test@example.com'])
-  await git(dir, ['config', 'user.name', 'Test'])
-  await git(dir, ['config', 'commit.gpgsign', 'false'])
+  await identify(dir)
   expect((await git(dir, ['remote', 'add', 'origin', origin])).code).toBe(0)
 }
 

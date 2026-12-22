@@ -1,6 +1,6 @@
 // A generated AGENTS.md that launch untracks must stay untracked through the sync's own commits. Invented agents, temp repos.
 import { test, expect, describe } from 'bun:test'
-import { mkdir, writeFile, readFile } from 'node:fs/promises'
+import { appendFile, mkdir, writeFile, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execCapture } from '../src/lib/core/proc.ts'
@@ -22,9 +22,8 @@ async function brain(agents: string[]) {
   const repo = join(root, 'brain')
   await mkdir(repo, { recursive: true })
   await git(repo, ['init', '--initial-branch=main'])
-  await git(repo, ['config', 'user.email', 'test@example.com'])
-  await git(repo, ['config', 'user.name', 'Test'])
-  await git(repo, ['config', 'commit.gpgsign', 'false'])
+  // Written straight into the config: three `git config` processes otherwise.
+  await appendFile(join(repo, '.git', 'config'), '[user]\n\temail = test@example.com\n\tname = Test\n[commit]\n\tgpgsign = false\n')
   await mkdir(join(repo, 'shared'), { recursive: true })
   await writeFile(join(repo, 'shared', 's.md'), 's')
   for (const a of agents) {
@@ -62,7 +61,7 @@ describe('a generated AGENTS.md stays untracked after launch', () => {
         expect(await inHead(repo, 'agents/alpha/AGENTS.md')).toBe(false)
       }
     } finally { await Bun.$`rm -rf ${root}`.quiet() }
-  })
+  }, 20_000) // three whole syncs, dozens of git processes each
 
   test('launch untracks it and nothing else changes: the next sync still commits the removal', async () => {
     const { root, repo, dirOf, ctxOf } = await brain(['alpha'])

@@ -4,6 +4,7 @@
 // The last test uses the real fs.watch on a temp folder, with a timer that runs at once.
 
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -233,7 +234,7 @@ describe('the bots, and letting go', () => {
 })
 
 describe('the real fs.watch', () => {
-  test('a card file written on disk is found, with nothing waited for but the event itself', async () => {
+  needs('fs-watch').test('a card file written on disk is found, with nothing waited for but the event itself', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'syai-board-watch-'))
     try {
       const bot = join(dir, 'alphabot')

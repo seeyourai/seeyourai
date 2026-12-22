@@ -20,12 +20,18 @@ import { messageBot, registerMailbox } from '../src/mail/store.ts'
 import { createInstanceService } from '../src/instances/instances.ts'
 
 const temps: string[] = []
-afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
+const realHome = process.env.HOME
+afterAll(async () => {
+  process.env.HOME = realHome
+  for (const d of temps) await rm(d, { recursive: true, force: true })
+})
 const git = (cwd: string, ...a: string[]) => realGit(cwd, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...a])
 
 async function setup() {
   const home = await mkdtemp(join(tmpdir(), 'syai-notice-'))
   temps.push(home)
+  // The product's git reads the global config under HOME: a made-up one, never the user's (a job's sandbox cannot read that).
+  process.env.HOME = home
   const botDir = join(home, 'brains', 'helperbot')
   await mkdir(join(botDir, 'memory'), { recursive: true })
   await mkdir(join(home, 'bots'), { recursive: true })

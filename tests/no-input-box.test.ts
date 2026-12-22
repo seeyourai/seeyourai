@@ -359,7 +359,7 @@ describe('who notes a hold for no input box', () => {
     expect(await runSchedule(ctx, 'morning', async () => {}, new Date(Date.now() - MIN))).toBe(true)
     expect(typed().at(-1)).toBe('send-keys -t =helperbot: Enter')
     expect(readNoBox(ctx.stateDir)).toBeNull()
-  })
+  }, 20_000) // types into the pane for real, with its settle waits: over 4 s with nothing else running
 })
 
 describe('a schedule held for the input box is kept, not dropped', () => {
@@ -385,7 +385,7 @@ describe('a schedule held for the input box is kept, not dropped', () => {
     expect(told).toEqual([])
     expect(typed().at(-1)).toBe('send-keys -t =helperbot: Enter') // pasted, then submitted
     expect(readNoBox(ctx.stateDir)).toBeNull()
-  })
+  }, 20_000) // types into the pane for real, with its settle waits: over 4 s with nothing else running
 
   test('repeat ticks of the same schedule merge into the one pending run', async () => {
     const ctx = agent()
