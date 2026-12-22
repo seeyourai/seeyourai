@@ -1,7 +1,15 @@
 {
   "setup": {
     "run": "bun install --frozen-lockfile",
-    "hosts": ["registry.npmjs.org", "api.github.com", "codeload.github.com"],
+    "hosts": [
+      "registry.npmjs.org",
+      "api.github.com",
+      "codeload.github.com"
+    ],
     "timeout": "10m"
+  },
+  "check": {
+    "run": "node tools/check-proof/check.mjs",
+    "timeout": "2m"
   }
 }
