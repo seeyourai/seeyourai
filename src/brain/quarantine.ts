@@ -10,6 +10,7 @@
 // Whether a change is untrusted is decided from records when it is made (brain-changes.ts makeChange), never from
 // the text. A promoted file's front matter is rebuilt from the record, so a forged one in the text is ignored.
 
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { acceptChange, ChangeError, fileText, heldFile, lst, saveChange, targetOf, type AcceptOpts, type ChangeRecord } from './brain-changes.ts'
@@ -45,12 +46,14 @@ async function readHeld(rec: ChangeRecord, home: string): Promise<{ file: string
  * Move a held change into the brain with a stamped file: source from the record, `promoted_by`, `outside_input`.
  * The caller must have checked the OWNER's signed-in session: the agent may have read the text and cannot promote it.
  * A refusal (stale, already there) leaves the record quarantined, exactly as it was.
+ * `shownHash`: the sha256 of the held text the owner was shown; any other text by now is refused.
  */
-export async function promoteChange(rec: ChangeRecord, o: AcceptOpts): Promise<Result> {
+export async function promoteChange(rec: ChangeRecord, o: AcceptOpts & { shownHash?: string }): Promise<Result> {
   if (rec.state !== 'quarantined') return { ok: false, error: `${rec.id} is ${rec.state}, not quarantined`, status: 409 }
   targetOf(rec)
   const q = await readHeld(rec, o.home)
   if ('error' in q) return { ok: false, error: q.error, status: q.status }
+  if (o.shownHash !== undefined && createHash('sha256').update(q.text).digest('hex') !== o.shownHash) return { ok: false, error: 'this text changed since you read it', status: 409 }
   const r = await acceptChange({ ...rec, state: 'queued', trust: 'trusted', content: q.text, promotedBy: 'owner' }, { ...o, fromQuarantine: true })
   if (!r.ok) return { ok: false, error: r.error, status: r.status }
   await unlink(q.file).catch(() => {})

@@ -2,7 +2,7 @@
 // so that file stays import-free for the tests).
 
 import {
-  BellIcon, BellRingIcon, BotIcon, CalendarClockIcon, ChartColumnIcon, FileTextIcon, HistoryIcon, HouseIcon, KeyRoundIcon,
+  BellIcon, BellRingIcon, BotIcon, BrainIcon, CalendarClockIcon, ChartColumnIcon, FileTextIcon, HistoryIcon, HouseIcon, KeyRoundIcon,
   LinkIcon, MonitorIcon, SettingsIcon, ShieldAlertIcon, SquareKanbanIcon, SquareTerminalIcon, SunMoonIcon, UserRoundIcon, WrenchIcon,
   type LucideIcon,
 } from 'lucide-react'
@@ -13,6 +13,7 @@ const ICONS: Record<NavIconName, LucideIcon> = {
   unread: BellIcon,
   activity: HistoryIcon,
   reports: FileTextIcon,
+  brain: BrainIcon,
   schedules: CalendarClockIcon,
   notifications: BellRingIcon,
   boards: SquareKanbanIcon,

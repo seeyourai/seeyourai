@@ -1,4 +1,5 @@
 import type { Report, ReportList } from '../reports/view.ts'
+import type * as Brain from '../brain-api/owner/types.ts'
 import type { GapRecord } from '../clock/gap-text.ts'
 import type { ExposureReport } from '../exposure/view.ts'
 export type { ExposureReport }
@@ -1005,6 +1006,10 @@ async function requestJSON<T>(path: string, o: Parameters<typeof request>[1] = {
 /** GET a JSON endpoint. */
 const getJSON = <T>(path: string): Promise<T> => requestJSON<T>(path)
 
+/** A query with only what is given. */
+const queryOf = (o: Record<string, string | number | undefined>): string =>
+  new URLSearchParams(Object.entries(o).flatMap(([k, v]) => (v === undefined || v === '' ? [] : [[k, String(v)]]))).toString()
+
 /** POST JSON, and read the JSON answer. */
 const postJSON = <T>(path: string, body: unknown): Promise<T> => requestJSON<T>(path, { method: 'POST', json: body ?? {} })
 
@@ -1471,6 +1476,20 @@ export const api = {
   },
   reportCount: (agent: string) => getJSON<{ count: number }>(`/api/reports?count=1&agent=${encodeURIComponent(agent)}`),
   report: (agent: string, name: string) => getJSON<Report>(`/api/reports/${encodeURIComponent(agent)}/${encodeURIComponent(name)}`),
+  /** What the owner's agents know (docs/BRAIN-VIEW.md): the owner's signed-in session only. `version`: the one it was read with. */
+  brain: {
+    overview: () => getJSON<Brain.Overview>('/api/brain-view/overview'),
+    map: (agent = '') => getJSON<Brain.BrainMap>(`/api/brain-view/map?${queryOf({ agent, limit: 6000 })}`),
+    search: (o: { words: string; agent?: string; type?: string; since?: string; until?: string; limit?: number; cursor?: string }) => getJSON<Brain.SearchPage>(`/api/brain-view/search?${queryOf(o)}`),
+    note: (agent: string, id: string) => getJSON<Brain.NoteView>(`/api/brain-view/note?${queryOf({ agent, id })}`),
+    history: (agent: string, id: string, limit?: number) => getJSON<Brain.NoteHistory>(`/api/brain-view/history?${queryOf({ agent, id, limit })}`),
+    proposals: (agent = '') => getJSON<Brain.Proposals>(`/api/brain-view/proposals?${queryOf({ agent })}`),
+    answer: (p: Pick<Brain.Proposal, 'agent' | 'id' | 'version'>, yes: boolean, text?: string) => postJSON<Brain.Answered>('/api/brain-view/answer', { agent: p.agent, id: p.id, yes, version: p.version, text }),
+    edit: (agent: string, id: string, text: string, version: string) => postJSON<Brain.Changed>('/api/brain-view/edit', { agent, id, text, version }),
+    outdated: (agent: string, id: string, outdated: boolean, version: string) => postJSON<Brain.Changed>('/api/brain-view/outdated', { agent, id, outdated, version }),
+    forget: (agent: string, id: string, version: string) => postJSON<Brain.Changed>('/api/brain-view/forget', { agent, id, version }),
+    undo: (agent: string, undo: string) => postJSON<Brain.Changed>('/api/brain-view/undo', { agent, undo }),
+  },
   activity: (limit = 80, bot?: string) =>
     getJSON<Activity>(`/api/activity?limit=${limit}${bot ? `&bot=${encodeURIComponent(bot)}` : ''}`),
   /** What one bot did on Telegram, mail and schedules (read-only), oldest first. */

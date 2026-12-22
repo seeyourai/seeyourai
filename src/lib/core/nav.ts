@@ -1,14 +1,14 @@
-// The dashboard's navigation: the places to go (Home, Unread, Activity, Reports, Schedules, then Boards and Computers),
+// The dashboard's navigation: the places to go (Home, Unread, Activity, Reports, Brain, Schedules, then Boards and Computers),
 // every page and the place it sits under, and a "Settings" section listing the rest, folded until opened.
 // The sidebar (desktop), the menu in the phone's top header and the router all read these tables, so a
 // page is added in one place.
 // Pure and import-free, so the tests compile it.
 
 /** What a page sits under: one of the three places, or the Other section. */
-export type Dest = 'bots' | 'unread' | 'activity' | 'reports' | 'schedules' | 'other'
+export type Dest = 'bots' | 'unread' | 'activity' | 'reports' | 'brain' | 'schedules' | 'other'
 
 /** A row's icon, by name: nav-icons.tsx draws each with its Lucide icon (this file stays import-free). */
-export type NavIcon = 'home' | 'unread' | 'activity' | 'reports' | 'schedules' | 'notifications' | 'boards' | 'machines' | 'usage'
+export type NavIcon = 'home' | 'unread' | 'activity' | 'reports' | 'brain' | 'schedules' | 'notifications' | 'boards' | 'machines' | 'usage'
   | 'access' | 'about-you' | 'agent-settings' | 'links' | 'terminal' | 'appearance' | 'exposure' | 'setup' | 'settings'
 
 export const DESTS: readonly { id: Dest; label: string; icon: NavIcon; href: string }[] = [
@@ -16,6 +16,7 @@ export const DESTS: readonly { id: Dest; label: string; icon: NavIcon; href: str
   { id: 'unread', label: 'Unread', icon: 'unread', href: '/unread' },
   { id: 'activity', label: 'Activity', icon: 'activity', href: '/activity' },
   { id: 'reports', label: 'Reports', icon: 'reports', href: '/reports' },
+  { id: 'brain', label: 'Brain', icon: 'brain', href: '/brain' },
   { id: 'schedules', label: 'Schedules', icon: 'schedules', href: '/schedules' },
 ]
 
@@ -27,6 +28,7 @@ export const PAGES = [
   { id: 'unread', path: '/unread', label: 'Unread', dest: 'unread' },
   { id: 'activity', path: '/activity', label: 'Activity', dest: 'activity' },
   { id: 'reports', path: '/reports', label: 'Reports', dest: 'reports' },
+  { id: 'brain', path: '/brain', label: 'Brain', dest: 'brain' },
   { id: 'schedules', path: '/schedules', label: 'Schedules', dest: 'schedules' },
   { id: 'notifications', path: '/notifications', label: 'Notifications', dest: 'other' },
   { id: 'machines', path: '/machines', label: 'Computers', dest: 'other' },
@@ -81,7 +83,7 @@ export interface MenuItem {
   current: false | 'page' | 'location'
   /** A count to show on the row (0 = none). */
   badge: number
-  /** `places`: Home, Unread, Activity, Reports, Schedules, Boards, Computers. `other`: the rows folded under "Settings". */
+  /** `places`: Home, Unread, Activity, Reports, Brain, Schedules, Boards, Computers. `other`: the rows folded under "Settings". */
   group: 'places' | 'other'
 }
 
@@ -89,7 +91,7 @@ export interface MenuItem {
 export const OTHER_LABEL = 'Settings'
 
 /**
- * What the menu lists, in order, for the page being shown: Home, Unread, Activity, Reports, Schedules, Boards and
+ * What the menu lists, in order, for the page being shown: Home, Unread, Activity, Reports, Brain, Schedules, Boards and
  * Computers (`places`), then every page of the Settings section (`other`, drawn folded under its label). `badges` are counts by item id; a count given here shows on its row
  * and, summed (menuBadge), on the menu button, so nothing a row carries is hidden behind the closed menu.
  * Takes the route's `kind` and `tab` as App.tsx's parseRoute gives them.

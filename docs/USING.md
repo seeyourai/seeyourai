@@ -902,6 +902,21 @@ Reports are for the owner's own signed-in devices: a person you let in and anoth
 sign-in is off another device has to sign in first. Agents on other
 computers keep theirs on their own dashboard.
 
+## Brain
+
+**Brain** in the menu (`/brain`) is what your agents know, in one place; **Brain** in an agent's own menu is the same page for that agent.
+It has three views:
+
+- **Explore** shows the notes by topic, by agent, by age, or as connections: one note, the notes it links with, and the notes those link with. A bigger circle is more notes, a line is notes that link. Pick one to see its newest notes.
+- **Search** looks in every note as you type and says why each one matched. Filter by agent, kind and date; the address keeps your words, so Back returns to them.
+- **Waiting for you** is what agents want to remember and need your yes for, one at a time: Accept, Change the words first, or Reject. The card also shows the summary line and the rest of what is saved with the text. Text from outside is shown whole, and Accept asks once more. On a computer the keys are A, E and R; a press in the first moment after a card appears does nothing. A yes to a new note or rule has an Undo; a no cannot be taken back. If a card changes or goes while you are writing, your words are kept for you to copy.
+
+A note's own page shows its text, who wrote it, the notes it links to and that link to it, and each change with what was there before.
+Edit it, mark it outdated (searches then show it last), or have the agent forget it: a forgotten note is kept aside, and Undo brings it back.
+History needs the agent's folder to be in git.
+
+Brain is for the owner's own signed-in devices and shows the agents on this computer. The files themselves stay under **Files**. What is behind it: [BRAIN-VIEW.md](BRAIN-VIEW.md).
+
 ## Signing in
 
 Off by default. `seeyourai auth pin`, then `auth require watch` and `auth require on`,

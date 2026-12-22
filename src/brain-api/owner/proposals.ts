@@ -1,0 +1,155 @@
+// What waits for the owner's yes, in one list with one shape: the change queue's notes, skills and rules, those held because they
+// came from outside input, and rewrites. A yes or a no goes through the change queue's own route (`decide`): nothing is
+// decided here, and nothing written but the owner's own wording into the proposal before a yes.
+
+import { CHANGE_ID_RE, CHANGE_LIMITS, ChangeError, fileText, headOf, heldFile, listChanges, readChange, saveChange, targetOf, teachExpired, type ChangeRecord } from '../../brain/brain-changes.ts'
+import { currentText } from '../../brain/generalize.ts'
+import { hiddenCount } from '../../brain/held-text.ts'
+import { isNotePrivate } from '../../brain/note-rules.ts'
+import { textOf, triggerOf, whyOf } from '../../brain/learning-review.ts'
+import { sourceWords as chatWords } from '../../brain/source-words.ts'
+import { checkRule, rootInstructions, sectionSlice, withRule } from '../../brain/teach.ts'
+import { secretKinds } from '../../lib/core/mask-secrets.ts'
+import { Fail } from '../types.ts'
+import { forget } from './changes.ts'
+import { readPlainText } from './files.ts'
+import { lostWords } from './own-words.ts'
+import { linkedLine, type AgentNotes, linksIn, oneLine, readRaw, memoryDir, sha, type ViewAgent } from './notes.ts'
+import { agentsFor, bad, noPaths, openNote, type ReadCtx, sourceWords } from './common.ts'
+import type { Answered, Changed, Proposal, Proposals, Saves } from './types.ts'
+
+const open = (r: ChangeRecord): boolean => r.state === 'queued' || r.state === 'quarantined'
+
+/** The changes of an agent that wait for the owner, newest first. */
+export const waitingFor = async (c: ReadCtx, a: ViewAgent): Promise<ChangeRecord[]> =>
+  (await listChanges(c.home, a.name, c.now)).filter(open).sort((x, y) => y.createdAt - x.createdAt)
+
+/** Outside text is kept as it came or not at all; a removal has no text; a rewrite is changed by the Steward. */
+const canChange = (r: ChangeRecord): boolean => r.state === 'queued' && r.op !== 'archive' && !r.generalizes
+
+/** Over this a held file is not one we wrote: its text has a limit of its own, the header is short. */
+const HELD_BYTES = 2 * CHANGE_LIMITS.contentBytes
+
+/** The text a yes writes: for held text the file that is kept apart, which is what promote reads. Null: that file is gone, or not a plain one. */
+const textToSave = async (c: ReadCtx, r: ChangeRecord): Promise<string | null> =>
+  (r.state === 'quarantined' && !r.generalizes ? readPlainText(heldFile(c.home, r.agent, r.id), HELD_BYTES) : r.content)
+
+/** Names everything the owner is shown and a yes writes: for a rule also the instructions file it was made against. */
+const versionOf = (r: ChangeRecord, text: string | null): string => sha(JSON.stringify([r.kind, r.op, r.name, r.source, r.worker, r.outside ?? '', r.fileHash ?? '', r.content, text]))
+
+function savesOf(r: ChangeRecord, text: string, before: string | null, read: AgentNotes): Saves | null {
+  if (r.kind === 'instructions' || r.op === 'archive') return null
+  const h = headOf({ ...r, content: text })
+  const note = r.kind === 'note'
+  return {
+    summary: h.description, type: note ? h.type : null, topic: note && h.topic && read.indexes.includes(`index-${h.topic}`) ? h.topic : null, computer: oneLine(r.worker),
+    private: h.private, loses_private: note && !h.private && before !== null && isNotePrivate(before),
+  }
+}
+
+async function beforeOf(c: ReadCtx, a: ViewAgent, r: ChangeRecord): Promise<string | null> {
+  if (r.generalizes) { const was = await readChange(c.home, a.name, r.generalizes.of); return was ? currentText(was, a.dir) : null }
+  if (r.kind !== 'note' || r.op !== 'replace') return null
+  const dir = await memoryDir(a.dir)
+  try { return (dir ? await readRaw(dir, targetOf(r).parts.at(-1)!) : null)?.text ?? null } catch { return null }
+}
+
+const FROM: Record<string, string> = { 'owner:/learn': 'you', agent: 'the agent', undo: 'an undo you asked for', job: 'a job', dream: 'dreaming', 'dream-owner': 'dreaming, from your own words', 'dream-outside': 'dreaming, from outside input' }
+
+export async function proposals(c: ReadCtx, q: { agent?: string }): Promise<Proposals> {
+  const lists = await Promise.all(agentsFor(c, q.agent).map(async a => {
+    const [waiting, read] = await Promise.all([waitingFor(c, a), c.cache.notes.read(a)])
+    return Promise.all(waiting.map(async (r): Promise<{ at: number; p: Proposal }> => {
+      const [kept, before] = await Promise.all([textToSave(c, r), beforeOf(c, a, r)])
+      const text = kept ?? r.content
+      return { at: r.createdAt, p: {
+        id: r.id, agent: a.name, kind: r.kind === 'instructions' ? 'rule' : r.kind, action: r.op === 'archive' ? 'remove' : r.op === 'replace' || r.generalizes ? 'change' : 'add',
+        title: r.kind === 'instructions' ? textOf(r) : oneLine(r.name), text, saves: savesOf(r, text, before, read), before, why: oneLine(whyOf(r)),
+        from: r.outside ? oneLine(r.outside) : FROM[triggerOf(r)] ?? sourceWords(r.source), chat: chatWords(r.source) || null,
+        links: r.kind === 'note' ? linksIn(text, r.name).map(id => linkedLine(read, id)) : [], can_change: canChange(r), held: r.state === 'quarantined', made: new Date(r.createdAt).toISOString(),
+        hidden_characters: hiddenCount(text), expired: teachExpired(r, c.now), version: versionOf(r, kept),
+      } }
+    }))
+  }))
+  return { items: lists.flat().sort((x, y) => y.at - x.at).map(x => x.p) }
+}
+
+export type Verb = 'accept' | 'decline' | 'promote' | 'drop' | 'flag'
+/** The change queue's own yes and no (brain-care changes-routes): who may, the write, the mail to a job, all stay there. */
+export type Decide = (agent: string, id: string, verb: Verb, body: Record<string, unknown>) => Promise<{ ok: boolean; status: number; error?: string }>
+
+/** The proposal with the owner's own words in place of the agent's, by the same rules a proposal is made with. */
+async function withText(c: ReadCtx, a: ViewAgent, r: ChangeRecord, text: string): Promise<ChangeRecord> {
+  if (!canChange(r)) throw new Fail('rejected', 'the text of this one cannot be changed here', r.state === 'quarantined' ? 'accept it, then edit the note' : 'accept it or reject it as it is')
+  if (!text.trim() || text.includes('\0')) throw bad('the text is empty, or holds a character a note cannot have', 'to turn it down, reject it')
+  if (Buffer.byteLength(text) > CHANGE_LIMITS.contentBytes) throw bad(`at most ${CHANGE_LIMITS.contentBytes / 1024} KB`, 'say it shorter')
+  if (secretKinds(text).length) throw new Fail('rejected', 'the text looks like it holds a secret (a token, key or password): a brain never holds one', 'take it out and try again')
+  if (r.kind !== 'instructions') {
+    const next = { ...r, content: text }
+    const lost = lostWords(next, r.content, (await c.cache.notes.read(a)).indexes)
+    if (lost) throw new Fail('rejected', lost, 'change the text and try again')
+    return next
+  }
+  try {
+    const rule = checkRule(text)
+    // Accepting checks the rule against the section it was going to leave, so that goes with the words.
+    return { ...r, content: rule, taughtAfter: sectionSlice(withRule((await rootInstructions(a.dir)).text, rule)) }
+  } catch (e) {
+    if (e instanceof ChangeError) throw new Fail('rejected', e.message, 'change the text and try again')
+    throw e
+  }
+}
+
+export async function answer(c: ReadCtx, q: { agent: string; id: string; yes: boolean; version?: string; reason?: string; text?: string }, decide: Decide): Promise<Answered> {
+  if (!q.agent) throw bad('say which agent', 'pass agent, as the proposal names it')
+  const a = agentsFor(c, q.agent)[0]!
+  const asked = await readChange(c.home, a.name, q.id)
+  if (!asked) throw new Fail('not_found', 'no proposal with that id', 'read the list again')
+  if (!open(asked)) throw new Fail('conflict', `this proposal is already ${asked.state}`, 'read the list again')
+  // A yes is to the words the owner saw, not to whatever the proposal says by now.
+  const shown = await textToSave(c, asked)
+  if (q.yes && q.version !== versionOf(asked, shown)) throw new Fail('conflict', 'this proposal changed since you read it', 'read it again, then answer')
+  const r = q.yes && q.text !== undefined ? await withText(c, a, asked, q.text) : asked
+  if (q.yes && shown === null) throw new Fail('not_found', 'the text of this one is not there any more, so it cannot be accepted: reject it', 'reject it')
+  if (r !== asked) await saveChange(c.home, r)
+  const held = r.state === 'quarantined'
+  const verb: Verb = q.yes ? (held ? 'promote' : 'accept') : held ? 'drop' : 'decline'
+  const body = verb === 'decline' ? { reason: q.reason?.trim() || 'The owner said no.' } : verb === 'accept' && r.kind === 'instructions' ? { contentHash: sha(r.content), fileHash: r.fileHash ?? '' }
+    // Checked again where the text is read to be saved.
+    : verb === 'promote' && !r.generalizes ? { shownHash: shown === null ? '' : sha(shown) } : {}
+  const done = await decide(a.name, r.id, verb, body)
+  if (!done.ok) {
+    // Refused: it waits again in the agent's own words.
+    const now = r !== asked ? await readChange(c.home, a.name, r.id) : null
+    if (now && now.state !== 'accepted' && now.content === r.content) await saveChange(c.home, { ...now, content: asked.content, ...(asked.taughtAfter === undefined ? {} : { taughtAfter: asked.taughtAfter }) })
+    throw new Fail(done.status === 404 ? 'not_found' : done.status === 409 ? 'conflict' : 'rejected', noPaths(done.error ?? 'it was refused'), 'read the list again')
+  }
+  // What takeBack can take back: a new note or rule, not outside text, a replacement or a rewrite.
+  const undo = q.yes && !held && r.op === 'add' && r.kind !== 'skill' && !r.generalizes && !r.undoes ? r.id : null
+  return { agent: a.name, id: r.id, answer: q.yes ? 'yes' : 'no', message: q.yes ? `${a.label} knows this now.` : 'Nothing was saved.', undo }
+}
+
+export const isAnswerUndo = (undo: string): boolean => CHANGE_ID_RE.test(undo)
+
+/**
+ * Takes a yes back. A note goes the way `forget` takes one: kept in the agent's data folder, its line out of the indexes, and an
+ * undo of its own. Not through the change queue's Flag, which keeps it in memory/.flagged, where git may treat it with less care
+ * (files.ts). A rule has no file of its own: Flag takes its line out.
+ */
+export async function takeBack(c: ReadCtx, q: { agent: string; undo: string }, decide: Decide): Promise<Changed> {
+  if (!q.agent) throw bad('say which agent', 'pass agent, as the answer named it')
+  const a = agentsFor(c, q.agent)[0]!
+  const no = (message: string): Fail => new Fail('conflict', message, 'open the note and change it there')
+  const r = await readChange(c.home, a.name, q.undo)
+  if (!r) throw new Fail('not_found', 'no such answer', 'open the note and change it there')
+  const message = `Taken back: ${a.label} no longer has it.`
+  if (r.kind === 'note') {
+    if (r.state !== 'accepted' || r.op !== 'add' || r.flagged || r.outside) throw no('this one cannot be taken back')
+    const now = await openNote(c, { agent: a.name, id: r.name }).catch(e => { throw e instanceof Fail && e.code === 'not_found' ? no('the note is not there any more') : e })
+    if (now.raw.text !== fileText(r)) throw no('the note changed since you accepted it')
+    return { ...await forget(c, { agent: a.name, id: r.name, version: now.raw.version }), message }
+  }
+  const done = await decide(a.name, r.id, 'flag', {})
+  if (!done.ok) throw done.status === 404 ? new Fail('not_found', 'no such answer', 'read the list again') : no(noPaths(done.error ?? 'it was refused'))
+  return { agent: a.name, id: r.name, message, undo: null, committed: false, version: null }
+}

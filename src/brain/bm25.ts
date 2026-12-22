@@ -13,26 +13,32 @@ export function tokens(text: string): string[] {
   return (text.normalize('NFC').toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).filter(t => t.length > 1 && !STOP.has(t))
 }
 
-export interface Bm25Doc { terms: string[] }
+/** A document as its words, or as those words already counted (countTerms): a caller that keeps documents between searches counts once. */
+export type Bm25Doc = { terms: string[] } | CountedTerms
+export interface CountedTerms { tf: Pick<ReadonlyMap<string, number>, 'get' | 'has'>; length: number }
+
+export function countTerms(terms: readonly string[]): { tf: ReadonlyMap<string, number>; length: number } {
+  const tf = new Map<string, number>()
+  for (const t of terms) tf.set(t, (tf.get(t) ?? 0) + 1)
+  return { tf, length: terms.length }
+}
 
 /** One score per document, in the documents' order (0 when no query word is in it). */
 export function bm25Scores(docs: readonly Bm25Doc[], query: string, k1 = 1.2, b = 0.75): number[] {
   const q = [...new Set(tokens(query))]
   if (!q.length || !docs.length) return docs.map(() => 0)
-  const avg = docs.reduce((a, d) => a + d.terms.length, 0) / docs.length || 1
-  const df = new Map<string, number>()
-  for (const d of docs) for (const t of new Set(d.terms)) df.set(t, (df.get(t) ?? 0) + 1)
-  return docs.map(d => {
-    const tf = new Map<string, number>()
-    for (const t of d.terms) tf.set(t, (tf.get(t) ?? 0) + 1)
+  const counted = docs.map(d => ('tf' in d ? d : countTerms(d.terms)))
+  const avg = counted.reduce((a, d) => a + d.length, 0) / docs.length || 1
+  const idf = q.map(t => {
+    const n = counted.reduce((a, d) => a + (d.tf.has(t) ? 1 : 0), 0)
+    return Math.log(1 + (docs.length - n + 0.5) / (n + 0.5))
+  })
+  return counted.map(d => {
     let s = 0
-    for (const t of q) {
-      const f = tf.get(t)
-      if (!f) continue
-      const n = df.get(t)!
-      const idf = Math.log(1 + (docs.length - n + 0.5) / (n + 0.5))
-      s += idf * ((f * (k1 + 1)) / (f + k1 * (1 - b + (b * d.terms.length) / avg)))
-    }
+    q.forEach((t, i) => {
+      const f = d.tf.get(t)
+      if (f) s += idf[i]! * ((f * (k1 + 1)) / (f + k1 * (1 - b + (b * d.length) / avg)))
+    })
     return s
   })
 }

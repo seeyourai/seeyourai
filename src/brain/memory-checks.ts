@@ -39,6 +39,10 @@ const MAIN_INDEX = 'memory/MEMORY.md'
 const INDEX_NAME = /^(?:memory|index|index-.+|.+-index)\.md$/i
 const INDEX_HEADING = /^#{1,6}[ \t]+(?:index\b|.*\b(?:index|table of contents)\s*#*\s*$)/im
 
+/** A file's text; null for what is not a file: opening a named pipe would wait for ever. */
+const readPlain = async (file: string): Promise<string | null> =>
+  (await stat(file).catch(() => null))?.isFile() ? readFile(file, 'utf8').catch(() => null) : null
+
 async function readDocument(file: string): Promise<Document | null> {
   const real = await realpath(file).catch(() => null)
   if (!real || !(await stat(real).catch(() => null))?.isFile()) return null
@@ -161,7 +165,7 @@ async function misnamedIndexes(o: CheckOpts): Promise<{ misnamed: Set<string>; i
   const misnamed = new Set<string>()
   const indexLike = new Set<string>()
   for (const name of (await listMd(dir)).filter(n => TOPIC_INDEX.test(n))) {
-    const text = await readFile(join(dir, name), 'utf8').catch(() => '')
+    const text = await readPlain(join(dir, name)) ?? ''
     if (!hasFrontmatter(text)) continue
     misnamed.add(name)
     const body = text.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n?/, '')
@@ -360,7 +364,7 @@ async function indexAndFacts(o: CheckOpts, imported: Map<string, Document>, load
     out.push({ check: 'index', where, text: `links ${links.length} notes, and ${retiredEarly.length} of the first ${PACKAGE_NOTE_SLOTS} ${retiredEarly.length === 1 ? 'is' : 'are'} marked retired (${retiredEarly.slice(0, 3).map(l => l.slug).join(', ')}${retiredEarly.length > 3 ? ', ...' : ''}): retired notes take package slots.`, fix: `Move retired notes below the current ones, or into the history index, so the first ${PACKAGE_NOTE_SLOTS} are current.` })
   }
   for (const f of names.filter(n => !TOPIC_INDEX.test(n) || (misnamed.has(n) && !asIndex.has(n)))) {
-    const text = await readFile(join(dir, f), 'utf8').catch(() => null)
+    const text = await readPlain(join(dir, f))
     if (text === null || text.includes(MARKER)) continue
     if (!linked.has(join(dir, f))) out.push({ check: 'fact', where: `memory/${f}`, text: 'is not in the memory index, so it is never found.', fix: `Link to the fact from the appropriate topic index and link that index from ${where}. A [[slug]] link from a note that is already indexed is enough.` })
     if (!/^---\r?\n[\s\S]*?\r?\n---/.test(text) && !harnessWritten(f, text)) out.push({ check: 'fact', where: `memory/${f}`, text: 'has no frontmatter (name, description, metadata.type).', fix: `Put a --- block at the top of memory/${f} with name, description and metadata.type (user, feedback, project or reference).` })

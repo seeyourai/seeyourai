@@ -9,9 +9,10 @@ export function frontmatter(text: string): Record<string, string> {
   if (end === -1) return {}
   const out: Record<string, string> = {}
   for (const line of text.slice(3, end).split('\n')) {
-    const m = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line.trim())
+    // `\S`, so a long run of blanks is looked at once: with `\s*(.*)` a line of 250,000 of them held the program for over 8 seconds.
+    const m = /^([A-Za-z_][\w-]*):\s*(\S.*)?$/.exec(line.trim())
     if (!m) continue
-    let v = m[2]!.trim()
+    let v = (m[2] ?? '').trim()
     if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1)
     out[m[1]!] = v
   }

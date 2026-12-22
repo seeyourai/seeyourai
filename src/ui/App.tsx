@@ -13,6 +13,7 @@ import { MessengerView } from './views/MessengerView.tsx'
 import { HomeView } from './views/HomeView.tsx'
 import { ScheduleDetailView } from './views/ScheduleDetailView.tsx'
 import { ActivityView } from './views/ActivityView.tsx'
+import { BrainView } from './views/BrainView.tsx'
 import { ReportsView } from './views/ReportsView.tsx'
 import { UsageView } from './views/UsageView.tsx'
 import { ComputerPage } from './views/ComputerPage.tsx'
@@ -50,7 +51,7 @@ import { canvasViewHref } from './canvas/navigation.ts'
 
 export interface Route {
   /** `moved`: an old address, sent on to `to`. */
-  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule' | 'approve' | 'browser' | 'clone' | 'computer' | 'report'
+  kind: 'tab' | 'bot' | 'task' | 'new' | 'setup' | 'moved' | 'schedule' | 'approve' | 'browser' | 'clone' | 'computer' | 'report' | 'note'
   /** The page (nav.ts PAGES). A bot's page and New bot are under Home. */
   tab: PageId
   to?: string
@@ -67,6 +68,8 @@ export interface Route {
   schedule?: string
   /** One report's page: its file name without `.md` (its agent is `bot`). */
   report?: string
+  /** One note's page: its name (its agent is `bot`). */
+  note?: string
   /** A bot's page: which of its tabs (bot-tabs.ts). */
   botTab?: BotTab
   path?: string
@@ -112,6 +115,9 @@ export function parseRoute(pathname: string): Route {
   // /reports/<agent>/<name>: one report (reports/view.ts reportHref).
   const report = /^\/reports\/([^/]+)\/([^/]+)\/?$/.exec(p)
   if (report) return { kind: 'report', tab: 'reports', bot: decodeURIComponent(report[1]!), report: decodeURIComponent(report[2]!) }
+  // /brain/<agent>/<note>: one note (brain/place.ts noteHref).
+  const note = /^\/brain\/([^/]+)\/([^/]+)\/?$/.exec(p)
+  if (note) return { kind: 'note', tab: 'brain', bot: decodeURIComponent(note[1]!), note: decodeURIComponent(note[2]!) }
   // `made` = a bot made here a moment ago, whose start is being watched.
   if (/^\/new\/?$/.test(p)) return { kind: 'new', tab: 'home', bot: query.get('made') ?? undefined }
   if (/^\/setup\/?$/.test(p)) return { kind: 'setup', tab: 'setup', on: query.get('on') ?? undefined, model: query.get('model') ?? undefined, bot: query.get('bot') ?? undefined }
@@ -193,6 +199,7 @@ function Dashboard() {
           : route.kind === 'approve' ? <ApproveView requestId={route.requestId} />
           : route.kind === 'moved' ? null
           : route.tab === 'reports' ? <ReportsView agent={route.bot} name={route.report} />
+          : route.tab === 'brain' ? <BrainView agent={route.bot} note={route.note} />
           : <TabView tab={route.tab} />}
       </AppLayout>
       <OwnerSignInSheet />
@@ -219,6 +226,7 @@ function TabView({ tab }: { tab: PageId }) {
     case 'talk': return <TalkView />
     case 'activity': return <ActivityView />
     case 'reports': return <ReportsView />
+    case 'brain': return <BrainView />
     case 'schedules': return <SchedulesPage />
     case 'unread': return <UnreadView />
     case 'notifications': return <NotificationsView />
