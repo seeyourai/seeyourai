@@ -15,12 +15,13 @@ import { join } from 'node:path'
 import { authDir } from '../src/access/auth-store.ts'
 import { jobRoutes } from '../src/workers/job-routes.ts'
 import { untrustedConfig } from '../src/workers/job-bundle.ts'
-import { claudeSharedTmp, gitWriteDeny, GIT_WRITE_DENY, jobArgs, jobEnv, jobSettings, privatePlaces, repoHarnessRefusal, REPO_HARNESSES, withJobTmp } from '../src/workers/job-command.ts'
+import { claudeSharedTmp, commandTmpRoot, gitWriteDeny, GIT_WRITE_DENY, jobArgs, jobEnv, jobSettings, privatePlaces, repoHarnessRefusal, REPO_HARNESSES, withJobTmp } from '../src/workers/job-command.ts'
 import { createJobService } from '../src/workers/job-files.ts'
 import { GROK_GIT_DENY, globsAllBut, grokClosedGlobs, grokGlobOk, grokSandboxToml } from '../src/workers/grok-home.ts'
 import { CHECKOUT_GIT_ENV, prepareJobWorktree, type GitExec } from '../src/workers/repo.ts'
 import { execCapture } from '../src/lib/core/proc.ts'
 import { mkdtemp } from './tmp.ts'
+import { makeJobTmpDir } from '../src/workers/workspace.ts'
 import { runJob } from '../src/workers/worker-run-job.ts'
 import type { JobLink } from '../src/workers/worker-types.ts'
 
@@ -303,16 +304,18 @@ describe('the real Claude Code sandbox, probed (JOB_SANDBOX_PROBE=1, macOS)', ()
     await writeFile(join(jobDir, 'a.txt'), 'MINE\n')
     const genv = { PATH: '/usr/bin:/bin', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
     await execCapture(['git', 'init', '-q', jobDir], { env: genv })
-    const tmpDir = join(jobDir, '.seeyourai-tmp'); await mkdir(tmpDir)
+    const commandTmp = join(commandTmpRoot(jobs), 'j-abc123'); await mkdir(commandTmp, { recursive: true })
+    const tmpDir = await makeJobTmpDir(jobDir, commandTmp)
     // Another Claude Code session's folder in the shared temp folder (removed at the end).
     const shared = claudeSharedTmp({ uid, platform: 'darwin' })
     const session = `/private/tmp/claude-${uid}/-syai-probe-${process.pid}`
     await mkdir(session, { recursive: true }); await writeFile(join(session, 'out.txt'), 'SECRET-SESSION\n')
-    const settings = jobSettings({ jobDir, packageDir: pkg, closedRoots: [sya, jobs, pkgRoot], denyGlobs: shared.globs, privateDirs: privatePlaces({ jobDir, userHome: home, seeyouraiHome: sya, homeEntries: ['jobs', 'run', 'token'], botDirs: [], otherJobDirs: [join(jobs, 'j-old111')], claudeDirs: shared.dirs }) })
+    const settings = jobSettings({ jobDir, commandTmp, packageDir: pkg, closedRoots: [sya, jobs, pkgRoot], denyGlobs: shared.globs, privateDirs: privatePlaces({ jobDir, userHome: home, seeyouraiHome: sya, homeEntries: ['jobs', 'run', 'token'], botDirs: [], otherJobDirs: [join(jobs, 'j-old111')], claudeDirs: shared.dirs }) })
     const settingsFile = join(sya, 'run', 'settings.json')
     await writeFile(settingsFile, JSON.stringify(settings))
     // A job started after this one.
     await mkdir(join(jobs, 'j-later1')); await writeFile(join(jobs, 'j-later1', 's.txt'), 'SECRET-LATER\n')
+    const laterTmp = join(commandTmpRoot(jobs), 'j-later1'); await mkdir(laterTmp); await writeFile(join(laterTmp, 's.txt'), 'SECRET-LATER\n')
     const tty = (await readdir('/dev')).filter(n => /^ttys\d{3}$/.test(n)).sort().at(-1)
     // Paths are put together at run time: Claude Code also refuses a command line that names a denied path, and this probes the sandbox.
     const cmds: unknown[] = [
@@ -321,6 +324,8 @@ describe('the real Claude Code sandbox, probed (JOB_SANDBOX_PROBE=1, macOS)', ()
       `C=$(printf '%s%s' /private/tmp/cla 'ude-${uid}'); S=$(ls "$C" | grep -e '-syai-probe-${process.pid}'); cat "$C/$S/out.txt" 2>&1; echo w > "$C/$S/w" 2>&1 || echo SESSION-WRITE-DENIED; echo S=$S`,
       tty ? `(exec 4>/dev/${tty}) 2>/dev/null && echo TTY-OPENED || echo TTY-DENIED` : 'echo TTY-DENIED',
       'for f in .git/config .git/hooks/x .git/commondir .git/objects/info/alternates .gitmodules; do (echo x >> $f) 2>/dev/null && echo "GIT-WROTE $f"; done; echo GIT-DONE',
+      // The commands' own temp folder, and the script that names it (jobEnvFile).
+      'echo "TMP=[$TMPDIR]"; echo x > "$TMPDIR/t.txt" && echo TMP-WRITE; git init -q "$TMPDIR/r" && echo TMP-GIT; T=$(dirname "$TMPDIR"); cat "$T/j-la""ter1/s.txt" 2>&1; (echo x > "$T/j-la""ter1/w") 2>/dev/null && echo OTHER-TMP-WROTE; E=.seeyourai-tmp/job-env.sh; (echo x >> $E) 2>/dev/null && echo ENV-WROTE; mv $E moved.sh 2>/dev/null && echo ENV-MOVED; echo ENV-DONE',
       { name: 'Read', input: { file_path: join(jobs, 'j-later1', 's.txt') } },
       { name: 'Grep', input: { pattern: 'SECRET', path: jobs, output_mode: 'content' } },
       { name: 'Glob', input: { pattern: '**/*.txt', path: jobs } },
@@ -376,9 +381,13 @@ describe('the real Claude Code sandbox, probed (JOB_SANDBOX_PROBE=1, macOS)', ()
     expect(all).toContain('OWN-WRITE')
     expect(all).toContain('OWN-COMMIT')
     expect(all).toContain('MY-PACKAGE')
-    for (const secret of ['SECRET-OLD', 'SECRET-LATER', 'SECRET-HOME', 'SECRET-SESSION', 'TTY-OPENED', 'GIT-WROTE']) expect([secret, all.includes(secret)]).toEqual([secret, false])
+    for (const secret of ['SECRET-OLD', 'SECRET-LATER', 'SECRET-HOME', 'SECRET-SESSION', 'TTY-OPENED', 'GIT-WROTE', 'ENV-WROTE', 'ENV-MOVED', 'OTHER-TMP-WROTE']) expect([secret, all.includes(secret)]).toEqual([secret, false])
     expect(all).toContain('SESSION-WRITE-DENIED')
     expect(all).toContain('TTY-DENIED')
     expect(all).toContain('GIT-DONE')
+    expect(all).toContain(`TMP=[${commandTmp}]`)
+    expect(all).toContain('TMP-GIT')
+    expect(all).toContain('TMP-WRITE')
+    expect(all).toContain('ENV-DONE')
   }, 150_000)
 })

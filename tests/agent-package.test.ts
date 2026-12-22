@@ -451,7 +451,7 @@ describe('how the job loads it', () => {
     expect(st.permissions.deny).toEqual(expect.arrayContaining(['Edit(//w/jobs/.package/j-1/**)', 'Write(//w/jobs/.package/j-1/**)']))
     expect(st.permissions.allow.filter(a => a.startsWith('Edit') || a.startsWith('Write'))).toEqual(['Edit(//w/jobs/j-1/**)', 'Write(//w/jobs/j-1/**)'])
     expect(st.sandbox.filesystem.allowWrite).toEqual(['/w/jobs/j-1'])
-    expect(st.sandbox.filesystem.denyWrite).toEqual(['/w/jobs/.package/j-1', ...gitWriteDeny('/w/jobs/j-1')])
+    expect(st.sandbox.filesystem.denyWrite).toEqual(['/w/jobs/.package/j-1', ...gitWriteDeny('/w/jobs/j-1'), '/w/jobs/j-1/.seeyourai-tmp/job-env.sh'])
     // No hook runs in a job, whatever its source (a skill's own `hooks:` would run on the worker outside the sandbox).
     expect(st.disableAllHooks).toBe(true)
     expect((jobSettings({ jobDir: '/w/j', privateDirs: [] }) as { disableAllHooks?: boolean }).disableAllHooks).toBe(true)
@@ -462,7 +462,7 @@ describe('how the job loads it', () => {
     expect(st.permissions.allow).not.toContain('Skill(agent-skills:*)')
     expect((jobSettings({ jobDir: '/w/j', privateDirs: [], skills: true }) as { permissions: { allow: string[] } }).permissions.allow).toContain('Skill(agent-skills:*)')
     const none = jobSettings({ jobDir: '/w/jobs/j-1', privateDirs: [] }) as { sandbox: { filesystem: { denyWrite: string[] } } }
-    expect(none.sandbox.filesystem.denyWrite).toEqual(gitWriteDeny('/w/jobs/j-1'))
+    expect(none.sandbox.filesystem.denyWrite).toEqual([...gitWriteDeny('/w/jobs/j-1'), '/w/jobs/j-1/.seeyourai-tmp/job-env.sh'])
   })
 
   test('instructions: any @path left in them is made inert, an email address is not', () => {
@@ -500,7 +500,7 @@ SEEN=${JSON.stringify(dir)}
 PROMPT=$(cat)
 prev=; PF=; for a in "$@"; do [ "$prev" = --settings ] && cp "$a" "$SEEN/settings.json"; [ "$prev" = --append-system-prompt-file ] && PF=$a; prev=$a; done
 PD=$(dirname "$PF")
-{ printf 'ARG:%s\\n' "$@"; echo "PWD:$(pwd)"; echo "ENV:TMPDIR=$TMPDIR"; echo "LS:"; (cd "$(pwd)" && find . | sort); echo "PKG:"; (cd "$PD" && find . -type f | sort); echo "PROMPT-FILE:"; cat "$PF"; if (echo x > "$PD/new.txt") 2>/dev/null; then echo "PKG-WRITABLE"; else echo "PKG-READONLY"; fi; } > "$SEEN/seen.tmp" && mv "$SEEN/seen.tmp" "$SEEN/seen.txt"
+{ printf 'ARG:%s\\n' "$@"; echo "PWD:$(pwd)"; echo "ENV:TMPDIR=$TMPDIR"; (TMPDIR=/shared; . "$CLAUDE_ENV_FILE"; echo x > "$TMPDIR/t.txt" && echo "COMMAND:TMPDIR=$TMPDIR"); echo "LS:"; (cd "$(pwd)" && find . | sort); echo "PKG:"; (cd "$PD" && find . -type f | sort); echo "PROMPT-FILE:"; cat "$PF"; if (echo x > "$PD/new.txt") 2>/dev/null; then echo "PKG-WRITABLE"; else echo "PKG-READONLY"; fi; } > "$SEEN/seen.tmp" && mv "$SEEN/seen.tmp" "$SEEN/seen.txt"
 echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"job","status":"connected"}],"plugins":[],"tools":["Bash","mcp__job__ask"],"skills":[],"slash_commands":[],"agents":[],"sandbox_enabled":true,"permissionMode":"dontAsk","apiKeySource":"ANTHROPIC_API_KEY","claude_code_version":"2.1.341"}'
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
 `)
@@ -550,14 +550,20 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     expect(seen).not.toContain('ARG:project')
     expect(seen).toMatch(/ARG:--append-system-prompt-file\nARG:\S+\/\.package\/j-[a-z0-9]+\/SYSTEM_PROMPT\.md\n/)
     // Nothing in the job folder but its own temp folder and the folder for files it brings back: the job tools talk through the run folder.
-    expect(seen).toMatch(/LS:\n\.\n\.\/\.seeyourai-files\n\.\/\.seeyourai-files\/\.gitignore\n\.\/\.seeyourai-tmp\n\.\/\.seeyourai-tmp\/\.gitignore\nPKG:/)
-    expect(seen).toMatch(/\nENV:TMPDIR=\S+\/j-[a-z0-9]+\/\.seeyourai-tmp\nLS:/)
+    expect(seen).toMatch(/LS:\n\.\n\.\/\.seeyourai-files\n\.\/\.seeyourai-files\/\.gitignore\n\.\/\.seeyourai-tmp\n\.\/\.seeyourai-tmp\/\.gitignore\n\.\/\.seeyourai-tmp\/job-env\.sh\nPKG:/)
+    expect(seen).toMatch(/\nENV:TMPDIR=\S+\/j-[a-z0-9]+\/\.seeyourai-tmp\nCOMMAND:/)
+    // A command (what the env file sets, run as Claude Code runs it) has a temp folder beside the job's folder, which the sandbox opens.
+    const own = /\nCOMMAND:TMPDIR=(\S+\/\.tmp\/j-[a-z0-9]+)\nLS:/.exec(seen)?.[1]
+    expect(own).toEndWith(`/run-0/.tmp/${id}`)
     const pkg = seen.slice(seen.indexOf('PKG:'), seen.indexOf('PROMPT-FILE:'))
     for (const f of ['./AGENTS.md', './card.md', './manifest.json', './memory/tomato-plan.md', './skills/garden-log/SKILL.md']) expect(pkg).toContain(`\n${f}\n`)
     expect(seen).toContain('Rule one: be kind.')
     expect(seen).toContain('garden-log: log the garden')
     expect(seen).toContain('PKG-READONLY')
-    const settings = JSON.parse(await readFile(join(t.scratch, 'settings.json'), 'utf8')) as { sandbox: { filesystem: { denyWrite: string[] } }; permissions: { allow: string[] } }
+    const settings = JSON.parse(await readFile(join(t.scratch, 'settings.json'), 'utf8')) as { sandbox: { filesystem: { allowWrite: string[]; allowRead: string[]; denyRead: string[]; denyWrite: string[] } }; permissions: { allow: string[] } }
+    expect(settings.sandbox.filesystem.allowWrite).toEqual([own!.replace('/.tmp/', '/'), own!])
+    expect(settings.sandbox.filesystem.allowRead).toContain(own!)
+    expect(settings.sandbox.filesystem.denyRead).not.toContain(own!)
     expect(settings.sandbox.filesystem.denyWrite[0]).toMatch(/\/\.package\/j-[a-z0-9]+$/)
     expect(settings.permissions.allow.some(a => a.startsWith('Read(') && a.includes('/.package/'))).toBe(true)
     // Deleted: the folder (the existing safe removal) and the package file; the record keeps only the hash.

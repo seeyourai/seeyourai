@@ -566,17 +566,17 @@ A job **can**:
 
 A job **cannot** (these walls were checked with real jobs on macOS; on a Linux worker the closing and re-opening of folders is not yet checked):
 
-- write anywhere outside its own folder, or read the folders (and agent packages) of other jobs, including jobs that
-  start after it: the seeyourai home and the jobs folder are closed whole, with only the job's own folder and package
+- write anywhere outside its own folder and its temp folder (below), or read the folders (and agent packages) of other jobs, including jobs that
+  start after it: the seeyourai home and the jobs folder are closed whole, with only the job's own folder, temp folder and package
   opened again (Claude Code's `filesystem.allowRead`; for Grok, patterns that name every other entry). Read, Glob and
-  Grep read only the job's own folder and package,
+  Grep read only those,
 - write its checkout's `.git/config`, `.git/hooks`, `.git/commondir`, `.git/config.worktree`,
   `.git/objects/info/alternates` or `.gitmodules` (a Grok job cannot read or write the hooks and those pointers, and can
   still write `.git/config` and `.gitmodules`: its profile cannot make a single file read-only),
 - read or write what other Claude Code sessions of the worker user keep in the shared temp folders: their folders and
   scratchpads in `/tmp/claude-<uid>`, `cc-socks`, `claude-host-<uid>` and the browser bridge's socket. The folder
   `/tmp/claude-<uid>` itself stays writable, as Claude Code's sandbox needs it, so loose files directly in it are not
-  covered,
+  covered. A job's commands are not sent there: their `$TMPDIR` is the job's own (below),
 - read the worker's seeyourai home, its agents' folders, or the usual secret places (`~/.ssh`,
   `~/.claude`, `~/.config`, `~/.aws`, `~/.gnupg`, `~/.gitconfig`, `~/.git-credentials`, `~/.netrc`,
   `~/.npmrc`, `~/.docker`, `~/.kube`),
@@ -596,6 +596,20 @@ writing before it ended, and setup on Mac workers only.
 
 When a job ends, its folder is deleted, and only that exact folder. The worker refuses to delete
 a symlink, anything outside `<home>/jobs`, or anything that is or holds an agent's folder.
+
+### A job's temp folder
+
+A Claude Code or Ollama job's commands have a temp folder of their own, `.tmp/<job id>` in the jobs folder: closed to other jobs
+and deleted with the job. `$TMPDIR`, `$TMP` and `$TEMP` name it. It is beside the job's folder and not in it, because Claude
+Code's sandbox refuses git hooks anywhere under the working folder, so `git init` would fail there.
+
+Claude Code replaces `TMPDIR` for the commands in its sandbox when its own temp path is long (see `CLAUDE_CODE_TMPDIR` in its
+[environment variables](https://code.claude.com/docs/en/env-vars)), with a folder all of the user's sessions share. So the job
+gets a small script, `.seeyourai-tmp/job-env.sh` in its folder, which Claude Code runs before each command (`CLAUDE_ENV_FILE`)
+and which sets the three variables. The job can read the script but not change it.
+
+`.seeyourai-tmp` (git-ignored) also holds Claude Code's own temp files and the job's package caches, and is the temp folder of
+jobs run by other programs.
 
 ## Jobs at once on a worker
 

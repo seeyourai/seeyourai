@@ -7,7 +7,7 @@
 import { lstat, mkdir, readdir, realpath, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { JOB_ID_RE } from './job-store.ts'
-import { jobTmpDir } from './job-command.ts'
+import { jobEnvFile, jobEnvScript, jobTmpDir } from './job-command.ts'
 
 export const workerJobsRoot = (home: string): string => join(home, 'jobs')
 
@@ -27,13 +27,15 @@ export async function makeJobDir(home: string, id: string, rootDir?: string): Pr
 /**
  * Make the job's own temp folder (`<job folder>/.seeyourai-tmp`) after its checkout, and return its path. Whatever the repo put at
  * that name is removed first (rm removes a link itself, never what it points to), so a link in a hostile repo can never lead the
- * worker's writes out of the job folder. Its `.gitignore` of `*` keeps it, and itself, out of the job's commits.
+ * worker's writes out of the job folder. Its `.gitignore` of `*` keeps it, and itself, out of the job's commits. The env file in it
+ * points a Claude Code job's commands at `commandTmp` (job-command.ts jobEnvFile), or at this folder when there is none.
  */
-export async function makeJobTmpDir(jobDir: string): Promise<string> {
+export async function makeJobTmpDir(jobDir: string, commandTmp?: string): Promise<string> {
   const dir = jobTmpDir(jobDir)
   await rm(dir, { recursive: true, force: true })
   await mkdir(dir, { mode: 0o700 })
   await writeFile(join(dir, '.gitignore'), '*\n', { flag: 'wx', mode: 0o600 })
+  await writeFile(jobEnvFile(dir), jobEnvScript(commandTmp ?? dir), { flag: 'wx', mode: 0o600 })
   return dir
 }
 

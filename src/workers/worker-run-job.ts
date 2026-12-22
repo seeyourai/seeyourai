@@ -11,7 +11,7 @@ import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { sameOllamaModel } from '../harness/view.ts'
 import {
-  buildJobCommand, withJobTmp, homeDenyEntries, inside, privatePlaces, tmuxSocketDirs, claudeSharedTmp, claudeProjectDir, openOwnDirs, jobSettings, REPO_HARNESSES, repoHarnessRefusal,
+  buildJobCommand, commandTmpRoot, withJobTmp, homeDenyEntries, inside, privatePlaces, tmuxSocketDirs, claudeSharedTmp, claudeProjectDir, openOwnDirs, jobSettings, REPO_HARNESSES, repoHarnessRefusal,
   toolServerCommand, type JobToolServer,
 } from './job-command.ts'
 import { findHarnessBin, parseOllamaTags, runOllamaTags } from '../harness/index.ts'
@@ -119,14 +119,23 @@ async function removePackageDir(d: RunDeps, id: string, log: (l: string) => void
   await rmdir(root).catch(() => {}) // only when empty
 }
 
+/** Remove the temp folder of one job's commands, by the same exact-folder rules as a job's folder. */
+async function removeCommandTmp(d: RunDeps, id: string, log: (l: string) => void): Promise<void> {
+  const root = commandTmpRoot(d.jobsRoot ?? workerJobsRoot(d.home))
+  const r = await removeJobDir(d.home, id, d.botDirs, root).catch(e => ({ removed: false, why: e instanceof Error ? e.message : String(e) }))
+  if (!r.removed && r.why !== 'not there') log(`job ${id}: left its temp folder in place: ${r.why}`)
+  await rmdir(root).catch(() => {}) // only when empty
+}
+
 /**
- * Folders (and packages, and settings files) a worker that was stopped hard left behind: nothing
+ * Folders (and packages, temp folders and settings files) a worker that was stopped hard left behind: nothing
  * runs yet, so every job-id folder in the jobs root is old. Skipped while another run holds the
  * machine's job lock.
  */
 export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Promise<void> {
   const root = d.jobsRoot ?? workerJobsRoot(d.home)
   for (const id of await pruneKept(d.home, d.botDirs, { rootDir: root }).catch(() => [] as string[])) log(`removed a kept checkout that was past its time: ${id}`)
+  for (const name of await readdir(commandTmpRoot(root)).catch(() => [] as string[])) if (JOB_ID_RE.test(name)) await removeCommandTmp(d, name, log)
   for (const [base, isPkg] of [[root, false], [join(root, '.package'), true]] as const) {
     for (const name of await readdir(base).catch(() => [] as string[])) {
       const g = !isPkg && /^(j-[a-z0-9]+)\.grok$/.exec(name)
@@ -221,8 +230,11 @@ async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: str
   // Other jobs' agent packages too (this job's own is read through its own folder name).
   const pkgRootReal = await real(pkgRoot)
   const otherPackages = (await readdir(pkgRootReal).catch(() => [] as string[])).filter(n => n !== jobId)
+  // And the temp folders of their commands.
+  const tmpRootReal = commandTmpRoot(jobsRootReal)
+  const otherTmps = (await readdir(tmpRootReal).catch(() => [] as string[])).filter(n => n !== jobId)
   // Checkouts kept after their commits could not be sent are other jobs' folders too (named even before the first one is there).
-  const otherJobPaths = [...otherJobs.map(n => join(jobsRootReal, n)), keptRoot(d.home, jobsRootReal), ...otherPackages.map(n => join(pkgRootReal, n))]
+  const otherJobPaths = [...otherJobs.map(n => join(jobsRootReal, n)), keptRoot(d.home, jobsRootReal), ...otherPackages.map(n => join(pkgRootReal, n)), ...otherTmps.map(n => join(tmpRootReal, n))]
   const userReal = await real(d.userHome)
   const homeLs = net ? await readdir(userReal).catch(() => [] as string[]) : []
   const homeKids: Record<string, string[]> = {}
@@ -389,6 +401,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   // Where an agent package is unpacked: read-only, beside the jobs' folders and never inside one.
   const pkgRoot = packageRoot(d)
   let pkgDir: string | null = null
+  /** The temp folder of the job's commands (Claude Code and Ollama jobs). */
+  let commandTmp: string | undefined
   /** Look through a live instance's folder (no repo of its own) for git work found nowhere else, and keep the folder if there is some. Once. */
   const keepUnsavedWork = async (): Promise<{ kept: KeptCheckout | null; why: string } | null> => {
     if (!persistent || job.repo) return null
@@ -527,10 +541,12 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     scanDeny = privateDirs
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
     if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
-    const settings = jobSettings({ jobDir: dir, privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined, ownReadDirs })
-    // The job's own temp folder lives in the checkout. The probe uses the job sandbox settings,
+    // Claude Code's commands get a temp folder beside the job's (jobEnvFile says why not in it). Another program's sandbox knows only the job's folder.
+    if (harness === 'claude' || harness === 'ollama') commandTmp = await makeJobDir(d.home, job.id, commandTmpRoot(d.jobsRoot ?? workerJobsRoot(d.home)))
+    const settings = jobSettings({ jobDir: dir, ...(commandTmp ? { commandTmp } : {}), privateDirs, closedRoots, denyGlobs, ...(openProxy ? { openProxyPort: openProxy.port } : allowHosts.length ? { allowHosts } : {}), ...(pkgDir ? { packageDir: pkgDir } : {}), withTools: !!toolServer, ...(pluginDir && !sdk ? { skills: true } : {}), ...(web ? { web: true } : {}), trustedComputer: job.trustedComputer, browser: browser ?? undefined, ownReadDirs })
+    // The job's own temp folder lives in the checkout (Claude Code's own files, package caches, the env file). The probe uses the job sandbox settings,
     // before adding the SDK's API-key helper.
-    const tmpDir = await makeJobTmpDir(dir)
+    const tmpDir = await makeJobTmpDir(dir, commandTmp)
     // The folder for files the job brings back, when the primary keeps them (an older one does not say so, and the job is not told).
     const outputs = job.files === true && !persistent && !!link.sendFile
     if (outputs) await makeOutputDir(dir)
@@ -979,6 +995,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (!g.removed) log(`job ${job.id}: left its Grok home in place: ${g.why}`)
     }
     if (pkgDir) await removePackageDir(d, job.id, log)
+    if (commandTmp) await removeCommandTmp(d, job.id, log)
     // However the instance ended (revoked, a failure, the worker stopping), a folder with git work in it is kept, not deleted.
     await keepUnsavedWork().catch(e => log(`job ${job.id}: could not check its folder for git work: ${e instanceof Error ? e.message : String(e)}`))
     // Git work that could not be kept is not deleted either: it stays where it is, and the log says so.
