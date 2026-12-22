@@ -169,7 +169,9 @@ describe('already up to date', () => {
   test('says so, exits 0, changes nothing, and logs the run', async () => {
     const before = await head()
     const f = fakes()
-    expect(await run(f.deps)).toBe(EXIT.ok)
+    const told: unknown[] = []
+    expect(await run({ ...f.deps, recorded: o => { told.push(o) } })).toBe(EXIT.ok)
+    expect(told).toEqual(['up-to-date']) // so `update` asks Claude Code nothing
     expect(f.out.join('\n')).toContain('Already up to date')
     expect(await head()).toBe(before)
     expect(f.calls).toEqual({ install: [], check: [], restart: 0, healthy: [], vendored: 0 })

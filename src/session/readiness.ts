@@ -1,12 +1,12 @@
 // Is a bot really up, or what is it stuck on? Pure: what was observed -> a verdict.
 // The I/O half is session/ready.ts.
 
-import { parseMenu } from '../lib/bot/menu.ts'
 import { SAYS_NOT_SIGNED_IN, signInFix } from '../ai-setup/view.ts'
 import { exitsIn, lastWords, quoted } from './last-exit.ts'
 import { formatLocal, type AlertClock } from '../lib/core/alert-clock.ts'
 import { type ChannelState } from '../channels/index.ts'
 import { lookAt } from '../screen/look.ts'
+import { asksForTool, firstRunScreen, signInScreen } from '../screen/index.ts'
 
 export type StuckKind =
   | 'claude-missing'
@@ -67,28 +67,10 @@ const CHANNELS_AFTER_SEC = 75
 const ESC = /\x1b\[[0-9;:?]*[A-Za-z]/g
 // Its own line or the footer: a bot may write about being logged out.
 const NOT_LOGGED_IN = /^\s*[⎿⏺]?\s*(Not logged in|Login expired|Invalid API key|OAuth token (has been )?revoked)\s*·\s*(Please )?run \/login\b[^.]{0,30}$/i
-const LOGIN_SCREEN = /Select login method|Paste code here if prompted|Claude account with subscription/
-const THEME = /^\s*(Choose the text style that looks best with your terminal|Let's get started\.)\s*$/m
-const NOTES = /^\s*Security notes:\s*$/m
-/** What a conversation draws: its marks, or a turn. */
-const TALK = /^\s*[⏺●⎿]/m
 const BYPASS = /Bypass Permissions mode/
 const MCP_NEW = /New MCP servers? found in \.mcp\.json|MCP servers? found in this project/
 
-/** Claude Code's first-run screens: they stand alone, and end in the theme's menu or in "Press Enter". Not text that quotes them. */
-export function firstRunScreen(plain: string): 'theme' | 'notes' | null {
-  if (TALK.test(plain) || lookAt(plain).turn() || asksForTool(plain)) return null
-  const menu = parseMenu(plain)
-  if (menu && THEME.test(plain) && menu.rows.some(r => /^(\d+\.\s+)?(Dark|Light) mode$/.test(r))) return 'theme'
-  if (!menu && NOTES.test(plain) && /^\s*Press Enter to continue\W*$/.test(plain.split('\n').filter(l => l.trim()).at(-1) ?? '')) return 'notes'
-  return null
-}
-
-/** A question about one action of a bot at work. */
-export const asksForTool = (plain: string): boolean => {
-  const p = lookAt(plain).dialog
-  return p.blocked && (p.kind === 'tool-permission' || p.kind === 'computer-use-access')
-}
+export { asksForTool, firstRunScreen }
 
 export function classify(o: Observed): Readiness {
 
@@ -118,7 +100,7 @@ export function classify(o: Observed): Readiness {
         command: 'claude',
       })
     }
-    if (LOGIN_SCREEN.test(plain)) return notLoggedIn(o.bot)
+    if (signInScreen(plain)) return notLoggedIn(o.bot)
     if (BYPASS.test(plain) && /Yes, I accept|No, exit/.test(plain)) {
       return stuck('bypass', 'Claude Code asks you to accept that this agent runs without permission prompts. That is yours to answer, once per machine.', {
         text: 'Open its terminal, read the warning, and choose "Yes, I accept".',

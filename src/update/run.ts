@@ -32,6 +32,8 @@ export interface FrameDeps {
   out: (line: string) => void
   /** Call `stop` on SIGINT, SIGTERM or SIGHUP until the returned function is called. Default: process signals. */
   onSignal?: (stop: (signal: string) => void) => () => void
+  /** Told how the run ended, as it is recorded. */
+  recorded?: (outcome: UpdateState['outcome']) => void
 }
 
 export interface RunFrame {
@@ -98,6 +100,7 @@ export async function withRunFrame(o: FrameOpts, d: FrameDeps, body: (f: RunFram
     try { writeFileSync(files.output, pending.map(l => l + '\n').join('')); recording = true } catch { /* not kept */ }
   }
   const record = async (s: Partial<UpdateState>) => {
+    d.recorded?.(s.outcome)
     const done: UpdateState = { id, pid: process.pid, state: 'done', startedAt, finishedAt: new Date().toISOString(), from, dir: o.dir, ...(o.how ? { how: o.how } : {}), ...s }
     // Not holding the lock (refused before taking it): another run's record and output stay.
     const other = locks?.ok ? null : updateHolder(o.home, o.dir)

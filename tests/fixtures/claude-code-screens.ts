@@ -202,6 +202,6 @@ export const CLAUDE_CODE_WORDINGS: Wording[] = [
   { says: 'Bypass Permissions mode', becomes: 'bypass mode', screen: 'bypass', reading: 'readiness', where: 'src/session/readiness.ts:77 (BYPASS)' },
   { says: 'Select login method', becomes: 'How do you want to sign in?', screen: 'login', reading: 'stall', where: 'src/instances/stall-watchdog.ts:26 (LOGIN)' },
   { says: 'Not logged in · Please run /login', becomes: 'Signed out · run /login', screen: 'notLoggedIn', reading: 'readiness', where: 'src/session/readiness.ts:71 (NOT_LOGGED_IN)' },
-  { says: 'Choose the text style that looks best with your terminal', becomes: 'Pick a theme', screen: 'theme', reading: 'readiness', where: 'src/session/readiness.ts:73 (THEME)', and: ["Let's get started.", 'Welcome.'] },
+  { says: 'Choose the text style that looks best with your terminal', becomes: 'Pick a theme', screen: 'theme', reading: 'readiness', where: 'src/screen/first-run.ts (THEME)', and: ["Let's get started.", 'Welcome.'] },
   { says: 'Claude in Chrome', becomes: 'the Chrome extension', screen: 'browserConnect', reading: 'startup', where: 'src/screen/prompt-detect.ts:58 (BROWSER_CONNECT)' },
 ]

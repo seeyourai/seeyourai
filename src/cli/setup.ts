@@ -11,7 +11,7 @@ import { ClaudeLogin, signInEnv } from '../ai-setup/app.ts'
 import { chatOf, replyAfter } from '../chat/index.ts'
 import { MAX_WAIT_MS } from '../lib/core/hold-timeout.ts'
 import { blocking, formatChecks, machineChecks, machineOk, noOllama } from '../commands/machine-check.ts'
-import { checkChannels, checkText } from '../channels/app.ts'
+import { afterUpdateText, checkChannels, checkText } from '../channels/app.ts'
 import { DAEMON_PORT, die, SELF_HARNESS, SAY_IN, say, SEEYOURAI_HOME, SELF_RUN, type DaemonStart, lifecycle } from './context.ts'
 import { askOnce, atTerminal } from './prompt.ts'
 import type { Command } from './command.ts'
@@ -135,9 +135,16 @@ export const delivery: Command['run'] = async (args) => {
     return
   }
   if (sub === 'check') {
+    const run = () => checkChannels({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS })
+    // Run by `update`: quiet unless the owner has something to do. A variable, not a flag, so an older release still checks.
+    if (process.env.SEEYOURAI_AFTER_UPDATE === '1') {
+      const line = afterUpdateText(await run(), Date.now())
+      if (line) say([line])
+      return
+    }
     say(['Asking Claude Code (a few seconds)...'])
     // What this check found, even when it learned nothing and the answer kept is an older one.
-    say([checkText(await checkChannels({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS }), Date.now())])
+    say([checkText(await run(), Date.now())])
     return
   }
   say([`Claude Code channels: ${here.text()}`, `All agents on this computer: ${here.delivery()}`])

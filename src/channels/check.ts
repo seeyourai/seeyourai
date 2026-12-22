@@ -14,6 +14,8 @@ export type ProbeRun =
   /** `install`: the command that installs it here. */
   | { kind: 'claude-missing'; install: string }
   | { kind: 'tmux-missing'; install: string }
+  /** Claude Code stopped at its first-time setup (theme, sign-in). */
+  | { kind: 'not-set-up' }
   | { kind: 'timeout' }
   | { kind: 'crashed'; detail: string }
 
@@ -25,6 +27,8 @@ export interface ChannelsCheck {
   reason?: string
   /** unknown: why there is no answer. */
   detail?: string
+  /** unknown because a program is not installed; `detail` says how to install it. */
+  missing?: 'claude' | 'tmux'
   claudeVersion?: string
   /** ISO time. */
   at: string
@@ -37,8 +41,9 @@ export function classifyProbe(run: ProbeRun, o: { at: string; claudeVersion?: st
   const base = { at: o.at, ...(o.claudeVersion ? { claudeVersion: o.claudeVersion } : {}) }
   const unknown = (detail: string): ChannelsCheck => ({ state: 'unknown', detail, ...base })
   switch (run.kind) {
-    case 'claude-missing': return unknown(`Claude Code was not found on this computer. Install it in a terminal, then check again: ${run.install}`)
-    case 'tmux-missing': return unknown(`tmux was not found, and agents need it to run. Install it in a terminal, then check again: ${run.install}`)
+    case 'claude-missing': return { ...unknown(`Claude Code was not found on this computer. Install it in a terminal, then check again: ${run.install}`), missing: 'claude' }
+    case 'tmux-missing': return { ...unknown(`tmux was not found, and agents need it to run. Install it in a terminal, then check again: ${run.install}`), missing: 'tmux' }
+    case 'not-set-up': return unknown('Claude Code has not been set up here yet: run claude once')
     case 'timeout': return unknown('Claude Code did not answer in time')
     case 'crashed': return unknown(`the check did not run: ${run.detail}`)
   }
@@ -80,6 +85,12 @@ export function checkText(c: ChannelsCheck | null | undefined, now: number): str
   if (c.state === 'allowed') return `Allowed, checked ${when}`
   if (c.state === 'off') return `Turned off by your organization, checked ${when}${c.kind && c.kind !== 'policy' ? ` (${unavailableText(c.kind, c.reason ?? '')})` : ''}`
   return `Could not tell, checked ${when}: ${c.detail ?? 'no answer'}`
+}
+
+/** After an update, only what the owner must act on: channels are off, or a program is missing. Null: say nothing. */
+export function afterUpdateText(c: ChannelsCheck, now: number): string | null {
+  if (c.state === 'off') return `Claude Code channels: ${checkText(c, now)}`
+  return c.missing ? c.detail! : null
 }
 
 function ageText(ms: number): string {

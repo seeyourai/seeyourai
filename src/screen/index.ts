@@ -49,6 +49,7 @@ export { typeAndSubmit, type Typist } from './type-and-submit.ts'
 export { interruptAgent, type InterruptResult } from './interrupt.ts'
 export { decideSend } from './send-command.ts'
 export { autoAcceptStartupPrompts, tmuxStartupPane } from './startup-prompts.ts'
+export { asksForTool, firstRunScreen, notSetUpScreen, signInScreen } from './first-run.ts'
 // Something waits because the box is not there: noted once, and the owner told when it lasts.
 export { firstHold, holdOver } from './type-held.ts'
 export { checkFleetNoBox, checkNoInputBox, type FleetAgent, noBoxOver, noteNoBox, readNoBox, schedulesHeldForBox } from './no-input-box.ts'
