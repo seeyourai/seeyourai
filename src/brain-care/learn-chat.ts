@@ -4,14 +4,14 @@
 
 import { resolveBotRef } from '../agents/index.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
-import { ChangeError, readChange } from '../brain/brain-changes.ts'
+import { ChangeError, inTurn, readChange } from '../brain/brain-changes.ts'
 import { autoAcceptRule, learnAutoFor } from './learn-auto.ts'
 import { commandLike, diffOf, proposeRule, proposeUndo } from '../brain/teach.ts'
 import { knownBots } from '../commands/route-kit.ts'
 
 export const LEARN_RE = /^\/learn(?:\s|$)/
 
-export async function learnFromChat(home: string, bot: string, text: string, botsDir?: string, lock: <T>(fn: () => Promise<T>) => Promise<T> = fn => fn(), canSave = false): Promise<{ id: string; card: string; saved?: boolean } | null> {
+export async function learnFromChat(home: string, bot: string, text: string, botsDir?: string, canSave = false): Promise<{ id: string; card: string; saved?: boolean } | null> {
   const ref = await resolveBotRef(bot, knownBots({ ...(botsDir ? { botsDir } : {}), seeyouraiHome: home }))
   if (!ref) return null
   const rest = text.replace(LEARN_RE, '').trim()
@@ -22,11 +22,11 @@ export async function learnFromChat(home: string, bot: string, text: string, bot
   const now = Date.now()
   const o = { home, agent: ref.name, agentDir: ref.dir, now, trigger: undo ? 'undo' : 'owner:/learn', source: 'owner' }
   try {
-    // The cap check and the save share the job lock, as in the routes.
-    const rec = await lock(() => undo ? proposeUndo({ ...o, id: undo[1]! }) : proposeRule({ ...o, rule: rest }))
+    // The cap check and the save are one turn, as in the routes.
+    const rec = await inTurn(home, ref.name, () => undo ? proposeUndo({ ...o, id: undo[1]! }) : proposeRule({ ...o, rule: rest }))
     // From the owner's own words, with BOT_LEARN_AUTO on: saved now, on the server. A refusal leaves it as a proposal to accept.
     if (!undo && canSave && await learnAutoFor(botsDir ?? botsDirOf(home), ref.name)) {
-      const r = await lock(async () => { const live = await readChange(home, ref.name, rec.id); return live ? autoAcceptRule(live, { home, agentDir: ref.dir, now }) : null })
+      const r = await inTurn(home, ref.name, async () => { const live = await readChange(home, ref.name, rec.id); return live ? autoAcceptRule(live, { home, agentDir: ref.dir, now }) : null })
       if (r?.ok) return { id: rec.id, saved: true, card: `Saved ${rec.id}: ${ref.name} will follow this rule from now on, and it is in ${r.rec.file ?? 'CLAUDE.md'} under ## Taught.\n\n${r.rec.content}\n\nChanged your mind? Flag it in Day by day on the Memory & learning tab.` }
     }
     const d = await diffOf(rec, ref.dir, now)

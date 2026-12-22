@@ -65,7 +65,8 @@ export function reviewRows(records: readonly ChangeRecord[], canReadHeld: boolea
       const hidden = r.state === 'quarantined' && !canReadHeld
       return {
         id: r.id, kind: r.kind, state: r.state as 'queued' | 'quarantined', name: r.name,
-        text: hidden ? null : textOf(r), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, createdAt: r.createdAt,
+        // A rule is shown whole: a yes is to the very words on the row.
+        text: hidden ? null : r.kind === 'instructions' ? clean(r.content.trim()) : textOf(r), ...(r.kind === 'instructions' && r.op === 'archive' ? { removes: true as const } : {}), why: hidden ? '' : whyOf(r), trigger: triggerOf(r), source: r.source, outside: r.outside ?? null, createdAt: r.createdAt,
         ...(r.generalizes ? { generalizes: { of: r.generalizes.of, before: hidden ? null : (byId.get(r.generalizes.of) ? textOf(byId.get(r.generalizes.of)!) : null), ...(r.generalizes.rev ? { rev: r.generalizes.rev } : {}), ...(r.generalizes.asks?.length ? { asks: r.generalizes.asks } : {}), ...(r.generalizes.earlier?.length && !hidden ? { earlier: r.generalizes.earlier.map(t => (r.kind === 'instructions' ? cap(clean(t.trim())) : firstLine(t))) } : {}) } } : {}),
         ...(r.generalizes ? (pending[r.generalizes.of] ? { generalizing: { card: pending[r.generalizes.of]!.card } } : {}) : pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
         ...(canGeneralize(r, records, pending) ? { generalizable: true } : {}),
@@ -103,8 +104,8 @@ export function learnedRows(records: readonly ChangeRecord[], growth: readonly G
     if (hidden.has(r.id)) continue
     out.set(r.id, {
       ...(r.auto ? { auto: true as const } : {}), ...(r.flagged ? { flagged: true, flaggedAt: r.flagged.at, restorable: true } : {}),
-      flaggable: !undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add'),
-      ...(!undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add') && !pending[r.id] && !proposed.has(r.id) ? { generalizable: true } : {}),
+      flaggable: !r.already && !undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add'),
+      ...(!r.already && !undo && !r.flagged && !undoneIds.has(r.id) && r.kind !== 'skill' && (r.kind === 'instructions' || r.op === 'add') && !pending[r.id] && !proposed.has(r.id) ? { generalizable: true } : {}),
       ...(pending[r.id] ? { generalizing: { card: pending[r.id]!.card } } : {}),
       ...(r.kind === 'note' && !undo ? { file: `memory/${r.name}.md` } : {}),
       id: r.id, kind: r.kind, text: undo ? `Undid ${r.undoes}: ${textOf(r)}` : textOf(r), from: triggerOf(r), source: r.source, why: whyOf(r),
@@ -115,7 +116,8 @@ export function learnedRows(records: readonly ChangeRecord[], growth: readonly G
   const flaggedInLog = new Set<string>()
   for (const g of [...growth].sort((a, b) => a.t - b.t)) { if (g.event === 'flagged') flaggedInLog.add(g.change); else if (g.event === 'restored') flaggedInLog.delete(g.change) }
   for (const g of growth) {
-    if (g.event !== 'accepted' || out.has(g.change) || hidden.has(g.change)) continue
+    // A yes to a rule that was there already taught nothing new.
+    if (g.event !== 'accepted' || g.decision === 'already there' || out.has(g.change) || hidden.has(g.change)) continue
     out.set(g.change, {
       id: g.change, kind: g.kind, text: g.undoes ? `Undid ${g.undoes}` : addedRule(g),
       ...(g.auto ? { auto: true as const } : {}), ...(flaggedInLog.has(g.change) ? { flagged: true } : {}),

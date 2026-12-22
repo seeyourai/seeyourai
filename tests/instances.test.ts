@@ -16,13 +16,13 @@ import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync } from 'node:fs'
+import { inTurn, listChanges } from '../src/brain/brain-changes.ts'
 import { boardsRootOf, setBoardsRoot } from '../src/board/spaces.ts'
 import { changeBoard, loadBoard } from '../src/board/store.ts'
 import { HUMAN, isStoppedByYou, isWaitingOnYou } from '../src/lib/core/board-model.ts'
 import { readyCards } from '../src/workers/work-queue.ts'
 import { instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, keptLaunch, typedMessage, INSTANCE_ID_RE } from '../src/workers/instance.ts'
 import type { BrainLookup } from '../src/workers/index.ts'
-import { listChanges } from '../src/brain/brain-changes.ts'
 import { callBridge } from '../src/workers/tool-bridge.ts'
 import { chatRoutes } from '../src/chat/routes.ts'
 import { chatSend } from '../src/chat/cli.ts'
@@ -505,6 +505,20 @@ describe('its tools, through the bridge folder', () => {
     expect(change!.content).toBe('git clone https://[redacted]@example.com/app.git\nor https://example.com/demo/app.git')
     expect(JSON.stringify([change, f.sent])).not.toContain(secret)
     expect(f.sent.at(-1)!.body).toContain('> git clone https://[redacted]@example.com/app.git')
+  })
+
+  test('a proposal is saved in the agent\'s turn, behind a decision that is under way', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    let going: Promise<unknown> = Promise.resolve()
+    await inTurn(f.home, 'helperbot', async () => {
+      going = via(f, r.instance.id, { tool: 'propose', kind: 'note', name: 'tomato-days', content: 'Pick on Friday.' })
+      await new Promise(res => setTimeout(res, 400))
+      expect(await listChanges(f.home, 'helperbot')).toEqual([])
+    })
+    expect(await going).toMatchObject({ ok: true })
+    expect(await listChanges(f.home, 'helperbot')).toHaveLength(1)
   })
 
   test('find and read look in its own agent\'s brain, are counted apart and logged on its job without the note\'s text; outside input and a cancelled clone are refused', async () => {

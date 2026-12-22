@@ -18,9 +18,10 @@ import { ErrorBox, Loading } from './basics.tsx'
 import { Link } from './bot-parts.tsx'
 import { BotName } from './bot-badges.tsx'
 import { BotPicture } from './BotPicture.tsx'
-import { boldParts, reviewHandlers, ReviewRowView } from './LearningReview.tsx'
+import { boldParts, reviewHandlers, ReviewRowView, useRowAnswers } from './LearningReview.tsx'
 import { Button } from './ui/button.tsx'
 import { cn } from '@/lib/utils'
+import type { RowAnswers } from '../row-answers.ts'
 import { useBotLabel } from '../useBotLabel.ts'
 
 /** A filter chip: a pill, thumb-sized on a phone (the Activity page's chips). */
@@ -185,10 +186,13 @@ export function HeldGroup({ agent, rows, defaultOpen = false, children }: { agen
   )
 }
 
-/** The feed itself, from what was read. `act` runs an Accept / Decline and reloads. */
-export function HomeFeedView({ feed, now, busy = null, full = {}, act, onFull, defaultOpen = false }: {
-  feed: Feed; now: number; busy?: string | null; full?: Record<string, string>
-  act?: (key: string, run: () => Promise<unknown>) => Promise<void>
+type WaitingRow = Feed['waiting'][number]
+const keyOf = (w: Pick<WaitingRow, 'agent' | 'id'>): string => `${w.agent}/${w.id}`
+
+/** The feed itself, from what was read. `answers` runs an Accept / Decline and holds what each row says about it. */
+export function HomeFeedView({ feed, now, full = {}, answers, onFull, defaultOpen = false }: {
+  feed: Feed; now: number; full?: Record<string, string>
+  answers?: RowAnswers<WaitingRow>
   onFull?: (key: string, content: string) => void
   /** Draw the folds open (the tests and pictures). */
   defaultOpen?: boolean
@@ -197,14 +201,13 @@ export function HomeFeedView({ feed, now, busy = null, full = {}, act, onFull, d
   const today = dayOf(now)
   const shownRows = filterFeed(feed.rows, filter)
   const days = feedDays(shownRows, feed.days, filter.kind === 'tasks' ? [] : feed.missed.filter(m => !filter.agent || m.agent === filter.agent))
-  const keyOf = (w: ReviewRow & { agent: string }) => `${w.agent}/${w.id}`
   const groups = heldGroups(feed.waiting)
   const owners = feed.waiting.filter(w => w.state !== 'quarantined' && needsOwner(w))
   const sorting = feed.waiting.filter(w => !needsOwner(w))
-  const row = (w: ReviewRow & { agent: string }) => (
-    <ReviewRowView key={keyOf(w)} row={w} now={now} canRead={feed.canReadHeld} busy={busy === keyOf(w)} full={full[keyOf(w)]}
+  const row = (w: WaitingRow) => (
+    <ReviewRowView key={keyOf(w)} row={w} now={now} canRead={feed.canReadHeld} answer={answers?.of(keyOf(w))} onSeen={() => answers?.dismiss(keyOf(w))} full={full[keyOf(w)]}
       agent={<span className="inline-flex items-center gap-1 font-medium text-dim [&_.botname]:inline-flex [&_.botname]:items-center [&_.botname]:gap-1"><BotName bot={w.agent} picture /></span>}
-      {...(act ? reviewHandlers(w.agent, w, (_id, run) => act(keyOf(w), run), (_id, content) => onFull?.(keyOf(w), content)) : {})} />
+      {...(answers ? reviewHandlers(w.agent, w, (_id, run, words) => answers.act(keyOf(w), run, words), (_id, content) => onFull?.(keyOf(w), content)) : {})} />
   )
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="home-feed">
@@ -235,9 +238,8 @@ export const FEED_OWNER_ONLY = 'The feed shows what your agents learned, so only
 
 /** Home's Feed tab, drawn from the read Home makes (HomeView polls it every 20 seconds: it also decides which tab opens). Keeps the Accept / Decline state. `refused`: this device's level does not see it. */
 export function HomeFeed({ data, refused = false }: { data: Async<Feed>; refused?: boolean }) {
-  const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const [full, setFull] = useState<Record<string, string>>({})
+  const answers = useRowAnswers<WaitingRow>(keyOf, data.reload)
   if (refused) return <p className="m-0 rounded-xl border border-line px-3 py-4 text-sm text-dim" data-testid="feed-owner-only">{FEED_OWNER_ONLY}</p>
   if (!data.data) {
     if (!data.error) return <Loading what="Reading what your agents learned" />
@@ -245,17 +247,11 @@ export function HomeFeed({ data, refused = false }: { data: Async<Feed>; refused
       ? <p className="m-0 rounded-xl border border-line px-3 py-4 text-sm text-dim" data-testid="feed-signin">Sign in as the owner to see what your agents learned and finished. Your agents are listed below.</p>
       : <ErrorBox error={`Could not read the feed: ${data.error}`} />
   }
-  const act = async (key: string, run: () => Promise<unknown>) => {
-    setBusy(key); setError(null)
-    try { await run(); data.reload() } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(null) }
-  }
-  if (feedIsEmpty(data.data)) {
+  const feed = { ...data.data, waiting: answers.rows(data.data.waiting) }
+  if (feedIsEmpty(feed)) {
     return <p className="m-0 rounded-xl border border-dashed border-line px-3 py-4 text-center text-sm text-faint" data-testid="feed-empty">Nothing yet. What your agents learn, and the cards they start and finish, show up here. Your agents are below.</p>
   }
   return (
-    <>
-      {error && <div className="mb-2.5"><ErrorBox error={error} /></div>}
-      <HomeFeedView feed={data.data} now={Date.now()} busy={busy} full={full} act={act} onFull={(k, c) => setFull(f => ({ ...f, [k]: c }))} />
-    </>
+    <HomeFeedView feed={feed} now={Date.now()} full={full} answers={answers} onFull={(k, c) => setFull(f => ({ ...f, [k]: c }))} />
   )
 }

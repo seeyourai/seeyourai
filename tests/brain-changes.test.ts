@@ -10,7 +10,7 @@ import { join } from 'node:path'
 // Git aborts every command when $HOME/.gitconfig cannot be read. These tests pass the committer with -c, so they do not need that file.
 process.env.HOME = mkdtempSync(join(tmpdir(), 'syai-githome-'))
 import { authDir } from '../src/access/auth-store.ts'
-import { acceptChange, CHANGE_LIMITS, ChangeError, fileText, listChanges, makeChange, readChange, realGit, saveChange, targetOf, TEACH_TTL_MS, type ChangeRecord } from '../src/brain/brain-changes.ts'
+import { acceptChange, CHANGE_LIMITS, ChangeError, fileText, inTurn, listChanges, makeChange, readChange, realGit, saveChange, targetOf, TEACH_TTL_MS, type ChangeRecord } from '../src/brain/brain-changes.ts'
 import { createJobService } from '../src/workers/job-files.ts'
 import { LOCAL_WORKER } from '../src/workers/local-jobs.ts'
 import { createJobMail } from '../src/workers/job-mail.ts'
@@ -65,6 +65,19 @@ async function setup() {
 }
 
 describe('a proposal becomes a change record', () => {
+  test('it is saved in the agent\'s turn, behind a decision that is under way', async () => {
+    const t = await setup()
+    const j = await t.start()
+    let going: Promise<string> = Promise.resolve('')
+    await inTurn(t.home, 'helperbot', async () => {
+      going = t.propose(j, { kind: 'note', name: 'deploy-port', content: 'The port is 4300.\n' })
+      await new Promise(r => setTimeout(r, 300))
+      expect(await listChanges(t.home, 'helperbot')).toEqual([])
+    })
+    const id = await going
+    expect((await listChanges(t.home, 'helperbot')).map(r => r.id)).toEqual([id])
+  })
+
   test('stored in the agent data folder, source from the job record, base = the brain HEAD, brain untouched, mail names the id', async () => {
     const t = await setup()
     const before = await t.tree()

@@ -33,8 +33,6 @@ export interface ChatOpts {
   remote: RemoteServices
   /** An instance's thread (named by its id) is typed into its pane, not read by the agent. */
   instances?: InstanceService
-  /** The job lock: /learn takes it around the proposal, as the brain-changes routes do. */
-  jobs?: { exclusive<T>(fn: () => Promise<T>): Promise<T> }
 }
 
 /** Is `name` an agent of this computer by its name, not an address on another one (`<bot>@<host>`)? */
@@ -149,7 +147,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         // `/learn <rule>` and `/learn undo <c-id>`, typed by the signed-in owner on this computer: the daemon (not the model) makes the proposal and posts what will change; the agent is told it exists and not to edit its own files.
         let delivered = text
         if (thread === 'main' && !instance && !person && ctx.via !== 'host' && LEARN_RE.test(text) && isOwnerSession(ctx)) {
-          const made = await learnFromChat(home, botName, text, o.botsDir, o.jobs ? o.jobs.exclusive : undefined, ownerSessionRefusal(ctx) === null)
+          const made = await learnFromChat(home, botName, text, o.botsDir, ownerSessionRefusal(ctx) === null)
           if (made) {
             await appendThreadLine(home, botName, thread, { direction: 'out', text: made.card, ts: new Date().toISOString(), id: randomBytes(4).toString('hex') } as ChatMessage)
             delivered = made.saved

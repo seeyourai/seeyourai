@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { brainApiHelp, brainTools, callBrainTool, invoke, isApiCall, runBrainApiCli } from '../src/brain-api/index.ts'
 import type { Caller } from '../src/brain-api/index.ts'
 import { brainBrief } from '../src/commands/brain-brief.ts'
+import { inTurn, listChanges } from '../src/brain/brain-changes.ts'
 import { listNotes, readNote, searchNotes } from '../src/link/brain-link.ts'
 import { mkdtempSync } from './tmp'
 
@@ -206,6 +207,16 @@ describe('remember and learn only propose', () => {
     const e = await err('remember', { name: 'key', text: `token ${['ghp', '_', 'x'.repeat(24)].join('')}`, why: 'x' })
     expect(e.code).toBe('rejected')
     expect(e.next).toBeTruthy()
+  })
+  test('learn waits its turn behind a decision about the same agent', async () => {
+    let going: Promise<unknown> = Promise.resolve()
+    await inTurn(home, 'helperbot', async () => {
+      going = ok('learn', { rule: 'Ask before spending money.', why: 'the owner said so' })
+      await new Promise(r => setTimeout(r, 300))
+      expect(await listChanges(home, 'helperbot')).toEqual([])
+    })
+    await going
+    expect(await listChanges(home, 'helperbot')).toHaveLength(1)
   })
   test('learn proposes, and only for the agent itself', async () => {
     const r = await ok('learn', { rule: 'Ask before spending money.', why: 'the owner said so' })

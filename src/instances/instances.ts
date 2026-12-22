@@ -42,7 +42,7 @@ import { checkDecision, decisionText } from '../chat/view.ts'
 import { cloneNoteWithFiles } from './clone-files.ts'
 import { resolveFilePolicy } from '../../channels/web/file-policy.ts'
 import { noticeFor, partOf, takeDueNotices, queueNotice, wasAnnounced } from '../brain/brain-notice.ts'
-import { CHANGE_LIMITS, deleteChange, listChanges, makeChange, newChangeId, readChange, realGit, saveChange } from '../brain/brain-changes.ts'
+import { CHANGE_LIMITS, deleteChange, inTurn, listChanges, makeChange, newChangeId, readChange, realGit, saveChange } from '../brain/brain-changes.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { HARNESS_PREFIX } from '../lib/core/harness-line.ts'
 import { interruptAgent } from '../screen/index.ts'
@@ -616,7 +616,7 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
         const change = newChangeId()
         const content = maskWhole(c.content)
         // The cap check and the record are one step, so two proposals at once cannot both pass it.
-        const full = await (o.exclusive ?? (<T,>(fn: () => Promise<T>) => fn()))(async () => {
+        const full = await inTurn(o.home, cur.agent, async () => {
           const waiting = (await listChanges(o.home, cur.agent, now())).filter(r => r.state === 'queued' || r.state === 'stale')
           if (waiting.length >= CHANGE_LIMITS.queued) return `the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`
           if (waiting.filter(r => r.source === `instance:${cur.id}`).length >= CHANGE_LIMITS.perJob) return `this instance already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`

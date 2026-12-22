@@ -9,9 +9,8 @@ import { readDeclared, botsDirOf } from '../lib/core/declared.ts'
 import { DESCRIPTION_KEY, displayNameOf } from '../agents/view.ts'
 import { AGENT_TUNING_KEYS, BOT_ID_KEY, isSecretKey } from '../agents/keys.ts'
 import { SOUL_FILE } from '../brain/soul.ts'
-import { ChangeError } from '../brain/brain-changes.ts'
-import { proposeRule, rootInstructions, taughtOf } from '../brain/teach.ts'
-import { withMachineLock } from '../lib/core/machine-lock.ts'
+import { inTurn, ChangeError } from '../brain/brain-changes.ts'
+import { proposeRule, rootInstructions, rulesOf } from '../brain/teach.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { ageOf, agoOf, BrainLinkError, callerRefusal, cleanText, listNotes, readNote, searchNotes, suggestNote, LINK_LIMITS } from '../link/brain-link.ts'
 import { agentFor, isSelf } from './agent.ts'
@@ -36,7 +35,7 @@ const badArgs = (message: string, next: string): Fail => new Fail('bad_args', me
 export async function taughtRules(agentDir: string): Promise<{ id: string; rule: string }[]> {
   const root = await rootInstructions(agentDir).catch((e: unknown) => { if (e instanceof ChangeError) return null; throw e })
   if (!root) return []
-  return taughtOf(root.text).split('\n').map(l => /^- (.+)$/.exec(l.trim())?.[1]).filter((r): r is string => !!r)
+  return rulesOf(root.text)
     .map(rule => ({ id: `r-${createHash('sha256').update(rule).digest('hex').slice(0, 8)}`, rule }))
 }
 
@@ -198,8 +197,8 @@ const learn: BrainFn = {
     const a = await agentFor(args, c)
     if (!isSelf(a, c)) throw new Fail('refused', 'only the agent itself proposes its own rules', 'use remember to suggest a note, or ask the owner to teach it')
     try {
-      const rec = await withMachineLock(join(c.home, 'locks', `brain-api-learn-${a.name}.lock`), () =>
-        proposeRule({ home: c.home, agent: a.name, agentDir: a.dir, now: now(c), rule: text(args.rule), why: text(args.why), trigger: 'agent', source: `agent:${a.name}` }), 30_000)
+      const rec = await inTurn(c.home, a.name, () =>
+        proposeRule({ home: c.home, agent: a.name, agentDir: a.dir, now: now(c), rule: text(args.rule), why: text(args.why), trigger: 'agent', source: `agent:${a.name}` }))
       return { agent: a.name, id: rec.id, status: 'proposed', message: `proposed as change ${rec.id}; nothing changes until ${a.name}'s owner accepts it` }
     } catch (e) {
       if (e instanceof ChangeError) throw new Fail('rejected', e.message, 'say it as one plain sentence and call learn again')

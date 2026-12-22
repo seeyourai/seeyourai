@@ -66,14 +66,14 @@ describe('the setting', () => {
 describe('/learn from the owner is saved on its own', () => {
   test('chat: saved, marked auto, in the file, logged; the setting off keeps the proposal', async () => {
     const t = await setup()
-    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), undefined, true))!
+    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), true))!
     expect(made.saved).toBe(true)
     expect(made.card).toContain('Flag it')
     expect(await t.claude()).toContain('- always answer in one line')
     expect(await readChange(t.home, 'helperbot', made.id)).toMatchObject({ state: 'accepted', auto: true, trigger: 'owner:/learn' })
     expect((await readGrowth(t.home, 'helperbot')).find(e => e.event === 'accepted')).toMatchObject({ auto: true, by: 'owner' })
     const off = await setup('BOT_LEARN_AUTO=off\n')
-    const kept = (await learnFromChat(off.home, 'helperbot', '/learn always answer in one line', join(off.home, 'bots'), undefined, true))!
+    const kept = (await learnFromChat(off.home, 'helperbot', '/learn always answer in one line', join(off.home, 'bots'), true))!
     expect(kept.saved).toBeUndefined()
     expect(await off.claude()).not.toContain('always answer')
     expect(await readChange(off.home, 'helperbot', kept.id)).toMatchObject({ state: 'queued' })
@@ -81,7 +81,7 @@ describe('/learn from the owner is saved on its own', () => {
 
   test('an undo from chat is not auto-accepted', async () => {
     const t = await setup()
-    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), undefined, true))!
+    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), true))!
     const undo = (await learnFromChat(t.home, 'helperbot', `/learn undo ${made.id}`, join(t.home, 'bots')))!
     expect(undo.saved).toBeUndefined()
     expect(await t.claude()).toContain('always answer in one line')
@@ -162,7 +162,7 @@ describe('POST /api/brain-changes/<id>/flag', () => {
 
   test('a rule: flagging undoes it and marks it flagged', async () => {
     const t = await setup()
-    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), undefined, true))!
+    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), true))!
     const r = await t.call(OWNER, 'POST', `/api/brain-changes/${made.id}/flag`, { bot: 'helperbot' })
     expect(r.status).toBe(200)
     expect(await t.claude()).not.toContain('always answer in one line')
@@ -229,7 +229,7 @@ describe('POST /api/brain-changes/<id>/restore', () => {
 
   test('a rule: added again through the teach path by the owner, the old row and its undo give way to one live row', async () => {
     const t = await setup()
-    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), undefined, true))!
+    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), true))!
     await t.call(OWNER, 'POST', `/api/brain-changes/${made.id}/flag`, { bot: 'helperbot' })
     expect(await t.claude()).not.toContain('always answer in one line')
     const r = await t.call(OWNER, 'POST', `/api/brain-changes/${made.id}/restore`, { bot: 'helperbot' })
@@ -247,7 +247,7 @@ describe('POST /api/brain-changes/<id>/restore', () => {
 
   test('a rule whose accept is refused leaves no proposal behind', async () => {
     const t = await setup()
-    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), undefined, true))!
+    const made = (await learnFromChat(t.home, 'helperbot', '/learn always answer in one line', join(t.home, 'bots'), true))!
     await t.call(OWNER, 'POST', `/api/brain-changes/${made.id}/flag`, { bot: 'helperbot' })
     const before = (await listChanges(t.home, 'helperbot')).map(c => c.id).sort()
     // The rule is put back by hand under ## Taught, so the restore's accept is refused.

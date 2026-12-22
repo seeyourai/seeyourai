@@ -3,7 +3,7 @@
 
 import { afterAll, describe, expect, test } from 'bun:test'
 import { mkdtemp } from './tmp.ts'
-import { appendFile, chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, lstat, mkdir, open, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir } from '../src/access/auth-store.ts'
@@ -15,8 +15,8 @@ import { readThread } from '../src/chat/store.ts'
 import { createRemoteServices } from '../src/computers/services.ts'
 import { runLearnCli } from '../src/brain-care/learn-cli.ts'
 import { learnFromChat } from '../src/brain-care/learn-chat.ts'
-import { CHANGE_LIMITS, listChanges, readChange, saveChange, type ChangeRecord } from '../src/brain/brain-changes.ts'
-import { checkRule, growthLine, readGrowth, sectionSlice, sha256, taughtOf, TEACH_TTL_MS, withoutRule, withRule, type GrowthEntry } from '../src/brain/teach.ts'
+import { CHANGE_LIMITS, inTurn, listChanges, readChange, saveChange, type ChangeRecord } from '../src/brain/brain-changes.ts'
+import { acceptTaught, checkRule, growthLine, readGrowth, sectionSlice, sha256, taughtOf, TEACH_TTL_MS, withoutRule, withRule, type GrowthEntry } from '../src/brain/teach.ts'
 
 const temps: string[] = []
 afterAll(async () => { for (const d of temps) await rm(d, { recursive: true, force: true }) })
@@ -62,7 +62,7 @@ async function setup(claude = '# helperbot\n\nBe brief.\n') {
       await saveChange(home, rec)
     }
   }
-  return { home, botDir, call, propose, accept, file, seed, advance: (ms: number) => { now += ms }, now: () => now }
+  return { home, botDir, jobs, call, propose, accept, file, seed, advance: (ms: number) => { now += ms }, now: () => now }
 }
 
 describe('propose and the card', () => {
@@ -111,15 +111,100 @@ describe('accept', () => {
     expect(withoutRule(withRule(text, 'two'), 'two')).toBe(text)
   })
 
-  test('stale: the file changed after the proposal, so accept is refused and nothing is written', async () => {
+  test('one accepted rule does not make the others stale: two waiting rules, both accepted, both in the file', async () => {
+    const t = await setup()
+    const a = await t.propose('Always use the pr-tidy skill.')
+    const b = await t.propose('Never push on Fridays.')
+    expect((await t.accept(a)).status).toBe(200)
+    expect((await t.accept(b)).status).toBe(200)
+    expect(await t.file()).toBe('# helperbot\n\nBe brief.\n\n## Taught\n\n- Always use the pr-tidy skill.\n- Never push on Fridays.\n')
+    // What is saved is what was written, so taking one back takes out that line and no other.
+    expect(await readChange(t.home, 'helperbot', b)).toMatchObject({ state: 'accepted', taughtBefore: '## Taught\n\n- Always use the pr-tidy skill.\n', taughtAfter: '## Taught\n\n- Always use the pr-tidy skill.\n- Never push on Fridays.\n' })
+    const undo = await t.call(AGENT, 'POST', `/api/brain-changes/${b}/undo`, { bot: 'helperbot' })
+    expect((await t.accept(undo.body.change.id)).status).toBe(200)
+    expect(await t.file()).toBe('# helperbot\n\nBe brief.\n\n## Taught\n\n- Always use the pr-tidy skill.\n')
+  })
+
+  test('the file was edited after the proposal: the rule goes into the file as it is now, and the edit stays', async () => {
     const t = await setup()
     const id = await t.propose('Always use the pr-tidy skill.')
-    await writeFile(join(t.botDir, 'CLAUDE.md'), '# helperbot\n\nBe very brief.\n')
+    await writeFile(join(t.botDir, 'CLAUDE.md'), '# helperbot\n\nBe very brief.\n\n## Taught\n\n- Say hello.\n\n## Other\n\nx\n')
+    const shown = await t.call(AGENT, 'GET', `/api/brain-changes/${id}?bot=helperbot`)
+    expect(shown.body.diff).toMatchObject({ stale: false, after: '## Taught\n\n- Say hello.\n- Always use the pr-tidy skill.' })
+    expect((await t.accept(id)).status).toBe(200)
+    expect(await t.file()).toBe('# helperbot\n\nBe very brief.\n\n## Taught\n\n- Say hello.\n- Always use the pr-tidy skill.\n\n## Other\n\nx\n')
+    expect((await readGrowth(t.home, 'helperbot')).at(-1)).toMatchObject({ event: 'accepted', before: '## Taught\n\n- Say hello.', after: '## Taught\n\n- Say hello.\n- Always use the pr-tidy skill.' })
+  })
+
+  test('a rule that is there already, word for word, is a yes that says so and writes nothing', async () => {
+    const t = await setup()
+    const a = await t.propose('Be kind.')
+    const b = await t.propose('Be kind.')
+    expect((await t.accept(a)).body.already).toBeUndefined()
+    const before = await t.file()
+    const r = await t.accept(b)
+    expect(r.status).toBe(200)
+    expect(r.body.already).toBe(true)
+    expect(await t.file()).toBe(before)
+    expect((await readChange(t.home, 'helperbot', b))!.state).toBe('accepted')
+    expect((await readGrowth(t.home, 'helperbot')).at(-1)).toMatchObject({ event: 'accepted', change: b, decision: 'already there' })
+  })
+
+  test('an undo stays strict: any edit of the file since makes it stale', async () => {
+    const t = await setup()
+    const id = await t.propose('Always use the pr-tidy skill.')
+    await t.accept(id)
+    const undo = (await t.call(AGENT, 'POST', `/api/brain-changes/${id}/undo`, { bot: 'helperbot' })).body.change.id
+    const edited = (await t.file()).replace('Be brief.', 'Be very brief.')
+    await writeFile(join(t.botDir, 'CLAUDE.md'), edited)
+    const r = await t.accept(undo)
+    expect(r.status).toBe(409)
+    expect(r.body.reason).toBe('stale')
+    expect(await t.file()).toBe(edited)
+    expect((await readChange(t.home, 'helperbot', undo))!.state).toBe('stale')
+  })
+
+  test('a rule that was made stale before stays stale: it is not brought back, only proposed again', async () => {
+    const t = await setup()
+    const id = await t.propose('Be kind.')
+    await saveChange(t.home, { ...(await readChange(t.home, 'helperbot', id))!, state: 'stale', reason: 'stale: CLAUDE.md changed since this was proposed; ask again' })
     const r = await t.accept(id)
     expect(r.status).toBe(409)
-    expect(r.body.error).toContain('stale')
-    expect(await t.file()).toBe('# helperbot\n\nBe very brief.\n')
-    expect(await readChange(t.home, 'helperbot', id)).toMatchObject({ state: 'stale' })
+    expect(await t.file()).toBe('# helperbot\n\nBe brief.\n')
+    expect((await readChange(t.home, 'helperbot', id))!.state).toBe('stale')
+    expect((await t.accept(await t.propose('Be kind.'))).status).toBe(200)
+  })
+
+  test('two accepts at the same moment both end up in the file', async () => {
+    const t = await setup()
+    const ids: string[] = []
+    for (const rule of ['Rule one.', 'Rule two.', 'Rule three.']) ids.push(await t.propose(rule))
+    expect((await Promise.all(ids.map(id => t.accept(id)))).map(r => r.status)).toEqual([200, 200, 200])
+    expect((await t.file()).split('\n').filter(l => l.startsWith('- ')).sort()).toEqual(['- Rule one.', '- Rule three.', '- Rule two.'])
+    // The same one twice is taken once.
+    const again = await t.propose('Rule four.')
+    expect((await Promise.all([t.accept(again), t.accept(again)])).map(r => r.status).sort()).toEqual([200, 409])
+    expect((await t.file()).split('- Rule four.')).toHaveLength(2)
+  })
+
+  test('an accept, a decline and /learn do not wait for the jobs: they are answered while the job chain is held', async () => {
+    const t = await setup()
+    const [a, b] = [await t.propose('Rule one.'), await t.propose('Rule two.')]
+    let letGo = () => {}
+    const held = t.jobs.exclusive(() => new Promise<void>(r => { letGo = r }))
+    let over = false
+    const all = Promise.all([
+      t.accept(a), t.call(OWNER, 'POST', `/api/brain-changes/${b}/decline`, { bot: 'helperbot', reason: 'no' }),
+      learnFromChat(t.home, 'helperbot', '/learn Rule three.', join(t.home, 'bots')),
+    ]).then(r => { over = true; return r })
+    try {
+      await Promise.race([all, new Promise(r => setTimeout(r, 4000))])
+      expect(over).toBe(true)
+    } finally { letGo() }
+    await held
+    const [x, y, z] = await all
+    expect([x.status, y.status]).toEqual([200, 200])
+    expect(z!.id).toMatch(/^c-/)
   })
 
   test('an agent cannot accept its own change; nor can a signed-in device below the owner', async () => {
@@ -377,13 +462,6 @@ describe('review fixes: invisible text, undo out of order, failed /learn, main t
     expect(told).toContain('follow this rule for the rest of this session and keep working')
     expect(told).toContain('do not wait for that')
   })
-
-  test('D. learnFromChat runs the proposal inside the lock it is given', async () => {
-    const t = await setup()
-    let held = 0
-    await learnFromChat(t.home, 'helperbot', '/learn always be brief', join(t.home, 'bots'), async fn => { held++; return fn() })
-    expect(held).toBe(1)
-  })
 })
 
 describe('the rule is checked again, and the trigger is the server\'s', () => {
@@ -470,7 +548,17 @@ describe('who may accept, decline, and how long a proposal lives', () => {
     expect((await t.call(AGENT, 'POST', `/api/brain-changes/${own}/decline`, { bot: 'helperbot', reason: 'no' })).status).toBe(200)
   })
 
-  test('a proposal expires after 24 hours and then does not count toward the cap', async () => {
+  test('a rule waits for an owner who is away: accepted after 25 hours, and after two weeks', async () => {
+    const t = await setup()
+    const [a, b] = [await t.propose('Be kind.'), await t.propose('Stay short.')]
+    t.advance(25 * 3_600_000)
+    expect((await t.accept(a)).status).toBe(200)
+    t.advance(14 * 24 * 3_600_000)
+    expect((await t.accept(b)).status).toBe(200)
+    expect(taughtOf(await t.file())).toBe('## Taught\n\n- Be kind.\n- Stay short.')
+  })
+
+  test('a proposal expires after 30 days and then does not count toward the cap', async () => {
     const t = await setup()
     const id = await t.propose('Be kind.')
     t.advance(TEACH_TTL_MS)
@@ -483,7 +571,7 @@ describe('who may accept, decline, and how long a proposal lives', () => {
     expect((await t.call(AGENT, 'GET', `/api/brain-changes/${id2}?bot=helperbot`)).body.diff.expired).toBe(true)
     const late = await t.accept(id2)
     expect(late.status).toBe(409)
-    expect(late.body.error).toContain('24 hours')
+    expect(late.body.error).toContain('30 days')
     expect((await readChange(t.home, 'helperbot', id2))!.state).toBe('stale')
 
     const full = await setup()
@@ -595,5 +683,180 @@ describe('the accept gates and the /learn chat gate', () => {
     expect(owner.status).toBe(200)
     expect(await listChanges(ownerHome.home, 'helperbot')).toHaveLength(1)
     expect((await readThread(ownerHome.home, 'helperbot', 'main')).map(m => m.text).join('\n')).toContain('Proposed')
+  })
+})
+
+describe('accepting never damages the file', () => {
+  const KIND = 'Always be kind.'
+
+  test('a file another program has emptied to write it anew: nothing is written, and the same Accept works a moment later', async () => {
+    const t = await setup('# helperbot\n\nLots of text.\n')
+    const id = await t.propose(KIND)
+    const fd = await open(join(t.botDir, 'CLAUDE.md'), 'w')
+    const r = await t.accept(id)
+    await fd.writeFile('# helperbot\n\nLots of text, edited.\n')
+    await fd.close()
+    expect(r.status).toBe(409)
+    expect(r.body.error).toContain('press Accept again in a moment')
+    expect(await t.file()).toBe('# helperbot\n\nLots of text, edited.\n')
+    expect((await readChange(t.home, 'helperbot', id))!.state).toBe('queued')
+    expect((await t.accept(id)).status).toBe(200)
+    expect(await t.file()).toBe('# helperbot\n\nLots of text, edited.\n\n## Taught\n\n- Always be kind.\n')
+  })
+
+  test('a file emptied only for a moment: the accept waits for the new text and adds to that', async () => {
+    const t = await setup('# helperbot\n\nLots of text.\n')
+    const id = await t.propose(KIND)
+    const fd = await open(join(t.botDir, 'CLAUDE.md'), 'w')
+    const going = t.accept(id)
+    setTimeout(() => { void fd.writeFile('# helperbot\n\nLots of text, edited.\n').then(() => fd.close()) }, 100)
+    expect((await going).status).toBe(200)
+    expect(await t.file()).toBe('# helperbot\n\nLots of text, edited.\n\n## Taught\n\n- Always be kind.\n')
+  })
+
+  test('an edit that lands between the read and the write is kept; one that never stops is a refusal with nothing written', async () => {
+    const t = await setup()
+    const take = async (id: string, beforeRename: () => Promise<void>) => {
+      const rec = (await readChange(t.home, 'helperbot', id))!
+      return acceptTaught(rec, { home: t.home, agentDir: t.botDir, now: t.now(), contentHash: sha256(rec.content), fileHash: rec.fileHash, beforeRename })
+    }
+    let edits = 0
+    expect((await take(await t.propose(KIND), async () => { if (!edits++) await writeFile(join(t.botDir, 'CLAUDE.md'), '# helperbot\n\nBe very brief.\n') })).ok).toBe(true)
+    expect(edits).toBe(2)
+    expect(await t.file()).toBe('# helperbot\n\nBe very brief.\n\n## Taught\n\n- Always be kind.\n')
+    const id = await t.propose('Stay short.')
+    const r = await take(id, async () => { await writeFile(join(t.botDir, 'CLAUDE.md'), `# helperbot\n\nEdit ${++edits}.\n`) })
+    expect(r).toMatchObject({ ok: false, status: 409 })
+    expect(await t.file()).toBe(`# helperbot\n\nEdit ${edits}.\n`)
+    expect((await readChange(t.home, 'helperbot', id))!.state).toBe('queued')
+    expect((await readdir(t.botDir)).filter(f => f.endsWith('.tmp'))).toEqual([])
+  })
+
+  test('the write waits for a sync that has the repo', async () => {
+    const t = await setup()
+    Bun.spawnSync(['git', 'init', '-q', t.botDir])
+    const id = await t.propose(KIND)
+    const lock = join(t.botDir, '.git', 'seeyourai-sync.lock')
+    await mkdir(lock)
+    let done = false
+    const going = t.accept(id).then(r => { done = true; return r })
+    await new Promise(r => setTimeout(r, 500))
+    expect(done).toBe(false)
+    expect(await t.file()).toBe('# helperbot\n\nBe brief.\n')
+    await rm(lock, { recursive: true })
+    expect((await going).status).toBe(200)
+  })
+
+  test('a file that is not plain text (still encrypted) is refused byte for byte', async () => {
+    const t = await setup()
+    const id = await t.propose(KIND)
+    const locked = Buffer.from([0, 0x47, 0x49, 0x54, 0x43, 0x52, 0x59, 0x50, 0x54, 0, 0xff, 0xfe, 0x80, 0x91, 0xc3])
+    await writeFile(join(t.botDir, 'CLAUDE.md'), locked)
+    const r = await t.accept(id)
+    expect(r.status).toBe(409)
+    expect(r.body.error).toContain('not plain text')
+    expect((await readFile(join(t.botDir, 'CLAUDE.md'))).equals(locked)).toBe(true)
+    expect((await readChange(t.home, 'helperbot', id))!.state).toBe('queued')
+  })
+
+  test('a ## Taught inside a code block or a comment is not the section', async () => {
+    for (const [hidden, rest] of [
+      ['Example:\n```md\n## Taught\n\n- sample\n\n## More\n```\n', '\n## Taught\n\n- a\n'],
+      ['~~~~\n```\n## Taught\n~~~\n~~~~\n', '\n## Taught\n\n- a\n'],
+      ['<!--\n## Taught\n\n- old\n\n## Old notes\n-->\n\nBe brief.\n', '\n## Taught\n\n- a\n'],
+      ['See `<!--` in the docs.\n', '\n## Taught\n\n- a\n'],
+    ]) {
+      const t = await setup(`# helperbot\n\n${hidden}${rest}`)
+      const id = await t.propose(KIND)
+      const r = await t.accept(id)
+      expect([r.status, r.body.check?.loads]).toEqual([200, true])
+      expect(await t.file()).toBe(`# helperbot\n\n${hidden}${rest}- Always be kind.\n`)
+      const undo = await t.call(AGENT, 'POST', `/api/brain-changes/${id}/undo`, { bot: 'helperbot' })
+      expect((await t.accept(undo.body.change.id)).status).toBe(200)
+      expect(await t.file()).toBe(`# helperbot\n\n${hidden}${rest}`)
+    }
+  })
+
+  test('a rule that is only in a comment is not there yet; a section that ends inside an open one is refused', async () => {
+    const t = await setup('# helperbot\n\n## Taught\n\n- a\n<!--\n- Always be kind.\n-->\n')
+    const r = await t.accept(await t.propose(KIND))
+    expect([r.status, r.body.already]).toEqual([200, undefined])
+    expect((await t.file()).endsWith('-->\n- Always be kind.\n')).toBe(true)
+    const open = await setup()
+    const id = await open.propose(KIND)
+    const text = '# helperbot\n\n## Taught\n\n- a\n\n```\nnever closed\n'
+    await writeFile(join(open.botDir, 'CLAUDE.md'), text)
+    const no = await open.accept(id)
+    expect(no.status).toBe(409)
+    expect(no.body.error).toContain('not closed')
+    expect(await open.file()).toBe(text)
+  })
+
+  test('conflict markers, or two ## Taught headings, are refused with nothing written', async () => {
+    for (const [text, why] of [
+      ['# helperbot\n\n<<<<<<< HEAD\n## Taught\n\n- a\n- b\n=======\n## Taught\n\n- a\n- c\n>>>>>>> theirs\n', 'conflict'],
+      ['# helperbot\n\n## Taught\n\n- a\n\n## Other\n\n## Taught\n\n- b\n', 'two'],
+    ] as const) {
+      const t = await setup('# helperbot\n\n## Taught\n\n- a\n')
+      const id = await t.propose(KIND)
+      await writeFile(join(t.botDir, 'CLAUDE.md'), text)
+      const r = await t.accept(id)
+      expect(r.status).toBe(409)
+      expect(r.body.error).toContain(why)
+      expect(await t.file()).toBe(text)
+      expect((await readChange(t.home, 'helperbot', id))!.state).toBe('queued')
+    }
+  })
+
+  test('a Flag refused for a moment can be pressed again', async () => {
+    const t = await setup()
+    const id = await t.propose(KIND)
+    await t.accept(id)
+    const text = await t.file()
+    await writeFile(join(t.botDir, 'CLAUDE.md'), `${text}\n<<<<<<< HEAD\n`)
+    const flag = () => t.call(OWNER, 'POST', `/api/brain-changes/${id}/flag`, { bot: 'helperbot' })
+    expect((await flag()).status).toBe(409)
+    await writeFile(join(t.botDir, 'CLAUDE.md'), text)
+    expect((await flag()).status).toBe(200)
+    expect(await t.file()).toBe('# helperbot\n\nBe brief.\n')
+  })
+})
+
+describe('what is already decided', () => {
+  test('a rule that was there already has no Flag, no undo and no rewrite: the line is not ours to take out', async () => {
+    const t = await setup('# helperbot\n\n## Taught\n\n- a\n')
+    const id = await t.propose('Always be kind.')
+    const text = '# helperbot\n\n## Taught\n\n- a\n- Always be kind.\n'
+    await writeFile(join(t.botDir, 'CLAUDE.md'), text)
+    expect((await t.accept(id)).body.already).toBe(true)
+    const row = (await t.call(OWNER, 'GET', '/api/brain-changes/review?bot=helperbot')).body.learned.find((r: any) => r.id === id)
+    expect(row.flaggable).toBe(false)
+    expect(row.generalizable).toBeUndefined()
+    for (const verb of ['flag', 'undo', 'generalize']) expect([verb, (await t.call(OWNER, 'POST', `/api/brain-changes/${id}/${verb}`, { bot: 'helperbot' })).status]).toEqual([verb, 409])
+    expect(await t.file()).toBe(text)
+    expect((await listChanges(t.home, 'helperbot')).filter(r => r.undoes)).toEqual([])
+  })
+
+  test('declining a rewrite that was accepted elsewhere says so', async () => {
+    const t = await setup()
+    const base: ChangeRecord = { id: 'c-0000aaaa', agent: 'helperbot', kind: 'note', name: 'x-note', op: 'add', content: 'Hello.', base: 'unknown', source: 'generalize:X-1', worker: 'local', createdAt: t.now(), state: 'accepted', decidedAt: t.now(), trust: 'trusted', generalizes: { of: 'c-0000bbbb', card: 'X-1', by: 'nobody' } }
+    await saveChange(t.home, base)
+    const decline = (id: string) => t.call(OWNER, 'POST', `/api/brain-changes/${id}/decline`, { bot: 'helperbot', reason: 'no' })
+    const r = await decline(base.id)
+    expect(r.status).toBe(409)
+    expect(r.body.error).toContain('already accepted')
+    // Accepted while the decline waits its turn: a rewrite of a rule is gone as a record of its own then, and its line says what replaced it.
+    await saveChange(t.home, { ...base, id: 'c-0000cccc', state: 'queued' })
+    await saveChange(t.home, { ...base, id: 'c-0000bbbb', generalizes: undefined } as unknown as ChangeRecord)
+    const going = inTurn(t.home, 'helperbot', async () => {
+      const late = decline('c-0000cccc')
+      await new Promise(r => setTimeout(r, 300))
+      await saveChange(t.home, { ...base, id: 'c-0000bbbb', generalizes: undefined, replacedBy: 'c-0000dddd' } as unknown as ChangeRecord)
+      await rm(join(t.home, 'data', 'helperbot', 'brain-changes', 'c-0000cccc.json'))
+      return { late }
+    })
+    const late = await (await going).late
+    expect(late.status).toBe(409)
+    expect(late.body.error).toContain('already accepted')
   })
 })

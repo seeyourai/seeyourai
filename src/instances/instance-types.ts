@@ -58,7 +58,7 @@ export interface InstanceDeps {
   selfRun?: readonly string[]
   /** Seconds `wait` may block on one call (default 25; tests 0). */
   waitS?: number
-  /** Runs a function one at a time with the change queue's accept and decline (the job service's `exclusive`). */
+  /** Runs a function one at a time with the job service's own work (its `exclusive`). */
   exclusive?: <T>(fn: () => Promise<T>) => Promise<T>
   /** Looks in the agent's brain for its clone here (brain-api/lookup.ts); absent = a clone cannot look anything up. */
   lookUp?: BrainLookup

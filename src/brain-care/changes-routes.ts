@@ -36,7 +36,7 @@ import { markAnnounced, partOf, queueNotice, whoOf } from '../brain/brain-notice
 import { isNotePrivate } from '../brain/note-rules.ts'
 import { dropChange, promoteChange } from '../brain/quarantine.ts'
 import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, withdrawTaught } from '../brain/teach.ts'
-import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
+import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, inTurn, listChanges, readChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
 import { mailAt } from '../mail/index.ts'
 import { declaredHosts, fromThisComputer, isOwnerSession, isOwnOrigin, ownerSessionRefusal, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { callerIsInstance, type JobService } from '../workers/index.ts'
@@ -158,6 +158,8 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (!owner && !fromThisComputer(ctx)) return no('only the agent on this computer or the owner signed in may do this', 403)
   const home = homeOf(o)
   const now = (o.now ?? Date.now)()
+  /** One decision at a time for this agent, apart from the jobs: nothing below reads or writes a job inside it. */
+  const turn = <T>(fn: () => Promise<T>): Promise<T> => inTurn(home, ref.name, fn)
   const botRefs = () => knownBots({ botsDir: o.botsDir, seeyouraiHome: home })
   const closeCard = async (g: { card: string; by: string }, why: string): Promise<void> => {
     try {
@@ -191,15 +193,15 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     const undoing = typeof b.undo === 'string'
     const base = { home, agent: ref.name, agentDir: ref.dir, now, ...(typeof b.why === 'string' ? { why: b.why } : {}), trigger: undoing ? 'undo' : owner ? 'owner:/learn' : 'agent', source: owner ? 'owner' : `agent:${ref.name}` }
     try {
-      // The cap check and the save share the job lock, so two proposals cannot both pass the cap.
-      let rec = await o.jobs.exclusive(() => undoing ? proposeUndo({ ...base, id: String(b.undo) }) : proposeRule({ ...base, rule: String(b.rule ?? '') }))
+      // The cap check and the save are one turn, so two proposals cannot both pass the cap.
+      let rec = await turn(() => undoing ? proposeUndo({ ...base, id: String(b.undo) }) : proposeRule({ ...base, rule: String(b.rule ?? '') }))
       // The owner's own rule is saved at once when BOT_LEARN_AUTO is on; the diff then shows the file as it now is.
       let auto = false
       // Saved on its own only from the owner's signed-in session on this dashboard (the checks accept and flag make).
       const site = req.headers.get('sec-fetch-site')
       const fromDashboard = req.headers.get('origin') !== null && isOwnOrigin(req, ctx.peerIp, declaredHosts()) && (site === null || site === 'same-origin')
       if (owner && fromDashboard && !undoing && await learnAutoFor(o.botsDir ?? botsDirOf(home), ref.name)) {
-        const r = await o.jobs.exclusive(async () => { const live = await readChange(home, ref.name, rec.id); return live ? autoAcceptRule(live, { home, agentDir: ref.dir, now }) : null })
+        const r = await turn(async () => { const live = await readChange(home, ref.name, rec.id); return live ? autoAcceptRule(live, { home, agentDir: ref.dir, now }) : null })
         if (r?.ok) { rec = r.rec; auto = true }
       }
       return Response.json({ change: view(rec, true), ...(auto ? { saved: true } : { diff: await diffOf(rec, ref.dir, now) }) }, nostore)
@@ -219,7 +221,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     const site = req.headers.get('sec-fetch-site')
     if (!isOwnOrigin(req, ctx.peerIp, declaredHosts()) || (site !== null && site !== 'same-origin')) return no('not from this dashboard', 403)
     if (!owner) return no(OWN_EDIT_OWNER_ONLY, 403, { reason: 'owner-only' })
-    const r = await o.jobs.exclusive(async () => verb === 'flag' ? flagOwnEdit({ home, agent: ref.name, id, now }) : undoOwnEdit({ home, agent: ref.name, agentDir: ref.dir, id, now }))
+    const r = await turn(async () => verb === 'flag' ? flagOwnEdit({ home, agent: ref.name, id, now }) : undoOwnEdit({ home, agent: ref.name, agentDir: ref.dir, id, now }))
     if (!r.ok) return no(r.error, r.status)
     ;(o.log ?? (() => {}))(`daemon: own edit ${id} ${verb === 'flag' ? 'flagged' : 'undone'} for ${ref.name}`)
     return Response.json({ edit: r.entry }, nostore)
@@ -239,7 +241,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (verb === 'withdraw') {
     // Who asks is what this route already knows: the owner's session, else the agent named by `bot` at this computer.
     const by = owner ? 'owner' : `agent:${ref.name}`
-    const r = await o.jobs.exclusive(async () => { const rec = await readChange(home, ref.name, id); return rec ? withdrawTaught(home, rec, by, now) : null })
+    const r = await turn(async () => { const rec = await readChange(home, ref.name, id); return rec ? withdrawTaught(home, rec, by, now) : null })
     if (!r) return no(`no change ${id} for ${ref.name}`, 404)
     if (!r.ok) return no(r.error, r.status)
     await prunePending(ref.name)
@@ -258,10 +260,10 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (verb === 'generalize') {
     const refused = dashboardOwner(GENERALIZE_OWNER_ONLY)
     if (refused) return refused
-    const r = await o.jobs.exclusive(async (): Promise<Response> => {
+    const r = await turn(async (): Promise<Response> => {
       const orig = await readChange(home, ref.name, id)
       if (!orig) return no(`no change ${id} for ${ref.name}`, 404)
-      if (orig.kind === 'skill' || orig.undoes || orig.generalizes || orig.flagged || orig.replacedBy || (orig.state !== 'accepted' && orig.state !== 'queued' && orig.state !== 'quarantined')) return no(`${id} cannot be made general`, 409)
+      if (orig.kind === 'skill' || orig.undoes || orig.generalizes || orig.flagged || orig.replacedBy || orig.already || (orig.state !== 'accepted' && orig.state !== 'queued' && orig.state !== 'quarantined')) return no(`${id} cannot be made general`, 409)
       // Held text is outside input: it is never sent to the Steward. The owner keeps it first.
       if (orig.state === 'quarantined') return no(`${id} is held outside text: keep it first, then rewrite it`, 409)
       const all = await listChanges(home, ref.name)
@@ -294,7 +296,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (verb === 'generalize-revise') {
     const refused = dashboardOwner(GENERALIZE_OWNER_ONLY)
     if (refused) return refused
-    return o.jobs.exclusive(async (): Promise<Response> => {
+    return turn(async (): Promise<Response> => {
       const rw = await readChange(home, ref.name, id)
       const g = rw?.generalizes
       if (!rw || !g) return no(`${id} is not a rewrite waiting on you`, 404)
@@ -329,7 +331,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (verb === 'generalize-result') {
     // The Steward's answer. Only for a request that is out, named by its card; it becomes a proposal the owner decides.
     const card = typeof b.card === 'string' ? b.card : ''
-    const out = await o.jobs.exclusive(async (): Promise<Response> => {
+    const out = await turn(async (): Promise<Response> => {
       const p = (await readPending(home, ref.name))[id]
       if (!p || p.card !== card) return no(`no request to make ${id} general is out for card ${card || '(none given)'}`, 409)
       // Only the Steward's card holds the nonce: a caller that merely knows the card id cannot answer for it.
@@ -355,7 +357,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       const g = cur.generalizes
       if (deciding) {
         if ((await prunePending(ref.name))[g.of]) return no('the Steward is revising this rewrite: wait for it, or decline', 409)
-        const r = await o.jobs.exclusive(async () => { const live = await readChange(home, ref.name, id); return live?.generalizes ? acceptGeneralized(live, { home, agent: ref.name, agentDir: ref.dir, now }) : null })
+        const r = await turn(async () => { const live = await readChange(home, ref.name, id); return live?.generalizes ? acceptGeneralized(live, { home, agent: ref.name, agentDir: ref.dir, now }) : null })
         if (!r) return no(`no change ${id} for ${ref.name}`, 404)
         if (!r.ok) return no(r.error, r.status)
         await closeCard(g, 'owner accepted')
@@ -368,7 +370,15 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
         return Response.json({ change: view(r.rec, false), path: r.path }, nostore)
       }
       const out = (await readPending(home, ref.name))[g.of]
-      await o.jobs.exclusive(async () => { const live = await readChange(home, ref.name, id); if (live?.generalizes && (live.state === 'queued' || live.state === 'quarantined')) await declineGeneralized(live, { home, agent: ref.name, now }) })
+      const is = await turn(async (): Promise<string | null> => {
+        const live = await readChange(home, ref.name, id)
+        if (live && live.state !== 'queued' && live.state !== 'quarantined') return live.state
+        // A rewrite has no record of its own any more once it is declined, or its rule is accepted: the line it was for says which.
+        if (!live) return (await readChange(home, ref.name, g.of))?.replacedBy ? 'accepted' : 'declined'
+        await declineGeneralized(live, { home, agent: ref.name, now })
+        return null
+      })
+      if (is !== null) return no(`${id} is already ${is}`, 409)
       await closeCard(g, 'owner declined')
       if (out && out.card !== g.card) await closeCard(out, 'owner declined')
       return Response.json({ ok: true }, nostore)
@@ -380,12 +390,12 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     const refused = dashboardOwner(only)
     if (refused) return refused
     if (verb === 'restore') {
-      const back = await o.jobs.exclusive(() => restoreChange({ home, agent: ref.name, agentDir: ref.dir, id, now }))
+      const back = await turn(() => restoreChange({ home, agent: ref.name, agentDir: ref.dir, id, now }))
       if (!back.ok) return no(back.error, back.status)
       log(`daemon: brain change ${id} restored for ${ref.name}`)
       return Response.json({ change: view(back.rec, false) }, nostore)
     }
-    const r = await o.jobs.exclusive(() => flagChange({ home, agent: ref.name, agentDir: ref.dir, id, now, ...(typeof b.reason === 'string' ? { reason: b.reason } : {}) }))
+    const r = await turn(() => flagChange({ home, agent: ref.name, agentDir: ref.dir, id, now, ...(typeof b.reason === 'string' ? { reason: b.reason } : {}) }))
     if (!r.ok) return no(r.error, r.status)
     await prunePending(ref.name)
     log(`daemon: brain change ${id} flagged for ${ref.name}`)
@@ -393,7 +403,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   }
   if (verb === 'undo') {
     try {
-      const rec = await o.jobs.exclusive(() => proposeUndo({ home, agent: ref.name, agentDir: ref.dir, now, id, trigger: 'undo', source: owner ? 'owner' : `agent:${ref.name}` }))
+      const rec = await turn(() => proposeUndo({ home, agent: ref.name, agentDir: ref.dir, now, id, trigger: 'undo', source: owner ? 'owner' : `agent:${ref.name}` }))
       return Response.json({ change: view(rec, true), diff: await diffOf(rec, ref.dir, now) }, nostore)
     } catch (e) { if (e instanceof ChangeError) return no(e.message, e.status); throw e }
   }
@@ -408,16 +418,16 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     if (site !== null && site !== 'same-origin') return refuse('not from this dashboard', no('not from this dashboard', 403))
     const contentHash = typeof b.contentHash === 'string' ? b.contentHash : ''
     const shownFile = typeof b.fileHash === 'string' ? b.fileHash : ''
-    const r = await o.jobs.exclusive(async () => { const rec = await readChange(home, ref.name, id); return rec ? acceptTaught(rec, { home, agentDir: ref.dir, now, by: 'owner', contentHash, fileHash: shownFile }) : null })
+    const r = await turn(async () => { const rec = await readChange(home, ref.name, id); return rec ? acceptTaught(rec, { home, agentDir: ref.dir, now, by: 'owner', contentHash, fileHash: shownFile }) : null })
     if (!r) return no(`no change ${id} for ${ref.name}`, 404)
     if (!r.ok) return no(r.error, r.status, r.rec.state === 'stale' ? { reason: 'stale' } : undefined)
     log(`daemon: taught change ${r.rec.id} accepted for ${ref.name}: ${r.path}`)
-    return Response.json({ change: view(r.rec, true), path: r.path, check: r.rec.check }, nostore)
+    return Response.json({ change: view(r.rec, true), path: r.path, check: r.rec.check, ...(r.already ? { already: true } : {}) }, nostore)
   }
   if (verb === 'accept') {
     if (b.force === true && !owner) return no('--force is the owner\'s: sign in as the owner to take a stale change', 403)
-    // One at a time with everything else the job service does, re-reading the record inside: a second accept sees the first.
-    const r = await o.jobs.exclusive(async () => {
+    // In this agent's turn, re-reading the record inside: a second accept sees the first.
+    const r = await turn(async () => {
       const rec = await readChange(home, ref.name, id)
       return rec ? acceptChange(rec, { home, agentDir: ref.dir, force: b.force === true, now: () => now, ...(o.brainGit ? { git: o.brainGit } : {}) }) : null
     })
@@ -443,7 +453,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       if (site !== null && site !== 'same-origin') return no('not from this dashboard', 403)
     }
     if (verb === 'promote' && !owner) return no(PROMOTE_OWNER_ONLY, 403, { reason: 'owner-only' })
-    const r = await o.jobs.exclusive(async () => {
+    const r = await turn(async () => {
       const rec = await readChange(home, ref.name, id)
       if (!rec) return null
       return verb === 'promote'
@@ -457,7 +467,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     log(`daemon: quarantined brain change ${r.rec.id} ${verb === 'promote' ? 'promoted' : 'dropped'} for ${ref.name} (${r.rec.source})`)
     return Response.json({ change: view(r.rec, false), ...(r.path ? { path: r.path } : {}), ...('say' in r && r.say ? { say: r.say } : {}) }, nostore)
   }
-  const d = await o.jobs.exclusive(async () => {
+  const d = await turn(async () => {
     const rec = await readChange(home, ref.name, id)
     if (!rec) return null
     // The agent's own hand cannot quietly decline a rule the owner proposed with /learn.

@@ -15,7 +15,7 @@ import { appendDreamLog, dreamDir, readDreamState, writeDreamState } from '../br
 import type { DreamReadPlan } from './dream-read.ts'
 import type { DreamItem } from '../brain/dream-items.ts'
 import { FsMemoryStore } from '../brain/memory-store.ts'
-import { acceptChange, brainHead, CHANGE_LIMITS, DREAM_LIMITS, listChanges, makeChange, newChangeId, saveChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
+import { acceptChange, brainHead, CHANGE_LIMITS, DREAM_LIMITS, inTurn, listChanges, makeChange, newChangeId, saveChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
 import { learnAutoOf } from './learn-auto.ts'
 import { cleanDigest, digestSystemPrompt, digestUser, mergeDigestTexts, readDigestTexts, writeDigest } from '../brain/learning-digest.ts'
 import { localDay } from '../brain/learning-review.ts'
@@ -137,9 +137,6 @@ type Saved = { ok: true; /** The text of each line from the owner's own words th
 async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: readonly DreamItem[], authors: Authors, ownerChunk: boolean, o: { now: number; git?: Git; auto?: boolean; autoLeft?: number }): Promise<Saved> {
   const home = ctx.seeyouraiHome
   const base = await brainHead(ctx.botDir, o.git)
-  const have = await listChanges(home, ctx.botName)
-  const names = new Set(have.map(r => r.name))
-  const room = dreamRoom(have)
   let queued = 0
   let accepted = 0
   let leftForReview = 0
@@ -147,17 +144,26 @@ async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: 
   let duplicates = 0
   let dropped = 0
   const texts: string[] = []
+  // Each line in a turn of its own, with the queue read again in it: the owner may be deciding, and waits for one line at most.
   for (const l of lines) {
-    const name = noteName(l)
-    if (names.has(name)) { duplicates++; continue }
-    const trusted = isTrusted(items, l.items, authors, ownerChunk)
-    if (trusted ? queued >= room.queued : held >= room.held) { dropped++; continue }
-    const made = makeChange({
-      id: newChangeId(), agent: ctx.botName, kind: 'note', name, op: 'add', content: noteContent(l),
-      job: { id: 'dream', worker: LOCAL_WORKER, ...(base ? { brainBase: base } : {}), ...(trusted ? {} : { outside: 'dream' }) }, now: o.now,
-    })
-    const rec: ChangeRecord = { ...made, source: sourceOf(items, l.items) }
-    if (trusted) {
+    const failed = await inTurn(home, ctx.botName, async (): Promise<string | null> => {
+      const name = noteName(l)
+      const have = await listChanges(home, ctx.botName)
+      if (have.some(r => r.name === name)) { duplicates++; return null }
+      const room = dreamRoom(have)
+      const trusted = isTrusted(items, l.items, authors, ownerChunk)
+      if ((trusted ? room.queued : room.held) <= 0) { dropped++; return null }
+      const made = makeChange({
+        id: newChangeId(), agent: ctx.botName, kind: 'note', name, op: 'add', content: noteContent(l),
+        job: { id: 'dream', worker: LOCAL_WORKER, ...(base ? { brainBase: base } : {}), ...(trusted ? {} : { outside: 'dream' }) }, now: o.now,
+      })
+      const rec: ChangeRecord = { ...made, source: sourceOf(items, l.items) }
+      if (!trusted) {
+        const q = await quarantineChange(rec, { home })
+        if (!q.ok) return q.error
+        held++
+        return null
+      }
       await saveChange(home, rec)
       texts.push(l.text)
       queued++
@@ -166,12 +172,9 @@ async function saveLines(ctx: BotContext, lines: readonly ExtractLine[], items: 
         const a = await acceptChange(rec, { home, agentDir: ctx.botDir, now: () => o.now, ...(o.git ? { git: o.git } : {}) })
         if (a.ok) { await saveChange(home, { ...a.rec, auto: true }); queued--; accepted++ } else { leftForReview++; if (a.rec.state !== 'queued') await saveChange(home, rec) }
       }
-    } else {
-      const q = await quarantineChange(rec, { home })
-      if (!q.ok) return { ok: false, error: q.error }
-      held++
-    }
-    names.add(name)
+      return null
+    })
+    if (failed !== null) return { ok: false, error: failed }
   }
   return { ok: true, texts, queued, accepted, leftForReview, quarantined: held, duplicates, dropped }
 }

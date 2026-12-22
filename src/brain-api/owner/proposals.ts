@@ -2,7 +2,7 @@
 // came from outside input, and rewrites. A yes or a no goes through the change queue's own route (`decide`): nothing is
 // decided here, and nothing written but the owner's own wording into the proposal before a yes.
 
-import { CHANGE_ID_RE, CHANGE_LIMITS, ChangeError, fileText, headOf, heldFile, listChanges, readChange, saveChange, targetOf, teachExpired, type ChangeRecord } from '../../brain/brain-changes.ts'
+import { CHANGE_ID_RE, CHANGE_LIMITS, ChangeError, fileText, headOf, heldFile, inTurn, listChanges, readChange, saveChange, targetOf, teachExpired, type ChangeRecord } from '../../brain/brain-changes.ts'
 import { currentText } from '../../brain/generalize.ts'
 import { hiddenCount } from '../../brain/held-text.ts'
 import { isNotePrivate } from '../../brain/note-rules.ts'
@@ -92,7 +92,7 @@ async function withText(c: ReadCtx, a: ViewAgent, r: ChangeRecord, text: string)
   }
   try {
     const rule = checkRule(text)
-    // Accepting checks the rule against the section it was going to leave, so that goes with the words.
+    // The section it would leave goes with the words, so the record says one thing. Accepting works it out again from the file.
     return { ...r, content: rule, taughtAfter: sectionSlice(withRule((await rootInstructions(a.dir)).text, rule)) }
   } catch (e) {
     if (e instanceof ChangeError) throw new Fail('rejected', e.message, 'change the text and try again')
@@ -111,7 +111,13 @@ export async function answer(c: ReadCtx, q: { agent: string; id: string; yes: bo
   if (q.yes && q.version !== versionOf(asked, shown)) throw new Fail('conflict', 'this proposal changed since you read it', 'read it again, then answer')
   const r = q.yes && q.text !== undefined ? await withText(c, a, asked, q.text) : asked
   if (q.yes && shown === null) throw new Fail('not_found', 'the text of this one is not there any more, so it cannot be accepted: reject it', 'reject it')
-  if (r !== asked) await saveChange(c.home, r)
+  // The owner's words go into the record in the agent's turn, and only while it is still the one that was read: a decision made meanwhile stands.
+  if (r !== asked) await inTurn(c.home, a.name, async () => {
+    const live = await readChange(c.home, a.name, q.id)
+    if (!live || !open(live)) throw new Fail('conflict', live ? `this proposal is already ${live.state}` : 'this proposal is gone', 'read the list again')
+    if (versionOf(live, await textToSave(c, live)) !== q.version) throw new Fail('conflict', 'this proposal changed since you read it', 'read it again, then answer')
+    await saveChange(c.home, r)
+  })
   const held = r.state === 'quarantined'
   const verb: Verb = q.yes ? (held ? 'promote' : 'accept') : held ? 'drop' : 'decline'
   const body = verb === 'decline' ? { reason: q.reason?.trim() || 'The owner said no.' } : verb === 'accept' && r.kind === 'instructions' ? { contentHash: sha(r.content), fileHash: r.fileHash ?? '' }
@@ -120,12 +126,14 @@ export async function answer(c: ReadCtx, q: { agent: string; id: string; yes: bo
   const done = await decide(a.name, r.id, verb, body)
   if (!done.ok) {
     // Refused: it waits again in the agent's own words.
-    const now = r !== asked ? await readChange(c.home, a.name, r.id) : null
-    if (now && now.state !== 'accepted' && now.content === r.content) await saveChange(c.home, { ...now, content: asked.content, ...(asked.taughtAfter === undefined ? {} : { taughtAfter: asked.taughtAfter }) })
+    if (r !== asked) await inTurn(c.home, a.name, async () => {
+      const now = await readChange(c.home, a.name, r.id)
+      if (now && now.state !== 'accepted' && now.content === r.content) await saveChange(c.home, { ...now, content: asked.content, ...(asked.taughtAfter === undefined ? {} : { taughtAfter: asked.taughtAfter }) })
+    })
     throw new Fail(done.status === 404 ? 'not_found' : done.status === 409 ? 'conflict' : 'rejected', noPaths(done.error ?? 'it was refused'), 'read the list again')
   }
-  // What takeBack can take back: a new note or rule, not outside text, a replacement or a rewrite.
-  const undo = q.yes && !held && r.op === 'add' && r.kind !== 'skill' && !r.generalizes && !r.undoes ? r.id : null
+  // What takeBack can take back: a new note or rule, not outside text, a replacement or a rewrite, nor a rule that was there already.
+  const undo = q.yes && !held && !(r.kind === 'instructions' && (await readChange(c.home, a.name, r.id))?.already) && r.op === 'add' && r.kind !== 'skill' && !r.generalizes && !r.undoes ? r.id : null
   return { agent: a.name, id: r.id, answer: q.yes ? 'yes' : 'no', message: q.yes ? `${a.label} knows this now.${done.say ? ` ${done.say}` : ''}` : 'Nothing was saved.', undo }
 }
 
