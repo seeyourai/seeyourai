@@ -8,6 +8,7 @@ import { createHmac, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { loadWorkers, WORKER_NAME_RE } from './worker-tokens.ts'
 import { inspectRefusal, parseWorkerInspect } from './worker-inspect.ts'
+import { failureReason } from './worker-update-failure.ts'
 
 export type WorkerCommandKind = 'info' | 'update' | 'restart' | 'agent' | 'resume' | 'inspect' | 'claude-account'
 
@@ -142,6 +143,8 @@ export interface WorkerCommand {
   auditWriteFailed?: boolean
   result?: unknown
   error?: WorkerCommandError
+  /** Why an update failed, as the worker said it (worker-update-failure.ts); absent from an older worker. */
+  reason?: string
 }
 
 export interface WorkerCachedState {
@@ -254,7 +257,7 @@ export interface WorkerCommandService {
   get: (id: string, waitMs?: number) => Promise<WorkerCommand | null>
   claimNext: (worker: string, enrollment: string, waitMs?: number) => Promise<WorkerCommand | null>
   authorize: (worker: string, enrollment: string, claim: WorkerCommandClaim, deliveryNonce: string) => Promise<boolean>
-  finish: (id: string, worker: string, enrollment: string, body: { nonce?: unknown; ok?: unknown; result?: unknown; error?: unknown; auditWriteFailed?: unknown }) => Promise<{ ok: true; command: WorkerCommand } | { ok: false; error: string; status: number }>
+  finish: (id: string, worker: string, enrollment: string, body: { nonce?: unknown; ok?: unknown; result?: unknown; error?: unknown; reason?: unknown; auditWriteFailed?: unknown }) => Promise<{ ok: true; command: WorkerCommand } | { ok: false; error: string; status: number }>
   reportInfo: (worker: string, info: WorkerInfo, enrollment: string) => Promise<void>
   cachedInfo: (worker: string, enrollment: string) => Promise<WorkerCachedState>
   touchWorker: (enrollment: string) => void
@@ -448,11 +451,13 @@ export function createWorkerCommandService(o: WorkerCommandServiceOpts): WorkerC
       const inspected = c.kind === 'inspect' && body.ok === true ? parseWorkerInspect(body.result) : null
       const ok = body.ok === true && (c.kind !== 'info' || info !== null) && (c.kind !== 'inspect' || inspected !== null)
       const err = ok ? undefined : body.ok === true ? 'invalid_info' : workerCommandError(body.error)
+      const reason = c.kind === 'update' && err === 'command_failed' ? failureReason(body.reason) : undefined
       const ts = now()
       const next: WorkerCommand = {
         ...c, status: ok ? 'done' : 'failed', finishedAt: ts,
         ...(ok && body.result !== undefined ? { result: info ?? inspected ?? body.result } : {}),
         ...(err ? { error: err } : {}),
+        ...(reason ? { reason } : {}),
         ...(body.auditWriteFailed === true ? { auditWriteFailed: true } : {}),
       }
       if (info) await saveCachedInfo(worker, info, enrollment).catch(() => log(`id=${id} error=inventory_cache_write_failed`))

@@ -2193,6 +2193,8 @@ export interface WorkerManageCommand {
   auditWriteFailed?: boolean
   result?: Record<string, unknown>
   error?: string
+  /** Why an update failed, as the worker said it; absent from an older worker. */
+  reason?: string
 }
 
 export interface WorkersResponse {

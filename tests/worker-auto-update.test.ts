@@ -13,6 +13,8 @@ import {
   autoUpdateWords, BUSY_RETRY_MS, cloneGraceMs, cloneMaxWaitMs, CLONE_WITHDRAWN_TEXT, createWorkerAutoUpdater, FAIL_RETRY_MS, MAX_ATTEMPTS, readAutoUpdateState,
   setWorkerAutoUpdate, workerAutoUpdateOn,
 } from '../src/workers/worker-auto-update.ts'
+import { commandErrorWords } from '../src/workers/worker-command-words.ts'
+import { FAILURE_REASON_MAX, failureReason, updateFailureReason } from '../src/workers/worker-update-failure.ts'
 import { loadGlobalConfig } from '../src/lib/core/global-config.ts'
 
 const temps: string[] = []
@@ -52,7 +54,7 @@ async function setup(workers: Record<string, string | null>) {
     busy: async w => settings.busy.has(w),
   })
   /** Play the worker: take its offered command, confirm it, and finish it with `result`. */
-  const answer = async (name: string, result: { ok: boolean; error?: string; result?: unknown }) => {
+  const answer = async (name: string, result: { ok: boolean; error?: string; reason?: unknown; result?: unknown }) => {
     const e = await enrollment(name)
     const offer = await svc.claimNext(name, e)
     if (!offer) throw new Error(`nothing offered to ${name}`)
@@ -149,6 +151,25 @@ describe('worker auto-update on the primary', () => {
       await t.updater.tick()
       expect(t.asked.length).toBe(MAX_ATTEMPTS)
       expect(autoUpdateWords((await t.state())['old-box'], e => `<${e}>`)).toBe('update to v2026.12.10 failed: <downgrade_refused> (gave up for this release; update it by hand)')
+    } finally { t.svc.close() }
+  })
+
+  test('a failed update says why, cleaned again here; an older worker that sends no reason reads as before', async () => {
+    const t = await setup({ 'old-box': '2026.12.8' })
+    try {
+      const fail = async (reason?: unknown) => {
+        await t.updater.tick()
+        await t.answer('old-box', { ok: false, error: 'command_failed', reason })
+        await t.updater.tick()
+        const r = (await t.state())['old-box']!
+        t.clock.t += FAIL_RETRY_MS
+        await t.report()
+        return autoUpdateWords(r, (e, detail) => commandErrorWords(e, 'old-box', detail))
+      }
+      const key = `ghp_${'a1'.repeat(12)}`
+      expect(await fail(`Not updated: could not\u001b[31m download\n${key.slice(0, 9)}\u0000${key.slice(9)}`)).toBe('update to v2026.12.10 failed: the command failed on old-box: Not updated: could not download [redacted: GitHub token]')
+      expect(await fail()).toBe('update to v2026.12.10 failed: the command failed on old-box')
+      expect(await fail({ not: 'text' })).toBe('update to v2026.12.10 failed: the command failed on old-box (gave up for this release; update it by hand)')
     } finally { t.svc.close() }
   })
 
@@ -464,5 +485,30 @@ describe('worker auto-update behind clones', () => {
       expect(c.ended.length).toBe(2)
       expect(await c.queued()).toBe(true)
     } finally { c.t.svc.close() }
+  })
+})
+
+describe('why an update failed, in one line', () => {
+  const said = (stdout: string, stderr = '', code = 1) => updateFailureReason({ code, stdout, stderr })
+
+  test('the line that says the outcome wins over what is printed around it', () => {
+    expect(said('checking for updates…\nNot updated: could not download example (HTTP 503). Nothing was changed.', 'warn: something small')).toBe('Not updated: could not download example (HTTP 503). Nothing was changed.')
+    expect(said('UPDATE FAILED AND DID NOT FULLY RECOVER. Why: no answer\nLook at it with: seeyourai doctor')).toStartWith('UPDATE FAILED')
+    expect(said('', '12 | throw x\n         ^\nerror: disk is full\n      at run (/example/a.ts:1:2)\n\nBun v1.3.0 (Linux x64)')).toBe('error: disk is full')
+    expect(said('one\ntwo')).toBe('two')
+    expect(said('', '', 137)).toBe('the update ended with code 137 and printed nothing')
+  })
+
+  test('masked before it is split or cut, one line, never longer than the limit', () => {
+    const key = `ghp_${'a1'.repeat(12)}`
+    // The cut would fall inside the token: what is left of it must not show.
+    const cut = said(`Not updated: ${'x '.repeat((FAILURE_REASON_MAX - 24) / 2)}${key}`)
+    expect(cut.length).toBeLessThanOrEqual(FAILURE_REASON_MAX)
+    expect(cut).not.toContain('ghp_')
+    const block = `-----BEGIN PRIVATE KEY-----\n${'QUJD'.repeat(12)}\n${'REVG'.repeat(3)}`
+    expect(said(block)).not.toContain('REVG')
+    expect(failureReason('a\u202e\u00adb\r\nc\u001b]0;title\u0007 d')).toBe('ab c d')
+    expect(failureReason('y '.repeat(FAILURE_REASON_MAX))!.length).toBe(FAILURE_REASON_MAX)
+    for (const v of [undefined, null, 7, {}, '', ' \n', 'z'.repeat(1025)]) expect(failureReason(v)).toBeUndefined()
   })
 })

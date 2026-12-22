@@ -8,6 +8,7 @@ import { daemonControl, gitIn, latestRelease, trackedFilesMatch } from '../updat
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { COMMAND_NONCE_RE, parseCommandClaim, WORKER_BUSY, type WorkerCommandClaim, type WorkerCommandError } from './worker-commands.ts'
 import { officialUpdateArgs } from './official-release.ts'
+import { failureReason, updateFailureReason } from './worker-update-failure.ts'
 
 export const workerJobLockPath = (home: string): string => join(home, 'worker', 'job-or-maintenance.lock')
 
@@ -53,6 +54,8 @@ export interface ManagementResult {
   ok: boolean
   result?: unknown
   error?: WorkerCommandError
+  /** Why an update failed, in one masked line (worker-update-failure.ts). */
+  reason?: string
 }
 
 export interface Maintenance {
@@ -150,17 +153,18 @@ export async function runWorkerMaintenance(o: {
       failure = 'authorization_failed'
       await authorize()
       failure = 'command_failed'
-      const done = alreadyCurrent ? { code: 0 } : await exec([...o.runner, 'update', '--yes', ...args, '--run-id', task.claim.id], {
+      const done = alreadyCurrent ? { code: 0, stdout: '', stderr: '' } : await exec([...o.runner, 'update', '--yes', ...args, '--run-id', task.claim.id], {
         env: { ...env, SEEYOURAI_WORKER_UPDATE: JSON.stringify(task) },
       })
       result = done.code === 0 && (o.binary || (await atRelease() && await trackedFilesMatch(o.harnessDir, checkoutExec)))
         ? { ok: true, result: { oldVersion: task.oldVersion, newVersion, updated: task.oldVersion !== newVersion } }
-        : { ok: false, error: 'command_failed' }
+        : { ok: false, error: 'command_failed', reason: done.code === 0 ? `the update finished, but the checkout does not match ${tag}` : updateFailureReason(done) }
     }
   } catch (e) {
     // Why, in maintenance.log: the card only says the worker could not confirm the command.
     if (failure === 'authorization_failed') log(`id=${task.claim.id} authorization failed: ${(e instanceof Error ? e.message : String(e)).replace(/\s+/g, ' ').slice(0, 200)}`)
-    result = { ok: false, error: failure }
+    const reason = task.claim.kind === 'update' && failure === 'command_failed' ? failureReason(e instanceof Error ? e.message : String(e)) : undefined
+    result = { ok: false, error: failure, ...(reason ? { reason } : {}) }
   }
   try { await finish(result) } finally { release?.() }
 }

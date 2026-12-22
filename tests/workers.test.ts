@@ -2136,6 +2136,12 @@ describe('the primary instance manages its worker instances', () => {
     expect(calls).toEqual([['seeyourai', 'update', '--yes', '--version', 'v2026.12.2', '--run-id', id]])
     expect(finishes).toMatchObject([{ nonce: task.nonce, ok: true, result: { oldVersion: '2026.12.1', newVersion: '2026.12.2' } }])
     expect(await readFile(stale, 'utf8')).toBe(fabricated)
+    // A failed update sends why: the update's own line, or what stopped it before it ran.
+    const failing: typeof execCapture = async () => ({ code: 1, stdout: 'downloading…\nNot updated: no space left. Nothing was changed.', stderr: '' })
+    await runWorkerMaintenance(opts, { fetch: allow, tailnet: maintenanceNet, exec: failing, latest })
+    expect(finishes.pop()).toMatchObject({ ok: false, error: 'command_failed', reason: 'Not updated: no space left. Nothing was changed.' })
+    await runWorkerMaintenance(opts, { fetch: allow, tailnet: maintenanceNet, exec: failing, latest: async () => { throw new Error('GitHub answered 503') } })
+    expect(finishes.pop()).toMatchObject({ ok: false, error: 'command_failed', reason: 'GitHub answered 503' })
     await expect(officialUpdateArgs(true, {}, { latest: async () => ({ version: '2026.12.2-beta.1' }) })).rejects.toThrow('official release')
     const restart: Maintenance = { ...task, claim: { id, kind: 'restart' } }
     await runWorkerMaintenance({ ...opts, task: restart }, {

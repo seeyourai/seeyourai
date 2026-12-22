@@ -191,7 +191,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     if (req.method !== 'POST') return no('POST only', 405)
     if (!o.workerCommands) return no('worker management is not available', 404)
     const b = (await body(req)) ?? {}
-    const r = await o.workerCommands.finish(cm[1]!, worker, enrollment, { nonce: b.nonce, ok: b.ok, result: b.result, error: b.error, auditWriteFailed: b.auditWriteFailed })
+    const r = await o.workerCommands.finish(cm[1]!, worker, enrollment, { nonce: b.nonce, ok: b.ok, result: b.result, error: b.error, reason: b.reason, auditWriteFailed: b.auditWriteFailed })
     return r.ok ? Response.json({ ok: true, status: r.command.status }, nostore) : no(r.error, r.status)
   }
   const m = /^\/api\/worker\/jobs\/([^/]+)\/(events|terminal|finish|package|tool|inbox|bundle|pack|start|file)$/.exec(p)
