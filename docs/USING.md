@@ -914,6 +914,7 @@ It has three views:
 A note's own page shows its text, who wrote it, the notes it links to and that link to it, and each change with what was there before.
 Edit it, mark it outdated (searches then show it last), or have the agent forget it: a forgotten note is kept aside, and Undo brings it back.
 History needs the agent's folder to be in git.
+Leave the page while you have typed words that are not saved (another view, another agent, a link, Back) and it asks first; closing or reloading the tab gets the browser's own question.
 
 Brain is for the owner's own signed-in devices and shows the agents on this computer. The files themselves stay under **Files**. What is behind it: [BRAIN-VIEW.md](BRAIN-VIEW.md).
 

@@ -6,6 +6,7 @@ import { readOnce } from '../api.ts'
 import { useEffect, useRef, useState } from 'react'
 import { chatDrafts } from '../chat-drafts.ts'
 import { onResume } from '../resume.ts'
+import { unsavedWords } from '../leave-guard.ts'
 import { canAutoReload, healthVersion, noVersionYet, seeVersion, updatedLine, type VersionState } from '../page-heal.ts'
 import { Button } from '@/components/ui/button'
 
@@ -41,7 +42,7 @@ export function UpdateBanner() {
     check()
     const timer = setInterval(() => {
       check()
-      if (stateRef.current.updatedTo && canAutoReload({ idleMs: Date.now() - lastUse.current, draft: chatDrafts.any(), typing: typingNow() })) window.location.reload()
+      if (stateRef.current.updatedTo && canAutoReload({ idleMs: Date.now() - lastUse.current, draft: chatDrafts.any() || unsavedWords(), typing: typingNow() })) window.location.reload()
     }, CHECK_MS)
     return () => {
       live = false

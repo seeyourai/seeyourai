@@ -4,6 +4,7 @@
 
 import { foundIn, type FoundMessage } from './chat-search.ts'
 import { ComputersSheet } from './components/ComputersSheet.tsx'
+import { LeaveAsk } from './components/LeaveAsk.tsx'
 import { OwnerSignInSheet } from './components/OwnerSignInSheet.tsx'
 import { pageReport, selfVersion } from './app-version-report.ts'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
@@ -204,6 +205,7 @@ function Dashboard() {
       </AppLayout>
       <OwnerSignInSheet />
       <ComputersSheet />
+      <LeaveAsk />
     </CallSessionProvider>
   )
 }

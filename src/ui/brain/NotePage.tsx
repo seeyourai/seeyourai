@@ -8,6 +8,7 @@ import type { Changed, HistoryChange, LinkedLine, NoteHistory, NoteView } from '
 import { api, ApiError } from '../api.ts'
 import { copyText } from '../copy-text.ts'
 import { navigate, usePoll } from '../hooks.ts'
+import { useUnsavedWords } from '../leave-guard.ts'
 import { ErrorBox } from '../components/basics.tsx'
 import { Link } from '../components/bot-parts.tsx'
 import { noteParts } from '../components/LearningReview.tsx'
@@ -152,6 +153,9 @@ export function OneNote({ note, history, busy, editing, start, onType, onEditing
 /** A text to change, whole: what is typed stays when saving is refused. `start`: words to go on from, in place of the text. */
 export function Editor({ text, start, label, save, busy, onType, onSave, onCancel }: { text: string; start?: string; label: string; save: string; busy?: boolean; onType?: (text: string) => void; onSave: (text: string) => void; onCancel: () => void }) {
   const [typed, setTyped] = useState(start ?? text)
+  // The text it was begun from: one that changes under an untouched box is nothing typed.
+  const [from] = useState(text)
+  useUnsavedWords(!!typed.trim() && typed !== from && typed !== text)
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="editor">
       <Textarea autoFocus aria-label={label} className="max-h-[60vh] min-h-48 font-mono text-sm" value={typed} onChange={e => { setTyped(e.target.value); onType?.(e.target.value) }} />
@@ -166,6 +170,7 @@ export function Editor({ text, start, label, save, busy, onType, onSave, onCance
 /** Words that could not be saved where they were typed: to copy, or to go on from. */
 export function KeptWords({ line, text, onGoOn, onClose }: { line: string; text: string; onGoOn?: () => void; onClose: () => void }) {
   const [copied, setCopied] = useState(false)
+  useUnsavedWords(true)
   return (
     <Card className="min-w-0 gap-3 p-4" data-testid="kept-words">
       <p className="m-0 text-sm text-warn" role="status">{line}</p>

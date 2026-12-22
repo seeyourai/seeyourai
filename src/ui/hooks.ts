@@ -6,6 +6,7 @@ import { startPolling } from './poll.ts'
 import { readOnce } from './api.ts'
 import { keepEmbed } from './embed.ts'
 import { ACCESS_CHANGED, ACCESS_UNKNOWN, accessFrom, type AccessState, type Scope } from './access-state.ts'
+import { mayLeave } from './leave-guard.ts'
 
 export interface Async<T> {
   data: T | null
@@ -80,9 +81,11 @@ export function usePathname(): string {
 }
 
 /** Go to a URL without a reload, then tell the app to re-read the route. `replace`: in place of
- *  the current history entry, so Back does not return to it. `state` is kept on the entry. */
+ *  the current history entry, so Back does not return to it. `state` is kept on the entry.
+ *  With unsaved words on the page, another address waits for an answer (leave-guard.ts). */
 export function navigate(rawUrl: string, o: { replace?: boolean; state?: object } = {}): void {
   const url = keepEmbed(rawUrl, location.search) // a page in the canvas's frame stays chrome-less
+  if (!mayLeave(url, () => navigate(rawUrl, o))) return
   if (o.replace) history.replaceState(o.state ?? {}, '', url)
   else history.pushState(o.state ?? {}, '', url)
   dispatchEvent(new PopStateEvent('popstate'))
