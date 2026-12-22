@@ -3,7 +3,7 @@
 import { providerUrl } from '../harness/index.ts'
 import { checkAccountFolder, claudeAccountOnPlan, claudeAccounts, claudeAccountsRoot, claudeEnvFor, type ClaudeAccount, readAuth } from '../ai-setup/index.ts'
 import { processLauncher } from './launcher.ts'
-import { constants, readdirSync } from 'node:fs'
+import { constants, readdirSync, realpathSync } from 'node:fs'
 import { copyFile, lstat, mkdir, mkdtemp, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { hostname, platform } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -11,7 +11,7 @@ import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { compiledBinary } from '../lib/core/assets.ts'
 import { sameOllamaModel } from '../harness/view.ts'
 import {
-  buildJobCommand, withJobTmp, homeDenyEntries, homeToolDirs, linuxbrewToolDirs, inside, privatePlaces, tmuxSocketDirs, claudeSharedTmp, claudeProjectDir, openOwnDirs, jobSettings, makeGitDenyReal, sandboxGitDeny, REPO_HARNESSES, repoHarnessRefusal,
+  buildJobCommand, withJobTmp, homeDenyEntries, homeToolDirs, linuxbrewToolDirs, inside, privatePlaces, tmuxSocketDirs, claudeSharedTmp, claudeProjectDir, openLinkedDirs, openOwnDirs, jobSettings, makeGitDenyReal, sandboxGitDeny, REPO_HARNESSES, repoHarnessRefusal,
   toolServerCommand, type JobToolServer,
 } from './job-command.ts'
 import { findHarnessBin, parseOllamaTags, runOllamaTags } from '../harness/index.ts'
@@ -22,7 +22,7 @@ import { bridgeRunner } from './tool-bridge.ts'
 import { sweepChecks } from './check-cleanup.ts'
 import { CHECKS_ROOT_NAME, createJobChecks, isCheckCall, planCheck, runCheck, type JobChecks } from './check-phase.ts'
 import type { JobCheck } from './job-setup.ts'
-import { linkIntoGuarded } from '../lib/system/guarded-places.ts'
+import { linkIntoGuarded, realPathUnopened } from '../lib/system/guarded-places.ts'
 import { checkInit, describeFirstEvent, missingSandboxTool, sandboxExceptionRefusal, noticeNewCommands, localExtensionNames, localScanPlaces } from './init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS, type JobTokens } from './job-runner.ts'
 import { findJobApiKey, KeyFileError, WorkspaceIdError, KeyRuleError, noKeyMessage } from './job-key.ts'
@@ -47,7 +47,7 @@ import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyE
 import { saveInboxFiles } from './inbox-files.ts'
 import { findUnsavedWork, unsavedWorkWords } from './unsaved-work.ts'
 import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from './workspace.ts'
-import { closedCommandTmp, keepCommandTmp, listCommandTmps, makeCommandTmp, removeCommandTmp } from './job-tmp.ts'
+import { closedCommandTmp, commandTmpRoot, fallbackTmpRoot, keepCommandTmp, listCommandTmps, makeCommandTmp, removeCommandTmp } from './job-tmp.ts'
 import { keepForLater, outboxBundle, outboxDir } from './late-delivery.ts'
 import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTaskLine, type OutputLeftOut } from './job-outputs.ts'
 import { noteJobAccount } from './claude-account-users.ts'
@@ -296,9 +296,22 @@ async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: str
   // same way would share it), and the sandbox's allowRead wins over denyRead, so those files could not be kept closed. Leave it
   // closed with the rest of ~/.claude: that job just cannot read back large output.
   if (own) { try { if (readdirSync(own).length) own = null } catch { /* absent: nothing in it */ } }
-  const opened = openOwnDirs({ privateDirs: listed, own: own ? [own] : [], list: p => { try { return readdirSync(p) } catch { return [] } } })
+  // A link in the home to the drive (or a folder) this job is on would close the job's own folder: what is beside it is closed instead.
+  const tmpRoots = [commandTmpRoot(jobsRootReal, d.tmpBase), fallbackTmpRoot(jobsRootReal)]
+  const jobOwn = [dir, join(pkgRootReal, jobId), ...tmpRoots.map(r => join(r, jobId)), ...(own ? [own] : [])]
+  const linked = openLinkedDirs({
+    privateDirs: listed, own: jobOwn, userHome: userReal, listed: [userReal, await real(d.home), jobsRootReal, pkgRootReal, ...tmpRoots],
+    real: p => {
+      const at = realPathUnopened(p, { home: d.userHome, platform: d.platform })
+      // The words of a link into a guarded place can differ from the disk's in upper and lower case. Only a place that holds the job is opened to ask.
+      if (at === p || !jobOwn.some(x => inside(x.toLowerCase(), at.toLowerCase()))) return at
+      try { return realpathSync(at) } catch { return at }
+    },
+    list: p => readdirSync(p),
+  })
+  const opened = openOwnDirs({ privateDirs: linked.privateDirs, own: own ? [own] : [], list: p => { try { return readdirSync(p) } catch { return [] } } })
   const privateDirs = opened.privateDirs
-  const closedRoots = [...new Set([await real(d.home), jobsRootReal, pkgRootReal, await real(join(d.userHome, '.seeyourai')), ...await closedCommandTmp(d.jobsRoot ?? workerJobsRoot(d.home), d.tmpBase), ...opened.closed])].filter(r => !inside(userReal, r))
+  const closedRoots = [...new Set([await real(d.home), jobsRootReal, pkgRootReal, await real(join(d.userHome, '.seeyourai')), ...await closedCommandTmp(d.jobsRoot ?? workerJobsRoot(d.home), d.tmpBase), ...linked.closed, ...opened.closed])].filter(r => !inside(userReal, r))
   return { privateDirs, otherJobSet: new Set(otherJobPaths), closedRoots, denyGlobs: claudeTmp.globs, ownReadDirs: own ? [own] : [] }
 }
 
@@ -309,9 +322,9 @@ async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: str
  * get those whole: the seeyourai home and the jobs root, which also covers every other job's checkout, including one made later.
  */
 async function stepReadDeny(d: RunDeps, dir: string, jobId: string, pkgRoot: string): Promise<string[]> {
-  const { privateDirs } = await jobOffLimits(d, dir, jobId, pkgRoot, true)
+  const { privateDirs, closedRoots } = await jobOffLimits(d, dir, jobId, pkgRoot, true)
   const holders = await Promise.all([d.home, d.jobsRoot ?? workerJobsRoot(d.home), join(d.userHome, '.seeyourai')].map(p => realpath(p).catch(() => p)))
-  return [...new Set([...privateDirs, ...holders, ...await closedCommandTmp(d.jobsRoot ?? workerJobsRoot(d.home), d.tmpBase), ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
+  return [...new Set([...privateDirs, ...closedRoots, ...holders, ...await closedCommandTmp(d.jobsRoot ?? workerJobsRoot(d.home), d.tmpBase), ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
 }
 
 /** What a running job is told when its commits could not be packed. */
@@ -665,7 +678,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       bridge = bridgeRunner(bdir, call => !isCheckCall(call) ? withTold(callWithCommits(call), call, toTell) : checks ? checks.tool(call) : Promise.resolve({ ok: false, error: 'this job has no check to run', status: 404 }))
     }
 
-    /** What git may not read when it packs a job that still runs: everything the job may not. Set before the job starts. */
+    /** What git may not read in the job's folder, while the job runs and after it: everything the job may not. Set before the job starts. */
     let packDeny: string[] = []
     let packing: Promise<unknown> = Promise.resolve()
     /** A call that is about the job's commits (NEEDS_COMMITS) takes them along: packed here, now, from its checkout, and sent first. */
@@ -708,10 +721,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The config folder the job's Claude Code runs with (Claude Code, Ollama's Claude Code and the Agent SDK's): as jobEnv passes it.
     const claudeConfigDir = harness === 'ollama' ? ollamaConfigDir : harness === 'claude' ? jobConfigDir(d.env, d.userHome) : undefined
     const { privateDirs, otherJobSet, closedRoots, denyGlobs, ownReadDirs } = await jobOffLimits(d, dir, job.id, pkgRoot, allowHosts.length > 0 || openProxy !== null || web, claudeConfigDir)
-    scanDeny = privateDirs
     // Kept only in a folder that is this job's alone (jobOffLimits opened it to the job): with none, the job runs as before and cannot be taken over.
     if (job.takeOver && harness === 'claude' && !sdk && !persistent && ownReadDirs[0]) session = createJobSession({ configDir: claudeConfigDir!, dir: ownReadDirs[0] })
-    packDeny = [...privateDirs, ...closedRoots]
+    packDeny = scanDeny = [...privateDirs, ...closedRoots]
     if (allowHosts.length && !openProxy) setup.step(`Network allowed for this job: ${allowHosts.join(', ')}`)
     if (web) setup.step('Web search allowed for this job (it runs on Anthropic\'s side: no network is opened on this computer)')
     // Claude Code's commands get a temp folder beside the job's (jobEnvFile says why not in it). Another program's sandbox knows only the job's folder.
@@ -1200,7 +1212,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (await there('HEAD') && (await there('objects') || await there('commondir'))) return 'the folder itself is made to look like a git repository'
       const gitDir = join(dir, '.git')
       if (!(await there('.git'))) return null
-      return (await untrustedGitDir(gitDir, commandTmp ? { tmpDir: commandTmp } : {})) ?? untrustedConfig(d.scanGit ?? sandboxedGit({ jobDir: dir, outDir: dir, readDeny: privateDirs }), dir)
+      return (await untrustedGitDir(gitDir, commandTmp ? { tmpDir: commandTmp } : {})) ?? untrustedConfig(d.scanGit ?? sandboxedGit({ jobDir: dir, outDir: dir, readDeny: packDeny }), dir)
     }
     let code: number | null = null
     let by: 'owner' | 'job' = 'job'
@@ -1317,7 +1329,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         let sent: { ok: true } | { ok: false; error: string; retry?: true } | null = null
         try {
           await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
-          made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha, outFile: file, readDeny: privateDirs })
+          made = await makeJobBundle({ jobDir: dir, ...(commandTmp ? { tmpDir: commandTmp } : {}), jobId: job.id, baseSha, outFile: file, readDeny: packDeny })
           if (made.kind === 'ok') {
             sent = link.sendBundle ? await link.sendBundle({ file, commits: made.commits }).catch(e => ({ ok: false as const, error: e instanceof Error ? e.message : String(e), retry: true as const })) : { ok: false, error: 'this link cannot carry them' }
             log(`job ${job.id}: ${made.commits} commit(s), bundle ${made.bytes} bytes: ${sent.ok ? 'sent' : `not sent (${mask(sent.error)})`}`)

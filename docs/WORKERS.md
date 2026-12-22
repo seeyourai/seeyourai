@@ -720,7 +720,9 @@ A job **cannot** (these walls were checked with real jobs on macOS; on a Linux w
 - write anywhere outside its own folder and its temp folder (below), or read the folders (and agent packages) of other jobs, including jobs that
   start after it: the seeyourai home and the jobs folder are closed whole, with only the job's own folder, temp folder and package
   opened again (Claude Code's `filesystem.allowRead`; for Grok, patterns that name every other entry). Read, Glob and
-  Grep read only those,
+  Grep read only those. If a link in the home folder leads to a place that holds the
+  job's folder (say, its drive), everything beside the way down to the job's folder is closed, and that place is closed whole to
+  the job's commands,
 - write its checkout's `.git/config`, `.git/hooks`, `.git/commondir`, `.git/config.worktree`,
   `.git/objects/info/alternates` or `.gitmodules` (a Grok job cannot read or write the hooks and those pointers, and can
   still write `.git/config` and `.gitmodules`: its profile cannot make a single file read-only). On Linux the sandbox can only
