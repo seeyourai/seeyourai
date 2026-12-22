@@ -110,9 +110,9 @@ export function jobLines(job: JobFull, entries: readonly TerminalEntry[] | null,
   // The page shows the commits themselves, so the note with the command that fetches them is left off.
   const result = jobEnded(job) ? resultWithoutCommitsNote(job).trim() : ''
   if (result) {
-    // Its last words are often the result itself: said once.
+    // Its last words are often the result itself, or the end of it, after the summary it gave with `done`: said once.
     const last = out.at(-1)!
-    if (last.kind === 'say' && last.text.trim() === result) out[out.length - 1] = { ...last, kind: 'result' }
+    if (last.kind === 'say' && last.text.trim() && result.endsWith(last.text.trim())) out[out.length - 1] = { ...last, kind: 'result', text: result }
     else out.push({ id: 'result', direction: 'out', kind: 'result', ts: iso(job.endedAt), text: result })
   }
   return out

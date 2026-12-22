@@ -51,6 +51,9 @@ describe('a job as a conversation', () => {
   })
   test('last words that are the result are said once', () => {
     expect(words(jobLines({ ...job, status: 'done', result: 'All fixed. ' }, [say(1, 'All fixed.')])).slice(1)).toEqual([['result', 'All fixed.']])
+    // The result of a job that ended with `done` is its summary and then its last words.
+    expect(words(jobLines({ ...job, status: 'done', result: 'Two tests added.\n\nAll fixed.' }, [say(1, 'All fixed.')])).slice(1)).toEqual([['result', 'Two tests added.\n\nAll fixed.']])
+    expect(words(jobLines({ ...job, status: 'done', result: 'Two tests added.' }, [say(1, 'All fixed.')])).slice(1)).toEqual([['say', 'All fixed.'], ['result', 'Two tests added.']])
   })
   test('a question stands where it was asked, its answer where it was given, and so does what was typed here', () => {
     const questions = [{ id: 'q1', text: 'Which branch?', askedAt: T + 2 * min, answer: 'main', answeredAt: T + 4 * min, answeredBy: 'helperbot' }, { id: 'q2', text: 'Ship it?', askedAt: T + 7 * min }]
