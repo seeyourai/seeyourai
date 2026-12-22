@@ -523,7 +523,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
   test('copies a stopped worker left are removed at the next start', async () => {
     const home = await temp('left')
     await mkdir(join(home, 'jobs', '.checks', 'j-old01-x', 'work'), { recursive: true })
-    await sweepLeftovers({ home, botDirs: [] } as unknown as RunDeps, () => {})
+    await sweepLeftovers({ home, botDirs: [], env: { CLAUDE_CONFIG_DIR: join(home, 'claude') } } as unknown as RunDeps, () => {})
     expect(existsSync(join(home, 'jobs', '.checks'))).toBe(false)
   })
 })

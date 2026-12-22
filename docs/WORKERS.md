@@ -84,7 +84,7 @@ the agent reads it.
 - The worker can also run its own declared agents, whose sessions and memory are
   separate from jobs.
 
-**Where jobs live, and what is cleaned.** The job's folder is its checkout only; the small records (`<id>.json`, `<id>.events.jsonl`, `<id>.terminal.jsonl`) sit beside it in `<home>/jobs/`, so `job status` and `job logs` never need the checkout. The worker removes the folder when the job ends. A folder it kept because its commits could not be sent (`.kept/`) is removed after 3 days, and any leftover folder from a stopped run is removed too: on start, then every 10 minutes while no job or instance is running (each removal is one log line). The worker is not told when you run `job fetch`, so age is the rule there. On the primary, an ended job older than 30 days moves its record, events and terminal to `<home>/jobs-archive/`: `job list` and the dashboard show only recent jobs, and `job status <id>` and `job logs <id>` still find an archived one.
+**Where jobs live, and what is cleaned.** The job's folder is its checkout only; the small records (`<id>.json`, `<id>.events.jsonl`, `<id>.terminal.jsonl`) sit beside it in `<home>/jobs/`, so `job status` and `job logs` never need the checkout. The worker removes the folder when the job ends, and with it the job's Claude Code session, which is kept only while the job runs so that you can [take it over](#hand-it-a-job). A folder it kept because its commits could not be sent (`.kept/`) is removed after 3 days, and any leftover folder from a stopped run is removed too: on start, then every 10 minutes while no job or instance is running (each removal is one log line). The worker is not told when you run `job fetch`, so age is the rule there. On the primary, an ended job older than 30 days moves its record, events and terminal to `<home>/jobs-archive/`: `job list` and the dashboard show only recent jobs, and `job status <id>` and `job logs <id>` still find an archived one.
 
 ## Before you start
 
@@ -355,7 +355,21 @@ has run over 5 minutes with no output. `seeyourai job logs <id> --full` prints i
 - **Who may see it:** whoever may read the job's log.
 - **Older releases:** a worker without this sends its log as before, and there is no terminal and no Stop this command until it is updated.
 
-Taking over a job's session by hand is a plan, not built: [design](design/job-take-over.md).
+**Taking over a job.** When a job is stuck or going the wrong way, you can drive it yourself for a while and then let it go on.
+Open the running job in the dashboard and press **Take over**, under its terminal.
+
+1. The job stops where it is, within about 10 seconds. The command it was running is ended. From now on it does nothing by itself.
+2. Write what you want in the box. The job works on your message in its own session, so it still knows everything it did, and shows it in the terminal. Then it waits for your next message. **Stop this turn** ends what it is doing now.
+3. Press **Hand it back**. The job is told that you were there and goes on with its task by itself.
+
+- **If you walk away:** after 10 minutes without a message it goes on by itself.
+- **Time:** the job's time limit stands still while you have it, for 60 minutes at most in the life of one job. Then it is handed back.
+- **Who can do it:** only you, signed in to the dashboard. Not an agent, a member, another job or another computer; every message is checked. What agents write to the job waits until you hand it back.
+- **What it can do:** exactly what it could before. It has the same sandbox, files and network, and your messages do not widen them.
+- **What is kept:** your messages are part of the job's terminal, so whoever may read its log can read them. The session itself is deleted when the job ends.
+- **Which jobs:** Claude Code jobs that use the computer's own sign-in. A computer on an older release shows no button and says to update it first.
+
+How it works, and why it is not a full screen: [design](design/job-take-over.md).
 
 With more control, on the primary (an agent does the same from its session):
 
@@ -657,7 +671,7 @@ A job **cannot** (these walls were checked with real jobs on macOS; on a Linux w
 - load `CLAUDE.md` or skills of the worker or its agents, or any plugins, hooks or MCP servers other than its own job tools (only the
   agent's own package, above, as text). That means no Telegram, no mail and no dashboard tools,
 - ask anyone for permission (anything not allowed is refused), use the web tools (WebFetch never; WebSearch only when the owner
-  started it with `--web`, above), or keep a session.
+  started it with `--web`, above), or keep a session after it ends (while it runs, Claude Code keeps it on that computer, in a folder no other job can read).
 
 A repo job's setup step (above, "Setup before the agent") has network to its listed hosts and runs the repo's own
 install scripts as the worker user. Its known limits are listed there: it runs as the worker user, files it opened for

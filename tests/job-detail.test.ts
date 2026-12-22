@@ -196,3 +196,39 @@ describe('the terminal on the page', () => {
     expect(draw(null, {}, { ...base })).not.toContain('job-terminal')
   })
 })
+
+describe('taking a job over, on its page', () => {
+  const act = async () => {}
+  const job = { ...base, steerable: true, terminal: true, takeable: true } as JobFull
+  const draw = (o: object = {}, mayStop = true) => renderToStaticMarkup(h(JobDetailView, {
+    job: { ...job, ...o }, events, now: NOW, actions: { ...actions, stopCommand: act, takeOver: { start: act, say: act, stopTurn: act, handBack: act } },
+    terminal: { entries: [{ k: 'owner', at: NOW, text: 'look at <b>this</b>' }], next: 1, earlier: false, running: [], mayStop, ahead: 0 },
+  }))
+  const taken = (o: object = {}) => ({ takeOver: { at: NOW, state: 'waiting', unread: 0, ...o } })
+
+  test('a running job offers it to its owner only; an older computer is named', () => {
+    expect(draw()).toMatch(/data-testid="job-take-over"[^>]*>Take over</)
+    expect(draw({}, false)).not.toContain('job-take-over')
+    const old = draw({ takeable: undefined })
+    expect(old).not.toContain('data-testid="job-take-over"')
+    expect(old).toContain('update demo-linux first')
+    expect(draw({ status: 'done', outcome: 'done', endedAt: NOW })).not.toContain('job-take-over')
+  })
+  test('taken over: a box, Hand it back, one line; no Say box; the owner\'s words in the terminal as text', () => {
+    const html = draw(taken())
+    for (const x of ['You have taken over', 'job-take-over-box', '>Hand it back<', 'Nothing is running.', 'You: look at &lt;b&gt;this']) expect(html).toContain(x)
+    for (const x of ['job-say-box', 'Stop this turn', 'data-testid="job-take-over"']) expect(html).not.toContain(x)
+  })
+  test('in a turn it can be stopped; on the way back there is nothing more to send', () => {
+    expect(draw(taken({ state: 'turn', turn: 1 }))).toContain('>Stop this turn<')
+    expect(draw(taken({ state: 'turn', turn: 1, stopTurn: 1 }))).toMatch(/disabled=""[^>]*>Stopping…/)
+    const back = draw(taken({ state: 'turn', turn: 1, back: true }))
+    expect(back).toContain('goes on with its task by itself')
+    for (const x of ['job-take-over-box', '>Hand it back<']) expect(back).not.toContain(x)
+  })
+  test('anybody else sees that its owner has it, and gets no button', () => {
+    const html = draw(taken({ state: 'turn', turn: 1 }), false)
+    expect(html).toContain('Its owner has taken over this job')
+    for (const x of ['job-take-over-box', 'Hand it back', 'Stop this turn']) expect(html).not.toContain(x)
+  })
+})

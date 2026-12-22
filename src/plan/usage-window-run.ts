@@ -6,7 +6,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { defaultClaudeProjects } from '../lib/core/harness-home.ts'
 import { expandTilde } from '../lib/core/paths.ts'
-import { cwdKeys } from '../lib/core/transcript.ts'
+import { cwdKeys, isJobSessionDir } from '../lib/core/transcript.ts'
 import { traceCache, turnCostIn, type TraceTurn } from '../lib/claude/turn-trace.ts'
 import { canonicalId } from '../lib/core/board-model.ts'
 import { boardOf, withJobRecords, type UsageLine } from '../board/index.ts'
@@ -57,6 +57,7 @@ export async function gatherWindow(o: WindowOpts): Promise<WindowReport> {
   let dirs: string[] = []
   try { dirs = await readdir(base) } catch { /* no transcripts */ }
   for (const dir of dirs) {
+    if (isJobSessionDir(dir)) continue // a job's usage comes from its record
     const agent = byEncoded.get(dir)
     if (!agent) continue // only an agent's own project; a clone or job has its own records
     const leads = new Map<string, TraceTurn[]>()

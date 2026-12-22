@@ -53,14 +53,19 @@ const FILES = rec('j-fil555', {
   card: { bot: 'helperbot', id: 'TASK-4', written: 2, noteAt: 0, started: true, closed: true },
 })
 const WATCHED = rec('j-trm666', {
-  status: 'running', createdAt: NOW - ago('9m'), startedAt: NOW - ago('8m40s'), steerable: true, terminal: true,
+  status: 'running', createdAt: NOW - ago('9m'), startedAt: NOW - ago('8m40s'), steerable: true, terminal: true, takeable: true,
   card: { bot: 'helperbot', id: 'TASK-5', written: 1, noteAt: 0, started: true, closed: false },
 })
 const STUCK = rec('j-stk777', {
-  status: 'running', createdAt: NOW - ago('16m'), startedAt: NOW - ago('15m'), steerable: true, terminal: true,
+  status: 'running', createdAt: NOW - ago('16m'), startedAt: NOW - ago('15m'), steerable: true, terminal: true, takeable: true,
   card: { bot: 'helperbot', id: 'TASK-6', written: 1, noteAt: 0, started: true, closed: false },
 })
-const JOBS = [RUNNING, DONE, FAILED, PACKAGED, FILES, WATCHED, STUCK]
+const TAKEN = rec('j-tkn888', {
+  status: 'running', createdAt: NOW - ago('12m'), startedAt: NOW - ago('11m'), steerable: true, terminal: true, takeable: true,
+  takeOver: { at: NOW - ago('2m'), state: 'waiting', unread: 0 },
+  card: { bot: 'helperbot', id: 'TASK-7', written: 1, noteAt: 0, started: true, closed: false },
+})
+const JOBS = [RUNNING, DONE, FAILED, PACKAGED, FILES, WATCHED, STUCK, TAKEN]
 /** What the terminal route answers (workers/job-terminal-view.ts TerminalPage): an invented session. */
 const terminalOf = (start: string, entries: object[], running: object[]) => {
   const t0 = NOW - ago(start)
@@ -81,6 +86,13 @@ const TERMINALS = {
   'j-trm666': terminalOf('4m', [...SESSION, { k: 'cmd', id: 't4', text: 'bun test', at: NOW - ago('2m10s') }], [{ id: 't4', text: 'bun test', at: NOW - ago('2m10s'), stop: true }]),
   'j-stk777': terminalOf('9m', [...SESSION, { k: 'cmd', id: 't4', text: 'bun run dev', at: NOW - ago('7m25s') }], [{ id: 't4', text: 'bun run dev', at: NOW - ago('7m25s'), stop: true }]),
 }
+/** The same session after its owner took it over: one message, answered. */
+const TAKEN_TERMINAL = terminalOf('4m', [
+  ...SESSION, { k: 'cmd', id: 't4', text: 'bun run dev' }, { k: 'done', id: 't4', text: '' },
+  { k: 'note', text: 'The owner took over: the job was stopped where it was, and does nothing by itself now.' },
+  { k: 'owner', text: 'Do not start the site. Which test still fails?' },
+  { k: 'say', text: 'Only "ignores a link to another site". The last edit should fix it, and I have not run the tests since.' },
+], [])
 /** The two made-up screenshots the file route answers with (a gradient each: no real page, nothing to license). */
 const SHOTS: Record<string, Buffer> = {
   'sign-in.png': Buffer.from(gradientPng(640, 400, [30, 60, 110], [200, 210, 235], false)),
@@ -97,19 +109,21 @@ const EVENTS: Record<string, { type: string; text: string }[]> = {
   ],
   'j-fai333': [{ type: 'text', text: 'Starting' }, { type: 'error', text: 'lost contact with the worker' }],
   'j-trm666': [{ type: 'text', text: 'One case is left: a link to another site must be ignored.' }, { type: 'tool', text: '$ bun test' }],
+  'j-tkn888': [{ type: 'tool', text: '$ bun run dev' }, { type: 'progress', text: 'The owner took over: the job was stopped where it was, and does nothing by itself now.' }],
   'j-stk777': [{ type: 'text', text: 'One case is left: a link to another site must be ignored.' }, { type: 'tool', text: '$ bun run dev' }],
   'j-fil555': [{ type: 'text', text: 'Built the site' }, { type: 'tool', text: '$ bun run build' }, { type: 'text', text: 'Saved two screenshots and site.zip.' }],
 }
 const answer = Object.fromEntries([
   ['**/api/jobs?*', { jobs: JOBS }],
   ...JOBS.map(j => [`**/api/jobs/${j.id}/events?*`, { job: j, events: EVENTS[j.id], next: EVENTS[j.id]!.length }] as [string, unknown]),
-  ...Object.entries(TERMINALS).map(([id, t]): [string, unknown] => [`**/api/jobs/${id}/terminal*`, t]),
+  ...Object.entries({ ...TERMINALS, 'j-tkn888': TAKEN_TERMINAL }).map(([id, t]): [string, unknown] => [`**/api/jobs/${id}/terminal*`, t]),
 ])
 const base = { motion: 'reduce', answer, path: '/bot/helperbot/activity' } as const
 const drawn = (id: string) => `!!document.querySelector('[data-testid="run-${id}"]')`
 const open = (id: string) => `document.querySelector('[data-testid="run-${id}"]').click()`
 const shown = `!!document.querySelector('[data-testid="job-detail"]') && document.querySelectorAll('[data-testid="job-event"]').length > 0`
 const shown_terminal = `document.querySelectorAll('[data-testid="terminal-cmd"]').length === 3`
+const shown_taken = `!!document.querySelector('[data-testid="job-taken-over"]') && document.querySelectorAll('[data-testid="terminal-owner"]').length === 1`
 const shown_pkg = `!!document.querySelector('[data-testid="job-package"]')`
 const shown_files = `document.querySelectorAll('[data-testid="job-file-image"]').length === 2 && [...document.querySelectorAll('[data-testid="job-file-image"]')].every(i => i.complete && i.naturalWidth > 0)`
 /** The file route answers with the made-up screenshots, then the run is opened. */
@@ -153,13 +167,19 @@ export const scenes: Scene[] = [
   shot('job-detail-failed-phone', 'A failed job (phone, light): why it failed and its log, no Cancel or Say', 'board', {
     ...base, size: PHONE, storage: LIGHT, ready: drawn('j-fai333'), act: open('j-fai333'), then: shown, final: `${text('the worker disconnected')} && !document.querySelector('[data-testid="job-cancel"]')`,
   }),
-  shot('job-terminal-running-desktop', 'A running job (desktop, dark): its terminal in a wider sheet, on top what runs now and for how long with Stop this command, then Say, Cancel and the folded log', 'board', {
+  shot('job-terminal-running-desktop', 'A running job (desktop, dark): its terminal in a wider sheet, on top what runs now and for how long with Stop this command, under it Take over, then Say, Cancel and the folded log', 'board', {
     ...base, size: WIDE, ready: drawn('j-trm666'), act: open('j-trm666'), then: shown_terminal, final: `${text('2 min 1')} && !!document.querySelector('[data-testid="job-stop-command"]') && !document.querySelector('[data-testid="job-stuck"]')`,
   }),
   shot('job-terminal-stuck-desktop', 'A job whose command has run over 5 minutes with no output (desktop, dark): the top line says it may be stuck and points at Stop this command', 'board', {
     ...base, size: WIDE, ready: drawn('j-stk777'), act: open('j-stk777'), then: shown_terminal, final: `${text('it may be stuck')} && !!document.querySelector('[data-testid="job-stop-command"]')`,
   }),
   shot('job-terminal-running-phone', 'A running job\'s terminal on a phone (light page, the terminal itself dark)', 'board', {
-    ...base, size: PHONE, storage: LIGHT, ready: drawn('j-trm666'), act: open('j-trm666'), then: shown_terminal, final: `${text('2 min 1')} && !!document.querySelector('[data-testid="job-say-box"]')`,
+    ...base, size: PHONE, storage: LIGHT, ready: drawn('j-trm666'), act: open('j-trm666'), then: shown_terminal, final: `${text('2 min 1')} && !!document.querySelector('[data-testid="job-say-box"]') && !!document.querySelector('[data-testid="job-take-over"]')`,
+  }),
+  shot('job-take-over-desktop', 'A job its owner has taken over (desktop, dark): their message and its answer in the terminal, under it one line on what is happening, the message box and Hand it back', 'board', {
+    ...base, size: WIDE, ready: drawn('j-tkn888'), act: open('j-tkn888'), then: shown_taken, final: `${text('You have taken over')} && !!document.querySelector('[data-testid="job-hand-back"]')`,
+  }),
+  shot('job-take-over-phone', 'A job its owner has taken over, on a phone (light page)', 'board', {
+    ...base, size: PHONE, storage: LIGHT, ready: drawn('j-tkn888'), act: open('j-tkn888'), then: shown_taken, final: `${text('You have taken over')} && !!document.querySelector('[data-testid="job-take-over-box"]')`,
   }),
 ]

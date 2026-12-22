@@ -9,7 +9,7 @@ import { defaultClaudeProjects } from '../lib/core/harness-home.ts'
 import { expandTilde } from '../lib/core/paths.ts'
 import { breakTotal, costParts, zeroBreak, type CostBreakdown } from './pricing.ts'
 import { hasAny, TranscriptCache, type TranscriptFold } from '../lib/claude/transcript-cache.ts'
-import { cwdKeys, escapeCwd } from '../lib/core/transcript.ts'
+import { cwdKeys, escapeCwd, isJobSessionDir } from '../lib/core/transcript.ts'
 
 // Re-exported for callers of this module; pricing itself is in plan/pricing.ts.
 export type { CostBreakdown }
@@ -318,6 +318,7 @@ async function gatherUsageUncached(opts: UsageOpts): Promise<Usage> {
   }
 
   for (const d of dirs) {
+    if (isJobSessionDir(d)) continue // counted from the job's record (job-costs.ts)
     const projPath = join(base, d)
     if (!(await stat(projPath).then(s => s.isDirectory()).catch(() => false))) continue
     const files = await collectFiles(projPath)

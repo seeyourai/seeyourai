@@ -2188,7 +2188,7 @@ describe('end to end: a primary daemon, a worker, a fake claude', () => {
       expect(seen).toContain('and open a PR')
       expect(seen).toContain(`PWD:${join(await realpath(h.workerHome), 'jobs', id)}`)
       // A job for a bot comes with its agent package, fetched over the pinned connection, as a prompt file in a read-only folder outside the job's own; nothing else loads.
-      for (const a of ['-p', '--strict-mcp-config', '--no-session-persistence']) expect(seen).toContain(`ARG:${a}\n`)
+      for (const a of ['-p', '--strict-mcp-config', '--session-id']) expect(seen).toContain(`ARG:${a}\n`) // kept while it runs, so its owner can take it over
       expect(seen).not.toContain('ARG:--safe-mode')
       expect(seen).toContain('ARG:--setting-sources\nARG:\n')
       expect(seen).toContain('ARG:--append-system-prompt-file\n')

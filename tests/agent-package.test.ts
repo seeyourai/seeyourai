@@ -641,7 +641,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done."}'
     await mkdir(join(home, 'jobs', 'j-old000001.grok'), { recursive: true })
     await writeFile(join(home, 'jobs', 'j-old000001.grok', 'auth.json'), '{}')
     const lines: string[] = []
-    await sweepLeftovers({ home, botDirs: [] } as never, l => lines.push(l))
+    await sweepLeftovers({ home, botDirs: [], env: { CLAUDE_CONFIG_DIR: join(home, 'claude') } } as never, l => lines.push(l))
     expect((await readdir(join(home, 'jobs'))).filter(n => n !== '.package').sort()).toEqual(['keep.txt'])
     expect(await readdir(join(home, 'jobs', '.package'))).toEqual([])
     expect(await readdir(join(home, 'worker', 'run'))).toEqual([])

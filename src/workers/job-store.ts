@@ -14,6 +14,7 @@ import { cleanDiffStat, type DiffStat } from './diff-stat.ts'
 import { cleanLeftOut, type JobOutput, type OutputLeftOut } from './job-output-words.ts'
 import { endsWithQuestion, runnerOf, type JobBilling, type JobOutcome, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 import { type JobPackage } from '../link/package-view-types.ts'
+import { pausedMs, type TakeOver } from './take-over-record.ts'
 import { PACKAGE_TTL_MS } from '../link/package-names.ts'
 export { runnerOf, withRunRecord, JOB_BILLINGS, JOB_OUTCOMES, JOB_RUNNERS, type JobBilling, type JobOutcome, type JobProposal, type JobQuestion, type JobRunner, type JobTokens } from './run-record.ts'
 export { type JobPackage } from '../link/package-view-types.ts'
@@ -155,6 +156,12 @@ export interface Job {
   terminal?: true
   /** The owner asked to end this one running command (the id of its tool call); its worker hears it with each heartbeat's answer. */
   stopCommand?: { id: string; at: number; by: string }
+  /** Its worker keeps its session, so the owner may take it over (workers/take-over.ts). */
+  takeable?: true
+  /** The owner has taken it over (take-over-record.ts). Gone once it works by itself again. */
+  takeOver?: TakeOver
+  /** How long it was taken over before, in all: its time limit stood still (take-over-record.ts pausedMs). */
+  pausedMs?: number
   /** The job's turn is over (its result came; its input is closed): a message now would be lost. */
   turnDone?: true
   /** The job called its done tool; its worker has not reported the end yet. The worker's finish (or the lost-worker sweep) ends the job with this summary, so its commits can still arrive. */
@@ -429,7 +436,7 @@ export function movable(job: Job, worker: string): string | null {
 
 /** The job as it is when queued on `to`: nothing of its first attempt's claim is kept. */
 export function moveJob(job: Job, to: string, placed: string, now: number): Job {
-  const { jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, ...rest } = job
+  const { jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, takeOver: _to, pausedMs: _p, ...rest } = job
   return { ...rest, worker: to, status: 'queued', seq: 0, placed: placed.slice(0, 240), moved: { from: job.worker, at: now } }
 }
 
@@ -500,7 +507,7 @@ export function requestCancel(job: Job, now: number, reason = 'cancelled', o: { 
 }
 
 function end(job: Job, status: JobStatus, now: number, reason?: string, more: Partial<Job> = {}): Job {
-  const { jobKeyHash: _gone, ...rest } = job
+  const { jobKeyHash: _gone, takeOver: _over, ...rest } = job
   const outcome: JobOutcome = status === 'done' ? 'done' : status === 'failed' ? 'failed' : 'interrupted'
   return { ...rest, outcome, ...more, status, endedAt: now, ...(reason ? { reason } : {}) }
 }
@@ -638,7 +645,7 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
   if (dialsOf(job).lifetime === 'open') return job
   // This computer is back from a stall and has not heard the worker since: no timeout until it does, or until the lost check
   // above ends it, so finished work is never lost to this computer's own sleep. Never longer than HELD_MAX_MS.
-  const over = now - started > job.timeoutSec * 1000
+  const over = now - started - pausedMs(job, now) > job.timeoutSec * 1000
   if (silent) return over && job.heldAt === undefined ? { ...job, heldAt: now } : job
   if (over) return requestCancel(job, now, `timed out after ${job.timeoutSec}s`, { timedOut: true })
   return job

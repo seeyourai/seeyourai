@@ -552,7 +552,7 @@ describe('running a job here', () => {
     expect(deny).toContain(join(rh, 'local-jobs', 'run-0'))
     expect(deny.some(d => d === own || d.startsWith(`${own}/`) || d.endsWith(id))).toBe(false)
     expect(set.sandbox.filesystem.allowRead).toContain(own)
-    for (const a of ['-p', '--strict-mcp-config', '--no-session-persistence']) expect(seen).toContain(`ARG:${a}\n`)
+    for (const a of ['-p', '--strict-mcp-config', '--session-id']) expect(seen).toContain(`ARG:${a}\n`)
     for (const v of ['TELEGRAM_', 'SEEYOURAI_', 'GH_TOKEN', 'ANTHROPIC_', 'BOT_NAME']) expect([v, seen.replace(/ENV:SEEYOURAI_JOB=j-[a-z0-9]+\n/, '').includes(`ENV:${v}`)]).toEqual([v, false])
     expect(seen).not.toContain('fake-')
     // Its folder and settings file are gone (only the job records stay in jobs/).

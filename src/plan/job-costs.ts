@@ -2,7 +2,8 @@
 //
 // The buckets the plan meter uses come from Claude Code transcripts (plan/usage.ts gatherUsage). A job runs with
 // `--no-session-persistence` (workers/job-command.ts jobArgs), so it leaves none, and a computer that only runs jobs
-// would show almost no work. The primary keeps each job's record (worker, start, end, cost), so the cost is spread
+// would show almost no work. (One whose owner may take it over keeps its session until it ends, workers/job-session.ts: the
+// scans of transcripts leave those folders out, isJobSessionDir, so it is counted here like the rest.) The primary keeps each job's record (worker, start, end, cost), so the cost is spread
 // over the buckets of its run here. Pure: no files, no clock of its own.
 //
 // What counts (everything else is left out, never guessed):

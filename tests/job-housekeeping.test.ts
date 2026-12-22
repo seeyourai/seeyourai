@@ -69,7 +69,7 @@ describe('the worker timer sweep', () => {
     await writeFile(join(jobsDir(h), 'j-ffffffffff', 'big'), 'x')
     await mkdir(join(jobsDir(h), '.tmp', 'j-ffffffffff', 'deep'), { recursive: true })
     const lines: string[] = []
-    await sweepLeftovers({ home: h, botDirs: [] } as never, l => lines.push(l))
+    await sweepLeftovers({ home: h, botDirs: [], env: { CLAUDE_CONFIG_DIR: join(h, 'claude') } } as never, l => lines.push(l))
     expect(await exists(join(jobsDir(h), 'j-ffffffffff'))).toBe(false)
     expect(await exists(join(jobsDir(h), '.tmp'))).toBe(false)
     expect(lines.filter(l => l.includes('removed a folder left by an earlier run'))).toHaveLength(1)

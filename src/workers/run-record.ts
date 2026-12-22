@@ -4,6 +4,7 @@
 // are left absent. A cost is only ever a number a runner reported, never a guess.
 
 import type { DiffStat } from './diff-stat.ts'
+import type { TakeOverView } from './take-over-view.ts'
 import type { JobPackage } from '../link/package-view-types.ts'
 
 /** What a job ran with, as the record names it (the job's `harness` is the setting; this is the label). */
@@ -99,6 +100,10 @@ export interface JobFull extends RunRecordJob {
   steerable?: true
   terminal?: true
   stopCommand?: { id: string; at: number }
+  /** Its owner may take it over, has (take-over-view.ts), and for how long before now, in all. */
+  takeable?: true
+  takeOver?: TakeOverView
+  pausedMs?: number
   turnDone?: true
   instance?: string
   /** A clone's job (an interactive session, not a task): its id and chat thread. It writes no event log; its record is its conversation. */

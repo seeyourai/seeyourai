@@ -92,7 +92,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())
-    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), terminal: said.includes('terminal') }
+    const features = { package: said.includes('package'), packageV2: said.includes('package-v2'), tools: said.includes('job-tools'), sdk: said.includes('sdk-runner'), instance: said.includes('instance'), steer: said.includes('steer'), web: said.includes('web-tools'), browserPreflight: said.includes('browser-preflight'), late: said.includes('late-delivery'), start: said.includes('helper-start'), terminal: said.includes('terminal'), takeOver: said.includes('take-over') }
     // The owner's job-slot setting for this worker: how many jobs it may have open at once (default: Auto, up to 10). It is also told to the worker.
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
@@ -124,6 +124,8 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
         ...(got.job.lateOk ? { late: true } : {}),
         // This computer keeps what the job's terminal shows, and this worker sends it (workers/terminal-feed.ts).
         ...(got.job.terminal ? { terminal: true } : {}),
+        // The owner may take it over from here (workers/take-over.ts): the worker keeps its session.
+        ...(got.job.takeable ? { takeOver: true } : {}),
         // This computer keeps files a one-shot job brings back (workers/job-outputs.ts): the worker makes the folder and tells the job. An older worker ignores it.
         ...(got.job.instance ? {} : { files: true }),
       },
@@ -254,7 +256,7 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     return r.ok ? Response.json({ ok: true }, nostore) : no(r.error, r.status)
   }
   if (m[2] === 'events') {
-    const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
+    const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [], b.takeOver)
     return r.ok ? Response.json(r.job, nostore) : no(r.error, r.status)
   }
   // The worker may not read this repo: once, before any agent started, the job goes to another computer.
