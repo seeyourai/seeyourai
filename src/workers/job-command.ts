@@ -149,6 +149,10 @@ export function jobEnv(ambient: Record<string, string | undefined>, o: { claudeL
   }
   return {
     ...env,
+    // Bash reads ~/.bashrc for a `-c` command when its stdin is a socket (how Node starts a child) and no shell is above it
+    // (SHLVL unset): it takes itself for an rsh/ssh command. The sandbox closes the home, so every command of a job on Linux
+    // printed "~/.bashrc: Permission denied", once per shell. With a level already set, bash never tries; nothing is opened.
+    SHLVL: '1',
     DISABLE_AUTOUPDATER: '1',
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1',
