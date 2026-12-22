@@ -378,6 +378,24 @@ Each run also fetches the Android app of the release it installed, `seeyourai-an
 
 Or press **Update** under This harness on the dashboard's Computers page: it shows this version and the latest release (asked at most every 10 minutes, or with **Check now**), and runs the same update for the release it showed.
 
+### Keep macOS's privacy answers across updates (optional)
+
+A release is signed ad hoc, which macOS knows only by the file's contents, so after each update it asks again about another drive, Documents or the network. A Mac nobody is at waits on that question. To stop it, at a terminal on that Mac:
+
+```bash
+seeyourai signing on       # asks for the owner: Touch ID (or the Mac's password), or your seeyourai PIN, password or recovery code
+seeyourai daemon restart
+seeyourai signing status
+```
+
+With no PIN, password or recovery code set and no Touch ID prompt available (inside tmux, for example), it refuses: set a PIN first (`seeyourai auth pin`).
+
+`on` makes a self-signed certificate once and signs the installed binary with it. From then on `seeyourai update` and the installer sign each new build the same way, so macOS may ask one last time and then keeps the answer. If signing fails, the update goes on without it and says so. The key is in `~/.seeyourai/signing/`. seeyourai never sends it anywhere and leaves it out of `seeyourai backup`, but other backups of your home folder, such as Time Machine, include it; your login keychain is not touched. If the folder is lost or damaged, delete what is left and run `seeyourai signing on` again: macOS asks once more.
+
+**The risk:** a program running as your user that reads that folder can sign itself as seeyourai and get the same privacy answers. Sandboxed jobs (Claude Code, Ollama, Grok) cannot read it. Codex and Antigravity jobs, and your agents, run as you and can.
+
+`seeyourai signing off` stops signing later updates, but does not end that risk. To end it, delete `~/.seeyourai/signing/` too, and any copy in your backups. macOS asks again after the next update.
+
 ### A checkout
 
 Or press **Update** under This harness on the dashboard's Computers page: it runs the same command for the commit the page showed (if the remote moved meanwhile, it refuses and asks you to look again), and waits for the dashboard to come back.

@@ -222,7 +222,7 @@ describe('generated files (restricted profile)', () => {
       `${HH}/provisioned/other-11111111`,     // another provisioned bot
       `${HH}/provisioned/.removed`,           // removed bots
       `${HOME}/.claude`,
-      `${HH}/bots`, `${HH}/auth`, `${HH}/channels`, `${HH}/mail`, `${HH}/config`, `${HH}/templates`, `${HH}/secrets`, `${HH}/extra-dir`,
+      `${HH}/bots`, `${HH}/auth`, `${HH}/channels`, `${HH}/mail`, `${HH}/config`, `${HH}/templates`, `${HH}/secrets`, `${HH}/signing`, `${HH}/extra-dir`,
     ]) {
       expect(deny).toContain(`Read(/${d})`)
       expect(deny).toContain(`Read(/${d}/**)`)

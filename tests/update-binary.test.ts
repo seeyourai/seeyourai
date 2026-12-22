@@ -4,6 +4,7 @@
 // "binary" is a small shell script that prints `seeyourai <version>`; a temp folder stands in
 // for the binary's. Nothing here reaches the network, launchd or a real dashboard.
 
+import { SIGN_IDENTIFIER, SIGNED_SAYS, writeSigningChoice, type SignExec } from '../src/lib/system/macos-signing.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -378,6 +379,15 @@ describe('seeyourai update, binary install', () => {
     expect(readFileSync(binary, 'utf8')).toBe(OLD)
   })
 
+  test('macOS: signing is on but its identity is gone: the update goes on and says it is not signed', async () => {
+    writeSigningChoice(home, true)
+    expect(await run({}, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: true }) })).toBe(EXIT.ok)
+    expect(text()).toContain('missing or incomplete: this update is not signed')
+    writeSigningChoice(home, false)
+    expect(await run({}, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: true }) })).toBe(EXIT.ok)
+    expect(text().split('this update is not signed')).toHaveLength(2)
+  })
+
   test('macOS: its own file, and an ad-hoc signature when the one it has does not hold', async () => {
     codesigned.length = 0
     expect(await run({}, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: false }) })).toBe(EXIT.ok)
@@ -390,6 +400,73 @@ describe('seeyourai update, binary install', () => {
     codesigned.length = 0
     expect(await run({ force: true, current: '2026.12.2' }, { platform: 'darwin', arch: 'arm64', exec: exec({ codesignOk: true }) })).toBe(EXIT.ok)
     expect(codesigned.map(c => c[1])).toEqual(['-v'])
+  })
+
+  const SHA = 'AB'.repeat(20)
+  /** An identity that looks whole, and every signing command answered by a stub (`security` is never run). */
+  const identity = (o: { fail?: boolean; wontRun?: boolean } = {}) => {
+    writeSigningChoice(home, true)
+    mkdirSync(join(home, 'signing'), { recursive: true })
+    for (const n of ['identity.p12', 'p12-pass', 'cert.pem']) writeFileSync(join(home, 'signing', n), 'demo\n')
+    const signed: string[] = []
+    const stub: SignExec = async cmd => {
+      const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+      if (cmd[1] === 'x509') return ok(`SHA1 Fingerprint=${SHA.match(/../g)!.join(':')}`)
+      if (cmd[1] === 'list-keychains') return ok('    "/tmp/demo/login.keychain-db"')
+      if (cmd[1] === '--force') { signed.push(cmd.at(-1)!); writeFileSync(cmd.at(-1)!, script('2026.12.2') + '# signed\n'); return { code: o.fail ? 1 : 0, stdout: '', stderr: '' } }
+      if (cmd[1] === '-d') return { code: 0, stdout: '', stderr: `identifier "${SIGN_IDENTIFIER}" and certificate leaf = H"${SHA.toLowerCase()}"` }
+      if (cmd[1] === 'version') return o.wontRun ? { code: 137, stdout: '', stderr: 'Killed' } : ok('seeyourai 2026.12.2')
+      return ok()
+    }
+    return { signed, signing: { exec: stub } }
+  }
+  const mac = { platform: 'darwin', arch: 'arm64' }
+
+  test('macOS with no signing identity: as before, not a word about it', async () => {
+    codesigned.length = 0
+    expect(await run({}, { ...mac, exec: exec({ codesignOk: true }) })).toBe(EXIT.ok)
+    expect(codesigned.map(c => c[1])).toEqual(['-v'])
+    expect(text()).not.toMatch(/identity|signed|privacy/)
+  })
+
+  test('macOS with an identity: signs the download, never the running binary', async () => {
+    const id = identity()
+    codesigned.length = 0
+    expect(await run({}, { ...mac, exec: exec({ codesignOk: false }), signing: id.signing })).toBe(EXIT.ok)
+    expect(id.signed).toHaveLength(1)
+    expect(id.signed[0]).toContain('.seeyourai.download.')
+    expect(codesigned).toEqual([]) // no ad hoc one needed
+    expect(text()).toContain(SIGNED_SAYS)
+    expect(readFileSync(binary, 'utf8')).toContain('# signed')
+    expect(statSync(binary).mode & 0o777).toBe(0o755)
+    onlyTheBinary()
+  })
+
+  test('macOS with signing turned off: does not sign', async () => {
+    const id = identity()
+    writeSigningChoice(home, false)
+    expect(await run({}, { ...mac, exec: exec({ codesignOk: true }), signing: id.signing })).toBe(EXIT.ok)
+    expect(id.signed).toEqual([])
+    expect(text()).not.toContain(SIGNED_SAYS)
+  })
+
+  test('macOS with an identity but no choice: does not sign', async () => {
+    const id = identity()
+    rmSync(join(home, 'computer-settings.json'))
+    expect(await run({}, { ...mac, exec: exec({ codesignOk: true }), signing: id.signing })).toBe(EXIT.ok)
+    expect(id.signed).toEqual([])
+  })
+
+  for (const [what, o] of [['signing fails', { fail: true }], ['the signed copy does not run', { wontRun: true }]] as const) test(`macOS: when ${what}, one warning and the update goes on with the release's own bytes`, async () => {
+    const id = identity(o)
+    codesigned.length = 0
+    expect(await run({}, { ...mac, exec: exec({ codesignOk: false }), signing: id.signing })).toBe(EXIT.ok)
+    expect(out.filter(l => l.startsWith('warn:'))).toEqual([expect.stringContaining("could not sign it with this Mac's identity")])
+    expect(codesigned.map(c => c[1])).toEqual(['-v', '-s'])
+    expect(text()).toContain('signed: ad hoc')
+    expect(text()).not.toContain(SIGNED_SAYS)
+    expect(readFileSync(binary, 'utf8')).toBe(script('2026.12.2'))
+    onlyTheBinary()
   })
 
   test('the folder SEEYOURAI_RELEASE_URL names: its version is what its binary says; no token goes there', async () => {

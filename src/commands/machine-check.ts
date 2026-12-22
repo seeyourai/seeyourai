@@ -25,6 +25,7 @@ import { howToInstall, installNote, toolDirs } from '../lib/system/tool-dirs.ts'
 import { lastTickAt, tickedBy, TICK_STALE_MS, tickIsRunning } from '../lib/core/clock-stamp.ts'
 import { compiledBinary, assets } from '../lib/core/assets.ts'
 import { BINARY_INSTALL } from '../lib/core/binary-install.ts'
+import { identityState, signingChosen, signState, type SignState } from '../lib/system/macos-signing.ts'
 import { memoryInboxChecks, sameTogether } from '../brain-care/app.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { describePortal, readPortalState, readPrivateKey, describeRegistry, readRecord, readRegistryConfig, readShare } from '../portal/index.ts'
@@ -34,7 +35,7 @@ import { channelsOn, deliveryOf } from '../channels/index.ts'
 import { ago } from '../lib/core/ago.ts'
 
 export interface MachineCheck {
-  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'job-sandbox' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'portal' | 'cli' | 'memory-inbox'
+  id: 'claude' | 'login' | 'tmux' | 'bun' | 'cron' | 'daemon' | 'linger' | 'channels' | 'channels-check' | 'job-sandbox' | 'ollama' | 'speech' | 'units' | 'services' | 'telegram' | 'registry' | 'portal' | 'cli' | 'memory-inbox' | 'signing'
   label: string
   required: boolean
   /** warn = works, but look at it. unknown = cannot be told from here. */
@@ -80,6 +81,8 @@ export interface MachineDeps {
   only?: MachineCheck['id'][]
   /** The worker's job sandbox on Linux (detectJobSandbox). Not asked unless given; a row appears only when there is something to say. */
   jobSandbox?: () => Promise<SandboxState>
+  /** Code signing of the installed binary (macOS). Default: asked of `codesign`. */
+  signing?: () => Promise<SignState>
   /** The Telegram channel's upstream base. Default: read from channels/telegram/UPSTREAM.md. */
   telegramBase?: () => Promise<TelegramBase | null>
 }
@@ -368,6 +371,19 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
   })
   add('portal', 'Portal check-in', false, async () =>
     describePortal(await readPortalState(d.seeyouraiHome), (await readPrivateKey(d.seeyouraiHome)) !== null, now))
+  // Only for a computer whose owner turned signing on (`seeyourai signing on`).
+  if (mac && binary && signingChosen(d.seeyouraiHome)) {
+    const dir = join(d.seeyouraiHome, 'signing')
+    add('signing', 'Privacy answers kept across updates', false, async () => {
+      const id = identityState(dir)
+      if (id === 'partial') return { state: 'warn', detail: `Signing is on, but the identity in ${dir} is incomplete, so updates are not signed.`, fix: { text: `Delete ${dir}, then run seeyourai signing on (macOS will ask about privacy once more).` } }
+      if (id === 'none') return { state: 'warn', detail: `Signing is on, but ${dir} has no identity, so updates are not signed.`, fix: { text: 'Make a new identity (macOS will ask about privacy once more).', command: 'seeyourai signing on' } }
+      const st = await (d.signing ?? (() => signState(binary, exec)))()
+      if (st.state === 'unknown') return { state: 'unknown', detail: 'Could not read the code signature.' }
+      if (st.state === 'local') return { state: 'ok', detail: "Signed with this Mac's seeyourai identity: macOS keeps its privacy answers when seeyourai updates." }
+      return { state: 'warn', detail: "Signing is on, but the installed seeyourai is not signed with this Mac's identity: macOS forgets its privacy answers when it updates.", fix: { text: 'Sign it again.', command: 'seeyourai signing on' } }
+    })
+  }
   add('ollama', 'Ollama', false, ollama)
   add('speech', 'Speech to text', false, speech)
   if (d.shell) {

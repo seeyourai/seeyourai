@@ -6,7 +6,7 @@
 // schedules, mail and channel state. SQLite files are copied with VACUUM INTO, never raw.
 // Out: agent brains in git (their own git remote: the manifest lists path, remote and HEAD; a declared
 // folder with no git inside the home is carried instead, it has no other copy), caches,
-// browser profiles, node_modules, runtime files (pid, socket, lock), logs and files over a size
+// this Mac's signing key, browser profiles, node_modules, runtime files (pid, socket, lock), logs and files over a size
 // cap, symlinks. Everything left out is listed in the manifest with its reason.
 
 import { Database } from 'bun:sqlite'
@@ -25,11 +25,12 @@ const DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024
 const DEFAULT_MAX_LOG_BYTES = 1024 * 1024
 /** Folders that are never worth carrying: rebuilt on demand, or too big for what they are. */
 const REGENERABLE_DIRS = new Set(['node_modules', 'cache', '.cache', 'caches', 'browser', 'renders', 'media-renders', 'tmp', '.tmp', 'pids'])
-/** Top-level folders of the home that are not data: the installed command and brain clones. */
+/** Top-level folders of the home that are not carried: the installed command, brain clones, this Mac's signing key. */
 const TOP_LEVEL_SKIPS: Record<string, string> = {
   bin: 'the installed command (reinstall it)',
   checkouts: 'agent brain clones (listed under brains; they have their own remote)',
   backups: 'earlier backups',
+  signing: "this Mac's signing key (it never leaves the computer; `seeyourai signing on` makes a new one)",
   index: 'the history index (a rebuildable copy; `seeyourai index rebuild` makes it again)',
 }
 const RUNTIME_FILE_RE = /\.(pid|sock|lock|stamp)$|^\.launch-gate\./
