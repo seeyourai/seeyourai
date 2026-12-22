@@ -2,7 +2,7 @@
 
 *Experimental. [Workers](WORKERS.md) is the reference; this page is one part of it.*
 
-Instead of pressing Run now on each card, you can hand an agent's board to a run that takes the ready cards one after another, within a budget, and tells you once at the end.
+Instead of pressing Run now on each card, you can hand an agent's board to a run that takes the ready cards one after another, within a budget, and tells you once at the end. Or let it [keep going](#keep-going-a-run-that-stays-on): it stays on and takes cards as they become ready.
 
 **A card is ready** when it is in To Do, is not an idea, is not assigned to you, is not blocked (no `blocked` or `needs-you` label, and every card it depends on is Done), **and has the label `ready`**. Nothing runs off the queue unless you marked it. The run takes ready cards from the top of the queue down, and skips a card that already has an open job.
 
@@ -46,7 +46,7 @@ seeyourai queue stop
 |---|---|---|
 | `--bot` | the main agent | Whose board to work. Only that agent's own board, as for Run now. |
 | `--slots` | 2 (1 to 6) | Jobs at once. When one ends, the next ready card is taken. |
-| `--window` | `overnight` | `now`, `overnight` (22:00 to 07:00, this computer's local time), or `HH:MM-HH:MM`. A window that has not opened yet waits for it. |
+| `--window` | `overnight` | `now`, `overnight` (22:00 to 07:00, this computer's local time), `HH:MM-HH:MM`, or `always` ([keep going](#keep-going-a-run-that-stays-on)). A window that has not opened yet waits for it. |
 | `--max-jobs` | 10 | Most cards taken in the run. |
 | `--max-hours` | the window; 8 for `now` | Most hours of taking cards, from when it starts. |
 | `--max-usd` | 10 | Most the API-key jobs of the run may spend in all. A key job is taken only if its cap (the card's `budget:` label, the agent's setting, else $5, never above your own ceiling for key jobs) fits in what is left, and the job is refused again when it is made if its real cap would not fit; `0` means no key job at all. |
@@ -57,5 +57,28 @@ Each card becomes a normal Run now job: the card moves to In Progress, it runs w
 **One message.** The jobs of a run send you no notice of their own. The card's agent gets the same "job ended" mail as for any job, as each one ends, so it can look at the work. When the run has ended and its jobs have finished, you get **one summary** through the agent's own channel: what ran, what is blocked, failed or waiting for your answer, what was skipped and why, the API key spend, and why it stopped. A summary that falls in quiet hours (21:30 to 07:00) waits until they end. A job whose worker lost its connection counts as failed in the summary; if its end arrives later ([A lost connection](WORKERS.md#a-lost-connection)), its card gets a new closing note, but the summary is not sent again.
 
 **Who may start it.** Only the owner, as for Run now: a signed-in owner session on the dashboard, or the owner at the terminal. Jobs on this computer follow the Terminal switch too. A job billed to an API key is allowed in a run only when it was started from an owner session where sign-in is required; otherwise those cards are skipped and named in the summary. An agent, a worker or a limited device cannot start the queue. A device at No Terminal or above can look at the status and stop it; starting needs the owner. It never takes a card assigned to you, and never works a board other than the one named. A card whose dependencies finish while the run is going is picked up then, not before. A run stops taking cards (running jobs finish) when what let it start changes after the start: the Terminal is turned off for this computer, sign-in is turned off (after a start made with it on), or every Owner device is signed out at once ("sign out all owners"), or the dashboard password or PIN is changed. The starting session itself may end right away (the terminal command signs out after it starts the run); that does not stop it. A run keeps working while a job is still running, so a card that becomes ready then is taken; it ends as empty only when nothing is running and nothing is ready. A run that is still waiting for its window a day after it was started ends without doing anything.
+
+## Keep going: a run that stays on
+
+Choose **Keep going, until I stop it** in the box, or `seeyourai queue work --window always`. With no ready card it waits and takes the next one that becomes ready. Everything on this page about which cards are taken, where they run and who may start or stop it stays the same; only the owner can start one, and to change its choices you stop it and start again.
+
+A day runs from 07:00 to 07:00, this computer's local time. At each limit, running jobs go on:
+
+| Limit | What happens there |
+|---|---|
+| `--slots` (2) | It takes the next card when a job ends. |
+| `--max-jobs` (10, at most 100), **a day** | It pauses, and goes on at 07:00. |
+| `--max-usd`, **a day** | **0 unless you name an amount**, so no API-key job. With an amount, it pauses when that is used up, and goes on at 07:00. A job counts on the day it started. |
+| `--stop-at-plan` (90) | It takes no card for a computer whose weekly plan is that full, and looks again every 5 minutes. Cards for other computers, and those that use no Claude plan, go on. |
+| `--max-hours` | Not for this run: it is refused. |
+| A card that ran | It is left alone, however its job ended, until its title, description, acceptance criteria, labels, assignee or dependencies change. Moving it back to To Do or adding a note is not enough. You can always press Run now. |
+| A card that could not be started | It is left alone until it changes, or until 07:00. |
+| The Terminal or sign-in turned off, every Owner signed out, or the password or PIN changed | The run ends, as any run does, and you get its last summary. |
+
+The box and `seeyourai queue status` say that it is on, what it waits for and which cards it leaves alone; **Stop** or `seeyourai queue stop` turns it off. You get **one summary a day**, at 07:00, and none for a day nothing ran. A job that was still running then is in the next one too, with how it ended. A summary that reached nobody comes with the next.
+
+An agent can change a card of its own and so have it started again, but never past the day's limits.
+
+## After a restart
 
 **It survives a restart.** The run is kept in `queue/work.json` in the seeyourai home (readable by you only; a file that does not look like a run this version could have made is ignored) and carries on after the dashboard restarts; a new run waits until the last run's summary has been sent; a run that was started cannot be changed, only stopped and started again.

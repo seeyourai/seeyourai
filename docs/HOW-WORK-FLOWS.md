@@ -138,7 +138,7 @@ flowchart LR
   own board only.
 - **A card**: the **Run now** button on a card. Only you can press it, signed in as the owner.
 - **Work the queue**: you hand an agent's board to a run that takes its cards labelled `ready`, one after another,
-  within a budget, and tells you once at the end. Only you can start it.
+  within a budget, and tells you once at the end; or it stays on until you stop it, with limits per day. Only you can start it.
 
 A job can never start another job: the primary refuses a request it traces to a running job.
 

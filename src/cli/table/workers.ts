@@ -145,7 +145,7 @@ const queue: Command = {
   name: 'queue',
   startsDaemon: false,
   help: [
-    '  seeyourai queue work [--bot NAME] [--slots 2] [--window now|overnight|HH:MM-HH:MM] [--max-jobs 10] [--max-hours H] [--max-usd 10] [--stop-at-plan 90]   work the ready cards overnight, within a budget; one summary in the morning  [whole computer]',
+    '  seeyourai queue work [--bot NAME] [--slots 2] [--window now|overnight|always|HH:MM-HH:MM] [--max-jobs 10] [--max-hours H] [--max-usd 10] [--stop-at-plan 90]   work the ready cards overnight, within a budget; one summary in the morning; with --window always it stays on until you stop it, and the limits are per day  [whole computer]',
     '  seeyourai queue status | stop   what the queue is doing / stop taking cards (running jobs finish)',
   ],
   run: (args, daemon) => code().then(m => m.queue(args, daemon)),

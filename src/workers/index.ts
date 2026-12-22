@@ -87,7 +87,7 @@ export { gatherRecentMessages, messagesLine, stateFor } from './recent-messages.
 export { validateRepoRef, validateRepoUrl } from './repo.ts'
 export { type RunRecordJob, runnerOf } from './run-record.ts'
 export { bridgeRunner } from './tool-bridge.ts'
-export { type QueueRun, type QueueStatus, parseQueueOptions, planWords, windowWords } from './work-queue.ts'
+export { DAY_FROM, type QueueRun, type QueueStatus, parseQueueOptions, planWords, windowWords } from './work-queue.ts'
 export { type QueueAccess } from './work-queue-defaults.ts'
 export { type WorkerVerifier } from './worker-auth.ts'
 export { isEnrollCall, isWorkerPath } from './enrolled.ts'
