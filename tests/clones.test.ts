@@ -259,6 +259,19 @@ describe('a clone with a task speaks first', () => {
       }
     }
   })
+  test('the ask to archive waits for the result, is not for conversation, and is not repeated', () => {
+    for (const t of [task, { ...task, task: '' }]) {
+      const h = instanceHeader(t)
+      // One place says when to ask, so no other line can trigger it early.
+      expect(h.split('shall I archive this clone?')).toHaveLength(2)
+      expect(h).toContain('nothing still runs and the owner has had the result')
+      expect(h).toContain('not in mere conversation or on a follow-up question')
+      // A note posts at once, the plain reply only at the end of the turn: the result has to go first, as a note.
+      expect(h).toContain('first a note with the closing line and result')
+      expect(h.indexOf('first a note with the closing line and result')).toBeLessThan(h.indexOf('shall I archive this clone?'))
+      expect(h).toContain('Ask once per finished piece of work')
+    }
+  })
   test('a clone with no task keeps the short hello and does not get the task-speaking rules', () => {
     const h = instanceHeader({ ...task, task: '' })
     expect(h).not.toContain('SPEAK FIRST')
