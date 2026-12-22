@@ -429,7 +429,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     else if (pp) await queueNotice(home, ref.name, { part: pp.part, path: pp.path, source: whoOf(r.rec.source).label, ...(whoOf(r.rec.source).author ? { author: whoOf(r.rec.source).author! } : {}), commit: '', at: now })
     await tellInstance(home, o.botsDir, ref.name, r.rec, `${ref.name} accepted your proposed ${r.rec.kind} '${r.rec.name}' (${r.rec.id}).`)
     log(`daemon: brain change ${r.rec.id} accepted for ${ref.name} (${r.rec.source}): ${r.path}`)
-    return Response.json({ change: view(r.rec, false), path: r.path }, nostore)
+    return Response.json({ change: view(r.rec, false), path: r.path, ...(r.say ? { say: r.say } : {}) }, nostore)
   }
   if (verb === 'promote' || verb === 'drop') {
     // Promote is the owner's signed-in session only: the agent may have read the held text (it is the party an injection aims
@@ -455,7 +455,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     if (verb === 'drop') await prunePending(ref.name)
     if (verb === 'promote' && r.rec.state === 'accepted') { const pp = partOf(targetOf(r.rec).rel); if (pp) await queueNotice(home, ref.name, { part: pp.part, path: pp.path, source: whoOf(r.rec.source).label, ...(whoOf(r.rec.source).author ? { author: whoOf(r.rec.source).author! } : {}), commit: '', at: now }) }
     log(`daemon: quarantined brain change ${r.rec.id} ${verb === 'promote' ? 'promoted' : 'dropped'} for ${ref.name} (${r.rec.source})`)
-    return Response.json({ change: view(r.rec, false), ...(r.path ? { path: r.path } : {}) }, nostore)
+    return Response.json({ change: view(r.rec, false), ...(r.path ? { path: r.path } : {}), ...('say' in r && r.say ? { say: r.say } : {}) }, nostore)
   }
   const d = await o.jobs.exclusive(async () => {
     const rec = await readChange(home, ref.name, id)

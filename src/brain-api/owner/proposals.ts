@@ -76,7 +76,7 @@ export async function proposals(c: ReadCtx, q: { agent?: string }): Promise<Prop
 
 export type Verb = 'accept' | 'decline' | 'promote' | 'drop' | 'flag'
 /** The change queue's own yes and no (brain-care changes-routes): who may, the write, the mail to a job, all stay there. */
-export type Decide = (agent: string, id: string, verb: Verb, body: Record<string, unknown>) => Promise<{ ok: boolean; status: number; error?: string }>
+export type Decide = (agent: string, id: string, verb: Verb, body: Record<string, unknown>) => Promise<{ ok: boolean; status: number; error?: string; /** A line the owner is told with a yes. */ say?: string }>
 
 /** The proposal with the owner's own words in place of the agent's, by the same rules a proposal is made with. */
 async function withText(c: ReadCtx, a: ViewAgent, r: ChangeRecord, text: string): Promise<ChangeRecord> {
@@ -126,7 +126,7 @@ export async function answer(c: ReadCtx, q: { agent: string; id: string; yes: bo
   }
   // What takeBack can take back: a new note or rule, not outside text, a replacement or a rewrite.
   const undo = q.yes && !held && r.op === 'add' && r.kind !== 'skill' && !r.generalizes && !r.undoes ? r.id : null
-  return { agent: a.name, id: r.id, answer: q.yes ? 'yes' : 'no', message: q.yes ? `${a.label} knows this now.` : 'Nothing was saved.', undo }
+  return { agent: a.name, id: r.id, answer: q.yes ? 'yes' : 'no', message: q.yes ? `${a.label} knows this now.${done.say ? ` ${done.say}` : ''}` : 'Nothing was saved.', undo }
 }
 
 export const isAnswerUndo = (undo: string): boolean => CHANGE_ID_RE.test(undo)

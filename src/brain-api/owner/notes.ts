@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open, readdir, realpath, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
+import { INDEX_NAME, linksOf } from '../../brain/memory-index-links.ts'
 import { notePrivacy } from '../../brain/note-rules.ts'
 import { noteBody, rankable, type RankableNote } from '../../brain/note-rank.ts'
 import { frontmatter } from '../../lib/core/frontmatter.ts'
@@ -68,12 +69,6 @@ const same = (a: Stamp, b: Stamp): boolean => a.mtimeMs === b.mtimeMs && a.ctime
 export const oneLine = (s: string): string => cleanText(s).replace(/\s+/g, ' ').trim()
 export const sha = (s: string | Uint8Array): string => createHash('sha256').update(s).digest('hex')
 
-/** By its name, a list of notes and not a note. */
-const INDEX_NAME = /^(?:memory\.md|index-.*\.md|.*-index\.md)$/i
-
-/** The name of an index file, as a folder lists it: never a path. */
-export const isIndexName = (file: string): boolean => INDEX_NAME.test(file) && !/[/\\\0-\x1f]/.test(file) && !file.startsWith('.')
-
 /** The file name behind a note id, or null for an id no note can have. An id is a plain name, never a path. */
 export function fileOfId(id: string): string | null {
   // eslint-disable-next-line no-control-regex
@@ -125,31 +120,6 @@ function* proseLines(text: string): Generator<string> {
       else if (mark.startsWith(fence)) fence = null
     } else if (!fence) yield line.replace(/`[^`]*`/g, '')
   }
-}
-
-// After `.md` one bounded run up to the `)`, whatever it holds: two in a row (an anchor, then the rest) were tried in every split.
-const LINK = /\]\(\s*<?(?:\.\/)?(?:memory\/)?([^()\s<>#?/]{1,200})\.md[^)]{0,400}\)|\[\[(?:memory\/)?([^\]|#/[\n]{1,200})(?:[#|][^\]\n]{0,200})?\]\]/g
-
-/** The notes a line links, by id, with where the first link starts. */
-function linksOf(line: string): { ids: string[]; at: number } {
-  if (!line.includes('](') && !line.includes('[[')) return { ids: [], at: 0 }
-  const ids: string[] = []
-  let at = 0
-  for (const m of line.matchAll(LINK)) {
-    let id = (m[1] ?? m[2]!).trim().replace(/\.md$/, '')
-    if (m[1]?.includes('%')) try { id = decodeURIComponent(id) } catch { /* as written */ }
-    if (!ids.length) at = m[1] === undefined ? m.index : line.lastIndexOf('[', m.index)
-    ids.push(id)
-  }
-  return { ids, at }
-}
-
-/** Index lines that are a list entry for this note alone: they go when it is forgotten. */
-export const isOnlyEntryOf = (line: string, id: string): boolean => {
-  // As accepting a note writes it (brain-changes.ts indexNote): its own, whatever its summary links to.
-  if (line.startsWith(`- [${id}](${id}.md) — `)) return true
-  const { ids } = linksOf(line)
-  return /^\s*[-*+]\s/.test(line) && ids.length > 0 && ids.every(x => x === id)
 }
 
 const words = (slug: string): string => { const s = slug.replace(/[-_]+/g, ' ').trim(); return s ? s[0]!.toUpperCase() + s.slice(1) : s }

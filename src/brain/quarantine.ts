@@ -32,7 +32,7 @@ export async function quarantineChange(rec: ChangeRecord, o: { home: string }): 
   }
 }
 
-type Result = { ok: true; rec: ChangeRecord; path?: string } | { ok: false; error: string; status: number }
+type Result = { ok: true; rec: ChangeRecord; path?: string; say?: string } | { ok: false; error: string; status: number }
 
 async function readHeld(rec: ChangeRecord, home: string): Promise<{ file: string; text: string } | { error: string; status: number }> {
   const file = heldFile(home, rec.agent, rec.id)
@@ -59,7 +59,7 @@ export async function promoteChange(rec: ChangeRecord, o: AcceptOpts & { shownHa
   await unlink(q.file).catch(() => {})
   const done: ChangeRecord = { ...rec, state: 'accepted', decidedAt: r.rec.decidedAt!, path: r.path, promotedBy: 'owner', content: '' }
   await saveChange(o.home, done)
-  return { ok: true, rec: done, path: r.path }
+  return { ok: true, rec: done, path: r.path, ...(r.say ? { say: r.say } : {}) }
 }
 
 /** Delete the held text; the record stays (declined, with the reason) until it is pruned. The agent may do this. */

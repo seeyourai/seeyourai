@@ -409,6 +409,16 @@ describe('proposals', () => {
   const listed = async (id: string) => ((await get('proposals')).items as any[]).find(i => i.id === id)
   const accept = async (id: string, more = {}) => post('answer', { agent: 'helperbot', id, yes: true, version: (await listed(id)).version, ...more })
 
+  test('a yes to a note git ignores says that the index has no description for it; the proposal and the note show all of it', async () => {
+    writeFileSync(join(brain, '.gitignore'), 'helperbot/memory/tide-table.md\n')
+    await saveChange(home, rec('c-000000f3', { content: '---\ndescription: High water\n---\nHigh at noon.\n' }))
+    expect((await listed('c-000000f3')).saves.summary).toBe('High water')
+    const r = await accept('c-000000f3')
+    expect(r.body.message).toBe('Helper Bot knows this now. The memory index shows no description for it, because git keeps this note private.')
+    expect(readFileSync(mem('helperbot', 'MEMORY.md'), 'utf8')).toContain('- [tide-table](tide-table.md) — private note\n')
+    expect(readFileSync(mem('helperbot', 'tide-table.md'), 'utf8')).toContain('High water')
+  })
+
   test('a note taken back is kept aside, its line leaves the index, and it can be put back', async () => {
     const index = readFileSync(mem('helperbot', 'MEMORY.md'), 'utf8')
     // A summary that links to another note is still this note's own line.

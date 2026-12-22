@@ -2,7 +2,7 @@
 // own). A rule is undone through the usual undo proposal, accepted at once. A memory note's file is moved, not deleted, to
 // `<seeyourai home>/data/<agent>/flagged-notes/<name>-<id>.md`, and only while it still holds exactly what was written. That is outside the
 // brain on purpose: whether git leaves a note out, or encrypts it, can go by its exact path, and under another name in the brain it would be
-// synced as plain text. The record stays accepted, with `flagged` set.
+// synced as plain text. Its line goes from the memory indexes too, and Restore lists it again. The record stays accepted, with `flagged` set.
 // The route checks it is the owner's signed-in session from this dashboard; nothing here does.
 
 import { constants } from 'node:fs'
@@ -10,7 +10,7 @@ import { chmod, link, open, readFile, realpath, rename, rm, unlink } from 'node:
 import { dirname, join, sep } from 'node:path'
 import { agentDataDir, ensureAgentDataDir } from '../lib/core/data-dir.ts'
 import { execCapture } from '../lib/core/proc.ts'
-import { ChangeError, deleteChange, fileText, lst, readChange, realDirs, saveChange, targetOf, type ChangeRecord } from './brain-changes.ts'
+import { ChangeError, deleteChange, fileText, indexNote, lst, readChange, realDirs, saveChange, targetOf, unindexNote, type ChangeRecord } from './brain-changes.ts'
 import { acceptTaught, appendGrowth, proposeRule, proposeUndo, rootInstructions, sha256 } from './teach.ts'
 
 export type FlagResult = { ok: true; rec: ChangeRecord } | { ok: false; error: string; status: number }
@@ -117,7 +117,8 @@ export async function flagChange(o: { home: string; agent: string; agentDir: str
         }
         await moveNote(abs, dest, text, 0o600, o.move ?? rename)
       } else if (!kept?.equals(text)) return { ok: false, error: `${t.rel} is not there any more: nothing to take back`, status: 409 }
-      // Else a crash came after the move and before the record was saved: only the record is left to do.
+      // Else a crash came after the move and before the record was saved: only the index and the record are left to do.
+      await unindexNote(o.home, root, prev)
     }
   } catch (e) {
     if (e instanceof ChangeError) return { ok: false, error: e.message, status: e.status }
@@ -172,7 +173,7 @@ export async function restoreChange(o: { home: string; agent: string; agentDir: 
       const there = await lst(dest)
       const same = there?.isFile() ? (await readFile(dest)).equals(bytes ?? Buffer.from(fileText(prev))) : false
       if (same) {
-        // The very same note is back already (a crash came before the record was saved): only the kept copy and the record are left to do.
+        // The very same note is back already (a crash came before the record was saved): only the kept copy, the index and the record are left to do.
         if (src && bytes) await unlink(src)
       } else if (!src || !bytes) return { ok: false, error: 'the flagged note is not in the agent\'s data folder any more: nothing to put back', status: 409 }
       else if (there) return { ok: false, error: 'a note with that name is there now', status: 409 }
@@ -182,6 +183,7 @@ export async function restoreChange(o: { home: string; agent: string; agentDir: 
           throw e
         }
       }
+      await indexNote(o.home, root, prev)
     } else return { ok: false, error: 'only rules and memory notes can be restored', status: 409 }
   } catch (e) {
     if (e instanceof ChangeError) return { ok: false, error: e.message, status: e.status }

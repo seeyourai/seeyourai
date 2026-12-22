@@ -28,6 +28,19 @@ export async function ignoredPaths(dir: string, paths: readonly string[]): Promi
   return out
 }
 
+/**
+ * The filter git runs on each of `paths` (relative to `dir`) when it saves them (`filter=` in .gitattributes, such as git-crypt's).
+ * A path with none is not in it. Empty when git cannot say.
+ */
+export async function pathFilters(dir: string, paths: readonly string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  const r = await git(dir, ['check-attr', '-z', 'filter', '--', ...paths])
+  if (r.code !== 0) return out
+  const parts = r.stdout.split('\0')
+  for (let i = 0; i + 2 < parts.length; i += 3) if (!['unspecified', 'unset', 'set', 'none'].includes(parts[i + 2]!)) out.set(parts[i]!, parts[i + 2]!)
+  return out
+}
+
 export async function topLevel(dir: string): Promise<string | null> {
   const r = await git(dir, ['rev-parse', '--show-toplevel'])
   return r.code === 0 ? r.stdout : null

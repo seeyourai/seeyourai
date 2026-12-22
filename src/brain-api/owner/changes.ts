@@ -12,8 +12,9 @@
 import { randomBytes } from 'node:crypto'
 import { lstat, readdir, rm, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { listChanges } from '../../brain/brain-changes.ts'
+import { indexLock, listChanges } from '../../brain/brain-changes.ts'
 import { markAnnounced, partOf, queueNotice } from '../../brain/brain-notice.ts'
+import { isIndexName, isOnlyEntryOf } from '../../brain/memory-index-links.ts'
 import { outdatedMark } from '../../brain/note-rank.ts'
 import { isNotePrivate } from '../../brain/note-rules.ts'
 import { frameworkWrites, scanOwnEdits } from '../../brain/own-edits.ts'
@@ -25,7 +26,7 @@ import { Fail } from '../types.ts'
 import { agentsFor, bad, day, noNote, openNote, type ReadCtx } from './common.ts'
 import { changesDir, copyPlain, putText, readPlainText } from './files.ts'
 import { commitFiles, inGit } from './git.ts'
-import { fileOfId, isIndexName, isOnlyEntryOf, memoryDir, readRaw, sha, type ViewAgent, VIEW_LIMITS } from './notes.ts'
+import { fileOfId, memoryDir, readRaw, sha, type ViewAgent, VIEW_LIMITS } from './notes.ts'
 import type { Changed } from './types.ts'
 
 const UNDO_ID = /^o-[0-9a-f]{8}$/
@@ -87,7 +88,7 @@ async function isPrivateNow(agentDir: string, note: string): Promise<boolean> {
  * has the repo (after 5 seconds it goes on without: the write is atomic, and the next sync saves it).
  */
 async function change(c: ReadCtx, a: ViewAgent, note: string, message: string, write: () => Promise<string[]>): Promise<{ committed: boolean }> {
-  return withMachineLock(join(c.home, 'locks', `brain-view-${a.name}.lock`), async () => {
+  return withMachineLock(indexLock(c.home, a.name), async () => {
     // What the agent itself changed until now is noted as the agent's; what the owner changes next is not.
     const scan = async (mine: string[]): Promise<void> => {
       const known = frameworkWrites(await listChanges(c.home, a.name))

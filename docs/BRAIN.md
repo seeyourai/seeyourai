@@ -48,7 +48,7 @@ its own repo (see [Sync](SYNC.md)).
 | `.brain-allow` | Files you want committed although the sync guard would hold them (images, big files). One pattern per line. | You | Yes |
 | `.watchdog/` | seeyourai's own state for the agent: logs, status, markers such as `HAD_REMOTE`, the message inbox of agents that run without a terminal. | seeyourai | No: the sync guard always holds it, but see the note below |
 
-When a proposed note is accepted, the harness also adds one line for it (`- [name](name.md) — description`, under 200 characters) to the topic index the note names with an `index: <topic>` front-matter key, else to `memory/MEMORY.md`; a note an index already links gets no second line.
+When a proposed note is accepted, the harness also adds one line for it (`- [name](name.md) — description`, under 200 characters) to the topic index the note names with an `index: <topic>` front-matter key, else to `memory/MEMORY.md`; a note an index already links gets no second line. For a note git keeps private, the line says `private note` instead of the description ([Sync](SYNC.md)).
 
 A **skill the agent wrote itself** has `origin: agent` in its frontmatter (with `written` and
 `patched` dates). `seeyourai skills` and the dashboard show it with an "agent-written" badge.
@@ -439,14 +439,14 @@ You do not have to approve everything. What an agent learns from your **own word
 a line the nightly dream takes from your own chat, and a rule you give with `/learn`. Each shows in
 **Day by day** with a **Flag** button. **Flag** takes it back: a rule is undone, and a
 memory note's file is moved out of the brain, to `<seeyourai home>/data/<agent>/flagged-notes/` (nothing is
-deleted). A note you have edited since is
+deleted), and its entry is taken out of the memory indexes (from a line that says more, only the link). A note you have edited since is
 not touched: Flag says so and you edit it by hand. A flagged line stays in the history, struck through, with when you
 took it back, and a **Restore** button. Flag and Restore are yours only: your signed-in session, from the
 dashboard (not the command line, and never the agent).
 
 **Restore** (`POST /api/brain-changes/<id>/restore`) undoes a Flag. A note's file moves back
 to `memory/<name>.md`, unless a note with that name is there now (then nothing moves and
-it says so). A rule is added again the way `/learn` adds one, accepted by you. The flag is cleared and the
+it says so), and it is listed in the memory index again. A rule is added again the way `/learn` adds one, accepted by you. The flag is cleared and the
 growth log records `restored`.
 
 Flagged notes are kept outside the brain so that git never sees them under a new name: a line in `.gitignore` or
