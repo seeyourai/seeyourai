@@ -6,10 +6,10 @@
 // re-reads one chunk, and a proposal that repeats one already there is dropped.
 
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { BotContext } from '../agents/index.ts'
-import { authorsOf, chunkPrompt, extractSystemPrompt, indexTitles, isTrusted, noteContent, noteName, parseExtract, sourceOf, type Authors, type ExtractLine } from '../brain/dream-extract.ts'
+import { authorsOf, chunkPrompt, extractSystemPrompt, indexTitles, isTrusted, noteContent, noteName, parseExtract, sourceOf, topicAbout, topicsOf, type Authors, type ExtractLine, type TopicNote } from '../brain/dream-extract.ts'
 import { nextDreamState, type DreamCursor, type DreamLogLine, type DreamState } from '../brain/dream-log.ts'
 import { appendDreamLog, dreamDir, readDreamState, writeDreamState } from '../brain/dream-log-file.ts'
 import type { DreamReadPlan } from './dream-read.ts'
@@ -78,6 +78,29 @@ export function memoryTitles(botDir: string): string[] {
   const unlisted = all.map(n => n.replace(/\.md$/, '')).filter(slug => !text.includes(`(${slug}.md)`) && !text.includes(`(./${slug}.md)`))
     .map(slug => `- [${slug}](${slug}.md)`)
   return indexTitles([text, ...unlisted].join('\n'))
+}
+
+/** The topics the agent keeps an index for: its regular `memory/index-<topic>.md` files (a link is not one). */
+export function memoryTopics(botDir: string): string[] {
+  try { return topicsOf(readdirSync(join(botDir, 'memory'), { withFileTypes: true }).filter(e => e.isFile()).map(e => e.name)) } catch { return [] }
+}
+
+/** A memory file's text: a regular file (no link) that is plain text; a binary or still encrypted one reads as empty. */
+function plainText(path: string): string {
+  try {
+    if (!lstatSync(path).isFile()) return ''
+    const text = readFileSync(path, 'utf8')
+    return /[\0\uFFFD]/.test(text) ? '' : text
+  } catch { return '' }
+}
+
+/** Each topic with what it holds (brain/dream-extract.ts topicAbout). */
+export function topicNotes(botDir: string, topics: readonly string[]): TopicNote[] {
+  const memory = plainText(join(botDir, 'memory', 'MEMORY.md'))
+  return topics.map(name => {
+    const about = topicAbout(name, memory, plainText(join(botDir, 'memory', `index-${name}.md`)))
+    return about ? { name, about } : { name }
+  })
 }
 
 /**
@@ -201,6 +224,9 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
 
     const authors: Authors = authorsOf(ctx.raw, ctx.telegramChatId, soloOwner)
     const titles = memoryTitles(ctx.botDir)
+    const topics = memoryTopics(ctx.botDir)
+    const notes = topicNotes(ctx.botDir, topics)
+    const system = (guidance: string): string => extractSystemPrompt(guidance, topics, notes.some(t => t.about))
     const rand = deps.rand ?? (() => randomBytes(12).toString('hex'))
     // The marker stays where it was until every chunk is read: a source with no cursor yet must not be skipped by a half-done run.
     const marker = prev?.readUpTo ?? new Date(0).toISOString()
@@ -244,14 +270,14 @@ export async function dreamRead(ctx: BotContext, log: Logger, deps: DreamReadDep
         await writeDayDigest()
         return finish('deferred', `the change queue is full (the dream may hold ${DREAM_LIMITS.queued} waiting and ${DREAM_LIMITS.quarantined} held): decide some first`)
       }
-      const prompt = chunkPrompt(chunk, authors, titles, rand)
-      let ans = await askModel(run, extractSystemPrompt, prompt.user, cfg.model)
-      let parsed = ans.ok ? parseExtract(ans.text, chunk, authors, ownerChunk) : null
+      const prompt = chunkPrompt(chunk, authors, titles, rand, notes)
+      let ans = await askModel(run, system, prompt.user, cfg.model)
+      let parsed = ans.ok ? parseExtract(ans.text, chunk, authors, ownerChunk, topics) : null
       if (ans.ok && parsed && !parsed.nothing && parsed.recognised === 0) {
         result.costUsd += ans.costUsd ?? 0
         // One more try for an answer with no line of any shape in it; then the cursor stays and the chunk is read again next time.
-        ans = await askModel(run, extractSystemPrompt, prompt.user, cfg.model)
-        parsed = ans.ok ? parseExtract(ans.text, chunk, authors, ownerChunk) : null
+        ans = await askModel(run, system, prompt.user, cfg.model)
+        parsed = ans.ok ? parseExtract(ans.text, chunk, authors, ownerChunk, topics) : null
       }
       result.behind = left(i)
       if (!ans.ok || !parsed) {

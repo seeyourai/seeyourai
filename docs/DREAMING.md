@@ -104,8 +104,10 @@ The order is: the agent's own setting, then the computer's default, then the bui
 - **Reading the day.** `BOT_DREAM_READ` (`on` or `off`, default `on` whenever the nightly pass is on) decides
   whether the read runs first. `seeyourai dream <agent> --read --dry-run` shows what a read would keep and saves
   nothing. Each night at the agent's dreaming minute, the read (`seeyourai dream <agent> --read`)
-  runs on its own, even when no memory file changed; its lines wait in the Memory tab's review list. With `off`,
-  only the memory pass runs and it writes the dream marker itself.
+  runs on its own, even when no memory file changed; its lines wait in the Memory tab's review list. A line may name
+  one of the agent's `memory/index-<topic>.md` topics: accepting it then lists the note there, and in
+  `memory/MEMORY.md` when it names none (the read tells the model what each topic holds, from the line of
+  `memory/MEMORY.md` that mentions its index file, else from that file's first heading). With `off`, only the memory pass runs and it writes the dream marker itself.
 
   ```sh
   seeyourai agent config helperbot set BOT_DREAM_READ=off
