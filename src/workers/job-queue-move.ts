@@ -17,7 +17,7 @@ import { asBefore, setupGoesToo } from './job-setup-move.ts'
 import { stillRunsHere } from './job-start.ts'
 import { MAX_QUEUE_MOVES, waitingMovable, type Job } from './job-store.ts'
 import { loadLocalJobs } from './local-jobs.ts'
-import { placedNote, type PlacementCandidate, type PlacementRequest } from './placement.ts'
+import { placedNote, updatingWords, type PlacementCandidate, type PlacementRequest } from './placement.ts'
 import { cannotRead } from './repo-access.ts'
 import { placedWords } from './run-record.ts'
 import { jobTrustedThere } from './trusted-computers.ts'
@@ -97,7 +97,7 @@ export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
     const p = await look.place({ ...requestOf(job), exclude: all.map(c => c.computer).filter(c => !fit.includes(c)) }, job)
     // The package, the permissions and the record were made for this tool and model: another one is another job.
     if (!p.ok || !fit.includes(p.computer) || p.harness !== (job.harness ?? 'claude') || (p.model ?? undefined) !== job.model || p.runner) continue
-    const why = here.available ? (hereHasRoom ? 'had not taken it for a minute' : 'had no room for it') : (here.unavailable ?? 'was not available').replace(/^is /, 'was ').replace(/^has /, 'had ')
+    const why = here.available ? (hereHasRoom ? 'had not taken it for a minute' : 'had no room for it') : (here.updating ? updatingWords(here.updating) : here.unavailable ?? 'was not available').replace(/^is /, 'was ').replace(/^has /, 'had ')
     const note = `Moved from ${computerLabel(job.worker)}, which ${why}, to ${computerLabel(p.computer)}, which has room now. No worker had started it (move ${(job.requeued?.times ?? 0) + 1} of at most ${MAX_QUEUE_MOVES}).`
     const r = await o.jobs.moveWaiting(job.id, job.worker, { computer: p.computer, ...room.get(p.computer), placed: placedWords(`Moved from ${computerLabel(job.worker)}, which ${why}. ${placedNote(p)}`) }, note, async fresh => {
       const e = await enrollmentOf(o, p.computer)

@@ -15,6 +15,7 @@ export { type JobRouteOpts, type WorkerServiceControl, type WorkerServiceStatus 
 export { jobRoutes } from './job-routes.ts'
 export { moveOnRepoRefusal } from './job-setup-move.ts'
 export { moveWaitingJobs } from './job-queue-move.ts'
+export { workerUpdate } from './worker-updating.ts'
 export { chooseRunner } from './job-runner.ts'
 export { detectJobSandbox } from './job-sandbox-apparmor.ts'
 export { runJobSdk } from './job-sdk-run.ts'

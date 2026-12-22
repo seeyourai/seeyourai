@@ -200,7 +200,7 @@ export const instance: Command['run'] = async args => {
     place: async () => {
       try {
         const api = await jobClient({ home: SEEYOURAI_HOME, port: DAEMON_PORT, env: process.env, cwd: process.cwd(), write: () => {} })
-        const p = await api('POST', '/api/jobs/placement', {}) as unknown as { ok: boolean; computer: string; local: boolean; skipped?: string[]; why?: string }
+        const p = await api('POST', '/api/jobs/placement', { startNow: true }) as unknown as { ok: boolean; computer: string; local: boolean; skipped?: string[]; why?: string }
         // This computer was picked because a worker cannot run jobs: say which, and why the clone is here.
         return p.ok ? { computer: p.computer, local: p.local, line: p.local && p.skipped?.length ? `${p.skipped.join('; ')}, so this clone runs here` : p.local ? '' : sentLine(p as never) } : { refused: p.why ?? 'no computer can take it' }
       } catch { return null }

@@ -1,7 +1,6 @@
 // Which computer a job runs on: what it needs, the computers that could take it, and the plan and sign-in facts placement reads.
-import { assets } from '../lib/core/assets.ts'
-import { repoVersion } from '../lib/core/release-version.ts'
 import { workerBehind, workerUnfit } from './worker-fit.ts'
+import { localVersionOf, workerUpdateOf } from './worker-updating.ts'
 import { authDir } from '../access/index.ts'
 import { findJobApiKey } from './job-key.ts'
 import { normalizeJobHarness } from './job-command.ts'
@@ -34,6 +33,7 @@ export function placementRequest(b: Record<string, unknown>): PlacementRequest {
   const vn = needsOf(b.needs)
   return {
     ...(vn.ok && vn.needs.length ? { needs: vn.needs } : {}),
+    ...(b.startNow === true ? { startNow: true as const } : {}),
     ...(typeof b.setup === 'string' ? { setup: true as const } : {}),
     ...(typeof b.repo === 'string' && b.repo.trim() ? { repo: b.repo.trim() } : {}),
     ...(typeof b.tier === 'string' && b.tier.trim() ? { tier: b.tier.trim() } : {}),
@@ -117,7 +117,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     reports.push({ computer: candidate.computer, readAt: setup?.readAt ?? '', tools })
   }
   const nowMs = (o.now ?? Date.now)()
-  const localVersion = (() => { try { return o.localVersion ? o.localVersion() : assets().build()?.version ?? repoVersion(assets().root()).version } catch { return null } })()
+  const localVersion = localVersionOf(o)
   const localSetup = await o.readAiSetup?.().catch(() => null)
   const localCredit = creditOf(localSetup, nowMs)
   const withCredit = <T extends PlacementCandidate>(c: T, credit: Partial<Record<JobHarness, string>>, setup?: AiSetup | null): T => {
@@ -169,6 +169,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     const unfit = workerUnfit(cached.info, localVersion)
     const onlyBehind = cached.connected && !!unfit && workerUnfit(cached.info) === null && workerBehind(cached.info, localVersion)
     const known = cached.connected || queueable
+    const updating = unfit ? await workerUpdateOf(o, w, cached) : null
     // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
     out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy, slots,
@@ -176,6 +177,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
       ...(cached.info?.os?.platform ? { platform: platformOf(cached.info.os.platform) } : {}),
       available: cached.connected && !unfit,
       ...(onlyBehind ? { behind: true as const } : {}),
+      ...(updating ? { updating } : {}),
       ...(w.autoRoute === false ? { notAuto: true as const } : {}),
       ...(unfit ? { unavailable: unfit, unfit: true as const } : away ? { unavailable: away } : {}), ...(queueable && !unfit ? { queueable: true } : {}),
     }, known ? creditOf(cached.info?.aiSetup, nowMs) : {}, known ? cached.info?.aiSetup : null))

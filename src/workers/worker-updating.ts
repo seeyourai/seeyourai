@@ -1,0 +1,57 @@
+// Right after a release every worker is one version behind until its running jobs end. Is a worker's update coming? Then a new
+// job waits for it (placement.ts) and the worker is given none until it has updated (job-files.ts claimNext): else its next job
+// would keep it on the older release, and a job packed by this release would run there. A worker that will not be updated
+// (auto-update off, held, given up for this release) is not waited for.
+
+import { authDir } from '../access/index.ts'
+import { homeOf } from '../commands/route-kit.ts'
+import { assets } from '../lib/core/assets.ts'
+import { loadGlobalConfig } from '../lib/core/global-config.ts'
+import { repoVersion } from '../lib/core/release-version.ts'
+import type { JobRouteOpts } from './job-route-kit.ts'
+import { queueWaitMs, spanWords, waitingMovable, type Job } from './job-store.ts'
+import type { WorkerUpdate } from './placement.ts'
+import { readAutoUpdateState, workerAutoUpdateOn, type AutoUpdateRecord } from './worker-auto-update.ts'
+import { RELEASE_VERSION_RE } from './worker-commands.ts'
+import { workerBehind, workerUnfit, type WorkerFitInfo } from './worker-fit.ts'
+import { BRIEFLY_AWAY_MS } from './worker-list.ts'
+import { loadWorkers } from './worker-tokens.ts'
+
+type Opts = Pick<JobRouteOpts, 'seeyouraiHome' | 'workerCommands' | 'localVersion' | 'now'>
+
+/** This computer's own release; null = not known. */
+export function localVersionOf(o: Pick<JobRouteOpts, 'localVersion'>): string | null {
+  try { return o.localVersion ? o.localVersion() : assets().build()?.version ?? repoVersion(assets().root()).version } catch { return null }
+}
+
+const autoUpdateOn = (o: Opts): boolean => { try { return workerAutoUpdateOn(loadGlobalConfig(homeOf(o))) } catch { return true } }
+
+/** Does the auto-update still mean to bring the worker to `to`? No record for that release yet = it has not looked since this computer updated (it does each minute). */
+function stillComing(r: AutoUpdateRecord | undefined, to: string, now: number): boolean {
+  if (!r || r.target !== to) return true
+  if (r.status === 'failed') return r.nextAt !== undefined
+  // Updated: it says its new version once it is back, within moments.
+  if (r.status === 'done') return now - r.at < BRIEFLY_AWAY_MS
+  return r.status !== 'held'
+}
+
+/** The update this worker is about to get, or null: it is up to date, has another fault, was not heard from lately, or will not be updated. */
+export async function workerUpdateOf(o: Opts, w: { name: string; tokenHash: string }, seen: { info: WorkerFitInfo | null; connected: boolean; lastSeen: number | null }): Promise<WorkerUpdate | null> {
+  const to = localVersionOf(o)
+  const now = (o.now ?? Date.now)()
+  if (!to || !RELEASE_VERSION_RE.test(to) || !seen.info || !workerBehind(seen.info, to) || workerUnfit(seen.info)) return null
+  if (!seen.connected && (seen.lastSeen === null || now - seen.lastSeen >= BRIEFLY_AWAY_MS)) return null
+  if (!autoUpdateOn(o)) return null
+  const r = (await readAutoUpdateState(homeOf(o)))[w.name]
+  return stillComing(r?.enrollment === w.tokenHash ? r : undefined, to, now) ? { from: seen.info.version, to } : null
+}
+
+/** The same, by name (job-files.ts bindUpdates). It never calls the job service, which asks this from inside its one-at-a-time chain. */
+export async function workerUpdate(o: Opts, worker: string): Promise<WorkerUpdate | null> {
+  const w = o.workerCommands && (await loadWorkers(authDir(o.seeyouraiHome))).workers.find(x => x.name === worker)
+  return w ? workerUpdateOf(o, w, await o.workerCommands!.cachedInfo(w.name, w.tokenHash)) : null
+}
+
+/** What a queued job waits for and what ends the wait: one line, the same in `job run`, `job list` and the dashboard. */
+export const updateWaitWords = (job: Job, u: WorkerUpdate): string =>
+  `waiting for ${job.worker}, which is being updated (v${u.from} to v${u.to}): the job starts ${waitingMovable(job, job.worker) === null ? 'on the first computer that is ready' : 'there after the update'}, and gives up after ${spanWords(queueWaitMs(job))}`

@@ -9,7 +9,8 @@
 //   - a computer that is off, full or not connected is never picked while one that can take it now fits; a worker away
 //     only for a moment (heard from lately, or busy with a job) is picked next, and the job waits in its queue for it;
 //   - a worker that fits first (this computer is the brain and portal: heavy work goes to workers), the least busy of them (one with a free job slot before one whose slots are all taken),
-//     then by name; this computer only when no worker fits, so an install with no workers runs jobs here as before.
+//     then by name; this computer only when no worker fits, so an install with no workers runs jobs here as before;
+//   - when all that is wrong with a worker that fits is an update on its way, the job waits for it instead of being refused.
 // No imports of Node: the dashboard uses it too.
 
 import { SETUP_SKIP_WORDS, setupRunsOn } from './setup-platform.ts'
@@ -25,6 +26,10 @@ type JobHarness = 'claude' | 'antigravity' | 'grok' | 'codex' | 'ollama'
 
 export const HARNESS_NAMES: Record<JobHarness, string> = { claude: 'Claude Code', antigravity: 'Antigravity', grok: 'Grok Build', codex: 'Codex', ollama: 'Ollama' }
 
+/** A worker's update that is on its way: the release it runs, and the one it gets (workers/worker-updating.ts). */
+export interface WorkerUpdate { from: string; to: string }
+export const updatingWords = (u: WorkerUpdate): string => `is being updated (v${u.from} to v${u.to})`
+
 /** One computer a job could run on, as the primary knows it now. */
 export interface PlacementCandidate {
   /** Its name: a worker's, or the reserved name for this computer. */
@@ -38,6 +43,8 @@ export interface PlacementCandidate {
   unfit?: true
   /** Its only fault is an older release, and it is connected: picked as a last resort, when the job would otherwise be refused. */
   behind?: true
+  /** Its only fault is an older release, and its update is coming: a job nothing else can take now waits for it. */
+  updating?: WorkerUpdate
   /**
    * Not connected this moment, but heard from moments ago (or busy with a job): a job sent there waits in its queue for it
    * (and gives up after the queue's own limit) instead of being refused. Used only when no computer is available now.
@@ -88,6 +95,8 @@ export interface PlacementRequest {
   allowApiKey?: boolean
   /** Set by the server when the caller may not start a job on this computer (words that follow "this computer": "is only for the owner's own session"): it is never picked, and a refusal says so. */
   localRefused?: string
+  /** It must start now (a copy of an agent, which someone waits for): never placed to wait for an update. */
+  startNow?: true
 }
 
 export interface AutoPlacement {
@@ -147,7 +156,14 @@ export function pickPlacement(req: PlacementRequest, everyone: readonly Placemen
   // A caller who may not run jobs here never gets this computer, however free it is: only the workers are looked at.
   const all = req.localRefused ? everyone.filter(c => !c.local) : everyone
   const p = pickNeeding(req, all, routes, auto)
-  if (p.ok || p.invalid || !req.localRefused) return p
+  if (p.ok || p.invalid) return p
+  // A worker that fits but for its update: the job waits in its queue. It is given none before (job-files.ts claimNext), and
+  // the job goes to another computer that has room first (job-queue-move.ts).
+  if (!req.startNow && all.some(c => c.updating)) {
+    const later = pickNeeding(req, all.map(c => c.updating ? { ...c, queueable: true, unfit: undefined, unavailable: updatingWords(c.updating) } : c), routes, auto)
+    if (later.ok) return later
+  }
+  if (!req.localRefused) return p
   // Nothing up to date fits and this computer is closed to the caller: a worker one step behind is better than a refusal. It is the
   // last resort only, so a worker waiting for its update is not kept busy by work another computer can do.
   if (all.some(c => c.behind)) {
@@ -384,7 +400,8 @@ function pickAmong(req: PlacementRequest, candidates: readonly PlacementCandidat
       // Why this one: what pushed the job off the computer it would otherwise have used.
       const local = candidates.find(x => x.local)
       let reason: string
-      if (!c.available) reason = `it ${c.unavailable ?? 'is not connected right now'}, so the job waits in its queue until it is back`
+      if (!c.available && c.updating) reason = `it ${updatingWords(c.updating)}, so the job waits for the first computer that is ready`
+      else if (!c.available) reason = `it ${c.unavailable ?? 'is not connected right now'}, so the job waits in its queue until it is back`
       else if (c.local) reason = candidates.some(x => !x.local) ? (skipped.length ? `${skipped.join('; ')}; no worker can take it` : 'no worker can take it') : 'this computer can run it'
       else if (local && !local.available) reason = `this computer ${local.unavailable ?? 'is not available'}`
       else if (local && !fits(local, t)) reason = `this computer cannot run ${askedWords(req, h)}`

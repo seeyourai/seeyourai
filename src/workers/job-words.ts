@@ -133,7 +133,8 @@ export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: strin
   // The worker's state now (the daemon reads it on every list/status), never an age frozen when the job was placed.
   const away = (j as Job & { workerAway?: { lastSeen: number | null } }).workerAway
   const seen = !away ? '' : away.lastSeen === null ? ', not seen since this computer started' : o.now !== undefined ? `, last seen ${seenWords(o.now - away.lastSeen)}` : ''
-  const waits = j.status === 'queued' ? (away ? ` (waiting for ${j.worker} to connect${seen})` : (j as Job & { waiting?: string }).waiting ? ` (${(j as Job & { waiting?: string }).waiting})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
+  const updating = (j as Job & { updating?: string }).updating
+  const waits = j.status === 'queued' ? (updating ? ` (${updating})` : away ? ` (waiting for ${j.worker} to connect${seen})` : (j as Job & { waiting?: string }).waiting ? ` (${(j as Job & { waiting?: string }).waiting})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
   const why = (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
   const net = (j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : '') + (j.setupRun || (j as { setup?: unknown }).setup ? '  setup: owner command' : '') + (j.web ? '  web: on' : '') + (j.needs?.length ? `  needs: ${j.needs.join(', ')}` : '')
@@ -157,9 +158,11 @@ export function questionLines(job: Pick<Job, 'status' | 'questions'>): string[] 
 /** What Ctrl-C on an attached run says: the job goes on; here is how to look at it or stop it. */
 export const detachedLine = (id: string): string => `detached; the job is still running: seeyourai job status ${id} · seeyourai job cancel ${id}`
 
-/** The line a submit warns with when the job's worker is not connected: when it was last seen, and when the job gives up. Null = nothing to warn about. */
+/** The line a submit warns with when the job's worker is being updated (what it waits for), or not connected: when it was last seen, and when the job gives up. Null = nothing to warn about. */
 export function awayWarning(job: Job, now: number): string | null {
   const away = (job as Job & { workerAway?: { lastSeen: number | null } }).workerAway
+  const updating = (job as Job & { updating?: string }).updating
+  if (job.status === 'queued' && updating) return `${job.id} is ${updating}`
   if (job.status !== 'queued' || !away) return null
   const seen = away.lastSeen === null ? `${job.worker} not seen since this computer started` : `${job.worker} last seen ${seenWords(now - away.lastSeen)}`
   return `${seen}; queued until it connects (gives up after ${spanWords(Math.min(QUEUE_TTL_MS, (job.queueTimeoutSec ?? QUEUE_TTL_MS / 1000) * 1000))})`

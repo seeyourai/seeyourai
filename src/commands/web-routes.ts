@@ -64,7 +64,7 @@ import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-route
 import { queueRoutes } from './queue-routes.ts'
 import { createWorkQueue, type WorkQueue } from './work-queue.ts'
 import {
-  claudeAccountUsers, copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, weekUsedOf, type WorkerCommandService,
+  claudeAccountUsers, copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, weekUsedOf, workerUpdate, type WorkerCommandService,
   type WorkerEndpoint, type WorkerServiceControl, type WorkerStewards, withWorkerStewards, workerStewardChat,
 } from '../workers/app.ts'
 import { createJobMail, type JobService, loadWorkers, LOCAL_WORKER, readOwnerLimits } from '../workers/index.ts'
@@ -235,6 +235,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const jobOpts: JobRouteOpts = { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, stewards, workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) }
   // A running job's reviewer starts through these same routes' checks (workers/job-helper-start.ts).
   jobs.bindCopies?.(copyHooks(jobOpts))
+  jobs.bindUpdates?.(worker => workerUpdate(jobOpts, worker))
   return async (req, ctx = {}) => {
     const url = new URL(req.url)
 

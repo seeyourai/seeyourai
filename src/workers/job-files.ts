@@ -39,7 +39,8 @@ import { dropChange, quarantineChange } from '../brain/quarantine.ts'
 import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
-import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step } from './job-store.ts'
+import { updatingWords, type WorkerUpdate } from './placement.ts'
+import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
 import { processStart } from '../service/index.ts'
@@ -171,6 +172,8 @@ export interface JobService {
   getStart(id: string, worker: string, jobKey: string | null): Promise<Buffer | null>
   /** What a job's helper call needs from the program (job-helper-start.ts copyHooks). Until it is given, the call is refused. */
   bindCopies(hooks: CopyHooks): void
+  /** Is this worker's update on its way (worker-updating.ts workerUpdate)? While it is, the worker is given no job. It must not call this service. Until it is given: no. */
+  bindUpdates(ask: (worker: string) => Promise<WorkerUpdate | null>): void
   /** The job's kept bundle, or null. */
   getBundle(id: string): Promise<Buffer | null>
   /**
@@ -549,7 +552,8 @@ export function createJobService(o: JobServiceOpts): JobService {
       const parent = job.parent ? await read(job.parent) : null
       if (!parent || jobEnding(parent)) { job = requestCancel(job, now(), 'the job that started it ended'); await save(job); wake() }
     }
-    const swept = sweep(job, now(), enrolled.has(job.worker), lastPoll.get(job.worker), aliveSince())
+    const update = job.status === 'queued' && now() - job.createdAt > queueWaitMs(job) ? await updateOf(job.worker).catch(() => null) : null
+    const swept = sweep(job, now(), enrolled.has(job.worker), lastPoll.get(job.worker), aliveSince(), update && updatingWords(update).replace(/^is /, 'is still '))
     if (swept !== job) { await save(swept); wake() }
     return planNotice(await toCard(swept))
   }
@@ -654,6 +658,7 @@ export function createJobService(o: JobServiceOpts): JobService {
   const refuse = (error: string, status: number): ToolResult => ({ ok: false, error, status })
 
   let copies: CopyHooks | null = null
+  let updateOf: (worker: string) => Promise<WorkerUpdate | null> = async () => null
   /** Jobs whose helper is being started: the start runs outside the chain, and a second call must not pass its checks meanwhile. */
   const startingHelper = new Set<string>()
   /** May this job use the calls about its own commits? Asked again at every step, from the records and lists as they are now. */
@@ -1287,7 +1292,11 @@ export function createJobService(o: JobServiceOpts): JobService {
       const busy = still.filter(j => j.status !== 'queued')
       const jobsFull = busy.filter(j => !j.instance).length >= Math.max(1, cap)
       const instancesFull = busy.filter(j => j.instance).length >= MAX_INSTANCES_PER_WORKER
-      const job = still.find(j => j.status === 'queued' && (j.instance ? !instancesFull : !jobsFull))
+      // A worker whose update is on its way gets no new job, so it can update. Not held: a live copy, and a helper, whose parent
+      // holds a slot (maybe there) until it answers.
+      const waitsForUpdate = (j: Job) => !j.instance && !j.helper
+      const held = !jobsFull && still.some(j => j.status === 'queued' && waitsForUpdate(j)) && !!await updateOf(worker).catch(() => null)
+      const job = still.find(j => j.status === 'queued' && (j.instance ? !instancesFull : !jobsFull) && !(held && waitsForUpdate(j)))
       if (!job) return null
       // A worker that does not say it runs instances is never handed one: the instance ends with the reason.
       if (job.instance && features.instance !== true) {
@@ -1411,6 +1420,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       return readFile(pkgFile(id)).catch(() => null)
     }),
     bindCopies: hooks => { copies = hooks },
+    bindUpdates: ask => { updateOf = ask },
     getStart: (id, worker, jobKey) => serial(async () => {
       const job = await read(id)
       if (!job?.helper || job.worker !== worker || isFinal(job.status) || !(await keyOk(job, jobKey))) return null

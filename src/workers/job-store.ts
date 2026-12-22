@@ -52,6 +52,9 @@ export const QUEUE_TTL_MS = PACKAGE_TTL_MS
 /** The shortest queue wait a caller may ask for. */
 export const MIN_QUEUE_TIMEOUT_S = 10
 
+/** How long this job may wait queued, from when it was made. */
+export const queueWaitMs = (job: Pick<Job, 'queueTimeoutSec'>): number => Math.min(QUEUE_TTL_MS, (job.queueTimeoutSec ?? QUEUE_TTL_MS / 1000) * 1000)
+
 /** "3h", "90m", "45s": a span said the way it was typed. */
 export function spanWords(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
@@ -647,9 +650,10 @@ export function finish(job: Job, worker: string, o0: { status?: unknown; result?
  * What time alone does to a job: its worker was revoked; no heartbeat for a minute (lost);
  * past its timeout (cancelled, and failed if the worker does not report within a minute); asked
  * to stop and silent about it for a minute (ended anyway).
+ * `updating`: its worker is still being updated, in words that follow its name; the reason a job nobody took ends with.
  */
-export function sweep(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null, aliveSince = 0): Job {
-  const out = sweepInner(job, now, workerEnrolled, workerSeen, aliveSince)
+export function sweep(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null, aliveSince = 0, updating?: string | null): Job {
+  const out = sweepInner(job, now, workerEnrolled, workerSeen, aliveSince, updating)
   // A job that called done and then lost its worker (or ran out of time) still ends done, with its summary.
   const dc = job.doneCall
   if (dc && !isFinal(job.status) && isFinal(out.status) && out.status !== 'done') {
@@ -684,7 +688,7 @@ export function finishLate(job: Job, worker: string, body: Parameters<typeof fin
 export const lateOpen = (job: Job, worker: string, now: number): boolean =>
   !!job.lost && isFinal(job.status) && job.worker === worker && now - job.lost.at <= LATE_DELIVERY_MS
 
-function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null, aliveSince = 0): Job {
+function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?: number | null, aliveSince = 0, updating?: string | null): Job {
   if (isFinal(job.status)) return job
   // A clone on this computer has no worker heartbeat and no timeout: its tmux session is its life, and the instance
   // tick (instances/instances.ts) ends it when the session goes, it stalls, it is ended or cancelled, or it calls done.
@@ -694,8 +698,8 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
   if (job.status === 'queued' && dialsOf(job).lifetime === 'open' && now - job.createdAt > QUEUED_INSTANCE_MS) return end(job, 'failed', now, 'no worker took the instance in time: start it again')
   if (job.status === 'queued') {
     // No worker took it in time: it ends failed, saying who was last seen, instead of waiting for ever on a stale package.
-    const wait = Math.min(QUEUE_TTL_MS, (job.queueTimeoutSec ?? QUEUE_TTL_MS / 1000) * 1000)
-    return now - job.createdAt > wait ? end(job, 'failed', now, `no worker took it in ${spanWords(wait)}: ${seenLine(job.worker, workerSeen, now)}`) : job
+    const wait = queueWaitMs(job)
+    return now - job.createdAt > wait ? end(job, 'failed', now, `no worker took it in ${spanWords(wait)}: ${updating ? `${job.worker} ${updating}` : seenLine(job.worker, workerSeen, now)}`) : job
   }
   // `aliveSince`: when this computer was last back from a stall of its own (it slept, or its loop ran late). Its silence is not the worker's.
   const started = job.claimedAt ?? job.createdAt

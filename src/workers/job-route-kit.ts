@@ -16,6 +16,8 @@ import { viewOf } from './take-over-record.ts'
 import type { TakeOverView } from './take-over-view.ts'
 import type { LocalJobRunner } from './local-jobs-service.ts'
 import { loadWorkers, workerCapacity } from './worker-tokens.ts'
+import { updateWaitWords, workerUpdateOf } from './worker-updating.ts'
+import type { WorkerUpdate } from './placement.ts'
 import type { WorkerEndpoint } from './worker-invite.ts'
 import type { BrainChangeOpts } from '../brain-care/index.ts'
 import { homeOf } from '../commands/route-kit.ts'
@@ -116,9 +118,10 @@ export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'setupAll
  * A queued job waits for its worker to ask for work. When that worker is not connected, say so on
  * the job (and when it was last seen), so the run row explains why nothing happens: it runs once
  * the worker is back. This computer's own runner is never away. A connected worker with free slots
- * that does not ask (Auto: its memory or load is over the owner's share) says that, never "behind" a job.
+ * that does not ask (Auto: its memory or load is over the owner's share) says that, never "behind" a job. One whose update is
+ * on its way takes no job before it (worker-updating.ts): the job says so.
  */
-export async function withWorkerAway<T extends { worker: string; status: string }>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome' | 'localJobs' | 'jobs' | 'now'>): Promise<(T & { workerAway?: { lastSeen: number | null }; waiting?: string })[]> {
+export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs: T[], o: Pick<JobRouteOpts, 'workerCommands' | 'seeyouraiHome' | 'localJobs' | 'jobs' | 'now' | 'localVersion'>): Promise<(T & { workerAway?: { lastSeen: number | null }; waiting?: string; updating?: string })[]> {
   // A job waiting on this computer says why it has not started (Auto: no room yet).
   if (o.localJobs && jobs.some(j => j.status === 'queued' && j.worker === LOCAL_WORKER)) {
     const why = (await o.localJobs.status().catch(() => null))?.waiting
@@ -129,17 +132,20 @@ export async function withWorkerAway<T extends { worker: string; status: string 
   const enrolled = (await loadWorkers(authDir(homeOf(o)))).workers
   const away = new Map<string, { lastSeen: number | null }>()
   const held = new Map<string, string>()
+  const updates = new Map<string, WorkerUpdate>()
   for (const name of queued) {
     const w = enrolled.find(x => x.name === name)
     if (!w) continue
     const st = await o.workerCommands.cachedInfo(name, w.tokenHash)
+    const update = await workerUpdateOf(o, w, st)
+    if (update) updates.set(name, update)
     if (!st.connected) { away.set(name, { lastSeen: st.lastSeen }); continue }
     // Job slots only, as claimNext counts them: live instances and clones have their own limits.
     const busy = (await o.jobs.list({ worker: name })).filter(j => !isFinal(j.status) && j.status !== 'queued' && !j.instance && !j.clone).length
     const why = workerHoldWords({ worker: name, busy, capacity: workerCapacity(w), info: st.info, now: (o.now ?? Date.now)() })
     if (why) held.set(name, why)
   }
-  return jobs.map(j => (j.status !== 'queued' ? j : away.has(j.worker) ? { ...j, workerAway: away.get(j.worker)! } : held.has(j.worker) ? { ...j, waiting: held.get(j.worker)! } : j))
+  return jobs.map(j => (j.status !== 'queued' ? j : updates.has(j.worker) && !j.instance && !j.helper ? { ...j, updating: updateWaitWords(j as unknown as Job, updates.get(j.worker)!) } : away.has(j.worker) ? { ...j, workerAway: away.get(j.worker)! } : held.has(j.worker) ? { ...j, waiting: held.get(j.worker)! } : j))
 }
 
 export async function body(req: Request): Promise<Record<string, unknown> | null> {
