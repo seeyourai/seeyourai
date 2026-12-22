@@ -10,6 +10,7 @@ import { boardOf, type FeedEvent } from '../../board/index.ts'
 import { dreamLogPath } from '../../brain/dream-log-file.ts'
 import { DREAMING_NAME, schedulesOf } from '../../schedules/index.ts'
 import { listChanges, type ChangeRecord } from '../../brain/brain-changes.ts'
+import { agentSorts } from '../../brain/own-held.ts'
 import { readDigest } from '../../brain/learning-digest.ts'
 import { learnedRows, localDay, reviewRows, textOf, triggerOf, whyOf } from '../../brain/learning-review.ts'
 import type { LearnedRow, OwnEditRow, ReviewRow } from '../../brain/learning-review-types.ts'
@@ -63,14 +64,14 @@ export function feedRows(a: AgentInput): HomeFeedRow[] {
     out.push({ key: `${a.agent}/${r.change}/${id}`, agent: a.agent, ...rest })
   }
   for (const r of a.records) {
-    if (r.state === 'quarantined') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'held', text: '', from: triggerOf(r), ...(r.outside ? { outside: r.outside } : {}) })
+    if (r.state === 'quarantined') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'held', text: '', from: triggerOf(r), ...(r.outside ? { outside: r.outside } : {}), ...(agentSorts(r) ? { sorts: true as const } : {}) })
     else if (r.state === 'queued') push({ id: r.id, at: r.createdAt, kind: kindOf(r.kind), change: 'proposed', text: line(textOf(r)), from: triggerOf(r), source: r.source, ...(whyOf(r) ? { why: line(whyOf(r)) } : {}) })
     else if (r.state === 'declined') push({ id: r.id, at: r.decidedAt ?? r.createdAt, kind: kindOf(r.kind), change: 'declined', text: line(textOf(r)) })
     else if (r.state === 'withdrawn') push({ id: r.id, at: r.decidedAt ?? r.createdAt, kind: kindOf(r.kind), change: 'withdrawn', text: line(textOf(r)), ...(r.withdrawnBy ? { source: r.withdrawnBy } : {}) })
   }
   for (const l of a.learned) {
     const change: HomeFeedChange = l.how === 'undone' ? 'undone' : l.how === 'promoted' ? 'kept' : l.auto ? 'auto' : 'learned'
-    push({ id: l.id, at: l.at, kind: kindOf(l.kind), change, text: line(l.text), from: l.from, ...(l.source ? { source: l.source } : {}), ...(l.why ? { why: line(l.why) } : {}), ...(l.flagged ? { taken: true } : {}) })
+    push({ id: l.id, at: l.at, kind: kindOf(l.kind), change, text: line(l.text), from: l.from, ...(l.source ? { source: l.source } : {}), ...(l.why ? { why: line(l.why) } : {}), ...(l.byAgent ? { byAgent: true as const } : {}), ...(l.flagged ? { taken: true } : {}) })
   }
   for (const e of a.ownEdits) {
     push({ id: e.id, at: e.at, kind: e.kind, change: e.op, text: line(e.summary), name: e.kind === 'schedule' ? e.name.replace(/^schedules\//, '').replace(/\.md$/, '') : e.name, ...(e.undone ? { taken: true } : {}) })

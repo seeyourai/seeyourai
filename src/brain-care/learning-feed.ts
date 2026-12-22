@@ -110,7 +110,7 @@ export async function learningFeedEvents(home: string, bot: string): Promise<Fee
     }
     for (const l of learnedRows(records, growth)) {
       const change: LearningChange = l.how === 'undone' ? 'undone' : l.how === 'promoted' ? 'kept' : l.auto ? 'auto' : 'learned'
-      out.push(fe(bot, l.at, change, oneLine(l.text, TITLE), { why: l.why, from: l.from, text: l.source, how: l.how }))
+      out.push(fe(bot, l.at, change, oneLine(l.text, TITLE), { why: l.why, from: l.from, text: l.source, how: l.byAgent ? 'agent-kept' : l.how }))
     }
   } catch { /* a bad name or an unreadable queue: no rows from it */ }
   for (const d of dreamFeedEvents(home, bot)) out.push(d)

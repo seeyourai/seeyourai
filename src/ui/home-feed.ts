@@ -84,7 +84,8 @@ export function rowWords(r: HomeFeedRow): RowWords {
   switch (r.change) {
     case 'started': return { lead: 'Started', text: r.text, meta: r.why ?? '', chip: { mark: '▶', tone: 'start' } }
     case 'finished': return { lead: 'Finished', text: r.text, meta: r.why ?? '', chip: { mark: '✓', tone: 'done' } }
-    case 'held': return { lead: 'Waiting for your yes', text: `${heldWho(r.outside, KIND_WORD[r.kind] ?? 'a note')}. Keep it or drop it?`, meta: 'Read it in What we learned today first', chip: { mark: '!', tone: 'warn' } }
+    case 'held': if (r.sorts) return { lead: '', text: `${heldWho(r.outside, 'a note')}`, meta: 'Held until the agent sorts it', chip: learnedChip }
+      return { lead: 'Waiting for your yes', text: `${heldWho(r.outside, KIND_WORD[r.kind] ?? 'a note')}. Keep it or drop it?`, meta: 'Read it in What we learned today first', chip: { mark: '!', tone: 'warn' } }
     case 'proposed': return {
       lead: r.kind === 'skill' && r.from === 'dream-skill' ? 'New skill proposed' : 'Waiting on you',
       text: r.text, meta: [r.from ? `From ${fromLabel({ trigger: r.from, source: r.source ?? '' })}` : '', r.why ? `Why: ${r.why}` : ''].filter(Boolean).join(' · '), chip: learnedChip,
@@ -98,7 +99,7 @@ export function rowWords(r: HomeFeedRow): RowWords {
     case 'dream-deferred': return { lead: 'Nightly dream', text: 'It was put off.', meta: '', chip: { mark: '☾', tone: 'dream' } }
     default: return {
       lead: '', text: r.text,
-      meta: r.taken ? 'You took this back' : [learnedFrom({ how, from: r.from ?? '', source: r.source }), r.why].filter(Boolean).join(' · '),
+      meta: r.taken ? 'You took this back' : [learnedFrom({ how, from: r.from ?? '', source: r.source, ...(r.byAgent ? { byAgent: true } : {}) }), r.why].filter(Boolean).join(' · '),
       chip: learnedChip,
     }
   }
@@ -121,9 +122,9 @@ export const feedIsEmpty = (feed: { rows: readonly unknown[]; waiting: readonly 
 
 export interface TodayStats { saved: number; rules: number; need: number; sorting: number }
 
-type Waiting = Pick<ReviewRow, 'kind' | 'state'>
-/** Only the owner can decide it: held text (an agent cannot keep it) or a proposed rule. Queued notes and skills the agent can accept itself. */
-export const needsOwner = (w: Waiting): boolean => w.state === 'quarantined' || w.kind === 'instructions'
+type Waiting = Pick<ReviewRow, 'kind' | 'state'> & Partial<Pick<ReviewRow, 'outside' | 'sorts'>>
+/** The owner's to decide: held text or a proposed rule. Queued notes and skills, and held notes from its own jobs, the agent sorts itself. */
+export const needsOwner = (w: Waiting): boolean => (w.state === 'quarantined' && !w.sorts) || w.kind === 'instructions'
 
 /** "Need you" counts what only the owner can decide; the rest the agents can sort themselves. A plain number counts all as need. */
 export function todayStats(rows: readonly HomeFeedRow[], waiting: number | readonly Waiting[], today: string): TodayStats {
@@ -135,7 +136,7 @@ export function todayStats(rows: readonly HomeFeedRow[], waiting: number | reado
 /** The held rows of each agent, one group per agent (order of first appearance), newest first within it. */
 export function heldGroups<T extends Waiting & { agent: string }>(waiting: readonly T[]): { agent: string; rows: T[] }[] {
   const by = new Map<string, T[]>()
-  for (const w of waiting) if (w.state === 'quarantined') by.set(w.agent, [...(by.get(w.agent) ?? []), w])
+  for (const w of waiting) if (w.state === 'quarantined' && needsOwner(w)) by.set(w.agent, [...(by.get(w.agent) ?? []), w])
   return [...by].map(([agent, rows]) => ({ agent, rows }))
 }
 

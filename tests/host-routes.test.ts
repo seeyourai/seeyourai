@@ -30,7 +30,7 @@ const FROM_ROSTER = ['/api/board/feed', '/api/board/usage', '/api/board/waiting'
 /** These say which agent in `?bot=`, or as `bot` or `agent` in the body: the door reads it. */
 const NAME_AN_AGENT = [
   '/api/bot-asset', '/api/bot-file', '/api/bot-files', '/api/bot-inventory', '/api/bot-skill-sources', '/api/bot-why-sources', '/api/brain-changes', '/api/brain-changes/*',
-  ...['accept', 'decline', 'drop', 'flag', 'generalize', 'generalize-result', 'generalize-revise', 'promote', 'restore', 'undo', 'withdraw'].map(v => `/api/brain-changes/*/${v}`), '/api/brain-changes/learn',
+  ...['accept', 'decline', 'drop', 'flag', 'generalize', 'generalize-result', 'generalize-revise', 'keep', 'promote', 'restore', 'undo', 'withdraw'].map(v => `/api/brain-changes/*/${v}`), '/api/brain-changes/learn',
   '/api/jobs/package', '/api/jobs/placement', '/api/jobs/run-now', '/api/jobs/terms', '/api/queue/work', '/api/schedules/change', '/api/schedules/check-approval',
   '/api/schedules/detail', '/api/schedules/payload', '/api/schedules/source', '/api/voice/speed', '/api/voice/transcribe',
 ]

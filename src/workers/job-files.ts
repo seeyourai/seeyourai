@@ -31,7 +31,7 @@ import { endsCard, firstLines, jobAuthor, mayFinishCard, planCard } from './job-
 import { isLookup, lookupAgentOf, lookupLog, lookupRefusal, runLookup, type BrainLookup, type LookupCall } from './brain-lookup.ts'
 import { computerTrustedFor, jobTrustedComputer, onOutsideInput } from './trusted-computers.ts'
 import { answerHoldsSecret, asksForSecret, SECRET_NOT_SENT, SecretTextError } from './secret-ask.ts'
-import { cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, proposalMail, questionMail, settledBy, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
+import { cloneMail, cloneMailRefusal, endsWithQuestion, MAIL_ONLY_CLONES, openQuestions, parseToolCall, agentMayKeep, proposalMail, questionMail, settledBy, TOOL_LIMITS, UNANSWERED_NOTE, type ToolResult } from './job-tools.ts'
 import { maskSecrets, secretKinds } from '../lib/core/mask-secrets.ts'
 import { maskTerminal, maskWhole } from './terminal-feed.ts'
 import { carriedVerdict, strictestCarried } from './job-verdict.ts'
@@ -1158,7 +1158,7 @@ export function createJobService(o: JobServiceOpts): JobService {
           await deleteChange(o.home, job.agent, change); return refuse(`the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, 502) }
         job = { ...job, proposals: [...(job.proposals ?? []), { kind: call.kind, name: call.name, bytes: Buffer.byteLength(call.content), at: now(), change }] }
         const held = made.trust === 'untrusted'
-        job = await addEvent(job, { type: 'note', text: `Proposed ${call.op === 'add' ? '' : `${call.op} of `}${call.kind} '${call.name}' as change ${change}. ${held ? 'It came from outside input, so it is held in quarantine: nothing is loaded unless the owner keeps it.' : 'It waits for the agent to accept or decline; nothing is saved until it accepts.'}` })
+        job = await addEvent(job, { type: 'note', text: `Proposed ${call.op === 'add' ? '' : `${call.op} of `}${call.kind} '${call.name}' as change ${change}. ${held ? `It came from outside input, so it is held in quarantine: nothing is loaded unless ${agentMayKeep(job, call) ? 'the agent or ' : ''}the owner keeps it.` : 'It waits for the agent to accept or decline; nothing is saved until it accepts.'}` })
         await save(job)
         await toCard(job)
         return { ok: true, change }

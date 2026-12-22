@@ -46,9 +46,9 @@ const feed = {
   days: [0, 1, 2, 3, 4, 5, 6].map(day),
   waiting: [
     { agent: 'helperbot', id: 'c-1a2b3c4d', kind: 'instructions', state: 'queued', name: 'taught', text: 'Ask before booking anything that costs money, even when the price was agreed earlier.', why: 'you stopped two bookings this week', trigger: 'agent', source: 'agent', outside: null, createdAt: NOW - 40 * M },
-    { agent: 'helperbot', id: 'c-3c4d5e61', kind: 'note', state: 'quarantined', name: 'held-1', text: 'The test browser could not start in the sandbox.', why: '', trigger: 'job', source: 'job:j-1a1b2c3', outside: 'agent', createdAt: NOW - 55 * M },
-    { agent: 'helperbot', id: 'c-3c4d5e62', kind: 'note', state: 'quarantined', name: 'held-2', text: 'The oven timer note was already saved.', why: '', trigger: 'job', source: 'job:j-2a1b2c3', outside: 'agent', createdAt: NOW - 95 * M },
-    { agent: 'helperbot', id: 'c-3c4d5e63', kind: 'note', state: 'quarantined', name: 'held-3', text: 'Retry the supplier export after the cache clears.', why: '', trigger: 'job', source: 'job:j-3a1b2c3', outside: 'agent', createdAt: NOW - 130 * M },
+    { agent: 'helperbot', id: 'c-3c4d5e61', kind: 'note', state: 'quarantined', name: 'held-1', text: 'The test browser could not start in the sandbox.', why: '', trigger: 'job', source: 'job:j-1a1b2c3', outside: 'agent', sorts: true, createdAt: NOW - 55 * M },
+    { agent: 'helperbot', id: 'c-3c4d5e62', kind: 'note', state: 'quarantined', name: 'held-2', text: 'The oven timer note was already saved.', why: '', trigger: 'job', source: 'job:j-2a1b2c3', outside: 'agent', sorts: true, createdAt: NOW - 95 * M },
+    { agent: 'helperbot', id: 'c-3c4d5e63', kind: 'note', state: 'quarantined', name: 'held-3', text: 'Retry the supplier export after the cache clears.', why: '', trigger: 'job', source: 'job:j-3a1b2c3', outside: 'agent', sorts: true, createdAt: NOW - 130 * M },
     { agent: 'researchbot', id: 'c-2b3c4d5e', kind: 'note', state: 'queued', name: 'later-folder', text: 'Price quotes live in the "Quotes" folder, newest first.', why: '', trigger: 'dream-owner', source: 'web:main#m-6 2026-12-02', outside: null, createdAt: NOW - 70 * M },
   ],
   rows,
@@ -60,7 +60,7 @@ const feed = {
 }
 
 const ready = `!!document.querySelector('[data-testid="home-feed"]') && document.querySelectorAll('[data-testid="feed-row"]').length >= 10
-  && document.querySelectorAll('[data-testid="review-row"]').length === 1 && !!document.querySelector('[data-testid="feed-held-group"]') && !!document.querySelector('[data-testid="feed-sorting"]') && !!document.querySelector('[data-testid="feed-missed"]')
+  && document.querySelectorAll('[data-testid="review-row"]').length === 1 && !!document.querySelector('[data-testid="feed-sorting"]') && !!document.querySelector('[data-testid="feed-missed"]')
   && !!document.querySelector('[data-testid="feed-day-folded"]') && !/Loading|Reading what/.test(document.body.innerText)`
 
 const common = {
@@ -70,6 +70,6 @@ const common = {
 }
 
 export const scenes: Scene[] = [
-  shot('home-feed-desktop', 'Home\'s Feed on a desktop: "What we learned today" across every agent with each agent\'s own message, three counts, one rule waiting with Accept and Decline, a folded line of three notes from one agent\'s jobs, and a folded line of what the agents can sort themselves; the agent filter; then Today and Yesterday as one stream of rules, notes, the agent\'s own edits, the nightly dream and cards started and finished, each with its agent; a quiet agent and a missed dream each said in one line; an older day folded', 'bots', { ...common, size: [1280, 1900] }),
+  shot('home-feed-desktop', 'Home\'s Feed on a desktop: "What we learned today" across every agent with each agent\'s own message, three counts, one rule waiting with Accept and Decline, one folded line of what the agents can sort themselves (queued notes, and held notes from their own jobs); the agent filter; then Today and Yesterday as one stream of rules, notes, the agent\'s own edits, the nightly dream and cards started and finished, each with its agent; a quiet agent and a missed dream each said in one line; an older day folded', 'bots', { ...common, size: [1280, 1900] }),
   shot('home-feed-phone', 'Home\'s Feed on a phone: the same card, the filter as a row of chips, and the stream day by day', 'bots', { ...common, size: [390, 2600] }),
 ]

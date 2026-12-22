@@ -418,3 +418,13 @@ describe('Change it… (page parts)', () => {
     expect(flag).toMatch(/border[^"]*"[^>]*data-testid="learned-flag"|data-testid="learned-flag"[^>]*border/)
   })
 })
+
+describe('the Memory tab: held notes from the agent\'s own jobs', () => {
+  test('not counted in "need you": one folded line, shut', () => {
+    const held = { id: 'c-00000001', kind: 'note', state: 'quarantined', name: 'n', text: 'Use tabs.', why: '', trigger: 'job', source: 'job:j-1', outside: 'agent', sorts: true, createdAt: 1 }
+    const html = renderToStaticMarkup(createElement(DigestCard, { agent: 'helperbot', digest: null, learned: [], review: [held, { ...held, id: 'c-00000002' }] as never, now: 2, sorting: 'FOLDED-ROWS' }))
+    expect(html).toContain('2 notes</strong> your agent can sort itself')
+    expect(html).not.toContain('FOLDED-ROWS')
+    expect(html).not.toContain('digest-decisions')
+  })
+})

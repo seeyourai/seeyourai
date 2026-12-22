@@ -124,7 +124,7 @@ const brain: Command = {
   name: 'brain',
   startsDaemon: false,
   help: [
-    '  seeyourai brain changes list|show <c-id>|accept <c-id>|decline <c-id> --reason "..."|quarantine|promote <c-id> (owner only, from the dashboard)|drop <c-id>  [--agent NAME]   what jobs proposed for the agent\'s brain: only the agent (or you) accepts; never from a job',
+    '  seeyourai brain changes list|show <c-id>|accept <c-id>|decline <c-id> --reason "..."|quarantine|sort|keep <c-id> (the agent, its own jobs\' notes)|promote <c-id> (owner only, from the dashboard)|drop <c-id>  [--agent NAME]   what jobs proposed for the agent\'s brain: only the agent (or you) accepts; never from a job',
     '  seeyourai brain link <agent> --to claude|openclaw|hermes|<skills folder> | unlink <agent> [--to ...] | links   use an agent\'s brain from another tool on this computer: one generated skill, no copy; off by default (docs/BRAIN.md)',
     '  seeyourai brain find note|rule [--words "..."] [--since DATE] [--limit N] [--cursor C] | read note|rule <id> | remember <name> --text "..." --why "..." | learn <rule> --why "..." | list-agents | get-agent <agent>   [--agent NAME] [--json]   the brain\'s functions (docs/BRAIN.md#the-brain-functions); each says what to do next when it refuses',
     '  seeyourai brain link <agent> [--dir <folder>] | unlink --dir <folder>   make a plain `claude` started in that folder (the current one) the agent: its soul and rules every turn, a brief at the start, a notice for new mail; unlink puts the folder back. Owner only, at a terminal',

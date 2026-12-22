@@ -18,7 +18,7 @@ import { appendDreamLog } from '../src/brain/dream-log-file.ts'
 import { upsertCheck } from '../src/schedules/check.ts'
 import { changeBoard } from '../src/board/store.ts'
 import { scanOwnEdits } from '../src/brain/own-edits.ts'
-import { localDay } from '../src/brain/learning-review.ts'
+import { reviewRows, localDay } from '../src/brain/learning-review.ts'
 import { dreamMisses, feedDays as libDays, feedRows, taskChange, type DreamRun } from '../src/lib/bot/home-feed.ts'
 import type { HomeFeed, HomeFeedRow } from '../src/lib/bot/home-feed-types.ts'
 import { learningEvents, ownEditText } from '../src/brain-care/learning-feed.ts'
@@ -275,7 +275,7 @@ describe('the page', () => {
 
 describe('Home: held job notes, in plain words and grouped', () => {
   const today = localDay(NOW)
-  const w = (agent: string, id: string, o: object = {}) => ({ agent, id, kind: 'note', state: 'quarantined', name: id, text: 'The test browser could not start.', why: '', trigger: 'job', source: 'job:j-1', outside: 'agent', createdAt: NOW - H, ...o }) as never
+  const w = (agent: string, id: string, o: object = {}) => ({ agent, id, kind: 'note', state: 'quarantined', name: id, text: 'The test browser could not start.', why: '', trigger: 'job', source: 'job:j-1', outside: 'web', createdAt: NOW - H, ...o }) as never
   const feedOf = (waiting: unknown[], canReadHeld = true): HomeFeed => ({ agents: ['helperbot'], canReadHeld, days: [today], waiting: waiting as never, rows: [], digests: [], missed: [] })
 
   test('"need you" counts only held text and rules; queued notes and skills are the agents sorting', () => {
@@ -287,7 +287,7 @@ describe('Home: held job notes, in plain words and grouped', () => {
   test('one group per agent, with plain words that carry no text', () => {
     const list = [w('helperbot', 'c-1'), w('notesbot', 'c-2'), w('helperbot', 'c-3', { outside: 'mail' })] as never[]
     expect(heldGroups(list).map(g => [g.agent, g.rows.length])).toEqual([['helperbot', 2], ['notesbot', 1]])
-    expect(heldGroupWords([w('a', '1'), w('a', '2')] as never[])).toEqual({ count: '2 notes', tail: ' jobs are waiting' })
+    expect(heldGroupWords([w('a', '1', { outside: 'agent' }), w('a', '2', { outside: 'agent' })] as never[])).toEqual({ count: '2 notes', tail: ' jobs are waiting' })
     expect(heldGroupWords([w('a', '1', { outside: 'mail' })] as never[])).toEqual({ count: '1 note', tail: ' job that read outside text is waiting' })
   })
 
@@ -295,12 +295,12 @@ describe('Home: held job notes, in plain words and grouped', () => {
     const list = [w('helperbot', 'c-1', { text: 'The test browser could not start.' }), w('helperbot', 'c-2', { text: 'Keep\u202e this.' })]
     const closed = renderToStaticMarkup(createElement(HomeFeedView, { feed: feedOf(list), now: NOW }))
     expect(closed).toContain('2 notes')
-    expect(closed).toContain('jobs are waiting')
+    expect(closed).toContain('jobs that read outside text are waiting')
     expect(closed).toContain('2</div><div class="text-xs text-muted-foreground">need you')
     expect(closed).not.toContain('The test browser')
     const open = renderToStaticMarkup(createElement(HomeFeedView, { feed: feedOf(list), now: NOW, defaultOpen: true }))
     expect(open).toContain('The test browser could not start.')
-    expect(open).toContain('A job wrote this for its agent · held')
+    expect(open).toContain('⚠ From a job · held')
     expect(open).toContain('Keep⟨U+202E⟩ this.')
     expect(open).not.toContain('\u202e')
   })
@@ -312,6 +312,49 @@ describe('Home: held job notes, in plain words and grouped', () => {
       expect(out).not.toContain('test browser')
       expect(out).toContain('2 notes')
     }
+  })
+})
+
+describe('Home: held notes from an agent\'s own jobs are the agent\'s to sort', () => {
+  const today = localDay(NOW)
+  const w = (id: string, o: object = {}) => ({ agent: 'helperbot', id, kind: 'note', state: 'quarantined', name: id, text: `Line ${id}.`, why: '', trigger: 'job', source: 'job:j-1', outside: 'agent', sorts: true, createdAt: NOW - H, ...o }) as never
+  const feedOf = (waiting: unknown[]): HomeFeed => ({ agents: ['helperbot'], canReadHeld: true, days: [today], waiting: waiting as never, rows: [], digests: [], missed: [] })
+
+  test('what the server says the agent may keep is folded and not counted; every other held change is the owner\'s', () => {
+    const held = (o: object) => reviewRows([rec('c-00000001', { state: 'quarantined', trust: 'untrusted', outside: 'agent', ...o })], true)[0]!
+    expect(needsOwner(held({}))).toBe(false)
+    for (const o of [{ outside: 'mail' }, { outside: 'web' }, { outside: 'ended-clone' }, { outside: undefined }, { kind: 'skill' }, { generalizes: { of: 'c-9', card: 'HELP-1', by: 'helperbot' } },
+      // The agent's own label, but the server would refuse its keep: never told "your agents can sort it".
+      { op: 'replace' }, { content: 'x'.repeat(2049) }, { content: 'Closed\u202e Mondays.' }, { content: '---\nprivate: true\n---\nClosed Mondays.\n' }, { startedBy: 'notesbot' }, { name: 'index-rules' }]) {
+      expect([o, needsOwner(held(o))]).toEqual([o, true])
+      expect(feedRows({ agent: 'helperbot', learned: [], ownEdits: [], dreams: [], board: [], records: [rec('c-00000001', { state: 'quarantined', trust: 'untrusted', outside: 'agent', ...o })] })[0]!.sorts).toBeUndefined()
+    }
+    expect(todayStats([], [w('c-1'), w('c-2'), w('c-3', { outside: 'mail', sorts: undefined })], today)).toMatchObject({ need: 1, sorting: 2 })
+    expect(heldGroups([w('c-1'), w('c-2', { outside: 'mail', sorts: undefined })] as never[]).flatMap(g => g.rows.map((r: { id: string }) => r.id))).toEqual(['c-2'])
+  })
+
+  test('drawn: one folded line with no text; opened, Keep and Drop are there', () => {
+    const closed = renderToStaticMarkup(createElement(HomeFeedView, { feed: feedOf([w('c-1'), w('c-2')]), now: NOW }))
+    expect(closed).toContain('your agents can sort themselves')
+    expect(closed).toContain('0</div><div class="text-xs text-muted-foreground">need you')
+    expect(closed).not.toContain('Line c-1.')
+    expect(closed).not.toContain('only you can decide')
+    expect(closed).not.toContain('feed-held-group')
+    const open = renderToStaticMarkup(createElement(HomeFeedView, { feed: feedOf([w('c-1'), w('c-2')]), now: NOW, defaultOpen: true }))
+    expect(open).toContain('Line c-1.')
+    expect(open).toContain('data-testid="review-keep"')
+    expect(open).toContain('data-testid="review-drop"')
+  })
+
+  test('the stream asks the owner nothing about them, and a kept one reads as kept by the agent', () => {
+    const rows = feedRows({
+      agent: 'helperbot', learned: [{ id: 'c-0a000001', kind: 'note', text: 'Closed Mondays.', from: 'job', source: 'job:j-7', how: 'promoted', byAgent: true, why: '', at: NOW }], ownEdits: [], dreams: [], board: [],
+      records: [rec('c-00000001', { state: 'quarantined', trust: 'untrusted', outside: 'agent' })],
+    })
+    const words = rows.map(r => rowWords(r))
+    expect(JSON.stringify(words)).not.toContain('Keep it or drop it')
+    expect(words.map(x => x.meta).sort()).toEqual(['Held until the agent sorts it', 'Kept by the agent from its job j-7'])
+    expect(rows.find(r => r.change === 'kept')).toMatchObject({ byAgent: true, text: 'Closed Mondays.' })
   })
 })
 

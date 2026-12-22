@@ -16,7 +16,9 @@ export const useHeldMemory = (bot: string, enabled = true) => usePoll(() => api.
 /** The list when this session may see it; a 403 (this session cannot review here) is "nothing to show", every other failure is `error`. */
 export const heldOf = (held: { data: Awaited<ReturnType<typeof api.heldMemory>> | null }): HeldList | null =>
   held.data && !('denied' in held.data) ? held.data : null
-export const heldCount = (held: { data: Awaited<ReturnType<typeof api.heldMemory>> | null }): number => heldOf(held)?.held.length ?? 0
+/** Held for the owner: not the notes from its own jobs, which the agent sorts. */
+export const heldCount = (held: { data: Awaited<ReturnType<typeof api.heldMemory>> | null }): number =>
+  heldOf(held)?.held.filter(h => !h.sorts).length ?? 0
 
 export function HeldMemory({ bot, held }: { bot: string; held: ReturnType<typeof useHeldMemory> }) {
   const [busy, setBusy] = useState<string | null>(null)

@@ -11,6 +11,7 @@
 //   POST /api/brain-changes/<c-id>/generalize-revise {bot, ask}   OWNER'S signed-in session only, from this dashboard: <c-id> is a waiting rewrite; ask the Steward for a new revision of it (it gets the ORIGINAL, the proposed text and every request so far); the answer replaces the same card
 //   POST /api/brain-changes/<c-id>/generalize-result {bot, card, nonce, text}   the Steward's answer (the nonce is on its card only), from this computer: a before/after rewrite waiting on the owner (accept / decline as for any change); for a revision it replaces the waiting rewrite in place
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
+//   POST /api/brain-changes/<c-id>/keep {bot}             the AGENT's own session only (never a job, a clone or a browser): a short new note its own job wrote, held as `agent`, into its brain; 5 a day (brain/quarantine.ts keepOwnHeld)
 //   POST /api/brain-changes/<c-id>/withdraw {bot}         a QUEUED taught rule taken back by whoever proposed it: the agent named by `bot` (its own only) or the owner; kept as withdrawn
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
 //   GET  /api/brain-changes/held?bot=<agent>&id=<c-id>   the signed-in OWNER's session only: that one held text
@@ -34,7 +35,8 @@ import { botsDirOf } from '../lib/core/declared.ts'
 import { readHomeFeed } from '../lib/bot/home-feed.ts'
 import { markAnnounced, partOf, queueNotice, whoOf } from '../brain/brain-notice.ts'
 import { isNotePrivate } from '../brain/note-rules.ts'
-import { dropChange, promoteChange } from '../brain/quarantine.ts'
+import { agentSorts } from '../brain/own-held.ts'
+import { dropChange, keepOwnHeld, promoteChange } from '../brain/quarantine.ts'
 import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, withdrawTaught } from '../brain/teach.ts'
 import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, inTurn, listChanges, readChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
 import { mailAt } from '../mail/index.ts'
@@ -119,10 +121,10 @@ export const NO_MAINTAINER = 'no Steward on this computer: set one up (docs/STEW
 
 const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 
-const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
+const view = (r: ChangeRecord, withContent: boolean) => ({ ...r, ...(agentSorts(r) ? { sorts: true as const } : {}), ...(withContent ? {} : { content: undefined, bytes: Buffer.byteLength(r.content) }) })
 
 export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promise<Response> {
-  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|drop|undo|flag|restore|generalize|generalize-revise|generalize-result|withdraw))?)?$/.exec(url.pathname)
+  const m = /^\/api\/brain-changes(?:\/([^/]+)(?:\/(accept|decline|promote|keep|drop|undo|flag|restore|generalize|generalize-revise|generalize-result|withdraw))?)?$/.exec(url.pathname)
   if (!m) return no('not found', 404)
   const [, id, verb] = m
   const post = req.method === 'POST'
@@ -153,7 +155,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     }
     if (!signedIn && !isOwnerSession(ctx)) return requireOwnerSession(ctx)!
     const held = (await listChanges(homeOf(o), ref.name, (o.now ?? Date.now)())).filter(r => r.state === 'quarantined')
-    return Response.json({ agent: ref.name, canRead: signedIn, held: held.map(r => ({ id: r.id, kind: r.kind, name: r.name, op: r.op, source: r.source, outside: r.outside ?? null, createdAt: r.createdAt, ...heldStats(r.content) })) }, nostore)
+    return Response.json({ agent: ref.name, canRead: signedIn, held: held.map(r => ({ id: r.id, kind: r.kind, name: r.name, op: r.op, source: r.source, outside: r.outside ?? null, ...(agentSorts(r) ? { sorts: true as const } : {}), createdAt: r.createdAt, ...heldStats(r.content) })) }, nostore)
   }
   if (!owner && !fromThisComputer(ctx)) return no('only the agent on this computer or the owner signed in may do this', 403)
   const home = homeOf(o)
@@ -237,6 +239,28 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
   if (!owner && await (o.fromInstance ?? (r => callerIsInstance(r, home, { log })))(req)) {
     log(`daemon: brain change ${id} ${verb} refused: from inside an instance (or a caller that could not be traced while one runs)`)
     return no('an instance cannot accept or decline the agent\'s brain changes: the agent does', 403, { reason: 'from-instance' })
+  }
+  if (verb === 'keep') {
+    // The agent's own hand only, by the check its accept uses: a job (job-routes.ts) and a copy (above) are refused. A
+    // browser sends Origin, and the owner's keep is `promote`, so the record never says `agent` for a person's tap.
+    if (owner || req.headers.get('origin') !== null) return no('keep is the agent\'s own; on the dashboard, press Keep', 403, { reason: 'agent-only' })
+    // Who started the job is on its record (read outside the turn). No record, no keep.
+    const seen = await readChange(home, ref.name, id)
+    if (!seen) return no(`no change ${id} for ${ref.name}`, 404)
+    const jobId = seen.source.startsWith('job:') ? seen.source.slice(4) : ''
+    const job = jobId ? await o.jobs.get(jobId) : null
+    if (jobId && (!job || job.agent !== ref.name)) return no(`the record of the job that wrote ${id} cannot be read: only the owner can keep it, from the dashboard`, 409)
+    const r = await turn(async () => {
+      const rec = await readChange(home, ref.name, id)
+      return rec ? keepOwnHeld(rec, { home, agentDir: ref.dir, now: () => now, startedBy: job?.startedBy, ...(o.brainGit ? { git: o.brainGit } : {}) }) : null
+    })
+    if (!r) return no(`no change ${id} for ${ref.name}`, 404)
+    if (!r.ok) return no(r.error, r.status)
+    const pp = partOf(targetOf(r.rec).rel)
+    if (pp) await queueNotice(home, ref.name, { part: pp.part, path: pp.path, source: whoOf(r.rec.source).label, ...(whoOf(r.rec.source).author ? { author: whoOf(r.rec.source).author! } : {}), commit: '', at: now })
+    await tellInstance(home, o.botsDir, ref.name, r.rec, `${ref.name} kept your proposed note '${r.rec.name}' (${r.rec.id}).`)
+    log(`daemon: held note ${r.rec.id} kept by ${ref.name} (${r.rec.source}): ${r.path}`)
+    return Response.json({ change: view(r.rec, false), path: r.path, ...(r.say ? { say: r.say } : {}) }, nostore)
   }
   if (verb === 'withdraw') {
     // Who asks is what this route already knows: the owner's session, else the agent named by `bot` at this computer.
