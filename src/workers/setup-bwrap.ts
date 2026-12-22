@@ -7,7 +7,7 @@
 //   /run, /var/run   D-Bus and systemd (systemd-run), docker, podman, containerd, Tailscale, ssh-agent and gpg-agent, Wayland,
 //                    snapd                                            -> an empty /run of its own; /var/run points to it
 //   /tmp, /var/tmp   tmux, X11 (.X11-unix), ssh-agent, Claude Code    -> an empty folder each
-//   the home, /var, /opt, /srv, /mnt, ...  docker desktop and others  -> not mounted (toolchain folders of the home only)
+//   the home, /var, /opt, /srv, /mnt, ...  docker desktop and others  -> not mounted (but the toolchain folders of the home, and Homebrew's programs)
 //   abstract sockets X11, D-Bus, containerd                           -> own network namespace (they belong to one)
 //   TCP and UDP      the dashboard, the LAN, the tailnet, metadata    -> own network namespace, with nothing in it but loopback
 //   shared memory    SysV and POSIX, message queues                   -> own IPC namespace, own /dev/shm
@@ -50,7 +50,7 @@ export interface SetupBwrapSpec {
   writeDirs: string[]
   writeDeny?: string[]
   env: Record<string, string>
-  /** Toolchain folders of the user's home, mounted read-only. */
+  /** Toolchain folders (of the user's home, and Homebrew's), mounted read-only. */
   toolDirs?: string[]
   /** The proxy's Unix socket on this computer. */
   proxySocket?: string

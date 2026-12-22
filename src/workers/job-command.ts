@@ -332,6 +332,10 @@ export const homeToolDirs = (userHome: string): string[] => [
   ...[...HOME_KEEP].filter(e => e !== '.cache' && e !== '.npm').map(e => join(userHome, e)), join(userHome, '.local', 'bin'), join(userHome, '.cargo', 'bin'),
 ]
 
+/** The parts of Homebrew on Linux a setup step's sandbox mounts read-only: programs and what they load. Never its var/ (databases, logs, sockets), and of its etc/ only the public certificates and OpenSSL's settings: beside them is the folder for private keys. */
+export const linuxbrewToolDirs = (prefix = '/home/linuxbrew/.linuxbrew'): string[] =>
+  ['bin', 'sbin', 'Cellar', 'opt', 'lib', 'libexec', 'include', 'share', 'etc/ca-certificates', ...['openssl@3', 'openssl@4'].flatMap(v => ['cert.pem', 'certs', 'openssl.cnf'].map(f => `etc/${v}/${f}`))].map(d => join(prefix, d))
+
 export function privatePlaces(o: { jobDir: string; userHome: string; seeyouraiHome: string; homeEntries: string[]; botDirs: string[]; tmuxDirs?: string[]; claudeDirs?: string[]; otherJobDirs?: string[]; extraDirs?: string[] }): string[] {
   const out = [
     ...o.homeEntries.filter(e => e !== 'jobs' && e !== '.' && e !== '..').map(e => join(o.seeyouraiHome, e)),
