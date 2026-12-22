@@ -2,6 +2,7 @@
 // may bind the dashboard's default port. A test's daemon once took 4300 from the real dashboard
 // while that was restarting, and the dashboard's update failed.
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import http from 'node:http'
 import net from 'node:net'
 import { existsSync, writeFileSync } from 'node:fs'
@@ -47,7 +48,7 @@ describe('in the test process (armed by tests/preload.ts)', () => {
     expect(() => http.createServer().listen('4300')).toThrow(REFUSED)
   })
 
-  test('port 0 and other ports still bind', async () => {
+  needs('listen').test('port 0 and other ports still bind', async () => {
     const s = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch })
     expect(s.port).toBeGreaterThan(0)
     s.stop(true)
@@ -87,7 +88,7 @@ describe('a seeyourai a test starts with an env of its own', () => {
   // `internal schedules-context` and `agent brain-check` with a hand-made env. Those commands start the
   // dashboard when none answers, on the default port: what took 4300 from the real one. With the
   // sandbox flag in that env they start none. (The port is a free one here, so this test never could.)
-  test('with the sandbox flag, a command that would start the dashboard starts none', async () => {
+  needs('listen').test('with the sandbox flag, a command that would start the dashboard starts none', async () => {
     const dir = mkdtempSync('syai-port-guard-heal-')
     const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('') })
     const port = probe.port!

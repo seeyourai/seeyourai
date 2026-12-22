@@ -67,7 +67,7 @@ jobs:
       - name: Tests
         env:
           # These may not be skipped here (tests/helpers/capabilities.ts). Not a SEEYOURAI_ name: tests/preload.ts removes those.
-          TESTS_MUST_HAVE: ${{ runner.os == 'Linux' && 'setup-bwrap' || '' }}
+          TESTS_MUST_HAVE: tmux,ps,listen,pty,fs-watch,real-home${{ runner.os == 'Linux' && ',setup-bwrap' || '' }}
         run: |
           if [ "$RUNNER_OS" = "Linux" ] || [ "${{ inputs.full_macos }}" = "true" ]; then
             bun run test

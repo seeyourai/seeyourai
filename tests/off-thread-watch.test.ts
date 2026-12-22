@@ -3,6 +3,7 @@
 // every request, a chat opening included, for over a minute (tools/perf/chat-open.ts).
 
 import { describe, expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdtempSync } from './tmp.ts'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -40,7 +41,7 @@ describe('watchOffThread', () => {
     }
   }, 20_000)
 
-  test('a change in the folder comes back to this thread', async () => {
+  needs('fs-watch').test('a change in the folder comes back to this thread', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'syai-otw-'))
     let h: { close(): void } | undefined
     try {

@@ -1,9 +1,9 @@
 // What this computer lets a test do, found once per test process.
 //
 // A job runs these tests inside Claude Code's sandbox, which blocks some of what a test may need: a tmux server (its socket
-// folder is closed), ps and lsof (they look at other processes), listening on a port, and starting a sandbox inside the
-// sandbox (sandbox-exec on macOS). A test that needs one of those fails there for the sandbox's reason, and a job could not
-// tell that from a regression. Such a test asks for what it needs here and is SKIPPED, with "needs <capability>" in its name,
+// folder is closed), ps and lsof (they look at other processes), listening on a port, starting a sandbox inside the
+// sandbox (sandbox-exec on macOS), opening a terminal (PTY), file-change events (macOS) and reading the user's home. A test
+// that needs one of those fails there for the sandbox's reason, and a job could not tell that from a regression. Such a test asks for what it needs here and is SKIPPED, with "needs <capability>" in its name,
 // where it is missing. Outside a sandbox every capability is there, so nothing is skipped.
 //
 //   import { needs } from './helpers/capabilities.ts'
@@ -12,13 +12,17 @@
 //   const { test, describe } = needs('listen')  // a whole file, in place of bun:test's own
 //   test.skipIf(!can('tmux'))(...)              // when the name must stay as it is
 //
-// Where a capability must be there, TESTS_MUST_HAVE names it (comma-separated; the Ubuntu CI job sets it for setup-bwrap): its
+// Where a capability must be there, TESTS_MUST_HAVE names it (comma-separated; CI sets it, see .github/workflows/test.yml): its
 // tests then run and fail instead of being skipped, with one more that says what is missing.
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
+import { closeSync, openSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { mkdtempSync } from '../tmp.ts'
 
-export type Capability = 'tmux' | 'ps' | 'lsof' | 'listen' | 'sandbox-exec' | 'bwrap' | 'setup-bwrap'
+export type Capability = 'tmux' | 'ps' | 'lsof' | 'listen' | 'sandbox-exec' | 'bwrap' | 'setup-bwrap' | 'pty' | 'fs-watch' | 'real-home'
 
 /** What each one is, in the skip reason. */
 const WHAT: Record<Capability, string> = {
@@ -29,6 +33,9 @@ const WHAT: Record<Capability, string> = {
   'sandbox-exec': 'a nested sandbox-exec',
   'setup-bwrap': 'Linux with a working bwrap, and socat',
   bwrap: 'Linux bubblewrap that may start',
+  pty: 'opening a terminal',
+  'fs-watch': 'file-change events from fs.watch',
+  'real-home': "reading the user's own home",
 }
 
 const ok = (cmd: string, args: string[]): boolean => {
@@ -37,6 +44,16 @@ const ok = (cmd: string, args: string[]): boolean => {
     return r.status === 0
   } catch { return false }
 }
+
+// Watch a throwaway folder, keep writing in it, and leave with 0 at the first event. In a process of its own, so the
+// answer can be waited for here; where events are closed off, none ever comes and no error is raised.
+const WATCH_PROBE = `
+const { watch, writeFileSync } = require('node:fs')
+const d = process.argv.at(-1)
+watch(d, () => process.exit(0)).on('error', () => process.exit(1))
+setInterval(() => writeFileSync(d + '/x', String(Date.now())), 100)
+setTimeout(() => process.exit(1), 5000)
+`
 
 const PROBES: Record<Capability, () => boolean> = {
   // A throwaway server on a socket of its own name, in tmux's usual socket folder (where the code under test looks).
@@ -61,6 +78,19 @@ const PROBES: Record<Capability, () => boolean> = {
   'sandbox-exec': () => process.platform === 'darwin' && ok('/usr/bin/sandbox-exec', ['-p', '(version 1)(allow default)', '/usr/bin/true']),
   'setup-bwrap': () => process.platform === 'linux' && ok('/usr/bin/socat', ['-V']) && ok('bwrap', ['--unshare-user', '--unshare-pid', '--unshare-net', '--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--', '/usr/bin/true']),
   bwrap: () => process.platform === 'linux' && !!Bun.which('bwrap') && ok('bwrap', ['--unshare-all', '--ro-bind', '/', '/', 'true']),
+  pty: () => {
+    try {
+      const p = Bun.spawn(['/usr/bin/true'], { terminal: { cols: 80, rows: 24, data() {} } })
+      p.terminal?.close()
+      return true
+    } catch { return false }
+  },
+  'fs-watch': () => spawnSync(process.execPath, ['-e', WATCH_PROBE, mkdtempSync(join(tmpdir(), 'cap-watch-'))], { stdio: 'ignore', timeout: 15_000 }).status === 0,
+  // A file that is not there is fine; one that may not be opened is not.
+  'real-home': () => {
+    try { closeSync(openSync(join(homedir(), '.claude.json'), 'r')); return true }
+    catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
+  },
 }
 
 const found = new Map<Capability, boolean>()

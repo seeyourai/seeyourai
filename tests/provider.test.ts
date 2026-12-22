@@ -16,6 +16,7 @@ import { authHealthCheck } from '../src/ai-setup/answering-check.ts'
 import { gapsForBotDir } from '../src/session/idle-gaps.ts'
 import { escapeCwd } from '../src/lib/core/transcript.ts'
 import { killTestServer } from './tmux-sandbox.ts'
+import { needs } from './helpers/capabilities.ts'
 import { mkdtempSync } from './tmp'
 const noAsk = (c: string): string => c.replace(' --disallowedTools AskUserQuestion', '') // the launch's own deny (agent-settings/no-terminal-question.ts), tested in no-terminal-question.test.ts
 
@@ -388,10 +389,16 @@ describe('readers that would otherwise look in ~/.claude', () => {
   })
 })
 
-test("a launch leaves the operator's ~/.claude.json alone", async () => {
+const launchOnce = async () => {
   const ctx = await resolve([...OLLAMA, `BOT_CMD='${fakeClaude(join(home, 'ran'))} --channels plugin:telegram@claude-plugins-official'`])
   await runWatchdogOnce(ctx, noLog)
   expect(existsSync(join(ctx.provider!.configDir, '.claude.json'))).toBe(true)
+}
+
+test("a launch writes the provider's own .claude.json", launchOnce)
+
+needs('real-home').test("a launch leaves the operator's ~/.claude.json alone", async () => {
+  await launchOnce()
   const real = join(homedir(), '.claude.json')
   if (existsSync(real)) expect(readFileSync(real, 'utf8')).not.toContain(botDir)
 })

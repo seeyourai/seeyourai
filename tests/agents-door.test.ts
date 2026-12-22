@@ -20,7 +20,7 @@ function home(agents: Record<string, string>): string {
 
 describe('index.ts', () => {
   test('the roster: declared agents by name, one by name, and the names alone', async () => {
-    const h = home({ zed: `BOT_DIR=${join('/tmp', 'zed-brain')}\n`, alpha: 'TMUX_SESSION=alpha-s\n' })
+    const h = home({ zed: `BOT_DIR=/demo/zed-brain\n`, alpha: 'TMUX_SESSION=alpha-s\n' })
     writeFileSync(join(h, 'bots', 'notes.txt'), 'not a declaration')
     expect((await botRefs({ seeyouraiHome: h, includeDeclared: true })).map(r => r.name)).toEqual(['alpha', 'zed'])
     const alpha = await resolveBotRef('alpha', { seeyouraiHome: h, includeDeclared: true })
@@ -101,12 +101,13 @@ describe('index.ts', () => {
   })
 
   test('the context is worked out from the declaration alone', async () => {
-    const h = home({ helperbot: `BOT_DIR=${join('/tmp', 'helperbot-brain')}\nBOT_CMD=claude\nGIT_SYNC=off\n` })
+    const brain = join(mkdtempSync('/tmp/agents-door-brain-'), 'helperbot-brain')
+    const h = home({ helperbot: `BOT_DIR=${brain}\nBOT_CMD=claude\nGIT_SYNC=off\n` })
     const ctx = await resolveBotContext({
       selfHarnessDir: process.cwd(), botEnvPath: join(h, 'bots', 'helperbot.env'), botNameOverride: 'helperbot',
       env: { PATH: process.env.PATH!, HOME: h, SEEYOURAI_HOME: h },
     })
-    expect(ctx).toMatchObject({ botName: 'helperbot', botDir: join('/tmp', 'helperbot-brain'), tmuxSession: 'helperbot', gitSync: 'off' })
+    expect(ctx).toMatchObject({ botName: 'helperbot', botDir: brain, tmuxSession: 'helperbot', gitSync: 'off' })
     expect(ctx.botCmd).toStartWith('claude')
   })
 })

@@ -168,7 +168,7 @@ describe('a job cannot make the worker bundle another repository (links planted 
       expect(made.kind).toBe('failed')
       expect(await stat(w.out).then(() => true, () => false)).toBe(false)
     }
-  })
+  }, 20_000) // five whole repos, each committed and bundled
   needs('sandbox-exec').test('an honest clone with commits passes the walk, and the victim\'s branch is never in the bundle', async () => {
     const w = await world()
     const v = await victim(w.root)

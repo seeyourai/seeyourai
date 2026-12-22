@@ -4,6 +4,7 @@
 // (run/launch/restart) are covered by launch-bot-restart.test.ts.
 
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { can } from './helpers/capabilities.ts'
 import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -313,8 +314,9 @@ describe('noun-first commands', () => {
 // nothing real can be found or ended.
 describe('stop and remove', () => {
   // So that no command starts a dashboard.
-  const healthz = Bun.serve({ port: 0, hostname: 'localhost', fetch: () => Response.json({ service: 'seeyourai' }) })
-  afterAll(() => void healthz.stop(true))
+  // Where no port can be opened, the commands are told there is no dashboard instead.
+  const healthz = can('listen') ? Bun.serve({ port: 0, hostname: 'localhost', fetch: () => Response.json({ service: 'seeyourai' }) }) : null
+  afterAll(() => void healthz?.stop(true))
 
   async function stubs(killDoes = ':') {
     const bin = join(home, 'stubs')
@@ -331,7 +333,7 @@ describe('stop and remove', () => {
     await mkdir(join(home, 'bots'))
     await writeFile(join(home, 'bots', 'demo.env'), `BOT_DIR=${home}\nBOT_CMD=claude\n`)
     await writeFile(up, '')
-    return { env: { HOME: home, PATH: `${bin}:${process.env.PATH}`, TMUX: '', SEEYOURAI_PORT: String(healthz.port) }, up }
+    return { env: { HOME: home, PATH: `${bin}:${process.env.PATH}`, TMUX: '', SEEYOURAI_PORT: String(healthz?.port ?? 'off') }, up }
   }
 
   test('stop says when something brings it back', async () => {

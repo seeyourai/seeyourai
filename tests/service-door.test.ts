@@ -2,6 +2,7 @@
 // this computer's launchd, systemd or crontab.
 
 import { expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -129,7 +130,9 @@ test('the background watch says when the every-minute job has stopped', () => {
   expect(typeof createBackgroundWatch).toBe('function')
 })
 
-test('a process start is told for this very process, and not for one that is not there', () => {
+// macOS asks ps for it; Linux reads /proc.
+const startTest = process.platform === 'linux' ? test : needs('ps').test
+startTest('a process start is told for this very process, and not for one that is not there', () => {
   const t = processStart(process.pid)
   expect(t).not.toBe(null)
   expect(Math.abs(Date.now() / 1000 - t!)).toBeLessThan(10 * 365 * 86_400)

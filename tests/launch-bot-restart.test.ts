@@ -16,7 +16,7 @@
 // up (and tears down) its own throwaway server, never the shared default one.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
-import { needs } from './helpers/capabilities.ts'
+import { can, needs } from './helpers/capabilities.ts'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,10 +27,9 @@ import { hasSession, leaveTmux, newSession, killSession } from '../src/lib/syste
 import { sessionHome } from '../src/lib/system/session-owner.ts'
 import { killTestServer } from './tmux-sandbox.ts'
 import { makeTestCtx } from './fixtures/test-ctx.ts'
-import { mkdtemp } from './tmp'
+import { mkdtemp, mkdtempSync } from './tmp'
 
-const scratch =
-  '/tmp/syai-tests'
+const scratch = mkdtempSync(join(tmpdir(), 'syai-tests-'))
 const workerScript = join(import.meta.dir, 'fixtures', 'restart-guard-worker.ts')
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -55,10 +54,10 @@ async function waitUntil(pred: () => Promise<boolean>, timeoutMs: number): Promi
 }
 
 beforeAll(async () => {
-  await mkdir(scratch, { recursive: true })
   sockDir = await mkdtemp(join(tmpdir(), 'syai-test-tmux-'))
   origTmuxTmpdir = process.env.TMUX_TMPDIR
   process.env.TMUX_TMPDIR = sockDir
+  if (!can('tmux')) return
   // Killing a server's last session makes it exit, and a session asked for while it exits
   // fails (restart.ts retries for that reason). Every test here kills its sessions, and the
   // next one asks for a session at once, so on a busy CI box a newSession could land on a

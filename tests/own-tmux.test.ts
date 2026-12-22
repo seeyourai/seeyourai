@@ -1,6 +1,7 @@
 // The helper that stops a run's own tmux servers refuses anything outside the folders the run made.
 
 import { expect, test } from 'bun:test'
+import { needs } from './helpers/capabilities.ts'
 import { mkdirSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ownSocket, registerOwnDir, stopOwnServerSync } from './own-tmux.ts'
@@ -27,16 +28,7 @@ test('does nothing when there is no socket, and never follows a link', () => {
 
 // Real tmux, only ever on sockets inside this test's own folders.
 const tmux = (socket: string, ...args: string[]) => Bun.spawnSync(['tmux', '-S', socket, ...args], { stdout: 'ignore', stderr: 'ignore' }).exitCode
-const canRun = (() => {
-  if (!Bun.which('tmux')) return false
-  const dir = mkdtempSync('/tmp/syo-')
-  mkdirSync(dirname(ownSocket(dir)), { mode: 0o700 })
-  const ok = tmux(ownSocket(dir), 'new-session', '-d', 'cat') === 0
-  stopOwnServerSync(dir)
-  return ok
-})()
-
-test.skipIf(!canRun)('stops its own live server, and leaves another one running', () => {
+needs('tmux').test('stops its own live server, and leaves another one running', () => {
   const [mine, other] = [mkdtempSync('/tmp/syo-'), mkdtempSync('/tmp/syo-')]
   for (const d of [mine, other]) {
     mkdirSync(dirname(ownSocket(d)), { mode: 0o700 })
