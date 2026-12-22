@@ -40,7 +40,7 @@ design branch). Shipped behaviour is described in [Your brain](BRAIN.md#reviewin
   chat, and a rule the owner types with `/learn`. One dream saves at most 20 lines. Mail, other people, jobs working on
   outside input and what an agent did in its own sessions are never saved on their own; they wait for review. Neither is a
   rule the agent proposes itself, or a line that already exists or looks like it holds a secret. Every saved line is in
-  **Day by day** with a **Flag** (a rule is undone; a note's file moves to `memory/.flagged/`, nothing is deleted) and a
+  **Day by day** with a **Flag** (a rule is undone; a note's file moves to the agent's data folder, nothing is deleted) and a
   **Restore**. Flag and Restore are the owner's signed-in dashboard session only. Both projects can also apply what an agent
   learned and report it; the difference is the limit on whose words count and the one-tap way back.
 - **Changes to instruction files still need the owner, unless the owner wrote the rule.** An agent's own proposal for

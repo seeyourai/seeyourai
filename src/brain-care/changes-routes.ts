@@ -5,8 +5,8 @@
 //   POST /api/brain-changes/<c-id>/accept {bot, force?}   write it (one path), never commit
 //   POST /api/brain-changes/<c-id>/decline {bot, reason}  say no; the job is told
 //   POST /api/brain-changes/<c-id>/promote {bot}          OWNER'S signed-in session only: a QUARANTINED change (outside input) into the brain, stamped
-//   POST /api/brain-changes/<c-id>/flag {bot, reason?}    OWNER'S signed-in session only, from this dashboard: take back an accepted rule or note (a rule is undone; a note's file moves to memory/.flagged)
-//   POST /api/brain-changes/<c-id>/restore {bot}          OWNER'S signed-in session only, from this dashboard: put a flagged rule or note back (a note's file moves back from memory/.flagged unless the name is taken)
+//   POST /api/brain-changes/<c-id>/flag {bot, reason?}    OWNER'S signed-in session only, from this dashboard: take back an accepted rule or note (a rule is undone; a note's file moves to data/<agent>/flagged-notes, outside the brain)
+//   POST /api/brain-changes/<c-id>/restore {bot}          OWNER'S signed-in session only, from this dashboard: put a flagged rule or note back (a note's file moves back unless the name is taken)
 //   POST /api/brain-changes/<c-id>/generalize {bot}       OWNER'S signed-in session only, from this dashboard: {bot, ask?}: ask the Steward to rewrite a learned line the way the owner says (a card on its board); the line shows "Rewriting…"
 //   POST /api/brain-changes/<c-id>/generalize-revise {bot, ask}   OWNER'S signed-in session only, from this dashboard: <c-id> is a waiting rewrite; ask the Steward for a new revision of it (it gets the ORIGINAL, the proposed text and every request so far); the answer replaces the same card
 //   POST /api/brain-changes/<c-id>/generalize-result {bot, card, nonce, text}   the Steward's answer (the nonce is on its card only), from this computer: a before/after rewrite waiting on the owner (accept / decline as for any change); for a revision it replaces the waiting rewrite in place
