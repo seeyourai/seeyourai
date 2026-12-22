@@ -32,7 +32,8 @@
 import { botRefs, resolveBotRef } from '../agents/index.ts'
 import { botsDirOf } from '../lib/core/declared.ts'
 import { readHomeFeed } from '../lib/bot/home-feed.ts'
-import { partOf, queueNotice, whoOf } from '../brain/brain-notice.ts'
+import { markAnnounced, partOf, queueNotice, whoOf } from '../brain/brain-notice.ts'
+import { isNotePrivate } from '../brain/note-rules.ts'
 import { dropChange, promoteChange } from '../brain/quarantine.ts'
 import { acceptTaught, diffOf, logDeclined, logRefused, proposeRule, proposeUndo, readGrowth, withdrawTaught } from '../brain/teach.ts'
 import { acceptChange, ChangeError, targetOf, CHANGE_ID_RE, declineChange, listChanges, readChange, type ChangeRecord, type Git } from '../brain/brain-changes.ts'
@@ -423,7 +424,9 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     if (!r) return no(`no change ${id} for ${ref.name}`, 404)
     if (!r.ok) return no(r.error, r.status, r.rec.state === 'stale' ? { reason: 'stale' } : undefined)
     const pp = partOf(targetOf(r.rec).rel)
-    if (pp) await queueNotice(home, ref.name, { part: pp.part, path: pp.path, source: whoOf(r.rec.source).label, ...(whoOf(r.rec.source).author ? { author: whoOf(r.rec.source).author! } : {}), commit: '', at: now })
+    // The clones are not told of a private note, nor is the commit that saves it read as news.
+    if (pp && r.rec.kind === 'note' && isNotePrivate(r.rec.content)) await markAnnounced(home, ref.name, pp.path, now)
+    else if (pp) await queueNotice(home, ref.name, { part: pp.part, path: pp.path, source: whoOf(r.rec.source).label, ...(whoOf(r.rec.source).author ? { author: whoOf(r.rec.source).author! } : {}), commit: '', at: now })
     await tellInstance(home, o.botsDir, ref.name, r.rec, `${ref.name} accepted your proposed ${r.rec.kind} '${r.rec.name}' (${r.rec.id}).`)
     log(`daemon: brain change ${r.rec.id} accepted for ${ref.name} (${r.rec.source}): ${r.path}`)
     return Response.json({ change: view(r.rec, false), path: r.path }, nostore)
@@ -444,7 +447,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       const rec = await readChange(home, ref.name, id)
       if (!rec) return null
       return verb === 'promote'
-        ? promoteChange(rec, { home, agentDir: ref.dir, now: () => now, ...(o.brainGit ? { git: o.brainGit } : {}) })
+        ? promoteChange(rec, { home, agentDir: ref.dir, now: () => now, ...(typeof b.shownHash === 'string' ? { shownHash: b.shownHash } : {}), ...(o.brainGit ? { git: o.brainGit } : {}) })
         : dropChange(rec, { home, now })
     })
     if (!r) return no(`no change ${id} for ${ref.name}`, 404)

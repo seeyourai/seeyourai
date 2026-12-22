@@ -46,6 +46,8 @@ const HARMLESS: Record<string, string[]> = {
     '/api/instances/*', ...['continue', 'end', 'interrupt', 'rename', 'restart', 'say', 'terminal', 'wake'].map(v => `/api/instances/*/${v}`),
     '/api/people', '/api/people/*', '/api/people/*/remove', '/api/fleet/requests/fr-*', '/api/own-responsibility', '/api/daemon-service', '/api/harness/update', '/api/background/fix',
     '/api/push/*', '/api/push/key', '/api/push/subscribe', '/api/push/unsubscribe',
+    // The owner alone, and the Steward only for whoever it answers (tests/brain-view.test.ts).
+    '/api/brain-view/*',
   ],
   'devices and sign-in: no agent in them': [
     '/api/access', '/api/access/*', '/api/access/hosts', '/api/access/hosts/*', ...['https-only', 'logout-all', 'pin', 'profile', 'recovery-code', 'remote-signin', 'require-signin', 'terminal'].map(v => `/api/access/${v}`),

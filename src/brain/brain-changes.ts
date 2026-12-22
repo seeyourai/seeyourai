@@ -15,6 +15,7 @@ import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { secretKinds } from '../lib/core/mask-secrets.ts'
 import { answerHoldsSecret, SECRET_NOT_SENT } from '../lib/core/secret-text.ts'
 import { agentDataDir } from '../lib/core/data-dir.ts'
+import { MARKED_PRIVATE, notePrivacy } from './note-rules.ts'
 
 export const CHANGE_ID_RE = /^c-[0-9a-f]{8}$/
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/
@@ -282,14 +283,25 @@ function readFront(content: string): { name?: string; description?: string; type
   return { ...(name ? { name } : {}), ...(description ? { description } : {}), ...(type ? { type } : {}), body }
 }
 
+/** What an accepted note or skill takes from its own header, as it is written: shown to the owner before a yes, too. */
+export function headOf(rec: Pick<ChangeRecord, 'kind' | 'name' | 'content' | 'outside'>): { description: string; type: string; topic: string | null; private: boolean } {
+  const f = readFront(rec.content)
+  return {
+    description: oneLine(f.description ?? f.body.split(/\r?\n/).find(l => l.trim()) ?? rec.name).slice(0, 200),
+    type: ['user', 'feedback', 'project', 'reference'].includes(f.type ?? '') ? f.type! : 'project',
+    topic: topicOf(rec.content) ?? null,
+    // A mark that keeps a note from the owner's other agents is never dropped. Outside text cannot set it: it could hide itself.
+    private: rec.kind === 'note' && !rec.outside && notePrivacy(rec.content).why === MARKED_PRIVATE,
+  }
+}
+
 /** The file text for an accepted add/replace: fresh front matter stamped from the record, then the job's body. */
 export function fileText(rec: ChangeRecord): string {
-  const f = readFront(rec.content)
-  const body = f.body.replace(/^\s*\n/, '')
-  const description = oneLine(f.description ?? body.split(/\r?\n/).find(l => l.trim()) ?? rec.name).slice(0, 200)
+  const body = readFront(rec.content).body.replace(/^\s*\n/, '')
+  const { description, type, private: marked } = headOf(rec)
   const head = rec.kind === 'note'
-    ? ['---', `name: ${q(rec.name)}`, `description: ${q(description)}`, 'metadata:',
-      `  type: ${['user', 'feedback', 'project', 'reference'].includes(f.type ?? '') ? f.type : 'project'}`,
+    ? ['---', `name: ${q(rec.name)}`, `description: ${q(description)}`, ...(marked ? ['private: true'] : []), 'metadata:',
+      `  type: ${type}`,
       `  source: ${q(rec.source)}`, `  computer: ${q(rec.worker)}`,
       ...(rec.outside ? [`  outside_input: ${q(rec.outside)}`] : []), ...(rec.promotedBy ? [`  promoted_by: ${q(rec.promotedBy)}`] : []), '---']
     : ['---', `name: ${q(rec.name)}`, `description: ${q(description)}`, 'origin: instance', `from: ${q(rec.source)}`,

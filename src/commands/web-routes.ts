@@ -30,7 +30,8 @@ import { dataFolderRoutes } from './data-folder-routes.ts'
 import { notePickerRoutes } from '../reminders/app.ts'
 import { heartbeatRoutes, scheduleRoutes } from '../schedules/app.ts'
 import { contextRoutes } from './context-routes.ts'
-import { checksRoutes, brainFolderRoutes } from '../brain-care/app.ts'
+import { brainChangeRoutes, checksRoutes, brainFolderRoutes } from '../brain-care/app.ts'
+import { createBrainViewRoutes } from '../brain-api/owner/routes.ts'
 import { androidRoutes } from './android-routes.ts'
 import { avatarRoutes } from '../pictures/app.ts'
 import { botLeadRoutes, botGroupsRoutes, botNameRoutes } from '../agents/app.ts'
@@ -218,6 +219,11 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   // One per server: it keeps the answer rate.
   const permissionRoutes = createPermissionRoutes({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome })
   const jobs = opts.jobs ?? localJobs(opts)
+  // One per server: it keeps the notes it read.
+  const brainViewRoutes = createBrainViewRoutes({
+    botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome,
+    changes: (req, url, ctx) => brainChangeRoutes(req, url, ctx, { ...(opts.botsDir ? { botsDir: opts.botsDir } : {}), ...(opts.seeyouraiHome ? { seeyouraiHome: opts.seeyouraiHome } : {}), jobs }),
+  })
   const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
   const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
@@ -370,6 +376,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await heartbeatRoutes(req, url, ctx, opts)) ??
       (await contextRoutes(req, url, ctx, opts)) ??
       (await checksRoutes(req, url, ctx, { ...opts, harnessDir })) ??
+      (await brainViewRoutes(req, url, ctx)) ??
       (await botNameRoutes(req, url, ctx, opts)) ??
       (await botLeadRoutes(req, url, ctx, opts)) ??
       (await botGroupsRoutes(req, url, ctx, opts)) ??

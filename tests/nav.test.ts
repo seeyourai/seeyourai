@@ -100,8 +100,8 @@ describe('every address the dashboard has had', () => {
 })
 
 describe('the three places', () => {
-  test('are Home, Unread, Activity, Reports and Schedules, each at a page of its own', () => {
-    expect(DESTS.map(d => d.label)).toEqual(['Home', 'Unread', 'Activity', 'Reports', 'Schedules'])
+  test('are Home, Unread, Activity, Reports, Brain and Schedules, each at a page of its own', () => {
+    expect(DESTS.map(d => d.label)).toEqual(['Home', 'Unread', 'Activity', 'Reports', 'Brain', 'Schedules'])
     for (const d of DESTS) {
       const r = parseRoute(d.href)
       expect(r.kind).toBe('tab')
@@ -285,15 +285,15 @@ describe('the phone menu', () => {
   }
   const current = (href: string) => at(href).filter(i => i.current).map(i => `${i.id}:${i.current}`)
 
-  test('lists Home, Unread, Activity, Reports, Schedules, Boards and Computers, then each page of Settings, in order', () => {
+  test('lists Home, Unread, Activity, Reports, Brain, Schedules, Boards and Computers, then each page of Settings, in order', () => {
     const items = at('/')
-    expect(items.map(i => i.label)).toEqual(['Home', 'Unread', 'Activity', 'Reports', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
-    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', 'places', 'places', 'places', ...OTHER_ITEMS.slice(2).map(() => 'other' as const)])
-    expect(items.slice(0, 5).map(i => i.href)).toEqual(DESTS.map(d => d.href))
-    for (const i of items.slice(5)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
+    expect(items.map(i => i.label)).toEqual(['Home', 'Unread', 'Activity', 'Reports', 'Brain', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
+    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', 'places', 'places', 'places', 'places', ...OTHER_ITEMS.slice(2).map(() => 'other' as const)])
+    expect(items.slice(0, 6).map(i => i.href)).toEqual(DESTS.map(d => d.href))
+    for (const i of items.slice(6)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
     // No "More" row, and Notifications is its own item, first in Settings. Icons are Lucide names, not emoji.
     expect(items.map(i => i.id)).not.toContain('more')
-    expect(items[7]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: 'notifications', href: '/notifications' })
+    expect(items[8]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: 'notifications', href: '/notifications' })
     for (const i of items) expect(i.icon).toMatch(/^[a-z-]+$/)
     expect(new Set(items.map(i => i.id)).size).toBe(items.length)
     expect(new Set(items.map(i => i.href)).size).toBe(items.length)

@@ -33,14 +33,14 @@ const notYet = (what: string): Fail => new Fail('not_yet', `${what} is not suppo
 const badArgs = (message: string, next: string): Fail => new Fail('bad_args', message, next)
 
 /** The rule lines of the agent's `## Taught` section, each with a stable ID made from its words. */
-async function taughtRules(agentDir: string): Promise<{ id: string; rule: string }[]> {
+export async function taughtRules(agentDir: string): Promise<{ id: string; rule: string }[]> {
   const root = await rootInstructions(agentDir).catch((e: unknown) => { if (e instanceof ChangeError) return null; throw e })
   if (!root) return []
   return taughtOf(root.text).split('\n').map(l => /^- (.+)$/.exec(l.trim())?.[1]).filter((r): r is string => !!r)
     .map(rule => ({ id: `r-${createHash('sha256').update(rule).digest('hex').slice(0, 8)}`, rule }))
 }
 
-function parseWhen(name: string, v: unknown): number | undefined {
+export function parseWhen(name: string, v: unknown): number | undefined {
   if (v === undefined || v === '') return undefined
   const t = Date.parse(text(v))
   if (Number.isNaN(t)) throw badArgs(`${name}: not a date: ${JSON.stringify(text(v).slice(0, 40))}`, `say a date like 2026-12-01`)

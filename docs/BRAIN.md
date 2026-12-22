@@ -58,6 +58,11 @@ A **skill the agent wrote itself** has `origin: agent` in its frontmatter (with 
 A note that a newer one replaces can say so in its frontmatter: `superseded_by: <name of the newer note>`.
 The note picker below never offers such a note. Keep it for the history; the newer note is the one to use.
 
+## Outdated notes: `outdated`
+
+`outdated: 2026-12-01` in a note's frontmatter says it no longer holds. It stays readable, and every search lists it last.
+The owner can set and clear it from [the owner's view](BRAIN-VIEW.md).
+
 ## The note picker (off by default)
 
 An agent forgets to open its own notes. The note picker tries to help: when **you** write to an
@@ -298,6 +303,9 @@ there and says so. Codex starts MCP servers itself, outside that sandbox, so see
 on stdio) in `.codex/config.toml`: at each start for an agent that runs on Codex, and at `brain link --tool codex` for a folder. Its
 tools are the functions above with the same rights: reads go through the socket, `remember` and `learn` only propose, and a job, a clone
 or a locked-down agent is refused. A linked folder is not offered `learn`.
+
+The owner has more: every agent's notes, private ones included, and changes to them. Those are separate functions, behind the
+owner's sign-in: [The owner's view of the brain](BRAIN-VIEW.md).
 
 ### The daemon answers (reads)
 

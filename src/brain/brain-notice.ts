@@ -72,10 +72,17 @@ export async function queueNotice(home: string, agent: string, ev: NoticeEvent):
     await writeFileAtomic(join(dir, `${String(ev.at).padStart(13, '0')}-${randomBytes(4).toString('hex')}.json`), JSON.stringify(ev), { mode: 0o600 })
     // A change with a record behind it (not the primary's own commit) is remembered, so the commit that follows it is not announced again.
     if (ev.source !== 'primary') {
-      const seen = await readAnnounced(home, agent)
-      seen[ev.path] = ev.at
-      await writeFileAtomic(announcedFile(home, agent), JSON.stringify(seen), { mode: 0o600 })
+      await markAnnounced(home, agent, ev.path, ev.at)
     }
+  } catch { /* best effort */ }
+}
+
+/** The commit of this path that follows is not announced (wasAnnounced). On its own: a change nobody is to be told of. Never throws. */
+export async function markAnnounced(home: string, agent: string, path: string, at: number): Promise<void> {
+  try {
+    checkAgent(agent)
+    await mkdir(dirOf(home, agent), { recursive: true, mode: 0o700 })
+    await writeFileAtomic(announcedFile(home, agent), JSON.stringify({ ...await readAnnounced(home, agent), [path]: at }), { mode: 0o600 })
   } catch { /* best effort */ }
 }
 

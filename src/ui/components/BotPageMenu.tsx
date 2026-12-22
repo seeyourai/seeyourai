@@ -5,11 +5,12 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  ArchiveIcon, CheckIcon, ClockIcon, CopyPlusIcon, EllipsisIcon, FileTextIcon, FolderIcon,
+  ArchiveIcon, BrainIcon, CheckIcon, ClockIcon, CopyPlusIcon, EllipsisIcon, FileTextIcon, FolderIcon,
   PackageIcon, ShieldCheckIcon, HistoryIcon, ImagesIcon, InfoIcon, KanbanIcon, ListIcon,
   LayoutPanelLeftIcon, MessageSquareIcon, MoonIcon, PanelRightIcon, ScrollTextIcon, SearchIcon, SettingsIcon, SlidersHorizontalIcon, TerminalIcon,
 } from 'lucide-react'
 import { reportsHref } from '../../reports/view.ts'
+import { placeHref } from '../brain/place.ts'
 import { useCanvas } from '../canvas/useCanvas.ts'
 import { BOT_TABS, boardViewHref, botTabHref, botTerminalHref, remoteTabs, type BotTab } from '../../lib/core/bot-tabs.ts'
 import { SLEEP_LABEL, sleepReasonShort, WAKE_LABEL } from '../bot-menu.ts'
@@ -38,6 +39,8 @@ export interface BotMenuConfig {
   /** Opens the Start a clone form (the page holds it). */
   onStartClone?: () => void
   onArchivedClones?: () => void
+  /** This device may see what the agent knows (the owner's alone): the link to its notes on the Brain page. */
+  brain?: boolean
   /** How many reports the agent has: a link to them, only when there are some. */
   reports?: number
   /** Put to sleep (awake agent) or Wake (sleeping one); `refusal` = why sleep is not allowed: the item shows disabled with it as its hint. Absent: not offered. */
@@ -64,6 +67,7 @@ function sameMenu(a: BotMenuConfig | null, b: BotMenuConfig | null): boolean {
     && !!a.onStartClone === !!b.onStartClone
     && !!a.onArchivedClones === !!b.onArchivedClones
     && a.reports === b.reports
+    && !!a.brain === !!b.brain
     && a.sleepItem?.kind === b.sleepItem?.kind
     && a.sleepItem?.refusal === b.sleepItem?.refusal
     && a.sleepItem?.note === b.sleepItem?.note
@@ -112,7 +116,7 @@ const TAB_ICON: Record<BotTab, typeof KanbanIcon> = {
   settings: SettingsIcon,
 }
 
-export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatSearch, chatShared, channels, sidePanel, canvas, onStartClone, onArchivedClones, sleepItem, reports }: BotMenuConfig) {
+export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatSearch, chatShared, channels, sidePanel, canvas, onStartClone, onArchivedClones, sleepItem, reports, brain }: BotMenuConfig) {
   if (disabled) return null
   const tabs = remote ? remoteTabs() : BOT_TABS
   const navTabs = tabs.filter(t => t.id !== 'chat')
@@ -258,6 +262,14 @@ export function BotPageMenu({ bot, tab, remote, disabled, terminalAllowed, chatS
             <Link to={boardViewHref(bot, 'timeline')}>
               <ListIcon className="size-4 text-muted-foreground" aria-hidden="true" />
               <span>Timeline</span>
+            </Link>
+          </DropdownMenuItem>
+        )}
+        {brain && !remote && (
+          <DropdownMenuItem asChild className="min-h-11 gap-2.5 px-2.5 text-sm">
+            <Link to={placeHref({ agent: bot })} data-testid="menu-brain">
+              <BrainIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+              <span>Brain</span>
             </Link>
           </DropdownMenuItem>
         )}

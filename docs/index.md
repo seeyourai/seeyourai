@@ -34,6 +34,7 @@ powerful as a shell. Read [Security](SECURITY.md) first.
 - [Using seeyourai](USING.md): settings, several agents, the Talk tab
 - [Schedules](SCHEDULES.md): prompts that run on a cron line
 - [Your brain: what goes where](BRAIN.md): every folder and file in a brain, who writes it, what is committed
+- [The owner's view of the brain](BRAIN-VIEW.md): what the dashboard's server can show you of every agent's memory, and change
 - [Sync](SYNC.md): the brain is a git repo, committed and pushed as it changes
 - [Dreaming](DREAMING.md): the nightly pass that tidies each agent's memory
 - [Prior art](PRIOR-ART.md): the conventions we adopt from OpenClaw and Hermes Agent, and where we differ

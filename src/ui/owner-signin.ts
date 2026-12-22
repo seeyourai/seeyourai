@@ -160,6 +160,7 @@ export function actionFor(path: string): string {
     '/api/access/https-only': 'change HTTPS-only', '/api/access/remote-signin': 'change remote sign-in', '/api/access/require-signin': 'require sign-in', '/api/access/pin': 'set the PIN', '/api/access/logout-all': 'sign everyone out', '/api/access/recovery-code': 'make new recovery codes',
   }
   if (/^\/api\/brain-changes\/c-[0-9a-f]{8}\/promote$/.test(p)) return 'keep this held memory'
+  if (p.startsWith('/api/brain-view/')) return 'change what your agents know'
   if (/^\/api\/workers\/[^/]+\/approve$/.test(p)) return 'let this computer join as a worker'
   if (/^\/api\/workers\/[^/]+\/decline$/.test(p)) return 'turn this computer away'
   return known[p] ?? 'do this'

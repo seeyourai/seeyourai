@@ -12,12 +12,13 @@ const elsewhere = (to: string) => /^https?:\/\//i.test(to)
 
 /**
  * `current`: this link is the page shown (`true`), or the page shown is under it (`'location'`).
+ * `state`: kept on the history entry (hooks.ts navigate).
  * Other anchor props are passed on, so a Radix part can render it (`<DropdownMenuItem asChild><Link …/>`).
  */
-export function Link({ to, className, current, role, children, onClick, ...rest }: { to: string; className?: string; current?: boolean | 'location'; role?: string; children: ReactNode } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'className' | 'role' | 'children'> & { ref?: Ref<HTMLAnchorElement> }) {
+export function Link({ to, className, current, role, children, onClick, state, ...rest }: { to: string; className?: string; current?: boolean | 'location'; role?: string; state?: object; children: ReactNode } & Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href' | 'className' | 'role' | 'children'> & { ref?: Ref<HTMLAnchorElement> }) {
   return (
     <a {...rest} className={className ?? 'linkish'} href={to} role={role} aria-current={current === 'location' ? 'location' : current ? 'page' : undefined}
-      onClick={e => { onClick?.(e); if (e.defaultPrevented || elsewhere(to) || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(to) }}>
+      onClick={e => { onClick?.(e); if (e.defaultPrevented || elsewhere(to) || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); navigate(to, state ? { state } : {}) }}>
       {children}
     </a>
   )

@@ -70,6 +70,8 @@ const CHAT_HIDDEN_PAGES = new Set(['terminal', 'access', 'setup', 'notifications
 /** Whether a navigation item should be shown for the current session scope (UI hint; server enforces). */
 export function canSeeNavItem(id: string, scope: 'owner' | 'full' | 'no-terminal' | 'chat' | 'member' = 'owner'): boolean {
   if (scope === 'member') return false
+  // Its routes answer only the owner.
+  if (id === 'brain') return scope === 'owner'
   if (scope === 'owner' || scope === 'full') return true
   if (scope === 'no-terminal') return id !== 'terminal'
   return !CHAT_HIDDEN_PAGES.has(id)

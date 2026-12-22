@@ -105,6 +105,7 @@ function LocalBotPage({ bot, tab, initialPath, openedView, found }: BotPageProps
   const menuConfig: BotMenuConfig = {
     bot,
     reports: reports.data?.count,
+    brain: may('GET', '/api/brain-view/overview'),
     sleepItem,
     ...(may('POST', '/api/instances') ? { onStartClone: () => setCloning(true) } : {}),
     ...(may('GET', '/api/instances') ? { onArchivedClones: () => setArchiveFor(bot) } : {}),
