@@ -156,8 +156,8 @@ export function createTerminalFeed(o: {
   secrets?: () => readonly string[]
   /** The job's folder: a path inside it is shown from there. */
   dirs?: () => readonly string[]
-  /** The repo's check command, shown for the check tool. */
-  check?: () => string | undefined
+  /** What a call of the check tool runs, to show; undefined when it will be refused. */
+  check?: (input: Record<string, unknown>) => string | undefined
   now?: () => number
   /** Call `fn` once after `ms`; returns how to cancel. Tests fire it by hand. */
   after?: (ms: number, fn: () => void) => () => void
@@ -221,7 +221,7 @@ export function createTerminalFeed(o: {
 
   const start = (id: string, name: string, input: Record<string, unknown>) => {
     const check = name === CHECK
-    const cmd = check ? o.check?.() : name === 'Bash' && typeof input.command === 'string' ? input.command : undefined
+    const cmd = check ? o.check?.(input) : name === 'Bash' && typeof input.command === 'string' ? input.command : undefined
     const at = now()
     first ??= at
     if (cmd !== undefined && cmd.trim()) {

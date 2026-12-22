@@ -29,7 +29,7 @@
     - { title: Instances you can talk to, url: /WORKERS-INSTANCES.html }
     - { title: The agent package, url: /WORKERS-AGENT-PACKAGE.html }
     - { title: Work the queue, url: /WORKERS-QUEUE.html }
-    - { title: "A repo's check", url: /WORKERS-CHECK.html }
+    - { title: Look at what a job built, url: /WORKERS-CHECK.html }
 - title: Channels
   pages:
     - { title: Telegram, url: /TELEGRAM.html }
