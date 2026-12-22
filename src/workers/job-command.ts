@@ -416,6 +416,36 @@ export function openOwnDirs(o: { privateDirs: readonly string[]; own: readonly s
   return { privateDirs: [...new Set([...keep, ...add])].filter(p => !o.own.some(x => inside(x, p))), closed }
 }
 
+/**
+ * A private place that is a link (or is reached through one) to a folder holding the job's own. Claude Code resolves the link in a
+ * deny, and a deny wins over every allow, so the job would be locked out of its own folder. Such a place leaves the list, replaced
+ * by every entry beside the way down to the job's folders (openOwnDirs), and its target is returned in `closed`: the sandbox still
+ * closes it whole. An entry found on the way can be such a link too, so each one is looked at in turn, and each target once.
+ *
+ * `own`: the job's folders. `listed`: folders whose inside the caller's list already names (the user's home, the seeyourai home,
+ * the jobs folder): the way down stops there. A target that holds the user's home leaves that home to the caller's list as well.
+ * `real` gives a place's real path without opening one the job is not on. `list` is called only for folders that hold the job's
+ * own, and throws when it cannot tell: that place then stays closed whole. A link to `/` is left out: beside the way down from
+ * there are the system's own folders, which every job needs.
+ */
+export function openLinkedDirs(o: { privateDirs: readonly string[]; own: readonly string[]; userHome: string; listed: readonly string[]; real: (p: string) => string; list: (dir: string) => readonly string[] }): { privateDirs: string[]; closed: string[] } {
+  const keep = new Set<string>()
+  const closed = new Set<string>()
+  const todo = [...o.privateDirs]
+  for (const p of todo) { // grows while it is walked
+    const at = o.real(p)
+    if (at === p || !o.own.some(x => inside(x, at))) { keep.add(p); continue }
+    if (at === '/' || closed.has(at)) continue
+    // Down to the first folder the caller's list covers, else to the job's folder itself.
+    const stops = [...o.own, o.userHome].filter(x => inside(x, at)).map(x => o.listed.filter(l => inside(x, l) && inside(l, at)).sort((a, b) => a.length - b.length)[0] ?? x)
+    try {
+      todo.push(...openOwnDirs({ privateDirs: [at], own: stops, list: o.list }).privateDirs)
+      closed.add(at)
+    } catch { keep.add(p) /* its inside is not known: closed whole */ }
+  }
+  return { privateDirs: [...keep], closed: [...closed] }
+}
+
 /** A rule for one file or folder exactly as named, and everything in it. */
 const exact = (p: string) => `/${p.replace(/\/+$/, '')}`
 
