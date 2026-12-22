@@ -150,6 +150,17 @@ for f in /sw.js /icon.svg; do
 done
 curl -fsS -m 10 "$URL/api/harness/update" | grep -q '"binary":true' && ok "update panel: binary install" || bad "update panel: $(curl -sS -m 10 "$URL/api/harness/update" | head -c 200)"
 
+step tick
+# What the tick starts as its own process (here a schedule's `when:` check) must be this binary, not a source file.
+DIR="$(sed -n 's/^BOT_DIR=//p' "$SEEYOURAI_HOME/bots/$BOT.env" | tr -d "\"'")"; mkdir -p "$DIR/schedules"
+printf -- '---\nname: probe\ncron: "* * * * *"\nwhen: "exit 1"\n---\nLook around.\n' > "$DIR/schedules/probe.md"
+HASH="$(printf '["exit 1",60]' | shasum -a 256 | cut -c1-64)"
+printf '{"%s/probe":{"agent":"%s","schedule":"probe","hash":"%s","command":"exit 1","timeoutSec":60,"decision":"approved","decidedAt":1}}' "$BOT" "$BOT" "$HASH" > "$SEEYOURAI_HOME/schedule-checks-approved.json"
+# Again until the next minute: the dashboard here ticks too, and a minute that had its tick fires nothing more.
+ticked() { sya tick >/dev/null 2>&1; grep -q '"state": "nothing"' "$SEEYOURAI_HOME/data/$BOT/checks.json" 2>/dev/null; }
+until_true 70 ticked && ok "a schedule's check ran to its end" || bad "the check: $(tail -c 300 "$SEEYOURAI_HOME/data/$BOT/checks.json" 2>&1)"
+rm -f "$DIR/schedules/probe.md"
+
 step update
 run "update --check: the folder's release is this one" 0 sya update --check
 run "update --check --version: not what the folder holds" 1 sya update --check --version v2099.1.1

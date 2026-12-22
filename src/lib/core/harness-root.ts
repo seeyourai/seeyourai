@@ -37,8 +37,9 @@ export interface HarnessRootOpts {
   runtime?: () => string
 }
 
+/** Is this a file inside a compiled binary? Takes a path or a file URL: asked with `import.meta.url`, a path-only test said no in the binary. */
 export function isCompiledPath(scriptPath: string): boolean {
-  return scriptPath.startsWith(BUNFS_MARKER)
+  return scriptPath.replace(/^file:\/\//, '').startsWith(BUNFS_MARKER)
 }
 
 const realOr = (p: string): string => { try { return realpathSync(p) } catch { return p } }
