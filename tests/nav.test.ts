@@ -285,15 +285,15 @@ describe('the phone menu', () => {
   }
   const current = (href: string) => at(href).filter(i => i.current).map(i => `${i.id}:${i.current}`)
 
-  test('lists Home, Unread, Activity, Reports, Brain, Schedules, Boards and Computers, then each page of Settings, in order', () => {
+  test('lists Home, Unread, Activity, Reports, Brain, Schedules, Usage, Boards and Computers, then each page of Settings, in order', () => {
     const items = at('/')
     expect(items.map(i => i.label)).toEqual(['Home', 'Unread', 'Activity', 'Reports', 'Brain', 'Schedules', ...OTHER_ITEMS.map(m => pageOf(m.page).label)])
-    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', 'places', 'places', 'places', 'places', ...OTHER_ITEMS.slice(2).map(() => 'other' as const)])
+    expect(items.map(i => i.group)).toEqual(['places', 'places', 'places', 'places', 'places', 'places', 'places', 'places', 'places', ...OTHER_ITEMS.slice(3).map(() => 'other' as const)])
     expect(items.slice(0, 6).map(i => i.href)).toEqual(DESTS.map(d => d.href))
     for (const i of items.slice(6)) expect(i.href).toBe(PAGES.find(p => p.id === i.id)!.path)
     // No "More" row, and Notifications is its own item, first in Settings. Icons are Lucide names, not emoji.
     expect(items.map(i => i.id)).not.toContain('more')
-    expect(items[8]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: 'notifications', href: '/notifications' })
+    expect(items[9]).toMatchObject({ id: 'notifications', label: 'Notifications', icon: 'notifications', href: '/notifications' })
     for (const i of items) expect(i.icon).toMatch(/^[a-z-]+$/)
     expect(new Set(items.map(i => i.id)).size).toBe(items.length)
     expect(new Set(items.map(i => i.href)).size).toBe(items.length)
@@ -342,7 +342,10 @@ describe('the phone menu', () => {
     expect(html).toMatch(new RegExp(`<details class="settings-fold[^"]*" data-testid="settings-fold"><summary class="menu-label[^"]*">.*?${OTHER_LABEL}</span>`))
     // Opened by itself where you are, so the current row is never hidden.
     expect(html).not.toMatch(/<details[^>]* open=""/)
-    expect(renderToStaticMarkup(createElement(MenuPanel, { items: at('/usage'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))).toMatch(/<details[^>]* open=""/)
+    expect(renderToStaticMarkup(createElement(MenuPanel, { items: at('/access'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))).toMatch(/<details[^>]* open=""/)
+    // Usage is a place: in sight above the fold, which stays closed on its page.
+    expect(html.indexOf('>Usage<')).toBeLessThan(html.indexOf('menu-label'))
+    expect(renderToStaticMarkup(createElement(MenuPanel, { items: at('/usage'), id: 'm', actions: { back() {}, forward() {}, reload() {} } }))).not.toMatch(/<details[^>]* open=""/)
     expect(html).not.toContain('>More<')
     expect(html).not.toContain('menu-i sub')
     expect(html.indexOf('Computers')).toBeLessThan(html.indexOf('menu-label'))
@@ -442,10 +445,10 @@ describe('Back, Forward and Reload', () => {
 })
 
 describe('Other', () => {
-  test('lists every other page, each once, in a fixed order: Boards and Computers as places, then Settings with Notifications first', () => {
-    expect(OTHER_ITEMS.filter(i => i.place).map(i => i.page)).toEqual(['boards', 'machines'])
+  test('lists every other page, each once, in a fixed order: Usage, Boards and Computers as places, then Settings with Notifications first', () => {
+    expect(OTHER_ITEMS.filter(i => i.place).map(i => i.page)).toEqual(['usage', 'boards', 'machines'])
     expect(OTHER_ITEMS.map(i => pageOf(i.page).label)).toEqual([
-      'Boards', 'Computers', 'Notifications', 'Usage', 'Sign-in & devices', 'About you', 'Agent settings', 'Links', 'Terminal', 'Exposure', 'Appearance', 'Set up this computer',
+      'Usage', 'Boards', 'Computers', 'Notifications', 'Sign-in & devices', 'About you', 'Agent settings', 'Links', 'Terminal', 'Exposure', 'Appearance', 'Set up this computer',
     ])
     const under = PAGES.filter(p => p.dest === 'other').map(p => p.id).sort()
     expect(OTHER_ITEMS.map(i => i.page).sort()).toEqual(under)
