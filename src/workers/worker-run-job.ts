@@ -550,7 +550,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
           await copyFile(binary, compiled, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
         }
         why = await (d.browserPreflight ?? browserPreflight)({
-          claudeBin: resolved.bin, settingsFile, cwd: dir, tmpDir, executable: browser.executable, ambient: d.env,
+          claudeBin: resolved.bin, settingsFile, cwd: dir, tmpDir, executable: browser.executable, ambient: sandboxFirst ? { ...d.env, PATH: pathWithSandbox(d.env.PATH, sandboxFirst) } : d.env,
           signal: setup.signal, compiled, bind: platform() === 'linux',
         })
       } catch (e) {
