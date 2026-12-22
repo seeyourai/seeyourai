@@ -40,7 +40,7 @@ import { dropChange, quarantineChange } from '../brain/quarantine.ts'
 import { inQuietHours, LAND_UNKNOWN, noticeKind, noticeText, summaryText } from './job-notice.ts'
 import type { BuiltPackage } from '../link/agent-package.ts'
 import { jobManifestOf } from './package-manifest.ts'
-import { updatingWords, type WorkerUpdate } from './placement.ts'
+import { notWords, ruledOut, updatingWords, type WorkerUpdate } from './placement.ts'
 import { claim, dialsOf, finish, finishLate, isFinal, movable, moveJob, requeueJob, waitingMovable, JOB_ID_RE, KEPT_DAYS, LATE_DELIVERY_MS, LATE_LINE, lateOpen, MAX_JOB_EVENT_BYTES, MAX_RESULT_BYTES, MAX_PROMPT_BYTES, newJob, requestCancel, sweep, takeEvents, withRunRecord, type HelperOf, type Job, type JobBilling, type JobEvent, type JobHarness, type JobNeed, type JobRunner, type LocalOk, type Step, queueWaitMs } from './job-store.ts'
 import { checkLandingFile, endLandProcess, LAND_LIMITS, landDir, type LandingEntry, landingFor, landRefusal, landRunnerAlive, landText, loadLandings, runLanding, writeLandInputs, type LandResult, type StartOf } from './job-landing.ts'
 import { hasNews, lateAnswers, NEWS_LIMITS, newComments, newsLine, newsText, type LandNews, type LandSeen } from './land-news.ts'
@@ -113,6 +113,7 @@ export interface JobService {
     web?: boolean
     /** What the computer must have (`job run --needs`); the placement chose one that has it. */
     needs?: JobNeed[]
+    notOn?: string[]
     harness?: JobHarness
     model?: string
     tier?: string
@@ -1204,6 +1205,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       if (!(await enrolledNow()).has(c.worker)) {
         return { ok: false, error: c.worker === LOCAL_WORKER ? 'jobs on this computer are off: turn them on under Computers, then run it again' : `no worker called '${c.worker}' (seeyourai worker list)`, status: 404 }
       }
+      if (ruledOut(c.notOn, c.worker)) return { ok: false, error: `the job says ${notWords(c.notOn!)}`, status: 409 }
       // One open job per card, decided here inside the chain so two presses at once cannot both start one.
       if (c.card) {
         const open = (await all()).find(j => !isFinal(j.status) && j.card && j.card.id.toLowerCase() === c.card!.id.toLowerCase() && j.card.bot.toLowerCase() === c.card!.bot.toLowerCase())
@@ -1684,7 +1686,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const job = await read(id)
       if (!job || job.worker !== worker) return { ok: false, error: 'no such job', status: 404 }
       if (!(await keyOk(job, jobKey))) return { ok: false, error: 'wrong job key', status: 403 }
-      const why = movable(job, worker)
+      const why = movable(job, worker) ?? (ruledOut(job.notOn, to.computer) ? `the job says ${notWords(job.notOn!)}` : null)
       if (why) return { ok: false, error: why, status: 409 }
       const noted = await addEvent(job, { type: 'progress', text: note })
       const moved = moveJob(noted, to.computer, to.placed, now())
@@ -1701,6 +1703,7 @@ export function createJobService(o: JobServiceOpts): JobService {
       const why = waitingMovable(job, from)
       if (why) return no(why)
       if (to.computer === from) return no('it is there already')
+      if (ruledOut(job.notOn, to.computer)) return no(`the job says ${notWords(job.notOn!)}`)
       if (!(await enrolledNow()).has(to.computer)) return no(`${to.computer} takes no jobs now`)
       const there = (await all()).filter(j => j.worker === to.computer && !isFinal(j.status) && !j.clone && !j.instance)
       if (there.some(j => j.status === 'queued') || (to.cap !== undefined && there.length >= to.cap)) return no(`${to.computer} has no free slot any more`)

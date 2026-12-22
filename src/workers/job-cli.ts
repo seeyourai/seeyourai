@@ -9,6 +9,7 @@
 //   run ... [--queue-timeout 3h]   how long it may wait queued for a worker before it ends failed (default and most: 3h, the agent package's life)
 //   run ... [--web]                owner only: the job gets web search (WebSearch, run on Anthropic's side); --web-fetch is refused for now
 //   run ... [--needs a,b]          only a computer that reports all of them takes it: browser, mac, linux, gpu, local-model (workers/needs.ts)
+//   run ... [--not this-computer|WORKER,...]   never on those (repeatable), at the start or on any later move
 //   Ctrl-C on an attached run detaches (exit 130): the job keeps running; job status <id> / job cancel <id>.
 //   (--on forces a computer. Left out: the card's label on:<computer>; else the router picks a connected worker with a free slot
 //    and the tool needed (least busy first), and this computer only when no worker can take it; the line "sent to X: why" says so)
@@ -33,6 +34,7 @@ import { computerLabel, LOCAL_WORKER } from './local-jobs.ts'
 import { parseTier, unknownTierText } from './model-tiers.ts'
 import { sentLine, type Placement } from './placement.ts'
 import { needsOf } from './needs.ts'
+import { normalizeComputerName } from './trusted-computers.ts'
 import { validateAllowHosts } from './job-command.ts'
 import { normalizeRepoUrl } from './trusted-repos.ts'
 import { commitsReadyLine, fetchFromRemote, fetchJobBundle, jobBundlePath } from './job-bundle.ts'
@@ -90,15 +92,22 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
     case 'run': {
       // --allow-host may be repeated: taken out here, since flags() keeps one value per name.
       const allowHosts: string[] = []
+      const notArgs: string[] = []
       const restArgs: string[] = []
       for (let i = 0; i < rest.length; i++) {
-        if (rest[i] === '--allow-host') { const v = rest[++i]; if (v === undefined) throw new Stop('--allow-host needs a host name'); allowHosts.push(v) } else restArgs.push(rest[i]!)
+        if (rest[i] === '--allow-host') { const v = rest[++i]; if (v === undefined) throw new Stop('--allow-host needs a host name'); allowHosts.push(v) }
+        else if (rest[i] === '--not') { const v = rest[++i]; if (v === undefined) throw new Stop(`--not needs a computer name (${LOCAL_WORKER}, or a worker's)`); notArgs.push(...v.split(',')) }
+        else restArgs.push(rest[i]!)
       }
       const hv = validateAllowHosts(allowHosts)
       if (!hv.ok) throw new Stop(hv.error)
       const f = flags(restArgs, ['on', 'card', 'memory', 'bot', 'timeout', 'repo', 'ref', 'harness', 'model', 'tier', 'runner', 'queue-timeout', 'setup', 'needs', 'kind', 'state'], ['detach', 'outside', 'web', 'web-fetch'])
       const web = f.b.has('web')
-      const needs = !!(f.v.tier || f.v.model || f.v.harness || f.v.needs)
+      const needs = !!(f.v.tier || f.v.model || f.v.harness || f.v.needs || notArgs.length)
+      // Said here before any sign-in is asked for; the daemon checks the names and this again.
+      const notOn = notArgs.map(n => normalizeComputerName(n) ?? n.trim())
+      const onName = f.v.on === undefined ? null : normalizeComputerName(f.v.on)
+      if (onName && notOn.includes(onName)) throw new Stop(`--on ${f.v.on} and --not ${onName} contradict each other: leave one of the two out`)
       const prompt = f.pos.join(' ')
       if (!prompt.trim() && !f.v.card) throw new Stop('what should it do? give a prompt, or --card <id>')
       if (f.v.kind !== undefined && !normalizeKind(f.v.kind)) throw new Stop(`'${f.v.kind}' is not a kind of work: use ${WORK_KINDS.join(', ')}`)
@@ -131,7 +140,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
       // Nobody named a computer: when it needs a tool, model or tier, the primary says which one fits (and why not this one).
       let placedLine = ''
       if (!on) {
-        const p = (await api('POST', '/api/jobs/placement', { ...(f.v.needs ? { needs: f.v.needs } : {}), ...(f.v.repo ? { repo: f.v.repo } : {}), ...(f.v.setup !== undefined ? { setup: f.v.setup } : {}), ...(f.v.tier ? { tier: f.v.tier } : {}), ...(f.v.model ? { model: f.v.model } : {}), ...(f.v.harness ? { harness: f.v.harness } : {}) })) as unknown as Extract<Placement, { ok: true }> | { ok: false; why: string }
+        const p = (await api('POST', '/api/jobs/placement', { ...(notOn.length ? { not: notOn } : {}), ...(f.v.needs ? { needs: f.v.needs } : {}), ...(f.v.repo ? { repo: f.v.repo } : {}), ...(f.v.setup !== undefined ? { setup: f.v.setup } : {}), ...(f.v.tier ? { tier: f.v.tier } : {}), ...(f.v.model ? { model: f.v.model } : {}), ...(f.v.harness ? { harness: f.v.harness } : {}) })) as unknown as Extract<Placement, { ok: true }> | { ok: false; why: string }
         if (!p.ok) throw new Stop(p.why)
         on = p.computer
         placedLine = `${sentLine(p, computerLabel)}.\n`
@@ -153,6 +162,7 @@ async function dispatch(args: string[], d: JobCliDeps): Promise<number> {
         ...(f.v.setup !== undefined ? { setup: f.v.setup } : {}),
         ...(web ? { web: true } : {}),
         ...(f.v.needs ? { needs: f.v.needs } : {}),
+        ...(notOn.length ? { not: notOn } : {}),
         ...(f.v.harness ? { harness: f.v.harness } : {}),
         ...(f.v.model ? { model: f.v.model } : {}),
         ...(f.v.tier ? { tier: f.v.tier } : {}),

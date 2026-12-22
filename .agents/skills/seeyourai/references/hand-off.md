@@ -6,7 +6,7 @@ Everything here is checked against the commands in the seeyourai repo. Names bel
 
 - `seeyourai worker list` shows the computers that can take work (the owner adds them). Each reports which tools it has (Claude Code, Codex, Grok, Antigravity, Ollama) and whether it is connected.
 - `seeyourai job run "<work>"` needs nothing else. The router picks a connected worker with a free slot and the tool needed (Claude Code unless told), least busy first; this computer only when no worker can take it. A job on this computer is the owner's to start, so an agent's request that would land here comes back with that reason.
-- Independent options, each with a default: `--on demo-linux` (force a computer), `--tier` (model level), `--model` (exact model), `--harness grok` (tool), `--bot helperbot` (which agent's brain goes along; default you), `--card HELP-12` (the board card the job belongs to), `--repo URL [--ref R]`, `--memory a,b` (notes to carry), `--timeout 30m`, `--detach` (print the id and return).
+- Independent options, each with a default: `--on demo-linux` (force a computer), `--not this-computer` (never there, or a worker's name; repeatable), `--tier` (model level), `--model` (exact model), `--harness grok` (tool), `--bot helperbot` (which agent's brain goes along; default you), `--card HELP-12` (the board card the job belongs to), `--repo URL [--ref R]`, `--memory a,b` (notes to carry), `--timeout 30m`, `--detach` (print the id and return).
 - `seeyourai job status <id>` prints the state, the computer and which values were given and which were defaulted.
 
 ## Model tiers

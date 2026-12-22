@@ -12,6 +12,7 @@ import { pickPlacement, type AutoPlacement, type Placement, type PlacementCandid
 import { ago, BRIEFLY_AWAY_MS } from './worker-list.ts'
 import { isFinal, JOB_HARNESSES, type Job, type JobHarness } from './job-store.ts'
 import { factsOfInfo, needsOf, osOf } from './needs.ts'
+import { normalizeComputerName } from './trusted-computers.ts'
 import { hasGpu } from './gpu-check.ts'
 import { cannotRead } from './repo-access.ts'
 import { hasUsableBrowser } from './browser-check.ts'
@@ -35,6 +36,8 @@ export function placementRequest(b: Record<string, unknown>): PlacementRequest {
     ...(vn.ok && vn.needs.length ? { needs: vn.needs } : {}),
     ...(b.startNow === true ? { startNow: true as const } : {}),
     ...(typeof b.setup === 'string' ? { setup: true as const } : {}),
+    // Checked and spelled by notOnOf before this is read.
+    ...(Array.isArray(b.not) && b.not.length ? { not: b.not as string[] } : {}),
     ...(typeof b.repo === 'string' && b.repo.trim() ? { repo: b.repo.trim() } : {}),
     ...(typeof b.tier === 'string' && b.tier.trim() ? { tier: b.tier.trim() } : {}),
     ...(typeof b.model === 'string' && b.model.trim() ? { model: b.model.trim() } : {}),
@@ -43,6 +46,21 @@ export function placementRequest(b: Record<string, unknown>): PlacementRequest {
 }
 
 export { needsOf }
+
+/** The computers a job rules out (`not`: a list, or one comma-separated string), each `this-computer` or an enrolled worker. */
+export async function notOnOf(o: JobRouteOpts, raw: unknown): Promise<{ ok: true; not: string[] } | { ok: false; error: string }> {
+  if (raw === undefined) return { ok: true, not: [] }
+  const list = typeof raw === 'string' ? raw.split(',') : Array.isArray(raw) && raw.every(x => typeof x === 'string') ? (raw as string[]).flatMap(x => x.split(',')) : null
+  if (!list) return { ok: false, error: `--not takes computer names: ${LOCAL_WORKER}, or a worker's` }
+  const known = [LOCAL_WORKER, ...(await loadWorkers(authDir(o.seeyouraiHome))).workers.filter(w => !o.hidden?.({ name: w.name })).map(w => w.name)]
+  const not: string[] = []
+  for (const said of list) {
+    const name = normalizeComputerName(said)
+    if (!name || !known.includes(name)) return { ok: false, error: `--not: no computer called '${said.trim().slice(0, 80)}'. Known: ${known.join(', ')}` }
+    if (!not.includes(name)) not.push(name)
+  }
+  return { ok: true, not }
+}
 
 /** One spelling of the operating system, whatever a computer calls it. */
 const platformOf = (name: string): string => { const os = osOf(name); return os === 'mac' ? 'darwin' : os ?? name }

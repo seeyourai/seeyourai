@@ -56,7 +56,8 @@ import { isBrainChangePath } from '../brain-care/index.ts'
 import { homeOf, knownBots } from '../commands/route-kit.ts'
 import { JobRouteOpts, body, configOf, jobView, primaryName, requireOwnerTerminal, steerer, waitOf, withWorkerAway } from './job-route-kit.ts'
 import { allowsApiKeyPlacement, createJob, jobAgentDecl, localJobsRefusedWords, memoryOf } from './job-start.ts'
-import { placeJob, placementCandidates, placementRequest } from './job-placement.ts'
+import { notOnOf, placeJob, placementCandidates, placementRequest } from './job-placement.ts'
+import { notWords, ruledOut } from './placement.ts'
 import { aboutOf } from '../harness/which.ts'
 
 export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts, clone?: CloneCaller): Promise<Response | null> {
@@ -683,13 +684,18 @@ async function previewPlacement(req: Request, ctx: RouteCtx, o: JobRouteOpts, cl
     if ('error' in pick) return no(pick.error, 404)
     cardTask = pick.card
   }
+  const ruled = await notOnOf(o, b.not)
+  if (!ruled.ok) return Response.json({ ok: false, why: ruled.error }, nostore)
+  b = { ...b, not: ruled.not }
   // A wrong label is said even when the card also says where to run.
   if (cardTask) {
     const { ok, ...w } = cardBuild(cardTask, b)
     if ('error' in w) return Response.json({ ok: false, why: w.error }, nostore)
     const label = cardWorker(cardTask)
     b = { ...b, ...w }
-    if (label) return Response.json({ ok: true, computer: label === 'local' || label === 'this' ? LOCAL_WORKER : label, label: true, reason: "the card's label says so" }, nostore)
+    const computer = label === 'local' || label === 'this' ? LOCAL_WORKER : label
+    if (computer && ruledOut(ruled.not, computer)) return Response.json({ ok: false, why: `the job says ${notWords(ruled.not)}, and the card's on: label names it: leave one of the two out` }, nostore)
+    if (computer) return Response.json({ ok: true, computer, label: true, reason: "the card's label says so" }, nostore)
   }
   if (budgeted && cardTask && b.tier === undefined && b.model === undefined && b.harness === undefined) {
     const tier = cardTier(cardTask)
