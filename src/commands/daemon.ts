@@ -347,6 +347,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     version: () => opts.version,
     source: () => process.env.SEEYOURAI_RELEASE_URL?.trim() || OFFICIAL_RELEASE_SOURCE,
     enabled: () => workerAutoUpdateOn(loadGlobalConfig(autoHome)),
+    // The longest a job running there may still take: its time limit from when it was claimed.
+    left: async worker => Math.max(0, ...(await jobs.list()).filter(j => j.worker === worker && !j.instance && (j.status === 'claimed' || j.status === 'running')).map(j => (j.claimedAt ?? Date.now()) + j.timeoutSec * 1000 - Date.now())),
     // A clone never finishes by itself: it is not "busy", and is dealt with apart (worker-auto-update.ts).
     busy: async worker => (await jobs.list()).some(j => j.worker === worker && !j.instance && (j.status === 'claimed' || j.status === 'running')),
     clones: async worker => (await jobs.list()).filter(j => j.worker === worker && j.instance && (j.status === 'claimed' || j.status === 'running')).map(j => j.instance!),
@@ -367,8 +369,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       endClone: async (id: string, reason: string) => { await instances.end(id, { reason, by: 'seeyourai' }) },
     } : {}),
   })
-  const autoUpdateTimer = opts.workerAutoUpdateMs === 0 ? undefined
-    : setInterval(() => void workerAutoUpdate.tick().catch(e => console.error('daemon: worker auto-update failed:', e)), opts.workerAutoUpdateMs ?? 60_000)
+  const autoUpdate = () => void workerAutoUpdate.tick().catch(e => console.error('daemon: worker auto-update failed:', e))
+  const autoUpdateTimer = opts.workerAutoUpdateMs === 0 ? undefined : setInterval(autoUpdate, opts.workerAutoUpdateMs ?? 60_000)
+  // Also now: after this computer's own update, whose turn it is is decided before a worker behind asks for more work.
+  if (autoUpdateTimer) autoUpdate()
   autoUpdateTimer?.unref?.()
   // The open full terminals: the devices page ends a browser's at once when its switch goes off.
   const terminals = createTerminalHub()

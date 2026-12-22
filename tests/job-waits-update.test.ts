@@ -1,4 +1,5 @@
-// Right after a release every worker is on the older version. A new job then waits for the first computer that is ready, instead
+// Right after a release every worker is on the older version. The versions here are below the oldest that may still take
+// jobs, so all are updated at once (turns: worker-update-turns.test.ts). A new job then waits for the first computer that is ready, instead
 // of being refused (src/workers/worker-updating.ts, placement.ts). Invented names, temp homes, an injected clock, no ports.
 import { describe, expect, test } from 'bun:test'
 import { mkdir, writeFile } from 'node:fs/promises'
