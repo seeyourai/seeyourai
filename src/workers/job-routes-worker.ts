@@ -97,7 +97,13 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     const capacity = workerCapacity((await loadWorkers(aDir)).workers.find(w => w.tokenHash === enrollment))
     const slots = capacity.cap
     const told = { 'x-worker-slots': String(slots), 'x-worker-capacity': capacityHeader(capacity) }
-    const got = await o.jobs.claimNext(worker, waitOf(url), slots, features, enrollment)
+    // This request may wait here while the worker updates and starts again. A version that changed meanwhile,
+    // like a closed connection, means that whoever asked is gone. Its request
+    // ends at once with no job, so a new process whose first request came before its version did asks again right away.
+    // A version not known yet, of a worker that has just joined, says nothing.
+    const versionNow = async () => (await o.workerCommands?.cachedInfo(worker, enrollment).catch(() => null))?.info?.version
+    const version = await versionNow()
+    const got = await o.jobs.claimNext(worker, waitOf(url), slots, features, enrollment, async () => !req.signal.aborted && (!version || await versionNow() === version))
     if (!got) return new Response(null, { status: 204, headers: { 'cache-control': 'no-store', ...told } })
     return Response.json({
       job: {

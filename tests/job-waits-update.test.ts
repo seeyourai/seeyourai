@@ -67,8 +67,63 @@ async function rig(names: string[]) {
     await mkdir(dirname(autoUpdatePath(home)), { recursive: true })
     await writeFile(autoUpdatePath(home), JSON.stringify({ [worker]: { enrollment: w.tokenHash, target: NEW, status: 'waiting', at: clock.t, attempts: 0, ...r } }))
   }
-  return { home, aDir, clock, local, fakes, jobs, call, post, start, take, on, record, look: () => moveWaitingJobs(opts) }
+  return { opts, home, aDir, clock, local, fakes, jobs, call, post, start, take, on, record, look: () => moveWaitingJobs(opts) }
 }
+
+describe('a request for work from a process that is gone', () => {
+  // The old process's request is still open here when the new one says its version; the job must wait for the new one's own.
+  async function asked(t: Awaited<ReturnType<typeof rig>>, stop?: AbortSignal) {
+    const w = (await loadWorkers(t.aDir)).workers.find(x => x.name === 'demo-a')!
+    const req = new Request('http://127.0.0.1:4300/api/worker/next?wait=20', stop ? { signal: stop } : {})
+    const answer = jobRoutes(req, new URL(req.url), { via: 'worker', signIn: false, worker: { name: 'demo-a', tokenHash: w.tokenHash } } as never, t.opts)
+    await Bun.sleep(50)
+    return async () => {
+      // Its wait is over at the next look, which anything new in the queue brings about.
+      t.clock.t += 21_000
+      await t.post({ on: 'demo-b' })
+      return (await answer)!.status
+    }
+  }
+  test('the worker updated meanwhile: its next request gets the job, not the old one', async () => {
+    const t = await rig(['demo-a', 'demo-b'])
+    const j = await t.start({ on: 'demo-a' })
+    const end = await asked(t)
+    t.fakes['demo-a']!.version = NEW
+    expect(await end()).toBe(204)
+    expect(await t.on(j.id)).toEqual(['queued', 'demo-a'])
+    expect(await t.take('demo-a')).toBe(j.id)
+  })
+  test('a worker that just started, whose version arrives after its first request, asks again at once', async () => {
+    const t = await rig(['demo-a', 'demo-b'])
+    const w = (await loadWorkers(t.aDir)).workers.find(x => x.name === 'demo-a')!
+    const req = new Request('http://127.0.0.1:4300/api/worker/next?wait=20')
+    const answer = jobRoutes(req, new URL(req.url), { via: 'worker', signIn: false, worker: { name: 'demo-a', tokenHash: w.tokenHash } } as never, t.opts)
+    await Bun.sleep(50)
+    t.fakes['demo-a']!.version = NEW
+    // The clock stands still: only the end of the request itself can answer before its 20 seconds are over.
+    const j = await t.start({ on: 'demo-a' })
+    expect((await Promise.race([answer, Bun.sleep(2000).then(() => null)]))?.status).toBe(204)
+    expect(await t.take('demo-a')).toBe(j.id)
+  })
+  test('the connection was closed: nothing is given to it', async () => {
+    const t = await rig(['demo-a', 'demo-b'])
+    t.fakes['demo-a']!.version = NEW
+    const stop = new AbortController()
+    const end = await asked(t, stop.signal)
+    stop.abort()
+    const j = await t.start({ on: 'demo-a' })
+    expect(await end()).toBe(204)
+    expect(await t.on(j.id)).toEqual(['queued', 'demo-a'])
+  })
+  test('one that is still there gets the job', async () => {
+    const t = await rig(['demo-a', 'demo-b'])
+    t.fakes['demo-a']!.version = NEW
+    const end = await asked(t)
+    const j = await t.start({ on: 'demo-a' })
+    expect(await end()).toBe(200)
+    expect((await t.on(j.id))[0]).toBe('claimed')
+  })
+})
 
 describe('all workers are being updated', () => {
   test('a new job is accepted, and no worker on the older version is given it', async () => {
