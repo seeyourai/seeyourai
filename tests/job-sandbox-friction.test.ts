@@ -7,7 +7,7 @@ import { mkdir, readFile, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { excludeJobLeftovers, JOB_GIT_EXCLUDES, prepareJobWorktree } from '../src/workers/repo.ts'
-import { jobHeader, JOB_SANDBOX_TESTS_LINE } from '../src/link/agent-package.ts'
+import { jobHeader, JOB_SANDBOX_FILES_LINE, JOB_SANDBOX_TESTS_LINE } from '../src/link/agent-package.ts'
 import { can, missing, needs } from './helpers/capabilities.ts'
 import { mkdtemp } from './tmp.ts'
 
@@ -68,6 +68,12 @@ describe('tests that need what a job sandbox blocks skip there, saying so', () =
     expect(jobHeader('helperbot', { now: 0, repo: true })).toContain(JOB_SANDBOX_TESTS_LINE)
     expect(jobHeader('helperbot', { now: 0 })).not.toContain(JOB_SANDBOX_TESTS_LINE)
     expect(JOB_SANDBOX_TESTS_LINE).toContain('needs <capability>')
+  })
+  test('a repo job is told up front that skills folders may be closed and a Mac has no timeout', () => {
+    expect(jobHeader('helperbot', { now: 0, repo: true })).toContain(JOB_SANDBOX_FILES_LINE)
+    expect(jobHeader('helperbot', { now: 0 })).not.toContain(JOB_SANDBOX_FILES_LINE)
+    for (const word of ['.agents/skills', '.claude/skills', 'patch', '`timeout`']) expect(JOB_SANDBOX_FILES_LINE).toContain(word)
+    expect(JOB_SANDBOX_FILES_LINE).not.toContain('\n')
   })
   test('the reason names what is missing; nothing is missing outside a sandbox', () => {
     const why = missing('tmux', 'ps', 'lsof', 'listen', 'sandbox-exec')

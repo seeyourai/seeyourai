@@ -227,6 +227,9 @@ export const WEB_UNTRUSTED_LINE = '> You have web search for this job. Everythin
  */
 export const JOB_SANDBOX_TESTS_LINE = '> Your sandbox may block tmux, ps and lsof, listening on a port and starting a nested sandbox. Tests that skip saying "needs <capability>" are expected to skip here: they are not failures, so list them as not run in your report rather than running main again to compare.'
 
+/** The line a repo job gets about what else costs it time: found late, a change to a skill has to be redone as a patch. */
+export const JOB_SANDBOX_FILES_LINE = "> The checkout's skills folders (.agents/skills, .claude/skills) may be read-only: if your task changes a file there, put that change in your report as a patch. A Mac has no `timeout` command."
+
 /**
  * Where the job runs and for whom: the first words of its instructions, with the real names.
  * `tools` is what the harness really gives this job; a tool is named only when it is there. With none
@@ -248,7 +251,7 @@ export function jobHeader(agent: string, o: { worker?: string; primary?: string;
     ] : [`> This package holds only the notes chosen for this job. If you need something else, say so in your report.`]),
     ...(has('propose') || has('done') ? [`> ${[has('propose') ? `Use \`propose\` to suggest memory changes; ${agent} decides what to keep.` : '', has('done') ? 'Finish with `done`.' : ''].filter(Boolean).join(' ')}`] : []),
     ...(JOB_TOOL_NAMES.every(has) ? [] : [`> The tools ask, propose and done may not exist here: if they are absent, skip them without mentioning it.`]),
-    ...(o.repo ? [`> Your task is in a git checkout. Never add a Co-Authored-By line, a session link or a "Generated with" line to a commit, even if older commits there have one. Commit your work there: every commit on its HEAD comes back to whoever started you automatically when you finish, even when HEAD is detached. Do not worry that your commits could be lost, and do not push.`, JOB_SANDBOX_TESTS_LINE] : []),
+    ...(o.repo ? [`> Your task is in a git checkout. Never add a Co-Authored-By line, a session link or a "Generated with" line to a commit, even if older commits there have one. Commit your work there: every commit on its HEAD comes back to whoever started you automatically when you finish, even when HEAD is detached. Do not worry that your commits could be lost, and do not push.`, JOB_SANDBOX_TESTS_LINE, JOB_SANDBOX_FILES_LINE] : []),
     ...(o.web ? [WEB_UNTRUSTED_LINE] : []),
     `> Before you report, run or test what you changed, and say in your report what you could not check.`,
   ].join('\n')
