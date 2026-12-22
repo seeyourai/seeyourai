@@ -98,6 +98,8 @@ export interface JobCard {
   noteAt: number
   started: boolean
   closed: boolean
+  /** The job's change was merged and its end moved the card to Done (job-card.ts mayFinishCard). */
+  done?: true
 }
 
 /**
@@ -159,6 +161,10 @@ export interface Job {
   pack?: { commit: string; base: string; commits: number; sha256: string; bytes: number; at: number; n: number }
   /** Its landing (workers/job-landing.ts): the last try, its `attempt` number, the hash of the landing file it ran, and how it ended (`unknown`: nobody saw the end, it may be merged). `commit`: what was reviewed. `tip`: the one commit made of it, which is what lands. `pid`: the program that runs it; `proc`: the landing file's own process, written down before it runs. Starts are in seconds since the epoch, null when they could not be read. */
   land?: { state: 'running' | 'landed' | 'stopped' | 'unknown'; commit: string; tip?: string; title: string; attempt: number; file: string; pid: number; pidStart?: number | null; proc?: { pid: number; start: number | null }; at: number; endedAt?: number; url?: string; why?: string; output?: string }
+  /** What it was told before landing (workers/land-news.ts): when, the default branch's commit then, how many comments its card had and messages it was sent, and how often changed notes held it back. */
+  landSeen?: { at: number; main?: string; /** The job's commit that was looked at then. */ commit?: string; comments?: number; said?: number; noteRounds?: number }
+  /** How many messages were put in its inbox. Never the words. */
+  said?: number
   /** The worker said it reads this job's inbox (a Claude Code job): `job say` reaches it at its next turn. */
   steerable?: true
   /** Its worker sends what the job's terminal shows (workers/terminal-feed.ts), kept beside its events. */

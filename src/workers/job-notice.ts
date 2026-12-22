@@ -100,7 +100,7 @@ export function noticeText(o: { job: Job; kind: NoticeKind; title?: string; even
   // Its landing (workers/job-landing.ts), from this computer's own record: never the job's word for it.
   const landed = job.land?.state === 'landed'
   const landing = job.land?.state === 'running' ? ' Its change is still landing: you hear when that is over.' : job.land?.state === 'stopped' ? ` Its change was NOT merged: "${oneLine(job.land.why ?? '', 200)}".` : job.land?.state === 'unknown' ? ` Its change is ${LAND_UNKNOWN}.` : ''
-  const changed = landing + (job.deliveredLate ? ` It was ${LATE_LINE}.` : '') + (job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : '') + files
+  const changed = landing + (job.card?.done ? ' Its card is marked done.' : '') + (job.deliveredLate ? ` It was ${LATE_LINE}.` : '') + (job.diffStat ? ` Commits: ${diffStatSummary(job.diffStat)}.` : '') + files
   switch (kind) {
     case 'pr': {
       const pr = prOf(o.events, job.repo)!

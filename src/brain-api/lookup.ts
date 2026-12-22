@@ -7,7 +7,8 @@ import { agentIdOf } from './agent.ts'
 import { findIn, readIn } from './functions.ts'
 import { Fail } from './types.ts'
 
-export type BrainLookupCall = { tool: 'find'; kind: 'note' | 'rule'; words: string } | { tool: 'read'; kind: 'note' | 'rule'; id: string }
+/** `since` (ms): only what changed from then on; asked by this computer before a job lands, never by the job. */
+export type BrainLookupCall = { tool: 'find'; kind: 'note' | 'rule'; words: string; since?: number } | { tool: 'read'; kind: 'note' | 'rule'; id: string }
 
 export interface FoundLine { id: string; line: string; age?: string; changed?: string }
 
@@ -36,7 +37,7 @@ export async function lookUpIn(home: string, agent: LookupAgent, call: BrainLook
   if (!a) return { ok: false, error: 'your agent\'s brain is not open to jobs (it is locked down, or no longer on this computer)', status: 403 }
   try {
     if (call.tool === 'find') {
-      const r = await findIn({ kind: call.kind, words: call.words }, now, async () => a)
+      const r = await findIn({ kind: call.kind, words: call.words, ...(call.since !== undefined ? { since: new Date(call.since).toISOString() } : {}) }, now, async () => a)
       return { ok: true, items: r.items as unknown as FoundLine[], more: r.next_cursor !== undefined }
     }
     const r = await readIn({ kind: call.kind, id: call.id }, now, async () => a)

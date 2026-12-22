@@ -5,11 +5,13 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authDir, loadAuth, saveAuth } from '../../src/access/auth-store.ts'
+import type { PrCheckOpts } from '../../src/board/pr-checks.ts'
 import { changeBoard, loadBoard } from '../../src/board/store.ts'
 import { execCapture } from '../../src/lib/core/proc.ts'
 import { readInbox } from '../../src/mail/store.ts'
 import { remoteDefaultTip, safeGitArgs, type BundleGit } from '../../src/workers/job-bundle.ts'
 import { createJobService } from '../../src/workers/job-files.ts'
+import type { BrainLookup } from '../../src/workers/brain-lookup.ts'
 import { copyHooks } from '../../src/workers/job-helper-start.ts'
 import { createJobMail } from '../../src/workers/job-mail.ts'
 import type { JobRouteOpts } from '../../src/workers/job-route-kit.ts'
@@ -30,7 +32,7 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
 /** The worker's git without its sandbox (a sandbox cannot start inside the one these tests may run in). */
 export const gitHere: BundleGit = (args, o) => execCapture(['git', ...safeGitArgs(), ...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: { PATH: process.env.PATH, HOME: tmpdir(), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', ...(o.isolate && o.cwd ? { GIT_DIR: join(o.cwd, '.git') } : {}) } })
 
-export async function copiesWorld() {
+export async function copiesWorld(o: { lookUp?: BrainLookup; prChecks?: PrCheckOpts } = {}) {
   const home = await mkdtemp(join(tmpdir(), 'syai-copies-'))
   const botDir = join(home, 'brains', 'helperbot')
   await mkdir(join(home, 'bots'), { recursive: true })
@@ -57,7 +59,7 @@ export async function copiesWorld() {
   const landing = { remoteTip: (cwd: string, id: string, signal?: AbortSignal) => remoteDefaultTip(cwd, id, signal, upstream), startOf: ((pid: number) => starts.has(pid) ? starts.get(pid)! : 1000) as StartOf }
   const jobs = createJobService({
     home, landing, authDirPath: authDir(home), now: () => clock.t, log: () => {}, localEnabled: async () => true,
-    botDir: async b => (b === 'helperbot' ? botDir : null), mail: createJobMail({ home, botsDir: join(home, 'bots') }),
+    botDir: async b => (b === 'helperbot' ? botDir : null), mail: createJobMail({ home, botsDir: join(home, 'bots') }), ...(o.lookUp ? { lookUp: o.lookUp } : {}), ...(o.prChecks ? { prChecks: o.prChecks } : {}),
   })
   // No `botsDir`, as in the installed dashboard: the agents' files are then found under the home.
   const opts: JobRouteOpts = { seeyouraiHome: home, jobs, identify: async () => null, fromJob: async () => false, localBrowser: async () => false, now: () => clock.t, log: () => {} }
