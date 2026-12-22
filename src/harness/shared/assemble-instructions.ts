@@ -7,7 +7,8 @@
 //
 // Where the copy goes (all generated, all git-ignored in the agent's folder):
 //   - Codex: AGENTS.override.md. Codex reads it instead of AGENTS.md in the same folder, so
-//     nothing of the agent's is replaced.
+//     nothing of the agent's is replaced. Made from AGENTS.md when there is no CLAUDE.md, and kept
+//     within the size Codex reads (provisionWithin).
 //   - Antigravity: no override exists, so AGENTS.md itself, but only when it is absent
 //     or our own link to CLAUDE.md (what provisionAgyLinks makes), or already our generated file
 //     (it starts with GENERATED_HEADER). A hand-written AGENTS.md is never replaced.
@@ -21,6 +22,7 @@ import { commitScoped } from '../../lib/core/git.ts'
 import { tryWithRepoLock } from '../../lib/core/repo-lock.ts'
 import { hasRulesBlock, withRulesBlock, type RulesBlocks } from '../../lib/bot/managed-rules.ts'
 import { GENERATED_HEADER } from '../../lib/core/agent-files.ts'
+import { bytesOf, fitPieces, leftOutWhy, pieceText, withoutSecrets, type Piece } from './fit-instructions.ts'
 
 /** Claude Code stops following imports this deep. */
 export const MAX_IMPORT_DEPTH = 5
@@ -50,31 +52,57 @@ export function fenceAfter(open: string | null, line: string): string | null {
  * `skip`: files whose import line is dropped without a word (the caller gives their text itself).
  */
 export async function expandImports(file: string, root: string = dirname(file), chain: string[] = [], onlyImports = false, skip: readonly string[] = []): Promise<string> {
+  return (await importPieces(file, { root, chain, onlyImports, skip })).map(pieceText).join('\n')
+}
+
+export interface ImportOpts {
+  root?: string
+  /** The files being expanded, outermost first (a cycle is found by it). */
+  chain?: string[]
+  /** Leave out `file`'s own lines. */
+  onlyImports?: boolean
+  skip?: readonly string[]
+  /** Why an imported file must stay out, from its text (it becomes a one-line note), or null. */
+  leaveOut?: (text: string) => string | null
+}
+
+/** expandImports in its parts: `file`'s own lines (and the notes about files not filled in) and each file it imports, in order. */
+export async function importPieces(file: string, o: ImportOpts = {}): Promise<Piece[]> {
+  const { root = dirname(file), chain = [], onlyImports = false, skip = [], leaveOut } = o
   const text = await readFile(file, 'utf8')
   const here = [...chain, file]
-  const out: string[] = []
+  const pieces: Piece[] = []
+  let own: string[] = []
+  const flush = () => { if (own.length) pieces.push({ text: own.join('\n'), file: null }); own = [] }
+  const none = (shown: string, why: string) => { own.push(`<!-- seeyourai: ${shown} skipped (${why}) -->`) }
   let fence: string | null = null
   for (const line of text.split('\n')) {
     const trimmed = line.trim()
     const was = fence
     fence = fenceAfter(fence, line)
     const m = fence || was ? null : IMPORT_RE.exec(trimmed)
-    if (!m) { if (!(onlyImports && chain.length === 0)) out.push(line); continue }
+    if (!m) { if (!(onlyImports && chain.length === 0)) own.push(line); continue }
     const target = m[1]!
     const shown = relative(root, resolve(dirname(file), target)).replaceAll('\\', '/')
-    if (target.startsWith('/') || target.startsWith('~')) { out.push(`<!-- seeyourai: ${target} skipped (not a path inside the agent's brain) -->`); continue }
+    if (target.startsWith('/') || target.startsWith('~')) { none(target, "not a path inside the agent's brain"); continue }
     const abs = resolve(dirname(file), target)
     if (skip.includes(abs)) continue
-    if (here.includes(abs)) { out.push(`<!-- seeyourai: ${shown} skipped (it imports itself) -->`); continue }
-    if (here.length > MAX_IMPORT_DEPTH) { out.push(`<!-- seeyourai: ${shown} skipped (imports go ${MAX_IMPORT_DEPTH} deep at most) -->`); continue }
+    if (here.includes(abs)) { none(shown, 'it imports itself'); continue }
+    if (here.length > MAX_IMPORT_DEPTH) { none(shown, `imports go ${MAX_IMPORT_DEPTH} deep at most`); continue }
     const size = (await stat(abs).catch(() => null))?.size
-    if (size === undefined) { out.push(`<!-- seeyourai: ${shown} skipped (file not found) -->`); continue }
-    if (size > MAX_FILE_BYTES) { out.push(`<!-- seeyourai: ${shown} skipped (too large) -->`); continue }
+    if (size === undefined) { none(shown, 'file not found'); continue }
+    if (size > MAX_FILE_BYTES) { none(shown, 'too large'); continue }
     let body: string
-    try { body = await expandImports(abs, root, here, false, skip) } catch { out.push(`<!-- seeyourai: ${shown} skipped (could not be read) -->`); continue }
-    out.push(`<!-- seeyourai: begin ${shown} (imported by ${relative(root, file).replaceAll('\\', '/')}) -->`, body.replace(/\n+$/, ''), `<!-- seeyourai: end ${shown} -->`)
+    try {
+      const why = leaveOut?.(await readFile(abs, 'utf8'))
+      if (why) { none(shown, why); continue }
+      body = (await importPieces(abs, { root, chain: here, skip, ...(leaveOut ? { leaveOut } : {}) })).map(pieceText).join('\n')
+    } catch { none(shown, 'could not be read'); continue }
+    flush()
+    pieces.push({ text: body.replace(/\n+$/, ''), file: { path: abs, shown, by: relative(root, file).replaceAll('\\', '/') } })
   }
-  return out.join('\n')
+  flush()
+  return pieces
 }
 
 /**
@@ -172,6 +200,67 @@ export async function removeRulesBlocks(botDir: string, log: (line: string) => v
     const path = join(botDir, name)
     if ((await lstat(path).catch(() => null))?.isFile() && await applyRulesBlock(path, '')) await log(`took the managed rules block out of ${name} (Claude Code reads .claude/rules)`)
   }
+}
+
+/** The notice on top when not everything fits: at most this many bytes. */
+const NOTICE_BYTES = 900
+
+/** The file an agent's instructions are in: CLAUDE.md, else an AGENTS.md that is not one of ours; null when it has none. */
+async function sourceOf(botDir: string): Promise<{ name: string; path: string } | null> {
+  for (const name of ['CLAUDE.md', 'AGENTS.md']) {
+    const path = join(botDir, name)
+    const text = await readFile(path, 'utf8').catch(() => null)
+    if (text !== null && !text.startsWith(GENERATED_HEADER)) return { name, path }
+  }
+  return null
+}
+
+/**
+ * The same for a tool that reads AGENTS.override.md and only its first `maxBytes` (Codex): what Claude Code loads for this
+ * agent, from CLAUDE.md or else AGENTS.md, in that room. The managed rules are always whole; the owner's profile becomes a
+ * pointer to its file before anything of the agent's is cut (fit-instructions.ts says what is cut, and how it is said).
+ * A file marked private stays out and secrets are masked. The override is written only when there is an import to fill in or
+ * something to cut; else the rules go in AGENTS.md as for the other tools. A hand-written override is never replaced.
+ */
+export async function provisionWithin(botDir: string, maxBytes: number, log: (line: string) => void | Promise<void>, blocks: RulesBlocks = { generated: '', own: '' }): Promise<string | null> {
+  const name = 'AGENTS.override.md'
+  const path = join(botDir, name)
+  const info = await lstat(path).catch(() => null)
+  const before = info ? await readFile(path, 'utf8').catch(() => '') : null
+  if (before !== null && (info!.isSymbolicLink() || !before.startsWith(GENERATED_HEADER))) {
+    await log(`${name} is the agent's own and is read in place of its other instructions, so no @imports are filled in for this tool`)
+    return !info!.isSymbolicLink() && await applyRulesBlock(path, blocks.own) ? name : null
+  }
+  const src = await sourceOf(botDir)
+  const pieces: Piece[] = src ? (await importPieces(src.path, { leaveOut: leftOutWhy })).map(p => ({ ...p, text: withoutSecrets(p.file ? p.text : withRulesBlock(p.text, '')) })) : []
+  while (pieces.length && !pieces.at(-1)!.file && !pieces.at(-1)!.text.trim()) pieces.pop()
+  const raw = src ? await readFile(src.path, 'utf8') : ''
+  const filledIn = src !== null && await expandImports(src.path) !== raw
+  if (!src || (!filledIn && bytesOf(withRulesBlock(raw, '')) + bytesOf(blocks.generated) + bytesOf(GENERATED_HEADER) + 8 <= maxBytes)) {
+    if (before !== null) await rm(path).catch(() => {})
+    return provisionAssembledInstructions(botDir, 'agents', log, blocks)
+  }
+  const head = `${GENERATED_HEADER}${src.name === 'CLAUDE.md' ? '' : `\n<!-- This agent has no CLAUDE.md: this copy is made from ${src.name}, so edit that. -->`}`
+  const put = (notice: string, body: string, rules: string) => `${[head, notice, body.replace(/\n+$/, ''), rules.replace(/\n+$/, '')].filter(p => p.trim() !== '').join('\n\n')}\n`
+  const whole = pieces.map(pieceText).join('\n')
+  let text = put('', whole, blocks.generated)
+  if (bytesOf(text) > maxBytes) text = put('', whole, blocks.own)
+  let cut: string[] = []
+  if (bytesOf(text) > maxBytes) {
+    const room = maxBytes - bytesOf(put('', 'x', blocks.own)) - NOTICE_BYTES
+    const fitted = fitPieces(pieces, Math.max(0, room), { shown: src.name, path: src.path })
+    cut = fitted.cut
+    const names = cut.join(', ')
+    const notice = `Not all of these instructions fit in the ${maxBytes} bytes this tool reads. Not shown whole: ${bytesOf(names) > 500 ? `${cut.length} files` : names}. Where a file is cut, a line says how much is missing and where it is: read the rest before you rely on it.`
+    text = put(notice, fitted.text, blocks.own)
+  }
+  if (cut.length) await log(`${name}: over the ${maxBytes} bytes this tool reads, so not shown whole: ${cut.join(', ')} (the file says where the rest is)`)
+  await ensureIgnored(botDir, name)
+  if (before !== text) await writeFile(path, text)
+  await untrackGenerated(botDir, log)
+  if (before === text) return null
+  await log(`wrote ${name} from ${src.name} with its @imports filled in${blocks.generated ? ' and the managed rules' : ''} (generated, git-ignored; edit ${src.name})`)
+  return name
 }
 
 /**

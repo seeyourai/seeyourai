@@ -1,6 +1,12 @@
 // MCP servers written into a program's config.toml.
 
-export interface McpServerEntry { command: string; args: string[]; env?: Record<string, string> }
+export interface McpServerEntry {
+  command: string
+  args: string[]
+  env?: Record<string, string>
+  /** Variables handed on from the program's own environment, by name (Codex's `env_vars`: it gives a server only a few by itself). */
+  envVars?: readonly string[]
+}
 
 export const tomlStr = (s: string): string => JSON.stringify(s)
 
@@ -14,6 +20,7 @@ export function renderMcpServersToml(servers: Record<string, McpServerEntry>): s
     lines.push(`command = ${tomlStr(s.command)}`)
     lines.push(`args = [${s.args.map(tomlStr).join(', ')}]`)
     if (s.env && Object.keys(s.env).length) lines.push(`env = { ${Object.entries(s.env).map(([k, v]) => `${tomlKey(k)} = ${tomlStr(v)}`).join(', ')} }`)
+    if (s.envVars?.length) lines.push(`env_vars = [${s.envVars.map(tomlStr).join(', ')}]`)
     lines.push('')
   }
   return lines

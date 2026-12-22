@@ -20,6 +20,8 @@ export const briefCommand = (agent: string): string => `seeyourai brain brief --
 export const briefWithSoulCommand = (agent: string): string => `seeyourai brain brief --agent ${agent} --soul`
 export const noticeCommand = (agent: string): string => `seeyourai brain mail-notice --agent ${agent}`
 const OUR_COMMAND = /^seeyourai brain (brief|mail-notice) --agent [A-Za-z0-9._-]+( --soul)?$/
+/** Room for the soul, the rules and the brief of a tool that cannot import them (Codex), in its tokens; its default is about 2,500. */
+export const SOUL_CONTEXT_LIMIT = 8000
 /** Seconds a hook may take; the commands finish far sooner. */
 export const HOOK_TIMEOUT_S = 10
 

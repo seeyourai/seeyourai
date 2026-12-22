@@ -13,6 +13,7 @@
 
 import { chmodSync, lstatSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { NARROWING_CLAIMS } from '../lib/core/brain-mcp.ts'
 import { functionNamed, invoke } from './call.ts'
 import type { ApiError, Caller, Outcome } from './types.ts'
 
@@ -24,7 +25,7 @@ export const wireMajor = (v: unknown): string => (typeof v === 'string' ? v.spli
 export const SOCKET_FUNCTIONS: readonly string[] = ['find', 'read', 'list_agents', 'get_agent']
 
 /** The only environment claims a request may carry: each one removes access (see callerRefusal), none adds any. */
-export const NARROWING_CLAIMS: readonly string[] = ['SEEYOURAI_JOB', 'SEEYOURAI_INSTANCE', 'BOT_RESTRICTED']
+export { NARROWING_CLAIMS }
 
 export const MAX_REQUEST_BYTES = 64 * 1024
 /** macOS allows about 104 bytes in a socket path. */

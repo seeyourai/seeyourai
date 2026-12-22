@@ -1,6 +1,7 @@
 // The other end of the brain socket: what `seeyourai brain find|read|list-agents|get-agent` uses. It never falls back to doing
 // the work itself: if the daemon cannot be reached or started, the answer is an error that says why.
 
+import { BRAIN_MCP_NAME } from '../lib/core/brain-mcp.ts'
 import { BRAIN_WIRE_VERSION, NARROWING_CLAIMS, brainSocketPath, wireMajor, type Envelope } from './socket.ts'
 import type { ApiError, Outcome } from './types.ts'
 
@@ -24,6 +25,19 @@ const err = (code: string, message: string, next: string): Outcome => ({ ok: fal
 const DOWN = new Set(['ENOENT', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE'])
 
 class Down extends Error {}
+
+/** The system refused the connection itself: a sandbox (Codex's, for the commands it runs), or another user's socket. */
+const BLOCKED = /\b(EPERM|EACCES)\b/
+
+/** What happened and what works instead. The older verbs read the files in their own process, so a sandbox does not stop them; they need the owner's link. */
+function blocked(path: string, code: string, name: string, args: Record<string, unknown>, self: boolean): Outcome {
+  const agent = typeof args.agent === 'string' && /^[\w.-]+$/.test(args.agent) ? args.agent : '<agent>'
+  const older = self || args.kind !== 'note' ? ''
+    : name === 'find' ? `, or run: seeyourai brain search ${agent} "a few words"`
+      : name === 'read' ? `, or run: seeyourai brain read ${agent} <note>` : ''
+  return err('blocked', `the system refused the connection to the daemon's brain socket (${path}, ${code}). This usually means the command runs inside a sandbox, such as the one Codex runs commands in; the daemon itself may be fine`,
+    `use the ${name} tool of the ${BRAIN_MCP_NAME} MCP server, which runs outside the sandbox${older}. No such tool in this session? The agent gets it when it restarts; a linked folder when its owner links it again. In your own terminal this command works as it is`)
+}
 
 const defaultPost = async (path: string, body: string): Promise<{ status: number; text: string }> => {
   try {
@@ -64,6 +78,9 @@ export async function callBrain(name: string, args: Record<string, unknown>, o: 
       return parse(r.status, r.text)
     } catch (e) {
       if (e instanceof Down) return null
+      const code = BLOCKED.exec(`${(e as { code?: string }).code ?? ''} ${e instanceof Error ? e.message : ''}`)?.[1]
+      // Starting the daemon would not help, and could not be done from in there either.
+      if (code) return blocked(path, code, name, asked, !!o.env.BOT_NAME && asked.agent === o.env.BOT_NAME)
       return err('unreachable', `the daemon's brain socket (${path}) failed: ${e instanceof Error ? e.message : String(e)}`, 'check the daemon: seeyourai daemon status')
     }
   }

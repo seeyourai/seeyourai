@@ -519,10 +519,10 @@ describe('the Codex adapter (--tool codex)', () => {
   const HOOKS = () => join(project, '.codex', 'hooks.json')
   const OWNER_HOOKS = '{\n  "hooks": { "SessionStart": [ { "matcher": "startup", "hooks": [ { "type": "command", "command": "echo mine" } ] } ] },\n "x":1\n}'
 
-  test('a bare folder: only .codex/hooks.json and the exclude line are written, and unlink puts it back', async () => {
+  test('a bare folder: only .codex/ and the exclude lines are written, and unlink puts it back', async () => {
     const before = snapshot(project)
     expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
-    expect(out).toContain('Codex loads project hooks only for trusted projects: trust this folder in Codex once.')
+    expect(out).toContain('Codex loads project hooks and tools only for trusted projects: trust this folder in Codex once.')
     expect(out).toContain('when a session starts, resumes or is compacted')
     expect(readdirSync(project).sort()).toEqual(['.codex', '.git'])
     expect(existsSync(join(project, 'AGENTS.md'))).toBe(false)
@@ -577,7 +577,7 @@ describe('the Codex adapter (--tool codex)', () => {
     expect(spawnSync('git', ['status', '--porcelain'], { cwd: project, encoding: 'utf8' }).stdout).toBe('')
     expect(await run(['unlink', '--dir', project])).toBe(0)
     expect(readFileSync(exclude, 'utf8')).toBe(before)
-    writeFileSync(join(project, '.gitignore'), '.codex/hooks.json\n')
+    writeFileSync(join(project, '.gitignore'), '.codex/\n')
     expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
     expect(readFileSync(exclude, 'utf8')).toBe(before)
   })
@@ -656,6 +656,104 @@ describe('the Codex adapter (--tool codex)', () => {
     expect(out).toContain('- The last rule.')
     expect(out).toContain('Cut here for length')
     expect(out.length).toBeLessThan(32000)
+  })
+
+  test('brief --soul: the shared index is in it, a file marked private is not, a secret is masked', async () => {
+    mkdirSync(join(root, 'brain', 'shared', 'memory'), { recursive: true })
+    writeFileSync(join(root, 'brain', 'shared', 'memory', 'MEMORY.md'), '- Shared rule: ask before a deploy.\n')
+    writeFileSync(join(agentDir, 'memory', 'MEMORY.md'), `- Own rule: the big model needs a yes.\n- key: sk-${'a1'.repeat(12)}\n`)
+    note('party.md', '---\nname: party\nprivate: true\n---\nthe surprise party\n')
+    writeFileSync(join(agentDir, 'AGENTS.md'), '# helperbot\n@memory/MEMORY.md\n@memory/party.md\n@../../shared/memory/MEMORY.md\n')
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+    expect(await run(['brief', '--soul'])).toBe(0)
+    expect(out).toContain('Own rule: the big model needs a yes.')
+    expect(out).toContain('Shared rule: ask before a deploy.')
+    expect(out).toContain('memory/party.md skipped (it is marked private)')
+    expect(out).not.toContain('surprise party')
+    expect(out).not.toContain('a1a1a1')
+  })
+
+  test('brief --soul: every cut says so with the file to read, and the whole stays in Codex\'s bytes, not characters', async () => {
+    writeFileSync(join(agentDir, 'SOUL.md'), 'é soul\n'.repeat(3000))
+    writeFileSync(join(agentDir, 'AGENTS.md'), `${'é rule\n'.repeat(4000)}@memory/MEMORY.md\n`)
+    writeFileSync(join(agentDir, 'memory', 'MEMORY.md'), 'é index\n'.repeat(4000))
+    await run(['link', 'helperbot', '--tool', 'codex'])
+    expect(await run(['brief', '--soul'])).toBe(0)
+    expect(Buffer.byteLength(out)).toBeLessThanOrEqual(32000)
+    expect(out).not.toContain('\uFFFD')
+    for (const f of ['SOUL.md', 'AGENTS.md', 'memory/MEMORY.md']) expect(out).toMatch(new RegExp(`Cut here for length: \\d+ of the \\d+ bytes of ${f} are not shown\\. Read them in ${join(agentDir, f)}`))
+  })
+
+  describe('the brain tools in .codex/config.toml', () => {
+    const CONFIG = () => join(project, '.codex', 'config.toml')
+    const OWNER = '# mine\nmodel = "example-1"\n\n[mcp_servers.docs]\ncommand = "docs-server"'
+
+    test('one MCP server for the agent, the claims handed on; the owner\'s text comes back byte for byte', async () => {
+      mkdirSync(join(project, '.codex'))
+      writeFileSync(CONFIG(), OWNER)
+      const before = snapshot(project)
+      expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+      expect(readFileSync(CONFIG(), 'utf8').startsWith(OWNER)).toBe(true)
+      const t = Bun.TOML.parse(readFileSync(CONFIG(), 'utf8')) as any
+      expect(t.model).toBe('example-1')
+      expect(t.mcp_servers.docs).toEqual({ command: 'docs-server' })
+      expect(t.mcp_servers['seeyourai-brain']).toEqual({
+        command: 'seeyourai', args: ['internal', 'brain-mcp', '--agent', 'helperbot'],
+        env_vars: ['SEEYOURAI_HOME', 'SEEYOURAI_PORT', 'SEEYOURAI_BRAIN_ROOT', 'BOT_NAME', 'SEEYOURAI_JOB', 'SEEYOURAI_INSTANCE', 'BOT_RESTRICTED'],
+      })
+      expect(await run(['unlink', '--dir', project])).toBe(0)
+      expect(snapshot(project)).toEqual(before)
+    })
+
+    test('edited since link: only our block goes; a block with no end is STILL there and unlink says so, changing nothing', async () => {
+      expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+      const linked = readFileSync(CONFIG(), 'utf8')
+      writeFileSync(CONFIG(), linked.replace('# seeyourai brain link: end\n', ''))
+      const broken = snapshot(project)
+      expect(await run(['unlink', '--dir', project])).toBe(1)
+      expect(out).toContain('take it out yourself')
+      expect(snapshot(project)).toEqual(broken)
+      writeFileSync(CONFIG(), `model = "example-2"\n${linked}\n[mcp_servers.later]\ncommand = "x"\n`)
+      expect(await run(['unlink', '--dir', project])).toBe(0)
+      expect(Bun.TOML.parse(readFileSync(CONFIG(), 'utf8')) as any).toEqual({ model: 'example-2', mcp_servers: { later: { command: 'x' } } })
+      expect(existsSync(HOOKS())).toBe(false)
+    })
+
+    test('a config.toml that git tracks is left alone, the rest is linked, and link says what works', async () => {
+      mkdirSync(join(project, '.codex'))
+      writeFileSync(CONFIG(), OWNER)
+      spawnSync('git', ['add', '.codex/config.toml'], { cwd: project })
+      const before = snapshot(project)
+      expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+      expect(out).toContain('seeyourai brain search helperbot')
+      expect(readFileSync(CONFIG(), 'utf8')).toBe(OWNER)
+      expect(existsSync(HOOKS())).toBe(true)
+      expect(await run(['unlink', '--dir', project])).toBe(0)
+      expect(snapshot(project)).toEqual(before)
+    })
+
+    test('refused with nothing written: bad TOML, a server of that name, an inline table', async () => {
+      mkdirSync(join(project, '.codex'))
+      for (const [text, says] of [['model = ', 'not valid TOML'], ['[mcp_servers.seeyourai-brain]\ncommand = "x"\n', 'no record of'], ['mcp_servers = { docs = { command = "x" } }\n', 'inline table'], ['"mcp\\u005fservers" = { docs = { command = "x" } }\n', 'cannot add to']] as const) {
+        writeFileSync(CONFIG(), text)
+        const before = snapshot(project)
+        expect(await run(['link', 'helperbot', '--tool', 'codex']), says).toBe(1)
+        expect(out).toContain(says)
+        expect(snapshot(project)).toEqual(before)
+      }
+    })
+  })
+
+  test('a .codex that is a link is refused with nothing written: it could be the global Codex folder or the team\'s', async () => {
+    const elsewhere = join(project, '..', 'codex-elsewhere')
+    mkdirSync(elsewhere, { recursive: true })
+    writeFileSync(join(elsewhere, 'config.toml'), 'model = "x"\n')
+    symlinkSync(elsewhere, join(project, '.codex'))
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(1)
+    expect(out).toContain('a link to another place')
+    expect(readFileSync(join(elsewhere, 'config.toml'), 'utf8')).toBe('model = "x"\n')
+    expect(existsSync(join(elsewhere, 'hooks.json'))).toBe(false)
+    rmSync(join(project, '.codex')); rmSync(elsewhere, { recursive: true })
   })
 
   test('a bare agent with neither soul nor rules gets just the brief', async () => {

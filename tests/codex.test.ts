@@ -164,6 +164,21 @@ describe('environment and config files', () => {
     expect(Object.keys(hooks.hooks)).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'Interrupt', 'SessionEnd'])
   })
 
+  test('the brain is an MCP server of the agent itself, with the claims handed on; a locked-down agent gets none, and it goes when it is locked down later', async () => {
+    const botDir = join(dir, 'bot'), home = join(dir, 'home')
+    mkdirSync(botDir, { recursive: true })
+    writeFileSync(join(botDir, 'AGENTS.md'), '# Helper\n')
+    const brainOf = () => (Bun.TOML.parse(readFileSync(join(botDir, CODEX_CONFIG_FILE), 'utf8')) as any).mcp_servers['seeyourai-brain']
+    const ctx = makeTestCtx('helperbot', { botDir, seeyouraiHome: home, harnessDir: process.cwd(), stateDir: join(botDir, '.watchdog') })
+    await provisionCodexFolder(ctx, async () => {}, { launcher: '/bin/seeyourai' })
+    expect(brainOf()).toEqual({
+      command: '/bin/seeyourai', args: ['internal', 'brain-mcp'],
+      env: { BOT_NAME: 'helperbot', SEEYOURAI_HOME: home, BOT_RESTRICTED: '0' }, env_vars: ['SEEYOURAI_JOB', 'SEEYOURAI_INSTANCE'],
+    })
+    await provisionCodexFolder({ ...ctx, restricted: true }, async () => {}, { launcher: '/bin/seeyourai' })
+    expect(brainOf()).toBeUndefined()
+  })
+
   test('provisionCodexFolder writes .codex/, skills, and links AGENTS.md -> CLAUDE.md when needed', async () => {
     const botDir = join(dir, 'bot')
     const home = join(dir, 'home')

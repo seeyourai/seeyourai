@@ -34,6 +34,7 @@ export function runHarness(ctx: BotContext, log: Logger, fastExits: number, o: R
 
 export type { SdkOnceOpts }
 // The one instructions file written for the programs that do not read Claude Code's rules.
-export { expandImports, fenceAfter, removeRulesBlocks, trackedGenerated, untrackGenerated } from './shared/assemble-instructions.ts'
+export { expandImports, fenceAfter, importPieces, removeRulesBlocks, trackedGenerated, untrackGenerated } from './shared/assemble-instructions.ts'
+export { bytesOf, cutTo, fitPieces, leftOutWhy, withoutSecrets } from './shared/fit-instructions.ts'
 // Claude Code on a local model: refused when its settings would reach the owner's login, and its own config folder made ready.
 export { assertProviderLaunchable, seedProviderConfig } from './claude-code/local-model-launch.ts'

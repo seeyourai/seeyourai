@@ -13,7 +13,7 @@ import { ownerAtTerminal } from '../access/app.ts'
 import { cliOwnerTerminal, ownerCheckAt } from './owner-terminal.ts'
 import { ensureDaemonRunning } from '../service/app.ts'
 import { runBrainCli, runLearnCli } from '../brain-care/app.ts'
-import { callBrain, isApiCall, runBrainApiCli } from '../brain-api/index.ts'
+import { callBrain, isApiCall, runBrainApiCli, runBrainMcp } from '../brain-api/index.ts'
 import { BRAIN_LINK_VERBS, runBrainLinkCli } from '../commands/brain-link-cli.ts'
 import { runQueueCli } from '../commands/queue-cli.ts'
 import { createInstanceService, runInstanceCli } from '../instances/app.ts'
@@ -145,6 +145,12 @@ export const brain: Command['run'] = async args => {
   })
   if (code) process.exitCode = code
 }
+
+/** `internal brain-mcp`: the brain functions as an MCP server on stdio, for a program whose sandbox blocks the brain socket (Codex). */
+export const brainMcp = (agent?: string): Promise<void> => runBrainMcp({
+  home: SEEYOURAI_HOME, env: process.env, ...(agent ? { agent } : {}),
+  ensure: () => ensureDaemonRunning({ port: DAEMON_PORT, selfRun: SELF_RUN, home: SEEYOURAI_HOME }),
+})
 
 /** What `learn` does (its words and help: ./table/workers.ts). */
 export const learn: Command['run'] = async args => {
