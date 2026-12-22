@@ -297,6 +297,11 @@ describe('the grant: decided on the primary, only for marked computers', () => {
     await saveTrustedComputers(t.home, ['demo-mac'])
     expect((await t.call(owner, '/api/jobs', job)).status).toBe(201)
     expect((await t.call(agent, '/api/jobs', job)).status).toBe(403)
+    // As the dashboard saves it: the mark holds for this enrollment of the computer, not for another under its name.
+    for (const [enrollment, status] of [[t.asWorker.worker.tokenHash, 201], ['x'.repeat(43), 409]] as const) {
+      await saveTrustedComputers(t.home, ['demo-mac'], { 'demo-mac': enrollment })
+      expect((await t.call(owner, '/api/jobs', job)).status).toBe(status)
+    }
   })
 })
 
