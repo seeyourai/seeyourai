@@ -24,6 +24,7 @@ import { JobLink, PrimaryFile, RunDeps, RunOutcome, WorkerJobPayload } from './w
 import { IDENTITY_DEADLINE_MS, boundedIdentity, latePrimarySender, loadPrimary, primaryFetch, primaryLink, refusals } from './worker-primary.ts'
 import { packageOf, startOf, runJob, sweepLeftovers, trackAsking } from './worker-run-job.ts'
 import { reportWorkerInfo, runManagementCommand } from './worker-manage.ts'
+import { stewardLoop } from './steward-loop.ts'
 import { REPORT_EVERY_MS, WORKER_RETRY_MS, allowHostsOf, currentHarnessVersion, isWorkerPaused, pollDeadlineMs, retry, setWorkerPaused } from './worker-kit.ts'
 
 /**
@@ -373,8 +374,18 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
     }
   }
 
+  // The owner's chat with this computer's Steward. An error in it is said and ends only it, never the jobs.
+  const steward = async () => {
+    if (!d.steward) return
+    await stewardLoop({
+      ...d.steward, f, url: primary.url, nodeId: primary.primaryNodeId, signal: loopAc.signal, stillPrimary, refusals: refusals(now), waitS, deadline: pollDeadline, now, log,
+      wait: ms => retry(ms, loopAc.signal, d.pause),
+      revoked: () => { log('the primary says this worker was revoked; stopping'); setOutcome({ stopped: 'revoked' }) },
+    }).catch(e => log(`steward: ${e instanceof Error ? e.message : String(e)}`))
+  }
+
   try {
-    await Promise.all([jobLoop(), ...(d.manage ? [commandLoop()] : [])].map(async loop => {
+    await Promise.all([jobLoop(), ...(d.manage ? [commandLoop()] : []), steward()].map(async loop => {
       try { await loop } catch (err) { loopAc.abort(); throw err }
     }))
     // The worker is stopping: an instance is ended (loopAc is aborted) and says why before this returns.

@@ -19,6 +19,7 @@ import { BUNDLE_MAX_BYTES } from './job-bundle.ts'
 import { checkOutputName, OUTPUT_LIMITS, sizeWords } from './job-outputs.ts'
 import { homeOf } from '../commands/route-kit.ts'
 import { JobRouteOpts, body, waitOf } from './job-route-kit.ts'
+import { workerStewardSide } from './steward-routes.ts'
 
 export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRouteOpts): Promise<Response | null> {
   const p = url.pathname
@@ -86,6 +87,8 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
   // (events), tool calls and bundle still arrive. Counting only the polls made a busy worker read "not connected" after
   // a minute, and placement refused jobs that should have queued behind it.
   o.workerCommands?.touchWorker(enrollment)
+  const steward = await workerStewardSide(req, url, { worker, enrollment }, o.stewards)
+  if (steward) return steward
   if (p === `${WORKER_API}next`) {
     if (req.method !== 'GET') return no('GET only', 405)
     const said = (req.headers.get('x-worker-features') ?? '').split(',').map(x => x.trim())

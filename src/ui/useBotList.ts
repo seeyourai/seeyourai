@@ -4,7 +4,7 @@
 // What a row says and the order is bot-list.ts.
 
 import { api, type BotBrief, type BotList } from './api.ts'
-import { leadFirst, listOrder, needYouCount, oneList, rowFacts, type RowFacts } from './bot-list.ts'
+import { leadFirst, listOrder, needYouCount, oneList, rowFacts, splitStewards, type RowFacts } from './bot-list.ts'
 import { homeGroups, withRemembered, type HomeGroup } from './home-list.ts'
 import { pollStore, useSharedPoll, type PollStore } from './shared-poll.ts'
 
@@ -50,7 +50,8 @@ export function useBotList() {
     ? homeGroups(listed, peers.data?.peers).map(g => ({ ...g, bots: leadFirst(listOrder(g.bots, factsOf)) }))
     : []
   // The one list for the column down the left: every computer's bots together (bot-list.ts oneList).
-  const bots: BotBrief[] = oneList(groups, factsOf)
+  // The workers' Stewards stand apart, each under its computer's name.
+  const { agents: bots, stewards } = splitStewards(oneList(groups, factsOf))
   const needCount = needYouCount(groups.flatMap(g => g.bots.map(factsOf)))
-  return { list, peers, states, work, waiting, stateOf, groups, bots, factsOf, needCount }
+  return { list, peers, states, work, waiting, stateOf, groups, bots, stewards, factsOf, needCount }
 }

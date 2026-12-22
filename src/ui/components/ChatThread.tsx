@@ -241,6 +241,8 @@ export interface ChatThreadProps {
   lineFooter?: (line: ChatLine) => ReactNode
   /** What this chat may ask the dashboard for beyond its own thread (chat-caps.ts). Default: all of it. A member's page turns the admin reads off. */
   caps?: Partial<ChatCaps>
+  /** Edit and Delete in the menu of your own messages. Default true; false where the thread is kept elsewhere and cannot be changed from here. */
+  ownEdits?: boolean
   /** With `caps.botStatus` off: whether the agent is running, as the page knows it (the messenger: /api/me). */
   fixedStatus?: FixedStatus
 }
@@ -1283,7 +1285,7 @@ export function ChatThread({ caps, fixedStatus, ...props }: ChatThreadProps) {
 function ChatThreadBody({
   bot, thread, lines, live, composer = false, attach = false, noFiles, readOnly = false,
   formatText, youLabel = 'you', botLabel: givenLabel, clone, turns: turnsProp, interrupt, onSent, sender, composerMic, composerNote, tail, tailShown = false, viewerOver, emptyText = 'No messages yet.', className, fit = false, fitMinShare,
-  reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter,
+  reactions: reactionsOn = false, reactor, links = false, others, filter, showSchedules, history, focus, replies = false, onJumpTo, lineFooter, ownEdits = true,
 }: Omit<ChatThreadProps, 'caps' | 'fixedStatus'>) {
   const caps = useChatCaps()
   // The bot's display name (BOT_DISPLAY_NAME) unless the page names it itself; else its address.
@@ -1886,7 +1888,7 @@ function ChatThreadBody({
           const note = l.direction === 'in' ? parseNote(lineText(l)) : null
           if (note) return <TapRow key={r.key} source={`Note ${note.n}`} text={note.text} ts={l.ts} whole />
           if (l.direction === 'in' && isRefreshMessage(lineText(l))) return <TapRow key={r.key} text="Asked for a refresh" ts={l.ts} />
-          const canOwn = l.direction === 'in' && !readOnly && !pendingOf(l.id) && composer
+          const canOwn = l.direction === 'in' && !readOnly && !pendingOf(l.id) && composer && ownEdits
           return (
             <MessageRow key={r.key} bot={bot} line={l} text={lineText(l)}
               reactions={shownReactions(l)} canReact={reactionsOn && !pendingOf(l.id)} picking={picker === l.id} links={links}

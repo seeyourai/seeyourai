@@ -138,7 +138,7 @@ async function run(key: string, name: string, what: What, fn: () => Promise<obje
 }
 
 /** What the Steward's switch needs to make one now: started like any agent, as the command does. */
-function hostEnsureDeps(o: BotAdminOpts): Omit<EnsureDeps, 'seeyouraiHome'> {
+export function hostEnsureDeps(o: Pick<BotAdminOpts, 'seeyouraiHome' | 'harnessDir' | 'hasSession' | 'port' | 'deps'>): Omit<EnsureDeps, 'seeyouraiHome'> {
   const life = { seeyouraiHome: o.seeyouraiHome, harnessDir: o.harnessDir, hasSession: o.hasSession, currentSession: async () => null, ...o.deps?.lifecycle }
   return { harnessDir: o.harnessDir, lifecycle: life, newBotDeps: { hasSession: o.hasSession, signedIn: () => signedInNow(o), ...o.deps?.create }, bringUp: agentControl(life).bringUp }
 }
@@ -152,7 +152,7 @@ const jobState = (key: string) => {
 let machineCache: { key: string; at: number; checks: Promise<MachineCheck[]> } | undefined
 
 /** This machine's checks, a few seconds old at most: the New bot page asks for them, and for its plan, often. */
-function machineNow(o: BotAdminOpts): Promise<MachineCheck[]> {
+function machineNow(o: Pick<BotAdminOpts, 'seeyouraiHome' | 'port' | 'deps'>): Promise<MachineCheck[]> {
   const key = o.seeyouraiHome
   if (!machineCache || machineCache.key !== key || Date.now() - machineCache.at > 5000) {
     machineCache = { key, at: Date.now(), checks: machineChecks({ seeyouraiHome: o.seeyouraiHome, port: o.port, ...o.deps?.machine }) }
@@ -160,7 +160,7 @@ function machineNow(o: BotAdminOpts): Promise<MachineCheck[]> {
   return machineCache.checks
 }
 /** The same "Logged in to Claude" the page shows. */
-const signedInNow = async (o: BotAdminOpts): Promise<MachineCheck | null> => (await machineNow(o)).find(c => c.id === 'login') ?? null
+const signedInNow = async (o: Pick<BotAdminOpts, 'seeyouraiHome' | 'port' | 'deps'>): Promise<MachineCheck | null> => (await machineNow(o)).find(c => c.id === 'login') ?? null
 
 const BOT_RE = /^\/api\/bot\/([A-Za-z0-9._-]+)\/(state|start|stop|disable|enable|remove|rename-id|wake|sleep|service)$/
 const NEW_RE = /^\/api\/(new-bot|new-bot\/plan|new-bot\/models|machine)$/

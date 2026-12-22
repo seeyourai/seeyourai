@@ -15,6 +15,7 @@ import type { SendTerminal } from './terminal-feed.ts'
 import type { runCheck } from './check-phase.ts'
 import { type SelfCheckRun } from './worker-self-check.ts'
 import { type WorkerInfo } from './worker-commands.ts'
+import type { StewardLoopDeps } from './steward-loop.ts'
 import { type BundleGit } from './job-bundle.ts'
 import type { DiffStat } from './diff-stat.ts'
 import { type GitExec } from './repo.ts'
@@ -151,6 +152,8 @@ export interface RunDeps {
   waitS?: number
   /** How long an instance may hear nothing from the primary before it ends itself (tests shorten it). */
   instanceLostMs?: number
+  /** This computer's Steward, for the primary's owner to talk to (steward-loop.ts). Absent = it is not asked. */
+  steward?: StewardLoopDeps
   /** Management command handlers (executed outside the job sandbox). */
   manage?: WorkerManageDeps
   /** Call `fn` every so often to serve the job's tool calls (default every 200 ms); returns how to stop. A test calls it by hand. */

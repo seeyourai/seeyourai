@@ -3,14 +3,19 @@
 //   POST /api/maintainer/propose   { thread, why, kind?: settings | delete | agent-config, set | paths | agent+set+unset+restart } → a Yes/No card in that thread
 //   POST /api/maintainer/switch   { on: boolean }: the Steward's on/off switch in Settings; the owner's own signed-in session, a fresh sign-in
 //   POST /api/maintainer/hello     the welcome's "Say hello to your Steward": settles the default brain folder when none is chosen, and makes the Steward → { maintainer, why? }
+//   GET  /api/maintainer/primary  may this worker's primary talk to the Steward here, and which primary (owner-link.ts)
+//   POST /api/maintainer/primary  { on: boolean }: off from any device that may change Settings; on needs the owner's fresh sign-in
 //   POST /api/maintainer/do        the same body, plus ask?: applied at once when every rule passes (a receipt card with Undo), else the Yes/No card
 // The tap that applies a proposal is the chat answer route (chat-routes.ts, maintainer-proposals.ts).
 
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { maintainerOff } from './role.ts'
 import { maintainerOf, readMaintainerRecord } from './store.ts'
 import { ensureMaintainer, hostSwitchState, setHostSwitch, type EnsureDeps } from './make.ts'
 import { doNow, propose, ProposalError, readProposals } from './proposals.ts'
+import { fromPrimaryOn, ownerLinkNote, setFromPrimary } from './owner-link.ts'
 import { errorText } from '../commands/route-kit.ts'
 import { isOwnerSession, requireFreshProof, requireFull, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
@@ -18,7 +23,7 @@ import { no, nostore } from '../lib/core/refusal.ts'
 export interface MaintainerRouteOpts { seeyouraiHome: string; clock?: () => number; /** What making the Steward needs besides the home: where the framework is, how a made one is started. Absent: the switch is read-only here. */ ensure?: () => Omit<EnsureDeps, 'seeyouraiHome'>; restartAgent?: (bot: string) => Promise<{ ok: boolean; error?: string }> }
 
 export async function maintainerRoute(req: Request, url: URL, ctx: RouteCtx, o: MaintainerRouteOpts): Promise<Response | null> {
-  if (url.pathname !== '/api/maintainer' && url.pathname !== '/api/maintainer/propose' && url.pathname !== '/api/maintainer/do' && url.pathname !== '/api/maintainer/switch' && url.pathname !== '/api/maintainer/hello') return null
+  if (url.pathname !== '/api/maintainer' && url.pathname !== '/api/maintainer/propose' && url.pathname !== '/api/maintainer/do' && url.pathname !== '/api/maintainer/switch' && url.pathname !== '/api/maintainer/hello' && url.pathname !== '/api/maintainer/primary') return null
   // This computer's own: never a person's device or another computer.
   if (ctx.via === 'host') return no('this is answered on this computer only', 403)
   if (ctx.scope === 'member' || ctx.person) return no('not allowed from this device', 403)
@@ -39,6 +44,18 @@ export async function maintainerRoute(req: Request, url: URL, ctx: RouteCtx, o: 
         made: rec?.name ?? null,
         open: readProposals(home).filter(p => p.state === 'open' && now - p.at <= 24 * 60 * 60_000).map(p => ({ id: p.id, thread: p.thread, change: p.question, why: p.why, at: new Date(p.at).toISOString() })),
       }, nostore)
+    }
+    if (url.pathname === '/api/maintainer/primary') {
+      const now = () => { const n = ownerLinkNote(home); return { joined: existsSync(join(home, 'worker', 'primary.json')), primary: n?.primary ?? null, trusted: n?.trusted ?? false, on: fromPrimaryOn(home), isOwner: isOwnerSession(ctx) } }
+      if (req.method === 'GET') return Response.json(now(), nostore)
+      if (req.method !== 'POST') return no('POST only', 405)
+      const on = ((await req.json().catch(() => null)) as { on?: unknown } | null)?.on
+      if (typeof on !== 'boolean') return no('send { on: true or false }', 400)
+      // Closing the door is anyone's who may change Settings; opening it is the owner's own hand, as the Steward's switch is.
+      const notOwner = on ? requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), "let your primary talk to this computer's Steward") : null
+      if (notOwner) return notOwner
+      await setFromPrimary(home, on)
+      return Response.json({ ok: true, ...now() }, nostore)
     }
     if (req.method !== 'POST') return no('POST only', 405)
     if (url.pathname === '/api/maintainer/switch') {

@@ -51,6 +51,8 @@ export interface ChannelState {
   pid?: number
 }
 
+export type WorkerStewardState = 'ready' | 'off' | 'offline' | 'update'
+
 export interface FleetBot {
   bot: string
   /** Set for a bot on another computer (`bot` is then `<name>@<host>`). Only what the remote reported; `channels` may be absent. */
@@ -94,6 +96,8 @@ export interface FleetBot {
   leadFullScope?: boolean
   /** This computer's Steward (host/role.ts): looks after this computer, talked to by its owner only. Absent otherwise. */
   maintainer?: boolean
+  /** A trusted worker's Steward, reached over the worker's own connection (workers/steward-hub.ts): `off` = that computer does not let this one in, `update` = its seeyourai is too old. Only the owner's signed-in session is sent these rows. */
+  workerSteward?: WorkerStewardState
   /** Started before the last update: runs the old code until it restarts. */
   updateReady?: boolean
   /** The version its watchdog started from, and whether a binary or a checkout. Absent from an older watchdog or computer. */
@@ -237,7 +241,10 @@ export interface Fleet {
 /** GET /api/maintainer, as the Steward's switch in Settings reads it. */
 export interface HostSwitchState { state: 'on' | 'off' | 'removed'; isOwner: boolean; maintainer: string | null }
 
-export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'maintainer' | 'lastChat' | 'lastActivity'> &
+/** GET /api/maintainer/primary: may this worker's primary talk to the Steward here? `joined` = this computer is a worker. */
+export interface StewardPrimary { joined: boolean; primary: string | null; trusted: boolean; on: boolean; isOwner: boolean }
+
+export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'maintainer' | 'workerSteward' | 'lastChat' | 'lastActivity'> &
   Partial<Pick<FleetBot, 'model' | 'effort' | 'effortSetting' | 'observedModel' | 'observedModelAt' | 'updateReady' | 'restartWhenIdle' | 'schedulesHeld' | 'working' | 'sleep' | 'disabled' | 'sleepRefusal' | 'sleepNote' | 'permissionsWaiting' | 'startedVersion' | 'startedKind' | 'startedPath' | 'permissions' | 'auth' | 'harness'>>
 /** A fleet change the lead bot asked for (agents/fleet-change.ts FleetRequest). */
 export interface FleetRequestView {
@@ -1672,6 +1679,8 @@ export const api = {
   useComputerDefault: (bot: string, field: import('../agent-settings/view.ts').InheritField) => postJSON<{ ok: boolean; restart: boolean; fields: import('../agent-settings/view.ts').Inherited[] }>(`/api/bot/${encodeURIComponent(bot)}/use-default`, { field }),
   hostSwitch: () => getJSON<HostSwitchState>('/api/maintainer'),
   helloSteward: () => postJSON<{ ok: true; maintainer: string | null; why?: string }>('/api/maintainer/hello', {}),
+  stewardPrimary: () => getJSON<StewardPrimary>('/api/maintainer/primary'),
+  setStewardPrimary: (on: boolean) => postJSON<StewardPrimary>('/api/maintainer/primary', { on }),
   setHostSwitch: (on: boolean) => postJSON<{ ok: true; state: HostSwitchState['state']; lines: string[]; notStarted?: string }>('/api/maintainer/switch', { on }),
   ownResponsibility: () => getJSON<{ enabled: boolean; supported: boolean; isOwner: boolean }>('/api/own-responsibility'),
   setOwnResponsibility: (enabled: boolean) => postJSON<{ enabled: boolean; supported: boolean; isOwner: boolean }>('/api/own-responsibility', { enabled }),

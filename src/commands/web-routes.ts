@@ -62,8 +62,8 @@ import { releaseNotesRoutes, type ReleaseNotesDeps } from './release-notes-route
 import { queueRoutes } from './queue-routes.ts'
 import { createWorkQueue, type WorkQueue } from './work-queue.ts'
 import {
-  copyHooks, createJobService, createWorkerCommandService, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, type WorkerCommandService,
-  type WorkerEndpoint, type WorkerServiceControl,
+  copyHooks, createJobService, createWorkerCommandService, createWorkerStewards, jobNotifier, type JobRouteOpts, jobRoutes, loadLocalJobs, type LocalJobRunner, startQueuedJob, type WorkerCommandService,
+  type WorkerEndpoint, type WorkerServiceControl, type WorkerStewards, withWorkerStewards, workerStewardChat,
 } from '../workers/app.ts'
 import { createJobMail, type JobService, readOwnerLimits } from '../workers/index.ts'
 import { createInstanceService, instanceRoutes } from '../instances/app.ts'
@@ -165,6 +165,8 @@ export interface DashboardOpts {
   workerEndpoint?: WorkerEndpoint
   /** Management commands for enrolled workers (daemon passes its own so it can close its watcher). */
   workerCommands?: WorkerCommandService
+  /** The workers' Stewards the owner talks to from here (the daemon passes its own, which its live chats read too). */
+  stewards?: WorkerStewards
   /** Whether the daemon's TLS listener is currently serving. */
   tlsServing?: () => boolean
   /** With no certificate: whether this computer can get one (access/tls-setup-check). A test passes its own. */
@@ -218,8 +220,9 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
   const jobs = opts.jobs ?? localJobs(opts)
   const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
+  const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
   const identify = opts.identifyNode ?? createNodeIdentifier()
-  const jobOpts: JobRouteOpts = { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) }
+  const jobOpts: JobRouteOpts = { botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify, ...(opts.identifyOtherAccount ? { identifyOtherAccount: opts.identifyOtherAccount } : {}), hidden: remote.computers.hiddenAs, workerService: opts.workerService, readAiSetup, localJobs: opts.localRunner, ...(instances ? { instances } : {}), workerCommands, stewards, workerEndpoint: opts.workerEndpoint, ...(opts.workerClock ? { now: opts.workerClock } : {}) }
   // A running job's reviewer starts through these same routes' checks (workers/job-helper-start.ts).
   jobs.bindCopies?.(copyHooks(jobOpts))
   return async (req, ctx = {}) => {
@@ -340,7 +343,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
     return (
       (await aiSetupRoutes(req, url, ctx, { read: readAiSetup, computers: remote.computers, fetch: opts.remoteFetch })) ??
       (await computerInsightsRoutes(req, url, ctx, { cache: insights, home: homeOf(opts), computers: remote.computers, fetch: opts.remoteFetch })) ??
-      (await insightRoutes(req, url, ctx, { ...opts, remote })) ??
+      (await insightRoutes(req, url, ctx, { ...opts, remote, withStewards: bots => withWorkerStewards(bots, ctx, stewards) })) ??
       (await historyRoutes(req, url, ctx, opts)) ??
       (await reportsRoutes(req, url, ctx, opts)) ??
       (await quietWatchRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, botsDir: opts.botsDir, remote, ...(opts.push ? { push: opts.push } : {}) })) ??
@@ -353,6 +356,7 @@ export function webRoute(opts: DashboardOpts): (req: Request, ctx?: RouteCtx) =>
       (await browserRoutes(req, url, ctx, opts)) ??
       (await terminalRoutes(req, url, ctx, opts)) ??
       (await voiceRoutes(req, url, ctx, { seeyouraiHome: opts.seeyouraiHome, voice, roster, ...(opts.version ? { version: opts.version } : {}) })) ??
+      (await workerStewardChat(req, url, ctx, stewards)) ??
       (await chatRoutes(req, url, ctx, { ...opts, remote, instances, jobs })) ??
       (await notifyRoutes(req, url, ctx, { feed, settings: { home: homeOf(opts), bots: async () => (await botRefs(knownBots(opts))).map(r => r.name) } })) ??
       (await pushRoutes(req, url, ctx, { push, handleOf: r => accessIn(aDir).sessionHandleOf(r) })) ??
@@ -434,6 +438,11 @@ export function localWorkQueue(o: { botsDir?: string; seeyouraiHome?: string; jo
 /** Management commands for this computer's workers, kept in <home>/worker-commands. */
 export function localWorkerCommands(o: { seeyouraiHome?: string }): WorkerCommandService {
   return createWorkerCommandService({ home: homeOf(o), authDirPath: authDir(o.seeyouraiHome) })
+}
+
+/** The Stewards of this computer's trusted workers (workers/steward-hub.ts). */
+export function localWorkerStewards(o: { seeyouraiHome?: string }, commands: WorkerCommandService): WorkerStewards {
+  return createWorkerStewards({ home: homeOf(o), authDirPath: authDir(o.seeyouraiHome), connected: async (w, enrollment) => (await commands.cachedInfo(w, enrollment)).connected })
 }
 
 /**

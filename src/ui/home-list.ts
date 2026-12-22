@@ -26,6 +26,8 @@ export interface HomeBot {
   working?: boolean
   /** Tool permission prompts waiting for an answer here (agents/fleet.ts). Absent: none, or a host that does not say. */
   permissionsWaiting?: number
+  /** A trusted worker's Steward: known from the worker's own connection, not from asking that computer. */
+  workerSteward?: string
 }
 /** What is read of the list (api.ts BotList). */
 export interface HomeList<B extends HomeBot = HomeBot> { bots: B[]; remote?: { hosts: readonly { host: string; reachable: boolean; seenAt?: string | null }[] } }
@@ -119,7 +121,10 @@ export function homeGroups<B extends HomeBot>(list: HomeList<B>, peers: readonly
     const g: HomeGroup<B> = others.get(host) ?? { host, self: false, reachable: b.remote.reachable, seenAt: null, bots: [] }
     // The newest look at any of its bots stands for the computer.
     if (time(b.remote.seenAt) > time(g.seenAt ?? undefined)) g.seenAt = b.remote.seenAt
-    g.reachable = g.reachable && b.remote.reachable
+    // A Steward speaks for its computer only where nothing else does: a worker that is off may still answer as a computer, and the reverse.
+    const peersHere = g.bots.some(x => !x.workerSteward)
+    if (!b.workerSteward) g.reachable = (!peersHere || g.reachable) && b.remote.reachable
+    else if (!peersHere) g.reachable = b.remote.reachable
     g.bots.push(b)
     others.set(host, g)
   }
@@ -148,10 +153,11 @@ export function withRemembered<B extends HomeBot>(
   peers: readonly RememberedPeer[] | null | undefined,
   offline: (host: string, bot: string, seenAt: string) => B,
 ): HomeList<B> {
-  const listed = new Set(list.bots.flatMap(b => (b.remote ? [b.remote.host.toLowerCase()] : [])))
+  const listed = new Set(list.bots.flatMap(b => (b.remote && !b.workerSteward ? [b.remote.host.toLowerCase()] : [])))
+  const have = new Set(list.bots.map(b => b.bot.toLowerCase()))
   const extra = (peers ?? [])
     .filter(p => !p.self && !p.reachable && p.lastSeen && !listed.has(p.name.toLowerCase()))
-    .flatMap(p => p.bots.map(b => offline(p.name, b.name, p.lastSeen!)))
+    .flatMap(p => p.bots.filter(b => !have.has(`${b.name}@${p.name}`.toLowerCase())).map(b => offline(p.name, b.name, p.lastSeen!)))
   return extra.length ? { ...list, bots: [...list.bots, ...extra] } : list
 }
 
@@ -200,7 +206,8 @@ const names = (bots: readonly HomeBot[]): string => {
 /** A strip line for each computer that stopped answering: since when, and whose chats wait on it. */
 export function offlineItems(groups: readonly HomeGroup[], when: (iso: string) => string): NeedsYouItem[] {
   return groups
-    .filter(g => !g.self && !g.reachable)
+    // A worker that is only its Steward here is not missed: its own row says offline.
+    .filter(g => !g.self && !g.reachable && !(g.bots.length && g.bots.every(b => b.workerSteward)))
     .map(g => ({
       key: `host:${g.host}`,
       tone: 'warn' as const,

@@ -8,8 +8,14 @@
 // Pure: the dashboard page imports it too. Reading the request is sender-request.ts.
 
 /** How a device got in: a closed set, so nothing else can ride in on the envelope. */
-export const AUTH_METHODS = ['passkey', 'password', 'PIN', 'recovery code', 'approved device', 'trusted network', 'this computer'] as const
+export const AUTH_METHODS = ['passkey', 'password', 'PIN', 'recovery code', 'approved device', 'trusted network', 'this computer', 'owner on the primary'] as const
 export type AuthMethod = (typeof AUTH_METHODS)[number]
+
+/**
+ * How the owner of this worker's primary got in: signed in as Owner there, over the worker's own connection
+ * (host/owner-link.ts). Written by this computer's daemon only: a relaying computer that claims it is not believed.
+ */
+export const OWNER_ON_PRIMARY = 'owner on the primary' satisfies AuthMethod
 
 export interface Sender {
   /** "Pixel phone · Chrome on Android": the approved name when there is one, then the browser and system. */
@@ -167,7 +173,7 @@ export function readSenderHeader(req: Request): Sender | undefined {
     // `via` is never taken from the header: it is the computer that signed the call, known here.
     // A device id must come bare: the caller qualifies it with that computer (sender-request.ts).
     const deviceId = parseDeviceId((parsed as Record<string, unknown> | null)?.device_id, false)
-    const out: Sender = { ...(s?.device ? { device: s.device } : {}), ...(s?.auth ? { auth: s.auth } : {}), ...(deviceId ? { device_id: deviceId } : {}) }
+    const out: Sender = { ...(s?.device ? { device: s.device } : {}), ...(s?.auth && s.auth !== OWNER_ON_PRIMARY ? { auth: s.auth } : {}), ...(deviceId ? { device_id: deviceId } : {}) }
     return Object.keys(out).length ? out : undefined
   } catch {
     return undefined

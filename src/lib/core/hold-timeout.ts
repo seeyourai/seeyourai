@@ -50,7 +50,7 @@ export function holdSeconds(method: string, url: URL): number | null {
   if (m === 'GET' && p === '/api/ai-setup') return cap(30 + HOLD_MARGIN_S)
   // A worker waiting for work, and `job run` waiting for a job's events (workers/job-routes.ts, at most 25 s).
   if (m === 'POST' && /^\/api\/workers\/[^/]+\/info$/.test(p) && url.searchParams.get('cached') !== '1') return cap(25 + HOLD_MARGIN_S)
-  if ((m === 'GET' && (p === '/api/worker/next' || p === '/api/worker/commands/next' ||
+  if ((m === 'GET' && (p === '/api/worker/next' || p === '/api/worker/commands/next' || p === '/api/worker/steward/next' ||
       /^\/api\/(jobs\/[^/]+\/events|workers\/[^/]+\/commands\/[^/]+)$/.test(p))) ||
       (m === 'POST' && /^\/api\/workers\/[^/]+\/(update|restart|agent)$/.test(p))) {
     const wait = Math.min(25, Math.max(0, Number(url.searchParams.get('wait')) || 0))

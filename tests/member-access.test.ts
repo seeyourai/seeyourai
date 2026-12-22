@@ -459,6 +459,8 @@ const MEMBER_RULE_REVIEW: Record<string, string> = {
   'say hello to a new computer\'s Steward': 'refused: the Steward is the owner\'s',
   'a change the Steward makes and the owner can undo': 'refused: the Steward is the owner\'s',
   'turn the Steward on or off': 'refused: the Steward is the owner\'s',
+  'who may talk to the Steward from the primary': 'refused: the Steward is the owner\'s',
+  'let the primary talk to the Steward': 'refused: the Steward is the owner\'s',
   'what each model tier is good at': 'refused: settings',
   'agents answer for themselves in macOS warnings': 'refused: owner',
   'agent admin mutations': 'refused: settings',

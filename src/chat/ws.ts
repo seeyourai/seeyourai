@@ -243,6 +243,8 @@ export interface RemoteChatSocketData {
   /** The opening look has been sent. */
   looked?: boolean
   failures: number
+  /** This socket's own source, asked before the handler's; null from it: use the handler's (a worker's Steward, workers/steward-routes.ts). */
+  read?: (limit?: number) => Promise<{ messages: ChatMessage[]; more: boolean } | null>
   timer?: ReturnType<typeof setTimeout>
   closed?: boolean
 }
@@ -252,7 +254,7 @@ export function makeRemoteChatSocketData(addr: { bot: string; host: string }, th
 }
 
 /** What the remote socket asks of the peer: the newest `limit` messages (the peer answers with its tail only). */
-export type RemoteChatRead = (addr: { bot: string; host: string }, thread: string, opts?: { limit?: number }) => Promise<import('./store.ts').ChatMessage[]>
+export type RemoteChatRead = (addr: { bot: string; host: string }, thread: string, opts?: { limit?: number }) => Promise<import('./store.ts').ChatMessage[] | { messages: import('./store.ts').ChatMessage[]; /** Older messages exist: one that is missing here may only be older, not deleted. */ more: boolean }>
 
 export function remoteChatWebSocketHandler(
   read: RemoteChatRead,
@@ -267,8 +269,10 @@ export function remoteChatWebSocketHandler(
       // Like the local socket: on open the newest FIRST_LOOK (or what came after the page's newest, which
       // may need a longer tail to find); later only the tail, never the whole thread.
       const opening = !d.looked
-      const all = await read({ bot: d.bot, host: d.host }, d.thread, { limit: opening && d.resumeAfter ? PAGE_MAX : FIRST_LOOK })
+      const limit = opening && d.resumeAfter ? PAGE_MAX : FIRST_LOOK
+      const got = await d.read?.(limit) ?? await read({ bot: d.bot, host: d.host }, d.thread, { limit })
       d.failures = 0
+      const all = Array.isArray(got) ? got : got.messages
       const msgs = all.filter(m => m?.id)
       let replayFrom = 0
       if (opening) {
@@ -279,7 +283,7 @@ export function remoteChatWebSocketHandler(
       // A delete is only certain for what the tail read covers. `sent` is in thread order, so a sent id
       // before the oldest one this read still holds fell out of the tail (not read), and is not deleted.
       // Positions, not timestamps: two lines can share a time, or be out of time order.
-      const full = msgs.length < (opening && d.resumeAfter ? PAGE_MAX : FIRST_LOOK)
+      const full = !(!Array.isArray(got) && got.more) && msgs.length < (opening && d.resumeAfter ? PAGE_MAX : FIRST_LOOK)
       const currentIds = new Set(msgs.map(m => m.id))
       let inWindow = full
       for (const id of [...d.sent.keys()]) {

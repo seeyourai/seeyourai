@@ -48,8 +48,8 @@ export function BotTopbar({ bot, tab = 'chat' }: { bot: string; tab?: BotTab }) 
         <h1 className="topbar-bot-name" title={loading ? name : `${shown !== name ? `${shown} · ` : ''}${name}@${host ?? '…'}${handle !== name ? ` · @${handle}` : ''}`}>{loading ? name : <>{shown}{host && <span className="botname-host ml-1 font-normal" data-testid="bot-host">· {host}</span>}</>}</h1>
         {brief?.description ? <span className="truncate text-xs text-faint" data-testid="topbar-description">{brief.description}</span> : <BotRuns bot={brief} />}
       </div>
-      {reach && <ReachButtons bot={name} host={parts?.host} showText={false} />}
-      <ConnectedBotPageMenu {...menu} />
+      {reach && !brief?.workerSteward && <ReachButtons bot={name} host={parts?.host} showText={false} />}
+      {!brief?.workerSteward && <ConnectedBotPageMenu {...menu} />}
     </div>
   )
 }

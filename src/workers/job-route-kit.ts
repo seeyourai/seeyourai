@@ -9,6 +9,7 @@ import { workerHoldWords } from './worker-list.ts'
 import { isFinal, withRunRecord, type Job } from './job-store.ts'
 import { hostname } from 'node:os'
 import type { WorkerCommandService } from './worker-commands.ts'
+import type { WorkerStewards } from './steward-hub.ts'
 import type { InstanceCallerDeps } from './job-caller.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import type { LocalJobRunner } from './local-jobs-service.ts'
@@ -63,6 +64,8 @@ export interface JobRouteOpts {
   /** This computer's own job runner (workers/local-jobs-service.ts); absent = not available here. */
   localJobs?: LocalJobRunner
   workerCommands?: WorkerCommandService
+  /** The workers' Stewards the owner talks to from here (steward-hub.ts); absent = not available here. */
+  stewards?: WorkerStewards
   /** Tell the owner (the operator channel of this computer's agents); false = no channel. Tests give a fake. */
   ownerAlert?: (message: string) => Promise<boolean>
   /** Where workers reach this computer and the certificate pin, for a join link; absent = no worker port here. */

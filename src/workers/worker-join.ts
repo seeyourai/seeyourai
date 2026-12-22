@@ -64,6 +64,9 @@ async function joinPrimaryLocked(link: string, d: JoinDeps): Promise<{ ok: true;
   return enrollAt(d, { base, pin: l.pin, cert: probed.cert, nodeId: pin.nodeId, ...(pin.otherAccount ? { otherAccount: { login: pin.otherAccount.login } } : {}), credential: { token: l.token }, refuse })
 }
 
+/** Said once, when a computer joins. */
+export const STEWARD_JOIN_NOTE = "Once its owner marks this computer trusted there, they can talk to this computer's Steward from that dashboard. To turn that off: Settings, Steward, on this computer."
+
 type Refuse = (error: string) => Promise<{ ok: false; error: string }>
 
 /**
@@ -101,7 +104,7 @@ async function enrollAt(d: JoinDeps, o: { base: string; pin: string; cert: strin
   await setWorkerPaused(d.home, false)
   await dropAllLate(d.home)   // kept for the primary it had before
   await appendManageLog(d.home, `joined ${o.base} as '${b.name}' (certificate ${o.pin})${o.otherAccount ? `, a primary on another person's Tailscale account${o.otherAccount.login ? ` (${o.otherAccount.login})` : ''}, agreed to here` : ''}`, now()).catch(() => {})
-  return { ok: true, text: `Joined ${o.base} as worker '${b.name}' (certificate pinned, calls signed).\n`, name: b.name, url: o.base }
+  return { ok: true, text: `Joined ${o.base} as worker '${b.name}' (certificate pinned, calls signed).\n${STEWARD_JOIN_NOTE}\n`, name: b.name, url: o.base }
 }
 
 /**

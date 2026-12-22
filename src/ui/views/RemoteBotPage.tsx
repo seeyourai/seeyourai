@@ -9,8 +9,8 @@
 // too old for a tab, or will not let this one read it, gets that tab's own plain line.
 
 import type { BotBrief } from '../api.ts'
-import { api } from '../api.ts'
-import { usePoll } from '../hooks.ts'
+import { useBots } from '../useBotList.ts'
+import { nameSaysMaintainer } from '../../host/view.ts'
 import { ActivityView } from './ActivityView.tsx'
 import { BotBackToChat, BotChatTab } from '../components/BotTabs.tsx'
 import { ConnectedBotPageMenu, useProvideBotMenu, type BotMenuConfig } from '../components/BotPageMenu.tsx'
@@ -24,13 +24,17 @@ import { BotPageTitle } from '../components/BotPageTitle.tsx'
 import { remoteParts, remoteReachNote, remoteTabNote, type BotTab } from '../../lib/core/bot-tabs.ts'
 import { oldVersionFor } from '../../session/view.ts'
 import { isEmbed } from '../embed.ts'
-import { ReadOnlyNote, RemoteNote } from '../components/basics.tsx'
+import { WorkerStewardChat } from '../components/WorkerStewardChat.tsx'
+import { Loading, ReadOnlyNote, RemoteNote } from '../components/basics.tsx'
 
 export function RemoteBotPage({ bot, tab }: { bot: string; tab: BotTab }) {
   // The list this computer already keeps (other computers' bots come from its own calls to them).
-  const list = usePoll(() => api.bots(), 30_000, [bot])
+  const list = useBots()
   const entry = list.data?.bots.find(b => b.bot === bot)
   const embed = typeof location !== 'undefined' && isEmbed(location.search)
+  // A worker's Steward has a chat of its own. Until the list says whether this is one, neither chat is opened.
+  if (!list.data && !list.error && nameSaysMaintainer(bot)) return <Loading />
+  if (entry?.workerSteward) return <WorkerStewardChat key={bot} entry={entry} embed={embed} />
   return <RemoteBotView bot={bot} tab={tab} listed={!!list.data} entry={entry} embed={embed} />
 }
 
