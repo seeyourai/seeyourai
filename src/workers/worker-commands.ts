@@ -41,6 +41,8 @@ export interface WorkerInfo {
   commands?: string[]
   /** A headless browser a job could drive is installed (workers/browser-check.ts); absent from an older worker (= not known, so none). */
   browser?: boolean
+  /** It has a real graphics device (workers/gpu-check.ts); absent from an older worker (= not known). */
+  gpu?: boolean
   /** A jobs API key is configured on this worker. The key stays on the worker. */
   jobsApiKey?: boolean
   /** Memory the system could hand out now (the worker's own reading, as Auto uses); absent from an older worker. */
@@ -70,7 +72,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     const { totalBytes, freeBytes } = record(v)
     return number(totalBytes) && number(freeBytes) ? { totalBytes, freeBytes } : null
   }
-  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands, browser, jobsApiKey, memoryAvailableBytes, load1, cpuBusy } = record(value)
+  const { version, os, cpuCores, memory, disk, harnesses, aiSetup, agents, uptimeSec, collectedAt, selfCheck, commands, browser, gpu, jobsApiKey, memoryAvailableBytes, load1, cpuBusy } = record(value)
   const { platform, release, arch } = record(os)
   const mem = bytes(memory)
   const storage = bytes(disk)
@@ -97,7 +99,7 @@ export function parseWorkerInfo(value: unknown): WorkerInfo | null {
     ? commands as string[] : undefined
   return { version, os: { platform, release, arch }, cpuCores, memory: mem, disk: storage,
     harnesses: { claude, antigravity, grok, codex, ollama }, ...(setup ? { aiSetup: setup } : {}), agents: agentInfo, uptimeSec, collectedAt, ...(check ? { selfCheck: check } : {}),
-    ...(known ? { commands: known } : {}), ...(typeof browser === 'boolean' ? { browser } : {}),
+    ...(known ? { commands: known } : {}), ...(typeof browser === 'boolean' ? { browser } : {}), ...(typeof gpu === 'boolean' ? { gpu } : {}),
     ...(jobsApiKey === true ? { jobsApiKey } : {}),
     ...(number(memoryAvailableBytes) ? { memoryAvailableBytes } : {}), ...(number(load1) ? { load1 } : {}),
     ...(number(cpuBusy) && cpuBusy <= 1 ? { cpuBusy } : {}) }

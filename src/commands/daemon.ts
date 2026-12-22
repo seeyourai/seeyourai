@@ -16,8 +16,10 @@ import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
 import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
-import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
+import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, moveOnRepoRefusal, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt } from '../workers/index.ts'
+import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
+import { botsDirOf } from '../lib/core/declared.ts'
 import { INSTANCE_ID_RE, type InstanceService } from '../instances/index.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { type ChatSocketData, chatWebSocketHandler, makeChatSocketData, makeRemoteChatSocketData, matchChatWs, type RemoteChatSocketData, readThreadTail, remoteChatWebSocketHandler } from '../chat/app.ts'
@@ -408,7 +410,10 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
             ...(opts.workerService ?? {}),
           })
         : undefined
-  const localRunner: LocalJobRunner | undefined = opts.localRunner === false ? undefined : (opts.localRunner ?? (opts.seeyouraiHome ? createLocalJobRunner({ home: opts.seeyouraiHome, jobs }) : undefined))
+  const localRunner: LocalJobRunner | undefined = opts.localRunner === false ? undefined : (opts.localRunner ?? (opts.seeyouraiHome ? createLocalJobRunner({
+    home: opts.seeyouraiHome, jobs,
+    moveElsewhere: async (id, jobKey, body) => (await moveOnRepoRefusal({ botsDir: opts.botsDir ?? botsDirOf(opts.seeyouraiHome!), seeyouraiHome: opts.seeyouraiHome!, jobs, identify: identifyNode, workerCommands, hidden: c => remote.computers.hiddenAs(c) }, id, LOCAL_WORKER, jobKey, body)).moved,
+  }) : undefined))
   localRunnerRef = localRunner
   workQueue = opts.workQueue ?? localWorkQueue({ botsDir: opts.botsDir, seeyouraiHome: opts.seeyouraiHome, jobs, identify: identifyNode, workerCommands, ...(localRunner ? { localRunner } : {}) })
   // Background running (the every-minute job): checked each minute below, repaired if it stopped, shown on Home.

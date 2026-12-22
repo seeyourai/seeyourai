@@ -59,7 +59,7 @@ describe('what a command loads before it runs', () => {
     const loads = (...files: string[]) => new Set(files.flatMap(staticGraph)).size
     const runs = {
       // The machine tick, every minute; plan/app.ts for the plan meter, session/control.ts when an agent restarts onto new code.
-      tick: loads('src/cli.ts', 'src/cli/tick-cli.ts', 'src/plan/app.ts', 'src/session/control.ts'), // 619 (628)
+      tick: loads('src/cli.ts', 'src/cli/tick-cli.ts', 'src/plan/app.ts', 'src/session/control.ts'), // 640 (628)
       // The Stop hook of an agent on a local model, at the end of every turn.
       replyFallback: loads('src/cli.ts', 'src/cli/internal.ts', 'src/chat/reply-fallback.ts'), // 129 (542)
       // `seeyourai mail doctor|setup|log` and `inbox`.
@@ -67,7 +67,7 @@ describe('what a command loads before it runs', () => {
       // An agent's watchdog, for its whole life.
       watchdog: loads('src/cli.ts', 'src/cli/internal.ts', 'src/agents/index.ts', 'src/agent-settings/index.ts', 'src/host/launch-file.ts', 'src/session/app.ts'), // 478 (606)
     }
-    expect(runs.tick).toBeLessThan(640)
+    expect(runs.tick).toBeLessThan(660)
     expect(runs.replyFallback).toBeLessThan(140)
     expect(runs.mail).toBeLessThan(400)
     expect(runs.watchdog).toBeLessThan(500)

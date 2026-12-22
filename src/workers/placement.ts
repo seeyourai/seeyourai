@@ -1,8 +1,8 @@
 // Where a job runs when nobody said: "go run this" finds the computer that fits. Pure: it is given what the job
 // needs and a snapshot of the computers (this one, and each worker), and answers with one computer plus the
 // tool and model to run, or the plain reason none fits. The rules, in order:
-//   - a named tool or model must be there on that computer, and so must what the job needs (`needs: ['browser']`: only a
-//     computer whose info reports a usable browser);
+//   - a named tool or model must be there on that computer, and so must everything the job needs (workers/needs.ts);
+//   - a computer that could not read the job's repo lately is passed over, and the pick says so (workers/repo-access.ts);
 //   - a tier means a model per tool (modelForTier); it is a MINIMUM: the asked tier first, a more capable one only
 //     when no computer can run the asked one, so the cheapest that satisfies the request wins;
 //   - a computer that is off, full or not connected is never picked while one that can take it now fits; a worker away
@@ -12,6 +12,7 @@
 // No imports of Node: the dashboard uses it too.
 
 import { SETUP_SKIP_WORDS, setupRunsOn } from './setup-platform.ts'
+import { meets, missingNeeds, NEED_FIX, NEED_WORDS, type JobNeed } from './needs.ts'
 import { parseTier, resolveTier, TIER_NAMES, TIER_ROUTES, TIERS, tierOfModel, unknownTierText, type Tier, type TierRoutes } from './model-tiers.ts'
 import { API_KEY_PLAN_ID, planOrderRank, planStanding, unmeteredPlanKey, type Plan, type PlanSettings, type PlanStanding } from './plan-capacity.ts'
 import { outOfCreditWindows } from '../ai-setup/view.ts'
@@ -59,17 +60,25 @@ export interface PlacementCandidate {
   signedOut?: Partial<Record<JobHarness, true>>
   /** It reported a usable headless browser (workers/browser-check.ts); absent = not known, which is never taken for one. */
   browser?: boolean
-  /** Its operating system (`process.platform` there), when known; a setup step is placed by it (workers/setup-platform.ts). Absent = not known, never taken for a refusal. */
+  /** Its operating system (`darwin`, `linux`), when known; a setup step is placed by it (workers/setup-platform.ts). Absent = not known, never taken for a refusal. */
   platform?: string
+  /** It reported a real graphics device; absent = not known. */
+  gpu?: boolean
+  /** It has Ollama with at least one model; absent = not known. */
+  localModel?: boolean
+  /** It could not read the job's repo in the last 24 hours. */
+  noRepoAccess?: true
 }
 
 /** What a job may need of a computer besides its tool (`job run --needs`). */
-export type PlacementNeed = 'browser'
+export type PlacementNeed = JobNeed
 
 export interface PlacementRequest {
   tier?: string; model?: string; harness?: string; needs?: readonly PlacementNeed[]
   /** The job will run a setup step (`--setup`): a computer whose sandbox cannot run one is passed over, and the pick says so. */
   setup?: true
+  /** The repo the job downloads (`--repo`): computers that lately could not read it are passed over. */
+  repo?: string
   /** Computers never picked (a job moved off the one that refused it). */
   exclude?: readonly string[]
   /** Set by the server for owner sessions that have no runner override. */
@@ -85,24 +94,6 @@ export interface AutoPlacement {
   now: number
 }
 
-/** The words for what a computer lacks, when no computer has it. */
-export const NEED_WORDS: Record<PlacementNeed, string> = {
-  browser: 'a usable browser (Playwright\'s Chromium or chrome-headless-shell)',
-}
-/** How to give a computer what it lacks. */
-export const NEED_FIX: Record<PlacementNeed, string> = {
-  browser: 'install one on a worker (bunx playwright install chromium) and run the job again',
-}
-
-/** Does this computer have everything the job needs? */
-export const hasNeeds = (c: Pick<PlacementCandidate, 'browser'>, needs: readonly PlacementNeed[] = []): boolean =>
-  needs.every(n => n === 'browser' ? c.browser === true : false)
-
-/** The first need this computer lacks; null when it has them all. */
-export function missingNeed(c: Pick<PlacementCandidate, 'browser'>, needs: readonly PlacementNeed[] = []): PlacementNeed | null {
-  return needs.find(x => !hasNeeds(c, [x])) ?? null
-}
-
 export interface PlanSkip {
   planId: string
   name: string
@@ -113,7 +104,7 @@ export interface PlanSkip {
 }
 
 export type Placement = (
-  | { ok: true; setupSkipped?: string[]; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; runner?: 'agent-sdk'; reason: string
+  | { ok: true; setupSkipped?: string[]; /** The needs the job named; the picked computer meets every one. */ needs?: readonly JobNeed[]; repoSkipped?: string[]; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; runner?: 'agent-sdk'; reason: string
       fallback?: { planName?: string; waiting: boolean }
       /** Workers passed over because they cannot run jobs, each "demo-linux is paused (self-check failed)"; only when this computer was picked. */
       skipped?: string[] }
@@ -163,25 +154,46 @@ export function pickPlacement(req: PlacementRequest, everyone: readonly Placemen
   return { ...p, error: `${p.error}; this computer ${req.localRefused}` }
 }
 
+const nameOf = (c: PlacementCandidate) => c.local ? 'this computer' : c.computer
+
+/** No computer meets every need: which need nobody meets, and the computer that comes closest. */
+function needsRefusal(needs: readonly JobNeed[], pool: readonly PlacementCandidate[]): string {
+  const nobody = needs.filter(n => !pool.some(c => meets(c, n)))
+  const closest = [...pool].sort((a, b) => missingNeeds(a, needs).length - missingNeeds(b, needs).length || computerOrder(a, b))[0]
+  const near = closest && missingNeeds(closest, needs).length < needs.length
+    ? `. Closest: ${nameOf(closest)}, which lacks ${missingNeeds(closest, needs).join(', ')}` : ''
+  if (!nobody.length) return `No one computer has all of ${needs.join(', ')}, and the job needs them, so it was not started${near}`
+  return `No computer has ${nobody.map(n => NEED_WORDS[n]).join(' or ')}, and the job needs it, so it was not started: ${nobody.map(n => NEED_FIX[n]).join('; ')}${near}`
+}
+
 function pickNeeding(req: PlacementRequest, all: readonly PlacementCandidate[], routes: Readonly<TierRoutes>, auto?: AutoPlacement): Placement {
-  // What the job needs of the computer: one that lacks it is never a candidate, whatever else it has. None has it: say what is missing, now.
-  let candidates = req.needs?.length ? all.filter(c => hasNeeds(c, req.needs)) : all
-  if (req.exclude?.length) candidates = candidates.filter(c => !req.exclude!.includes(c.computer))
+  let candidates = req.exclude?.length ? all.filter(c => !req.exclude!.includes(c.computer)) : all
+  // A computer that could not read the repo is passed over, and the pick (or the refusal) says so.
+  const repoSkipped = candidates.filter(c => c.noRepoAccess).map(c => `skipped ${nameOf(c)}: it could not download this repo in the last 24 hours`)
+  if (repoSkipped.length) {
+    candidates = candidates.filter(c => !c.noRepoAccess)
+    if (!candidates.length) return { ok: false, error: `No computer can download this repo, so the job was not started (${repoSkipped.join('; ')}). Give one access and name it with --on, which tries it again` }
+  }
+  // What the job needs of the computer: one that lacks any of it is never a candidate, whatever else it has.
+  const needs = req.needs ?? []
+  if (needs.length) {
+    const able = candidates.filter(c => !missingNeeds(c, needs).length)
+    if (!able.length) return { ok: false, error: `${needsRefusal(needs, candidates)}${repoSkipped.length ? ` (${repoSkipped.join('; ')})` : ''}` }
+    candidates = able
+  }
   // A setup step runs only where the sandbox can run it. The computers left out are named, in the pick or in the refusal.
-  const setupSkipped = req.setup ? candidates.filter(c => c.platform !== undefined && !setupRunsOn(c.platform)).map(c => `skipped ${c.local ? 'this computer' : c.computer}: ${SETUP_SKIP_WORDS}`) : []
+  const setupSkipped = req.setup ? candidates.filter(c => c.platform !== undefined && !setupRunsOn(c.platform)).map(c => `skipped ${nameOf(c)}: ${SETUP_SKIP_WORDS}`) : []
   if (setupSkipped.length) {
     candidates = candidates.filter(c => c.platform === undefined || setupRunsOn(c.platform))
     if (!candidates.length) return { ok: false, error: `No computer can run this repo's setup step, so the job was not started (${setupSkipped.join('; ')}). Run it on a macOS or Linux worker, or without --setup` }
   }
-  if (req.needs?.length && !candidates.length) {
-    const n = missingNeed({}, req.needs)!
-    return { ok: false, error: `No computer has ${NEED_WORDS[n]}, and the job needs one, so it was not started: ${NEED_FIX[n]}` }
-  }
   const p = pickAmong(req, candidates, routes, auto)
   // Only the computers that have what it needs were looked at: a refusal says so.
-  if (!p.ok && !p.invalid && req.needs?.length) return { ...p, error: `${p.error} (only computers with ${req.needs.map(n => NEED_WORDS[n]).join(' and ')} were looked at: the job needs it)` }
-  if (!p.ok && !p.invalid && setupSkipped.length) return { ...p, error: `${p.error} (${setupSkipped.join('; ')})` }
-  return p.ok && setupSkipped.length ? { ...p, setupSkipped } : p
+  if (!p.ok && !p.invalid && needs.length) return { ...p, error: `${p.error} (only computers with ${needs.map(n => NEED_WORDS[n]).join(' and ')} were looked at: the job needs it)` }
+  const left = [...repoSkipped, ...setupSkipped]
+  if (!p.ok && !p.invalid && left.length) return { ...p, error: `${p.error} (${left.join('; ')})` }
+  if (!p.ok) return p
+  return { ...p, ...(needs.length ? { needs } : {}), ...(setupSkipped.length ? { setupSkipped } : {}), ...(repoSkipped.length ? { repoSkipped } : {}) }
 }
 
 type RatedPlan = { plan: Plan; standing: PlanStanding }
@@ -433,7 +445,8 @@ export function placementLine(p: Extract<Placement, { ok: true }>, label: (c: st
 
 /** The line `job run` prints when nobody named a computer: "sent to demo-linux: it is the least busy, has Claude Code". */
 export function sentLine(p: Extract<Placement, { ok: true }>, label: (c: string) => string = computerLabel): string {
-  return `sent to ${label(p.computer)}: ${p.reason}, has ${named(p.harness)}${p.setupSkipped?.length ? ` (${p.setupSkipped.join('; ')})` : ''}`
+  const left = [...(p.repoSkipped ?? []), ...(p.setupSkipped ?? [])]
+  return `sent to ${label(p.computer)}: ${p.reason}, has ${named(p.harness)}${p.needs?.length ? `; matched needs: ${p.needs.join(', ')}` : ''}${left.length ? ` (${left.join('; ')})` : ''}`
 }
 
 /** What a job record keeps, in one short line: "Best available: demo-linux (Workhorse · sonnet), because this computer has jobs turned off". */

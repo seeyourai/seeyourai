@@ -20,6 +20,7 @@ import { AiSetupSection, PeerAiSetup } from '../components/AiSetupSection.tsx'
 import type { AiSetup } from '../../ai-setup/view.ts'
 import { usePoll, type Async } from '../hooks.ts'
 import { useMayReadClones } from '../useClones.ts'
+import { factsOfInfo, metNeeds } from '../../workers/view.ts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -774,6 +775,7 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
     disk ? `disk ${bytes(disk.freeBytes)} free` : null,
   ].filter(Boolean).join(' · ')
   const peer = row.peer
+  const needs = metNeeds(factsOfInfo(row.worker?.info))
   const update = peer ? peerUpdateLine(peer, newest, undefined) : row.worker ? workerUpdateLine(row.worker, newest, false) : null
   const notSharing = peer ? sharingLine(peer, selfName) : null
   return (
@@ -800,6 +802,11 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfN
           )}
           {(running || !notSharing) && <div className="small mt-1.5" data-testid="computer-running">{running ?? <span className="text-faint">Nothing running</span>}</div>}
           {load && <div className="tiny faint mt-1" data-testid="computer-load">{load}</div>}
+          {needs.length > 0 && (
+            <div className="row mt-1.5 gap-1 flex-wrap" data-testid="computer-needs">
+              {needs.map(n => <Badge variant="outline" key={n}>{n}</Badge>)}
+            </div>
+          )}
           {row.trend && <div className="tiny faint mt-1" data-testid="computer-trend">{trendWords(row.trend, durationWords)}</div>}
         </Link>
         {/* Outside the link, so the command can be selected and copied. */}

@@ -84,6 +84,8 @@ export interface JobRouteOpts {
   brainGit?: BrainChangeOpts['brainGit']
   /** Does this computer have a usable browser (workers/browser-check.ts)? Tests pass a fake; absent = look. */
   localBrowser?: () => Promise<boolean>
+  /** The same for a graphics device (workers/gpu-check.ts). */
+  localGpu?: () => Promise<boolean>
   /** This computer's operating system, for placing a job with a setup step (default: the real one; tests pass another). */
   localPlatform?: () => string
   /** This computer's release version, to leave out workers behind it; tests pass a fake. Absent = read the build. */

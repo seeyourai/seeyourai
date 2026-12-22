@@ -13,6 +13,7 @@ import { assets } from '../lib/core/assets.ts'
 import { findHarnessBin } from '../harness/index.ts'
 import { findJobApiKey } from './job-key.ts'
 import { hasUsableBrowser } from './browser-check.ts'
+import { hasGpu } from './gpu-check.ts'
 import { readSelfCheck } from './worker-self-check.ts'
 import { commandProof, describeCommand, OFFICIAL_RELEASE_SOURCE, WORKER_BUSY, WORKER_EXTRA_COMMANDS, type WorkerCommandClaim, type WorkerInfo } from './worker-commands.ts'
 import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, type WorkerInspect } from './worker-inspect.ts'
@@ -160,6 +161,7 @@ export async function collectWorkerInfo(d: RunDeps): Promise<WorkerInfo> {
     ...await readSelfCheck(d.home).then(r => r ? { selfCheck: { status: r.status, version: r.version, ...(r.reason ? { reason: r.reason } : {}) } } : {}),
     commands: [...WORKER_EXTRA_COMMANDS],
     browser: await hasUsableBrowser({ env: d.env, userHome: d.userHome, platform: platform() }),
+    gpu: await hasGpu({ platform: platform(), arch: arch() }),
     ...await findJobApiKey({ home: d.home }).then(key => key ? { jobsApiKey: true } : {}, () => ({})),
   }
 }

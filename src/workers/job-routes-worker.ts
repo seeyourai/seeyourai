@@ -7,7 +7,7 @@ import { approvalFor, loadApprovals, otherAccountWords, requestApproval, type Wo
 import { jobTrustedComputer } from './trusted-computers.ts'
 import { setupGrantFor } from './setup-phase.ts'
 import { JOB_ID_RE } from './job-store.ts'
-import { moveOnSetupRefusal } from './job-setup-move.ts'
+import { moveOnRepoRefusal, moveOnSetupRefusal } from './job-setup-move.ts'
 import { verifiedBodies } from './worker-auth.ts'
 import { WORKER_API } from './enrolled.ts'
 import { alertSelfCheckOnce } from './worker-self-check.ts'
@@ -257,6 +257,9 @@ export async function workerSide(req: Request, url: URL, ctx: RouteCtx, o: JobRo
     const r = await o.jobs.report(m[1]!, worker, key, Number(b.seq), Array.isArray(b.events) ? b.events : [])
     return r.ok ? Response.json(r.job, nostore) : no(r.error, r.status)
   }
+  // The worker may not read this repo: once, before any agent started, the job goes to another computer.
+  const blind = await moveOnRepoRefusal(o, m[1]!, worker, key, b)
+  if (blind.moved) return Response.json({ ok: true, status: blind.job.status }, nostore)
   // The worker's sandbox cannot run this repo's setup step (read from its job.json there, after placement): once, the job goes to a computer that can.
   const mv = await moveOnSetupRefusal(o, m[1]!, worker, key, b)
   if (mv.moved) return Response.json({ ok: true, status: mv.job.status }, nostore)

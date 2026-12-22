@@ -11,9 +11,12 @@ import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import type { AiSetup, AiToolId } from '../ai-setup/view.ts'
 import { pickPlacement, type AutoPlacement, type Placement, type PlacementCandidate, type PlacementRequest } from './placement.ts'
 import { ago, BRIEFLY_AWAY_MS } from './worker-list.ts'
-import { isFinal, JOB_HARNESSES, JOB_NEEDS, type JobHarness, type JobNeed } from './job-store.ts'
+import { isFinal, JOB_HARNESSES, type JobHarness } from './job-store.ts'
+import { factsOfInfo, needsOf, osOf } from './needs.ts'
+import { hasGpu } from './gpu-check.ts'
+import { cannotRead } from './repo-access.ts'
 import { hasUsableBrowser } from './browser-check.ts'
-import { homedir, platform } from 'node:os'
+import { arch, homedir, platform } from 'node:os'
 import { LOCAL_HARNESSES, LOCAL_WORKER } from './local-jobs.ts'
 import { loadWorkers, workerSlots } from './worker-tokens.ts'
 import { homeOf } from '../commands/route-kit.ts'
@@ -26,31 +29,23 @@ export function tierRoutesOf(o: JobRouteOpts): TierRoutes {
   try { return readTierRoutes(loadGlobalConfig(homeOf(o))) } catch { return TIER_ROUTES }
 }
 
-/** What a job needs of its computer (`needs`: one name or a list, each one of JOB_NEEDS); none when absent. */
-export function needsOf(raw: unknown): { ok: true; needs: JobNeed[] } | { ok: false; error: string } {
-  if (raw === undefined || raw === null) return { ok: true, needs: [] }
-  const list = typeof raw === 'string' ? raw.split(',') : Array.isArray(raw) ? raw : null
-  if (!list || list.length > JOB_NEEDS.length * 2) return { ok: false, error: `needs must be one of ${JOB_NEEDS.join(', ')}, or a list of them` }
-  const out: JobNeed[] = []
-  for (const x of list) {
-    const n = typeof x === 'string' ? x.trim().toLowerCase() : ''
-    if (!(JOB_NEEDS as readonly string[]).includes(n)) return { ok: false, error: `unknown need '${typeof x === 'string' ? x.trim().slice(0, 40) : String(x)}' (${JOB_NEEDS.join(', ')})` }
-    if (!out.includes(n as JobNeed)) out.push(n as JobNeed)
-  }
-  return { ok: true, needs: out }
-}
-
 export function placementRequest(b: Record<string, unknown>): PlacementRequest {
   const h = typeof b.harness === 'string' && b.harness.trim() ? normalizeJobHarness(b.harness) ?? b.harness.trim() : undefined
   const vn = needsOf(b.needs)
   return {
     ...(vn.ok && vn.needs.length ? { needs: vn.needs } : {}),
     ...(typeof b.setup === 'string' ? { setup: true as const } : {}),
+    ...(typeof b.repo === 'string' && b.repo.trim() ? { repo: b.repo.trim() } : {}),
     ...(typeof b.tier === 'string' && b.tier.trim() ? { tier: b.tier.trim() } : {}),
     ...(typeof b.model === 'string' && b.model.trim() ? { model: b.model.trim() } : {}),
     ...(h ? { harness: h } : {}),
   }
 }
+
+export { needsOf }
+
+/** One spelling of the operating system, whatever a computer calls it. */
+const platformOf = (name: string): string => { const os = osOf(name); return os === 'mac' ? 'darwin' : os ?? name }
 
 export async function placementCandidates(o: JobRouteOpts): Promise<PlacementCandidate[]> {
   return (await placementSnapshot(o, configOf(o))).candidates
@@ -61,7 +56,9 @@ export async function placeJob(o: JobRouteOpts, request: PlacementRequest, confi
   if (snapshot.error) return { ok: false, error: snapshot.error }
   let routes: TierRoutes
   try { routes = readTierRoutes(config) } catch { routes = TIER_ROUTES }
-  return pickPlacement(request, snapshot.candidates, routes, snapshot.auto)
+  const blind = request.repo ? await cannotRead(homeOf(o), request.repo, (o.now ?? Date.now)()) : null
+  const candidates = blind?.size ? snapshot.candidates.map(c => blind.has(c.computer) ? { ...c, noRepoAccess: true as const } : c) : snapshot.candidates
+  return pickPlacement(request, candidates, routes, snapshot.auto)
 }
 
 async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>, tierPlacement = true, apiKey?: { agent?: string }): Promise<{
@@ -95,18 +92,23 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     return { ...c, ...(Object.keys(credit).length ? { outOfCredit: credit } : {}), ...(Object.keys(low).length ? { lowCredit: low } : {}), ...(Object.keys(out).length ? { signedOut: out } : {}) }
   }
   const localBrowser = await (o.localBrowser ?? (() => hasUsableBrowser({ env: process.env, userHome: homedir(), platform: platform() })))().catch(() => false)
+  const localGpu = await (o.localGpu ?? (() => hasGpu({ platform: platform(), arch: arch() })))().catch(() => undefined)
+  const localFacts = {
+    browser: localBrowser, platform: platformOf((o.localPlatform ?? platform)()), ...(localGpu === undefined ? {} : { gpu: localGpu }),
+    ...(localSetup ? { localModel: factsOfInfo({ aiSetup: localSetup }).localModel } : {}),
+  }
   const open = await o.jobs.list()
   // Job slots only: live instances and clones have their own limits (the same count claimNext uses).
   const busyOn = (w: string) => open.filter(j => j.worker === w && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length
   if (!o.localJobs) {
     // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
-    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, browser: localBrowser, platform: (o.localPlatform ?? platform)() }, localCredit, localSetup))
+    out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, ...localFacts }, localCredit, localSetup))
   } else {
     const st = await o.localJobs.status()
     // Auto: room on the machine now (null: it could not be read, so one job at a time).
     const free = st.room === null || st.room === undefined ? st.running.length === 0 : st.room > 0
     out.push(withCredit({
-      computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length, browser: localBrowser, platform: (o.localPlatform ?? platform)(),
+      computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: st.running.length, ...localFacts,
       available: st.enabled && free,
       ...(!st.enabled ? { unavailable: 'has jobs turned off' } : !free ? { unavailable: 'has no room now (memory or CPU)' } : {}),
     }, localCredit, localSetup))
@@ -135,8 +137,8 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
     out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy, slots,
-      ...(cached.info?.browser === true ? { browser: true } : {}),
-      ...(cached.info?.os?.platform ? { platform: cached.info.os.platform } : {}),
+      ...factsOfInfo(cached.info),
+      ...(cached.info?.os?.platform ? { platform: platformOf(cached.info.os.platform) } : {}),
       available: cached.connected && !unfit,
       ...(onlyBehind ? { behind: true as const } : {}),
       ...(unfit ? { unavailable: unfit, unfit: true as const } : away ? { unavailable: away } : {}), ...(queueable && !unfit ? { queueable: true } : {}),
