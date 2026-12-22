@@ -24,6 +24,7 @@ export const refusedSetup = (b: { status?: unknown; reason?: unknown; result?: u
 /** What the job's first placement asked of a computer, to ask again. */
 export const asBefore = (job: Job) => ({
   ...(job.harness ? { harness: job.harness } : {}), ...(job.needs?.length ? { needs: job.needs } : {}), ...(job.repo ? { repo: job.repo } : {}),
+  ...(job.notOn?.length ? { not: job.notOn } : {}),
 })
 
 /** May this job's own setup command (`--setup`) run there too? As at its start (job-start.ts): without it the agent would start with no setup and no word of it. */

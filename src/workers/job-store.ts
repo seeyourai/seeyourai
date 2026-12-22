@@ -141,6 +141,8 @@ export interface Job {
   web?: true
   /** What the computer it runs on must have (`job run --needs browser`): it was placed only on one that reports it (workers/placement.ts). */
   needs?: JobNeed[]
+  /** Computers it may never run on (`job run --not`): a worker's name, or `this-computer`. Held through every move. */
+  notOn?: string[]
   harness?: JobHarness
   model?: string
   /** The model tier it was asked for (workers/model-tiers.ts); `model` is what that meant for this tool. Absent when a model (or nothing) was asked for. */
@@ -378,6 +380,7 @@ export function newJob(
     setupAllowed?: boolean
     web?: boolean
     needs?: JobNeed[]
+    notOn?: string[]
     harness?: JobHarness
     model?: string
     tier?: string
@@ -424,6 +427,7 @@ export function newJob(
     ...(o.repo && o.setupAllowed ? { setupAllowed: true as const } : {}),
     ...(o.web ? { web: true as const } : {}),
     ...(o.needs?.length ? { needs: [...o.needs] } : {}),
+    ...(o.notOn?.length ? { notOn: [...o.notOn] } : {}),
     ...(o.harness ? { harness: o.harness } : {}),
     ...(o.model ? { model: o.model } : {}),
     ...(o.tier ? { tier: o.tier } : {}),

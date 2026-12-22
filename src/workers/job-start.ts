@@ -22,13 +22,13 @@ import { gatherRecentMessages } from './recent-messages.ts'
 import { buildAgentPackage, JOB_TOOL_NAMES, PackageError, parseMemoryList } from '../link/agent-package.ts'
 import { loadAllowedHosts, validateAllowHosts } from './allow-hosts.ts'
 import { loadTrustedRepos } from './trusted-repos.ts'
-import { computerTrustedFor, jobTrustedThere, onOutsideInput, OWNER_AGENT_OUTSIDE } from './trusted-computers.ts'
+import { computerTrustedFor, jobTrustedThere, normalizeComputerName, onOutsideInput, OWNER_AGENT_OUTSIDE } from './trusted-computers.ts'
 import { setupRunProblem } from './job-setup.ts'
 import { trustedForSetup } from './setup-phase.ts'
 import { normalizeJobHarness, repoHarnessRefusal, REPO_HARNESSES, validateJobModel } from './job-command.ts'
 import { parseTier, readAutoMode, resolveTier } from './model-tiers.ts'
 import { placedWords } from './run-record.ts'
-import { HARNESS_NAMES, placedNote, type Placement } from './placement.ts'
+import { HARNESS_NAMES, notWords, placedNote, ruledOut, type Placement } from './placement.ts'
 import { missingNeeds, NEED_FIX, NEED_WORDS } from './needs.ts'
 import { answerHoldsSecret, SECRET_NOT_SENT } from './secret-ask.ts'
 import { newJobId, type JobService } from './job-files.ts'
@@ -40,7 +40,7 @@ import { LOCAL_HARNESSES, LOCAL_WORKER } from './local-jobs.ts'
 import { WORKER_NAME_RE } from './worker-tokens.ts'
 import { homeOf, knownBots } from '../commands/route-kit.ts'
 import { JobRouteOpts, body, configOf, dashboardHand, jobView, primaryName, requireOwnerTerminal, withWorkerAway } from './job-route-kit.ts'
-import { needsOf, placeJob, placementCandidates, placementRequest, tierRoutesOf } from './job-placement.ts'
+import { needsOf, notOnOf, placeJob, placementCandidates, placementRequest, tierRoutesOf } from './job-placement.ts'
 
 /**
  * What an owner's queue run is allowed (commands/work-queue.ts): the owner started it from an owner session and its limits
@@ -68,7 +68,7 @@ export const outsideOf = (ctx: RouteCtx, queueRun: boolean, label?: string): str
   label ?? (queueRun || ownerSessionRefusal(ctx) === null ? undefined : OWNER_AGENT_OUTSIDE)
 
 /** `helperOf`: this is a helper of that job, on those commits (job-helper-start.ts; never from a request). */
-type CreateJobOpts = { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined; helperOf?: { parent: string } & HelperOf }
+type CreateJobOpts = { parsed?: Record<string, unknown>; grant?: QueueGrant; clone?: CloneCaller | undefined; helperOf?: { parent: string; notOn?: string[] } & HelperOf }
 
 const autoStarts = new WeakMap<JobService, Promise<unknown>>()
 
@@ -227,6 +227,11 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
   // Where: what was asked, else the card's own choice (a label `on:<computer>`), else this computer.
   let worker = typeof b.on === 'string' ? b.on.trim().toLowerCase() : ''
   if (!worker && cardTask) worker = cardWorker(cardTask) ?? ''
+  // What the job rules out (`--not`). A reviewer's comes with `helperOf`, from the job it reviews, and is not checked again.
+  const ruled = await notOnOf(o, b.not)
+  if (!ruled.ok) return no(ruled.error, 400)
+  b = { ...b, not: ruled.not }
+  if (worker && ruledOut(ruled.not, normalizeComputerName(worker) ?? worker)) return no(`the job says ${notWords(ruled.not)}, and ${typeof b.on === 'string' && b.on.trim() ? '--on' : 'the card\'s on: label'} names it: leave one of the two out`, 400)
   // Still nothing said: the SERVER picks (workers/placement.ts): a connected worker with a free slot and the tool the job needs
   // (Claude Code unless told), the least busy first; this computer only when no worker can take it. Naming `on` still forces one.
   let placed: PlacedJob | undefined
@@ -290,7 +295,8 @@ export async function createJob(req: Request, ctx: RouteCtx, o: JobRouteOpts, { 
       if (why) return no(why, 409, { reason: PLAN_FULL })
     }
     if (localOk) start.localOk = localOk
-    if (helperOf) { const { parent, ...helper } = helperOf; Object.assign(start, { parent, helper }) }
+    if (ruled.not.length) start.notOn = ruled.not
+    if (helperOf) { const { parent, notOn, ...helper } = helperOf; Object.assign(start, { parent, helper, ...(notOn?.length ? { notOn } : {}) }) }
     if (!auto) return finish(await o.jobs.create(start))
     if (start.buildPackage) {
       try { start.preparedPackage = await start.buildPackage(newJobId()) }

@@ -6,6 +6,7 @@ import { constants } from 'node:fs'
 import { resolve } from 'node:path'
 import { cleanText, isFinal, QUEUE_TTL_MS, seenWords, spanWords, type Job, type JobEvent } from './job-store.ts'
 import { displayStatus, placedWords, statusWords } from './run-record.ts'
+import { notWords } from './placement.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
 import { filesFetchCommand, filesWords, jobOutputPath, outputLines } from './job-outputs.ts'
 import { packageWords } from '../link/agent-package.ts'
@@ -137,7 +138,7 @@ export function statusLine(j: Job, o: { tz?: string; now?: number; ahead?: strin
   const waits = j.status === 'queued' ? (updating ? ` (${updating})` : away ? ` (waiting for ${j.worker} to connect${seen})` : (j as Job & { waiting?: string }).waiting ? ` (${(j as Job & { waiting?: string }).waiting})` : o.ahead ? ` (behind ${o.ahead} on ${j.worker})` : '') : ''
   const why = (reason && j.status !== 'done' ? ` (${reason})` : '') + waits + (!isFinal(j.status) && open ? ` BLOCKED on ${open} question${open > 1 ? 's' : ''}` : '')
   const pkg = j.package ? `  package ${packageWords(j.package)}` : ''
-  const net = (j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : '') + (j.setupRun || (j as { setup?: unknown }).setup ? '  setup: owner command' : '') + (j.web ? '  web: on' : '') + (j.needs?.length ? `  needs: ${j.needs.join(', ')}` : '')
+  const net = (j.allowHosts?.length ? `  network: ${j.allowHosts.join(', ')}` : '') + (j.setupRun || (j as { setup?: unknown }).setup ? '  setup: owner command' : '') + (j.web ? '  web: on' : '') + (j.needs?.length ? `  needs: ${j.needs.join(', ')}` : '') + (j.notOn?.length ? `  ${notWords(j.notOn)}` : '')
   const from = j.startedAt ?? j.claimedAt
   const took = from !== undefined && (j.endedAt ?? o.now) !== undefined ? `  ${durationWords((j.endedAt ?? o.now!) - from)}` : ''
   const first = isFinal(j.status) && j.result ? squash(j.result.split('\n').find(l => l.trim()) ?? '') : ''

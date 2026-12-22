@@ -2,6 +2,7 @@
 // needs and a snapshot of the computers (this one, and each worker), and answers with one computer plus the
 // tool and model to run, or the plain reason none fits. The rules, in order:
 //   - a named tool or model must be there on that computer, and so must everything the job needs (workers/needs.ts);
+//   - a computer the job rules out (`job run --not`) is never looked at, at the start or on any move;
 //   - a computer the owner keeps out of automatic routing (`worker auto-route`) is never picked, only named, and the pick says so;
 //   - a computer that could not read the job's repo lately is passed over, and the pick says so (workers/repo-access.ts);
 //   - a tier means a model per tool (modelForTier); it is a MINIMUM: the asked tier first, a more capable one only
@@ -19,7 +20,7 @@ import { parseTier, resolveTier, TIER_NAMES, TIER_ROUTES, TIERS, tierOfModel, un
 import { API_KEY_PLAN_ID, planOrderRank, planStanding, unmeteredPlanKey, type Plan, type PlanSettings, type PlanStanding } from './plan-capacity.ts'
 import { outOfCreditWindows } from '../ai-setup/view.ts'
 import { outOfCreditReason } from '../ai-setup/view.ts'
-import { computerLabel } from '../lib/core/local-worker.ts'
+import { computerLabel, LOCAL_WORKER } from '../lib/core/local-worker.ts'
 import { aboutOf } from '../harness/which.ts'
 
 type JobHarness = 'claude' | 'antigravity' | 'grok' | 'codex' | 'ollama'
@@ -91,6 +92,8 @@ export interface PlacementRequest {
   repo?: string
   /** Computers never picked (a job moved off the one that refused it). */
   exclude?: readonly string[]
+  /** Computers the job itself rules out for its whole life (`job run --not`). */
+  not?: readonly string[]
   /** Set by the server for owner sessions that have no runner override. */
   allowApiKey?: boolean
   /** Set by the server when the caller may not start a job on this computer (words that follow "this computer": "is only for the owner's own session"): it is never picked, and a refusal says so. */
@@ -119,7 +122,9 @@ export type Placement = (
   | { ok: true; setupSkipped?: string[]; /** Computers the owner keeps out of automatic routing, each with why it was passed over. */ autoSkipped?: string[]; /** The needs the job named; the picked computer meets every one. */ needs?: readonly JobNeed[]; repoSkipped?: string[]; computer: string; local: boolean; harness: JobHarness; model: string | null; tier: Tier | null; runner?: 'agent-sdk'; reason: string
       fallback?: { planName?: string; waiting: boolean }
       /** Workers passed over because they cannot run jobs, each "demo-linux is paused (self-check failed)"; only when this computer was picked. */
-      skipped?: string[] }
+      skipped?: string[]
+      /** The computers the job rules out (`job run --not`). */
+      not?: readonly string[] }
   /** `invalid`: the request itself is wrong (an unknown tier), not a matter of which computers are there. */
   | { ok: false; error: string; invalid?: true }
 ) & { planSkips?: readonly PlanSkip[] }
@@ -152,9 +157,25 @@ function askedWords(req: PlacementRequest, h: JobHarness | null): string {
   return h ? named(h) : 'that'
 }
 
+/** May this job never run there (`job run --not`)? The one rule: the pick, the job service and a reviewer's placement ask it. */
+export const ruledOut = (not: readonly string[] | undefined, computer: string): boolean => !!not?.includes(computer)
+
+/** "not on this computer", "not on demo-linux or demo-mac". */
+export const notWords = (not: readonly string[]): string => `not on ${not.map(c => computerLabel(c)).join(' or ')}`
+
 export function pickPlacement(req: PlacementRequest, everyone: readonly PlacementCandidate[], routes: Readonly<TierRoutes> = TIER_ROUTES, auto?: AutoPlacement): Placement {
   // A caller who may not run jobs here never gets this computer, however free it is: only the workers are looked at.
-  const all = req.localRefused ? everyone.filter(c => !c.local) : everyone
+  const all = everyone.filter(c => !(req.localRefused && c.local) && !ruledOut(req.not, c.computer))
+  if (!req.not?.length) return pickOpen(req, all, routes, auto)
+  const words = `the job says ${notWords(req.not)}`
+  if (!all.length) return { ok: false, error: `No computer is left to run it, so it was not started: ${words}${req.localRefused ? `; this computer ${req.localRefused}` : ''}` }
+  const p = pickOpen(req, all, routes, auto)
+  if (p.ok) return { ...p, not: req.not }
+  return p.invalid ? p : { ...p, error: `${p.error} (${words})` }
+}
+
+/** The pick among the computers this caller and this job leave open. */
+function pickOpen(req: PlacementRequest, all: readonly PlacementCandidate[], routes: Readonly<TierRoutes>, auto?: AutoPlacement): Placement {
   const p = pickNeeding(req, all, routes, auto)
   if (p.ok || p.invalid) return p
   // A worker that fits but for its update: the job waits in its queue. It is given none before (job-files.ts claimNext), and
@@ -163,14 +184,14 @@ export function pickPlacement(req: PlacementRequest, everyone: readonly Placemen
     const later = pickNeeding(req, all.map(c => c.updating ? { ...c, queueable: true, unfit: undefined, unavailable: updatingWords(c.updating) } : c), routes, auto)
     if (later.ok) return later
   }
-  if (!req.localRefused) return p
-  // Nothing up to date fits and this computer is closed to the caller: a worker one step behind is better than a refusal. It is the
+  if (!req.localRefused && !ruledOut(req.not, LOCAL_WORKER)) return p
+  // Nothing up to date fits and this computer is closed (to the caller, or by the job): a worker one step behind is better than a refusal. It is the
   // last resort only, so a worker waiting for its update is not kept busy by work another computer can do.
   if (all.some(c => c.behind)) {
     const last = pickNeeding(req, all.map(c => c.behind ? { ...c, available: true, unfit: undefined, unavailable: undefined } : c), routes, auto)
     if (last.ok) return last
   }
-  return { ...p, error: `${p.error}; this computer ${req.localRefused}` }
+  return req.localRefused ? { ...p, error: `${p.error}; this computer ${req.localRefused}` } : p
 }
 
 /** Why a computer kept out of automatic routing was passed over, in words that follow its name. */
@@ -474,11 +495,11 @@ export function placementLine(p: Extract<Placement, { ok: true }>, label: (c: st
 
 /** The line `job run` prints when nobody named a computer: "sent to demo-linux: it is the least busy, has Claude Code". */
 export function sentLine(p: Extract<Placement, { ok: true }>, label: (c: string) => string = computerLabel): string {
-  const left = [...(p.autoSkipped ?? []), ...(p.repoSkipped ?? []), ...(p.setupSkipped ?? [])]
+  const left = [...(p.autoSkipped ?? []), ...(p.repoSkipped ?? []), ...(p.setupSkipped ?? []), ...(p.not?.length ? [notWords(p.not)] : [])]
   return `sent to ${label(p.computer)}: ${p.reason}, has ${named(p.harness)}${p.needs?.length ? `; matched needs: ${p.needs.join(', ')}` : ''}${left.length ? ` (${left.join('; ')})` : ''}`
 }
 
 /** What a job record keeps, in one short line: "Best available: demo-linux (Workhorse · sonnet), because this computer has jobs turned off". */
 export function placedNote(p: Extract<Placement, { ok: true }>, label: (c: string) => string = computerLabel): string {
-  return placementLine(p, label).replace(/^Running on /, 'Best available: ').replace(' because ', ', because ')
+  return placementLine(p, label).replace(/^Running on /, 'Best available: ').replace(' because ', ', because ') + (p.not?.length ? `; ${notWords(p.not)}` : '')
 }
