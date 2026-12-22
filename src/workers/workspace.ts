@@ -8,6 +8,7 @@ import { lstat, mkdir, readdir, realpath, rename, rm, stat, utimes, writeFile } 
 import { dirname, join, sep } from 'node:path'
 import { JOB_ID_RE } from './job-store.ts'
 import { jobEnvFile, jobEnvScript, jobTmpDir } from './job-command.ts'
+import { BEFORE_DIR_NAME } from './job-restart.ts'
 
 export const workerJobsRoot = (home: string): string => join(home, 'jobs')
 
@@ -105,7 +106,8 @@ export async function pruneKept(home: string, botDirs: readonly string[], o: { r
 
 /**
  * Keep a finished job's folder instead of deleting it: move it (same disk, one rename) to `.kept/<id>`, stamp it now, and prune
- * older ones. The same refusals as removal apply first. Returns where it is, or why it could not be kept.
+ * older ones. The same refusals as removal apply first. A folder of this job that is kept already is never replaced: the rename fails
+ * on one with anything in it. Returns where it is, or why it could not be kept.
  */
 export async function keepJobDir(home: string, id: string, botDirs: readonly string[], rootDir?: string, now: () => number = Date.now): Promise<{ kept: true; dir: string } | { kept: false; why: string }> {
   const why = await refuseRemoval(home, id, botDirs, rootDir)
@@ -115,11 +117,41 @@ export async function keepJobDir(home: string, id: string, botDirs: readonly str
     if ((await lstat(kroot).catch(() => null))?.isSymbolicLink()) return { kept: false, why: `${kroot} is a symlink` }
     await mkdir(kroot, { recursive: true, mode: 0o700 })
     const dest = join(kroot, id)
-    await rm(dest, { recursive: true, force: true })
     await rename(join(rootDir ?? workerJobsRoot(home), id), dest)
     const t = new Date(now())
     await utimes(dest, t, t).catch(() => {})
-    await pruneKept(home, botDirs, { rootDir, now: now() })
+    await pruneKept(home, botDirs, { rootDir, now: now() }).catch(() => []) // it is kept, whatever happens to an older one
     return { kept: true, dir: await realpath(dest).catch(() => dest) }
   } catch (e) { return { kept: false, why: e instanceof Error ? e.message : String(e) } }
+}
+
+/**
+ * Put the kept folder of an interrupted job inside its new one, as `.seeyourai-before/checkout`: one rename, nothing in it is read or
+ * run here, since the job could write it. The `.gitignore` of `*` keeps git (and the job's commits) out of it. False = there is none.
+ */
+export async function takeBefore(home: string, id: string, botDirs: readonly string[], keptIn: string, jobDir: string): Promise<boolean> {
+  const kroot = keptRoot(home, keptIn)
+  if (await refuseRemoval(home, id, botDirs, kroot)) return false
+  const at = join(jobDir, BEFORE_DIR_NAME)
+  await rm(at, { recursive: true, force: true })
+  await mkdir(at, { mode: 0o700 })
+  await writeFile(join(at, '.gitignore'), '*\n', { flag: 'wx', mode: 0o600 })
+  await rename(join(kroot, id), join(at, 'checkout'))
+  return true
+}
+
+/**
+ * The job did not finish after all: its earlier folder goes back to `.kept`. Its processes are gone; a link where the folder was is left
+ * alone. Nothing there = nothing to do (the whole new folder may have been kept, with this one in it). Throws when it is there and could
+ * not be moved: the caller must not remove the job's folder then.
+ */
+export async function putBackBefore(home: string, id: string, botDirs: readonly string[], keptIn: string, jobDir: string): Promise<void> {
+  const from = join(jobDir, BEFORE_DIR_NAME, 'checkout')
+  const l = await lstat(from).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e })
+  if (!l?.isDirectory() || await realpath(from) !== join(await realpath(jobDir), BEFORE_DIR_NAME, 'checkout')) return
+  const dest = join(keptRoot(home, keptIn), id)
+  await rename(from, dest)
+  const t = new Date()
+  await utimes(dest, t, t).catch(() => {})
+  await pruneKept(home, botDirs, { rootDir: keptIn }).catch(() => [])
 }

@@ -23,6 +23,16 @@ describe('keeping a checkout', () => {
     expect(await readdir(keptRoot(h))).toEqual(['j-aaaaaaaaaa'])
     expect(await readdir(join(h, 'jobs'))).toEqual(['.kept'])
   })
+  test('a folder of the same job that is kept already is never replaced', async () => {
+    const h = await home()
+    await job(h, 'j-aaaaaaaaaa')
+    await keepJobDir(h, 'j-aaaaaaaaaa', [])
+    await mkdir(join(h, 'jobs', 'j-aaaaaaaaaa'))
+    await writeFile(join(h, 'jobs', 'j-aaaaaaaaaa', 'other.txt'), 'x')
+    expect((await keepJobDir(h, 'j-aaaaaaaaaa', [])).kept).toBe(false)
+    expect(await readdir(join(keptRoot(h), 'j-aaaaaaaaaa'))).toEqual(['work.txt'])
+    expect(await readdir(join(h, 'jobs', 'j-aaaaaaaaaa'))).toEqual(['other.txt'])
+  })
   test('at most 5 are kept: the oldest go first; past 3 days goes too', async () => {
     const h = await home()
     let t = Date.now() - 2 * DAY

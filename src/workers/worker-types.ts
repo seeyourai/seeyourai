@@ -152,6 +152,10 @@ export interface RunDeps {
   /** Stop after this many jobs (tests). */
   maxJobs?: number
   signal?: AbortSignal
+  /** Asked when `signal` ended the job: true = the dashboard is stopping, so nothing is reported and its folder stays as it is for the next start (local-jobs-service.ts). */
+  leave?: () => boolean
+  /** The jobs root whose `.kept` holds this job's earlier folder: an interrupted job that goes on finds it in its new one (workspace.ts takeBefore). */
+  before?: string
   /** Long-poll seconds (default 25; tests 0). */
   waitS?: number
   /** How long an instance may hear nothing from the primary before it ends itself (tests shorten it). */

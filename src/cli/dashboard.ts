@@ -173,6 +173,10 @@ export async function runDaemon(port: number, botsDir: string | undefined, o: { 
   // Bypass by default becomes auto mode, once per bot; each running bot keeps what it has until its next restart.
   await reportDefaultSwitch(await switchAllDefaultBypass(botsDirOf(SEEYOURAI_HOME), { home: SEEYOURAI_HOME }).catch(e => ({ switched: [], warned: [], failed: [{ bot: '*', error: e instanceof Error ? e.message : String(e) }] })))
   if (botsDir) process.stdout.write(`  showing declared agents + folder agents under ${botsDir}\n`)
+  // `daemon restart`, an update and `daemon stop` send SIGTERM. The jobs running here are ended and left for the next start, then the
+  // signal does what it always did. (Taken off only then: while it is there, on-end.ts leaves the signal to it.)
+  const onTerm = () => { void server.leaveJobs().catch(() => {}).finally(() => { process.off('SIGTERM', onTerm); process.kill(process.pid, 'SIGTERM') }) }
+  process.on('SIGTERM', onTerm)
   await new Promise<void>(resolve => {
     // Once: what is still finishing up is left to a second one.
     process.once('SIGINT', () => { server.stop(); resolve() })

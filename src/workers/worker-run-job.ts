@@ -45,7 +45,8 @@ import { TAKE_OVER } from './take-over-view.ts'
 import { GROK_GIT_DENY, GROK_JOB_PROFILE, grokClosedGlobs, grokGlobOk, grokDenyEntries, makeGrokHome, realGrokDirs, removeGrokHome } from './grok-home.ts'
 import { saveInboxFiles } from './inbox-files.ts'
 import { findUnsavedWork, unsavedWorkWords } from './unsaved-work.ts'
-import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, refuseRemoval, removeJobDir, workerJobsRoot } from './workspace.ts'
+import { BEFORE_DIR_NAME } from './job-restart.ts'
+import { keepJobDir, keptRoot, makeJobDir, makeJobTmpDir, pruneKept, putBackBefore, refuseRemoval, removeJobDir, takeBefore, workerJobsRoot } from './workspace.ts'
 import { closedCommandTmp, commandTmpRoot, fallbackTmpRoot, keepCommandTmp, listCommandTmps, makeCommandTmp, removeCommandTmp } from './job-tmp.ts'
 import { keepForLater, outboxBundle, outboxDir } from './late-delivery.ts'
 import { collectOutputs, makeOutputDir, MAX_LEFT_OUT, OUTPUT_DIR_NAME, outputsTaskLine, type OutputLeftOut } from './job-outputs.ts'
@@ -518,6 +519,19 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
   /** A live instance's folder has been looked through for git work, and kept when it held some (never twice). */
   let unsavedChecked: { kept: KeptCheckout | null; why: string } | null = null
   let revoked = false
+  /** The dashboard is stopping: this job is left as it is, for the next start. */
+  let left = false
+  /** Its earlier folder is in this one, and goes back to `.kept` unless the job ends done: not blocked, and with no commits lost. */
+  let tookBefore = false
+  let endedDone = false
+  let saidBlocked = false
+  /** Move the earlier folder back to `.kept`; in words, why it is still in this one (which must then stay), or null. */
+  const giveBack = async (): Promise<string | null> => {
+    if (!tookBefore || endedDone) return null
+    try { await putBackBefore(d.home, job.id, d.botDirs, d.before!, dir); return null } catch (e) {
+      return `the work from before the interruption is still on ${hostname()} at ${join(dir, BEFORE_DIR_NAME, 'checkout')}: it could not be moved to ${keptRoot(d.home, d.before)} (${e instanceof Error ? e.message : String(e)})`
+    }
+  }
   // The primary no longer wants this job: nothing further is set up, and the folders go in the finally below.
   const stoppedInSetup = async (): Promise<'ok' | 'revoked'> => {
     log(`job ${job.id}: stopped during setup (${setup.stopped}); cleaning up`)
@@ -686,9 +700,15 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         })
       }
       // A check is this computer's to run: its calls are answered here, whether the job has one or not, and never sent on.
-      bridge = bridgeRunner(bdir, call => !isCheckCall(call) ? withTold(callWithCommits(call), call, toTell) : checks ? checks.tool(call) : Promise.resolve({ ok: false, error: 'this job has no check to run', status: 404 }))
+      bridge = bridgeRunner(bdir, call => !isCheckCall(call) ? withTold(callWithCommits(call).then(r => heardDone(call, r)), call, toTell) : checks ? checks.tool(call) : Promise.resolve({ ok: false, error: 'this job has no check to run', status: 404 }))
     }
 
+    /** The job may say with its done call that it is blocked: its program still exits 0. */
+    const heardDone = (call: unknown, r: ToolResult): ToolResult => {
+      const c = call as { tool?: unknown; blocked?: unknown } | null
+      if (r.ok && c?.tool === 'done') saidBlocked = c.blocked === true
+      return r
+    }
     /** What git may not read in the job's folder, while the job runs and after it: everything the job may not. Set before the job starts. */
     let packDeny: string[] = []
     let packing: Promise<unknown> = Promise.resolve()
@@ -753,6 +773,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // The folder for files the job brings back, when the primary keeps them (an older one does not say so, and the job is not told).
     const outputs = job.files === true && !persistent && !!link.sendFile
     if (outputs) await makeOutputDir(dir)
+    if (d.before) tookBefore = await takeBefore(d.home, job.id, d.botDirs, d.before, dir)
     // Only a trusted computer's browser job got anything widened, so only it is checked; elsewhere the job runs as before.
     // On a Mac no browser can start in Claude Code's own sandbox (Chromium must register a system service, and no setting allows that): the
     // check tool starts it, in the check's sandbox. So there is nothing to try here, and without the tool there is no browser to give.
@@ -1172,7 +1193,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (stderrTail.length > STDERR_KEPT) stderrTail = stderrTail.slice(-STDERR_KEPT).replace(/^\S+/, '')
       })
     }
-    read(launch(cmd).child)
+    // An earlier folder is one the job could write, .git and all: Claude Code runs no git of its own as it starts (see below).
+    read(launch(tookBefore ? { ...cmd, env: { ...cmd.env, CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' } } : cmd).child)
 
     // Told to stop (Ctrl-C, the service stopping): the job goes first, never left running.
     const onAbort = () => { if (!killedFor) workerStopped = true; kill('cancel') }
@@ -1277,6 +1299,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await bridge?.idle(10_000)
     stopBeat()
     d.signal?.removeEventListener('abort', onAbort)
+    if (workerStopped && d.leave?.()) {
+      left = true
+      log(`job ${job.id}: the dashboard is stopping; its folder is left for the next start`)
+      return 'ok'
+    }
     // Sent beside the commits and files below; the end waits for it a moment at most.
     const feedEnd = feed.end(TERMINAL_END_MS)
     await initNotice
@@ -1372,6 +1399,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         if (left.length) filesLeft = left.slice(0, MAX_LEFT_OUT).map(l => ({ name: l.name, why: mask(l.why).slice(0, 200) }))
       }
       if (commitsLost) { log(`job ${job.id}: ${commitsLost}`); queue.push({ type: 'progress', text: commitsLost.slice(0, 500) }); await flush() }
+      endedDone = status === 'done' && !saidBlocked && !commitsLost
+      const stuck = await giveBack()
+      if (stuck) commitsNote += `\n\n[${stuck[0]!.toUpperCase()}${stuck.slice(1)}]`
       const said = (persistent ? resultText : killedFor === 'guard' ? guardWhy : limitWhy && !hasOutput ? limitWhy : hasOutput ? text : (status === 'failed' && !killedFor ? failMsg : '')) + commitsNote
       const result = mask(said)
       const rawVerdict = strictestCarried(resultText ? resultVerdict : carriedVerdict(plain, text), carriedVerdict(said, result))
@@ -1424,12 +1454,19 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     if (pkgDir) await removePackageDir(d, job.id, log)
     stopKeepingTmp()
     if (commandTmp) await removeCommandTmp({ home: d.home, id: job.id, botDirs: d.botDirs, jobsRoot: d.jobsRoot ?? workerJobsRoot(d.home), base: d.tmpBase, log })
+    if (left) {
+      d.onState?.({ job: job.id, state: 'cleaned', detail: 'left for the next start' })
+      return 'ok'
+    }
+    // Again for a job that ended before its report. What cannot go back is not deleted: the next start tries once more (local-jobs-service.ts).
+    const stuck = await giveBack()
     // However the instance ended (revoked, a failure, the worker stopping), a folder with git work in it is kept, not deleted.
     await keepUnsavedWork().catch(e => log(`job ${job.id}: could not check its folder for git work: ${e instanceof Error ? e.message : String(e)}`))
     // Git work that could not be kept is not deleted either: it stays where it is, and the log says so.
     const uc = unsavedChecked as { kept: KeptCheckout | null; why: string } | null // set inside keepUnsavedWork, which TypeScript cannot see
     const r = uc && uc.why && !uc.kept
       ? { removed: false as const, why: `it holds git work that could not be moved aside (${uc.why.slice(0, 120)})` }
+      : stuck ? { removed: false as const, why: stuck }
       : await removeJobDir(d.home, job.id, d.botDirs, d.jobsRoot)
     if (!r.removed && r.why !== 'not there') log(`job ${job.id}: left its folder in place: ${r.why}`)
     if (cloneDir) await pruneJobWorktree(cloneDir, d.gitExec)
