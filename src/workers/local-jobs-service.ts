@@ -22,6 +22,7 @@ import { listCommandTmps, removeCommandTmp } from './job-tmp.ts'
 import type { JobService } from './job-files.ts'
 import { keepJobDir, keptRoot, pruneKept, putBackBefore, removeJobDir } from './workspace.ts'
 import { interruptedBrief } from './job-restart.ts'
+import { secondStartBrief } from './job-lost.ts'
 import { KEEP_DAYS, type KeptCheckout } from './job-bundle.ts'
 import { OUTPUT_DIR_NAME } from './job-output-words.ts'
 import { tryMachineLock } from '../lib/core/machine-lock.ts'
@@ -375,10 +376,10 @@ export function createLocalJobRunner(o: LocalJobRunnerOpts): LocalJobRunner {
     const link = linkFor(job.id, jobKey)
     running.add(job.id)
     try {
-      const before = job.interrupted ? await keptIn(Array.from({ length: LOCAL_SLOTS }, (_, i) => localRunRoot(o.home, i)), job.id) : null
+      const before = job.interrupted && !job.interrupted.lost ? await keptIn(Array.from({ length: LOCAL_SLOTS }, (_, i) => localRunRoot(o.home, i)), job.id) : null
       const harness = typeof job.harness === 'string' ? normalizeJobHarness(job.harness) ?? undefined : undefined
       await (o.runJob ?? runJob)({
-        id: job.id, prompt: job.interrupted ? `${interruptedBrief(job, before !== null)}\n\n${job.prompt}` : job.prompt, timeoutSec: job.timeoutSec, jobKey,
+        id: job.id, prompt: job.interrupted ? `${job.interrupted.lost ? secondStartBrief(job) : interruptedBrief(job, before !== null)}\n\n${job.prompt}` : job.prompt, timeoutSec: job.timeoutSec, jobKey,
         ...(job.repo ? { repo: job.repo } : {}),
         ...(job.ref ? { ref: job.ref } : {}),
         ...(job.withMain ? { withMain: true as const } : {}),

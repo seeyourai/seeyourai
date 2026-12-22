@@ -3,7 +3,7 @@
 //
 // Safe only while nobody was given the job: job-store.ts waitingMovable says when, and jobs.moveWaiting asks it again and moves
 // the job in one step of the chain that hands jobs out, so a job is moved or claimed, never both. A named computer (--on, a card's
-// on: label), a clone, a reviewer, an API-key job and one any worker has had all stay.
+// on: label), a clone, a reviewer, an API-key job and one any worker has had all stay. A job that lost its worker (job-lost.ts) moves like one that never had one.
 //
 // The new computer is chosen as at the start: the same placement with the job's own tier or model, tool, needs, repo and setup,
 // asked afresh. What the start checked per computer is asked again too (allowedOn), before the choice and in the locked step.
@@ -82,13 +82,13 @@ export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
   const room = await computersWithRoom(o, all, open)
   const moved: Job[] = []
   for (const job of waiting) {
-    const free = [...room.keys()].filter(c => c !== job.worker)
+    const free = [...room.keys()].filter(c => c !== job.worker && c !== job.moved?.from)
     if (!free.length) continue
     // Its computer is gone (revoked: the sweep ends the job; hidden: the owner's business), or takes it any moment.
     const here = all.find(c => c.computer === job.worker)
     if (!here) continue
     const hereHasRoom = !!await hasRoomNow(o, here)
-    if (hereHasRoom && now - (job.requeued?.at ?? job.createdAt) < NOT_TAKEN_MS) continue
+    if (hereHasRoom && now - (job.requeued?.at ?? job.interrupted?.at ?? job.createdAt) < NOT_TAKEN_MS) continue
     const fit: string[] = []
     for (const c of free) if (await allowedOn(o, job, c)) fit.push(c)
     if (!fit.length) continue
@@ -98,7 +98,7 @@ export async function moveWaitingJobs(o: JobRouteOpts): Promise<Job[]> {
     // The package, the permissions and the record were made for this tool and model: another one is another job.
     if (!p.ok || !fit.includes(p.computer) || p.harness !== (job.harness ?? 'claude') || (p.model ?? undefined) !== job.model || p.runner) continue
     const why = here.available ? (hereHasRoom ? 'had not taken it for a minute' : 'had no room for it') : (here.updating ? updatingWords(here.updating) : here.unavailable ?? 'was not available').replace(/^is /, 'was ').replace(/^has /, 'had ')
-    const note = `Moved from ${computerLabel(job.worker)}, which ${why}, to ${computerLabel(p.computer)}, which has room now. No worker had started it (move ${(job.requeued?.times ?? 0) + 1} of at most ${MAX_QUEUE_MOVES}).`
+    const note = `Moved from ${computerLabel(job.worker)}, which ${why}, to ${computerLabel(p.computer)}, which has room now. ${job.interrupted?.lost ? 'It starts there from the beginning' : 'No worker had started it'} (move ${(job.requeued?.times ?? 0) + 1} of at most ${MAX_QUEUE_MOVES}).`
     const r = await o.jobs.moveWaiting(job.id, job.worker, { computer: p.computer, ...room.get(p.computer), placed: placedWords(`Moved from ${computerLabel(job.worker)}, which ${why}. ${placedNote(p)}`) }, note, async fresh => {
       const e = await enrollmentOf(o, p.computer)
       if (e === null || e !== enrollments.get(p.computer)) return `${p.computer} is not the computer it was when it was chosen`

@@ -156,6 +156,8 @@ export interface RunDeps {
   signal?: AbortSignal
   /** Asked when `signal` ended the job: true = the dashboard is stopping, so nothing is reported and its folder stays as it is for the next start (local-jobs-service.ts). */
   leave?: () => boolean
+  /** Asked when `signal` ended the job: did this computer leave its primary (`worker leave`)? Its job is then not started again. */
+  leftPrimary?: () => Promise<boolean>
   /** The jobs root whose `.kept` holds this job's earlier folder: an interrupted job that goes on finds it in its new one (workspace.ts takeBefore). */
   before?: string
   /** Long-poll seconds (default 25; tests 0). */

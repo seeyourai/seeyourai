@@ -31,6 +31,8 @@ export interface JobQuestion {
   answeredBy?: string
   /** The job has read the answer. */
   told?: true
+  /** The worker it was asked on was one the owner trusted when it took the job (job-lost.ts). */
+  trusted?: true
 }
 
 /** What a job proposed to its agent (the content went by mail; only this stays on the job). */
@@ -92,6 +94,9 @@ export interface RunRecordJob {
   blocked?: boolean
   /** Queued for a worker that is not connected now (derived when listed): when it last was, if ever. */
   workerAway?: { lastSeen: number | null }
+  /** Its worker is not heard from, or was lost and it is queued again (job-lost.ts): lost-words.ts says it. */
+  away?: { at: number }
+  interrupted?: { at: number; lost?: { worker: string; at: number } }
   /** A job queued on this computer: why it has not started yet (no room on the machine). */
   waiting?: string
   /** Its worker's update is on its way: what the job waits for and what ends the wait, one line (derived when listed). */

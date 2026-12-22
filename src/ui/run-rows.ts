@@ -2,7 +2,7 @@
 // billed to, what it cost, how long it took. A fact the record does not have is said to be unknown,
 // never filled in. Pure, so the tests compile it. (The record: workers/job-store.ts.)
 
-import { BILLING_NAMES, type JobOutcome, RUNNER_NAMES, type RunRecordJob as Job, type Tier, TIER_NAMES, tokenWords, withRunRecord } from '../workers/view.ts'
+import { BILLING_NAMES, type JobOutcome, lostLine, RUNNER_NAMES, type RunRecordJob as Job, type Tier, TIER_NAMES, tokenWords, withRunRecord } from '../workers/view.ts'
 import { computerLabel } from '../lib/core/local-worker.ts'
 import { relative } from './format.ts'
 
@@ -70,6 +70,7 @@ export const OUTCOME_TONE: Record<JobOutcome, Tone> = { done: 'ok', blocked: 'wa
 export function runState(j: Job): { text: string; tone: Tone } {
   if (j.outcome === 'done' && j.unansweredQuestion) return { text: 'Done, ended asking a question', tone: 'warn' }
   if (j.outcome) return { text: OUTCOME_WORDS[j.outcome], tone: OUTCOME_TONE[j.outcome] }
+  if (j.away && j.status !== 'queued') return { text: 'Worker away', tone: 'warn' }
   return { text: j.status === 'queued' ? 'Queued' : 'Running', tone: j.status === 'queued' ? 'outline' : 'ok' }
 }
 
@@ -89,8 +90,14 @@ export function runWhatParts(j: Job, hide: RunHide): { text: string[]; computer?
   return hide === 'computer' ? { text } : { text, computer: { name: j.worker, label: computerLabel(j.worker) } }
 }
 
-/** Why a queued run has not started: its worker is being updated or not connected. Null when that is not the reason (or not known). */
+/** That a run lost its worker, and why a queued one has not started: its worker is being updated or not connected. Null when that is not the reason (or not known). */
 export function awayLine(j: Job, now = Date.now()): string | null {
+  const lost = lostLine(j)
+  const waits = waitsLine(j, now)
+  const first = lost ? `${lost[0]!.toUpperCase()}${lost.slice(1)}` : null
+  return first && waits ? `${first}. ${waits}` : first ?? waits
+}
+function waitsLine(j: Job, now: number): string | null {
   if (j.status === 'queued' && j.updating) return `${j.updating[0]!.toUpperCase()}${j.updating.slice(1)}`
   // This computer, Auto: no room on the machine yet, and why.
   if (j.status === 'queued' && j.waiting) return `${j.waiting[0]!.toUpperCase()}${j.waiting.slice(1)}; it starts when there is`

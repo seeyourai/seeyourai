@@ -1,3 +1,5 @@
+// (A job whose worker went away on another computer: job-lost.ts, with the same rule and record.)
+//
 // A job on this computer whose dashboard stopped while it ran (`seeyourai daemon restart`, an update, a crash). The next start
 // (local-jobs-service.ts) moves its folder to `.kept` and asks here what becomes of the job: it goes on once, by itself, or it
 // ends with the true reason. Pure: the words and the decision.
@@ -35,7 +37,7 @@ export function goOnRefusal(job: Job, now: number): string | null {
 
 /** The interrupted job, waiting again on this computer: nothing of its first attempt's claim is kept. A question nobody answered is closed, so that a later answer goes to the one it asks now. */
 export function queueAgain(job: Job, now: number): Job {
-  const { jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, turnDone: _td, ...rest } = job
+  const { mainNote: _mn, jobKeyHash: _k, claimedBy: _c, claimedAt: _a, startedAt: _s, beatAt: _b, steerable: _st, lateOk: _l, heldAt: _h, terminal: _te, stopCommand: _sc, takeable: _ta, turnDone: _td, away: _aw, ...rest } = job
   return {
     ...rest, status: 'queued', seq: 0, interrupted: { at: now },
     ...(job.questions ? { questions: job.questions.map(q => (q.answer === undefined ? { ...q, answer: '(not answered before the job was interrupted)', answeredAt: now, answeredBy: 'the dashboard' } : q)) } : {}),

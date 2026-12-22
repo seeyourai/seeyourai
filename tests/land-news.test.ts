@@ -12,7 +12,10 @@ import { fetchJobBundle } from '../src/workers/job-bundle.ts'
 import { createJobService } from '../src/workers/job-files.ts'
 import { landingFile, saveLandings } from '../src/workers/job-landing.ts'
 import { NEWS_LIMITS, newsText, type LandNews } from '../src/workers/land-news.ts'
+import { WORKER_STOPPED } from '../src/workers/job-lost.ts'
 import { LOCAL_WORKER } from '../src/workers/local-jobs.ts'
+import { consumeInvite, createInvite } from '../src/workers/worker-tokens.ts'
+import { newWorkerKeys } from '../src/workers/worker-trust.ts'
 import { saveTrustedComputers } from '../src/workers/trusted-computers.ts'
 import { copiesWorld, git, REPO } from './helpers/copies.ts'
 
@@ -232,6 +235,28 @@ describe('after the look', () => {
     await saveTrustedComputers(t.home, [])
     go()
     expect(await t.over(j)).toContain('Not landed: only for a job')
+    expect(await t.ran()).toBe(false)
+  })
+
+  test('a look for a run whose worker is lost meanwhile ends without a word to the second run', async () => {
+    const { t, go } = await held()
+    const j = await t.reviewed()
+    await t.pack(j)
+    expect(await t.tool(j, LAND)).toMatchObject({ ok: true })
+    // The same job on a worker, which says that it stops.
+    const inv = await createInvite(authDir(t.home), 'demo-linux')
+    if (!inv.ok) throw new Error(inv.error)
+    await consumeInvite(authDir(t.home), inv.token, { nodeId: 'n1', publicKey: newWorkerKeys().publicKey })
+    const file = join(t.home, 'jobs', `${j.id}.json`)
+    await writeFile(file, JSON.stringify({ ...await Bun.file(file).json(), worker: 'demo-linux' }))
+    expect(await t.jobs.finish(j.id, 'demo-linux', j.key, { status: 'failed', reason: WORKER_STOPPED })).toMatchObject({ ok: true, job: { status: 'queued' } })
+    const two = (await t.jobs.claimNext('demo-linux', 0, 9, { secondStart: true }))!
+    expect(two.job.id).toBe(j.id)
+    const wait = () => t.jobs.tool(j.id, 'demo-linux', two.jobKey, { tool: 'land_wait', waitS: 0 })
+    expect(await wait()).toMatchObject({ ok: false, status: 404 })
+    go()
+    await Bun.sleep(1500)
+    expect(await wait()).toMatchObject({ ok: false, status: 404 })
     expect(await t.ran()).toBe(false)
   })
 

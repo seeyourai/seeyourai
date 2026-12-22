@@ -33,8 +33,24 @@ export interface CopyHooks {
 /** Said when a job or a clone would start one for its agent, and that agent was removed and another made under its name. */
 export const ANOTHER_AGENT = 'the agent this works for is no longer on this computer (another one has its name now), so nothing was started'
 
-/** The helpers of one job, oldest first. */
-export const helpersOf = (all: readonly Job[], id: string): Job[] => all.filter(j => j.parent === id && !!j.helper)
+/** Was this helper started by the run its job is in now? One that lost its worker starts from the beginning (job-lost.ts): what was reviewed before are other commits. */
+export const ofThisRun = (job: Pick<Job, 'interrupted'>, helper: Pick<Job, 'createdAt'>): boolean => !job.interrupted?.lost || helper.createdAt > job.interrupted.at
+
+/** The helpers of one job's present run, oldest first. */
+export const helpersOf = (all: readonly Job[], job: Pick<Job, 'id' | 'interrupted'>): Job[] => all.filter(j => j.parent === job.id && !!j.helper && ofThisRun(job, j))
+
+/**
+ * The reviews a landing is decided by: this run's, and of a run before it OWNER DECIDES, which holds for the whole job whatever the commit,
+ * and FIX FIRST about exactly the same commit. An earlier SHIP never counts.
+ */
+export const reviewsOf = (all: readonly Job[], job: Pick<Job, 'id' | 'interrupted' | 'pack'>): Job[] => [
+  ...helpersOf(all, job),
+  ...all.filter(j => {
+    if (j.parent !== job.id || !j.helper || ofThisRun(job, j)) return false
+    const v = helperVerdict(j)
+    return v === 'owner' || (v === 'fix' && j.helper.commit === job.pack?.commit)
+  }),
+]
 
 /** Is this job over, or about to be? Then it starts nothing and what it started is stopped. */
 export const jobEnding = (j: Pick<Job, 'status' | 'doneCall' | 'cancelRequested'>): boolean => isFinal(j.status) || !!j.doneCall || !!j.cancelRequested

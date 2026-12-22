@@ -16,7 +16,7 @@ import { JOB_ID_RE } from './job-store.ts'
 import { ensureSelfCheck, readSelfCheck, type SelfCheckRun } from './worker-self-check.ts'
 import { COMMAND_NONCE_RE, parseCommandClaim } from './worker-commands.ts'
 import { keptRoot, removeJobDir } from './workspace.ts'
-import { deliverLate, dropAllLate, LATE_FIRST_WAIT_MS, lateEnrollment } from './late-delivery.ts'
+import { deliverLate, dropAllLate, dropLate, LATE_FIRST_WAIT_MS, lateEnrollment } from './late-delivery.ts'
 import { autoRoom, readMachine } from './local-jobs.ts'
 import { parseCapacityHeader, type WorkerCapacity } from './worker-tokens.ts'
 import { jobSlotsHeld, MAX_JOB_SLOTS, tryAllJobSlots, tryJobSlot } from './worker-maintenance.ts'
@@ -162,14 +162,21 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   let wakeLate: (() => void) | null = null
   let lateKicked = false
   const kickLate = () => { lateKicked = true; wakeLate?.() }
+  // The pauses are for a primary that does not answer. Once it does again (or this worker starts), everything kept is tried at once.
+  let lateAll = true
+  // Until one gets through they ask without waiting: what is kept goes once a poll is answered, and the primary gives the job away soon.
+  let cutOff = false
+  const primaryAnswers = () => { if (cutOff) { cutOff = false; lateAll = true; kickLate() } }
   const lateSender = latePrimarySender(primary, d, loopAc.signal)
   const enrollment = lateEnrollment(primary)
   const lateLoop = async () => {
     for (;;) {
       if (loopAc.signal.aborted) return
       lateKicked = false
+      const all = lateAll
+      lateAll = false
       const next = await deliverLate({
-        home: d.home, enrollment, send: lateSender, now, log,
+        home: d.home, enrollment, send: lateSender, now, all, log,
         // Delivered with its commits: the checkout kept for them is not needed any more.
         delivered: async (id, withCommits) => { if (withCommits) await removeJobDir(d.home, id, d.botDirs, keptRoot(d.home, d.jobsRoot)) },
       }).catch(e => { log(`late delivery: ${e instanceof Error ? e.message : String(e)}`); return now() + LATE_FIRST_WAIT_MS })
@@ -189,6 +196,8 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
   const instances = new Set<Promise<void>>()
   /** Jobs running here now (each holds one slot lock); `slots` is how many the owner allows, as the primary last said. */
   const running = new Set<Promise<void>>()
+  /** The same by job id, and how to stop one: a job this worker was cut off from may be given to it again while its first run still goes on here. */
+  const runs = new Map<string, { run: Promise<void>; stop: () => void }>()
   /** Jobs running here that wait on a question now (trackAsking): idle, so left out of the CPU decision. */
   const asking = new Set<string>()
   let slots = 1
@@ -250,8 +259,9 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       const deadline = pollDeadline()
       d.onJobLoop?.('sent')
       try {
-        res = await f(`${primary.url}/api/worker/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal,take-over,with-main' } })
+        res = await f(`${primary.url}/api/worker/next?wait=${cutOff ? 0 : waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]), headers: { 'x-worker-features': 'package,package-v2,job-tools,sdk-runner,instance,steer,web-tools,browser-preflight,late-delivery,helper-start,terminal,take-over,with-main,second-start' } })
       } catch (e) {
+        cutOff = true
         d.onJobLoop?.('failed')
         if (loopAc.signal.aborted) return
         if (deadline.aborted) {
@@ -277,6 +287,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         continue
       }
       jobRefusals.ok()
+      if (res.ok) primaryAnswers()
       d.onConnected?.()
       if (res.status === 204) continue
       const b = (await res.json().catch(() => null)) as {
@@ -342,12 +353,24 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         ...(j.terminal === true ? { terminal: true as const } : {}),
         ...(j.takeOver === true ? { takeOver: true as const } : {}),
       }
+      const earlier = runs.get(payload.id)
+      const mine = new AbortController()
       const run: Promise<void> = (async () => {
         let out: Awaited<ReturnType<typeof runJob>>
         try {
           d.onJobLoop?.('job-start')
-          const link = trackAsking(primaryLink(primary, payload, d), on => { if (on) asking.add(payload.id); else asking.delete(payload.id) })
-          out = await runJob(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, signal: loopAc.signal, lateKept: kickLate, lateEnrollment: enrollment }, log)
+          const direct = primaryLink(primary, payload, d)
+          if (earlier) {
+            // Both runs use the same folder, key and settings files, named by the job: the first one is ended and gone before this one begins.
+            log(`job ${payload.id}: given to this worker again; its first run here is stopped`)
+            earlier.stop()
+            // The primary hears meanwhile that this run is there: a job is started again only once. No number: the run's own batches begin at 1.
+            const beat = setInterval(() => { void direct.report({ seq: 0, events: [] }).catch(() => {}) }, 20_000)
+            try { await earlier.run } finally { clearInterval(beat) }
+          }
+          await dropLate(d.home, payload.id)
+          const link = trackAsking(direct, on => { if (on) asking.add(payload.id); else asking.delete(payload.id) })
+          out = await runJob(payload, link, { ...d, primaryNodeId: primary.primaryNodeId, leftPrimary: async () => (await loadPrimary(d.home))?.token !== primary.token, signal: AbortSignal.any([loopAc.signal, mine.signal]), lateKept: kickLate, lateEnrollment: enrollment }, log)
         } finally { asking.delete(payload.id); slotRelease(); d.onJobLoop?.('job-end') }
         if (out === 'revoked') setOutcome({ stopped: 'revoked' })
       })().catch(async err => {
@@ -355,8 +378,9 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         const msg = err instanceof Error ? err.message : String(err)
         log(`job ${payload.id} failed unexpectedly: ${msg}`)
         await primaryLink(primary, payload, d).finish({ status: 'failed', result: `the worker hit an unexpected error: ${msg}`, reason: 'worker error', exitCode: null }).catch(() => {})
-      }).finally(() => { running.delete(run); if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d) })
+      }).finally(() => { running.delete(run); if (runs.get(payload.id)?.run === run) runs.delete(payload.id); if (d.manage && !loopAc.signal.aborted) void reportWorkerInfo(primary, d) })
       running.add(run)
+      runs.set(payload.id, { run, stop: () => mine.abort() })
     }
     } finally {
       // Stopping: each job was told by loopAc and ends itself; none is left behind.
@@ -371,8 +395,9 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
       let res: Response
       const deadline = pollDeadline()
       try {
-        res = await f(`${primary.url}/api/worker/commands/next?wait=${waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]) })
+        res = await f(`${primary.url}/api/worker/commands/next?wait=${cutOff ? 0 : waitS}`, { signal: AbortSignal.any([loopAc.signal, deadline]) })
       } catch {
+        cutOff = true
         if (loopAc.signal.aborted) return
         await retry(deadline.aborted ? WORKER_RETRY_MS : 15_000, loopAc.signal, d.pause)
         continue
@@ -384,6 +409,7 @@ export async function runWorker(d: RunDeps): Promise<RunOutcome> {
         continue
       }
       commandRefusals.ok()
+      if (res.ok) primaryAnswers()
       d.onConnected?.()
       if (res.status === 204) {
         if (waitS === 0) await retry(50, loopAc.signal, d.pause)

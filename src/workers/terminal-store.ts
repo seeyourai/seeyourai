@@ -18,8 +18,8 @@ export const terminalFile = (dir: string, id: string): string => join(dir, `${id
 export type TerminalRead = Omit<TerminalPage, 'now' | 'mayStop'>
 
 export interface TerminalStore {
-  /** Keep a batch. A number at or below the last one is a repeat: dropped. */
-  add(id: string, raw: { seq?: unknown; sentAt?: unknown; entries?: unknown; running?: unknown }): Promise<{ ok: true } | { ok: false; error: string }>
+  /** Keep a batch. A number at or below the last one is a repeat: dropped. `still`: asked in the job's own turn, so that a batch never lands after the `reset` that ended its run. */
+  add(id: string, raw: { seq?: unknown; sentAt?: unknown; entries?: unknown; running?: unknown }, still?: () => Promise<boolean>): Promise<{ ok: true } | { ok: false; error: string }>
   /** Entries from number `after` on, or the newest with 'end', up to one request's worth. */
   read(id: string, after: number | 'end'): Promise<TerminalRead>
   running(id: string): Promise<RunningTool[]>
@@ -64,7 +64,8 @@ export function createTerminalStore(o: { dir: string; /** Where an old job's fil
   }
 
   return {
-    add: (id, raw) => serial(id, async () => {
+    add: (id, raw, still) => serial(id, async () => {
+      if (still && !await still()) return { ok: false, error: 'this run of the job is over' }
       const seq = raw.seq
       if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1) return { ok: false, error: 'seq must be a whole number from 1' }
       const kept = await get(id)

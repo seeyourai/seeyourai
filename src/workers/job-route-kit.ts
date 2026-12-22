@@ -6,7 +6,7 @@ import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import type { AiSetup } from '../ai-setup/view.ts'
 import type { JobService } from './job-files.ts'
 import { workerHoldWords } from './worker-list.ts'
-import { isFinal, withRunRecord, type Job } from './job-store.ts'
+import { takesSlot, withRunRecord, type Job } from './job-store.ts'
 import { hostname } from 'node:os'
 import type { WorkerCommandService } from './worker-commands.ts'
 import type { TerminalRelay } from './terminal-relay.ts'
@@ -118,8 +118,9 @@ export function jobView(j: Job): Omit<Job, 'jobKeyHash' | 'setupRun' | 'setupAll
   // The owner's setup command goes to the worker only: whoever reads the job (agents too) sees that there is one, not its text.
   // A lost job's kept key hash and enrollment stay here too: readers see only when it was lost.
   // Nor the owner's words to a job they have taken over: readers see how it stands.
-  const { jobKeyHash: _k, setupRun, setupAllowed: _s, lost, claimedBy: _c, tailKeyHash: _t, takeOver, ...rest } = withRunRecord(j)
-  return { ...rest, ...(takeOver ? { takeOver: viewOf(takeOver) } : {}), ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
+  const { jobKeyHash: _k, setupRun, setupAllowed: _s, lost, claimedBy: _c, tailKeyHash: _t, takeOver, interrupted, ...rest } = withRunRecord(j)
+  const { enrollment: _e, ...lostRun } = interrupted?.lost ?? {}
+  return { ...rest, ...(interrupted ? { interrupted: { ...interrupted, ...(interrupted.lost ? { lost: lostRun as typeof interrupted.lost } : {}) } } : {}), ...(takeOver ? { takeOver: viewOf(takeOver) } : {}), ...(setupRun ? { setup: 'owner command' as const } : {}), ...(lost ? { lost: { at: lost.at } } : {}) }
 }
 
 /**
@@ -149,7 +150,7 @@ export async function withWorkerAway<T extends ReturnType<typeof jobView>>(jobs:
     if (update) updates.set(name, update)
     if (!st.connected) { away.set(name, { lastSeen: st.lastSeen }); continue }
     // Job slots only, as claimNext counts them: live instances and clones have their own limits.
-    const busy = (await o.jobs.list({ worker: name })).filter(j => !isFinal(j.status) && j.status !== 'queued' && !j.instance && !j.clone).length
+    const busy = (await o.jobs.list({ worker: name })).filter(takesSlot).length
     const why = workerHoldWords({ worker: name, busy, capacity: workerCapacity(w), info: st.info, now: (o.now ?? Date.now)() })
     if (why) held.set(name, why)
   }

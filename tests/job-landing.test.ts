@@ -126,6 +126,67 @@ describe('landing', () => {
   })
 })
 
+describe('a job that lost its worker and runs a second time', () => {
+  /** Its record as job-lost.ts leaves it once the second run has begun (this world's jobs all run on this computer). */
+  const secondRun = async (t: Awaited<ReturnType<typeof world>>, j: J) => {
+    const { pack: _p, ...rest } = await t.job(j.id)
+    await writeFile(join(t.home, 'jobs', `${j.id}.json`), JSON.stringify({ ...rest, interrupted: { at: t.clock.t, lost: { worker: 'demo-linux', at: t.clock.t } } }))
+    t.clock.t += 1000
+  }
+  test('OWNER DECIDES holds for the whole job, also when the first run never collected it: the agent is told once, and the second run may not land', async () => {
+    const t = await world()
+    const j = await t.start()
+    await t.commit('first run')
+    await t.review(j, 'VERDICT: OWNER DECIDES')
+    await secondRun(t, j)
+    const told = async () => (await t.inbox()).filter(m => m.includes('OWNER DECIDES')).length
+    expect(await told()).toBe(0)
+    await t.jobs.sweepAll()
+    expect(await told()).toBe(1)
+    expect((await t.inbox()).join('\n')).toContain('they are not kept here')
+    await t.commit('second run')
+    await t.review(j, SHIP)
+    expect(errorOf(await t.land(j))).toContain('OWNER DECIDES')
+    await t.jobs.sweepAll()
+    expect(await told()).toBe(1)
+  })
+  test('FIX FIRST about the first run\'s commits does not stop a second run whose commits are others, and its reviews are not the second one\'s', async () => {
+    const t = await world()
+    const j = await t.start()
+    await t.commit('first run')
+    const old = await t.review(j, 'VERDICT: FIX FIRST')
+    expect(errorOf(await t.land(j))).toContain('FIX FIRST')
+    await secondRun(t, j)
+    await t.commit('second run')
+    expect(errorOf(await t.land(j))).toContain('no reviewer has said SHIP')
+    expect(await t.tool(j, { tool: 'helper_wait', job: old.id, waitS: 0 })).toMatchObject({ ok: false, status: 404 })
+    await t.review(j, SHIP)
+    expect(await t.land(j)).toMatchObject({ ok: true })
+    expect((await t.over(j)).text).toContain('Merged')
+  })
+  test('about exactly the same commit an earlier SHIP counts for nothing, and an earlier no still stands', async () => {
+    const t = await world()
+    const a = await t.reviewed()
+    await secondRun(t, a)
+    expect(errorOf(await t.land(a))).toContain('no reviewer has said SHIP')
+    await t.finish(a, 'over')
+    const b = await t.reviewed('VERDICT: FIX FIRST')
+    await secondRun(t, b)
+    await t.review(b, SHIP)
+    expect(errorOf(await t.land(b))).toContain('FIX FIRST')
+  })
+  test('the four reviewers of the first run are not the second one\'s', async () => {
+    const t = await world()
+    const j = await t.start()
+    await t.commit('first run')
+    for (let i = 0; i < 4; i++) await t.review(j, SHIP)
+    expect(errorOf(await t.tool(j, { tool: 'helper', task: 'look' }))).toContain('has started its 4 helpers')
+    await secondRun(t, j)
+    await t.commit('second run')
+    await t.review(j, SHIP)
+  })
+})
+
 describe('what must be true first', () => {
   test('off until the owner turned it on for this agent and this repo', async () => {
     const t = await world({ on: false })

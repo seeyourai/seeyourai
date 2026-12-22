@@ -10,7 +10,7 @@ import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import type { AiSetup, AiToolId } from '../ai-setup/view.ts'
 import { pickPlacement, type AutoPlacement, type Placement, type PlacementCandidate, type PlacementRequest, updatingWords } from './placement.ts'
 import { ago, BRIEFLY_AWAY_MS } from './worker-list.ts'
-import { isFinal, JOB_HARNESSES, type Job, type JobHarness } from './job-store.ts'
+import { isFinal, JOB_HARNESSES, takesSlot, type Job, type JobHarness } from './job-store.ts'
 import { factsOfInfo, needsOf, osOf } from './needs.ts'
 import { normalizeComputerName } from './trusted-computers.ts'
 import { hasGpu } from './gpu-check.ts'
@@ -152,7 +152,7 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
   }
   const open = await o.jobs.list()
   // Job slots only: live instances and clones have their own limits (the same count claimNext uses).
-  const busyOn = (w: string) => open.filter(j => j.worker === w && !j.instance && !j.clone && (j.status === 'claimed' || j.status === 'running')).length
+  const busyOn = (w: string) => open.filter(j => j.worker === w && takesSlot(j)).length
   if (!o.localJobs) {
     // No runner to ask here (a daemon without one): this computer stays the default, and the job service says if it cannot take it.
     out.push(withCredit({ computer: LOCAL_WORKER, local: true, harnesses: LOCAL_HARNESSES as PlacementCandidate['harnesses'], busy: 0, available: true, ...localFacts }, localCredit, localSetup))

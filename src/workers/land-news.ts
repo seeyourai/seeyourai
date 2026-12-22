@@ -45,7 +45,9 @@ const minuteOf = (ms: number): number => Math.floor(ms / 60_000) * 60_000
 export function newComments(comments: readonly BoardComment[], job: Pick<Job, 'createdAt' | 'landSeen'>, self: string): BoardComment[] {
   const told = job.landSeen?.comments
   const fresh = told !== undefined ? comments.slice(told) : comments.filter(c => { const t = Date.parse(c.created.replace(' ', 'T')); return Number.isNaN(t) || t >= minuteOf(job.createdAt) })
-  return fresh.filter(c => c.author !== self && c.body.trim() !== 'Why: Run now')
+  // On whatever computer it was written: a job that lost its worker wrote there too, and is not told its first run's words as somebody's comment.
+  const own = self.replace(/ on .*$/, ' on ')
+  return fresh.filter(c => c.author !== self && !c.author.startsWith(own) && c.body.trim() !== 'Why: Run now')
 }
 
 /** Answers that came after the job had stopped waiting for them. */
