@@ -217,7 +217,9 @@ describe('the end of a repo job', () => {
     expect(r.end).toMatchObject({ status: 'done', commitsLost: expect.stringMatching(/could not pack the commits.*Do not run git in it/) })
     expect(r.end).not.toHaveProperty('filesLeft')
   })
-  test('the commits go first, then the files: a stopped job has little time left', async () => {
+  // Packing the commits runs git in a sandbox of its own on a Mac, which a job's sandbox cannot start.
+  const packs = process.platform === 'darwin' ? needs('sandbox-exec').test : test
+  packs('the commits go first, then the files: a stopped job has little time left', async () => {
     const r = await runRepoJob(`echo shot > ${OUTPUT_DIR_NAME}/page.png; echo x > new.txt; git add new.txt; git -c user.name=a -c user.email=a@example.com commit -qm x`)
     expect(r.calls).toEqual(['bundle 1', 'file page.png shot\n', 'finish'])
   })

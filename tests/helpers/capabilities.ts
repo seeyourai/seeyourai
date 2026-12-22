@@ -2,7 +2,7 @@
 //
 // A job runs these tests inside Claude Code's sandbox, which blocks some of what a test may need: a tmux server (its socket
 // folder is closed), ps and lsof (they look at other processes), listening on a port, starting a sandbox inside the
-// sandbox (sandbox-exec on macOS), opening a terminal (PTY), file-change events (macOS) and reading the user's home. A test
+// sandbox (sandbox-exec on macOS), opening a terminal (PTY), file-change events (macOS), a Swift build (macOS) and reading the user's home. A test
 // that needs one of those fails there for the sandbox's reason, and a job could not tell that from a regression. Such a test asks for what it needs here and is SKIPPED, with "needs <capability>" in its name,
 // where it is missing. Outside a sandbox every capability is there, so nothing is skipped.
 //
@@ -17,12 +17,12 @@
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { closeSync, openSync } from 'node:fs'
+import { closeSync, openSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkdtempSync } from '../tmp.ts'
 
-export type Capability = 'tmux' | 'ps' | 'lsof' | 'listen' | 'sandbox-exec' | 'bwrap' | 'setup-bwrap' | 'pty' | 'fs-watch' | 'real-home'
+export type Capability = 'tmux' | 'ps' | 'lsof' | 'listen' | 'sandbox-exec' | 'bwrap' | 'setup-bwrap' | 'pty' | 'fs-watch' | 'real-home' | 'swift-build'
 
 /** What each one is, in the skip reason. */
 const WHAT: Record<Capability, string> = {
@@ -36,6 +36,7 @@ const WHAT: Record<Capability, string> = {
   pty: 'opening a terminal',
   'fs-watch': 'file-change events from fs.watch',
   'real-home': "reading the user's own home",
+  'swift-build': 'a Swift compiler that can build here',
 }
 
 const ok = (cmd: string, args: string[]): boolean => {
@@ -54,6 +55,15 @@ watch(d, () => process.exit(0)).on('error', () => process.exit(1))
 setInterval(() => writeFileSync(d + '/x', String(Date.now())), 100)
 setTimeout(() => process.exit(1), 5000)
 `
+
+// Build a one-line program the way the code under test does: the compiler also writes caches outside the temp folder,
+// which a sandbox may refuse.
+const swiftBuilds = (): boolean => {
+  if (process.platform !== 'darwin' || !Bun.which('swiftc')) return false
+  const dir = mkdtempSync(join(tmpdir(), 'cap-swift-'))
+  writeFileSync(join(dir, 'a.swift'), 'import AppKit\n')
+  return spawnSync('swiftc', ['-O', join(dir, 'a.swift'), '-o', join(dir, 'a')], { stdio: 'ignore', timeout: 120_000 }).status === 0
+}
 
 const PROBES: Record<Capability, () => boolean> = {
   // A throwaway server on a socket of its own name, in tmux's usual socket folder (where the code under test looks).
@@ -91,6 +101,7 @@ const PROBES: Record<Capability, () => boolean> = {
     try { closeSync(openSync(join(homedir(), '.claude.json'), 'r')); return true }
     catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' }
   },
+  'swift-build': swiftBuilds,
 }
 
 const found = new Map<Capability, boolean>()

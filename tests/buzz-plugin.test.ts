@@ -9,6 +9,7 @@ import { buzzAgentDir } from '../channels/buzz/buzz.ts'
 import { buzzStatus } from '../src/buzz/apply.ts'
 import { BUZZ_PLUGIN_ID, buzzPluginDir, installBuzzPlugin } from '../src/buzz/plugin.ts'
 import { pluginManifest } from '../src/buzz/plugin-manifest.ts'
+import { needs } from './helpers/capabilities.ts'
 import { mkdtemp } from './tmp.ts'
 
 const HARNESS = join(import.meta.dir, '..')
@@ -159,7 +160,8 @@ describe('the bridge Buzz starts', () => {
   })
 
   // The renderer is Swift, built once on a Mac; elsewhere Buzz agents keep the picture they have.
-  test.skipIf(!Bun.which('swiftc') || process.platform !== 'darwin')('picture: an agent with no picture of its own gets its letters on a colour, as a bare PNG', async () => {
+  const needsSwift = needs('swift-build')
+  needsSwift.test('picture: an agent with no picture of its own gets its letters on a colour, as a bare PNG', async () => {
     const r = await bridge(['picture', `agent_${HEX}`])
     expect(r.code).toBe(0)
     const pic = JSON.parse(r.stdout) as { mime: string; data: string; key: string }
