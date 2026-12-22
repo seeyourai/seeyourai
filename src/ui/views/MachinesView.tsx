@@ -8,7 +8,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from '../components/bot-parts.tsx'
 import { computerHref, computerStatus } from '../computer-page.ts'
-import { LOCAL_WORKER } from '../../lib/core/local-worker.ts'
+import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE } from '../../lib/core/local-worker.ts'
 import { workerAlias } from '../computer-merge.ts'
 import { api, computerState, relative, type HiddenComputer, type Peer, type RefusedMailSender, type WorkerCapacitySetting, type WorkerInspectResult, type WorkerInstance, type WorkerJoinRequest } from '../api.ts'
 import { newestKnown, workerUpdateHiddenReason, workerUpdateLine, workerUpdateResult, workersToUpdateAll } from '../update-home.ts'
@@ -38,7 +38,7 @@ import { AllowedHostsSection } from '../components/AllowedHostsSection.tsx'
 import { TrustedReposSection } from '../components/TrustedReposSection.tsx'
 import { TrustedComputerSwitch } from '../components/TrustedComputerSwitch.tsx'
 import { QuietWatchSwitch } from '../components/QuietWatchSwitch.tsx'
-import { autoWords, shareOf } from '../local-jobs-words.ts'
+import { atOnceOf, autoWords, shareOf } from '../local-jobs-words.ts'
 import { Input } from '@/components/ui/input'
 import { OwnResponsibilityRow } from '../components/OwnResponsibilityRow.tsx'
 import { runsOf, durationWords } from '../run-rows.ts'
@@ -528,16 +528,16 @@ export function UpdateAllWorkers({ workers, newest, isOwner, onChanged }: { work
   )
 }
 
-/** Jobs on this computer itself, with no worker enrolled: off until the owner turns it on (on by default when trusted); Auto decides how many at once. */
+/** Jobs on this computer itself, with no worker enrolled: off until the owner turns it on (on by default when trusted); Auto decides how many at once, up to the owner's count. */
 export function LocalJobsPanel() {
   const poll = usePoll(api.localJobs, 15_000)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [draft, setDraft] = useState<{ memoryPct?: string; cpuPct?: string }>({})
+  const [draft, setDraft] = useState<{ memoryPct?: string; cpuPct?: string; maxAtOnce?: string }>({})
   // An older computer, or one that is not answering, has no such setting: nothing to show.
   const st = poll.data
   if (!st) return null
-  const change = async (patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number }) => {
+  const change = async (patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number; maxAtOnce?: number }) => {
     setBusy(true)
     setError(null)
     try {
@@ -550,14 +550,14 @@ export function LocalJobsPanel() {
       setBusy(false)
     }
   }
-  const shareInput = (key: 'memoryPct' | 'cpuPct', label: string) => (
+  const numberInput = (key: 'memoryPct' | 'cpuPct' | 'maxAtOnce', label: string, aria: string, min: number, max: number, step: number, read: (text: string) => number | null) => (
     <label className="row gap-1 tiny faint">
       {label}
-      <Input type="number" min={10} max={95} step={5} inputMode="numeric" className="min-h-11 w-20" aria-label={`${label} share, percent`} data-testid={`local-jobs-${key}`}
+      <Input type="number" min={min} max={max} step={step} inputMode="numeric" className="min-h-11 w-20" aria-label={aria} data-testid={`local-jobs-${key}`}
         disabled={busy || !st.isOwner} value={draft[key] ?? String(st[key])}
         onChange={e => setDraft(d => ({ ...d, [key]: e.target.value }))}
-        onBlur={() => { const v = draft[key] === undefined ? null : shareOf(draft[key]!); if (v !== null && v !== st[key]) void change(key === 'memoryPct' ? { memoryPct: v } : { cpuPct: v }); else setDraft(d => ({ ...d, [key]: undefined })) }} />
-      %
+        onBlur={() => { const v = draft[key] === undefined ? null : read(draft[key]!); if (v !== null && v !== st[key]) void change({ [key]: v }); else setDraft(d => ({ ...d, [key]: undefined })) }} />
+      {key !== 'maxAtOnce' && '%'}
     </label>
   )
   return (
@@ -576,11 +576,12 @@ export function LocalJobsPanel() {
           {st.enabled && (
             <div className="mt-3" data-testid="local-jobs-auto">
               <div className="small">{autoWords(st)}</div>
-              <div className="tiny faint">A new job starts only while memory in use and the load stay under these shares with one more job (about 2 GB and one core) added; the rest wait, and say why.</div>
+              <div className="tiny faint">A new job starts only while memory in use and the load stay under these shares with one more job (about 2 GB and one core) added, and never more than the count at once; the rest wait, and say why.</div>
               {st.waiting && <div role="status" className="tiny mt-1 text-warn" data-testid="local-jobs-waiting">{st.waiting}</div>}
               <div className="row mt-2 gap-3 flex-wrap">
-                {shareInput('memoryPct', 'Memory')}
-                {shareInput('cpuPct', 'CPU')}
+                {numberInput('maxAtOnce', 'Jobs at once, up to', 'Most jobs this computer runs at once', 1, MAX_LOCAL_AT_ONCE, 1, atOnceOf)}
+                {numberInput('memoryPct', 'Memory', 'Memory share, percent', 10, 95, 5, shareOf)}
+                {numberInput('cpuPct', 'CPU', 'CPU share, percent', 10, 95, 5, shareOf)}
               </div>
             </div>
           )}

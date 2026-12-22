@@ -2019,7 +2019,7 @@ export const api = {
   setBuzz: (change: BuzzChange) => postJSON<BuzzState & { ok: true; results: BuzzResult[] }>('/api/buzz', change),
   retryBuzzRestart: (agent: string) => postJSON<BuzzState & { ok: true; results: BuzzResult[] }>('/api/buzz', { retry: agent }),
   localJobs: () => getJSON<LocalJobsState>('/api/local-jobs'),
-  setLocalJobs: (patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number }) => postJSON<LocalJobsState>('/api/local-jobs', patch),
+  setLocalJobs: (patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number; maxAtOnce?: number }) => postJSON<LocalJobsState>('/api/local-jobs', patch),
   workerService: () => getJSON<WorkerServiceState>('/api/worker-service'),
   /** On a computer becoming a worker: join the primary a pasted join link names. */
   workerJoin: (link: string) => postJSON<WorkerServiceState & { ok: true; name: string; url: string }>('/api/worker-service/join', { link }),
@@ -2078,6 +2078,8 @@ export interface LocalJobsState {
   /** Auto: local jobs start while the machine stays under these shares (10-95). */
   memoryPct: number
   cpuPct: number
+  /** At most this many jobs at once (1-16; 16 when not set). */
+  maxAtOnce: number
   /** How many more could start now; null when the machine could not be read (then one at a time). */
   room: number | null
   /** Why a waiting job has not started, when that is so. */

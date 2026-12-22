@@ -127,16 +127,29 @@ async function setup(ollama?: RunDeps['ollama']) {
 describe('the setting', () => {
   test('off by default; Auto at 80/80; saved, clamped; unreadable files mean off; an old count is ignored', async () => {
     const home = await temp('cfg')
-    expect(await loadLocalJobs(home)).toEqual({ enabled: false, enabledByOwner: false, memoryPct: 80, cpuPct: 80 })
-    expect(await saveLocalJobs(home, { enabled: true, memoryPct: 99 })).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 95, cpuPct: 80 })
-    expect(await saveLocalJobs(home, { cpuPct: 50 })).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 95, cpuPct: 50 })
+    expect(await loadLocalJobs(home)).toEqual({ enabled: false, enabledByOwner: false, memoryPct: 80, cpuPct: 80, maxAtOnce: 16 })
+    expect(await saveLocalJobs(home, { enabled: true, memoryPct: 99 })).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 95, cpuPct: 80, maxAtOnce: 16 })
+    expect(await saveLocalJobs(home, { cpuPct: 50 })).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 95, cpuPct: 50, maxAtOnce: 16 })
     expect(clampShare(3)).toBe(10)
     expect(clampShare('x')).toBe(80)
     await writeFile(join(home, 'local-jobs.json'), '{ not json')
-    expect(await loadLocalJobs(home)).toEqual({ enabled: false, enabledByOwner: false, memoryPct: 80, cpuPct: 80 })
+    expect(await loadLocalJobs(home)).toEqual({ enabled: false, enabledByOwner: false, memoryPct: 80, cpuPct: 80, maxAtOnce: 16 })
     // A file from before Auto: its count is ignored, its switch kept.
     await writeFile(join(home, 'local-jobs.json'), JSON.stringify({ enabled: true, max: 3 }))
-    expect(await loadLocalJobs(home)).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 80, cpuPct: 80 })
+    expect(await loadLocalJobs(home)).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 80, cpuPct: 80, maxAtOnce: 16 })
+  })
+
+  test('at most N at once: saved, kept by other changes, and keeps the others', async () => {
+    const home = await temp('atonce')
+    await saveLocalJobs(home, { enabled: true, memoryPct: 70, cpuPct: 60 })
+    expect(await saveLocalJobs(home, { maxAtOnce: 4 })).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 70, cpuPct: 60, maxAtOnce: 4 })
+    expect(await saveLocalJobs(home, { memoryPct: 50 })).toMatchObject({ enabled: true, memoryPct: 50, cpuPct: 60, maxAtOnce: 4 })
+    expect(await saveLocalJobs(home, { enabled: false })).toMatchObject({ memoryPct: 50, maxAtOnce: 4 })
+    // What the file may hold: kept inside 1-16, else not set.
+    for (const [held, read] of [[0, 1], [40, 16], ['4', 16], [null, 16]] as const) {
+      await writeFile(join(home, 'local-jobs.json'), JSON.stringify({ maxAtOnce: held }))
+      expect((await loadLocalJobs(home)).maxAtOnce).toBe(read)
+    }
   })
 
   test('a trusted computer: on by default; the owner\'s own choice still wins', async () => {
@@ -196,13 +209,19 @@ describe('the owner switch (/api/local-jobs)', () => {
       expect((await call(t.runner, t.jobs, t.home, ctx, 'POST', { enabled: true })).res.status).toBeGreaterThanOrEqual(403)
     }
     expect((await loadLocalJobs(t.home)).enabled).toBe(false)
-    for (const bad of [{ enabled: 'yes' }, { max: 2 }, { memoryPct: 9 }, { memoryPct: 96 }, { cpuPct: 50.5 }, { cpuPct: '80' }]) {
+    for (const bad of [{ enabled: 'yes' }, { max: 2 }, { memoryPct: 9 }, { memoryPct: 96 }, { cpuPct: 50.5 }, { cpuPct: '80' }, { maxAtOnce: 0 }, { maxAtOnce: 17 }, { maxAtOnce: 2.5 }, { maxAtOnce: '4' }, { maxAtOnce: null }]) {
       expect((await call(t.runner, t.jobs, t.home, owner, 'POST', bad)).res.status).toBe(400)
     }
     const on = await call(t.runner, t.jobs, t.home, owner, 'POST', { enabled: true, memoryPct: 70 })
     expect(await on.res.json()).toMatchObject({ enabled: true, memoryPct: 70, cpuPct: 80, isOwner: true, room: expect.any(Number) })
     expect(on.logs.join('')).toContain('LOCAL JOBS ON (Auto: up to 70% memory, 80% CPU)')
-    expect(await loadLocalJobs(t.home)).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 70, cpuPct: 80 })
+    expect(await loadLocalJobs(t.home)).toEqual({ enabled: true, enabledByOwner: true, memoryPct: 70, cpuPct: 80, maxAtOnce: 16 })
+    // The count is the owner's too.
+    expect((await call(t.runner, t.jobs, t.home, { access: 'full', via: 'loopback' }, 'POST', { maxAtOnce: 4 })).res.status).toBeGreaterThanOrEqual(403)
+    expect((await loadLocalJobs(t.home)).maxAtOnce).toBe(16)
+    const limited = await call(t.runner, t.jobs, t.home, owner, 'POST', { maxAtOnce: 4 })
+    expect(await limited.res.json()).toMatchObject({ enabled: true, memoryPct: 70, cpuPct: 80, maxAtOnce: 4 })
+    expect(limited.logs.join('')).toContain('Auto: at most 4 at once, up to 70% memory, 80% CPU')
     await t.runner.stop()
   })
 
@@ -468,8 +487,9 @@ describe('the owner switch (/api/local-jobs)', () => {
       seen.push({ path, body: init?.body as string | undefined })
       if (path === '/auth/pin' || path === '/auth/password') return new Response('{}', { headers: { 'set-cookie': 'sya_session=abc; Path=/' } })
       if (path === '/auth/logout') return Response.json({})
-      if (init?.body) on = JSON.parse(String(init.body)).enabled
-      return Response.json({ enabled: on, memoryPct: 70, cpuPct: 80, room: 3, running: [] })
+      let asked: { enabled?: boolean; maxAtOnce?: number } = {}
+      if (init?.body) { asked = JSON.parse(String(init.body)); on = asked.enabled! }
+      return Response.json({ enabled: on, memoryPct: 70, cpuPct: 80, maxAtOnce: asked.maxAtOnce ?? 16, room: 3, running: [] })
     }
     await authSetPassword('correct horse battery', { seeyouraiHome: t.home })
     const cli = (args: string[], env: Record<string, string> = {}) => runWorkerCli(args, {
@@ -482,7 +502,14 @@ describe('the owner switch (/api/local-jobs)', () => {
     out.length = 0
     expect(await cli(['local', 'off'])).toBe(0)
     expect(out.join('')).toContain('OFF')
-    expect(await cli(['local', 'on', '--max', '2'])).toBe(1)
+    out.length = 0
+    seen.length = 0
+    expect(await cli(['local', 'on', '--max', '4'])).toBe(0)
+    expect(seen.find(s => s.path === '/api/local-jobs')?.body).toBe(JSON.stringify({ enabled: true, maxAtOnce: 4 }))
+    expect(out.join('')).toContain('Auto: at most 4 at once, up to 70% memory, 80% CPU')
+    for (const bad of ['0', '17', '2.5', 'x']) expect(await cli(['local', 'on', '--max', bad])).toBe(1)
+    expect(await cli(['local', 'on', '--max'])).toBe(1)
+    expect(await cli(['local', 'off', '--max', '2'])).toBe(1)
     expect(await cli(['local', 'on', '--cpu', '99'])).toBe(1)
     expect(await cli(['local', 'off', '--cpu', '50'])).toBe(1)
     expect(await cli(['local', 'bogus'])).toBe(1)
@@ -490,13 +517,13 @@ describe('the owner switch (/api/local-jobs)', () => {
     expect(await cli(['local', 'on'], { BOT_NAME: 'helperbot' })).toBe(1)
     expect(await cli(['local', 'off'], { BOT_NAME: 'helperbot' })).toBe(1)
     // ...but it can read it: no sign-in, no prompt, no daemon call.
-    await saveLocalJobs(t.home, { enabled: true, cpuPct: 60 })
+    await saveLocalJobs(t.home, { enabled: true, cpuPct: 60, maxAtOnce: 4 })
     out.length = 0
     seen.length = 0
     for (const args of [['local'], ['local', 'status']]) {
       expect(await cli(args, { BOT_NAME: 'helperbot' })).toBe(0)
     }
-    expect(out.join('')).toContain('Jobs on this computer: ON, Auto: up to 80% memory, 60% CPU')
+    expect(out.join('')).toContain('Jobs on this computer: ON, Auto: at most 4 at once, up to 80% memory, 60% CPU')
     expect(seen).toEqual([])
   })
 })
@@ -659,9 +686,74 @@ describe('running a job here', () => {
       // a ends and the machine frees what it held: c starts.
       a.finish.resolve()
       machine = { ...machine, availableMemBytes: 11 * GB }
-      again()
-      await c.started.promise
+      let third = false
+      void c.started.promise.then(() => { third = true })
+      await until(() => { again(); return third }, 'the third job to start')
       expect(await jobs.get(a.id)).toMatchObject({ status: 'done' })
+    } finally {
+      const stopped = runner.stop()
+      idle.resolve()
+      look.resolve()
+      for (const run of runs) run.finish.resolve()
+      await stopped
+    }
+  })
+
+  test('at most N at once: lowering it stops nothing that runs; new jobs wait and say why until few enough run', async () => {
+    const home = await temp('limit')
+    await saveLocalJobs(home, { enabled: true })
+    let now = 1_800_000_000_000
+    const jobs = createJobService({ home, authDirPath: authDir(home), now: () => now, botDir: async () => null, localEnabled: async () => true })
+    const enqueue = async (prompt: string) => {
+      now += 1
+      const made = await jobs.create({ worker: LOCAL_WORKER, prompt })
+      if (!made.ok) throw new Error(made.error)
+      return { id: made.job.id, started: Promise.withResolvers<void>(), finish: Promise.withResolvers<void>() }
+    }
+    const runs: Awaited<ReturnType<typeof enqueue>>[] = []
+    runs.push(await enqueue('one'), await enqueue('two'))
+    const idle = Promise.withResolvers<void>()
+    let look = Promise.withResolvers<void>()
+    let looked = 0
+    const runner = createLocalJobRunner({
+      home, jobs, waitS: 0, pause: () => idle.promise, botDirs: async () => [], now: () => now,
+      machine: async () => ({ totalMemBytes: 64 * GB, availableMemBytes: 60 * GB, cores: 16, load1: 0 }),
+      roomWait: async signal => { looked++; await Promise.race([look.promise, new Promise<void>(r => signal.addEventListener('abort', () => r(), { once: true }))]) },
+      runJob: async ({ id }, link) => {
+        const run = runs.find(r => r.id === id)!
+        run.started.resolve()
+        await run.finish.promise
+        await link.finish({ status: 'done', result: 'Done', exitCode: 0 })
+        return 'ok'
+      },
+    })
+    const again = () => { const l = look; look = Promise.withResolvers<void>(); l.resolve() }
+    // Two more waits: at least one whole look made after this call. A look fired before the runner waits is lost, so ask again.
+    const nextLook = async () => { const seen = looked; await until(() => { again(); return looked >= seen + 2 }, 'the runner to look again') }
+    try {
+      await saveLocalJobs(home, { maxAtOnce: 2 })
+      await runner.startIfReady()
+      const [a, b] = [runs[0]!, runs[1]!]
+      await Promise.all([a.started.promise, b.started.promise])
+      await until(() => looked > 0, 'the runner to wait')
+      // Lowered under what runs: both go on.
+      expect(await runner.configure({ maxAtOnce: 1 })).toMatchObject({ maxAtOnce: 1, room: 0 })
+      const c = await enqueue('three')
+      runs.push(c)
+      await nextLook()
+      const st = await runner.status()
+      expect(st.running.sort()).toEqual([a.id, b.id].sort())
+      expect(st.waiting).toBe('waiting: this computer runs at most 1 job at once')
+      // One ends: still as many running as allowed.
+      a.finish.resolve()
+      await until(async () => (await runner.status()).running.length === 1, 'the first job to end')
+      await nextLook()
+      expect(await jobs.get(c.id)).toMatchObject({ status: 'queued' })
+      b.finish.resolve()
+      await until(async () => (await runner.status()).running.length === 0, 'the second job to end')
+      let third = false
+      void c.started.promise.then(() => { third = true })
+      await until(() => { again(); return third }, 'the third job to start')
     } finally {
       const stopped = runner.stop()
       idle.resolve()
@@ -875,6 +967,13 @@ describe('Auto: the decision, from fake numbers', () => {
     expect(at.why).toContain('16 jobs running here')
     expect(autoRoom(huge, share, { running: 40 }).room).toBe(0)
   })
+  test('the owner\'s count: the room never passes it, and at it the reason says so', () => {
+    expect(autoRoom(ROOMY, { ...share, maxAtOnce: 4 }, { running: 1 })).toEqual({ room: 3, why: null })
+    expect(autoRoom(ROOMY, { ...share, maxAtOnce: 4 }, { running: 4 })).toEqual({ room: 0, why: 'waiting: this computer runs at most 4 jobs at once' })
+    expect(autoRoom(ROOMY, { ...share, maxAtOnce: 4 }, { running: 7 }).room).toBe(0)
+    // Jobs started moments ago that have ended again take no place.
+    expect(autoRoom(ROOMY, { ...share, maxAtOnce: 1 }, { starting: 2, running: 0 }).room).toBe(1)
+  })
   test('the readers: vm_stat and /proc/meminfo', () => {
     const vm = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               1000.\nPages active:                            5000.\nPages inactive:                           2000.\nPages speculative:                         500.\nPages wired down:                         3000.\n'
     expect(availableFromVmStat(vm)).toBe(3500 * 16384)
@@ -883,9 +982,12 @@ describe('Auto: the decision, from fake numbers', () => {
     expect(availableFromMeminfo('MemTotal: 1 kB\n')).toBeNull()
   })
   test('the page\'s words', async () => {
-    const { autoWords, shareOf } = await import('../src/ui/local-jobs-words.ts')
+    const { atOnceOf, autoWords, shareOf } = await import('../src/ui/local-jobs-words.ts')
     expect(autoWords({ memoryPct: 80, cpuPct: 80, room: 2 })).toBe('Auto: up to 80% memory, 80% CPU (room for 2 now)')
     expect(autoWords({ memoryPct: 80, cpuPct: 70, room: null })).toContain('one at a time')
+    expect(autoWords({ memoryPct: 80, cpuPct: 80, maxAtOnce: 16, room: 2 })).toBe('Auto: up to 80% memory, 80% CPU (room for 2 now)')
+    expect(autoWords({ memoryPct: 80, cpuPct: 80, maxAtOnce: 4, room: 2 })).toBe('Auto: at most 4 at once, up to 80% memory, 80% CPU (room for 2 now)')
+    expect([atOnceOf('4'), atOnceOf('0'), atOnceOf('17'), atOnceOf('2.5'), atOnceOf('')]).toEqual([4, null, null, null, null])
     expect(shareOf('75')).toBe(75)
     for (const bad of ['', '5', '96', '7.5', 'x']) expect(shareOf(bad)).toBeNull()
   })

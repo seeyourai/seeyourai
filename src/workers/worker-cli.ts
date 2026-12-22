@@ -22,7 +22,8 @@ import {
   countLegacyWorkers, LEGACY_WORKERS_NOTE, loadWorkers, capacityWords, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity,
   type WorkerCapacity,
 } from './worker-tokens.ts'
-import { LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT, loadLocalJobs } from './local-jobs.ts'
+import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT, loadLocalJobs } from './local-jobs.ts'
+import { localShareWords } from '../lib/core/local-worker.ts'
 import { forgetWorkerSteward } from './steward-hub.ts'
 import { forgetTrustedComputer, normalizeComputerName, trustedComputersNow } from './trusted-computers.ts'
 import { cliOwnerRefusal } from '../agents/index.ts'
@@ -370,22 +371,23 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       return 0
     }
     case 'local': {
-      // Jobs on THIS computer, with no worker enrolled: status, or on|off [--memory PCT] [--cpu PCT] (the owner, signed in).
+      // Jobs on THIS computer, with no worker enrolled: status, or on|off [--max N] [--memory PCT] [--cpu PCT] (the owner, signed in).
       const [action, ...more] = rest
       const opts: Record<string, number> = {}
       let bad = action !== undefined && action !== 'status' && action !== 'on' && action !== 'off'
       for (let i = 0; i < more.length && !bad; i += 2) {
-        const k = more[i] === '--memory' ? 'memoryPct' : more[i] === '--cpu' ? 'cpuPct' : null
+        const k = more[i] === '--memory' ? 'memoryPct' : more[i] === '--cpu' ? 'cpuPct' : more[i] === '--max' ? 'maxAtOnce' : null
         const v = Number(more[i + 1])
-        if (!k || action !== 'on' || !Number.isInteger(v) || v < MIN_SHARE_PCT || v > MAX_SHARE_PCT) bad = true
+        const [min, max] = k === 'maxAtOnce' ? [1, MAX_LOCAL_AT_ONCE] : [MIN_SHARE_PCT, MAX_SHARE_PCT]
+        if (!k || action !== 'on' || !Number.isInteger(v) || v < min || v > max) bad = true
         else opts[k] = v
       }
       if (bad) {
-        d.write(`usage: seeyourai worker local [status | on [--memory ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}] [--cpu ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}] | off]\n`)
+        d.write(`usage: seeyourai worker local [status | on [--max 1-${MAX_LOCAL_AT_ONCE}] [--memory ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}] [--cpu ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}] | off]\n`)
         return 1
       }
-      const autoWords = (c: { memoryPct: number; cpuPct: number; room?: number | null }) =>
-        `Auto: up to ${c.memoryPct}% memory, ${c.cpuPct}% CPU${typeof c.room === 'number' ? ` (room for ${c.room} now)` : ''}`
+      const autoWords = (c: { memoryPct: number; cpuPct: number; maxAtOnce?: number; room?: number | null }) =>
+        `${localShareWords(c)}${typeof c.room === 'number' ? ` (room for ${c.room} now)` : ''}`
       // Reading is for anyone on this computer (an agent too): the file, no sign-in. Changing it is the owner's.
       if (action !== 'on' && action !== 'off') {
         const cfg = await loadLocalJobs(d.home)
@@ -396,14 +398,14 @@ export async function runWorkerCli(args: string[], d: WorkerCliDeps): Promise<nu
       }
       const r = await asOwner(d, aDir, 'change jobs on this computer', async call => {
         const reply = await call('/api/local-jobs', { enabled: action === 'on', ...opts })
-        const b = await reply.json().catch(() => null) as ({ enabled?: boolean; memoryPct?: number; cpuPct?: number; room?: number | null; running?: string[]; error?: string }) | null
+        const b = await reply.json().catch(() => null) as ({ enabled?: boolean; memoryPct?: number; cpuPct?: number; maxAtOnce?: number; room?: number | null; running?: string[]; error?: string }) | null
         return reply.ok && b ? { ok: true as const, b } : { ok: false as const, error: b?.error ?? `the dashboard answered ${reply.status}` }
       })
       const res = r.ok ? r.value : r
       if (!res.ok) { d.write(`seeyourai: ${res.error}\n`); return 1 }
       const b = res.b
       d.write(b.enabled
-        ? `Jobs on this computer: ON, ${autoWords({ memoryPct: b.memoryPct ?? 80, cpuPct: b.cpuPct ?? 80, room: b.room ?? null })} (${b.running?.length ? `running ${b.running.join(', ')}` : 'none running'}). Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
+        ? `Jobs on this computer: ON, ${autoWords({ memoryPct: b.memoryPct ?? 80, cpuPct: b.cpuPct ?? 80, maxAtOnce: b.maxAtOnce, room: b.room ?? null })} (${b.running?.length ? `running ${b.running.join(', ')}` : 'none running'}). Hand one over: seeyourai job run --on ${LOCAL_WORKER} "<prompt>"\n`
         : 'Jobs on this computer: OFF. Turn them on: seeyourai worker local on\n')
       return 0
     }

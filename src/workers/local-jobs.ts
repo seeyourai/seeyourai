@@ -6,15 +6,16 @@
 // owner turns it on, unless the owner marked this computer trusted (trusted-computers.ts): then on
 // until the owner turns it off.
 //
-// How many at once is not a count: a share of the machine (Auto). A new job starts only while the
-// memory in use and the CPU in use, with one more job's estimated cost added, stay under the
-// owner's shares (80% of each by default). autoRoom() decides, from numbers read at that moment.
+// How many at once: a share of the machine (Auto). A new job starts only while the memory in use
+// and the CPU in use, with one more job's estimated cost added, stay under the owner's shares (80%
+// of each by default), and fewer jobs run than the owner's count (16 unless they lowered it).
+// autoRoom() decides, from numbers read at that moment.
 // CPU is measured over a short sample (macOS: `top`'s idle share; Linux: /proc/stat); the load
 // average is only the fallback, since it counts threads waiting on disk or the network and reads
 // far above the real use on a Mac running agents.
 //
-//   <home>/local-jobs.json   { "enabled": true, "memoryPct": 80, "cpuPct": 80 }   (0600)
-//   A file from an older release may hold "max": it is ignored (Auto at the shares above).
+//   <home>/local-jobs.json   { "enabled": true, "memoryPct": 80, "cpuPct": 80, "maxAtOnce": 16 }   (0600)
+//   A file from an older release may hold "max": it is ignored.
 
 import { execFile } from 'node:child_process'
 import { mkdir, readFile } from 'node:fs/promises'
@@ -23,17 +24,15 @@ import { join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { computerTrustedFor } from './trusted-computers.ts'
 
-import { LOCAL_WORKER } from '../lib/core/local-worker.ts'
-export { LOCAL_WORKER, computerLabel, RESERVED_WORKER_NAMES } from '../lib/core/local-worker.ts'
+import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE } from '../lib/core/local-worker.ts'
+export { LOCAL_WORKER, MAX_LOCAL_AT_ONCE, computerLabel, RESERVED_WORKER_NAMES } from '../lib/core/local-worker.ts'
 
 /** The default share of memory and of CPU local jobs may take the machine up to. */
 export const DEFAULT_SHARE_PCT = 80
 export const MIN_SHARE_PCT = 10
 export const MAX_SHARE_PCT = 95
-/** Folders for jobs running at once (one per job). Not a setting: Auto decides; this only bounds the folders. */
+/** Folders for jobs running at once (one per job). Not a setting: it only bounds the folders. */
 export const LOCAL_SLOTS = 32
-/** The most local jobs at once, whatever Auto reads: a safety net, not a setting (a misread machine cannot start dozens). */
-export const MAX_LOCAL_AT_ONCE = 16
 
 export interface LocalJobsConfig {
   enabled: boolean
@@ -42,6 +41,8 @@ export interface LocalJobsConfig {
   /** Use up to this share of memory, and of CPU (the load average against the cores). */
   memoryPct: number
   cpuPct: number
+  /** At most this many jobs at once (1-16; 16 when not set), on top of the shares. */
+  maxAtOnce: number
 }
 
 export const localJobsPath = (home: string): string => join(home, 'local-jobs.json')
@@ -49,6 +50,10 @@ export const localJobsPath = (home: string): string => join(home, 'local-jobs.js
 /** A share the owner sent or the file holds: a whole percentage, 10-95, else the default. */
 export const clampShare = (n: unknown): number =>
   typeof n === 'number' && Number.isFinite(n) ? Math.max(MIN_SHARE_PCT, Math.min(MAX_SHARE_PCT, Math.round(n))) : DEFAULT_SHARE_PCT
+
+/** The count the owner sent or the file holds: a whole number 1-16, else 16. */
+export const clampAtOnce = (n: unknown): number =>
+  typeof n === 'number' && Number.isFinite(n) ? Math.max(1, Math.min(MAX_LOCAL_AT_ONCE, Math.round(n))) : MAX_LOCAL_AT_ONCE
 
 /** Anything unreadable or unexpected is the default: off (on for a computer the owner trusts), at the default shares. */
 export async function loadLocalJobs(home: string): Promise<LocalJobsConfig> {
@@ -62,16 +67,18 @@ export async function loadLocalJobs(home: string): Promise<LocalJobsConfig> {
     enabledByOwner: byOwner,
     memoryPct: clampShare(r.memoryPct),
     cpuPct: clampShare(r.cpuPct),
+    maxAtOnce: clampAtOnce(r.maxAtOnce),
   }
 }
 
-export async function saveLocalJobs(home: string, patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number }): Promise<LocalJobsConfig> {
+export async function saveLocalJobs(home: string, patch: { enabled?: boolean; memoryPct?: number; cpuPct?: number; maxAtOnce?: number }): Promise<LocalJobsConfig> {
   const cur = await loadLocalJobs(home)
   const enabledByOwner = patch.enabled !== undefined || cur.enabledByOwner
   const next = {
     ...(enabledByOwner ? { enabled: patch.enabled ?? cur.enabled } : {}),
     memoryPct: patch.memoryPct === undefined ? cur.memoryPct : clampShare(patch.memoryPct),
     cpuPct: patch.cpuPct === undefined ? cur.cpuPct : clampShare(patch.cpuPct),
+    maxAtOnce: patch.maxAtOnce === undefined ? cur.maxAtOnce : clampAtOnce(patch.maxAtOnce),
   }
   await mkdir(home, { recursive: true, mode: 0o700 })
   await writeFileAtomic(localJobsPath(home), `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
@@ -103,14 +110,20 @@ const gb = (b: number) => `${(b / 1024 ** 3).toFixed(1)} GB`
  * `starting`: jobs started so recently that the sample does not show them yet; each counts at its estimated cost.
  * `running`: the local jobs running now (the ones starting included). With none running, one job may always start: a small
  * machine (one core at 80% is less than one job's cost) or one busy with other work would otherwise never run a job at all.
- * Never more than MAX_LOCAL_AT_ONCE at once. `where` names the computer in the reason (default "this computer").
+ * Never more than `share.maxAtOnce` (the owner's count) at once, nor than MAX_LOCAL_AT_ONCE. `where` names the computer in the reason (default "this computer").
  */
-export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: number }, o: { starting?: number; running?: number; cost?: JobCost; where?: string } = {}): { room: number; why: string | null } {
+export function autoRoom(m: MachineSample, share: { memoryPct: number; cpuPct: number; maxAtOnce?: number }, o: { starting?: number; running?: number; cost?: JobCost; where?: string } = {}): { room: number; why: string | null } {
   const cost = o.cost ?? DEFAULT_JOB_COST
   const starting = Math.max(0, o.starting ?? 0)
   const running = Math.max(starting, o.running ?? starting)
-  const ceiling = Math.max(0, MAX_LOCAL_AT_ONCE - running)
-  if (ceiling === 0) return { room: 0, why: `waiting for one of the ${MAX_LOCAL_AT_ONCE} jobs running here to end (the most at once on one computer)` }
+  const most = clampAtOnce(share.maxAtOnce)
+  // The count is of jobs running now: one that started and already ended holds its estimated cost below, never a place.
+  const ceiling = Math.max(0, most - (o.running ?? starting))
+  if (ceiling === 0) {
+    return { room: 0, why: most < MAX_LOCAL_AT_ONCE
+      ? `waiting: ${o.where ?? 'this computer'} runs at most ${most} job${most === 1 ? '' : 's'} at once`
+      : `waiting for one of the ${MAX_LOCAL_AT_ONCE} jobs running here to end (the most at once on one computer)` }
+  }
   const used = Math.max(0, m.totalMemBytes - m.availableMemBytes) + starting * cost.memBytes
   const memLimit = m.totalMemBytes * share.memoryPct / 100
   const cpuLimit = m.cores * share.cpuPct / 100

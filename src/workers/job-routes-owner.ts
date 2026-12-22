@@ -42,7 +42,8 @@ import { commandErrorWords } from './worker-command-words.ts'
 import { jobUsageReport } from './job-usage.ts'
 import { isCommandFinal, WORKER_CMD_ID_RE, type WorkerCommandService, publicWorkerCommand } from './worker-commands.ts'
 import type { CloneCaller } from './job-caller.ts'
-import { LOCAL_WORKER, MAX_SHARE_PCT, MIN_SHARE_PCT } from './local-jobs.ts'
+import { LOCAL_WORKER, MAX_LOCAL_AT_ONCE, MAX_SHARE_PCT, MIN_SHARE_PCT } from './local-jobs.ts'
+import { localShareWords } from '../lib/core/local-worker.ts'
 import {
   capacityWords, cancelInvite, countLegacyWorkers, loadWorkers, MAX_WORKER_SLOTS, revokeWorker, setWorkerCapacity, WORKER_NAME_RE, workerCapacity, workerSlots,
 } from './worker-tokens.ts'
@@ -349,11 +350,12 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     if (owner) return owner
     const b = await body(req)
     const share = (v: unknown) => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= MIN_SHARE_PCT && v <= MAX_SHARE_PCT)
-    if (!b || (b.enabled !== undefined && typeof b.enabled !== 'boolean') || !share(b.memoryPct) || !share(b.cpuPct) || b.max !== undefined) {
-      return no(`send {enabled?: true|false, memoryPct?: ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}, cpuPct?: ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}} (a count at once is not a setting: jobs start while there is room)`, 400)
+    const count = (v: unknown) => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= MAX_LOCAL_AT_ONCE)
+    if (!b || (b.enabled !== undefined && typeof b.enabled !== 'boolean') || !share(b.memoryPct) || !share(b.cpuPct) || !count(b.maxAtOnce) || b.max !== undefined) {
+      return no(`send {enabled?: true|false, memoryPct?: ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}, cpuPct?: ${MIN_SHARE_PCT}-${MAX_SHARE_PCT}, maxAtOnce?: 1-${MAX_LOCAL_AT_ONCE}}`, 400)
     }
-    const st = await o.localJobs.configure({ ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), ...(b.memoryPct !== undefined ? { memoryPct: b.memoryPct as number } : {}), ...(b.cpuPct !== undefined ? { cpuPct: b.cpuPct as number } : {}) })
-    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: LOCAL JOBS ${st.enabled ? `ON (Auto: up to ${st.memoryPct}% memory, ${st.cpuPct}% CPU)` : 'OFF'} set by the owner from ${ctx.peerIp ?? 'this computer'}`)
+    const st = await o.localJobs.configure({ ...(b.enabled !== undefined ? { enabled: b.enabled } : {}), ...(b.memoryPct !== undefined ? { memoryPct: b.memoryPct as number } : {}), ...(b.cpuPct !== undefined ? { cpuPct: b.cpuPct as number } : {}), ...(b.maxAtOnce !== undefined ? { maxAtOnce: b.maxAtOnce as number } : {}) })
+    ;(o.log ?? ((l: string) => console.error(l)))(`daemon: LOCAL JOBS ${st.enabled ? `ON (${localShareWords(st)})` : 'OFF'} set by the owner from ${ctx.peerIp ?? 'this computer'}`)
     return Response.json({ isOwner: true, worker: LOCAL_WORKER, trusted: await computerTrustedFor(homeOf(o), LOCAL_WORKER), ...st }, nostore)
   }
   if (p === '/api/worker-service') {

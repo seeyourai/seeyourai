@@ -462,12 +462,13 @@ The primary can also run jobs itself. It is **off until you turn it on**, and on
 
 ```sh
 seeyourai worker local on [--memory 80] [--cpu 80]   # Auto: use up to 80% of memory and of CPU (10-95)
-seeyourai worker local                               # status: "Auto: up to 80% memory, 80% CPU"
+seeyourai worker local on --max 4                    # and at most 4 jobs at once (1-16)
+seeyourai worker local                               # status: "Auto: at most 4 at once, up to 80% memory, 80% CPU"
 seeyourai worker local off
 seeyourai job run --on this-computer "run the test suite in ./app"
 ```
 
-**How many at once: Auto.** There is no count to set. Each time a job could start, the runner reads the machine (memory in use and the 1-minute load average against the cores). A job starts only if, with one more job's estimated cost added (about 2 GB of memory and one core), both stay under your shares (80% unless you change them); one started in the last minute counts at that cost until the numbers show it. A job that waits for room says why in `job status` ("waiting for room on this computer (memory: 13.1 GB of 16.0 GB in use, ...)"). When no job is running, one may always start, so a small or busy machine still runs jobs, one at a time. Never more than 16 at once: a safety net, not a setting. If the machine cannot be read, one job runs at a time. The same switch, the shares and the room now are on the Computers page under "Jobs on this computer", with the computer's Trusted switch.
+**How many at once: Auto.** Each time a job could start, the runner reads the machine (memory in use and the 1-minute load average against the cores). A job starts only if, with one more job's estimated cost added (about 2 GB of memory and one core), both stay under your shares (80% unless you change them); one started in the last minute counts at that cost until the numbers show it. A job that waits for room says why in `job status` ("waiting for room on this computer (memory: 13.1 GB of 16.0 GB in use, ...)"). When no job is running, one may always start, so a small or busy machine still runs jobs, one at a time. You can also set **at most N at once** (1 to 16; 16 when not set), with `--max N` or "Jobs at once, up to" on the page. It applies on top of the shares. Lowering it stops nothing that runs: new jobs wait and say why ("waiting: this computer runs at most 4 jobs at once"). Changing one of the three values keeps the others. If the machine cannot be read, one job runs at a time. The same switch, the count, the shares and the room now are on the Computers page under "Jobs on this computer", with the computer's Trusted switch.
 
 ![Jobs on this computer](media/machines-local-jobs-phone.webp)
 
