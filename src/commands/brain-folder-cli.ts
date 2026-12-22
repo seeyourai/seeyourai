@@ -9,7 +9,7 @@
 
 import { readDeclared, botsDirOf } from '../lib/core/declared.ts'
 import { BrainLinkError, callerRefusal, cleanText, LINK_AGAIN, linkAgent, NOT_LINKED, restricted, type AgentIdOf } from '../link/brain-link.ts'
-import { ADAPTERS, DEFAULT_FOLDER_TOOL, folderLinkFor, linkFolder, readFolderLinks, unlinkFolder } from '../link/folder-link.ts'
+import { ADAPTERS, DEFAULT_FOLDER_TOOL, folderLinkFor, linkFolder, readFolderLinks, unlinkFolder, type FolderUnlinked } from '../link/folder-link.ts'
 import { realOr } from '../link/link-place.ts'
 import { memoryInboxDir } from '../brain-care/inbox.ts'
 import { brainBrief, mailNotice } from './brain-brief.ts'
@@ -52,6 +52,13 @@ async function briefable(name: string, d: FolderCliDeps) {
   return a
 }
 
+/** What turning one folder link off says. */
+export const unlinkedLines = (r: FolderUnlinked): string[] => [
+  ...r.undone.map(c => `${c.what}: ${c.file}`),
+  `${r.link.dir} is no longer linked to ${r.link.agent}`,
+  ...(r.gone ? [`That folder is not there any more. If you moved it, take out what link wrote yourself, or a session there still loads ${r.link.agent}'s soul and rules; it is in: ${r.link.changed.map(c => c.file.startsWith(`${r.link.dir}/`) ? c.file.slice(r.link.dir.length + 1) : c.file).join(', ')}`] : []),
+]
+
 export async function runFolderVerb(verb: 'link' | 'unlink' | 'brief' | 'mail-notice', a: { agent?: string; dir?: string; flagAgent?: string; tool?: string; soul?: boolean }, d: FolderCliDeps): Promise<number> {
   const write = (s: string) => d.write(cleanText(s))
   const out = (s: string) => write(`${s}\n`)
@@ -60,19 +67,19 @@ export async function runFolderVerb(verb: 'link' | 'unlink' | 'brief' | 'mail-no
   try {
     if (verb === 'link') {
       if (!a.agent) throw new BrainLinkError('which agent? seeyourai brain link <agent> [--dir <folder>]')
-      const why = await d.ownerCheck(`link ${a.agent}'s brain to a folder, so ${(ADAPTERS[a.tool ?? DEFAULT_FOLDER_TOOL] ?? ADAPTERS[DEFAULT_FOLDER_TOOL]!).label} started there is ${a.agent}`)
+      const why = await d.ownerCheck(`link ${a.agent}'s brain to a folder, so ${(ADAPTERS[a.tool ?? DEFAULT_FOLDER_TOOL] ?? ADAPTERS[DEFAULT_FOLDER_TOOL]!).label} started there is ${a.agent}; while it is linked, any program running as you can read ${a.agent}'s soul, rules and notes`)
       if (why) throw new BrainLinkError(why.trimEnd())
       const r = await linkFolder({ ...where, agent: a.agent, ...(a.dir !== undefined ? { dir: a.dir } : {}), idOf: d.idOf, memoryInbox: memoryInboxDir(d.home, a.agent), ...(a.tool ? { tool: a.tool } : {}), now })
       if (r.switchedFrom) out(`switched ${r.link.dir} from ${r.switchedFrom} to ${a.agent}`)
       for (const c of r.link.changed) out(`${c.what}: ${c.file}`)
       for (const line of (ADAPTERS[r.link.tool] ?? ADAPTERS[DEFAULT_FOLDER_TOOL]!).linkedLines(a.agent, r.link.dir)) out(line)
+      out(`While it is linked, any program running as you, not only in this folder, can read ${a.agent}'s soul, its rules with the files they import, and its notes not marked private, and suggest new notes.`)
       return 0
     }
     if (verb === 'unlink') {
       // Like unlinking a skill: the owner at a terminal (unlinkFolder checks), no PIN, since it only takes away.
       const r = await unlinkFolder({ ...where, ...(a.dir !== undefined ? { dir: a.dir } : {}), ...(a.agent ? { agent: a.agent } : {}) })
-      for (const c of r.undone) out(`${c.what}: ${c.file}`)
-      out(`${r.link.dir} is no longer linked to ${r.link.agent}`)
+      for (const line of unlinkedLines(r)) out(line)
       return 0
     }
     const name = await whichAgent(a.flagAgent ?? a.agent, d)

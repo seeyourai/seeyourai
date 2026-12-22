@@ -3,7 +3,7 @@
 // All names are invented (helperbot, otherbot).
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -14,6 +14,7 @@ import { mailAt } from '../src/mail/index.ts'
 import { memoryInboxDir } from '../src/agent-settings/inbox-settings.ts'
 import { readFolderLinks } from '../src/link/folder-link.ts'
 import { readLinks } from '../src/link/brain-link.ts'
+import { BRAIN_WIRE_VERSION, brainSocketHandler } from '../src/brain-api/index.ts'
 import { mkdtempSync } from './tmp'
 
 let root = ''
@@ -273,6 +274,145 @@ describe('who may, and where', () => {
     symlinkSync(join(root, 'elsewhere.md'), join(project, 'CLAUDE.local.md'))
     expect(await run(['link', 'helperbot'])).toBe(1)
     expect(readFileSync(join(root, 'elsewhere.md'), 'utf8')).toBe('x')
+  })
+})
+
+describe('a linked folder may read the brain, not only get its brief', () => {
+  const overSocket = async (agent: string): Promise<any> => (await brainSocketHandler(home)(new Request('http://localhost/brain', {
+    method: 'POST', headers: { host: 'localhost' }, body: JSON.stringify({ v: BRAIN_WIRE_VERSION, fn: 'find', args: { kind: 'note', agent } }),
+  }))).json()
+
+  for (const tool of ['claude', 'codex']) {
+    test(`linked with --tool ${tool}: search, read and find work; after unlink they are refused again`, async () => {
+      note('home-plans.md', `${fm('home-plans', 'plans').replace('metadata:', 'private: true\nmetadata:')}\nnot for a tool\n`)
+      expect((await overSocket('helperbot')).error.code).toBe('refused')
+      expect(await run(['link', 'helperbot', '--tool', tool, '--dir', project])).toBe(0)
+      expect(await run(['read', 'helperbot', 'deploy-steps'])).toBe(0)
+      expect(out).toContain('Run it.')
+      expect(await run(['search', 'helperbot', 'deploy'])).toBe(0)
+      const r = await overSocket('helperbot')
+      expect(JSON.stringify(r)).toContain('deploy-steps')
+      expect(JSON.stringify(r)).not.toContain('home-plans')
+      expect(await run(['read', 'helperbot', 'home-plans'])).not.toBe(0)
+      // Only that agent, and never for a job or a clone.
+      expect((await overSocket('otherbot')).error.code).toBe('refused')
+      expect(await run(['read', 'helperbot', 'deploy-steps'], { env: { ...env, SEEYOURAI_JOB: '1' } })).not.toBe(0)
+      expect(await run(['unlink', '--dir', project])).toBe(0)
+      expect((await overSocket('helperbot')).error.code).toBe('refused')
+    })
+  }
+
+  test('the link is the agent\'s, not the folder\'s: a command run elsewhere may read and suggest too; a clone and a locked-down agent may not', async () => {
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    expect(out).toContain('any program running as you, not only in this folder')
+    expect(await run(['read', 'helperbot', 'deploy-steps'], { cwd: userHome })).toBe(0)
+    expect(await run(['suggest', 'helperbot', '--title', 'new-note', '--text', 'a note', '--why', 'a test'], { cwd: userHome })).toBe(0)
+    expect(existsSync(join(agentDir, 'memory', 'new-note.md'))).toBe(false)
+    for (const who of [{ SEEYOURAI_INSTANCE: 'i-1' }, { BOT_RESTRICTED: '1' }, { BOT_NAME: 'lockedbot' }]) {
+      expect(await run(['read', 'helperbot', 'deploy-steps'], { env: { ...env, ...who } })).toBe(1)
+      expect(await run(['suggest', 'helperbot', '--title', 'other-note', '--text', 'x', '--why', 'y'], { env: { ...env, ...who } })).toBe(1)
+    }
+  })
+
+  describe('every way to turn it off turns it off', () => {
+    const refusedNow = async () => { expect(await run(['read', 'helperbot', 'deploy-steps'])).toBe(1); expect(out).toContain('not linked') }
+
+    test('unlink --all takes folder links too, and puts the folder back', async () => {
+      const before = snapshot(project)
+      await run(['link', 'helperbot'])
+      expect(await run(['unlink', '--all'])).toBe(0)
+      expect(out).toContain('no brain is linked now (1 link turned off)')
+      expect(snapshot(project)).toEqual(before)
+      await refusedNow()
+    })
+
+    test('unlink <agent> takes both kinds, and no other agent\'s', async () => {
+      const second = join(root, 'work', 'second')
+      mkdirSync(second)
+      await run(['link', 'helperbot'])
+      await run(['link', 'otherbot', '--dir', second])
+      expect(await run(['link', 'helperbot', '--to', 'claude'])).toBe(0)
+      expect(await run(['unlink', 'helperbot'])).toBe(0)
+      expect(out).toContain('no longer linked: search, read and suggest are refused')
+      expect((await readFolderLinks(home)).map(l => l.agent)).toEqual(['otherbot'])
+      expect(await readLinks(home)).toEqual([])
+      await refusedNow()
+    })
+
+    test('unlink <agent> --to only takes the skill, and says the brain is still linked', async () => {
+      await run(['link', 'helperbot'])
+      await run(['link', 'helperbot', '--to', 'claude'])
+      expect(await run(['unlink', 'helperbot', '--to', 'claude'])).toBe(0)
+      expect(out).toContain('still linked elsewhere')
+      expect(await run(['read', 'helperbot', 'deploy-steps'])).toBe(0)
+    })
+
+    test('a folder that was moved or deleted: --dir with its old path, or --all', async () => {
+      for (const args of [['unlink', '--dir', project], ['unlink', '--all']]) {
+        await run(['link', 'helperbot'])
+        const moved = join(root, 'work', `moved-${args.length}`)
+        renameSync(project, moved)
+        expect(await run(args, { cwd: userHome })).toBe(0)
+        expect(out).toContain('not there any more')
+        expect(out).toContain('take out what link wrote yourself')
+        expect(out).toContain('CLAUDE.local.md')
+        expect(await readFolderLinks(home)).toEqual([])
+        mkdirSync(project)
+        await refusedNow()
+      }
+    })
+
+    test('moved, with a link left in its place: the files behind it are put back', async () => {
+      const before = snapshot(project)
+      await run(['link', 'helperbot'])
+      const moved = join(root, 'work', 'moved')
+      renameSync(project, moved)
+      symlinkSync(moved, project)
+      expect(await run(['unlink', 'helperbot'])).toBe(0)
+      expect(out).not.toContain('not there any more')
+      expect(snapshot(moved)).toEqual(before)
+    })
+
+    test('the block with other line endings is taken out; one without its end is STILL LINKED', async () => {
+      const f = join(project, 'CLAUDE.local.md')
+      await run(['link', 'helperbot'])
+      writeFileSync(f, `my own line\r\n${readFileSync(f, 'utf8').replaceAll('\n', '\r\n')}`)
+      expect(await run(['unlink', 'helperbot'])).toBe(0)
+      expect(readFileSync(f, 'utf8')).toBe('my own line\r\n')
+      rmSync(f)
+      await run(['link', 'helperbot'])
+      writeFileSync(f, readFileSync(f, 'utf8').replace('<!-- end seeyourai brain link -->', ''))
+      for (const args of [['unlink', 'helperbot'], ['unlink', '--all']]) {
+        expect(await run(args)).toBe(1)
+        expect(out).toContain('STILL LINKED')
+      }
+      expect(await run(['unlink', '--dir', project])).toBe(1)
+      expect(out).not.toContain('no longer linked')
+    })
+
+    test('files that cannot be put back: it says STILL LINKED and fails, never that it is off', async () => {
+      await run(['link', 'helperbot'])
+      rmSync(join(project, 'CLAUDE.local.md'))
+      mkdirSync(join(project, 'CLAUDE.local.md'))
+      for (const args of [['unlink', '--all'], ['unlink', 'helperbot']]) {
+        expect(await run(args)).toBe(1)
+        expect(out).toContain('STILL LINKED')
+        expect(out).not.toContain('no longer linked')
+        expect(out).not.toContain('no brain is linked now')
+      }
+      expect((await readFolderLinks(home)).length).toBe(1)
+    })
+  })
+
+  test('a later agent of the same name does not inherit the folder link', async () => {
+    await run(['link', 'helperbot'])
+    writeFileSync(join(home, 'bots', 'helperbot.env'), `BOT_DIR=${agentDir}\nBOT_CMD=claude\nBOT_ID=agent_${'9'.repeat(32)}\n`)
+    expect((await overSocket('helperbot')).error.code).toBe('refused')
+  })
+
+  test('linking Claude Code says the one step that is left', async () => {
+    await run(['link', 'helperbot'])
+    expect(out).toContain('files from outside the folder')
   })
 })
 

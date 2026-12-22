@@ -25,7 +25,7 @@ import type { AdapterLinkOpts, AdapterStatus, AdapterUnlinkOpts, ToolAdapter } f
 export const LOCAL_MD = 'CLAUDE.local.md'
 export const SETTINGS_REL = join('.claude', 'settings.local.json')
 export const BLOCK_END = '<!-- end seeyourai brain link -->'
-const BLOCK_START_RE = /^<!-- seeyourai brain link: [^\n]*? -->\n/m
+const BLOCK_START_RE = /^<!-- seeyourai brain link: [^\r\n]*? -->\r?\n/m
 export const blockStart = (agent: string): string => `<!-- seeyourai brain link: ${agent} -->`
 
 const HOOKS = [['SessionStart', briefCommand], ['UserPromptSubmit', noticeCommand]] as const
@@ -74,10 +74,15 @@ async function unlinkBlock(dir: string, c: Changed): Promise<Changed | null> {
   if (text === null) return null
   const m = BLOCK_START_RE.exec(text)
   const endAt = m ? text.indexOf(BLOCK_END, m.index) : -1
-  if (!m || endAt < 0) return null
+  // Never 'done' while the imports are still there: an edited block is the owner's to take out.
+  if (!m || endAt < 0) {
+    if (text.includes('seeyourai brain link')) throw new BrainLinkError(`${file} still holds part of the link's block, edited since: take it out yourself, with its @ lines`)
+    return null
+  }
   let from = m.index
   let to = endAt + BLOCK_END.length
-  if (text[to] === '\n') to += 1
+  if (text.startsWith('\r\n', to)) to += 2
+  else if (text[to] === '\n') to += 1
   const sepText = typeof c.undo?.sep === 'string' ? c.undo.sep : ''
   if (sepText && text.slice(from - sepText.length, from) === sepText) from -= sepText.length
   const rest = text.slice(0, from) + text.slice(to)
@@ -100,6 +105,7 @@ export const claudeAdapter: ToolAdapter = {
   label: 'Claude Code',
   linkedLines: (agent, dir) => [
     `${dir} is linked to ${agent}: a plain \`claude\` started there is ${agent}, with its soul and rules, a brief at the start and a notice when mail arrives. What it saves waits for ${agent}'s owner to keep or drop. Turn it off: seeyourai brain unlink --dir ${dir}`,
+    `One step left: start \`claude\` there once and say yes when it asks about files from outside the folder. Until then ${agent}'s soul and rules do not load.`,
   ],
 
   async link(o: AdapterLinkOpts): Promise<Changed[]> {
