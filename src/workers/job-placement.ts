@@ -8,7 +8,7 @@ import { readAutoMode, readTierRoutes, TIER_ROUTES, type TierRoutes } from './mo
 import { API_KEY_PLAN_ID, apiKeyPlan, parseApiKeyBudget, parsePlanCaps, parsePlanHardWork, parsePlanNames, parsePlanOrder, plansFromAiSetup, unmeteredPlanKey } from './plan-capacity.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import type { AiSetup, AiToolId } from '../ai-setup/view.ts'
-import { pickPlacement, type AutoPlacement, type Placement, type PlacementCandidate, type PlacementRequest } from './placement.ts'
+import { pickPlacement, type AutoPlacement, type Placement, type PlacementCandidate, type PlacementRequest, updatingWords } from './placement.ts'
 import { ago, BRIEFLY_AWAY_MS } from './worker-list.ts'
 import { isFinal, JOB_HARNESSES, type Job, type JobHarness } from './job-store.ts'
 import { factsOfInfo, needsOf, osOf } from './needs.ts'
@@ -166,10 +166,11 @@ async function placementSnapshot(o: JobRouteOpts, config: Record<string, string>
     const away = cached.connected ? null : cached.lastSeen === null ? 'has not connected yet' : `is not connected (last seen ${ago(nowMs - cached.lastSeen)})`
     const queueable = !cached.connected && (busy > 0 || (cached.lastSeen !== null && nowMs - cached.lastSeen < BRIEFLY_AWAY_MS))
     // A worker that cannot run jobs (paused by a failed self-check, behind this version) is never picked, not even to queue.
-    const unfit = workerUnfit(cached.info, localVersion)
+    // Its turn to be updated: it takes no new job, as one too old or paused takes none.
+    const updating = await workerUpdateOf(o, w, cached)
+    const unfit = workerUnfit(cached.info, localVersion) ?? (updating ? `is ${updatingWords(updating)}` : null)
     const onlyBehind = cached.connected && !!unfit && workerUnfit(cached.info) === null && workerBehind(cached.info, localVersion)
     const known = cached.connected || queueable
-    const updating = unfit ? await workerUpdateOf(o, w, cached) : null
     // A worker on an older version reports no meters: nothing is known, so nothing is greyed out.
     out.push(withCredit({
       computer: w.name, harnesses: hs ? JOB_HARNESSES.filter(h => hs[h]) : ['claude'], models, busy, slots,

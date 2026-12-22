@@ -47,7 +47,7 @@ async function setup(workers: Record<string, string | null>) {
   await report()
   const asked: { worker: string; version?: string; source?: string }[] = []
   const spy: WorkerCommandService = { ...svc, enqueue: async c => { asked.push({ worker: c.worker, ...(c.kind === 'update' ? { version: c.version, source: c.source } : {}) }); return svc.enqueue(c) } }
-  const settings = { enabled: true, busy: new Set<string>(), version: '2026.12.10', source: 'official' }
+  const settings = { enabled: true, busy: new Set<string>(), version: '2026.12.210', source: 'official' }
   const updater = createWorkerAutoUpdater({
     home, authDirPath: aDir, service: spy, now: () => clock.t, log: () => {},
     version: () => settings.version, source: () => settings.source, enabled: () => settings.enabled,
@@ -68,27 +68,27 @@ async function setup(workers: Record<string, string | null>) {
 
 describe('worker auto-update on the primary', () => {
   test('asks only enrolled workers on an older release, pinned to this computer\'s release and source', async () => {
-    const t = await setup({ 'old-box': '2026.12.8', 'same-box': '2026.12.10', 'new-box': '2026.12.11', 'quiet-box': null })
+    const t = await setup({ 'old-box': '2026.12.208', 'same-box': '2026.12.210', 'new-box': '2026.12.211', 'quiet-box': null })
     try {
       // A name that is not an enrolled worker cannot even report: nothing is ever asked of it.
-      await t.svc.reportInfo('stranger-box', info('2026.12.1', t.clock.t), 'not-an-enrollment')
+      await t.svc.reportInfo('stranger-box', info('2026.12.201', t.clock.t), 'not-an-enrollment')
       await t.updater.tick()
-      expect(t.asked).toEqual([{ worker: 'old-box', version: '2026.12.10', source: 'official' }])
+      expect(t.asked).toEqual([{ worker: 'old-box', version: '2026.12.210', source: 'official' }])
       const st = await t.state()
       expect(Object.keys(st)).toEqual(['old-box'])
-      expect(st['old-box']).toMatchObject({ status: 'queued', target: '2026.12.10', from: '2026.12.8' })
+      expect(st['old-box']).toMatchObject({ status: 'queued', target: '2026.12.210', from: '2026.12.208' })
       // Asked once: the next tick does not ask again while it is out.
       await t.updater.tick()
       expect(t.asked.length).toBe(1)
-      await t.answer('old-box', { ok: true, result: { oldVersion: '2026.12.8', newVersion: '2026.12.10', updated: true } })
+      await t.answer('old-box', { ok: true, result: { oldVersion: '2026.12.208', newVersion: '2026.12.210', updated: true } })
       await t.updater.tick()
-      expect((await t.state())['old-box']).toMatchObject({ status: 'done', target: '2026.12.10' })
-      expect(autoUpdateWords((await t.state())['old-box'])).toBe('updated to v2026.12.10 (from v2026.12.8)')
+      expect((await t.state())['old-box']).toMatchObject({ status: 'done', target: '2026.12.210' })
+      expect(autoUpdateWords((await t.state())['old-box'])).toBe('updated to v2026.12.210 (from v2026.12.208)')
     } finally { t.svc.close() }
   })
 
   test('the setting off: nothing is asked', async () => {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     try {
       t.settings.enabled = false
       await t.updater.tick()
@@ -98,13 +98,13 @@ describe('worker auto-update on the primary', () => {
   })
 
   test('a running job: not asked while this computer knows of it; a worker that says busy is asked again later', async () => {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     try {
       t.settings.busy.add('old-box')
       await t.updater.tick()
       expect(t.asked).toEqual([])
       expect((await t.state())['old-box']).toMatchObject({ status: 'waiting', reason: WORKER_BUSY })
-      expect(autoUpdateWords((await t.state())['old-box'])).toBe('will update to v2026.12.10: waiting for its job to finish')
+      expect(autoUpdateWords((await t.state())['old-box'])).toBe('will update to v2026.12.210: waiting for its job to finish')
       t.settings.busy.clear()
       await t.updater.tick()
       expect(t.asked.length).toBe(1)
@@ -121,13 +121,13 @@ describe('worker auto-update on the primary', () => {
   })
 
   test('a paused worker (worker_paused) is waited on, not counted as an attempt', async () => {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     try {
       await t.updater.tick()
       await t.answer('old-box', { ok: false, error: 'worker_paused' })
       await t.updater.tick()
       expect((await t.state())['old-box']).toMatchObject({ status: 'waiting', reason: 'worker_paused', attempts: 0 })
-      expect(autoUpdateWords((await t.state())['old-box'])).toBe('will update to v2026.12.10: it is paused')
+      expect(autoUpdateWords((await t.state())['old-box'])).toBe('will update to v2026.12.210: it is paused')
       expect(t.asked.length).toBe(1)
       t.clock.t += BUSY_RETRY_MS
       await t.report()
@@ -137,7 +137,7 @@ describe('worker auto-update on the primary', () => {
   })
 
   test('a failure is recorded with its reason, retried later, and given up after a few tries', async () => {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     try {
       for (let i = 1; i <= MAX_ATTEMPTS; i++) {
         await t.updater.tick()
@@ -150,12 +150,12 @@ describe('worker auto-update on the primary', () => {
       }
       await t.updater.tick()
       expect(t.asked.length).toBe(MAX_ATTEMPTS)
-      expect(autoUpdateWords((await t.state())['old-box'], e => `<${e}>`)).toBe('update to v2026.12.10 failed: <downgrade_refused> (gave up for this release; update it by hand)')
+      expect(autoUpdateWords((await t.state())['old-box'], e => `<${e}>`)).toBe('update to v2026.12.210 failed: <downgrade_refused> (gave up for this release; update it by hand)')
     } finally { t.svc.close() }
   })
 
   test('a failed update says why, cleaned again here; an older worker that sends no reason reads as before', async () => {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     try {
       const fail = async (reason?: unknown) => {
         await t.updater.tick()
@@ -167,24 +167,24 @@ describe('worker auto-update on the primary', () => {
         return autoUpdateWords(r, (e, detail) => commandErrorWords(e, 'old-box', detail))
       }
       const key = `ghp_${'a1'.repeat(12)}`
-      expect(await fail(`Not updated: could not\u001b[31m download\n${key.slice(0, 9)}\u0000${key.slice(9)}`)).toBe('update to v2026.12.10 failed: the command failed on old-box: Not updated: could not download [redacted: GitHub token]')
-      expect(await fail()).toBe('update to v2026.12.10 failed: the command failed on old-box')
-      expect(await fail({ not: 'text' })).toBe('update to v2026.12.10 failed: the command failed on old-box (gave up for this release; update it by hand)')
+      expect(await fail(`Not updated: could not\u001b[31m download\n${key.slice(0, 9)}\u0000${key.slice(9)}`)).toBe('update to v2026.12.210 failed: the command failed on old-box: Not updated: could not download [redacted: GitHub token]')
+      expect(await fail()).toBe('update to v2026.12.210 failed: the command failed on old-box')
+      expect(await fail({ not: 'text' })).toBe('update to v2026.12.210 failed: the command failed on old-box (gave up for this release; update it by hand)')
     } finally { t.svc.close() }
   })
 
   test('an older worker that reaches a release below the target: a failed try, not done, and no ask every tick', async () => {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     try {
       for (let i = 1; i <= MAX_ATTEMPTS; i++) {
         await t.updater.tick()
         expect(t.asked.length).toBe(i)
         // A worker from before auto-update ignores the pinned version and takes the newest official release.
-        await t.answer('old-box', { ok: true, result: { oldVersion: t.workers['old-box'], newVersion: '2026.12.9', updated: true } })
-        t.workers['old-box'] = '2026.12.9'
+        await t.answer('old-box', { ok: true, result: { oldVersion: t.workers['old-box'], newVersion: '2026.12.209', updated: true } })
+        t.workers['old-box'] = '2026.12.209'
         await t.report()
         await t.updater.tick()
-        expect((await t.state())['old-box']).toMatchObject({ status: 'failed', target: '2026.12.10', reached: '2026.12.9', attempts: i })
+        expect((await t.state())['old-box']).toMatchObject({ status: 'failed', target: '2026.12.210', reached: '2026.12.209', attempts: i })
         // Not asked again on the next tick.
         await t.updater.tick()
         expect(t.asked.length).toBe(i)
@@ -193,23 +193,23 @@ describe('worker auto-update on the primary', () => {
       }
       await t.updater.tick()
       expect(t.asked.length).toBe(MAX_ATTEMPTS)
-      expect(autoUpdateWords((await t.state())['old-box'])).toContain('update to v2026.12.10 failed: it updated to v2026.12.9 only')
+      expect(autoUpdateWords((await t.state())['old-box'])).toContain('update to v2026.12.210 failed: it updated to v2026.12.209 only')
     } finally { t.svc.close() }
   })
 
   test('this computer on a mirror release: held with the reason, nothing sent', async () => {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     try {
       t.settings.source = 'https://mirror.example.com/releases'
       await t.updater.tick()
       expect(t.asked).toEqual([])
-      expect((await t.state())['old-box']).toMatchObject({ status: 'held', target: '2026.12.10' })
+      expect((await t.state())['old-box']).toMatchObject({ status: 'held', target: '2026.12.210' })
       expect(autoUpdateWords((await t.state())['old-box'])).toContain('mirror')
     } finally { t.svc.close() }
   })
 
   test('switching it off withdraws an update the worker has not taken yet', async () => {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     try {
       await t.updater.tick()
       const id = (await t.state())['old-box']!.commandId!
@@ -235,14 +235,14 @@ describe('worker auto-update on the primary', () => {
   })
 
   test('a worker that is not connected, or a test build here, is not asked', async () => {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     try {
       t.clock.t += 5 * 60_000
       await t.updater.tick()
       expect(t.asked).toEqual([])
       expect((await t.state())['old-box']).toMatchObject({ status: 'waiting', reason: 'worker_not_connected' })
       await t.report()
-      t.settings.version = '2026.12.10+pr7'
+      t.settings.version = '2026.12.210+pr7'
       await t.updater.tick()
       expect(t.asked).toEqual([])
       expect((await t.state())['old-box']).toMatchObject({ status: 'held' })
@@ -264,26 +264,26 @@ describe('worker auto-update on the primary', () => {
 
 describe('a pinned update on the wire and on the worker', () => {
   test('only a plain release version, a source only with a version; the proof covers both', () => {
-    expect(parseCommandSpec({ kind: 'update', version: '2026.12.10', source: 'official' })).toEqual({ kind: 'update', version: '2026.12.10', source: 'official' })
+    expect(parseCommandSpec({ kind: 'update', version: '2026.12.210', source: 'official' })).toEqual({ kind: 'update', version: '2026.12.210', source: 'official' })
     expect(parseCommandSpec({ kind: 'update' })).toEqual({ kind: 'update' })
-    for (const bad of ['2026.12.10-beta.1', '2026.12.10+pr7', 'v2026.12.10', '../x', 7]) expect(parseCommandSpec({ kind: 'update', version: bad })).toBeNull()
+    for (const bad of ['2026.12.210-beta.1', '2026.12.210+pr7', 'v2026.12.210', '../x', 7]) expect(parseCommandSpec({ kind: 'update', version: bad })).toBeNull()
     expect(parseCommandSpec({ kind: 'update', source: 'official' })).toBeNull()
-    expect(parseCommandSpec({ kind: 'restart', version: '2026.12.10' })).toEqual({ kind: 'restart' })
+    expect(parseCommandSpec({ kind: 'restart', version: '2026.12.210' })).toEqual({ kind: 'restart' })
     const n = 'a'.repeat(32)
     const base = { id: 'c-0123456789', kind: 'update' as const }
-    const pinned = commandProof('e', n, { ...base, version: '2026.12.10', source: 'official' }, n)
-    expect(pinned).not.toBe(commandProof('e', n, { ...base, version: '2026.12.11', source: 'official' }, n))
-    expect(pinned).not.toBe(commandProof('e', n, { ...base, version: '2026.12.10', source: 'https://mirror.example.com' }, n))
+    const pinned = commandProof('e', n, { ...base, version: '2026.12.210', source: 'official' }, n)
+    expect(pinned).not.toBe(commandProof('e', n, { ...base, version: '2026.12.211', source: 'official' }, n))
+    expect(pinned).not.toBe(commandProof('e', n, { ...base, version: '2026.12.210', source: 'https://mirror.example.com' }, n))
     // Unpinned: the same proof an older worker computes.
     expect(commandProof('e', n, base, n)).toBe(commandProof('e', n, { id: base.id, kind: 'update' }, n))
   })
 
   test('the primary confirms a pinned update only as sent; an older worker that reads no version is still confirmed', async () => {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     try {
       const e = (await loadWorkers(authDir(t.home))).workers[0]!.tokenHash
-      for (const [sent, ok] of [[{ version: '2026.12.9', source: 'official' }, false], [{ version: '2026.12.10', source: 'elsewhere' }, false], [{}, true]] as const) {
-        const enq = await t.svc.enqueue({ worker: 'old-box', kind: 'update', version: '2026.12.10', source: 'official' })
+      for (const [sent, ok] of [[{ version: '2026.12.209', source: 'official' }, false], [{ version: '2026.12.210', source: 'elsewhere' }, false], [{}, true]] as const) {
+        const enq = await t.svc.enqueue({ worker: 'old-box', kind: 'update', version: '2026.12.210', source: 'official' })
         if (!enq.ok) throw new Error(enq.error)
         const offer = (await t.svc.claimNext('old-box', e))!
         expect(await t.svc.authorize('old-box', e, { id: offer.id, kind: 'update', ...sent }, offer.deliveryNonce!)).toBe(ok)
@@ -293,18 +293,18 @@ describe('a pinned update on the wire and on the worker', () => {
   })
 
   test('the worker refuses an older release and another source; the same release is already done', () => {
-    expect(updateTargetCheck({ version: '2026.12.9', source: 'official' }, '2026.12.10')).toEqual({ refuse: 'downgrade_refused' })
-    expect(updateTargetCheck({ version: '2026.12.11', source: 'https://mirror.example.com' }, '2026.12.10')).toEqual({ refuse: 'foreign_release_source' })
-    expect(updateTargetCheck({ version: '2026.12.10', source: 'official' }, '2026.12.10+pr3')).toEqual({ current: '2026.12.10+pr3' })
-    expect(updateTargetCheck({ version: '2026.12.11', source: 'official' }, '2026.12.10')).toEqual({})
-    expect(updateTargetCheck({}, '2026.12.10')).toEqual({})
+    expect(updateTargetCheck({ version: '2026.12.209', source: 'official' }, '2026.12.210')).toEqual({ refuse: 'downgrade_refused' })
+    expect(updateTargetCheck({ version: '2026.12.211', source: 'https://mirror.example.com' }, '2026.12.210')).toEqual({ refuse: 'foreign_release_source' })
+    expect(updateTargetCheck({ version: '2026.12.210', source: 'official' }, '2026.12.210+pr3')).toEqual({ current: '2026.12.210+pr3' })
+    expect(updateTargetCheck({ version: '2026.12.211', source: 'official' }, '2026.12.210')).toEqual({})
+    expect(updateTargetCheck({}, '2026.12.210')).toEqual({})
   })
 })
 
 describe('worker auto-update behind clones', () => {
   const MIN = 60_000
   async function withClones() {
-    const t = await setup({ 'old-box': '2026.12.8' })
+    const t = await setup({ 'old-box': '2026.12.208' })
     const w = { jobs: false, clones: ['i-aaaaaaaa', 'i-bbbbbbbb'] as string[] }
     const told: { id: string; text: string }[] = []
     const ended: { id: string; reason: string }[] = []
@@ -344,7 +344,7 @@ describe('worker auto-update behind clones', () => {
       await c.t.report()
       await c.updater.tick()
       expect(c.told.map(x => x.id)).toEqual(['i-aaaaaaaa', 'i-bbbbbbbb'])
-      expect(c.told[0]!.text).toBe('This computer is updating to v2026.12.10; this clone will end in 5 minutes. Start a new one afterwards.')
+      expect(c.told[0]!.text).toBe('This computer is updating to v2026.12.210; this clone will end in 5 minutes. Start a new one afterwards.')
       expect(c.ended).toEqual([])
       c.t.clock.t += 4 * MIN
       await c.t.report()
