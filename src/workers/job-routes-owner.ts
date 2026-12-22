@@ -99,7 +99,7 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
         info: isOwnerSession(ctx) ? cached.info : null,
         // Owner only: it names releases, as info does.
         selfCheck: isOwnerSession(ctx) && cached.info?.selfCheck ? { status: cached.info.selfCheck.status, text: selfCheckWords(cached.info.selfCheck) } : null,
-        autoUpdate: a && isOwnerSession(ctx) ? { status: a.status, target: a.target, at: a.at, text: autoUpdateWords(a, e => commandErrorWords(e, w.name)) } : null,
+        autoUpdate: a && isOwnerSession(ctx) ? { status: a.status, target: a.target, at: a.at, text: autoUpdateWords(a, (e, detail) => commandErrorWords(e, w.name, detail)) } : null,
       }
     }))
     return Response.json({

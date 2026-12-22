@@ -4,8 +4,8 @@
 /** How long a command may wait for its worker, or run there, before it fails. */
 export const COMMAND_TIMEOUT_MS = 10 * 60 * 1000
 
-/** A failed command's error, in words for the owner (the card and the CLI). */
-export function commandErrorWords(error: string | undefined, worker: string): string {
+/** A failed command's error, in words for the owner (the card and the CLI). `reason`: what the worker said went wrong, when it did. */
+export function commandErrorWords(error: string | undefined, worker: string, reason?: string): string {
   switch (error) {
     case 'worker_not_connected': return `${worker} did not connect within ${COMMAND_TIMEOUT_MS / 60_000} minutes, so this was not run. Check it on that computer: seeyourai worker status`
     case 'command_timed_out': return `${worker} took the command but did not report back within ${COMMAND_TIMEOUT_MS / 60_000} minutes`
@@ -19,7 +19,7 @@ export function commandErrorWords(error: string | undefined, worker: string): st
     case 'command_cancelled': return `withdrawn before ${worker} took it`
     case 'claude_account_unknown': return `${worker} does not have that Claude account any more, or its folder is missing`
     case 'claude_account_signed_out': return `that Claude account is not signed in on ${worker}: sign it in there first`
-    case 'command_failed': return `the command failed on ${worker}`
+    case 'command_failed': return `the command failed on ${worker}${reason ? `: ${reason}` : ''}`
     default: return error ?? `the command failed on ${worker}`
   }
 }

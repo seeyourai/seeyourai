@@ -49,6 +49,8 @@ export interface AutoUpdateRecord {
   reached?: string
   /** Why it waits, failed or is held (a worker command error, or words). */
   reason?: string
+  /** What the worker said went wrong, cleaned (worker-update-failure.ts); absent from an older worker. */
+  detail?: string
   commandId?: string
   /** When this record last changed (ms). */
   at: number
@@ -105,14 +107,14 @@ export async function readAutoUpdateState(home: string): Promise<AutoUpdateState
 }
 
 /** One line for the owner: where a worker's auto-update stands. */
-export function autoUpdateWords(r: AutoUpdateRecord | undefined, words: (error: string) => string = e => e): string | null {
+export function autoUpdateWords(r: AutoUpdateRecord | undefined, words: (error: string, detail?: string) => string = e => e): string | null {
   if (!r) return null
   switch (r.status) {
     case 'queued': return `updating to v${r.target}…`
     case 'waiting': return `will update to v${r.target}: ${r.reason === WAITING_CLONES ? (r.clonesToldAt ? 'its clones were told they will end for the update' : 'waiting for its clones to go quiet; they end for the update if they have not by then') : r.reason === WORKER_BUSY ? 'waiting for its job to finish' : r.reason === 'worker_not_connected' ? 'waiting for it to connect' : r.reason === 'worker_paused' ? 'it is paused' : 'waiting'}`
     case 'done': return `updated to v${r.reached ?? r.target}${r.from ? ` (from v${r.from})` : ''}`
     case 'held': return `not updated to v${r.target}: ${r.reason ?? 'held'}`
-    case 'failed': return `update to v${r.target} failed: ${words(r.reason ?? 'command_failed')}${r.attempts >= MAX_ATTEMPTS ? ' (gave up for this release; update it by hand)' : ''}`
+    case 'failed': return `update to v${r.target} failed: ${words(r.reason ?? 'command_failed', r.detail)}${r.attempts >= MAX_ATTEMPTS ? ' (gave up for this release; update it by hand)' : ''}`
   }
 }
 
@@ -202,8 +204,8 @@ export function createWorkerAutoUpdater(o: WorkerAutoUpdaterOpts): WorkerAutoUpd
         continue
       }
       const attempts = r.attempts + 1
-      state[name] = { ...r, status: 'failed', reason: error, at: ts, attempts, ...(attempts < MAX_ATTEMPTS ? { nextAt: ts + FAIL_RETRY_MS } : { nextAt: undefined }) }
-      log(`${name}: update to v${r.target} failed: ${error}`)
+      state[name] = { ...r, status: 'failed', reason: error, detail: cmd.reason, at: ts, attempts, ...(attempts < MAX_ATTEMPTS ? { nextAt: ts + FAIL_RETRY_MS } : { nextAt: undefined }) }
+      log(`${name}: update to v${r.target} failed: ${error}${cmd.reason ? `: ${cmd.reason}` : ''}`)
     }
 
     if (!o.enabled()) {
@@ -226,7 +228,7 @@ export function createWorkerAutoUpdater(o: WorkerAutoUpdaterOpts): WorkerAutoUpd
         // Not known yet: it reports its version when it connects.
         if (!theirs) continue
         if (semverOrder(theirs, own) >= 0) {
-          if (r && r.status !== 'done' && semverOrder(theirs, r.target) >= 0) state[w.name] = { ...r, status: 'done', reason: undefined, nextAt: undefined, at: ts }
+          if (r && r.status !== 'done' && semverOrder(theirs, r.target) >= 0) state[w.name] = { ...r, status: 'done', reason: undefined, detail: undefined, nextAt: undefined, at: ts }
           continue
         }
         const same = r?.target === own

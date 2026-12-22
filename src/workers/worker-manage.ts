@@ -16,6 +16,7 @@ import { hasUsableBrowser } from './browser-check.ts'
 import { hasGpu } from './gpu-check.ts'
 import { readSelfCheck } from './worker-self-check.ts'
 import { commandProof, describeCommand, OFFICIAL_RELEASE_SOURCE, WORKER_BUSY, WORKER_EXTRA_COMMANDS, type WorkerCommandClaim, type WorkerInfo } from './worker-commands.ts'
+import { failureReason } from './worker-update-failure.ts'
 import { boundInspect, INSPECT_LOG_LINES, INSPECT_LOG_READ_BYTES, lastLines, type WorkerInspect } from './worker-inspect.ts'
 import { semverOrder } from '../lib/core/semver-order.ts'
 import { execCapture } from '../lib/core/proc.ts'
@@ -355,7 +356,7 @@ export async function runManagementCommand(
           const r = await d.manage.runUpdate(cmd.version)
           return r.ok
             ? finish({ ok: true, result: { oldVersion: r.oldVersion, newVersion: r.newVersion, updated: r.updated } })
-            : finish({ ok: false, error: 'command_failed' })
+            : finish({ ok: false, error: 'command_failed', reason: failureReason(r.error) })
         }
         if (cmd.kind === 'restart' && d.manage?.restartService) {
           const r = await d.manage.restartService()
@@ -400,7 +401,7 @@ export async function runManagementCommand(
         return finish({ ok: true, result: { agent, action, ...(d.manage?.controlAgent ? { did: r.did } : {}) } })
       }
     }
-  } catch {
-    return finish({ ok: false, error: 'command_failed' })
+  } catch (e) {
+    return finish({ ok: false, error: 'command_failed', ...(cmd.kind === 'update' ? { reason: failureReason(e instanceof Error ? e.message : String(e)) } : {}) })
   }
 }

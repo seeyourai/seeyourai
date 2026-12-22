@@ -280,7 +280,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
         if (cmd.auditWriteFailed) setAuditWarning(true)
       }
       if (cmd.status === 'failed') {
-        setNote({ tone: 'err', text: commandErrorWords(cmd.error, worker.name) })
+        setNote({ tone: 'err', text: commandErrorWords(cmd.error, worker.name, cmd.reason) })
       } else if (cmd.status === 'done') {
         if (kind === 'update') {
           setNote(workerUpdateResult(cmd))
@@ -337,7 +337,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
           </div>
         )}
         {worker.autoUpdate?.text && (
-          <div className={`small mt-1.5 ${worker.autoUpdate.status === 'failed' || worker.autoUpdate.status === 'held' ? 'text-err' : 'muted'}`} data-testid="worker-auto-update">
+          <div className={`small mt-1.5 [overflow-wrap:anywhere] ${worker.autoUpdate.status === 'failed' || worker.autoUpdate.status === 'held' ? 'text-err' : 'muted'}`} data-testid="worker-auto-update">
             Auto-update: {worker.autoUpdate.text}
           </div>
         )}
@@ -424,7 +424,7 @@ export function WorkerCard({ worker, isOwner, newest = null, onChanged, embedded
         {inspected && <InspectPanel inspect={inspected} onClose={() => setInspected(null)} />}
         {auditWarning && <div role="status" className="tiny mt-2 text-warn">Worker command audit write failed.</div>}
         {note && (
-          <div role="status" className={`tiny mt-2 ${note.tone === 'err' ? 'text-err' : 'text-ok'}`}>
+          <div role="status" className={`tiny mt-2 [overflow-wrap:anywhere] ${note.tone === 'err' ? 'text-err' : 'text-ok'}`}>
             {note.text}
           </div>
         )}
@@ -485,7 +485,7 @@ export function UpdateAllWorkers({ workers, newest, isOwner, onChanged }: { work
           cmd = res.command
           setWaitWords(commandWaitWords('update', cmd.status, res.connected, name))
         }
-        result = cmd.status === 'failed' ? { tone: 'err', text: commandErrorWords(cmd.error, name) } : workerUpdateResult(cmd)
+        result = cmd.status === 'failed' ? { tone: 'err', text: commandErrorWords(cmd.error, name, cmd.reason) } : workerUpdateResult(cmd)
       } catch (e) {
         result = { tone: 'err', text: e instanceof Error ? e.message : String(e) }
       }
@@ -509,7 +509,7 @@ export function UpdateAllWorkers({ workers, newest, isOwner, onChanged }: { work
         </div>
       )}
       {results.map(r => (
-        <div key={r.name} role="status" className={`tiny mt-1 ${r.tone === 'err' ? 'text-err' : 'text-ok'}`} data-testid={`update-all-result-${r.name}`}>
+        <div key={r.name} role="status" className={`tiny mt-1 [overflow-wrap:anywhere] ${r.tone === 'err' ? 'text-err' : 'text-ok'}`} data-testid={`update-all-result-${r.name}`}>
           {r.name}: {r.text}
         </div>
       ))}
