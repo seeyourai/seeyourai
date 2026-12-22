@@ -15,6 +15,7 @@
 import { fullSessionRefusal, memberDeniedResponse, requireFull, requireSignedInSession, type RouteCtx, threadOk } from '../access/index.ts'
 import type { ChatFeed, FeedPage } from '../chat/index.ts'
 import { FEED_MAX_WAIT_MS } from '../chat/app.ts'
+import { rosterFor } from '../host/index.ts'
 import { isNotifyMode, NOTIFY_MODES, readNotifyModes, writeNotifyMode } from './settings.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 
@@ -40,7 +41,8 @@ async function settingsRoute(req: Request, ctx: RouteCtx, o: NotifySettingsOpts)
   if (refused) return refused
   const answer = async () => {
     const modes = readNotifyModes(o.home)
-    return Response.json({ bots: (await o.bots()).map(bot => ({ bot, mode: modes[bot] ?? 'on' })), modes: NOTIFY_MODES }, nostore)
+    const { leaveOut } = rosterFor(ctx, o.home)
+    return Response.json({ bots: (await o.bots()).filter(b => b !== leaveOut).map(bot => ({ bot, mode: modes[bot] ?? 'on' })), modes: NOTIFY_MODES }, nostore)
   }
   if (req.method === 'GET') return answer()
   if (req.method !== 'POST') return no('GET or POST only', 405)
@@ -81,5 +83,8 @@ export async function notifyRoutes(req: Request, url: URL, ctx: RouteCtx, o: { f
   if (member && !ctx.person) return memberDeniedResponse()
   const kinds = !member && p.get('kinds') === 'permission' && fullSessionRefusal(ctx) === null
   const page = await o.feed.read({ cursor: p.get('cursor'), since: p.get('since'), waitMs, signal: req.signal, kinds })
-  return Response.json(member ? feedForPerson(page, ctx.person!) : page, nostore)
+  if (member) return Response.json(feedForPerson(page, ctx.person!), nostore)
+  // The Steward's messages are its owner's: dropped for another computer, as a person's hidden ones are.
+  const { leaveOut } = o.settings ? rosterFor(ctx, o.settings.home) : {}
+  return Response.json(leaveOut ? { ...page, items: page.items.filter(i => i.bot !== leaveOut) } : page, nostore)
 }

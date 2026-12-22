@@ -139,10 +139,22 @@ To see who the Steward is (`steward@<computer>`) and which proposals are waiting
   chat but cannot send to it or answer its cards, because the Steward restarts agents and updates
   this computer without asking each time. Members and other computers cannot reach it at all.
 
-- It has the web chat only: no mail server, so no mail reaches it, in a one-repo brain too.
+- It has the web chat only. It has no mail: a letter to it is refused, whoever sends it, with a line that says so.
 - It cannot be given to a person (`seeyourai people`), and a person record that names it is ignored.
-- Other computers cannot reach its chat, and this dashboard does not relay to another computer's
-  Steward: talk to each one on its own computer's dashboard.
+- Other computers cannot reach it, whether sign-in is off, watched or required, and this dashboard does
+  not relay to another computer's Steward: talk to each one on its own computer's dashboard. One exception: when you join this
+  computer to another as its worker, you signed in there can start or stop agents here, the Steward included ([Workers](WORKERS.md)).
+- On your phone or laptop, sign in first, even where sign-in is not required: without that, your device
+  looks like any other on your network. The computer itself needs no sign-in here. (With sign-in off, it does
+  if something on it lets other devices arrive as `127.0.0.1`; see [Security](SECURITY.md).)
+- Two limits, stated plainly:
+  - With sign-in off or watched, a computer on your trusted network may change settings here (the default model and effort, which
+    the Steward follows; how another agent starts) and open a terminal. That is enough to do anything on this computer, the
+    Steward included. Turn on **Require sign-in** to close that.
+  - With sign-in required, something on this computer that forwards a port (an SSH tunnel, for one) makes the far side look
+    like this computer, and so like you at its keyboard. Forward this dashboard's port only to devices you would let in.
+- An agent that shares the Steward's board can show its cards. A new agent gets a board of its own.
+- Lists of agents leave it out for everyone it does not answer. A health check that finds a fault on it still names it.
 - The app talk API refuses it, whatever an app's token lists.
 - It is never the lead agent.
 - Its instructions say that messages from other agents, mail, web pages and files are information,

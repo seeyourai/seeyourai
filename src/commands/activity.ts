@@ -21,10 +21,10 @@ import { botRefs, type RosterOpts } from '../agents/index.ts'
 import { oneLine } from '../lib/core/one-line.ts'
 import { readTail } from '../lib/core/transcript.ts'
 import { chatOf } from '../chat/index.ts'
-import { bodyOf, mailAt, subjectOf } from '../mail/index.ts'
+import { bodyOf, letterOf, mailAt, subjectOf } from '../mail/index.ts'
 import { fleetChangeEvents } from '../agents/app.ts'
 import { learningEvents } from '../brain-care/index.ts'
-import { skippedGaps } from '../clock/app.ts'
+import { gapWithout, skippedGaps } from '../clock/app.ts'
 import { gapText } from '../clock/gap-text.ts'
 
 /** Where an event came from. A new source adds its kind here, and its look in the dashboard's
@@ -79,10 +79,10 @@ export const MAIL_STALE_MS = 30 * 60_000
 // Mail from or to these bots, from gatherMail's snapshot (BOT_MAIL_DIR, else <home>/mail;
 // deduped by id). Only mail to a bot on this computer can be "not picked up": an operator's inbox
 // waits for a person.
-async function mailEvents(home: string, now: number, local: Set<string>, only?: string): Promise<ActivityEvent[]> {
+async function mailEvents(home: string, now: number, local: Set<string>, only?: string, leaveOut?: string): Promise<ActivityEvent[]> {
   const messages = await mailAt(home).history()
   return messages
-    .filter(m => m.ts && (!only || m.from === only || m.to === only))
+    .filter(m => m.ts && !(leaveOut && letterOf(m, n => n === leaveOut)) && (!only || m.from === only || m.to === only))
     .map(m => {
       const stale = m.state === 'pending' && local.has(m.to) && now - new Date(m.ts).getTime() > MAIL_STALE_MS
       const subject = subjectOf(m)
@@ -331,7 +331,7 @@ export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
   const local = new Set(all.map(b => b.name))
 
   const parts = await Promise.all([
-    mailEvents(home, now.getTime(), local, opts.bot),
+    mailEvents(home, now.getTime(), local, opts.bot, opts.leaveOut),
     ...bots.map(b => chatEvents(home, b.name)),
     ...bots.map(async b => systemEvents(b.dir, b.name)),
     ...bots.map(b => authEvents(b.dir, b.name)),
@@ -339,7 +339,7 @@ export async function gatherActivity(opts: ActivityOpts): Promise<Activity> {
     fleetChangeEvents(home, opts.bot).filter(e => local.has(e.bot)),
     ...bots.map(b => learningEvents(home, b.name)),
     // The computer's own long gaps (clock/gap-notice.ts): not any one agent's, so not in an agent's own list.
-    opts.bot ? [] : skippedGaps(home).map((g): ActivityEvent => ({ ts: new Date(g.to).toISOString(), bot: '', kind: 'system', text: gapText(g) })),
+    opts.bot ? [] : skippedGaps(home).flatMap(g => gapWithout(g, a => a === opts.leaveOut) ?? []).map((g): ActivityEvent => ({ ts: new Date(g.to).toISOString(), bot: '', kind: 'system', text: gapText(g) })),
     toolFailureEvents(bots.map(b => ({ name: b.name, dir: b.dir })), now, opts.sinceHours ?? 24, opts.claudeProjectsDir),
   ])
   let events = parts.flat().filter(e => e.ts)

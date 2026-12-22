@@ -17,6 +17,7 @@ import { DEFAULT_PORT } from '../service/index.ts'
 import { isDisabled } from '../agents/index.ts'
 import { parseEnvFile } from '../lib/core/env-file.ts'
 import { pastUsernameHint, resolveBot, type BotNames } from '../agents/names.ts'
+import { noMailFor } from './no-mail.ts'
 
 // A mail record is a mail envelope. `text` mirrors `body` for readers still keyed on it.
 // subject/body/via are optional so legacy records parse; read them via bodyOf()/subjectOf().
@@ -148,6 +149,9 @@ export async function deliverRecord(
   for (const v of [rec.to, rec.id]) {
     if (!isMailboxName(String(v ?? ''))) throw new Error(`refusing mail record: '${v}' is not a plain name`)
   }
+
+  const none = noMailFor(seeyouraiHome, rec.to)
+  if (none) throw new MailValidationError(none)
 
   // A declared bot is accepted even if its channel never ran; checked only when a bots dir is known.
   if (opts.requireKnown && opts.botsDir) {
@@ -315,7 +319,7 @@ export async function routeMessage(
   return { conversationId: r.conversationId, id: r.id, remote: true, host: addr.host!, ip: r.ip }
 }
 
-// Thrown by ingestRemoteRecord on a malformed payload so the daemon can map it
+// Thrown on a malformed payload, or for an agent that has no mail, so the daemon can map it
 // to a 400 (bad request) rather than a 500 (our fault).
 export class MailValidationError extends Error {}
 
@@ -485,7 +489,12 @@ export interface GatherMailOpts {
   limit?: number
   /** Only mail whose file is newer than this many ms ago. Unset = no window (a migration reads all). */
   windowMs?: number
+  /** Leave out letters from or to these: the Steward's old ones, for a caller it never answers (host/gate.ts hiddenFrom). */
+  hidden?: (name: string) => boolean
 }
+
+/** Is a letter from or to one of these (or a job or copy of it, `<name>+<id>`)? */
+export const letterOf = (m: Pick<MailRecord, 'from' | 'to'>, is: (name: string) => boolean): boolean => [m.from, m.to].some(a => is(String(a ?? '').split('+')[0]!))
 
 /** The epoch ms a mail file's name starts with (`${epochMs}-${id}.json`), or null when it has none. */
 const fileEpoch = (name: string): number | null => {
@@ -523,7 +532,7 @@ export async function gatherMail(seeyouraiHome: string, opts: GatherMailOpts = {
   const read = async (e: (typeof entries)[number]) => {
     try {
       const rec = JSON.parse(await readFile(join(mailRoot, e.rel), 'utf8')) as MailRecord
-      return { ...rec, state: e.state } as MailMessage
+      return opts.hidden && letterOf(rec, opts.hidden) ? null : { ...rec, state: e.state } as MailMessage
     } catch {
       return null
     }

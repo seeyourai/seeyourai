@@ -18,7 +18,7 @@ import { recordWaitingCheck, type WhenJob } from './check.ts'
 import { isCheckApproved } from './check-approval.ts'
 import { launchWhenCheck } from './check-run.ts'
 import { forgetGoneWaiting, markWaitingTold, noteWaitingCheck, waitingCheckNotice } from './check-waiting.ts'
-import { mailAt } from '../mail/index.ts'
+import { mailAt, noMailFor } from '../mail/index.ts'
 
 /** How late a one-time schedule may still fire (e.g. after sleep) before being marked missed. */
 export const ONE_TIME_GRACE_MS = 12 * 60 * 60_000
@@ -46,7 +46,7 @@ export interface CheckHooks {
  */
 async function tellIfCheckWaits(ctx: BotContext, name: string, text: string, now: Date, log: Logger, tell?: (agent: string, text: string) => Promise<void>): Promise<void> {
   const command = parseWhen(text)
-  if (!command) return
+  if (!command || noMailFor(ctx.seeyouraiHome, ctx.botName)) return
   try {
     const seen = noteWaitingCheck(ctx.seeyouraiHome, ctx.botName, name, command, whenTimeoutSec(text), now.getTime())
     if (!seen?.tell) return

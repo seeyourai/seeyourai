@@ -48,6 +48,8 @@ export interface ExposureOpts {
   userHome?: string
   /** Only this agent. */
   agent?: string
+  /** Not this one: the Steward, for a caller it never answers (host/gate.ts rosterFor). */
+  leaveOut?: string
   /** Names of people and devices as well as counts. */
   names?: boolean
   now?: () => Date
@@ -282,7 +284,7 @@ const safeRead = (p: string): string => { try { return readFileSync(p, 'utf8') }
 export async function collectExposure(o: ExposureOpts): Promise<ExposureReport> {
   const userHome = o.userHome ?? homedir()
   const now = (o.now ?? (() => new Date()))()
-  const declared = (await readDeclared(botsDirOf(o.home), { sort: true, unreadable: 'skip' })) ?? []
+  const declared = ((await readDeclared(botsDirOf(o.home), { sort: true, unreadable: 'skip' })) ?? []).filter(d => d.name !== o.leaveOut)
   const auth = await loadAuth(authDir(o.home)).catch(() => null)
   const people = Object.values(auth?.people ?? {}).map(p => ({ name: p.name, role: p.role, agents: p.agents ?? [] }))
   const userBrowser = userBrowserSources(userHome)

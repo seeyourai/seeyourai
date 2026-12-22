@@ -86,7 +86,9 @@ export function mailAt(home: string, places: MailPlaces = {}): Mail {
 }
 
 export { type BotAddress, parseBotAddress } from './address.ts'
+/** Why nobody can write to this name (the Steward has no mail), or null. */
+export { noMailFor } from './no-mail.ts'
 export { fileEpoch, letterBefore, type Mailbox } from './mailbox.ts'
-export { bodyOf, type MailRecord, subjectOf } from './store.ts'
+export { bodyOf, letterOf, type MailRecord, subjectOf } from './store.ts'
 /** The computers seen here and the ones mail went to or came from (migrations/004). */
 export { mailHistory } from './computers.ts'

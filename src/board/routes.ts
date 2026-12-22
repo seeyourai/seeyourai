@@ -20,7 +20,7 @@ import { HUMAN } from '../lib/core/board-model.ts'
 import { mergeFeeds, type FeedEvent } from './feed.ts'
 import { loadSpaces, workByBot } from './all.ts'
 import { sharedScanCache } from './usage-turns.ts'
-import { isMaintainerBot } from '../host/index.ts'
+import { isMaintainerBot, rosterFor } from '../host/index.ts'
 import { learningFeed } from '../brain-care/index.ts'
 import { runUsage } from './usage-run.ts'
 import { mailAt } from '../mail/index.ts'
@@ -79,7 +79,8 @@ export function boardAuthor(ctx: Pick<RouteCtx, 'via' | 'profile' | 'signIn' | '
 }
 
 export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: BoardOpts): Promise<Response | null> {
-  const bots = knownBots(o)
+  // Lists of every agent leave the Steward out for a caller it never answers.
+  const bots = { ...knownBots(o), ...rosterFor(ctx, homeOf(o)) }
   if (url.pathname === '/api/board/waiting') {
     const denied = requireFull(ctx.access)
     if (denied) return denied
@@ -99,7 +100,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     if (req.method !== 'GET') return no('GET only', 405)
     const q = url.searchParams
     try {
-      const r = await runUsage({ home: homeOf(o), now: (o.now ?? (() => new Date()))(), id: q.get('id') || undefined, by: q.get('by') || undefined, since: q.get('since') || undefined, bot: q.get('bot') || undefined, turns: { cache: sharedScanCache() } })
+      const r = await runUsage({ home: homeOf(o), now: (o.now ?? (() => new Date()))(), id: q.get('id') || undefined, by: q.get('by') || undefined, since: q.get('since') || undefined, bot: q.get('bot') || undefined, ...rosterFor(ctx, homeOf(o)), turns: { cache: sharedScanCache() } })
       const outliers = q.get('outliers')
       const only = outliers === '1' || outliers === 'true'
       return Response.json(only && r && typeof r === 'object' && 'outliers' in r ? { ...r, groups: [] } : r, nostore)

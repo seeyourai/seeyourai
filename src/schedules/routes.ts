@@ -29,6 +29,7 @@ import { runSchedule } from './run.ts'
 import { errorText, homeOf, knownBots } from '../commands/route-kit.ts'
 import { ownerSessionRefusal, requireFull, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
+import { rosterFor } from '../host/index.ts'
 import { computerZone } from '../lib/core/dates.ts'
 
 export interface ScheduleRouteOpts {
@@ -82,7 +83,8 @@ export async function scheduleRoutes(req: Request, url: URL, ctx: RouteCtx, o: S
   const denied = requireFull(ctx.access)
   if (denied) return denied
   const now = (o.now ?? (() => new Date()))()
-  const bots = knownBots(o)
+  // Lists of every agent leave the Steward out for a caller it never answers.
+  const bots = { ...knownBots(o), ...rosterFor(ctx, homeOf(o)) }
 
   try {
     if (path === '/api/schedules/checks-waiting') {

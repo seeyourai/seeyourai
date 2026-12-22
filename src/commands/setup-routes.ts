@@ -5,7 +5,7 @@
 
 import { hostname } from 'node:os'
 import { declaredBots, botBusy, declaredBot } from '../agents/index.ts'
-import { describeBrainFolder } from '../brain-care/app.ts'
+import { describeBrainFolder, withoutAgents } from '../brain-care/app.ts'
 import { providerStateDir } from '../screen/session-notes.ts'
 import { assertSessionOurs, type OurHome } from '../lib/system/session-owner.ts'
 import { answerScreen, botScreen, type ScreenDeps, ScreenError } from '../session/control.ts'
@@ -14,6 +14,7 @@ import { holdInput } from '../screen/index.ts'
 import { blocking, machineChecks, noOllama, type MachineCheck, type MachineDeps } from './machine-check.ts'
 import { errorText } from './route-kit.ts'
 import { requireFull, type RouteCtx } from '../access/index.ts'
+import { hiddenFrom } from '../host/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 
 export interface SetupDeps {
@@ -84,7 +85,8 @@ export async function setupRoutes(req: Request, url: URL, ctx: RouteCtx, o: Setu
           view = login.state()
         }
         const note = login.keychainNote()
-        return ok({ host: hostname().split('.')[0], bots, needs, claude: { ...auth, ...(note ? { note } : {}) }, login: view, pull: pull.state(), brain: describeBrainFolder(o.seeyouraiHome) })
+        const hidden = hiddenFrom(ctx, o.seeyouraiHome)
+        return ok({ host: hostname().split('.')[0], bots: bots.filter(b => !hidden(b.name)), needs, claude: { ...auth, ...(note ? { note } : {}) }, login: view, pull: pull.state(), brain: withoutAgents(describeBrainFolder(o.seeyouraiHome), hidden) })
       }
       case 'ollama': {
         const bots = await declaredBots(o.seeyouraiHome, o.hasSession)

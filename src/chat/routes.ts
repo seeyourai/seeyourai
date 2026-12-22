@@ -18,7 +18,7 @@ import { reactionNote } from '../../channels/web/reactions.ts'
 import { LEARN_RE, learnFromChat } from '../brain-care/index.ts'
 import { failed, homeOf, knownBots } from '../commands/route-kit.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
-import { MAINTAINER_NEEDS_SCOPE, MAINTAINER_ONLY_OWNER, isMaintainerBot } from '../host/index.ts'
+import { hostClosedTo, MAINTAINER_NEEDS_SCOPE, MAINTAINER_ONLY_OWNER, isMaintainerBot } from '../host/index.ts'
 import { proposalAnswerRefusal, proposalCard, ProposalError, settleProposal } from '../host/proposals.ts'
 
 /** A Steward is its owner's alone (docs/STEWARD.md): never a person's device, never another computer. */
@@ -84,7 +84,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
       const ref = await resolveBotRef(botName, { ...knownBots(o), seeyouraiHome: home })
       if (!ref) return Response.json({ error: `unknown agent '${botName}' (unknown bot)` }, { status: 404 })
       // The Steward: never a person's device and never another computer, whatever else lets them in.
-      if (isMaintainerBot(home, ref.name) && (ctx.scope === 'member' || ctx.person || ctx.via === 'host')) return no(MAINTAINER_ONLY_OWNER, 403)
+      if (isMaintainerBot(home, ref.name) && hostClosedTo(ctx)) return no(MAINTAINER_ONLY_OWNER, 403)
       // Its allow list restarts and updates without asking: writing to it (messages, card answers, any POST/DELETE) needs No Terminal or above. Reading stays open to a Chat-only device.
       if (isMaintainerBot(home, ref.name) && req.method !== 'GET' && req.method !== 'HEAD' && ctx.scope && scopeBelow(ctx.scope, 'no-terminal')) return no(MAINTAINER_NEEDS_SCOPE, 403)
       // `perSource`: the "main" alias, where a message that names its source goes to that conversation's own thread.

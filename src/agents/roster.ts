@@ -31,6 +31,8 @@ export interface RosterOpts {
   seeyouraiHome?: string
   /** Also the bots declared in `<seeyouraiHome>/bots`. */
   includeDeclared?: boolean
+  /** A declared agent to leave out, whatever its folder is called (host/gate.ts rosterFor). */
+  leaveOut?: string
   hasSession: (session: string) => Promise<boolean>
 }
 
@@ -71,6 +73,7 @@ export async function botRefs(opts: Omit<RosterOpts, 'hasSession'>): Promise<Bot
     const home = opts.seeyouraiHome
     for (const { name, env } of (await readDeclared(botsDirOf(home), { sort: true, unreadable: 'throw' })) ?? []) {
       const dir = expandTilde(env.BOT_DIR || join(home, 'checkouts', name))
+      if (name === opts.leaveOut) { refs.delete(dir); continue }
       const had = refs.get(dir)
       const followed = deliveryOf(env) === 'type' ? undefined : name
       if (had) had.followed ??= followed

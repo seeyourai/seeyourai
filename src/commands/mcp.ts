@@ -8,6 +8,8 @@ import { planLeft } from '../plan/index.ts'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { schedulesOnComputer, type GatherOpts } from '../schedules/index.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
+import type { RouteCtx } from '../access/index.ts'
+import { rosterFor } from '../host/index.ts'
 
 export interface McpOpts {
   botsDir?: string
@@ -69,12 +71,14 @@ const importSdk = async () => {
 }
 let sdk: Promise<Sdk> | undefined
 
-function buildServer({ Server, CallToolRequestSchema, ListToolsRequestSchema }: Sdk, opts: McpOpts): Server {
+function buildServer({ Server, CallToolRequestSchema, ListToolsRequestSchema }: Sdk, opts: McpOpts, ctx: RouteCtx): Server {
+  const { leaveOut } = rosterFor(ctx, opts.seeyouraiHome ?? defaultHarnessHome())
   const gather = () =>
     schedulesOnComputer({
       botsDir: opts.botsDir,
       seeyouraiHome: opts.seeyouraiHome,
       includeDeclared: true,
+      ...(leaveOut ? { leaveOut } : {}),
       hasSession: opts.hasSession,
     }).list()
 
@@ -108,7 +112,7 @@ function buildServer({ Server, CallToolRequestSchema, ListToolsRequestSchema }: 
       const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
       try {
         const { runUsage, sharedScanCache } = await import('../board/app.ts')
-        const r = await runUsage({ home: opts.seeyouraiHome ?? defaultHarnessHome(), id: str(a.id), by: str(a.by), since: str(a.since), turns: { cache: sharedScanCache() } })
+        const r = await runUsage({ home: opts.seeyouraiHome ?? defaultHarnessHome(), id: str(a.id), by: str(a.by), since: str(a.since), ...(leaveOut ? { leaveOut } : {}), turns: { cache: sharedScanCache() } })
         const out = a.outliers === true && r && typeof r === 'object' && 'outliers' in r ? { ...r, groups: [] } : r
         return { content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] }
       } catch (e) {
@@ -124,10 +128,11 @@ function buildServer({ Server, CallToolRequestSchema, ListToolsRequestSchema }: 
 // Handle a /mcp request. The Web-Standard stateless transport can't be reused
 // across requests (it would collide message ids between clients), so we build a
 // fresh server+transport per request — cheap for a low-traffic admin endpoint.
-export function createMcpHandler(opts: McpOpts): (req: Request) => Promise<Response> {
-  return async req => {
+// `ctx`: who asks, as the gate worked it out, so the lists leave the Steward out for a caller it never answers.
+export function createMcpHandler(opts: McpOpts): (req: Request, ctx: RouteCtx) => Promise<Response> {
+  return async (req, ctx) => {
     const loaded = await (sdk ??= importSdk().catch(e => { sdk = undefined; throw e }))
-    const server = buildServer(loaded, opts)
+    const server = buildServer(loaded, opts, ctx)
     const transport = new loaded.WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
     await server.connect(transport)
     try {

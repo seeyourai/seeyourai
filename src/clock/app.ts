@@ -6,7 +6,8 @@
 //   POST /api/gap-notice/dismiss  { id }                       hide it (a newer gap shows again)
 
 import { declaredHosts, isOwnOrigin, requireFull, type RouteCtx } from '../access/index.ts'
-import { dismissGap, gapNotice } from './gap-notice.ts'
+import { hiddenFrom } from '../host/index.ts'
+import { dismissGap, gapNotice, gapWithout } from './gap-notice.ts'
 import { errorText } from '../commands/route-kit.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 
@@ -20,7 +21,9 @@ export async function gapNoticeRoutes(req: Request, url: URL, ctx: RouteCtx, o: 
   try {
     if (p === '/api/gap-notice') {
       if (req.method !== 'GET') return no('GET only', 405)
-      return Response.json({ notice: gapNotice(o.seeyouraiHome, (o.now ?? Date.now)()) }, nostore)
+      const notice = gapNotice(o.seeyouraiHome, (o.now ?? Date.now)())
+      const hidden = hiddenFrom(ctx, o.seeyouraiHome)
+      return Response.json({ notice: notice && gapWithout(notice, hidden) }, nostore)
     }
     if (req.method !== 'POST') return no('POST only', 405)
     if (req.headers.get('origin') === null || !isOwnOrigin(req, ctx.peerIp, declaredHosts())) return no('not from this dashboard', 403)
@@ -33,5 +36,5 @@ export async function gapNoticeRoutes(req: Request, url: URL, ctx: RouteCtx, o: 
   }
 }
 
-export { skippedGaps } from './gap-notice.ts'
+export { gapWithout, skippedGaps } from './gap-notice.ts'
 export { checkTickLiveness } from './silence.ts'

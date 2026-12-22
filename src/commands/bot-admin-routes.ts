@@ -3,7 +3,7 @@
 // "This machine". Every decision is made in new-agent/make.ts, bot-lifecycle.ts,
 // bot-ready.ts, agent-settings/provider.ts and machine-check.ts, which the CLI calls too.
 
-import { ACTS_KEY, actsOnItsOwn, isMaintainerEnv, MAINTAINER_FIXED, maintainerWriteGate } from '../host/index.ts'
+import { ACTS_KEY, actsOnItsOwn, hiddenFrom, isMaintainerEnv, MAINTAINER_FIXED, maintainerWriteGate } from '../host/index.ts'
 import { clearSwitchRecord, fitThreshold, gapsForBotDir, newSwitchRecord, readSleepWhy, readSwitchRecord, switchStatusOf, writeSwitchRecord } from '../session/app.ts'
 import { agentControl, botNow, botTrouble, interruptBot, type LifecycleDeps, type ReadyDeps, RestartQueue, staleBots, useSharedRestartQueue } from '../session/control.ts'
 import { requestWake, SleepRefusedError, sleepStateOf } from '../session/index.ts'
@@ -82,6 +82,8 @@ export interface BotAdminDeps {
   userHome?: string
   /** Restart an agent after a switch ("Switch & restart"). Default the same path as the restart route. */
   restartAgent?: (bot: string) => Promise<{ ok: boolean; error?: string }>
+  /** When a session began, to tell who runs old code. Default tmux's. */
+  sessionCreated?: (session: string) => Promise<string | null>
   /** An agent's screen, as the Buzz restart reads it to wait for the end of a turn. Default tmux's. */
   capturePane?: (session: string) => Promise<string | null>
 }
@@ -276,7 +278,8 @@ async function controlRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminO
   if (url.pathname === '/api/bots/restart-stale-when-idle') {
     if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
     if (!o.givenHarnessDir) return Response.json({ error: 'harness dir unknown on this daemon' }, { status: 500 })
-    const queued = await staleBots(homeOf(o), o.hasSession)
+    const hidden = hiddenFrom(ctx, homeOf(o))
+    const queued = (await staleBots(homeOf(o), o.hasSession, o.deps?.sessionCreated)).filter(b => !hidden(b))
     const q = idleQueue(o)
     for (const b of queued) q.add(b)
     return Response.json({ ok: true, queued }, nostore)
@@ -544,7 +547,9 @@ async function lifecycleRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdmi
   // and one request each held a phone's few connections while its chat was opening.
   if (statesPath) {
     if (req.method !== 'GET') return no('GET only', 405)
-    const names = [...new Set((url.searchParams.get('bots') ?? '').split(',').map(n => n.trim()).filter(Boolean))].slice(0, MAX_STATES)
+    // Left out rather than refused: another computer asks for every agent it lists.
+    const hidden = hiddenFrom(ctx, o.seeyouraiHome)
+    const names = [...new Set((url.searchParams.get('bots') ?? '').split(',').map(n => n.trim()).filter(Boolean))].slice(0, MAX_STATES).filter(n => !hidden(n))
     const states = await Promise.all(names.map(n => stateOf(n).catch(() => null)))
     return Response.json({ states: states.filter((st): st is Record<string, unknown> => st !== null) }, nostore)
   }
@@ -905,7 +910,11 @@ async function buzzRoutes(req: Request, url: URL, ctx: RouteCtx, o: BotAdminOpts
     } : {}),
   }
   try {
-    if (req.method === 'GET') return Response.json(await buzzStatus(deps), nostore)
+    if (req.method === 'GET') {
+      const st = await buzzStatus(deps)
+      const hidden = hiddenFrom(ctx, home)
+      return Response.json({ ...st, agents: st.agents.filter(a => !hidden(a.agent)) }, nostore)
+    }
     if (req.method !== 'POST') return no('GET or POST only', 405)
     const b = (await req.json().catch(() => null)) as Record<string, unknown> | null
     if (typeof b?.retry === 'string') {

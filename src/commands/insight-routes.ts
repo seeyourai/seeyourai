@@ -2,7 +2,7 @@
 // folder, the links bots declare, usage and telemetry from their transcripts, the
 // fleet and recent activity, and what one bot did on its other channels.
 
-import { isMaintainerBot, maintainerOf } from '../host/index.ts'
+import { isMaintainerBot, maintainerOf, rosterFor } from '../host/index.ts'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { leadBot, leadHasFullScope, botRefs, resolveBotRef, type RosterOpts, gatherLinks, LINKS_FILE, telegramStateDirOf, configSet } from '../agents/index.ts'
@@ -82,7 +82,8 @@ function hostRead(ctx: RouteCtx, url: URL, home: string): Response | null {
 }
 
 export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: InsightOpts): Promise<Response | null> {
-  const bots = knownBots(o)
+  // Lists of every agent leave the Steward out for a caller it never answers.
+  const bots = { ...knownBots(o), ...rosterFor(ctx, homeOf(o)) }
   const running = { ...bots, hasSession: o.hasSession }
   const scheds = schedulesOnComputer(running)
   const read = BOT_READS[url.pathname as keyof typeof BOT_READS]
@@ -609,7 +610,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
       // ?bot=: one bot's (its page's Activity tab), so its events are not crowded out of `limit`.
       const bot = url.searchParams.get('bot') || undefined
       return Response.json(
-        await gatherActivity({ botsDir: o.botsDir, seeyouraiHome: o.seeyouraiHome, hasSession: o.hasSession, limit, sinceHours, bot }),
+        await gatherActivity({ ...bots, hasSession: o.hasSession, limit, sinceHours, bot }),
         nostore,
       )
     } catch (err) {

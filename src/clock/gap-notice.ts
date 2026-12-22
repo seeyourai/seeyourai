@@ -34,6 +34,14 @@ function write(home: string, s: Store): void {
   writeFileAtomicSync(file(home), JSON.stringify(s) + '\n', { mode: 0o600 })
 }
 
+/** A gap without the runs of the agents `hidden` says yes to (the Steward's, for a caller it never answers); null when it has no others. */
+export function gapWithout(g: GapRecord, hidden: (agent: string) => boolean): GapRecord | null {
+  const its = g.skipped.filter(r => hidden(r.agent))
+  if (!its.length) return g
+  const skippedNames = g.skippedNames - its.length
+  return skippedNames > 0 ? { ...g, skipped: g.skipped.filter(r => !its.includes(r)), skippedRuns: g.skippedRuns - its.reduce((n, r) => n + r.count, 0), skippedNames } : null
+}
+
 /** Keeps the runs one tick finds skipped and caught up, across every agent. */
 export interface GapCollector {
   /** Runs of `name` that were due in the gap and not run (their slots, epoch ms). `often`: it runs more than once a day. */

@@ -168,6 +168,12 @@ export function describeBrainFolder(home: string = defaultHarnessHome(), env: En
   }
 }
 
+/** The same without the agents `hidden` says yes to: the Steward, for a caller it never answers (host/gate.ts hiddenFrom). */
+export function withoutAgents(i: BrainFolderInfo, hidden: (agent: string) => boolean): BrainFolderInfo {
+  const homes = i.homes.map(h => { const agents = h.agents.filter(a => !hidden(a)); return { ...h, agents, count: agents.length } }).filter(h => h.count > 0)
+  return { ...i, homes, ...(i.pendingMoves ? { pendingMoves: i.pendingMoves.filter(a => !hidden(a)) } : {}) }
+}
+
 /**
  * Set BRAIN_ROOT in <home>/config, keeping every other line. Refused when SEEYOURAI_BRAIN_ROOT is set
  * (it wins, so the line would do nothing) and for a relative path. Moves nothing; with `create` it makes

@@ -2,11 +2,11 @@
 // one seeyourai made (`<home>/maintainer.json`), so one the owner removed is not made again.
 
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { readBotNames } from '../agents/names.ts'
 import { parseEnvFile } from '../lib/core/env-file.ts'
-import { botEnvPath, botsDirOf } from '../lib/core/declared.ts'
+import { botEnvPath, botsDirOf, declaredBotDir } from '../lib/core/declared.ts'
 import { BOT_NAME_RE } from '../agents/view.ts'
 import { isMaintainerEnv } from './role.ts'
 
@@ -44,6 +44,20 @@ export async function writeMaintainerRecord(home: string, rec: MaintainerRecord)
 export function maintainerOf(home: string): { name: string; id?: string } | null {
   const b = readBotNames(home).find(x => x.maintainer)
   return b ? { name: b.name, ...(b.id ? { id: b.id } : {}) } : null
+}
+
+/**
+ * Every name a request can reach the Steward by: its name, ID, username, older usernames, terminal session, and its folder's name (a folder of
+ * brains names an agent by its folder, agents/roster.ts) unless another agent is called that. Empty when there is no Steward.
+ */
+export function maintainerNames(home: string): string[] {
+  const all = readBotNames(home)
+  const host = all.find(b => b.maintainer)
+  if (!host) return []
+  let env: Record<string, string> = {}
+  try { env = parseEnvFile(readFileSync(botEnvPath(botsDirOf(home), host.name), 'utf8')) } catch { /* gone since: its names only */ }
+  const folder = basename(declaredBotDir(home, host.name, env))
+  return [host.name, host.id, host.username, ...(host.also ?? []), env.TMUX_SESSION, all.some(b => b !== host && b.name === folder) ? undefined : folder].filter((x): x is string => !!x)
 }
 
 /** Is the agent declared under this name this computer's Steward? Read from its .env every time. */

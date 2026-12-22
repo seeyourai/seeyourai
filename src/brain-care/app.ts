@@ -19,5 +19,5 @@ export { dreamCaps } from './dream-read.ts'
 export { memoryInboxCheck } from './inbox-check.ts'
 export { runMemoryInboxCli } from './inbox-cli.ts'
 // Where the brain folder is.
-export { BrainFolderError, describeBrainFolder, setBrainFolder } from './folder.ts'
+export { BrainFolderError, describeBrainFolder, setBrainFolder, withoutAgents } from './folder.ts'
 export { brainFolderRoutes } from './folder-routes.ts'
