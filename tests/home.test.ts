@@ -16,7 +16,7 @@ import { memoryKV } from '../packages/talk-sdk/src/browser/prefs.ts'
 import { SPOKEN_SUFFIX, THREAD } from '../packages/talk-sdk/src/browser/conversation.ts'
 import { BOT_STATUS, needsYouHeadline, needsYouItems, statusOf, type Verdict } from '../src/ui/bot-status.ts'
 import { markSeen, NEVER_SEEN, readSeen, seedSeen, SEEN_KEY, unreadCount } from '../src/ui/chat-seen.ts'
-import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, needsSetup, networkStats, offlineItems, phoneLink, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
+import { byConversation, chatWhen, groupWaiting, homeGroups, lastOf, lastTs, isFirstRun, isNewBesideOthers, needsSetup, networkStats, offlineItems, phoneLink, phoneUrl, welcomeSteps, withRemembered, type HomeBot, type HomeCheck, type HomePeer } from '../src/ui/home-list.ts'
 import { readOpen, writeOpen } from '../src/ui/open-state.ts'
 import { botTabHref } from '../src/lib/core/bot-tabs.ts'
 import type { VoiceService } from '../src/voice/voice.ts'
@@ -209,6 +209,11 @@ describe('the list, by computer', () => {
   test('first run is no bot on any computer', () => {
     expect(isFirstRun({ bots: [] })).toBe(true)
     expect(isFirstRun({ bots: [remote('codebot', 'demo-mac', true)] })).toBe(false)
+  })
+  test('a new computer that sees only agents on other computers still gets the welcome', () => {
+    expect(isNewBesideOthers({ bots: [remote('codebot', 'demo-mac', true)] })).toBe(true)
+    expect(isNewBesideOthers({ bots: [remote('codebot', 'demo-mac', true), { bot: 'helperbot' }] })).toBe(false)
+    expect(isNewBesideOthers({ bots: [] })).toBe(false)
   })
 })
 

@@ -158,6 +158,9 @@ export function withRemembered<B extends HomeBot>(
 /** No bot anywhere: Home shows the welcome instead of the list. */
 export const isFirstRun = (list: { bots: readonly unknown[] }): boolean => list.bots.length === 0
 
+/** No agent on THIS computer, though it sees agents on others: a new computer beside older ones. Home shows the welcome above them. */
+export const isNewBesideOthers = (list: { bots: readonly { bot: string; remote?: unknown }[] }): boolean => list.bots.length > 0 && list.bots.every(b => b.remote)
+
 const names = (bots: readonly HomeBot[]): string => {
   const n = bots.map(b => labelOf(b.remote?.bot ?? b.bot, b.displayName))
   return n.length <= 2 ? n.join(' and ') : `${n.slice(0, 2).join(', ')} and ${n.length - 2} more`

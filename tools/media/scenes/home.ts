@@ -185,6 +185,11 @@ export const scenes: Scene[] = [
     ...still, path: '/',
     ready: `${drawn} && !!document.querySelector('[data-testid="first-run"]') && !document.querySelector('[data-state="checking"]') && !!document.querySelector('.qr') && !!document.querySelector('[data-testid="phone-voice-note"]')`,
   }),
+  // The same new computer beside others that have agents: the welcome on top, their agents below.
+  ...pair('home-first-run-others', 'Home on a new computer that already sees agents on other computers: the welcome, then those agents', 'no-bots-peers', {
+    ...still, path: '/', storage: { 'sya:home-view': 'list' },
+    ready: `${drawn} && !!document.querySelector('.home') && document.body.innerText.includes('codebot') && !document.querySelector('[data-state="checking"]')`,
+  }),
   // The Dim theme (a softer dark, chosen in Appearance or with the top-of-list toggle) on Home and a bot's Chat.
   ...pair('dim-home', 'Home in the Dim theme: the same page as home, on the softer dark', 'bots', {
     ...still, path: '/', storage: { 'sya:theme': 'dim', 'sya:chat-seen': JSON.stringify({ helperbot: '2026-01-01T00:00:00.000Z' }) },
