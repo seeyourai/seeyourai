@@ -151,8 +151,10 @@ export function sanitizeHostname(raw: unknown): string | null {
 export function summarizeUserAgent(ua: string | null | undefined): string {
   const s = String(ua ?? '').slice(0, 1000)
   if (!s) return 'unknown browser'
+  // A headless browser says so itself. It can be faked, so this only names it: nothing is decided by it.
   const browser =
-    /\bEdg(A|iOS)?\//.test(s) ? 'Edge'
+    /\bHeadlessChrome\//.test(s) ? 'an automated browser'
+    : /\bEdg(A|iOS)?\//.test(s) ? 'Edge'
     : /\bSamsungBrowser\//.test(s) ? 'Samsung Internet'
     : /\b(OPR|Opera)\//.test(s) ? 'Opera'
     : /\bFirefox\/|\bFxiOS\//.test(s) ? 'Firefox'

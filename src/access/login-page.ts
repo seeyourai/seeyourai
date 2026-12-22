@@ -190,7 +190,7 @@ export function loginPage(opts: { ownerName?: string | null; brandName?: string;
     <div class="qr-col">
       <div id="askbox" class="ask hide">
         <h2>Approve from your phone</h2>
-        <p id="askHint">Cannot sign in? Ask for this browser to be let in.</p>
+        <p>Cannot sign in? Ask for this browser to be let in.</p>
         <form id="askForm">
           <div class="row"><input id="askName" maxlength="30" autocomplete="nickname" placeholder="Your name (optional)"></div>
           <button id="askBtn" class="secondary" type="submit">${askLabel}</button>
@@ -252,12 +252,13 @@ async function init() {
   const confirming = new URLSearchParams(location.search).get('confirm') === '1';
   if (state.authenticated && !confirming) { location.href = nextPath(); return; }
   if (confirming && state.authenticated) msg("Confirm it's you: sign in again to carry on.", 'ok');
-  // Anyone who can see this page may ask the owner instead, or scan the QR code.
+  // Anyone who can see this page may ask the owner instead. Opening the page files nothing: only a press
+  // on the ask button does. A request already waiting is shown again.
   if (state.configured) {
     $('main').classList.add('wide');
     const pending = loadAsk();
     if (pending) { showWait(pending); poll(pending); }
-    else void startQrPair();
+    else showAsk(true);
   }
 
   const canPin = state.hasPin && state.pinAllowed !== false;
@@ -322,7 +323,7 @@ async function init() {
       show('pwbox');
     } else {
       $('sub').textContent = 'Pair this device to sign in';
-      msg('Passkeys need a hostname (not an IP address), and PIN/password sign-in is only on the host computer. Scan the QR code or ask for access.', '');
+      msg('Passkeys need a hostname (not an IP address), and PIN/password sign-in is only on the host computer. Ask for access to get a code to scan with a signed-in phone.', '');
       show();
     }
     return;
@@ -337,7 +338,7 @@ async function init() {
       show('pwbox');
     } else {
       $('sub').textContent = 'Pair this device to sign in';
-      msg('PIN and password sign-in are only on the host computer. Scan the QR code or ask for access.', '');
+      msg('PIN and password sign-in are only on the host computer. Ask for access to get a code to scan with a signed-in phone.', '');
       show();
     }
   } else { $('sub').textContent = 'Register your first device'; show('enroll'); }
@@ -469,8 +470,7 @@ const renderQr = (url) => {
     wrap.appendChild(svg);
   } catch {}
 };
-const showAsk = (on, hint) => {
-  if (hint) $('askHint').textContent = hint;
+const showAsk = (on) => {
   $('askbox').classList.toggle('hide', !on);
 };
 const showWait = (req) => {
@@ -512,14 +512,6 @@ async function requestAccess(name) {
   const mine = loadAsk();
   if (mine && mine.id === d.id) { showWait(mine); poll(mine); return true; }
   return false;
-}
-async function startQrPair() {
-  try {
-    const ok = await requestAccess('');
-    if (!ok) showAsk(true, 'A request from this network address is already waiting. Wait for it, or ask again once it expires.');
-  } catch {
-    showAsk(true);
-  }
 }
 $('askForm').onsubmit = async (ev) => {
   ev.preventDefault();

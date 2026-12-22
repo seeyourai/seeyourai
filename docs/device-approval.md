@@ -3,7 +3,9 @@
 Anyone the dashboard would send to `/login` (an untrusted LAN device, or a
 device on a login-only network, see below) can press **Ask the owner
 for access** instead of typing the password. That creates a short-lived request
-with a 4-character code. The owner sees it, either through a notifier agent or on
+with a 4-character code. Opening the sign-in page creates nothing: only that press
+does. A reload shows the request that browser is still waiting on, and after it
+expires, is denied or is cancelled, the page waits for another press. The owner sees it, either through a notifier agent or on
 the dashboard's **Sign-in & devices** page (`/access`), or with `seeyourai auth devices`, and approves or
 denies it (`seeyourai auth devices approve <code>`). On approval the browser that asked, and only that browser, is signed
 in. It holds a secret it got when it asked, so the approval goes to a browser
@@ -62,7 +64,9 @@ You cannot approve it, and must not try: access and sign-in belong to your human
 
 `hostname` is `(none)` when reverse DNS has no answer. The name is limited to
 letters, digits, spaces, `'` and `-` (at most 30 characters). The device is a
-summary picked from a fixed list, and the raw user-agent is never stored. The
+summary picked from a fixed list, and the raw user-agent is never stored. A
+headless browser that says it is one shows as `an automated browser`; this is
+only a label, since a user-agent can be faked. The
 requester's secret never appears in the mail or the logs.
 
 Routes: `POST /api/devices/request` and `POST /api/devices/status` are on the

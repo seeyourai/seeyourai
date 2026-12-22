@@ -169,7 +169,8 @@ flow('c. a phone asks to pair, the owner approves it and makes it Owner, and it 
   await phone.goto(`${j.inst.remote()}/`)
   await settle(phone)
   expect(phone.url(), await j.say(phone)).toContain('/login')
-  // The sign-in page asks for the owner's approval by itself (a code and a QR to scan from a signed-in phone).
+  // Opening the page asks for nothing; the button sends the request (a code and a QR to scan from a signed-in phone).
+  await phone.locator('#askBtn').click()
   await phone.locator('#waitbox').waitFor({ state: 'visible', timeout: 10_000 })
   const code = (await phone.locator('#waitCode').innerText()).replace(/\s+/g, '')
   expect(code).toMatch(/^[A-Z0-9]{4}$/)
