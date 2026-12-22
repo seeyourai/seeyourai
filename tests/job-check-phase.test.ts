@@ -128,12 +128,16 @@ describe('the ports', () => {
   needs('listen').test('a claim: refused when the watch cannot see its own test listener; two claims get two blocks', async () => {
     expect(await claimCheckPorts(async () => null)).toMatchObject({ ok: false })
     expect((await claimCheckPorts(async () => []) as { error: string }).error).toContain('its own test listener')
-    // A stand-in that sees nothing before the test listener and the listener after.
-    const look = () => { let n = 0; return async (ports: readonly number[]) => (n++ % 2 ? [{ ...here, port: ports[0]! }] : []) }
+    // A stand-in that sees nothing at a block's first look and the test listener at its second. Counted for each block: one with a
+    // busy port (on Linux any program's connection may hold one of these) is left after its first look, and says nothing of the next.
+    const look = () => {
+      const seen = new Set<number>()
+      return async (ports: readonly number[]) => (seen.has(ports[0]!) ? [{ ...here, port: ports[0]! }] : (seen.add(ports[0]!), []))
+    }
     const a = await claimCheckPorts(look())
     const b = await claimCheckPorts(look())
     try {
-      if (!a.ok || !b.ok) throw new Error('no claim')
+      if (!a.ok || !b.ok) throw new Error(`no claim: ${[a, b].map(c => (c.ok ? 'ok' : c.error)).join('; ')}`)
       expect(a.ports.some(p => b.ports.includes(p))).toBe(false)
     } finally { if (a.ok) await a.release(); if (b.ok) await b.release() }
   })
