@@ -27,6 +27,7 @@ import type { BoardTask } from '../lib/core/board-model.ts'
 import { loadAllowedHosts, saveAllowedHosts, validateAllowHosts } from './allow-hosts.ts'
 import { loadTrustedRepos, saveTrustedRepos, validateTrustedRepos } from './trusted-repos.ts'
 import { checkLandingFile, LAND_LIMITS, landingEntry, loadLandings, samePair, saveLandings } from './job-landing.ts'
+import { forgetWorkerSteward } from './steward-hub.ts'
 import { computerTrustedFor, forgetTrustedComputer, saveTrustedComputers, trustedComputersNow, validateTrustedComputers } from './trusted-computers.ts'
 import { readAutoMode } from './model-tiers.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
@@ -223,6 +224,8 @@ export async function primarySide(req: Request, url: URL, ctx: RouteCtx, o: JobR
     const unmarked = await forgetTrustedComputer(homeOf(o), name)
     // So are its cost buckets: they would keep counting in the plan meter, and a worker enrolled again under this name would inherit them.
     if (gone) planMeterAt(homeOf(o)).forget(name)
+    // And what was kept of its Steward's chat (steward-hub.ts).
+    await forgetWorkerSteward(homeOf(o), name)
     if (unmarked) (o.log ?? ((l: string) => console.error(l)))(`daemon: TRUSTED COMPUTERS: '${name}' unmarked (revoked)`)
     await o.jobs.sweepAll()
     await o.workerCommands?.sweep()

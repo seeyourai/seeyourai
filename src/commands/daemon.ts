@@ -8,20 +8,20 @@ import { maybeGzip } from './compress.ts'
 import { createSwitchWatch, realSwitchWatchDeps, type SwitchWatch, type SwitchWatchDeps } from '../session/app.ts'
 import { sleepStateOf } from '../session/index.ts'
 import { defaultHarnessHome } from '../lib/core/harness-home.ts'
-import { restartAgentDefault } from './bot-admin-routes.ts'
-import { setAgentRestarter, sweepTrashDaily } from '../host/app.ts'
+import { hostEnsureDeps, restartAgentDefault } from './bot-admin-routes.ts'
+import { setAgentRestarter, stewardForPrimary, sweepTrashDaily } from '../host/app.ts'
 import { hostDoor } from '../host/index.ts'
 import { localAiSetupReader } from '../ai-setup/index.ts'
 import { assets, compiledBinary, launcherOf } from '../lib/core/assets.ts'
 import { join } from 'node:path'
 import { daemonUnit, createDaemonTick, everyMinute, spawnTick, type DaemonTick, createBackgroundWatch, isInstalledCopy, type BackgroundWatch } from '../service/index.ts'
 import { CRON_WAITS, daemonServiceInstalled, installDaemonService, retireTickJob } from '../service/app.ts'
-import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, type WorkerServiceOpts } from '../workers/app.ts'
+import { BUNDLE_MAX_BYTES, cloneGraceMs, cloneMaxWaitMs, createLocalJobRunner, createWorkerAutoUpdater, createWorkerService, createWorkerVerifier, type DaemonWorkerService, ensureWorkerCert, isUpdateNotice, loadApprovals, type LocalJobRunner, notePeerPort, OFFICIAL_RELEASE_SOURCE, probeCert, probedEndpoint, RESERVED_WORKER_NAMES, workerAutoUpdateOn, workerEndpoint, workerOfAddress, workerStewardSocket, type WorkerServiceOpts } from '../workers/app.ts'
 import { isWorkerPath, workersAt } from '../workers/index.ts'
 import { INSTANCE_ID_RE, type InstanceService } from '../instances/index.ts'
 import { loadGlobalConfig } from '../lib/core/global-config.ts'
 import { type ChatSocketData, chatWebSocketHandler, makeChatSocketData, makeRemoteChatSocketData, matchChatWs, type RemoteChatSocketData, readThreadTail, remoteChatWebSocketHandler } from '../chat/app.ts'
-import { localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
+import { localChatFeed, localComputerInsights, localJobs, localPush, localWorkerCommands, localWorkerStewards, localWorkQueue, webRoute, type DashboardOpts } from './web-routes.ts'
 import { FEED_IDLE_S, NOTIFY_FEED_PATH } from '../notifications/app.ts'
 import { createRemoteServices, quietWatchTick, createQuietWatch } from '../computers/app.ts'
 import { dashboardSpeech } from '../voice/app.ts'
@@ -34,6 +34,8 @@ import { APP_API_BASE, appApiPortFromEnv, apiError, startAppApiListener, type Ap
 import { createTerminalHub, matchTerminalWs, termSize, type TerminalSocketData } from './terminal-ws.ts'
 import { type AgentBrowserManagerOpts, type BrowserSocketData, type CdpConnector, createAgentBrowserManager, createBrowserHub, dropNote, loadPins, matchBrowserWs, recordNote } from '../browser/app.ts'
 import { homeOf, knownBots } from './route-kit.ts'
+import { chatOf } from '../chat/index.ts'
+import { permissionsAt } from '../permissions/index.ts'
 import { resolveBotRef } from '../agents/index.ts'
 import { ownerAlertSender, ownerHere, ownerNoticeSender } from '../owner/index.ts'
 import { alertClock } from '../lib/core/alert-clock.ts'
@@ -59,6 +61,8 @@ export interface DaemonOpts extends Omit<DashboardOpts, 'workerService' | 'local
   /** How an Owner grant is told (access/owner-notice); tests pass their own so nothing real is sent. */
   ownerNoticeSend?: OwnerNoticeSend
   socketSweepClock?: IntervalClock
+  /** How often an open chat with an agent on another computer is read (ms; default 2500, chat/ws.ts). */
+  remoteChatPollMs?: number
   /** Where the gate and the worker verifier log refusals (default: stderr); tests pass a quiet one. */
   log?: (line: string) => void
   /** Bun's idle limit in seconds (default 10). Tests lower it; per-request holds are in lib/core/hold-timeout. */
@@ -265,6 +269,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   let localRunnerRef: LocalJobRunner | undefined
   const jobs = opts.jobs ?? localJobs({ ...opts, localActive: () => localRunnerRef?.active() ?? false, loopMs: opts.jobSweepMs ?? 15_000 })
   const workerCommands = opts.workerCommands ?? localWorkerCommands(opts)
+  const stewards = opts.stewards ?? localWorkerStewards(opts, workerCommands)
   // Instances you can talk to: the daemon answers their tool calls and hands them their mail, twice a second.
   const instances = opts.instances ?? (opts.seeyouraiHome ? createInstanceService({ home: opts.seeyouraiHome, exclusive: jobs.exclusive, jobs, ...(opts.botsDir ? { botsDir: opts.botsDir } : {}) }) : undefined)
   let instanceBusy = false
@@ -389,6 +394,17 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
             port: opts.port,
             tailnet: opts.tailnet,
             selfCheck: {},
+            // The primary's owner may talk to this computer's Steward over the worker's own connection (host/owner-link.ts).
+            steward: { port: stewardForPrimary({
+              home: opts.seeyouraiHome,
+              ensure: () => hostEnsureDeps({ seeyouraiHome: opts.seeyouraiHome!, harnessDir: opts.harnessDir ?? assets().root(), hasSession: opts.hasSession, port: opts.port }),
+              status: async bot => {
+                const ref = await resolveBotRef(bot, { ...knownBots(opts), seeyouraiHome: opts.seeyouraiHome! })
+                const running = !!ref && await opts.hasSession(ref.session)
+                const asking = running ? permissionsAt(chatOf(opts.seeyouraiHome!, bot).paths.dir).settle(ref.dir, {}).filter(r => r.state === 'pending').length : 0
+                return { running, ...(asking ? { asking } : {}) }
+              },
+            }) },
             ...(opts.workerService ?? {}),
           })
         : undefined
@@ -433,7 +449,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   const ownerNoticeSend = opts.ownerNoticeSend ?? ownerNoticeSender({ push, seeyouraiHome: opts.seeyouraiHome ?? defaultHarnessHome(), botsDir: opts.botsDir, log: l => console.error(`daemon: ${l}`) })
   const ownerNotices = { drain: () => drainOwnerNotices(authDir(opts.seeyouraiHome), ownerNoticeSend) }
   const insights = localComputerInsights(opts)
-  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, identifyNode, ...(identifyOtherAccount ? { identifyOtherAccount } : {}), terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(https?.server()), browserManager: agentBrowsers, browserHub })
+  const web = webRoute({ ...opts, verifyHost, insights, ownerNotices, workerEndpoint: opts.workerEndpoint ?? joinEndpoint, peerAccess, ownUrl: () => ownUrl, voice, speechSetup, remote, loginOnlyCidrs: loginOnly.cidrs, deviceNotifier, deviceSeen, chatFeed, push, jobs, instances, workQueue, ...(background ? { background } : {}), workerCommands, identifyNode, ...(identifyOtherAccount ? { identifyOtherAccount } : {}), terminals: sessionSockets, workerService, localRunner, tlsServing: () => Boolean(https?.server()), browserManager: agentBrowsers, stewards, browserHub })
   const mcp = createMcpHandler({
     botsDir: opts.botsDir,
     seeyouraiHome: opts.seeyouraiHome,
@@ -445,7 +461,8 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // `admitted` asks again whether the request that opened the socket would still be let in.
   type WsData = (ChatSocketData | RemoteChatSocketData | TerminalSocketData | BrowserSocketData) & { admitted: () => Promise<boolean>; refusal?: () => Promise<{ code: number; reason: string } | undefined> }
   const sockets = new Set<ServerWebSocket<WsData>>()
-  const remoteChatWs = remoteChatWebSocketHandler((addr, thread, o) => remote.proxy.read(addr, thread, o))
+  // A worker's Steward is not read here: such a socket has its own source (chatUpgrade).
+  const remoteChatWs = remoteChatWebSocketHandler((addr, thread, o) => remote.proxy.read(addr, thread, o), { pollMs: opts.remoteChatPollMs })
   // Host and Origin, for every request on both listeners (access/request-guard).
   const guard = createRequestGuard({ tailnetName: shortHostName })
 
@@ -507,13 +524,19 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
   // Live chat WebSocket /ws/chat/<bot>/<thread>, for requests past `guard` and
   // `gate`. false = not a chat path; undefined = upgraded.
   type Upgrader = { upgrade(req: Request, o: { data: WsData; headers?: Record<string, string> }): boolean; timeout?(req: Request, seconds: number): void }
-  const chatUpgrade = async (req: Request, url: URL, s: Upgrader, admitted: () => Promise<boolean>): Promise<Response | undefined | false> => {
+  const chatUpgrade = async (req: Request, url: URL, peer: string | undefined, g: Admitted, s: Upgrader, reGate: () => ReturnType<typeof gate>, admitted: () => Promise<boolean>): Promise<Response | undefined | false> => {
     const chat = matchChatWs(url.pathname)
     if (!chat) return false
     // `<bot>@<host>`: a bot on another computer, polled through the chat proxy.
     let addr: ReturnType<typeof parseRemoteBot> = null
     try { addr = parseRemoteBot(chat.bot) } catch { return new Response('bad agent address', { status: 400 }) }
-    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), handle: await accessAt(opts.seeyouraiHome).sessionHandleOf(req), admitted }
+    // A worker's Steward: the owner's own signed-in session, asked again at every read and every sweep.
+    const again = async () => { const fresh = await reGate(); return 'response' in fresh ? null : { peerIp: peer, ...fresh } }
+    const worker = addr ? workerOfAddress(`${addr.bot}@${addr.host}`) : null
+    const steward = worker ? await workerStewardSocket(stewards, worker, { peerIp: peer, ...g }, again) : null
+    if (steward && 'refused' in steward) return steward.refused
+    const own = steward ?? { admitted } // the gate and this computer's own Steward's door
+    const data = { ...(addr ? makeRemoteChatSocketData(addr, chat.thread, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined) : makeChatSocketData(chat.bot, chat.thread, opts.seeyouraiHome, (/^[A-Za-z0-9_-]{1,64}$/.test(url.searchParams.get('after') ?? '') ? url.searchParams.get('after') : null) ?? undefined)), handle: await accessAt(opts.seeyouraiHome).sessionHandleOf(req), ...own }
     return s.upgrade(req, { data }) ? undefined : new Response('websocket upgrade failed', { status: 400 })
   }
   // The full terminal, /ws/terminal/<bot> (commands/terminal-ws). Past `guard` and `gate`, it
@@ -661,7 +684,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       const again = await reGate()
       return !('response' in again) && (await door(again)) === null
     }
-    const chat = await chatUpgrade(req, url, s, admitted)
+    const chat = await chatUpgrade(req, url, peer, g, s, reGate, admitted)
     if (chat !== false) return chat
     const term = await terminalUpgrade(req, url, peer, g, s, admitted)
     if (term !== false) return term
@@ -1016,6 +1039,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
       stopWorkerRetry?.()
       if (autoUpdateTimer) clearInterval(autoUpdateTimer)
       workerCommands.close()
+      stewards.close()
       if (speechSetup.cancel()) console.error('daemon: stopping the speech setup; what Homebrew is in the middle of is let finish')
       server.stop(true)
       https?.stop()

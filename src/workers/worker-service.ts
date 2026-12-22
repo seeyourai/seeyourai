@@ -54,6 +54,8 @@ export interface WorkerServiceOpts {
   /** Check a real job works on each new release before taking work (the daemon turns it on; tests leave it off, so no real Claude Code starts). */
   selfCheck?: RunDeps['selfCheck']
   runLoop?: typeof runWorker
+  /** This computer's Steward, for the primary's owner (the daemon gives it). */
+  steward?: RunDeps['steward']
 }
 
 export async function defaultBotDirs(home: string): Promise<string[]> {
@@ -194,6 +196,7 @@ export function createWorkerService(o: WorkerServiceOpts): DaemonWorkerService {
         userHome: o.userHome ?? homedir(),
         botDirs,
         ...(o.selfCheck ? { selfCheck: o.selfCheck } : {}),
+        ...(o.steward ? { steward: o.steward } : {}),
         signal: ac.signal,
         waitS: o.waitS,
         log,

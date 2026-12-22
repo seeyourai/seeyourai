@@ -15,7 +15,7 @@ import { attachmentsDir } from './attachments.ts'
 import { type LastChat, lastChat } from './last-chat.ts'
 import type { MessageSource } from './message-source.ts'
 import {
-  appendMessage, appendSide, appendThreadLine, chatDir, type ChatMessage, createThread, findThreadMessage, listThreads, readThread,
+  answerCard, appendMessage, appendSide, appendThreadLine, chatDir, type ChatMessage, createThread, findThreadMessage, listThreads, readThread,
   readThreadPage, readThreadSince, threadHasMessage, type ThreadInfo, threadPath, threadsDir,
 } from './store.ts'
 import type { Surface } from './surface.ts'
@@ -56,10 +56,12 @@ export interface Talk {
 export interface Chat extends Talk {
   /** A line with more in it than words: a choice card, an urgent one. */
   add<T extends object>(thread: string, line: T): Promise<T>
+  /** The person's tap on a decision card, once: throws (with a `status`) when the card is not there or already answered. */
+  answer(thread: string, a: { card: unknown; choice: unknown; sender?: Sender }): Promise<ChatMessage>
   /** A side message between a clone and its original. */
   aside(thread: string, side: NonNullable<ChatMessage['side']>, text: string, ask?: boolean): Promise<ChatMessage>
   /** The thread a page at a time, newest page first, for one too long to read whole. */
-  page(thread: string, o: { cursor?: string; limit?: number }): Promise<{ messages: ChatMessage[]; hasMore: boolean; cursor?: string }>
+  page(thread: string, o: { before?: string; cursor?: string; limit?: number }): Promise<{ messages: ChatMessage[]; hasMore: boolean; cursor?: string }>
   /** The newest message, read from the end of the file only: cheap enough for every agent on a page. */
   last(thread: string): LastChat | null
   /** Where things are: its own folder (small files of other pieces sit there too), the threads, one thread, the attachments. */
@@ -80,6 +82,7 @@ export function chatOf(home: string, agent: string): Chat {
     threads: () => listThreads(home, agent),
     start: id => createThread(home, agent, id),
     add: (thread, line) => appendThreadLine(home, agent, thread, line),
+    answer: (thread, a) => answerCard(home, agent, thread, a),
     aside: (thread, side, text, ask) => appendSide(home, agent, thread, side, text, ask),
     page: (thread, o) => readThreadPage(home, agent, thread, o),
     last: thread => lastChat(home, agent, thread),

@@ -38,3 +38,45 @@ export const stewardMadeText = (name: string): string =>
 
 /** The Steward's first message, already in its chat when the owner opens it. Fixed words: no model writes it. */
 export const STEWARD_GREETING = "Hi, I'm your Steward. I look after this computer: I keep things running, help with space and settings, and can set up an agent with you. What would you like help with first?"
+
+// ---- the owner, from the primary (docs/STEWARD.md#from-your-primary) --------------------------------
+
+/** The primary a worker's Steward is reached from, as the worker's own connection knows it: never from a message's text. */
+export interface StewardLink {
+  /** The enrolled primary's Tailscale node id: one thread per primary. */
+  nodeId: string
+  /** The name it goes by. */
+  primary: string
+  /** Its owner marked this computer trusted there. */
+  trusted: boolean
+}
+/** What the owner does from the primary. */
+export type StewardAsk =
+  | { kind: 'send'; text: string; replyTo?: string }
+  | { kind: 'answer'; card: string; choice: number }
+  | { kind: 'page'; before: string; limit: number }
+export type StewardAnswer =
+  | { ok: true; id?: string; messages?: object[]; hasMore?: boolean }
+  | { ok: false; error: string; status: number }
+/** What the primary shows: the newest messages of the owner's thread, and how the Steward is. */
+export interface StewardLook {
+  state: {
+    /** The switch here lets this primary in. False: nothing else is told. */
+    allowed: boolean
+    /** There is a Steward here (else the first message makes it). */
+    made: boolean
+    running: boolean
+    /** Tool permission prompts that wait for a tap on this computer. */
+    asking?: number
+  }
+  messages: object[]
+  /** Older messages exist. */
+  more: boolean
+}
+/** The worker's Steward, as the worker's connection uses it (src/host/owner-link.ts makes one; src/workers calls it). */
+export interface StewardPort {
+  /** Something cheap that changes when the thread or the switch does. */
+  stamp(link: StewardLink): Promise<string>
+  look(link: StewardLink): Promise<StewardLook>
+  ask(link: StewardLink, what: StewardAsk): Promise<StewardAnswer>
+}

@@ -9,7 +9,7 @@
 //
 // What a row says and the order of the rows is bot-list.ts; the data is useBotList.ts, shared with Home.
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { BotIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon, CpuIcon, LaptopIcon, PlusIcon } from 'lucide-react'
 import { useLiveCallBot } from '../CallSession.tsx'
 import { OnCallTag } from './CallFloat.tsx'
@@ -140,7 +140,7 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
   const word = rowWord(f)
   const unread = agentUnread(b.lastChat, seenTs, b.bot, cloneUnread)
   // A Steward on another computer is named `maintainer@<computer>` already: the host tag would say it twice.
-  const tag = b.remote?.reachable && name.endsWith(`@${b.remote.host}`) ? null : hostTag(b)
+  const tag = b.workerSteward || b.remote?.reachable && name.endsWith(`@${b.remote.host}`) ? null : hostTag(b)
   const href = switchHref(b, route)
   // A live call with this bot: a green handset on its row, wherever the page is; on Talk, its row is the open one.
   const callBot = useLiveCallBot()
@@ -196,6 +196,21 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
   )
 }
 
+/** A worker's name and whether it is online, over its Steward's row. */
+export function StewardGroup({ b, children }: { b: Pick<BotBrief, 'bot' | 'remote' | 'workerSteward'>; children: ReactNode }) {
+  const online = b.workerSteward !== 'offline'
+  return (
+    <SidebarGroup className="pt-0 pb-1" data-testid="sidebar-steward" data-host={b.remote?.host}>
+      <SidebarGroupLabel className="gap-1.5 text-xs text-dim">
+        <LaptopIcon aria-hidden className="size-3.5 flex-none" />
+        <span className="min-w-0 truncate">{b.remote?.host}</span>
+        <span className={`flex-none font-normal ${online ? 'text-ok' : 'text-faint'}`} data-testid="steward-online">{online ? 'online' : 'offline'}</span>
+      </SidebarGroupLabel>
+      <SidebarMenu aria-label={`${b.remote?.host}'s Steward`}>{children}</SidebarMenu>
+    </SidebarGroup>
+  )
+}
+
 /** The pages under the bots on a wide screen: Activity, Schedules, Boards, Computers, then the folded Settings
  *  section (Home and Unread are above the agents). */
 function Places({ route }: { route: SidebarRoute }) {
@@ -229,7 +244,7 @@ function Places({ route }: { route: SidebarRoute }) {
 
 /** The column: agents, pages, and Account (unlock owner actions, Sign out) in the Other section. */
 export function BotSidebar({ route }: { route: SidebarRoute }) {
-  const { bots, factsOf, needCount, list } = useBotList()
+  const { bots, stewards, factsOf, needCount, list } = useBotList()
   useBotNames()
   const { isMobile, setOpenMobile, open } = useSidebar()
   const bg = useBotGroups()
@@ -380,6 +395,8 @@ export function BotSidebar({ route }: { route: SidebarRoute }) {
             </div>
           )
         })()}
+        {/* Each trusted worker's Steward, under its computer's name (docs/STEWARD.md): the owner's own session is the only one sent these. */}
+        {stewards.map(b => <StewardGroup key={b.bot} b={b}><BotItem b={b} f={factsOf(b)} route={route} seenTs={seen[b.bot]} onPick={close} /></StewardGroup>)}
         {!isMobile && <Places route={route} />}
         {/* A phone: every page the Menu has always listed, and Back, Forward and Reload (Home is
             above), scrolling with the bots so a long list never squeezes them. */}

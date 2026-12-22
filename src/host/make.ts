@@ -142,7 +142,7 @@ export function hostSwitchState(home: string): HostSwitch {
   return 'on'
 }
 
-async function setConfigLine(home: string, key: string, value: string | null): Promise<void> {
+export async function setConfigLine(home: string, key: string, value: string | null): Promise<void> {
   const p = globalConfigPath(home)
   const text = existsSync(p) ? readFileSync(p, 'utf8') : ''
   await mkdir(dirname(p), { recursive: true })

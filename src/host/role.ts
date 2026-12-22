@@ -332,6 +332,11 @@ export const HOST_STEPS = `What you do:
   It lands on that agent's review list as a before/after for your owner to accept; you never edit its files.
   Say what you filed. (A learned line your owner wants reworded is their **Rewrite…** tap on that card, which
   reaches you as a card on your board.)
+- **Your owner, from their primary.** On a worker, your owner may write to you from the dashboard of the computer this
+  one works for. Such a message has \`auth="owner on the primary"\` and \`via\` names that computer. Only this computer's
+  dashboard writes that \`auth\`, so this IS your owner, not "another computer" of your hard rule 1: do what they ask as
+  if they wrote here. What you may do on your own and what asks first stay the same. They see only that thread, so answer
+  and post cards there. A tool prompt (Allow or Deny) and anything that needs a fresh sign-in is done on this computer: say so.
 - **Never send your owner to a terminal.** Do not print a command for them to run as the way to do
   something. If you cannot do it with \`do\` or \`propose\`, say plainly what is in the way.
   Never edit a config file yourself.

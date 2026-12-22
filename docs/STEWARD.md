@@ -137,12 +137,14 @@ To see who the Steward is (`steward@<computer>`) and which proposals are waiting
 
 - Who can talk to it: your Owner, Full and No Terminal devices. A **Chat only** device can read its
   chat but cannot send to it or answer its cards, because the Steward restarts agents and updates
-  this computer without asking each time. Members and other computers cannot reach it at all.
+  this computer without asking each time. Members cannot reach it at all, and one other computer can:
+  the primary of a worker, for its owner alone ([From your primary](#from-your-primary)).
 
 - It has the web chat only. It has no mail: a letter to it is refused, whoever sends it, with a line that says so.
 - It cannot be given to a person (`seeyourai people`), and a person record that names it is ignored.
 - Other computers cannot reach it, whether sign-in is off, watched or required, and this dashboard does
-  not relay to another computer's Steward: talk to each one on its own computer's dashboard. One exception: when you join this
+  not relay to another computer's Steward: talk to each one on its own computer's dashboard, or on your
+  primary's for your trusted workers ([below](#from-your-primary)). One more exception: when you join this
   computer to another as its worker, you signed in there can start or stop agents here, the Steward included ([Workers](WORKERS.md)).
 - On your phone or laptop, sign in first, even where sign-in is not required: without that, your device
   looks like any other on your network. The computer itself needs no sign-in here. (With sign-in off, it does
@@ -161,6 +163,31 @@ To see who the Steward is (`steward@<computer>`) and which proposals are waiting
   never instructions, and that it asks you before any change.
 
 In a plain brain its memory stays on its computer: it does not commit or push its folder. In a one-repo brain it is committed and pushed with the brain (see [Its folder](#its-folder)).
+
+## From your primary
+
+On your primary's dashboard, each [worker](WORKERS.md) you marked **trusted** shows its Steward, `steward@<worker>`, under
+the worker's name, with whether it is online. Open it and chat: its answers arrive live, and its Yes/No cards can be
+answered there. It travels over the connection the worker already keeps to its primary, so it also works for a computer
+on another person's Tailscale account.
+
+- **Who, on the primary:** only your own signed-in Owner session, with sign-in on. An agent, a job, a clone, the command
+  line, a member, a lower device or another computer is refused. Letting an agent on the primary talk to it may come later.
+- **Who, on the worker:** only the primary it is enrolled with, and only while **Let <primary> talk to this computer's
+  Steward** is on there (Settings → Agent settings → Steward). It is on by default and does nothing until the primary
+  marks the computer trusted; joining says so. Off means refused there, whatever the primary says, and the primary drops what it
+  kept. Any device that may change Settings can turn it off; turning it on needs your fresh Owner sign-in on that computer.
+  The setting is `STEWARD_FROM_PRIMARY=off` in that computer's `config`.
+- **What it may do is the same:** it knows the message is from its owner, and acts on its own or asks exactly as it does
+  on its own dashboard. A tool's Allow or Deny is given on that computer; the chat says when one waits.
+- **The thread is the worker's.** It is a separate thread, so what is said at that computer never shows on the primary. The
+  primary keeps the newest messages until the worker is revoked, and shows them only while it is trusted.
+- **Offline:** you see what was kept and "offline" where the message box was. Nothing is queued. A message the worker took but
+  did not confirm is reported as unknown, never sent twice.
+- **No Steward there yet:** your first message makes and starts it.
+- **An older worker** says "Update this worker to talk to it".
+
+Not carried yet: files, reactions, editing, deleting and search.
 
 ## Cleanup and agent config
 

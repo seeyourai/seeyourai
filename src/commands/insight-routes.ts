@@ -49,6 +49,8 @@ export interface InsightOpts {
   codexModels?: typeof modelLists.codex
   /** Where the plan readers look for provider CLIs (tests use an isolated path and home). */
   providerLimits?: Pick<ProviderLimitsOpts, 'pathEnv' | 'userHome' | 'timeoutMs'>
+  /** Adds the workers' Stewards to the agent list, for the owner's own session only (workers/steward-routes.ts). */
+  withStewards?: (bots: { bot: string }[]) => Promise<{ bot: string }[]>
   /** The models installed in an Ollama, by its address (tests pass their own). */
   ollamaModels?: typeof modelLists.ollama
 }
@@ -422,6 +424,7 @@ export async function insightRoutes(req: Request, url: URL, ctx: RouteCtx, o: In
           if (!chatHost) delete b.lastActivity
         }
       }
+      if (wantRemote && o.withStewards) list.bots = await o.withStewards(list.bots as { bot: string }[]) as typeof list.bots
       return Response.json(list, nostore)
     } catch (err) {
       return failed(err)

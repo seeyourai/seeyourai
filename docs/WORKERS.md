@@ -466,6 +466,8 @@ The trust is for jobs **you or your own agents** start. A job its starter labels
 - **Browser jobs** can read the selected Playwright revision directory or standalone browser executable, plus the executable named by `SEEYOURAI_MEDIA_CHROME` when configured. Linux uses the Bash sandbox's private loopback; macOS keeps its binding restriction, and a repo's `check` runs outside it, in a sandbox of its own ("A repo's check", above).
 - **Jobs on this computer** (`this-computer` trusted) are on by default, and your agents may start them there.
 
+**Its Steward too:** the mark also lets you, signed in as Owner on the primary, talk to that worker's Steward from the primary's dashboard. The worker can refuse it with its own switch. See [From your primary](STEWARD.md#from-your-primary).
+
 How it travels: the primary decides when it hands out the job and sends `trustedComputer: true` with it. A worker keeps no list of its own, so it cannot mark itself; a primary on an older release sends nothing, and the job runs with the strict rules.
 
 **The risk, plainly:** an agent with network can be steered by what it reads (a README, an issue, a web page, a package's install script) into sending your code, or anything else the job can read, to somewhere you did not intend. On a trusted computer, nothing stands between the job and the internet except the files it cannot read. Only mark computers you own, and run jobs there only on repos you own or would run yourself.

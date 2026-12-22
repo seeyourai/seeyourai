@@ -20,6 +20,8 @@ export interface ListBot extends HomeBot {
   remote?: { host: string; bot: string; reachable: boolean; seenAt: string }
   lastChat?: { direction: 'in' | 'out'; text: string; ts: string }
   lastActivity?: HomeLast
+  /** A trusted worker's Steward (api.ts FleetBot.workerSteward). */
+  workerSteward?: 'ready' | 'off' | 'offline' | 'update'
 }
 /** What is read of one bot's work (api.ts BotWork): the cards it is on now, and how many are queued. */
 export interface WorkRef { bot: string; host?: string; now: readonly { title: string }[]; counts?: { now: number; queue: number } }
@@ -83,7 +85,8 @@ export function rowFacts(b: ListBot, state: Verdict | null | undefined, work: re
   const cards = w.waiting
   const asking = b.remote ? 0 : b.permissionsWaiting ?? 0
   return {
-    kind,
+    // Its line says why it cannot be written to, or that a message starts it: "stopped" would read as something to fix.
+    kind: b.workerSteward && b.workerSteward !== 'offline' && kind === 'stopped' ? 'online' : kind,
     working: working(b),
     needsYou: kind === 'needs' || asking > 0,
     asking,
@@ -94,9 +97,13 @@ export function rowFacts(b: ListBot, state: Verdict | null | undefined, work: re
 }
 
 /** The line under a bot's name when there is no card to name: its newest message on any channel. */
-export function lastLine(b: Pick<ListBot, 'lastChat' | 'lastActivity' | 'remote'>): string {
+export function lastLine(b: Pick<ListBot, 'lastChat' | 'lastActivity' | 'remote' | 'workerSteward'> & { running?: boolean }): string {
+  if (b.workerSteward === 'update') return 'Update this worker to talk to it'
+  if (b.workerSteward === 'off') return 'Talking to it from here is turned off there'
   const last = lastOf(b)
   if (last) return last.line
+  if (b.workerSteward === 'offline') return 'Offline'
+  if (b.workerSteward) return b.running ? 'No messages yet. Say hello.' : 'Your first message starts it.'
   if (b.remote) return b.remote.reachable ? `On ${b.remote.host}. Tap to chat.` : `On ${b.remote.host}, which is not answering.`
   return 'No messages yet. Say hello.'
 }
@@ -133,7 +140,9 @@ export function rowMark(f: Pick<RowFacts, 'kind' | 'working' | 'needsYou'> & { a
 
 /** Where Home's row goes: Talk with that bot. A bot elsewhere is talked to through this dashboard as
  *  `bot@host`; a computer not answering, nowhere (`why`). */
-export function rowHref(b: Pick<ListBot, 'bot' | 'remote'>): { href?: string; why?: string } {
+export function rowHref(b: Pick<ListBot, 'bot' | 'remote' | 'workerSteward'>): { href?: string; why?: string } {
+  // Always opens: what it said is kept here, and its page says why it cannot be written to.
+  if (b.workerSteward) return { href: botTabHref(b.bot, 'chat') }
   if (!b.remote) return botChat({ bot: b.bot, local: true })
   return botChat({ bot: b.remote.bot, host: b.remote.host, local: false, reachable: b.remote.reachable })
 }
@@ -143,14 +152,14 @@ export interface ListRoute { kind: string; bot?: string; botTab?: BotTab }
 
 /** Where the column's row goes: the bot's page, on the tab open now when another bot's page is open
  *  (Board to Board), else its Chat. A bot on another computer: as Home's row. */
-export function switchHref(b: Pick<ListBot, 'bot' | 'remote'>, route: ListRoute): string | undefined {
+export function switchHref(b: Pick<ListBot, 'bot' | 'remote' | 'workerSteward'>, route: ListRoute): string | undefined {
   if (b.remote) return rowHref(b).href
   return botTabHref(b.bot, route.kind === 'bot' ? route.botTab ?? 'chat' : 'chat')
 }
 
 /** This bot's page (or one of its cards) is the page shown. */
-export const isOpenBot = (b: Pick<ListBot, 'bot' | 'remote'>, route: ListRoute): boolean =>
-  !b.remote && (route.kind === 'bot' || route.kind === 'task') && route.bot === b.bot
+export const isOpenBot = (b: Pick<ListBot, 'bot' | 'remote' | 'workerSteward'>, route: ListRoute): boolean =>
+  (!b.remote || !!b.workerSteward) && (route.kind === 'bot' || route.kind === 'task') && route.bot === b.bot
 
 /** The ONE list of bots, whichever computer they are on: needs you first, then working, then the rest in Home's order (newest
  *  conversation first); a bot on a computer that is not answering sinks below those that do (order kept). The lead bot is listed like any other (it keeps its star). */
@@ -158,6 +167,14 @@ export function oneList<B extends HomeBot>(groups: readonly HomeGroup<B>[], fact
   const ordered = listOrder(groups.flatMap(g => g.bots).sort(byConversation), factsOf)
   const away = (b: B): boolean => !!b.remote && !b.remote.reachable
   return [...ordered.filter(b => !away(b)), ...ordered.filter(away)]
+}
+
+/** The workers' Stewards apart from the agents: each stands under its computer's name, by name. */
+export function splitStewards<B extends ListBot>(bots: readonly B[]): { agents: B[]; stewards: B[] } {
+  return {
+    agents: bots.filter(b => !b.workerSteward),
+    stewards: bots.filter(b => b.workerSteward).sort((a, b) => (a.remote?.host ?? '').localeCompare(b.remote?.host ?? '')),
+  }
 }
 
 /** The small muted tag after a name: the computer a bot is on, and "offline" when it is not answering. Nothing for this computer's own bots. */
