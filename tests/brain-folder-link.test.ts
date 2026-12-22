@@ -624,14 +624,38 @@ describe('the Codex adapter (--tool codex)', () => {
     // Without the flag the soul is not repeated (Claude Code imports it).
     expect(await run(['brief'])).toBe(0)
     expect(out).not.toContain('I am a helper.')
-    // Huge files: the rules and the soul are cut at their caps, the whole stays under about 6,000 tokens.
+    // Huge files: the rules and the soul are cut at their caps, the whole stays under the hook's 8,000 tokens (four characters each).
     writeFileSync(join(agentDir, 'SOUL.md'), 'S'.repeat(50000))
     writeFileSync(join(agentDir, 'AGENTS.md'), `${'R'.repeat(50000)}\n`)
     for (let i = 0; i < 20; i++) note(`filler-${String(i).padStart(2, '0')}.md`, `${fm(`filler-${i}`, 'x'.repeat(80))}\nx\n`)
     expect(await run(['brief', '--soul'])).toBe(0)
-    expect(out.length).toBeLessThan(24000)
+    expect(out.length).toBeLessThan(32000)
     expect(out).toContain('R'.repeat(1000))
     expect(out).toContain("Brief from Helper Bot's brain")
+  })
+
+  test('brief --soul: the memory index the rules import comes after them, and never pushes a rule out', async () => {
+    const index = join(agentDir, 'memory', 'MEMORY.md')
+    writeFileSync(index, '# Memory\n- Never use the big model unless asked.\n')
+    writeFileSync(join(agentDir, 'AGENTS.md'), '# helperbot\n@SOUL.md\n@memory/MEMORY.md\n\n````\n```\n@memory/example.md\n```\n````\n- The last rule.\n')
+    note('example.md', 'only an example\n')
+    expect(await run(['link', 'helperbot', '--tool', 'codex'])).toBe(0)
+    expect(await run(['brief', '--soul'])).toBe(0)
+    expect(out.indexOf('- The last rule.')).toBeGreaterThan(out.indexOf('I am a helper.'))
+    expect(out.indexOf('- Never use the big model')).toBeGreaterThan(out.indexOf('- The last rule.'))
+    expect(out.indexOf("Brief from Helper Bot's brain")).toBeGreaterThan(out.indexOf('- Never use the big model'))
+    expect(out.split('I am a helper.').length).toBe(2)
+    expect(out).not.toContain('@memory/MEMORY.md')
+    expect(out).toContain('@memory/example.md')
+    expect(out).not.toContain('only an example')
+    // Everything huge: only the index is cut for the others, and it says so.
+    writeFileSync(join(agentDir, 'SOUL.md'), 'S'.repeat(50000))
+    writeFileSync(join(agentDir, 'AGENTS.md'), `@memory/MEMORY.md\n${'R'.repeat(13000)}\n- The last rule.\n`)
+    writeFileSync(index, 'M'.repeat(50000))
+    expect(await run(['brief', '--soul'])).toBe(0)
+    expect(out).toContain('- The last rule.')
+    expect(out).toContain('Cut here for length')
+    expect(out.length).toBeLessThan(32000)
   })
 
   test('a bare agent with neither soul nor rules gets just the brief', async () => {
