@@ -11,7 +11,7 @@ import { homedir, networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { browserJobNote, findJobBrowser } from '../src/workers/browser-check.ts'
 import { blockLockPort, blockPorts, CHECK_POOL, claimCheckPorts, loopbackOnly, parseListeners, watchListeners, WATCH_MISSES, type Listener } from '../src/workers/check-ports.ts'
-import { CHECK_DIR_NAME, CHECK_LIMITS, checkEnv, checkResultText, createJobChecks, planCheck, runCheck, type CheckOutcome, type CheckParts, type CheckRun } from '../src/workers/check-phase.ts'
+import { CHECK_DIR_NAME, CHECK_LIMITS, checkEnv, checkResultText, createJobChecks, noCheckReason, planCheck, runCheck, type CheckOutcome, type CheckParts, type CheckRun } from '../src/workers/check-phase.ts'
 import { sweepChecks } from '../src/workers/check-cleanup.ts'
 import { CHECK_SHIM } from '../src/workers/check-shim.ts'
 import { toolServerCommand } from '../src/workers/job-command.ts'
@@ -47,6 +47,21 @@ describe('planCheck: who gets the check tool', () => {
   })
   test('no check in the file, no file, or a bad one: nothing to say', () => {
     for (const jobJson of [json({ setup: { run: 'x' } }), { kind: 'none' } as const, { kind: 'bad', error: 'x' } as const, json({ check: 1 })]) expect(planCheck({ ...good, jobJson })).toEqual({ kind: 'none' })
+  })
+})
+
+describe('noCheckReason: a check this job may not run', () => {
+  const jobJson = json({ check: { run: 'node e2e.mjs' } })
+  const ask = (o: { instance?: boolean; trustedComputer?: boolean }) => {
+    const i = { jobJson, trustedComputer: true, platform: 'darwin', browser: true, instance: false, ...o }
+    return noCheckReason({ repo: 'https://github.com/example-org/demo-app', jobJson, instance: i.instance, plan: planCheck(i) })
+  }
+  test('an instance never gets it, so it is not told to edit the file', () => {
+    expect(ask({ instance: true }).why).toContain('an instance does not get')
+    expect(ask({ instance: true }).todo).not.toContain('job.json')
+  })
+  test('any other rule that keeps it from the job is given as planCheck says it', () => {
+    expect(ask({ trustedComputer: false })).toEqual({ why: expect.stringContaining('marked trusted'), todo: '' })
   })
 })
 
@@ -464,7 +479,7 @@ describe('the check tool', () => {
 
 describe('the worker', () => {
   /** Run one repo job whose agent (a stand-in) lives until its checks were asked for. */
-  async function work(extra: Partial<WorkerJobPayload>, calls: unknown[]) {
+  async function work(extra: Partial<WorkerJobPayload>, calls: unknown[], file: string | null = JSON.stringify({ check: { run: 'node e2e.mjs' } })) {
     const home = await temp('home')
     const scratch = await temp('scratch')
     const stop = join(scratch, 'stop')
@@ -479,16 +494,17 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
     const gitExec: GitExec = async cmd => {
       const sub = cmd[1] === '-C' ? cmd[3] : cmd[1]
       if (sub === 'clone' && cmd.includes('--bare')) { await mkdir(cmd.at(-1)!, { recursive: true }); await writeFile(join(cmd.at(-1)!, 'HEAD'), 'ref: refs/heads/main\n') }
-      if (sub === 'checkout') { Bun.spawnSync(['git', 'init', '-q', cmd[2]!]); await mkdir(join(cmd[2]!, '.seeyourai')); await writeFile(join(cmd[2]!, '.seeyourai', 'job.json'), JSON.stringify({ check: { run: 'node e2e.mjs' } })) }
+      if (sub === 'checkout') { Bun.spawnSync(['git', 'init', '-q', cmd[2]!]); await mkdir(join(cmd[2]!, '.seeyourai')); if (file !== null) await writeFile(join(cmd[2]!, '.seeyourai', 'job.json'), file) }
       return { code: sub === 'symbolic-ref' ? 1 : 0, stdout: sub === 'rev-parse' && cmd.includes('--short') ? 'abc1234def' : '', stderr: '' }
     }
     const events: string[] = []
     const forwarded: unknown[] = []
     const runs: CheckRun[] = []
     const answers: unknown[] = []
+    const finished: Parameters<JobLink['finish']>[0][] = []
     const link: JobLink = {
       report: async b => { for (const e of b.events) events.push((e as { text?: string }).text ?? ''); return { cancel: false } },
-      finish: async () => {},
+      finish: async r => { finished.push(r) },
       tool: async c => { forwarded.push(c); return { ok: true } },
     }
     const d = {
@@ -503,7 +519,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
     } as unknown as RunDeps
     const job: WorkerJobPayload = { id: 'j-checkw01', prompt: 'x', timeoutSec: 600, jobKey: 'k', runner: 'agent-sdk', agent: 'helperbot', repo: 'https://github.com/example-org/demo-app', needs: ['browser'], trustedComputer: true, setup: { trusted: true, open: true, hosts: [] }, ...extra }
     expect(await runJob(job, link, d, () => {})).toBe('ok')
-    return { home, events, forwarded, runs, answers }
+    return { home, events, forwarded, runs, answers, finished }
   }
 
   test('answers the check itself, with the read limits of setup; other calls go on to the primary', async () => {
@@ -523,6 +539,32 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Done.","to
     expect(w.forwarded).toEqual([])
     expect(w.runs).toEqual([])
     expect(w.events.some(e => e.includes('check is not available'))).toBe(true)
+  })
+  // A browser job on a Mac with no check to use ends before the agent: it says which case this is and what to do.
+  const UNTRUSTED_SETUP = { setup: { trusted: false, hosts: [] } } // setup, which also reads the file, does not end the job first
+  test.each([
+    ['no file on the ref asked for', null, { ref: 'try-ui' }, 'there is no .seeyourai/job.json on ref try-ui'],
+    ['no file on the default branch', null, {}, 'there is no .seeyourai/job.json on the repo\'s default branch'],
+    ['not JSON', '{nope', UNTRUSTED_SETUP, '.seeyourai/job.json: not valid JSON ('],
+    ['an unknown key', '{"chekc":{"run":"x"}}', UNTRUSTED_SETUP, '.seeyourai/job.json: top level: unknown key "chekc"'],
+    ['too large', `{"check":{"run":"x"}}${' '.repeat(9000)}`, UNTRUSTED_SETUP, '.seeyourai/job.json: larger than 8 KB'],
+    ['no "check"', '{"setup":{"run":"true"}}', UNTRUSTED_SETUP, '.seeyourai/job.json on the repo\'s default branch has no "check"'],
+  ] as const)('a browser job with no check says why and what to do: %s', async (_name, file, extra, why) => {
+    const w = await work(extra as Partial<WorkerJobPayload>, [], file)
+    const [end] = w.finished
+    expect(end!.status).toBe('failed')
+    expect(end!.result).toContain(why)
+    expect(end!.result).toContain('{"check": {"run": "node your-check.mjs"}}')
+    expect(end!.result).toContain('commit and push it on')
+    expect(end!.result).toContain('the owner has nothing to allow')
+    expect(end!.result).toContain('docs/WORKERS-CHECK.md, "A repo\'s check"')
+    expect(end!.reason).toContain('only through the repo\'s check')
+    expect(w.runs).toEqual([])
+  })
+  test('a job with no repo is told to give one', async () => {
+    const w = await work({ repo: undefined }, [])
+    expect(w.finished[0]!.result).toContain('the job has no --repo')
+    expect(w.finished[0]!.result).toContain('Start it again with --repo URL')
   })
   test('copies a stopped worker left are removed at the next start', async () => {
     const home = await temp('left')

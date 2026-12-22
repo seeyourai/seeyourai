@@ -84,6 +84,7 @@ const job: Command = {
     '     --web (yours only) gives the job web search.',
     '     --needs a,b runs it only on a computer that reports all of them:',
     '       browser      a usable headless browser',
+    '                    (on a Mac it needs the repo\'s check: docs/WORKERS-CHECK.md)',
     '       mac, linux   that operating system',
     '       gpu          a real graphics device (every Apple-silicon Mac)',
     '       local-model  Ollama with at least one model',
