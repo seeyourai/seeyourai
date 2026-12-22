@@ -136,15 +136,15 @@ describe('start', () => {
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(r.instance.task).toBe(brief)
-    expect(r.instance.title).toBeUndefined()
+    expect(r.instance.title).toBe('Sort the tomato notes into one plan for…')
     const msgs = await readThread(f.home, 'helperbot', r.instance.thread)
     // The brief is not stored as the owner's message (the chat view shows it). The announcement stays the short title.
     expect(msgs.some(m => m.direction === 'in')).toBe(false)
     const started = msgs.find(m => m.direction === 'out')
-    expect(started?.text).toBe('Clone started: Sort the tomato notes into one plan for the spring beds')
+    expect(started?.text).toBe('Clone started: Sort the tomato notes into one plan for…')
     expect(started?.text).not.toContain('Sources')
     const card = (await loadBoard(f.agentDir, 'helperbot')).tasks.find(t => t.id === r.instance.card?.id)
-    expect(card?.title).toBe('Instance i-00000001: Sort the tomato notes into one plan for the spring beds')
+    expect(card?.title).toBe('Instance i-00000001: Sort the tomato notes into one plan for…')
   })
 
   test('a given title is kept and used, and the CLI flag and the route carry it', async () => {

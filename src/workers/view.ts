@@ -1,7 +1,7 @@
 // What the dashboard's pages may use of jobs and workers: pure words, names and shapes, with no files and no Node.
 
 export { cardWorker } from './card-where.ts'
-export { cloneStartedLine, cloneTitle, isCloneStartedText } from './instance-title.ts'
+export { cloneStartedLine, cloneTitle, nameClone, isCloneStartedText } from './instance-title.ts'
 export { filesFetchCommand, filesWords, shownKind, sizeWords } from './job-output-words.ts'
 export { leftOutWords, QUIET_MS, type RunningTool, type TerminalEntry, type TerminalPage, terminalSpan } from './job-terminal-view.ts'
 export { DEFAULT_MAX_BUDGET_USD, isRunnerChoice, tokenWords } from './job-runner.ts'
