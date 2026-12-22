@@ -48,13 +48,15 @@ export const CANCEL_GRACE_MS = 60_000
 export const MAX_JOB_EVENT_BYTES = 1024 * 1024
 /** A queued instance expires after this (well before its agent package does). */
 export const QUEUED_INSTANCE_MS = 2 * 60 * 60 * 1000
-/** How long a queued job waits for a worker before it ends failed: the agent package's life. `job run --queue-timeout` may only shorten it. */
+/** How long a queued job waits for a worker before it ends failed, when `--queue-timeout` does not say. */
 export const QUEUE_TTL_MS = PACKAGE_TTL_MS
+/** The longest queue wait a caller may ask for. The agent package waiting with the job is good for as long. */
+export const MAX_QUEUE_TTL_MS = 24 * 60 * 60 * 1000
 /** The shortest queue wait a caller may ask for. */
 export const MIN_QUEUE_TIMEOUT_S = 10
 
 /** How long this job may wait queued, from when it was made. */
-export const queueWaitMs = (job: Pick<Job, 'queueTimeoutSec'>): number => Math.min(QUEUE_TTL_MS, (job.queueTimeoutSec ?? QUEUE_TTL_MS / 1000) * 1000)
+export const queueWaitMs = (job: Pick<Job, 'queueTimeoutSec'>): number => Math.min(MAX_QUEUE_TTL_MS, (job.queueTimeoutSec ?? QUEUE_TTL_MS / 1000) * 1000)
 
 /** "3h", "90m", "45s": a span said the way it was typed. */
 export function spanWords(ms: number): string {
@@ -201,7 +203,7 @@ export interface Job {
   /** Last time the worker was heard from about this job. */
   beatAt?: number
   timeoutSec: number
-  /** How long it may wait queued for a worker (seconds); absent = QUEUE_TTL_MS. Never more than that. */
+  /** How long it may wait queued for a worker (seconds); absent = QUEUE_TTL_MS. Never more than MAX_QUEUE_TTL_MS. */
   queueTimeoutSec?: number
   /** SHA-256 of the per-job key the worker presents on its events; dropped when the job ends. */
   jobKeyHash?: string
@@ -419,7 +421,7 @@ export function newJob(
     id: o.id, worker: o.worker, prompt: o.prompt, status: 'queued', createdAt: now,
     timeoutSec: Math.min(MAX_TIMEOUT_S, Math.max(10, Number.isFinite(t) ? t : DEFAULT_TIMEOUT_S)),
     seq: 0, events: 0, eventBytes: 0,
-    ...(typeof o.queueTimeoutSec === 'number' && Number.isFinite(o.queueTimeoutSec) ? { queueTimeoutSec: Math.min(QUEUE_TTL_MS / 1000, Math.max(MIN_QUEUE_TIMEOUT_S, Math.round(o.queueTimeoutSec))) } : {}),
+    ...(typeof o.queueTimeoutSec === 'number' && Number.isFinite(o.queueTimeoutSec) ? { queueTimeoutSec: Math.min(MAX_QUEUE_TTL_MS / 1000, Math.max(MIN_QUEUE_TIMEOUT_S, Math.round(o.queueTimeoutSec))) } : {}),
     ...(o.repo ? { repo: o.repo } : {}),
     ...(o.ref ? { ref: o.ref } : {}),
     ...(o.allowHosts?.length ? { allowHosts: o.allowHosts } : {}),
@@ -709,7 +711,9 @@ function sweepInner(job: Job, now: number, workerEnrolled: boolean, workerSeen?:
   if (job.status === 'queued') {
     // No worker took it in time: it ends failed, saying who was last seen, instead of waiting for ever on a stale package.
     const wait = queueWaitMs(job)
-    return now - (job.interrupted?.at ?? job.createdAt) > wait ? end(job, 'failed', now, `no worker took it in ${spanWords(wait)}: ${updating ? `${job.worker} ${updating}` : seenLine(job.worker, workerSeen, now)}`) : job
+    // A job that was interrupted counts its wait again, but its package does not start again: it ends no later than that.
+    const packageGone = !!job.package && now - job.createdAt > Math.max(PACKAGE_TTL_MS, wait)
+    return packageGone || now - (job.interrupted?.at ?? job.createdAt) > wait ? end(job, 'failed', now, `no worker took it in ${spanWords(wait)}: ${updating ? `${job.worker} ${updating}` : seenLine(job.worker, workerSeen, now)}`) : job
   }
   // `aliveSince`: when this computer was last back from a stall of its own (it slept, or its loop ran late). Its silence is not the worker's.
   const started = job.claimedAt ?? job.createdAt

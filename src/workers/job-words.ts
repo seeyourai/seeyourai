@@ -4,7 +4,7 @@ import { localTime } from '../lib/core/dates.ts'
 import { copyFile, mkdir, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { resolve } from 'node:path'
-import { cleanText, isFinal, QUEUE_TTL_MS, seenWords, spanWords, type Job, type JobEvent } from './job-store.ts'
+import { cleanText, isFinal, queueWaitMs, seenWords, spanWords, type Job, type JobEvent } from './job-store.ts'
 import { displayStatus, placedWords, resultWithoutCommitsNote, statusWords } from './run-record.ts'
 import { notWords } from './placement.ts'
 import { LOCAL_WORKER } from './local-jobs.ts'
@@ -162,5 +162,5 @@ export function awayWarning(job: Job, now: number): string | null {
   if (job.status === 'queued' && updating) return `${job.id} is ${updating}`
   if (job.status !== 'queued' || !away) return null
   const seen = away.lastSeen === null ? `${job.worker} not seen since this computer started` : `${job.worker} last seen ${seenWords(now - away.lastSeen)}`
-  return `${seen}; queued until it connects (gives up after ${spanWords(Math.min(QUEUE_TTL_MS, (job.queueTimeoutSec ?? QUEUE_TTL_MS / 1000) * 1000))})`
+  return `${seen}; queued until it connects (gives up after ${spanWords(queueWaitMs(job))})`
 }

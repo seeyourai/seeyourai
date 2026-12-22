@@ -27,7 +27,7 @@ const ended = (j: Job, result: string, extra: Partial<Parameters<typeof finish>[
 }
 
 describe('a queued job expires', () => {
-  test('the default is the agent package life, 3 hours', () => {
+  test('the default is 3 hours', () => {
     expect(QUEUE_TTL_MS).toBe(PACKAGE_TTL_MS)
     const j = queued()
     expect(sweep(j, T0 + 3 * H, true, null).status).toBe('queued')
@@ -40,12 +40,12 @@ describe('a queued job expires', () => {
     expect(out.reason).toBe('no worker took it in 3h: demo-linux last seen 2h 10m ago')
     expect(seenLine(W, T0 - 5 * 60_000, T0)).toBe('demo-linux last seen 5m ago')
   })
-  test('a shorter wait is honoured, a longer one is cut to the package life', () => {
+  test('a shorter or longer wait is honoured, never over 24 hours', () => {
     const short = queued({ queueTimeoutSec: 600 })
     expect(short.queueTimeoutSec).toBe(600)
     expect(sweep(short, T0 + 600_000, true).status).toBe('queued')
     expect(sweep(short, T0 + 600_001, true).reason).toBe('no worker took it in 10m: no worker connected')
-    expect(queued({ queueTimeoutSec: 99 * 3600 }).queueTimeoutSec).toBe(3 * 3600)
+    expect(queued({ queueTimeoutSec: 99 * 3600 }).queueTimeoutSec).toBe(24 * 3600)
   })
   test('a claimed job is not a queued one: the clock of the queue stops when a worker takes it', () => {
     expect(sweep({ ...running(), beatAt: T0 + 4 * H }, T0 + 4 * H + 1000, true).status).toBe('claimed')
@@ -115,10 +115,12 @@ describe('--queue-timeout and a sleeping worker', () => {
     const code = await runJobCli(args, { home: '/h', port: 1, env: {}, cwd: '/', write: s => { out.push(s) }, writeErr: s => { err.push(s) }, owner: async () => 'ours' as const, fetch, now: () => T0, waitS: 0 })
     return { code, text: out.join(''), err: err.join(''), bodies }
   }
-  test('the flag rides in the body; over the package life or under 10s is refused', async () => {
+  test('the flag rides in the body; over 24h or under 10s is refused', async () => {
     const r = await run(['run', '--on', W, '--queue-timeout', '45m', '--detach', 'x'], queued())
     expect(r.bodies[0]).toMatchObject({ queueTimeoutSec: 2700 })
-    for (const bad of ['4h', '5s', 'soon']) {
+    const long = await run(['run', '--on', W, '--queue-timeout', '24h', '--detach', 'x'], queued())
+    expect(long.bodies[0]).toMatchObject({ queueTimeoutSec: 86400 })
+    for (const bad of ['25h', '5s', 'soon']) {
       const b = await run(['run', '--on', W, '--queue-timeout', bad, '--detach', 'x'], queued())
       expect(b.code).toBe(1)
       expect(b.bodies).toEqual([])
