@@ -277,6 +277,83 @@ describe('who may, and where', () => {
   })
 })
 
+describe('a linked .claude or .codex folder is never written through', () => {
+  const theirs = () => {
+    const d = join(root, 'theirs')
+    mkdirSync(d, { recursive: true })
+    writeFileSync(join(d, 'settings.local.json'), '{}\n')
+    return d
+  }
+
+  test('claude: link refuses a linked .claude and leaves both folders as they were', async () => {
+    const t = theirs()
+    symlinkSync(t, join(project, '.claude'))
+    const before = snapshot(t)
+    expect(await run(['link', 'helperbot'])).toBe(1)
+    expect(out).toContain(`${join(project, '.claude')} is a link`)
+    expect(snapshot(t)).toEqual(before)
+    expect(existsSync(join(project, 'CLAUDE.local.md'))).toBe(false)
+    expect(await readFolderLinks(home)).toEqual([])
+  })
+
+  for (const [tool, folder] of [['claude', '.claude'], ['codex', '.codex']] as const) {
+    test(`${tool}: unlink writes nothing through a ${folder} that became a link after link`, async () => {
+      expect(await run(['link', 'helperbot', '--tool', tool])).toBe(0)
+      const moved = join(root, 'moved')
+      renameSync(join(project, folder), moved)
+      symlinkSync(moved, join(project, folder))
+      const before = snapshot(moved)
+      await run(['unlink', '--dir', project])
+      expect(snapshot(moved)).toEqual(before)
+      expect(out).toContain(`${join(project, folder)} is a link`)
+    })
+  }
+
+  for (const [tool, folder] of [['claude', '.claude'], ['codex', '.codex']] as const) {
+    test(`${tool}: with ${folder} a link, a refused unlink changes nothing, and it turns off once our part is taken out by hand`, async () => {
+      expect(await run(['link', 'helperbot', '--tool', tool])).toBe(0)
+      const moved = join(root, 'moved')
+      renameSync(join(project, folder), moved)
+      symlinkSync(moved, join(project, folder))
+      const before = snapshot(project)
+      expect(await run(['unlink', '--dir', project])).toBe(1)
+      expect(snapshot(project)).toEqual(before)
+      for (const name of readdirSync(moved)) writeFileSync(join(moved, name), name.endsWith('.json') ? '{}\n' : '')
+      const byHand = snapshot(moved)
+      expect(await run(['unlink', '--dir', project])).toBe(0)
+      expect(snapshot(moved)).toEqual(byHand)
+      expect(await readFolderLinks(home)).toEqual([])
+      expect(existsSync(join(project, 'CLAUDE.local.md'))).toBe(false)
+    })
+  }
+
+  test('claude: with .claude a link, unlink still refuses while Claude Code\'s memory points at the inbox', async () => {
+    expect(await run(['link', 'helperbot'])).toBe(0)
+    const moved = join(root, 'moved')
+    renameSync(join(project, '.claude'), moved)
+    symlinkSync(moved, join(project, '.claude'))
+    const file = join(moved, 'settings.local.json')
+    const { hooks: _hooks, ...left } = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify(left))
+    expect(await run(['unlink', '--dir', project])).toBe(1)
+    expect(out).toContain('the seeyourai hooks and autoMemoryDirectory')
+    const { autoMemoryDirectory: _inbox, ...rest } = left
+    expect(rest.autoDreamEnabled).toBe(false)
+    writeFileSync(file, JSON.stringify(rest))
+    expect(await run(['unlink', '--dir', project])).toBe(0)
+  })
+
+  test('a skill link to a .codex/skills under a linked .codex is refused', async () => {
+    const t = theirs()
+    mkdirSync(join(t, 'skills'))
+    symlinkSync(t, join(project, '.codex'))
+    const before = snapshot(t)
+    expect(await run(['link', 'helperbot', '--to', join(project, '.codex', 'skills')])).toBe(1)
+    expect(out).toContain('is a link')
+    expect(snapshot(t)).toEqual(before)
+  })
+})
+
 describe('a linked folder may read the brain, not only get its brief', () => {
   const overSocket = async (agent: string): Promise<any> => (await brainSocketHandler(home)(new Request('http://localhost/brain', {
     method: 'POST', headers: { host: 'localhost' }, body: JSON.stringify({ v: BRAIN_WIRE_VERSION, fn: 'find', args: { kind: 'note', agent } }),

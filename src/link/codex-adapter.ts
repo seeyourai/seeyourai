@@ -19,7 +19,7 @@ import { mkdir, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { BRAIN_MCP_NAME, brainMcpEntry } from '../lib/core/brain-mcp.ts'
 import { renderMcpServersToml } from '../lib/core/mcp-toml.ts'
-import { briefWithSoulCommand, hasHook, isObj, linkExclude, linkHooksFile, noticeCommand, readPlain, sha, SOUL_CONTEXT_LIMIT, tracked, unlinkExclude, unlinkHooksFile } from './adapter-shared.ts'
+import { briefWithSoulCommand, hasHook, isObj, linkExclude, linkHooksFile, noticeCommand, readPlain, doneThroughLink, sha, SOUL_CONTEXT_LIMIT, tracked, unlinkExclude, unlinkHooksFile } from './adapter-shared.ts'
 import type { Changed } from './folder-records.ts'
 import { BrainLinkError } from './link-place.ts'
 import type { AdapterLinkOpts, AdapterStatus, AdapterUnlinkOpts, ToolAdapter } from './tool-adapter.ts'
@@ -79,6 +79,10 @@ async function linkConfig(o: AdapterLinkOpts): Promise<Changed> {
 async function unlinkConfig(c: Changed): Promise<Changed | null> {
   const text = await readPlain(c.file)
   if (text === null) return null
+  const named = (): boolean => {
+    try { return Object.hasOwn(serversIn(text), BRAIN_MCP_NAME) } catch { return text.includes(BRAIN_MCP_NAME) /* not TOML now: go by the words */ }
+  }
+  if (doneThroughLink(c.file, 'the seeyourai block', () => text.includes(BLOCK_START) || named())) return null
   const u = c.undo ?? {}
   const original = typeof u.original === 'string' ? u.original : null
   let rest: string
@@ -86,9 +90,7 @@ async function unlinkConfig(c: Changed): Promise<Changed | null> {
   else {
     const start = text.indexOf(BLOCK_START)
     const end = text.indexOf(BLOCK_END, start)
-    let named = true
-    try { named = Object.hasOwn(serversIn(text), BRAIN_MCP_NAME) } catch { /* not TOML now: go by the words */ named = text.includes(BRAIN_MCP_NAME) }
-    if (start < 0 && !named) return null
+    if (start < 0 && !named()) return null
     // Never 'done' while the server is still there: an edited block is the owner's to take out.
     if (start < 0 || end < 0) throw new BrainLinkError(`${c.file} still holds the link's MCP server ${BRAIN_MCP_NAME}, edited since: take it out yourself`)
     let to = end + BLOCK_END.length

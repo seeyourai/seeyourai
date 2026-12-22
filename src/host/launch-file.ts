@@ -1,6 +1,7 @@
 // What the Steward's watchdog repairs in its own files before each launch: its launch command's permission mode, and the old
 // names and command in its instructions and permissions. Light: the watchdog loads only this of the Steward.
 
+import { linkedPart } from '../lib/core/linked-path.ts'
 import { lstatSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseEnvFile, setLiveEnvLine } from '../lib/core/env-file.ts'
@@ -49,7 +50,7 @@ export function addStewardSpellings(botDir: string): { allow: string[]; deny: st
   for (const name of ['settings.json', 'settings.local.json']) {
     try {
       const file = join(botDir, '.claude', name)
-      if (lstatSync(file).isSymbolicLink()) continue
+      if (linkedPart(botDir, `.claude/${name}`)) continue
       const json = JSON.parse(readFileSync(file, 'utf8')) as { permissions?: Record<string, unknown> }
       let changed = false
       for (const kind of ['allow', 'deny', 'ask'] as const) {

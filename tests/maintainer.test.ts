@@ -3,7 +3,7 @@
 // harness folder (as tests/bot-new.test.ts does), nothing is started.
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { mkdtempSync } from './tmp'
@@ -500,6 +500,20 @@ describe('pinned permissions', () => {
     expect(now.allow).not.toContain('Bash(seeyourai update)')
     expect(now.deny).toEqual(old.permissions.deny)
     expect(refreshMaintainerSettings(bh)).toBeNull()
+  })
+
+  test('a refresh writes nothing through a .claude that leads out of its folder', async () => {
+    agent()
+    await ensure()
+    const dir = envOf('steward').BOT_DIR!
+    const theirs = join(bh, 'theirs')
+    renameSync(join(dir, '.claude'), theirs)
+    symlinkSync(theirs, join(dir, '.claude'))
+    const old = JSON.parse(readFileSync(join(theirs, 'settings.json'), 'utf8'))
+    old.permissions.allow = old.permissions.allow.filter((a: string) => a !== 'mcp__web')
+    writeFileSync(join(theirs, 'settings.json'), JSON.stringify(old))
+    expect(refreshMaintainerSettings(bh)).toContain(`${join(dir, '.claude')} is a link`)
+    expect(readFileSync(join(theirs, 'settings.json'), 'utf8')).toBe(JSON.stringify(old))
   })
 
   test('a refresh adds the read-only allows and the find denies, and a removed rm stays out', async () => {

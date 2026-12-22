@@ -29,6 +29,7 @@ import { descendantPids, pidAlive, readProcTable, sleep, type ProcRow } from '..
 import { syncNow } from '../brain/sync.ts'
 import { schedulesOf } from '../schedules/index.ts'
 import { provisionAboutYou, provisionActThenTellRule, provisionAgentFolder, provisionHostRule, provisionLearningRule, provisionSoulImport, provisionShapeSoulRule, provisionSafetyRule, provisionTelegramEnv, provisionTelegramInstructions, provisionTelegramPluginOff, provisionTelegramServer } from '../commands/bot-folder.ts'
+import { LinkedPathError, linkedPart, linkedSays } from '../lib/core/linked-path.ts'
 import { markAwakeWhenReady, newsSince, noteSleepActive, settleExit, stillBusy, waitForWake, watchForSleep } from './idle-sleep.ts'
 import { aboutOf } from '../harness/which.ts'
 import { clearWakeRequest, markSleepWatcher, sleepStateOf, writeSleepState } from './sleep-state.ts'
@@ -291,16 +292,22 @@ export function relaunchDelay(
 }
 
 /**
- * One launch; true when an agent ran. A provider bot that may not launch, or a bot whose
- * BOT_HARNESS cannot be started, is tried again with the usual backoff, and the operator is
- * told once per reason.
+ * One launch; true when an agent ran. A provider bot that may not launch, a bot whose
+ * BOT_HARNESS cannot be started, or one whose settings are behind a link, is tried again with the usual backoff, and the operator is
+ * told once per reason. A linked `.claude/rules` does not stop a start, so the owner is told of it here, once too.
  */
 export async function launchOrWait(ctx: BotContext, log: Logger, fastExits: number, told: Set<string>, tell: (ctx: BotContext, text: string) => Promise<unknown> = tellOwner, o: WatchdogOnceOpts = {}): Promise<boolean> {
+  // The same agents the rules are written for: Claude Code on the owner's plan or key, not locked down.
+  const rules = join(ctx.botDir, '.claude', 'rules')
+  if (!ctx.restricted && !ctx.provider && !ctx.harness && !told.has(rules) && linkedPart(ctx.botDir, '.claude/rules') === rules) {
+    told.add(rules)
+    await tell(ctx, `⚠️ ${linkedSays(rules)}. Until then seeyourai's rules for ${ctx.botName}, the safety rule among them, are not written`).catch(() => {})
+  }
   try {
     await runWatchdogOnce(ctx, log, fastExits, o)
     return true
   } catch (e) {
-    if (!ctx.provider && !ctx.harnessError && aboutOf(ctx.harness)?.bin !== null) throw e
+    if (!(e instanceof LinkedPathError) && !ctx.provider && !ctx.harnessError && aboutOf(ctx.harness)?.bin !== null) throw e
     const why = e instanceof Error ? e.message : String(e)
     if (told.has(why)) return false
     told.add(why)
