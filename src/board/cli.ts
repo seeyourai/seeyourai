@@ -284,10 +284,10 @@ async function dispatch(args: string[], d: BoardCliDeps): Promise<string> {
       extra(1)
       const t = cardIn(board, p.pos[0])
       if (t.status === board.doneStatus) {
-        // Already finished: a --link is still attached.
-        const lines = []
-        for (const url of p.vals.link ?? []) lines.push(capital((await act({ action: 'link', id: t.id, url })).summary || `${t.id} already has ${url}.`))
-        return lines.length ? lines.join('\n') : `${t.id} is already ${board.doneStatus}.`
+        // Already finished: a --link is still attached, after the same pull request check.
+        if (!p.vals.link) return `${t.id} is already ${board.doneStatus}.`
+        const r = await act({ action: 'done', id: t.id, links: p.vals.link, ...(p.flags.has('force') ? { force: true } : {}) })
+        return r.summary ? capital(r.summary) : `${t.id} already has ${p.vals.link.join(', ')}.`
       }
       return capital((await act({ action: 'done', id: t.id, ...why, ...(p.flags.has('force') ? { force: true } : {}), ...(p.vals.link ? { links: p.vals.link } : {}) })).summary)
     }

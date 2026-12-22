@@ -812,7 +812,11 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
       const priority = act.priority === undefined ? '' : String(act.priority).trim().toLowerCase()
       if (priority && !(PRIORITIES as readonly string[]).includes(priority)) throw new BoardError('priority must be none, low, medium or high')
       const links = linksOf([], act.links)
-      const raw = newTaskFile({ id, title, status, assignee, labels: cleanLabels(act.labels), links, ordinal: last + ORDINAL_STEP, description: cap(`${why ? `Why: ${why}\n\n` : ''}${String(act.description ?? '')}`.trim(), 20_000), priority: priority === 'none' ? '' : priority }, now)
+      // A card added straight into Done is held to the same pull request check as one moved there.
+      const v: PrVerdict = status === board.doneStatus ? prVerdictOf(links, o) : { state: 'none' }
+      if (v.state === 'refuse') throw new BoardError(`${v.reason}. Not added to ${status}; add it with another status first.`, 409)
+      let raw = newTaskFile({ id, title, status, assignee, labels: cleanLabels(act.labels), links, ordinal: last + ORDINAL_STEP, description: cap(`${why ? `Why: ${why}\n\n` : ''}${String(act.description ?? '')}`.trim(), 20_000), priority: priority === 'none' ? '' : priority }, now)
+      if (v.state === 'unknown') raw = patchTaskFile(raw, { comment: { author: who, created: stamp(now), body: v.note } }, now)
       if (!(await readConfigFile(botDir)) && spacesActive()) { // an install with spaces: a new board must not reuse a prefix
         const clash = prefixClash(cfg.prefix, botDir, prefixesIn)
         if (clash) throw new BoardError(`${clash}. Rename the other board's prefix first (seeyourai board prefix NEW --bot <its bot>)`, 409)
@@ -862,20 +866,31 @@ async function apply(botDir: string, act: BoardAction, now: Date, who: string, o
     case 'done':
     case 'move': {
       const l = find(act.id)
-      const withLinks = act.action === 'done' && act.links?.length ? linksOf(l.task.links ?? [], act.links) : undefined
-      if (withLinks) l.raw = patchTaskFile(l.raw, { links: withLinks }, now) // written with the move just below
+      const have = l.task.links ?? []
+      const links = act.action === 'done' && act.links?.length ? linksOf(have, act.links) : have
+      const added = links.slice(have.length)
       const to = known(act.action === 'done' ? board.doneStatus : String(act.status))
       // A card with a pull request is Done only when that pull request is merged or its checks are green.
       let gateNote = ''
-      if (to === board.doneStatus && l.task.status !== to) {
-        const v = prVerdictOf(l.task.links, o)
+      // Checked: every link the card will have. On a card already Done, only the ones added now.
+      const late = to === board.doneStatus && l.task.status === to && act.action === 'done' && !!act.links?.length
+      if (to === board.doneStatus && (l.task.status !== to || late)) {
+        const v = prVerdictOf(late ? added : links, o)
         if (v.state === 'refuse') {
-          if (!act.force) throw new BoardError(`${v.reason}. Not moved to ${to}; --force (or force in the request) moves it anyway.`, 409)
+          if (!act.force) throw new BoardError(`${v.reason}. ${late ? 'Not linked; --force (or force in the request) links it anyway.' : `Not moved to ${to}; --force (or force in the request) moves it anyway.`}`, 409)
           gateNote = `Forced to ${to}: ${v.reason}`
         } else if (v.state === 'unknown') gateNote = v.note
       }
       const noteBody = [why && `Why: ${why}`, gateNote].filter(Boolean).join('\n')
       const noteOf = { author: who, created: stamp(now), body: noteBody }
+      if (late) { // linked where it is: nothing moves
+        if (!added.length) break
+        const urls = added.map(x => x.url)
+        await put(l, l.file, patchTaskFile(l.raw, { links, ...lifted(l.task), comment: { ...noteOf, body: [noteBody, ...urls.map(u => `Linked: ${u}`)].filter(Boolean).join('\n') } }, now))
+        summary = `linked ${label(l.task)} to ${cap(urls.join(', '), 200)}`
+        break
+      }
+      if (added.length) l.raw = patchTaskFile(l.raw, { links }, now) // written with the move just below
       const lane = board.tasks.filter(t => t.status === to && t.id !== l.task.id)
       const want = act.action === 'move' && act.index !== undefined ? Math.floor(Number(act.index)) : lane.length
       const index = Number.isFinite(want) ? Math.min(lane.length, Math.max(0, want)) : lane.length
