@@ -19,15 +19,16 @@ export type RunsFilter = { agent: string; card?: string } | { worker: string }
 
 export function RunsList({ filter, hide, title = 'Runs', testid = 'runs' }: { filter: RunsFilter; hide: RunHide; title?: string; testid?: string }) {
   const [open, setOpen] = useState<string | null>(null)
-  const poll = usePoll(() => api.jobs(filter), 15_000, [JSON.stringify(filter)])
+  const poll = usePoll(() => api.jobs({ ...filter, limit: `${SHOWN}` }), 15_000, [JSON.stringify(filter)])
   // Not allowed (a limited device) or not answered: no list, and no error shouted at the page.
   if (!poll.data) return null
   // The server filters; this keeps a list to what the page asked for even if an older computer ignores a filter.
   const same = (a?: string, b?: string) => (a ?? '').toLowerCase() === (b ?? '').toLowerCase()
   const runs = runsOf(poll.data.jobs).filter(j =>
     ('worker' in filter ? j.worker === filter.worker : same(j.agent, filter.agent) && (!filter.card || same(j.card?.id, filter.card))))
+  const total = poll.data.total ?? runs.length // an older computer sends every run and no total
   return (
-    <Section title={title} note={runs.length ? (runs.length > SHOWN ? `${SHOWN} of ${runs.length}` : `${runs.length}`) : undefined} testid={testid}>
+    <Section title={title} note={runs.length ? (total > SHOWN ? `${SHOWN} of ${total}` : `${total}`) : undefined} testid={testid}>
       {runs.length === 0 ? (
         <div className="text-sm text-muted-foreground" data-testid="runs-empty">Nothing has run yet.</div>
       ) : (

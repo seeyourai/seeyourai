@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 const ui = (f: string) => import(`../src/ui/${f}`)
 type R = Record<string, unknown>
 const { summarize, totals, runningWords, trendWords, weekTrend, WEEK_MS } = (await ui('computer-overview.ts')) as {
-  summarize(p: R[], w: R[], j: R[], c: R[], now: number): (R & { name: string; to: string; self: boolean; online: boolean; jobsRunning: number; clonesRunning: number; trend: { jobs: number; runMs: number } | null })[]
+  summarize(p: R[], w: R[], j: R[], c: R[], now: number, week?: R): (R & { name: string; to: string; self: boolean; online: boolean; jobsRunning: number; clonesRunning: number; trend: { jobs: number; runMs: number } | null })[]
   totals(r: R[]): R; runningWords(r: R): string | null; trendWords(t: R, d: (ms: number) => string): string
   weekTrend(j: R[], names: string[], now: number): { jobs: number; runMs: number } | null; WEEK_MS: number
 }
@@ -105,4 +105,13 @@ describe('a lone install', () => {
     expect(html).toContain('>Update<')
     expect(html).not.toContain('up to date')
   })
+})
+
+test('the week the jobs route totals is shown, added over both names of this computer; without it the records are counted', () => {
+  const peers = [peer('demo-host', { self: true })]
+  const week = { 'demo-host': { jobs: 2, runMs: 5 }, 'this-computer': { jobs: 998, runMs: 10 } }
+  const running = [job('this-computer', { status: 'running' })]
+  expect(summarize(peers, [], running, [], NOW, week)[0]).toMatchObject({ jobsRunning: 1, trend: { jobs: 1000, runMs: 15 } })
+  expect(summarize(peers, [], [job('this-computer', { outcome: 'done', endedAt: NOW })], [], NOW)[0]!.trend).toEqual({ jobs: 1, runMs: 0 })
+  expect(summarize(peers, [], [], [], NOW, {})[0]!.trend).toBeNull()
 })

@@ -16,7 +16,7 @@ import type { QuietWatchInfo } from './quiet-watch-words.ts'
 // this file cannot be, as viewerUrl reads `location`. Re-exported so views import one module.
 export * from './format.ts'
 export * from '../lib/core/usage-words.ts'
-import type { QueueRun, QueueStatus, JobEventView, JobFull, RunRecordJob as Job } from '../workers/view.ts'
+import type { WeekByWorker, QueueRun, QueueStatus, JobEventView, JobFull, RunRecordJob as Job } from '../workers/view.ts'
 export type { JobFull, JobEventView }
 import type { FleetModelUse, RunTally, RunView } from './format.ts'
 import type { ChatReceipt, ReactionSummary, SearchHit, Surface } from '../chat/view.ts'
@@ -1908,9 +1908,10 @@ export const api = {
   workers: () => getJSON<WorkersResponse>('/api/workers'),
   /** What Run now would be billed with, before the press (GET /api/jobs/terms). */
   jobTerms: (bot: string, card: string, runner?: 'claude-code' | 'agent-sdk') => getJSON<JobTerms>(`/api/jobs/terms?${new URLSearchParams({ bot, card, ...(runner ? { runner } : {}) })}`),
-  /** Runs (job records) of an agent, a card or a computer. `live`: only the ones that have not ended; a poll that shows what runs now asks for that. */
-  jobs: (f: { agent?: string; card?: string; worker?: string; live?: '1' }) =>
-    getJSON<{ jobs: Job[] }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
+  /** Runs (job records) of an agent, a card or a computer. `live`: only the ones that have not ended; a poll that shows what runs now asks for that.
+   *  `limit`: the newest that many, plus every one not ended, with `total` and `week` counted over all. An older computer ignores it and sends the whole list, without those two. */
+  jobs: (f: { agent?: string; card?: string; worker?: string; live?: '1'; limit?: `${number}` }) =>
+    getJSON<{ jobs: Job[]; total?: number; week?: WeekByWorker }>(`/api/jobs?${new URLSearchParams(Object.entries(f).filter(([, v]) => v) as [string, string][])}`),
   /** Run now on a card: the owner's hand. Moves the card to In Progress and queues its job; where it runs is the card's label or this computer. */
   /** Where a job would run, and why (workers/placement.ts): nothing is made. */
   jobPlacement: (bot: string, card: string, asked: { tier?: string; model?: string }) =>

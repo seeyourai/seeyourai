@@ -19,7 +19,7 @@ import { Choice } from './BotSettings.tsx'
 import { MODEL_CHOICES } from '../../harness/view.ts'
 
 export function RunNowBox({ bot, task }: { bot: string; task: BoardTask }) {
-  const poll = usePoll(() => api.jobs({ agent: bot, card: task.id }), 8_000, [bot, task.id])
+  const poll = usePoll(() => api.jobs({ agent: bot, card: task.id, limit: '1' }), 8_000, [bot, task.id])
   // Harness: '' = follow the card's label or the agent's Runs on, else 'claude-code' | 'agent-sdk'.
   const [runner, setRunner] = useState<'' | 'claude-code' | 'agent-sdk'>('')
   const terms = usePoll(() => api.jobTerms(bot, task.id, runner || undefined).catch(() => null), 60_000, [bot, task.id, task.labels.join('|'), runner])
