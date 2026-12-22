@@ -103,7 +103,7 @@ export function workerHoldWords(o: { worker: string; busy: number; capacity: Wor
     const r = autoRoom(m, c, { running: busy, where: worker })
     if (r.why) return `${r.why.replace(/\)$/, '')}; ${slots}; ${age})`
   }
-  return `waiting for room on ${worker} (${slots}; in Auto it takes another job only while memory stays under ${c.memoryPct}% and CPU under ${c.cpuPct}%${info ? `; ${age}${usageWords(info) ? `: ${usageWords(info)}` : ''}` : ''})`
+  return `waiting for room on ${worker} (${slots}; in Auto it takes another job only while memory stays under ${c.memoryPct}% and CPU under ${c.cpuPct}%, with disk left for the jobs that just started${info ? `; ${age}${usageWords(info) ? `: ${usageWords(info)}` : ''}` : ''})`
 }
 
 export function ago(ms: number): string {

@@ -33,7 +33,7 @@ async function rig() {
   const worker = { name: 'demo-worker', tokenHash: got.worker.tokenHash }
   const call = async (path: string, ctx: Record<string, unknown>) => {
     const req = new Request(`http://127.0.0.1:4300${path}`)
-    return jobRoutes(req, new URL(req.url), ctx as never, { seeyouraiHome: home, jobs, identify: async () => null, workerCommands, now: () => clock.t, log: () => {} })
+    return jobRoutes(req, new URL(req.url), ctx as never, { seeyouraiHome: home, jobs, identify: async () => null, workerCommands, localVersion: () => null, now: () => clock.t, log: () => {} })
   }
   const poll = () => call('/api/worker/next?wait=0', { via: 'worker', signIn: false, worker })
   const owner = (path: string) => call(path, { access: 'full', via: 'loopback', signIn: false })
@@ -156,7 +156,7 @@ describe('a queued job on a worker with free slots says why it waits', () => {
   test('Auto, room by the last report: it says what Auto waits for, with the numbers and their age', () => {
     const now = 1_800_000_000_000
     const w = workerHoldWords({ worker: 'demo-worker', busy: 3, capacity: DEFAULT_CAPACITY, info: info({ load1: 1, at: now - 4 * 60_000 }), now })
-    expect(w).toBe('waiting for room on demo-worker (3 of up to 10 running; in Auto it takes another job only while memory stays under 80% and CPU under 80%; its report 4m ago: memory 38% · CPU 13%)')
+    expect(w).toBe('waiting for room on demo-worker (3 of up to 10 running; in Auto it takes another job only while memory stays under 80% and CPU under 80%, with disk left for the jobs that just started; its report 4m ago: memory 38% · CPU 13%)')
   })
 
   test('every slot taken, or nothing running: no reason added, the job waits behind the ones there', () => {
