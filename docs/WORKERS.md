@@ -798,7 +798,8 @@ with no setting is in **Auto**:
 
 - **Auto** starts another job only while the worker's memory in use and CPU load, with one more job's
   estimated cost added, stay under the shares (80% each by default), and its free disk stays above a
-  floor (10 GB by default). It is the same check this computer uses for its own jobs
+  floor (10 GB by default). A job that began in the last 10 minutes counts as 3 GB still to be used, so
+  many jobs that start together do not fill the disk. For memory and CPU it is the same check this computer uses for its own jobs
   ([Jobs on this computer](#jobs-on-this-computer-no-worker-needed)). A worker that cannot read its own
   memory and load runs one job at a time.
 - A **cap** (1 to 10, default 10 in Auto) is the most it ever takes at once. Choosing a plain number

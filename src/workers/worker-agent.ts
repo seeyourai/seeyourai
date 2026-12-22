@@ -27,11 +27,16 @@ import { reportWorkerInfo, runManagementCommand } from './worker-manage.ts'
 import { stewardLoop } from './steward-loop.ts'
 import { REPORT_EVERY_MS, WORKER_RETRY_MS, allowHostsOf, currentHarnessVersion, isWorkerPaused, pollDeadlineMs, retry, setWorkerPaused } from './worker-kit.ts'
 
+/** What a job is taken to still need on disk while it is young: its clone, its packages and what it builds arrive over its first minutes. */
+export const JOB_DISK_BYTES = 3 * 1024 ** 3
+/** How long after its start a job counts at that. */
+export const JOB_DISK_MS = 10 * 60_000
+
 /**
  * May this worker ask for another job now? Fixed: while fewer than `slots` run. Auto: also while memory and load stay under
- * the owner's shares, and the free-disk floor holds for ADDITIONAL jobs. With nothing running, one job is always allowed (a small
+ * the owner's shares, and the free-disk floor holds for ADDITIONAL jobs, with JOB_DISK_BYTES set aside for each one that began in the last 10 minutes. With nothing running, one job is always allowed (a small
  * or busy machine, or one low on disk, would otherwise never take any; the primary still places jobs here). When the machine
- * cannot be read, one job at a time. `starts` (mutated) holds when recent jobs began, counted for 60 s at their estimated cost.
+ * cannot be read, one job at a time. `starts` (mutated) holds when recent jobs began, counted for 60 s at their estimated memory and CPU.
  * `blocked`: running jobs waiting on a question (idle): they still take a slot, but not the CPU decision's count, so a worker
  * whose every running job waits on a question takes the next one as an idle worker would.
  */
@@ -51,13 +56,15 @@ export async function roomForAnotherJob(o: {
   const cap = o.capacity
   if (!cap?.auto) return true
   const t = o.now()
-  const recent = o.starts.filter(x => t - x < 60_000)
+  const young = o.starts.filter(x => t - x < JOB_DISK_MS)
   o.starts.length = 0
-  o.starts.push(...recent)
+  o.starts.push(...young)
+  const recent = young.filter(x => t - x < 60_000)
   if (o.running > 0) {
     const disk = await o.freeDiskBytes()
-    if (disk !== null && disk < cap.minFreeDiskGb * 1024 ** 3) {
-      if (!o.state.diskSaid) { o.log(`not taking another job: ${(disk / 1024 ** 3).toFixed(1)} GB of disk is free, under the ${cap.minFreeDiskGb} GB the owner asked to keep`); o.state.diskSaid = true }
+    const promised = Math.min(young.length, o.running) * JOB_DISK_BYTES
+    if (disk !== null && disk - promised < cap.minFreeDiskGb * 1024 ** 3) {
+      if (!o.state.diskSaid) { o.log(`not taking another job: ${(disk / 1024 ** 3).toFixed(1)} GB of disk is free${promised ? `, and the jobs that just started may still take ${promised / 1024 ** 3} GB: that is` : ','} under the ${cap.minFreeDiskGb} GB the owner asked to keep`); o.state.diskSaid = true }
       return false
     }
   }

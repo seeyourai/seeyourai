@@ -58,6 +58,22 @@ describe('roomForAnotherJob', () => {
     expect(await check({ running: 1, disk: 50 * GB }).go()).toBe(true)
   }, 10_000)
 
+  test('disk: a job that just started is counted at what it will still take, for ten minutes', async () => {
+    // 30 GB free, 10 kept: 20 to give, so the seventh is the last one, not the tenth.
+    const taken = async (free: number) => {
+      const starts: number[] = []
+      while (starts.length < 10 && await check({ running: starts.length, disk: free * GB, starts, machine: { ...roomy, totalMemBytes: 256 * GB, availableMemBytes: 250 * GB, cores: 64 } }).go()) starts.push(1_000_000)
+      return starts.length
+    }
+    expect([await taken(30), await taken(12), await taken(500)]).toEqual([7, 1, 10])
+    const young = check({ running: 2, disk: 15 * GB, starts: [900_000, 950_000] })
+    expect(await young.go()).toBe(false)
+    expect(young.lines[0]).toContain('15.0 GB of disk is free, and the jobs that just started may still take 6 GB: that is under the 10 GB')
+    // Ten minutes on they have taken what they need, and one that has ended needs nothing.
+    expect(await check({ running: 2, disk: 15 * GB, starts: [300_000, 350_000] }).go()).toBe(true)
+    expect(await check({ running: 1, disk: 15 * GB, starts: [900_000, 950_000] }).go()).toBe(true)
+  }, 10_000)
+
   test('memory unreadable: one job at a time', async () => {
     expect(await check({ running: 0, machine: null }).go()).toBe(true)
     expect(await check({ running: 1, machine: null }).go()).toBe(false)
@@ -72,7 +88,7 @@ describe('roomForAnotherJob', () => {
     expect(fresh.starts.length).toBe(3)
     const old = check({ running: 1, machine: tight, starts: [100_000, 200_000, 300_000], now: 1_000_000 })
     expect(await old.go()).toBe(true)
-    expect(old.starts).toEqual([]) // forgotten after 60 s
+    expect(old.starts).toEqual([]) // forgotten once they are ten minutes old
   }, 10_000)
 })
 
