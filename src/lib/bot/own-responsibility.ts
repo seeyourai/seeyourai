@@ -25,24 +25,29 @@ export const computerSettingsPath = (home: string) => join(home, 'computer-setti
 /** Only macOS has the responsible-process rule. */
 export const ownResponsibilitySupported = (platform: NodeJS.Platform = process.platform): boolean => platform === 'darwin'
 
+/** Every setting written to computer-settings.json; {} when there is no file or it cannot be read. */
+export function readComputerSettings(home: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(readFileSync(computerSettingsPath(home), 'utf8')) as unknown
+    if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>
+  } catch { /* none yet */ }
+  return {}
+}
+
+export function writeComputerSetting(home: string, key: string, value: unknown): void {
+  const all = readComputerSettings(home)
+  all[key] = value
+  mkdirSync(home, { recursive: true })
+  writeFileAtomicSync(computerSettingsPath(home), JSON.stringify(all, null, 2) + '\n')
+}
+
 /** On only when it was turned on (new installs do at install time); a missing file or key means off for now. */
 export function readOwnResponsibility(home: string): boolean {
-  try {
-    return (JSON.parse(readFileSync(computerSettingsPath(home), 'utf8')) as { agentsOwnResponsibility?: unknown }).agentsOwnResponsibility === true
-  } catch {
-    return false
-  }
+  return readComputerSettings(home).agentsOwnResponsibility === true
 }
 
 export function writeOwnResponsibility(home: string, on: boolean): void {
-  let all: Record<string, unknown> = {}
-  try {
-    const v = JSON.parse(readFileSync(computerSettingsPath(home), 'utf8')) as unknown
-    if (v && typeof v === 'object' && !Array.isArray(v)) all = v as Record<string, unknown>
-  } catch { /* none yet */ }
-  all.agentsOwnResponsibility = on
-  mkdirSync(home, { recursive: true })
-  writeFileAtomicSync(computerSettingsPath(home), JSON.stringify(all, null, 2) + '\n')
+  writeComputerSetting(home, 'agentsOwnResponsibility', on)
 }
 
 /** The computer's setting, unless this agent's declaration says on/off. */

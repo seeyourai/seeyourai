@@ -681,6 +681,39 @@ case "$url" in file://*) cp "\${url#file://}" "$out" ;; *) exit 22 ;; esac`)
     expect(calls()).toContain('binary update --app')
   })
 
+  test.if(supported && process.platform === 'darwin')("signs with this Mac's identity only when its owner turned that on, and claims nothing that did not happen", () => {
+    // Stands in for sign-for-mac: like the real one, it says so only when it signed.
+    const release = (signs: string) => {
+      const file = join(rel, asset)
+      writeFileSync(file, readFileSync(file, 'utf8').replace(/^case /m, `if [ "$2" = sign-for-mac ]; then ${signs}; fi\ncase `))
+      writeFileSync(join(rel, 'SHA256SUMS'), `${new Bun.CryptoHasher('sha256').update(readFileSync(file)).digest('hex')}  ${asset}\n`)
+    }
+    const cmd = join(home, '.seeyourai/bin/seeyourai')
+    const released = readFileSync(join(rel, asset), 'utf8')
+    release('echo "# signed" >> "$3"; echo "signed: stand-in" >&2; exit 0')
+    mkdirSync(join(home, '.seeyourai/signing'), { recursive: true })
+    writeFileSync(join(home, '.seeyourai/signing/identity.p12'), 'demo')
+    const settings = join(home, '.seeyourai/computer-settings.json')
+    // An identity alone, and signing turned off: not asked, not a word.
+    for (const choice of [null, false]) {
+      if (choice !== null) writeFileSync(settings, JSON.stringify({ macSigning: choice }, null, 2))
+      const r = binstall()
+      expect([r.code, r.err]).toEqual([0, ''])
+      expect(calls()).not.toContain('sign-for-mac')
+    }
+    writeFileSync(settings, JSON.stringify({ macSigning: true }, null, 2))
+    expect(binstall().err).toBe('signed: stand-in\n')
+    expect(readFileSync(cmd, 'utf8')).toEndWith('# signed\n')
+    // It fails: a warning, and the download as it was.
+    writeFileSync(join(rel, asset), released)
+    release('echo "# half" >> "$3"; exit 1')
+    const failed = binstall()
+    expect(failed.code).toBe(0)
+    expect(failed.err).toContain("could not sign it with this Mac's identity")
+    expect(readFileSync(cmd, 'utf8')).toBe(readFileSync(join(rel, asset), 'utf8'))
+    expect(readdirSync(join(home, '.seeyourai/bin'))).toEqual(['seeyourai'])
+  })
+
   test.if(supported)('--worker with no terminal installs, then prints the exact join command instead of asking', () => {
     const r = binstall(['--worker'], { SEEYOURAI_TTY: join(dir, 'no-such-tty') })
     expect(r.code).toBe(0)

@@ -353,6 +353,15 @@ describe('the worker runs an Agent SDK job', () => {
     const run = join(r.home, 'worker', 'run')
     expect(existsSync(run) ? (await readdir(run)).filter(n => n.endsWith('.key') || n.endsWith('.settings.json')) : []).toEqual([])
   })
+  test('the signing identity in the home is closed to the job, made before it or after', async () => {
+    const r = await runSdkJob({ apiKey: async () => ({ key: FAKE_KEY, from: 'this computer' }) })
+    const home = await realpath(r.home)
+    const fs = (JSON.parse(await readFile(join(r.scratch, 'settings-copy.json'), 'utf8')) as { sandbox: { filesystem: { denyRead: string[]; allowRead?: string[] } } }).sandbox.filesystem
+    const signing = join(home, 'signing')
+    const covers = (list: string[]) => list.filter(p => signing === p || signing.startsWith(`${p}/`))
+    expect(covers(fs.denyRead)).toContain(home)
+    expect(covers(fs.allowRead ?? [])).toEqual([])
+  })
   test('the caps are the primary\'s, never above the hard caps, and a spend cap that stops the job is recorded', async () => {
     const r = await runSdkJob({ apiKey: async () => ({ key: FAKE_KEY, from: 'this computer' }), maxBudgetUsd: 2.5, maxTurns: 40 })
     expect(await readFile(join(r.scratch, 'sdk-seen.txt'), 'utf8')).toContain('ARG:--max-budget-usd\nARG:2.5\nARG:--max-turns\nARG:40\n')

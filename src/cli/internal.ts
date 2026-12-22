@@ -1,5 +1,7 @@
 // `seeyourai internal …`: what the harness runs itself, not people.
 
+import { realpathSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from '../lib/core/args.ts'
 import { makeLogger } from '../lib/core/log.ts'
@@ -120,6 +122,19 @@ async function cmdInternal(args: string[], daemon: DaemonStart): Promise<void> {
     else if (name === 'probe') await import('../../channels/probe/server.ts')
     else if (name === 'buzz') await import('../../channels/buzz/server.ts')
     else die(`usage: seeyourai internal channel ${(await import('../channels/index.ts')).CHANNEL_SERVERS.join('|')}`)
+    return
+  }
+
+  // install.sh signs a copy of its download this way; it says so only when the copy is signed and runs. Does nothing unless this Mac's owner turned signing on (`seeyourai signing on`).
+  if (sub === 'sign-for-mac') {
+    const file = args[1] ?? die('usage: seeyourai internal sign-for-mac <file>')
+    const { signForThisMac, signingChosen, signingOn, SIGNED_SAYS } = await import('../lib/system/macos-signing.ts')
+    if (process.platform !== 'darwin' || !signingChosen(SEEYOURAI_HOME)) return
+    if (!signingOn(SEEYOURAI_HOME)) die(`signing is on, but its identity in ${join(SEEYOURAI_HOME, 'signing')} is missing or incomplete`)
+    const self = compiledBinary()
+    if (self && realpathSync(self) === realpathSync(file)) die('that is the running binary')
+    await signForThisMac(file, { dir: join(SEEYOURAI_HOME, 'signing') })
+    console.error(SIGNED_SAYS)
     return
   }
 

@@ -10,8 +10,8 @@
 //            in-process; the binary itself from an older release) and SHA256SUMS into a temporary
 //            file beside the binary (so the swap is a rename on one file system); refuse it unless
 //            the sha256 of what was downloaded AND of the binary matches; chmod 755; on macOS
-//            sign it ad hoc if its signature does not hold; run `<it> version` and require the
-//            release's version
+//            sign it with this Mac's identity if its owner turned that on, else ad hoc if its
+//            signature does not hold; run `<it> version` and require the release's version
 //   swap     rename() it over the binary: one atomic step. The old file is kept as a hard link
 //            until the dashboard answers on the new one, so a failure there is put back.
 //   restart  the dashboard service, when it is this home's and runs this file (update-daemon.ts)
@@ -24,11 +24,12 @@
 // without the token.
 
 import { randomBytes } from 'node:crypto'
-import { chmodSync, linkSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, linkSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { describeBinaryPlan, folderFile, noAssetFor, parseGithubRelease, pickBinaryDownload, planBinaryUpdate, printedVersion, REPO, releaseAsset, releaseSource, sha256Of, SUMS_ASSET, type ReleaseFile, type ReleaseSource } from '../lib/core/binary-install.ts'
 import { execCapture, type ExecResult } from '../lib/core/proc.ts'
+import { SIGNED_SAYS, signForThisMac, signingChosen, signingOn, type SignDeps } from '../lib/system/macos-signing.ts'
 import { agentsAfterUpdate, type DaemonControl } from './apply.ts'
 import { EXIT, withRunFrame, type FrameDeps, type FrameOpts } from './run.ts'
 import type { UpdateState } from './state.ts'
@@ -56,6 +57,8 @@ export interface ReleaseDeps {
   /** A GitHub token, or null. Default: githubToken (GH_TOKEN, GITHUB_TOKEN, `gh auth token`). */
   token?: () => Promise<{ token: string; from: string } | null>
   exec?: Exec
+  /** For signing with this Mac's identity (lib/system/macos-signing.ts), when its owner turned that on. */
+  signing?: SignDeps
 }
 
 export interface BinaryUpdateDeps extends FrameDeps, ReleaseDeps {
@@ -156,7 +159,7 @@ const sha256Hex = (bytes: Uint8Array | ArrayBuffer): string => new Bun.CryptoHas
  * `expect`: the version it must say; null = whatever it says is its version (a folder).
  * Throws, with the temporary file removed, when any of that fails.
  */
-export async function stageBinary(rel: FoundRelease, asset: string, binary: string, expect: string | null, o: { fetch?: typeof fetch; exec?: Exec; platform?: string; signal?: AbortSignal; say?: (line: string) => void } = {}): Promise<Staged> {
+export async function stageBinary(rel: FoundRelease, asset: string, binary: string, expect: string | null, o: { fetch?: typeof fetch; exec?: Exec; platform?: string; signal?: AbortSignal; say?: (line: string) => void; /** Sign this file with this Mac's identity and check that it runs (signForThisMac). Absent: not. */ sign?: (path: string) => Promise<unknown> } = {}): Promise<Staged> {
   const http = o.fetch ?? fetch
   const exec = o.exec ?? defaultExec
   const say = o.say ?? (() => {})
@@ -197,8 +200,26 @@ export async function stageBinary(rel: FoundRelease, asset: string, binary: stri
     await Bun.write(tmp, bytes)
     say(`checksum: ok (${pick.binarySha256 ?? pick.sha256})${pick.gzip ? `, decompressed from ${pick.name}` : ''}`)
     chmodSync(tmp, 0o755)
+    const mac = (o.platform ?? process.platform) === 'darwin'
+    // Only where the owner turned it on: this Mac's identity, so macOS keeps its privacy answers across updates.
+    let local = false
+    if (mac && o.sign) {
+      // A copy, which must still run before it takes the download's place: a failure leaves the verified bytes as they were.
+      const copy = `${tmp}.sign`
+      try {
+        copyFileSync(tmp, copy)
+        await o.sign(copy)
+        chmodSync(copy, 0o755)
+        renameSync(copy, tmp)
+        local = true
+        say(SIGNED_SAYS)
+      } catch (e) {
+        rmSync(copy, { force: true })
+        say(`warn: could not sign it with this Mac's identity (${e instanceof Error ? e.message : String(e)}); macOS may ask about privacy again after this update`)
+      }
+    }
     // Apple silicon runs nothing unsigned. Should the release's ad-hoc signature not hold here, sign it ad hoc, as install.sh does.
-    if ((o.platform ?? process.platform) === 'darwin' && (await exec(['codesign', '-v', tmp]).catch(() => ({ code: 1 }))).code !== 0) {
+    if (mac && !local && (await exec(['codesign', '-v', tmp]).catch(() => ({ code: 1 }))).code !== 0) {
       const signed = await exec(['codesign', '-s', '-', '-f', tmp]).catch(() => ({ code: 1, stderr: '' }))
       say(signed.code === 0 ? 'signed: ad hoc, for this Mac' : 'warn: could not sign it; macOS may refuse to run it')
     }
@@ -236,8 +257,11 @@ export async function runBinaryUpdate(o: BinaryUpdateOpts, d: BinaryUpdateDeps):
 
     const ac = new AbortController()
     let staged: Staged | null = null
+    const signDir = join(o.home, 'signing')
+    const sign = !o.check && signingOn(o.home) ? (p: string) => signForThisMac(p, { ...d.signing, dir: signDir }) : undefined
+    if (!o.check && !sign && platform === 'darwin' && signingChosen(o.home)) say(`warn: signing is on, but its identity in ${signDir} is missing or incomplete: this update is not signed, and macOS may ask about privacy again (see seeyourai doctor)`)
     const stage = (expect: string | null, destination = o.binary) =>
-      stageBinary(rel, asset, destination, expect, { fetch: d.fetch, exec: d.exec, platform, signal: ac.signal, say })
+      stageBinary(rel, asset, destination, expect, { fetch: d.fetch, exec: d.exec, platform, signal: ac.signal, say, sign })
     try {
       // A folder says its version only through the binary in it: that is downloaded and checked first.
       let target = rel.version
