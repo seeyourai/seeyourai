@@ -13,13 +13,13 @@ import { createHash } from 'node:crypto'
 import { isAbsolute, join, sep } from 'node:path'
 import { writeFileAtomic } from '../lib/core/atomic-write.ts'
 import { execGroup, pidAlive, sleep } from '../lib/core/proc.ts'
-import { redactSecrets } from '../lib/core/redact-secrets.ts'
 import { dropJobBranch, fetchJobBundle, isAncestor, moveJobBranch, remoteDefaultTip, squashCommit, type RemoteTip } from './job-bundle.ts'
 import { processStart } from '../service/index.ts'
 import { helperVerdict } from './job-helper.ts'
 import { LAND_UNKNOWN, prOf } from './job-notice.ts'
 import { isFinal, type Job } from './job-store.ts'
 import { cleanMailText, quoted } from './job-tools.ts'
+import { maskTerminal } from './terminal-feed.ts'
 import { normalizeRepoUrl } from './trusted-repos.ts'
 
 export const LAND_LIMITS = {
@@ -164,7 +164,8 @@ export async function runLanding(o: LandInput): Promise<LandResult> {
       if (!await moveJobBranch(o.into, o.job.id, o.commit, tip)) throw new Error('its branch could not be moved to the one commit')
       ran = true
     } })
-    const output = redactSecrets(cleanMailText([r.stdout, r.stderr].filter(Boolean).join('\n')), []).slice(-LAND_LIMITS.outputChars)
+    const said = maskTerminal(cleanMailText([r.stdout, r.stderr].filter(Boolean).join('\n')), { head: 0, tail: LAND_LIMITS.outputChars })
+    const output = said.tail ?? said.text
     if (r.ran === false) { ran = false; return { ok: false, why: r.ended === 'refused' ? `the landing file was not started: ${r.stderr}` : 'it was cancelled' } }
     if (r.ended) return { ok: false, unknown: true, why: r.ended === 'timeout' ? 'the landing file ran out of time' : 'it was cancelled while the landing file ran', output }
     if (r.signal) return { ok: false, unknown: true, why: `the landing file was killed (${r.signal})`, output }

@@ -23,7 +23,7 @@ import { isRestrictedBot } from '../lib/core/restricted.ts'
 import { boardOf, type BoardAction } from '../board/index.ts'
 import { STOPPED_LABEL, isStoppedByYou } from '../lib/core/board-model.ts'
 import { normalizeKind } from '../lib/bot/work-kind.ts'
-import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, type BrainLookup, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lookupAgentOf, lookupLog, lowCreditOf, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, onOutsideInput, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, runLookup, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, withInstance, WORKER_NAME_RE, jobsAt, workersAt } from '../workers/index.ts'
+import { AGENT_NAME_OK, agentTool, answerHoldsSecret, asksForSecret, type BrainLookup, bridgeRunner, checkRename, cloneJobFile, cloneMail, cloneMailRefusal, cloneMcpConfig, cloneSandboxLine, cloneStartedLine, commitsReadyLine, createJobMail, createTmuxLauncher, creditOf, FORK_ID_RE, gatherRecentMessages, inProgressLane, type Instance, INSTANCE_ID_RE, INSTANCE_TOOL_LABEL, INSTANCE_TOOL_NAMES, instanceAddress, instanceArgs, instanceEnv, instanceHeader, instanceKickoff, instanceOfJob, instanceSession, type InstanceTool, isFinal, isRunnerChoice, type Job, jobLimits, LOCAL_WORKER, lookupAgentOf, lookupLog, lowCreditOf, maskWhole, MAX_RUNNING_PER_AGENT, newCloneJob, newJobId, NOTE_EVERY_MS, onOutsideInput, otherToolArgs, otherToolEnv, parseContextFrom, parseInstanceTool, parseTier, parseToolCall, pickPlacement, type Placement, proposalMail, quoted, readOwnerLimits, readTierRoutes, relatedCardsOf, RUNNER_CHOICES, runLookup, SECRET_NOT_SENT, secretReminder, SecretTextError, settledBy, signedOutOf, stateFor, stopHookSettings, TASK_MAX, TIER_ROUTES, TOOL_LIMITS, toolRefusal, type ToolResult, toolServerCommand, TYPED_MAX, typedMessage, unknownTierText, validateRepoRef, validateRepoUrl, withInstance, WORKER_NAME_RE, jobsAt, workersAt } from '../workers/index.ts'
 import { cloneTitle, nameClone } from '../workers/view.ts'
 import { capThreadText, cloneHref, isCloneDiagnostic, isServiceJobNote, sideFromJobNote } from './clone-chat.ts'
 import { creditsAi } from '../lib/bot/attribution.ts'
@@ -614,17 +614,18 @@ export function createInstanceService(o: InstanceDeps): InstanceService {
       case 'propose': {
         if (secretKinds(c.content).length) return { ok: false, error: 'the content looks like it holds a secret (a token, key or password); it was not sent. Take it out and propose again.', status: 422 }
         const change = newChangeId()
+        const content = maskWhole(c.content)
         // The cap check and the record are one step, so two proposals at once cannot both pass it.
         const full = await (o.exclusive ?? (<T,>(fn: () => Promise<T>) => fn()))(async () => {
           const waiting = (await listChanges(o.home, cur.agent, now())).filter(r => r.state === 'queued' || r.state === 'stale')
           if (waiting.length >= CHANGE_LIMITS.queued) return `the agent already has ${CHANGE_LIMITS.queued} changes waiting: it must accept or decline some first`
           if (waiting.filter(r => r.source === `instance:${cur.id}`).length >= CHANGE_LIMITS.perJob) return `this instance already has ${CHANGE_LIMITS.perJob} changes waiting: wait for the agent to decide them`
           // The record first (source from THIS instance's record, never from the text), then the mail that names it.
-          await saveChange(o.home, { ...makeChange({ id: change, agent: cur.agent, kind: c.kind, name: c.name, op: c.op, content: c.content, job: { id: cur.id, worker: LOCAL_WORKER, brainBase: cur.base, ...(cur.card ? { card: cur.card } : {}) }, now: now() }), source: `instance:${cur.id}` })
+          await saveChange(o.home, { ...makeChange({ id: change, agent: cur.agent, kind: c.kind, name: c.name, op: c.op, content, job: { id: cur.id, worker: LOCAL_WORKER, brainBase: cur.base, ...(cur.card ? { card: cur.card } : {}) }, now: now() }), source: `instance:${cur.id}` })
           return null
         })
         if (full) return { ok: false, error: full, status: 429 }
-        const pm = proposalMail({ id: cur.id, worker: LOCAL_WORKER, ...(cur.card ? { card: cur.card } : {}) }, { kind: c.kind, name: c.name, content: c.content, op: c.op, change }, false, 'instance')
+        const pm = proposalMail({ id: cur.id, worker: LOCAL_WORKER, ...(cur.card ? { card: cur.card } : {}) }, { kind: c.kind, name: c.name, content, op: c.op, change }, false, 'instance')
         try { await mail.send({ agent: cur.agent, jobId: cur.id, subject: pm.subject, body: pm.body }) }
         catch (e) { await deleteChange(o.home, cur.agent, change); return { ok: false, error: `the proposal could not be mailed: ${e instanceof Error ? e.message : String(e)}`, status: 502 } }
         await side1(cur, 'to-original', `Proposed a ${c.kind} '${c.name}' (${change}). Nothing is saved until ${cur.agent} accepts.`)

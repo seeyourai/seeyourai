@@ -22,6 +22,7 @@ import { HUMAN, isStoppedByYou, isWaitingOnYou } from '../src/lib/core/board-mod
 import { readyCards } from '../src/workers/work-queue.ts'
 import { instanceArgs, instanceCommand, instanceEnv, instanceEnvFile, instanceHeader, keptLaunch, typedMessage, INSTANCE_ID_RE } from '../src/workers/instance.ts'
 import type { BrainLookup } from '../src/workers/index.ts'
+import { listChanges } from '../src/brain/brain-changes.ts'
 import { callBridge } from '../src/workers/tool-bridge.ts'
 import { chatRoutes } from '../src/chat/routes.ts'
 import { chatSend } from '../src/chat/cli.ts'
@@ -492,6 +493,19 @@ describe('its tools, through the bridge folder', () => {
     await tickUntil(f.svc, p)
     return p
   }
+
+  test('a proposal of a clone is masked whole, in the queue and in the mail', async () => {
+    const f = await fixture()
+    const r = await f.svc.start({ agent: 'helperbot', task: 'sort the tomato notes' })
+    if (!r.ok) throw new Error(r.error)
+    const secret = 'Qz7'.repeat(12)
+    const url = ['https://demo:', secret, '@example.com/app.git'].join('')
+    expect(await via(f, r.instance.id, { tool: 'propose', kind: 'note', name: 'clone-it', content: `git clone ${url}\nor https://example.com/demo/app.git` })).toMatchObject({ ok: true })
+    const [change] = await listChanges(f.home, 'helperbot', f.now())
+    expect(change!.content).toBe('git clone https://[redacted]@example.com/app.git\nor https://example.com/demo/app.git')
+    expect(JSON.stringify([change, f.sent])).not.toContain(secret)
+    expect(f.sent.at(-1)!.body).toContain('> git clone https://[redacted]@example.com/app.git')
+  })
 
   test('find and read look in its own agent\'s brain, are counted apart and logged on its job without the note\'s text; outside input and a cancelled clone are refused', async () => {
     const asked: [string, unknown][] = []

@@ -46,8 +46,8 @@ const SECRET_PATTERNS: { re: RegExp; label: string; sure?: RegExp | ((s: string)
 // Secrets as a COMMAND LINE carries them: a credential given by a flag, a URL or a pipe. Always on.
 const ARG = `(?:"[^"]*"|'[^']*'|[^\\s'"]+)`
 const COMMAND_PATTERNS: { re: RegExp; label: string }[] = [
-  // https://user:password@host: the scheme and host stay.
-  { re: /(\b[a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/:@]+:[^\s/@]+@/gi, label: '$1[redacted]@' },
+  // https://user:password@host: the scheme and host stay. The name may be empty (redis://:password@host), and an @ in the password does not end it.
+  { re: /(\b[a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/:@]*:[^\s/@]+@(?:[^\s/@"'`<>,;)]+@)*/gi, label: '$1[redacted]@' },
   { re: /\b((?:proxy-)?authorization\s*[:=]\s*(?:(?:bearer|basic|token)\s*)?)[^\s'"]+/gi, label: '$1[redacted]' },
   { re: /\b(bearer\s+)[A-Za-z0-9._~+\/=-]{8,}/gi, label: '$1[redacted]' },
   // --password x, --password=x, --token ..., --api-key ...
