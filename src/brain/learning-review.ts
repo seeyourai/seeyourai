@@ -48,7 +48,7 @@ export function triggerOf(r: ChangeRecord): string {
   return r.source.startsWith('job:') ? 'job' : r.source.split(':')[0] || 'unknown'
 }
 
-/** Can the owner ask for this line to be made general: a rule or note, not an undo, not itself a rewrite, with no request out and no rewrite waiting. Held (outside) text cannot be: it is never sent to the Host, the owner keeps it first. */
+/** Can the owner ask for this line to be made general: a rule or note, not an undo, not itself a rewrite, with no request out and no rewrite waiting. Held (outside) text cannot be: it is never sent to the Steward, the owner keeps it first. */
 function canGeneralize(r: ChangeRecord, all: readonly ChangeRecord[], pending: Readonly<Record<string, unknown>>): boolean {
   if (r.kind === 'skill' || r.undoes || r.generalizes || r.flagged || r.replacedBy || r.trigger === 'undo' || pending[r.id]) return false
   if (r.state !== 'queued') return false

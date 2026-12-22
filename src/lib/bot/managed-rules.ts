@@ -51,12 +51,14 @@ export const learningRuleText = (ctx: BotContext): string | null => (ctx.provide
 
 export const HOST_RULE_TEXT = `${RULE_MARKER}
 
-# What the Host does
+# What the Steward does
+
+This role was called the Host. Where your own instructions still say Host, they mean you, the Steward.
 
 ${HOST_STEPS}
 `
 
-/** The Host's commands and steps, or null for every other agent: they are the framework's, so each launch refreshes them (an update reaches an existing Host). */
+/** The Steward's commands and steps, or null for every other agent: they are the framework's, so each launch refreshes them (an update reaches an existing Steward). */
 export const hostRuleText = (ctx: BotContext): string | null => (isMaintainerEnv(ctx.raw) && !ctx.provider ? HOST_RULE_TEXT : null)
 
 export const ACT_THEN_TELL_RULE_TEXT = `${RULE_MARKER}

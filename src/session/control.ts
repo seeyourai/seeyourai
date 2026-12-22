@@ -1,4 +1,4 @@
-// Starting and stopping agents, for a person's command: the CLI, the dashboard's buttons, the Host.
+// Starting and stopping agents, for a person's command: the CLI, the dashboard's buttons, the Steward.
 //
 //   const agents = agentControl(deps)
 //   await agents.start('helperbot')      { did: ['...'] }: what was done, one plain sentence each

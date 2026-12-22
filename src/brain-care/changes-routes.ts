@@ -7,9 +7,9 @@
 //   POST /api/brain-changes/<c-id>/promote {bot}          OWNER'S signed-in session only: a QUARANTINED change (outside input) into the brain, stamped
 //   POST /api/brain-changes/<c-id>/flag {bot, reason?}    OWNER'S signed-in session only, from this dashboard: take back an accepted rule or note (a rule is undone; a note's file moves to memory/.flagged)
 //   POST /api/brain-changes/<c-id>/restore {bot}          OWNER'S signed-in session only, from this dashboard: put a flagged rule or note back (a note's file moves back from memory/.flagged unless the name is taken)
-//   POST /api/brain-changes/<c-id>/generalize {bot}       OWNER'S signed-in session only, from this dashboard: {bot, ask?}: ask the Host to rewrite a learned line the way the owner says (a card on its board); the line shows "Rewriting…"
-//   POST /api/brain-changes/<c-id>/generalize-revise {bot, ask}   OWNER'S signed-in session only, from this dashboard: <c-id> is a waiting rewrite; ask the Host for a new revision of it (it gets the ORIGINAL, the proposed text and every request so far); the answer replaces the same card
-//   POST /api/brain-changes/<c-id>/generalize-result {bot, card, nonce, text}   the Host's answer (the nonce is on its card only), from this computer: a before/after rewrite waiting on the owner (accept / decline as for any change); for a revision it replaces the waiting rewrite in place
+//   POST /api/brain-changes/<c-id>/generalize {bot}       OWNER'S signed-in session only, from this dashboard: {bot, ask?}: ask the Steward to rewrite a learned line the way the owner says (a card on its board); the line shows "Rewriting…"
+//   POST /api/brain-changes/<c-id>/generalize-revise {bot, ask}   OWNER'S signed-in session only, from this dashboard: <c-id> is a waiting rewrite; ask the Steward for a new revision of it (it gets the ORIGINAL, the proposed text and every request so far); the answer replaces the same card
+//   POST /api/brain-changes/<c-id>/generalize-result {bot, card, nonce, text}   the Steward's answer (the nonce is on its card only), from this computer: a before/after rewrite waiting on the owner (accept / decline as for any change); for a revision it replaces the waiting rewrite in place
 //   POST /api/brain-changes/<c-id>/drop {bot}             a quarantined change: delete its text
 //   POST /api/brain-changes/<c-id>/withdraw {bot}         a QUEUED taught rule taken back by whoever proposed it: the agent named by `bot` (its own only) or the owner; kept as withdrawn
 //   GET  /api/brain-changes/held?bot=<agent>             the owner's session: the held (quarantined) changes, metadata only (canRead says if sign-in is on)
@@ -114,7 +114,7 @@ async function homeFeedRoute(url: URL, ctx: RouteCtx, o: BrainChangeOpts): Promi
   return Response.json(feed, nostore)
 }
 
-export const NO_MAINTAINER = 'no Host on this computer: set one up (docs/HOST.md)'
+export const NO_MAINTAINER = 'no Steward on this computer: set one up (docs/STEWARD.md)'
 
 const AGENT = /^[A-Za-z0-9._-]{1,64}$/
 
@@ -261,7 +261,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       const orig = await readChange(home, ref.name, id)
       if (!orig) return no(`no change ${id} for ${ref.name}`, 404)
       if (orig.kind === 'skill' || orig.undoes || orig.generalizes || orig.flagged || orig.replacedBy || (orig.state !== 'accepted' && orig.state !== 'queued' && orig.state !== 'quarantined')) return no(`${id} cannot be made general`, 409)
-      // Held text is outside input: it is never sent to the Host. The owner keeps it first.
+      // Held text is outside input: it is never sent to the Steward. The owner keeps it first.
       if (orig.state === 'quarantined') return no(`${id} is held outside text: keep it first, then rewrite it`, 409)
       const all = await listChanges(home, ref.name)
       if ((await prunePending(ref.name))[id] || all.some(x => x.generalizes?.of === id && (x.state === 'queued' || x.state === 'quarantined'))) return no(`a request to make ${id} general is already out`, 409)
@@ -282,7 +282,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
         }, { now: new Date(now), by: 'person' })
         card = /^added (\S+) /.exec(done.summary)?.[1] ?? ''
       } catch (e) { return no(e instanceof Error ? e.message : String(e), e instanceof BoardError ? e.status : 500) }
-      if (!card) return no('the Host\'s board did not give the card an id', 500)
+      if (!card) return no('the Steward\'s board did not give the card an id', 500)
       await chatOf(home, mref.name).hear('main', threadMessage(ref.name, card)).catch(() => {})
       await setPending(home, ref.name, id, { card, by: mref.name, at: now, nonce, ask })
       log(`daemon: rewrite asked for ${id} of ${ref.name}: card ${card} on ${mref.name}`)
@@ -298,7 +298,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       const g = rw?.generalizes
       if (!rw || !g) return no(`${id} is not a rewrite waiting on you`, 404)
       if (rw.state !== 'queued') return no(`${id} is ${rw.state === 'quarantined' ? 'held outside text: keep it first' : rw.state}: it cannot be revised`, 409)
-      if ((await prunePending(ref.name))[g.of]) return no(`the Host is already working on ${id}`, 409)
+      if ((await prunePending(ref.name))[g.of]) return no(`the Steward is already working on ${id}`, 409)
       const orig = await readChange(home, ref.name, g.of)
       if (!orig || orig.flagged || orig.replacedBy) return no(`the line ${g.of} was taken back or replaced: decline this rewrite`, 409)
       const ask = (typeof b.ask === 'string' ? b.ask : '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim().slice(0, 500)
@@ -318,7 +318,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
         }, { now: new Date(now), by: 'person' })
         card = /^added (\S+) /.exec(done.summary)?.[1] ?? ''
       } catch (e) { return no(e instanceof Error ? e.message : String(e), e instanceof BoardError ? e.status : 500) }
-      if (!card) return no('the Host\'s board did not give the card an id', 500)
+      if (!card) return no('the Steward\'s board did not give the card an id', 500)
       await chatOf(home, mref.name).hear('main', threadMessage(ref.name, card)).catch(() => {})
       await setPending(home, ref.name, g.of, { card, by: mref.name, at: now, nonce, ask, revise: id })
       log(`daemon: rewrite revision asked for ${id} of ${ref.name}: card ${card} on ${mref.name}`)
@@ -326,13 +326,13 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
     })
   }
   if (verb === 'generalize-result') {
-    // The Host's answer. Only for a request that is out, named by its card; it becomes a proposal the owner decides.
+    // The Steward's answer. Only for a request that is out, named by its card; it becomes a proposal the owner decides.
     const card = typeof b.card === 'string' ? b.card : ''
     const out = await o.jobs.exclusive(async (): Promise<Response> => {
       const p = (await readPending(home, ref.name))[id]
       if (!p || p.card !== card) return no(`no request to make ${id} general is out for card ${card || '(none given)'}`, 409)
-      // Only the Host's card holds the nonce: a caller that merely knows the card id cannot answer for it.
-      if (!nonceOk(p, b.nonce)) return no('the nonce on the Host\'s card is missing or wrong: run the command the card gives', 403, { reason: 'bad-nonce' })
+      // Only the Steward's card holds the nonce: a caller that merely knows the card id cannot answer for it.
+      if (!nonceOk(p, b.nonce)) return no('the nonce on the Steward\'s card is missing or wrong: run the command the card gives', 403, { reason: 'bad-nonce' })
       const orig = await readChange(home, ref.name, id)
       if (!orig) return no(`no change ${id} for ${ref.name}`, 404)
       const revising = p.revise ? await readChange(home, ref.name, p.revise) : null
@@ -353,7 +353,7 @@ export async function brainChangeRoutes(req: Request, url: URL, ctx: RouteCtx, o
       if (refused) return refused
       const g = cur.generalizes
       if (deciding) {
-        if ((await prunePending(ref.name))[g.of]) return no('the Host is revising this rewrite: wait for it, or decline', 409)
+        if ((await prunePending(ref.name))[g.of]) return no('the Steward is revising this rewrite: wait for it, or decline', 409)
         const r = await o.jobs.exclusive(async () => { const live = await readChange(home, ref.name, id); return live?.generalizes ? acceptGeneralized(live, { home, agent: ref.name, agentDir: ref.dir, now }) : null })
         if (!r) return no(`no change ${id} for ${ref.name}`, 404)
         if (!r.ok) return no(r.error, r.status)

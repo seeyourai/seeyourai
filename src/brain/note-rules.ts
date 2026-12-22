@@ -1,5 +1,5 @@
 // Which memory notes never leave the agent's folder in a package, are never offered by the note picker, and are
-// never shown through the brain link or the Host's brain reader. ONE rule, here; every place that sends or shows
+// never shown through the brain link or the Steward's brain reader. ONE rule, here; every place that sends or shows
 // notes asks it, with the note's raw text.
 //
 // Whether a note is marked private is decided from its raw text, and it fails closed:

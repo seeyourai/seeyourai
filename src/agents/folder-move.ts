@@ -162,7 +162,7 @@ async function moveInGit(brain: string, id: string, dry: boolean): Promise<strin
 
 /**
  * Records in git that the folder at `oldPath` (by now a link) moved to `newPath`, as moveInGit says. Both are
- * paths under the real brain (its links resolved), so they are named relative to the repository's real top. Shared by the Host's move (host/folder.ts). `what.old` names the old folder in messages.
+ * paths under the real brain (its links resolved), so they are named relative to the repository's real top. Shared by the Steward's move (host/folder.ts). `what.old` names the old folder in messages.
  */
 export async function recordMoveInGit(oldPath: string, newPath: string, dry: boolean, what: { old: string; commit: string }): Promise<string | null> {
   const newReal = await real(newPath)

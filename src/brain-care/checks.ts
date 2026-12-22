@@ -238,7 +238,7 @@ export async function referenceReport(text: string, o: CheckOpts, ignore: Readon
   return { gone: [...gone], notes: [...notes] }
 }
 
-/** Host names that are also ordinary words or OS names: they only count in a host-like place (user@name, name.local, //name, name:80). */
+/** Steward names that are also ordinary words or OS names: they only count in a host-like place (user@name, name.local, //name, name:80). */
 const COMMON_HOST_WORDS = new Set(['mac', 'macbook', 'linux', 'ubuntu', 'debian', 'raspberrypi', 'localhost', 'desktop', 'laptop', 'pc', 'server'])
 
 /** Does the line name this computer? Case-sensitive, as hostname writes it, as a whole token (not inside demo-mac or a longer dotted name). */

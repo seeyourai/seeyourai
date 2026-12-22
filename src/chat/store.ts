@@ -68,7 +68,7 @@ export interface ChatMessage {
   decision?: unknown
   /** The person's tap on a decision card: the choice's index, on an "in" line that replies to the card. */
   choice?: number
-  /** A Host's proposed settings change (host/proposals.ts), on its card. Written by the dashboard only. */
+  /** A Steward's proposed settings change (host/proposals.ts), on its card. Written by the dashboard only. */
   maintainerProposal?: string
   /** Timestamp of the latest edit, when the person edited their message. Absent = never edited. */
   edited?: string

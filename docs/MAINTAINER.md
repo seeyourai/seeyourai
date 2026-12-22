@@ -1,3 +1,3 @@
 # Moved
 
-The Maintainer is now the Host: see [HOST.md](HOST.md).
+The Maintainer, then the Host, is now the Steward: see [STEWARD.md](STEWARD.md).

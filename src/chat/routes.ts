@@ -21,7 +21,7 @@ import { no, nostore } from '../lib/core/refusal.ts'
 import { MAINTAINER_NEEDS_SCOPE, MAINTAINER_ONLY_OWNER, isMaintainerBot } from '../host/index.ts'
 import { proposalAnswerRefusal, proposalCard, ProposalError, settleProposal } from '../host/proposals.ts'
 
-/** A Host is its owner's alone (docs/HOST.md): never a person's device, never another computer. */
+/** A Steward is its owner's alone (docs/STEWARD.md): never a person's device, never another computer. */
 
 export interface ChatOpts {
   botsDir?: string
@@ -74,7 +74,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         return no(err instanceof RemoteAddressError ? err.message : String(err), 400)
       }
       if (addr) {
-        // Another computer's Host answers only its owner on that computer: not relayed from here.
+        // Another computer's Steward answers only its owner on that computer: not relayed from here.
         const listed = (await o.remote.fleet.list().catch(() => null))?.bots.find(b => b.bot === `${addr.bot}@${addr.host}`)
         if (listed?.maintainer) return no(MAINTAINER_ONLY_OWNER, 403)
         return o.remote.proxy.handle(req, url, addr, rest, req.method === 'POST' ? await senderFor() : undefined)
@@ -83,7 +83,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
     try {
       const ref = await resolveBotRef(botName, { ...knownBots(o), seeyouraiHome: home })
       if (!ref) return Response.json({ error: `unknown agent '${botName}' (unknown bot)` }, { status: 404 })
-      // The Host: never a person's device and never another computer, whatever else lets them in.
+      // The Steward: never a person's device and never another computer, whatever else lets them in.
       if (isMaintainerBot(home, ref.name) && (ctx.scope === 'member' || ctx.person || ctx.via === 'host')) return no(MAINTAINER_ONLY_OWNER, 403)
       // Its allow list restarts and updates without asking: writing to it (messages, card answers, any POST/DELETE) needs No Terminal or above. Reading stays open to a Chat-only device.
       if (isMaintainerBot(home, ref.name) && req.method !== 'GET' && req.method !== 'HEAD' && ctx.scope && scopeBelow(ctx.scope, 'no-terminal')) return no(MAINTAINER_NEEDS_SCOPE, 403)
@@ -261,7 +261,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
         if (req.method !== 'POST') return Response.json({ error: 'POST only' }, { status: 405 })
         const body = (await req.json().catch(() => ({}))) as { card?: unknown; choice?: unknown; surface?: unknown }
         try {
-          // A Host's proposed settings change: applied on Yes, by the dashboard, for whoever may change Settings (maintainer-proposals.ts).
+          // A Steward's proposed settings change: applied on Yes, by the dashboard, for whoever may change Settings (maintainer-proposals.ts).
           const proposed = isMaintainerBot(home, botName) ? await proposalCard(home, botName, thread, body.card) : null
           if (proposed) {
             const refused = proposalAnswerRefusal(ctx)
@@ -271,7 +271,7 @@ export async function chatRoutes(req: Request, url: URL, ctx: RouteCtx, o: ChatO
             const settled = await settleProposal(home, botName, thread, proposed, body.choice, async () => {
               id = (await answerCard(home, botName, thread, { card: body.card, choice: body.choice, fromHost, surface: parseSurface(body.surface), sender })).id
             })
-            // What the daemon did (the cleanup's size, the restart, an undo) is said in the thread, as the Host's own line.
+            // What the daemon did (the cleanup's size, the restart, an undo) is said in the thread, as the Steward's own line.
             if (settled.report) await appendThreadLine(home, botName, thread, { direction: 'out', text: settled.report, ts: new Date().toISOString(), id: randomBytes(4).toString('hex') } satisfies ChatMessage)
             return Response.json({ ok: true, id, thread, applied: settled.applied, proposal: settled.proposal.id, ...(settled.undone ? { undone: true } : {}) }, nostore)
           }

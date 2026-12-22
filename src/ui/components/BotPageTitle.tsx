@@ -30,7 +30,7 @@ export function BotPageTitle({ bot, name, host, picture, emoji, status, reach = 
   const remote = bot.includes('@')
   const shown = useBotLabel(bot, name)
   const handle = useBotUsername(bot, name)
-  // A Host's name is its address already (`maintainer@demo-host`): not said again.
+  // A Steward's name is its address already (`maintainer@demo-host`): not said again.
   const isAddress = shown.toLowerCase().startsWith(`${handle.toLowerCase()}@`)
   // What the title no longer says out loud: its ID (when a display name hides it).
   const hover = isAddress || shown !== name ? `${name}@${host ?? '…'}` : undefined

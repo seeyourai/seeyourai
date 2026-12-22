@@ -16,7 +16,7 @@ import { readForwards } from './forwards.ts'
 import { retiredIdError } from './retired.ts'
 import { BOT_NAME_RE } from './name.ts'
 import { resolveBotFromList, type BotNames } from './resolve.ts'
-import { isMaintainerEnv, reservedUsernameError } from '../host/view.ts'
+import { isMaintainerEnv, OLD_USERNAME_RE, reservedUsernameError } from '../host/view.ts'
 
 export type { BotNames }
 export const USERNAME_KEY = 'BOT_USERNAME'
@@ -36,11 +36,14 @@ export function readBotNames(home: string): BotNames[] {
   const dir = join(home, 'bots')
   let files: string[] = []
   try { files = readdirSync(dir).filter(f => f.endsWith('.env')).sort() } catch { return [] }
+  const past = () => Object.entries(readPastUsernames(home))
   return files.map(f => {
     const name = f.slice(0, -4)
     let env: Record<string, string> = {}
     try { env = parseEnvFile(readFileSync(join(dir, f), 'utf8')) } catch { /* unreadable: its own name only */ }
-    return { name, ...(env[BOT_ID_KEY] ? { id: env[BOT_ID_KEY] } : {}), username: (env[USERNAME_KEY] || '').trim() || name, ...(isMaintainerEnv(env) ? { maintainer: true as const } : {}) }
+    const steward = isMaintainerEnv(env)
+    const also = steward ? past().filter(([old, p]) => p.id === (env[BOT_ID_KEY] || name) && OLD_USERNAME_RE.test(old)).map(([old]) => old) : []
+    return { name, ...(env[BOT_ID_KEY] ? { id: env[BOT_ID_KEY] } : {}), username: (env[USERNAME_KEY] || '').trim() || name, ...(steward ? { maintainer: true as const } : {}), ...(also.length ? { also } : {}) }
   })
 }
 

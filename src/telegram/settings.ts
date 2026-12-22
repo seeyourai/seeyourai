@@ -56,7 +56,7 @@ export interface TelegramState {
 export const runsLocalModel = (env: EnvRecord): boolean => (env.BOT_PROVIDER ?? '').trim() !== ''
 
 /** A refusal the page shows as it is. */
-const MAINTAINER_NO_TELEGRAM = "this is a computer's Host, which has the web chat only: no Telegram, since only its owner talks to it, in the dashboard"
+const MAINTAINER_NO_TELEGRAM = "this is a computer's Steward, which has the web chat only: no Telegram, since only its owner talks to it, in the dashboard"
 const refuseForMaintainer = (env: EnvRecord): void => { if (isMaintainerEnv(env)) throw new TelegramError(MAINTAINER_NO_TELEGRAM, 403) }
 
 export class TelegramError extends Error {

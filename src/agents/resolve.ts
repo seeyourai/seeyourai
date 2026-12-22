@@ -10,8 +10,10 @@ export interface BotNames {
   displayName?: string
   /** Optional page key when used by the UI registry. */
   bot?: string
-  /** This computer's Host (host/role.ts): reached by its owner only. */
+  /** This computer's Steward (host/role.ts): reached by its owner only. */
   maintainer?: true
+  /** Older automatic usernames the Steward still answers to. Matched last, so anyone who holds one now wins. */
+  also?: string[]
 }
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -20,5 +22,5 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 export function resolveBotFromList<T extends BotNames>(ref: string, bots: readonly T[]): T | null {
   const r = String(ref ?? '').trim()
   if (!r) return null
-  return bots.find(b => b.id === r) ?? bots.find(b => b.name === r) ?? bots.find(b => same(b.name, r)) ?? bots.find(b => same(b.username, r)) ?? null
+  return bots.find(b => b.id === r) ?? bots.find(b => b.name === r) ?? bots.find(b => same(b.name, r)) ?? bots.find(b => same(b.username, r)) ?? bots.find(b => b.also?.some(a => same(a, r))) ?? null
 }

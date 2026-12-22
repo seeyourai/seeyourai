@@ -72,7 +72,7 @@ const migrate: Command = {
     '                                       place). Each is recorded in ~/.seeyourai/brain.json once done;',
     '                                       one that fails stops the run and is tried again next time.',
     '                                       Never deletes your data. --dry-run: say what each would do.',
-    "                                       Then makes this computer's Host if it should have one (docs/HOST.md).",
+    "                                       Then makes this computer's Steward if it should have one (docs/STEWARD.md).",
   ],
   run: (args, daemon) => code().then(m => m.migrate(args, daemon)),
 }

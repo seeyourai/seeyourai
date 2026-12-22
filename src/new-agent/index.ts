@@ -1,5 +1,5 @@
 // Making an agent: check the request, say what would be made, make it. The one way behind `seeyourai agent new`, the
-// dashboard's New agent page and the Host's own making: its declaration, its folder with AGENTS.md from a template, its
+// dashboard's New agent page and the Steward's own making: its declaration, its folder with AGENTS.md from a template, its
 // shortcut and login service, and (on Ollama) a model that can run it.
 //
 //   const plan = await planBot(request, deps)       what would be made, or the fields that are wrong; nothing written

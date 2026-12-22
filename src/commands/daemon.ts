@@ -309,7 +309,7 @@ export async function startDaemon(opts: DaemonOpts): Promise<DaemonServer> {
     }),
     ...(opts.switchWatch ?? {}),
   })
-  // The Host's proposals that restart an agent use the same restart as the Restart button; its trash is emptied daily.
+  // The Steward's proposals that restart an agent use the same restart as the Restart button; its trash is emptied daily.
   setAgentRestarter(restartAgentDefault({ seeyouraiHome: switchHome, harnessDir: opts.harnessDir ?? assets().root(), givenHarnessDir: opts.harnessDir, botsDir: opts.botsDir, port: opts.port, hasSession: opts.hasSession }, switchHome))
   const jobTimer = setInterval(() => {
     void sweepTrashDaily(switchHome).catch(e => console.error('daemon: trash sweep failed:', e))

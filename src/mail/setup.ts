@@ -38,8 +38,8 @@ export async function mailSetup(
     throw new Error(`no such agent declaration: ${envPath}`)
   }
   const env = parseEnvFile(envText)
-  // The Host takes instructions from its owner only: no mail reaches it (docs/HOST.md).
-  if (isMaintainerEnv(env)) throw new Error(`${bot} is this computer's Host, which has no mail: only its owner talks to it, in the dashboard`)
+  // The Steward takes instructions from its owner only: no mail reaches it (docs/STEWARD.md).
+  if (isMaintainerEnv(env)) throw new Error(`${bot} is this computer's Steward, which has no mail: only its owner talks to it, in the dashboard`)
   const harnessDir = env.SEEYOURAI_DIR ? expandTilde(env.SEEYOURAI_DIR) : selfHarnessDir
   const botDir = expandTilde(env.BOT_DIR || join(dirname(botsDir), 'checkouts', bot))
   if (!existsSync(botDir)) {

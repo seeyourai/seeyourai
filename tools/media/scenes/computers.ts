@@ -119,12 +119,12 @@ const defaults: Omit<Shot, 'size'> = {
   clip: '[data-testid="install-defaults"]',
 }
 
-// The Host's switch on Agent settings: on with a Host running, and off with its memory kept.
+// The Steward's switch on Agent settings: on with a Steward running, and off with its memory kept.
 const hostSwitch = (state: 'on' | 'off', ready: string): Omit<Shot, 'size'> => ({
   ...still,
   path: '/agent-settings',
   init: "document.cookie = 'sya_session=example-media-owner; Path=/'",
-  answer: { '**/api/maintainer': { maintainer: 'host', off: state === 'off', made: 'host', state, isOwner: true, open: [] } },
+  answer: { '**/api/maintainer': { maintainer: 'steward', off: state === 'off', made: 'steward', state, isOwner: true, open: [] } },
   ready: `!!document.querySelector('[data-testid="host-switch"][data-state="${state}"]') && document.body.innerText.includes('${ready}')`,
   clip: '[data-testid="host-switch"]',
 })
@@ -256,10 +256,10 @@ export const scenes: Scene[] = [
   shot('machines-add-worker-own-name-phone', 'Add worker on a phone: the name starts as the computer\'s own tailnet name', 'one-machine', { ...ownName, size: [390, 844] }),
   shot('machines-defaults-phone', 'Computers: Defaults for every agent (model, effort, permission checks, Remote Control, start at login), on a phone', 'local-jobs', { ...defaults, size: [390, 844] }),
   shot('machines-defaults-desktop', 'Computers: Defaults for every agent, on desktop', 'local-jobs', { ...defaults, size: [1280, 880] }),
-  shot('host-switch-on-phone', 'Agent settings on a phone: the Host row with its switch on, what the Host does and "On. Turning it off ends its current session."', 'local-jobs', { ...hostSwitch('on', 'Turning it off ends its current session'), size: [390, 844] }),
-  shot('host-switch-on-desktop', 'Agent settings on desktop: the Host row with its switch on', 'local-jobs', { ...hostSwitch('on', 'Turning it off ends its current session'), size: [1280, 880] }),
-  shot('host-switch-off-phone', 'Agent settings on a phone: the Host row with its switch off, saying "Off. Its memory is kept; turn it on to bring it back."', 'local-jobs', { ...hostSwitch('off', 'Its memory is kept'), size: [390, 844] }),
-  shot('host-switch-off-desktop', 'Agent settings on desktop: the Host row with its switch off', 'local-jobs', { ...hostSwitch('off', 'Its memory is kept'), size: [1280, 880] }),
+  shot('host-switch-on-phone', 'Agent settings on a phone: the Steward row with its switch on, what the Steward does and "On. Turning it off ends its current session."', 'local-jobs', { ...hostSwitch('on', 'Turning it off ends its current session'), size: [390, 844] }),
+  shot('host-switch-on-desktop', 'Agent settings on desktop: the Steward row with its switch on', 'local-jobs', { ...hostSwitch('on', 'Turning it off ends its current session'), size: [1280, 880] }),
+  shot('host-switch-off-phone', 'Agent settings on a phone: the Steward row with its switch off, saying "Off. Its memory is kept; turn it on to bring it back."', 'local-jobs', { ...hostSwitch('off', 'Its memory is kept'), size: [390, 844] }),
+  shot('host-switch-off-desktop', 'Agent settings on desktop: the Steward row with its switch off', 'local-jobs', { ...hostSwitch('off', 'Its memory is kept'), size: [1280, 880] }),
   shot('machines-insights-phone', 'Computers: this computer\'s specs, disk, and the space See Your AI uses per agent, on a phone', 'insights', {
     ...still, path: '/machines/this-computer', size: [390, 844],
     init: "document.cookie = 'sya_session=example-media-owner; Path=/'",

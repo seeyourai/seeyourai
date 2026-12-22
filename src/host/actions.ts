@@ -1,5 +1,5 @@
-// What the Host may ask the dashboard to do besides changing the computer's defaults
-// (maintainer-proposals.ts, docs/HOST.md): clean up (delete) and set one agent's config.
+// What the Steward may ask the dashboard to do besides changing the computer's defaults
+// (maintainer-proposals.ts, docs/STEWARD.md): clean up (delete) and set one agent's config.
 //
 // The agent never does either. It names the change; the DAEMON checks it against the rules here,
 // and applies it after the owner taps Yes (`propose`), or at once when every rule passes (`do`).
@@ -9,7 +9,7 @@
 // AGENT-CONFIG goes through configSet/configUnset (what `seeyourai agent config` uses).
 //
 // Every applied, undone, kept or declined action is one line in <home>/maintainer-decisions.jsonl:
-// the Host reads it (`seeyourai internal host history`) and `do` itself asks instead when the owner
+// the Steward reads it (`seeyourai internal steward history`) and `do` itself asks instead when the owner
 // undid or declined something similar.
 
 import { appendFile, cp, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises'
@@ -388,11 +388,11 @@ const SECRET_LOOK = /TOKEN|KEY|SECRET|PASSWORD|CREDENTIAL|AUTH/i
 /** Why this key may not be proposed, or null. */
 export function configKeyRefusal(key: string): string | null {
   if (!KEY_RE.test(key)) return `${key}: not a variable name`
-  if (!AGENT_TUNING_KEYS.has(key) && SECRET_LOOK.test(key)) return `${key} looks like a secret; the Host never sets those`
+  if (!AGENT_TUNING_KEYS.has(key) && SECRET_LOOK.test(key)) return `${key} looks like a secret; the Steward never sets those`
   if (/^TELEGRAM_|ACCESS/i.test(key)) return `${key} is about who may reach the agent; only the owner changes that`
-  if (key === 'BOT_CMD') return 'a launch command can run anything: the Host never changes it, whether it acts or asks; the owner does, in Settings'
+  if (key === 'BOT_CMD') return 'a launch command can run anything: the Steward never changes it, whether it acts or asks; the owner does, in Settings'
   if (isBillingKey(key) || key === OWN_RESPONSIBILITY_KEY || key === PERMISSIONS_KEY || key === 'BOT_ROLE') return `${key} is the owner's alone`
-  if (!AGENT_TUNING_KEYS.has(key)) return `${key} is not one the Host may set (${[...AGENT_TUNING_KEYS].join(', ')})`
+  if (!AGENT_TUNING_KEYS.has(key)) return `${key} is not one the Steward may set (${[...AGENT_TUNING_KEYS].join(', ')})`
   return null
 }
 
@@ -405,7 +405,7 @@ async function declared(home: string, agent: string): Promise<Record<string, str
 export async function buildConfig(i: { agent: unknown; set: unknown; unset: unknown; restart: unknown }, env: ActionEnv): Promise<ConfigAction> {
   const agent = typeof i.agent === 'string' ? i.agent.trim() : ''
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(agent)) throw new ActionError('agent: the agent to change')
-  if (isMaintainerBot(env.home, agent)) throw new ActionError('the Host does not change its own config; only the owner does, in Settings', 403)
+  if (isMaintainerBot(env.home, agent)) throw new ActionError('the Steward does not change its own config; only the owner does, in Settings', 403)
   const rec = (i.set && typeof i.set === 'object' && !Array.isArray(i.set) ? i.set : {}) as Record<string, unknown>
   const unset = Array.isArray(i.unset) ? i.unset : []
   if (!Object.keys(rec).length && !unset.length) throw new ActionError('say what to change: KEY=VALUE, or --unset KEY')

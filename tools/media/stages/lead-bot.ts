@@ -2,7 +2,7 @@
 // config), helperbot has the display name "Garden helper" and wears its letters (GH), tripbot is plain.
 // arg 'scope': gardenbot also has full scope (LEAD_BOT_FULL_SCOPE), and has asked to change the model of
 // Garden helper and tripbot to sonnet: a request waiting for the owner's OK (agents/fleet-change.ts).
-// arg 'maintainer': this computer's Host is there too, shown as maintainer@demo-host.
+// arg 'maintainer': this computer's Steward is there too, shown as steward@demo-host.
 // arg 'check': Garden helper has a low-disk schedule whose when: check waits for the owner's OK (it does not run).
 
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -31,7 +31,7 @@ function exampleMachine(root: string, host: string, now: number, scope: boolean,
       id, createdAt: new Date(now - 3 * MIN).toISOString(), askedBy: 'gardenbot', action: 'set-model', value: 'sonnet', restart: true, bots: ['helperbot', 'tripbot'], status: 'pending',
     }))
   }
-  const bots = maintainer ? [...BOTS, { name: 'maintainer', extra: ['BOT_ROLE=maintainer'], line: 'This computer is up to date, with 210 GB free.' }] : BOTS
+  const bots = maintainer ? [...BOTS, { name: 'steward', extra: ['BOT_ROLE=maintainer'], line: 'This computer is up to date, with 210 GB free.' }] : BOTS
   bots.forEach((b, i) => {
     const dir = join(root, 'demo', 'bots', b.name)
     mkdirSync(dir, { recursive: true })

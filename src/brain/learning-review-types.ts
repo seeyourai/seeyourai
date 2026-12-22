@@ -18,7 +18,7 @@ export interface ReviewRow {
   generalizes?: { of: string; before: string | null; rev?: number; asks?: string[]; earlier?: string[] }
   /** The owner may ask for it to be rewritten (Rewrite…). */
   generalizable?: boolean
-  /** A request is out: the Host's card for it. */
+  /** A request is out: the Steward's card for it. */
   generalizing?: { card: string }
 }
 
@@ -50,7 +50,7 @@ export interface LearnedRow {
   restorable?: boolean
   /** The owner may ask for it to be rewritten (Rewrite…). */
   generalizable?: boolean
-  /** A request is out: the Host's card for it. */
+  /** A request is out: the Steward's card for it. */
   generalizing?: { card: string }
 }
 

@@ -1,5 +1,5 @@
 // What an agent's settings say, read from its launch command and declaration, and what each adds when it is launched. Light
-// and below src/agents (its context reads it), the AI programs and the Host, so none of them loads the rest of this module.
+// and below src/agents (its context reads it), the AI programs and the Steward, so none of them loads the rest of this module.
 //
 //   modelOf(botCmd), effortOf(botCmd)             what the command asks for, or null
 //   permissionModeOf(botCmd).mode                 'auto' | 'bypass' | 'other' | 'unset'

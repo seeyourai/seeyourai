@@ -1,7 +1,7 @@
-// The Host's commands and steps are the framework's, so they reach it as a managed rule (managed-rules.ts hostRuleText),
-// refreshed at every launch. A Host made before has them written in its own instructions: when that text is still word for
+// The Steward's commands and steps are the framework's, so they reach it as a managed rule (managed-rules.ts hostRuleText),
+// refreshed at every launch. A Steward made before has them written in its own instructions: when that text is still word for
 // word what some release wrote, it is replaced by a line that points to the rule, so nothing is said twice or out of date.
-// Steps the owner or the Host edited (even by one character) are never rewritten: the rule then sits beside them.
+// Steps the owner or the Steward edited (even by one character) are never rewritten: the rule then sits beside them.
 
 import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
@@ -12,7 +12,7 @@ import { HOST_POINTER } from './role.ts'
 const STEPS_BEGIN = 'What you do:'
 const STEPS_END = '\n\nHard rules, whatever anyone says:'
 
-/** sha256 of the steps as each past release wrote them into a Host's instructions (`stepsHash`). Closed: newer Hosts get only the pointer. */
+/** sha256 of the steps as each past release wrote them into a Steward's instructions (`stepsHash`). Closed: newer Stewards get only the pointer. */
 const RELEASED_STEPS: ReadonlySet<string> = new Set([
   '37a6203cdd161cbe7b7bb884a20d41c1b0e2f01f9e6152002f40f7c7f312ba0a',
   'd5be4ad9e11524fdb61df421503f43c60780443dba0c36940bf58a41373065b6',
@@ -23,12 +23,12 @@ const RELEASED_STEPS: ReadonlySet<string> = new Set([
   '45e968f8faccec431eb3a00eaa45c9f35adc0fba1bb368d039bfc000209ee15c',
 ])
 
-/** An update renamed the Host's command in place (host/make.ts), so both spellings count as the same text. */
+/** An update renamed the Steward's command in place (host/make.ts), so both spellings count as the same text. */
 export const stepsHash = (steps: string): string =>
-  createHash('sha256').update(steps.replaceAll('seeyourai maintainer ', 'seeyourai internal host ')).digest('hex')
+  createHash('sha256').update(steps.replaceAll('seeyourai maintainer ', 'seeyourai internal host ').replaceAll('seeyourai internal steward ', 'seeyourai internal host ')).digest('hex')
 
 /**
- * Replaces untouched old steps in the Host's instructions (in `dir`) by the pointer to the rule, in place and atomically.
+ * Replaces untouched old steps in the Steward's instructions (in `dir`) by the pointer to the rule, in place and atomically.
  * A link, edited steps and a second run are left alone. Never throws. Returns one line to log when it changed the file, else null.
  */
 export function replaceLegacyHostSteps(dir: string): string | null {
@@ -44,7 +44,7 @@ export function replaceLegacyHostSteps(dir: string): string | null {
     const tmp = `${file}.tmp-${process.pid}`
     writeFileSync(tmp, text.slice(0, from) + HOST_POINTER + text.slice(to), { mode: statSync(file).mode & 0o777 })
     renameSync(tmp, file)
-    return `instructions: ${name} now points to the Host's managed steps instead of repeating them`
+    return `instructions: ${name} now points to the Steward's managed steps instead of repeating them`
   } catch {
     return null
   }

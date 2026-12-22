@@ -149,7 +149,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
     try {
       const refs = fm ? [await resolveBotRef(fm[1]!, bots)] : await botRefs(bots)
       if (fm && !refs[0]) return no(`unknown agent: ${fm[1]} (unknown bot)`, 404)
-      if (fm && ctx.via === 'host' && isMaintainerBot(homeOf(o), refs[0]!.name)) return no('this is a computer\'s Host: only its owner reads it, on that computer\'s own dashboard', 403)
+      if (fm && ctx.via === 'host' && isMaintainerBot(homeOf(o), refs[0]!.name)) return no('this is a computer\'s Steward: only its owner reads it, on that computer\'s own dashboard', 403)
       const feeds: FeedEvent[][] = await Promise.all(refs.map(r => loadFeed(r!.dir, r!.name, now, { limit, before, id })))
       // What each agent learned joins the lines, in time order (not on one card's page): read, never written.
       if (!id) feeds.push(...await Promise.all(refs.map(r => learningFeed(homeOf(o), r!.name, before))))
@@ -167,7 +167,7 @@ export async function boardRoutes(req: Request, url: URL, ctx: RouteCtx, o: Boar
   try {
     const ref = await resolveBotRef(m[1]!, bots)
     if (!ref) return no(`unknown agent: ${m[1]} (unknown bot)`, 404)
-    if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Host: only its owner reads it, on that computer\'s own dashboard', 403)
+    if (ctx.via === 'host' && isMaintainerBot(homeOf(o), ref.name)) return no('this is a computer\'s Steward: only its owner reads it, on that computer\'s own dashboard', 403)
     if (req.method === 'GET') return Response.json({ bot: ref.name, ...(await loadBoard(ref.dir, ref.name)) }, nostore)
 
     const body = (await req.json().catch(() => null)) as (Record<string, unknown> & { action?: string }) | null

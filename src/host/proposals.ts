@@ -1,19 +1,19 @@
-// A Host's proposed settings change, and the owner's tap that applies it (docs/HOST.md).
+// A Steward's proposed settings change, and the owner's tap that applies it (docs/STEWARD.md).
 //
-// PROPOSE. `seeyourai internal host propose` → POST /api/maintainer/propose (maintainer-routes.ts). The
+// PROPOSE. `seeyourai internal steward propose` → POST /api/maintainer/propose (maintainer-routes.ts). The
 // change is checked with the Settings page's own parser (parseDefaultsPatch); turning permission
 // checks off is never proposed. The proposal is saved in `<home>/maintainer-proposals.json` and a
-// Yes/No decision card (chat/decision.ts) is posted in the Host's thread, its line
+// Yes/No decision card (chat/decision.ts) is posted in the Steward's thread, its line
 // carrying `maintainerProposal: <id>`.
 //
 // MORE KINDS (maintainer-actions.ts): `delete` (paths moved to the trash) and `agent-config` (one agent's
 // variables), proposed the same way and applied by the daemon on Yes. `do` applies one AT ONCE when every
 // rule passes and posts a receipt card with an Undo button (a settled-by-the-owner record like the rest);
-// what the rules refuse for `do`, or the Host marks --ask, becomes the usual Yes/No card.
+// what the rules refuse for `do`, or the Steward marks --ask, becomes the usual Yes/No card.
 //
 // TAP. A tap on that card comes through the chat answer route (chat-routes.ts), which asks
 // proposalAnswerRefusal first: the Settings page's rights, and with sign-in on a signed-in Full or
-// Owner session, so neither the Host nor another program here can say yes. settleProposal then
+// Owner session, so neither the Steward nor another program here can say yes. settleProposal then
 // refuses a card that is not the proposal's own, a record whose change no longer reads as the card
 // does, an expired (24 hours), stale or settled proposal; appends the tap; and on Yes writes the
 // change with the Settings page's own writeDefaults, checked again inside the lock. No closes it.
@@ -46,7 +46,7 @@ export type ProposalKind = 'settings' | ActionKind
 
 export interface Proposal {
   id: string
-  /** The Host, and the thread and card the proposal was posted as. */
+  /** The Steward, and the thread and card the proposal was posted as. */
   bot: string
   thread: string
   card: string
@@ -93,7 +93,7 @@ export function checkProposedPatch(body: unknown): { patch: DefaultsPatch } | { 
   if ('error' in parsed) return parsed
   if ('creditAi' in parsed.patch) return { error: 'whether commits credit the AI is the owner\'s own choice: it is changed in Settings, or with `seeyourai credit-ai`' }
   if ('permissionMode' in parsed.patch && parsed.patch.permissionMode !== 'auto') {
-    return { error: 'the Host may only propose the permission mode auto; skipping permission checks is turned on by the owner in Settings' }
+    return { error: 'the Steward may only propose the permission mode auto; skipping permission checks is turned on by the owner in Settings' }
   }
   return parsed
 }
@@ -146,7 +146,7 @@ export interface ProposeInput {
   agent?: unknown
   unset?: unknown
   restart?: unknown
-  /** `do` only: the Host marked it to ask first. */
+  /** `do` only: the Steward marked it to ask first. */
   ask?: unknown
   env?: Partial<ActionEnv>
 }
@@ -220,7 +220,7 @@ export function receiptText(a: Action, note = ''): string {
   return (text.length > 190 ? text.slice(0, 189) + '…' : text) + '. Undo?'
 }
 
-/** Has the owner turned on "Act on its own" for this Host? Off when unreadable. */
+/** Has the owner turned on "Act on its own" for this Steward? Off when unreadable. */
 export function actsEnabled(home: string, bot: string): boolean {
   try { return actsOnItsOwn(parseEnvFile(readFileSync(botEnvPath(botsDirOf(home), bot), 'utf8'))) } catch { return false } // unreadable env file: ask
 }
@@ -241,7 +241,7 @@ export async function doNow(home: string, input: ProposeInput, now = Date.now())
   // "Act on its own" is off unless the owner turned it on: then `do` is `propose`.
   if (!actsEnabled(home, input.bot)) {
     const { proposal, card } = await propose(home, input, now)
-    return { proposal, card, done: false, asked: 'you have not turned on "Act on its own" for the Host' }
+    return { proposal, card, done: false, asked: 'you have not turned on "Act on its own" for the Steward' }
   }
   return locked(async () => {
     const thread = cleanThread(input)
@@ -291,7 +291,7 @@ export async function doNow(home: string, input: ProposeInput, now = Date.now())
 /**
  * Who may answer a proposal: who may change the Settings page (requireFull, and a session at Full),
  * never another computer or a person; with sign-in on, only a signed-in Full or Owner session, so the
- * Host and other programs on this computer cannot say yes. Null = allowed.
+ * Steward and other programs on this computer cannot say yes. Null = allowed.
  */
 export function proposalAnswerRefusal(ctx: RouteCtx): Response | null {
   if (ctx.via === 'host') return no('a settings change is answered on this computer\'s own dashboard', 403)
@@ -338,9 +338,9 @@ export function settleProposal(home: string, bot: string, threadId: string, line
     const receipt = p.auto === true
     if (receipt ? p.state === 'undone' || p.reviewed : p.state !== 'open') throw new ProposalError(`this proposal is already ${p.state === 'applied' && p.reviewed ? p.reviewed : p.state}`, 409)
     // A question is open for a day; a receipt's Undo stays until what it undoes is gone (the trash is emptied after 7 days).
-    if (!receipt && (now - p.at > PROPOSAL_TTL_MS || now < p.at)) throw new ProposalError('this proposal has expired; ask the Host again', 409)
+    if (!receipt && (now - p.at > PROPOSAL_TTL_MS || now < p.at)) throw new ProposalError('this proposal has expired; ask the Steward again', 409)
     const question = questionOf(p)
-    if (question === null) throw new ProposalError('this proposal cannot be applied: it no longer reads as a change the Host may make', 409)
+    if (question === null) throw new ProposalError('this proposal cannot be applied: it no longer reads as a change the Steward may make', 409)
     // Word for word, both as the page draws it (the decision) and as text: what the owner saw is what is applied.
     const want = proposalDecision(question, p.why, receipt ? [UNDO, FINE] : [YES, NO])
     if (question !== p.question || line.text !== decisionText(want) || JSON.stringify(parseDecision(line.decision)) !== JSON.stringify(want)) throw new ProposalError('the card does not match the saved proposal', 409)
@@ -387,7 +387,7 @@ export function settleProposal(home: string, bot: string, threadId: string, line
     if (yes) {
       if (kind === 'settings') {
         const checked = checkProposedPatch(p.patch) as { patch: DefaultsPatch }
-        if (!same(pick(readDefaults(home), checked.patch), p.before)) throw new ProposalError('those settings changed since this was proposed; ask the Host again', 409)
+        if (!same(pick(readDefaults(home), checked.patch), p.before)) throw new ProposalError('those settings changed since this was proposed; ask the Steward again', 409)
       } else if (action?.kind === 'delete') await refresh(() => checkDeleteFresh(action as DeleteAction, env))
       else if (action?.kind === 'agent-config') await refresh(() => checkConfigFresh(action as ConfigAction, env))
     }

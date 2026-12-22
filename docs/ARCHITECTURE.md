@@ -80,13 +80,13 @@ The program an agent runs, what is installed and signed in, and how much of each
 ### Keeping agents on
 
 What an agent is, its settings, making one, its tmux session and watchdog, typing into its screen, the
-services, the minute tick, updates, and the Host.
+services, the minute tick, updates, and the Steward.
 
 - Modules: `agents`, `agent-settings`, `new-agent`, `session`, `screen`, `service`, `clock`, `update`, `host`, `lib/bot`.
 - Needs: AI programs, Reaching the owner, Brain, Safety, Schedules, and one import of Helpers.
 - Swap or leave off: this is the core and cannot be left off. Sleep is off unless `SLEEP_AFTER_MINUTES` is set
   ([commands/tick.ts](../src/commands/tick.ts)). Auto update is off unless `SEEYOURAI_AUTO_UPDATE`
-  ([agents/config.ts](../src/agents/config.ts)). The Host has an on/off switch (`setHostSwitch`,
+  ([agents/config.ts](../src/agents/config.ts)). The Steward has an on/off switch (`setHostSwitch`,
   [host/make.ts](../src/host/make.ts)). launchd or systemd is chosen by the platform
   ([service/service-manager.ts](../src/service/service-manager.ts)).
 

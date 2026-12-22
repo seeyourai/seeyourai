@@ -139,14 +139,14 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
   const line = lineOverride ?? rowLine(b, f)
   const word = rowWord(f)
   const unread = agentUnread(b.lastChat, seenTs, b.bot, cloneUnread)
-  // A Host on another computer is named `maintainer@<computer>` already: the host tag would say it twice.
+  // A Steward on another computer is named `maintainer@<computer>` already: the host tag would say it twice.
   const tag = b.remote?.reachable && name.endsWith(`@${b.remote.host}`) ? null : hostTag(b)
   const href = switchHref(b, route)
   // A live call with this bot: a green handset on its row, wherever the page is; on Talk, its row is the open one.
   const callBot = useLiveCallBot()
   const onCall = !b.remote && callBot === b.bot
   const current = isOpenBot(b, route) || (onCall && route.tab === 'talk')
-  const label = `${name}${onCall ? ', on a call' : ''}${tag ? `, on ${tag}` : ''}${isLead(b) ? ', your lead agent' : ''}${isMaintainer(b) ? ", this computer's Host" : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
+  const label = `${name}${onCall ? ', on a call' : ''}${tag ? `, on ${tag}` : ''}${isLead(b) ? ', your lead agent' : ''}${isMaintainer(b) ? ", this computer's Steward" : ''}${f.needsYou ? ', needs you' : f.working ? ', working' : word ? `, ${word.toLowerCase()}` : ''}${unread ? `, ${unread} unread` : ''}`
   const body = (
     <>
       <span className="relative flex-none">
@@ -159,7 +159,7 @@ function BotItem({ b, f, route, seenTs, cloneUnread = {}, onPick, groups, clones
           <span className={`truncate text-base font-semibold text-fg ${tag ? 'max-w-[60%] shrink-0' : ''}`} title={name !== id ? id : undefined} data-testid="sidebar-name">{name}</span>
           {handle.toLowerCase() !== name.toLowerCase() && !name.toLowerCase().startsWith(`${handle.toLowerCase()}@`) && <span className="min-w-0 truncate text-xs font-normal text-faint" data-testid="sidebar-handle">@{handle}</span>}
           {tag && <span className="min-w-0 truncate text-xs font-normal text-faint" data-testid="sidebar-host">· {tag}</span>}
-          {isMaintainer(b) && !nameSaysMaintainer(name) && <Badge variant="outline" data-testid="sidebar-maintainer" title="Looks after this computer. Only you can talk to it.">Host</Badge>}
+          {isMaintainer(b) && !nameSaysMaintainer(name) && <Badge variant="outline" data-testid="sidebar-maintainer" title="Looks after this computer. Only you can talk to it.">Steward</Badge>}
           {/* Working is said by the picture's mark too; beside a needs-you it would squeeze the name, so it gives way. */}
           {onCall && <OnCallTag bot={b.bot} />}
           {f.working && !f.needsYou && !tag && !onCall && <span className="flex-none text-xs text-ok">Working</span>}

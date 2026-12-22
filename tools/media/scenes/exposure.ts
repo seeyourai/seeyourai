@@ -40,7 +40,7 @@ const REPORT = {
 const loaded = `!!document.querySelector('[data-testid=exposure]') && !!document.querySelector('[data-testid=exposure-lose]')`
 
 export const scenes: Scene[] = [
-  shot('exposure-phone', 'Exposure on a phone: the Ask the Host button, the biggest exposures in plain words, and each agent folded below', 'settings', {
+  shot('exposure-phone', 'Exposure on a phone: the Ask the Steward button, the biggest exposures in plain words, and each agent folded below', 'settings', {
     motion: 'reduce', clock: 'fixed', path: '/exposure', size: [390, 844], fullPage: true, answer: { '**/api/exposure': REPORT }, ready: loaded,
   }),
   shot('exposure-desktop', 'Exposure on a desktop: the biggest exposures, each agent folded, then this computer and its backups', 'settings', {

@@ -27,7 +27,7 @@ async function runMaintainerEnsure(daemon: DaemonStart): Promise<void> {
     const r = await ensureMaintainer({ seeyouraiHome: SEEYOURAI_HOME, harnessDir: SELF_HARNESS, bringUp: agentControl(lifecycle(daemon)).bringUp })
     if (r.made || r.why !== 'exists') say([ensureSays(r), ...(r.made && r.notStarted ? [`It is not started yet: ${r.notStarted}`] : [])])
   } catch (e) {
-    say([`The Host was not made: ${e instanceof Error ? e.message : String(e)}. The dashboard tries again on its own.`])
+    say([`The Steward was not made: ${e instanceof Error ? e.message : String(e)}. The dashboard tries again on its own.`])
   }
 }
 
@@ -82,7 +82,7 @@ export const setup: Command['run'] = async (args, given) => {
     process.exitCode = 0
     ready = await reportReady((await declaredBot(SEEYOURAI_HOME, name))!)
   }
-  // This computer's Host, once there is a first agent (docs/HOST.md). A failure here leaves setup done.
+  // This computer's Steward, once there is a first agent (docs/STEWARD.md). A failure here leaves setup done.
   await runMaintainerEnsure(daemon)
   const text = (await askHere(`Say something to ${name}: (Enter: Hello! Who are you?) `)).trim() || 'Hello! Who are you?'
   await chatOf(SEEYOURAI_HOME, name).start(SAY_IN)

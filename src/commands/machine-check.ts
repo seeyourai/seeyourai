@@ -144,7 +144,7 @@ export async function machineChecks(d: MachineDeps): Promise<MachineCheck[]> {
     const update = { text: 'Update it.', command: 'claude update' }
     if (olderThan(v, MIN_CLAUDE)) return { state: 'fail', detail: `${r.detail}. Older than ${MIN_CLAUDE}: messages cannot reach an agent.`, fix: update }
     if (r.state === 'ok' && olderThan(v, TESTED_CLAUDE)) return { state: 'warn', detail: `${r.detail}. Older than ${TESTED_CLAUDE}, which this was tested with.`, fix: update }
-    if (r.state === 'ok' && olderThan(TESTED_CLAUDE, v)) return { state: 'warn', detail: `${r.detail}. Newer than ${TESTED_CLAUDE}, the newest this was tested with: not yet tested with this version. If Stop or typing misbehave, tell the Host.` }
+    if (r.state === 'ok' && olderThan(TESTED_CLAUDE, v)) return { state: 'warn', detail: `${r.detail}. Newer than ${TESTED_CLAUDE}, the newest this was tested with: not yet tested with this version. If Stop or typing misbehave, tell the Steward.` }
     return r
   }
 

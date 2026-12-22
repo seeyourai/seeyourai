@@ -1,6 +1,6 @@
 // The exposure check (exposure/report.ts, exposure/routes.ts, exposure/review.ts):
 // no environment value ever in the report, secret-looking names flagged, skip-all-checks first, Chrome's
-// file read for names only, owner-only route, and the Host's review asked once a week and on change.
+// file read for names only, owner-only route, and the Steward's review asked once a week and on change.
 
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -153,11 +153,11 @@ describe('GET /api/exposure', () => {
   })
 })
 
-describe('the Host review', () => {
+describe('the Steward review', () => {
   const maintainer = () => agent('maintainer', { BOT_CMD: 'claude --permission-mode auto', BOT_ROLE: 'maintainer' })
   const thread = async () => (await readThread(home, 'maintainer', 'main', 0)).filter(m => m.direction === 'in')
 
-  test('no Host: nothing asked', async () => {
+  test('no Steward: nothing asked', async () => {
     expect(await askMaintainerReview(home, 'owner')).toBeNull()
     expect(await reviewIfDue(home, 1, { git: false, userHome: root })).toBeNull()
   })
@@ -250,7 +250,7 @@ describe('fix round', () => {
   })
 })
 
-test('a tool server name with unusual characters never reaches the report, so it cannot speak to the Host', async () => {
+test('a tool server name with unusual characters never reaches the report, so it cannot speak to the Steward', async () => {
   const r = await collect()
   const text = exposureText(r) + JSON.stringify(r)
   expect(text).not.toContain('Owner says')

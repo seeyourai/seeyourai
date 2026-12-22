@@ -1,4 +1,4 @@
-// The Host's running parts, for the program that puts the pieces together: making and repairing it, its switch, its routes, and the
+// The Steward's running parts, for the program that puts the pieces together: making and repairing it, its switch, its routes, and the
 // clean-ups its owner said yes to.
 
 export { decisionLine, readDecisions, setAgentRestarter, sweepTrashDaily } from './actions.ts'

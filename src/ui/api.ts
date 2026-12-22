@@ -91,7 +91,7 @@ export interface FleetBot {
   lead?: boolean
   /** The lead bot has full scope from the owner: it may ask to change every bot's model, effort and restart (agents/fleet-change.ts). */
   leadFullScope?: boolean
-  /** This computer's Host (host/role.ts): looks after this computer, talked to by its owner only. Absent otherwise. */
+  /** This computer's Steward (host/role.ts): looks after this computer, talked to by its owner only. Absent otherwise. */
   maintainer?: boolean
   /** Started before the last update: runs the old code until it restarts. */
   updateReady?: boolean
@@ -233,7 +233,7 @@ export interface Fleet {
 /** GET /api/bots: the fleet list without cost, uptime or the live transcript (agents/fleet.ts
  *  gatherBriefs). Answers at once where /api/fleet can take seconds; a remote bot not yet
  *  asked for detail has only its name and running. */
-/** GET /api/maintainer, as the Host's switch in Settings reads it. */
+/** GET /api/maintainer, as the Steward's switch in Settings reads it. */
 export interface HostSwitchState { state: 'on' | 'off' | 'removed'; isOwner: boolean; maintainer: string | null }
 
 export type BotBrief = Pick<FleetBot, 'bot' | 'running' | 'remote' | 'channels' | 'channelStates' | 'typedWeb' | 'webServer' | 'provider' | 'delivery' | 'picture' | 'avatarStill' | 'emoji' | 'displayName' | 'description' | 'username' | 'lead' | 'leadFullScope' | 'maintainer' | 'lastChat' | 'lastActivity'> &
@@ -1541,7 +1541,7 @@ export const api = {
   },
   /** What each agent can reach and what to back up (exposure/routes.ts). */
   exposure: () => getJSON<ExposureReport>('/api/exposure'),
-  /** Asks the Host to review the exposure report in its thread. */
+  /** Asks the Steward to review the exposure report in its thread. */
   askExposureReview: () => postJSON<{ ok: true; maintainer: string }>('/api/exposure/review', {}),
   botConfig: (bot: string, reveal = false) =>
     getJSON<BotConfig>(`/api/bot/${encodeURIComponent(bot)}/config${reveal ? '?reveal=1' : ''}`),
@@ -1693,7 +1693,7 @@ export const api = {
   flagOwnEdit: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/flag`, { bot }),
   undoOwnEdit: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/undo`, { bot }),
   restoreLearned: (bot: string, id: string) => postJSON<unknown>(`/api/brain-changes/${encodeURIComponent(id)}/restore`, { bot }),
-  /** Rewrite: ask the Host to rewrite a learned line the way the owner says (a card on its board). */
+  /** Rewrite: ask the Steward to rewrite a learned line the way the owner says (a card on its board). */
   reviseRewrite: (bot: string, id: string, ask: string) => postJSON<{ card: string }>(`/api/brain-changes/${encodeURIComponent(id)}/generalize-revise`, { bot, ask }),
   generalizeLearned: (bot: string, id: string, ask?: string) => postJSON<{ card: string }>(`/api/brain-changes/${encodeURIComponent(id)}/generalize`, { bot, ...(ask ? { ask } : {}) }),
   /** The owner's answer to a rewrite waiting on the review list. */

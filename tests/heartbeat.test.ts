@@ -202,7 +202,7 @@ describe('first chat and weekly insight', () => {
   })
 })
 
-describe('the Host welcomes a new owner', () => {
+describe('the Steward welcomes a new owner', () => {
   test('its instructions guide onboarding once, never ask for access up front, and do not split into many agents', async () => {
     const { HOST_STEPS } = await import('../src/host/role.ts')
     const t = HOST_STEPS

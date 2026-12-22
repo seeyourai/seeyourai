@@ -78,7 +78,7 @@ export function groupRules(rules: readonly string[]): RuleGroup[] {
   return [...by.values()].sort((a, b) => Number(b.broad) - Number(a.broad) || b.rules - a.rules || a.tool.localeCompare(b.tool))
 }
 
-/** A tool server or plugin name as the agent wrote it: shown only when it is a plain name, so text in it never reaches the Host. */
+/** A tool server or plugin name as the agent wrote it: shown only when it is a plain name, so text in it never reaches the Steward. */
 const plainName = (n: string): string => (/^[A-Za-z0-9._:@/-]{1,64}$/.test(n) ? n : '(a name with unusual characters)')
 
 /** The environment names a declaration sets for the agent (and `VAR=value` words before its command). */

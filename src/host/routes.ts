@@ -1,7 +1,7 @@
-// /api/maintainer: this computer's Host (docs/HOST.md).
+// /api/maintainer: this computer's Steward (docs/STEWARD.md).
 //   GET  /api/maintainer           who it is, whether it is off, the proposals still open
 //   POST /api/maintainer/propose   { thread, why, kind?: settings | delete | agent-config, set | paths | agent+set+unset+restart } → a Yes/No card in that thread
-//   POST /api/maintainer/switch   { on: boolean }: the Host's on/off switch in Settings; the owner's own signed-in session, a fresh sign-in
+//   POST /api/maintainer/switch   { on: boolean }: the Steward's on/off switch in Settings; the owner's own signed-in session, a fresh sign-in
 //   POST /api/maintainer/do        the same body, plus ask?: applied at once when every rule passes (a receipt card with Undo), else the Yes/No card
 // The tap that applies a proposal is the chat answer route (chat-routes.ts, maintainer-proposals.ts).
 
@@ -14,7 +14,7 @@ import { errorText } from '../commands/route-kit.ts'
 import { isOwnerSession, requireFreshProof, requireFull, requireOwnerSession, type RouteCtx } from '../access/index.ts'
 import { no, nostore } from '../lib/core/refusal.ts'
 
-export interface MaintainerRouteOpts { seeyouraiHome: string; clock?: () => number; /** What making the Host needs besides the home: where the framework is, how a made one is started. Absent: the switch is read-only here. */ ensure?: () => Omit<EnsureDeps, 'seeyouraiHome'>; restartAgent?: (bot: string) => Promise<{ ok: boolean; error?: string }> }
+export interface MaintainerRouteOpts { seeyouraiHome: string; clock?: () => number; /** What making the Steward needs besides the home: where the framework is, how a made one is started. Absent: the switch is read-only here. */ ensure?: () => Omit<EnsureDeps, 'seeyouraiHome'>; restartAgent?: (bot: string) => Promise<{ ok: boolean; error?: string }> }
 
 export async function maintainerRoute(req: Request, url: URL, ctx: RouteCtx, o: MaintainerRouteOpts): Promise<Response | null> {
   if (url.pathname !== '/api/maintainer' && url.pathname !== '/api/maintainer/propose' && url.pathname !== '/api/maintainer/do' && url.pathname !== '/api/maintainer/switch') return null
@@ -42,11 +42,11 @@ export async function maintainerRoute(req: Request, url: URL, ctx: RouteCtx, o: 
     if (req.method !== 'POST') return no('POST only', 405)
     if (url.pathname === '/api/maintainer/switch') {
       // The owner's own hand, as turning checks off is: not an agent, a job, a member, another computer or a program here.
-      const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), "turn the Host on or off")
+      const notOwner = requireOwnerSession(ctx) ?? requireFreshProof(ctx, (o.clock ?? Date.now)(), "turn the Steward on or off")
       if (notOwner) return notOwner
       const on = ((await req.json().catch(() => null)) as { on?: unknown } | null)?.on
       if (typeof on !== 'boolean') return no('send { on: true or false }', 400)
-      if (!o.ensure) return no('this dashboard cannot make the Host', 501)
+      if (!o.ensure) return no('this dashboard cannot make the Steward', 501)
       // A refusal (busy, in its own session, managed elsewhere) is a 409 with its reason; the setting is put back.
       const r = await setHostSwitch(on, { seeyouraiHome: home, ...o.ensure() }).catch(e => e instanceof Error ? e : new Error(String(e)))
       if (r instanceof Error) return no(r.message, 409)
@@ -54,7 +54,7 @@ export async function maintainerRoute(req: Request, url: URL, ctx: RouteCtx, o: 
       return Response.json({ ok: true, state: hostSwitchState(home), lines: r.lines, ...(r.notStarted ? { notStarted: r.notStarted } : {}), maintainer: maintainerOf(home)?.name ?? null }, nostore)
     }
     const bot = maintainerOf(home)?.name
-    if (!bot) return no('this computer has no Host', 404)
+    if (!bot) return no('this computer has no Steward', 404)
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null
     if (!body) return no('send { thread, set, why }', 400)
     const input = { bot, thread: body.thread, why: body.why, kind: body.kind, set: body.set, paths: body.paths, agent: body.agent, unset: body.unset, restart: body.restart, ask: body.ask, env: { restartAgent: o.restartAgent } }

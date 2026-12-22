@@ -108,7 +108,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
   if (ctx.harnessWarning) await log(`WARNING: ${ctx.harnessWarning}`)
   // Its agent is down here: the moment to move a folder at <brain>/bots/<id> to agents/<id> (agents/folder-move.ts).
   const movedAgent = await moveAtLaunch(ctx.seeyouraiHome, ctx.botEnvPath, ctx.botDir, log)
-  // The Host, in a one-repo brain: from agents/<id> to host-<computer> (host/folder.ts).
+  // The Steward, in a one-repo brain: from agents/<id> to host-<computer> (host/folder.ts).
   const movedHost = await moveHostAtLaunch(ctx.seeyouraiHome, ctx.botEnvPath, log)
   // Moved: this launch already uses the new folder (BOT_DIR) and GIT_SYNC, read again from its .env, not the old
   // ones through the link. With no way to read it again (a caller that passes no reload), the link still leads there.
@@ -150,7 +150,7 @@ export async function runWatchdogOnce(ctx: BotContext, log: Logger, fastExits = 
     log(`Could not update the learning rule in the instructions. ${err instanceof Error ? err.message : String(err)}`),
   )
   await provisionHostRule(ctx, log).catch(err =>
-    log(`Could not update the Host's steps in the instructions. ${err instanceof Error ? err.message : String(err)}`),
+    log(`Could not update the Steward's steps in the instructions. ${err instanceof Error ? err.message : String(err)}`),
   )
   await schedulesOf({ home: ctx.seeyouraiHome, agent: ctx.botName, dir: ctx.botDir }).provisionHeartbeat(ctx).catch(err =>
     log(`Could not update the heartbeat schedule. ${err instanceof Error ? err.message : String(err)}`),

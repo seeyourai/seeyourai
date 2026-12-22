@@ -531,8 +531,8 @@ export function createAppApi(opts: AppApiOpts): AppApiHandler {
       }
       const ref = await resolveBotRef(bot, gather)
       if (!ref) return apiError(404, 'unknown_bot', `no agent '${bot}' on this computer`)
-      // The Host answers its owner only, on the dashboard: never an app, whatever its token lists.
-      if (isMaintainerBot(home, ref.name)) return apiError(403, 'forbidden', `agent '${bot}' is this computer's Host, which only its owner talks to`)
+      // The Steward answers its owner only, on the dashboard: never an app, whatever its token lists.
+      if (isMaintainerBot(home, ref.name)) return apiError(403, 'forbidden', `agent '${bot}' is this computer's Steward, which only its owner talks to`)
 
       if (action === 'transcribe') return await transcribe(req, url, bot, ref.dir)
       if (action === 'speak') return await speak(req, url, ref)

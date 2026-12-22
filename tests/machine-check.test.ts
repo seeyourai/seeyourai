@@ -99,7 +99,7 @@ describe('programs', () => {
     const newer = await get('claude')
     expect(newer.state).toBe('warn')
     expect(newer.detail).toContain('not yet tested with this version')
-    expect(newer.detail).toContain('tell the Host')
+    expect(newer.detail).toContain('tell the Steward')
     expect([olderThan('2.1.9', '2.1.80'), olderThan('2.10.0', '2.9.9'), olderThan('3.0', '2.9.9')]).toEqual([true, false, false])
   })
 })
