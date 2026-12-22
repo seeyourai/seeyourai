@@ -19,6 +19,9 @@ import { refusedHosts } from './allow-hosts.ts'
 import { startEgressProxy, type EgressProxy } from './egress-proxy.ts'
 import { JOB_JSON_PATH, MAX_SETUP_EVENT_LINES, planSetup, readJobJson, runSetupStep, SETUP_DIR_NAME, SETUP_LOG_NAME, setupDenyExtras } from './setup-phase.ts'
 import { bridgeRunner } from './tool-bridge.ts'
+import { sweepChecks } from './check-cleanup.ts'
+import { CHECKS_ROOT_NAME, createJobChecks, isCheckCall, planCheck, runCheck, type JobChecks } from './check-phase.ts'
+import type { JobCheck } from './job-setup.ts'
 import { checkInit, describeFirstEvent, missingSandboxTool, sandboxExceptionRefusal, noticeNewCommands, localExtensionNames, localScanPlaces } from './init-guard.ts'
 import { CAP_MAX_BUDGET_USD, CAP_MAX_TURNS, DEFAULT_MAX_BUDGET_USD, DEFAULT_MAX_TURNS, type JobTokens } from './job-runner.ts'
 import { findJobApiKey, KeyFileError, WorkspaceIdError, KeyRuleError, noKeyMessage } from './job-key.ts'
@@ -161,6 +164,8 @@ export async function sweepLeftovers(d: RunDeps, log: (l: string) => void): Prom
       else if (r.why !== 'not there') log(`could not remove ${join(base, name)}: ${r.why}`)
     }
   }
+  // The copies of checks that were running (check-phase.ts): nothing in them is anybody's work.
+  await sweepChecks(join(root, CHECKS_ROOT_NAME), log)
   for (const name of await readdir(runDir(d.home)).catch(() => [] as string[])) {
     if (/^j-[a-z0-9]+\.(settings\.json|key|claude|bridge|bundle)$/.test(name)) await rm(join(runDir(d.home), name), { recursive: true, force: true }).catch(() => {})
   }
@@ -260,6 +265,18 @@ async function jobOffLimits(d: RunDeps, dir: string, jobId: string, pkgRoot: str
   return { privateDirs, otherJobSet: new Set(otherJobPaths), closedRoots, denyGlobs: claudeTmp.globs, ownReadDirs: own ? [own] : [] }
 }
 
+/**
+ * What a sandbox the worker writes itself (setup, a check) may not read: the job's own list with the whole home closed but
+ * toolchains, shared temp folders and volumes, and every agent package. The job list drops any place that holds the checkout
+ * (Claude Code's deny would win over the job's own folder); these sandboxes open their own folder again after the list, so they
+ * get those whole: the seeyourai home and the jobs root, which also covers every other job's checkout, including one made later.
+ */
+async function stepReadDeny(d: RunDeps, dir: string, jobId: string, pkgRoot: string): Promise<string[]> {
+  const { privateDirs } = await jobOffLimits(d, dir, jobId, pkgRoot, true)
+  const holders = await Promise.all([d.home, d.jobsRoot ?? workerJobsRoot(d.home), join(d.userHome, '.seeyourai')].map(p => realpath(p).catch(() => p)))
+  return [...new Set([...privateDirs, ...holders, ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
+}
+
 export async function runJob(job: WorkerJobPayload, link: JobLink, d: RunDeps, log: (l: string) => void): Promise<'ok' | 'revoked'> {
   const setup = startSetup(job, link, d, log)
   try { return await runJobInner(job, link, d, log, setup) } finally { await setup.stop() }
@@ -339,7 +356,9 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     await failBrowser('the headless browser reported by this computer is no longer available')
     return 'ok'
   }
-  const browserNote = browserJobNote({ browser, trusted: job.trustedComputer === true, platform: platform() })
+  /** The repo's own check, when this job may run it: read before the agent starts. */
+  let repoCheck: JobCheck | undefined
+  let checks: JobChecks | undefined
   const resolved = await resolveJobHarness(harness, d, job.model)
   if (!resolved.ok) {
     await failEarly(resolved.error)
@@ -431,7 +450,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       if (setup.stopped) return await stoppedInSetup()
       // The repo's setup step (workers/setup-phase.ts): only for a repo the computer that queued the job trusts, before
       // anything else is given to the job. A failed setup ends the job here: the agent never starts on a half-installed tree.
-      const plan = planSetup({ grant: job.setup, jobJson: await readJobJson(dir), allowHosts: allowHostsOf(job.allowHosts) })
+      const jobJson = await readJobJson(dir)
+      const plan = planSetup({ grant: job.setup, jobJson, allowHosts: allowHostsOf(job.allowHosts) })
       if (plan.kind === 'skip') setup.step(plan.note)
       else if (plan.kind === 'fail') {
         await failEarly(plan.reason, plan.reason)
@@ -440,14 +460,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         for (const n of plan.notes) setup.step(n)
         // The owner's own command is not repeated where agents read the log; the repo's is the repo's.
         setup.step(`Setup: ${plan.from === 'owner' ? 'the owner\'s command (--setup)' : `${plan.run.slice(0, 300)} (${JOB_JSON_PATH})`}; network: ${plan.open ? 'any public host over HTTPS (trusted computer)' : plan.hosts.length ? plan.hosts.join(', ') : 'none'}; limit ${Math.round(plan.timeoutSec / 60) || 1} min`)
-        // Its read limits: the job's, the whole home but toolchains, shared temp folders and volumes, and every agent package
-        // (this job's is unpacked only after setup and its leftovers are gone).
-        const { privateDirs: jobDeny } = await jobOffLimits(d, dir, job.id, pkgRoot, true)
-        // The job list drops any place that holds the checkout (Claude Code's deny would win over the job's own folder). The setup
-        // sandbox re-opens the checkout itself after its deny list, so it gets those whole: the seeyourai home and the jobs root,
-        // which also covers every other job's checkout, including one made after this list is.
-        const holders = await Promise.all([d.home, d.jobsRoot ?? workerJobsRoot(d.home), join(d.userHome, '.seeyourai')].map(p => realpath(p).catch(() => p)))
-        const setupDeny = [...new Set([...jobDeny, ...holders, ...await (d.setupDenyExtras ?? setupDenyExtras)(await realpath(d.userHome).catch(() => d.userHome)), await mkdir(pkgRoot, { recursive: true, mode: 0o700 }).then(() => realpath(pkgRoot)).catch(() => pkgRoot)])]
+        // This job's agent package is unpacked only after setup and its leftovers are gone.
+        const setupDeny = await stepReadDeny(d, dir, job.id, pkgRoot)
         let shown = 0
         const out = await runSetupStep({
           jobId: job.id, jobDir: dir, run: plan.run, hosts: plan.hosts, ...(plan.open ? { open: true } : {}), timeoutSec: plan.timeoutSec, readDeny: setupDeny,
@@ -470,7 +484,11 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
         setup.step(`Setup done in ${out.seconds}s; its log is ${SETUP_DIR_NAME}/${SETUP_LOG_NAME} in the checkout`)
       }
       if (setup.stopped) return await stoppedInSetup()
+      const cp = planCheck({ jobJson, trustedComputer: job.trustedComputer === true, platform: d.platform ?? platform(), browser: browser !== null && !!link.tool && d.toolServer !== null, instance: persistent })
+      if (cp.kind === 'skip') setup.step(cp.note)
+      if (cp.kind === 'run') { repoCheck = cp.check; setup.step(`The agent may run the repo's check: ${cp.check.run.slice(0, 300)} (${JOB_JSON_PATH})`) }
     }
+    const browserNote = browserJobNote({ browser, trusted: job.trustedComputer === true, platform: platform(), ...(repoCheck ? { check: repoCheck.run } : {}) })
 
     // The agent package: fetched over the same link, its hash checked, then written into a
     // READ-ONLY folder outside the job's own and given to Claude Code as extra system prompt.
@@ -509,6 +527,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     // through a folder inside the job folder, and the runner sends its calls to the primary with the job's key.
     let toolServer: JobToolServer | undefined
     let bridge: ReturnType<typeof bridgeRunner> | undefined
+    /** Say something in the job's log: a setup step now, an event of the run once it runs. */
+    let say = (text: string) => setup.step(text)
     if ((harness === 'claude' || harness === 'ollama') && link.tool && d.toolServer !== null) {
       const argv = d.toolServer ?? [...defaultSelfRun(d), 'internal', 'job-tools']
       await mkdir(runDir(d.home), { recursive: true, mode: 0o700 })
@@ -516,8 +536,18 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       const bdir = join(runDir(d.home), `${job.id}.bridge`)
       await rm(bdir, { recursive: true, force: true }).catch(() => {})
       await mkdir(bdir, { recursive: true, mode: 0o700 })
-      toolServer = toolServerCommand({ runDir: runDir(d.home), argv, bridgeDir: bdir, ...(d.toolServer ? {} : { emptyConfig: '/dev/null' }) })
-      bridge = bridgeRunner(bdir, call => link.tool!(call))
+      toolServer = toolServerCommand({ runDir: runDir(d.home), argv, bridgeDir: bdir, ...(d.toolServer ? {} : { emptyConfig: '/dev/null' }), ...(repoCheck ? { check: true } : {}) })
+      if (repoCheck && browser) {
+        const check = repoCheck
+        const checksRoot = join(await realpath(d.jobsRoot ?? workerJobsRoot(d.home)), CHECKS_ROOT_NAME)
+        checks = createJobChecks({
+          say: text => say(text),
+          // The list of what it may not read is made for each check: other jobs come and go while this one runs.
+          run: async signal => (d.runCheck ?? runCheck)({ jobId: job.id, jobDir: dir, root: checksRoot, check, browser, readDeny: await stepReadDeny(d, dir, job.id, pkgRoot), path: d.env.PATH ?? '/usr/bin:/bin', signal, log }),
+        })
+      }
+      // A check is this computer's to run: its calls are answered here, whether the job has one or not, and never sent on.
+      bridge = bridgeRunner(bdir, call => !isCheckCall(call) ? link.tool!(call) : checks ? checks.tool(call) : Promise.resolve({ ok: false, error: 'this job has no check to run', status: 404 }))
     }
 
     const real = async (p: string) => realpath(p).catch(() => p)
@@ -684,6 +714,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
 
     // Events go back in numbered batches; a batch that did not get through is sent again as it was.
     const queue: JobEvent[] = []
+    say = text => { log(`job ${job.id}: ${oneLine(text, 200)}`); queue.push({ type: 'progress', text: text.slice(0, 500) }) }
     // An instance that has not heard from the primary for this long ends itself: never a copy left running with no one to answer to.
     let lastHeard = now()
     let batch: { seq: number; events: JobEvent[] } | null = null
@@ -852,6 +883,8 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
     })() : Promise.resolve()
     const stopBridge = bridge ? (d.bridgeEvery ?? ((fn: () => void) => { const t = setInterval(fn, 200); return () => clearInterval(t) }))(() => { void bridge!.tick() }) : () => {}
     const code = await exited
+    // A check still running is the job's too: it ends with it, and nothing of it is left, before the checkout is read.
+    await checks?.stop()
     inboxAc.abort()
     await inboxLoop.catch(() => {})
     stopBridge()
@@ -985,6 +1018,7 @@ async function runJobInner(job: WorkerJobPayload, link: JobLink, d: RunDeps, log
       d.onState?.({ job: job.id, state: 'finished', detail: status })
     }
   } finally {
+    await checks?.stop()
     await openProxy?.close().catch(() => {})
     await rm(settingsFile, { force: true }).catch(() => {})
     if (sdk) await rm(keyFile, { force: true }).catch(() => {})

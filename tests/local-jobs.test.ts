@@ -429,6 +429,7 @@ describe('the owner switch (/api/local-jobs)', () => {
     await mkdir(join(outside, 'j-cccccc'), { recursive: true })
     await symlink(outside, join(t.home, 'local-jobs', 'run-2'))
     const inRoot = await realpath(real1)
+    await mkdir(join(real1, '.checks', 'j-eeeeee-x', 'work'), { recursive: true }) // a repo's check that was running
     await mkdir(join(t.home, 'local-jobs', 'pids'), { recursive: true })
     await writeFile(join(t.home, 'local-jobs', 'pids', 'j-dddddd.pid'), '7000\n') // leader gone; a child (7001) is still in our folder
     const killed: number[] = []
@@ -440,6 +441,7 @@ describe('the owner switch (/api/local-jobs)', () => {
       killGroup: pgid => { killed.push(pgid) },
     })
     await runner.sweepLeftovers()
+    expect(await readdir(real1)).not.toContain('.checks')
     expect(killed).toEqual([7000])
     expect(await readdir(join(t.home, 'local-jobs', 'pids'))).toEqual([])
     expect(await readdir(join(outside, 'j-cccccc'))).toEqual([])

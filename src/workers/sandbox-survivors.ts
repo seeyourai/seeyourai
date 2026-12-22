@@ -4,8 +4,11 @@
 //
 // What still gives it away is its sandbox: macOS keeps a process in the sandbox it was started in, and that sandbox lets it
 // write the job's checkout, which no other process of this user's may do unless it is unsandboxed (or is another sandbox that
-// happens to allow that folder). So a survivor is: sandboxed, and allowed by its own sandbox to write the checkout, asked of
-// the kernel with sandbox_check(3).
+// happens to allow that folder). So a survivor is: sandboxed, allowed by its own sandbox to write the checkout, and NOT allowed to
+// write the folder the checkout is in, asked of the kernel with sandbox_check(3). The last part is what tells a step's own
+// narrow sandbox from a loose one of another program that may write nearly everything (one that only closes a few folders for
+// reading): the folder above is the worker's, and no step may write it. A process cannot leave or widen its sandbox, so a real
+// leftover always matches.
 //
 // The list, the check and the kill happen together in a small compiled helper, with no time in between for a process to move
 // on: pass after pass, the new pids first, every pid again whenever a pass finds nothing, until two whole passes in a row find
@@ -14,7 +17,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 type Sweeper = (dir: string, cap: number, sinceSec: number) => number
 let loading: Promise<Sweeper | null> | null = null
@@ -41,11 +44,12 @@ static int candidate(int pid) {
   unsigned long long start = (unsigned long long)b[30] | ((unsigned long long)b[31] << 32);
   return b[1] != 5 && b[5] == me && start + 1 >= since;
 }
-static int ours(int pid, const char *dir) {
-  return candidate(pid) && sandbox_check(pid, 0, 0) == 1 && sandbox_check(pid, "file-write-data", 1, dir) == 0;
+static int ours(int pid, const char *dir, const char *above) {
+  return candidate(pid) && sandbox_check(pid, 0, 0) == 1 && sandbox_check(pid, "file-write-data", 1, dir) == 0
+    && sandbox_check(pid, "file-write-data", 1, above) != 0;
 }
 /* One pass: list, check, kill at once. all = also the pids a pass already found not to be ours. Returns how many it found, -1 if it could not list. */
-static int pass(const char *dir, int all, int *killed) {
+static int pass(const char *dir, const char *above, int all, int *killed) {
   int n = proc_listallpids(pids, (int)sizeof(pids));
   if (n <= 0) return -1;
   int found = 0;
@@ -53,7 +57,7 @@ static int pass(const char *dir, int all, int *killed) {
     int pid = pids[i];
     if (pid <= 1 || pid == self || pid >= MAXP) continue;
     if (!all && (neg[pid] || dead[pid])) continue;
-    if (ours(pid, dir)) {
+    if (ours(pid, dir, above)) {
       kill(pid, 9);
       found++;
       if (!dead[pid]) { dead[pid] = 1; (*killed)++; }
@@ -61,18 +65,18 @@ static int pass(const char *dir, int all, int *killed) {
   }
   return found;
 }
-int sya_sweep(const char *dir, int cap, double sinceSec) {
+int sya_sweep(const char *dir, const char *above, int cap, double sinceSec) {
   self = getpid();
   me = getuid();
   since = (unsigned long long)sinceSec;
   for (int i = 0; i < MAXP; i++) { neg[i] = 0; dead[i] = 0; }
   int killed = 0, quiet = 0;
   for (int it = 0; it < cap; it++) {
-    int f = pass(dir, 0, &killed);
+    int f = pass(dir, above, 0, &killed);
     if (f < 0) return -1;
     if (f > 0) { quiet = 0; continue; }
     for (int i = 0; i < MAXP; i++) neg[i] = 0;
-    f = pass(dir, 1, &killed);
+    f = pass(dir, above, 1, &killed);
     if (f < 0) return -1;
     if (f > 0) { quiet = 0; for (int i = 0; i < MAXP; i++) dead[i] = 0; continue; }
     if (++quiet >= 2) return killed;
@@ -88,8 +92,8 @@ async function load(): Promise<Sweeper | null> {
     const src = join(dir, 'sweep.c')
     await writeFile(src, SOURCE)
     const { cc, FFIType, ptr } = await import('bun:ffi')
-    const { symbols } = cc({ source: src, symbols: { sya_sweep: { args: [FFIType.ptr, FFIType.i32, FFIType.f64], returns: FFIType.i32 } } })
-    return (path, cap, sinceSec) => { const b = Buffer.from(`${path}\0`); return symbols.sya_sweep(ptr(b), cap, sinceSec) }
+    const { symbols } = cc({ source: src, symbols: { sya_sweep: { args: [FFIType.ptr, FFIType.ptr, FFIType.i32, FFIType.f64], returns: FFIType.i32 } } })
+    return (path, cap, sinceSec) => { const b = Buffer.from(`${path}\0`); const above = Buffer.from(`${dirname(path)}\0`); return symbols.sya_sweep(ptr(b), ptr(above), cap, sinceSec) }
   } catch { return null } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}) }
 }
 
@@ -104,7 +108,7 @@ async function sweeper(): Promise<Sweeper | null> {
 export const SWEEP_CAP = 200_000
 
 /**
- * Kill every process of this user's, started since `sinceMs`, whose own sandbox may write `dir` (an existing folder, real path),
+ * Kill every process of this user's, started since `sinceMs`, whose own sandbox may write `dir` (an existing folder, real path) and not the folder it is in,
  * until two whole passes in a row find none. Start time, user and sandbox are read for each pid at the moment it is killed. How many were killed; null when this cannot be done here or did not settle within the cap (the caller must not go on).
  */
 export async function killSandboxedWriters(dir: string, sinceMs: number, o: { cap?: number } = {}): Promise<number | null> {

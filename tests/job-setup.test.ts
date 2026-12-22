@@ -69,4 +69,13 @@ describe('parseJobSetup', () => {
     expect(err({ setup: { run: 'x', hosts: 'github.com' } })).toContain('setup.hosts')
     expect(ok({ setup: { run: 'x', hosts: ['github.com', 'github.com'] } })).toMatchObject({ setup: { hosts: ['github.com'] } })
   })
+  test('check: alone or beside setup; one line, 5 minutes by default and 15 at most, no other key', () => {
+    expect(ok({ check: { run: 'node e2e.mjs' } })).toEqual({ ok: true, check: { run: 'node e2e.mjs', timeoutSec: 300 } })
+    expect(ok({ setup: { run: 'x' }, check: { run: 'y', timeout: '15m' } })).toMatchObject({ setup: { run: 'x' }, check: { run: 'y', timeoutSec: 900 } })
+    expect(err({ check: { run: 'x', timeout: '16m' } })).toContain('check.timeout is at most 15 minutes')
+    expect(err({ check: { run: 'x', ports: [1] } })).toContain('unknown key "ports"')
+    expect(err({ check: { run: 'a\nb' } })).toContain('check.run must be a single line')
+    expect(err({ check: 'x' })).toContain('"check" must be an object')
+    expect(err({ check: { run: 'x' }, setup: 'y' })).toContain('"setup" is required')
+  })
 })

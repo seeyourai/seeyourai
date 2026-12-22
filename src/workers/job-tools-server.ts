@@ -1,12 +1,14 @@
 // The JOB TOOL SERVER: one MCP server on stdio that a job's Claude Code starts (the only server in
 // its allowed MCP config). Tools: ask, propose, note, link, mail (clones only), done. It holds no key and no address;
 // each call goes through the runner by files (workers/tool-bridge.ts) to this job's own primary.
+// One more, `check`, only for a job whose repo names a check it may run: the runner answers that one itself (check-phase.ts).
 // `ask` waits for the answer in short rounds up to a cap, so the job carries on with the answer, or
 // is told the question stays on the card.
 
 import { StdioMcpServer } from '../../channels/stdio-mcp.ts'
 import { callBridge } from './tool-bridge.ts'
 import { TOOL_LIMITS, type ToolResult } from './job-tools.ts'
+import { checkResultText } from './check-phase.ts'
 import { capReply, readTranscriptTurn } from './clone-reply.ts'
 import { readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
@@ -49,9 +51,18 @@ export const TOOLS = [
   },
 ]
 
+/** Listed only for a job that may run its repo's check (workers/check-phase.ts). */
+export const CHECK_TOOL = {
+  name: 'check',
+  description: 'Run the repo\'s own check (the "check" command in its .seeyourai/job.json) and wait for its result. This is the only way in this job to run a local server and open it in a real headless browser. It runs on a copy of your working folder as it is now, uncommitted files included, without .git. In its environment: PORT and CHECK_PORTS (ports it may use), CHECK_BROWSER (the browser executable) and CHECK_FILES (the folder for screenshots, videos and logs to give back). Servers must listen on 127.0.0.1: one that listens on every address ends the check at once. It has no internet. You get the end of its output, and its files in .seeyourai-check/. One at a time.',
+  inputSchema: { type: 'object', properties: {} },
+}
+
 export interface JobToolsOpts {
   /** The bridge folder (workers/tool-bridge.ts). */
   dir: string
+  /** Offer the `check` tool. */
+  check?: boolean
   input?: Parameters<StdioMcpServer['connect']>[0]
   output?: Parameters<StdioMcpServer['connect']>[1]
   /** How long `ask` waits for an answer in all (default 20 minutes). */
@@ -80,7 +91,7 @@ export function createJobToolsServer(o: JobToolsOpts): StdioMcpServer {
   const call = (c: unknown, timeoutMs = 60_000): Promise<ToolResult> => callBridge(o.dir, c, { timeoutMs, ...o.bridge })
   const fail = (r: ToolResult) => text(r.ok ? 'failed' : r.error, true)
 
-  mcp.onRequest('tools/list', () => ({ tools: TOOLS }))
+  mcp.onRequest('tools/list', () => ({ tools: o.check ? [...TOOLS, CHECK_TOOL] : TOOLS }))
   mcp.onRequest('tools/call', async req => {
     const name = req.params.name
     const a = req.params.arguments ?? {}
@@ -98,6 +109,16 @@ export function createJobToolsServer(o: JobToolsOpts): StdioMcpServer {
         if (now() >= until) return text(`No answer yet. Question ${qid} stays on the card for the agent. If you cannot go on, call done with blocked=true and say what you need.`)
       }
     }
+    if (name === 'check' && o.check) {
+      const first = await call({ tool: 'check' })
+      if (!first.ok) return fail(first)
+      for (;;) {
+        // Short rounds, like ask: the runner always ends a check (its time limit), so this ends too.
+        const r = await call({ tool: 'check-wait', check: first.check, waitS: o.waitS ?? TOOL_LIMITS.waitS }, ((o.waitS ?? TOOL_LIMITS.waitS) + 20) * 1000)
+        if (!r.ok) return fail(r)
+        if (r.ended) return text(checkResultText(r))
+      }
+    }
     if (name === 'propose' || name === 'note' || name === 'link' || name === 'mail' || name === 'rename' || name === 'done') {
       const r = await call({ ...a, tool: name })
       if (!r.ok) return fail(r)
@@ -111,9 +132,9 @@ export function createJobToolsServer(o: JobToolsOpts): StdioMcpServer {
   return mcp
 }
 
-/** `seeyourai internal job-tools --dir <folder>`: serve on this process's stdio. */
-export async function runJobTools(dir: string): Promise<void> {
-  const mcp = createJobToolsServer({ dir })
+/** `seeyourai internal job-tools --dir <folder> [--check]`: serve on this process's stdio. */
+export async function runJobTools(dir: string, o: { check?: boolean } = {}): Promise<void> {
+  const mcp = createJobToolsServer({ dir, ...(o.check ? { check: true } : {}) })
   await mcp.connect()
   await new Promise<void>(r => process.stdin.on('end', () => r()))
 }
