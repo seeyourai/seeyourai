@@ -16,8 +16,8 @@ import { isFinal } from './job-store.ts'
 import { displayStatus } from './run-record.ts'
 
 export * from './work-queue-defaults.ts'
-import type { PlanUse, QueueOptions, QueueJobRef, QueueRun, QueueWindow, StopReason } from './work-queue-defaults.ts'
-import { CAP_HOURS, CAP_MAX_JOBS, CAP_MAX_USD, DEFAULT_MAX_JOBS, DEFAULT_MAX_USD, DEFAULT_NOW_HOURS, DEFAULT_SLOTS, DEFAULT_STOP_AT_PLAN, MAX_SLOTS, OVERNIGHT } from './work-queue-defaults.ts'
+import type { PlanUse, QueueOptions, QueueJobRef, QueueRun, QueueWait, QueueWindow, StopReason } from './work-queue-defaults.ts'
+import { CAP_HOURS, CAP_MAX_JOBS, CAP_MAX_USD, DAY_FROM, DEFAULT_MAX_JOBS, DEFAULT_MAX_USD, DEFAULT_NOW_HOURS, DEFAULT_SLOTS, DEFAULT_STOP_AT_PLAN, MAX_SLOTS, OVERNIGHT } from './work-queue-defaults.ts'
 import { READY_LABEL } from './work-queue-defaults.ts'
 
 
@@ -31,18 +31,18 @@ const HHMM = /^([01]?\d|2[0-3]):([0-5]\d)$/
 const pad = (s: string) => (s.length === 4 ? `0${s}` : s)
 const minutesOf = (hhmm: string): number => { const m = HHMM.exec(hhmm)!; return Number(m[1]) * 60 + Number(m[2]) }
 
-/** `now`, `overnight`, or `HH:MM-HH:MM` (it may cross midnight). */
+/** `now`, `always`, `overnight`, or `HH:MM-HH:MM` (it may cross midnight). */
 export function parseWindow(raw: unknown): QueueWindow | { error: string } {
   const s = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
   if (!s || s === 'overnight') return { kind: 'daily', ...OVERNIGHT }
-  if (s === 'now') return { kind: 'now' }
+  if (s === 'now' || s === 'always') return { kind: s }
   const m = /^(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})$/.exec(s)
-  if (!m || !HHMM.test(m[1]!) || !HHMM.test(m[2]!)) return { error: 'the window is now, overnight, or HH:MM-HH:MM (for example 22:00-07:00)' }
+  if (!m || !HHMM.test(m[1]!) || !HHMM.test(m[2]!)) return { error: 'the window is now, overnight, always, or HH:MM-HH:MM (for example 22:00-07:00)' }
   if (minutesOf(m[1]!) === minutesOf(m[2]!)) return { error: 'the window must start and end at different times' }
   return { kind: 'daily', from: pad(m[1]!), until: pad(m[2]!) }
 }
 
-export const windowWords = (w: QueueWindow): string => (w.kind === 'now' ? 'now' : `${w.from} to ${w.until}`)
+export const windowWords = (w: QueueWindow): string => (w.kind === 'daily' ? `${w.from} to ${w.until}` : w.kind)
 
 /** What the person asked for, checked, with the defaults filled in. An out-of-range number is an error, never silently changed. */
 export function parseQueueOptions(raw: Record<string, unknown>, bot: string): { ok: true; options: QueueOptions } | { ok: false; error: string } {
@@ -52,10 +52,13 @@ export function parseQueueOptions(raw: Record<string, unknown>, bot: string): { 
   if ('error' in win) return { ok: false, error: win.error }
   const maxJobs = raw.maxJobs === undefined ? DEFAULT_MAX_JOBS : num(raw.maxJobs)
   if (maxJobs === undefined || !Number.isInteger(maxJobs) || maxJobs < 1 || maxJobs > CAP_MAX_JOBS) return { ok: false, error: `max jobs: a whole number from 1 to ${CAP_MAX_JOBS}` }
+  const always = win.kind === 'always'
+  if (always && raw.maxHours !== undefined) return { ok: false, error: 'max hours: not for a run that stays on until you stop it' }
   let maxHours: number | null = raw.maxHours === undefined ? (win.kind === 'now' ? DEFAULT_NOW_HOURS : null) : (num(raw.maxHours) ?? NaN)
   if (maxHours !== null && !(maxHours > 0 && maxHours <= CAP_HOURS)) return { ok: false, error: `max hours: more than 0 and at most ${CAP_HOURS}` }
   maxHours = maxHours === null ? null : Math.round(maxHours * 100) / 100
-  const maxUsd = raw.maxUsd === undefined ? DEFAULT_MAX_USD : num(raw.maxUsd)
+  // Money every day, with nobody near, is only ever an amount the owner named.
+  const maxUsd = raw.maxUsd === undefined ? (always ? 0 : DEFAULT_MAX_USD) : num(raw.maxUsd)
   if (maxUsd === undefined || !(maxUsd >= 0) || maxUsd > CAP_MAX_USD) return { ok: false, error: `max USD: from 0 to ${CAP_MAX_USD} (what API-key jobs may spend in all)` }
   const stopAtPlan = raw.stopAtPlan === undefined ? DEFAULT_STOP_AT_PLAN : num(raw.stopAtPlan)
   if (stopAtPlan === undefined || !(stopAtPlan >= 1 && stopAtPlan <= 100)) return { ok: false, error: 'stop at plan: a percent from 1 to 100' }
@@ -83,6 +86,9 @@ export function windowAt(w: Extract<QueueWindow, { kind: 'daily' }>, now: number
   }
   return { open: false, ...next! }
 }
+
+/** When the day that `now` is in began, for a run that stays on. */
+export const dayStart = (now: number): number => windowAt({ kind: 'daily', from: DAY_FROM, until: DAY_FROM }, now).opensAt
 
 // ---------------------------------------------------------------- which card
 
@@ -128,11 +134,23 @@ export function validQueueOptions(o: unknown): o is QueueOptions {
   if (!o || typeof o !== 'object') return false
   const x = o as Record<string, unknown>
   const w = x.window as Record<string, unknown> | undefined
-  const window = !!w && (w.kind === 'now' || (w.kind === 'daily' && typeof w.from === 'string' && typeof w.until === 'string' && TIME.test(w.from) && TIME.test(w.until)))
+  const window = !!w && (w.kind === 'now' || (w.kind === 'always' && x.maxHours === null) || (w.kind === 'daily' && typeof w.from === 'string' && typeof w.until === 'string' && TIME.test(w.from) && TIME.test(w.until)))
   return typeof x.bot === 'string' && /^[A-Za-z0-9._-]{1,64}$/.test(x.bot) && window
     && inRange(x.slots, 1, MAX_SLOTS, true) && inRange(x.maxJobs, 1, CAP_MAX_JOBS, true) && inRange(x.maxUsd, 0, CAP_MAX_USD)
     && inRange(x.stopAtPlan, 1, 100) && (x.maxHours === null || inRange(x.maxHours, 0.0001, CAP_HOURS))
 }
+
+/** Does it stay on until the owner stops it? */
+export const staysOn = (r: Pick<QueueRun, 'options'>): boolean => r.options.window.kind === 'always'
+
+/** Are the day and the cards of a run that stays on what this version writes? Without them it would have no limits. */
+export const validDay = (r: Partial<QueueRun>): boolean => Array.isArray(r.tried) && !!r.today && Number.isFinite(r.today.from) && inRange(r.today.jobs, 0, CAP_MAX_JOBS, true) && isIds(r.today.before) && isIds(r.told)
+
+/** A saved list of job ids, or none. */
+const isIds = (x: unknown): boolean => x === undefined || (Array.isArray(x) && x.every(id => typeof id === 'string'))
+
+/** Cards that count towards its most jobs: of the day, for a run that stays on. */
+const jobsTaken = (r: QueueRun): number => r.today?.jobs ?? r.jobs.length
 
 export const isOpenRun = (r: QueueRun | null | undefined): r is QueueRun => !!r && r.state !== 'ended'
 
@@ -152,7 +170,7 @@ export function usdCommitted(jobs: readonly Job[]): number {
  */
 export function stopNow(run: QueueRun, now: number, o: { committedUsd: number }): StopReason | null {
   if (run.deadline && now >= run.deadline.at) return run.deadline.reason
-  if (run.jobs.length >= run.options.maxJobs) return 'jobs'
+  if (jobsTaken(run) >= run.options.maxJobs) return 'jobs'
   if (run.options.maxUsd > 0 && o.committedUsd >= run.options.maxUsd) return 'money'
   return null
 }
@@ -174,6 +192,13 @@ export function deadlineFor(o: QueueOptions, startedWorking: number): { at: numb
 
 // ---------------------------------------------------------------- the one summary
 
+/** The limits that pause a run that stays on. */
+const REACHED: Record<Exclude<QueueWait, 'empty'>, string> = {
+  jobs: 'reached its most jobs for the day',
+  money: 'reached its API-key money for the day',
+  plan: 'found the weekly plan at its limit',
+}
+
 export interface SummaryJob { ref: QueueJobRef; job: Job | null; events: readonly JobEvent[] }
 
 const SUMMARY_LINES = 20
@@ -181,7 +206,7 @@ const SUMMARY_CHARS = 3500
 export const SUMMARY_PREFIX = 'Queue summary: '
 
 /**
- * The ONE message at the end of a run: what ran, what is blocked or failed, what was spent, and why it stopped.
+ * The ONE message at the end of a run (or of the day, for one that stays on): what ran, what is blocked or failed, what was spent, and why it stopped.
  * A job's own words are data and only appear as one short plain line (job-notice.ts oneLine).
  */
 export function summaryText(run: QueueRun, jobs: readonly SummaryJob[], o: { spentUsd: number; plans: readonly PlanUse[] }): string {
@@ -212,20 +237,36 @@ export function summaryText(run: QueueRun, jobs: readonly SummaryJob[], o: { spe
   }
   const more = lines.length - out.length
   const skipped = run.skipped.length ? `\nSkipped ${run.skipped.length}: ${run.skipped.slice(0, 5).map(s => `${s.card} (${oneLine(s.reason, 80)})`).join(', ')}${run.skipped.length > 5 ? ' and more' : ''}.` : ''
-  const spent = run.apiKey || o.spentUsd > 0 ? `API key spent: $${o.spentUsd.toFixed(2)} of $${run.options.maxUsd.toFixed(2)}.` : 'Nothing was billed to an API key.'
+  const spent = run.apiKey || o.spentUsd > 0 ? `API key spent: $${o.spentUsd.toFixed(2)} of $${run.options.maxUsd.toFixed(2)}${staysOn(run) ? ' a day' : ''}.` : 'Nothing was billed to an API key.'
   const known = o.plans.filter(p => p.used !== null)
   const plan = known.length ? ` Weekly plan used: ${planWords(known)}.` : ''
-  const why = `Stopped because ${STOP_WORDS[run.stopReason ?? 'stopped']}.`
+  const limit = run.waits && run.waits !== 'empty' ? `It ${REACHED[run.waits]}. ` : ''
+  const why = staysOn(run) && run.state === 'working' ? `${limit}It stays on until you stop it.` : `Stopped because ${STOP_WORDS[run.stopReason ?? 'stopped']}.`
   return `${head}${out.length ? `\n${out.join('\n')}` : ''}${more > 0 ? `\nand ${more} more` : ''}${skipped}\n${why} ${spent}${plan}`.slice(0, SUMMARY_CHARS)
 }
 
 // ---------------------------------------------------------------- the status line
 
 
-export function statusWords(run: QueueRun | null, now: number, o: { open: number; committedUsd: number }): string {
+/** What a run that stays on is doing, what it waits for, and the cards it leaves alone (`left`). */
+function onWords(run: QueueRun, o: { open: number; committedUsd: number; left?: readonly { card: string; reason: string }[] }): string {
+  const w = run.options
+  const until = run.waits === 'plan' ? `it stops at ${w.stopAtPlan}% and goes on when the plan has room` : `it goes on at ${DAY_FROM}`
+  const head = run.waits && run.waits !== 'empty' ? `Paused: it ${REACHED[run.waits]}; ${until}. On until you stop it` : 'On until you stop it'
+  const money = w.maxUsd > 0 ? `, $${o.committedUsd.toFixed(2)} of $${w.maxUsd.toFixed(2)} today` : ''
+  const left = o.left ?? []
+  const alone = left.length ? ` Left alone: ${left.slice(0, 3).map(l => `${l.card} (${oneLine(l.reason, 160)})`).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}.` : ''
+  return `${head}: ${o.open} running of ${w.slots}, ${jobsTaken(run)} of ${w.maxJobs} jobs today${money}.${run.waits === 'empty' ? ' Waiting for the next ready card.' : ''}${alone}`
+}
+
+/** Why a run that stays on does not take a card it started before. */
+export const ALREADY_STARTED = 'it was already started; change what the card says for another try'
+
+export function statusWords(run: QueueRun | null, now: number, o: { open: number; committedUsd: number; left?: readonly { card: string; reason: string }[] }): string {
   if (!run) return 'The queue is not being worked.'
   const w = run.options
-  const count = `${run.jobs.length} of ${w.maxJobs} jobs`
+  const count = `${jobsTaken(run)} of ${w.maxJobs} jobs${staysOn(run) ? ' today' : ''}`
+  if (staysOn(run) && (run.state === 'waiting' || run.state === 'working')) return onWords(run, o)
   switch (run.state) {
     case 'waiting': {
       const at = w.window.kind === 'daily' ? windowAt(w.window, now).opensAt : now

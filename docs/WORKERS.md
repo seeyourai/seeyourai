@@ -696,7 +696,7 @@ Only you, signed in to the dashboard with sign-in required, can change any of th
 
 ## Work the queue: leave ready cards to be worked overnight
 
-`seeyourai queue` works an agent's ready cards through the night, within a budget, and sends you one summary at the end.
+`seeyourai queue` works an agent's ready cards through the night, within a budget, and sends you one summary at the end. With `--window always` it stays on until you stop it, with limits per day.
 
 Full guide: [Work the queue](WORKERS-QUEUE.md).
 

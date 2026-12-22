@@ -1,13 +1,13 @@
 // `seeyourai queue <verb>`: work an agent's ready cards through the night, within a budget (docs/WORKERS.md).
 //
-//   work [--bot NAME] [--slots N] [--window now|overnight|HH:MM-HH:MM] [--max-jobs N] [--max-hours H] [--max-usd X] [--stop-at-plan P]
+//   work [--bot NAME] [--slots N] [--window now|overnight|always|HH:MM-HH:MM] [--max-jobs N] [--max-hours H] [--max-usd X] [--stop-at-plan P]
 //   status [--bot NAME]      stop
 //
 // Starting is the owner's hand (it signs in at this terminal, like starting a job on this computer); status and stop go
 // straight to this home's own dashboard on loopback. It never starts a daemon.
 
 import { busyDaemon, callBroke, type DaemonOwner, daemonOwner } from '../access/index.ts'
-import { planWords, type QueueRun, type QueueStatus, windowWords } from '../workers/index.ts'
+import { DAY_FROM, planWords, type QueueRun, type QueueStatus, windowWords } from '../workers/index.ts'
 
 export interface QueueCliDeps {
   home: string
@@ -58,8 +58,10 @@ async function dispatch(args: string[], d: QueueCliDeps): Promise<number> {
     const r = await d.startAsOwner(body)
     if (!r.ok) throw new Stop(r.error)
     const o = r.run.options
-    d.write(`Working the queue for ${o.bot}: ${o.slots} at once, window ${windowWords(o.window)}, at most ${o.maxJobs} jobs${o.maxHours ? `, ${o.maxHours} h` : ''}, $${o.maxUsd} of API key, stop at ${o.stopAtPlan}% of the weekly plan.\n`)
-    d.write('Only cards labelled ready, in To Do and not assigned to you are taken. You hear once, in the morning. Check: seeyourai queue status\n')
+    const always = o.window.kind === 'always'
+    const aDay = always ? ' a day' : ''
+    d.write(`Working the queue for ${o.bot}${always ? ' until you stop it' : ''}: ${o.slots} at once, ${always ? '' : `window ${windowWords(o.window)}, `}at most ${o.maxJobs} jobs${aDay}${o.maxHours ? `, ${o.maxHours} h` : ''}, $${o.maxUsd} of API key${aDay}, stop at ${o.stopAtPlan}% of the weekly plan.\n`)
+    d.write(`Only cards labelled ready, in To Do and not assigned to you are taken. ${always ? `A day starts at ${DAY_FROM}; you hear once a day then, when something ran. Stop: seeyourai queue stop.` : 'You hear once, in the morning.'} Check: seeyourai queue status\n`)
     return 0
   }
   if (verb === 'status' || verb === undefined || verb === 'stop') {
