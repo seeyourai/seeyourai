@@ -34,7 +34,16 @@ export interface PeerNode {
   nodeId?: string
   /** Tailscale's own view of whether the node is up (unknown for LAN scan). */
   online?: boolean
+  /** Why `auth hosts add` would refuse the two of them, as this computer's Tailscale sees it; absent when it would not (or for a LAN scan). */
+  cannotList?: 'other-account' | 'tagged'
 }
+
+/**
+ * Why a computer that answers gave this one no identity, so no agents: it requires sign-in and has not listed this
+ * computer; it cannot list it (another person's Tailscale account, or one of the two is tagged); or anything else
+ * (an older version, a timeout). A fixed word of ours, never the other computer's own text.
+ */
+export type NotSharing = 'not-listed' | 'other-account' | 'tagged' | 'no-answer'
 
 /** The result of probing a PeerNode's /healthz. */
 export interface DiscoverResult extends PeerNode {
@@ -69,14 +78,24 @@ export function parseTailscaleStatus(raw: unknown): PeerNode[] {
   if (obj.Self) rawNodes.push(obj.Self)
   if (obj.Peer && typeof obj.Peer === 'object') rawNodes.push(...Object.values(obj.Peer))
 
+  type Owned = { UserID?: unknown; Tags?: unknown }
+  const tagged = (n: Owned) => Array.isArray(n.Tags) && n.Tags.length > 0
+  const self = obj.Self && typeof obj.Self === 'object' ? (obj.Self as Owned) : undefined
+  const cannotList = (n: Owned): PeerNode['cannotList'] => {
+    if (!self || n === self) return undefined
+    if (tagged(self) || tagged(n)) return 'tagged'
+    return typeof self.UserID === 'number' && typeof n.UserID === 'number' && n.UserID !== self.UserID ? 'other-account' : undefined
+  }
+
   const nodes: PeerNode[] = []
   for (const n of rawNodes) {
     if (!n || typeof n !== 'object') continue
-    const node = n as { ID?: string; HostName?: string; DNSName?: string; TailscaleIPs?: unknown; OS?: string; Online?: boolean }
+    const node = n as { ID?: string; HostName?: string; DNSName?: string; TailscaleIPs?: unknown; OS?: string; Online?: boolean } & Owned
     const ip = firstV4(node.TailscaleIPs)
     if (!ip) continue
     const dns = (node.DNSName ?? '').toLowerCase().replace(/\.$/, '')
-    nodes.push({ name: shortName(node), ip, os: node.OS ?? '?', ...(dns ? { dns } : {}), ...(typeof node.ID === 'string' && node.ID ? { nodeId: node.ID } : {}), online: node.Online })
+    const no = cannotList(node)
+    nodes.push({ name: shortName(node), ip, os: node.OS ?? '?', ...(dns ? { dns } : {}), ...(typeof node.ID === 'string' && node.ID ? { nodeId: node.ID } : {}), online: node.Online, ...(no ? { cannotList: no } : {}) })
   }
   return nodes
 }
@@ -181,6 +200,8 @@ export interface PeerRecord extends DiscoverResult {
   url?: string
   /** ISO time it last answered: now for one that just did. */
   lastSeen?: string
+  /** Set on a computer that answers but gave no identity (so no `bots`): why. */
+  notSharing?: NotSharing
 }
 
 /**
@@ -203,7 +224,8 @@ export function offlinePeer(c: KnownComputer): PeerRecord {
   }
 }
 
-// Ask a reachable host to describe itself. Returns null (not throw) when the
+// Ask a reachable host to describe itself. Returns 'refused' when it wants a sign-in
+// this computer has not got (401), and null (not throw) when the
 // host is an older daemon without /api/identity, so enrichment degrades to the
 // /healthz-level data instead of dropping the peer.
 // A host that answers but will not tell us about itself would otherwise just
@@ -217,12 +239,13 @@ async function sayRefused(ip: string, port: number, res: Response): Promise<void
   console.error(`discover: ${key} refuses this computer (HTTP ${res.status})${why ? `: ${why.replace(/[^\x20-\x7e]/g, ' ').slice(0, 300)}` : ''}`)
 }
 
-export async function fetchIdentity(ip: string, port: number, timeoutMs: number): Promise<PeerIdentity | null> {
+export async function fetchIdentity(ip: string, port: number, timeoutMs: number): Promise<PeerIdentity | 'refused' | null> {
   try {
     const res = await fetch(`http://${ip}:${port}/api/identity`, { signal: AbortSignal.timeout(timeoutMs), headers: HOST_CALL })
     if (!res.ok) {
       if (res.status === 401 || res.status === 403) await sayRefused(ip, port, res)
-      return null
+      // Only 401 is about the list; a 403 is the other's network rules, which listing would not change.
+      return res.status === 401 ? 'refused' : null
     }
     refused.delete(`${ip}:${port}`)
     const body = (await res.json()) as PeerIdentity
@@ -240,10 +263,11 @@ export async function discoverPeers(opts: DiscoverOpts = {}): Promise<PeerRecord
   const timeoutMs = opts.timeoutMs ?? 1500
   const base = await discover({ ...opts, port, timeoutMs })
   return Promise.all(
-    base.map(async (r): Promise<PeerRecord> => {
+    base.map(async ({ cannotList, ...r }): Promise<PeerRecord> => {
       if (!r.reachable) return r
       const id = await fetchIdentity(r.ip, port, timeoutMs)
-      if (!id) return r
+      if (id === 'refused') return { ...r, notSharing: cannotList ?? 'not-listed' }
+      if (!id) return { ...r, notSharing: 'no-answer' }
       // Held to the name Tailscale gave this very computer (this one's own, for the self entry).
       const url = peerUrlFor(id.url, r.dns)
       return { ...r, ...(typeof id.computerId === 'string' && COMPUTER_ID_RE.test(id.computerId) ? { computerId: id.computerId } : {}), hostname: id.hostname, lanIp: id.lanIp, bots: id.bots, version: id.version ?? r.version, ...(url ? { url } : {}) }

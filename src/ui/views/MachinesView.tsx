@@ -44,7 +44,7 @@ import { runsOf, durationWords } from '../run-rows.ts'
 import { bytes } from '../format.ts'
 import { peerUpdateLine } from '../update-home.ts'
 import { brand } from '../brand.ts'
-import { summarize, totals, withThisComputer, THIS_COMPUTER, runningWords, trendWords, type ComputerSummary } from '../computer-overview.ts'
+import { summarize, totals, withThisComputer, THIS_COMPUTER, runningWords, trendWords, type ComputerSummary, sharingLine } from '../computer-overview.ts'
 import { BuzzPanel } from '../components/BuzzPanel.tsx'
 
 // Forget and Hide, and Unhide on the Hidden list: one way to call them, and say a failure.
@@ -78,7 +78,7 @@ const HIDE_ASK = (name: string) =>
 const NameLink = ({ to, children, here }: { to: string; children: ReactNode; here?: boolean }) =>
   here ? <b>{children}</b> : <Link to={to} className="font-semibold hover:underline" data-testid="computer-link">{children}</Link>
 
-export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = false, newest = null, onWorkerChanged, here = false, ownVersion }: { ownVersion?: string | null; here?: boolean; peer: Peer; localSetup: Async<AiSetup>; onChanged: () => void; worker?: WorkerInstance; isOwner?: boolean; newest?: string | null; onWorkerChanged?: () => void }) {
+export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = false, newest = null, onWorkerChanged, here = false, ownVersion, selfName }: { selfName?: string; ownVersion?: string | null; here?: boolean; peer: Peer; localSetup: Async<AiSetup>; onChanged: () => void; worker?: WorkerInstance; isOwner?: boolean; newest?: string | null; onWorkerChanged?: () => void }) {
   const { busy, error, run } = useComputerAction(onChanged)
   return (
     <Card data-testid={peer.self ? "local-computer-card" : undefined}>
@@ -101,6 +101,7 @@ export function ComputerCard({ peer, localSetup, onChanged, worker, isOwner = fa
             </div>
           )
         })()}
+        {sharingLine(peer, selfName) && <div className="small muted mt-2 break-words" data-testid="computer-not-sharing">{sharingLine(peer, selfName)}</div>}
         {peer.bots.length > 0 && (
           <div className={cn('chips mt-2', !peer.reachable && 'opacity-50')}>
             {peer.bots.map(b => (
@@ -763,7 +764,7 @@ export function ThisComputerPanels({ isOwner, part }: { isOwner: boolean; part: 
 }
 
 /** One computer, compact: the whole card opens its page; Forget and Hide sit under it, apart from the link. */
-export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate }: { selfUpdate?: ReturnType<typeof useSelfUpdate>; row: ComputerSummary; newest: string | null; trusted: boolean; onChanged: () => void }) {
+export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate, selfName }: { selfName?: string; selfUpdate?: ReturnType<typeof useSelfUpdate>; row: ComputerSummary; newest: string | null; trusted: boolean; onChanged: () => void }) {
   const { busy, error, run } = useComputerAction(onChanged)
   const running = runningWords(row)
   const mem = row.memory, disk = row.disk
@@ -774,6 +775,7 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate }: { s
   ].filter(Boolean).join(' · ')
   const peer = row.peer
   const update = peer ? peerUpdateLine(peer, newest, undefined) : row.worker ? workerUpdateLine(row.worker, newest, false) : null
+  const notSharing = peer ? sharingLine(peer, selfName) : null
   return (
     <Card data-testid={`computer-summary-${row.to}`} data-self={row.self ? 'true' : undefined}>
       <CardContent>
@@ -796,10 +798,12 @@ export function SummaryCard({ row, newest, trusted, onChanged, selfUpdate }: { s
                 update ? update.text : row.version && newest && !(row.self && selfUpdate?.info?.available) ? 'up to date' : null].filter(Boolean).join(' · ')}
             </div>
           )}
-          <div className="small mt-1.5" data-testid="computer-running">{running ?? <span className="text-faint">Nothing running</span>}</div>
+          {(running || !notSharing) && <div className="small mt-1.5" data-testid="computer-running">{running ?? <span className="text-faint">Nothing running</span>}</div>}
           {load && <div className="tiny faint mt-1" data-testid="computer-load">{load}</div>}
           {row.trend && <div className="tiny faint mt-1" data-testid="computer-trend">{trendWords(row.trend, durationWords)}</div>}
         </Link>
+        {/* Outside the link, so the command can be selected and copied. */}
+        {notSharing && <div className="small muted mt-1.5 break-words" data-testid="computer-not-sharing">{notSharing}</div>}
         {row.self && selfUpdate && <div className="-mx-3.5 mt-1"><SelfUpdate u={selfUpdate} /></div>}
         {peer && !row.self && (
           <div className="row mt-3 gap-2 flex-wrap">
@@ -859,7 +863,7 @@ export function MachinesView() {
               ) : (
                 <div className="grid cols3">
                   {rows.map(r => (
-                    <SummaryCard key={`${r.name}-${r.peer?.ip ?? 'worker'}`} row={r} newest={newest} onChanged={peers.reload} selfUpdate={selfUpdate}
+                    <SummaryCard key={`${r.name}-${r.peer?.ip ?? 'worker'}`} row={r} newest={newest} onChanged={peers.reload} selfUpdate={selfUpdate} selfName={rows.find(x => x.self)?.name}
                       trusted={trustedNames.includes(r.self ? LOCAL_WORKER : r.worker?.name ?? r.name)} />
                   ))}
                 </div>

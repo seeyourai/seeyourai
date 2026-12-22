@@ -88,6 +88,18 @@ export const totals = (rows: readonly ComputerSummary[]): OverviewTotals => ({
   jobs: rows.reduce((n, r) => n + r.jobsRunning, 0), clones: rows.reduce((n, r) => n + r.clonesRunning, 0),
 })
 
+/** The one line for a computer that is online but does not share its agents with this one, with the next step; null when there is nothing to say. `selfName` is this computer's name on the tailnet. */
+export function sharingLine(peer: Pick<Peer, 'name' | 'reachable' | 'self' | 'notSharing'>, selfName: string | undefined): string | null {
+  if (peer.self || !peer.reachable) return null
+  const me = selfName && selfName !== THIS_COMPUTER ? selfName : "<this computer's name>"
+  switch (peer.notSharing) {
+    case 'not-listed': return `Online, but it does not share its agents with this computer. On ${peer.name}, run: seeyourai auth hosts add ${me}`
+    case 'other-account': return "Online, but it does not share its agents with this computer: it is on another person's Tailscale account. Sharing agents between two people's accounts is not possible yet; working as a worker is."
+    case 'tagged': return 'Online, but it does not share its agents with this computer: one of the two is tagged in Tailscale, and only untagged computers can share agents.'
+    default: return null
+  }
+}
+
 /** "What runs there now", in words: "2 jobs, 1 clone, 3 agents", or null when nothing does. */
 export function runningWords(r: Pick<ComputerSummary, 'jobsRunning' | 'clonesRunning' | 'agentsRunning'>): string | null {
   const part = (n: number, one: string, many: string) => (n > 0 ? [`${n} ${n === 1 ? one : many}`] : [])
